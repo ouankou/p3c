@@ -21220,6 +21220,16 @@ void ClangToSageTranslator::populateClassDefinition(
     if (inner_decl->isImplicit() && !llvm::isa<clang::FieldDecl>(inner_decl))
       continue;
 
+    // Clang befriends the operator== it declares for a defaulted friend
+    // operator<=> through a FriendDecl that is not itself implicit; only the
+    // befriended function is.  Such a friend has no source surface.
+    if (auto *friend_decl = llvm::dyn_cast<clang::FriendDecl>(inner_decl)) {
+      const clang::NamedDecl *befriended = friend_decl->getFriendDecl();
+      if (befriended != nullptr && befriended->isImplicit()) {
+        continue;
+      }
+    }
+
     if (skip_semantic_friend_decls &&
         llvm::isa<clang::FriendDecl>(inner_decl)) {
       continue;
@@ -66637,6 +66647,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         require_exact_source_provenance(
             function_definition,
             "translateFunctionDeclCommon:function-definition-before-body");
+      } else if (is_explicitly_defaulted) {
+        // Clang synthesizes the body of an explicitly defaulted function, so
+        // its definition is semantic before the body is translated: body
+        // declarations, such as the `cmp` result of a defaulted operator<=>,
+        // resolve to a semantic owner throughout translation.
+        mark_exact_semantic_function_owned_subtree(function_definition);
       }
 
       auto publish_function_definition_scope =
@@ -76507,6 +76523,13 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       declaration_is_within_function_template_instantiation(var_decl) ||
       is_semantic_template_instantiation_record_member(var_decl) ||
       is_instantiated_static_data_member_from_template_pattern(var_decl);
+  // A defaulted function has no written body: Clang synthesizes it when the
+  // function is used, for example the `cmp` result variable of a defaulted
+  // operator<=>.
+  const auto *variable_function =
+      llvm::dyn_cast<clang::FunctionDecl>(var_decl->getDeclContext());
+  const bool defaulted_function_body_variable =
+      variable_function != nullptr && variable_function->isDefaulted();
   const bool active_source_function_body_variable =
       activeSourceFunctionBodyDeclStmtOwnsDeclaration(
           var_decl, SageBuilder::topScopeStack());
@@ -76514,6 +76537,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       active_source_function_body_variable ||
       ((!var_decl->isImplicit() || implicit_anonymous_aggregate_source_owner) &&
        !semantic_template_instantiation_variable &&
+       !defaulted_function_body_variable &&
        (!shouldSuppressDeclNotWrittenInMainFile(
             var_decl, p_compiler_instance->getSourceManager()) ||
         shouldKeepTextualHeaderDeclForUnparse(var_decl, p_compiler_instance,
