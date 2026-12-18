@@ -4716,6 +4716,11 @@ protected:
       const clang::NamespaceDecl *clang_declaration,
       SgNamespaceDeclarationStatement *sage_declaration);
 
+  // Spell the GNU-predeclared namespace an alias names when no source
+  // declaration of it precedes the alias.
+  void spellPredeclaredAliasTarget(clang::NamespaceAliasDecl *alias);
+  SgNamespaceDeclarationStatement *p_spelled_predeclared_namespace = nullptr;
+
   // Helpers: build a non-real qualified type from a Clang nested-name
   // specifier plus a terminal name. Template arguments must already
   // satisfy the semantic construction contract.
