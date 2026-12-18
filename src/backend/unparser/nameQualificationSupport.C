@@ -15105,13 +15105,28 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         declaratorOwner != nullptr
             ? isSgVariableDeclaration(declaratorOwner->get_parent())
             : nullptr;
+    // A declarator of an array of unknown bound takes the bound from its
+    // parenthesized initializer list ([dcl.init.general]): it spells T[] and
+    // the initializer constructs T[N].
+    auto declaratorSpellsInitializerType = [initializerType](SgType *declared) {
+      if (declared == initializerType ||
+          SageInterface::isEquivalentType(declared, initializerType))
+        return true;
+      auto *declaredArray =
+          isSgArrayType(declared->stripType(SgType::STRIP_TYPEDEF_TYPE));
+      auto *initializedArray =
+          isSgArrayType(initializerType->stripType(SgType::STRIP_TYPEDEF_TYPE));
+      return declaredArray != nullptr && initializedArray != nullptr &&
+             declaredArray->get_index() == nullptr &&
+             initializedArray->get_index() != nullptr &&
+             SageInterface::isEquivalentType(declaredArray->get_base_type(),
+                                             initializedArray->get_base_type());
+    };
     const bool hasExactDeclaratorOwnedTypeSpelling =
         declaratorOwner != nullptr && declaratorDeclaration != nullptr &&
         declaratorOwner->get_initializer() == constructorInitializer &&
         declaratorOwner->get_type() != nullptr &&
-        (declaratorOwner->get_type() == initializerType ||
-         SageInterface::isEquivalentType(declaratorOwner->get_type(),
-                                         initializerType)) &&
+        declaratorSpellsInitializerType(declaratorOwner->get_type()) &&
         std::count(declaratorDeclaration->get_variables().begin(),
                    declaratorDeclaration->get_variables().end(),
                    declaratorOwner) == 1 &&
