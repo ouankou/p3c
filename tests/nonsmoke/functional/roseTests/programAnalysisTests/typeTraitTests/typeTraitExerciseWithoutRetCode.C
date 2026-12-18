@@ -26,6 +26,17 @@ private:
       ROSE_ASSERT(operand->get_represented_type() != nullptr);
       return operand->get_represented_type();
     }
+    static bool inTemplatePattern(SgNode *node) {
+      for (; node != nullptr; node = node->get_parent()) {
+        if (isSgTemplateClassDeclaration(node) ||
+            isSgTemplateFunctionDeclaration(node) ||
+            isSgTemplateMemberFunctionDeclaration(node) ||
+            isSgTemplateVariableDeclaration(node) ||
+            isSgTemplateTypedefDeclaration(node))
+          return true;
+      }
+      return false;
+    }
     void CallTypeTraitFunction(SgTypeTraitBuiltinOperator * func) {
         
 #if DEBUG_QUADRATIC_BEHAVIOR
@@ -42,20 +53,20 @@ private:
 #if DEBUG_QUADRATIC_BEHAVIOR
         printf ("In CallTypeTraitFunction: after second cout \n");
 #endif
-        
-        // skip if it is a SgTemplateType
-        // This allows us to process files with templates
-        SgType *t1 = typeOperand(func, 0);
-        SgType *t = t1->stripType(SgType::STRIP_TYPEDEF_TYPE);
-        
-        if (isSgTemplateType(t)){
-            cout<<"skip";
+
+        // A trait in a template pattern is evaluated per instantiation: its
+        // operand can be dependent (a template parameter, or a member of one
+        // such as iterator_traits<It>::value_type), and the SageInterface
+        // traits are defined for concrete types.  Skip it; this allows us to
+        // process files with templates.
+        if (inTemplatePattern(func)) {
+          cout << "skip";
 #if DEBUG_QUADRATIC_BEHAVIOR
             printf ("In CallTypeTraitFunction: output SKIP \n");
 #endif
             return;
         }
-        
+
         map<string, TypeTraitFunctionP> :: iterator it = nameToFpMap.find(str);
         if(it != nameToFpMap.end()){
             // Found a type trait that we understand, let us run analysis on it.
