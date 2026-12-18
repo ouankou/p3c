@@ -9449,9 +9449,10 @@ bool ClangToSageTranslator::VisitExplicitCastExpr(
     cast_defining_tag_decl = definingTagFromTypeLoc(written_type_loc);
 
     if (cast_defining_tag_decl != nullptr) {
-      beginTypedOwnerTagConstruction(cast_defining_tag_decl,
-                                     SageBuilder::topScopeStack(),
-                                     "VisitExplicitCastExpr");
+      beginTypedOwnerTagConstruction(
+          cast_defining_tag_decl,
+          expressionTypeOperandTagScope(cast_defining_tag_decl),
+          "VisitExplicitCastExpr");
     }
   }
   source_type = semantic_cast ? buildSemanticTypeFromQualifiedType(
@@ -10181,9 +10182,10 @@ bool ClangToSageTranslator::VisitCompoundLiteralExpr(
   clang::TagDecl *inline_tag_definition = definingTagFromTypeLoc(type_loc);
   SgDeclarationStatement *inline_tag_sage_definition = nullptr;
   if (inline_tag_definition != nullptr) {
-    beginTypedOwnerTagConstruction(inline_tag_definition,
-                                   SageBuilder::topScopeStack(),
-                                   "VisitCompoundLiteralExpr");
+    beginTypedOwnerTagConstruction(
+        inline_tag_definition,
+        expressionTypeOperandTagScope(inline_tag_definition),
+        "VisitCompoundLiteralExpr");
   }
 
   SgType *source_type = buildExplicitTemplateIdTypeUseFromTypeLoc(
@@ -18349,9 +18351,11 @@ bool ClangToSageTranslator::VisitUnaryExprOrTypeTraitExpr(
     clang::TagDecl *embedded_tag_declaration_in_type_operand =
         definingTagFromTypeLoc(argument_type_loc);
     if (embedded_tag_declaration_in_type_operand != nullptr) {
-      beginTypedOwnerTagConstruction(embedded_tag_declaration_in_type_operand,
-                                     SageBuilder::topScopeStack(),
-                                     "VisitUnaryExprOrTypeTraitExpr");
+      beginTypedOwnerTagConstruction(
+          embedded_tag_declaration_in_type_operand,
+          expressionTypeOperandTagScope(
+              embedded_tag_declaration_in_type_operand),
+          "VisitUnaryExprOrTypeTraitExpr");
     }
     source_elaboration_kind =
         exactTypeLocSourceElaborationKind(argument_type_loc);

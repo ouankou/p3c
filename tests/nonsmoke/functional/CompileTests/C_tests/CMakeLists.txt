@@ -785,6 +785,7 @@ set(C_TESTCODES
   test2022_03.c
   test2022_04.c
   rex_compound_literal_wrapped.c
+  rex_frontend_declarator_expression_tag_scope.c
   testAnsiC.c
   testCvsCpp.c
   test_CplusplusMacro_C.c

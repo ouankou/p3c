@@ -39933,6 +39933,27 @@ ClangToSageTranslator::activeDeclaratorOwnedTagIntroductionScope(
   return result;
 }
 
+SgScopeStatement *ClangToSageTranslator::expressionTypeOperandTagScope(
+    const clang::TagDecl *tag_decl) const {
+  ROSE_ASSERT(tag_decl != nullptr);
+  // An expression in a function declarator is translated in that function's
+  // declarator scope.  Clang moves a tag written in the function's own
+  // prototype into the function (C prototype scope); a tag written elsewhere
+  // in the declarator, such as a return type's array bound, stays in the
+  // scope that encloses the declarator.
+  SgScopeStatement *scope = SageBuilder::topScopeStack();
+  for (auto frame = p_function_parameter_construction_stack.rbegin();
+       frame != p_function_parameter_construction_stack.rend() &&
+       frame->declaration_scope == scope &&
+       tag_decl->getDeclContext() !=
+           static_cast<const clang::DeclContext *>(frame->declaration);
+       ++frame) {
+    scope = frame->enclosing_scope;
+  }
+  ROSE_ASSERT(scope != nullptr);
+  return scope;
+}
+
 void ClangToSageTranslator::beginTypedOwnerTagConstruction(
     clang::TagDecl *tag_decl, SgScopeStatement *semantic_scope,
     const char *context) {
@@ -63738,6 +63759,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       frame.parameter_owner = parameter_owner;
       frame.semantic = semantic;
       frame.explicit_template_id_type_use = explicit_template_id_type_use;
+      frame.enclosing_scope = SageBuilder::topScopeStack();
       ROSE_ASSERT(frame.declaration != nullptr);
       ROSE_ASSERT(frame.parameter_owner != nullptr);
       frames.push_back(frame);
@@ -64461,12 +64483,36 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       if (argument_type->has_source_prototype()) {
         ROSE_ASSERT(argument_type->get_parent() == parameter);
         ROSE_ASSERT(parameter_index < function_decl->getNumParams());
-        clang::TypeSourceInfo *source =
-            function_decl->getParamDecl(parameter_index)->getTypeSourceInfo();
+        const clang::ParmVarDecl *source_parameter =
+            function_decl->getParamDecl(parameter_index);
+        clang::TypeSourceInfo *source = source_parameter->getTypeSourceInfo();
         ROSE_ASSERT(source != nullptr && !source->getTypeLoc().isNull());
+        // Re-spelling the parameter type meets the tags its declarator
+        // introduced, such as an enum in a nested prototype; they remain
+        // owned by the function declarator scope that published them.
+        SourceDeclaratorTagConstructionFrame tag_frame;
+        tag_frame.owner = source_parameter;
+        tag_frame.declaration_scope =
+            isSgDeclarationScope(parameter->get_scope());
+        tag_frame.context = "function-type-syntax-parameter";
+        std::unordered_set<const clang::TagDecl *> written_tags;
+        collectTagIntroductionsFromTypeLoc(source->getTypeLoc(), written_tags);
+        tag_frame.source_declarator_tags.insert(written_tags.begin(),
+                                                written_tags.end());
+        const bool owns_written_tags = !written_tags.empty();
+        if (owns_written_tags) {
+          ROSE_ASSERT(tag_frame.declaration_scope != nullptr);
+          p_source_declarator_tag_construction_stack.push_back(
+              std::move(tag_frame));
+        }
         argument_type = buildTypeFromTypeLocWithSemanticOwner(
             source->getTypeLoc(), parameter->get_scope(),
             "function-type-syntax-parameter");
+        if (owns_written_tags) {
+          ROSE_ASSERT(p_source_declarator_tag_construction_stack.back().owner ==
+                      source_parameter);
+          p_source_declarator_tag_construction_stack.pop_back();
+        }
       }
       arguments->append_argument(argument_type);
       auto *position = arguments->get_argument_qualification_use_sites().back();

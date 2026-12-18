@@ -3832,6 +3832,8 @@ protected:
     bool semantic = false;
     bool explicit_template_id_type_use = false;
     SgDeclarationScope *declaration_scope = nullptr;
+    // The scope current when the declarator's construction began.
+    SgScopeStatement *enclosing_scope = nullptr;
     SgFunctionParameterList *parameter_list = nullptr;
     std::pair<const clang::ParmVarDecl *, SgType *> semantic_parameter_type{};
     clang::QualType semantic_parameter_qual_type;
@@ -4385,6 +4387,10 @@ protected:
                                       const char *context);
   SgScopeStatement *
   activeTypedOwnerTagConstructionScope(const clang::TagDecl *tag_decl) const;
+  // The semantic scope of a tag defined in an expression's type operand
+  // (sizeof, alignof, a cast or a compound literal) at the current point.
+  SgScopeStatement *
+  expressionTypeOperandTagScope(const clang::TagDecl *tag_decl) const;
   SgDeclarationStatement *
   activeTypedOwnerTagDefinition(const clang::TagDecl *tag_decl) const;
   void
