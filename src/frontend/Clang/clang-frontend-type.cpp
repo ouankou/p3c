@@ -1467,6 +1467,7 @@ ClangToSageTranslator::resolveNonrealTemplateDeclarationTarget(
 
   if (auto *parameter =
           llvm::dyn_cast<clang::TemplateTemplateParmDecl>(template_decl)) {
+    parameter = resolveCanonicalTemplateTemplateParameterUse(parameter);
     SgTemplateParameter *surface =
         lookupActiveTemplateParameterSurface(parameter, context);
     if (surface == nullptr) {
@@ -1711,6 +1712,44 @@ ClangToSageTranslator::resolveCanonicalNonTypeTemplateParameterUse(
   ROSE_ASSERT(bound->isParameterPack() == parameter->isParameterPack());
   ROSE_ASSERT(p_compiler_instance->getASTContext().hasSameType(
       bound->getType(), parameter->getType()));
+  return bound;
+}
+
+clang::TemplateTemplateParmDecl *
+ClangToSageTranslator::resolveCanonicalTemplateTemplateParameterUse(
+    clang::TemplateTemplateParmDecl *parameter) {
+  ROSE_ASSERT(parameter != nullptr);
+  if (p_compiler_instance->getASTContext().getCanonicalTemplateTemplateParmDecl(
+          parameter) != parameter) {
+    return parameter;
+  }
+  auto *bound = const_cast<clang::TemplateTemplateParmDecl *>(
+      llvm::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(
+          resolveTemplateParameterFromDeclContext(
+              p_canonical_template_argument_context.value_or(
+                  currentTemplateParameterDeclContext()),
+              parameter->getDepth(), parameter->getIndex(),
+              currentExactTemplateParameters())));
+  ROSE_ASSERT(bound != nullptr &&
+              bound->isParameterPack() == parameter->isParameterPack());
+  return bound;
+}
+
+const clang::TemplateTypeParmDecl *
+ClangToSageTranslator::resolveCanonicalTemplateTypeParameterUse(
+    const clang::TemplateTypeParmType *type,
+    const clang::TemplateTypeParmDecl *written) {
+  ROSE_ASSERT(type != nullptr);
+  if (!p_canonical_template_argument_context.has_value()) {
+    return written;
+  }
+  const auto *bound = llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
+      resolveTemplateParameterFromDeclContext(
+          *p_canonical_template_argument_context, type->getDepth(),
+          type->getIndex(), currentExactTemplateParameters()));
+  ROSE_ASSERT(bound != nullptr &&
+              (written == nullptr ||
+               bound->isParameterPack() == written->isParameterPack()));
   return bound;
 }
 
@@ -2871,7 +2910,9 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
           type_loc.getAs<clang::TemplateTypeParmTypeLoc>()) {
     const clang::TemplateTypeParmType *parameter_type =
         parameter_loc.getTypePtr();
-    const clang::TemplateTypeParmDecl *parameter_decl = parameter_loc.getDecl();
+    const clang::TemplateTypeParmDecl *parameter_decl =
+        resolveCanonicalTemplateTypeParameterUse(parameter_type,
+                                                 parameter_loc.getDecl());
     std::string name;
     SgTemplateParameter *sage_parameter = nullptr;
     if (parameter_decl != nullptr) {
@@ -6263,6 +6304,15 @@ bool ClangToSageTranslator::VisitDecltypeType(
       failExactTypeTranslation("dependent-decltype-expression", decltype_type);
     SemanticExpressionConstruction semantic_expression(
         p_semantic_expression_subtree_depth, "semantic-decltype-expression");
+    // Clang interns a dependent decltype across templates: the canonical
+    // type's expression is the first template's.  Resolve its parameter
+    // coordinates in this use's typed owner.
+    llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
+        canonical_context(p_canonical_template_argument_context,
+                          decltype_type->isCanonicalUnqualified()
+                              ? std::optional<const clang::DeclContext *>(
+                                    currentTemplateParameterDeclContext())
+                              : p_canonical_template_argument_context);
     SgExpression *expr =
         isSgExpression(Traverse(const_cast<clang::Expr *>(underlying_expr)));
     if (expr == nullptr)
@@ -9204,6 +9254,7 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
             }
           } else {
             size_t active_detached_surface_count = 0;
+            SgDeclarationScope *header_construction_scope = nullptr;
             for (const TemplateParameterSurfaceFrame &frame :
                  p_template_parameter_surface_stack) {
               if (frame.owner == nullptr && frame.sage_parameters != nullptr &&
@@ -9212,35 +9263,43 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
                             template_parameter_surface) !=
                       frame.sage_parameters->end()) {
                 ++active_detached_surface_count;
+                header_construction_scope = frame.construction_scope;
               }
             }
+            // A source header prepared for an alias template places its
+            // parameter identities in the alias's declaration scope, where the
+            // alias type is built; a detached header leaves them unscoped.
+            SgScopeStatement *identity_scope =
+                template_parameter_identity->get_scope();
             if (active_detached_surface_count != 1 ||
                 template_parameter_surface == nullptr ||
                 template_parameter_surface->get_parent() != nullptr ||
-                template_parameter_identity->get_scope() != nullptr ||
-                scope == nullptr) {
-              fprintf(
-                  stderr,
-                  "REX_FRONTEND_INVARIANT[template-template-qualifier-"
-                  "construction-scope]: parameter=%p identity=%p has "
-                  "active-detached-count=%zu parent=%p identity-scope=%p "
-                  "type-use-scope=%p\n",
-                  static_cast<void *>(template_parameter_surface),
-                  static_cast<void *>(template_parameter_identity),
-                  active_detached_surface_count,
-                  template_parameter_surface != nullptr
-                      ? static_cast<void *>(
-                            template_parameter_surface->get_parent())
-                      : nullptr,
-                  static_cast<void *>(template_parameter_identity->get_scope()),
-                  static_cast<void *>(scope));
+                scope == nullptr ||
+                (identity_scope != nullptr &&
+                 (identity_scope != header_construction_scope ||
+                  scope != header_construction_scope))) {
+              fprintf(stderr,
+                      "REX_FRONTEND_INVARIANT[template-template-qualifier-"
+                      "construction-scope]: parameter=%p identity=%p has "
+                      "active-detached-count=%zu parent=%p identity-scope=%p "
+                      "type-use-scope=%p\n",
+                      static_cast<void *>(template_parameter_surface),
+                      static_cast<void *>(template_parameter_identity),
+                      active_detached_surface_count,
+                      template_parameter_surface != nullptr
+                          ? static_cast<void *>(
+                                template_parameter_surface->get_parent())
+                          : nullptr,
+                      static_cast<void *>(identity_scope),
+                      static_cast<void *>(scope));
               ROSE_ABORT();
             }
             // A detached template header is a bounded construction input for a
-            // function builder.  Its exact type-use scope is the scope passed
-            // by that producer; the templateDeclaration edge above retains the
-            // parameter identity until the builder adopts the same parameter
-            // node.  No name or ownership is reconstructed afterward.
+            // function or alias builder.  Its exact type-use scope is the scope
+            // passed by that producer; the templateDeclaration edge above
+            // retains the parameter identity until the builder adopts the same
+            // parameter node.  No name or ownership is reconstructed
+            // afterward.
             template_scope = scope;
           }
         } else if (!prefer_current_scope && template_decl != nullptr) {
@@ -9525,17 +9584,8 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
       }
       return decl_scope;
     };
-    const clang::TemplateTypeParmDecl *parameter = ttp->getDecl();
-    if (p_canonical_template_argument_context.has_value()) {
-      const auto *bound = llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
-          resolveTemplateParameterFromDeclContext(
-              *p_canonical_template_argument_context, ttp->getDepth(),
-              ttp->getIndex(), currentExactTemplateParameters()));
-      ROSE_ASSERT(bound != nullptr &&
-                  (parameter == nullptr ||
-                   bound->isParameterPack() == parameter->isParameterPack()));
-      parameter = bound;
-    }
+    const clang::TemplateTypeParmDecl *parameter =
+        resolveCanonicalTemplateTypeParameterUse(ttp, ttp->getDecl());
     if (parameter != nullptr) {
       if (const clang::TemplateTypeParmDecl *surface =
               resolveActiveTemplateTypeParameterSourceCounterpart(
@@ -10881,19 +10931,8 @@ bool ClangToSageTranslator::VisitTemplateSpecializationType(
 bool ClangToSageTranslator::VisitTemplateTypeParmType(
     clang::TemplateTypeParmType *template_type_parm_type, SgNode **node) {
   const clang::TemplateTypeParmDecl *param_decl =
-      template_type_parm_type->getDecl();
-  if (p_canonical_template_argument_context.has_value()) {
-    const auto *bound = llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
-        resolveTemplateParameterFromDeclContext(
-            *p_canonical_template_argument_context,
-            template_type_parm_type->getDepth(),
-            template_type_parm_type->getIndex(),
-            currentExactTemplateParameters()));
-    ASSERT_not_null(bound);
-    ROSE_ASSERT(param_decl == nullptr ||
-                bound->isParameterPack() == param_decl->isParameterPack());
-    param_decl = bound;
-  }
+      resolveCanonicalTemplateTypeParameterUse(
+          template_type_parm_type, template_type_parm_type->getDecl());
 
   const clang::DeclContext *active_context =
       p_template_parameter_decl_context_stack.empty()
