@@ -337,19 +337,26 @@ int main(int argc, char *argv[]) {
   ROSE_ASSERT(saw_field);
   ROSE_ASSERT(saw_converted_field);
 
-  bool saw_nested_syntax_expression_list = false;
+  // An expression list is a syntax container with no standalone value type;
+  // only its child expressions may be queried for one by the unparser.  The
+  // braces of a dependent construction such as the variable-template
+  // initializer `U{3}` delimit the construction itself, so its element is a
+  // direct constructor argument and no expression list nests another.
+  bool saw_dependent_braced_construction = false;
   for (SgNode *node : NodeQuery::querySubTree(project, V_SgExprListExp)) {
     SgExprListExp *expression_list = isSgExprListExp(node);
     ROSE_ASSERT(expression_list != nullptr);
     ROSE_ASSERT(!expression_list->has_semantic_value_type());
-    if (isSgExprListExp(expression_list->get_parent()) != nullptr) {
-      saw_nested_syntax_expression_list = true;
+    ROSE_ASSERT(isSgExprListExp(expression_list->get_parent()) == nullptr);
+    const SgExpressionPtrList &arguments = expression_list->get_expressions();
+    SgIntVal *argument =
+        arguments.size() == 1 ? isSgIntVal(arguments.front()) : nullptr;
+    if (isSgConstructorInitializer(expression_list->get_parent()) != nullptr &&
+        argument != nullptr && argument->get_value() == 3) {
+      saw_dependent_braced_construction = true;
     }
   }
-  // The constructor syntax for a variable-template initializer contains a
-  // nested expression-list container.  It has no standalone value type; only
-  // its semantic child expressions may be queried for one by the unparser.
-  ROSE_ASSERT(saw_nested_syntax_expression_list);
+  ROSE_ASSERT(saw_dependent_braced_construction);
 
   SgTemplateClassDeclaration *holder_definition = nullptr;
   for (SgNode *node : tmpl_classes) {
