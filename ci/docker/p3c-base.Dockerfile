@@ -1,7 +1,7 @@
 ARG BASE_IMAGE=debian:sid
 FROM ${BASE_IMAGE}
 
-LABEL org.opencontainers.image.source="https://github.com/ouankou/rex"
+LABEL org.opencontainers.image.source="https://github.com/ouankou/p3c"
 
 ENV LLVM_VERSION=23
 ENV DEBIAN_FRONTEND=noninteractive

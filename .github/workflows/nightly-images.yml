@@ -1,4 +1,4 @@
-name: Nightly REX Images
+name: Nightly Images
 
 on:
   schedule:
@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: nightly-rex-images-${{ github.ref }}
+  group: nightly-images-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/rex
-  LOCAL_IMAGE_REPO: rex-local
+  IMAGE_REPO: ghcr.io/${{ github.repository }}
+  LOCAL_IMAGE_REPO: p3c-local
   # Empty selects all available cores inside the build container.
-  REX_IMAGE_BUILD_JOBS: ""
+  P3C_IMAGE_BUILD_JOBS: ""
 
 jobs:
   base:
@@ -109,7 +109,7 @@ jobs:
         with:
           builder: ${{ env.ACT && 'default' || '' }}
           context: .
-          file: ci/docker/rex-nightly.Dockerfile
+          file: ci/docker/p3c-nightly.Dockerfile
           platforms: linux/${{ matrix.arch }}
           target: test
           pull: ${{ !env.ACT }}
@@ -120,14 +120,14 @@ jobs:
           tags: ${{ env.ACT && format('{0}:dev-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:dev-{1}-{2}', env.IMAGE_REPO, github.sha, matrix.arch) }}
           build-args: |
             BASE_IMAGE=${{ env.ACT && format('{0}:base-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:base-{1}', env.IMAGE_REPO, needs.base.outputs.definition) }}
-            REX_BUILD_NUM_JOBS=${{ env.REX_IMAGE_BUILD_JOBS }}
+            P3C_BUILD_NUM_JOBS=${{ env.P3C_IMAGE_BUILD_JOBS }}
 
       - name: Build runtime image
         uses: docker/build-push-action@v7
         with:
           builder: ${{ env.ACT && 'default' || '' }}
           context: .
-          file: ci/docker/rex-nightly.Dockerfile
+          file: ci/docker/p3c-nightly.Dockerfile
           platforms: linux/${{ matrix.arch }}
           target: runtime
           pull: ${{ !env.ACT }}
@@ -138,7 +138,7 @@ jobs:
           tags: ${{ env.ACT && format('{0}:runtime-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:runtime-{1}-{2}', env.IMAGE_REPO, github.sha, matrix.arch) }}
           build-args: |
             BASE_IMAGE=${{ env.ACT && format('{0}:base-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:base-{1}', env.IMAGE_REPO, needs.base.outputs.definition) }}
-            REX_BUILD_NUM_JOBS=${{ env.REX_IMAGE_BUILD_JOBS }}
+            P3C_BUILD_NUM_JOBS=${{ env.P3C_IMAGE_BUILD_JOBS }}
 
   publish:
     name: Publish multi-architecture manifests

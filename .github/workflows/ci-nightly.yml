@@ -9,8 +9,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/rex
-  LOCAL_IMAGE_REPO: rex-local
+  IMAGE_REPO: ghcr.io/${{ github.repository }}
+  LOCAL_IMAGE_REPO: p3c-local
 
 jobs:
   test:
@@ -30,6 +30,16 @@ jobs:
         with:
           platforms: ${{ matrix.arch }}
 
+      # Pull with the workflow token, as the image build and publish jobs do,
+      # so the tests do not depend on the package being public.
+      - name: Log in to GHCR
+        if: ${{ !env.ACT }}
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run tests
         env:
           ARCH: ${{ matrix.arch }}
@@ -42,15 +52,15 @@ jobs:
               test_jobs=(--jobs "$ACT_CTEST_JOBS")
             fi
             docker run --rm --platform="linux/$ARCH" "$IMAGE" \
-              python3 /opt/rex/src/scripts/run_ctest_name_set.py \
-              --test-dir /opt/rex/src/build "${test_jobs[@]}" "$@"
+              python3 /opt/p3c/src/scripts/run_ctest_name_set.py \
+              --test-dir /opt/p3c/src/build "${test_jobs[@]}" "$@"
           }
           if [[ "$ARCH" == amd64 || ( "$ARCH" == arm64 && -z "${ACT:-}" ) ]]; then
             run_tests \
-              --manifest /opt/rex/src/tests/fragile/unparser_hardening_full.txt \
+              --manifest /opt/p3c/src/tests/fragile/unparser_hardening_full.txt \
               --include-regex "$main_tests|OpenACC|openacc|^tokenStreamMapping_test2012_173_c$|^(C|copyAST|MERGEASTTEST|SOURCEPOSITIONTEST|test(Static|Virtual|Interprocedural)CFG|ASTJSON|NAMEQUALIFICATIONTEST|HIDDENTYPETEST|rosetta|unparse)"
           else
             run_tests \
-              --manifest /opt/rex/src/tests/fragile/rex_nightly_cross_architecture.txt \
+              --manifest /opt/p3c/src/tests/fragile/rex_nightly_cross_architecture.txt \
               --include-regex '^rex_|astInterface|OMPTEST_'
           fi
