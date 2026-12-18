@@ -24070,13 +24070,13 @@ bool ClangToSageTranslator::localDeclarationMatchesCurrentConstruction(
   }
 
   // Type and expression references are consumers rather than source
-  // producers.  Clang has already resolved the exact declaration identity;
-  // the contextual cache must distinguish concrete function-body
-  // transactions, not reimplement C++ qualified-name visibility.  In
-  // particular, a use in the enclosing block can name a typedef member of a
-  // local class (`X::T`) even though neither Sage scope is an ancestor of the
-  // other.  Require both endpoints to belong to this exact active function.
-  return enclosingSageFunctionScope(construction_locus) == active_function;
+  // producers.  Clang has already resolved the exact declaration identity,
+  // and the declaration belongs to the active function-body transaction
+  // checked above; the cache must not reimplement C++ visibility.  A consumer
+  // can be anywhere: a use in the enclosing block can name a typedef member
+  // of a local class (`X::T`), and a class template instantiated outside the
+  // function can take a local class or closure type as an argument or base.
+  return true;
 }
 
 SgDeclarationStatement *
