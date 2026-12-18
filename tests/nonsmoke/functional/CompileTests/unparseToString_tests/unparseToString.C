@@ -52,14 +52,31 @@ SgFunctionDeclaration *unnamedReferenceOwner(SgVarRefExp *reference) {
     return nullptr;
   if (auto *variable = isSgVariableDeclaration(name->get_parent())) {
     auto *scope = isSgClassDefinition(variable->get_scope());
-    auto *record =
-        isSgClassDeclaration(variable->get_baseTypeDefiningDeclaration());
+    auto *type = isSgClassType(name->get_type());
+    auto *record = type != nullptr
+                       ? isSgClassDeclaration(
+                             type->get_declaration()->get_definingDeclaration())
+                       : nullptr;
     auto *function = isSgMemberFunctionDeclaration(
         SageInterface::getEnclosingFunctionDeclaration(reference));
     ROSE_ASSERT(scope != nullptr && record != nullptr && function != nullptr);
-    ROSE_ASSERT(record->get_isUnNamed() && record->get_parent() == variable &&
+    ROSE_ASSERT(record->get_isUnNamed() &&
                 record->get_definingDeclaration() == record &&
                 name->get_type() == record->get_type());
+    // A written anonymous member owns its record's definition.  The member
+    // and record of an instantiated class are semantic: both are auxiliary
+    // declarations of that class.
+    if (auto *auxiliary = isSgAuxiliaryDeclarationList(record->get_parent())) {
+      ROSE_ASSERT(variable->get_baseTypeDefiningDeclaration() == nullptr &&
+                  variable->get_parent() == auxiliary &&
+                  auxiliary->get_parent() == scope &&
+                  record->get_scope() == scope &&
+                  variable->get_file_info()->isCompilerGenerated() &&
+                  record->get_file_info()->isCompilerGenerated());
+    } else {
+      ROSE_ASSERT(variable->get_baseTypeDefiningDeclaration() == record &&
+                  record->get_parent() == variable);
+    }
     ROSE_ASSERT(variable->get_variables().size() == 1 &&
                 variable->get_variables().front() == name &&
                 name->get_declptr() == variable && name->get_scope() == scope &&
