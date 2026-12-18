@@ -143,6 +143,9 @@ jobs:
   publish:
     name: Publish multi-architecture manifests
     needs: build
+    # A published base skips build-base. GitHub skips every job downstream of
+    # a skipped job unless the job states its own condition.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-26.04
     permissions:
       packages: write
@@ -181,6 +184,7 @@ jobs:
   test:
     name: Test published images
     needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     uses: ./.github/workflows/ci-nightly.yml
     permissions:
       packages: read
