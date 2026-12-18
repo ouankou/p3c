@@ -4949,10 +4949,18 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
 
   requireDeclarationSemanticScope(funcdecl_stmt);
   const bool is_deduction_guide = funcdecl_stmt->get_is_deduction_guide();
+  // A defaulted or deleted function, such as a defaulted friend comparison,
+  // is written `= default` or `= delete`; a defaulted definition's body is
+  // semantic, as for member functions.
+  const SgFunctionModifier &function_modifier =
+      funcdecl_stmt->get_functionModifier();
+  const bool is_defaulted_or_deleted =
+      function_modifier.isMarkedDefault() || function_modifier.isMarkedDelete();
 
   if ((funcdecl_stmt->isForward() == false) &&
       (funcdecl_stmt->get_definition() != NULL) &&
-      (headerInfo.SkipFunctionDefinition() == false)) {
+      (headerInfo.SkipFunctionDefinition() == false) &&
+      !is_defaulted_or_deleted) {
     unparseStatement(funcdecl_stmt->get_definition(), headerInfo);
   } else {
     ninfo.set_SkipClassDefinition();
@@ -5048,8 +5056,15 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
 
     unparseTrailingRequiresClauseIfPresent(this, funcdecl_stmt, info);
 
+    if (function_modifier.isMarkedDefault()) {
+      curprint(" = default");
+    } else if (function_modifier.isMarkedDelete()) {
+      curprint(" = delete");
+    }
+
     const bool is_function_try_block =
         info.SkipFunctionDefinition() && !funcdecl_stmt->isForward() &&
+        !is_defaulted_or_deleted &&
         getFunctionTryStmt(funcdecl_stmt->get_definition()) != NULL;
     if (is_function_try_block) {
       curprint(" try");
@@ -5062,6 +5077,8 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
       if (!ninfo.SkipSemiColon()) {
         curprint(";");
       }
+    } else if (is_defaulted_or_deleted) {
+      curprint(";");
     }
   }
 
