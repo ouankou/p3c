@@ -28418,11 +28418,14 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
   // detached construction prefix is not yet an output surface and must never
   // trigger validation intended for the completed declaration.
   for (size_t index = 0; index < completed_clang_members.size(); ++index) {
-    clang::VarDecl *clang_variable =
-        llvm::dyn_cast_or_null<clang::VarDecl>(completed_clang_members[index]);
+    clang::DeclaratorDecl *clang_variable =
+        llvm::dyn_cast_or_null<clang::DeclaratorDecl>(
+            completed_clang_members[index]);
     SgVariableDeclaration *sage_variable =
         isSgVariableDeclaration(published_members[index]);
-    if (clang_variable == nullptr || sage_variable == nullptr) {
+    if (!llvm::isa_and_nonnull<clang::VarDecl, clang::FieldDecl>(
+            clang_variable) ||
+        sage_variable == nullptr) {
       continue;
     }
     clang::TypeSourceInfo *type_info = clang_variable->getTypeSourceInfo();
@@ -28442,7 +28445,8 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
                                          : clang_variable->getNameAsString();
     queueWrittenTypedefDependenciesForOutputSurface(
         type_info->getTypeLoc(), initialized_name->get_type(), sage_variable,
-        "variable", surface_name);
+        llvm::isa<clang::FieldDecl>(clang_variable) ? "field" : "variable",
+        surface_name);
   }
   return group;
 }
@@ -54062,9 +54066,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
     SageBuilder::pushScopeStack(field_scope);
     pushed_field_scope_for_type = true;
   }
-  std::vector<WrittenTypedefDependency> written_typedef_dependencies;
-  std::set<std::pair<const clang::TypedefNameDecl *, unsigned int>>
-      seen_written_typedef_dependencies;
+  clang::TypeLoc written_field_type_loc;
   // Establish the field's typed owner before TypeLoc classifies nested tags.
   SgVariableDeclaration *var_decl = new SgVariableDeclaration();
   var_decl->set_isAssociatedWithDeclarationList(true);
@@ -54217,9 +54219,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
               name.getString().c_str());
       ROSE_ABORT();
     }
-    collectWrittenTypedefDependenciesFromTypeLoc(
-        field_type_loc, written_typedef_dependencies,
-        seen_written_typedef_dependencies);
+    written_field_type_loc = field_type_loc;
     SgType *shared_group_type = nullptr;
     if (source_group_owner != nullptr &&
         !source_group_owner->get_declarations().empty()) {
@@ -54373,214 +54373,6 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
     SageBuilder::popScopeStack();
   }
 
-  auto sage_type_references_exact_typedef =
-      [&](SgTypedefDeclaration *typedef_declaration) -> bool {
-    if (typedef_declaration == nullptr ||
-        typedef_declaration->get_type() == nullptr) {
-      return false;
-    }
-    bool found = false;
-    std::unordered_set<SgType *> seen;
-    std::function<void(SgType *)> visit = [&](SgType *current) {
-      if (current == nullptr || !seen.insert(current).second) {
-        return;
-      }
-      if (SgTypedefType *typedef_type = isSgTypedefType(current)) {
-        if (typedef_type == typedef_declaration->get_type() &&
-            typedef_type->get_declaration() == typedef_declaration) {
-          found = true;
-        }
-      }
-      if (SgNonrealType *nonreal_type = isSgNonrealType(current)) {
-        SgNonrealDecl *nonreal_declaration =
-            isSgNonrealDecl(nonreal_type->get_declaration());
-        SgDeclarationStatement *written_target =
-            nonreal_declaration != nullptr
-                ? nonreal_declaration->get_templateDeclaration()
-                : nullptr;
-        if (written_target == typedef_declaration) {
-          found = true;
-        }
-      }
-      if (SgFunctionType *function_type = isSgFunctionType(current)) {
-        SgFunctionParameterTypeList *parameter_types =
-            function_type->get_argument_list();
-        if (parameter_types == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[field-typedef-dependency]: "
-                  "field=%s Sage function type has no exact parameter-type "
-                  "list\n",
-                  name.getString().c_str());
-          ROSE_ABORT();
-        }
-        for (SgType *parameter_type : parameter_types->get_arguments()) {
-          visit(parameter_type);
-        }
-      }
-      for (const auto &successor : current->returnDataMemberPointers()) {
-        if (SgType *child = isSgType(successor.first)) {
-          visit(child);
-        }
-      }
-    };
-    visit(type);
-    return found;
-  };
-
-  for (const WrittenTypedefDependency &dependency :
-       written_typedef_dependencies) {
-    clang::TypedefNameDecl *clang_typedef = dependency.declaration;
-    clang::DeclContext *typedef_context =
-        clang_typedef != nullptr ? clang_typedef->getDeclContext() : nullptr;
-    while (typedef_context != nullptr &&
-           (llvm::isa<clang::LinkageSpecDecl>(typedef_context) ||
-            llvm::isa<clang::ExportDecl>(typedef_context))) {
-      typedef_context = typedef_context->getParent();
-    }
-    if (clang_typedef == nullptr || typedef_context == nullptr ||
-        !typedef_context->isFileContext() || clang_typedef->isImplicit() ||
-        !clangDeclHasNonBuiltinSourceLocation(p_compiler_instance,
-                                              clang_typedef)) {
-      continue;
-    }
-
-    SgTypedefDeclaration *sage_typedef = isSgTypedefDeclaration(
-        lookupExactSgDeclarationForClangDecl(clang_typedef,
-                                             /*allow_on_demand=*/false));
-    if (sage_typedef == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "written typedef=%s has no exact translated Sage declaration\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    SgAuxiliaryDeclarationList *auxiliary =
-        isSgAuxiliaryDeclarationList(sage_typedef->get_parent());
-    if (auxiliary == nullptr) {
-      if (SgScopeStatement *lexical_scope =
-              isSgScopeStatement(sage_typedef->get_parent())) {
-        if (!is_decl_attached_to_scope_child_list(
-                p_decl_attachment_session, lexical_scope, sage_typedef)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[field-typedef-dependency]: "
-                  "field=%s typedef=%s has a scope parent without one exact "
-                  "lexical edge\n",
-                  name.getString().c_str(),
-                  clang_typedef->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        const ClangOrderedDeclarationProvenance provenance =
-            requireClangOrderedDeclarationProvenanceForFrontend(
-                sage_typedef,
-                "VisitFieldDecl:existing-lexical-typedef-dependency");
-        const unsigned int use_order = requireExpandedTokenSourceOrder(
-            dependency.use_location,
-            "VisitFieldDecl:existing-typedef-dependency-use");
-        if (provenance.source_order >= use_order) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[field-typedef-dependency]: "
-                  "field=%s existing typedef=%s order=%u does not precede "
-                  "exact use order=%u\n",
-                  name.getString().c_str(),
-                  clang_typedef->getQualifiedNameAsString().c_str(),
-                  provenance.source_order, use_order);
-          ROSE_ABORT();
-        }
-        continue;
-      }
-      if (SgDeclarationGroupStatement *source_group =
-              isSgDeclarationGroupStatement(sage_typedef->get_parent())) {
-        source_group->validate();
-        const ClangOrderedDeclarationProvenance group_provenance =
-            requireClangOrderedDeclarationProvenanceForFrontend(
-                source_group,
-                "VisitFieldDecl:existing-group-typedef-dependency");
-        const unsigned int use_order = requireExpandedTokenSourceOrder(
-            dependency.use_location,
-            "VisitFieldDecl:existing-group-typedef-dependency-use");
-        if (std::count(source_group->get_declarations().begin(),
-                       source_group->get_declarations().end(),
-                       sage_typedef) != 1 ||
-            group_provenance.kind !=
-                ClangOrderedDeclarationProvenance::Kind::e_source_lexical ||
-            group_provenance.source_order >= use_order) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[field-typedef-dependency]: "
-                  "field=%s typedef=%s has malformed or late exact source "
-                  "declaration-group ownership\n",
-                  name.getString().c_str(),
-                  clang_typedef->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        continue;
-      }
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "typedef=%s has unrecognized non-auxiliary owner=%p/%s\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str(),
-              static_cast<void *>(sage_typedef->get_parent()),
-              sage_typedef->get_parent() != nullptr
-                  ? sage_typedef->get_parent()->class_name().c_str()
-                  : "<null>");
-      ROSE_ABORT();
-    }
-    if (!declaration_has_exact_auxiliary_ownership(sage_typedef)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "typedef=%s has malformed auxiliary ownership\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    if (!semantic_auxiliary_field &&
-        !sage_type_references_exact_typedef(sage_typedef)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "TypeLoc typedef=%s is not the exact declaration referenced by "
-              "the Sage field type graph\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    SgScopeStatement *semantic_scope = sage_typedef->get_scope();
-    SgScopeStatement *resolved_scope =
-        normalizeNamespaceScope(resolveScopeFromDeclContext(typedef_context));
-    if (semantic_scope == nullptr || resolved_scope == nullptr ||
-        !scopeMatchesForDeclarationReuse(semantic_scope, resolved_scope)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "typedef=%s Sage semantic scope=%p/%s disagrees with Clang "
-              "scope=%p/%s\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str(),
-              static_cast<void *>(semantic_scope),
-              semantic_scope != nullptr ? semantic_scope->class_name().c_str()
-                                        : "<null>",
-              static_cast<void *>(resolved_scope),
-              resolved_scope != nullptr ? resolved_scope->class_name().c_str()
-                                        : "<null>");
-      ROSE_ABORT();
-    }
-
-    validate_exact_semantic_auxiliary_builder_result(
-        sage_typedef, "VisitFieldDecl:semantic-typedef-dependency");
-    if (sage_typedef->get_translation_unit_source_order().has_value()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[field-typedef-dependency]: field=%s "
-              "semantic typedef=%s acquired a lexical source order\n",
-              name.getString().c_str(),
-              clang_typedef->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    // A suppressed header typedef stays an exact semantic dependency.  Field
-    // translation must not relocate it into the owning record or file scope to
-    // manufacture an output declaration.
-  }
 
   if (SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[field-type]: field '" << name
@@ -55094,12 +54886,24 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
   }
 
   *node = var_decl;
+  bool visit_ok;
   if (source_less_semantic_field || semantic_auxiliary_field) {
     FinalizedDeclarationProvenanceGuard finalized_provenance_guard(
         p_declarations_with_finalized_provenance, var_decl);
-    return VisitDeclaratorDecl(field_decl, node);
+    visit_ok = VisitDeclaratorDecl(field_decl, node);
+  } else {
+    visit_ok = VisitDeclaratorDecl(field_decl, node);
   }
-  return VisitDeclaratorDecl(field_decl, node);
+  // Translation-unit completion validates the written typedef uses against
+  // the field's final output owner, as for a variable.  A declaration-group
+  // member is queued when its group completes.
+  if (visit_ok && source_group_owner == nullptr &&
+      !written_field_type_loc.isNull()) {
+    queueWrittenTypedefDependenciesForOutputSurface(
+        written_field_type_loc, field_name->get_type(), var_decl, "field",
+        name.getString().empty() ? "<anonymous-field>" : name.getString());
+  }
+  return visit_ok;
 }
 void ClangToSageTranslator::attachSymbolToExactScope(SgSymbol *symbol,
                                                      SgScopeStatement *scope) {
