@@ -1,6 +1,6 @@
-# REX Memory Tooling (Sanitizers, Valgrind, Memcheck)
+# p3c Memory Tooling (Sanitizers, Valgrind, Memcheck)
 
-This document is the single source of guidance for using sanitizers and Valgrind memcheck in REX. It covers how to configure, run, and interpret results, plus what to keep in mind when developing or triaging memory issues.
+This document is the single source of guidance for using sanitizers and Valgrind memcheck in p3c. It covers how to configure, run, and interpret results, plus what to keep in mind when developing or triaging memory issues.
 
 ## When to use which tool
 
@@ -73,34 +73,34 @@ Use `ctest -N -R "<regex>"` to list tests before running memcheck.
 For the whole-codebase audit, the external-issue policy and evidence register are
 in [audit issue #885](https://github.com/ouankou/rex/issues/885) and its attached
 `external-exceptions.md` register.
-Use stock LLVM 23 by default. First correct REX integration through supported
+Use stock LLVM 23 by default. First correct p3c integration through supported
 APIs and ownership. Narrow external-report suppressions require origin and
 correctness evidence, an inline register reference, and explicit recheck/removal
 conditions. Neither external ownership nor an existing suppression justifies
-hiding a REX defect or a correctness-affecting issue. Dependency forks are not
+hiding a p3c defect or a correctness-affecting issue. Dependency forks are not
 required. Full audit validation runs all eligible tests, beyond the scheduled
 memory CI selections below.
 
 Some toolchain/runtime components allocate process-lifetime memory that LSan
-cannot attribute cleanly. To keep sanitizer runs actionable, REX ships
+cannot attribute cleanly. To keep sanitizer runs actionable, p3c ships
 `scripts/rex-suppressions-for-lsan`. Weekly sanitizer CI exports this via
 `LSAN_OPTIONS`. If you run tests manually, set:
 `LSAN_OPTIONS=suppressions=<path-to>/scripts/rex-suppressions-for-lsan`.
 
 Weekly sanitizer CI scales both timeout layers by four. The
-`ROSE_TEST_TIMEOUT_SCALE` environment variable controls REX's shell and Perl
+`ROSE_TEST_TIMEOUT_SCALE` environment variable controls p3c's shell and Perl
 test harnesses, while CTest's explicit 6,000-second limit covers direct test
 executables that never enter those harnesses. Both boundaries remain hard
 errors; the larger limit changes neither the selected tests nor their failure
 handling.
 
 The weekly complete Debug suite applies the same policy with a twofold scale:
-1,800 seconds for REX harness commands and a 3,000-second CTest limit for
+1,800 seconds for p3c harness commands and a 3,000-second CTest limit for
 direct executables. This retains a finite failure boundary for every test while
 covering the measured 14-minute outliner cases without depending on a
 single-digit percentage timing margin.
 
-## How memcheck works in REX
+## How memcheck works in p3c
 
 When configured with Valgrind, CTest uses the build’s memcheck settings:
 - `CTEST_MEMORYCHECK_COMMAND` uses the configured wrapper to launch Valgrind.
@@ -160,12 +160,12 @@ matrices from multiplying host concurrency once per container.
 
 Full libstdc++ map and regex integration specimens remain in regular,
 sanitizer, and local full CTest, but an exact, reviewed set of their individual
-REX-tool variants is excluded from scheduled Memcheck.  The regex variants
+p3c-tool variants is excluded from scheduled Memcheck.  The regex variants
 crossed the five-and-a-half-hour per-test boundary.  The map variants each
 spent multiple hours in the same frontend traversal, and the containing
 ACT shard exceeded GitHub's six-hour job boundary before completing.  Each
 such boundary has a bounded replacement
-using the same REX executable and AST operation: the lazy-system-header fixture
+using the same p3c executable and AST operation: the lazy-system-header fixture
 is a real Clang system header, the normalization fixtures exercise both
 transformation drivers, and the nested template-argument frontend fixture
 avoids unrelated standard-library input.
@@ -188,11 +188,11 @@ regular, sanitizer, and local full CTest.
 CTest also contains compiler-only contract fixtures whose primary command is
 the exact C or C++ compiler selected at configure time. The memcheck
 wrapper recognizes only those canonical compiler paths and executes them
-without Valgrind because no REX process exists in those tests. Compiler child
+without Valgrind because no p3c process exists in those tests. Compiler child
 processes and test-harness utilities are excluded through the child-trace list.
 All other primary commands remain instrumented. Do not add a program to either
 boundary merely to make a report disappear: first prove that the process is
-external to REX, and keep the boundary tied to the configured tool or an exact
+external to p3c, and keep the boundary tied to the configured tool or an exact
 harness utility.
 
 Executable-script tests are also kept inside the instrumentation boundary.
@@ -202,7 +202,7 @@ This preserves Linux shebang semantics while avoiding multicall dispatch based
 on Valgrind's synthetic primary-process name. An `env` shebang must name one
 interpreter without options or assignments; malformed or ambiguous shebangs
 are hard errors rather than uninstrumented fallbacks. With child tracing
-enabled, both the interpreter and every REX process launched by the script are
+enabled, both the interpreter and every p3c process launched by the script are
 checked.
 
 Nested executable scripts cross the same boundary after the primary process
@@ -250,7 +250,7 @@ If “still reachable” comes from ROSE-owned structures, treat it as a real is
 4. Fix ROSE leaks at the root cause (prefer CFE fixes when the bug originates there).
 5. Only add narrow suppressions for independently reproduced third-party or
    process-lifetime allocations outside ROSE. Anchor them to exact third-party
-   frames and the REX integration boundary.
+   frames and the p3c integration boundary.
 6. Keep all Valgrind suppressions in `scripts/rex-suppressions-for-valgrind` and require root-cause justification for each entry.
 
 ## Development guidelines for memory correctness

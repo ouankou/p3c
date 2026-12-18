@@ -3,7 +3,7 @@
 Preferred build:
 
 ```bash
-./build-rex.sh $HOME/rex-install Release
+./build-rex.sh $HOME/p3c-install Release
 ```
 
 Manual CMake workflow:
@@ -12,7 +12,7 @@ Manual CMake workflow:
 mkdir -p build
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=$HOME/rex-install
+  -DCMAKE_INSTALL_PREFIX=$HOME/p3c-install
 cmake --build build -j"$(nproc)"
 cmake --install build
 ```

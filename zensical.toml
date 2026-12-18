@@ -1,6 +1,6 @@
 [project]
-site_name = "REX Documentation"
-site_description = "Compiler source, build notes and API reference for REX."
+site_name = "p3c Documentation"
+site_description = "Compiler source, build notes and API reference for p3c."
 site_url = "https://p3c.ouankou.com/docs/"
 docs_dir = "docs"
 site_dir = "_site"
@@ -29,7 +29,7 @@ nav = [
     { "Using Namespace Directives" = "reference/sections/using-namespace-directives.md" },
   ] },
   { "Developer guides" = [
-    { "Build REX" = "build.md" },
+    { "Build p3c" = "build.md" },
     { "Build documentation" = "documentation.md" },
     { "Clang OpenMP" = "clang-openmp-notes.md" },
     { "Memory tooling" = "REX_MEMORY_TOOLING.md" },
