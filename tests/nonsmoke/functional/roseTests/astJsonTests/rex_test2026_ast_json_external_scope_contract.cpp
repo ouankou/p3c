@@ -116,9 +116,6 @@ void addExternalScopeContracts(SgProject *project, SgSourceFile *file,
       new SgAliasSymbol(original_symbol, true, "rex_global_alias");
   global_alias->get_causal_nodes().push_back(original);
   global->insert_symbol(global_alias->get_name(), global_alias);
-  auto *global_rename =
-      new SgRenameSymbol(original, global_alias, "rex_global_rename");
-  global->insert_symbol(global_rename->get_name(), global_rename);
 
   SgFunctionDeclaration *external_peer =
       SageInterface::deepCopy<SgFunctionDeclaration>(target);
@@ -143,38 +140,18 @@ void addExternalScopeContracts(SgProject *project, SgSourceFile *file,
   ROSE_ASSERT(external_scope->get_parent() == external_peer);
   requireSourcePosition(external_scope);
 
-  SgUseStatement *use_stmt = new SgUseStatement(
-      SgName("rex_ast_json_external_mod"), true, "", nullptr);
-  use_stmt->set_parent(external_scope);
-  use_stmt->set_scope(external_scope);
-  use_stmt->set_firstNondefiningDeclaration(use_stmt);
-  use_stmt->set_definingDeclaration(use_stmt);
-  SgRenamePair *rename_pair =
-      new SgRenamePair(SgName("local_name"), SgName("use_name"));
-  rename_pair->set_parent(use_stmt);
-  use_stmt->get_rename_list().push_back(rename_pair);
-  requireSourcePosition(use_stmt);
-  requireSourcePosition(rename_pair);
-  external_scope->append_declaration(use_stmt);
-
   SgSymbolTable *external_table = external_scope->get_symbol_table();
   ROSE_ASSERT(external_table != nullptr &&
               external_table->get_parent() == external_scope);
 
   SgAliasSymbol *alias_symbol =
-      new SgAliasSymbol(global_rename, true, SgName("alias_original"));
-  alias_symbol->get_causal_nodes().push_back(use_stmt);
+      new SgAliasSymbol(global_alias, true, SgName("alias_original"));
+  alias_symbol->get_causal_nodes().push_back(original);
   external_table->insert(SgName("alias_original"), alias_symbol);
 
-  SgRenameSymbol *rename_symbol =
-      new SgRenameSymbol(original, alias_symbol, SgName("renamed_original"));
-  external_table->insert(SgName("renamed_original"), rename_symbol);
-  auto *outer_alias = new SgAliasSymbol(rename_symbol, true, "outer_original");
-  outer_alias->get_causal_nodes().push_back(use_stmt);
+  auto *outer_alias = new SgAliasSymbol(alias_symbol, true, "outer_original");
+  outer_alias->get_causal_nodes().push_back(original);
   external_table->insert(outer_alias->get_name(), outer_alias);
-  auto *reexport =
-      new SgRenameSymbol(original, outer_alias, "reexported_original");
-  external_table->insert(reexport->get_name(), reexport);
 
   SgFunctionParameterScope *target_scope = target->get_functionParameterScope();
   ROSE_ASSERT(target_scope != nullptr);
@@ -267,39 +244,21 @@ int main(int argc, char **argv) {
     return entries.first->second;
   };
   auto *alias = isSgAliasSymbol(exact_symbol("alias_original"));
-  auto *rename = isSgRenameSymbol(exact_symbol("renamed_original"));
   auto *outer_alias = isSgAliasSymbol(exact_symbol("outer_original"));
-  auto *reexport = isSgRenameSymbol(exact_symbol("reexported_original"));
   SgFunctionSymbol *original =
       file->get_globalScope()->lookup_function_symbol("rex_ast_json_original");
-  ROSE_ASSERT(original != nullptr && alias != nullptr && rename != nullptr);
+  ROSE_ASSERT(original != nullptr && alias != nullptr);
   auto *global = file->get_globalScope();
   auto *global_alias =
       global->lookup_alias_symbol("rex_global_alias", original);
   ROSE_ASSERT(global_alias != nullptr && global_alias->get_alias() == original);
-  auto range = global->get_symbol_table()->get_table()->equal_range(
-      SgName("rex_global_rename"));
-  ROSE_ASSERT(std::distance(range.first, range.second) == 1);
-  auto *global_rename = isSgRenameSymbol(range.first->second);
-  ROSE_ASSERT(global_rename != nullptr &&
-              global_rename->get_original_symbol() == global_alias);
-  ROSE_ASSERT(alias->get_alias() == global_rename);
-  ROSE_ASSERT(rename->get_original_symbol() == alias);
-  ROSE_ASSERT(outer_alias != nullptr && outer_alias->get_alias() == rename);
-  ROSE_ASSERT(reexport != nullptr &&
-              reexport->get_original_symbol() == outer_alias);
-  ROSE_ASSERT(reexport->get_symbol_basis() == original->get_symbol_basis());
+  ROSE_ASSERT(alias->get_alias() == global_alias);
+  ROSE_ASSERT(outer_alias != nullptr && outer_alias->get_alias() == alias);
+  ROSE_ASSERT(outer_alias->get_symbol_basis() == original->get_symbol_basis());
   ROSE_ASSERT(alias->get_new_name() == "alias_original");
-  ROSE_ASSERT(rename->get_new_name() == "renamed_original");
   ROSE_ASSERT(alias->get_causal_nodes().size() == 1);
-  auto *use = isSgUseStatement(alias->get_causal_nodes().front());
-  ROSE_ASSERT(use != nullptr && use->get_parent() == scope &&
-              use->get_scope() == scope);
-  ROSE_ASSERT(use->get_rename_list().size() == 1);
-  SgRenamePair *pair = use->get_rename_list().front();
-  ROSE_ASSERT(pair != nullptr && pair->get_parent() == use);
-  ROSE_ASSERT(pair->get_local_name() == "local_name");
-  ROSE_ASSERT(pair->get_use_name() == "use_name");
+  auto *cause = isSgFunctionDeclaration(alias->get_causal_nodes().front());
+  ROSE_ASSERT(cause != nullptr && cause->get_name() == "rex_ast_json_original");
   for (SgInitializedName *parameter : target->get_parameterList()->get_args()) {
     ROSE_ASSERT(parameter->get_declptr() == target);
     ROSE_ASSERT(parameter->get_scope() == scope);

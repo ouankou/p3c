@@ -516,15 +516,6 @@ void Unparse_ExprStmt::unparseLanguageSpecificExpression(SgExpression *expr,
     curprintLiteral(source->get_spelling());
     break;
   }
-  case FORTRAN_COMMON_BLOCK_REF_EXP: {
-    SgFortranCommonBlockRefExp *reference = isSgFortranCommonBlockRefExp(expr);
-    ASSERT_not_null(reference);
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-common-block-language]: /%s/ "
-            "reached the C/C++ unparser\n",
-            reference->get_use_name().str());
-    ROSE_ABORT();
-  }
   case MACRO_EXPANSION_EXPR: {
     SgMacroExpansionExp *macro = isSgMacroExpansionExp(expr);
     ASSERT_not_null(macro);

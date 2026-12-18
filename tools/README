@@ -10,7 +10,5 @@ The CMake `tools` target builds these installed executables:
 * featureVector writes a textual inventory of source-located AST nodes and
   their type and preprocessing information to a .FV.txt file. See --help for
   its output options and --rose:help for frontend options.
-* checkFortranInterfaces compares C and Fortran procedure interfaces and
-  prints whether they match. This tool requires ENABLE-FORTRAN.
 
 The tools accept the compiler arguments needed to parse their input files.

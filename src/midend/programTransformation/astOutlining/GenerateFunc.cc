@@ -9,7 +9,6 @@
  *  can be isolated into their own, dynamically shareable modules.
  */
 
-#include "FortranProcedureBinding.h"
 #include "sage3basic.h"
 
 #include "rose_config.h"
@@ -18,8 +17,6 @@
 #include "sageBuilder.h"
 
 #include <iostream>
-
-#include <functional>
 
 #include <map>
 
@@ -55,8 +52,6 @@ using namespace SageInterface;
 using namespace SageBuilder;
 
 namespace {
-
-using SageInterface::Detail::isExactFortranSemanticProcedurePublication;
 
 struct OutlinedFunctionParameterPlan {
   SgFunctionParameterList *definition_parameters = NULL;
@@ -195,36 +190,23 @@ createFuncSkeleton(const string &name, SgType *ret_type,
   else
     ROSE_ASSERT(plan.syntax_parameters == params);
   SgFunctionDeclaration *func;
-  SgProcedureHeaderStatement *fortranRoutine;
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionParameterList *canonical_params =
-        cloneCanonicalParameterList(params);
-    fortranRoutine = SageBuilder::buildProcedureHeaderStatement(
-        ownership, SgName(name), ret_type, params, canonical_params,
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-        scope);
-    func = isSgFunctionDeclaration(fortranRoutine);
-  } else {
-    SgFunctionParameterList *canonical_params =
-        cloneCanonicalParameterList(params);
-    SgFunctionDeclaration *canonical =
-        SageBuilder::buildNondefiningFunctionDeclaration(
-            SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-            name, ret_type, canonical_params, scope);
-    if (canonical == NULL ||
-        canonical->get_firstNondefiningDeclaration() != canonical) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[function-signature-construction]: "
-              "outlined function has no exact canonical declaration\n");
-      ROSE_ABORT();
-    }
-    func = SageBuilder::buildDefiningFunctionDeclaration(
-        ownership, name, ret_type, params, scope,
-        /*buildTemplateInstantiation=*/false, canonical,
-        /*templateArgumentsList=*/NULL,
-        /*forceFreeFunctionScope=*/false);
+  SgFunctionParameterList *canonical_params =
+      cloneCanonicalParameterList(params);
+  SgFunctionDeclaration *canonical =
+      SageBuilder::buildNondefiningFunctionDeclaration(
+          SageBuilder::function_declaration_ownership::semanticAuxiliary(),
+          name, ret_type, canonical_params, scope);
+  if (canonical == NULL ||
+      canonical->get_firstNondefiningDeclaration() != canonical) {
+    fprintf(stderr, "REX_OUTLINER_INVARIANT[function-signature-construction]: "
+                    "outlined function has no exact canonical declaration\n");
+    ROSE_ABORT();
   }
+  func = SageBuilder::buildDefiningFunctionDeclaration(
+      ownership, name, ret_type, params, scope,
+      /*buildTemplateInstantiation=*/false, canonical,
+      /*templateArgumentsList=*/NULL,
+      /*forceFreeFunctionScope=*/false);
 
   validateOutlinedFunctionSignature(func, params);
 
@@ -306,249 +288,6 @@ static void preserveMovedNamespaceFunctionBindings(SgBasicBlock *func_body) {
     function_ref->set_name_qualification_length(
         static_cast<int>(qualifier_tokens.size()));
     function_ref->markAsModified();
-  }
-}
-
-static void publishFortranProcedureDependencies(SgBasicBlock *source_body,
-                                                SgBasicBlock *func_body) {
-  ROSE_ASSERT(source_body != NULL);
-  ROSE_ASSERT(func_body != NULL);
-
-  const Rose_STL_Container<SgNode *> reference_nodes =
-      NodeQuery::querySubTree(source_body, V_SgFunctionRefExp);
-  std::map<SgFunctionSymbol *, SgRenameSymbol *> generic_bindings;
-  std::map<SgUseStatement *, SgUseStatement *> use_dependencies;
-  std::map<SgFunctionDeclaration *, SgFunctionSymbol *> interface_dependencies;
-  std::map<SgVariableSymbol *, SgVariableSymbol *> constant_dependencies;
-  std::map<SgVariableSymbol *, SgExpression *> parameter_values;
-  std::set<SgScopeStatement *> parameter_scopes;
-  std::set<SgVariableSymbol *> active_constants;
-  std::function<SgVariableSymbol *(SgVariableSymbol *)> copy_constant =
-      [&](SgVariableSymbol *source) -> SgVariableSymbol * {
-    ASSERT_not_null(source);
-    auto existing = constant_dependencies.find(source);
-    if (existing != constant_dependencies.end())
-      return existing->second;
-    ROSE_ASSERT(active_constants.insert(source).second);
-    ROSE_ASSERT(SageInterface::isConstType(source->get_type()));
-    SgInitializedName *name = source->get_declaration();
-    ASSERT_not_null(name);
-    ASSERT_not_null(name->get_scope());
-    SgInitializer *initializer;
-    if (name->get_initializer() != nullptr) {
-      initializer = SageInterface::deepCopy(name->get_initializer());
-    } else {
-      if (parameter_scopes.insert(name->get_scope()).second) {
-        for (SgNode *node : NodeQuery::querySubTree(
-                 name->get_scope(), V_SgAttributeSpecificationStatement)) {
-          auto *statement = isSgAttributeSpecificationStatement(node);
-          if (statement->get_attribute_kind() !=
-              SgAttributeSpecificationStatement::e_parameterStatement)
-            continue;
-          ASSERT_not_null(statement->get_parameter_list());
-          for (SgExpression *expression :
-               statement->get_parameter_list()->get_expressions()) {
-            auto *assignment = isSgAssignOp(expression);
-            ASSERT_not_null(assignment);
-            auto *target = isSgVarRefExp(assignment->get_lhs_operand());
-            ASSERT_not_null(target);
-            ASSERT_not_null(target->get_symbol());
-            ROSE_ASSERT(parameter_values
-                            .emplace(target->get_symbol(),
-                                     assignment->get_rhs_operand())
-                            .second);
-          }
-        }
-      }
-      auto value = parameter_values.find(source);
-      ROSE_ASSERT(value != parameter_values.end());
-      initializer = SageBuilder::buildAssignInitializer(
-          SageInterface::deepCopy(value->second), source->get_type());
-    }
-    ASSERT_not_null(initializer);
-    for (SgNode *node : NodeQuery::querySubTree(initializer, V_SgVarRefExp)) {
-      auto *reference = isSgVarRefExp(node);
-      reference->set_symbol(copy_constant(reference->get_symbol()));
-    }
-    auto *variable = SageBuilder::buildVariableDeclaration(
-        name->get_name(), source->get_type(), initializer, func_body);
-    variable->get_declarationModifier()
-        .get_typeModifier()
-        .get_constVolatileModifier()
-        .setConst();
-    appendStatement(variable, func_body);
-    auto *symbol = isSgVariableSymbol(
-        variable->get_variables().front()->get_symbol_from_symbol_table());
-    ASSERT_not_null(symbol);
-    ROSE_ASSERT(constant_dependencies.emplace(source, symbol).second);
-    active_constants.erase(source);
-    return symbol;
-  };
-  for (SgNode *node : reference_nodes) {
-    SgFunctionRefExp *reference = isSgFunctionRefExp(node);
-    SgFunctionSymbol *source_semantic =
-        reference != NULL ? reference->get_symbol() : NULL;
-    SgFunctionDeclaration *source_declaration =
-        source_semantic != NULL ? source_semantic->get_declaration() : NULL;
-    SgInterfaceBody *interface_body =
-        source_declaration != NULL
-            ? isSgInterfaceBody(source_declaration->get_parent())
-            : NULL;
-    SgInterfaceStatement *source_interface =
-        interface_body != NULL
-            ? isSgInterfaceStatement(interface_body->get_parent())
-            : NULL;
-    SgFunctionType *type = source_semantic != NULL
-                               ? isSgFunctionType(source_semantic->get_type())
-                               : NULL;
-    if (reference == NULL || source_semantic == NULL ||
-        source_declaration == NULL || type == NULL) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[fortran-interface-dependency]: "
-              "outlined function contains a malformed procedure reference\n");
-      ROSE_ABORT();
-    }
-
-    SgFunctionSymbol *source_visible =
-        reference->get_fortran_source_visible_symbol();
-    ASSERT_not_null(source_visible);
-    ASSERT_not_null(source_visible->get_scope());
-    if (SageInterface::isAncestor(source_visible->get_scope(), func_body)) {
-      continue;
-    }
-    SgRenameSymbol *source_rename =
-        isSgRenameSymbol(reference->get_fortran_source_visible_symbol());
-    if (source_rename != nullptr) {
-      ROSE_ASSERT(source_rename->get_original_symbol() == source_semantic);
-      SgNodePtrList causes;
-      for (SgNode *cause : source_rename->get_causal_nodes()) {
-        if (SgUseStatement *source_use = isSgUseStatement(cause)) {
-          auto inserted = use_dependencies.emplace(source_use, nullptr);
-          if (inserted.second) {
-            ASSERT_not_null(source_use->get_module());
-            SgUseStatement *use = new SgUseStatement(
-                source_use->get_name(), source_use->get_only_option(),
-                source_use->get_module_nature(), source_use->get_module());
-            setOneSourcePositionForTransformation(use);
-            use->set_firstNondefiningDeclaration(use);
-            use->set_definingDeclaration(use);
-            for (SgRenamePair *pair : source_use->get_rename_list()) {
-              ASSERT_not_null(pair);
-              SgRenamePair *copy = new SgRenamePair(pair->get_local_name(),
-                                                    pair->get_use_name());
-              setOneSourcePositionForTransformation(copy);
-              copy->set_parent(use);
-              use->get_rename_list().push_back(copy);
-            }
-            prependStatement(use, func_body);
-            inserted.first->second = use;
-          }
-          causes.push_back(inserted.first->second);
-        }
-      }
-      if (!causes.empty()) {
-        auto inserted = generic_bindings.emplace(source_rename, nullptr);
-        if (inserted.second) {
-          auto *binding = new SgRenameSymbol(
-              source_declaration, source_semantic, source_rename->get_name());
-          binding->get_causal_nodes().swap(causes);
-          func_body->insert_symbol(binding->get_name(), binding);
-          inserted.first->second = binding;
-        }
-        auto *replacement = SageBuilder::buildFortranFunctionRefExp(
-            source_semantic, inserted.first->second,
-            reference->get_fortran_source_visible_binding_kind());
-        SageInterface::replaceExpression(reference, replacement);
-        continue;
-      }
-    }
-    if (source_interface == NULL || source_interface->get_scope() == NULL ||
-        source_declaration->get_scope() != source_interface->get_scope() ||
-        interface_body->get_functionDeclaration() != source_declaration ||
-        interface_body->get_use_function_name()) {
-      continue;
-    }
-    auto dependency =
-        interface_dependencies.emplace(source_declaration, nullptr);
-    if (dependency.second) {
-      SgCopyHelp::copiedNodeMapType identities;
-      auto *declaration = isSgProcedureHeaderStatement(
-          SageInterface::deepCopyNodeWithIdentityMap(source_declaration,
-                                                     identities));
-      ASSERT_not_null(declaration);
-      ROSE_ASSERT(declaration->get_firstNondefiningDeclaration() ==
-                  declaration);
-      std::set<SgNode *> copied_nodes;
-      std::set<SgVarRefExp *> copied_references;
-      for (const auto &identity : identities) {
-        if (identity.first == identity.second)
-          continue;
-        copied_nodes.insert(identity.second);
-        if (auto *reference = isSgVarRefExp(identity.second))
-          copied_references.insert(reference);
-        auto *syntax = isSgType(identity.second);
-        if (syntax != nullptr && syntax->get_fortran_source_syntax()) {
-          for (SgNode *node : NodeQuery::querySubTree(syntax, V_SgVarRefExp))
-            copied_references.insert(isSgVarRefExp(node));
-        }
-      }
-      for (SgVarRefExp *copy_ref : copied_references) {
-        auto *source_symbol = copy_ref->get_symbol();
-        ASSERT_not_null(source_symbol);
-        if (copied_nodes.count(source_symbol->get_declaration()) != 0)
-          continue;
-        auto local = identities.find(source_symbol->get_declaration());
-        if (local != identities.end()) {
-          auto *name = isSgInitializedName(local->second);
-          ASSERT_not_null(name);
-          auto *symbol =
-              isSgVariableSymbol(name->get_symbol_from_symbol_table());
-          ASSERT_not_null(symbol);
-          copy_ref->set_symbol(symbol);
-          continue;
-        }
-        copy_ref->set_symbol(copy_constant(source_symbol));
-      }
-      auto *interface = new SgInterfaceStatement(
-          source_interface->get_name(), source_interface->get_generic_spec());
-      setOneSourcePositionForTransformation(interface);
-      interface->set_firstNondefiningDeclaration(interface);
-      interface->set_definingDeclaration(interface);
-      auto *body =
-          new SgInterfaceBody(declaration->get_name(), declaration, false);
-      setOneSourcePositionForTransformation(body);
-      body->set_parent(interface);
-      interface->get_interface_body_list().push_back(body);
-      declaration->set_scope(func_body);
-      declaration->set_parent(body);
-      appendStatement(interface, func_body);
-      auto *symbol = new SgFunctionSymbol(declaration);
-      func_body->insert_symbol(symbol->get_name(), symbol);
-      dependency.first->second = symbol;
-    }
-    SgFunctionSymbol *destination = dependency.first->second;
-    source_visible = destination;
-    auto kind = SgFunctionRefExp::e_fortran_source_visible_binding_exact_typed;
-    if (source_rename != nullptr) {
-      ROSE_ASSERT(
-          reference->get_fortran_source_visible_binding_kind() ==
-          SgFunctionRefExp::e_fortran_source_visible_binding_generic_overload);
-      auto binding = generic_bindings.emplace(source_rename, nullptr);
-      if (binding.second) {
-        auto *rename =
-            new SgRenameSymbol(destination->get_declaration(), destination,
-                               source_rename->get_name());
-        rename->get_causal_nodes().push_back(destination->get_declaration());
-        func_body->insert_symbol(rename->get_name(), rename);
-        binding.first->second = rename;
-      }
-      source_visible = binding.first->second;
-      kind =
-          SgFunctionRefExp::e_fortran_source_visible_binding_generic_overload;
-    }
-    auto *replacement = SageBuilder::buildFortranFunctionRefExp(
-        destination, source_visible, kind);
-    SageInterface::replaceExpression(reference, replacement);
   }
 }
 
@@ -1136,10 +875,8 @@ isCopiedClassTypedefBaseVisibleFromScope(SgTypedefDeclaration *typedef_decl,
   return isScopeVisibleFromScope(base_decl->get_scope(), scope);
 }
 
-static SgArrayType *
-getNonFortranGlobalArrayType(const SgInitializedName *name) {
-  if (name == NULL || SageInterface::is_Fortran_language() ||
-      isSgGlobal(name->get_scope()) == NULL) {
+static SgArrayType *getGlobalArrayType(const SgInitializedName *name) {
+  if (name == NULL || isSgGlobal(name->get_scope()) == NULL) {
     return NULL;
   }
 
@@ -1153,9 +890,6 @@ static SgType *buildCArrayDecayPointerType(SgArrayType *array_type) {
 
 static bool isExactCArrayParameterDecay(SgType *source_type,
                                         SgType *parameter_type) {
-  if (SageInterface::is_Fortran_language())
-    return false;
-
   SgArrayType *source_array = isSgArrayType(source_type);
   SgPointerType *parameter_pointer = isSgPointerType(parameter_type);
   return source_array != NULL && parameter_pointer != NULL &&
@@ -1394,25 +1128,6 @@ createParam(const SgInitializedName
   ROSE_ASSERT(init_type);
   SgType *source_init_type = exactCapturedVariableSourceType(i_name);
 
-  // A Fortran POINTER actual passed to the variadic KMPC fork wrapper is an
-  // implicit-reference argument to its associated target storage.  The
-  // outlined microtask therefore receives the pointee value type, not a
-  // Fortran descriptor and not another POINTER declaration attribute.  A
-  // pointer-association operation in the outlined region must be rejected by
-  // its producer; silently treating target storage as a descriptor is invalid.
-  if (SageInterface::is_Fortran_language()) {
-    if (SgPointerType *pointer = isSgPointerType(init_type)) {
-      init_type = pointer->get_base_type();
-      if (init_type == nullptr) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[fortran-pointer-abi]: captured "
-                "POINTER '%s' has no exact associated-target type\n",
-                i_name->get_name().getString().c_str());
-        ROSE_ABORT();
-      }
-    }
-  }
-
   // Store the adjusted original types into param_base_type
   // primitive types: --> original type
   // complex types: void
@@ -1420,9 +1135,7 @@ createParam(const SgInitializedName
   // generate a pointer to the original type
   SgType *param_base_type = 0;
   SgType *source_param_base_type = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    param_base_type = init_type;
-  } else if (isBaseTypePrimitive(init_type) || Outliner::enable_classic)
+  if (isBaseTypePrimitive(init_type) || Outliner::enable_classic)
   // for classic translation, there is no additional unpacking statement to
   // convert void* type to non-primitive type of the parameter
   // So we don't convert the type to void* here
@@ -1483,14 +1196,11 @@ createParam(const SgInitializedName
   } else {
     ROSE_ASSERT(Outliner::useParameterWrapper == false &&
                 Outliner::useStructureWrapper == false);
-    if (!SageInterface::is_Fortran_language()) {
-      new_param_type = SgPointerType::createType(param_base_type);
-      ROSE_ASSERT(new_param_type);
-      new_param_name += "p__";
-      if (source_param_base_type != NULL)
-        new_source_param_type =
-            SgPointerType::createType(source_param_base_type);
-    }
+    new_param_type = SgPointerType::createType(param_base_type);
+    ROSE_ASSERT(new_param_type);
+    new_param_name += "p__";
+    if (source_param_base_type != NULL)
+      new_source_param_type = SgPointerType::createType(source_param_base_type);
   }
 
   // C parameter adjustment and the outliner pass-by-reference layer can
@@ -1503,8 +1213,7 @@ createParam(const SgInitializedName
 
   OutlinedFuncParam_t result;
   result.name = new_param_name;
-  result.semantic_type =
-      SageInterface::is_Fortran_language() ? param_base_type : new_param_type;
+  result.semantic_type = new_param_type;
   result.source_type = new_source_param_type;
   if (result.semantic_type == NULL ||
       (result.source_type != NULL &&
@@ -1549,10 +1258,7 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
   if (!Outliner::enable_classic && Outliner::useParameterWrapper) {
     SgName wrapper_name = "__out_argv";
     SgType *wrapper_type = NULL;
-    if (SageInterface::is_Fortran_language()) {
-      wrapper_name = "out_argv";
-      wrapper_type = buildIntType();
-    } else if (Outliner::useStructureWrapper) {
+    if (Outliner::useStructureWrapper) {
       wrapper_type = buildPointerType(buildVoidType());
     } else {
       wrapper_type = buildPointerType(buildPointerType(buildVoidType()));
@@ -1788,9 +1494,7 @@ static SgVariableDeclaration *createUnpackDecl(
   // the original data type of the variable passed via parameter
   SgType *orig_var_type = SageInterface::materializeTypeWithCopyMap(
       i_name->get_type(), type_bindings);
-  SgType *orig_var_source_type = SageInterface::is_Fortran_language()
-                                     ? NULL
-                                     : exactCapturedVariableSourceType(i_name);
+  SgType *orig_var_source_type = exactCapturedVariableSourceType(i_name);
   if (orig_var_source_type != nullptr)
     orig_var_source_type = SageInterface::materializeTypeWithCopyMap(
         orig_var_source_type, type_bindings);
@@ -1809,52 +1513,38 @@ static SgVariableDeclaration *createUnpackDecl(
     orig_var_type = local_type_template_parameter;
     orig_var_source_type = NULL;
   }
-  if (SageInterface::is_Fortran_language()) {
-    if (SgPointerType *pointer = isSgPointerType(orig_var_type)) {
-      orig_var_type = pointer->get_base_type();
-      if (orig_var_type == nullptr) {
+  SgArrayType *global_array_type = getGlobalArrayType(i_name);
+  bool is_array_parameter = false;
+  if (isSgFunctionDefinition(i_name->get_scope())) {
+    ROSE_ASSERT(isSgArrayType(orig_var_type) == NULL);
+    SgType *source_base =
+        orig_var_source_type != NULL
+            ? orig_var_source_type->stripType(SgType::STRIP_TYPEDEF_TYPE |
+                                              SgType::STRIP_MODIFIER_TYPE)
+            : NULL;
+    SgArrayType *source_array = isSgArrayType(source_base);
+    if (source_array != NULL) {
+      SgType *adjusted_source =
+          SageBuilder::buildPointerType(source_array->get_base_type());
+      if (!SageInterface::cxxSourceTypeMatchesSemanticType(adjusted_source,
+                                                           orig_var_type)) {
         fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[fortran-pointer-abi]: captured "
-                "POINTER '%s' has no exact associated-target type\n",
+                "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
+                "array parameter=%s has contradictory adjusted semantic "
+                "and source types\n",
                 i_name->get_name().getString().c_str());
         ROSE_ABORT();
       }
-    }
-  }
-  SgArrayType *global_array_type = getNonFortranGlobalArrayType(i_name);
-  bool is_array_parameter = false;
-  if (!SageInterface::is_Fortran_language()) {
-    if (isSgFunctionDefinition(i_name->get_scope())) {
-      ROSE_ASSERT(isSgArrayType(orig_var_type) == NULL);
-      SgType *source_base =
-          orig_var_source_type != NULL
-              ? orig_var_source_type->stripType(SgType::STRIP_TYPEDEF_TYPE |
-                                                SgType::STRIP_MODIFIER_TYPE)
-              : NULL;
-      SgArrayType *source_array = isSgArrayType(source_base);
-      if (source_array != NULL) {
-        SgType *adjusted_source =
-            SageBuilder::buildPointerType(source_array->get_base_type());
-        if (!SageInterface::cxxSourceTypeMatchesSemanticType(adjusted_source,
-                                                             orig_var_type)) {
-          fprintf(stderr,
-                  "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                  "array parameter=%s has contradictory adjusted semantic "
-                  "and source types\n",
-                  i_name->get_name().getString().c_str());
-          ROSE_ABORT();
-        }
-        orig_var_source_type =
-            adjusted_source != orig_var_type ? adjusted_source : NULL;
-        if (orig_var_type == NULL || isSgPointerType(orig_var_type) == NULL) {
-          std::cerr << "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                       "array parameter="
-                    << i_name->get_name()
-                    << " has no exact adjusted pointer type\n";
-          ROSE_ABORT();
-        }
-        is_array_parameter = true;
+      orig_var_source_type =
+          adjusted_source != orig_var_type ? adjusted_source : NULL;
+      if (orig_var_type == NULL || isSgPointerType(orig_var_type) == NULL) {
+        std::cerr << "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
+                     "array parameter="
+                  << i_name->get_name()
+                  << " has no exact adjusted pointer type\n";
+        ROSE_ABORT();
       }
+      is_array_parameter = true;
     }
   }
 
@@ -1875,9 +1565,7 @@ static SgVariableDeclaration *createUnpackDecl(
     return SgReferenceType::createType(
         reference != nullptr ? reference->get_base_type() : type);
   };
-  if (SageInterface::is_Fortran_language())
-    local_type = orig_var_type;
-  else if (Outliner::temp_variable || Outliner::useStructureWrapper)
+  if (Outliner::temp_variable || Outliner::useStructureWrapper)
   // unique processing for C/C++ if temp variables are used
   {
     if (use_cxx_capture_reference) {
@@ -1942,7 +1630,7 @@ static SgVariableDeclaration *createUnpackDecl(
       local_type = orig_var_type;
       local_source_type = orig_var_source_type;
     }
-  } else // all other cases: non-fortran, not using variable clones
+  } else // all other cases: not using variable clones
   {
     if (is_C_language()) {
       // we use pointer types for all variables to be passed
@@ -2006,98 +1694,16 @@ static SgVariableDeclaration *createUnpackDecl(
 
   // Declare a local variable to store the dereferenced argument.
   SgName local_name(orig_var_name.c_str());
-  if (SageInterface::is_Fortran_language()) {
-    local_name = SgName(param->get_name());
-  } else {
-    // Nested outlining can move a distinct same-spelling local into the new
-    // function before captured-variable unpacking.  The remap is identity
-    // based, so allocate a distinct lexical name instead of manufacturing a
-    // false redeclaration relationship.
-    local_name = allocateExactUnpackLocalName(local_name, scope);
-  }
+  // Nested outlining can move a distinct same-spelling local into the new
+  // function before captured-variable unpacking.  The remap is identity
+  // based, so allocate a distinct lexical name instead of manufacturing a
+  // false redeclaration relationship.
+  local_name = allocateExactUnpackLocalName(local_name, scope);
 
   // This is the right hand of the assignment we want to build
   //
   // ----------step  2. Create the right hand
-  // expression------------------------------------ No need to have right hand
-  // for fortran
-  if (SageInterface::is_Fortran_language()) {
-    local_val = NULL;
-    SgType *source_type = i_name->get_fortran_source_type();
-    if (SgPointerType *source_pointer = isSgPointerType(source_type)) {
-      source_type = source_pointer->get_base_type();
-      if (source_type == nullptr) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[fortran-pointer-abi]: captured "
-                "POINTER '%s' has no exact associated-target source type\n",
-                i_name->get_name().getString().c_str());
-        ROSE_ABORT();
-      }
-    }
-    SgVariableDeclaration *declaration =
-        buildVariableDeclaration(local_name, local_type, local_val, scope);
-    SgInitializedName *generated_name =
-        SageInterface::getFirstInitializedName(declaration);
-    if (generated_name == NULL ||
-        generated_name->get_fortran_source_type() == NULL ||
-        !SageInterface::fortranSourceTypeMatchesSemanticType(
-            generated_name->get_fortran_source_type(), local_type)) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[fortran-source-type]: captured "
-              "variable=%p/%s did not produce one exact generated source "
-              "surface for declaration=%p\n",
-              static_cast<const void *>(i_name),
-              i_name->get_name().getString().c_str(),
-              static_cast<void *>(declaration));
-      ROSE_ABORT();
-    }
-    if (source_type == NULL) {
-      SgVariableDeclaration *implicit_declaration =
-          isSgVariableDeclaration(i_name->get_parent());
-      const bool exact_parameter_absence =
-          isSgFunctionParameterList(i_name->get_parent()) != NULL;
-      const bool exact_implicit_absence =
-          implicit_declaration != NULL &&
-          implicit_declaration->get_fortran_declaration_origin() ==
-              SgVariableDeclaration::e_fortran_semantic_only_declaration &&
-          isSgAuxiliaryDeclarationList(implicit_declaration->get_parent()) !=
-              NULL;
-      if ((!exact_parameter_absence && !exact_implicit_absence) ||
-          i_name->get_fortran_source_derived_type_symbol() != NULL ||
-          i_name->get_fortran_type_spec() !=
-              SgInitializedName::e_fortran_type_spec_default ||
-          i_name->get_fortran_procedure_interface() != nullptr) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[fortran-source-type]: captured "
-                "variable=%p/%s has no source type outside the exact typed "
-                "procedure-parameter absence contract\n",
-                static_cast<const void *>(i_name),
-                i_name->get_name().getString().c_str());
-        ROSE_ABORT();
-      }
-      return declaration;
-    }
-    if (source_type == local_type && (isSgClassType(local_type) != NULL ||
-                                      isSgFunctionType(local_type) != NULL)) {
-      return declaration;
-    }
-    SgType *copied_source_type = SageInterface::deepCopy(source_type);
-    if (copied_source_type == NULL || copied_source_type == source_type ||
-        !SageInterface::fortranSourceTypeMatchesSemanticType(copied_source_type,
-                                                             local_type)) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[fortran-source-type]: captured "
-              "variable=%p/%s did not produce one independent compatible "
-              "source type for declaration=%p\n",
-              static_cast<const void *>(i_name),
-              i_name->get_name().getString().c_str(),
-              static_cast<void *>(declaration));
-      ROSE_ABORT();
-    }
-    generated_name->set_fortran_source_type(copied_source_type);
-    return declaration;
-  }
-  // for non-fortran language
+  // expression------------------------------------
   // Create an expression that "unpacks" the parameter.
   //   case 1: default is to use the parameter directly
   //   case 2:  for array of pointer type parameter,  build an array element
@@ -2358,8 +1964,7 @@ static SgAssignOp *createPackExpr(SgInitializedName *local_unpack_def) {
 }
 
 static SgExprStatement *createPackStmt(SgInitializedName *local_unpack_def) {
-  // No repacking for Fortran for now
-  if (local_unpack_def == NULL || SageInterface::is_Fortran_language())
+  if (local_unpack_def == NULL)
     return NULL;
 
   SgAssignOp *pack_expr = createPackExpr(local_unpack_def);
@@ -2506,14 +2111,6 @@ static void requireExactVarRefRetargetTypes(
                                           : NULL;
   SgType *original_reference_type =
       reference != NULL ? reference->get_type() : NULL;
-  SgPointerType *fortran_original_pointer =
-      SageInterface::is_Fortran_language()
-          ? isSgPointerType(original_declared_type)
-          : nullptr;
-  const bool exact_fortran_associated_target_retarget =
-      fortran_original_pointer != nullptr &&
-      original_reference_type == original_declared_type &&
-      replacement_declared_type == fortran_original_pointer->get_base_type();
   const bool exact_c_array_parameter_decay = isExactCArrayParameterDecay(
       removeExactReferenceLayer(original_reference_type),
       removeExactReferenceLayer(replacement_declared_type));
@@ -2529,8 +2126,7 @@ static void requireExactVarRefRetargetTypes(
       original_declared_type == NULL || replacement_declared_type == NULL ||
       original_reference_type != original_declared_type ||
       replacement->get_type() != replacement_declared_type ||
-      (!exact_fortran_associated_target_retarget &&
-       !exact_c_array_parameter_decay && !exact_local_type_template_retarget &&
+      (!exact_c_array_parameter_decay && !exact_local_type_template_retarget &&
        removeExactReferenceLayer(original_reference_type) !=
            removeExactReferenceLayer(replacement_declared_type) &&
        removeExactReferenceLayer(SageInterface::materializeTypeWithCopyMap(
@@ -3261,10 +2857,6 @@ static void remapVarSyms(
       SgType *replacement_value_type =
           removeExactReferenceLayer(replacement_type);
       SgPointerType *replacement_pointer = isSgPointerType(replacement_type);
-      SgPointerType *fortran_original_pointer =
-          SageInterface::is_Fortran_language()
-              ? isSgPointerType(original_value_type)
-              : nullptr;
       const bool exact_c_array_parameter_decay = isExactCArrayParameterDecay(
           original_value_type, replacement_value_type);
       const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
@@ -3288,15 +2880,6 @@ static void remapVarSyms(
         // The outlined declaration publishes that exact adjusted type, so the
         // body reference must bind directly to the parameter; adding another
         // dereference would change the original array expression semantics.
-        retargetVarRefToSymbol(ref_orig, sym_new);
-      } else if (fortran_original_pointer != nullptr &&
-                 replacement_value_type ==
-                     fortran_original_pointer->get_base_type()) {
-        // The Fortran fork ABI maps a captured POINTER actual to an ordinary
-        // implicit-reference dummy for its associated target.  References in
-        // the outlined body therefore bind directly to that exact pointee
-        // declaration; inserting a C-style dereference would manufacture an
-        // expression that Fortran does not have.
         retargetVarRefToSymbol(ref_orig, sym_new);
       } else if (original_value_type != NULL && replacement_pointer != NULL &&
                  replacement_pointer->get_base_type() == original_value_type) {
@@ -3397,11 +2980,6 @@ static void variableHandling(
   if (!Outliner::enable_classic && Outliner::useParameterWrapper) {
     parameter1 = parameter_plan.wrapper_parameter;
     ROSE_ASSERT(parameter1 != nullptr && parameter1->get_parent() == params);
-    if (SageInterface::is_Fortran_language()) {
-      SgVariableDeclaration *var_decl = buildVariableDeclaration(
-          parameter1->get_name(), parameter1->get_type(), NULL, body);
-      prependStatement(var_decl, body);
-    }
   }
 
   for (ASTtools::VarSymSet_t::const_reverse_iterator i = syms.rbegin();
@@ -3518,7 +3096,7 @@ static void variableHandling(
       local_var_init = local_vars.front();
     }
 
-    if (!SageInterface::is_Fortran_language() && !Outliner::enable_classic)
+    if (!Outliner::enable_classic)
       ROSE_ASSERT(local_var_init != NULL);
 
     // Only generate restoring statement for non-pointer dereferencing cases
@@ -3814,39 +3392,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(s && scope);
   ROSE_ASSERT(isValidOutliningScope(scope));
 
-
-  std::vector<SgFunctionSymbol *> fortran_result_functions;
-  if (SageInterface::is_Fortran_language()) {
-    std::set<SgFunctionDeclaration *> seen;
-    for (SgNode *node : NodeQuery::querySubTree(s, V_SgFunctionRefExp)) {
-      auto *reference = isSgFunctionRefExp(node);
-      ROSE_ASSERT(reference != nullptr && reference->get_symbol() != nullptr);
-      auto *declaration = reference->get_symbol()->get_declaration();
-      ROSE_ASSERT(declaration != nullptr);
-      auto *canonical = isSgFunctionDeclaration(
-          declaration->get_firstNondefiningDeclaration());
-      ROSE_ASSERT(canonical != nullptr);
-      if (isSgRenameSymbol(reference->get_fortran_source_visible_symbol()))
-        continue;
-      auto *definition =
-          isSgFunctionDeclaration(canonical->get_definingDeclaration());
-      if (definition == nullptr || definition->get_definition() == nullptr)
-        continue;
-      auto *symbol =
-          isSgFunctionSymbol(canonical->get_symbol_from_symbol_table());
-      ROSE_ASSERT(symbol != nullptr && symbol->get_declaration() == canonical);
-      auto *type = isSgFunctionType(symbol->get_type());
-      ROSE_ASSERT(type != nullptr && type->get_return_type() != nullptr);
-      if (!isSgTypeVoid(type->get_return_type()) &&
-          seen.insert(canonical).second)
-        fortran_result_functions.push_back(symbol);
-    }
-  }
-
   SgName func_name(func_name_str);
-  const SgInitializedNamePtrList leading_arguments =
-      leading_parameters != nullptr ? leading_parameters->get_args()
-                                    : SgInitializedNamePtrList{};
   OutlinedFunctionParameterPlan parameter_plan =
       buildOutlinedFunctionParameterPlan(syms, pdSyms, leading_parameters);
   SgFunctionParameterList *parameterList = parameter_plan.definition_parameters;
@@ -3895,9 +3441,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   bool is_template_func = (isSgTemplateFunctionDeclaration(func) != NULL ||
                            isSgTemplateMemberFunctionDeclaration(func) != NULL);
   if (!is_template_func &&
-      (SageInterface::is_Cxx_language() || is_mixed_C_and_Cxx_language() ||
-       is_mixed_Fortran_and_Cxx_language() ||
-       is_mixed_Fortran_and_C_and_Cxx_language())) {
+      (SageInterface::is_Cxx_language() || is_mixed_C_and_Cxx_language())) {
     func->get_declarationModifier().get_storageModifier().setExtern();
     func->set_linkage("C");
   }
@@ -3908,26 +3452,6 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(func_body->get_statements().empty() == true);
   SgTreeCopy type_bindings;
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
-  if (SageInterface::is_Fortran_language()) {
-    publishFortranProcedureDependencies(s, func_body);
-    for (auto *parameter : leading_arguments) {
-      auto *declaration = buildVariableDeclaration(
-          parameter->get_name(), parameter->get_type(), nullptr, func_body);
-      appendStatement(declaration, func_body);
-    }
-  }
-  for (SgFunctionSymbol *symbol : fortran_result_functions) {
-    const SgName &name = symbol->get_name();
-    ROSE_ASSERT(s->lookup_variable_symbol(name) == nullptr);
-    ROSE_ASSERT(func->get_definition()->lookup_variable_symbol(name) ==
-                nullptr);
-    auto *declaration = buildVariableDeclaration(
-        name, isSgFunctionType(symbol->get_type())->get_return_type(), nullptr,
-        func_body);
-    ROSE_ASSERT(declaration != nullptr);
-    declaration->get_declarationModifier().get_storageModifier().setExtern();
-    appendStatement(declaration, func_body);
-  }
   SgStatement *type_dependency_tail = func_body->get_statements().empty()
                                           ? nullptr
                                           : func_body->get_statements().back();
@@ -4064,40 +3588,6 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(func != NULL);
   validateOutlinedFunctionSignature(func, parameterList);
 
-  if (SageInterface::is_Fortran_language()) {
-    for (SgNode *node :
-         NodeQuery::querySubTree(func_body, V_SgFunctionRefExp)) {
-      SgFunctionRefExp *reference = isSgFunctionRefExp(node);
-      ASSERT_not_null(reference);
-      SgFunctionSymbol *semantic = reference->get_symbol();
-      SgFunctionSymbol *source_visible =
-          reference->get_fortran_source_visible_symbol();
-      const auto kind = reference->get_fortran_source_visible_binding_kind();
-      SgScopeStatement *source_scope =
-          source_visible != nullptr ? source_visible->get_scope() : nullptr;
-      SgSymbolTable *source_table =
-          source_scope != nullptr ? source_scope->get_symbol_table() : nullptr;
-      const bool semantic_publication =
-          kind == SgFunctionRefExp::
-                      e_fortran_source_visible_binding_semantic_publication;
-      if (!SageInterface::Detail::hasExactFortranFunctionReferenceBindings(
-              semantic, source_visible, kind) ||
-          (!semantic_publication &&
-           !SageInterface::isAncestor(source_scope, reference))) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[moved-function-source-binding]: "
-                "reference=%p semantic=%p source-visible=%p "
-                "source-scope=%p source-table=%p kind=%d "
-                "has no exact post-move Fortran source binding\n",
-                static_cast<void *>(reference), static_cast<void *>(semantic),
-                static_cast<void *>(source_visible),
-                static_cast<void *>(source_scope),
-                static_cast<void *>(source_table), static_cast<int>(kind));
-        ROSE_ABORT();
-      }
-    }
-  }
-
   if (copied_source_global != NULL) {
     std::map<SgSymbol *, SgSymbol *> copied_symbols;
 
@@ -4179,30 +3669,9 @@ SgFunctionDeclaration *Outliner::generateFunction(
           }
         }
         function_reference->set_symbol(destination_function);
-        if (SageInterface::is_Fortran_language()) {
-          const bool semantic_publication =
-              isExactFortranSemanticProcedurePublication(destination_function);
-          function_reference->set_fortran_source_visible_symbol(
-              destination_function);
-          function_reference->set_fortran_source_visible_binding_kind(
-              semantic_publication
-                  ? SgFunctionRefExp::
-                        e_fortran_source_visible_binding_semantic_publication
-                  : SgFunctionRefExp::
-                        e_fortran_source_visible_binding_exact_typed);
-        }
         if (function_reference->get_symbol() != destination_function ||
             function_reference->get_type() !=
-                destination_function->get_type() ||
-            (SageInterface::is_Fortran_language() &&
-             function_reference->get_fortran_source_visible_symbol() !=
-                 destination_function) ||
-            (SageInterface::is_Fortran_language() &&
-             (isExactFortranSemanticProcedurePublication(
-                  destination_function) !=
-              (function_reference->get_fortran_source_visible_binding_kind() ==
-               SgFunctionRefExp::
-                   e_fortran_source_visible_binding_semantic_publication)))) {
+                destination_function->get_type()) {
           fprintf(stderr,
                   "REX_OUTLINER_INVARIANT[copied-function-symbol]: "
                   "reference=%p symbol=%p type=%p expected-symbol=%p "

@@ -1,8 +1,5 @@
 #include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
-#ifdef ROSE_FLANG_FRONTEND
-#include "FlangModuleInfo.h"
-#endif
 
 namespace Rose {
 namespace AstJson {
@@ -510,9 +507,6 @@ void replaceProjectFiles(SgProject *project, uint64_t root_id,
     }
   } references(identities);
   references.traverse(project->get_globalScopeAcrossFiles(), preorder);
-#ifdef ROSE_FLANG_FRONTEND
-  FlangModuleInfo::replaceAstIdentities(project, identities);
-#endif
   for (const auto &entry : original) {
     if (auto *source = isSgSourceFile(entry.second))
       OmpSupport::discardOpenMPProducerSemanticRecords(source);

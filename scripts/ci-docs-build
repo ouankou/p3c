@@ -92,7 +92,6 @@ if [ ! -f "$BUILD_DIR/compile_commands.json" ]; then
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     -DROSE_ENABLE_PCH=OFF \
     -DENABLE-C=ON \
-    -DENABLE-FORTRAN=OFF \
     -DENABLE-TESTS-DIRECTORY=OFF \
     -DENABLE-TUTORIAL-DIRECTORY=OFF \
     "${cmake_args[@]}"

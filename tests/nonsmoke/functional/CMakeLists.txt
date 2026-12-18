@@ -100,25 +100,6 @@ function(rex_get_cxx_specimen_standard_flag out_var specimen)
   set(${out_var} "${_flag}" PARENT_SCOPE)
 endfunction()
 
-function(rex_get_fortran_specimen_extra_flags out_var specimen)
-  set(_flags)
-  get_filename_component(_specimen_name "${specimen}" NAME)
-  set(_cray_pointer_specimens
-    test2007_81.f90
-    test2007_82.f90
-    test2007_83.f90
-    test2007_84.f90
-    rex_fortran_cray_pointer_declaration.f90
-    test2011_imperial_crayPointers.f90)
-  if(_specimen_name IN_LIST _cray_pointer_specimens)
-    list(APPEND _flags -rose:cray_pointer_support)
-  endif()
-  if(_specimen_name STREQUAL "rex_fortran_unsigned_literal_values.f90")
-    list(APPEND _flags -funsigned)
-  endif()
-  set(${out_var} "${_flags}" PARENT_SCOPE)
-endfunction()
-
 add_executable(testTranslator testTranslator.C)
 add_dependencies(testTranslator roseUtil)
 target_link_libraries(testTranslator ROSE_DLL ${link_with_libraries})
@@ -168,10 +149,6 @@ set(_functional_lock functional_translator_outputs)
 set(_functional_input ${CMAKE_CURRENT_SOURCE_DIR}/inputFile.C)
 set(_functional_minimal_input
   ${CMAKE_CURRENT_SOURCE_DIR}/input_codes/minimal/minimal.cpp)
-if(NOT ROSE_BUILD_C_LANGUAGE_SUPPORT AND ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT)
-  set(_functional_minimal_input
-    ${CMAKE_CURRENT_SOURCE_DIR}/input_codes/minimal/minimal.f90)
-endif()
 
 if(ROSE_BUILD_C_LANGUAGE_SUPPORT)
   string(CONCAT _rex_install_cfe_command

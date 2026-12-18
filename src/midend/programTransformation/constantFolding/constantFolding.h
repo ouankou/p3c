@@ -264,32 +264,6 @@ std::optional<T> calculateIntegral(SgBinaryOp *op, T lhs, T rhs) {
   case V_SgLessThanOp:
     return static_cast<T>(lhs < rhs);
 
-  case V_SgExponentiationOp: {
-    if constexpr (std::is_signed_v<T>) {
-      if (rhs < 0)
-        return std::nullopt;
-    }
-    unsigned long long exponent = static_cast<unsigned long long>(rhs);
-    T base = lhs;
-    result = 1;
-    while (exponent != 0) {
-      if ((exponent & 1) != 0) {
-        T product;
-        if (!checkedIntegralProduct(result, base, product))
-          return std::nullopt;
-        result = product;
-      }
-      exponent >>= 1;
-      if (exponent != 0) {
-        T square;
-        if (!checkedIntegralProduct(base, base, square))
-          return std::nullopt;
-        base = square;
-      }
-    }
-    return result;
-  }
-
   default:
     ROSE_ABORT();
   }

@@ -9,15 +9,9 @@
 
 #include <vector>
 
-//! FIXME: The CFG support for Fortran is still buggy -- if Fortran is
-//! re-enabled in the test suite, there are edge mismatches indicating that the
-//! CFG's in and out edge sets are not consistent.  The CFG is not recommended
-//! for use on Fortran code.
 class SgNode;
 class SgExpression;
 class SgInitializedName;
-class SgLabelSymbol;
-class SgLabelRefExp;
 class SgStatement;
 
 SgStatement *isSgStatement(SgNode *node);
@@ -35,27 +29,13 @@ class CFGEdge;
 //! trigger control to flow along that edge (as opposed to other edges out of
 //! the same source node).  For conditional branches (except eckCaseLabel and
 //! eckDefault), the conditions are implicit and depend on knowledge of the
-//! particular control structure.  Fortran support for this is underdeveloped;
-//! single AST nodes representing variable-length loops was not part of the
-//! original design of the CFG code.
+//! particular control structure.
 enum EdgeConditionKind {
   eckUnconditional,           //! Normal, unconditional edge
   eckTrue,                    //! True case of a two-way branch
   eckFalse,                   //! False case of a two-way branch
   eckCaseLabel,               //! Case label (constant is given by caseLabel())
   eckDefault,                 //! Default label
-  eckDoConditionPassed,       //! Enter Fortran do loop body
-  eckDoConditionFailed,       //! Fortran do loop finished
-  eckForallIndicesInRange,    //! Start testing forall mask
-  eckForallIndicesNotInRange, //! End of forall loop
-  eckComputedGotoCaseLabel,   //! Case in computed goto -- number needs to be
-                              //! computed separately
-  eckArithmeticIfLess, //! Edge for the arithmetic if expression being less than
-                       //! zero
-  eckArithmeticIfEqual, //! Edge for the arithmetic if expression being equal to
-                        //! zero
-  eckArithmeticIfGreater,       //! Edge for the arithmetic if expression being
-                                //! greater than zero
   eckInterprocedural,           //! Edge spanning two procedures
   eckCompleteObjectDestruction, //! Virtual base cleanup in a complete object
   eckBaseObjectDestruction,     //! Skip virtual base cleanup in a base object
@@ -142,9 +122,6 @@ public:
   EdgeConditionKind condition() const;
   //! The label of the case represented by an eckCaseLabel edge
   SgExpression *caseLabel() const;
-  //! The expression of the computed goto represented by the eckArithmeticIf*
-  //! conditions
-  unsigned int computedGotoCaseIndex() const;
   //! The test or case key that is tested as a condition of this control flow
   //! edge
   SgExpression *conditionBasedOn() const;
@@ -349,11 +326,6 @@ inline InterestingNode makeInterestingCfg(SgNode *start) {
   // Returns CFG node for just before start
   return InterestingNode(cfgBeginningOfConstruct(start));
 }
-
-//! \internal Get the CFG node for a Fortran label from its symbol
-CFGNode getCFGTargetOfFortranLabelSymbol(SgLabelSymbol *sym);
-//! \internal Get the CFG node for a Fortran label from a reference to it
-CFGNode getCFGTargetOfFortranLabelRef(SgLabelRefExp *lRef);
 
 //! Utility function to make CFG Edges
 template <class Node1T, class Node2T, class EdgeT>

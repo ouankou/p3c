@@ -11,7 +11,6 @@ real_valgrind="@ROSE_REAL_VALGRIND@"
 configured_compilers=(
   "@ROSE_CTEST_MEMCHECK_C_COMPILER@"
   "@ROSE_CTEST_MEMCHECK_CXX_COMPILER@"
-  "@ROSE_CTEST_MEMCHECK_FORTRAN_COMPILER@"
 )
 if [[ -z "${real_valgrind}" || ! -x "${real_valgrind}" ]]; then
   echo "configured Valgrind executable is missing or not executable: ${real_valgrind}" >&2

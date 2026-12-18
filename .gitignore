@@ -12,7 +12,7 @@
 __pycache__/
 *.py[cod]
 
-# C/C++/Fortran compiled and temporary files
+# C/C++ compiled and temporary files
 # Executables
 *.out
 a.out
@@ -25,9 +25,6 @@ a.out
 *.lo
 *.dylib
 *.dll
-# Fortran module files
-*.mod
-*.smod
 # Preprocessed files
 *.i
 *.ii
@@ -42,9 +39,6 @@ core.*
 # ROSE generated unparsed files
 rose_*.c
 rose_*.cpp
-rose_*.f
-rose_*.f90
-rose_*.f95
 
 # ROSE generated test artifacts (root tree)
 /rose_*.C

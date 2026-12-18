@@ -164,7 +164,7 @@ endif()
 # Some packaged Clang toolchains report LLVM's installed headers as implicit
 # include directories to CMake even when the C++ frontend does not actually
 # search them. Force such paths through raw -isystem options for the targets
-# that include LLVM/Clang/Flang headers so the generated build rules remain
+# that include LLVM/Clang headers so the generated build rules remain
 # correct across toolchain packaging differences.
 function(rose_force_system_include_dirs target)
   if(NOT TARGET "${target}")
@@ -271,7 +271,7 @@ set(ROSE_TOP_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(ROSE_TOP_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR})
 
 # Keep OpenMP version in CMake as the single source of truth and use it
-# to generate both C++ and Fortran OpenMP interfaces.
+# to generate the C/C++ OpenMP interfaces.
 # OpenMP 6.0 corresponds to _OPENMP=202411.
 set(ROSE_OPENMP_VERSION 202411 CACHE INTERNAL
   "OpenMP version used by ROSE-generated OpenMP interfaces")
@@ -467,28 +467,12 @@ if(NOT REX_ENABLE_WASM)
   include(cmake/rex_zlib.cmake)
 endif()
 
-# Fortran (disabled by default to avoid requiring a Fortran toolchain for basic builds)
-option(ENABLE-FORTRAN "Enable Fortran analysis." OFF)
-
-if(REX_ENABLE_WASM)
-  set(ENABLE-FORTRAN OFF CACHE BOOL "Enable Fortran analysis." FORCE)
-endif()
-set(FLANG_ROOT "" CACHE PATH "Path to Flang installation (lib/, include/).")
-
-if(ENABLE-FORTRAN AND DEFINED ENABLE-FORTRAN-FLANG AND
-   NOT ENABLE-FORTRAN-FLANG)
-  message(FATAL_ERROR
-    "Fortran analysis uses Flang; disable Fortran with -DENABLE-FORTRAN=OFF.")
-endif()
-
 rex_llvm_package_hints("${CMAKE_C_COMPILER}" _ROSE_LLVM_PACKAGE_HINTS)
 if(ENABLE-C)
   find_package(Clang REQUIRED CONFIG HINTS ${_ROSE_LLVM_PACKAGE_HINTS})
-elseif(ENABLE-FORTRAN)
-  find_package(LLVM REQUIRED CONFIG HINTS ${_ROSE_LLVM_PACKAGE_HINTS})
 endif()
 unset(_ROSE_LLVM_PACKAGE_HINTS)
-if(ENABLE-C OR ENABLE-FORTRAN)
+if(ENABLE-C)
   if(NOT DEFINED LLVM_VERSION_MAJOR OR
      NOT "${LLVM_VERSION_MAJOR}" STREQUAL "${LLVM_REQUIRED_MAJOR}")
     message(FATAL_ERROR
@@ -496,281 +480,11 @@ if(ENABLE-C OR ENABLE-FORTRAN)
   endif()
 endif()
 
-if(ENABLE-FORTRAN)
-  set(_flang_search_dirs "")
-  set(_flang_include_candidates "")
-  list(APPEND _flang_search_dirs ${LLVM_LIBRARY_DIRS})
-  list(APPEND _flang_include_candidates ${LLVM_INCLUDE_DIRS})
-  if(FLANG_ROOT)
-    if(NOT IS_ABSOLUTE "${FLANG_ROOT}")
-      message(FATAL_ERROR "FLANG_ROOT must be an absolute path: ${FLANG_ROOT}")
-    endif()
-    get_filename_component(_flang_root_real "${FLANG_ROOT}" REALPATH)
-    set(_flang_root_matches_llvm FALSE)
-    foreach(_llvm_library_dir IN LISTS LLVM_LIBRARY_DIRS)
-      if(EXISTS "${_llvm_library_dir}")
-        get_filename_component(_llvm_library_dir_real
-          "${_llvm_library_dir}" REALPATH)
-        get_filename_component(_llvm_prefix_from_lib
-          "${_llvm_library_dir_real}/.." REALPATH)
-        if(_flang_root_real STREQUAL _llvm_prefix_from_lib)
-          set(_flang_root_matches_llvm TRUE)
-        endif()
-      endif()
-    endforeach()
-    if(NOT _flang_root_matches_llvm)
-      message(FATAL_ERROR
-        "FLANG_ROOT must be the same installation prefix as the loaded "
-        "LLVMConfig.cmake. Got '${FLANG_ROOT}'; LLVM library directories are "
-        "'${LLVM_LIBRARY_DIRS}'.")
-    endif()
-    unset(_flang_root_matches_llvm)
-    unset(_flang_root_real)
-    unset(_llvm_library_dir)
-    unset(_llvm_library_dir_real)
-    unset(_llvm_prefix_from_lib)
-  endif()
-  list(REMOVE_DUPLICATES _flang_search_dirs)
-  if(NOT _flang_search_dirs)
-    message(FATAL_ERROR
-      "No Flang library search directories were provided by FLANG_ROOT or LLVM_LIBRARY_DIRS")
-  endif()
-
-  list(REMOVE_DUPLICATES _flang_include_candidates)
-  if(NOT _flang_include_candidates)
-    message(FATAL_ERROR
-      "No Flang include directories were provided by FLANG_ROOT or LLVM_INCLUDE_DIRS")
-  endif()
-
-  include("${CMAKE_SOURCE_DIR}/cmake/rex_flang_frontend_manifest.cmake")
-  if(NOT REX_FLANG_FRONTEND_LIBRARIES OR NOT REX_FLANG_FRONTEND_HEADERS OR
-     NOT REX_FLANG_INTRINSIC_FILES)
-    message(FATAL_ERROR
-      "REX Flang frontend manifest must declare libraries, headers, and "
-      "intrinsic module files")
-  endif()
-  set(FLANG_INCLUDE_DIRS "")
-  foreach(_flang_include_candidate IN LISTS _flang_include_candidates)
-    set(_flang_candidate_complete TRUE)
-    foreach(_flang_required_header IN LISTS REX_FLANG_FRONTEND_HEADERS)
-      if(NOT EXISTS
-          "${_flang_include_candidate}/${_flang_required_header}" OR
-         IS_DIRECTORY
-          "${_flang_include_candidate}/${_flang_required_header}")
-        set(_flang_candidate_complete FALSE)
-        break()
-      endif()
-    endforeach()
-    if(_flang_candidate_complete)
-      set(FLANG_INCLUDE_DIRS "${_flang_include_candidate}")
-      break()
-    endif()
-  endforeach()
-  if(NOT FLANG_INCLUDE_DIRS)
-    message(FATAL_ERROR
-      "No single Flang include directory contains all required frontend "
-      "headers: ${_flang_include_candidates}")
-  endif()
-  set(FLANG_INCLUDE_DIRS "${FLANG_INCLUDE_DIRS}" CACHE INTERNAL
-      "Flang include dirs" FORCE)
-  unset(_flang_candidate_complete)
-  unset(_flang_include_candidate)
-  unset(_flang_include_candidates)
-  unset(_flang_required_header)
-
-  # REX consumes Flang's parsing, semantic, and expression-evaluation layers.
-  # Do not import or link the lowering layer, whose public interface requires
-  # FIR/MLIR components that the REX frontend does not use.
-  set(FLANG_LIBS "")
-  set(_flang_evaluate_library_path "")
-  set(_flang_missing "")
-  foreach(_flang_lib IN LISTS REX_FLANG_FRONTEND_LIBRARIES)
-    unset(_flang_lib_path)
-    unset(_flang_lib_path CACHE)
-    find_library(_flang_lib_path NAMES ${_flang_lib}
-      PATHS ${_flang_search_dirs} NO_DEFAULT_PATH)
-    if(_flang_lib_path)
-      list(APPEND FLANG_LIBS "${_flang_lib_path}")
-      if(_flang_lib STREQUAL "FortranEvaluate")
-        set(_flang_evaluate_library_path "${_flang_lib_path}")
-      endif()
-    else()
-      list(APPEND _flang_missing ${_flang_lib})
-    endif()
-  endforeach()
-  if(_flang_missing)
-    message(FATAL_ERROR
-      "Required Flang libraries were not found in ${_flang_search_dirs}: ${_flang_missing}")
-  endif()
-  if(NOT _flang_evaluate_library_path)
-    message(FATAL_ERROR
-      "The required FortranEvaluate library has no resolved path")
-  endif()
-  if(NOT CMAKE_NM)
-    message(FATAL_ERROR
-      "Cannot inspect the selected FortranEvaluate library's system dependencies because CMake did not identify an nm tool")
-  endif()
-  # EXT-FLANG-FRONTEND-EXPORTS: https://github.com/ouankou/rex/issues/885.
-  # Flang's exports require unrelated MLIR targets. Inspect the selected
-  # Evaluate archive: its sinq reference identifies the configured libquadmath
-  # dependency. Recheck this boundary when LLVM's package exports change.
-  execute_process(
-    COMMAND "${CMAKE_NM}" --undefined-only -j
-      "${_flang_evaluate_library_path}"
-    RESULT_VARIABLE _flang_nm_status
-    OUTPUT_VARIABLE _flang_evaluate_undefined_symbols
-    ERROR_VARIABLE _flang_nm_error)
-  if(NOT _flang_nm_status EQUAL 0)
-    message(FATAL_ERROR
-      "Failed to inspect the selected FortranEvaluate library '${_flang_evaluate_library_path}' with '${CMAKE_NM}': ${_flang_nm_error}")
-  endif()
-  string(REPLACE "\n" ";" _flang_evaluate_undefined_symbols
-    "${_flang_evaluate_undefined_symbols}")
-  if("sinq" IN_LIST _flang_evaluate_undefined_symbols OR
-     "_sinq" IN_LIST _flang_evaluate_undefined_symbols)
-    if(NOT CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES)
-      message(FATAL_ERROR
-        "Cannot locate required Flang dependency libquadmath because the C++ compiler reported no implicit link directories")
-    endif()
-    unset(_flang_quadmath_path CACHE)
-    find_library(_flang_quadmath_path
-      NAMES quadmath
-      PATHS ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}
-      NO_DEFAULT_PATH)
-    if(NOT _flang_quadmath_path)
-      message(FATAL_ERROR
-        "The selected FortranEvaluate library requires libquadmath, but it was not found in the C++ compiler's implicit link directories: "
-        "${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}")
-    endif()
-    list(APPEND FLANG_LIBS "${_flang_quadmath_path}")
-    message(STATUS
-      "Using required Flang quadmath dependency: ${_flang_quadmath_path}")
-    unset(_flang_quadmath_path CACHE)
-  else()
-    message(STATUS
-      "The selected FortranEvaluate library does not require libquadmath")
-  endif()
-  unset(_flang_evaluate_library_path)
-  unset(_flang_evaluate_undefined_symbols)
-  unset(_flang_lib_path)
-  unset(_flang_lib_path CACHE)
-  unset(_flang_missing)
-  unset(_flang_nm_error)
-  unset(_flang_nm_status)
-  unset(_flang_search_dirs)
-
-  add_compile_definitions(ROSE_FLANG_FRONTEND)
-
-  if(NOT ENABLE-C AND (NOT DEFINED LLVM_LIBS OR "${LLVM_LIBS}" STREQUAL ""))
-    if("LLVM" IN_LIST LLVM_AVAILABLE_LIBS)
-      set(LLVM_LIBS LLVM)
-      message(STATUS "Using shared LLVM library (Fortran-only): ${LLVM_LIBS}")
-    else()
-      set(LLVM_LINK_LLVM_DYLIB ON)
-      llvm_map_components_to_libnames(LLVM_LIBS
-        support core irreader
-        option mc mcparser
-        binaryformat bitreader bitwriter
-        profiledata
-        target targetparser
-        frontendopenmp)
-      message(STATUS "Using LLVM component libraries (Fortran-only): ${LLVM_LIBS}")
-    endif()
-  endif()
-endif()
-
-# Fortran
-if(ENABLE-FORTRAN)
-  detect_compiler(CMAKE_Fortran_COMPILER FC "Fortran" "flang-${LLVM_REQUIRED_MAJOR}" "flang")
-  set(ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT 1)
-  enable_language(Fortran)
-  set(BACKEND_FORTRAN_COMPILER "${CMAKE_Fortran_COMPILER}")
-  if(NOT "${CMAKE_Fortran_COMPILER_ID}" MATCHES "^(LLVMFlang|Flang)$")
-    message(FATAL_ERROR "REX requires LLVM Flang (flang) as the Fortran backend. Found: ${CMAKE_Fortran_COMPILER_ID} (${BACKEND_FORTRAN_COMPILER}).")
-  endif()
-  if(NOT CMAKE_Fortran_COMPILER_VERSION MATCHES "^${LLVM_REQUIRED_MAJOR}([.]|$)")
-    message(FATAL_ERROR
-      "REX requires exactly LLVM Flang ${LLVM_REQUIRED_MAJOR} as the Fortran backend. "
-      "Found ${CMAKE_Fortran_COMPILER_VERSION} (${BACKEND_FORTRAN_COMPILER}).")
-  endif()
-  if(NOT LLVM_TOOLS_BINARY_DIR OR
-     NOT IS_ABSOLUTE "${LLVM_TOOLS_BINARY_DIR}")
-    message(FATAL_ERROR
-      "LLVMConfig.cmake must publish an absolute LLVM_TOOLS_BINARY_DIR for the Flang toolchain contract.")
-  endif()
-  get_filename_component(_rose_flang_compiler_real
-    "${BACKEND_FORTRAN_COMPILER}" REALPATH)
-  get_filename_component(_rose_flang_compiler_dir
-    "${_rose_flang_compiler_real}" DIRECTORY)
-  get_filename_component(_rose_llvm_tools_real
-    "${LLVM_TOOLS_BINARY_DIR}" REALPATH)
-  if(NOT "${_rose_flang_compiler_dir}" STREQUAL
-     "${_rose_llvm_tools_real}")
-    message(FATAL_ERROR
-      "The backend Flang compiler and LLVM/Flang frontend libraries must come from one installation. "
-      "Got compiler '${_rose_flang_compiler_real}' and LLVM tools '${_rose_llvm_tools_real}'.")
-  endif()
-  unset(_rose_flang_compiler_dir)
-  unset(_rose_flang_compiler_real)
-  unset(_rose_llvm_tools_real)
-  message(STATUS "Using LLVM Flang backend: ${BACKEND_FORTRAN_COMPILER}")
-
-  # Flang installs omp_lib.h and its intrinsic modules in the target-specific
-  # resource directory <resource-dir>/finclude/flang/<triple>, which its driver
-  # passes through -fintrinsic-modules-path. Derive both components from the
-  # selected backend driver so the frontend parses against the same modules.
-  foreach(_rose_flang_query IN ITEMS resource-dir target-triple)
-    execute_process(
-      COMMAND "${BACKEND_FORTRAN_COMPILER}" "-print-${_rose_flang_query}"
-      RESULT_VARIABLE _rose_flang_query_status
-      OUTPUT_VARIABLE _rose_flang_query_output
-      ERROR_VARIABLE _rose_flang_query_error
-      OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(NOT _rose_flang_query_status EQUAL 0 OR
-       NOT _rose_flang_query_output OR
-       _rose_flang_query_output MATCHES "[\n]")
-      message(FATAL_ERROR
-        "The backend Flang compiler '${BACKEND_FORTRAN_COMPILER}' did not report "
-        "exactly one -print-${_rose_flang_query} value: "
-        "${_rose_flang_query_output}${_rose_flang_query_error}")
-    endif()
-    string(MAKE_C_IDENTIFIER "${_rose_flang_query}" _rose_flang_query_var)
-    set(_rose_flang_${_rose_flang_query_var} "${_rose_flang_query_output}")
-  endforeach()
-  if(NOT IS_ABSOLUTE "${_rose_flang_resource_dir}")
-    message(FATAL_ERROR
-      "The backend Flang compiler reported a non-absolute resource directory: "
-      "${_rose_flang_resource_dir}")
-  endif()
-  set(FLANG_INTRINSIC_INCLUDE_DIR
-      "${_rose_flang_resource_dir}/finclude/flang/${_rose_flang_target_triple}")
-  foreach(_rose_flang_intrinsic_file IN LISTS REX_FLANG_INTRINSIC_FILES)
-    if(NOT EXISTS "${FLANG_INTRINSIC_INCLUDE_DIR}/${_rose_flang_intrinsic_file}" OR
-       IS_DIRECTORY "${FLANG_INTRINSIC_INCLUDE_DIR}/${_rose_flang_intrinsic_file}")
-      message(FATAL_ERROR
-        "The Flang intrinsic module directory '${FLANG_INTRINSIC_INCLUDE_DIR}' "
-        "is missing required file ${_rose_flang_intrinsic_file}. Install the "
-        "complete flang-${LLVM_REQUIRED_MAJOR} package.")
-    endif()
-  endforeach()
-  set(FLANG_INTRINSIC_INCLUDE_DIR "${FLANG_INTRINSIC_INCLUDE_DIR}" CACHE INTERNAL
-      "Flang intrinsic module/header include dir" FORCE)
-  message(STATUS "Using Flang intrinsic modules: ${FLANG_INTRINSIC_INCLUDE_DIR}")
-  unset(_rose_flang_intrinsic_file)
-  unset(_rose_flang_query)
-  unset(_rose_flang_query_error)
-  unset(_rose_flang_query_output)
-  unset(_rose_flang_query_status)
-  unset(_rose_flang_query_var)
-  unset(_rose_flang_resource_dir)
-  unset(_rose_flang_target_triple)
-endif()
-
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/rex_linker.cmake")
 rex_configure_linker()
 
-# The C preprocessor is enabled automatically if C, C++, or Fortran is enabled
-if(ENABLE-C OR ENABLE-FORTRAN)
+# The C preprocessor is enabled automatically if C or C++ is enabled
+if(ENABLE-C)
   set(ENABLE-CPP ON)
   set(ROSE_BUILD_CPP_LANGUAGE_SUPPORT 1)
 endif()
@@ -1566,14 +1280,13 @@ endif()
 
 foreach(_removed_backend_compiler_option IN ITEMS
     WITH-ALT-BACKEND-C-COMPILER
-    WITH-ALT-BACKEND-CXX-COMPILER
-    WITH-ALT-BACKEND-FORTRAN-COMPILER)
+    WITH-ALT-BACKEND-CXX-COMPILER)
   if(NOT "${${_removed_backend_compiler_option}}" STREQUAL "")
     message(FATAL_ERROR
       "${_removed_backend_compiler_option} was removed because selecting a "
       "different compiler after language initialization creates an incoherent "
       "toolchain. Select the exact compiler during the first configure with "
-      "CMAKE_C_COMPILER, CMAKE_CXX_COMPILER, and CMAKE_Fortran_COMPILER.")
+      "CMAKE_C_COMPILER and CMAKE_CXX_COMPILER.")
   endif()
 endforeach()
 unset(_removed_backend_compiler_option)
@@ -1594,13 +1307,8 @@ endif()
 # not justify fabricated compiler versions.
 include(roseChooseBackendCompiler)
 
-set(REX_CXX_RUNTIME_LINK_OPTIONS "")
-if(ENABLE-FORTRAN)
-  rex_backend_runtime_options(CXX Fortran REX_CXX_RUNTIME_LINK_OPTIONS)
-endif()
 foreach(_argument_list IN ITEMS
-    BACKEND_C_COMPILER_COMMAND BACKEND_CXX_COMPILER_COMMAND
-    BACKEND_FORTRAN_COMPILER_COMMAND REX_CXX_RUNTIME_LINK_OPTIONS)
+    BACKEND_C_COMPILER_COMMAND BACKEND_CXX_COMPILER_COMMAND)
   set(${_argument_list}_CPP "")
   foreach(_option IN LISTS ${_argument_list})
     rex_cpp_string_literal("${_option}" _literal)
@@ -1609,7 +1317,6 @@ foreach(_argument_list IN ITEMS
 endforeach()
 configure_file(cmake/rex-backend-link-options.h.in
   ${CMAKE_BINARY_DIR}/rex-backend-link-options.h @ONLY)
-unset(REX_CXX_RUNTIME_LINK_OPTIONS)
 unset(_argument_list)
 unset(_option)
 unset(_literal)
@@ -1637,14 +1344,11 @@ set(ROSE_INCLUDES
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/accparser/src
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/virtualCFG
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/astTokenStream
-  ${ROSE_TOP_SRC_DIR}/src/frontend/Flang
-  ${ROSE_TOP_SRC_DIR}/src/frontend/Flang/builder
   ${ROSE_TOP_SRC_DIR}/src/frontend
   ${ROSE_TOP_SRC_DIR}/src/backend/unparser
   ${ROSE_TOP_SRC_DIR}/src/backend/unparser/formatSupport
   ${ROSE_TOP_SRC_DIR}/src/backend/unparser/languageIndependenceSupport
   ${ROSE_TOP_SRC_DIR}/src/backend/unparser/CxxCodeGeneration
-  ${ROSE_TOP_SRC_DIR}/src/backend/unparser/FortranCodeGeneration
   ${ROSE_TOP_SRC_DIR}/src/util
   ${ROSE_TOP_SRC_DIR}/src/util/support
   ${ROSE_TOP_SRC_DIR}/src/util/graphs

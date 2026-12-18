@@ -17,24 +17,6 @@ class NormalizeLoopTraverse : public ProcessAstTree<AstNodePtr> {
     if (t != AstInterface::PreVisit)
       return true;
     switch (s->variantT()) {
-    case V_SgFortranDo: {
-      SgFortranDo *f = isSgFortranDo(s);
-      SgExpression *incr = f->get_increment();
-      ROSE_ASSERT(incr != NULL);
-
-      // If increment is empty, replace it with default 1.
-      if (isSgNullExpression(incr)) {
-        AstNodePtr one = fa.CreateConstInt(1);
-        SgExpression *new_incr = isSgExpression((SgNode *)one.get_ptr());
-        ROSE_ASSERT(new_incr != NULL);
-        incr->set_parent(
-            NULL); // Detach original increment node from FortranDo.
-        f->set_increment(new_incr);
-        new_incr->set_parent(f);
-      }
-      break;
-    }
-
     case V_SgForStatement: {
       SgForStatement *fs = isSgForStatement(s);
 

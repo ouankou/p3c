@@ -265,8 +265,6 @@ int main(int argc, char *argv[]) {
   computeUniqueNameForUseAsIdentifier(project);
 
   is_OpenMP_language();
-  is_CAF_language();
-  is_mixed_Fortran_and_C_language();
 
   SgFilePtrList file_list = project->get_files();
   SgFilePtrList::iterator iter;

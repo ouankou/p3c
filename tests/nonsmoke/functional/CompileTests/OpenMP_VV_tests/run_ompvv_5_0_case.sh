@@ -60,18 +60,9 @@ if grep -Eq '(^error:|^Error: failed to parse OpenMP directive|Errors in Process
 fi
 
 if [[ ! -f "$rose_file" ]]; then
-  alt_rose_file="$rose_file"
-  case "$source_extension" in
-    .F90) alt_rose_file=${rose_file%.F90}.f90 ;;
-    .F) alt_rose_file=${rose_file%.F}.f ;;
-  esac
-  if [[ -f "$alt_rose_file" ]]; then
-    rose_file="$alt_rose_file"
-  else
-    cat "$parse_log"
-    echo "expected ROSE output file not found: $rose_file" >&2
-    exit 1
-  fi
+  cat "$parse_log"
+  echo "expected ROSE output file not found: $rose_file" >&2
+  exit 1
 fi
 
 "$extract_script" "$rose_file" "$output_file"

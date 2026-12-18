@@ -13,8 +13,6 @@ void requireAggregateInitializerInputs(
   case SgAggregateInitializer::e_aggregate_initializer_source_unbraced:
   case SgAggregateInitializer::e_aggregate_initializer_source_typed_braced:
   case SgAggregateInitializer::e_aggregate_initializer_source_compound_literal:
-  case SgAggregateInitializer::e_aggregate_initializer_source_fortran:
-  case SgAggregateInitializer::e_aggregate_initializer_source_fortran_structure:
     valid_source_form = true;
     break;
   default:

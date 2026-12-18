@@ -287,10 +287,8 @@ JsonValue &externalPeerRecord(AstFileRecord &ast) {
 }
 
 JsonValue unresolvedSemanticType(const std::string &kind) {
-  return JsonValue::objectValue(
-      {{"present", JsonValue::boolean(true)},
-       {"kind", JsonValue::string(kind)},
-       {"fortran_source_syntax", JsonValue::boolean(false)}});
+  return JsonValue::objectValue({{"present", JsonValue::boolean(true)},
+                                 {"kind", JsonValue::string(kind)}});
 }
 
 std::string expectedFailure(const std::string &mode) {
@@ -1213,8 +1211,8 @@ int main(int argc, char **argv) {
     const bool modified = forward->get_isModified();
     SgClassType *type = forward->get_type();
     const NodeMap nodes{{1, forward}};
-    const auto class_type = parseJson(
-        R"({"present":true,"kind":"SgClassType","fortran_source_syntax":false,"declaration":1})");
+    const auto class_type =
+        parseJson(R"({"present":true,"kind":"SgClassType","declaration":1})");
     forward->set_type(nullptr);
     bool rejected = false;
     try {
@@ -1429,18 +1427,6 @@ int main(int argc, char **argv) {
         reject(invalid,
                std::string("AST JSON ") + context +
                    " has invalid typed endpoints",
-               true);
-      }
-      {
-        auto invalid = ast;
-        auto &block = firstRecord(invalid, "SgBasicBlock");
-        const uint64_t global = firstRecord(invalid, "SgGlobal").id;
-        block.edges.push_back(
-            {"statement_expression_semantic_scope", global, 0});
-        block.edges.push_back({"implied_do_semantic_scope", global, 0});
-        reject(invalid,
-               "AST JSON SgBasicBlock has multiple typed expression "
-               "semantic roles",
                true);
       }
       for (const char *kind :

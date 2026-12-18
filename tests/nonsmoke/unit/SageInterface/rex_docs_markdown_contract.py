@@ -117,7 +117,7 @@ class MarkdownContract(unittest.TestCase):
         function = self.reference / "Owned/get.md"
         for result_type, success in (
             ("clang::Expr*", True), ("clang::Token*", True),
-            ("Fortran::parser::Expr*", True),
+            ("llvm::detail::Expr*", True),
             ('<a href="external/">clang</a>::Expr*', True),
             ("Owned::Expr*", False), ("Other::Expr*", False),
             ('<a href="../">Owned</a>::Expr*', False),

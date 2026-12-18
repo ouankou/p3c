@@ -95,24 +95,6 @@ private:
 void buildTraversalFixtures() {
   (void)SageBuilder::buildIntType();
 
-  // ASSOCIATE traverses its dynamic declarations before the scalar body.
-  // Verify both zero-length and populated lists through every traversal API.
-  for (size_t associations : {size_t{0}, size_t{2}}) {
-    auto *statement = new SgAssociateStatement();
-    auto *body = SageBuilder::buildBasicBlock();
-    statement->set_body(body);
-    body->set_parent(statement);
-    for (size_t i = 0; i < associations; ++i) {
-      auto *declaration = new SgVariableDeclaration(
-          SgName("rex_association_" + std::to_string(i)),
-          SageBuilder::buildIntType(), nullptr);
-      statement->append_associate(declaration);
-    }
-    const auto successors = statement->get_traversalSuccessorContainer();
-    ROSE_ASSERT(successors.size() == associations + 1);
-    ROSE_ASSERT(successors.back() == body);
-  }
-
   SgOmpContextSelector *selector =
       new SgOmpContextSelector(SgOmpClause::e_omp_context_trait_construct);
   SgOmpContextSelectorSet *selectorSet = new SgOmpContextSelectorSet(

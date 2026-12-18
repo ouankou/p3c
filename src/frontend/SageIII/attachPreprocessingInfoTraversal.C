@@ -32,8 +32,6 @@ bool isCommentPreprocessingInfo(const PreprocessingInfo *info) {
   switch (info->getTypeOfDirective()) {
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
     return true;
 
   default:
@@ -161,78 +159,52 @@ void AttachPreprocessingInfoTreeTrav::
 
   int sizeOfCurrentListOfAttributes = currentListOfAttributes->size();
 
-  // Liao 2/1/2010: SgBasicBlock in Fortran should be ignored for attaching a
-  // preprocessing info with a 'before' position. The reason is that there is no
-  // { ..} in Fortran and the preprocessing information should really be
-  // associated with a statement showing up in the source code. However, we
-  // allow a preprocessing info. to be attached to be inside of a SgBasicBlock
-  // to get the following special case right: end do does not exist in AST. The
-  // comment has to be attached inside the do-loop's body to be unparsed right
-  // before 'end do'
-  //  do i 1, 10
-  //
-  // ! comment here
-  //  end do
-  //
-  bool isFortranBlockAndBeforePoisition =
-      false; // should we skip a Fortran basic block when the position is
-             // before?
-  if (sourceFile->get_Fortran_only()) {
-    if (isSgBasicBlock(locatedNode) && (location == PreprocessingInfo::before ||
-                                        location == PreprocessingInfo::after)) {
-      isFortranBlockAndBeforePoisition = true;
+  for (int i = start_index; i < sizeOfCurrentListOfAttributes; i++) {
+    PreprocessingInfo *currentPreprocessingInfoPtr =
+        (*currentListOfAttributes)[i];
+
+    ROSE_ASSERT(currentPreprocessingInfoPtr != NULL);
+    ROSE_ASSERT(currentPreprocessingInfoPtr->get_file_info() != NULL);
+    int currentPreprocessingInfoLineNumber =
+        currentPreprocessingInfoPtr->getLineNumber();
+
+    int currentPreprocessingInfoColumnNumber =
+        currentPreprocessingInfoPtr->getColumnNumber();
+
+    Sg_File_Info *end = locatedNode->get_endOfConstruct();
+    ROSE_ASSERT(end != NULL);
+    int ending_col = end->get_col();
+
+    bool attachCommentOrDirective =
+        (currentPreprocessingInfoLineNumber < lineNumber) ||
+        ((currentPreprocessingInfoLineNumber == lineNumber) &&
+         (currentPreprocessingInfoColumnNumber < ending_col));
+
+    SgFunctionDeclaration *function = isSgFunctionDeclaration(locatedNode);
+    SgClassDeclaration *closure = isSgClassDeclaration(locatedNode);
+    SgClassDefinition *function_scope =
+        function != nullptr ? isSgClassDefinition(function->get_scope())
+                            : nullptr;
+    if (function_scope != nullptr)
+      closure = function_scope->get_declaration();
+    if (closure != nullptr &&
+        closure->get_class_type() == SgClassDeclaration::e_lambda_closure) {
+      attachCommentOrDirective = false;
     }
-  }
 
-  if (!isFortranBlockAndBeforePoisition) {
-    for (int i = start_index; i < sizeOfCurrentListOfAttributes; i++) {
-      PreprocessingInfo *currentPreprocessingInfoPtr =
-          (*currentListOfAttributes)[i];
-
-      ROSE_ASSERT(currentPreprocessingInfoPtr != NULL);
-      ROSE_ASSERT(currentPreprocessingInfoPtr->get_file_info() != NULL);
-      int currentPreprocessingInfoLineNumber =
-          currentPreprocessingInfoPtr->getLineNumber();
-
-      int currentPreprocessingInfoColumnNumber =
-          currentPreprocessingInfoPtr->getColumnNumber();
-
-      Sg_File_Info *end = locatedNode->get_endOfConstruct();
-      ROSE_ASSERT(end != NULL);
-      int ending_col = end->get_col();
-
-      bool attachCommentOrDirective =
-          (currentPreprocessingInfoLineNumber < lineNumber) ||
-          ((currentPreprocessingInfoLineNumber == lineNumber) &&
-           (currentPreprocessingInfoColumnNumber < ending_col));
-
-      SgFunctionDeclaration *function = isSgFunctionDeclaration(locatedNode);
-      SgClassDeclaration *closure = isSgClassDeclaration(locatedNode);
-      SgClassDefinition *function_scope =
-          function != nullptr ? isSgClassDefinition(function->get_scope())
-                              : nullptr;
-      if (function_scope != nullptr)
-        closure = function_scope->get_declaration();
-      if (closure != nullptr &&
-          closure->get_class_type() == SgClassDeclaration::e_lambda_closure) {
-        attachCommentOrDirective = false;
+    if (attachCommentOrDirective == true) {
+      start_index = i + 1;
+      // Mark the location relative to the current node where the
+      // PreprocessingInfo object should be unparsed (before or after)
+      // relative to the current locatedNode
+      PreprocessingInfo::RelativePositionType effectiveLocation = location;
+      if (location == PreprocessingInfo::after &&
+          isSameLineNamespaceClosingComment(
+              locatedNode, currentPreprocessingInfoPtr, source_file_id)) {
+        effectiveLocation = PreprocessingInfo::after_syntax;
       }
-
-      if (attachCommentOrDirective == true) {
-        start_index = i + 1;
-        // Mark the location relative to the current node where the
-        // PreprocessingInfo object should be unparsed (before or after)
-        // relative to the current locatedNode
-        PreprocessingInfo::RelativePositionType effectiveLocation = location;
-        if (location == PreprocessingInfo::after &&
-            isSameLineNamespaceClosingComment(
-                locatedNode, currentPreprocessingInfoPtr, source_file_id)) {
-          effectiveLocation = PreprocessingInfo::after_syntax;
-        }
-        currentPreprocessingInfoPtr->setRelativePosition(effectiveLocation);
-        locatedNode->addToAttachedPreprocessingInfo(
-            currentPreprocessingInfoPtr);
-      }
+      currentPreprocessingInfoPtr->setRelativePosition(effectiveLocation);
+      locatedNode->addToAttachedPreprocessingInfo(currentPreprocessingInfoPtr);
     }
   }
 
@@ -275,98 +247,59 @@ AttachPreprocessingInfoTreeTrav::buildCommentAndCppDirectiveList(
   ROSEAttributesListContainerPtr filePreprocInfo =
       sourceFile->get_preprocessorDirectivesAndCommentsList();
 
-  const bool isFortran = sourceFile->get_Fortran_only();
-
-  if (!isFortran) {
-    auto &attributeLists = filePreprocInfo->getList();
-    const std::string attributes_filename =
-        new_filename.empty() ? fileNameForDirectivesAndComments : new_filename;
-    auto existing = attributeLists.find(attributes_filename);
-    if (existing == attributeLists.end()) {
+  auto &attributeLists = filePreprocInfo->getList();
+  const std::string attributes_filename =
+      new_filename.empty() ? fileNameForDirectivesAndComments : new_filename;
+  auto existing = attributeLists.find(attributes_filename);
+  if (existing == attributeLists.end()) {
 #ifdef ROSE_BUILD_CPP_LANGUAGE_SUPPORT
-      rosePhaseTrace(
-          "buildCommentAndCppDirectiveList.getPreprocessorDirectives.begin");
-      returnListOfAttributes = getPreprocessorDirectives(
-          fileNameForDirectivesAndComments, new_filename);
-      rosePhaseTrace(
-          "buildCommentAndCppDirectiveList.getPreprocessorDirectives.end");
+    rosePhaseTrace(
+        "buildCommentAndCppDirectiveList.getPreprocessorDirectives.begin");
+    returnListOfAttributes = getPreprocessorDirectives(
+        fileNameForDirectivesAndComments, new_filename);
+    rosePhaseTrace(
+        "buildCommentAndCppDirectiveList.getPreprocessorDirectives.end");
 #endif
 
-      if (returnListOfAttributes == NULL ||
-          returnListOfAttributes->get_rawTokenStream() == NULL) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[preprocessing-collector]: source "
-                "produced no token stream\n");
-        ROSE_ABORT();
-      }
-
-      const bool needs_token_mapping = sourceFile->get_unparse_tokens();
-      if (needs_token_mapping) {
-        rosePhaseTrace(
-            "buildCommentAndCppDirectiveList.tokenMappingSetup.begin");
-        LexTokenStreamType *tokenStream =
-            returnListOfAttributes->get_rawTokenStream();
-        // Convert this list to a vectors so that we can use integer indexing
-        // instead of iterators into a list.
-        vector<stream_element *> tokenVector;
-        tokenVector.reserve(tokenStream->size());
-        for (LexTokenStreamType::iterator i = tokenStream->begin();
-             i != tokenStream->end(); i++) {
-          tokenVector.push_back(*i);
-        }
-
-        if (tokenVector.empty() == true) {
-          printf(
-              "Warning: this is an empty file (no tokens found): not even a CR "
-              "present! (but not an error using the token stream unparsing) "
-              "\n");
-        }
-
-        TimingPerformance timer("AST calling buildTokenStreamMapping():");
-        buildTokenStreamMapping(sourceFile, tokenVector);
-        rosePhaseTrace("buildCommentAndCppDirectiveList.tokenMappingSetup.end");
-      }
-    } else {
-      returnListOfAttributes = existing->second;
-      ROSE_ASSERT(returnListOfAttributes != NULL);
-      ROSE_ASSERT(returnListOfAttributes->get_rawTokenStream() != NULL);
+    if (returnListOfAttributes == NULL ||
+        returnListOfAttributes->get_rawTokenStream() == NULL) {
+      fprintf(stderr, "REX_FRONTEND_INVARIANT[preprocessing-collector]: source "
+                      "produced no token stream\n");
+      ROSE_ABORT();
     }
+
+    const bool needs_token_mapping = sourceFile->get_unparse_tokens();
+    if (needs_token_mapping) {
+      rosePhaseTrace("buildCommentAndCppDirectiveList.tokenMappingSetup.begin");
+      LexTokenStreamType *tokenStream =
+          returnListOfAttributes->get_rawTokenStream();
+      // Convert this list to a vectors so that we can use integer indexing
+      // instead of iterators into a list.
+      vector<stream_element *> tokenVector;
+      tokenVector.reserve(tokenStream->size());
+      for (LexTokenStreamType::iterator i = tokenStream->begin();
+           i != tokenStream->end(); i++) {
+        tokenVector.push_back(*i);
+      }
+
+      if (tokenVector.empty() == true) {
+        printf(
+            "Warning: this is an empty file (no tokens found): not even a CR "
+            "present! (but not an error using the token stream unparsing) "
+            "\n");
+      }
+
+      TimingPerformance timer("AST calling buildTokenStreamMapping():");
+      buildTokenStreamMapping(sourceFile, tokenVector);
+      rosePhaseTrace("buildCommentAndCppDirectiveList.tokenMappingSetup.end");
+    }
+  } else {
+    returnListOfAttributes = existing->second;
+    ROSE_ASSERT(returnListOfAttributes != NULL);
+    ROSE_ASSERT(returnListOfAttributes->get_rawTokenStream() != NULL);
   }
 
   TimingPerformance evaluate_timer("AST evaluateInheritedAttribute:");
-
-  if (sourceFile->get_outputLanguage() == SgFile::e_Fortran_language) {
-    fileNameForDirectivesAndComments = sourceFile->get_sourceFileNameWithPath();
-  }
-
-  if (sourceFile->get_Fortran_only() == true) {
-    // For Fortran CPP code you need to preprocess the code into an intermediate
-    // file in order to pass it through the Fortran frontend. This is because
-    // for Fortan everything is ONE file.
-    if (sourceFile->get_requires_C_preprocessor() == true) {
-      fileNameForDirectivesAndComments =
-          sourceFile->generate_C_preprocessor_intermediate_filename(
-              fileNameForDirectivesAndComments);
-    }
-
-    returnListOfAttributes = new ROSEAttributesList();
-
-#ifdef ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT
-    if (sourceFile->get_inputFormat() == SgFile::e_fixed_form_output_format) {
-      if (SgProject::get_verbose() > 1) {
-        printf("Fortran code assumed to be in fixed format form \n");
-      }
-
-      returnListOfAttributes->collectPreprocessorDirectivesAndCommentsForAST(
-          fileNameForDirectivesAndComments,
-          ROSEAttributesList::e_Fortran77_language);
-    } else {
-      returnListOfAttributes->collectPreprocessorDirectivesAndCommentsForAST(
-          fileNameForDirectivesAndComments,
-          ROSEAttributesList::e_Fortran9x_language);
-    }
-#endif // for #ifdef ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT
-  }
 
   ROSE_ASSERT(returnListOfAttributes != NULL);
   returnListOfAttributes->generateFileIdListFromLineDirectives();
@@ -651,16 +584,6 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
     }
   }
 
-  // Pei-Hung(9/17/2020): Check if the AST node is SgFunctionParameterList for
-  // Fortran input
-  if (sourceFile->get_Fortran_only() == true) {
-    SgFunctionParameterList *functionParameterList =
-        isSgFunctionParameterList(n);
-    if (functionParameterList != NULL) {
-      inheritedAttribute.isPartOfFunctionParameterList = true;
-    }
-  }
-
   if ((inheritedAttribute.isPartOfTemplateDeclaration == true &&
        templateDeclaration == NULL) ||
       (inheritedAttribute.isPartOfTemplateInstantiationDeclaration == true &&
@@ -780,7 +703,6 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
   SgFile *currentFilePtr = isSgFile(n);
   if (currentFilePtr != NULL) {
     Sg_File_Info *currentFileInfo = currentFilePtr->get_file_info();
-    Sg_File_Info *sourceFileInfo = sourceFile->get_file_info();
     if (currentFileInfo == NULL) {
       fprintf(stderr,
               "REX_AST_INVARIANT[preprocessing-file-position]: file=%p has "
@@ -790,11 +712,7 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
     }
 
     int currentFileNameId =
-        (currentFilePtr->get_requires_C_preprocessor() == true)
-            ? Sg_File_Info::getIDFromFilename(
-                  currentFilePtr->generate_C_preprocessor_intermediate_filename(
-                      sourceFileInfo->get_filename()))
-            : currentFileInfo->get_physical_file_id(source_file_id);
+        currentFileInfo->get_physical_file_id(source_file_id);
 
     if (currentFileNameId < 0) {
       fprintf(stderr,
@@ -802,10 +720,6 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
               "has invalid physical file ID=%d\n",
               static_cast<void *>(currentFilePtr), currentFileNameId);
       ROSE_ABORT();
-    }
-
-    if (sourceFile->get_Fortran_only()) {
-      target_source_file_id = currentFileNameId;
     }
 
     if (currentFileNameId != target_source_file_id) {
@@ -817,13 +731,7 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
   SgInitializedName *i_name = isSgInitializedName(n);
   SgAggregateInitializer *a_initor = isSgAggregateInitializer(n);
 
-  // Pei-Hung (9/17/2020): comment and preprocess information will not be
-  // attached to SgInitializedName that is part of the SgFunctionParameterList
-
-  if (statement != NULL ||
-      (i_name != NULL &&
-       inheritedAttribute.isPartOfFunctionParameterList == false) ||
-      a_initor != NULL) {
+  if (statement != NULL || i_name != NULL || a_initor != NULL) {
     SgLocatedNode *currentLocNodePtr = isSgLocatedNode(n);
     ROSE_ASSERT(currentLocNodePtr != NULL);
 
@@ -851,27 +759,13 @@ AttachPreprocessingInfoTreeTrav::evaluateInheritedAttribute(
     Sg_File_Info *currentFileInfo = currentLocNodePtr->get_file_info();
     ROSE_ASSERT(currentFileInfo != NULL);
 
-    if (!sourceFile->get_Fortran_only()) {
-      ROSE_ASSERT(!sourceFile->get_requires_C_preprocessor());
-    }
-
-    int currentFileNameId =
-        (sourceFile->get_requires_C_preprocessor() == true)
-            ? Sg_File_Info::getIDFromFilename(
-                  sourceFile->generate_C_preprocessor_intermediate_filename(
-                      sourceFile->get_file_info()->get_filename()))
-            : currentFileInfo->get_physical_file_id(source_file_id);
-
     ROSEAttributesList *currentListOfAttributes = this->currentListOfAttributes;
     ROSE_ASSERT(currentListOfAttributes != NULL);
 
     const int currentLocNode_physical_file_id =
         currentFileInfo->get_physical_file_id();
 
-    // Match the preprocessed file when CPP ran; otherwise match the source.
-    if (((sourceFile->get_requires_C_preprocessor() == true)
-             ? currentFileNameId
-             : source_file_id) == currentLocNode_physical_file_id) {
+    if (source_file_id == currentLocNode_physical_file_id) {
       // Shared nodes need the physical line for this source file.
       const int line = currentFileInfo->get_physical_line(source_file_id);
 
@@ -955,12 +849,7 @@ AttachPreprocessingInfoTreeTrav::evaluateSynthesizedAttribute(
     } else {
       Sg_File_Info *currentFileInfo = sourceFile->get_file_info();
       ROSE_ASSERT(currentFileInfo != NULL);
-      currentFileNameId =
-          (sourceFile->get_requires_C_preprocessor() == true)
-              ? Sg_File_Info::getIDFromFilename(
-                    sourceFile->generate_C_preprocessor_intermediate_filename(
-                        sourceFile->get_file_info()->get_filename()))
-              : currentFileInfo->get_physical_file_id(source_file_id);
+      currentFileNameId = currentFileInfo->get_physical_file_id(source_file_id);
     }
 
     // DQ (6/25/2020): If this is not a node associated with the collect
@@ -1002,11 +891,7 @@ AttachPreprocessingInfoTreeTrav::evaluateSynthesizedAttribute(
       Sg_File_Info *currentFileInfo = sourceFile->get_file_info();
       ROSE_ASSERT(currentFileInfo != NULL);
       fileIdForOriginOfCurrentLocatedNode =
-          (sourceFile->get_requires_C_preprocessor() == true)
-              ? Sg_File_Info::getIDFromFilename(
-                    sourceFile->generate_C_preprocessor_intermediate_filename(
-                        sourceFile->get_file_info()->get_filename()))
-              : currentFileInfo->get_physical_file_id(source_file_id);
+          currentFileInfo->get_physical_file_id(source_file_id);
 
       // Use one billion as the max number of lines in a file
       const int OneBillion = 1000000000;
@@ -1214,14 +1099,12 @@ AttachPreprocessingInfoTreeTrav::evaluateSynthesizedAttribute(
         SgInitializedName *initializedName = isSgInitializedName(n);
         ROSE_ASSERT(initializedName != NULL);
         ROSE_ASSERT(previousLocNodePtr != NULL);
-        if (!sourceFile->get_Fortran_only()) {
-          bool reset_start_index = false;
-          iterateOverListAndInsertPreviouslyUninsertedElementsAppearingBeforeLineNumber(
-              previousLocNodePtr, lineOfClosingBrace, PreprocessingInfo::after,
-              reset_start_index, currentListOfAttributes);
+        bool reset_start_index = false;
+        iterateOverListAndInsertPreviouslyUninsertedElementsAppearingBeforeLineNumber(
+            previousLocNodePtr, lineOfClosingBrace, PreprocessingInfo::after,
+            reset_start_index, currentListOfAttributes);
 
-          previousLocatedNode = initializedName;
-        }
+        previousLocatedNode = initializedName;
         break;
       }
 
@@ -1362,11 +1245,6 @@ AttachPreprocessingInfoTreeTrav::evaluateSynthesizedAttribute(
       case V_SgSwitchStatement:
       case V_SgCaseOptionStmt:
       case V_SgDefaultOptionStmt: {
-        previousLocatedNode = locatedNode;
-        break;
-      }
-
-      case V_SgFortranDo: {
         previousLocatedNode = locatedNode;
         break;
       }

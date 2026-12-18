@@ -14228,8 +14228,6 @@ bool scope_supports_statement_list(const SgScopeStatement *scope) {
     return isSgSwitchStatement(scope)->get_body() != nullptr;
   case V_SgWhileStmt:
     return isSgWhileStmt(scope)->get_body() != nullptr;
-  case V_SgFortranDo:
-    return isSgFortranDo(scope)->get_body() != nullptr;
   default:
     return false;
   }
@@ -34102,8 +34100,7 @@ bool ClangToSageTranslator::VisitImportDecl(clang::ImportDecl *import_decl,
     ROSE_ABORT();
   }
   SgImportStatement *sg_import = new SgImportStatement(
-      SgName(module_name), true, imported_module->isHeaderUnit(), {},
-      SgImportStatement::e_fortran_import_default);
+      SgName(module_name), true, imported_module->isHeaderUnit());
   sg_import->set_definingDeclaration(sg_import);
   sg_import->set_firstNondefiningDeclaration(sg_import);
   publish_fresh_decl_in_scope_child_list(p_decl_attachment_session, sg_import,

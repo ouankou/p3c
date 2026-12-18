@@ -1,5 +1,4 @@
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "FortranSourceContext.h"
 #include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 #include "tokenStreamMapping.h"
@@ -12,42 +11,6 @@ namespace {
 thread_local std::vector<SgCxxArrayInitBinding *> inlineArrayInitBindings;
 thread_local std::vector<SgOpaqueValueBinding *> inlineOpaqueBindings;
 thread_local unsigned inlineOpaqueDepth = 0;
-
-std::string rawFortranSourceContext(SgSourceFile *file) {
-  Rose::FortranSource::validate(file);
-  const auto &context = file->get_fortran_source_context();
-  std::vector<std::string> fields{
-      rawIntegerField("root_occurrence", context.root_occurrence),
-      rawIntegerField("root_entry", context.root_entry),
-      rawIntegerField("root_exit", context.root_exit),
-      rawStringField("root_path", context.root_path),
-      rawIntegerField("output_surface",
-                      static_cast<int>(context.output_surface))};
-  std::ostringstream inclusions;
-  inclusions << '[';
-  for (size_t index = 0; index < context.inclusions.size(); ++index) {
-    const auto &edge = context.inclusions[index];
-    if (index != 0)
-      inclusions << ',';
-    writeRawObject(
-        inclusions, 0,
-        {rawIntegerField("kind", static_cast<int>(edge.kind)),
-         rawIntegerField("parent_occurrence", edge.parent_occurrence),
-         rawIntegerField("directive_begin", edge.directive_begin),
-         rawIntegerField("directive_end", edge.directive_end),
-         rawIntegerField("child_occurrence", edge.child_occurrence),
-         rawIntegerField("child_entry", edge.child_entry),
-         rawIntegerField("child_exit", edge.child_exit),
-         rawStringField("physical_path", edge.physical_path),
-         rawStringField("source_filename", edge.source_filename)},
-        false);
-  }
-  inclusions << ']';
-  fields.push_back(jsonString("inclusions") + ": " + inclusions.str());
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  return out.str();
-}
 
 std::string
 rawOpaqueBindingRef(SgOpaqueValueBinding *binding,
@@ -72,11 +35,7 @@ rawOpaqueBindingRef(SgOpaqueValueBinding *binding,
 std::string rawFunctionConstexprSpecifier(SgFunctionDeclaration *declaration) {
   const auto specifier = declaration->get_constexpr_specifier();
   if (specifier < SgFunctionDeclaration::e_constexpr_unspecified ||
-      specifier > SgFunctionDeclaration::e_consteval ||
-      (specifier != SgFunctionDeclaration::e_constexpr_unspecified &&
-       (isSgProgramHeaderStatement(declaration) != nullptr ||
-        isSgProcedureHeaderStatement(declaration) != nullptr ||
-        isSgEntryStatement(declaration) != nullptr)))
+      specifier > SgFunctionDeclaration::e_consteval)
     throw std::runtime_error("AST JSON function has an invalid C++ specifier");
   return rawIntegerField("constexpr_specifier", specifier);
 }
@@ -110,31 +69,6 @@ std::string rawTypeOwnedLiteralTokensJson(
   std::ostringstream out;
   writeRawObject(out, 0, fields, false);
   return out.str();
-}
-
-std::string fortranAnonymousProgramUnitSymbolKeyForJson(
-    SgFunctionDeclaration *declaration) {
-  if (declaration == nullptr) {
-    throw std::runtime_error(
-        "AST JSON function symbol-key validation received null declaration");
-  }
-  const bool is_fortran_program_unit =
-      isSgProgramHeaderStatement(declaration) != nullptr ||
-      isSgProcedureHeaderStatement(declaration) != nullptr;
-  if (is_fortran_program_unit &&
-      SageInterface::isFortranProgramUnitWithoutSourceName(declaration)) {
-    // Validate the producer-published identity, but never serialize its
-    // implementation-only symbol-table spelling. Deserialization rebuilds
-    // the key from the exact typed source form and source anchor.
-    SageInterface::getFortranProgramUnitSymbolTableKey(declaration);
-    return std::string();
-  }
-  if (!declaration->get_fortran_anonymous_program_unit_symbol_key().is_null()) {
-    throw std::runtime_error(
-        "AST JSON named or non-Fortran function owns an anonymous program-unit "
-        "symbol key");
-  }
-  return std::string();
 }
 
 std::optional<unsigned int>
@@ -184,14 +118,6 @@ std::string rawOpenMPProducerArray(const std::vector<std::string> &elements) {
   }
   out << ']';
   return out.str();
-}
-
-int64_t openMPProducerSize(std::size_t value, const char *context) {
-  if (value > static_cast<std::size_t>(std::numeric_limits<int64_t>::max())) {
-    throw std::runtime_error(std::string("AST JSON OpenMP ") + context +
-                             " is out of range");
-  }
-  return static_cast<int64_t>(value);
 }
 
 uint64_t requiredOpenMPProducerNodeId(
@@ -255,62 +181,6 @@ std::string rawOpenACCCxxExactSemanticBindings(
       {jsonString("expressions") + ": " + rawOpenMPProducerArray(expressions)});
 }
 
-std::string rawOpenMPFortranExactSemanticBindings(
-    const OmpFortranExactSemanticBindings &record,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  std::vector<std::string> bindings;
-  bindings.reserve(record.bindings().size());
-  for (const OmpFortranExactSemanticBindings::Binding &binding :
-       record.bindings()) {
-    const bool value_binding =
-        binding.kind() == OmpFortranExactSemanticBindings::BindingKind::value;
-    const SgNode *serialized_semantic_node =
-        value_binding ? nullptr : binding.semanticNode();
-    bindings.push_back(rawOpenMPProducerObject(
-        {rawIntegerField("source_offset",
-                         openMPProducerSize(binding.sourceOffset(),
-                                            "Fortran binding source offset")),
-         rawIntegerField("source_size",
-                         openMPProducerSize(binding.sourceSize(),
-                                            "Fortran binding source size")),
-         rawStringField("spelling", binding.spelling()),
-         rawStringField("source_spelling", binding.sourceSpelling()),
-         rawIntegerField("kind", static_cast<int>(binding.kind())),
-         rawIntegerField("semantic_node",
-                         requiredOpenMPProducerNodeId(
-                             ids, serialized_semantic_node,
-                             "Fortran exact semantic binding node")),
-         jsonString("symbol") + ": " +
-             rawExactBoundSymbolRef(binding.symbol(), ids),
-         jsonString("directive_local_type") + ": " +
-             rawTypeJson(binding.directiveLocalType(), ids)}));
-  }
-
-  std::vector<std::string> expressions;
-  expressions.reserve(record.expressions().size());
-  for (const OmpFortranExactSemanticBindings::ExpressionTypes &expression :
-       record.expressions()) {
-    expressions.push_back(rawOpenMPProducerObject(
-        {rawIntegerField(
-             "source_offset",
-             openMPProducerSize(expression.sourceOffset(),
-                                "Fortran expression source offset")),
-         rawIntegerField("source_size",
-                         openMPProducerSize(expression.sourceSize(),
-                                            "Fortran expression source size")),
-         rawStringField("expression", expression.expression()),
-         jsonString("subexpressions") + ": " +
-             rawOpenMPSubexpressionTypes(expression.subexpressions(), ids)}));
-  }
-  return rawOpenMPProducerObject(
-      {rawIntegerField("producer", static_cast<int>(record.producer())),
-       rawStringField("directive_source", record.directiveSource()),
-       jsonString("default_integer_type") + ": " +
-           rawTypeJson(record.defaultIntegerType(), ids),
-       jsonString("bindings") + ": " + rawOpenMPProducerArray(bindings),
-       jsonString("expressions") + ": " + rawOpenMPProducerArray(expressions)});
-}
-
 std::string rawOpenMPProducerSemanticRecords(
     SgPragmaDeclaration *pragma,
     const std::unordered_map<const SgNode *, uint64_t> &ids) {
@@ -321,15 +191,8 @@ std::string rawOpenMPProducerSemanticRecords(
           ? rawOpenACCCxxExactSemanticBindings(
                 *records.openacc_cxx_semantic_bindings, ids)
           : "null";
-  const std::string fortran_bindings =
-      records.fortran_exact_semantic_bindings.has_value()
-          ? rawOpenMPFortranExactSemanticBindings(
-                *records.fortran_exact_semantic_bindings, ids)
-          : "null";
   return rawOpenMPProducerObject(
-      {jsonString("openacc_cxx_semantic_bindings") + ": " + exact_bindings,
-       jsonString("fortran_exact_semantic_bindings") + ": " +
-           fortran_bindings});
+      {jsonString("openacc_cxx_semantic_bindings") + ": " + exact_bindings});
 }
 
 std::string rawUnsignedCharListJson(const SgUnsignedCharList &roles) {
@@ -592,35 +455,10 @@ std::string rawExternalClassDeclarationJson(SgClassDeclaration *decl) {
     fields.push_back(rawIntegerField("class_type", decl->get_class_type()));
     fields.push_back(
         rawStringField("source_file", sourceFileNameForNode(decl)));
-    fields.push_back(rawStringField("module_name", moduleNameForNode(decl)));
     fields.push_back(
         rawBoolField("has_definition", classDeclarationHasDefinition(decl)));
     fields.push_back(rawBoolField("is_first_nondefining",
                                   classDeclarationIsFirstNondefining(decl)));
-  }
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  std::string result = out.str();
-  if (!result.empty() && result.back() == '\n') {
-    result.pop_back();
-  }
-  return result;
-}
-
-std::string
-rawExternalModuleJson(SgModuleStatement *module,
-                      const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  std::vector<std::string> fields;
-  const bool external = module != nullptr && (isAstJsonExternalModule(module) ||
-                                              idFor(ids, module) == 0);
-  fields.push_back(rawBoolField("present", external));
-  if (external) {
-    fields.push_back(rawOptionalUnsignedIntegerField(
-        "translation_unit_source_order", std::nullopt));
-    fields.push_back(rawStringField("name", module->get_name().getString()));
-    fields.push_back(rawIntegerField("class_type", module->get_class_type()));
-    fields.push_back(
-        rawStringField("source_file", sourceFileNameForNode(module)));
   }
   std::ostringstream out;
   writeRawObject(out, 0, fields, false);
@@ -647,11 +485,8 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
     }
     fields.push_back(rawOptionalUnsignedIntegerField(
         "translation_unit_source_order", std::nullopt));
-    if (isSgProcedureHeaderStatement(decl) != nullptr) {
-      SageInterface::isFortranProgramUnitWithoutSourceName(decl);
-    } else if (decl->get_name().is_null()) {
-      throw std::runtime_error(
-          "AST JSON external non-Fortran function has an empty name");
+    if (decl->get_name().is_null()) {
+      throw std::runtime_error("AST JSON external function has an empty name");
     }
     fields.push_back(rawStringField("kind", decl->sage_class_name()));
     fields.push_back(rawStringField("name", decl->get_name().getString()));
@@ -677,9 +512,6 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
     fields.push_back(rawOptionalUnsignedIntegerField(
         "omp_declare_variant_region_ordinal",
         ompDeclareVariantRegionOrdinalForJson(decl)));
-    fields.push_back(
-        rawStringField("fortran_anonymous_program_unit_symbol_key",
-                       fortranAnonymousProgramUnitSymbolKeyForJson(decl)));
     fields.push_back(
         rawBoolField("source_name_parenthesized_for_macro",
                      decl->get_source_name_parenthesized_for_macro()));
@@ -718,13 +550,10 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
            (!table->get_table()->empty() || !table->get_symbols().empty())) ||
           declarator_scope->get_attributeMechanism() != nullptr ||
           (preprocessing != nullptr && !preprocessing->empty()) ||
-          declarator_scope->isCaseInsensitive() ||
           declarator_scope->get_is_default_nonreal_scope() ||
           declarator_scope->get_source_sequence_value() != -1 ||
           declarator_scope->get_directive_end_kind() !=
-              SgStatement::e_directive_end_not_applicable ||
-          declarator_scope->get_omp_fortran_spelling() !=
-              SgStatement::e_omp_fortran_spelling_not_applicable) {
+              SgStatement::e_directive_end_not_applicable) {
         throw std::runtime_error(
             "AST JSON external_function has a nonempty or foreign function "
             "declarator scope");
@@ -829,23 +658,6 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
                      rawTypeJson(decl->get_type_syntax(), ids));
     fields.push_back(rawBoolField("type_syntax_is_available",
                                   decl->get_type_syntax_is_available()));
-    if (SgProcedureHeaderStatement *procedure =
-            isSgProcedureHeaderStatement(decl)) {
-      SageInterface::isFortranProgramUnitWithoutSourceName(procedure);
-      fields.push_back(
-          rawStringField("fortran_binding_name",
-                         procedure->get_fortran_binding_name().getString()));
-      fields.push_back(
-          rawIntegerField("subprogram_kind", procedure->get_subprogram_kind()));
-      fields.push_back(rawIntegerField("block_data_name_kind",
-                                       procedure->get_block_data_name_kind()));
-      fields.push_back(
-          rawIntegerField("fortran_procedure_source_form",
-                          procedure->get_fortran_procedure_source_form()));
-      fields.push_back(
-          rawIntegerField("fortran_result_type_spec",
-                          procedure->get_fortran_result_type_spec()));
-    }
   }
   std::ostringstream out;
   writeRawObject(out, 0, fields, false);
@@ -862,7 +674,6 @@ bool declarationNeedsExternalReferenceRecord(
   return decl != nullptr && idFor(ids, decl) == 0 &&
          (hasExternalMarkerAncestor(decl) ||
           ((isSgFunctionDeclaration(decl) != nullptr ||
-            isSgModuleStatement(decl) != nullptr ||
             isSgClassDeclaration(decl) != nullptr) &&
            !isStructuralAstChildOfParent(decl)));
 }
@@ -957,9 +768,6 @@ std::string rawExternalDeclarationReferenceJson(
     if (SgFunctionDeclaration *function_decl = isSgFunctionDeclaration(decl)) {
       fields.push_back(jsonString("external_function") + ": " +
                        rawExternalFunctionJson(function_decl, ids, true));
-    } else if (SgModuleStatement *module = isSgModuleStatement(decl)) {
-      fields.push_back(jsonString("external_module") + ": " +
-                       rawExternalModuleJson(module, ids));
     } else if (SgClassDeclaration *class_decl = isSgClassDeclaration(decl)) {
       fields.push_back(jsonString("external_class") + ": " +
                        rawExternalClassDeclarationJson(class_decl));
@@ -1004,21 +812,6 @@ std::string rawAlignmentSpecifiersJson(
   return out.str();
 }
 
-std::string rawFortranProcedureComponentBindingJson(SgInitializedName *name) {
-  const auto &binding = name->get_fortran_procedure_component_binding();
-  requireFortranProcedureComponentBinding(binding, name->get_type(),
-                                          name->get_scope());
-  if (!binding)
-    return "null";
-  return "{" + rawIntegerField("kind", static_cast<int>(binding->kind)) + ", " +
-         rawOptionalUnsignedIntegerField("passed_object_index",
-                                         binding->passed_object_index) +
-         ", " +
-         rawStringField("written_dummy_name",
-                        binding->written_dummy_name.getString()) +
-         "}";
-}
-
 std::string rawExternalInitializedNameJson(
     SgInitializedName *name,
     const std::unordered_map<const SgNode *, uint64_t> &ids,
@@ -1027,13 +820,6 @@ std::string rawExternalInitializedNameJson(
     throw std::runtime_error("AST JSON external_function " + function_name +
                              " has a null initialized name");
   }
-  SgExpression *procedure_interface = name->get_fortran_procedure_interface();
-  if (!SgInitializedName::is_valid_fortran_procedure_interface(
-          procedure_interface, name->get_type()) ||
-      (procedure_interface != nullptr &&
-       procedure_interface->get_parent() != name))
-    throw std::runtime_error("AST JSON external initializedName has an invalid "
-                             "procedure interface");
   SgInitializer *initializer = name->get_initptr();
   if (initializer != nullptr && initializer->get_parent() != name) {
     throw std::runtime_error(
@@ -1051,17 +837,6 @@ std::string rawExternalInitializedNameJson(
         "preinitialization role: " +
         name->get_name().getString());
   }
-  if (name->get_cray_pointer_pointee() != nullptr ||
-      name->get_fortran_cray_pointer_pointee_shape() != nullptr ||
-      name->get_fortran_separate_shape_declaration() != nullptr ||
-      name->get_fortran_separate_pointer_declaration() != nullptr ||
-      name->get_shapeDeferred()) {
-    throw std::runtime_error(
-        "AST JSON external_function " + function_name +
-        " has a parameter initialized name with declaration-statement "
-        "shape or Cray pointer state: " +
-        name->get_name().getString());
-  }
   std::vector<std::string> fields;
   fields.push_back(rawStringField("name", name->get_name().getString()));
   fields.push_back(
@@ -1073,11 +848,6 @@ std::string rawExternalInitializedNameJson(
                    rawTypeJson(name->get_typeptr(), ids));
   fields.push_back(jsonString("initializer") + ": " +
                    rawTypeOwnedExpressionRef(initializer, ids));
-  fields.push_back(jsonString("fortran_source_type") + ": " +
-                   rawTypeJson(name->get_fortran_source_type(), ids));
-  fields.push_back(jsonString("fortran_source_derived_type_symbol") + ": " +
-                   rawExactBoundSymbolRef(
-                       name->get_fortran_source_derived_type_symbol(), ids));
   fields.push_back(jsonString("cxx_source_type") + ": " +
                    rawTypeJson(name->get_cxx_source_type(), ids));
   fields.push_back(jsonString("storage_size_bytes") + ": " +
@@ -1089,15 +859,6 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(
       jsonString("alignment_specifiers") + ": " +
       rawAlignmentSpecifiersJson(name->get_alignment_specifiers(), name, ids));
-  fields.push_back(rawIntegerField(
-      "fortran_type_spec", static_cast<int>(name->get_fortran_type_spec())));
-  fields.push_back(rawIntegerField("fortran_c_argument_passing",
-                                   name->get_fortran_c_argument_passing()));
-  fields.push_back(
-      jsonString("fortran_procedure_interface") + ": " +
-      rawTypeOwnedExpressionRef(name->get_fortran_procedure_interface(), ids));
-  fields.push_back(jsonString("fortran_procedure_component_binding") + ": " +
-                   rawFortranProcedureComponentBindingJson(name));
   fields.push_back(rawBoolField("is_predefined_identifier",
                                 name->get_is_predefined_identifier()));
   fields.push_back(
@@ -1265,11 +1026,6 @@ void appendRawExternalDeclarationStatementFields(
   fields.push_back(rawBoolField("extern_brace", decl->get_externBrace()));
   fields.push_back(
       rawBoolField("skip_elaborate_type", decl->get_skipElaborateType()));
-  fields.push_back(rawStringField("binding_label", decl->get_binding_label()));
-  fields.push_back(
-      rawBoolField("binding_cdefined", decl->get_binding_cdefined()));
-  fields.push_back(
-      rawBoolField("binding_label_present", decl->get_binding_label_present()));
   fields.push_back(
       rawBoolField("unparse_template_ast", decl->get_unparse_template_ast()));
   fields.push_back(rawBoolField("source_name_qualification_present",
@@ -1362,89 +1118,12 @@ std::string rawExternalVariableDeclarationJson(
   return result;
 }
 
-std::string rawExternalRenamePairJson(SgRenamePair *rename,
-                                      const std::string &function_name) {
-  if (rename == nullptr) {
-    throw std::runtime_error("AST JSON external_function " + function_name +
-                             " has a null SgUseStatement rename pair");
-  }
-  std::vector<std::string> fields;
-  fields.push_back(rawStringField("kind", rename->sage_class_name()));
-  fields.push_back(jsonString("location") + ": " + rawLocationJson(rename));
-  fields.push_back(
-      rawStringField("local_name", rename->get_local_name().getString()));
-  fields.push_back(
-      rawStringField("use_name", rename->get_use_name().getString()));
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  std::string result = out.str();
-  if (!result.empty() && result.back() == '\n') {
-    result.pop_back();
-  }
-  return result;
-}
-
-std::string rawExternalUseStatementJson(
-    SgUseStatement *stmt,
-    const std::unordered_map<const SgNode *, uint64_t> &ids,
-    const std::string &function_name) {
-  if (stmt == nullptr) {
-    throw std::runtime_error("AST JSON external_function " + function_name +
-                             " has a null parameter-scope use statement");
-  }
-
-  const uint64_t module_id = idFor(ids, stmt->get_module());
-  std::vector<std::string> fields;
-  fields.push_back(rawStringField("kind", stmt->sage_class_name()));
-  fields.push_back(
-      jsonString("location") + ": " +
-      rawRequiredLocationJson(stmt, "external_function useStatement " +
-                                        function_name));
-  appendRawExternalDeclarationStatementFields(
-      fields, stmt, ids,
-      "external_function " + function_name + " useStatement");
-  fields.push_back(rawStringField("name", stmt->get_name().getString()));
-  fields.push_back(rawBoolField("only_option", stmt->get_only_option()));
-  fields.push_back(rawStringField("module_nature", stmt->get_module_nature()));
-  fields.push_back(rawIntegerField("module", module_id));
-  fields.push_back(jsonString("external_module") + ": " +
-                   rawExternalModuleJson(stmt->get_module(), ids));
-  std::ostringstream rename_list;
-  rename_list << jsonString("rename_list") << ": [";
-  const SgRenamePairPtrList &renames = stmt->get_rename_list();
-  if (!renames.empty()) {
-    rename_list << '\n';
-    for (size_t i = 0; i < renames.size(); ++i) {
-      indent(rename_list, 4);
-      rename_list << rawExternalRenamePairJson(renames[i], function_name);
-      if (i + 1 != renames.size()) {
-        rename_list << ',';
-      }
-      rename_list << '\n';
-    }
-    indent(rename_list, 2);
-  }
-  rename_list << "]";
-  fields.push_back(rename_list.str());
-
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  std::string result = out.str();
-  if (!result.empty() && result.back() == '\n') {
-    result.pop_back();
-  }
-  return result;
-}
-
 std::string rawExternalParameterScopeDeclarationJson(
     SgDeclarationStatement *decl,
     const std::unordered_map<const SgNode *, uint64_t> &ids,
     const std::string &function_name) {
   if (SgVariableDeclaration *variable = isSgVariableDeclaration(decl)) {
     return rawExternalVariableDeclarationJson(variable, ids, function_name);
-  }
-  if (SgUseStatement *stmt = isSgUseStatement(decl)) {
-    return rawExternalUseStatementJson(stmt, ids, function_name);
   }
   throw std::runtime_error("AST JSON external_function " + function_name +
                            " functionParameterScope declaration kind is not "
@@ -1528,8 +1207,6 @@ std::string rawExternalFunctionParameterScopeJson(
         rawIntegerField("symbol_table_size", static_cast<int64_t>(table_size)));
     fields.push_back(rawBoolField("symbol_table_present", table != nullptr));
     if (table != nullptr) {
-      fields.push_back(rawBoolField("symbol_table_case_insensitive",
-                                    table->isCaseInsensitive()));
       std::ostringstream entries;
       entries << jsonString("symbol_table") << ": [";
       if (table->get_table() != nullptr && !table->get_table()->empty()) {
@@ -1574,14 +1251,11 @@ std::string rawExternalFunctionParameterScopeJson(
                                    rawSymbolRef(symbol, ids));
           }
           SgAliasSymbol *alias = isSgAliasSymbol(symbol);
-          SgRenameSymbol *rename = isSgRenameSymbol(symbol);
-          if (alias != nullptr || rename != nullptr)
+          if (alias != nullptr)
             for (auto &field : rawVisibilitySymbolFields(symbol, ids, scope))
               entry_fields.push_back(std::move(field));
           const SgNodePtrList *causes =
-              alias != nullptr    ? &alias->get_causal_nodes()
-              : rename != nullptr ? &rename->get_causal_nodes()
-                                  : nullptr;
+              alias != nullptr ? &alias->get_causal_nodes() : nullptr;
           if (causes != nullptr) {
             std::ostringstream causal_nodes;
             causal_nodes << jsonString("alias_causal_nodes") << ": [";
@@ -1690,13 +1364,6 @@ std::string rawExternalFunctionParameterScopeJson(
     result.pop_back();
   }
   return result;
-}
-
-bool isExternalUseModuleEdge(
-    SgNode *source, SgNode *target, const std::string &field,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  return field == "module" && isSgUseStatement(source) != nullptr &&
-         isSgModuleStatement(target) != nullptr && idFor(ids, target) == 0;
 }
 
 std::string
@@ -1910,8 +1577,6 @@ rawNodeProperties(SgNode *node,
                                   statement->get_source_form_is_combined()));
   }
   if (SgScopeStatement *scope = isSgScopeStatement(node)) {
-    fields.push_back(
-        rawBoolField("case_insensitive", scope->isCaseInsensitive()));
     fields.push_back(jsonString("symbol_table") + ": " +
                      rawSymbolTableJson(scope, ids));
   }
@@ -1936,35 +1601,6 @@ rawNodeProperties(SgNode *node,
       throw std::runtime_error(
           "AST JSON statement-expression semantic scope is outside the "
           "serialized node identity set");
-    }
-    if (block->get_implied_do_construction_scope() != nullptr) {
-      throw std::runtime_error(
-          "AST JSON cannot serialize an active implied-DO semantic-scope "
-          "construction transaction");
-    }
-    if (block->get_forall_construction_scope() != nullptr) {
-      throw std::runtime_error(
-          "AST JSON cannot serialize an active FORALL semantic-scope "
-          "construction transaction");
-    }
-    SgScopeStatement *implied_semantic_scope =
-        block->get_implied_do_semantic_scope();
-    SgImpliedDo *implied_owner = isSgImpliedDo(block->get_parent());
-    if ((implied_semantic_scope == nullptr) != (implied_owner == nullptr) ||
-        (implied_owner != nullptr &&
-         (implied_owner->get_implied_do_scope() != block ||
-          block->get_scope() != implied_semantic_scope)) ||
-        (semantic_scope != nullptr && implied_semantic_scope != nullptr)) {
-      throw std::runtime_error(
-          "AST JSON SgBasicBlock has malformed implied-DO semantic "
-          "ownership");
-    }
-    const uint64_t implied_semantic_scope_id =
-        idFor(ids, implied_semantic_scope);
-    if (implied_semantic_scope != nullptr && implied_semantic_scope_id == 0) {
-      throw std::runtime_error(
-          "AST JSON implied-DO semantic scope is outside the serialized node "
-          "identity set");
     }
   }
   if (SgDeclarationScope *scope = isSgDeclarationScope(node)) {
@@ -2010,119 +1646,6 @@ rawNodeProperties(SgNode *node,
                         static_cast<int>(fragment->get_source_form())));
   }
   if (SgPragmaDeclaration *pragma = isSgPragmaDeclaration(node)) {
-    const auto fortranFamily = pragma->get_fortran_directive_family();
-    const auto &compilerSentinel =
-        pragma->get_fortran_compiler_directive_sentinel();
-    const bool compilerFamily =
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_compiler;
-    const bool compilerGroupClaims =
-        compilerFamily &&
-        (!compilerSentinel.empty() ||
-         !pragma->get_fortran_directive_group_id().empty() ||
-         pragma->get_fortran_directive_member_index() != 0 ||
-         pragma->get_fortran_directive_member_count() != 0 ||
-         pragma->get_fortran_directive_primary() ||
-         !pragma->get_fortran_directive_raw_text().empty() ||
-         !pragma->get_fortran_directive_logical_text().empty() ||
-         !pragma->get_fortran_directive_semantic_text().empty());
-    const bool hasFortranDirective =
-        fortranFamily != SgPragmaDeclaration::e_fortran_directive_none &&
-        (!compilerFamily || compilerGroupClaims);
-    const bool validFortranFamily =
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_none ||
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_openmp ||
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_ompx ||
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_openacc ||
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_cuda ||
-        fortranFamily == SgPragmaDeclaration::e_fortran_directive_compiler;
-    const bool hasValidFortranOwnership =
-        hasFortranDirective &&
-        !pragma->get_fortran_directive_group_id().empty() &&
-        pragma->get_fortran_directive_member_count() > 0 &&
-        pragma->get_fortran_directive_member_index() <
-            pragma->get_fortran_directive_member_count() &&
-        pragma->get_fortran_directive_primary() ==
-            (pragma->get_fortran_directive_member_index() == 0) &&
-        !pragma->get_fortran_directive_raw_text().empty() &&
-        (pragma->get_fortran_directive_primary()
-             ? !pragma->get_fortran_directive_logical_text().empty() &&
-                   !pragma->get_fortran_directive_semantic_text().empty()
-             : pragma->get_fortran_directive_logical_text().empty() &&
-                   pragma->get_fortran_directive_semantic_text().empty());
-    const bool hasEmptyFortranOwnership =
-        !hasFortranDirective &&
-        pragma->get_fortran_directive_group_id().empty() &&
-        pragma->get_fortran_directive_member_index() == 0 &&
-        pragma->get_fortran_directive_member_count() == 0 &&
-        !pragma->get_fortran_directive_primary() &&
-        pragma->get_fortran_directive_raw_text().empty() &&
-        pragma->get_fortran_directive_logical_text().empty() &&
-        pragma->get_fortran_directive_semantic_text().empty();
-    if (!validFortranFamily || (!compilerFamily && !compilerSentinel.empty()) ||
-        (compilerGroupClaims && compilerSentinel.empty()) ||
-        (!hasValidFortranOwnership && !hasEmptyFortranOwnership)) {
-      throw std::runtime_error(
-          "AST JSON SgPragmaDeclaration has malformed Fortran directive "
-          "ownership");
-    }
-    fields.push_back(rawIntegerField("fortran_directive_family",
-                                     static_cast<int>(fortranFamily)));
-    fields.push_back(rawStringField("fortran_directive_group_id",
-                                    pragma->get_fortran_directive_group_id()));
-    fields.push_back(
-        rawIntegerField("fortran_directive_member_index",
-                        pragma->get_fortran_directive_member_index()));
-    fields.push_back(
-        rawIntegerField("fortran_directive_member_count",
-                        pragma->get_fortran_directive_member_count()));
-    fields.push_back(rawBoolField("fortran_directive_primary",
-                                  pragma->get_fortran_directive_primary()));
-    fields.push_back(rawStringField("fortran_directive_raw_text",
-                                    pragma->get_fortran_directive_raw_text()));
-    fields.push_back(
-        rawStringField("fortran_directive_logical_text",
-                       pragma->get_fortran_directive_logical_text()));
-    fields.push_back(
-        rawStringField("fortran_directive_semantic_text",
-                       pragma->get_fortran_directive_semantic_text()));
-    fields.push_back(rawStringField("fortran_compiler_directive_sentinel",
-                                    compilerSentinel));
-    const auto &selected = pragma->get_fortran_selected_output_text();
-    if (selected && selected->find('\0') != std::string::npos)
-      throw std::runtime_error(
-          "AST JSON Fortran selected output text contains a NUL byte");
-    if (selected &&
-        (fortranFamily == SgPragmaDeclaration::e_fortran_directive_none ||
-         (hasFortranDirective &&
-          (pragma->get_fortran_directive_primary() ? selected->empty()
-                                                   : !selected->empty())) ||
-         (compilerFamily && !compilerGroupClaims)))
-      throw std::runtime_error(
-          "AST JSON Fortran selected output text has inconsistent ownership");
-    fields.push_back(jsonString("fortran_selected_output_text") + ": " +
-                     (selected ? jsonString(*selected) : "null"));
-    const auto &selected_tokens = pragma->get_fortran_selected_output_tokens();
-    if (!SgPragmaDeclaration::fortran_selected_output_is_valid(selected,
-                                                               selected_tokens))
-      throw std::runtime_error(
-          "AST JSON Fortran selected output tokens have inconsistent payload");
-    Rose::FortranSource::validateSelectedPragma(pragma);
-    std::ostringstream tokens;
-    tokens << '[';
-    for (size_t index = 0; index < selected_tokens.size(); ++index) {
-      const auto &token = selected_tokens[index];
-      if (index != 0)
-        tokens << ',';
-      writeRawObject(
-          tokens, 0,
-          {rawStringField("spelling", token.spelling),
-           rawOptionalUnsignedIntegerField("quoted_literal_offset",
-                                           token.quoted_literal_offset)},
-          false);
-    }
-    tokens << ']';
-    fields.push_back(jsonString("fortran_selected_output_tokens") + ": " +
-                     tokens.str());
     const auto payloadKind = pragma->get_cxx_pragma_payload_kind();
     if (payloadKind != SgPragmaDeclaration::e_cxx_pragma_payload_none &&
         payloadKind != SgPragmaDeclaration::e_cxx_pragma_source_spelled &&
@@ -2181,8 +1704,6 @@ rawNodeProperties(SgNode *node,
         rawBoolField("isRootSourceFile", include->get_isRootSourceFile()));
   }
   if (SgSourceFile *file = isSgSourceFile(node)) {
-    fields.push_back(jsonString("fortran_source_context") + ": " +
-                     rawFortranSourceContext(file));
     fields.push_back(rawIntegerField("standard", file->get_standard()));
     fields.push_back(rawBoolField("gnu_standard", file->is_gnu_standard()));
     const std::vector<std::string> arguments = commandLine(file);
@@ -2248,21 +1769,11 @@ rawNodeProperties(SgNode *node,
                                   file->get_isCommandLineInputSource()));
     fields.push_back(rawBoolField("C_only", file->get_C_only()));
     fields.push_back(rawBoolField("Cxx_only", file->get_Cxx_only()));
-    fields.push_back(rawBoolField("Fortran_only", file->get_Fortran_only()));
-    fields.push_back(
-        rawBoolField("CoArrayFortran_only", file->get_CoArrayFortran_only()));
     fields.push_back(rawBoolField("Cuda_only", file->get_Cuda_only()));
     fields.push_back(rawBoolField("OpenCL_only", file->get_OpenCL_only()));
-    fields.push_back(rawBoolField("requires_C_preprocessor",
-                                  file->get_requires_C_preprocessor()));
     fields.push_back(
         rawBoolField("processedToIncludeCppDirectivesAndComments",
                      file->get_processedToIncludeCppDirectivesAndComments()));
-    fields.push_back(rawIntegerField("input_format", file->get_inputFormat()));
-    fields.push_back(
-        rawIntegerField("output_format", file->get_outputFormat()));
-    fields.push_back(rawIntegerField("backend_compile_format",
-                                     file->get_backendCompileFormat()));
     fields.push_back(
         rawIntegerField("input_language", file->get_inputLanguage()));
     fields.push_back(
@@ -2271,27 +1782,6 @@ rawNodeProperties(SgNode *node,
                                   file->get_strict_language_handling()));
     fields.push_back(rawBoolField("source_uses_cpp_extension",
                                   file->get_sourceFileUsesCppFileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran_extension",
-                     file->get_sourceFileUsesFortranFileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran77_extension",
-                     file->get_sourceFileUsesFortran77FileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran90_extension",
-                     file->get_sourceFileUsesFortran90FileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran95_extension",
-                     file->get_sourceFileUsesFortran95FileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran2003_extension",
-                     file->get_sourceFileUsesFortran2003FileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_fortran2008_extension",
-                     file->get_sourceFileUsesFortran2008FileExtension()));
-    fields.push_back(
-        rawBoolField("source_uses_coarray_fortran_extension",
-                     file->get_sourceFileUsesCoArrayFortranFileExtension()));
   } else if (SgCxxLiteralToken *token = isSgCxxLiteralToken(node)) {
     const auto kind = token->get_token_kind();
     if ((kind != SgCxxLiteralToken::e_numeric_token &&
@@ -2320,13 +1810,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawBoolField("has_no_unique_address",
                                   definition->get_has_no_unique_address()));
   } else if (SgInitializedName *name = isSgInitializedName(node)) {
-    SgExpression *procedure_interface = name->get_fortran_procedure_interface();
-    if (!SgInitializedName::is_valid_fortran_procedure_interface(
-            procedure_interface, name->get_type()) ||
-        (procedure_interface != nullptr &&
-         procedure_interface->get_parent() != name))
-      throw std::runtime_error("AST JSON initializedName has an invalid "
-                               "procedure interface");
     switch (name->get_generated_variable_role()) {
     case SgInitializedName::e_generated_variable_none:
     case SgInitializedName::e_generated_loop_tiling_index:
@@ -2406,8 +1889,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawStringField("name", name->get_name().getString()));
     fields.push_back(jsonString("type") + ": " +
                      rawTypeJson(name->get_typeptr(), ids));
-    fields.push_back(jsonString("fortran_source_type") + ": " +
-                     rawTypeJson(name->get_fortran_source_type(), ids));
     fields.push_back(jsonString("cxx_source_type") + ": " +
                      rawTypeJson(name->get_cxx_source_type(), ids));
     fields.push_back(jsonString("storage_size_bytes") + ": " +
@@ -2416,14 +1897,6 @@ rawNodeProperties(SgNode *node,
                           : "null"));
     fields.push_back(jsonString("auto_decltype") + ": " +
                      rawTypeJson(name->get_auto_decltype(), ids));
-    fields.push_back(jsonString("fortran_source_derived_type_symbol") + ": " +
-                     rawExactBoundSymbolRef(
-                         name->get_fortran_source_derived_type_symbol(), ids));
-    fields.push_back(rawIntegerField(
-        "cray_pointer_pointee", idFor(ids, name->get_cray_pointer_pointee())));
-    fields.push_back(rawIntegerField(
-        "fortran_cray_pointer_pointee_shape",
-        idFor(ids, name->get_fortran_cray_pointer_pointee_shape())));
     fields.push_back(
         rawIntegerField("structured_binding_scope",
                         idFor(ids, name->get_structured_binding_scope())));
@@ -2442,22 +1915,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawIntegerField(
         "structured_binding_holding_variable",
         idFor(ids, name->get_structured_binding_holding_variable())));
-    fields.push_back(rawIntegerField(
-        "fortran_type_spec", static_cast<int>(name->get_fortran_type_spec())));
-    fields.push_back(rawIntegerField("fortran_c_argument_passing",
-                                     name->get_fortran_c_argument_passing()));
-    fields.push_back(jsonString("fortran_procedure_interface") + ": " +
-                     rawTypeOwnedExpressionRef(
-                         name->get_fortran_procedure_interface(), ids));
-    fields.push_back(jsonString("fortran_procedure_component_binding") + ": " +
-                     rawFortranProcedureComponentBindingJson(name));
-    fields.push_back(rawIntegerField(
-        "fortran_separate_shape_declaration",
-        idFor(ids, name->get_fortran_separate_shape_declaration())));
-    fields.push_back(rawIntegerField(
-        "fortran_separate_pointer_declaration",
-        idFor(ids, name->get_fortran_separate_pointer_declaration())));
-    fields.push_back(rawBoolField("shape_deferred", name->get_shapeDeferred()));
     fields.push_back(rawBoolField("is_predefined_identifier",
                                   name->get_is_predefined_identifier()));
     fields.push_back(rawBoolField("is_braced_initialized",
@@ -2567,9 +2024,6 @@ rawNodeProperties(SgNode *node,
         "omp_declare_variant_region_ordinal",
         ompDeclareVariantRegionOrdinalForJson(decl)));
     fields.push_back(
-        rawStringField("fortran_anonymous_program_unit_symbol_key",
-                       fortranAnonymousProgramUnitSymbolKeyForJson(decl)));
-    fields.push_back(
         rawBoolField("source_name_parenthesized_for_macro",
                      decl->get_source_name_parenthesized_for_macro()));
     fields.push_back(
@@ -2598,8 +2052,6 @@ rawNodeProperties(SgNode *node,
         jsonString("special_function_modifier_vector") + ": " +
         rawBitVectorJson(
             decl->get_specialFunctionModifier().get_modifierVector()));
-    fields.push_back(rawBoolField("named_in_end_statement",
-                                  decl->get_named_in_end_statement()));
     fields.push_back(rawStringField("asm_name", decl->get_asm_name()));
     fields.push_back(
         rawBoolField("old_style_definition", decl->get_oldStyleDefinition()));
@@ -2666,16 +2118,6 @@ rawNodeProperties(SgNode *node,
                                      decl->get_gnu_regparm_attribute()));
     fields.push_back(rawBoolField("type_syntax_is_available",
                                   decl->get_type_syntax_is_available()));
-    if (SgProcedureHeaderStatement *procedure =
-            isSgProcedureHeaderStatement(decl)) {
-      fields.push_back(
-          rawIntegerField("fortran_result_type_spec",
-                          procedure->get_fortran_result_type_spec()));
-      fields.push_back(
-          jsonString("fortran_source_derived_type_symbol") + ": " +
-          rawExactBoundSymbolRef(
-              procedure->get_fortran_source_derived_type_symbol(), ids));
-    }
     fields.push_back(rawBoolField("using_c11_noreturn_keyword",
                                   decl->get_using_C11_Noreturn_keyword()));
     fields.push_back(rawFunctionConstexprSpecifier(decl));
@@ -2689,32 +2131,6 @@ rawNodeProperties(SgNode *node,
                      decl->get_marked_as_frontend_normalization()));
     fields.push_back(
         rawBoolField("is_implicit_function", decl->get_is_implicit_function()));
-    if (SgProcedureHeaderStatement *procedure =
-            isSgProcedureHeaderStatement(decl)) {
-      SageInterface::isFortranProgramUnitWithoutSourceName(procedure);
-      fields.push_back(
-          rawStringField("fortran_binding_name",
-                         procedure->get_fortran_binding_name().getString()));
-      fields.push_back(
-          rawIntegerField("subprogram_kind", procedure->get_subprogram_kind()));
-      fields.push_back(rawIntegerField("block_data_name_kind",
-                                       procedure->get_block_data_name_kind()));
-      fields.push_back(
-          rawIntegerField("fortran_procedure_source_form",
-                          procedure->get_fortran_procedure_source_form()));
-    }
-    if (SgProgramHeaderStatement *program = isSgProgramHeaderStatement(decl)) {
-      const std::string end_statement_name =
-          program->get_end_statement_name().getString();
-      validateFortranProgramNameMetadata(program->get_name().getString(),
-                                         program->get_program_statement_kind(),
-                                         program->get_named_in_end_statement(),
-                                         end_statement_name);
-      fields.push_back(rawIntegerField("program_statement_kind",
-                                       program->get_program_statement_kind()));
-      fields.push_back(
-          rawStringField("end_statement_name", end_statement_name));
-    }
     if (SgTemplateInstantiationFunctionDecl *tmpl =
             isSgTemplateInstantiationFunctionDecl(decl)) {
       add_instantiation_results(tmpl);
@@ -2907,18 +2323,6 @@ rawNodeProperties(SgNode *node,
         rawBoolField("is_cxx_module_import", stmt->get_is_cxx_module_import()));
     fields.push_back(rawBoolField("is_cxx_header_unit_import",
                                   stmt->get_is_cxx_header_unit_import()));
-    fields.push_back(rawIntegerField("fortran_import_kind",
-                                     stmt->get_fortran_import_kind()));
-    fields.push_back(jsonString("import_list") + ": " +
-                     rawStringListJson(stmt->get_import_list()));
-  } else if (SgUseStatement *stmt = isSgUseStatement(node)) {
-    fields.push_back(rawStringField("name", stmt->get_name().getString()));
-    fields.push_back(rawBoolField("only_option", stmt->get_only_option()));
-    fields.push_back(
-        rawStringField("module_nature", stmt->get_module_nature()));
-    fields.push_back(rawIntegerField("module", idFor(ids, stmt->get_module())));
-    fields.push_back(jsonString("external_module") + ": " +
-                     rawExternalModuleJson(stmt->get_module(), ids));
   } else if (SgNonrealDecl *decl = isSgNonrealDecl(node)) {
     fields.push_back(rawStringField("name", decl->get_name().getString()));
     fields.push_back(jsonString("type") + ": " +
@@ -2950,13 +2354,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(jsonString("tpl_args") + ": " +
                      rawTemplateArgumentListJson(decl->get_tpl_args(), ids));
   } else if (SgBaseClass *base = isSgBaseClass(node)) {
-    if (isSgDerivedTypeStatement(base->get_base_class()) != nullptr &&
-        base->get_fortran_source_derived_type_symbol() == nullptr)
-      throw std::runtime_error(
-          "AST JSON Fortran base has no exact class-symbol binding");
-    fields.push_back(jsonString("fortran_source_derived_type_symbol") + ": " +
-                     rawExactBoundSymbolRef(
-                         base->get_fortran_source_derived_type_symbol(), ids));
     fields.push_back(
         rawIntegerField("base_class", idFor(ids, base->get_base_class())));
     fields.push_back(jsonString("source_type") + ": " +
@@ -3030,13 +2427,6 @@ rawNodeProperties(SgNode *node,
       fields.push_back(jsonString("args") + ": " +
                        rawTypeOwnedExpressionListJson(op->get_args(), ids));
     }
-  } else if (SgRenamePair *rename = isSgRenamePair(node)) {
-    fields.push_back(
-        rawStringField("local_name", rename->get_local_name().getString()));
-    fields.push_back(
-        rawStringField("use_name", rename->get_use_name().getString()));
-  } else if (SgCommonBlockObject *object = isSgCommonBlockObject(node)) {
-    fields.push_back(rawStringField("block_name", object->get_block_name()));
   }
 
   if (SgDeclarationStatement *decl = isSgDeclarationStatement(node)) {
@@ -3103,12 +2493,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawBoolField("extern_brace", decl->get_externBrace()));
     fields.push_back(
         rawBoolField("skip_elaborate_type", decl->get_skipElaborateType()));
-    fields.push_back(
-        rawStringField("binding_label", decl->get_binding_label()));
-    fields.push_back(
-        rawBoolField("binding_cdefined", decl->get_binding_cdefined()));
-    fields.push_back(rawBoolField("binding_label_present",
-                                  decl->get_binding_label_present()));
     fields.push_back(
         rawBoolField("unparse_template_ast", decl->get_unparse_template_ast()));
     fields.push_back(
@@ -3179,14 +2563,7 @@ rawNodeProperties(SgNode *node,
     } else if (auto *member = isSgTemplateMemberFunctionRefExp(expr)) {
       add_conversion_type(member);
     }
-    if (SgFortranCommonBlockRefExp *common =
-            isSgFortranCommonBlockRefExp(expr)) {
-      SageInterface::validateFortranCommonBlockRef(common);
-      fields.push_back(
-          rawStringField("use_name", common->get_use_name().getString()));
-    } else {
-      addExpressionType(fields, expr, ids);
-    }
+    addExpressionType(fields, expr, ids);
     if (SgTypeExpression *type_expression = isSgTypeExpression(expr)) {
       SgType *represented_type = type_expression->get_represented_type();
       if (SageInterface::containsUnknownType(represented_type)) {
@@ -3257,19 +2634,6 @@ rawNodeProperties(SgNode *node,
       fields.push_back(
           rawIntegerField("materialized_lifetime_owner", owner_id));
     }
-    const bool fortranIntegerValueAvailable =
-        expr->get_fortran_integer_constant_value_is_available();
-    const std::int64_t fortranIntegerValue =
-        expr->get_fortran_integer_constant_value();
-    if (!fortranIntegerValueAvailable && fortranIntegerValue != 0) {
-      throw std::runtime_error(
-          "AST JSON expression has a Fortran folded selector value without "
-          "availability");
-    }
-    fields.push_back(rawBoolField("fortran_integer_constant_value_is_available",
-                                  fortranIntegerValueAvailable));
-    fields.push_back(
-        rawIntegerField("fortran_integer_constant_value", fortranIntegerValue));
     if (SgValueExp *value = isSgValueExp(expr)) {
       fields.push_back(rawBoolField("has_literal_semantic_type",
                                     value->get_literal_type() != nullptr));
@@ -3582,30 +2946,6 @@ rawNodeProperties(SgNode *node,
             "AST JSON aggregate has invalid source element roles");
       fields.push_back(jsonString("source_element_roles") + ": " +
                        rawUnsignedCharListJson(source_roles));
-      const bool hasExplicitFortranType =
-          aggregate->get_fortran_has_source_explicit_type();
-      SgType *explicitFortranType =
-          aggregate->get_fortran_source_explicit_type();
-      const bool typedFortranConstructor =
-          aggregate->get_source_form() ==
-              SgAggregateInitializer::e_aggregate_initializer_source_fortran ||
-          aggregate->get_source_form() ==
-              SgAggregateInitializer::
-                  e_aggregate_initializer_source_fortran_structure;
-      if (hasExplicitFortranType != (explicitFortranType != nullptr) ||
-          (!typedFortranConstructor && hasExplicitFortranType)) {
-        throw std::runtime_error(
-            "AST JSON SgAggregateInitializer has contradictory Fortran "
-            "source type-spec state");
-      }
-      fields.push_back(rawBoolField("fortran_has_source_explicit_type",
-                                    hasExplicitFortranType));
-      fields.push_back(jsonString("fortran_source_explicit_type") + ": " +
-                       rawTypeJson(explicitFortranType, ids));
-      fields.push_back(
-          jsonString("fortran_source_derived_type_symbol") + ": " +
-          rawExactBoundSymbolRef(
-              aggregate->get_fortran_source_derived_type_symbol(), ids));
     }
     if (SgDesignator *designator = isSgDesignator(expr)) {
       designator->validate_designator();
@@ -4052,11 +3392,6 @@ rawNodeProperties(SgNode *node,
         rawBoolField("is_parameter_pack", parameter->get_is_parameter_pack()));
   }
 
-  if (SgActualArgumentExpression *actual = isSgActualArgumentExpression(node)) {
-    fields.push_back(rawStringField("argument_name",
-                                    actual->get_argument_name().getString()));
-  }
-
   if (auto *ref = isSgCxxDecompositionRefExp(node)) {
     ref->validate();
     fields.push_back(
@@ -4143,12 +3478,6 @@ rawNodeProperties(SgNode *node,
       throw std::runtime_error(
           "AST JSON implicit function declaration was not collected");
     fields.push_back(rawIntegerField("c_implicit_declaration", implicit_id));
-    fields.push_back(
-        jsonString("fortran_source_visible_symbol") + ": " +
-        rawExactBoundSymbolRef(ref->get_fortran_source_visible_symbol(), ids));
-    fields.push_back(
-        rawIntegerField("fortran_source_visible_binding_kind",
-                        ref->get_fortran_source_visible_binding_kind()));
   } else if (SgTemplateFunctionRefExp *ref = isSgTemplateFunctionRefExp(node)) {
     if (ref->get_symbol() == nullptr ||
         idFor(ids, ref->get_symbol()->get_declaration()) == 0) {
@@ -4421,9 +3750,6 @@ rawNodeProperties(SgNode *node,
   } else if (SgInteger128Val *value = isSgInteger128Val(node)) {
     fields.push_back(jsonString("value_bits") + ": " +
                      rawInteger128Value(value->get_value()));
-  } else if (SgFortranBOZVal *value = isSgFortranBOZVal(node)) {
-    fields.push_back(jsonString("bits") + ": " +
-                     rawInteger128Value(value->get_bits()));
   } else if (SgLongLongIntVal *value = isSgLongLongIntVal(node)) {
     fields.push_back(rawIntegerField("value", value->get_value()));
     fields.push_back(rawStringField("value_string", value->get_valueString()));
@@ -4508,8 +3834,6 @@ rawNodeProperties(SgNode *node,
         "literal_encoding", static_cast<int>(value->get_literal_encoding())));
     fields.push_back(
         rawBoolField("cxx_unevaluated", value->get_cxx_unevaluated()));
-    fields.push_back(
-        rawIntegerField("string_delimiter", value->get_stringDelimiter()));
     fields.push_back(rawBoolField("is_raw_string", value->get_isRawString()));
     fields.push_back(rawStringField("raw_string_delimiter",
                                     value->get_raw_string_delimiter()));
@@ -4629,42 +3953,6 @@ rawNodeProperties(SgNode *node,
                                      init->get_source_type_elaboration_kind()));
     fields.push_back(rawBoolField("type_elaboration_required",
                                   init->get_type_elaboration_required()));
-  } else if (SgBreakStmt *stmt = isSgBreakStmt(node)) {
-    fields.push_back(
-        rawStringField("do_string_label", stmt->get_do_string_label()));
-  } else if (SgContinueStmt *stmt = isSgContinueStmt(node)) {
-    fields.push_back(
-        rawStringField("do_string_label", stmt->get_do_string_label()));
-  } else if (auto *stmt = isSgImageControlStatement(node)) {
-    if (auto *form_team = isSgFormTeamStatement(stmt))
-      form_team->validate_operands();
-    fields.push_back(rawIntegerField("image_control_statement",
-                                     stmt->get_image_control_statement()));
-    if (auto *images = isSgSyncImagesStatement(stmt))
-      fields.push_back(rawBoolField("all_images", images->get_all_images()));
-  } else if (SgProcessControlStatement *stmt =
-                 isSgProcessControlStatement(node)) {
-    fields.push_back(rawIntegerField("control_kind", stmt->get_control_kind()));
-  } else if (SgAttributeSpecificationStatement *stmt =
-                 isSgAttributeSpecificationStatement(node)) {
-    stmt->validate_data_groups();
-    fields.push_back(
-        rawIntegerField("attribute_kind", stmt->get_attribute_kind()));
-    fields.push_back(jsonString("name_list") + ": " +
-                     rawStringListJson(stmt->get_name_list()));
-  } else if (SgInterfaceStatement *stmt = isSgInterfaceStatement(node)) {
-    validateFortranInterfaceFields(
-        {stmt->get_name(), stmt->get_generic_spec(),
-         stmt->get_declarationModifier().get_typeModifier().isAbstract()});
-    fields.push_back(rawStringField("name", stmt->get_name().getString()));
-    fields.push_back(rawIntegerField("generic_spec", stmt->get_generic_spec()));
-  } else if (SgInterfaceBody *body = isSgInterfaceBody(node)) {
-    fields.push_back(
-        rawStringField("function_name", body->get_function_name().getString()));
-    fields.push_back(
-        rawBoolField("use_function_name", body->get_use_function_name()));
-    fields.push_back(rawIntegerField(
-        "function_declaration", idFor(ids, body->get_functionDeclaration())));
   } else if (SgCaseOptionStmt *stmt = isSgCaseOptionStmt(node)) {
     auto *key = stmt->get_key();
     auto *body = stmt->get_body();
@@ -4675,14 +3963,10 @@ rawNodeProperties(SgNode *node,
         (isSgExprListExp(key) &&
          (end != nullptr || isSgExprListExp(key)->get_expressions().empty())))
       throw std::runtime_error("AST JSON CASE requires exact owned children");
-    fields.push_back(
-        rawStringField("case_construct_name", stmt->get_case_construct_name()));
   } else if (SgDefaultOptionStmt *stmt = isSgDefaultOptionStmt(node)) {
     if (stmt->get_body() == nullptr || stmt->get_body()->get_parent() != stmt)
       throw std::runtime_error(
           "AST JSON DEFAULT requires its exact owned body");
-    fields.push_back(rawStringField("default_construct_name",
-                                    stmt->get_default_construct_name()));
   } else if (SgPseudoDestructorRefExp *pseudo =
                  isSgPseudoDestructorRefExp(node)) {
     if (pseudo->get_object_type() == nullptr || pseudo->get_type() == nullptr) {
@@ -4858,20 +4142,6 @@ rawNodeProperties(SgNode *node,
   if (SgUnaryOp *unary = isSgUnaryOp(node)) {
     fields.push_back(rawIntegerField("mode", unary->get_mode()));
   }
-  if (auto *defined = isSgUserDefinedUnaryOp(node)) {
-    if (defined->get_symbol() == nullptr ||
-        defined->get_symbol()->get_declaration() == nullptr ||
-        defined->get_operator_name().getString().empty() ||
-        defined->get_mode() != SgUnaryOp::prefix) {
-      throw std::runtime_error("AST JSON SgUserDefinedUnaryOp has no exact "
-                               "procedure binding or prefix source form");
-    }
-    fields.push_back(rawStringField("operator_name",
-                                    defined->get_operator_name().getString()));
-    fields.push_back(jsonString("symbol") + ": " +
-                     rawSymbolRef(defined->get_symbol(), ids));
-  }
-
   if (auto *element = isSgVectorElementExp(node)) {
     fields.push_back(
         rawIntegerField("selector_kind", element->get_selector_kind()));
@@ -5365,84 +4635,18 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         rawIntegerField("device_type_kind", stmt->get_device_type_kind()));
   }
-  if (SgImplicitStatement *stmt = isSgImplicitStatement(node)) {
-    stmt->validate_implicit_statement();
-    fields.push_back(
-        rawIntegerField("implicit_spec", stmt->get_implicit_spec()));
-  }
-  if (auto *initializer = isSgFortranDataInitializer(node))
-    initializer->validate_initializer();
-  if (auto *item = isSgFormatItem(node)) {
-    item->validate();
-    fields.push_back(jsonString("descriptor") + ": " +
-                     rawFormatDescriptor(item->get_descriptor()));
-    fields.push_back(jsonString("repeat_count") + ": " +
-                     (item->get_repeat_count()
-                          ? rawInteger128Value(Rose::Integer128Value::fromBits(
-                                {*item->get_repeat_count(), 0}, true))
-                          : "null"));
-  }
-  if (auto *list = isSgFormatItemList(node))
-    list->validate();
-  if (auto *statement = isSgFormatStatement(node)) {
-    ASSERT_not_null(statement->get_format_item_list());
-    ROSE_ASSERT(statement->get_format_item_list()->get_parent() == statement);
-    statement->get_format_item_list()->validate();
-  }
-  if (auto *group = isSgDataStatementGroup(node))
-    group->validate_group();
-  if (auto *object = isSgDataStatementObject(node))
-    object->validate_object();
-  if (auto *statement = isSgReadStatement(node))
-    fields.push_back(jsonString("namelist") + ": " +
-                     rawExactBoundSymbolRef(statement->get_namelist(), ids));
-  if (auto *statement = isSgWriteStatement(node))
-    fields.push_back(jsonString("namelist") + ": " +
-                     rawExactBoundSymbolRef(statement->get_namelist(), ids));
-  if (auto *group = isSgNameGroup(node)) {
-    group->validate_group();
-    fields.push_back(jsonString("group_name") + ": " +
-                     jsonString(group->get_group_name()));
-  }
-  if (auto *value = isSgDataStatementValue(node))
-    value->validate_value();
-  if (auto *range = isSgFortranImplicitRange(node)) {
-    range->validate_range();
-    fields.push_back(
-        rawIntegerField("first_letter", range->get_first_letter()));
-    fields.push_back(
-        jsonString("last_letter") + ": " +
-        (range->get_last_letter()
-             ? std::to_string(static_cast<int>(*range->get_last_letter()))
-             : "null"));
-    fields.push_back(rawIntegerField("type_spec", range->get_type_spec()));
-    fields.push_back(jsonString("type") + ": " +
-                     rawTypeJson(range->get_type(), ids));
-    fields.push_back(
-        jsonString("source_derived_type_symbol") + ": " +
-        rawExactBoundSymbolRef(range->get_source_derived_type_symbol(), ids));
-  }
-  if (SgFortranIncludeLine *stmt = isSgFortranIncludeLine(node)) {
-    fields.push_back(rawStringField("filename", stmt->get_filename()));
-  }
   if (SgLabelStatement *stmt = isSgLabelStatement(node)) {
     fields.push_back(rawStringField("label", stmt->get_label().getString()));
   }
   if (SgBasicBlock *stmt = isSgBasicBlock(node)) {
-    fields.push_back(rawBoolField("is_fortran_block_construct",
-                                  stmt->get_is_fortran_block_construct()));
     fields.push_back(rawBoolField("is_implicit_control_flow_scope",
                                   stmt->get_is_implicit_control_flow_scope()));
-    fields.push_back(rawStringField("fortran_block_construct_name",
-                                    stmt->get_fortran_block_construct_name()));
   }
   if (SgIfStmt *stmt = isSgIfStmt(node)) {
     const auto if_kind = stmt->get_if_statement_kind();
     if (if_kind < SgIfStmt::e_if_ordinary ||
         if_kind > SgIfStmt::e_if_not_consteval)
       throw std::runtime_error("AST JSON IF has an invalid statement kind");
-    if (stmt->get_use_then_keyword() && if_kind != SgIfStmt::e_if_ordinary)
-      throw std::runtime_error("AST JSON IF has an invalid Fortran role");
     if (stmt->get_is_if_consteval_statement() &&
         (stmt->get_conditional() != nullptr ||
          isSgBasicBlock(stmt->get_true_body()) == nullptr ||
@@ -5454,33 +4658,11 @@ rawNodeProperties(SgNode *node,
         (stmt->get_if_constexpr_value() &&
          !stmt->get_if_constexpr_value_known()))
       throw std::runtime_error("AST JSON IF has invalid constexpr state");
-    if (stmt->get_is_else_if_statement() &&
-        (!stmt->get_use_then_keyword() || stmt->get_has_end_statement() ||
-         stmt->get_is_if_constexpr_statement()))
-      throw std::runtime_error("AST JSON IF has an invalid ELSE IF role");
-    fields.push_back(rawStringField("string_label", stmt->get_string_label()));
-    if (!stmt->get_else_construct_name().empty() &&
-        (!stmt->get_use_then_keyword() ||
-         stmt->get_is_if_constexpr_statement() ||
-         isSgBasicBlock(stmt->get_false_body()) == nullptr))
-      throw std::runtime_error("AST JSON IF has an invalid named ELSE role");
-    fields.push_back(
-        rawStringField("else_construct_name", stmt->get_else_construct_name()));
-    fields.push_back(
-        rawBoolField("has_end_statement", stmt->get_has_end_statement()));
-    fields.push_back(
-        rawBoolField("use_then_keyword", stmt->get_use_then_keyword()));
-    fields.push_back(
-        rawBoolField("is_else_if_statement", stmt->get_is_else_if_statement()));
     fields.push_back(rawIntegerField("if_statement_kind", if_kind));
     fields.push_back(rawBoolField("if_constexpr_value_known",
                                   stmt->get_if_constexpr_value_known()));
     fields.push_back(
         rawBoolField("if_constexpr_value", stmt->get_if_constexpr_value()));
-  }
-  if (auto *statement = isSgSwitchStatement(node)) {
-    fields.push_back(
-        rawStringField("string_label", statement->get_string_label()));
   }
   if (SgTryStmt *stmt = isSgTryStmt(node)) {
     fields.push_back(rawBoolField("is_function_try_block",
@@ -5524,63 +4706,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         rawBoolField("is_init_capture", capture->get_is_init_capture()));
   }
-  if (SgWhileStmt *stmt = isSgWhileStmt(node)) {
-    fields.push_back(rawStringField("string_label", stmt->get_string_label()));
-    fields.push_back(
-        rawBoolField("has_end_statement", stmt->get_has_end_statement()));
-  }
-  if (SgFortranDo *stmt = isSgFortranDo(node)) {
-    fields.push_back(rawStringField("string_label", stmt->get_string_label()));
-    fields.push_back(
-        rawBoolField("has_end_statement", stmt->get_has_end_statement()));
-  }
-  if (isSgWhereStatement(node) || isSgElseWhereStatement(node)) {
-    auto *where = isSgWhereStatement(node);
-    auto *elsewhere = isSgElseWhereStatement(node);
-    auto *condition =
-        where ? where->get_condition() : elsewhere->get_condition();
-    auto *body = where ? where->get_body() : elsewhere->get_body();
-    auto *next = where ? where->get_elsewhere() : elsewhere->get_elsewhere();
-    if (condition == nullptr || body == nullptr ||
-        condition->get_parent() != node || body->get_parent() != node ||
-        (next != nullptr && next->get_parent() != node) ||
-        (isSgNullExpression(condition) &&
-         (where != nullptr || next != nullptr)))
-      throw std::runtime_error("AST JSON WHERE requires an owned mask, block "
-                               "and exact clause chain");
-    if (where) {
-      if ((!where->get_has_end_statement() &&
-           (next != nullptr || where->get_end_numeric_label() != nullptr ||
-            !where->get_string_label().empty())) ||
-          (where->get_end_numeric_label() != nullptr &&
-           where->get_end_numeric_label()->get_parent() != where))
-        throw std::runtime_error(
-            "AST JSON WHERE has inconsistent construct form");
-      fields.push_back(
-          rawBoolField("has_end_statement", where->get_has_end_statement()));
-      fields.push_back(
-          rawStringField("string_label", where->get_string_label()));
-    }
-  }
-  if (auto *stmt = isSgForAllStatement(node)) {
-    if ((stmt->get_forall_statement_kind() !=
-             SgForAllStatement::e_forall_statement &&
-         stmt->get_forall_statement_kind() !=
-             SgForAllStatement::e_do_concurrent_statement) ||
-        stmt->get_forall_header() == nullptr || stmt->get_body() == nullptr ||
-        stmt->get_forall_header()->get_expressions().empty() ||
-        stmt->get_forall_header()->get_parent() != stmt ||
-        stmt->get_body()->get_parent() != stmt ||
-        (stmt->get_end_numeric_label() != nullptr &&
-         stmt->get_end_numeric_label()->get_parent() != stmt))
-      throw std::runtime_error("AST JSON FORALL requires its exact kind and "
-                               "owned header/body/label");
-    fields.push_back(rawIntegerField("forall_statement_kind",
-                                     stmt->get_forall_statement_kind()));
-    fields.push_back(
-        rawBoolField("has_end_statement", stmt->get_has_end_statement()));
-    fields.push_back(rawStringField("string_label", stmt->get_string_label()));
-  }
   if (SgNewExp *expr = isSgNewExp(node)) {
     const auto implicit_arguments =
         expr->get_allocation_implicit_argument_count();
@@ -5621,16 +4746,6 @@ rawNodeProperties(SgNode *node,
     }
     fields.push_back(rawIntegerField("directive_end_kind",
                                      statement->get_directive_end_kind()));
-    switch (statement->get_omp_fortran_spelling()) {
-    case SgStatement::e_omp_fortran_spelling_not_applicable:
-    case SgStatement::e_omp_fortran_spelling_do:
-      break;
-    default:
-      throw std::runtime_error(
-          "AST JSON SgStatement has an invalid OpenMP Fortran spelling");
-    }
-    fields.push_back(rawIntegerField("omp_fortran_spelling",
-                                     statement->get_omp_fortran_spelling()));
   }
   if (const auto *task = isSgOmpTaskStatement(node)) {
     if (task->has_semantic_data_environment())
@@ -5691,9 +4806,6 @@ rawNodeProperties(SgNode *node,
       }
     }
     if (SgVariableDeclaration *variable = isSgVariableDeclaration(decl)) {
-      fields.push_back(rawIntegerField(
-          "fortran_declaration_origin",
-          static_cast<int>(variable->get_fortran_declaration_origin())));
       fields.push_back(
           rawBoolField("requires_global_name_qualification_on_type",
                        variable->get_requiresGlobalNameQualificationOnType()));

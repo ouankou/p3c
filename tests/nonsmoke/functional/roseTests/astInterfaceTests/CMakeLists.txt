@@ -85,15 +85,6 @@ set(noinst_programs
   rex_expression_mangling_contract
 )
 
-# Fortran-specific executables (only build when ENABLE-FORTRAN=ON)
-set(fortran_programs
-  buildProcedureHeaderStatement
-  buildExternalStatement
-  buildCommonBlock
-  doLoopNormalization
-  buildLabelStatement2
-)
-
 # Include directories for test programs
 include_directories(
   ${CMAKE_SOURCE_DIR}/src
@@ -106,9 +97,6 @@ include_directories(
 
 # Build all executables
 set(all_programs ${bin_programs} ${noinst_programs})
-if(ENABLE-FORTRAN)
-  list(APPEND all_programs ${fortran_programs})
-endif()
 
 foreach(prog ${all_programs})
   add_executable(${prog} ${prog}.C)
@@ -122,12 +110,6 @@ install(TARGETS ${bin_programs} DESTINATION bin)
 set(TEST_CXXFLAGS -rose:verbose 0 -g3)
 set(_ast_interface_output_dir ${CMAKE_CURRENT_BINARY_DIR}/test-output)
 file(MAKE_DIRECTORY ${_ast_interface_output_dir})
-set(_ast_interface_fortran_output_dir
-  ${CMAKE_CURRENT_BINARY_DIR}/test-output/fortran)
-file(MAKE_DIRECTORY ${_ast_interface_fortran_output_dir})
-set(_ast_interface_fortran_flags
-  -I${_ast_interface_fortran_output_dir}
-  -outputdir ${_ast_interface_fortran_output_dir})
 
 # Test definitions
 # Group 1: Tests that follow the pattern: executable inputfile.C -> rose_inputfile.C
@@ -286,14 +268,6 @@ add_test(
 set_tests_properties(
   astInterface_rex_frontend_member_ctor_list_publication_boundary
   PROPERTIES LABELS "astInterface;rex;CFE")
-
-add_test(
-  NAME astInterface_rex_pending_exact_semantic_function_source_boundary
-  COMMAND $<TARGET_FILE:rex_sagebuilder_typed_ownership_contract>
-          --check-pending-exact-semantic-function-source-boundary)
-set_tests_properties(
-  astInterface_rex_pending_exact_semantic_function_source_boundary
-  PROPERTIES LABELS "astInterface;rex;FORTRANTEST")
 
 add_test(
   NAME astInterface_rex_sageinterface_producer_contract
@@ -475,15 +449,6 @@ add_test(
 set_tests_properties(
   astInterface_rex_empty_preprocessing_move_detached_destination
   PROPERTIES LABELS "astInterface;rex")
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME astInterface_rex_generated_fortran_physical_owner
-    COMMAND $<TARGET_FILE:rex_sageinterface_producer_contract>
-            --fortran-generated-owner)
-  set_tests_properties(
-    astInterface_rex_generated_fortran_physical_owner
-    PROPERTIES LABELS "astInterface;rex;fortran")
-endif()
 
 function(add_rex_sageinterface_producer_death_test test_name mode diagnostic)
   add_test(
@@ -605,7 +570,7 @@ add_rex_sageinterface_producer_death_test(
 add_rex_sageinterface_producer_death_test(
   astInterface_rex_noncomment_style_is_rejected
   --reject-comment-style
-  "^REX_AST_INVARIANT\\[generated-comment-style\\]: unsupported explicit comment directive type=18$")
+  "^REX_AST_INVARIANT\\[generated-comment-style\\]: unsupported explicit comment directive type=16$")
 add_rex_sageinterface_producer_death_test(
   astInterface_rex_already_spelled_comment_is_rejected
   --reject-spelled-comment
@@ -837,30 +802,6 @@ add_rex_sagebuilder_typed_ownership_death_test(
   --reject-null-nfi-function-parameter-type-list
   "^REX_AST_INVARIANT\\[function-parameter-type-list\\]: NFI parameter list construction requires one explicit non-null type list$")
 add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_pending_exact_source_without_provenance_is_rejected
-  --reject-pending-exact-source-without-provenance
-  "^REX_AST_INVARIANT\\[pending-exact-source-publication\\]: role=declaration node=0x[[:xdigit:]]+ has no complete exact physical source provenance$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_pending_exact_semantic_function_outside_frontend_is_rejected
-  --reject-pending-exact-semantic-function-outside-frontend
-  "^REX_AST_INVARIANT\\[function-builder-pending-exact-source\\]: semantic auxiliary pending exact source requires frontend construction mode$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_duplicate_pending_exact_source_publication_is_rejected
-  --reject-duplicate-pending-exact-source-publication
-  "^REX_AST_INVARIANT\\[pending-exact-source-publication\\]: declaration=0x[[:xdigit:]]+ scope=0x[[:xdigit:]]+ must be one detached declaration with one exact semantic scope before lexical publication$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_procedure_parameter_arity_mismatch_is_rejected
-  --reject-procedure-parameter-arity
-  "^REX_FORTRAN_BUILDER_INVARIANT\\[procedure-parameter-congruence\\]: procedure='rex_parameter_arity' index=0 definition and canonical parameter arities differ$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_procedure_parameter_name_mismatch_is_rejected
-  --reject-procedure-parameter-name
-  "^REX_FORTRAN_BUILDER_INVARIANT\\[procedure-parameter-congruence\\]: procedure='rex_parameter_name' index=0 definition and canonical parameter names differ$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_exact_procedure_parameter_type_mismatch_is_rejected
-  --reject-exact-procedure-parameter-type
-  "^REX_FORTRAN_BUILDER_INVARIANT\\[procedure-parameter-congruence\\]: procedure='rex_parameter_type' index=0 definition and canonical parameter types differ$")
-add_rex_sagebuilder_typed_ownership_death_test(
   astInterface_rex_null_function_source_group_is_rejected
   --reject-null-function-source-group
   "^REX_AST_INVARIANT\\[function-builder-group-owner\\]: source group ownership requires a non-null declaration group$")
@@ -872,18 +813,6 @@ add_rex_sagebuilder_typed_ownership_death_test(
   astInterface_rex_null_source_lexical_owner_is_rejected
   --reject-null-source-lexical-owner
   "^REX_AST_INVARIANT\\[declaration-builder-lexical-owner\\]: explicit lexical ownership requires a non-null scope$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_derived_forward_lexical_owner_is_rejected
-  --reject-derived-forward-lexical
-  "^REX_AST_INVARIANT\\[derived-type-forward-ownership\\]: derived type=rex_invalid_lexical_forward scope=0x[[:xdigit:]]+ requires a valid semantic identity and exact auxiliary ownership$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_duplicate_derived_forward_is_rejected
-  --reject-duplicate-derived-forward
-  "^REX_AST_INVARIANT\\[derived-type-forward-conflict\\]: derived type=rex_duplicate_derived_forward scope=0x[[:xdigit:]]+ already has an exact local symbol$")
-add_rex_sagebuilder_typed_ownership_death_test(
-  astInterface_rex_duplicate_derived_definition_is_rejected
-  --reject-duplicate-derived-definition
-  "^REX_AST_INVARIANT\\[derived-type-definition-conflict\\]: derived type=rex_duplicate_derived_definition scope=0x[[:xdigit:]]+ canonical=0x[[:xdigit:]]+ already has defining=0x[[:xdigit:]]+$")
 add_rex_sagebuilder_typed_ownership_death_test(
   astInterface_rex_ordinary_variable_embedded_tag_is_rejected
   --reject-ordinary-variable-for-embedded-tag
@@ -1450,29 +1379,6 @@ add_test(
 set_tests_properties(astInterface_rex_name_qualification_c_system_function
   PROPERTIES LABELS "astInterface;rex;unparser")
 
-# Fortran tests (only if Fortran support is enabled)
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME astInterface_rex_name_qualification_fortran_semantic_function
-    WORKING_DIRECTORY ${_ast_interface_fortran_output_dir}
-    COMMAND $<TARGET_FILE:identityTranslator> -rose:skipfinalCompileStep
-            ${TEST_CXXFLAGS} ${_ast_interface_fortran_flags} -c
-            ${CMAKE_CURRENT_SOURCE_DIR}/rex_name_qualification_semantic_function.f90
-  )
-  set_tests_properties(
-    astInterface_rex_name_qualification_fortran_semantic_function
-    PROPERTIES LABELS "astInterface;rex;unparser")
-
-  foreach(test ${fortran_programs})
-    add_test(
-      NAME astInterface_${test}
-      WORKING_DIRECTORY ${_ast_interface_fortran_output_dir}
-      COMMAND ${test} ${TEST_CXXFLAGS} ${_ast_interface_fortran_flags}
-              -c ${CMAKE_CURRENT_SOURCE_DIR}/input${test}.f
-    )
-  endforeach()
-endif()
-
 add_subdirectory(typeEquivalenceTests)
 add_subdirectory(unitTests)
 
@@ -1483,61 +1389,3 @@ foreach(_test IN LISTS _ast_interface_registered_tests)
                  "ROSE_TEST_OUTPUT_DIR=${_ast_interface_output_dir}")
   endif()
 endforeach()
-
-
-if(ENABLE-FORTRAN)
-  set(_pending_source
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_pending_publication.f90)
-  set(_pending_foreign
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_pending_foreign.f90)
-  set(_pending_base ${CMAKE_CURRENT_BINARY_DIR}/pending-fortran-publication)
-  set(_pending_oracle ${_pending_base}/native-oracle)
-  set(_pending_positive ${_pending_base}/positive)
-  set(_pending_negative ${_pending_base}/foreign-point)
-  file(MAKE_DIRECTORY ${_pending_oracle} ${_pending_positive} ${_pending_negative})
-  add_test(NAME astInterface_rex_fortran_pending_publication_native_oracle
-    WORKING_DIRECTORY ${_pending_oracle}
-    COMMAND ${BASH_EXECUTABLE} -c [=[
-      set -eu
-      compiler=$1; source=$2; foreign=$3; work=$4
-      rm -f -- "$work/source" "$work/foreign" "$work/source.out" "$work/foreign.out"
-      "$compiler" "$source" -o "$work/source"
-      "$work/source" > "$work/source.out"
-      test "$(tr -d '[:space:]' < "$work/source.out")" = 7
-      "$compiler" "$foreign" -o "$work/foreign"
-      "$work/foreign" > "$work/foreign.out"
-      cmp "$work/source.out" "$work/foreign.out"
-    ]=] dummy ${CMAKE_Fortran_COMPILER} ${_pending_source}
-      ${_pending_foreign} ${_pending_oracle})
-  set_tests_properties(astInterface_rex_fortran_pending_publication_native_oracle
-    PROPERTIES FIXTURES_SETUP rex_fortran_pending_native
-      LABELS "astInterface;rex;FORTRANTEST;native-oracle" TIMEOUT 180
-      ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_pending_oracle}")
-  add_test(NAME astInterface_rex_fortran_pending_publication
-    WORKING_DIRECTORY ${_pending_positive}
-    COMMAND ${BASH_EXECUTABLE} -c [=[
-      set -eu
-      checker=$1; compiler=$2; source=$3; work=$4; oracle=$5
-      rm -f -- "$work/pending.f90" "$work/pending" "$work/pending.out"
-      "$checker" --fortran-pending-publication "$source" "$work"
-      "$compiler" "$work/pending.f90" -o "$work/pending"
-      "$work/pending" > "$work/pending.out"
-      cmp "$oracle/source.out" "$work/pending.out"
-    ]=] dummy $<TARGET_FILE:rex_sageinterface_producer_contract>
-      ${CMAKE_Fortran_COMPILER} ${_pending_source} ${_pending_positive}
-      ${_pending_oracle})
-  set_tests_properties(astInterface_rex_fortran_pending_publication
-    PROPERTIES FIXTURES_REQUIRED rex_fortran_pending_native
-      LABELS "astInterface;rex;FORTRANTEST;unparser;runtime" TIMEOUT 180
-      ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_pending_positive}")
-  add_rex_sageinterface_producer_death_test(
-    astInterface_rex_fortran_pending_publication_foreign_point_is_rejected
-    --reject-fortran-pending-point
-    "^REX_AST_INVARIANT\\[fortran-preprocessing-output-owner\\]: Fortran source context: source point escapes its exact occurrence$"
-    ${_pending_source} ${_pending_foreign} ${_pending_negative})
-  set_tests_properties(
-    astInterface_rex_fortran_pending_publication_foreign_point_is_rejected
-    PROPERTIES WORKING_DIRECTORY ${_pending_negative}
-      FIXTURES_REQUIRED rex_fortran_pending_native TIMEOUT 180
-      ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_pending_negative}")
-endif()

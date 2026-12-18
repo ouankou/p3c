@@ -256,208 +256,6 @@ Type *requireTypeFactoryAllocationSafety(Factory factory) {
   return type;
 }
 
-template <typename Type, typename Factory>
-void requireKindFactoryAllocationSafety(Factory factory) {
-  auto kind = std::make_unique<SgIntVal>(8, "");
-  auto *symbols = SgNode::get_globalTypeTable()->get_type_table();
-  const auto entries_before = symbols->get_table()->size();
-  const auto symbols_before = SgFunctionTypeSymbol::numberOfNodes();
-  const auto types_before = Type::numberOfNodes();
-  const auto selectors_before = SgIntVal::numberOfNodes();
-  Type *type = nullptr;
-  for (int boundary = 0; boundary != 128 && type == nullptr; ++boundary) {
-    allocation_failure_countdown = boundary;
-    try {
-      type = factory(kind.get());
-    } catch (const std::bad_alloc &) {
-    }
-    allocation_failure_countdown = -1;
-    ROSE_ASSERT(SgNode::isLiveNode(kind.get()));
-    if (type == nullptr) {
-      ROSE_ASSERT(kind->get_parent() == nullptr);
-      ROSE_ASSERT(Type::numberOfNodes() == types_before);
-      ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before);
-      ROSE_ASSERT(symbols->get_table()->size() == entries_before);
-    }
-    symbols->validate_exact_symbol_indexes();
-  }
-  ROSE_ASSERT(type != nullptr && type->get_type_kind() == kind.get());
-  ROSE_ASSERT(kind->get_parent() == type);
-  kind.release();
-  ROSE_ASSERT(Type::numberOfNodes() == types_before + 1);
-  ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before + 1);
-  ROSE_ASSERT(symbols->get_table()->size() == entries_before + 1);
-  ROSE_ASSERT(factory(new SgIntVal(8, "")) == type);
-  ROSE_ASSERT(Type::numberOfNodes() == types_before + 1);
-  ROSE_ASSERT(SgIntVal::numberOfNodes() == selectors_before);
-  ROSE_ASSERT(type->get_type_kind()->get_parent() == type);
-}
-
-void requireStringFactoryAllocationSafety() {
-  auto *symbols = SgNode::get_globalTypeTable()->get_type_table();
-  SgTypeString *canonical = nullptr;
-  for (bool cached : {false, true}) {
-    auto length = std::unique_ptr<SgAddOp>(SageBuilder::buildAddOp(
-        SageBuilder::buildIntVal(37), SageBuilder::buildIntVal(5),
-        SageBuilder::buildIntType()));
-    auto kind = std::make_unique<SgIntVal>(8, "");
-    auto *left = length->get_lhs_operand_i();
-    auto *right = length->get_rhs_operand_i();
-    const auto entries_before = symbols->get_table()->size();
-    const auto symbols_before = SgFunctionTypeSymbol::numberOfNodes();
-    const auto types_before = SgTypeString::numberOfNodes();
-    const auto integers_before = SgIntVal::numberOfNodes();
-    const auto additions_before = SgAddOp::numberOfNodes();
-    const auto positions_before = Sg_File_Info::numberOfNodes();
-    SgTypeString *type = nullptr;
-    for (int boundary = 0; boundary != 256 && type == nullptr; ++boundary) {
-      allocation_failure_countdown = boundary;
-      try {
-        type = SgTypeString::createType(length.get(), kind.get());
-      } catch (const std::bad_alloc &) {
-      }
-      allocation_failure_countdown = -1;
-      if (type == nullptr) {
-        ROSE_ASSERT(SgNode::isLiveNode(length.get()));
-        ROSE_ASSERT(SgNode::isLiveNode(kind.get()));
-        ROSE_ASSERT(length->get_parent() == nullptr);
-        ROSE_ASSERT(kind->get_parent() == nullptr);
-        ROSE_ASSERT(left->get_parent() == length.get());
-        ROSE_ASSERT(right->get_parent() == length.get());
-        ROSE_ASSERT(SgTypeString::numberOfNodes() == types_before);
-        ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before);
-        ROSE_ASSERT(symbols->get_table()->size() == entries_before);
-        ROSE_ASSERT(SgIntVal::numberOfNodes() == integers_before);
-        ROSE_ASSERT(SgAddOp::numberOfNodes() == additions_before);
-        ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions_before);
-      }
-      symbols->validate_exact_symbol_indexes();
-    }
-    ROSE_ASSERT(type != nullptr);
-    ROSE_ASSERT(SgNode::get_globalTypeTable()->lookup_type(
-                    type->get_mangled()) == type);
-    if (cached) {
-      ROSE_ASSERT(type == canonical);
-      ROSE_ASSERT(SgTypeString::numberOfNodes() == types_before);
-      ROSE_ASSERT(SgIntVal::numberOfNodes() == integers_before - 3);
-      ROSE_ASSERT(SgAddOp::numberOfNodes() == additions_before - 1);
-      ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before);
-      ROSE_ASSERT(symbols->get_table()->size() == entries_before);
-    } else {
-      canonical = type;
-      ROSE_ASSERT(type->get_lengthExpression() == length.get());
-      ROSE_ASSERT(type->get_type_kind() == kind.get());
-      ROSE_ASSERT(SgTypeString::numberOfNodes() == types_before + 1);
-    }
-    length.release();
-    kind.release();
-    ROSE_ASSERT(type->get_lengthExpression()->get_parent() == type);
-    ROSE_ASSERT(type->get_type_kind()->get_parent() == type);
-  }
-}
-
-void requireStringReaderAllocationSafety() {
-  using namespace Rose::AstJson;
-  auto *canonical = SgTypeString::createType(SageBuilder::buildIntVal(61),
-                                             SageBuilder::buildIntVal(8));
-  const auto json = parseJson(rawTypeJson(canonical, {}));
-  const auto key = canonical->get_mangled();
-  auto *symbols = SgNode::get_globalTypeTable()->get_type_table();
-  const auto entries_before = symbols->get_table()->size();
-  const auto symbols_before = SgFunctionTypeSymbol::numberOfNodes();
-  const auto types_before = SgTypeString::numberOfNodes();
-  const auto selectors_before = SgIntVal::numberOfNodes();
-  const auto positions_before = Sg_File_Info::numberOfNodes();
-  SgType *type = nullptr;
-  for (int boundary = 0; boundary != 1024 && type == nullptr; ++boundary) {
-    allocation_failure_countdown = boundary;
-    try {
-      type = typeFromJson(json, {});
-    } catch (const std::bad_alloc &) {
-    }
-    allocation_failure_countdown = -1;
-    ROSE_ASSERT(SgTypeString::numberOfNodes() == types_before);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == selectors_before);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions_before);
-    ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before);
-    ROSE_ASSERT(symbols->get_table()->size() == entries_before);
-    ROSE_ASSERT(SgNode::get_globalTypeTable()->lookup_type(key) == canonical);
-    ROSE_ASSERT(canonical->get_lengthExpression()->get_parent() == canonical);
-    ROSE_ASSERT(canonical->get_type_kind()->get_parent() == canonical);
-    symbols->validate_exact_symbol_indexes();
-  }
-  ROSE_ASSERT(type == canonical);
-}
-
-void requireStringBindingIdentity() {
-  auto *first_file =
-      SageBuilder::buildGeneratedSourceFile("rex_string_binding_first.cpp");
-  auto *second_file =
-      SageBuilder::buildGeneratedSourceFile("rex_string_binding_second.cpp");
-  auto build_scope = [](SgGlobal *global) {
-    auto *function = SageBuilder::buildDefiningFunctionDeclaration(
-        SageBuilder::function_declaration_ownership::sourceLexical(),
-        "rex_character_binding", SageBuilder::buildVoidType(),
-        SageBuilder::buildFunctionParameterList(), global);
-    ROSE_ASSERT(function->get_parent() == global &&
-                function->get_scope() == global);
-    ROSE_ASSERT(global->get_declarations().size() == 1 &&
-                global->get_declarations().front() == function);
-    return function->get_definition()->get_body();
-  };
-  auto *first_scope = build_scope(first_file->get_globalScope());
-  auto *second_scope = build_scope(second_file->get_globalScope());
-  auto *first = SageBuilder::buildVariableDeclaration(
-      "rex_character_length", SageBuilder::buildIntType(), nullptr,
-      first_scope);
-  auto *second = SageBuilder::buildVariableDeclaration(
-      "rex_character_length", SageBuilder::buildIntType(), nullptr,
-      second_scope);
-  first_scope->append_statement(first);
-  second_scope->append_statement(second);
-  auto *first_name = first->get_variables().front();
-  auto *second_name = second->get_variables().front();
-  auto *first_type = SgTypeString::createType(
-      SageBuilder::buildVarRefExp(first_name), nullptr);
-  auto *second_type = SgTypeString::createType(
-      SageBuilder::buildVarRefExp(second_name), nullptr);
-  ROSE_ASSERT(first_type != second_type);
-  ROSE_ASSERT(first_type->get_mangled() == second_type->get_mangled());
-  for (auto *type : {first_type, second_type}) {
-    auto *reference = isSgVarRefExp(type->get_lengthExpression());
-    auto *name = type == first_type ? first_name : second_name;
-    ROSE_ASSERT(reference != nullptr && reference->get_parent() == type);
-    ROSE_ASSERT(reference->get_symbol()->get_declaration() == name);
-    ROSE_ASSERT(SgTypeString::createType(SageBuilder::buildVarRefExp(name),
-                                         nullptr) == type);
-    auto *symbols = SgNode::get_globalTypeTable()->get_type_table();
-    const auto entries_before = symbols->get_table()->size();
-    const auto symbols_before = SgFunctionTypeSymbol::numberOfNodes();
-    auto *pointer = SgPointerType::createType(type);
-    auto *lvalue = SgReferenceType::createType(type);
-    auto *rvalue = SgRvalueReferenceType::createType(type);
-    ROSE_ASSERT(pointer->get_base_type() == type);
-    ROSE_ASSERT(lvalue->get_base_type() == type);
-    ROSE_ASSERT(rvalue->get_base_type() == type);
-    ROSE_ASSERT(SgPointerType::createType(type) == pointer);
-    ROSE_ASSERT(SgReferenceType::createType(type) == lvalue);
-    ROSE_ASSERT(SgRvalueReferenceType::createType(type) == rvalue);
-    ROSE_ASSERT(type->get_ptr_to() == pointer);
-    ROSE_ASSERT(type->get_ref_to() == lvalue);
-    ROSE_ASSERT(type->get_rvalue_ref_to() == rvalue);
-    for (SgType *derived :
-         {static_cast<SgType *>(pointer), static_cast<SgType *>(lvalue),
-          static_cast<SgType *>(rvalue)}) {
-      ROSE_ASSERT(derived->get_parent() == nullptr);
-    }
-    ROSE_ASSERT(symbols->get_table()->size() == entries_before);
-    ROSE_ASSERT(SgFunctionTypeSymbol::numberOfNodes() == symbols_before);
-  }
-  SageInterface::deleteAST({first_type, second_type, first_file->get_project(),
-                            second_file->get_project()},
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-}
-
 void requireSemanticTypeFactoryAllocationSafety() {
   auto *symbols = SgNode::get_globalTypeTable()->get_type_table();
   const auto entries_before = symbols->get_table()->size();
@@ -691,87 +489,84 @@ void requireSymbolIndexAllocationSafety() {
                                                       type, nullptr);
   const SgName existing_key("rex_existing_symbol");
   const SgName new_key("rex_new_symbol_" + std::string(96, 'x'));
-  for (bool case_insensitive : {false, true}) {
-    for (bool shared_basis : {false, true}) {
-      SgSymbolTable table;
-      table.setCaseInsensitive(case_insensitive);
-      SgVariableSymbol existing(existing_name.get());
-      SgVariableSymbol candidate(shared_basis ? existing_name.get()
-                                              : new_name.get());
-      table.insert(existing_key, &existing);
-      const auto basis_index = table.get_symbolBasisExactIndex();
-      bool completed = false;
-      for (int boundary = 0; boundary != 64; ++boundary) {
-        bool rejected = false;
-        allocation_failure_countdown = boundary;
-        try {
-          table.insert(new_key, &candidate);
-        } catch (const std::bad_alloc &) {
-          rejected = true;
-        }
-        allocation_failure_countdown = -1;
-        ROSE_ASSERT(existing.get_parent() == &table);
-        ROSE_ASSERT(table.find_variable(existing_key) == &existing);
-        ROSE_ASSERT(table.stored_name_of(&existing) == existing_key);
-        if (rejected) {
-          ROSE_ASSERT(candidate.get_parent() == nullptr);
-          ROSE_ASSERT(!table.exists(&candidate));
-          ROSE_ASSERT(table.get_table()->size() == 1);
-          ROSE_ASSERT(table.find_variable(new_key) == nullptr);
-          ROSE_ASSERT(table.get_symbolBasisExactIndex() == basis_index);
-          table.validate_exact_symbol_indexes();
-          continue;
-        }
-        ROSE_ASSERT(!inject_allocation_failures || boundary >= 4);
-        ROSE_ASSERT(candidate.get_parent() == &table);
-        ROSE_ASSERT(table.find_variable(new_key) == &candidate);
-        table.validate_exact_symbol_indexes();
-        table.remove(&candidate);
-        ROSE_ASSERT(table.get_symbolBasisExactIndex() == basis_index);
-        completed = true;
-        break;
-      }
-      ROSE_ASSERT(completed);
-      if (shared_basis) {
-        candidate.set_declaration(new_name.get());
+  for (bool shared_basis : {false, true}) {
+    SgSymbolTable table;
+    SgVariableSymbol existing(existing_name.get());
+    SgVariableSymbol candidate(shared_basis ? existing_name.get()
+                                            : new_name.get());
+    table.insert(existing_key, &existing);
+    const auto basis_index = table.get_symbolBasisExactIndex();
+    bool completed = false;
+    for (int boundary = 0; boundary != 64; ++boundary) {
+      bool rejected = false;
+      allocation_failure_countdown = boundary;
+      try {
         table.insert(new_key, &candidate);
+      } catch (const std::bad_alloc &) {
+        rejected = true;
       }
-      const auto original_index = table.get_symbolBasisExactIndex();
-      completed = false;
-      for (int boundary = 0; boundary != 64; ++boundary) {
-        existing.set_declaration(new_name.get());
-        bool rejected = false;
-        allocation_failure_countdown = boundary;
-        try {
-          table.reindex_symbol_basis(&existing, existing_name.get());
-        } catch (const std::bad_alloc &) {
-          rejected = true;
-        }
-        allocation_failure_countdown = -1;
-        ROSE_ASSERT(existing.get_parent() == &table && table.exists(&existing));
-        ROSE_ASSERT(table.find_variable(existing_key) == &existing);
-        if (rejected) {
-          ROSE_ASSERT(table.get_symbolBasisExactIndex() == original_index);
-          existing.set_declaration(existing_name.get());
-          table.validate_exact_symbol_indexes();
-          continue;
-        }
-        ROSE_ASSERT(!inject_allocation_failures || boundary >= 1);
-        ROSE_ASSERT(
-            table.find_symbols_with_exact_basis(existing_name.get()).empty());
+      allocation_failure_countdown = -1;
+      ROSE_ASSERT(existing.get_parent() == &table);
+      ROSE_ASSERT(table.find_variable(existing_key) == &existing);
+      ROSE_ASSERT(table.stored_name_of(&existing) == existing_key);
+      if (rejected) {
+        ROSE_ASSERT(candidate.get_parent() == nullptr);
+        ROSE_ASSERT(!table.exists(&candidate));
+        ROSE_ASSERT(table.get_table()->size() == 1);
+        ROSE_ASSERT(table.find_variable(new_key) == nullptr);
+        ROSE_ASSERT(table.get_symbolBasisExactIndex() == basis_index);
         table.validate_exact_symbol_indexes();
-        existing.set_declaration(existing_name.get());
-        table.reindex_symbol_basis(&existing, new_name.get());
-        ROSE_ASSERT(table.get_symbolBasisExactIndex() == original_index);
-        completed = true;
-        break;
+        continue;
       }
-      ROSE_ASSERT(completed);
-      if (shared_basis)
-        table.remove(&candidate);
-      table.remove(&existing);
+      ROSE_ASSERT(!inject_allocation_failures || boundary >= 4);
+      ROSE_ASSERT(candidate.get_parent() == &table);
+      ROSE_ASSERT(table.find_variable(new_key) == &candidate);
       table.validate_exact_symbol_indexes();
+      table.remove(&candidate);
+      ROSE_ASSERT(table.get_symbolBasisExactIndex() == basis_index);
+      completed = true;
+      break;
     }
+    ROSE_ASSERT(completed);
+    if (shared_basis) {
+      candidate.set_declaration(new_name.get());
+      table.insert(new_key, &candidate);
+    }
+    const auto original_index = table.get_symbolBasisExactIndex();
+    completed = false;
+    for (int boundary = 0; boundary != 64; ++boundary) {
+      existing.set_declaration(new_name.get());
+      bool rejected = false;
+      allocation_failure_countdown = boundary;
+      try {
+        table.reindex_symbol_basis(&existing, existing_name.get());
+      } catch (const std::bad_alloc &) {
+        rejected = true;
+      }
+      allocation_failure_countdown = -1;
+      ROSE_ASSERT(existing.get_parent() == &table && table.exists(&existing));
+      ROSE_ASSERT(table.find_variable(existing_key) == &existing);
+      if (rejected) {
+        ROSE_ASSERT(table.get_symbolBasisExactIndex() == original_index);
+        existing.set_declaration(existing_name.get());
+        table.validate_exact_symbol_indexes();
+        continue;
+      }
+      ROSE_ASSERT(!inject_allocation_failures || boundary >= 1);
+      ROSE_ASSERT(
+          table.find_symbols_with_exact_basis(existing_name.get()).empty());
+      table.validate_exact_symbol_indexes();
+      existing.set_declaration(existing_name.get());
+      table.reindex_symbol_basis(&existing, new_name.get());
+      ROSE_ASSERT(table.get_symbolBasisExactIndex() == original_index);
+      completed = true;
+      break;
+    }
+    ROSE_ASSERT(completed);
+    if (shared_basis)
+      table.remove(&candidate);
+    table.remove(&existing);
+    table.validate_exact_symbol_indexes();
   }
   SgTypeTable types;
   SgTypeInt new_type;
@@ -840,16 +635,5 @@ int main() {
   requireSemanticArrayAdmissionSafety();
   requireFunctionTypeCacheRetirement();
   SageBuilder::buildIntType();
-  requireKindFactoryAllocationSafety<SgTypeBool>(
-      [](SgExpression *kind) { return SgTypeBool::createType(kind); });
-  requireKindFactoryAllocationSafety<SgTypeInt>(
-      [](SgExpression *kind) { return SgTypeInt::createType(0, kind); });
-  requireKindFactoryAllocationSafety<SgTypeUnsignedInt>(
-      [](SgExpression *kind) { return SgTypeUnsignedInt::createType(kind); });
-  requireKindFactoryAllocationSafety<SgTypeFloat>(
-      [](SgExpression *kind) { return SgTypeFloat::createType(kind); });
-  requireStringFactoryAllocationSafety();
-  requireStringReaderAllocationSafety();
-  requireStringBindingIdentity();
   requireSemanticTypeFactoryAllocationSafety();
 }

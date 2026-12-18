@@ -4,7 +4,7 @@ namespace Rose {
 namespace AstJson {
 
 const char *const kFormat = "rex-sage-ast-json";
-const int kSchemaVersion = 252;
+const int kSchemaVersion = 253;
 
 namespace {
 
@@ -161,152 +161,6 @@ uint64_t unsigned64ValueFromJson(const JsonValue &json) {
   return value.words()[0];
 }
 
-std::string rawFormatDescriptor(const SgFormatItem::Descriptor &descriptor) {
-  std::vector<std::string> fields{
-      rawIntegerField("kind", descriptor.value.index())};
-  auto character = [](const SgFormatItem::Character &value) {
-    std::ostringstream out;
-    writeRawObject(
-        out, 0,
-        {jsonString("value") + ": " + jsonString(value.value),
-         rawIntegerField("delimiter", static_cast<int>(value.delimiter))},
-        false);
-    return out.str();
-  };
-  if (const auto *value =
-          std::get_if<SgFormatItem::Intrinsic>(&descriptor.value)) {
-    fields.push_back(
-        rawIntegerField("intrinsic_kind", static_cast<int>(value->kind)));
-    auto optional = [&](const char *name, std::optional<int> number) {
-      fields.push_back(jsonString(name) + ": " +
-                       (number ? std::to_string(*number) : "null"));
-    };
-    optional("width", value->width);
-    optional("digits", value->digits);
-    optional("exponent_width", value->exponent_width);
-  } else if (const auto *value =
-                 std::get_if<SgFormatItem::Derived>(&descriptor.value)) {
-    fields.push_back(jsonString("tag") + ": " +
-                     (value->tag ? character(*value->tag) : "null"));
-    std::string parameters = "[";
-    for (std::size_t index = 0; index < value->parameters.size(); ++index) {
-      if (index != 0)
-        parameters += ",";
-      parameters += std::to_string(value->parameters[index]);
-    }
-    fields.push_back(jsonString("parameters") + ": " + parameters + "]");
-  } else if (const auto *value =
-                 std::get_if<SgFormatItem::Control>(&descriptor.value)) {
-    fields.push_back(
-        rawIntegerField("control_kind", static_cast<int>(value->kind)));
-    fields.push_back(rawIntegerField("count", value->count));
-  } else if (const auto *value =
-                 std::get_if<SgFormatItem::Character>(&descriptor.value)) {
-    fields.push_back(jsonString("character") + ": " + character(*value));
-  } else {
-    fields.push_back(rawIntegerField(
-        "group_kind",
-        static_cast<int>(std::get<SgFormatItem::Group>(descriptor.value))));
-  }
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  return out.str();
-}
-
-FormatItemFields formatItemFieldsFromJson(const JsonValue &properties) {
-  using Item = SgFormatItem;
-  const auto &json = properties.at("descriptor");
-  auto character = [](const JsonValue &json) -> Item::Character {
-    using Delimiter = Item::Character::Delimiter;
-    if (json.kind != JsonValue::Kind::Object || json.object.size() != 2)
-      throw std::runtime_error(
-          "AST JSON FORMAT character fields are inconsistent");
-    return {json.requiredString("value"),
-            requiredEnum<Delimiter>(
-                json, "delimiter", "FORMAT character",
-                {Delimiter::single_quote, Delimiter::double_quote,
-                 Delimiter::hollerith_upper, Delimiter::hollerith_lower})};
-  };
-  Item::Descriptor descriptor;
-  switch (json.requiredInt("kind")) {
-  case 0: {
-    const auto kind = requiredEnum<Item::Intrinsic::Kind>(
-        json, "intrinsic_kind", "FORMAT",
-        {Item::Intrinsic::Kind::I, Item::Intrinsic::Kind::B,
-         Item::Intrinsic::Kind::O, Item::Intrinsic::Kind::Z,
-         Item::Intrinsic::Kind::F, Item::Intrinsic::Kind::E,
-         Item::Intrinsic::Kind::EN, Item::Intrinsic::Kind::ES,
-         Item::Intrinsic::Kind::EX, Item::Intrinsic::Kind::G,
-         Item::Intrinsic::Kind::L, Item::Intrinsic::Kind::A,
-         Item::Intrinsic::Kind::D});
-    auto optional = [&](const char *name) -> std::optional<int> {
-      const auto &value = json.at(name);
-      if (value.kind == JsonValue::Kind::Null)
-        return std::nullopt;
-      const auto number = value.asInt();
-      if (number < 0 || number > std::numeric_limits<int>::max())
-        throw std::runtime_error("AST JSON FORMAT integer is out of range");
-      return static_cast<int>(number);
-    };
-    descriptor.value =
-        Item::Intrinsic{kind, optional("width"), optional("digits"),
-                        optional("exponent_width")};
-    break;
-  }
-  case 1: {
-    Item::Derived value;
-    const auto &tag = json.at("tag");
-    if (tag.kind != JsonValue::Kind::Null)
-      value.tag = character(tag);
-    const auto &parameters = json.at("parameters");
-    if (parameters.kind != JsonValue::Kind::Array)
-      throw std::runtime_error("AST JSON FORMAT parameters must be an array");
-    for (const auto &parameter : parameters.array)
-      value.parameters.push_back(parameter.asInt());
-    descriptor.value = std::move(value);
-    break;
-  }
-  case 2: {
-    using Kind = Item::Control::Kind;
-    const auto kind = requiredEnum<Kind>(
-        json, "control_kind", "FORMAT",
-        {Kind::T,      Kind::TL,       Kind::TR, Kind::X,  Kind::Slash,
-         Kind::Colon,  Kind::SS,       Kind::SP, Kind::S,  Kind::P,
-         Kind::BN,     Kind::BZ,       Kind::RU, Kind::RD, Kind::RZ,
-         Kind::RN,     Kind::RC,       Kind::RP, Kind::DC, Kind::DP,
-         Kind::Dollar, Kind::Backslash});
-    descriptor.value = Item::Control{kind, json.requiredInt("count")};
-    break;
-  }
-  case 3:
-    descriptor.value = character(json.at("character"));
-    break;
-  case 4:
-    descriptor.value = requiredEnum<Item::Group>(
-        json, "group_kind", "FORMAT",
-        {Item::Group::nested, Item::Group::unlimited});
-    break;
-  default:
-    throw std::runtime_error("AST JSON FORMAT descriptor kind is invalid");
-  }
-  constexpr std::size_t fieldCounts[] = {5, 3, 3, 2, 2};
-  if (json.object.size() != fieldCounts[descriptor.value.index()])
-    throw std::runtime_error(
-        "AST JSON FORMAT descriptor fields are inconsistent");
-  std::optional<std::uint64_t> repeat;
-  const auto &count = properties.at("repeat_count");
-  if (count.kind != JsonValue::Kind::Null)
-    repeat = unsigned64ValueFromJson(count);
-  if (properties.find("data") != nullptr ||
-      properties.find("repeat_specification") != nullptr ||
-      !Item::is_valid_descriptor(
-          descriptor, repeat,
-          std::holds_alternative<Item::Group>(descriptor.value)))
-    throw std::runtime_error(
-        "AST JSON FORMAT descriptor fields are inconsistent");
-  return {std::move(descriptor), repeat};
-}
-
 SgCastExp::value_category_enum
 arrayInitBindingCategoryFromJson(const JsonValue &json) {
   return requiredEnum<SgCastExp::value_category_enum>(
@@ -429,8 +283,7 @@ const std::initializer_list<VariantT> targetAbiScalarVariants{
     V_SgTypeFloat128,
     V_SgTypeFp16,
     V_SgTypeFloat16,
-    V_SgTypeBFloat16,
-    V_SgTypeString};
+    V_SgTypeBFloat16};
 
 void validateTargetAbi(const SgSourceFile::target_abi_info &abi) {
   if (!abi.available) {
@@ -445,12 +298,7 @@ void validateTargetAbi(const SgSourceFile::target_abi_info &abi) {
       abi.scalars.empty()) {
     throw std::runtime_error("AST JSON target ABI has incomplete layouts");
   }
-  const bool fortran = abi.scalars.begin()->first.second > 0;
   for (const auto &[key, layout] : abi.scalars) {
-    const bool fortranVariant =
-        key.first == V_SgTypeInt || key.first == V_SgTypeUnsignedInt ||
-        key.first == V_SgTypeFloat || key.first == V_SgTypeBool ||
-        key.first == V_SgTypeString;
     const bool floating =
         key.first == V_SgTypeFloat || key.first == V_SgTypeDouble ||
         key.first == V_SgTypeLongDouble || key.first == V_SgTypeFloat128 ||
@@ -463,7 +311,7 @@ void validateTargetAbi(const SgSourceFile::target_abi_info &abi) {
         key.first == V_SgTypeUnsignedLongLong ||
         key.first == V_SgTypeUnsigned128bitInteger ||
         key.first == V_SgTypeChar8 || key.first == V_SgTypeChar16 ||
-        key.first == V_SgTypeChar32 || (!fortran && key.first == V_SgTypeBool);
+        key.first == V_SgTypeChar32 || key.first == V_SgTypeBool;
     const bool signedInteger =
         key.first == V_SgTypeSignedChar || key.first == V_SgTypeShort ||
         key.first == V_SgTypeInt || key.first == V_SgTypeLong ||
@@ -472,14 +320,10 @@ void validateTargetAbi(const SgSourceFile::target_abi_info &abi) {
     if (std::find(targetAbiScalarVariants.begin(),
                   targetAbiScalarVariants.end(),
                   key.first) == targetAbiScalarVariants.end() ||
-        key.second < 0 || (key.second > 0) != fortran ||
-        (fortran && !fortranVariant) ||
-        (!fortran && key.first == V_SgTypeString) || layout.size_bits == 0 ||
+        key.second != 0 || layout.size_bits == 0 ||
         layout.alignment_bits == 0 ||
         (unsignedInteger && !layout.is_unsigned) ||
-        ((signedInteger || floating || key.first == V_SgTypeString ||
-          (fortran && key.first == V_SgTypeBool)) &&
-         layout.is_unsigned) ||
+        ((signedInteger || floating) && layout.is_unsigned) ||
         (floating &&
          (layout.precision == 0 || layout.precision > layout.size_bits ||
           layout.max_exponent <= 0)) ||
@@ -657,39 +501,6 @@ declarationNameQualificationFieldsFromJson(const JsonValue &properties) {
           properties.requiredBool("global_qualification_required")};
 }
 
-void validateFortranInterfaceFields(const FortranInterfaceFields &fields) {
-  const bool unnamed =
-      fields.kind == SgInterfaceStatement::e_unnamed_interface_type;
-  const bool named =
-      fields.kind == SgInterfaceStatement::e_named_interface_type ||
-      fields.kind == SgInterfaceStatement::e_operator_interface_type ||
-      fields.kind == SgInterfaceStatement::e_assignment_interface_type;
-  if ((!unnamed && !named) || unnamed != fields.name.is_null() ||
-      (fields.is_abstract && !unnamed) ||
-      (fields.kind == SgInterfaceStatement::e_assignment_interface_type &&
-       fields.name != "="))
-    throw std::runtime_error(
-        "AST JSON Fortran interface has contradictory source role");
-}
-
-FortranInterfaceFields
-fortranInterfaceFieldsFromJson(const JsonValue &properties) {
-  FortranInterfaceFields fields{
-      properties.requiredName("name"),
-      requiredEnum<SgInterfaceStatement::generic_spec_enum>(
-          properties, "generic_spec", "SgInterfaceStatement",
-          {SgInterfaceStatement::e_unnamed_interface_type,
-           SgInterfaceStatement::e_named_interface_type,
-           SgInterfaceStatement::e_operator_interface_type,
-           SgInterfaceStatement::e_assignment_interface_type}),
-      bitVectorFromJson(
-          properties.at("declaration_type_modifier_vector"),
-          "SgInterfaceStatement declaration_type_modifier_vector",
-          SgTypeModifier::e_last_modifier)[SgTypeModifier::e_abstract]};
-  validateFortranInterfaceFields(fields);
-  return fields;
-}
-
 DeclarationFields
 declarationFieldsFromJson(const JsonValue &properties, VariantT kind,
                           const std::string &context,
@@ -737,9 +548,6 @@ declarationFieldsFromJson(const JsonValue &properties, VariantT kind,
           properties.requiredBool("forward"),
           properties.requiredBool("extern_brace"),
           properties.requiredBool("skip_elaborate_type"),
-          properties.requiredString("binding_label"),
-          properties.requiredBool("binding_cdefined"),
-          properties.requiredBool("binding_label_present"),
           properties.requiredBool("unparse_template_ast"),
           requiredGnuDeclarationVisibility(
               properties, "declaration_gnu_attribute_visibility", context),
@@ -797,48 +605,7 @@ void DeclarationFields::initialize(SgDeclarationStatement *declaration) {
   declaration->set_forward(forward);
   declaration->set_externBrace(extern_brace);
   declaration->set_skipElaborateType(skip_elaborate_type);
-  declaration->set_binding_label(binding_label);
-  declaration->set_binding_cdefined(binding_cdefined);
-  declaration->set_binding_label_present(binding_label_present);
   declaration->set_unparse_template_ast(unparse_template_ast);
-}
-
-void validateFortranProgramNameMetadata(const std::string &opening_name,
-                                        int64_t statement_kind,
-                                        bool named_in_end_statement,
-                                        const std::string &end_statement_name) {
-  if (statement_kind !=
-          SgProgramHeaderStatement::e_implicit_program_statement &&
-      statement_kind !=
-          SgProgramHeaderStatement::e_explicit_program_statement) {
-    throw std::runtime_error(
-        "AST JSON has invalid Fortran PROGRAM-statement metadata");
-  }
-
-  const bool has_end_statement_name = !end_statement_name.empty();
-  if (named_in_end_statement != has_end_statement_name) {
-    throw std::runtime_error(
-        "AST JSON Fortran END PROGRAM name metadata is inconsistent");
-  }
-  if (statement_kind ==
-          SgProgramHeaderStatement::e_implicit_program_statement &&
-      (!opening_name.empty() || has_end_statement_name)) {
-    throw std::runtime_error(
-        "AST JSON implicit Fortran PROGRAM carries a source name");
-  }
-  if (statement_kind ==
-          SgProgramHeaderStatement::e_explicit_program_statement &&
-      !SageInterface::isValidFortranSourceIdentifier(opening_name)) {
-    throw std::runtime_error(
-        "AST JSON explicit Fortran PROGRAM has an invalid source name");
-  }
-  if (has_end_statement_name &&
-      (!SageInterface::isValidFortranSourceIdentifier(end_statement_name) ||
-       !SgName::caseInsensitiveEquality(SgName(opening_name),
-                                        SgName(end_statement_name)))) {
-    throw std::runtime_error(
-        "AST JSON END PROGRAM name is invalid or does not match PROGRAM name");
-  }
 }
 
 class JsonParser {

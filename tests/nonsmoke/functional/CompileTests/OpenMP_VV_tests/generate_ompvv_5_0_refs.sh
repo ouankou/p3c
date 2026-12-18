@@ -29,7 +29,6 @@ while IFS= read -r src_file; do
   "$extract_script" "$src_file" "$ref_file"
   count=$((count + 1))
 done < <(find "$source_root" -type f \
-  \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.C' \
-     -o -name '*.f' -o -name '*.F' -o -name '*.f90' -o -name '*.F90' \) | sort)
+  \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.C' \) | sort)
 
 echo "Generated OpenMP_VV ${version} reference outputs: $count files"

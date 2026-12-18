@@ -1,12 +1,12 @@
 # Sage AST JSON Checkpoints
 
-Schema252 requires Fortran source-inclusion context, explicit output surface,
-preprocessing source roles, and printable selected pragma text with exact token
-boundaries and quoted-literal offsets. Compiler directive groups also retain
-their exact registered sentinel. Source
-occurrences and include owners survive copies and checkpoints without frontend
-arena references. Readers reject absent or invalid values and malformed source
-graphs; regenerate older checkpoints. OpenMP producer wire values remain unchanged.
+Schema253 removes Fortran support. Fortran node kinds, Fortran-only properties
+(including labels, construct names, binding labels, source contexts,
+preprocessing source roles, pragma directive groups, external modules and
+`USE` records, namelist and rename symbols, scope case sensitivity and
+`SgFile` Fortran formats) are no longer written or accepted. Removing their
+enumerators renumbers later class-kind, modifier, OpenMP reduction and AST
+variant values, so older checkpoints must be regenerated.
 
 Schema251 requires initialized names' brace-initialization and assignment-copy
 syntax flags. Both readers preserve direct-list versus copy initialization;
@@ -74,11 +74,6 @@ storage; lexical visibility uses alias symbols. The scope's outer context comes
 from its owning initialized name. Ordinary names record zero. Readers reject
 conflicting scope, pattern and alias ownership before construction.
 
-Schema 234 stores FORMAT descriptors as typed variants, exact repeat counts and
-owned item-list edges. Character bytes and delimiters are distinct from descriptor
-syntax; nested and unlimited groups retain their children. Readers require these
-fields before constructing FORMAT nodes; the former string payload is unsupported.
-
 Schema 235 preserves structured-binding aliases as typed initialized-name data:
 their decomposition owner, binding expression and optional tuple holding variable.
 Aliases have no variable initializer; holding variables retain their own initialized
@@ -105,10 +100,6 @@ Schema 210 requires inline OpenMP init modifiers, modifier lists and append_args
 operations to retain their typed children. Readers reject missing child fields,
 invalid payloads and conflicting ownership before constructing their owners.
 
-Schema 206 represents Fortran BOZ constants as `SgFortranBOZVal` with exact
-128-bit `bits` and the distinct `SgTypeFortranBOZ` marker. Both readers reject
-signed payloads or numeric types before constructing the literal.
-
 Schema 205 requires `SgTypeRequirement`'s explicit source qualification fields.
 Both readers validate them before constructing the requirement. Checkpoints
 preserve the written dependent qualifier rather than emitting its semantic owner.
@@ -116,10 +107,6 @@ preserve the written dependent qualifier rather than emitting its semantic owner
 Schema 181 requires `original_expression` on inline expressions and type-owned
 expression lists. It stores an exclusively owned typed source tree or an explicit
 null reference; missing fields, borrowed owned trees and provenance chains reject.
-
-Schema 177 identifies Fortran I/O operations by their concrete AST node kinds.
-The redundant `io_statement` property and native enum/accessors are removed;
-rebuild consumers and regenerate older checkpoints.
 
 `astJson` is an opt-in REX tool for serializing one complete `SgSourceFile`
 subtree to a deterministic JSON file, reading that file back, reconstructing a
@@ -174,21 +161,10 @@ operator declaration independently of constructor initialization; placement
 arguments follow the exact implicit argument count (1 through 3): the size,
 optional type identity and optional alignment arguments.
 
-Schema 156 stores Fortran implicit typing as owned `SgFortranImplicitRange`
-children. Each range has integer `first_letter`, integer or null `last_letter`,
-typed `type_spec`, exact `type`, and `source_derived_type_symbol` fields. The
-statement stores only `implicit_spec` and its ordered `ranges` edges; readers
-construct types, symbols and ranges before publishing their statement. The
-obsolete `implicit_none`, variable-name range encoding and `decl_attributes`
-fields are removed without compatibility reconstruction.
 Source-syntax and `SgAutoType` descriptors carry positive `source_type_identity` values:
 repeated identities restore the same type and owned selectors, while distinct
 identities remain distinct even when their descriptors otherwise match.
 Contradictory descriptors for one identity are rejected before publication.
-
-Schema 117 records `label_basis_kind` for label symbols: declaration (0), Fortran
-statement (1), or alternate-return parameter (2). Readers validate the role and
-node type before construction; symbol spelling does not select the owning field.
 
 Schema 116 stores `SgOmpUsesAllocatorsClause` definitions solely through the
 `uses_allocators_defination` edges. The duplicate `uses_allocators_definitions`
@@ -249,22 +225,8 @@ per-use storage classification for explicit variable-template references; true
 requires an exact resolved variable target. Both readers reject absent, mistyped
 or inconsistent state before reference allocation. Regenerate older checkpoints.
 
-Schema 170 preserves FORALL/DO CONCURRENT's typed statement kind,
-end-statement flag and construct name. Readers construct the exact header/body
-before publishing the statement, then bind its labels to the program unit.
-Missing fields or inconsistent ownership are rejected before construction.
-Rebuild consumers and regenerate older checkpoints.
-
-Schema 171 requires `SgSwitchStatement.string_label`, preserving Fortran SELECT
-construct names before factory allocation. Both readers construct range bounds
+Schema 171: both readers construct case range bounds
 from their typed operands, including explicit syntactic-absence expressions.
-Older checkpoints must be regenerated.
-
-Schema 172 requires WHERE's end-statement flag and construct name. WHERE and
-ELSEWHERE are constructed from their owned typed masks, blocks and clause chain;
-an unmasked ELSEWHERE uses an explicit syntactic-absence expression. Clause
-labels bind only after the chain has its exact program-unit owner. Missing
-fields, invalid ownership and cyclic chains are rejected before construction.
 Older checkpoints must be regenerated.
 
 Schema182 replaces the IF `is_if_constexpr_statement` bit with the required
@@ -275,7 +237,7 @@ checkpoints must be regenerated.
 
 Schema183 replaces the function `is_constexpr` bit with the required integer
 `constexpr_specifier`: 0 unspecified, 1 constexpr and 2 consteval. This field
-also applies to external function records. Fortran functions require 0.
+also applies to external function records.
 Older checkpoints must be regenerated.
 
 Schema188 adds typed value payloads for signed/wide/UTF character literals and
@@ -303,7 +265,7 @@ Checkpoint files have this top-level shape:
 ```json
 {
   "format": "rex-sage-ast-json",
-  "schema_version": 252,
+  "schema_version": 253,
   "root_id": 1,
   "project_files_id": 0,
   "root_kind": "SgSourceFile",
@@ -406,9 +368,8 @@ implicit-cast state.
 including:
 
 - source-file language and backend fields;
-- declaration modifiers, nested declaration type modifiers such as Fortran
-  `TARGET`, linkage, storage, access, GNU extension fields, and
-  name-qualification state;
+- declaration modifiers, nested declaration type modifiers, linkage, storage,
+  access, GNU extension fields, and name-qualification state;
 - using-declaration source identity, including the exact terminal token
   sequence and whether the declaration inherits constructors;
 - expression values, lvalue/parenthesization state, expression types, symbol
@@ -416,17 +377,6 @@ including:
 - `SgSourceFile::token_list` as explicit `SgToken` nodes, including token
   lexeme text and classification codes, because token-list entries are not
   guaranteed to appear through ordinary Sage subtree traversal;
-- Fortran control-statement labels and end-statement flags needed for
-  reconstructing blocked forms such as `DO WHILE` and `END DO`;
-- independent opening and `END PROGRAM` name spellings, with strict
-  case-insensitive identity and named-end metadata validation;
-- base statement numeric-label references, represented as `SgLabelRefExp`
-  nodes with structured `SgLabelSymbol` references;
-- shared Fortran nonblocked-do end statements that are intentionally outside
-  normal Sage traversal;
-- Fortran label statements, label-symbol bases, and numeric label/type
-  metadata, including labels whose basis is a regular statement rather than
-  `SgLabelStatement`;
 - scope symbol tables, including lookup-preferred symbol entries;
 - type records for pointer, reference, array, modifier, class, typedef, enum,
   label, function, member-function, template, decltype, and related Sage types;
@@ -462,7 +412,7 @@ Some required Sage relationships point to declarations that are intentionally
 outside the serialized source-file subtree. These are represented as structured
 external records, not pointer text.
 
-External declaration records currently cover runtime functions, modules, and
+External declaration records currently cover runtime functions and
 class declarations used by required Sage state. Function records require a
 non-empty `source_file`. Detached external function peers use the active
 checkpoint source file as their source domain when no explicit external-source
@@ -471,11 +421,8 @@ marker or enclosing `SgSourceFile` exists. Function records include:
 - declaration source position;
 - parameter-list source position;
 - function type and return type;
-- Fortran subprogram kind when present;
-- nested parameter-scope declarations such as initialized names and
-  `SgUseStatement`;
-- parameter-scope symbol tables, including variable, alias, and rename symbol
-  entries.
+- nested parameter-scope declarations such as initialized names;
+- parameter-scope symbol tables, including variable and alias symbol entries.
 
 Schema 24 added external declaration identity references for uncollected
 `firstNondefiningDeclaration` and `definingDeclaration` peers.
@@ -539,11 +486,6 @@ Schema 32 requires `is_braced_initialized` on every `SgInitializer`, preserving
 the semantic distinction between brace- and parenthesis-initialization across
 checkpoint reconstruction.
 
-Schema 37 adds the required `end_statement_name` property to
-`SgProgramHeaderStatement`. The writer and reader reject inconsistent named-end
-flags, named implicit programs, invalid identifiers, and `END PROGRAM` names
-that do not identify the opening program case-insensitively.
-
 Schema 39 makes comma-separated source-declaration identity and declarator
 index first-class required properties of every `SgDeclarationStatement`.
 Readers and writers reject an index without a group identity, and checkpoint
@@ -589,16 +531,6 @@ at the core end. It also makes template and OpenMP source identity explicit:
 Readers reject earlier schemas instead of translating any legacy
 representation or reconstructing missing source identity.
 
-Schema 45 requires every `SgInitializedName` to carry a nullable
-`fortran_source_type` beside its canonical semantic `type`. For a Fortran
-source declaration the edge is required and identifies the exact type spelling
-surface; semantic-only declarations must not carry it. Reconstruction rejects
-missing, contradictory, or pending source-type contracts instead of deriving a
-spelling from the semantic type. Procedure parameter-list entries are semantic
-signature identities and must not copy source type-spec, derived-type binding,
-interface, or dimension syntax from their independently owned declaration
-statements.
-
 Schema 46 requires every `SgUsingDeclarationStatement` to carry its exact
 `source_terminal_name` and `is_inheriting_constructor` state. The terminal may
 be empty only for a synthesized declaration without a source surface; readers
@@ -639,7 +571,7 @@ nonnegative producer-wide final-expanded-token ordinal when the frontend
 publishes one, and `-1` for declarations without an ordered token producer.
 The field accepts at most one producer initialization and is then immutable; it
 is the single ordering authority for mixed declaration lists across physical
-files. External function, module, and class objects are semantic surrogate
+files. External function and class objects are semantic surrogate
 records rather than collected lexical declarations, so their required order is
 exactly `-1` even when the referenced declaration originated in source.
 
@@ -655,29 +587,6 @@ Schema 53 removes the `SgFile`
 source declarations are represented unconditionally by typed
 `SgDeclarationGroupStatement` ownership, so declaration grouping is no longer
 a file option or an unparser-formatting mode.
-
-Schema 55 requires every `SgProcedureHeaderStatement` to record its exact
-Fortran source form: semantic-only, procedure header, typed procedure
-declaration, or typed `EXTERNAL` declaration. This keeps source-written
-procedure type declarations attached to their canonical function symbol and
-prevents readers or unparsers from reconstructing them as variable
-declarations from modifiers or names.
-
-Schema 56 makes the remaining Fortran type-parameter categories explicit.
-`TYPE(*)` and `CLASS(*)` use distinct typed nodes rather than
-`SgTypeDefault`; nonconstant `CHARACTER(LEN=expr)` retains its exact typed
-source/semantic expression pair as a per-entity dependent type; and
-runtime-length CHARACTER expression results carry a dedicated semantic category
-rather than masquerading as deferred length (`:`). Function prefixes and typed
-procedure declarations preserve their exact intrinsic, `TYPE`, `CLASS`,
-`TYPE(*)`, or `CLASS(*)` result type-spec plus a non-interned source function
-type instead of reconstructing that syntax from the semantic result. COMPLEX
-KIND expressions are serialized only through their component type, their sole
-structural owner. Explicit Fortran array-constructor type-specs remain attached
-to their aggregate source owner independently of the constructor's semantic
-array type. Readers reject unresolved dynamic lengths, source-only selector
-metadata on semantic canonical types, and contradictory source/use-site
-type-spec identities.
 
 Schema 57 requires every `SgSourceFile` to identify the translation unit's
 exact canonical target `size_t` type. C and C++ `sizeof` and `alignof`
@@ -719,15 +628,6 @@ unused `SgVariantStatement` node.
 Schema 145 removes the unused `SgBlockDataStatement`, `SgSequenceStatement`,
 and `SgParameterStatement` nodes. Their removal changes subsequent numeric AST
 variants; older checkpoints must be regenerated.
-Schema 146 removes the unused `SgFortranNonblockedDo` node. Flang represents
-non-block DO loops with `SgFortranDo` and its `has_end_statement` field. Older
-checkpoints must be regenerated because numeric AST variants changed.
-Schema 147 removes `SgFortranDo.old_style`, which had no producer or behavior
-consumer. The `has_end_statement` and terminal-label edges retain the actual
-block versus labeled-loop behavior. Older checkpoints must be regenerated.
-Schema 148 removes the unproduced Rice `SgCAFWithTeamStatement` and
-`SgTypeCAFTeam` nodes and their numeric AST variants. Older checkpoints must be
-regenerated.
 
 Schema 60 replaces the old implicit-cast-only classification with the complete
 typed `SgCastExp` conversion contract. Every cast records its exact source cast
@@ -744,16 +644,6 @@ unknown/non-preinitializer role. Readers reject missing, out-of-range, and
 structurally inconsistent roles instead of reconstructing them from names or
 types during unparsing.
 
-Schema 62 preserves the complete typed Cray pointer relationship. Every
-`SgInitializedName` records its nullable exact `cray_pointer_pointee` edge and
-its nullable owned `fortran_cray_pointer_pointee_shape`. A shaped pointee must
-link back to that exact source `SgVariableDeclaration` through
-`fortran_separate_shape_declaration`, and its source rank must equal the
-semantic array rank. Readers reject missing, crossed, or partially restored
-pointer pairs instead of dropping or reconstructing pointee bounds during
-unparsing. The schema also preserves the required `shape_deferred` bit for
-source constructs whose shape is owned outside the ordinary type declaration.
-
 Schema 79 requires both `is_parameter_pack` and `is_pack_element` booleans on
 ordinary and external `SgInitializedName` records. Construction restores the
 exact pack roles used by C++ emission. The parameter's display name and enclosing
@@ -761,17 +651,8 @@ template parameter record are not substitutes for either required field.
 Variable declarations also record the required `is_constexpr` bit independently
 of the explicit source type, including external variable declarations.
 
-Schema 66 requires every `SgInitializedName` to carry its nullable exact
-`fortran_separate_pointer_declaration` edge. An object whose semantic type has
-a `POINTER` wrapper while its independently owned `fortran_source_type` does
-not must link to the source `POINTER` attribute statement that owns exactly one
-typed reference to that object. A deferred-shape pointer also links that same
-statement through `fortran_separate_shape_declaration`. Readers reject missing,
-crossed, duplicated, or semantic-only pointer ownership instead of recovering
-the attribute or shape during unparsing.
-
-Schema 67 requires every `SgSourceFile` to preserve `skip_unparse`. Compiler
-module and other semantic input files therefore remain non-emitting after
+Schema 67 requires every `SgSourceFile` to preserve `skip_unparse`. Semantic
+input files therefore remain non-emitting after
 checkpoint reconstruction instead of entering the backend file list as source
 outputs.
 
@@ -882,12 +763,7 @@ Schema 81 records `project_files_id` explicitly (zero for standalone exports).
 A source-file checkpoint snapshots every project input and its shared module
 and type graph. Reconstruction replaces all input files together while keeping
 the project and its file-list storage stable. Callers must reacquire other file
-pointers after a checkpoint. The Flang registry is updated through exact node
-identities; serialized module names do not select replacement declarations.
-
-Schema 85 adds typed FORM TEAM statements, including required team number and
-team variable edges and optional NEW_INDEX, STAT, and ERRMSG operands. Missing
-required operands, duplicate scalar edges, and ACQUIRED_LOCK are rejected.
+pointers after a checkpoint.
 
 Schema 86 requires `is_modified` in node flags, including inline type-owned
 expressions. Reconstruction publishes each node's recorded edit state at its
@@ -899,8 +775,7 @@ structural cache invalidations remain active. Older schemas are rejected.
 Schema 87 stores SgFloatVal/SgDoubleVal numeric values in mandatory `value_bits`:
 one/two unsigned 32-bit words, respectively, least-significant first. This is
 IEEE binary32/binary64 data independent of host byte order. The separate
-`value_string` preserves source spelling, including Fortran exponents and C++
-digit separators, and may be empty for generated or edited values. Decoding
+`value_string` preserves source spelling, including C++ digit separators, and may be empty for generated or edited values. Decoding
 validates every word and never derives semantics from that spelling. Signed
 zero, subnormals, infinities and NaN payloads survive checkpointing. Older
 checkpoints must be regenerated.
@@ -981,12 +856,6 @@ required typed `SgVariableDefinition` booleans.
 
 Schema 131 removes `source_file_type_is_unknown`. No producer or consumer used
 the corresponding `SgFile` field; older checkpoints must be regenerated.
-
-Schema 132 removes the unused `fortran_implicit_none` file property. Older
-checkpoints must be regenerated.
-
-Schema 133 preserves the typed END ASSOCIATE label edge. Older checkpoints must
-be regenerated.
 
 Schema 134 removes redundant namespace-symbol name, alias-role, and alias-ID
 metadata. The typed symbol basis and symbol-table entry key carry that

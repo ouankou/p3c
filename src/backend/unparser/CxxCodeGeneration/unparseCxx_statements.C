@@ -1523,8 +1523,6 @@ const char *classAccessName(SgAccessModifier::access_modifier_enum access) {
     return "unknown";
   case SgAccessModifier::e_not_applicable:
     return "not-applicable";
-  case SgAccessModifier::e_undefined:
-    return "undefined";
   case SgAccessModifier::e_last_modifier:
     return "invalid-last-modifier";
   }
@@ -3954,10 +3952,6 @@ void Unparse_ExprStmt::unparseEmptyDeclaration(SgStatement *stmt,
     // The common statement path emits the exactly owned preprocessing records.
     // These roles deliberately contribute no independent token.
     return;
-  case SgEmptyDeclaration::e_empty_declaration_source_preprocessing_anchor:
-    fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-source-anchor]: Fortran "
-                    "preprocessing anchor reached C/C++ syntax emission\n");
-    ROSE_ABORT();
   }
   fprintf(stderr,
           "REX_UNPARSE_INVARIANT[empty-declaration-role]: declaration=%p has "
@@ -4030,7 +4024,6 @@ void Unparse_ExprStmt::unparseBasicBlockStmt(SgStatement *stmt,
     };
     if (!exact_typed_edge || only_statement == nullptr ||
         only_statement->get_parent() != basic_stmt ||
-        basic_stmt->get_is_fortran_block_construct() ||
         !exact_synthesized_provenance(basic_stmt->get_file_info()) ||
         !exact_synthesized_provenance(basic_stmt->get_startOfConstruct()) ||
         !exact_synthesized_provenance(basic_stmt->get_endOfConstruct())) {

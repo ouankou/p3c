@@ -1,7 +1,7 @@
 #ifndef Omp_Support_h_INCLUDED
 #define Omp_Support_h_INCLUDED
 /*!
- * ROSE persistent attribute to represent OpenMP 3.0 C/C++/Fortran directives
+ * ROSE persistent attribute to represent OpenMP 3.0 C/C++ directives
  * in the OpenMP parser
  *  Ideally, this should be transparent to users since we want to them to
  *  operate on dedicated OpenMP sage nodes instead.
@@ -47,8 +47,6 @@ enum omp_construct_enum {
   e_parallel,
   e_for,
   e_for_simd,
-  e_do,
-  e_workshare,
   e_sections,
   e_section,
   e_single,
@@ -74,28 +72,12 @@ enum omp_construct_enum {
   e_threadprivate,
   e_parallel_for,
   e_parallel_for_simd,
-  e_parallel_do,
   e_parallel_sections,
-  e_parallel_workshare,
   e_task,
   e_taskwait,
   // we have both ordered directive and ordered clause,
   // so make the name explicit
   e_ordered_directive,
-
-  // Fortran only end directives
-  e_end_critical,
-  e_end_do,
-  e_end_master,
-  e_end_ordered,
-  e_end_parallel_do,
-  e_end_parallel_sections,
-  e_end_parallel_workshare,
-  e_end_parallel,
-  e_end_sections,
-  e_end_single,
-  e_end_task,
-  e_end_workshare,
 
   // 15 clauses for OpenMP 3.0
   // 7 data-sharing attributes clauses
@@ -129,10 +111,8 @@ enum omp_construct_enum {
   // Simple values for some clauses
 
   // 4 values for default clause
-  // C/C++ default values
   e_default_none,
   e_default_shared,
-  // Fortran default values
   e_default_private,
   e_default_firstprivate,
 
@@ -155,15 +135,8 @@ enum omp_construct_enum {
   e_in_reduction_identifier_bitxor, // ^
   e_in_reduction_identifier_logand, // &&
   e_in_reduction_identifier_logor,  // ||
-  e_in_reduction_identifier_and,    // .and.
-  e_in_reduction_identifier_or,     // .or.
-  e_in_reduction_identifier_eqv,    // fortran .eqv.
-  e_in_reduction_identifier_neqv,   // fortran .neqv.
   e_in_reduction_identifier_max,
   e_in_reduction_identifier_min,
-  e_in_reduction_identifier_iand,
-  e_in_reduction_identifier_ior,
-  e_in_reduction_identifier_ieor,
 
   // task_reduction operations
   e_task_reduction_identifier_plus,   //+
@@ -174,44 +147,22 @@ enum omp_construct_enum {
   e_task_reduction_identifier_bitxor, // ^
   e_task_reduction_identifier_logand, // &&
   e_task_reduction_identifier_logor,  // ||
-  e_task_reduction_identifier_and,    // .and.
-  e_task_reduction_identifier_or,     // .or.
-  e_task_reduction_identifier_eqv,    // fortran .eqv.
-  e_task_reduction_identifier_neqv,   // fortran .neqv.
   e_task_reduction_identifier_max,
   e_task_reduction_identifier_min,
-  e_task_reduction_identifier_iand,
-  e_task_reduction_identifier_ior,
-  e_task_reduction_identifier_ieor,
 
   // reduction operations
-  // 8 operand for C/C++
-  //  shared 3 common operators for both C and Fortran
   e_reduction_plus,  //+
   e_reduction_mul,   //*
   e_reduction_minus, // -
 
-  // C/C++ only
   e_reduction_bitand, // &
   e_reduction_bitor,  // |
   e_reduction_bitxor, // ^
   e_reduction_logand, // &&
   e_reduction_logor,  // ||
 
-  // Fortran operator
-  e_reduction_and,  // .and.
-  e_reduction_or,   // .or.
-  e_reduction_eqv,  // fortran .eqv.
-  e_reduction_neqv, // fortran .neqv.
-
-  // reduction intrinsic procedure name for Fortran
-  // min, max also for C
   e_reduction_max,
   e_reduction_min,
-
-  e_reduction_iand,
-  e_reduction_ior,
-  e_reduction_ieor,
 
   // reduction modifiers in OpenMP 5.0
   e_reduction_inscan,
@@ -303,13 +254,6 @@ extern omp_construct_enum cur_omp_directive;
 // Better using OmpSupport::toString() to avoid ambiguous
 std::string toString(omp_construct_enum omp_type);
 
-//! Check if the construct is a Fortran END ... directive
-bool isFortranEndDirective(omp_construct_enum omp_type);
-
-//! Check if the construct is a Fortran directive which can (optionally) have a
-//! corresponding END directive
-bool isFortranBeginDirective(omp_construct_enum omp_type);
-
 //! Check if an OpenMP construct is a directive
 bool isDirective(omp_construct_enum omp_type);
 
@@ -359,7 +303,6 @@ public:
         third_parameter(third) {};
 };
 
-// We reuse the list later on to build OpenMP AST for Fortran
 } // end namespace OmpSupport
 
 #endif // Omp_Support_h_INCLUDED

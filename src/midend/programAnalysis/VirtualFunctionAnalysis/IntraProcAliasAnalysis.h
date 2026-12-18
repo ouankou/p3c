@@ -61,7 +61,6 @@ struct AliasCfgFilter {
     case V_SgFunctionDefinition:
     case V_SgBasicBlock:
       return cfgn == node->cfgForBeginning() || cfgn == node->cfgForEnd();
-    case V_SgAssignStatement:
     case V_SgAssignOp:
     case V_SgAssignInitializer:
       return (cfgn == node->cfgForEnd());

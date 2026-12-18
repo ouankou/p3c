@@ -526,7 +526,7 @@ bool isExactlyImplicitControlFlowStructuralNode(SgStatement *statement) {
   if (!exactTypedEdge ||
       count(ownerSuccessors.begin(), ownerSuccessors.end(), block) != 1 ||
       payload == nullptr || payload->get_parent() != block ||
-      !exactBlockSuccessors || block->get_is_fortran_block_construct()) {
+      !exactBlockSuccessors) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[implicit-control-flow-header-plan]: "
             "block=%p has no exact typed owner and sole statement edge\n",

@@ -443,7 +443,6 @@ scope_supports_statement_list_for_instantiation_ref(SgScopeStatement *scope) {
   case V_SgFunctionDefinition:
   case V_SgSwitchStatement:
   case V_SgWhileStmt:
-  case V_SgFortranDo:
     return true;
   default:
     return false;

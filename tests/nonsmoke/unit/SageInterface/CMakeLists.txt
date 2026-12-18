@@ -109,20 +109,14 @@ set_tests_properties(rex_array_extent_runtime
   PROPERTIES LABELS "rex;AST;frontend;sanitizer")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  set(_rex_linker_fortran)
-  if(ENABLE-FORTRAN)
-    list(APPEND _rex_linker_fortran --fc ${CMAKE_Fortran_COMPILER})
-  endif()
   add_test(NAME rex_cmake_linker_policy
     COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/rex_cmake_linker_policy.py
       --cmake ${CMAKE_COMMAND}
       --module ${ROSE_TOP_SRC_DIR}/cmake/rex_linker.cmake
-      --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER}
-      ${_rex_linker_fortran})
+      --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER})
   set_tests_properties(rex_cmake_linker_policy
     PROPERTIES LABELS "rex;build-system;CI")
-  unset(_rex_linker_fortran)
 endif()
 
 add_test(NAME rex_cmake_pch_languages
@@ -216,24 +210,6 @@ if(ENABLE-C)
       ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
   set_tests_properties(rex_backend_literal_arguments
     PROPERTIES LABELS "rex;backend;sanitizer")
-endif()
-
-add_test(NAME rex_fortran_rejection_status
-  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_rejection_status.py
-    ${ROSE_TOP_SRC_DIR}/tests/nonsmoke/functional/CompileTests/Fortran_tests/experimental_frontend_tests/rex_fortran_rejection_contract.py
-    ${ROSE_TOP_SRC_DIR}/tests/nonsmoke/functional/CompileTests/Fortran_tests/experimental_frontend_tests/R1164-F2018.f90
-    ${CMAKE_C_COMPILER})
-set_tests_properties(rex_fortran_rejection_status
-  PROPERTIES LABELS "rex;Fortran;CI")
-
-if(ENABLE-FORTRAN)
-  add_test(NAME rex_fortran_interface_checker
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_interface_checker.py
-      $<TARGET_FILE:tools_checkFortranInterfaces_exe>)
-  set_tests_properties(rex_fortran_interface_checker
-    PROPERTIES LABELS "rex;Fortran;AST;tools")
 endif()
 
 if(ENABLE-TUTORIAL-DIRECTORY)
@@ -362,68 +338,6 @@ set_tests_properties(rex_rosetta_pool_fill
   PROPERTIES LABELS "rex;ROSETTA;sanitizer")
 unset(_rex_pool_contract_flags)
 unset(_rex_pool_contract_sanitizers)
-
-if(ENABLE-FORTRAN)
-  add_executable(rex_flang_builder_header_contract
-    rex_flang_builder_header_contract.cpp)
-  set_target_properties(rex_flang_builder_header_contract PROPERTIES
-    DISABLE_PRECOMPILE_HEADERS TRUE)
-  target_include_directories(rex_flang_builder_header_contract PRIVATE
-    ${ROSE_TOP_SRC_DIR}/src/frontend/Flang
-    ${ROSE_TOP_SRC_DIR}/src/frontend/Flang/builder)
-  rose_force_system_include_dirs(rex_flang_builder_header_contract
-    ${FLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
-  # Link the same LLVM library as ROSE_DLL.  The static LLVMSupport package
-  # target carries LLVM's optional external link interface (zstd), which a
-  # REX build does not otherwise require.
-  target_link_libraries(rex_flang_builder_header_contract PRIVATE ${LLVM_LIBS})
-  add_test(NAME rex_flang_builder_header_contract
-    COMMAND rex_flang_builder_header_contract)
-  set_tests_properties(rex_flang_builder_header_contract
-    PROPERTIES LABELS "rex;Fortran;frontend;build-system")
-
-  add_executable(rex_fortran_lexical_boundary rex_fortran_lexical_boundary.cpp)
-  target_include_directories(rex_fortran_lexical_boundary PRIVATE
-    ${ROSE_TOP_SRC_DIR}/src)
-  rose_force_system_include_dirs(rex_fortran_lexical_boundary
-    ${FLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
-  target_link_libraries(rex_fortran_lexical_boundary ROSE_DLL)
-  add_test(NAME rex_fortran_lexical_boundary
-    COMMAND rex_fortran_lexical_boundary
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_lexical_boundary.F90)
-  set_tests_properties(rex_fortran_lexical_boundary
-    PROPERTIES LABELS "rex;Fortran;frontend;sanitizer")
-  add_executable(rex_flang_imported_components rex_flang_imported_components.cpp)
-  target_link_libraries(rex_flang_imported_components ROSE_DLL)
-  add_test(NAME rex_flang_include_paths
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_flang_include_paths.py
-      $<TARGET_FILE:rex_flang_imported_components> ${CMAKE_Fortran_COMPILER}
-      ${CMAKE_CURRENT_SOURCE_DIR})
-  set_tests_properties(rex_flang_include_paths
-    PROPERTIES LABELS "rex;AST;Fortran;sanitizer")
-  add_test(NAME rex_ast_json_shared_modules
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_json_shared_modules.py
-      $<TARGET_FILE:identityTranslator> ${CMAKE_Fortran_COMPILER}
-      ${CMAKE_CURRENT_SOURCE_DIR})
-  set_tests_properties(rex_ast_json_shared_modules
-    PROPERTIES LABELS "rex;AST;ASTJSON;Fortran;sanitizer")
-  add_test(NAME rex_backend_mixed_languages
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_backend_mixed_languages.py
-      $<TARGET_FILE:identityTranslator> ${CMAKE_COMMAND}
-      ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER} ${CMAKE_Fortran_COMPILER})
-  set_tests_properties(rex_backend_mixed_languages
-    PROPERTIES LABELS "rex;ASTJSON;backend;Fortran;sanitizer")
-  add_test(NAME rex_flang_prescan_source
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_flang_prescan_source.py
-      $<TARGET_FILE:identityTranslator> ${CMAKE_Fortran_COMPILER}
-      ${CMAKE_CURRENT_SOURCE_DIR})
-  set_tests_properties(rex_flang_prescan_source
-    PROPERTIES LABELS "rex;AST;Fortran;sanitizer")
-endif()
 
 add_executable(rex_ast_statement_numbering rex_ast_statement_numbering.cpp)
 target_link_libraries(rex_ast_statement_numbering ROSE_DLL)
@@ -689,9 +603,7 @@ set_tests_properties(rex_build_script_submodules
 add_test(NAME rex_build_script_toolchain_prefix
   COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_build_script_toolchain_prefix.py
-    ${ROSE_TOP_SRC_DIR}/build-rex.sh
-    ${ROSE_TOP_SRC_DIR}/cmake/rex_flang_frontend_manifest.cmake
-    ${ROSE_TOP_SRC_DIR}/cmake/rex_check_flang_installation.cmake)
+    ${ROSE_TOP_SRC_DIR}/build-rex.sh)
 set_tests_properties(rex_build_script_toolchain_prefix
   PROPERTIES LABELS "rex;build-system")
 
@@ -714,21 +626,6 @@ add_test(
     ${ROSE_TOP_SRC_DIR}/tests/nonsmoke/functional/roseTests/ompLoweringTests/scripts/run_semantic_compare.sh)
 set_tests_properties(rex_frontend_toolchain_ownership_contract
   PROPERTIES LABELS "rex;build-system;CFE;OMPLOWERING")
-
-if(ENABLE-FORTRAN)
-  set(_rex_fortran_registration_enabled 1)
-else()
-  set(_rex_fortran_registration_enabled 0)
-endif()
-add_test(
-  NAME rex_fortran_test_registration_contract
-  COMMAND ${BASH_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_fortran_test_registration_contract.sh
-    ${CMAKE_CTEST_COMMAND}
-    ${CMAKE_BINARY_DIR}
-    ${_rex_fortran_registration_enabled})
-set_tests_properties(rex_fortran_test_registration_contract
-  PROPERTIES LABELS "rex;build-system;Fortran")
 
 add_test(
   NAME rex_frontend_include_graph_authority_contract
@@ -809,7 +706,7 @@ if(ROSE_CTEST_MEMCHECK_WRAPPER)
   separate_arguments(_rex_memcheck_contract_options UNIX_COMMAND
     "${ROSE_CTEST_MEMCHECK_OPTIONS}")
 endif()
-if(ROSE_CTEST_MEMCHECK_WRAPPER AND CMAKE_Fortran_COMPILER)
+if(ROSE_CTEST_MEMCHECK_WRAPPER)
   add_test(
     NAME rex_ctest_valgrind_wrapper_contract
     COMMAND ${BASH_EXECUTABLE}
@@ -818,7 +715,6 @@ if(ROSE_CTEST_MEMCHECK_WRAPPER AND CMAKE_Fortran_COMPILER)
       ${BASH_EXECUTABLE}
       ${CMAKE_C_COMPILER}
       ${CMAKE_CXX_COMPILER}
-      ${CMAKE_Fortran_COMPILER}
       ${CMAKE_CURRENT_BINARY_DIR}/ctest_valgrind_wrapper_contract
       ${_rex_memcheck_contract_options}
       --suppressions=${ROSE_CTEST_MEMCHECK_SUPPRESSIONS})
@@ -1325,14 +1221,10 @@ foreach(specimen IN LISTS SAGE_ALIAS_ANALYSIS)
 endforeach()
 
 if(TARGET astCopyReplTest)
-  set(_rex_copy_example_options)
-  if(ENABLE-FORTRAN)
-    list(APPEND _rex_copy_example_options --fortran)
-  endif()
   add_test(NAME rex_copy_replacement_example
     COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/rex_copy_replacement_example.py
-      --translator $<TARGET_FILE:astCopyReplTest> ${_rex_copy_example_options})
+      --translator $<TARGET_FILE:astCopyReplTest>)
   set_tests_properties(rex_copy_replacement_example
     PROPERTIES LABELS "examples;frontend;ownership")
   add_test(NAME rex_copy_replacement_lambda
@@ -1340,7 +1232,6 @@ if(TARGET astCopyReplTest)
       ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/copyAST_tests/rex_copy_structural_ownership_contract_input.cpp)
   set_tests_properties(rex_copy_replacement_lambda
     PROPERTIES LABELS "examples;frontend;ownership")
-  unset(_rex_copy_example_options)
 endif()
 
 if(TARGET astTermGenerator AND TARGET pdfGenerator)
@@ -1476,19 +1367,10 @@ add_test(NAME rex_sagebuilder_missing_input_is_rejected
     $<TARGET_FILE:rex_sagebuilder_frontend_failure>)
 set_tests_properties(rex_sagebuilder_missing_input_is_rejected
   PROPERTIES LABELS "rex;AST;SageInterface;death")
-if(ENABLE-FORTRAN)
-  _rex_add_ast_diagnostic_death_test(rex_sagebuilder_failed_frontend_is_rejected
-    rex_sagebuilder_frontend_failure
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_sagebuilder_frontend_failure.f90
-    "REX_SAGEBUILDER_INVARIANT[file-frontend-failure]")
-endif()
 
 add_executable(rex_sagebuilder_copied_preprocessing rex_sagebuilder_copied_preprocessing.cpp)
 target_link_libraries(rex_sagebuilder_copied_preprocessing PRIVATE ROSE_DLL)
 set(_rex_copied_preprocessing_languages c cpp)
-if(ENABLE-FORTRAN)
-  list(APPEND _rex_copied_preprocessing_languages f90)
-endif()
 foreach(language IN LISTS _rex_copied_preprocessing_languages)
   add_test(NAME rex_sagebuilder_copied_preprocessing_${language}
     COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
@@ -1499,116 +1381,12 @@ foreach(language IN LISTS _rex_copied_preprocessing_languages)
 endforeach()
 unset(_rex_copied_preprocessing_languages)
 
-if(ENABLE-FORTRAN)
-  add_executable(rex_sagebuilder_fortran_rebind_contract
-    rex_sagebuilder_fortran_rebind_contract.cpp)
-  target_link_libraries(rex_sagebuilder_fortran_rebind_contract PRIVATE ROSE_DLL)
-  target_include_directories(rex_sagebuilder_fortran_rebind_contract PRIVATE
-    ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII)
-  foreach(_kind IN ITEMS native self)
-    if(_kind STREQUAL "native")
-      set(_source rex_sagebuilder_fortran_rebind_native.f90)
-      set(_includes
-        ${CMAKE_CURRENT_SOURCE_DIR}/rex_sagebuilder_fortran_rebind_begin.inc
-        ${CMAKE_CURRENT_SOURCE_DIR}/rex_sagebuilder_fortran_rebind_increment.inc)
-    else()
-      set(_source rex_sagebuilder_fortran_rebind_self.F90)
-      set(_includes)
-    endif()
-    set(_work ${CMAKE_CURRENT_BINARY_DIR}/fortran-rebind-${_kind})
-    add_test(NAME rex_sagebuilder_fortran_rebind_${_kind}
-      COMMAND ${BASH_EXECUTABLE} -c [=[
-        set -eu
-        translator=$1; compiler=$2; source=$3; work=$4; kind=$5; shift 5
-        rm -rf -- "$work"
-        mkdir -p "$work/input"
-        cp -- "$source" "$@" "$work/input/"
-        input="$work/input/${source##*/}"
-        "$compiler" "$input" -o "$work/oracle"
-        "$work/oracle" > "$work/oracle.out"
-        test "$(tr -d '[:space:]' < "$work/oracle.out")" = 7
-        "$translator" "$input" "$work" "$kind"
-        for mode in absolute relative missing; do
-          output="$work/input/$mode.F90"
-          if test "$mode" = missing; then
-            output="$work/absent/nested/missing.F90"
-          fi
-          # Deliberately no -I for the old input directory. Relocation must
-          # preserve native/CPP include semantics in the actual output TU.
-          "$compiler" "$output" -o "$work/translated-$mode"
-          "$work/translated-$mode" > "$work/translated-$mode.out"
-          cmp "$work/oracle.out" "$work/translated-$mode.out"
-        done
-      ]=] dummy $<TARGET_FILE:rex_sagebuilder_fortran_rebind_contract>
-        ${CMAKE_Fortran_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/${_source}
-        ${_work} ${_kind} ${_includes})
-    set_tests_properties(rex_sagebuilder_fortran_rebind_${_kind} PROPERTIES
-      LABELS "rex;AST;SageInterface;preprocessing;Fortran;ASTJSON"
-      TIMEOUT 240)
-    set(_negative_work ${CMAKE_CURRENT_BINARY_DIR}/fortran-rebind-${_kind}-symlink-rejected)
-    add_test(NAME rex_sagebuilder_fortran_rebind_${_kind}_symlink_is_rejected
-      COMMAND ${BASH_EXECUTABLE} -c [=[
-        set -eu
-        ulimit -c 0
-        translator=$1; compiler=$2; source=$3; work=$4; kind=$5; shift 5
-        rm -rf -- "$work"
-        mkdir -p "$work/input"
-        cp -- "$source" "$@" "$work/input/"
-        input="$work/input/${source##*/}"
-        "$compiler" "$input" -o "$work/oracle"
-        "$work/oracle" > "$work/oracle.out"
-        test "$(tr -d '[:space:]' < "$work/oracle.out")" = 7
-        # Atomic output validates the destination entry without following it.
-        output="$(realpath "$work/input")/symlink.F90"
-        target="${output%/*}/rex_rebind_symlink_target.txt"
-        printf '%s\n' REX_REBIND_DO_NOT_OVERWRITE > "$target"
-        cp -- "$target" "$work/symlink-target.expected"
-        ln -s "${target##*/}" "$output"
-        set +e
-        "$translator" "$input" "$work" "$kind" reject-symlink \
-          > "$work/symlink-rejected.log" 2>&1
-        status=$?
-        set -e
-        test "$status" -eq 134
-        test "$(grep -Fxc -- \
-          "REX_UNPARSE_INVARIANT[output-permissions]: output=$output is not a regular file; symlinks and other special files are not valid output destinations" \
-          "$work/symlink-rejected.log")" -eq 1
-        test -L "$output"
-        test "$(readlink "$output")" = "${target##*/}"
-        cmp "$work/symlink-target.expected" "$target"
-        cmp "$source" "$input"
-        if find "$work/input" -maxdepth 1 -name '.*.rex-unparse-*' \
-          -print -quit | grep -q .; then
-          echo "unparser left a staging file behind" >&2
-          exit 1
-        fi
-      ]=] dummy $<TARGET_FILE:rex_sagebuilder_fortran_rebind_contract>
-        ${CMAKE_Fortran_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/${_source}
-        ${_negative_work} ${_kind} ${_includes})
-    set_tests_properties(rex_sagebuilder_fortran_rebind_${_kind}_symlink_is_rejected
-      PROPERTIES LABELS "rex;AST;SageInterface;preprocessing;Fortran;death"
-      TIMEOUT 120)
-  endforeach()
-  unset(_kind)
-  unset(_source)
-  unset(_includes)
-  unset(_work)
-  unset(_negative_work)
-endif()
-
 add_test(NAME rex_cmake_valgrind_selection
   COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_cmake_valgrind_selection.py
     ${ROSE_TOP_SRC_DIR}/CMakeLists.txt ${CMAKE_COMMAND})
 set_tests_properties(rex_cmake_valgrind_selection
   PROPERTIES LABELS "rex;build-system;CI")
-
-add_test(NAME rex_cmake_flang_header_selection
-  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_cmake_flang_header_selection.py
-    ${ROSE_TOP_SRC_DIR}/CMakeLists.txt ${CMAKE_COMMAND})
-set_tests_properties(rex_cmake_flang_header_selection
-  PROPERTIES LABELS "rex;build-system")
 
 add_executable(rex_walrus_graph_output rex_walrus_graph_output.cpp)
 target_link_libraries(rex_walrus_graph_output PRIVATE ROSE_DLL)
@@ -1618,55 +1396,3 @@ add_test(NAME rex_walrus_graph_output
     $<TARGET_FILE:rex_walrus_graph_output>)
 set_tests_properties(rex_walrus_graph_output
   PROPERTIES LABELS "rex;AST;SageInterface;graph")
-
-if(ENABLE-FORTRAN)
-  add_executable(rex_flang_program_unit_include_contract
-    rex_flang_program_unit_include_contract.cpp)
-  target_link_libraries(rex_flang_program_unit_include_contract PRIVATE ROSE_DLL)
-  target_include_directories(rex_flang_program_unit_include_contract PRIVATE
-    ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII)
-  foreach(_kind IN ITEMS implicit closing header procedure whole)
-    set(_source ${CMAKE_CURRENT_SOURCE_DIR}/rex_flang_unit_${_kind}.f90)
-    if(_kind STREQUAL "implicit")
-      set(_include rex_flang_unit_implicit_decl.inc)
-    elseif(_kind STREQUAL "closing")
-      set(_include rex_flang_unit_closing_end.inc)
-    elseif(_kind STREQUAL "header")
-      set(_include rex_flang_unit_header_begin.inc)
-    elseif(_kind STREQUAL "procedure")
-      set(_include rex_flang_unit_procedure_end.inc)
-    else()
-      set(_include rex_flang_unit_whole_main.inc)
-    endif()
-    set(_work ${CMAKE_CURRENT_BINARY_DIR}/fortran-unit-${_kind})
-    add_test(NAME rex_flang_program_unit_include_${_kind}
-      COMMAND ${BASH_EXECUTABLE} -c [=[
-        set -eu
-        driver=$1; compiler=$2; source=$3; include=$4; work=$5; kind=$6
-        rm -rf -- "$work"
-        mkdir -p "$work/input"
-        cp -- "$source" "$include" "$work/input/"
-        input="$work/input/${source##*/}"
-        "$compiler" "$input" -o "$work/oracle"
-        "$work/oracle" > "$work/oracle.out"
-        test "$(tr -d '[:space:]' < "$work/oracle.out")" = 7
-        for surface in preserve selected; do
-          "$driver" "$input" "$work" "$kind" "$surface"
-          for phase in live copied restored; do
-            output="$work/input/$phase-$surface.f90"
-            "$compiler" "$output" -o "$work/$phase-$surface"
-            "$work/$phase-$surface" > "$work/$phase-$surface.out"
-            cmp "$work/oracle.out" "$work/$phase-$surface.out"
-          done
-        done
-      ]=] dummy $<TARGET_FILE:rex_flang_program_unit_include_contract>
-        ${CMAKE_Fortran_COMPILER} ${_source}
-        ${CMAKE_CURRENT_SOURCE_DIR}/${_include} ${_work} ${_kind})
-    set_tests_properties(rex_flang_program_unit_include_${_kind} PROPERTIES
-      LABELS "rex;AST;SageInterface;Fortran;UNPARSER;ASTJSON" TIMEOUT 240)
-  endforeach()
-  unset(_kind)
-  unset(_source)
-  unset(_include)
-  unset(_work)
-endif()

@@ -605,8 +605,6 @@ void CustomMemoryPoolDOTGeneration::defaultColorFilter(SgNode *node) {
     }
 
     case V_SgFunctionDeclaration:
-    case V_SgProgramHeaderStatement:
-    case V_SgProcedureHeaderStatement:
     case V_SgMemberFunctionDeclaration:
       {
         SgFunctionDeclaration *functionDeclaration =
@@ -706,7 +704,6 @@ void CustomMemoryPoolDOTGeneration::defaultColorFilter(SgNode *node) {
     }
 
     case V_SgClassDeclaration:
-    case V_SgModuleStatement:
       {
         SgClassDeclaration *classDeclaration = isSgClassDeclaration(node);
         additionalNodeOptions =
@@ -1042,15 +1039,6 @@ void CustomMemoryPoolDOTGeneration::defaultColorFilter(SgNode *node) {
                ? "implicit"
                : "explicit") +
           "  ";
-    }
-
-    // DQ (2/2/2011): Added support for fortran...
-    SgActualArgumentExpression *actualArgumentExpression =
-        isSgActualArgumentExpression(node);
-    if (actualArgumentExpression != NULL) {
-      labelWithSourceCode += string("\\n name = ") +
-                             actualArgumentExpression->get_argument_name() +
-                             "  ";
     }
 
     // DQ (4/8/2013): Added support to output if this function is using operator

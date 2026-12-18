@@ -77,8 +77,6 @@ string CFGNode::toStringForDebugging() const {
     if (isSgInitializedName(node)) {
       nodeText = variableName(isSgInitializedName(node));
     } else {
-      // nodeText = node->unparseToString(); -- Fortran CFG nodes can't always
-      // be unparsed
       ostringstream nt;
       nt << "@line=" << node->get_startOfConstruct()->get_line()
          << ", col=" << node->get_startOfConstruct()->get_col();
@@ -124,30 +122,6 @@ string CFGEdge::toStringForDebugging() const {
     } break;
     case eckDefault:
       s << "default";
-      break;
-    case eckDoConditionPassed:
-      s << "do passed";
-      break;
-    case eckDoConditionFailed:
-      s << "do failed";
-      break;
-    case eckForallIndicesInRange:
-      s << "indices in range";
-      break;
-    case eckForallIndicesNotInRange:
-      s << "indices not in range";
-      break;
-    case eckComputedGotoCaseLabel:
-      s << computedGotoCaseIndex();
-      break;
-    case eckArithmeticIfLess:
-      s << "less";
-      break;
-    case eckArithmeticIfEqual:
-      s << "equal";
-      break;
-    case eckArithmeticIfGreater:
-      s << "greater";
       break;
     case eckInterprocedural:
       s << "interprocedural";
@@ -337,22 +311,6 @@ EdgeConditionKind CFGEdge::condition() const {
     } else
       ROSE_ASSERT(!"Bad successor in if statement");
 
-  } else if (isSgArithmeticIfStatement(srcNode) && srcIndex == 1) {
-    SgArithmeticIfStatement *aif = isSgArithmeticIfStatement(srcNode);
-    if (getCFGTargetOfFortranLabelRef(aif->get_less_label()) == tgt) {
-      return eckArithmeticIfLess;
-    } else if (getCFGTargetOfFortranLabelRef(aif->get_equal_label()) == tgt) {
-      return eckArithmeticIfEqual;
-    } else if (getCFGTargetOfFortranLabelRef(aif->get_greater_label()) == tgt) {
-      return eckArithmeticIfGreater;
-    } else {
-      ROSE_ASSERT(srcNode != NULL);
-      ROSE_ASSERT(tgtNode != NULL);
-      // DQ (1/19/2018): This is an error for Fortran (test2007_151.f) when the
-      // CFG graph is outputing the inEdges (must be turned on explicit in the
-      // souce code: filteredCFGImpl.h.
-      ROSE_ASSERT(!"Bad successor in arithmetic if statement");
-    }
   } else if (isSgCxxArrayInitLoop(srcNode) &&
              (srcIndex == 1 || srcIndex == 3)) {
     ROSE_ASSERT(srcNode == tgtNode && (tgtIndex == 2 || tgtIndex == 4));
@@ -378,41 +336,10 @@ EdgeConditionKind CFGEdge::condition() const {
     } else {
       return eckTrue;
     }
-  } else if (isSgFortranDo(srcNode) && srcIndex == 3) {
-    if (tgtIndex == 4) {
-      return eckDoConditionPassed;
-    } else if (tgtIndex == 6) {
-      return eckDoConditionFailed;
-    } else
-      ROSE_ASSERT(!"Bad successor in do loop");
-  } else if (isSgForAllStatement(srcNode) && srcIndex == 1) {
-    if (tgtIndex == 2) {
-      return eckForallIndicesInRange;
-    } else if (tgtIndex == 7) {
-      return eckForallIndicesNotInRange;
-    } else
-      ROSE_ASSERT(!"Bad successor in forall loop");
-  } else if (isSgForAllStatement(srcNode) && srcIndex == 3) {
-    if (SageInterface::forallMaskExpression(isSgForAllStatement(srcNode))) {
-      if (tgtIndex == 4) {
-        return eckTrue;
-      } else if (tgtIndex == 6) {
-        return eckFalse;
-      } else
-        ROSE_ASSERT(!"Bad successor in forall loop");
-    } else {
-      return eckUnconditional;
-    }
   } else if (isSgSwitchStatement(srcNode) && isSgCaseOptionStmt(tgtNode)) {
     return eckCaseLabel;
   } else if (isSgSwitchStatement(srcNode) && isSgDefaultOptionStmt(tgtNode)) {
     return eckDefault;
-  } else if (isSgComputedGotoStatement(srcNode) && srcIndex == 1) {
-    if (tgtNode == srcNode) {
-      return eckDefault;
-    } else {
-      return eckComputedGotoCaseLabel;
-    }
   } else if (isSgConditionalExp(srcNode) && srcIndex == 1) {
     SgConditionalExp *ce = isSgConditionalExp(srcNode);
     ce->validate();
@@ -481,25 +408,6 @@ SgExpression *CFGEdge::caseLabel() const {
   }
 }
 
-unsigned int CFGEdge::computedGotoCaseIndex() const {
-  SgNode *srcNode = src.getNode();
-  SgNode *tgtNode = tgt.getNode();
-  if (isSgComputedGotoStatement(srcNode) && srcNode != tgtNode) {
-    const Rose_STL_Container<SgExpression *> &labels =
-        isSgComputedGotoStatement(srcNode)->get_labelList()->get_expressions();
-    for (Rose_STL_Container<SgExpression *>::const_iterator j = labels.begin();
-         j != labels.end(); ++j) {
-      SgLabelRefExp *lRef = isSgLabelRefExp(*j);
-      if (getCFGTargetOfFortranLabelRef(lRef) == tgt) {
-        return j - labels.begin() + 1;
-      }
-    }
-    return 0;
-  } else {
-    return 0;
-  }
-}
-
 static SgExpression *getExpressionForTest(SgStatement *t) {
   auto *statement = isSgExprStatement(t);
   ROSE_ASSERT(statement != nullptr && statement->get_expression() != nullptr);
@@ -522,24 +430,14 @@ SgExpression *CFGEdge::conditionBasedOn() const {
     if (ifs->get_is_if_consteval_statement())
       return nullptr;
     return SageInterface::getConditionValue(ifs);
-  } else if (isSgArithmeticIfStatement(srcNode) && srcIndex == 1) {
-    return isSgArithmeticIfStatement(srcNode)->get_conditional();
   } else if (isSgWhileStmt(srcNode) && srcIndex == 1) {
     return SageInterface::getConditionValue(isSgWhileStmt(srcNode));
   } else if (isSgDoWhileStmt(srcNode) && srcIndex == 2) {
     return getExpressionForTest(isSgDoWhileStmt(srcNode)->get_condition());
   } else if (isSgForStatement(srcNode) && srcIndex == 2) {
     return SageInterface::getConditionValue(isSgForStatement(srcNode));
-  } else if (isSgForAllStatement(srcNode) && srcIndex == 1) {
-    return isSgForAllStatement(srcNode)->get_forall_header();
-  } else if (isSgForAllStatement(srcNode) && srcIndex == 3) {
-    return SageInterface::forallMaskExpression(isSgForAllStatement(srcNode));
-  } else if (isSgFortranDo(srcNode) && srcIndex == 3) {
-    return isSgFortranDo(srcNode)->get_bound();
   } else if (isSgSwitchStatement(srcNode) && srcIndex == 1) {
     return SageInterface::getConditionValue(isSgSwitchStatement(srcNode));
-  } else if (isSgComputedGotoStatement(srcNode) && srcIndex == 1) {
-    return isSgComputedGotoStatement(srcNode)->get_label_index();
   } else if (isSgConditionalExp(srcNode) && srcIndex == 1) {
     SgConditionalExp *ce = isSgConditionalExp(srcNode);
     ce->validate();
@@ -794,53 +692,6 @@ vector<InterestingEdge> InterestingNode::outEdges() const {
 vector<InterestingEdge> InterestingNode::inEdges() const {
   return makeClosure(n.inEdges(), &CFGNode::inEdges, &CFGPath::source,
                      &mergePathsReversed);
-}
-
-CFGNode getCFGTargetOfFortranLabelSymbol(SgLabelSymbol *sym) {
-  SgStatement *st = sym->get_fortran_statement();
-  ROSE_ASSERT(st);
-
-  switch (sym->get_label_type()) {
-  case SgLabelSymbol::e_non_numeric_label_type:
-  case SgLabelSymbol::e_start_label_type:
-    return st->cfgForBeginning();
-
-  case SgLabelSymbol::e_else_label_type: {
-    SgIfStmt *ifs = isSgIfStmt(st);
-    ROSE_ASSERT(ifs);
-    ROSE_ASSERT(ifs->get_false_body() != NULL);
-    return ifs->get_false_body()->cfgForBeginning();
-  }
-
-  case SgLabelSymbol::e_end_label_type: {
-    if (auto *physicalLabel = st->get_numeric_label();
-        physicalLabel != nullptr && physicalLabel->get_symbol() == sym) {
-      return st->cfgForBeginning();
-    } else if (auto *loop = isSgFortranDo(st)) {
-      return CFGNode(loop, loop->cfgFindNextChildIndex(loop->get_body()));
-    } else if (auto *loop = isSgWhileStmt(st)) {
-      return CFGNode(loop, loop->cfgFindNextChildIndex(loop->get_body()));
-    } else if (isSgProgramHeaderStatement(st)) {
-      return isSgProgramHeaderStatement(st)->get_definition()->cfgForEnd();
-    } else if (isSgProcedureHeaderStatement(st)) {
-      return isSgProcedureHeaderStatement(st)->get_definition()->cfgForEnd();
-    } else {
-      return st->cfgForEnd();
-    }
-  }
-
-  default: {
-    ROSE_ASSERT(!"Invalid Fortran label type");
-    return st->cfgForEnd();
-  }
-  }
-}
-
-CFGNode getCFGTargetOfFortranLabelRef(SgLabelRefExp *lRef) {
-  ROSE_ASSERT(lRef);
-  SgLabelSymbol *sym = lRef->get_symbol();
-  ROSE_ASSERT(sym);
-  return getCFGTargetOfFortranLabelSymbol(sym);
 }
 
 } // namespace VirtualCFG

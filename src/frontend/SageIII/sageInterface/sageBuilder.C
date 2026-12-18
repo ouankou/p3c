@@ -1,6 +1,4 @@
 #include "AstNodes/Expression/BuiltinOperandValidation.h"
-#include "FortranProcedureBinding.h"
-#include "FortranSourceContext.h"
 #include "fixupCopy.h"
 #include "integerWidth.h"
 #include "sage3basic.h"
@@ -1426,12 +1424,6 @@ actualFunction *buildNondefiningFunctionDeclaration_T(
     SgTemplateParameterPtrList *templateParameterList,
     SgStorageModifier::storage_modifier_enum sm,
     const SgName *templateInstantiationName,
-    const FortranBlockDataBuilderIdentity *block_data_identity = nullptr,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum
-        fortran_source_form =
-            SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown,
-    SgProcedureHeaderStatement::subprogram_kind_enum fortran_subprogram_kind =
-        SgProcedureHeaderStatement::e_unknown_kind,
     SgDeclarationStatement *expectedTemplateDeclaration = nullptr,
     SgTemplateArgumentPtrList *semanticTemplateArguments = nullptr);
 
@@ -1444,14 +1436,7 @@ actualFunction *buildDefiningFunctionDeclaration_T(
     unsigned int functionConstVolatileFlags,
     actualFunction *first_nondefinng_declaration,
     SgTemplateArgumentPtrList *templateArgumentsList,
-    SgTemplateParameterPtrList *definingTemplateParameterList = NULL,
-    const FortranBlockDataBuilderIdentity *block_data_identity = nullptr,
-    SgFunctionDefinition *exact_fortran_definition = nullptr,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum
-        fortran_source_form =
-            SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown,
-    SgProcedureHeaderStatement::subprogram_kind_enum fortran_subprogram_kind =
-        SgProcedureHeaderStatement::e_unknown_kind);
+    SgTemplateParameterPtrList *definingTemplateParameterList = NULL);
 
 //! Function to reset scopes in SgDeclarationStatement IR nodes.
 template <class T>
@@ -1468,7 +1453,6 @@ ROSE_DLL_API void resetDeclaration(T *classDeclaration_copy,
 
 std::list<SgScopeStatement *> SageBuilder::ScopeStack(0);
 
-bool SageBuilder::symbol_table_case_insensitive_semantics = false;
 
 //! C++ SageBuilder namespace specific state for storage of the source code
 //! position state
@@ -2816,8 +2800,6 @@ SageBuilder::function_declaration_ownership::function_declaration_ownership(
     SgFunctionDeclaration *replacement_target,
     SgDeclarationGroupStatement *group_owner,
     SgTemplateInstantiationDirectiveStatement *instantiation_owner,
-    SgInterfaceBody *interface_body_owner,
-    SgStatementFunctionStatement *statement_function_owner,
     bool source_declarator_uses_wrapped_function_type,
     SgExpression *trailing_requires_clause,
     SgExpression *template_requires_clause,
@@ -2831,8 +2813,6 @@ SageBuilder::function_declaration_ownership::function_declaration_ownership(
       insertion_anchor_(insertion_anchor), insertion_at_top_(insertion_at_top),
       replacement_target_(replacement_target), group_owner_(group_owner),
       instantiation_owner_(instantiation_owner),
-      interface_body_owner_(interface_body_owner),
-      statement_function_owner_(statement_function_owner),
       source_declarator_uses_wrapped_function_type_(
           source_declarator_uses_wrapped_function_type),
       trailing_requires_clause_(trailing_requires_clause),
@@ -2870,9 +2850,6 @@ void SageBuilder::function_declaration_ownership::validate() const {
       ownership_kind_ == kind::semantic_group_member;
   const bool is_instantiation_member =
       ownership_kind_ == kind::source_instantiation_directive_member;
-  const bool is_interface_body = ownership_kind_ == kind::source_interface_body;
-  const bool is_statement_function =
-      ownership_kind_ == kind::source_statement_function;
   const bool is_semantic_auxiliary =
       ownership_kind_ == kind::semantic_auxiliary ||
       ownership_kind_ == kind::semantic_auxiliary_redeclaration ||
@@ -2897,8 +2874,6 @@ void SageBuilder::function_declaration_ownership::validate() const {
       has_replacement_target != (replacement_target_ != nullptr) ||
       is_group_member != (group_owner_ != nullptr) ||
       is_instantiation_member != (instantiation_owner_ != nullptr) ||
-      is_interface_body != (interface_body_owner_ != nullptr) ||
-      is_statement_function != (statement_function_owner_ != nullptr) ||
       (source_declarator_uses_wrapped_function_type_ &&
        !permits_wrapped_function_type) ||
       (trailing_requires_clause_ != nullptr &&
@@ -2928,8 +2903,7 @@ void SageBuilder::function_declaration_ownership::validate() const {
         stderr,
         "REX_AST_INVARIANT[function-builder-ownership-descriptor]: "
         "ownership kind=%d has invalid lexical=%p anchor=%p at-top=%d "
-        "replacement=%p group=%p instantiation=%p interface=%p "
-        "statement-function=%p wrapped-function-type=%d "
+        "replacement=%p group=%p instantiation=%p wrapped-function-type=%d "
         "trailing-requires=%p parent=%p template-requires=%p parent=%p "
         "lookup-publication=%d special-member-kind=%d owner tuple\n",
         static_cast<int>(ownership_kind_), static_cast<void *>(lexical_owner_),
@@ -2937,8 +2911,6 @@ void SageBuilder::function_declaration_ownership::validate() const {
         static_cast<void *>(replacement_target_),
         static_cast<void *>(group_owner_),
         static_cast<void *>(instantiation_owner_),
-        static_cast<void *>(interface_body_owner_),
-        static_cast<void *>(statement_function_owner_),
         source_declarator_uses_wrapped_function_type_ ? 1 : 0,
         static_cast<void *>(trailing_requires_clause_),
         static_cast<void *>(trailing_requires_clause_ != nullptr
@@ -2956,8 +2928,7 @@ void SageBuilder::function_declaration_ownership::validate() const {
 SageBuilder::function_declaration_ownership
 SageBuilder::function_declaration_ownership::sourceLexical() {
   return function_declaration_ownership(kind::source_lexical, nullptr, nullptr,
-                                        false, nullptr, nullptr, nullptr,
-                                        nullptr, nullptr);
+                                        false, nullptr, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -2971,7 +2942,7 @@ SageBuilder::function_declaration_ownership::sourceLexicalIn(
   }
   return function_declaration_ownership(kind::source_lexical, lexicalOwner,
                                         nullptr, false, nullptr, nullptr,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -2986,7 +2957,7 @@ SageBuilder::function_declaration_ownership::sourceLexicalRedeclarationIn(
   }
   return function_declaration_ownership(kind::source_lexical_redeclaration,
                                         lexicalOwner, nullptr, false, target,
-                                        nullptr, nullptr, nullptr, nullptr);
+                                        nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3001,7 +2972,7 @@ SageBuilder::function_declaration_ownership::sourceLexicalPendingExactSourceIn(
   }
   return function_declaration_ownership(
       kind::source_lexical_pending_exact_source, lexicalOwner, nullptr, false,
-      nullptr, nullptr, nullptr, nullptr, nullptr);
+      nullptr, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3017,7 +2988,7 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::source_lexical_pending_exact_source_redeclaration, lexicalOwner,
-      nullptr, false, target, nullptr, nullptr, nullptr, nullptr);
+      nullptr, false, target, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3032,7 +3003,7 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::source_lexical_pending_friend_specialization, lexicalOwner, nullptr,
-      false, nullptr, nullptr, nullptr, nullptr, nullptr);
+      false, nullptr, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3048,7 +3019,7 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::source_lexical_canonical_replacement, lexicalOwner, nullptr, false,
-      target, nullptr, nullptr, nullptr, nullptr);
+      target, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3062,7 +3033,7 @@ SageBuilder::function_declaration_ownership::sourceLexicalAtTop(
   }
   return function_declaration_ownership(kind::source_lexical, lexicalOwner,
                                         nullptr, true, nullptr, nullptr,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3089,7 +3060,7 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::source_lexical_generated_canonical_replacement, lexicalOwner,
-      anchor, false, target, nullptr, nullptr, nullptr, nullptr);
+      anchor, false, target, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3109,7 +3080,7 @@ SageBuilder::function_declaration_ownership::sourceLexicalBefore(
   }
   return function_declaration_ownership(kind::source_lexical, lexicalOwner,
                                         anchor, false, nullptr, nullptr,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3131,14 +3102,14 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::source_lexical_generated_canonical_replacement, lexicalOwner,
-      nullptr, true, target, nullptr, nullptr, nullptr, nullptr);
+      nullptr, true, target, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
 SageBuilder::function_declaration_ownership::semanticAuxiliary() {
   return function_declaration_ownership(kind::semantic_auxiliary, nullptr,
                                         nullptr, false, nullptr, nullptr,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3152,7 +3123,7 @@ SageBuilder::function_declaration_ownership::semanticAuxiliaryRedeclarationOf(
   }
   return function_declaration_ownership(kind::semantic_auxiliary_redeclaration,
                                         nullptr, nullptr, false, target,
-                                        nullptr, nullptr, nullptr, nullptr);
+                                        nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3167,14 +3138,14 @@ SageBuilder::function_declaration_ownership::
   }
   return function_declaration_ownership(
       kind::semantic_auxiliary_canonical_replacement, nullptr, nullptr, false,
-      target, nullptr, nullptr, nullptr, nullptr);
+      target, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership SageBuilder::
     function_declaration_ownership::semanticAuxiliaryPendingExactSource() {
   return function_declaration_ownership(
       kind::semantic_auxiliary_pending_exact_source, nullptr, nullptr, false,
-      nullptr, nullptr, nullptr, nullptr, nullptr);
+      nullptr, nullptr, nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3188,7 +3159,7 @@ SageBuilder::function_declaration_ownership::sourceReplacementOf(
   }
   return function_declaration_ownership(kind::source_replacement, nullptr,
                                         nullptr, false, target, nullptr,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3203,7 +3174,7 @@ SageBuilder::function_declaration_ownership::sourceInstantiationDirectiveMember(
   }
   return function_declaration_ownership(
       kind::source_instantiation_directive_member, nullptr, nullptr, false,
-      nullptr, nullptr, owner, nullptr, nullptr);
+      nullptr, nullptr, owner);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3216,8 +3187,8 @@ SageBuilder::function_declaration_ownership::sourceGroupMember(
     ROSE_ABORT();
   }
   return function_declaration_ownership(kind::source_group_member, nullptr,
-                                        nullptr, false, nullptr, owner, nullptr,
-                                        nullptr, nullptr);
+                                        nullptr, false, nullptr, owner,
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3232,7 +3203,7 @@ SageBuilder::function_declaration_ownership::sourceGroupRedeclaration(
   }
   return function_declaration_ownership(kind::source_group_redeclaration,
                                         nullptr, nullptr, false, target, owner,
-                                        nullptr, nullptr, nullptr);
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership
@@ -3245,36 +3216,8 @@ SageBuilder::function_declaration_ownership::semanticGroupMember(
     ROSE_ABORT();
   }
   return function_declaration_ownership(kind::semantic_group_member, nullptr,
-                                        nullptr, false, nullptr, owner, nullptr,
-                                        nullptr, nullptr);
-}
-
-SageBuilder::function_declaration_ownership
-SageBuilder::function_declaration_ownership::sourceInterfaceBody(
-    SgInterfaceBody *owner) {
-  if (owner == nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-builder-interface-owner]: source "
-            "interface ownership requires a non-null body\n");
-    ROSE_ABORT();
-  }
-  return function_declaration_ownership(kind::source_interface_body, nullptr,
-                                        nullptr, false, nullptr, nullptr,
-                                        nullptr, owner, nullptr);
-}
-
-SageBuilder::function_declaration_ownership
-SageBuilder::function_declaration_ownership::sourceStatementFunction(
-    SgStatementFunctionStatement *owner) {
-  if (owner == nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-builder-statement-function-owner]: "
-            "source statement-function ownership requires a non-null owner\n");
-    ROSE_ABORT();
-  }
-  return function_declaration_ownership(kind::source_statement_function,
-                                        nullptr, nullptr, false, nullptr,
-                                        nullptr, nullptr, nullptr, owner);
+                                        nullptr, false, nullptr, owner,
+                                        nullptr);
 }
 
 SageBuilder::function_declaration_ownership::kind
@@ -3312,18 +3255,6 @@ SgTemplateInstantiationDirectiveStatement *
 SageBuilder::function_declaration_ownership::
     getSourceInstantiationDirectiveOwner() const {
   return instantiation_owner_;
-}
-
-SgInterfaceBody *
-SageBuilder::function_declaration_ownership::getSourceInterfaceBodyOwner()
-    const {
-  return interface_body_owner_;
-}
-
-SgStatementFunctionStatement *
-SageBuilder::function_declaration_ownership::getSourceStatementFunctionOwner()
-    const {
-  return statement_function_owner_;
 }
 
 SageBuilder::function_declaration_ownership
@@ -3648,7 +3579,6 @@ SageBuilder::function_declaration_ownership::withFunctionType(
   ROSE_ASSERT(function_type_ == nullptr || function_type_ == type);
   auto *table = SgNode::get_globalFunctionTypeTable();
   ASSERT_not_null(table);
-  ROSE_ASSERT(!type->get_fortran_source_syntax());
   ROSE_ASSERT(!type->get_source_trailing_return());
   ROSE_ASSERT(!type->has_source_prototype());
   ROSE_ASSERT(!type->get_exception_specification_source_is_self());
@@ -3672,7 +3602,6 @@ SageBuilder::function_declaration_ownership::withDeclaredExceptionSignature(
   ROSE_ASSERT(declared_exception_signature_ == nullptr);
   ROSE_ASSERT(signature->get_parent() == nullptr);
   ROSE_ASSERT(!signature->has_source_prototype());
-  ROSE_ASSERT(!signature->get_fortran_source_syntax());
   ROSE_ASSERT(!signature->get_source_trailing_return());
   ROSE_ASSERT(signature->get_exception_specification_kind() !=
               SgFunctionType::e_exception_none);
@@ -3765,7 +3694,6 @@ SgFunctionSymbol *SgScopeStatement::find_symbol_by_type_of_function(
   SgFunctionSymbol *func_symbol = NULL;
   switch ((VariantT)T::static_variant) {
   case V_SgFunctionDeclaration:
-  case V_SgProcedureHeaderStatement:
   case V_SgTemplateInstantiationFunctionDecl: {
     if ((VariantT)T::static_variant == V_SgTemplateInstantiationFunctionDecl) {
       ROSE_ASSERT(templateArgumentsList != NULL);
@@ -4025,19 +3953,11 @@ SageBuilder::getTemplateArgumentList(SgDeclarationStatement *decl) {
   case V_SgNamespaceDeclarationStatement:
   case V_SgEnumDeclaration:
   case V_SgVariableDeclaration:
-  case V_SgTypedefDeclaration:
-  // Fortran derived types and modules use the class-declaration hierarchy,
-  // but cannot carry C++ template arguments.  Name qualification therefore
-  // queries this general API with their concrete variants.
-  case V_SgDerivedTypeStatement:
-  case V_SgModuleStatement: {
+  case V_SgTypedefDeclaration: {
     templateArgumentsList = NULL;
     break;
   }
 
-  case V_SgProgramHeaderStatement:
-  case V_SgProcedureHeaderStatement:
-  case V_SgEntryStatement:
   case V_SgFunctionDeclaration:
   case V_SgMemberFunctionDeclaration:
   case V_SgClassDeclaration: {
@@ -4135,19 +4055,11 @@ SageBuilder::getTemplateParameterList(SgDeclarationStatement *decl) {
   case V_SgNamespaceDeclarationStatement:
   case V_SgEnumDeclaration:
   case V_SgVariableDeclaration:
-  case V_SgTypedefDeclaration:
-  // Fortran derived types and modules use the class-declaration hierarchy,
-  // but cannot carry C++ template parameters.  Name qualification therefore
-  // queries this general API with their concrete variants.
-  case V_SgDerivedTypeStatement:
-  case V_SgModuleStatement: {
+  case V_SgTypedefDeclaration: {
     templateParameterList = NULL;
     break;
   }
 
-  case V_SgProgramHeaderStatement:
-  case V_SgProcedureHeaderStatement:
-  case V_SgEntryStatement:
   case V_SgFunctionDeclaration:
   case V_SgMemberFunctionDeclaration:
   case V_SgClassDeclaration: {
@@ -4942,229 +4854,6 @@ void publishFreshVariableDeclarationNfi(SgVariableDeclaration *declaration) {
   ASSERT_require(declaration->get_parent() == nullptr);
 }
 
-SgExpression *
-copyGeneratedFortranTypeExpression(const SgExpression *expression,
-                                   bool requireExactIntegerValue) {
-  if (expression == nullptr) {
-    return nullptr;
-  }
-  SgTreeCopy treeCopy;
-  SgExpression *copy = isSgExpression(expression->copy(treeCopy));
-  if (copy == nullptr || copy->get_parent() != nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-fortran-type-expression]: "
-            "type-owned expression=%p/%s did not copy to one detached "
-            "expression tree\n",
-            static_cast<const void *>(expression),
-            expression->class_name().c_str());
-    ROSE_ABORT();
-  }
-  if (!requireExactIntegerValue) {
-    return copy;
-  }
-
-  std::optional<std::int64_t> value;
-  if (const SgIntVal *literal = isSgIntVal(expression)) {
-    value = literal->get_value();
-  } else if (const SgLongIntVal *literal = isSgLongIntVal(expression)) {
-    value = literal->get_value();
-  } else if (const SgLongLongIntVal *literal = isSgLongLongIntVal(expression)) {
-    value = literal->get_value();
-  } else if (const SgUnsignedIntVal *literal = isSgUnsignedIntVal(expression)) {
-    value = static_cast<std::int64_t>(literal->get_value());
-  } else if (const SgUnsignedLongVal *literal =
-                 isSgUnsignedLongVal(expression)) {
-    if (SageInterface::Detail::unsignedValueFitsIn<std::int64_t>(
-            literal->get_value())) {
-      value = static_cast<std::int64_t>(literal->get_value());
-    }
-  } else if (const SgUnsignedLongLongIntVal *literal =
-                 isSgUnsignedLongLongIntVal(expression)) {
-    if (SageInterface::Detail::unsignedValueFitsIn<std::int64_t>(
-            literal->get_value())) {
-      value = static_cast<std::int64_t>(literal->get_value());
-    }
-  }
-  if (!value || *value <= 0) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-fortran-type-selector]: semantic "
-            "selector=%p/%s is not one exact positive integer value\n",
-            static_cast<const void *>(expression),
-            expression->class_name().c_str());
-    ROSE_ABORT();
-  }
-  copy->set_fortran_integer_constant_value(*value);
-  copy->set_fortran_integer_constant_value_is_available(true);
-  return copy;
-}
-
-SgType *buildGeneratedFortranSourceType(SgType *semanticType) {
-  if (semanticType == nullptr || semanticType->get_fortran_source_syntax()) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-fortran-source-type]: semantic "
-            "type=%p/%s is null or already owns source-syntax identity\n",
-            static_cast<void *>(semanticType),
-            semanticType != nullptr ? semanticType->class_name().c_str()
-                                    : "<null>");
-    ROSE_ABORT();
-  }
-
-  SgType *sourceType = nullptr;
-  if (SgModifierType *modifier = isSgModifierType(semanticType)) {
-    SgTypeModifier parameterModifier;
-    parameterModifier.get_constVolatileModifier().setConst();
-    if (modifier->get_typeModifier() == parameterModifier) {
-      sourceType = buildGeneratedFortranSourceType(modifier->get_base_type());
-    } else {
-      SgModifierType *source = new SgModifierType(
-          buildGeneratedFortranSourceType(modifier->get_base_type()));
-      source->get_typeModifier() = modifier->get_typeModifier();
-      source->set_fortran_source_syntax(true);
-      sourceType = source;
-    }
-  } else if (SgPointerType *pointer = isSgPointerType(semanticType)) {
-    SgPointerType *source = new SgPointerType(
-        buildGeneratedFortranSourceType(pointer->get_base_type()));
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (SgArrayType *array = isSgArrayType(semanticType)) {
-    SgExpression *index =
-        copyGeneratedFortranTypeExpression(array->get_index(), false);
-    SgArrayType *source = new SgArrayType(
-        buildGeneratedFortranSourceType(array->get_base_type()), index);
-    if (index != nullptr) {
-      index->set_parent(source);
-    }
-    SgExprListExp *dimensions = isSgExprListExp(
-        copyGeneratedFortranTypeExpression(array->get_dim_info(), false));
-    source->set_dim_info(dimensions);
-    if (dimensions != nullptr) {
-      dimensions->set_parent(source);
-    }
-    source->set_rank(array->get_rank());
-    source->set_number_of_elements(array->get_number_of_elements());
-    source->set_isCoArray(array->get_isCoArray());
-    source->set_is_variable_length_array(array->get_is_variable_length_array());
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeInt(semanticType) != nullptr ||
-             isSgTypeSignedInt(semanticType) != nullptr) {
-    SgTypeInt *source = new SgTypeInt();
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(semanticType->get_type_kind(), true);
-    source->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(source);
-    }
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeUnsignedInt(semanticType) != nullptr) {
-    SgTypeUnsignedInt *source = new SgTypeUnsignedInt();
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(semanticType->get_type_kind(), true);
-    source->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(source);
-    }
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeFloat(semanticType) != nullptr) {
-    SgTypeFloat *source = new SgTypeFloat();
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(semanticType->get_type_kind(), true);
-    source->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(source);
-    }
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeDouble(semanticType) != nullptr) {
-    SgExpression *kind = semanticType->get_type_kind();
-    SgExpression *kindCopy = copyGeneratedFortranTypeExpression(kind, true);
-    const std::int64_t fixedKind =
-        kindCopy->get_fortran_integer_constant_value();
-    delete kindCopy;
-    SgTypeDouble *source = new SgTypeDouble();
-    source->set_fortran_fixed_kind_value(fixedKind);
-    source->set_fortran_fixed_kind_value_is_available(true);
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (SgTypeComplex *complex = isSgTypeComplex(semanticType)) {
-    SgTypeFloat *component = new SgTypeFloat();
-    component->set_fortran_source_syntax(true);
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(complex->get_type_kind(), true);
-    component->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(component);
-    }
-    SgTypeComplex *source = new SgTypeComplex(component);
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeBool(semanticType) != nullptr) {
-    SgTypeBool *source = new SgTypeBool();
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(semanticType->get_type_kind(), true);
-    source->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(source);
-    }
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeChar(semanticType) != nullptr) {
-    SgTypeChar *source = new SgTypeChar();
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (SgTypeString *string = isSgTypeString(semanticType)) {
-    SgExpression *length = copyGeneratedFortranTypeExpression(
-        string->get_lengthExpression(),
-        isSgValueExp(string->get_lengthExpression()) != nullptr);
-    SgExpression *kind =
-        copyGeneratedFortranTypeExpression(string->get_type_kind(), true);
-    SgTypeString *source = new SgTypeString(length);
-    if (length != nullptr) {
-      length->set_parent(source);
-    }
-    source->set_type_kind(kind);
-    if (kind != nullptr) {
-      kind->set_parent(source);
-    }
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeFortranAssumed(semanticType) != nullptr) {
-    SgTypeFortranAssumed *source = new SgTypeFortranAssumed();
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgTypeFortranUnlimitedPolymorphic(semanticType) != nullptr) {
-    SgTypeFortranUnlimitedPolymorphic *source =
-        new SgTypeFortranUnlimitedPolymorphic();
-    source->set_fortran_source_syntax(true);
-    sourceType = source;
-  } else if (isSgClassType(semanticType) != nullptr ||
-             isSgFunctionType(semanticType) != nullptr) {
-    sourceType = semanticType;
-  } else {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-fortran-source-type]: semantic "
-            "type=%p/%s has no exact generated Fortran source spelling\n",
-            static_cast<void *>(semanticType),
-            semanticType->class_name().c_str());
-    ROSE_ABORT();
-  }
-
-  if (!SageInterface::fortranSourceTypeMatchesSemanticType(sourceType,
-                                                           semanticType)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-fortran-source-type]: generated "
-            "source type=%p/%s does not match semantic type=%p/%s\n",
-            static_cast<void *>(sourceType), sourceType->class_name().c_str(),
-            static_cast<void *>(semanticType),
-            semanticType->class_name().c_str());
-    ROSE_ABORT();
-  }
-  return sourceType;
-}
-
 void initializeFreshVariableDeclarationSource(
     SgVariableDeclaration *declaration) {
   ASSERT_not_null(declaration);
@@ -5172,21 +4861,6 @@ void initializeFreshVariableDeclarationSource(
       SageInterface::getFirstInitializedName(declaration);
   ASSERT_not_null(initializedName);
   ASSERT_require(initializedName->get_declptr() == declaration);
-  if (SageInterface::is_Fortran_language()) {
-    if (initializedName->get_type() == nullptr ||
-        initializedName->get_fortran_source_type() != nullptr) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[generated-fortran-source-type]: "
-              "source declaration=%p name=%p/%s does not own one fresh "
-              "semantic type and an absent source surface\n",
-              static_cast<void *>(declaration),
-              static_cast<void *>(initializedName),
-              initializedName->get_name().getString().c_str());
-      ROSE_ABORT();
-    }
-    initializedName->set_fortran_source_type(
-        buildGeneratedFortranSourceType(initializedName->get_type()));
-  }
   SgLocatedNode *declaratorOwner = initializedName->get_definition();
   if (declaratorOwner == nullptr) {
     ASSERT_not_null(isSgFunctionType(initializedName->get_type()));
@@ -6217,11 +5891,7 @@ SgType *SageBuilder::functionParameterTypeFromDeclaredType(SgType *type) {
   if (base == qualified->get_base_type() &&
       modifier == qualified->get_typeModifier())
     return type;
-  if (modifier == SgTypeModifier() && qualified->get_type_kind() == nullptr &&
-      !qualified->get_hasTypeKindStar() && !qualified->get_isCoArray() &&
-      !qualified->get_fortran_fixed_kind_value_is_available() &&
-      qualified->get_fortran_fixed_kind_value() == 0 &&
-      !qualified->get_fortran_source_syntax())
+  if (modifier == SgTypeModifier())
     return base;
 
   auto candidate = std::make_unique<SgModifierType>(*qualified);
@@ -6264,26 +5934,13 @@ bool functionParameterTypeMatchesCanonical(const SgType *declared,
   if (auto *qualified = isSgModifierType(declared)) {
     auto *target = isSgModifierType(canonical);
     return qualified->get_typeModifier() == target->get_typeModifier() &&
-           qualified->get_type_kind() == target->get_type_kind() &&
-           qualified->get_hasTypeKindStar() == target->get_hasTypeKindStar() &&
-           qualified->get_isCoArray() == target->get_isCoArray() &&
-           qualified->get_fortran_source_syntax() ==
-               target->get_fortran_source_syntax() &&
-           qualified->get_fortran_fixed_kind_value_is_available() ==
-               target->get_fortran_fixed_kind_value_is_available() &&
-           qualified->get_fortran_fixed_kind_value() ==
-               target->get_fortran_fixed_kind_value() &&
            functionParameterTypeMatchesCanonical(qualified->get_base_type(),
                                                  target->get_base_type());
   }
   if (auto *array = isSgArrayType(declared)) {
     auto *target = isSgArrayType(canonical);
-    return array->get_rank() == target->get_rank() &&
-           array->get_isCoArray() == target->get_isCoArray() &&
-           array->get_is_variable_length_array() ==
+    return array->get_is_variable_length_array() ==
                target->get_is_variable_length_array() &&
-           SageInterface::templateExpressionEquivalence(
-               array->get_dim_info(), target->get_dim_info()) &&
            (array->get_is_variable_length_array()
                 ? target->get_index() == nullptr
                 : SageInterface::templateExpressionEquivalence(
@@ -6539,7 +6196,6 @@ SageBuilder::internFunctionType(std::unique_ptr<SgFunctionType> candidate) {
       candidate->get_return_type(), candidate->get_argument_list(), classType,
       member != nullptr ? "member-function" : "function");
   ROSE_ASSERT(candidate->get_parent() == nullptr);
-  ROSE_ASSERT(!candidate->get_fortran_source_syntax());
   ROSE_ASSERT(!candidate->get_source_trailing_return());
   ROSE_ASSERT(!candidate->get_exception_specification_source_is_self());
   ROSE_ASSERT(!candidate->get_exception_specification_is_written());
@@ -6683,7 +6339,6 @@ SageBuilder::buildMemberFunctionType(const SgFunctionType *type,
   ASSERT_not_null(type);
   ASSERT_not_null(classType);
   ROSE_ASSERT(!type->has_source_prototype());
-  ROSE_ASSERT(!type->get_fortran_source_syntax());
   ROSE_ASSERT(!type->get_exception_specification_source_is_self());
   ROSE_ASSERT(!type->get_exception_specification_is_written());
   auto *table = SgNode::get_globalFunctionTypeTable();
@@ -6831,104 +6486,6 @@ SageBuilder::buildFunctionType(SgType *return_type,
 // 1. fresh building
 // 2. secondary building after another nondefining functiondeclaration
 // 3. secondary building after another defining function declaration
-// 4. fortran ?
-static void prepareBlockDataDeclarationForSymbolPublication(
-    SgProcedureHeaderStatement *declaration,
-    const SageBuilder::FortranBlockDataBuilderIdentity &identity) {
-  ROSE_ASSERT(declaration != NULL);
-  const bool named = identity.source_name_kind ==
-                     SgProcedureHeaderStatement::e_named_block_data;
-  const bool unnamed = identity.source_name_kind ==
-                       SgProcedureHeaderStatement::e_unnamed_block_data;
-  const std::string source_name = declaration->get_name().getString();
-  const bool ordered = identity.end_line > identity.start_line ||
-                       (identity.end_line == identity.start_line &&
-                        identity.end_column > identity.start_column);
-  if ((!named && !unnamed) || identity.symbol_table_key.is_null() ||
-      identity.source_path.empty() || identity.start_line <= 0 ||
-      identity.start_column <= 0 || identity.end_line <= 0 ||
-      identity.end_column <= 0 || !ordered ||
-      (named && !SageInterface::isValidFortranSourceIdentifier(source_name)) ||
-      (unnamed && !source_name.empty())) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[block-data-identity]: BLOCK "
-                 "DATA construction has contradictory source identity\n";
-    ROSE_ABORT();
-  }
-
-  const SgName expected_key =
-      named ? declaration->get_name()
-            : SgName("__rex_internal_unnamed_block_data_" +
-                     std::to_string(identity.start_line) + "_" +
-                     std::to_string(identity.start_column));
-  if (identity.symbol_table_key != expected_key ||
-      declaration->get_file_info() != NULL ||
-      declaration->get_startOfConstruct() != NULL ||
-      declaration->get_endOfConstruct() != NULL) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[block-data-identity]: BLOCK "
-                 "DATA symbol key or construction source anchor is invalid\n";
-    ROSE_ABORT();
-  }
-
-  declaration->set_subprogram_kind(
-      SgProcedureHeaderStatement::e_block_data_subprogram_kind);
-  declaration->set_block_data_name_kind(identity.source_name_kind);
-  if (unnamed) {
-    declaration->initialize_fortran_anonymous_program_unit_symbol_key(
-        identity.symbol_table_key);
-  }
-}
-
-static void prepareFortranProcedureDeclarationForSymbolPublication(
-    SgFunctionDeclaration *declaration,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgProcedureHeaderStatement::subprogram_kind_enum subprogram_kind,
-    const SageBuilder::FortranBlockDataBuilderIdentity *block_data_identity) {
-  ASSERT_not_null(declaration);
-  SgProcedureHeaderStatement *procedure =
-      isSgProcedureHeaderStatement(declaration);
-  const bool has_typed_identity =
-      source_form !=
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown ||
-      subprogram_kind != SgProcedureHeaderStatement::e_unknown_kind ||
-      block_data_identity != nullptr;
-  if (!has_typed_identity) {
-    return;
-  }
-  if (procedure == nullptr ||
-      source_form ==
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown ||
-      subprogram_kind == SgProcedureHeaderStatement::e_unknown_kind) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-identity]: typed "
-                 "Fortran procedure identity is incomplete or was supplied "
-                 "for a non-procedure declaration\n";
-    ROSE_ABORT();
-  }
-
-  const bool is_block_data =
-      subprogram_kind ==
-      SgProcedureHeaderStatement::e_block_data_subprogram_kind;
-  if (is_block_data != (block_data_identity != nullptr)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-identity]: BLOCK "
-                 "DATA identity and procedure kind disagree before symbol "
-                 "publication\n";
-    ROSE_ABORT();
-  }
-  if (block_data_identity != nullptr) {
-    prepareBlockDataDeclarationForSymbolPublication(procedure,
-                                                    *block_data_identity);
-  } else {
-    if (procedure->get_block_data_name_kind() !=
-        SgProcedureHeaderStatement::e_unknown_block_data_name_kind) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-identity]: "
-                   "non-BLOCK-DATA procedure was constructed with BLOCK DATA "
-                   "name metadata\n";
-      ROSE_ABORT();
-    }
-    procedure->set_subprogram_kind(subprogram_kind);
-  }
-  procedure->set_fortran_procedure_source_form(source_form);
-}
-
 static bool isSemanticAuxiliaryFunctionOwnership(
     SageBuilder::function_declaration_ownership::kind kind) {
   return kind == SageBuilder::function_declaration_ownership::kind::
@@ -7352,67 +6909,6 @@ static void publishFunctionDeclarationOwnership(
     }
     break;
   }
-
-  case SageBuilder::function_declaration_ownership::kind::
-      source_interface_body: {
-    SgInterfaceBody *body = ownership.getSourceInterfaceBodyOwner();
-    SgInterfaceStatement *interface_statement =
-        body != nullptr ? isSgInterfaceStatement(body->get_parent()) : nullptr;
-    if (body == nullptr || interface_statement == nullptr ||
-        body->get_functionDeclaration() != nullptr ||
-        std::count(interface_statement->get_interface_body_list().begin(),
-                   interface_statement->get_interface_body_list().end(),
-                   body) != 1) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-builder-interface-owner]: body=%p "
-              "is not one exact published interface-body transaction for "
-              "declaration=%p\n",
-              static_cast<void *>(body), static_cast<void *>(declaration));
-      ROSE_ABORT();
-    }
-    body->set_functionDeclaration(declaration);
-    declaration->set_parent(body);
-    if (body->get_functionDeclaration() != declaration ||
-        declaration->get_parent() != body ||
-        declaration->get_scope() != scope ||
-        countDirectScopeOwnershipEdges(scope, declaration) != 0) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-builder-interface-owner]: "
-              "declaration=%p body=%p has no exact interface ownership\n",
-              static_cast<void *>(declaration), static_cast<void *>(body));
-      ROSE_ABORT();
-    }
-    break;
-  }
-
-  case SageBuilder::function_declaration_ownership::kind::
-      source_statement_function: {
-    SgStatementFunctionStatement *statement =
-        ownership.getSourceStatementFunctionOwner();
-    if (statement == nullptr || statement->get_parent() != nullptr ||
-        statement->get_function() != nullptr) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-builder-statement-function-owner]: "
-              "statement=%p is not one detached source transaction for "
-              "declaration=%p\n",
-              static_cast<void *>(statement), static_cast<void *>(declaration));
-      ROSE_ABORT();
-    }
-    statement->set_function(declaration);
-    declaration->set_parent(statement);
-    if (statement->get_function() != declaration ||
-        declaration->get_parent() != statement ||
-        declaration->get_scope() != scope ||
-        countDirectScopeOwnershipEdges(scope, declaration) != 0) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-builder-statement-function-owner]: "
-              "declaration=%p statement=%p has no exact statement-function "
-              "ownership\n",
-              static_cast<void *>(declaration), static_cast<void *>(statement));
-      ROSE_ABORT();
-    }
-    break;
-  }
   }
 }
 
@@ -7581,10 +7077,6 @@ functionConstexprSpecifierForConstruction(
   ROSE_ASSERT(specifier >= SgFunctionDeclaration::e_constexpr_unspecified &&
               specifier <= SgFunctionDeclaration::e_consteval);
   ROSE_ASSERT(canonical == nullptr || inherited == specifier);
-  ROSE_ASSERT((kind != V_SgProgramHeaderStatement &&
-               kind != V_SgProcedureHeaderStatement &&
-               kind != V_SgEntryStatement) ||
-              specifier == SgFunctionDeclaration::e_constexpr_unspecified);
   return specifier;
 }
 
@@ -7874,32 +7366,15 @@ void publishNondefiningFunctionParameters(actualFunction *function,
     }
   }
 
-  const bool fortranProcedure =
-      isSgProcedureHeaderStatement(function) != nullptr;
   if (parameterConstructionScope != nullptr &&
-      (fortranProcedure ||
-       parameterConstructionScope->get_parent() == nullptr)) {
-    SgFunctionParameterScope *pendingSemanticParameterScope =
-        isSgFunctionParameterScope(semanticScope);
-    const bool exactNestedConstruction =
-        fortranProcedure && pendingSemanticParameterScope != nullptr &&
-        pendingSemanticParameterScope->get_parent() == nullptr &&
-        pendingSemanticParameterScope
-                ->get_construction_physical_output_owner() ==
-            parameterConstructionScope
-                ->get_construction_physical_output_owner() &&
-        pendingSemanticParameterScope->get_construction_semantic_scope() !=
-            nullptr &&
-        pendingSemanticParameterScope->get_scope() ==
-            pendingSemanticParameterScope->get_construction_semantic_scope();
+      parameterConstructionScope->get_parent() == nullptr) {
     if (signatureConstructionScope != nullptr ||
         parameterConstructionScope->get_parent() != nullptr ||
         parameterConstructionScope->get_scope() != semanticScope ||
         parameterConstructionScope->get_construction_semantic_scope() !=
             semanticScope ||
-        (parameterConstructionScope->get_construction_physical_output_owner() !=
-             semanticScope &&
-         !exactNestedConstruction)) {
+        parameterConstructionScope->get_construction_physical_output_owner() !=
+            semanticScope) {
       fprintf(stderr,
               "REX_AST_INVARIANT[function-parameter-scope-publication]: "
               "nondefining function=%p/%s has malformed pending "
@@ -7922,27 +7397,18 @@ void publishNondefiningFunctionParameters(actualFunction *function,
         ROSE_ABORT();
       }
     }
-    if (!fortranProcedure) {
-      ROSE_ASSERT(function->get_functionParameterScope() == nullptr);
-      function->set_functionParameterScope(parameterConstructionScope);
-      parameterConstructionScope->set_parent(function);
-      parameterConstructionScope->set_construction_physical_output_owner(
-          nullptr);
-      parameterConstructionScope->set_construction_semantic_scope(nullptr);
-      ROSE_ASSERT(parameterConstructionScope->get_scope() == semanticScope);
-    }
+    ROSE_ASSERT(function->get_functionParameterScope() == nullptr);
+    function->set_functionParameterScope(parameterConstructionScope);
+    parameterConstructionScope->set_parent(function);
+    parameterConstructionScope->set_construction_physical_output_owner(nullptr);
+    parameterConstructionScope->set_construction_semantic_scope(nullptr);
+    ROSE_ASSERT(parameterConstructionScope->get_scope() == semanticScope);
     return;
   }
 
   // Every C-family prototype with a named parameter owns a distinct parameter
-  // scope. A Fortran producer that did not open the detached construction
-  // transaction must likewise publish every nonempty parameter list in one
-  // declaration-owned scope. Leaving generated/imported procedure parameters
-  // in the enclosing module makes copies acquire a functionParameterScope
-  // whose symbols and initialized names disagree about their semantic owner.
-  const bool requiresPrototypeScope =
-      fortranProcedure ? !parameters->get_args().empty() : hasNamedParameter;
-  if (!requiresPrototypeScope) {
+  // scope.
+  if (!hasNamedParameter) {
     for (SgInitializedName *parameter : parameters->get_args()) {
       parameter->set_scope(semanticScope);
     }
@@ -7985,9 +7451,6 @@ void publishNondefiningFunctionParameters(actualFunction *function,
   markSemanticLocatedNode(parameterScope);
   functionDeclaration->set_functionParameterScope(parameterScope);
   parameterScope->set_parent(functionDeclaration);
-  if (semanticScope->isCaseInsensitive()) {
-    parameterScope->setCaseInsensitive(true);
-  }
   if (parameterScope->get_parent() != functionDeclaration ||
       parameterScope->get_scope() != semanticScope) {
     fprintf(stderr,
@@ -8168,10 +7631,6 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     SgTemplateParameterPtrList *templateParameterList,
     SgStorageModifier::storage_modifier_enum sm,
     const SgName *templateInstantiationName,
-    const FortranBlockDataBuilderIdentity *block_data_identity,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum
-        fortran_source_form,
-    SgProcedureHeaderStatement::subprogram_kind_enum fortran_subprogram_kind,
     SgDeclarationStatement *expectedTemplateDeclaration,
     SgTemplateArgumentPtrList *semanticTemplateArguments) {
   ASSERT_not_null(scope);
@@ -8341,14 +7800,11 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     ROSE_ASSERT(templateInstantiationName == NULL);
   }
 
-  const SgName ownershipSymbolTableKey =
+  const SgName symbolTableKey =
       ownership.semanticSymbolTableKey(nameWithTemplateArguments);
-  const SgName &symbolTableKey = block_data_identity != nullptr
-                                     ? block_data_identity->symbol_table_key
-                                     : ownershipSymbolTableKey;
   if (symbolTableKey.is_null()) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-symbol-key]: "
-                 "procedure construction has no symbol-table identity\n";
+    std::cerr << "REX_AST_INVARIANT[function-builder-symbol-key]: "
+                 "function construction has no symbol-table identity\n";
     ROSE_ABORT();
   }
 
@@ -8818,7 +8274,6 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   if (func_symbol != NULL) {
     switch ((VariantT)actualFunction::static_variant) {
     case V_SgFunctionDeclaration:
-    case V_SgProcedureHeaderStatement:
     case V_SgTemplateInstantiationFunctionDecl: {
       ROSE_ASSERT(isSgFunctionSymbol(func_symbol) != NULL);
       break;
@@ -8867,10 +8322,6 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     }
     adopt_template_overload_constraint(func);
     publishExpectedTemplateIdentity(func);
-
-    prepareFortranProcedureDeclarationForSymbolPublication(
-        func, fortran_source_form, fortran_subprogram_kind,
-        block_data_identity);
 
     // Storage modifier (esp. static) must be set before inserting symbol
     func->get_declarationModifier().get_storageModifier().set_modifier(sm);
@@ -9077,9 +8528,6 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     }
     adopt_template_overload_constraint(func);
     publishExpectedTemplateIdentity(func);
-    prepareFortranProcedureDeclarationForSymbolPublication(
-        func, fortran_source_form, fortran_subprogram_kind,
-        block_data_identity);
 
     func->set_scope(scope);
 
@@ -9326,11 +8774,7 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   const bool pendingExactFrontendSource =
       SageBuilder::getSourcePositionClassificationMode() ==
           SageBuilder::e_sourcePositionFrontendConstruction &&
-      (pendingExactSemanticAuxiliarySource || pendingExactLexicalSource ||
-       ownershipKind ==
-           function_declaration_ownership::kind::source_interface_body ||
-       ownershipKind ==
-           function_declaration_ownership::kind::source_statement_function);
+      (pendingExactSemanticAuxiliarySource || pendingExactLexicalSource);
 
   publishNondefiningFunctionParameters(func, paralist, scope);
   adoptBuilderFunctionDeclaratorScope(ownership, func);
@@ -9621,8 +9065,6 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     markSemanticLocatedNode(parameterScope.get());
     parameterScope->set_construction_physical_output_owner(scope);
     parameterScope->set_construction_semantic_scope(scope);
-    if (scope->isCaseInsensitive())
-      parameterScope->setCaseInsensitive(true);
     if (auto *sourceScope = funcdecl->get_functionParameterScope())
       bindings.insertCopiedNodePair(sourceScope, parameterScope.get());
   }
@@ -9798,8 +9240,6 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     ROSE_ASSERT(argumentList->get_parent() == targetSyntaxType);
     ROSE_ASSERT(argumentList->get_arguments().size() ==
                 sourceSyntaxType->get_argument_list()->get_arguments().size());
-    targetSyntaxType->set_fortran_source_syntax(
-        sourceSyntaxType->get_fortran_source_syntax());
     targetSyntaxType->set_parent(returnFunction);
     returnFunction->set_type_syntax(targetSyntaxType);
     returnFunction->set_type_syntax_is_available(true);
@@ -9835,47 +9275,35 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     SgTemplateArgumentPtrList *semanticTemplateArguments) {
   ROSE_ASSERT(scope != NULL);
   SgFunctionDeclaration *result = NULL;
-  if ((SageInterface::is_Fortran_language() == true) &&
-      (getEnclosingFileNode(scope)->get_outputLanguage() ==
-       SgFile::e_Fortran_language)) {
-    result = buildNondefiningFunctionDeclaration_T<SgProcedureHeaderStatement>(
-        ownership, name, return_type, paralist,
-        /* isMemberFunction = */ false, scope, 0, NULL, NULL, sm, NULL);
-  } else {
-    bool isMemberFunction =
-        !forceFreeFunctionScope && isSgClassDefinition(scope) != nullptr;
+  bool isMemberFunction =
+      !forceFreeFunctionScope && isSgClassDefinition(scope) != nullptr;
 
-    if (buildTemplateInstantiation == true) {
-      if (isMemberFunction) {
-        result = buildNondefiningFunctionDeclaration_T<
-            SgTemplateInstantiationMemberFunctionDecl>(
-            ownership, name, return_type, paralist,
-            /* isMemberFunction = */ true, scope, 0, templateArgumentsList,
-            NULL, sm, templateInstantiationName, nullptr,
-            SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown,
-            SgProcedureHeaderStatement::e_unknown_kind,
-            expectedTemplateDeclaration, semanticTemplateArguments);
-      } else {
-        result = buildNondefiningFunctionDeclaration_T<
-            SgTemplateInstantiationFunctionDecl>(
-            ownership, name, return_type, paralist,
-            /* isMemberFunction = */ false, scope, 0, templateArgumentsList,
-            NULL, sm, templateInstantiationName, nullptr,
-            SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown,
-            SgProcedureHeaderStatement::e_unknown_kind,
-            expectedTemplateDeclaration, semanticTemplateArguments);
-      }
+  if (buildTemplateInstantiation == true) {
+    if (isMemberFunction) {
+      result = buildNondefiningFunctionDeclaration_T<
+          SgTemplateInstantiationMemberFunctionDecl>(
+          ownership, name, return_type, paralist,
+          /* isMemberFunction = */ true, scope, 0, templateArgumentsList, NULL,
+          sm, templateInstantiationName, expectedTemplateDeclaration,
+          semanticTemplateArguments);
     } else {
-      if (isMemberFunction) {
-        result =
-            buildNondefiningFunctionDeclaration_T<SgMemberFunctionDeclaration>(
-                ownership, name, return_type, paralist,
-                /* isMemberFunction = */ true, scope, 0, NULL, NULL, sm, NULL);
-      } else {
-        result = buildNondefiningFunctionDeclaration_T<SgFunctionDeclaration>(
-            ownership, name, return_type, paralist,
-            /* isMemberFunction = */ false, scope, 0, NULL, NULL, sm, NULL);
-      }
+      result = buildNondefiningFunctionDeclaration_T<
+          SgTemplateInstantiationFunctionDecl>(
+          ownership, name, return_type, paralist,
+          /* isMemberFunction = */ false, scope, 0, templateArgumentsList, NULL,
+          sm, templateInstantiationName, expectedTemplateDeclaration,
+          semanticTemplateArguments);
+    }
+  } else {
+    if (isMemberFunction) {
+      result =
+          buildNondefiningFunctionDeclaration_T<SgMemberFunctionDeclaration>(
+              ownership, name, return_type, paralist,
+              /* isMemberFunction = */ true, scope, 0, NULL, NULL, sm, NULL);
+    } else {
+      result = buildNondefiningFunctionDeclaration_T<SgFunctionDeclaration>(
+          ownership, name, return_type, paralist,
+          /* isMemberFunction = */ false, scope, 0, NULL, NULL, sm, NULL);
     }
   }
 
@@ -10044,9 +9472,7 @@ SageBuilder::buildNondefiningMemberFunctionDeclaration(
         ownership, name, return_type, paralist,
         /* isMemberFunction = */ true, scope, functionConstVolatileFlags,
         templateArgumentsList, NULL, SgStorageModifier::e_default,
-        templateInstantiationName, nullptr,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown,
-        SgProcedureHeaderStatement::e_unknown_kind, expectedTemplateDeclaration,
+        templateInstantiationName, expectedTemplateDeclaration,
         semanticTemplateArguments);
   } else {
     // This is a non-template instatiation (normal member function).
@@ -10215,12 +9641,7 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
     unsigned int functionConstVolatileFlags,
     actualFunction *first_nondefining_declaration,
     SgTemplateArgumentPtrList *templateArgumentsList,
-    SgTemplateParameterPtrList *definingTemplateParameterList,
-    const FortranBlockDataBuilderIdentity *block_data_identity,
-    SgFunctionDefinition *exact_fortran_definition,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum
-        fortran_source_form,
-    SgProcedureHeaderStatement::subprogram_kind_enum fortran_subprogram_kind) {
+    SgTemplateParameterPtrList *definingTemplateParameterList) {
   if (isPendingExactSemanticAuxiliaryFunctionOwnership(ownership.getKind())) {
     fprintf(stderr,
             "REX_AST_INVARIANT[function-builder-pending-exact-source]: "
@@ -10238,8 +9659,8 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
   }
   if (first_nondefining_declaration->get_firstNondefiningDeclaration() !=
           first_nondefining_declaration ||
-      (block_data_identity == nullptr && XXX_name.is_null()) || scope == NULL ||
-      return_type == NULL || paralist == NULL) {
+      XXX_name.is_null() || scope == NULL || return_type == NULL ||
+      paralist == NULL) {
     fprintf(stderr,
             "REX_AST_INVARIANT[defining-function-canonical]: name=%s "
             "first=%p scope=%p return-type=%p parameters=%p has incomplete "
@@ -10250,7 +9671,6 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
     ROSE_ABORT();
   }
 
-  const bool case_insensitive = scope->isCaseInsensitive();
   SgName nameWithoutTemplateArguments = XXX_name;
   SgName nameWithTemplateArguments = nameWithoutTemplateArguments;
 
@@ -10319,24 +9739,17 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
     ROSE_ASSERT(nameWithTemplateArguments.is_null() == false);
   }
 
-  ROSE_ASSERT(block_data_identity != nullptr ||
-              nameWithoutTemplateArguments.is_null() == false);
-  ROSE_ASSERT(block_data_identity != nullptr ||
-              nameWithTemplateArguments.is_null() == false);
-  const SgName ownershipSymbolTableKey =
+  ROSE_ASSERT(nameWithoutTemplateArguments.is_null() == false);
+  ROSE_ASSERT(nameWithTemplateArguments.is_null() == false);
+  const SgName symbolTableKey =
       ownership.semanticSymbolTableKey(nameWithTemplateArguments);
-  const SgName &symbolTableKey = block_data_identity != nullptr
-                                     ? block_data_identity->symbol_table_key
-                                     : ownershipSymbolTableKey;
   if (symbolTableKey.is_null()) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-symbol-key]: "
-                 "defining procedure has no symbol-table identity\n";
+    std::cerr << "REX_AST_INVARIANT[function-builder-symbol-key]: "
+                 "defining function has no symbol-table identity\n";
     ROSE_ABORT();
   }
 
-  if (SageInterface::language_may_contain_nondeclarations_in_scope() == false) {
-    ROSE_ASSERT(scope->containsOnlyDeclarations());
-  }
+  ROSE_ASSERT(scope->containsOnlyDeclarations());
 
   actualFunction *defining_func = NULL;
 
@@ -10401,8 +9814,7 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
   for (SgSymbol *indexed :
        symbolTable->find_symbols_with_exact_basis(canonicalFirst)) {
     SgFunctionSymbol *candidate = isSgFunctionSymbol(indexed);
-    if (candidate != NULL && isSgRenameSymbol(candidate) == NULL &&
-        candidate->get_symbol_basis() == canonicalFirst &&
+    if (candidate != NULL && candidate->get_symbol_basis() == canonicalFirst &&
         std::find(exactCanonicalSymbols.begin(), exactCanonicalSymbols.end(),
                   candidate) == exactCanonicalSymbols.end()) {
       exactCanonicalSymbols.push_back(candidate);
@@ -10415,7 +9827,6 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
   auto hasMatchingFunctionSymbolKind = [](SgSymbol *symbol) {
     switch ((VariantT)actualFunction::static_variant) {
     case V_SgFunctionDeclaration:
-    case V_SgProcedureHeaderStatement:
     case V_SgTemplateInstantiationFunctionDecl:
       return isSgFunctionSymbol(symbol) != NULL;
 
@@ -10612,74 +10023,17 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
     }
     defining_template_constraint->set_parent(defining_func);
   }
-  prepareFortranProcedureDeclarationForSymbolPublication(
-      isSgFunctionDeclaration(defining_func), fortran_source_form,
-      fortran_subprogram_kind, block_data_identity);
 
   canonicalFirst->set_definingDeclaration(defining_func);
 
   defining_func->set_definingDeclaration(defining_func);
 
-  // Complete either a normal top-down function tree or the one exact
-  // bottom-up Fortran construction transaction supplied by the frontend.
   SgBasicBlock *func_body = NULL;
   SgFunctionDefinition *func_def = NULL;
   SgTemplateFunctionDeclaration *templateFunctionDeclaration =
       isSgTemplateFunctionDeclaration(defining_func);
 
-  if (exact_fortran_definition != nullptr) {
-    if (actualFunction::static_variant != V_SgProcedureHeaderStatement ||
-        templateFunctionDeclaration != NULL ||
-        exact_fortran_definition->get_parent() != nullptr ||
-        exact_fortran_definition->get_declaration() != nullptr ||
-        exact_fortran_definition->get_construction_physical_output_owner() !=
-            scope ||
-        exact_fortran_definition->get_fortran_construction_name() !=
-            symbolTableKey) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                   "bottom-up definition does not identify one detached "
-                   "Fortran procedure construction in the requested scope\n";
-      ROSE_ABORT();
-    }
-    func_body = exact_fortran_definition->get_body();
-    if (func_body == nullptr ||
-        func_body->get_parent() != exact_fortran_definition ||
-        exact_fortran_definition->get_startOfConstruct() == nullptr ||
-        exact_fortran_definition->get_endOfConstruct() == nullptr ||
-        func_body->get_startOfConstruct() == nullptr ||
-        func_body->get_endOfConstruct() == nullptr) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                   "bottom-up definition has no singly owned, "
-                   "source-classified body\n";
-      ROSE_ABORT();
-    }
-    if (exact_fortran_definition->isCaseInsensitive() != case_insensitive ||
-        func_body->isCaseInsensitive() != case_insensitive) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                   "bottom-up definition has the wrong language case "
-                   "contract\n";
-      ROSE_ABORT();
-    }
-    SgFunctionDeclaration *functionDeclaration =
-        isSgFunctionDeclaration(defining_func);
-    ROSE_ASSERT(functionDeclaration != NULL);
-    if (functionDeclaration->get_definition() != nullptr) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: new "
-                   "defining declaration already owns a definition\n";
-      ROSE_ABORT();
-    }
-    exact_fortran_definition->set_declaration(functionDeclaration);
-    functionDeclaration->set_definition(exact_fortran_definition);
-    if (exact_fortran_definition->get_parent() != functionDeclaration ||
-        exact_fortran_definition->get_construction_physical_output_owner() !=
-            scope) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                   "bottom-up definition did not consume its construction "
-                   "tree\n";
-      ROSE_ABORT();
-    }
-    func_def = exact_fortran_definition;
-  } else if (templateFunctionDeclaration == NULL) {
+  if (templateFunctionDeclaration == NULL) {
     SgFunctionDeclaration *functionDeclaration =
         isSgFunctionDeclaration(defining_func);
     ROSE_ASSERT(functionDeclaration != NULL);
@@ -10693,11 +10047,6 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
                                                 func_body);
   }
   ROSE_ASSERT(func_def);
-
-  if (exact_fortran_definition == nullptr && case_insensitive) {
-    func_def->setCaseInsensitive(true);
-    func_body->setCaseInsensitive(true);
-  }
 
   if (func_def->get_parent() != defining_func ||
       func_def->get_body() != func_body ||
@@ -10719,20 +10068,6 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
   defining_func->set_oldStyleDefinition(ownership.getOldStyleDefinition());
   if (ownership.getOldStyleDefinition() && sourceParameters == nullptr)
     defining_func->set_parameterList_syntax(paralist);
-
-  if (exact_fortran_definition != nullptr) {
-    exact_fortran_definition->set_construction_physical_output_owner(nullptr);
-    exact_fortran_definition->set_fortran_construction_name(SgName());
-    if (exact_fortran_definition->get_parent() != defining_func ||
-        defining_func->get_definition() != exact_fortran_definition ||
-        !exact_fortran_definition->get_fortran_construction_name().is_null() ||
-        exact_fortran_definition->get_scope() != scope) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                   "bottom-up definition did not consume its construction "
-                   "owner transaction after declaration scope publication\n";
-      ROSE_ABORT();
-    }
-  }
 
   ROSE_ASSERT(defining_func->get_scope() != NULL);
 
@@ -10778,28 +10113,7 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
            "mode\n";
     ROSE_ABORT();
   }
-  if (exact_fortran_definition != nullptr &&
-      SageBuilder::getSourcePositionClassificationMode() !=
-          SageBuilder::e_sourcePositionFrontendConstruction) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[exact-definition]: exact "
-                 "bottom-up procedure construction is only valid at the "
-                 "frontend boundary\n";
-    ROSE_ABORT();
-  }
-  if (exact_fortran_definition != nullptr) {
-    requireUnclassifiedLocatedNodeSourceProvenance(defining_func);
-    requireUnclassifiedLocatedNodeSourceProvenance(paralist);
-    for (SgInitializedName *argument : paralist->get_args()) {
-      requireUnclassifiedLocatedNodeSourceProvenance(argument);
-    }
-    // The defining declaration is published into its lexical owner before the
-    // Flang bridge regains control.  Give that one source surface the exact
-    // typed pending-source state required by publication; the bridge replaces
-    // it atomically with the parser's concrete range.  The independently
-    // owned parameter surface remains unclassified for its own exact source
-    // transaction.
-    SageInterface::setSourcePosition(defining_func);
-  } else if (isSemanticAuxiliaryFunctionOwnership(ownership.getKind())) {
+  if (isSemanticAuxiliaryFunctionOwnership(ownership.getKind())) {
     initializeSemanticFunctionSourceProvenance(defining_func);
   } else if (pendingExactLexicalSource) {
     requireUnclassifiedLocatedNodeSourceProvenance(defining_func);
@@ -10812,7 +10126,6 @@ actualFunction *SageBuilder::buildDefiningFunctionDeclaration_T(
     setSourcePositionAtRootAndAllChildren(defining_func);
   }
   if (!isSemanticAuxiliaryFunctionOwnership(ownership.getKind()) &&
-      exact_fortran_definition == nullptr &&
       SageBuilder::getSourcePositionClassificationMode() ==
           SageBuilder::e_sourcePositionFrontendConstruction) {
     SageInterface::setSourcePosition(func_def);
@@ -10934,8 +10247,7 @@ SageBuilder::completeSemanticFunctionDeclarationAsDefinition(
   for (SgSymbol *indexed :
        scope_symbols->find_symbols_with_exact_basis(declaration)) {
     SgFunctionSymbol *symbol = isSgFunctionSymbol(indexed);
-    if (symbol != nullptr && isSgRenameSymbol(symbol) == nullptr &&
-        symbol->get_symbol_basis() == declaration) {
+    if (symbol != nullptr && symbol->get_symbol_basis() == declaration) {
       exact_symbols.push_back(symbol);
     }
   }
@@ -11215,338 +10527,6 @@ SgFunctionDeclaration *SageBuilder::buildDefiningFunctionDeclaration(
       nondefiningDeclaration, NULL, forceFreeFunctionScope);
 }
 
-// Build a nondefining SgProcedureHeaderStatement, handle function type, symbol
-// etc transparently [CR 9/24/2020]
-SgProcedureHeaderStatement *
-SageBuilder::buildNondefiningProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const SgName &name,
-    SgType *return_type, SgFunctionParameterList *param_list,
-    SgProcedureHeaderStatement::subprogram_kind_enum kind,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    const FortranBlockDataBuilderIdentity *block_data_identity) {
-  ROSE_ASSERT(return_type);
-  ROSE_ASSERT(param_list);
-
-  const bool is_block_data =
-      kind == SgProcedureHeaderStatement::e_block_data_subprogram_kind;
-  if (source_form ==
-      SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-source-form]: "
-                 "nondefining Fortran procedure has no exact source form\n";
-    ROSE_ABORT();
-  }
-  const bool semantic_only =
-      source_form ==
-      SgProcedureHeaderStatement::e_fortran_procedure_source_form_semantic_only;
-  const bool auxiliary =
-      isSemanticAuxiliaryFunctionOwnership(ownership.getKind());
-  if (auxiliary != semantic_only) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-source-owner]: "
-                 "Fortran procedure source form and structural ownership "
-                 "disagree\n";
-    ROSE_ABORT();
-  }
-  if (is_block_data != (block_data_identity != nullptr)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[block-data-builder]: typed "
-                 "BLOCK DATA identity and subprogram kind disagree\n";
-    ROSE_ABORT();
-  }
-
-  SgProcedureHeaderStatement *nondef_decl = NULL;
-
-  ROSE_ASSERT(scope != NULL);
-
-  // A new nondefing declaration is needed even if the function symbol already
-  // exists. The function symbol should always contain the _first_ nondefining
-  // declaration (even though this may not be the first one).
-  nondef_decl =
-      buildNondefiningFunctionDeclaration_T<SgProcedureHeaderStatement>(
-          ownership, name, return_type, param_list,
-          /*isMemberFunction*/ false, scope,
-          /*functionConstVolatileFlags*/ 0, NULL, NULL,
-          SgStorageModifier::e_default, NULL, block_data_identity, source_form,
-          kind);
-
-  ROSE_ASSERT(isSgProcedureHeaderStatement(nondef_decl));
-  ROSE_ASSERT(nondef_decl->get_firstNondefiningDeclaration());
-
-  if (nondef_decl->get_subprogram_kind() != kind ||
-      nondef_decl->get_fortran_procedure_source_form() != source_form ||
-      (block_data_identity != nullptr &&
-       nondef_decl->get_block_data_name_kind() !=
-           block_data_identity->source_name_kind)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-publication]: "
-                 "Fortran procedure identity was not installed before symbol "
-                 "publication\n";
-    ROSE_ABORT();
-  }
-
-  return nondef_decl;
-}
-
-namespace {
-
-[[noreturn]] void failFortranProcedureParameterCongruence(const char *name,
-                                                          const char *reason,
-                                                          size_t index = 0) {
-  std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-parameter-congruence]: "
-            << "procedure='" << (name != nullptr ? name : "<null>")
-            << "' index=" << index << " "
-            << (reason != nullptr ? reason : "invalid parameter signature")
-            << "\n";
-  ROSE_ABORT();
-}
-
-void validateFortranProcedureParameterLists(
-    const char *name, SgFunctionParameterList *definitionParameters,
-    SgFunctionParameterList *canonicalParameters,
-    SgNode *canonicalParameterOwner) {
-  if (definitionParameters == nullptr || canonicalParameters == nullptr ||
-      definitionParameters == canonicalParameters ||
-      definitionParameters->get_parent() != nullptr ||
-      canonicalParameters->get_parent() != canonicalParameterOwner) {
-    failFortranProcedureParameterCongruence(
-        name, "parameter lists are not distinct with exact detached/canonical "
-              "ownership");
-  }
-
-  const SgInitializedNamePtrList &definitionArguments =
-      definitionParameters->get_args();
-  const SgInitializedNamePtrList &canonicalArguments =
-      canonicalParameters->get_args();
-  if (definitionArguments.size() != canonicalArguments.size()) {
-    failFortranProcedureParameterCongruence(
-        name, "definition and canonical parameter arities differ");
-  }
-
-  for (size_t index = 0; index < definitionArguments.size(); ++index) {
-    SgInitializedName *definitionArgument = definitionArguments[index];
-    SgInitializedName *canonicalArgument = canonicalArguments[index];
-    if (definitionArgument == nullptr || canonicalArgument == nullptr ||
-        definitionArgument == canonicalArgument ||
-        definitionArgument->get_parent() != definitionParameters ||
-        canonicalArgument->get_parent() != canonicalParameters) {
-      failFortranProcedureParameterCongruence(
-          name, "parameter entries are not distinct with exact list ownership",
-          index);
-    }
-    if (definitionArgument->get_name() != canonicalArgument->get_name()) {
-      failFortranProcedureParameterCongruence(
-          name, "definition and canonical parameter names differ", index);
-    }
-    SgType *definitionType = definitionArgument->get_type();
-    SgType *canonicalType = canonicalArgument->get_type();
-    if (definitionType == nullptr || canonicalType == nullptr ||
-        !SageInterface::isEquivalentType(definitionType, canonicalType)) {
-      failFortranProcedureParameterCongruence(
-          name, "definition and canonical parameter types differ", index);
-    }
-    if (definitionArgument->get_prev_decl_item() == nullptr) {
-      definitionArgument->set_prev_decl_item(canonicalArgument);
-    } else if (definitionArgument->get_prev_decl_item() != canonicalArgument) {
-      failFortranProcedureParameterCongruence(
-          name, "definition parameter names a competing canonical declaration",
-          index);
-    }
-  }
-}
-
-void validateFortranProcedureCanonicalSignature(
-    const char *name, SgType *returnType,
-    SgFunctionParameterList *definitionParameters,
-    SgProcedureHeaderStatement::subprogram_kind_enum kind,
-    SgScopeStatement *scope, SgProcedureHeaderStatement *canonicalDeclaration) {
-  if (name == nullptr || returnType == nullptr || scope == nullptr ||
-      canonicalDeclaration == nullptr ||
-      canonicalDeclaration->get_name() != SgName(name) ||
-      canonicalDeclaration->get_scope() != scope ||
-      canonicalDeclaration->get_firstNondefiningDeclaration() !=
-          canonicalDeclaration ||
-      canonicalDeclaration->get_definingDeclaration() != nullptr ||
-      canonicalDeclaration->get_subprogram_kind() != kind ||
-      canonicalDeclaration->get_fortran_procedure_source_form() !=
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_semantic_only) {
-    failFortranProcedureParameterCongruence(
-        name, "canonical procedure identity does not match the definition");
-  }
-
-  SgFunctionType *canonicalType = canonicalDeclaration->get_type();
-  if (canonicalType == nullptr || canonicalType->get_return_type() == nullptr ||
-      !SageInterface::isEquivalentType(returnType,
-                                       canonicalType->get_return_type())) {
-    failFortranProcedureParameterCongruence(
-        name, "definition and canonical return types differ");
-  }
-
-  validateFortranProcedureParameterLists(
-      name, definitionParameters, canonicalDeclaration->get_parameterList(),
-      canonicalDeclaration);
-}
-
-} // namespace
-
-SgProcedureHeaderStatement *SageBuilder::buildProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const SgName &name,
-    SgType *return_type, SgFunctionParameterList *parameter_list,
-    SgFunctionParameterList *canonical_parameter_list,
-    SgProcedureHeaderStatement::subprogram_kind_enum kind,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope) {
-  if (return_type == nullptr || parameter_list == nullptr ||
-      canonical_parameter_list == nullptr ||
-      parameter_list == canonical_parameter_list || scope == nullptr ||
-      parameter_list->get_parent() != nullptr ||
-      canonical_parameter_list->get_parent() != nullptr) {
-    std::cerr
-        << "REX_FORTRAN_BUILDER_INVARIANT[procedure-parameter-ownership]: "
-           "defining and canonical procedures require distinct, detached "
-           "parameter lists\n";
-    ROSE_ABORT();
-  }
-  validateFortranProcedureParameterLists(name.str(), parameter_list,
-                                         canonical_parameter_list, nullptr);
-
-  SgProcedureHeaderStatement *canonical =
-      buildNondefiningProcedureHeaderStatement(
-          function_declaration_ownership::semanticAuxiliary(), name,
-          return_type, canonical_parameter_list, kind,
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_semantic_only,
-          scope);
-  ROSE_ASSERT(canonical != NULL);
-  SgProcedureHeaderStatement *canonical_first = isSgProcedureHeaderStatement(
-      canonical->get_firstNondefiningDeclaration());
-  if (canonical_first == nullptr ||
-      canonical_first->get_firstNondefiningDeclaration() != canonical_first) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-canonical-family]: "
-                 "semantic procedure did not join one exact canonical "
-                 "procedure family\n";
-    ROSE_ABORT();
-  }
-  return buildProcedureHeaderStatement(ownership, name.str(), return_type,
-                                       parameter_list, kind, source_form, scope,
-                                       canonical_first);
-}
-
-SgProcedureHeaderStatement *SageBuilder::buildProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const char *name,
-    SgType *return_type, SgFunctionParameterList *paralist,
-    SgProcedureHeaderStatement::subprogram_kind_enum kind,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    SgProcedureHeaderStatement *first_nondefining_declaration,
-    const FortranBlockDataBuilderIdentity *block_data_identity) {
-  validateFortranProcedureCanonicalSignature(
-      name, return_type, paralist, kind, scope, first_nondefining_declaration);
-  const bool is_block_data =
-      kind == SgProcedureHeaderStatement::e_block_data_subprogram_kind;
-  if (source_form ==
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown ||
-      source_form == SgProcedureHeaderStatement::
-                         e_fortran_procedure_source_form_semantic_only ||
-      isSemanticAuxiliaryFunctionOwnership(ownership.getKind()) ||
-      first_nondefining_declaration->get_fortran_procedure_source_form() !=
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_semantic_only ||
-      is_block_data != (block_data_identity != nullptr)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-source-owner]: "
-                 "defining Fortran procedure has no exact semantic canonical "
-                 "and lexical source form\n";
-    ROSE_ABORT();
-  }
-  if ((kind == SgProcedureHeaderStatement::e_subroutine_subprogram_kind ||
-       is_block_data) != (return_type == buildVoidType())) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-return-type]: "
-                 "Fortran procedure kind and return type disagree\n";
-    ROSE_ABORT();
-  }
-
-  SgProcedureHeaderStatement *function =
-      buildDefiningFunctionDeclaration_T<SgProcedureHeaderStatement>(
-          ownership, SgName(name), return_type, paralist,
-          /*isMemberFunction=*/false, scope, 0U, first_nondefining_declaration,
-          NULL, NULL, block_data_identity, nullptr, source_form, kind);
-  ROSE_ASSERT(function != NULL);
-  if (function->get_subprogram_kind() != kind ||
-      function->get_fortran_procedure_source_form() != source_form ||
-      (block_data_identity != nullptr &&
-       function->get_block_data_name_kind() !=
-           block_data_identity->source_name_kind)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-publication]: "
-                 "defining Fortran procedure lost its typed identity\n";
-    ROSE_ABORT();
-  }
-  return function;
-}
-
-SgProcedureHeaderStatement *
-SageBuilder::buildProcedureHeaderStatementFromExactDefinition(
-    const function_declaration_ownership &ownership,
-    SgFunctionDefinition *exact_definition, const char *name,
-    SgType *return_type, SgFunctionParameterList *paralist,
-    SgProcedureHeaderStatement::subprogram_kind_enum kind,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    SgProcedureHeaderStatement *first_nondefining_declaration,
-    const FortranBlockDataBuilderIdentity *block_data_identity) {
-  if (exact_definition == NULL) {
-    failFortranProcedureParameterCongruence(
-        name, "exact procedure definition is null");
-  }
-  validateFortranProcedureCanonicalSignature(
-      name, return_type, paralist, kind, scope, first_nondefining_declaration);
-  if (source_form ==
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown ||
-      source_form == SgProcedureHeaderStatement::
-                         e_fortran_procedure_source_form_semantic_only ||
-      isSemanticAuxiliaryFunctionOwnership(ownership.getKind())) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-source-owner]: "
-                 "defining Fortran procedure has no exact lexical source "
-                 "form and owner\n";
-    ROSE_ABORT();
-  }
-
-  const bool is_block_data =
-      kind == SgProcedureHeaderStatement::e_block_data_subprogram_kind;
-  if (is_block_data != (block_data_identity != nullptr)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[block-data-builder]: typed "
-                 "BLOCK DATA identity and exact definition disagree\n";
-    ROSE_ABORT();
-  }
-  if (kind == SgProcedureHeaderStatement::e_subroutine_subprogram_kind ||
-      is_block_data) {
-    if (return_type != buildVoidType()) {
-      std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-return-type]: "
-                   "subroutine or BLOCK DATA exact construction has a "
-                   "non-void return type\n";
-      ROSE_ABORT();
-    }
-  } else if (kind != SgProcedureHeaderStatement::e_function_subprogram_kind) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-kind]: exact "
-                 "definition has an unsupported procedure kind\n";
-    ROSE_ABORT();
-  }
-
-  SgProcedureHeaderStatement *func =
-      buildDefiningFunctionDeclaration_T<SgProcedureHeaderStatement>(
-          ownership, SgName(name), return_type, paralist,
-          /*isMemberFunction=*/false, scope, 0U, first_nondefining_declaration,
-          NULL, NULL, block_data_identity, exact_definition, source_form, kind);
-  ROSE_ASSERT(func != NULL);
-  if (func->get_subprogram_kind() != kind ||
-      func->get_fortran_procedure_source_form() != source_form ||
-      (block_data_identity != nullptr &&
-       func->get_block_data_name_kind() !=
-           block_data_identity->source_name_kind)) {
-    std::cerr << "REX_FORTRAN_BUILDER_INVARIANT[procedure-publication]: exact "
-                 "Fortran procedure definition lost its typed identity\n";
-    ROSE_ABORT();
-  }
-  return func;
-}
-
 //------------------build value expressions -------------------
 //-------------------------------------------------------------
 SgBoolValExp *SageBuilder::buildBoolValExp(int value /*=0*/) {
@@ -11592,20 +10572,6 @@ SgVoidVal *SageBuilder::buildVoidVal_nfi() {
   ROSE_ASSERT(voidValue);
   setOneSourcePositionNull(voidValue);
   return voidValue;
-}
-
-SgColonShapeExp *SageBuilder::buildColonShapeExp() {
-  SgColonShapeExp *shape = new SgColonShapeExp();
-  ROSE_ASSERT(shape);
-  setOneSourcePositionForTransformation(shape);
-  return shape;
-}
-
-SgColonShapeExp *SageBuilder::buildColonShapeExp_nfi() {
-  SgColonShapeExp *shape = new SgColonShapeExp();
-  ROSE_ASSERT(shape);
-  setOneSourcePositionNull(shape);
-  return shape;
 }
 
 SgCharVal *SageBuilder::buildCharVal(int64_t value /*= 0*/) {
@@ -13172,14 +12138,12 @@ BUILD_BINARY_DEF(BitOrOp)
 BUILD_BINARY_DEF(BitXorOp)
 
 BUILD_BINARY_DEF(CommaOpExp)
-BUILD_BINARY_DEF(ConcatenationOp)
 BUILD_BINARY_DEF(DivAssignOp)
 BUILD_BINARY_DEF(DivideOp)
 BUILD_BINARY_DEF(DotExp)
 BUILD_BINARY_DEF(DotStarOp)
 BUILD_BINARY_DEF(EqualityOp)
 
-BUILD_BINARY_DEF(ExponentiationOp)
 BUILD_BINARY_DEF(ExponentiationAssignOp)
 BUILD_BINARY_DEF(GreaterOrEqualOp)
 BUILD_BINARY_DEF(GreaterThanOp)
@@ -13225,32 +12189,6 @@ BUILD_BINARY_DEF(VarArgStartOp)
 BUILD_BINARY_DEF(SpaceshipOp)
 
 #undef BUILD_BINARY_DEF
-
-// CR ( 1/25/2018):
-//    (10/30/2018): Fixed case when this function is called with NULL dim_info
-//    object.
-SgArrayType *SageBuilder::buildArrayType(SgType *base_type,
-                                         SgExprListExp *dim_info) {
-  ROSE_ASSERT(base_type != NULL);
-
-  // There must always be a dim_info object for this function.  If not, the
-  // overloaded function must be used to handle it.
-  if (dim_info == NULL) {
-    SgExpression *index = NULL;
-    return buildArrayType(base_type, index);
-  }
-
-  SgArrayType *array_type = new SgArrayType(base_type, nullptr);
-  ROSE_ASSERT(array_type);
-  ROSE_ASSERT(array_type->get_dim_info() == NULL);
-
-  dim_info->set_parent(array_type);
-
-  array_type->set_dim_info(dim_info);
-  array_type->set_rank(dim_info->get_expressions().size());
-
-  return array_type;
-}
 
 SgArrayType *SageBuilder::buildArrayType(SgType *base_type /*=NULL*/,
                                          SgExpression *index /*=NULL*/) {
@@ -13840,7 +12778,7 @@ SageBuilder::buildCompoundLiteralExp(SgVariableSymbol *varSymbol) {
   return compoundLiteral;
 }
 
-//! Build a Fortran numeric label ref exp
+//! Build a label ref exp
 SgLabelRefExp *SageBuilder::buildLabelRefExp(SgLabelSymbol *s) {
   SgLabelRefExp *result = NULL;
   ROSE_ASSERT(s != NULL);
@@ -13886,39 +12824,6 @@ SgFunctionParameterList *SageBuilder::buildFunctionParameterList_nfi(
 }
 
 namespace {
-using SageInterface::Detail::isExactFortranSemanticProcedurePublication;
-
-SgFunctionRefExp *
-buildFortranFunctionReferenceFromVisibleSymbol(SgFunctionSymbol *visible,
-                                               bool nfi) {
-  ASSERT_not_null(visible);
-  SgFunctionSymbol *semantic = visible;
-  auto kind = SgFunctionRefExp::e_fortran_source_visible_binding_exact_typed;
-  if (SgRenameSymbol *rename = isSgRenameSymbol(visible)) {
-    semantic = isSgFunctionSymbol(rename->get_original_symbol());
-    ASSERT_not_null(semantic);
-    const auto &causes = rename->get_causal_nodes();
-    const bool use_association =
-        std::any_of(causes.begin(), causes.end(), [](SgNode *cause) {
-          return isSgUseStatement(cause) != nullptr;
-        });
-    const bool generic_overload =
-        std::find(causes.begin(), causes.end(), semantic->get_declaration()) !=
-        causes.end();
-    ROSE_ASSERT(use_association || generic_overload);
-    kind = generic_overload
-               ? SgFunctionRefExp::
-                     e_fortran_source_visible_binding_generic_overload
-               : SgFunctionRefExp::e_fortran_source_visible_binding_use_rename;
-  } else if (isExactFortranSemanticProcedurePublication(semantic)) {
-    kind =
-        SgFunctionRefExp::e_fortran_source_visible_binding_semantic_publication;
-  }
-  return nfi ? SageBuilder::buildFortranFunctionRefExp_nfi(semantic, visible,
-                                                           kind)
-             : SageBuilder::buildFortranFunctionRefExp(semantic, visible, kind);
-}
-
 SgFunctionSymbol *requireNamedFunctionReferenceSymbol(const SgName &name,
                                                       const SgType *funcType,
                                                       SgScopeStatement *scope,
@@ -13942,25 +12847,12 @@ SgFunctionSymbol *requireNamedFunctionReferenceSymbol(const SgName &name,
     SgFunctionParameterList *parList =
         SageBuilder::buildFunctionParameterList_nfi(paraTypeList);
 
-    SgFunctionDeclaration *funcDecl = NULL;
-    if (SageInterface::is_Fortran_language()) {
-      const auto kind =
-          isSgTypeVoid(return_type) != nullptr
-              ? SgProcedureHeaderStatement::e_subroutine_subprogram_kind
-              : SgProcedureHeaderStatement::e_function_subprogram_kind;
-      funcDecl = SageBuilder::buildNondefiningProcedureHeaderStatement(
-          SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-          name, return_type, parList, kind,
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_semantic_only,
-          globalscope);
-    } else {
-      funcDecl = SageBuilder::buildNondefiningFunctionDeclaration_T<
-          SgFunctionDeclaration>(
-          SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-          name, return_type, parList, false, globalscope, 0, NULL, NULL,
-          SgStorageModifier::e_default, NULL);
-    }
+    SgFunctionDeclaration *funcDecl =
+        SageBuilder::buildNondefiningFunctionDeclaration_T<
+            SgFunctionDeclaration>(
+            SageBuilder::function_declaration_ownership::semanticAuxiliary(),
+            name, return_type, parList, false, globalscope, 0, NULL, NULL,
+            SgStorageModifier::e_default, NULL);
 
     funcDecl->get_declarationModifier().get_storageModifier().setExtern();
 
@@ -13983,8 +12875,6 @@ SageBuilder::buildFunctionRefExp(const SgName &name, const SgType *funcType,
                                  SgScopeStatement *scope /*=NULL*/) {
   SgFunctionSymbol *symbol = requireNamedFunctionReferenceSymbol(
       name, funcType, scope, "buildFunctionRefExp(name)");
-  if (SageInterface::is_Fortran_language())
-    return buildFortranFunctionReferenceFromVisibleSymbol(symbol, false);
   SgFunctionRefExp *func_ref = new SgFunctionRefExp(symbol, symbol->get_type());
   setOneSourcePositionForTransformation(func_ref);
 
@@ -13997,8 +12887,6 @@ SageBuilder::buildFunctionRefExp_nfi(const SgName &name, const SgType *funcType,
                                      SgScopeStatement *scope /*=NULL*/) {
   SgFunctionSymbol *symbol = requireNamedFunctionReferenceSymbol(
       name, funcType, scope, "buildFunctionRefExp_nfi(name)");
-  if (SageInterface::is_Fortran_language())
-    return buildFortranFunctionReferenceFromVisibleSymbol(symbol, true);
   SgFunctionRefExp *func_ref = new SgFunctionRefExp(symbol, symbol->get_type());
   ROSE_ASSERT(func_ref != nullptr);
   requireFreshNfiExpressionSourceState(func_ref,
@@ -14037,8 +12925,6 @@ SageBuilder::buildFunctionRefExp(const SgFunctionDeclaration *func_decl) {
 
 SgFunctionRefExp *SageBuilder::buildFunctionRefExp(SgFunctionSymbol *sym) {
   ROSE_ASSERT(sym != NULL);
-  if (SageInterface::is_Fortran_language())
-    return buildFortranFunctionReferenceFromVisibleSymbol(sym, false);
   return buildFunctionRefExp(sym, sym->get_type());
 }
 
@@ -14053,8 +12939,6 @@ SgFunctionRefExp *SageBuilder::buildFunctionRefExp(SgFunctionSymbol *sym,
 
 SgFunctionRefExp *SageBuilder::buildFunctionRefExp_nfi(SgFunctionSymbol *sym) {
   ROSE_ASSERT(sym != NULL);
-  if (SageInterface::is_Fortran_language())
-    return buildFortranFunctionReferenceFromVisibleSymbol(sym, true);
   return buildFunctionRefExp_nfi(sym, sym->get_type());
 }
 
@@ -14066,70 +12950,6 @@ SgFunctionRefExp *SageBuilder::buildFunctionRefExp_nfi(SgFunctionSymbol *sym,
   requireFreshNfiExpressionSourceState(func_ref,
                                        "buildFunctionRefExp_nfi(symbol)");
   return func_ref;
-}
-
-namespace {
-
-void requireExactFortranFunctionReferenceBindings(
-    SgFunctionSymbol *semanticSymbol, SgFunctionSymbol *sourceVisibleSymbol,
-    SgFunctionRefExp::fortran_source_visible_binding_kind_enum kind,
-    const char *producer) {
-  SgFunctionDeclaration *semanticDeclaration =
-      semanticSymbol != nullptr ? semanticSymbol->get_declaration() : nullptr;
-  SgFunctionDeclaration *sourceDeclaration =
-      sourceVisibleSymbol != nullptr ? sourceVisibleSymbol->get_declaration()
-                                     : nullptr;
-  SgScopeStatement *sourceScope = sourceVisibleSymbol != nullptr
-                                      ? sourceVisibleSymbol->get_scope()
-                                      : nullptr;
-  SgSymbolTable *sourceTable =
-      sourceScope != nullptr ? sourceScope->get_symbol_table() : nullptr;
-  if (!SageInterface::Detail::hasExactFortranFunctionReferenceBindings(
-          semanticSymbol, sourceVisibleSymbol, kind)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-function-reference-bindings]: "
-            "producer=%s semantic=%p declaration=%p source-visible=%p "
-            "source-declaration=%p source-scope=%p source-table=%p has no "
-            "exact resolved and source-visible procedure identities\n",
-            producer != nullptr ? producer : "<null>",
-            static_cast<void *>(semanticSymbol),
-            static_cast<void *>(semanticDeclaration),
-            static_cast<void *>(sourceVisibleSymbol),
-            static_cast<void *>(sourceDeclaration),
-            static_cast<void *>(sourceScope), static_cast<void *>(sourceTable));
-    ROSE_ABORT();
-  }
-}
-} // namespace
-
-SgFunctionRefExp *SageBuilder::buildFortranFunctionRefExp(
-    SgFunctionSymbol *semanticSymbol, SgFunctionSymbol *sourceVisibleSymbol,
-    SgFunctionRefExp::fortran_source_visible_binding_kind_enum kind) {
-  requireExactFortranFunctionReferenceBindings(
-      semanticSymbol, sourceVisibleSymbol, kind, "buildFortranFunctionRefExp");
-  SgFunctionRefExp *reference =
-      new SgFunctionRefExp(semanticSymbol, semanticSymbol->get_type());
-  ASSERT_not_null(reference);
-  setOneSourcePositionForTransformation(reference);
-  reference->set_fortran_source_visible_symbol(sourceVisibleSymbol);
-  reference->set_fortran_source_visible_binding_kind(kind);
-  return reference;
-}
-
-SgFunctionRefExp *SageBuilder::buildFortranFunctionRefExp_nfi(
-    SgFunctionSymbol *semanticSymbol, SgFunctionSymbol *sourceVisibleSymbol,
-    SgFunctionRefExp::fortran_source_visible_binding_kind_enum kind) {
-  requireExactFortranFunctionReferenceBindings(
-      semanticSymbol, sourceVisibleSymbol, kind,
-      "buildFortranFunctionRefExp_nfi");
-  SgFunctionRefExp *reference =
-      new SgFunctionRefExp(semanticSymbol, semanticSymbol->get_type());
-  ASSERT_not_null(reference);
-  requireFreshNfiExpressionSourceState(reference,
-                                       "buildFortranFunctionRefExp_nfi");
-  reference->set_fortran_source_visible_symbol(sourceVisibleSymbol);
-  reference->set_fortran_source_visible_binding_kind(kind);
-  return reference;
 }
 
 SgTemplateFunctionRefExp *
@@ -14787,7 +13607,7 @@ SageBuilder::buildLabelStatement(const SgName &name, SgStatement *stmt,
   ROSE_ASSERT(labelstmt);
   setOneSourcePositionForTransformation(labelstmt);
 
-  if (!SageInterface::is_Fortran_language() && scope)
+  if (scope)
     fixLabelStatement(labelstmt, scope);
   // we don't want to set parent here yet
   // delay it until append_statement() or alike
@@ -14814,26 +13634,10 @@ SgIfStmt *SageBuilder::buildIfStmt(SgStatement *conditional,
                                    SgStatement *false_body) {
   ROSE_ASSERT(conditional);
   ROSE_ASSERT(true_body);
-  const bool fortran = SageInterface::is_Fortran_language();
-  if (fortran) {
-    if (!isSgBasicBlock(true_body))
-      true_body = buildBasicBlock(true_body);
-    if (false_body != nullptr && !isSgBasicBlock(false_body) &&
-        !isSgIfStmt(false_body))
-      false_body = buildBasicBlock(false_body);
-  }
   SgIfStmt *ifstmt = new SgIfStmt(conditional, true_body, false_body);
   ROSE_ASSERT(ifstmt);
 
-  if (SageInterface::is_language_case_insensitive())
-    ifstmt->setCaseInsensitive(true);
-
   setOneSourcePositionForTransformation(ifstmt);
-
-  if (fortran) {
-    ifstmt->set_use_then_keyword(true);
-    ifstmt->set_has_end_statement(true);
-  }
 
   return ifstmt;
 }
@@ -14843,72 +13647,8 @@ SgIfStmt *SageBuilder::buildIfStmt_nfi(SgStatement *conditional,
                                        SgStatement *false_body) {
   SgIfStmt *ifstmt = new SgIfStmt(conditional, true_body, false_body);
   ROSE_ASSERT(ifstmt);
-  if (SageInterface::is_language_case_insensitive())
-    ifstmt->setCaseInsensitive(true);
   setOneSourcePositionNull(ifstmt);
   return ifstmt;
-}
-
-SgFortranDo *SageBuilder::buildFortranDo(SgExpression *initialization,
-                                         SgExpression *bound,
-                                         SgExpression *increment,
-                                         SgBasicBlock *loopBody) {
-  if (initialization == nullptr)
-    initialization = buildNullExpression(
-        SgNullExpression::e_null_expression_syntactic_absence);
-  if (bound == nullptr)
-    bound = buildNullExpression(
-        SgNullExpression::e_null_expression_syntactic_absence);
-  if (increment == nullptr)
-    increment = buildNullExpression(
-        SgNullExpression::e_null_expression_syntactic_absence);
-  if (loopBody == nullptr)
-    loopBody = buildBasicBlock();
-
-  SgFortranDo *result =
-      new SgFortranDo(initialization, bound, increment, loopBody);
-  ASSERT_not_null(result);
-
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
-
-  setOneSourcePositionForTransformation(result);
-
-  return result;
-}
-
-SgFortranDo *SageBuilder::buildFortranDo_nfi(SgExpression *initialization,
-                                             SgExpression *bound,
-                                             SgExpression *increment,
-                                             SgBasicBlock *loopBody) {
-  if (initialization == nullptr) {
-    initialization = buildNullExpression_nfi(
-        SgNullExpression::e_null_expression_syntactic_absence);
-    initializeSemanticExpressionSourceProvenance(initialization);
-  }
-  if (bound == nullptr) {
-    bound = buildNullExpression_nfi(
-        SgNullExpression::e_null_expression_syntactic_absence);
-    initializeSemanticExpressionSourceProvenance(bound);
-  }
-  if (increment == nullptr) {
-    increment = buildNullExpression_nfi(
-        SgNullExpression::e_null_expression_syntactic_absence);
-    initializeSemanticExpressionSourceProvenance(increment);
-  }
-  if (loopBody == nullptr)
-    loopBody = buildBasicBlock_nfi();
-
-  SgFortranDo *result =
-      new SgFortranDo(initialization, bound, increment, loopBody);
-  ASSERT_not_null(result);
-
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
-
-  setOneSourcePositionNull(result);
-
-  return result;
 }
 
 SgForInitStatement *SageBuilder::buildForInitStatement() {
@@ -14974,8 +13714,6 @@ SgForStatement *SageBuilder::buildForStatement(SgStatement *initialize_stmt,
 
   SgForStatement *result =
       new SgForStatement(init_stmt, test, increment, loop_body);
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
   setOneSourcePositionForTransformation(result);
 
   if (isSgVariableDeclaration(initialize_stmt)) {
@@ -14995,8 +13733,6 @@ SgForStatement *SageBuilder::buildForStatement_nfi(SgStatement *initialize_stmt,
   SgForStatement *result =
       new SgForStatement(init_stmt, test, increment, loop_body);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   setOneSourcePositionNull(result);
   return result;
@@ -15042,8 +13778,6 @@ void SageBuilder::buildForStatement_nfi(SgForStatement *result,
   result->set_increment(increment);
   result->set_loop_body(loop_body);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   if (result->get_construction_physical_output_owner() == nullptr) {
     Sg_File_Info *file_info = result->get_file_info();
@@ -15100,8 +13834,6 @@ SgWhileStmt *SageBuilder::buildWhileStmt(SgStatement *condition,
   SgWhileStmt *result = new SgWhileStmt(condition, body);
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   setOneSourcePositionForTransformation(result);
 
@@ -15112,8 +13844,6 @@ SgWhileStmt *SageBuilder::buildWhileStmt_nfi(SgStatement *condition,
                                              SgStatement *body) {
   SgWhileStmt *result = new SgWhileStmt(condition, body);
   ROSE_ASSERT(result);
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
   setOneSourcePositionNull(result);
   return result;
 }
@@ -15157,20 +13887,6 @@ SgContinueStmt *SageBuilder::buildContinueStmt_nfi() {
   return result;
 }
 
-SgFortranContinueStmt *SageBuilder::buildFortranContinueStmt() {
-  SgFortranContinueStmt *result = new SgFortranContinueStmt();
-  ASSERT_not_null(result);
-  setOneSourcePositionForTransformation(result);
-  return result;
-}
-
-SgFortranContinueStmt *SageBuilder::buildFortranContinueStmt_nfi() {
-  SgFortranContinueStmt *result = new SgFortranContinueStmt();
-  ASSERT_not_null(result);
-  setOneSourcePositionNull(result);
-  return result;
-}
-
 SgDeleteExp *
 SageBuilder::buildDeleteExp(SgExpression *target, bool is_array,
                             bool need_global_specifier,
@@ -15192,17 +13908,6 @@ SgDeleteExp *SageBuilder::buildDeleteExp_nfi(
   return result;
 }
 
-SgActualArgumentExpression *
-SageBuilder::buildActualArgumentExpression_nfi(SgName arg_name,
-                                               SgExpression *arg) {
-  ROSE_ASSERT(arg != NULL);
-  SgActualArgumentExpression *result =
-      new SgActualArgumentExpression(arg_name, arg);
-  arg->set_parent(result);
-  setOneSourcePositionNull(result);
-  return result;
-}
-
 SgPragmaDeclaration *
 SageBuilder::buildPragmaDeclaration(const string &name,
                                     SgScopeStatement *scope) {
@@ -15214,8 +13919,7 @@ SageBuilder::buildPragmaDeclaration(const string &name,
 
   setOneSourcePositionForTransformation(pragma);
 
-  SgPragmaDeclaration *result = new SgPragmaDeclaration(
-      pragma, SgPragmaDeclaration::e_fortran_directive_none);
+  SgPragmaDeclaration *result = new SgPragmaDeclaration(pragma);
   ROSE_ASSERT(result);
   result->set_cxx_pragma_payload_kind(
       SgPragmaDeclaration::e_cxx_pragma_generated_semantic);
@@ -15237,13 +13941,6 @@ SageBuilder::buildPragmaDeclaration(const string &name,
 SgPragmaDeclaration *
 SageBuilder::buildPragmaDeclaration_nfi(const string &name,
                                         SgScopeStatement *scope) {
-  return buildPragmaDeclaration_nfi(
-      name, scope, SgPragmaDeclaration::e_fortran_directive_none);
-}
-
-SgPragmaDeclaration *SageBuilder::buildPragmaDeclaration_nfi(
-    const string &name, SgScopeStatement *scope,
-    SgPragmaDeclaration::fortran_directive_family_enum family) {
   if (scope == nullptr) {
     scope = SageBuilder::topScopeStack();
   }
@@ -15253,7 +13950,7 @@ SgPragmaDeclaration *SageBuilder::buildPragmaDeclaration_nfi(
   ASSERT_not_null(pragma);
   SageInterface::setOneSourcePositionNull(pragma);
 
-  SgPragmaDeclaration *result = new SgPragmaDeclaration(pragma, family);
+  SgPragmaDeclaration *result = new SgPragmaDeclaration(pragma);
   ASSERT_not_null(result);
   result->set_cxx_pragma_payload_kind(
       SgPragmaDeclaration::e_cxx_pragma_generated_semantic);
@@ -15336,8 +14033,6 @@ SageBuilder::buildBasicBlock(SgStatement *stmt1, SgStatement *stmt2,
   SgBasicBlock *result = new SgBasicBlock();
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   setOneSourcePositionForTransformation(result);
   auto appendDetachedStatement = [result](SgStatement *statement) {
@@ -15386,9 +14081,6 @@ SgBasicBlock *SageBuilder::buildBasicBlock_nfi() {
   SgBasicBlock *result = new SgBasicBlock();
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive()) {
-    result->setCaseInsensitive(true);
-  }
 
   setOneSourcePositionNull(result);
 
@@ -15422,17 +14114,9 @@ SgGotoStatement *SageBuilder::buildGotoStatement(SgLabelStatement *label) {
 SgGotoStatement *SageBuilder::buildGotoStatement(SgLabelSymbol *symbol) {
   SgGotoStatement *result = NULL;
   ROSE_ASSERT(symbol != NULL);
-  if (SageInterface::is_Fortran_language()) { // Fortran case
-    result = buildGotoStatement((SgLabelStatement *)NULL);
-    SgLabelRefExp *l_exp = buildLabelRefExp(symbol);
-    l_exp->set_parent(result);
-    result->set_label_expression(l_exp);
-  } else // C/C++ case
-  {
-    SgLabelStatement *l_stmt = isSgLabelStatement(symbol->get_declaration());
-    ROSE_ASSERT(l_stmt != NULL);
-    result = buildGotoStatement(l_stmt);
-  }
+  SgLabelStatement *l_stmt = isSgLabelStatement(symbol->get_declaration());
+  ROSE_ASSERT(l_stmt != NULL);
+  result = buildGotoStatement(l_stmt);
   ROSE_ASSERT(result);
   return result;
 }
@@ -15511,8 +14195,6 @@ SgSwitchStatement *SageBuilder::buildSwitchStatement(SgStatement *item_selector,
   SgSwitchStatement *result = new SgSwitchStatement(item_selector, body);
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   setOneSourcePositionForTransformation(result);
   return result;
@@ -15523,8 +14205,6 @@ SageBuilder::buildSwitchStatement_nfi(SgStatement *item_selector,
                                       SgStatement *body) {
   SgSwitchStatement *result = new SgSwitchStatement(item_selector, body);
   ROSE_ASSERT(result);
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
   setOneSourcePositionNull(result);
   return result;
 }
@@ -15759,20 +14439,11 @@ SgTypeOfType *SageBuilder::buildTypeOfType(SgExpression *base_expression,
   return result;
 }
 
-SgTypeBool *SageBuilder::buildBoolType(SgExpression *kind_expr) {
-  const bool hasKind = kind_expr != nullptr;
-  SgTypeBool *result = SgTypeBool::createType(kind_expr);
-  if (result == nullptr ||
-      (hasKind && (result->get_type_kind() == nullptr ||
-                   result->get_type_kind()->get_parent() != result))) {
-    std::cerr << "REX_AST_INVARIANT[primitive-type-builder]: BOOL KIND was not "
-                 "consumed by its canonical semantic type\n";
-    ROSE_ABORT();
-  }
+SgTypeBool *SageBuilder::buildBoolType() {
+  SgTypeBool *result = SgTypeBool::createType();
+  ROSE_ASSERT(result);
   return result;
 }
-
-SgTypeBool *SageBuilder::buildBoolType() { return buildBoolType(NULL); }
 
 SgTypeNullptr *SageBuilder::buildNullptrType() {
   SgTypeNullptr *result = SgTypeNullptr::createType();
@@ -15810,20 +14481,10 @@ SgTypeUnsignedLong *SageBuilder::buildUnsignedLongType() {
   return result;
 }
 
-SgTypeUnsignedInt *SageBuilder::buildUnsignedIntType(SgExpression *kind_expr) {
-  const bool hasKind = kind_expr != nullptr;
-  SgTypeUnsignedInt *result = SgTypeUnsignedInt::createType(kind_expr);
-  if (result == nullptr ||
-      (hasKind && (result->get_type_kind() == nullptr ||
-                   result->get_type_kind()->get_parent() != result))) {
-    std::cerr << "REX_AST_INVARIANT[primitive-type-builder]: UNSIGNED KIND was "
-                 "not consumed by its canonical semantic type\n";
-    ROSE_ABORT();
-  }
-  return result;
-}
 SgTypeUnsignedInt *SageBuilder::buildUnsignedIntType() {
-  return buildUnsignedIntType(NULL);
+  SgTypeUnsignedInt *result = SgTypeUnsignedInt::createType();
+  ROSE_ASSERT(result);
+  return result;
 }
 
 SgTypeSignedShort *SageBuilder::buildSignedShortType() {
@@ -15998,27 +14659,11 @@ SgTypeLong *SageBuilder::buildLongType() {
   return result;
 }
 
-SgTypeString *
-SageBuilder::buildStringType(SgExpression *stringLengthExpression) {
-  SgTypeString *result = SgTypeString::createType(stringLengthExpression);
-  ROSE_ASSERT(result != NULL);
+SgTypeInt *SageBuilder::buildIntType() {
+  SgTypeInt *result = SgTypeInt::createType();
+  ROSE_ASSERT(result);
   return result;
 }
-
-SgTypeInt *SageBuilder::buildIntType(SgExpression *kind_expr) {
-  const bool hasKind = kind_expr != nullptr;
-  SgTypeInt *result =
-      hasKind ? SgTypeInt::createType(0, kind_expr) : SgTypeInt::createType();
-  if (result == nullptr ||
-      (hasKind && (result->get_type_kind() == nullptr ||
-                   result->get_type_kind()->get_parent() != result))) {
-    std::cerr << "REX_AST_INVARIANT[primitive-type-builder]: INTEGER KIND was "
-                 "not consumed by its canonical semantic type\n";
-    ROSE_ABORT();
-  }
-  return result;
-}
-SgTypeInt *SageBuilder::buildIntType() { return buildIntType(NULL); }
 
 SgTypeDouble *SageBuilder::buildDoubleType() {
   SgTypeDouble *result = SgTypeDouble::createType();
@@ -16026,19 +14671,6 @@ SgTypeDouble *SageBuilder::buildDoubleType() {
   return result;
 }
 
-SgTypeFloat *SageBuilder::buildFloatType(SgExpression *kind_expr) {
-  const bool hasKind = kind_expr != nullptr;
-  SgTypeFloat *result =
-      hasKind ? SgTypeFloat::createType(kind_expr) : SgTypeFloat::createType();
-  if (result == nullptr ||
-      (hasKind && (result->get_type_kind() == nullptr ||
-                   result->get_type_kind()->get_parent() != result))) {
-    std::cerr << "REX_AST_INVARIANT[primitive-type-builder]: REAL KIND was not "
-                 "consumed by its canonical semantic type\n";
-    ROSE_ABORT();
-  }
-  return result;
-}
 SgTypeFloat *SageBuilder::buildFloatType() {
   SgTypeFloat *result = SgTypeFloat::createType();
   ROSE_ASSERT(result);
@@ -16077,22 +14709,6 @@ SgModifierType *SageBuilder::buildConstType(SgType *base_type /*=NULL*/) {
   SgTypeModifier modifier;
   modifier.get_constVolatileModifier().setConst();
   return buildModifierType(base_type, modifier);
-}
-
-SgModifierType *
-SageBuilder::buildFortranKindType(SgType *base_type,
-                                  SgExpression *kindExpression) {
-  ROSE_ASSERT(base_type != NULL);
-
-  SgModifierType *result = new SgModifierType(base_type);
-  ROSE_ASSERT(result != NULL);
-
-  result->set_type_kind(kindExpression);
-
-  SgModifierType *result2 =
-      SgModifierType::insertModifierTypeIntoTypeTable(result);
-
-  return result2;
 }
 
 //! Build a volatile type.
@@ -17036,9 +15652,6 @@ SageBuilder::buildClassDefinition(SgClassDeclaration *d,
 
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive()) {
-    result->setCaseInsensitive(true);
-  }
 
   setOneSourcePositionForTransformation(result);
 
@@ -17058,8 +15671,6 @@ SageBuilder::buildClassDefinition_nfi(SgClassDeclaration *d,
 
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   setOneSourcePositionNull(result);
   return result;
@@ -17438,339 +16049,6 @@ SgClassDeclaration *SageBuilder::buildAnonymousStructDeclaration(
     ROSE_ABORT();
   }
   return definingDeclaration;
-}
-
-//! Build a Fortran derived type declaration.
-SgDerivedTypeStatement *
-SageBuilder::buildDerivedTypeStatement(const declaration_ownership &ownership,
-                                       const SgName &name,
-                                       SgScopeStatement *scope) {
-  const declaration_ownership::kind ownershipKind = ownership.getKind();
-  if (scope == nullptr ||
-      (ownershipKind != declaration_ownership::kind::source_lexical &&
-       ownershipKind !=
-           declaration_ownership::kind::source_lexical_pending_exact_source)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-definition-ownership]: derived "
-            "type=%s scope=%p requires exact source-lexical ownership\n",
-            name.getString().c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-
-  SgClassDeclaration::class_types kind = SgClassDeclaration::e_struct;
-  SgSymbolTable *symbols = scope->get_symbol_table();
-  ASSERT_not_null(symbols);
-  SgDerivedTypeStatement *canonical = nullptr;
-  SgClassSymbol *symbol = symbols->find_class(name, nullptr);
-  if (symbol == nullptr) {
-    canonical = buildNondefiningDerivedTypeStatement(
-        declaration_ownership::semanticAuxiliary(), name, scope);
-    symbol = isSgClassSymbol(canonical->get_symbol_from_symbol_table());
-  } else {
-    canonical = isSgDerivedTypeStatement(symbol->get_declaration());
-  }
-
-  SgAuxiliaryDeclarationList *auxiliary =
-      canonical != nullptr
-          ? isSgAuxiliaryDeclarationList(canonical->get_parent())
-          : nullptr;
-  if (symbol == nullptr || canonical == nullptr ||
-      symbol->get_declaration() != canonical ||
-      canonical->get_scope() != scope || auxiliary == nullptr ||
-      auxiliary->get_parent() != scope ||
-      canonical->get_firstNondefiningDeclaration() != canonical ||
-      canonical->get_definition() != nullptr ||
-      canonical->get_type() == nullptr ||
-      canonical->get_type()->get_declaration() != canonical) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-canonical-forward]: derived "
-            "type=%s scope=%p has no exact typed semantic forward\n",
-            name.getString().c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-  if (canonical->get_definingDeclaration() != nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-definition-conflict]: derived "
-            "type=%s scope=%p canonical=%p already has defining=%p\n",
-            name.getString().c_str(), static_cast<void *>(scope),
-            static_cast<void *>(canonical),
-            static_cast<void *>(canonical->get_definingDeclaration()));
-    ROSE_ABORT();
-  }
-
-  SgDerivedTypeStatement *type_decl =
-      buildClassDeclarationStatement_nfi<SgDerivedTypeStatement>(
-          ownership, name, kind, scope, canonical);
-  const bool pendingExactSource =
-      ownershipKind ==
-      declaration_ownership::kind::source_lexical_pending_exact_source;
-  const bool exactStructuralState =
-      pendingExactSource
-          ? type_decl->get_parent() == nullptr &&
-                !scope->statementExistsInScope(type_decl) &&
-                countDirectScopeOwnershipEdges(scope, type_decl) == 0
-          : type_decl->get_parent() == scope &&
-                scope->statementExistsInScope(type_decl) &&
-                countDirectScopeOwnershipEdges(scope, type_decl) == 1;
-  if (type_decl == canonical || type_decl->get_scope() != scope ||
-      !exactStructuralState ||
-      type_decl->get_firstNondefiningDeclaration() != canonical ||
-      type_decl->get_definingDeclaration() != type_decl ||
-      canonical->get_definingDeclaration() != type_decl ||
-      type_decl->get_definition() == nullptr ||
-      type_decl->get_definition()->get_declaration() != type_decl ||
-      type_decl->get_type() != canonical->get_type()) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-definition-completion]: "
-            "derived type=%s scope=%p did not complete its canonical forward "
-            "with one exact pending or published lexical definition\n",
-            name.getString().c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-
-  return type_decl;
-}
-
-SgDerivedTypeStatement *SageBuilder::buildNondefiningDerivedTypeStatement(
-    const declaration_ownership &ownership, const SgName &name,
-    SgScopeStatement *scope) {
-  const std::string semanticName = name.getString();
-  const auto validSemanticTypeIdentity = [](const std::string &candidate) {
-    if (candidate.empty()) {
-      return false;
-    }
-    const auto isInitial = [](unsigned char value) {
-      return std::isalpha(value) != 0 || value == '_';
-    };
-    const auto isContinuation = [](unsigned char value) {
-      return std::isalnum(value) != 0 || value == '_';
-    };
-    return isInitial(static_cast<unsigned char>(candidate.front())) &&
-           std::all_of(candidate.begin() + 1, candidate.end(), [&](char value) {
-             return isContinuation(static_cast<unsigned char>(value));
-           });
-  };
-  if (scope == nullptr ||
-      ownership.getKind() != declaration_ownership::kind::semantic_auxiliary ||
-      !validSemanticTypeIdentity(semanticName)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-forward-ownership]: derived "
-            "type=%s scope=%p requires a valid semantic identity and exact "
-            "auxiliary ownership\n",
-            semanticName.c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-  SgSymbolTable *symbols = scope->get_symbol_table();
-  ASSERT_not_null(symbols);
-  if (symbols->find_any(name, nullptr, nullptr) != nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-forward-conflict]: derived "
-            "type=%s scope=%p already has an exact local symbol\n",
-            name.getString().c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-
-  SgDerivedTypeStatement *forward = new SgDerivedTypeStatement(
-      name, SgClassDeclaration::e_struct, nullptr, nullptr);
-  ROSE_ASSERT(forward != nullptr);
-  forward->set_scope(scope);
-  forward->set_firstNondefiningDeclaration(forward);
-  forward->set_definingDeclaration(nullptr);
-  forward->setForward();
-  initializeFreshDeclarationBuilderProvenance(
-      ownership, forward, "buildNondefiningDerivedTypeStatement");
-  publishNamedDeclarationOwnership(ownership, forward, scope);
-
-  SgClassType *type = SgClassType::createType(forward);
-  ROSE_ASSERT(type != nullptr);
-  SgClassSymbol *symbol = new SgClassSymbol(forward);
-  ROSE_ASSERT(symbol != nullptr);
-  scope->insert_symbol(name, symbol);
-
-  SgAuxiliaryDeclarationList *auxiliary =
-      isSgAuxiliaryDeclarationList(forward->get_parent());
-  if (auxiliary == nullptr || auxiliary->get_parent() != scope ||
-      forward->get_scope() != scope ||
-      forward->get_firstNondefiningDeclaration() != forward ||
-      forward->get_definingDeclaration() != nullptr ||
-      forward->get_definition() != nullptr || forward->get_type() != type ||
-      type->get_declaration() != forward ||
-      symbols->find_class(name, nullptr) != symbol ||
-      symbol->get_declaration() != forward ||
-      scope->statementExistsInScope(forward)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[derived-type-canonical-forward]: derived "
-            "type=%s scope=%p was not published as one exact typed semantic "
-            "forward\n",
-            name.getString().c_str(), static_cast<void *>(scope));
-    ROSE_ABORT();
-  }
-  return forward;
-}
-
-//! Build a Fortran module declaration.
-SgModuleStatement *
-SageBuilder::buildModuleStatement(const declaration_ownership &ownership,
-                                  const SgName &name, SgScopeStatement *scope) {
-  SgClassDeclaration::class_types kind = SgClassDeclaration::e_fortran_module;
-  SgModuleStatement *module_stmt =
-      buildClassDeclarationStatement_nfi<SgModuleStatement>(
-          ownership, name, kind, scope, nullptr);
-  return module_stmt;
-}
-
-//! Build a generic class declaration statement (SgClassDeclaration or
-//! subclass).
-template <class DeclClass>
-DeclClass *SageBuilder::buildClassDeclarationStatement_nfi(
-    const declaration_ownership &ownership, const SgName &name,
-    SgClassDeclaration::class_types kind, SgScopeStatement *scope,
-    SgClassDeclaration *nonDefiningDecl) {
-  if (scope == nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[class-statement-builder-scope]: name=%s has "
-            "no explicit semantic scope\n",
-            name.getString().c_str());
-    ROSE_ABORT();
-  }
-
-  SgClassDeclaration *nondefdecl = NULL;
-  SgClassSymbol *mysymbol = NULL;
-
-  SgScopeStatement *symbolScope =
-      canonicalBuilderSymbolScope(scope, "buildClassDeclarationStatement_nfi");
-  SgSymbolTable *symbols = symbolScope->get_symbol_table();
-  ASSERT_not_null(symbols);
-  if (nonDefiningDecl != nullptr) {
-    mysymbol = isSgClassSymbol(nonDefiningDecl->get_symbol_from_symbol_table());
-    if (mysymbol == nullptr || mysymbol->get_declaration() != nonDefiningDecl ||
-        mysymbol->get_parent() != symbols || !symbols->exists(mysymbol) ||
-        canonicalBuilderSymbolScope(nonDefiningDecl->get_scope(),
-                                    "class-statement-canonical-symbol") !=
-            symbolScope) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[class-statement-canonical-symbol]: "
-              "declaration=%p scope=%p has no exact class symbol\n",
-              static_cast<void *>(nonDefiningDecl), static_cast<void *>(scope));
-      ROSE_ABORT();
-    }
-  } else {
-    mysymbol = symbols->find_class(name, nullptr);
-  }
-
-  if (mysymbol != NULL) // set links for existing nondefining declaration
-  {
-    nondefdecl = dynamic_cast<DeclClass *>(mysymbol->get_declaration());
-    ROSE_ASSERT(nondefdecl != NULL);
-
-    ROSE_ASSERT(nondefdecl->get_definition() == NULL);
-    ROSE_ASSERT(nondefdecl == nondefdecl->get_firstNondefiningDeclaration());
-
-    ROSE_ASSERT(nondefdecl->get_type() != NULL);
-    ROSE_ASSERT(nondefdecl->get_type()->get_declaration() == nondefdecl);
-    ROSE_ASSERT(nondefdecl->get_parent() != NULL);
-
-    if (nondefdecl->get_definingDeclaration() != NULL) {
-      DeclClass *defining_classDeclaration =
-          dynamic_cast<DeclClass *>(nondefdecl->get_definingDeclaration());
-      ROSE_ASSERT(defining_classDeclaration != NULL);
-
-      return defining_classDeclaration;
-    }
-  } else // build a nondefining declaration since it does not exist
-  {
-    nondefdecl = new DeclClass(name, kind, NULL, NULL);
-    ROSE_ASSERT(nondefdecl != NULL);
-
-    // The first nondefining declaration has to be set before we generate the
-    // type.
-    nondefdecl->set_firstNondefiningDeclaration(nondefdecl);
-
-    ROSE_ASSERT(nondefdecl->get_file_info() == NULL);
-
-    nondefdecl->set_scope(scope);
-    initializeFreshDeclarationBuilderProvenance(
-        declaration_ownership::semanticAuxiliary(), nondefdecl,
-        "buildClassDeclarationStatement_nfi:canonical");
-    attachAuxiliaryDeclaration(scope, nondefdecl);
-
-    ROSE_ASSERT(nondefdecl->get_scope() != NULL);
-    ROSE_ASSERT(nondefdecl->get_type() == NULL);
-
-    SgClassType *class_type = SgClassType::createType(nondefdecl);
-    ROSE_ASSERT(class_type != NULL);
-    ROSE_ASSERT(nondefdecl->get_type()->get_declaration() == nondefdecl);
-    nondefdecl->setForward();
-
-    mysymbol = new SgClassSymbol(nondefdecl);
-    symbolScope->insert_symbol(name, mysymbol);
-    ROSE_ASSERT(nondefdecl->get_scope() == scope);
-  }
-
-  const bool semanticDefinition =
-      ownership.getKind() == declaration_ownership::kind::semantic_auxiliary ||
-      ownership.getKind() == declaration_ownership::kind::semantic_lexical ||
-      ownership.getKind() ==
-          declaration_ownership::kind::semantic_embedded_declarator_child;
-  const bool pendingSemanticDefinition =
-      ownership.getKind() ==
-      declaration_ownership::kind::semantic_auxiliary_pending_exact_source;
-  const bool pendingExactSourceDefinition =
-      ownership.getKind() ==
-      declaration_ownership::kind::source_lexical_pending_exact_source;
-  DeclClass *defdecl =
-      new DeclClass(name, kind, nondefdecl->get_type(), nullptr);
-  ROSE_ASSERT(defdecl != NULL);
-  ROSE_ASSERT(defdecl->get_type() == nondefdecl->get_type());
-  SgClassDefinition *classDef = semanticDefinition ||
-                                        pendingSemanticDefinition ||
-                                        pendingExactSourceDefinition
-                                    ? buildClassDefinition_nfi(defdecl)
-                                    : buildClassDefinition(defdecl);
-  if (semanticDefinition) {
-    markSemanticLocatedNode(classDef);
-  }
-
-  ROSE_ASSERT(defdecl->get_definition() == classDef);
-
-  nondefdecl->set_definingDeclaration(defdecl);
-
-  ROSE_ASSERT(nondefdecl->get_definingDeclaration() == defdecl);
-  ROSE_ASSERT(nondefdecl->get_firstNondefiningDeclaration() != defdecl);
-
-  initializeFreshDeclarationBuilderProvenance(
-      ownership, defdecl, "buildClassDeclarationStatement_nfi:definition");
-  defdecl->set_definingDeclaration(defdecl);
-
-  defdecl->set_firstNondefiningDeclaration(nondefdecl);
-
-  ROSE_ASSERT(defdecl->get_type() == nondefdecl->get_type());
-  ROSE_ASSERT(nondefdecl->get_firstNondefiningDeclaration() == nondefdecl);
-
-  nondefdecl->setForward();
-
-  defdecl->set_scope(scope);
-
-  ROSE_ASSERT(defdecl->get_parent() == NULL);
-
-  ROSE_ASSERT(defdecl->get_definingDeclaration() == defdecl);
-  ROSE_ASSERT(defdecl->get_firstNondefiningDeclaration() !=
-              defdecl->get_definingDeclaration());
-
-  SgClassDeclaration *temp_firstNondefiningDeclaration =
-      isSgClassDeclaration(defdecl->get_firstNondefiningDeclaration());
-  SgClassDeclaration *temp_definingDeclaration =
-      isSgClassDeclaration(defdecl->get_definingDeclaration());
-  ROSE_ASSERT(temp_firstNondefiningDeclaration != NULL);
-  ROSE_ASSERT(temp_definingDeclaration != NULL);
-
-  ROSE_ASSERT(temp_firstNondefiningDeclaration->get_name() ==
-              temp_definingDeclaration->get_name());
-  ROSE_ASSERT(temp_firstNondefiningDeclaration->get_type() ==
-              temp_definingDeclaration->get_type());
-
-  publishNamedDeclarationOwnership(ownership, defdecl, scope);
-  return defdecl;
 }
 
 SgNamespaceAliasDeclarationStatement *
@@ -18964,8 +17242,6 @@ buildTemplateClassDefinitionImpl(SgTemplateClassDeclaration *d,
   SgTemplateClassDefinition *result = new SgTemplateClassDefinition(d);
   ROSE_ASSERT(result);
 
-  if (SageInterface::is_language_case_insensitive())
-    result->setCaseInsensitive(true);
 
   if (publishesSource) {
     SageInterface::setOneSourcePositionForTransformation(result);
@@ -19661,8 +17937,7 @@ SgEnumDeclaration *SageBuilder::buildEnumDeclaration_nfi(
 SgBaseClass *SageBuilder::buildBaseClass(SgClassDeclaration *classDeclaration,
                                          SgType *sourceType,
                                          SgClassDefinition *classDefinition,
-                                         bool isVirtual, bool isDirect,
-                                         SgSymbol *fortranSourceSymbol) {
+                                         bool isVirtual, bool isDirect) {
   ROSE_ASSERT(classDeclaration != NULL);
   ROSE_ASSERT(sourceType != NULL);
   ROSE_ASSERT(classDefinition != NULL);
@@ -19671,7 +17946,9 @@ SgBaseClass *SageBuilder::buildBaseClass(SgClassDeclaration *classDeclaration,
   SgBaseClass *baseclass =
       new SgBaseClass(classDeclaration, sourceType, isDirect);
   ROSE_ASSERT(baseclass != NULL);
-  baseclass->set_fortran_source_derived_type_symbol(fortranSourceSymbol);
+  // A new inheritance edge changes the class hierarchy; advance the AST
+  // modification sequence so hierarchy-dependent caches observe it.
+  baseclass->markAsModified();
 
   if (isVirtual == true) {
     ROSE_ASSERT(baseclass->get_baseClassModifier() != NULL);
@@ -19728,62 +18005,7 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
   }
   const int originalFileId = sourceStart->get_physical_file_id();
   const std::string originalFileName = sourceStart->get_physical_filename();
-  std::optional<SgSourceFile::fortran_source_context> reboundFortranContext;
   std::string physicalOutputName = newFileName;
-  if (sourceFile->get_Fortran_only() || sourceFile->get_F77_only() ||
-      sourceFile->get_F90_only() || sourceFile->get_F95_only() ||
-      sourceFile->get_F2003_only()) {
-    try {
-      Rose::FortranSource::validate(sourceFile);
-      auto context = sourceFile->get_fortran_source_context();
-      if (context.root_occurrence != 0) {
-        ROSE_ASSERT(context.root_path == originalFileName);
-        if (newFileName.find('\0') != std::string::npos)
-          throw std::runtime_error("output filename contains NUL");
-        const auto absolute = std::filesystem::absolute(newFileName);
-        if (absolute.filename().empty())
-          throw std::runtime_error("output filename has no file component");
-        // The unparser creates absent output directories. Resolve only the
-        // parent so this identity names the requested destination entry;
-        // output commit validates that entry and rejects symlinks.
-        physicalOutputName =
-            (std::filesystem::weakly_canonical(absolute.parent_path()) /
-             absolute.filename())
-                .string();
-        if (!context.inclusions.empty() &&
-            std::filesystem::weakly_canonical(
-                std::filesystem::path(context.root_path).parent_path()) !=
-                std::filesystem::path(physicalOutputName).parent_path()) {
-          // Retaining raw include syntax in a new directory can resolve a
-          // different file. Publish the complete selected lexical snapshot,
-          // including CPP state, before taking the context to be rebound.
-          auto *global = sourceFile->get_globalScope();
-          ROSE_ASSERT(global != nullptr && global->get_parent() == sourceFile);
-          SgNode::SourceStateConstruction policyPublication;
-          Rose::FortranSource::prepareEdit(
-              sourceFile,
-              Rose::FortranSource::EditReason::source_file_relocation, {global},
-              {global});
-          Rose::FortranSource::validate(sourceFile);
-          context = sourceFile->get_fortran_source_context();
-          ROSE_ASSERT(
-              context.output_surface ==
-              SgSourceFile::fortran_output_surface::selected_translation_unit);
-        }
-        context.root_path = physicalOutputName;
-        reboundFortranContext.emplace(std::move(context));
-      }
-    } catch (const std::exception &error) {
-      fprintf(stderr,
-              "REX_SAGEBUILDER_INVARIANT[copied-fortran-source-context]: "
-              "source=%p output=%s: %s\n",
-              static_cast<void *>(sourceFile), newFileName.c_str(),
-              error.what());
-      ROSE_ABORT();
-    }
-  }
-  const unsigned rootOccurrence =
-      reboundFortranContext ? reboundFortranContext->root_occurrence : 0;
   SgIncludeFile *includeRoot = sourceFile->get_associated_include_file();
   if (includeRoot != nullptr) {
     ROSE_ASSERT(includeRoot->get_parent() == sourceFile &&
@@ -19820,31 +18042,14 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
 
     Traversal(const std::string &newFileName, int newFileId,
               const std::string &physicalOutputName, int newPhysicalFileId,
-              int originalFileId, unsigned rootOccurrence)
+              int originalFileId)
         : newFileName(newFileName), newFileId(newFileId),
           physicalOutputName(physicalOutputName),
-          newPhysicalFileId(newPhysicalFileId), originalFileId(originalFileId),
-          rootOccurrence(rootOccurrence) {}
-
-    bool ownsPrimaryPosition(const Sg_File_Info *position) const {
-      return position->get_physical_file_id() == originalFileId &&
-             (rootOccurrence == 0 ||
-              position->get_physical_file_occurrence_id() == 0 ||
-              position->get_physical_file_occurrence_id() == rootOccurrence);
+          newPhysicalFileId(newPhysicalFileId), originalFileId(originalFileId) {
     }
 
-    bool allowsCrossOccurrenceRange(const Sg_File_Info *start,
-                                    const Sg_File_Info *end) const {
-      // Full rooted ownership was validated before any position changed.
-      // Composite Fortran ranges retain two independent physical endpoints.
-      return rootOccurrence != 0 &&
-             start->get_physical_file_occurrence_id() != 0 &&
-             end->get_physical_file_occurrence_id() != 0 &&
-             start->get_physical_file_occurrence_id() !=
-                 end->get_physical_file_occurrence_id() &&
-             start->get_source_sequence_number() != 0 &&
-             start->get_source_sequence_number() <=
-                 end->get_source_sequence_number();
+    bool ownsPrimaryPosition(const Sg_File_Info *position) const {
+      return position->get_physical_file_id() == originalFileId;
     }
 
     void visit(SgNode *node) {
@@ -19871,8 +18076,7 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
         const bool semanticEnd =
             renameEnd && SageInterface::hasExactSemanticFrontendSourcePosition(
                              locatedNode, end);
-        if (renameStart != renameEnd &&
-            !allowsCrossOccurrenceRange(start, end)) {
+        if (renameStart != renameEnd) {
           fprintf(stderr,
                   "REX_SAGEBUILDER_INVARIANT[file-specification-range]: "
                   "node=%p/%s crosses the renamed physical boundary=%d\n",
@@ -19967,17 +18171,7 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
                 ROSE_ABORT();
               }
             }
-            // Source-owned Fortran records can intentionally be attached to
-            // a different occurrence in selected output. Their source and
-            // logical placement are proved by the complete context before
-            // and after this transfer, not by matching attachment filenames.
-            const bool exactFortranSource =
-                rootOccurrence != 0 &&
-                record->getFortranSourceRole() !=
-                    PreprocessingInfo::FortranSourceRole::none &&
-                recordInfo->get_source_sequence_number() != 0;
-            if (!exactFortranSource &&
-                record->getOutputPlacement() !=
+            if (record->getOutputPlacement() !=
                     PreprocessingInfo::source_position &&
                 (recordInfo->get_physical_file_id() !=
                      start->get_physical_file_id() ||
@@ -20011,8 +18205,7 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
           }
           const bool renameStart = ownsPrimaryPosition(start);
           const bool renameEnd = ownsPrimaryPosition(end);
-          if (renameStart != renameEnd &&
-              !allowsCrossOccurrenceRange(start, end)) {
+          if (renameStart != renameEnd) {
             fprintf(stderr,
                     "REX_SAGEBUILDER_INVARIANT[copied-source-initialized-"
                     "name]: node=%p crosses the parsed primary-file boundary\n",
@@ -20045,8 +18238,7 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
             }
             const bool renameStart = ownsPrimaryPosition(start);
             const bool renameEnd = ownsPrimaryPosition(end);
-            if (renameStart != renameEnd &&
-                !allowsCrossOccurrenceRange(start, end)) {
+            if (renameStart != renameEnd) {
               fprintf(stderr,
                       "REX_SAGEBUILDER_INVARIANT[copied-source-pragma]: "
                       "pragma=%p crosses the parsed primary-file boundary\n",
@@ -20183,10 +18375,9 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
     const std::string &physicalOutputName;
     int newPhysicalFileId;
     int originalFileId;
-    unsigned rootOccurrence;
   };
   Traversal traversal(newFileName, newFileId, physicalOutputName,
-                      newPhysicalFileId, originalFileId, rootOccurrence);
+                      newPhysicalFileId, originalFileId);
   traversal.traverse(sourceFile, preorder);
   for (SgToken *token : sourceFile->get_token_list()) {
     ROSE_ASSERT(token != nullptr && token->get_parent() == sourceFile);
@@ -20215,15 +18406,6 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
       }
       if (hadPrimaryAlias) {
         aliases.insert(newPhysicalFileId);
-        if (rootOccurrence != 0 &&
-            std::any_of(
-                primary.mapped()->getList().begin(),
-                primary.mapped()->getList().end(),
-                [&](const PreprocessingInfo *record) {
-                  return record->get_file_info()->get_physical_file_id() ==
-                         originalFileId;
-                }))
-          aliases.insert(originalFileId);
       }
       ROSE_ASSERT(streams.insert(std::move(primary)).inserted);
     }
@@ -20247,20 +18429,6 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
             "did not commit exact output=%s/%d\n",
             static_cast<void *>(sourceFile), newFileName.c_str(), newFileId);
     ROSE_ABORT();
-  }
-  if (reboundFortranContext) {
-    SgNode::SourceStateConstruction contextPublication;
-    sourceFile->set_fortran_source_context(std::move(*reboundFortranContext));
-    try {
-      Rose::FortranSource::validate(sourceFile);
-    } catch (const std::runtime_error &error) {
-      fprintf(stderr,
-              "REX_SAGEBUILDER_INVARIANT[copied-fortran-source-context]: "
-              "source=%p output=%s: %s\n",
-              static_cast<void *>(sourceFile), physicalOutputName.c_str(),
-              error.what());
-      ROSE_ABORT();
-    }
   }
 }
 
@@ -20397,7 +18565,6 @@ SageBuilder::buildGeneratedSourceFile(const std::string &outputFileName,
   const bool supportedSourceSuffix =
       CommandlineProcessing::isCFileNameSuffix(outputSuffix) ||
       CommandlineProcessing::isCppFileNameSuffix(outputSuffix) ||
-      CommandlineProcessing::isFortranFileNameSuffix(outputSuffix) ||
       CommandlineProcessing::isCudaFileNameSuffix(outputSuffix) ||
       CommandlineProcessing::isOpenCLFileNameSuffix(outputSuffix) ||
       CommandlineProcessing::isAssemblerFileNameSuffix(outputSuffix);
@@ -20554,21 +18721,18 @@ SgSourceFile *SageBuilder::buildSourceFile(const std::string &inputFileName,
   // the unparser will query.
   rebindCopiedSourceFilePhysicalIdentity(sourceFile, outputFileName);
 
-  // Both supported frontends attach comments during AST construction. Whether
-  // the resulting AST contains a comment is not evidence of completion: an
-  // empty translation unit and a comment-free unit have the same ownership
-  // contract. Clang still needs a raw token stream for the generated filename;
-  // that collection must not reattach directives to the AST.
+  // The frontend attaches comments during AST construction. Whether the
+  // resulting AST contains a comment is not evidence of completion: an empty
+  // translation unit and a comment-free unit have the same ownership contract.
+  // Clang still needs a raw token stream for the generated filename; that
+  // collection must not reattach directives to the AST.
   ROSE_ASSERT(!sourceFile->get_processedToIncludeCppDirectivesAndComments());
   const bool usingClang =
       sourceFile->get_C_only() || sourceFile->get_Cxx_only() ||
       sourceFile->get_Cuda_only() || sourceFile->get_OpenCL_only();
-  const bool usingFlang = sourceFile->get_Fortran_only();
-  if (usingClang && !usingFlang) {
+  if (usingClang) {
     attachPreprocessingInfo(sourceFile, outputFileName,
                             /*attach_to_ast=*/false);
-  } else if (usingFlang && !usingClang) {
-    sourceFile->set_processedToIncludeCppDirectivesAndComments(true);
   } else {
     fprintf(stderr,
             "REX_SAGEBUILDER_INVARIANT[source-file-preprocessing-owner]: "
@@ -20628,20 +18792,6 @@ PreprocessingInfo *SageBuilder::buildCpreprocessorDefineDeclaration(
   SageInterface::publishGeneratedPreprocessingInfo(result, target);
   target->addToAttachedPreprocessingInfo(result, position);
   return result;
-}
-
-SgEquivalenceStatement *
-SageBuilder::buildEquivalenceStatement(SgExpression *exp1, SgExpression *exp2) {
-  ROSE_ASSERT(exp1 != NULL);
-  ROSE_ASSERT(exp2 != NULL);
-
-  SgExprListExp *tuple = buildExprListExp(exp1, exp2);
-  SgExprListExp *setList = buildExprListExp(tuple);
-  SgEquivalenceStatement *equivalenceStatement =
-      new SgEquivalenceStatement(setList);
-  equivalenceStatement->set_firstNondefiningDeclaration(equivalenceStatement);
-  setOneSourcePositionForTransformation(equivalenceStatement);
-  return equivalenceStatement;
 }
 
 namespace {
@@ -21238,9 +19388,7 @@ SageBuilder::findAssociatedSymbolInTargetAST(SgNode *snippet_declaration,
   case V_SgMemberFunctionDeclaration:
   case V_SgFunctionDeclaration:
   case V_SgTemplateInstantiationFunctionDecl:
-  case V_SgTemplateInstantiationMemberFunctionDecl:
-  case V_SgProcedureHeaderStatement:
-  case V_SgProgramHeaderStatement: {
+  case V_SgTemplateInstantiationMemberFunctionDecl: {
     SgFunctionDeclaration *snippet_functionDeclaration =
         isSgFunctionDeclaration(snippet_declaration);
     ROSE_ASSERT(snippet_functionDeclaration != NULL);
@@ -21928,20 +20076,11 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
       break;
     case V_SgModifierType: {
       SgModifierType *sourceModifier = isSgModifierType(*wrapper);
-      if (sourceModifier->get_type_kind() != NULL) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[copy-fixup-type-modifier]: source=%p has "
-                "an owned KIND expression that cannot be shared across "
-                "translation units\n",
-                static_cast<void *>(sourceModifier));
-        ROSE_ABORT();
-      }
       SgModifierType *canonical =
           buildModifierType(targetType, sourceModifier->get_typeModifier());
       if (canonical == NULL || canonical->get_base_type() != targetType ||
           !(canonical->get_typeModifier() ==
-            sourceModifier->get_typeModifier()) ||
-          canonical->get_type_kind() != NULL) {
+            sourceModifier->get_typeModifier())) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[copy-fixup-type-modifier]: source=%p "
                 "target=%p did not preserve the exact modifier and base type\n",
@@ -21955,12 +20094,10 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     case V_SgArrayType: {
       SgArrayType *sourceArray = isSgArrayType(*wrapper);
       SgExpression *sourceIndex = sourceArray->get_index();
-      SgExprListExp *sourceDimensions = sourceArray->get_dim_info();
-      if (sourceDimensions != NULL ||
-          (sourceIndex != NULL && sourceIndex->get_parent() != sourceArray)) {
+      if (sourceIndex != NULL && sourceIndex->get_parent() != sourceArray) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[copy-fixup-array-type]: source=%p has "
-                "unsupported dimensions or an unowned index expression\n",
+                "an unowned index expression\n",
                 static_cast<void *>(sourceArray));
         ROSE_ABORT();
       }
@@ -22003,26 +20140,17 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
         ROSE_ABORT();
       }
       SgArrayType *targetArray = buildArrayType(targetType, targetIndex);
-      targetArray->set_rank(sourceArray->get_rank());
       targetArray->set_number_of_elements(
           sourceArray->get_number_of_elements());
-      targetArray->set_isCoArray(sourceArray->get_isCoArray());
       targetArray->set_is_variable_length_array(
           sourceArray->get_is_variable_length_array());
-      targetArray->set_fortran_source_syntax(
-          sourceArray->get_fortran_source_syntax());
       if (targetArray->get_base_type() != targetType ||
           targetArray->get_index() != targetIndex ||
           (targetIndex != NULL && targetIndex->get_parent() != targetArray) ||
-          targetArray->get_dim_info() != NULL ||
-          targetArray->get_rank() != sourceArray->get_rank() ||
           targetArray->get_number_of_elements() !=
               sourceArray->get_number_of_elements() ||
-          targetArray->get_isCoArray() != sourceArray->get_isCoArray() ||
           targetArray->get_is_variable_length_array() !=
-              sourceArray->get_is_variable_length_array() ||
-          targetArray->get_fortran_source_syntax() !=
-              sourceArray->get_fortran_source_syntax()) {
+              sourceArray->get_is_variable_length_array()) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[copy-fixup-array-type]: source=%p "
                 "target=%p did not preserve one exact array wrapper\n",
@@ -23949,20 +22077,12 @@ SgType *instantiateNonrealTypes(SgType *type,
     if (instantiatedBase == modifier->get_base_type()) {
       return modifier;
     }
-    if (modifier->get_type_kind() != nullptr) {
-      fprintf(stderr,
-              "REX_TEMPLATE_INVARIANT[modifier-type-instantiation]: "
-              "modifier=%p combines a dependent base with a KIND expression\n",
-              static_cast<void *>(modifier));
-      ROSE_ABORT();
-    }
 
     SgModifierType *canonical = SageBuilder::buildModifierType(
         instantiatedBase, modifier->get_typeModifier());
     if (canonical == nullptr ||
         canonical->get_base_type() != instantiatedBase ||
-        !(canonical->get_typeModifier() == modifier->get_typeModifier()) ||
-        canonical->get_type_kind() != nullptr) {
+        !(canonical->get_typeModifier() == modifier->get_typeModifier())) {
       fprintf(stderr,
               "REX_TEMPLATE_INVARIANT[modifier-type-instantiation]: "
               "modifier=%p did not produce one exact canonical wrapper\n",

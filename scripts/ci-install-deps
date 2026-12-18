@@ -45,7 +45,6 @@ case "$mode" in
       cmake \
       clang-"${llvm_version}" \
       curl \
-      flang-"${llvm_version}" \
       flex \
       g++ \
       gdb \
@@ -55,7 +54,6 @@ case "$mode" in
       libantlr4-runtime-dev \
       libclang-"${llvm_version}"-dev \
       libclang-cpp"${llvm_version}"-dev \
-      libflang-"${llvm_version}"-dev \
       libhpdf-dev \
       libomp-"${llvm_version}"-dev \
       llvm-"${llvm_version}" \
@@ -78,7 +76,6 @@ case "$mode" in
       lld-"${llvm_version}" \
       libantlr4-runtime-dev \
       libclang-"${llvm_version}"-dev \
-      libflang-"${llvm_version}"-dev \
       libhpdf-dev \
       libomp-"${llvm_version}"-dev \
       llvm-"${llvm_version}" \

@@ -3,7 +3,6 @@
 #include "nameQualificationSupport.h"
 #include "unparseQualificationSession.h"
 
-#include "FortranLineWrapSupport.h"
 #include "unparser.h"
 #include "utility_functions.h"
 
@@ -626,7 +625,7 @@ bool isExactlyImplicitControlFlowStructuralNode(SgStatement *statement,
   if (!exactTypedEdge ||
       std::count(ownerSuccessors.begin(), ownerSuccessors.end(), block) != 1 ||
       payload == nullptr || payload->get_parent() != block ||
-      !exactBlockSuccessors || block->get_is_fortran_block_construct()) {
+      !exactBlockSuccessors) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[%s]: implicit control-flow scope=%p has no "
             "exact typed owner and sole statement edge\n",
@@ -771,16 +770,6 @@ static void prepareUnparseOutputFilename(SgFile *file) {
           Rose::StringUtility::stripFileSuffixFromFileName(outputFilename) +
           ".cu";
     }
-    break;
-  case SgFile::e_Fortran_language:
-    if (file->get_sourceFileNameWithoutPath().empty()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[output-name]: Fortran file=%s has no "
-              "source basename\n",
-              file->getFileName().c_str());
-      ROSE_ABORT();
-    }
-    outputFilename = "rose_" + file->get_sourceFileNameWithoutPath();
     break;
   case SgFile::e_last_language:
   default:
@@ -1914,23 +1903,18 @@ Unparser::Unparser(ostream *nos, string fname, Unparser_Opt nopt,
                    NameQualificationContext *nameQualifications,
                    const TokenUnparseFrontierContext *tokenFrontiers)
     : u_type(nullptr), u_name(nullptr), u_debug(nullptr), u_sage(nullptr),
-      u_exprStmt(nullptr), u_fortran_type(nullptr),
-      u_fortran_locatedNode(nullptr), opt(nopt), cur_index(0),
+      u_exprStmt(nullptr), opt(nopt), cur_index(0),
       prevdir_was_cppDeclaration(false), currentFile(nullptr), cur(nos, h),
       delegate(r), nameQualifications(nameQualifications != nullptr
                                           ? nameQualifications
                                           : &ownedNameQualifications),
       preprocessingInfoRewrites(rewrites),
-      tokenUnparseFrontiers(tokenFrontiers),
-      fortranDirectiveKind(FortranDirectiveKind::none) {
+      tokenUnparseFrontiers(tokenFrontiers) {
   u_type = new Unparse_Type(this);
   u_name = new Unparser_Nameq(this, *this->nameQualifications);
   u_debug = new Unparse_Debug(this);
   u_sage = new Unparse_MOD_SAGE(this);
   u_exprStmt = new Unparse_ExprStmt(this, fname);
-
-  u_fortran_type = new UnparseFortran_type(this);
-  u_fortran_locatedNode = new FortranCodeGeneration_locatedNode(this, fname);
 
   ASSERT_not_null(nos);
 
@@ -2045,560 +2029,17 @@ void Unparser::requireExactStatementChild(SgNode *parent,
   }
 }
 
-Unparser::FortranDirectiveKind Unparser::getFortranDirectiveKind() const {
-  return fortranDirectiveKind;
-}
-
-Unparser::FortranDirectiveContextGuard::FortranDirectiveContextGuard(
-    Unparser *unparser, FortranDirectiveKind kind, bool exactTokenBoundaries,
-    const std::string &compilerSentinel)
-    : unparser_(unparser), kind_(kind), exact_(exactTokenBoundaries) {
-  ASSERT_not_null(unparser_);
-  if (kind_ == FortranDirectiveKind::none) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: cannot enter "
-            "an empty directive context\n");
-    ROSE_ABORT();
-  }
-  if (unparser_->currentFile == nullptr ||
-      !unparser_->currentFile->get_Fortran_only()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: directive "
-            "context requires an exact Fortran source file\n");
-    ROSE_ABORT();
-  }
-
-  previous_ = unparser_->getFortranDirectiveKind();
-  previousExact_ = unparser_->exactFortranDirectiveTokens;
-  previousCompilerPrefix_ =
-      unparser_->fortranCompilerDirectiveContinuationPrefix;
-  if ((kind_ == FortranDirectiveKind::compiler) != !compilerSentinel.empty()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: compiler "
-            "context has no exact registered sentinel\n");
-    ROSE_ABORT();
-  }
-  if (!compilerSentinel.empty())
-    compilerPrefix_ = "!" + compilerSentinel + "&";
-  if (previous_ != FortranDirectiveKind::none && previous_ != kind_) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: conflicting "
-            "nested directive kinds\n");
-    ROSE_ABORT();
-  }
-  unparser_->setFortranDirectiveKind(kind_);
-  unparser_->exactFortranDirectiveTokens = exact_;
-  unparser_->fortranCompilerDirectiveContinuationPrefix = compilerPrefix_;
-  active_ = true;
-}
-
-Unparser::FortranDirectiveContextGuard::~FortranDirectiveContextGuard() {
-  if (!active_) {
-    return;
-  }
-  if (unparser_->getFortranDirectiveKind() != kind_ ||
-      unparser_->exactFortranDirectiveTokens != exact_ ||
-      unparser_->fortranCompilerDirectiveContinuationPrefix !=
-          compilerPrefix_) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: directive "
-            "context changed before its emission completed\n");
-    ROSE_ABORT();
-  }
-  unparser_->setFortranDirectiveKind(previous_);
-  unparser_->exactFortranDirectiveTokens = previousExact_;
-  unparser_->fortranCompilerDirectiveContinuationPrefix =
-      previousCompilerPrefix_;
-}
-
-void Unparser::setFortranDirectiveKind(FortranDirectiveKind kind) {
-  switch (kind) {
-  case FortranDirectiveKind::none:
-  case FortranDirectiveKind::openmp:
-  case FortranDirectiveKind::openacc:
-  case FortranDirectiveKind::openmp_extension:
-  case FortranDirectiveKind::cuda:
-  case FortranDirectiveKind::compiler:
-    fortranDirectiveKind = kind;
-    return;
-  }
-
-  fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-directive-context]: invalid "
-                  "directive kind\n");
-  ROSE_ABORT();
-}
-
-void Unparser::requireFortranDirectiveKind(FortranDirectiveKind kind) const {
-  if (currentFile == nullptr || !currentFile->get_Fortran_only() ||
-      kind == FortranDirectiveKind::none || fortranDirectiveKind != kind) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: directive "
-            "emission has no matching semantic context\n");
-    ROSE_ABORT();
-  }
-}
-
-const char *
-Unparser::fortranDirectiveContinuationPrefix(bool fixedFormat) const {
-  switch (fortranDirectiveKind) {
-  case FortranDirectiveKind::none:
-    return nullptr;
-  case FortranDirectiveKind::openmp:
-    return fixedFormat || exactFortranDirectiveTokens ? "!$omp&" : "!$omp& ";
-  case FortranDirectiveKind::openacc:
-    return fixedFormat || exactFortranDirectiveTokens ? "!$acc&" : "!$acc& ";
-  case FortranDirectiveKind::openmp_extension:
-    return fixedFormat || exactFortranDirectiveTokens ? "!$ompx&" : "!$ompx& ";
-  case FortranDirectiveKind::cuda:
-    return fixedFormat || exactFortranDirectiveTokens ? "!$cuf&" : "!$cuf& ";
-  case FortranDirectiveKind::compiler:
-    ROSE_ASSERT(!fortranCompilerDirectiveContinuationPrefix.empty());
-    return fortranCompilerDirectiveContinuationPrefix.c_str();
-  }
-
-  fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-directive-context]: invalid "
-                  "directive kind\n");
-  ROSE_ABORT();
-}
-
-Unparser::FortranLineWrapLayout Unparser::fortranLineWrapLayout() const {
-  if (currentFile == nullptr || !currentFile->get_Fortran_only()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: requested layout "
-            "outside Fortran file emission\n");
-    ROSE_ABORT();
-  }
-  const std::optional<int> configuredColumns = cur.get_linewrap();
-  if (!configuredColumns.has_value()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: requested layout "
-            "while wrapping is disabled\n");
-    ROSE_ABORT();
-  }
-
-  FortranLineWrapLayout layout;
-  switch (currentFile->get_outputFormat()) {
-  case SgFile::e_fixed_form_output_format:
-    layout.fixedFormat = true;
-    layout.physicalColumns =
-        std::min(*configuredColumns, MAX_F90_LINE_LEN_FIXED);
-    layout.textColumns = layout.physicalColumns;
-    break;
-  case SgFile::e_free_form_output_format:
-    layout.fixedFormat = false;
-    layout.physicalColumns =
-        std::min(*configuredColumns, MAX_F90_LINE_LEN_FREE);
-    layout.textColumns = layout.physicalColumns - 1;
-    break;
-  default:
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: output format is "
-            "neither fixed nor free form\n");
-    ROSE_ABORT();
-  }
-
-  if (layout.physicalColumns <= 0 || layout.textColumns <= 0) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: configured width "
-            "cannot hold Fortran source text\n");
-    ROSE_ABORT();
-  }
-  return layout;
-}
-
-void Unparser::emitFortranRawText(const std::string &text) {
-  cur.emit_raw_text(text);
-}
-
-void Unparser::emitFortranText(const std::string &text) {
-  if (currentFile == nullptr || !currentFile->get_Fortran_only()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-text-context]: emission requires "
-            "an active Fortran source file\n");
-    ROSE_ABORT();
-  }
-  if (text.empty()) {
-    return;
-  }
-  if (cur.get_compact_output()) {
-    cur << text;
-    return;
-  }
-  if (!cur.get_linewrap().has_value()) {
-    emitFortranRawText(text);
-    return;
-  }
-
-  const size_t newline = text.find('\n');
-  if (newline != std::string::npos) {
-    std::string line = text.substr(0, newline);
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-    emitFortranText(line);
-    cur.insert_newline(1);
-    emitFortranText(text.substr(newline + 1));
-    return;
-  }
-  if (text.find('\r') != std::string::npos) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: carriage return is "
-            "not followed by a newline\n");
-    ROSE_ABORT();
-  }
-
-  const FortranLineWrapLayout layout = fortranLineWrapLayout();
-  const int usedColumns = cur.current_col();
-  if (usedColumns < 0 || usedColumns > layout.textColumns) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: current output column "
-            "is outside the configured text width\n");
-    ROSE_ABORT();
-  }
-  const int availableColumns = layout.textColumns - usedColumns;
-  if (text.size() <= static_cast<size_t>(availableColumns)) {
-    emitFortranRawText(text);
-    return;
-  }
-
-  const char *directivePrefix =
-      fortranDirectiveContinuationPrefix(layout.fixedFormat);
-  const size_t prefixSize =
-      directivePrefix != nullptr
-          ? std::char_traits<char>::length(directivePrefix)
-      : layout.fixedFormat ? 6
-                           : 1;
-  if (prefixSize + text.size() > static_cast<size_t>(layout.textColumns)) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-line-wrap]: indivisible %zu-byte "
-            "token cannot fit after a %zu-byte continuation prefix in %d "
-            "text columns\n",
-            text.size(), prefixSize, layout.textColumns);
-    ROSE_ABORT();
-  }
-
-  if (layout.fixedFormat) {
-    if (usedColumns == 0 && text.front() != ' ') {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-line-wrap]: fixed-format "
-                      "column-one text exceeds the configured width\n");
-      ROSE_ABORT();
-    }
-    cur.insert_newline(1);
-    emitFortranRawText(directivePrefix != nullptr ? directivePrefix : "     &");
-  } else {
-    emitFortranRawText("&");
-    cur.insert_newline(1);
-    emitFortranRawText(directivePrefix != nullptr ? directivePrefix : "&");
-  }
-  emitFortranRawText(text);
-}
-
-void Unparser::emitFortranComment(const std::string &text) {
-  if (currentFile == nullptr || !currentFile->get_Fortran_only() ||
-      text.empty()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: comment emission "
-            "requires nonempty text and an active Fortran file\n");
-    ROSE_ABORT();
-  }
-  if (fortranDirectiveKind != FortranDirectiveKind::none) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: ordinary comment "
-            "emission occurred inside a directive context\n");
-    ROSE_ABORT();
-  }
-
-  bool fixedFormat = false;
-  switch (currentFile->get_outputFormat()) {
-  case SgFile::e_fixed_form_output_format:
-    fixedFormat = true;
-    break;
-  case SgFile::e_free_form_output_format:
-    break;
-  default:
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: output format is "
-            "neither fixed nor free form\n");
-    ROSE_ABORT();
-  }
-
-  size_t lineStart = 0;
-  while (lineStart < text.size()) {
-    const size_t newline = text.find('\n', lineStart);
-    const bool hasNewline = newline != std::string::npos;
-    size_t lineEnd = hasNewline ? newline : text.size();
-    if (hasNewline && lineEnd > lineStart && text[lineEnd - 1] == '\r') {
-      --lineEnd;
-    }
-    const std::string line = text.substr(lineStart, lineEnd - lineStart);
-    if (line.find('\r') != std::string::npos) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: carriage return "
-              "is not followed by a newline\n");
-      ROSE_ABORT();
-    }
-
-    if (!line.empty()) {
-      const bool isComment =
-          fixedFormat
-              ? Rose::FortranLineWrapSupport::isFixedFormatCommentLine(line)
-              : Rose::FortranLineWrapSupport::isCommentLine(line);
-      if (!isComment) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: preprocessing "
-                "record is not a Fortran comment\n");
-        ROSE_ABORT();
-      }
-
-      if (fixedFormat && cur.current_col() != 0) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: fixed-format "
-                "comment does not begin in column one\n");
-        ROSE_ABORT();
-      }
-
-      if (!cur.get_linewrap().has_value()) {
-        emitFortranRawText(line);
-      } else {
-        const FortranLineWrapLayout layout = fortranLineWrapLayout();
-        const int usedColumns = cur.current_col();
-        const std::vector<std::string> wrappedLines =
-            fixedFormat ? Rose::FortranLineWrapSupport::wrapFixedFormatComment(
-                              line, usedColumns, layout.textColumns)
-                        : Rose::FortranLineWrapSupport::wrapFreeFormatComment(
-                              line, usedColumns, layout.textColumns);
-        for (size_t i = 0; i < wrappedLines.size(); ++i) {
-          if (i != 0) {
-            cur.insert_newline(1);
-          }
-          emitFortranRawText(wrappedLines[i]);
-        }
-      }
-    }
-
-    if (!hasNewline) {
-      break;
-    }
-    cur.insert_newline(1);
-    lineStart = newline + 1;
-  }
-}
-
-void Unparser::emitFortranCharacterLiteral(const std::string &value,
-                                           char delimiter) {
-  if (currentFile == nullptr || !currentFile->get_Fortran_only()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-string-context]: emission requires "
-            "an active Fortran source file\n");
-    ROSE_ABORT();
-  }
-  if (delimiter != '\'' && delimiter != '"') {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-string-delimiter]: character "
-            "literal has no exact apostrophe or quotation-mark delimiter\n");
-    ROSE_ABORT();
-  }
-
-  // SgStringVal stores the decoded character payload.  Fortran represents the
-  // active delimiter inside that payload by doubling it; emitting the decoded
-  // value directly produces malformed source such as 'isn't'.
-  std::string literal;
-  literal.reserve(value.size() + 2);
-  literal.push_back(delimiter);
-  for (char character : value) {
-    literal.push_back(character);
-    if (character == delimiter) {
-      literal.push_back(character);
-    }
-  }
-  literal.push_back(delimiter);
-
-  emitFortranQuotedLiteralSource(literal, delimiter);
-}
-
-void Unparser::emitFortranQuotedLiteralSource(const std::string &literal,
-                                              char delimiter) {
-
-  const std::vector<size_t> lexicalBoundaries =
-      Rose::FortranLineWrapSupport::stringLiteralLexicalBoundaries(literal,
-                                                                   delimiter);
-  auto isSafeBoundary = [&](size_t boundary) {
-    return std::binary_search(lexicalBoundaries.begin(),
-                              lexicalBoundaries.end(), boundary);
-  };
-
-  if (cur.get_compact_output()) {
-    cur.emit_literal(literal);
-    return;
-  }
-
-  if (!cur.get_linewrap().has_value()) {
-    emitFortranRawText(literal);
-    return;
-  }
-
-  const FortranLineWrapLayout layout = fortranLineWrapLayout();
-  int usedColumns = cur.current_col();
-  if (usedColumns < 0 || usedColumns > layout.textColumns) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-string-wrap]: current output "
-            "column is outside the configured text width\n");
-    ROSE_ABORT();
-  }
-
-  size_t offset = 0;
-  while (offset < literal.size()) {
-    const size_t capacity =
-        static_cast<size_t>(layout.textColumns - usedColumns);
-    const size_t furthest = std::min(literal.size(), offset + capacity);
-    size_t boundary = furthest;
-    while (boundary > offset && !isSafeBoundary(boundary)) {
-      --boundary;
-    }
-
-    if (boundary == literal.size()) {
-      emitFortranRawText(literal.substr(offset));
-      return;
-    }
-    if (boundary > offset) {
-      emitFortranRawText(literal.substr(offset, boundary - offset));
-      offset = boundary;
-    } else if (usedColumns == 0) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-string-wrap]: configured width "
-              "cannot hold the next string-literal lexical unit\n");
-      ROSE_ABORT();
-    }
-
-    if (offset == 0 && exactFortranDirectiveTokens) {
-      // The quoted token has not started. Join the preceding lexical token
-      // (including a kind prefix) without a character-literal continuation.
-      const char *prefix =
-          fortranDirectiveContinuationPrefix(layout.fixedFormat);
-      ROSE_ASSERT(prefix != nullptr);
-      if (!layout.fixedFormat)
-        emitFortranRawText("&");
-      cur.insert_newline(1);
-      emitFortranRawText(prefix);
-      usedColumns = cur.current_col();
-      if (usedColumns < 0 || usedColumns >= layout.textColumns) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[fortran-string-wrap]: continuation "
-                "prefix leaves no room for the quoted token\n");
-        ROSE_ABORT();
-      }
-      continue;
-    }
-
-    const char *directivePrefix =
-        fortranDirectiveContinuationPrefix(layout.fixedFormat);
-    if (layout.fixedFormat) {
-      cur.insert_newline(1);
-      emitFortranRawText(directivePrefix != nullptr ? directivePrefix
-                                                    : "     &");
-    } else {
-      emitFortranRawText("&");
-      cur.insert_newline(1);
-      if (directivePrefix != nullptr) {
-        emitFortranRawText(directivePrefix);
-      }
-      emitFortranRawText("&");
-    }
-
-    usedColumns = cur.current_col();
-    if (usedColumns < 0 || usedColumns >= layout.textColumns) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-string-wrap]: continuation "
-              "prefix leaves no room for string text\n");
-      ROSE_ABORT();
-    }
-    size_t nextBoundary = offset + 1;
-    while (nextBoundary <= literal.size() && !isSafeBoundary(nextBoundary)) {
-      ++nextBoundary;
-    }
-    if (nextBoundary > literal.size() ||
-        nextBoundary - offset >
-            static_cast<size_t>(layout.textColumns - usedColumns)) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-string-wrap]: continuation "
-              "line cannot hold the next string-literal lexical unit\n");
-      ROSE_ABORT();
-    }
-  }
-}
-
-void Unparser::emitFortranSelectedDirective(const SgPragmaDeclaration *pragma) {
-  Rose::FortranSource::validateSelectedPragma(pragma);
-  const auto text = pragma->get_fortran_selected_output_text();
-  if (!text.has_value()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-selected-pragma]: source pragma "
-            "has no authoritative selected output spelling\n");
-    ROSE_ABORT();
-  }
-  if (text->empty())
-    return;
-  FortranDirectiveKind kind;
-  const auto family = pragma->get_fortran_directive_family();
-  switch (family) {
-  case SgPragmaDeclaration::e_fortran_directive_openmp:
-    kind = FortranDirectiveKind::openmp;
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_ompx:
-    kind = FortranDirectiveKind::openmp_extension;
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_openacc:
-    kind = FortranDirectiveKind::openacc;
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_cuda:
-    kind = FortranDirectiveKind::cuda;
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_compiler:
-    kind = FortranDirectiveKind::compiler;
-    break;
-  default:
-    fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-selected-pragma]: selected "
-                    "directive has no exact sentinel family\n");
-    ROSE_ABORT();
-  }
-  FortranDirectiveContextGuard context(
-      this, kind, true, pragma->get_fortran_compiler_directive_sentinel());
-  if (!cur.line_is_empty())
-    cur.insert_newline(1);
-  if (family != SgPragmaDeclaration::e_fortran_directive_compiler)
-    emitFortranText("!$");
-  for (const auto &token : pragma->get_fortran_selected_output_tokens()) {
-    if (token.quoted_literal_offset.has_value()) {
-      const auto offset = *token.quoted_literal_offset;
-      emitFortranText(token.spelling.substr(0, offset));
-      emitFortranQuotedLiteralSource(token.spelling.substr(offset),
-                                     token.spelling[offset]);
-    } else {
-      emitFortranText(token.spelling);
-    }
-  }
-  cur.insert_newline(1);
-}
-
 //-----------------------------------------------------------------------------------
 //  Unparser::~Unparser
 //
 //  Destructor
 //-----------------------------------------------------------------------------------
 Unparser::~Unparser() {
-  if (fortranDirectiveKind != FortranDirectiveKind::none) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-directive-context]: unparser was "
-            "destroyed inside a directive context\n");
-    ROSE_ABORT();
-  }
   delete u_type;
   delete u_name;
   delete u_debug;
   delete u_sage;
   delete u_exprStmt;
-  delete u_fortran_type;
-  delete u_fortran_locatedNode;
 }
 
 UnparseFormat &Unparser::get_output_stream() { return cur; }
@@ -2761,38 +2202,9 @@ void Unparser::computeNameQualification(
   }
 }
 
-const Rose::FortranSource::Context &
-Unparser::fortranSourceContext(const SgSourceFile *file) {
-  auto found = fortranSourceContexts.find(file);
-  if (found == fortranSourceContexts.end()) {
-    try {
-      found = fortranSourceContexts
-                  .emplace(file,
-                           std::make_unique<Rose::FortranSource::Context>(file))
-                  .first;
-    } catch (const std::runtime_error &error) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-source-context]: %s\n",
-              error.what());
-      ROSE_ABORT();
-    }
-  }
-  return *found->second;
-}
-
 void Unparser::unparseFile(SgSourceFile *file, SgUnparse_Info &info,
                            SgScopeStatement *unparseScope) {
   ASSERT_not_null(file);
-  if (file->get_Fortran_only() || file->get_F77_only() ||
-      file->get_F90_only() || file->get_F95_only() || file->get_F2003_only()) {
-    try {
-      Rose::FortranSource::validate(file);
-    } catch (const std::runtime_error &error) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[fortran-source-context]: %s\n",
-              error.what());
-      ROSE_ABORT();
-    }
-    static_cast<void>(fortranSourceContext(file));
-  }
   info.set_previousStatementUnparsedFromTokenStream(false);
 
   SgSourceFile *sourceFile = info.get_current_source_file();
@@ -2830,12 +2242,6 @@ void Unparser::unparseFile(SgSourceFile *file, SgUnparse_Info &info,
   // What kind of language are we unparsing.  These are more robust tests
   // for multiple files of multiple languages than using SageInterface.  This
   // is also how the language-dependent parser is called.
-  bool isFortranFile = false;
-  if (((file->get_Fortran_only() == true) &&
-       (file->get_outputLanguage() == SgFile::e_default_language)) ||
-      (file->get_outputLanguage() == SgFile::e_Fortran_language)) {
-    isFortranFile = true;
-  }
   bool isCfile = false;
   if (((file->get_C_only() == true) &&
        (file->get_outputLanguage() == SgFile::e_default_language)) ||
@@ -2849,7 +2255,7 @@ void Unparser::unparseFile(SgSourceFile *file, SgUnparse_Info &info,
     isCxxFile = true;
   }
   // Can only be parsing to one language!
-  ROSE_ASSERT(((int)isFortranFile + (int)isCfile + (int)isCxxFile) <= 1);
+  ROSE_ASSERT(((int)isCfile + (int)isCxxFile) <= 1);
 
   // DQ (6/30/2013): Added support to time the unparsing of the file (name
   // qualification will be nested in this time).
@@ -2880,9 +2286,8 @@ void Unparser::unparseFile(SgSourceFile *file, SgUnparse_Info &info,
   SgScopeStatement *globalScope = file->get_globalScope();
   ASSERT_not_null(globalScope);
 
-  // Make sure that both the C/C++ and Fortran unparsers are present!
+  // Make sure that the C/C++ unparser is present!
   ASSERT_not_null(u_exprStmt);
-  ASSERT_not_null(u_fortran_locatedNode);
 
   ROSE_ASSERT(file->get_outputLanguage() != SgFile::e_error_language);
 
@@ -2938,12 +2343,6 @@ void Unparser::unparseFile(SgSourceFile *file, SgUnparse_Info &info,
     break;
   }
 
-  case SgFile::e_Fortran_language: {
-    TimingPerformance timer("Source code generation from AST (Fortran):");
-
-    u_fortran_locatedNode->unparseStatement(globalScope, info);
-    break;
-  }
   case SgFile::e_last_language: {
     printf("Error: SgFile::e_last_language detected in unparser \n");
     ROSE_ABORT();
@@ -3583,8 +2982,7 @@ StringUnparseInvocationContext resolveStringUnparseInvocationContext(
   const SgFile::languageOption_enum sourceLanguage =
       resolvedSourceFile->get_outputLanguage();
   if (sourceLanguage != SgFile::e_C_language &&
-      sourceLanguage != SgFile::e_Cxx_language &&
-      sourceLanguage != SgFile::e_Fortran_language) {
+      sourceLanguage != SgFile::e_Cxx_language) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[unparse-to-string-context]: source "
             "file=%s has non-explicit output language=%s\n",
@@ -4297,13 +3695,8 @@ string globalUnparseToString_OpenMPSafe(
   case StringUnparseCategory::statement: {
     const SgStatement *statement = isSgStatement(astNode);
     ASSERT_not_null(statement);
-    if (inheritedAttributeInfo.get_language() == SgFile::e_Fortran_language) {
-      ASSERT_not_null(roseUnparser.u_fortran_locatedNode);
-      roseUnparser.u_fortran_locatedNode->unparseStatement(
-          const_cast<SgStatement *>(statement), inheritedAttributeInfo);
-    } else if (inheritedAttributeInfo.get_language() == SgFile::e_C_language ||
-               inheritedAttributeInfo.get_language() ==
-                   SgFile::e_Cxx_language) {
+    if (inheritedAttributeInfo.get_language() == SgFile::e_C_language ||
+        inheritedAttributeInfo.get_language() == SgFile::e_Cxx_language) {
       if (SgGlobal *globalScope =
               isSgGlobal(const_cast<SgStatement *>(statement))) {
         ASSERT_not_null(globalScope->get_parent());
@@ -4334,13 +3727,8 @@ string globalUnparseToString_OpenMPSafe(
   case StringUnparseCategory::expression: {
     const SgExpression *expression = isSgExpression(astNode);
     ASSERT_not_null(expression);
-    if (inheritedAttributeInfo.get_language() == SgFile::e_Fortran_language) {
-      ASSERT_not_null(roseUnparser.u_fortran_locatedNode);
-      roseUnparser.u_fortran_locatedNode->unparseExpression(
-          const_cast<SgExpression *>(expression), inheritedAttributeInfo);
-    } else if (inheritedAttributeInfo.get_language() == SgFile::e_C_language ||
-               inheritedAttributeInfo.get_language() ==
-                   SgFile::e_Cxx_language) {
+    if (inheritedAttributeInfo.get_language() == SgFile::e_C_language ||
+        inheritedAttributeInfo.get_language() == SgFile::e_Cxx_language) {
       ASSERT_not_null(roseUnparser.u_exprStmt);
       roseUnparser.u_exprStmt->unparseExpression(
           const_cast<SgExpression *>(expression), inheritedAttributeInfo);

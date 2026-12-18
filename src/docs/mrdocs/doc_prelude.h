@@ -19,8 +19,6 @@
 
 #include "docs/mrdocs/modules/cxx_code_generator.h"
 
-#include "docs/mrdocs/modules/fortran_code_generator.h"
-
 #include "docs/mrdocs/modules/frontend.h"
 
 #include "docs/mrdocs/modules/frontend_sage_interface.h"

@@ -2,7 +2,6 @@
 
 #include "sage3basic.h"
 
-#include "FortranIntegerSelector.h"
 #include <limits>
 
 using namespace std;
@@ -47,15 +46,7 @@ requireTargetScalarLayout(SgType *&type, const SgNode *context) {
   default:
     break;
   }
-  int kind = 0;
-  if (auto *selector = type->get_type_kind()) {
-    const auto value = Detail::fortranIntegerSelectorValue(selector);
-    ROSE_ASSERT(value && !value->isNegative() && value->words()[1] == 0 &&
-                value->words()[0] > 0 &&
-                value->words()[0] <= std::numeric_limits<int>::max());
-    kind = static_cast<int>(value->words()[0]);
-  }
-  const auto found = abi.scalars.find({variant, kind});
+  const auto found = abi.scalars.find({variant, 0});
   ROSE_ASSERT(found != abi.scalars.end());
   ROSE_ASSERT(found->second.size_bits > 0);
   return found->second;

@@ -453,16 +453,9 @@ static bool isImplicitMemberFunctionCall(const SgFunctionCallExp *call) {
     return false;
 
   // Overloaded operator syntax such as `cout << value` can lower to a
-  // member-function call wrapped by a user-defined operator node. These calls
-  // already have an explicit receiver and must not be rewritten as implicit
-  // `this` uses.
+  // member-function call. These calls already have an explicit receiver and
+  // must not be rewritten as implicit `this` uses.
   if (call->get_uses_operator_syntax()) {
-    return false;
-  }
-
-  SgNode *call_parent = call->get_parent();
-  if (isSgUserDefinedBinaryOp(call_parent) != NULL ||
-      isSgUserDefinedUnaryOp(call_parent) != NULL) {
     return false;
   }
 
@@ -644,11 +637,6 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
     cout << "Entering " << __PRETTY_FUNCTION__ << endl;
 #endif
   if (b == nullptr) {
-    return b;
-  }
-  SgFile *file = getEnclosingFileNode(b);
-  SgSourceFile *source = isSgSourceFile(file);
-  if (source != nullptr && source->get_Fortran_only()) {
     return b;
   }
   // Find all 'this' expressions.

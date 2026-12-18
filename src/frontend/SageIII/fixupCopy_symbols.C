@@ -1066,11 +1066,9 @@ void SgDeclarationStatement::fixupCopy_symbols(SgNode *copy,
   fixupExactCopiedOwnedDeclarationScopeSymbols(this, copiedDeclaration, help);
   fixupExactCopiedTemplateParameterSymbols(this, copiedDeclaration, help);
 
-  if (isSgInterfaceStatement(this) != nullptr ||
-      isSgStatementFunctionStatement(this) != nullptr ||
-      isSgNonrealDecl(this) != nullptr) {
+  if (isSgNonrealDecl(this) != nullptr) {
     fixupExactCopiedOwnedSuccessorSymbols(this, copiedDeclaration, help,
-                                          "fortran-procedure-owner");
+                                          "nonreal-declaration");
   }
 
   // Call the base class fixupCopy member function (this will setup the parent)

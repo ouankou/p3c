@@ -1,5 +1,0 @@
-! XOMP function prototypes used by Fortran OpenMP lowering.
-! Keep each declaration as a single valid Fortran statement so this include
-! can be consumed by both fixed-form (.f) and free-form (.f90) sources.
-      external xomp_task
-      external XOMP_taskwait

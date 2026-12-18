@@ -498,16 +498,8 @@ AstNodePtr LoopTreeLoopNode ::CodeGen(const AstNodePtr &c) const {
       auto newStep = info.GetStep().CodeGen(fa);
       ASSERT_require(fa.ReplaceAst(lower, newLower));
       ASSERT_require(fa.ReplaceAst(upper, newUpper));
-      if (step != AST_NULL) {
-        ASSERT_require(fa.ReplaceAst(step, newStep));
-      } else {
-        auto *loop = isSgFortranDo(result.get_ptr());
-        ASSERT_not_null(loop);
-        auto *increment = isSgExpression(newStep.get_ptr());
-        ASSERT_not_null(increment);
-        loop->set_increment(increment);
-        increment->set_parent(loop);
-      }
+      ASSERT_require(step != AST_NULL);
+      ASSERT_require(fa.ReplaceAst(step, newStep));
     } else {
       ASSERT_require(info.GetBound().lb.IsNIL() && info.GetBound().ub.IsNIL() &&
                      info.GetStep().IsNIL());
@@ -518,19 +510,10 @@ AstNodePtr LoopTreeLoopNode ::CodeGen(const AstNodePtr &c) const {
       loop->set_loop_body(newBody);
     } else if (auto *loop = isSgWhileStmt(result.get_ptr())) {
       loop->set_body(newBody);
-    } else if (auto *loop = isSgDoWhileStmt(result.get_ptr())) {
-      loop->set_body(newBody);
     } else {
-      auto *fortranLoop = isSgFortranDo(result.get_ptr());
-      ASSERT_not_null(fortranLoop);
-      auto *block = isSgBasicBlock(newBody);
-      if (block == nullptr) {
-        block = SageBuilder::buildBasicBlock();
-        block->append_statement(newBody);
-        newBody->set_parent(block);
-        newBody = block;
-      }
-      fortranLoop->set_body(block);
+      auto *doWhile = isSgDoWhileStmt(result.get_ptr());
+      ASSERT_not_null(doWhile);
+      doWhile->set_body(newBody);
     }
     newBody->set_parent(result.get_ptr());
   } else {

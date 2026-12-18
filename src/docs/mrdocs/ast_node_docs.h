@@ -6,10 +6,6 @@
 // Doc-only forward declarations for AST node classes and related types.
 // These comments are attached to the classes for MrDocs.
 
-// Flang's public builder interface mentions ENTRY statements before the
-// generated Sage declarations are included by its implementation unit.
-class SgEntryStatement;
-
 /** @brief Class for traversing the AST.
  *
  */
@@ -936,11 +932,10 @@ class SgDeclarationModifier;
  *
  * #### `SgDeclarationStatement::p_linkage`
  *
- * This string stores the value "C", "C++", or "fortran" to define the external
+ * This string stores the value "C" or "C++" to define the external
  * linkage for generating linkable names.
  * The only values that make sense here are "C", "C++" is the assumed default
- * and requires a NULL pointer value.  And the use of "fortran" would be backend
- * specific (may be rejected by some backend vendor compilers).
+ * and requires a NULL pointer value.
  *
  * #### `SgDeclarationStatement::p_declarationModifier`
  *
@@ -981,7 +976,7 @@ class SgDeclarationModifier;
  * - Internal: Not sure that we need or want this mechanism (or this
  * implementation of it). Not that the mechanism that we have is better and
  * based on the scanning for extern "X" in the source code directly (where "X"
- * is either "C", "C++", or "fortran".
+ * is either "C" or "C++".
  *
  * #### `SgDeclarationStatement::p_skipElaborateType`
  *
@@ -1373,8 +1368,7 @@ class SgExprStatement;
  * - Todo: Consider placing the VARARGS expression nodes into a common base
  * class derived from SgExpression.
  * Expression types and declaration references are published by the language
- * frontend. Flang semantic analysis resolves array references and procedure
- * calls before constructing their distinct expression nodes.
+ * frontend.
  * - See also:
  * Example of using a SgExpression object
  *
@@ -1446,28 +1440,6 @@ class SgExprStatement;
  * - Param `lvalue`: - sets value of internal p_lvalue flag (true if the current
  * is to be a left hand side value (lvalue)).
  * - Return: Returns void.
- *
- * #### `SgExpression::isDefinable (void) const`
- *
- * For Fortran.  When called from a node of any other language, behavior is
- * undefined (see SageInterface::is_Fortran_language). Returns a bool value
- * which is true if the current expression is "almost definable". "Almost
- * definable" here means as defined by the Fortran standard (2.5.5), with the
- * caveat that allocatable variables are always called an lvalue. The Fortran
- * standard dictates that an allocatable variable which has not been allocated
- * is not definable. In the general case, it cannot be statically determined
- * whether an allocatable variable has been allocated or not. Note: constants in
- * Fortran are not lvalues, while in C and C++ lvalues may be const.
- * - Return: Returns true if the current expression is almost definable.
- *
- * #### `SgExpression::isUsedAsDefinable (void) const`
- *
- * For Fortran.  When called from a node of any other language, behavior is
- * undefined (see SageInterface::is_Fortran_language). Returns a bool value
- * which is true if the current expression is used as a definable value.  That
- * is, it is definable (assigned to).
- * - Return: Returns true if the current expression is used as a definable
- * value.
  *
  * #### `SgExpression::isLValue (void) const`
  *
@@ -2354,82 +2326,6 @@ class SgGotoStatement;
  *
  * Access function for p_false_body.
  * - Param `false_body`: SgStatement pointer
- * - Return: Returns void.
- *
- * #### `SgIfStmt::set_else_numeric_label(SgLabelRefExp* label)`
- *
- * Access function for p_else_numeric_label (Fortran only).
- * - Param `lable`: used for end of if statement (Fortran only).
- * - Return: Returns void.
- *
- * #### `SgIfStmt::get_else_numeric_label()`
- *
- * Access function for p_else_numeric_label (Fortran only).
- * - Param `lable`: used for end of if statement (Fortran only).
- * - Return: Returns SgLabelRefExp pointer.
- *
- * #### `SgIfStmt::set_end_numeric_label(SgLabelRefExp* label)`
- *
- * Access function for p_end_numeric_label (Fortran only).
- * - Param `lable`: used for end of if statement (Fortran only).
- * - Return: Returns void.
- *
- * #### `SgIfStmt::get_end_numeric_label()`
- *
- * Access function for p_end_numeric_label (Fortran only).
- * - Param `lable`: used for end of if statement (Fortran only).
- * - Return: Returns SgLabelRefExp pointer.
- *
- * #### `SgIfStmt::set_string_label(std::string label)`
- *
- * Access function for p_string_label (Fortran only; string required to addess
- * generality of Fortran numeric and named labels).
- * - Param `label`: used for Fortran only.
- * - Return: Returns void.
- *
- * #### `SgIfStmt::get_string_label()`
- *
- * Access function for p_string_label (Fortran only; string required to addess
- * generality of Fortran numeric and named labels).
- * - Return: Returns std::string.
- *
- * #### `SgIfStmt::get_has_end_statement()`
- *
- * Fortran specific function to indicate if the Fortran "if" statement has an
- * "end" construct (C/C++ useage always returns false).
- * - Return: Returns bool.
- *
- * #### `SgIfStmt::set_has_end_statement(bool value)`
- *
- * Fortran specific function to indicate if the Fortran "if" statement has an
- * "end" construct (C/C++ useage always returns false).
- * - Param `value`: to use in setting associated (Fortran specific) data member.
- * - Return: Returns void.
- *
- * #### `SgIfStmt::get_use_then_keyword()`
- *
- * Fortran specific function to indicate if the Fortran "if" statement uses the
- * "then" construct (C/C++ useage always returns false).
- * - Return: Returns bool.
- *
- * #### `SgIfStmt::set_use_then_keyword(bool value)`
- *
- * Fortran specific function to indicate if the Fortran "if" statement uses the
- * "then" construct (C/C++ useage always returns false).
- * - Param `value`: to use in setting associated (Fortran specific) data member.
- * - Return: Returns void.
- *
- * #### `SgIfStmt::get_is_else_if_statement()`
- *
- * Fortran-specific function to indicate "else if" form of "if"
- * construct (C/C++ useage always returns false).
- * - Return: Returns bool.
- *
- * #### `SgIfStmt::set_is_else_if_statement(bool value)`
- *
- * Fortran-specific function to indicate "else if" form of "if"
- * construct (C/C++ useage always returns false).
- * - Param `value`: to use in setting associated (Fortran specific) data member.
  * - Return: Returns void.
  */
 class SgIfStmt;
@@ -3412,12 +3308,6 @@ class SgNode;
  */
 class SgOptions;
 
-/** @brief This class represents a Fortran pointer assignment. It is not
- *
- * some weird compound assignment operator like C's +=.
- */
-class SgPointerAssignOp;
-
 /** @brief A pragma declaration containing an SgPragma node.
  *
  * - See also:
@@ -3708,15 +3598,6 @@ class SgSizeOfOp;
  * There are no uses of this IR node anywhere.  All statements
  * are derived from this SgStatement class.
  * - Internal: This is a base class for all statements.
- * - Todo: Fortran support for modifiers can be used as statement (must be added
- * to IR): see section 5.2, 5.3 in Fortran 2003 standard. Note that type
- * modifiers can be used as statements.
- * - Todo: Fortran support requires statements in section 6.3.
- * - Todo: Fortran support requires for case statement ranges (gnu extension for
- * C, but standard in Fortran).
- * - Todo: Fortran support requires statements in section 8.1.4, 8.1.5.
- * - Todo: Fortran support requires statements in section 15 (modifiers for
- * ISO_C_BINDING).
  * - See also:
  * Example of using a SgStatement object
  *
@@ -4657,14 +4538,6 @@ class SgTypeDefault;
  *
  */
 class SgTypeImaginary;
-
-/** @brief This class represents a string type used for SgStringVal IR node.
- *
- * - See also:
- * Example of using a SgTypeString object
- *
- */
-class SgTypeString;
 
 /** @brief This class represents the notion of a typedef declaration.
  *

@@ -34,23 +34,6 @@ HEADER_DECLARATION_END
 
 HEADER_LABEL_SYMBOL_START
 
-      //! Type of label used (fortran only)
-          enum label_type_enum
-             {
-               e_unknown_label_type      = 0,
-               e_non_numeric_label_type  = 1,
-               e_start_label_type        = 2,
-               e_else_label_type         = 3,
-               e_end_label_type          = 4,
-            // DQ (2/1/2011): Added support for Fortran specific alternative return labels.
-               e_alternative_return_type = 5,
-               e_last_label_type         = 6
-             };
-
-          SgLabelSymbol ( SgInitializedName* initializedName );
-          SgLabelSymbol ( SgStatement* statement, int numericValue,
-                          label_type_enum labelType );
-
       //! Labels are scoped by their exact label-namespace symbol table, not
       //! by the labeled statement's lexical scope.
           SgScopeStatement* get_scope() const override;
@@ -77,120 +60,21 @@ HEADER_ALIAS_SYMBOL_START
           SgScopeStatement* get_scope() const override;
 HEADER_ALIAS_SYMBOL_END
 
-HEADER_RENAME_SYMBOL_START
-          void post_construction_initialization() override;
-          SgSymbol* get_original_symbol() const;
-          void set_original_symbol(SgSymbol* original_symbol);
-
-      //! A renamed symbol is semantically visible in the exact symbol table
-      //! that owns the rename, not in the original declaration's scope.
-          SgScopeStatement* get_scope() const override;
-
-HEADER_RENAME_SYMBOL_END
-
 HEADER_NAMESPACE_SYMBOL_START
           void post_construction_initialization() override;
 HEADER_NAMESPACE_SYMBOL_END
-
-HEADER_NAMELIST_SYMBOL_START
-SgName get_name() const override;
-SgType *get_type() const override;
-SgNode *get_symbol_basis() const override;
-SgScopeStatement *get_scope() const override;
-const SgNameGroupPtrList &get_declarations() const { return p_declarations; }
-void append_declaration(SgNameGroup *group);
-void post_construction_initialization() override;
-static SgNamelistSymbol *resolve(SgSymbol *symbol);
-HEADER_NAMELIST_SYMBOL_END
-
-SOURCE_NAMELIST_SYMBOL_START
-void SgNamelistSymbol::post_construction_initialization() {
-  ROSE_ASSERT(!p_declarations.empty());
-  std::set<SgNameGroup *> seen;
-  for (auto *group : p_declarations) {
-    ROSE_ASSERT(group != nullptr && seen.insert(group).second);
-  }
-  get_scope();
-}
-
-SgScopeStatement *SgNamelistSymbol::get_scope() const {
-  ROSE_ASSERT(!p_declarations.empty());
-  auto *owner = isSgNamelistStatement(p_declarations.front()->get_parent());
-  ROSE_ASSERT(owner != nullptr && owner->get_scope() != nullptr);
-  auto *scope = owner->get_scope();
-  ROSE_ASSERT(scope->get_symbol_table() != nullptr);
-  auto *entries = scope->get_symbol_table()->get_table();
-  ROSE_ASSERT(entries != nullptr);
-  const SgName name(p_declarations.front()->get_group_name());
-  for (auto *group : p_declarations) {
-    group->validate_group();
-    auto *declaration = isSgNamelistStatement(group->get_parent());
-    ROSE_ASSERT(declaration != nullptr && declaration->get_scope() == scope);
-    ROSE_ASSERT(entries->key_eq()(name, SgName(group->get_group_name())));
-  }
-  return scope;
-}
-
-SgName SgNamelistSymbol::get_name() const {
-  ROSE_ASSERT(!p_declarations.empty());
-  return SgName(p_declarations.front()->get_group_name());
-}
-
-SgNode *SgNamelistSymbol::get_symbol_basis() const {
-  ROSE_ASSERT(!p_declarations.empty());
-  return p_declarations.front();
-}
-
-void SgNamelistSymbol::append_declaration(SgNameGroup *group) {
-  ROSE_ASSERT(group != nullptr);
-  group->validate_group();
-  auto *owner = isSgNamelistStatement(group->get_parent());
-  auto *scope = get_scope();
-  ROSE_ASSERT(owner != nullptr && owner->get_scope() == scope);
-  ROSE_ASSERT(scope->get_symbol_table()->get_table()->key_eq()(
-      get_name(), SgName(group->get_group_name())));
-  ROSE_ASSERT(std::find(p_declarations.begin(), p_declarations.end(), group) ==
-              p_declarations.end());
-  p_declarations.push_back(group);
-  markAsModified();
-}
-
-SgNamelistSymbol *SgNamelistSymbol::resolve(SgSymbol *symbol) {
-  ROSE_ASSERT(symbol != nullptr);
-  if (auto *alias = isSgAliasSymbol(symbol)) {
-    symbol = alias->get_base();
-  }
-  auto *namelist = isSgNamelistSymbol(symbol);
-  ROSE_ASSERT(namelist != nullptr);
-  namelist->get_scope();
-  return namelist;
-}
-SOURCE_NAMELIST_SYMBOL_END
 
 
 SOURCE_START
 static SgSymbol *validatedVisibilityBase(const SgSymbol *owner,
                                          SgSymbol *symbol) {
   std::set<const SgSymbol *> seen{owner};
-  while (true) {
-    if (auto *alias = isSgAliasSymbol(symbol)) {
-      ROSE_ASSERT(seen.insert(alias).second);
-      symbol = alias->get_alias();
-    } else if (auto *rename = isSgRenameSymbol(symbol)) {
-      ROSE_ASSERT(seen.insert(rename).second);
-      symbol = rename->get_original_symbol();
-    } else {
-      break;
-    }
+  while (auto *alias = isSgAliasSymbol(symbol)) {
+    ROSE_ASSERT(seen.insert(alias).second);
+    symbol = alias->get_alias();
   }
   ROSE_ASSERT(symbol != nullptr);
-  auto *base = symbol;
-  for (const auto *visited : seen)
-    if (const auto *rename = isSgRenameSymbol(visited)) {
-      ROSE_ASSERT(isSgFunctionDeclaration(base->get_symbol_basis()) != nullptr);
-      ROSE_ASSERT(base->get_symbol_basis() == rename->get_declaration());
-    }
-  return base;
+  return symbol;
 }
 
 SgNode*
@@ -309,15 +193,9 @@ SgSymbol::get_mangled_name() const
                assert(symbol != NULL);
                SgLabelStatement* labelStatement = symbol->get_declaration();
 
-               if (labelStatement == NULL)
-                  {
-                    assert(symbol->get_numeric_label_value() >= 0);
-                    mangledName = Rose::StringUtility::numberToString(symbol->get_numeric_label_value());
-                  }
-                 else
-                  {
-                    mangledName = labelStatement->get_label();
-                  }
+               ROSE_ASSERT(labelStatement != NULL);
+
+               mangledName = labelStatement->get_label();
                break;
              }
 
@@ -386,14 +264,6 @@ SgSymbol::get_mangled_name() const
                const SgAliasSymbol* symbol = isSgAliasSymbol(symbolFromTable);
                ROSE_ASSERT(symbol != NULL);
                mangledName = symbol->get_name();
-               break;
-             }
-
-             case V_SgNamelistSymbol: {
-               const auto *symbol = isSgNamelistSymbol(symbolFromTable);
-               ROSE_ASSERT(symbol != nullptr);
-               mangledName = symbol->get_scope()->get_mangled_name() +
-                             "_namelist_" + symbol->get_name();
                break;
              }
 
@@ -530,31 +400,21 @@ SOURCE_SHORT_DEFAULT_GET_NAME_END
 SOURCE_LABEL_SYMBOL_START
 SgName SgLabelSymbol::get_name() const {
   get_symbol_basis();
-  if (get_declaration() != nullptr)
-    return get_declaration()->get_label();
-  if (get_fortran_statement() != nullptr)
-    return Rose::StringUtility::numberToString(get_numeric_label_value());
-  return get_fortran_alternate_return_parameter()->get_name();
+  return get_declaration()->get_label();
 }
 
 SgNode*
 SgLabelSymbol::get_symbol_basis() const
    {
-     const int basis_count = (get_declaration() != nullptr) +
-                             (get_fortran_statement() != nullptr) +
-                             (get_fortran_alternate_return_parameter() != nullptr);
-     if (basis_count != 1)
+     if (get_declaration() == nullptr)
         {
           fprintf(stderr,
-                  "REX_SYMBOL_INVARIANT[label-basis]: label=%p has %d bases\n",
-                  static_cast<const void*>(this), basis_count);
+                  "REX_SYMBOL_INVARIANT[label-basis]: label=%p has no label "
+                  "statement basis\n",
+                  static_cast<const void*>(this));
           ROSE_ABORT();
         }
-     if (get_declaration() != nullptr)
-       return get_declaration();
-     if (get_fortran_statement() != nullptr)
-       return get_fortran_statement();
-     return get_fortran_alternate_return_parameter();
+     return get_declaration();
    }
 
 SgScopeStatement*
@@ -582,47 +442,6 @@ SgType*
 SgLabelSymbol::get_type() const
    {
      return SgTypeLabel::createType();
-   }
-
-SgLabelSymbol::SgLabelSymbol ( SgInitializedName* initializedName )
-   : SgSymbol()
-   {
-     ROSE_ASSERT(initializedName != NULL);
-
-     ROSE_ASSERT(initializedName->get_name() == "*");
-
-     p_declaration = NULL;
-     p_fortran_statement = NULL;
-     p_fortran_alternate_return_parameter = NULL;
-     p_numeric_label_value = -1;
-
-     p_label_type = e_alternative_return_type;
-
-     set_fortran_alternate_return_parameter(initializedName);
-     post_construction_initialization();
-   }
-
-   SgLabelSymbol::SgLabelSymbol(SgStatement *statement, int numericValue,
-                                label_type_enum labelType)
-       : SgSymbol() {
-     if (statement == NULL || numericValue < 1 || numericValue > 99999 ||
-         (labelType != e_start_label_type && labelType != e_end_label_type &&
-          labelType != e_else_label_type) ||
-         (labelType == e_else_label_type && isSgIfStmt(statement) == NULL)) {
-       fprintf(stderr,
-               "REX_SYMBOL_INVARIANT[fortran-label-construction]: "
-               "statement=%p value=%d role=%d is not one exact numeric "
-               "label\n",
-               static_cast<void *>(statement), numericValue,
-               static_cast<int>(labelType));
-       ROSE_ABORT();
-     }
-     p_declaration = NULL;
-     p_fortran_statement = statement;
-     p_fortran_alternate_return_parameter = NULL;
-     p_numeric_label_value = numericValue;
-     p_label_type = labelType;
-     post_construction_initialization();
    }
 
 SOURCE_LABEL_SYMBOL_END
@@ -738,8 +557,6 @@ SgAliasSymbol::get_declaration() const
           else if (isSgEnumFieldSymbol(base))
              declaration = name->get_declaration();
         }
-     else if (auto* group = isSgNameGroup(basis))
-        declaration = isSgNamelistStatement(group->get_parent());
      ROSE_ASSERT(declaration != nullptr);
      return declaration;
    }
@@ -762,65 +579,6 @@ SgAliasSymbol::post_construction_initialization()
 
 SOURCE_ALIAS_SYMBOL_END
 
-
-SOURCE_RENAME_SYMBOL_START
-void SgRenameSymbol::post_construction_initialization() {
-  validatedVisibilityBase(this, p_original_symbol);
-}
-
-SgSymbol *SgRenameSymbol::get_original_symbol() const { return p_original_symbol; }
-
-void SgRenameSymbol::set_original_symbol(SgSymbol *original_symbol) {
-  validatedVisibilityBase(this, original_symbol);
-  p_original_symbol = original_symbol;
-  markAsModified();
-}
-
-SgName
-SgRenameSymbol::get_name() const
-   {
-     ROSE_ASSERT(p_original_symbol != NULL);
-
-     return get_new_name();
-   }
-
-SgNode*
-SgRenameSymbol::get_symbol_basis() const
-   {
-     return validatedVisibilityBase(this, p_original_symbol)->get_symbol_basis();
-   }
-
-SgType*
-SgRenameSymbol::get_type() const
-   {
-     return validatedVisibilityBase(this, p_original_symbol)->get_type();
-   }
-
-   SgScopeStatement *SgRenameSymbol::get_scope() const {
-     SgSymbolTable *table = isSgSymbolTable(get_parent());
-     SgScopeStatement *scope =
-         table != NULL ? isSgScopeStatement(table->get_parent()) : NULL;
-     size_t occurrences = 0;
-     if (table != NULL && table->get_table() != NULL) {
-       for (const auto &entry : *table->get_table()) {
-         if (entry.second == this)
-           ++occurrences;
-       }
-     }
-     if (scope == NULL || occurrences != 1) {
-       fprintf(stderr,
-               "REX_SYMBOL_INVARIANT[rename-symbol-scope]: symbol=%p "
-               "name='%s' table=%p scope=%p occurrences=%zu has no exact "
-               "visibility owner\n",
-               static_cast<const void *>(this), get_name().str(),
-               static_cast<void *>(table), static_cast<void *>(scope),
-               occurrences);
-       ROSE_ABORT();
-     }
-     return scope;
-   }
-
-SOURCE_RENAME_SYMBOL_END
 
 
 SOURCE_NAMESPACE_SYMBOL_START

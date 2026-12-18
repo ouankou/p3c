@@ -10,7 +10,6 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--translator", required=True)
-    parser.add_argument("--fortran", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rex copy replacement ") as temp:
         root = Path(temp)
@@ -35,14 +34,6 @@ def main():
                  ("c-tokens", ["-rose:unparse_tokens", str(source), str(second)]),
                  ("cxx", [str(template)]),
                  ("cxx-tokens", ["-rose:unparse_tokens", str(template)])]
-        if args.fortran:
-            fortran = root / "rex_copy_replacement_module.f90"
-            fortran.write_text("module values\n  integer, parameter :: expected = 42\n"
-                               "contains\n  integer function answer()\n"
-                               "    answer = expected\n  end function\nend module\n"
-                               "program main\n  use values\n"
-                               "  if (answer() /= 42) stop 1\nend program\n")
-            cases.append(("fortran", [str(fortran)]))
         for name, inputs in cases:
             directory = root / name
             directory.mkdir()

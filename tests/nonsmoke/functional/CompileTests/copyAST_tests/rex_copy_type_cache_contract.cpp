@@ -38,26 +38,6 @@ void requireIndependentAttributes() {
   ROSE_ASSERT(live == 0);
 }
 
-void requireIndependentKindSyntax() {
-  auto *source = new SgTypeInt();
-  source->set_fortran_source_syntax(true);
-  source->set_isCoArray(true);
-  source->set_hasTypeKindStar(true);
-  auto *kind = SageBuilder::buildIntVal(8);
-  source->set_type_kind(kind);
-  kind->set_parent(source);
-  auto *copy = new SgTypeInt(*source);
-  ROSE_ASSERT(copy->get_type_kind() != kind);
-  ROSE_ASSERT(copy->get_type_kind()->get_parent() == copy);
-  ROSE_ASSERT(isSgIntVal(copy->get_type_kind())->get_value() == 8);
-  ROSE_ASSERT(copy->get_isCoArray() && copy->get_hasTypeKindStar());
-  ROSE_ASSERT(copy->get_fortran_source_syntax());
-  delete copy;
-  ROSE_ASSERT(SgNode::isLiveNode(kind));
-  ROSE_ASSERT(kind->get_parent() == source && kind->get_value() == 8);
-  delete source;
-}
-
 void requireEmptyReverseCaches(SgType *type) {
   ROSE_ASSERT(type->get_ptr_to() == nullptr);
   ROSE_ASSERT(type->get_ref_to() == nullptr);
@@ -87,7 +67,6 @@ void requireIndependentWrappers(SgType *source, SgType *copy) {
 
 int main() {
   requireIndependentAttributes();
-  requireIndependentKindSyntax();
   SgTypeInt *source = new SgTypeInt();
   SgPointerType *pointer = SgPointerType::createType(source);
   SgReferenceType *reference = SgReferenceType::createType(source);

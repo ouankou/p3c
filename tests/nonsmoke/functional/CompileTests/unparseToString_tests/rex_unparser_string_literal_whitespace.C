@@ -72,12 +72,6 @@ int main(int argc, char **argv) {
     literal->unparseToString();
     return 0;
   }
-  if (argc == 2 && std::string(argv[1]) == "--invalid-cxx-string-delimiter") {
-    SgStringVal *literal = SageBuilder::buildStringVal("invalid");
-    literal->set_stringDelimiter('"');
-    literal->unparseToString();
-    return 0;
-  }
   if (argc == 2 && std::string(argv[1]) == "--invalid-raw-string-state") {
     SgStringVal *literal = SageBuilder::buildStringVal("invalid");
     literal->set_raw_string_delimiter("tag");
@@ -178,10 +172,10 @@ int main(int argc, char **argv) {
   compactDirectiveTransitions << "#pragma rex assembled";
   compactDirectiveTransitions.insert_newline();
   compactDirectiveTransitions.emit_compact_directive("#pragma rex second");
-  compactDirectiveTransitions.emit_compact_directive("!$omp parallel");
+  compactDirectiveTransitions.emit_compact_directive("#pragma omp parallel");
   compactDirectiveTransitions << "next";
   if (compactDirectiveTransitionsOutput.str() !=
-          "token\n#pragma rex assembled\n#pragma rex second\n!$omp "
+          "token\n#pragma rex assembled\n#pragma rex second\n#pragma omp "
           "parallel\nnext" ||
       compactDirectiveTransitions.current_line() != 5 ||
       compactDirectiveTransitions.current_col() != 4) {

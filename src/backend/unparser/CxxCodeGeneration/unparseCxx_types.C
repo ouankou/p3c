@@ -1094,13 +1094,6 @@ void Unparse_Type::unparseType(SgType *type, SgUnparse_Info &info) {
     break;
   }
 
-  case T_STRING: {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[cxx-string-type]: SgTypeString is a Fortran "
-            "semantic type and has no C/C++ builtin spelling\n");
-    ROSE_ABORT();
-  }
-
   case T_TARGET_BUILTIN: {
     if ((info.isWithType() && info.SkipBaseType()) || info.isTypeSecondPart()) {
       break;

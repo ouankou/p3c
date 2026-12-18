@@ -576,16 +576,13 @@ bool generate_override_keyword(AstNodeClass &node, GrammarString &data) {
       (nodeName == "InitializedName" && variableNameString == "name") ||
       (nodeName == "EnumDeclaration" && variableNameString == "name") ||
       (nodeName == "TemplateDeclaration" && variableNameString == "name") ||
-      (nodeName == "UseStatement" && variableNameString == "name") ||
       (nodeName == "NamespaceDeclarationStatement" &&
        variableNameString == "name") ||
-      (nodeName == "InterfaceStatement" && variableNameString == "name") ||
       (nodeName == "NamespaceAliasDeclarationStatement" &&
        variableNameString == "name") ||
       (nodeName == "TypedefDeclaration" && variableNameString == "name") ||
       (nodeName == "ClassDeclaration" && variableNameString == "name") ||
       (nodeName == "FunctionDeclaration" && variableNameString == "name") ||
-      (nodeName == "InquireStatement" && variableNameString == "name") ||
       (nodeName == "OmpCriticalStatement" && variableNameString == "name") ||
       (nodeName == "EnumVal" && variableNameString == "name") ||
       (nodeName == "AsmOp" && variableNameString == "name") ||
@@ -2119,25 +2116,9 @@ void Grammar::buildCode() {
   ROSE_ArrayGrammarHeaderFile << "std::ostream& operator<<(std::ostream&, "
                                  "const std::map<SgNode*,std::string>&);\n\n";
 
-  // DQ (11/20/2007): Part of support for the Fortran data statement
-  ROSE_ArrayGrammarHeaderFile
-      << "std::ostream& operator<<(std::ostream&, const "
-         "Rose_STL_Container<SgDataStatementObject*>&);\n\n";
-  ROSE_ArrayGrammarHeaderFile
-      << "std::ostream& operator<<(std::ostream&, const "
-         "Rose_STL_Container<SgDataStatementValue*>&);\n\n";
-  ROSE_ArrayGrammarHeaderFile
-      << "std::ostream& operator<<(std::ostream&, const "
-         "Rose_STL_Container<SgCommonBlockObject*>&);\n\n";
-  ROSE_ArrayGrammarHeaderFile
-      << "std::ostream& operator<<(std::ostream&, const "
-         "Rose_STL_Container<SgDimensionObject*>&);\n\n";
   ROSE_ArrayGrammarHeaderFile
       << "std::ostream& operator<<(std::ostream&, const "
          "Rose_STL_Container<SgLabelSymbol*>&);\n\n";
-  ROSE_ArrayGrammarHeaderFile
-      << "std::ostream& operator<<(std::ostream&, const "
-         "Rose_STL_Container<SgFormatItem*>&);\n\n";
 
   // Use bitmasks so traversal can include both pre- and postorder.
   ROSE_ArrayGrammarHeaderFile
@@ -2393,17 +2374,6 @@ void prepareConstructorReference(SgNode *reference, SgCopyHelp &help) {
     }
     return;
   }
-  if (auto *group = isSgNameGroup(reference)) {
-    if (help.get_copiedNodeMap().count(group) != 0)
-      return;
-    auto *owner = isSgNamelistStatement(group->get_parent());
-    ROSE_ASSERT(owner != nullptr);
-    const auto scope = help.get_copiedNodeMap().find(owner->get_scope());
-    if (scope != help.get_copiedNodeMap().end() &&
-        scope->second != owner->get_scope())
-      help.copyOrLookupOwnedAst(owner);
-    return;
-  }
   const auto *nonreal = isSgNonrealSymbol(reference);
   const bool nonrealClass =
       nonreal != nullptr &&
@@ -2415,7 +2385,6 @@ void prepareConstructorReference(SgNode *reference, SgCopyHelp &help) {
       isSgClassSymbol(reference) == nullptr &&
       !nonrealClass &&
       isSgFunctionSymbol(reference) == nullptr &&
-      isSgNamelistSymbol(reference) == nullptr &&
       isSgAliasSymbol(reference) == nullptr)
     return;
   auto *symbol = isSgSymbol(reference);
@@ -2440,14 +2409,9 @@ void prepareConstructorReference(SgNode *reference, SgCopyHelp &help) {
   if (auto *alias = isSgAliasSymbol(symbol)) {
     ASSERT_not_null(alias->get_alias());
     prepareConstructorReference(alias->get_alias(), help);
-  } else if (auto *rename = isSgRenameSymbol(symbol)) {
-    ASSERT_not_null(rename->get_original_symbol());
-    prepareConstructorReference(rename->get_original_symbol(), help);
   } else if (copies.count(basis) == 0) {
     auto *name = isSgInitializedName(basis);
-    auto *group = isSgNameGroup(basis);
-    SgNode *declaration = name != nullptr ? name->get_declptr()
-                         : group != nullptr ? group->get_parent() : basis;
+    SgNode *declaration = name != nullptr ? name->get_declptr() : basis;
     ASSERT_not_null(declaration);
     help.copyOrLookupOwnedAst(declaration);
     ROSE_ASSERT(copies.count(basis) != 0 && copies.at(basis) != basis);

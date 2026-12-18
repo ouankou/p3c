@@ -242,34 +242,6 @@ omp_allocator_handle_t omp_get_default_allocator(void);
 void *omp_alloc(size_t size, omp_allocator_handle_t allocator);
 void omp_free(void *ptr, omp_allocator_handle_t allocator);
 
-/*
- * FORTRAN Execution Environment Function Wrappers
- * Fortran interfaces are supplied by Flang's omp_lib.h/omp_lib.mod.
-void omp_set_num_threads_(int *num);
-int omp_get_num_threads_(void);
-int omp_get_max_threads_(void);
-int omp_get_thread_num_(void);
-int omp_get_num_procs_(void);
-int omp_in_parallel_(void);
-void omp_set_dynamic_(int *dynamic_thds);
-int omp_get_dynamic_(void);
-void omp_set_nested_(int *n_nested);
-int omp_get_nested_(void);
-
- * FORTRAN Lock Function Wrappers
-typedef unsigned int _omf77Lock_t;
-void omp_init_lock_(_omf77Lock_t *lock);
-void omp_init_nest_lock_(_omf77Lock_t *lock);
-void omp_destroy_lock_(_omf77Lock_t *lock);
-void omp_destroy_nest_lock_(_omf77Lock_t *lock);
-void omp_set_lock_(_omf77Lock_t *lock);
-void omp_set_nest_lock_(_omf77Lock_t *lock);
-void omp_unset_lock_(_omf77Lock_t *lock);
-void omp_unset_nest_lock_(_omf77Lock_t *lock);
-int omp_test_lock_(_omf77Lock_t *lock);
-int omp_test_nest_lock_(_omf77Lock_t *lock);
-
-*/
 #ifdef __cplusplus
 } /* closing brace for extern "C" */
 #endif

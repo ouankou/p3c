@@ -126,11 +126,6 @@ void analyzeOmpMetadirective(SgNode *node) {
 
   ROSE_ASSERT(target != NULL);
 
-  SgFunctionDefinition *func_def = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    func_def = getEnclosingFunctionDefinition(target);
-    ROSE_ASSERT(func_def != NULL);
-  }
   SgStatement *body = target->get_body();
   ROSE_ASSERT(body != NULL);
   AttachedPreprocessingInfoType save_buf1, save_buf2, save_buf_inside;
@@ -275,7 +270,6 @@ void normalizeOmpLoop(SgStatement *node) {
   ROSE_ASSERT(target != NULL);
   switch (node->variantT()) {
   case V_SgOmpForStatement:
-  case V_SgOmpDoStatement:
   case V_SgOmpTargetParallelForStatement:
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
     break;
@@ -287,7 +281,7 @@ void normalizeOmpLoop(SgStatement *node) {
   ROSE_ASSERT(p_scope != NULL);
   SgStatement *loop = target->get_body();
   ROSE_ASSERT(loop != NULL);
-  ROSE_ASSERT(isSgForStatement(loop) != NULL || isSgFortranDo(loop) != NULL);
+  ROSE_ASSERT(isSgForStatement(loop) != NULL);
 
   Rose_STL_Container<SgOmpClause *> clauses =
       getClause(target, V_SgOmpScheduleClause);
@@ -329,14 +323,13 @@ int patchUpPrivateVariables(SgFile *file) {
   ROSE_ASSERT(file != NULL);
 
   VariantVector directive_vv = VariantVector(V_SgOmpForStatement);
-  directive_vv.push_back(V_SgOmpDoStatement);
   directive_vv.push_back(V_SgOmpTargetTeamsDistributeStatement);
   directive_vv.push_back(V_SgOmpTargetParallelForStatement);
   directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
   Rose_STL_Container<SgNode *> node_list =
       NodeQuery::querySubTree(file, directive_vv);
 
-  // For each omp for/do statement
+  // For each omp for statement
   for (Rose_STL_Container<SgNode *>::iterator nodeListIterator =
            node_list.begin();
        nodeListIterator != node_list.end(); nodeListIterator++) {
@@ -371,38 +364,10 @@ std::set<SgInitializedName *> collectThreadprivateVariables() {
           ROSE_ABORT();
         }
         var_list.push_back(vref->get_symbol()->get_declaration());
-      } else if (SgFortranCommonBlockRefExp *common =
-                     isSgFortranCommonBlockRefExp(refs[j])) {
-        validateFortranCommonBlockRef(common);
-        SgExprListExp *members =
-            common->get_common_block()->get_variable_reference_list();
-        if (members == nullptr || members->get_expressions().empty()) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[threadprivate-collection]: "
-                  "COMMON /%s/ has no exact member list\n",
-                  common->get_use_name().getString().c_str());
-          ROSE_ABORT();
-        }
-        for (SgExpression *member : members->get_expressions()) {
-          SgVarRefExp *member_ref = isSgVarRefExp(member);
-          SgVariableSymbol *member_symbol =
-              member_ref != nullptr ? member_ref->get_symbol() : nullptr;
-          if (member_symbol == nullptr ||
-              member_symbol->get_declaration() == nullptr) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[threadprivate-collection]: "
-                    "COMMON /%s/ contains a member without exact variable "
-                    "identity\n",
-                    common->get_use_name().getString().c_str());
-            ROSE_ABORT();
-          }
-          var_list.push_back(member_symbol->get_declaration());
-        }
       } else {
         fprintf(stderr,
                 "REX_OMP_LOWERING_INVARIANT[threadprivate-collection]: "
-                "item=%zu is %s instead of one exact variable or COMMON "
-                "reference\n",
+                "item=%zu is %s instead of one exact variable reference\n",
                 j, refs[j] != nullptr ? refs[j]->sage_class_name() : "null");
         ROSE_ABORT();
       }
@@ -1093,7 +1058,6 @@ void analyze_omp(SgSourceFile *file) {
   normalizeOmpMapVariables(file, clause_vv, SgOmpClause::e_omp_map_to);
 
   VariantVector loop_directive_vv = VariantVector(V_SgOmpForStatement);
-  loop_directive_vv.push_back(V_SgOmpDoStatement);
   loop_directive_vv.push_back(V_SgOmpTargetParallelForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
   Rose_STL_Container<SgNode *> node_list =

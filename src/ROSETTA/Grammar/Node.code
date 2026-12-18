@@ -103,10 +103,6 @@ typedef Rose_STL_Container<SgStatementAttribute *> SgStatementAttributePtrList;
 class SgAlignmentSpecifier;
 typedef Rose_STL_Container<SgAlignmentSpecifier *> SgAlignmentSpecifierPtrList;
 
-class SgFortranImplicitRange;
-typedef Rose_STL_Container<SgFortranImplicitRange *>
-    SgFortranImplicitRangePtrList;
-
 class SgOmpInductionItem;
 typedef Rose_STL_Container<SgOmpInductionItem *> SgOmpInductionItemPtrList;
 
@@ -194,30 +190,11 @@ typedef std::vector<SgDirectory *> SgDirectoryPtrList;
 class SgDeclarationScope;
 typedef Rose_STL_Container<SgDeclarationScope *> SgDeclarationScopePtrList;
 
-typedef Rose_STL_Container<SgNameGroup *> SgNameGroupPtrList;
-
-typedef Rose_STL_Container<SgDataStatementGroup *> SgDataStatementGroupPtrList;
-
-typedef Rose_STL_Container<SgDataStatementObject *>
-    SgDataStatementObjectPtrList;
-
-typedef Rose_STL_Container<SgDataStatementValue *> SgDataStatementValuePtrList;
-
-typedef Rose_STL_Container<SgCommonBlockObject *> SgCommonBlockObjectPtrList;
-
-typedef Rose_STL_Container<SgDimensionObject *> SgDimensionObjectPtrList;
-
 typedef Rose_STL_Container<SgLabelSymbol *> SgLabelSymbolPtrList;
-
-typedef Rose_STL_Container<SgFormatItem *> SgFormatItemPtrList;
 
 typedef Rose_STL_Container<uint32_t> SgStringCodeUnitList;
 
 typedef Rose_STL_Container<unsigned char> SgUnsignedCharList;
-
-typedef Rose_STL_Container<SgRenamePair *> SgRenamePairPtrList;
-
-typedef Rose_STL_Container<SgInterfaceBody *> SgInterfaceBodyPtrList;
 
 typedef Rose_STL_Container<SgOmpClause *> SgOmpClausePtrList;
 typedef Rose_STL_Container<SgOmpContextSelectorProperty *>
@@ -589,14 +566,13 @@ private:
   originalNodeMapType originalNodeMap;
   void removeOriginalNodePair(const SgNode *original, const SgNode *copy);
 
-  // The pair mutators also index the two subsets that type materialization
+  // The pair mutators also index the type subset that type materialization
   // seeds from, so a materialization never rescans every copied node (which
   // made whole-file copies quadratic).  The type index is copy-on-write: a
   // materialization holds an immutable snapshot of it, and a mutation made
   // while a snapshot is alive detaches the index first.
   std::shared_ptr<copiedTypeReplacementMapType> copiedTypeReplacements =
       std::make_shared<copiedTypeReplacementMapType>();
-  std::unordered_set<const SgNode *> copiedFortranSourceNames;
   copiedTypeReplacementMapType &writableCopiedTypeReplacements();
   void indexCopiedNodePair(const SgNode *key, SgNode *value);
   void unindexCopiedNodePair(const SgNode *key);
@@ -706,11 +682,6 @@ public:
   copiedTypeReplacementSnapshot snapshotCopiedTypeReplacements() const {
     return copiedTypeReplacements;
   }
-  //! Copied SgInitializedName sources that carry Fortran source-type syntax.
-  const std::unordered_set<const SgNode *> &
-  get_copiedFortranSourceNames() const {
-    return copiedFortranSourceNames;
-  }
   supersededNodeSetType &get_supersededNodeCopies() {
     return supersededNodeCopies;
   }
@@ -726,7 +697,6 @@ public:
     copiedPreprocessingMap.clear();
     originalNodeMap.clear();
     copiedTypeReplacements = std::make_shared<copiedTypeReplacementMapType>();
-    copiedFortranSourceNames.clear();
     pendingReferences.clear();
     supersededNodeCopies.clear();
     activeFixupNodePairs.clear();
@@ -1561,9 +1531,6 @@ void SgCopyHelp::indexCopiedNodePair(const SgNode *key, SgNode *value) {
   if (isSgType(key) != nullptr) {
     ROSE_ASSERT(isSgType(value) != nullptr);
     writableCopiedTypeReplacements().emplace(key, value);
-  } else if (const auto *name = isSgInitializedName(key);
-             name != nullptr && name->get_fortran_source_type() != nullptr) {
-    copiedFortranSourceNames.insert(name);
   }
 }
 
@@ -1571,7 +1538,6 @@ void SgCopyHelp::unindexCopiedNodePair(const SgNode *key) {
   if (copiedTypeReplacements->count(key) != 0) {
     writableCopiedTypeReplacements().erase(key);
   }
-  copiedFortranSourceNames.erase(key);
 }
 
 void SgCopyHelp::insertCopiedNodePair(const SgNode *key, SgNode *value) {

@@ -1,8 +1,6 @@
 
 #include "sage3basic.h"
 
-#include "FortranSourceContext.h"
-
 #include <algorithm>
 #include <unordered_set>
 
@@ -151,234 +149,6 @@ string encodeMangledIdentityComponent(const string &value) {
     encoded.push_back(digits[character & 0x0f]);
   }
   return encoded;
-}
-
-const SgSourceFile *
-fortranProgramUnitSourceFile(const SgScopeStatement *scope) {
-  std::unordered_set<const SgNode *> visited;
-  for (const SgNode *current = scope; current != nullptr;) {
-    if (!visited.insert(current).second) {
-      fprintf(stderr,
-              "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-              "program unit has a cyclic source-owner chain\n");
-      ROSE_ABORT();
-    }
-    if (const auto *global = isSgGlobal(current)) {
-      if (global->get_parent() == nullptr)
-        return nullptr;
-      const auto *file = isSgSourceFile(global->get_parent());
-      if (file == nullptr || file->get_globalScope() != global) {
-        fprintf(stderr,
-                "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                "global scope has no exact source-file owner\n");
-        ROSE_ABORT();
-      }
-      return file;
-    }
-    if (const auto *definition = isSgFunctionDefinition(current)) {
-      const auto *owner = definition->get_construction_physical_output_owner();
-      const bool named =
-          !definition->get_fortran_construction_name().getString().empty();
-      if (definition->get_parent() == nullptr) {
-        if (definition->get_declaration() != nullptr || owner == nullptr ||
-            !named || definition->get_body() == nullptr ||
-            definition->get_body()->get_parent() != definition) {
-          fprintf(stderr,
-                  "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                  "detached definition has no exact construction owner\n");
-          ROSE_ABORT();
-        }
-        current = owner;
-        continue;
-      }
-      const auto *declaration = definition->get_declaration();
-      if (owner != nullptr || named || declaration == nullptr ||
-          definition->get_parent() != declaration ||
-          declaration->get_definition() != definition) {
-        fprintf(stderr,
-                "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                "attached definition retained a construction owner\n");
-        ROSE_ABORT();
-      }
-    }
-    if (const auto *body = isSgBasicBlock(current)) {
-      if (const auto *definition = isSgFunctionDefinition(body->get_parent());
-          definition != nullptr && definition->get_body() != body) {
-        fprintf(stderr,
-                "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                "body has no exact function-definition owner\n");
-        ROSE_ABORT();
-      }
-    }
-    if (const auto *parameters = isSgFunctionParameterScope(current)) {
-      const auto *owner = parameters->get_construction_physical_output_owner();
-      const auto *semantic = parameters->get_construction_semantic_scope();
-      if (parameters->get_parent() == nullptr) {
-        const auto *nested = isSgFunctionParameterScope(semantic);
-        const bool exactNested =
-            nested != nullptr && nested->get_parent() == nullptr &&
-            nested->get_construction_physical_output_owner() == owner &&
-            nested->get_construction_semantic_scope() != nullptr;
-        if (owner == nullptr || owner == parameters || semantic == nullptr ||
-            semantic == parameters || (owner != semantic && !exactNested) ||
-            parameters->get_completed_semantic_scope() != nullptr ||
-            parameters->get_scope() != semantic) {
-          fprintf(stderr,
-                  "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                  "detached parameters have no exact construction owner\n");
-          ROSE_ABORT();
-        }
-        current = owner;
-        continue;
-      }
-      if (owner != nullptr || semantic != nullptr) {
-        fprintf(stderr,
-                "REX_MANGLING_INVARIANT[fortran-program-unit-source-owner]: "
-                "attached parameters retained a construction owner\n");
-        ROSE_ABORT();
-      }
-    }
-    current = current->get_parent();
-  }
-  return nullptr;
-}
-
-string
-mangleFortranProcedureScopeToString(const SgFunctionDefinition *definition) {
-  ROSE_ASSERT(definition != nullptr);
-
-  const SgFunctionDeclaration *declaration = definition->get_declaration();
-  const SgProcedureHeaderStatement *procedure =
-      isSgProcedureHeaderStatement(declaration);
-  const SgProgramHeaderStatement *program =
-      isSgProgramHeaderStatement(declaration);
-  SgScopeStatement *outerScope = nullptr;
-  SgName procedureIdentity;
-
-  if (declaration == nullptr) {
-    outerScope = definition->get_construction_physical_output_owner();
-    procedureIdentity = definition->get_fortran_construction_name();
-    if (definition->get_parent() != nullptr || outerScope == nullptr ||
-        procedureIdentity.getString().empty() ||
-        definition->get_body() == nullptr ||
-        definition->get_body()->get_parent() != definition) {
-      fprintf(stderr,
-              "REX_MANGLING_INVARIANT[fortran-procedure-construction-scope]: "
-              "detached definition=%p owner=%p name='%s' has no exact "
-              "construction identity\n",
-              static_cast<const void *>(definition),
-              static_cast<void *>(outerScope),
-              procedureIdentity.getString().c_str());
-      ROSE_ABORT();
-    }
-  } else {
-    outerScope = declaration->get_scope();
-    if ((procedure == nullptr) == (program == nullptr) ||
-        definition->get_parent() != declaration ||
-        declaration->get_definition() != definition || outerScope == nullptr ||
-        definition->get_construction_physical_output_owner() != nullptr ||
-        !definition->get_fortran_construction_name().getString().empty()) {
-      fprintf(stderr,
-              "REX_MANGLING_INVARIANT[fortran-program-unit-scope]: "
-              "definition=%p declaration=%p/%s owner=%p retained a malformed "
-              "program-unit or construction identity\n",
-              static_cast<const void *>(definition),
-              static_cast<const void *>(declaration),
-              declaration->class_name().c_str(),
-              static_cast<void *>(
-                  definition->get_construction_physical_output_owner()));
-      ROSE_ABORT();
-    }
-    procedureIdentity =
-        SageInterface::getFortranProgramUnitSymbolTableKey(declaration);
-  }
-
-  Sg_File_Info *start = definition->get_startOfConstruct();
-  Sg_File_Info *end = definition->get_endOfConstruct();
-  const bool commonSourceIdentityValid =
-      !procedureIdentity.getString().empty() && start != nullptr &&
-      end != nullptr && start != end && definition->get_file_info() == start &&
-      start->get_parent() == definition && end->get_parent() == definition &&
-      start->get_physical_file_id() >= 0 && end->get_physical_file_id() >= 0 &&
-      !start->get_physical_filename().empty() &&
-      !end->get_physical_filename().empty() && !start->isShared() &&
-      !end->isShared();
-  const bool samePhysicalSource =
-      commonSourceIdentityValid &&
-      end->get_physical_file_id() == start->get_physical_file_id() &&
-      end->get_physical_filename() == start->get_physical_filename();
-  const bool generatedDefinition = samePhysicalSource &&
-                                   start->isTransformation() &&
-                                   end->isTransformation();
-  const bool generatedIdentityValid =
-      generatedDefinition && procedure != nullptr &&
-      procedure->get_fortran_procedure_source_form() ==
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_header &&
-      start->isOutputInCodeGeneration() && end->isOutputInCodeGeneration() &&
-      !start->isCompilerGenerated() && !end->isCompilerGenerated();
-  bool sourceIdentityValid =
-      commonSourceIdentityValid && !start->isTransformation() &&
-      !end->isTransformation() && !start->isCompilerGenerated() &&
-      !end->isCompilerGenerated() && start->get_line() > 0 &&
-      start->get_col() > 0;
-  if (sourceIdentityValid) {
-    const bool hasLexicalIdentity =
-        start->get_source_sequence_number() != 0 ||
-        end->get_source_sequence_number() != 0 ||
-        start->get_physical_file_occurrence_id() != 0 ||
-        end->get_physical_file_occurrence_id() != 0;
-    if (hasLexicalIdentity) {
-      const auto *file = fortranProgramUnitSourceFile(outerScope);
-      if (file == nullptr ||
-          file->get_fortran_source_context().root_occurrence == 0) {
-        sourceIdentityValid = false;
-      } else {
-        const Rose::FortranSource::Context context(file);
-        sourceIdentityValid = context.ownsSourcePoint(start) &&
-                              context.ownsSourcePoint(end) &&
-                              start->get_source_sequence_number() <=
-                                  end->get_source_sequence_number();
-      }
-    } else {
-      // Manual source fixtures have no persisted lexical context. Preserve
-      // their original single-physical-file contract.
-      sourceIdentityValid = samePhysicalSource;
-    }
-  }
-  if (!generatedIdentityValid && !sourceIdentityValid) {
-    fprintf(stderr,
-            "REX_MANGLING_INVARIANT[fortran-program-unit-scope-source]: "
-            "definition=%p name='%s' start=%p end=%p start-class=%u "
-            "end-class=%u physical=%d/%d line=%d:%d has no exact owned "
-            "source or generated-output identity\n",
-            static_cast<const void *>(definition),
-            procedureIdentity.getString().c_str(), static_cast<void *>(start),
-            static_cast<void *>(end),
-            start != nullptr ? start->get_classificationBitField() : 0,
-            end != nullptr ? end->get_classificationBitField() : 0,
-            start != nullptr ? start->get_physical_file_id()
-                             : Sg_File_Info::BAD_FILE_ID,
-            end != nullptr ? end->get_physical_file_id()
-                           : Sg_File_Info::BAD_FILE_ID,
-            start != nullptr ? start->get_line() : 0,
-            start != nullptr ? start->get_col() : 0);
-    ROSE_ABORT();
-  }
-
-  ostringstream localIdentity;
-
-  localIdentity.exceptions(std::ios::badbit | std::ios::failbit);
-  localIdentity << "__fortran_program_unit_scope__"
-                << encodeMangledIdentityComponent(procedureIdentity.getString())
-                << "__file__"
-                << encodeMangledIdentityComponent(
-                       start->get_physical_filename())
-                << (generatedDefinition ? "__generated__" : "__line__");
-  if (!generatedDefinition) {
-    localIdentity << start->get_line() << "__column__" << start->get_col();
-  }
-  return joinMangledQualifiersToString(mangleQualifiersToString(outerScope),
-                                       localIdentity.str());
 }
 
 string mangleFunctionScopeToString(const SgFunctionDefinition *definition) {
@@ -552,24 +322,14 @@ string mangleQualifiersToString(const SgScopeStatement *scope) {
       // 'scope' is part of scope for locally defined classes
       const SgFunctionDefinition *def = isSgFunctionDefinition(scope);
       ROSE_ASSERT(def != nullptr);
-      if (isSgProcedureHeaderStatement(def->get_declaration()) != nullptr ||
-          isSgProgramHeaderStatement(def->get_declaration()) != nullptr ||
-          (def->get_declaration() == nullptr &&
-           !def->get_fortran_construction_name().getString().empty())) {
-        mangled_name = mangleFortranProcedureScopeToString(def);
-        break;
-      }
       mangled_name = mangleFunctionScopeToString(def);
       break;
     }
 
     case V_SgRangeBasedForStatement:
-    case V_SgAssociateStatement:
     case V_SgCatchOptionStmt:
     case V_SgDoWhileStmt:
-    case V_SgForAllStatement:
     case V_SgForStatement:
-    case V_SgFortranDo:
     case V_SgIfStmt:
     case V_SgSwitchStatement:
     case V_SgWhileStmt:
@@ -1896,15 +1656,6 @@ string mangleExpression(const SgExpression *expr) {
       mangled_name << "_bNullExpr_";
       break;
     }
-    case V_SgColonShapeExp:
-      mangled_name << "_bFortranColonShape_eFortranColonShape_";
-      break;
-    case V_SgAsteriskShapeExp:
-      mangled_name << "_bFortranAsteriskShape_eFortranAsteriskShape_";
-      break;
-    case V_SgAssumedRankExp:
-      mangled_name << "_bFortranAssumedRank_eFortranAssumedRank_";
-      break;
     case V_SgSubscriptExpression: {
       const SgSubscriptExpression *subscript = isSgSubscriptExpression(expr);
       if (subscript == NULL || subscript->get_lowerBound() == NULL ||

@@ -5,11 +5,6 @@ set(_cxx_tests
   testSpuriousOutput_2.C
 )
 
-set(_f90_tests
-  testSpuriousOutput_3.f90
-  testSpuriousOutput_4.f90
-)
-
 set(_cxx_test_dir
   ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Cxx_tests)
 
@@ -44,13 +39,3 @@ _add_spurious_output_test(
   compiler_options_spurious_hello_world
   "-c ${CMAKE_CURRENT_SOURCE_DIR}/helloworld.C"
 )
-
-if(ENABLE-FORTRAN)
-  foreach(testcode IN LISTS _f90_tests)
-    get_filename_component(_name ${testcode} NAME_WE)
-    _add_spurious_output_test(
-      compiler_options_spurious_${_name}
-      "-c ${CMAKE_CURRENT_SOURCE_DIR}/${testcode}"
-    )
-  endforeach()
-endif()

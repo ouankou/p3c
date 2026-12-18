@@ -420,20 +420,6 @@ void LiveDeadVarsTransfer::visit(SgForStatement *sgn) {
     used(increment);
   }
 }
-void LiveDeadVarsTransfer::visit(SgFortranDo *sgn) {
-  if (SgExpression *init = sgn->get_initialization()) {
-    if (SgAssignOp *assign = isSgAssignOp(init)) {
-      assignedExprs.insert(assign->get_lhs_operand());
-      used(assign->get_rhs_operand());
-    } else {
-      used(init);
-    }
-  }
-  if (sgn->get_bound())
-    used(sgn->get_bound());
-  if (sgn->get_increment())
-    used(sgn->get_increment());
-}
 void LiveDeadVarsTransfer::visit(SgWhileStmt *sgn) {
   SgStatement *condition = sgn->get_condition();
   ASSERT_not_null(condition);

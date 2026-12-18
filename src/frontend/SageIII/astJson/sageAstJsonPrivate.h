@@ -553,12 +553,6 @@ std::optional<Rose::Integer128Value>
 unaryTraitEvaluatedValueFromJson(const JsonValue &json, bool alignment);
 uint64_t requiredPositiveId(const JsonValue &value, const std::string &context);
 uint64_t unsigned64ValueFromJson(const JsonValue &json);
-std::string rawFormatDescriptor(const SgFormatItem::Descriptor &descriptor);
-struct FormatItemFields {
-  SgFormatItem::Descriptor descriptor;
-  std::optional<std::uint64_t> repeat_count;
-};
-FormatItemFields formatItemFieldsFromJson(const JsonValue &properties);
 SgCxxSubobjectDestruction::target_kind_enum
 subobjectDestructionKindFromJson(const JsonValue &json);
 SgCastExp::value_category_enum
@@ -790,25 +784,12 @@ requiredClosedEnumRange(const JsonValue &object, const std::string &field,
   return static_cast<Enum>(raw);
 }
 
-inline SgInitializedName::fortran_c_argument_passing_enum
-fortranCArgumentPassingFromJson(const JsonValue &properties) {
-  using Name = SgInitializedName;
-  return requiredEnum<Name::fortran_c_argument_passing_enum>(
-      properties, "fortran_c_argument_passing", "initialized name",
-      {Name::e_fortran_c_argument_none, Name::e_fortran_c_argument_value,
-       Name::e_fortran_c_argument_reference,
-       Name::e_fortran_c_argument_descriptor,
-       Name::e_fortran_c_argument_procedure,
-       Name::e_fortran_c_argument_procedure_pointer});
-}
-
 inline SgClassDeclaration::class_types
 requiredClassType(const JsonValue &object, const std::string &context) {
   return requiredEnum<SgClassDeclaration::class_types>(
       object, "class_type", context,
       {SgClassDeclaration::e_class, SgClassDeclaration::e_struct,
        SgClassDeclaration::e_union, SgClassDeclaration::e_template_parameter,
-       SgClassDeclaration::e_fortran_module,
        SgClassDeclaration::e_lambda_closure});
 }
 
@@ -826,14 +807,6 @@ requiredStorageModifier(const JsonValue &object, const std::string &field,
        SgStorageModifier::e_mutable,
        SgStorageModifier::e_typedef,
        SgStorageModifier::e_asm,
-#ifdef FORTRAN_SUPPORTED
-       SgStorageModifier::e_local,
-       SgStorageModifier::e_common,
-       SgStorageModifier::e_associated,
-       SgStorageModifier::e_intrinsic,
-       SgStorageModifier::e_pointer_based,
-#endif
-       SgStorageModifier::e_contiguous,
        SgStorageModifier::e_cuda_global,
        SgStorageModifier::e_cuda_constant,
        SgStorageModifier::e_cuda_shared,
@@ -853,7 +826,7 @@ requiredDeclarationAccessModifier(const JsonValue &object,
       object, field, context,
       {SgAccessModifier::e_private, SgAccessModifier::e_protected,
        SgAccessModifier::e_public, SgAccessModifier::e_default,
-       SgAccessModifier::e_not_applicable, SgAccessModifier::e_undefined});
+       SgAccessModifier::e_not_applicable});
 }
 
 inline SgAccessModifier::access_modifier_enum
@@ -863,19 +836,7 @@ requiredBaseClassAccessModifier(const JsonValue &object,
   return requiredEnum<SgAccessModifier::access_modifier_enum>(
       object, field, context,
       {SgAccessModifier::e_private, SgAccessModifier::e_protected,
-       SgAccessModifier::e_public, SgAccessModifier::e_default,
-       SgAccessModifier::e_undefined});
-}
-
-inline SgInitializedName::fortran_type_spec_enum
-requiredFortranTypeSpec(const JsonValue &object, const std::string &context) {
-  return requiredEnum<SgInitializedName::fortran_type_spec_enum>(
-      object, "fortran_type_spec", context,
-      {SgInitializedName::e_fortran_type_spec_default,
-       SgInitializedName::e_fortran_type_spec_type,
-       SgInitializedName::e_fortran_type_spec_class,
-       SgInitializedName::e_fortran_type_spec_type_star,
-       SgInitializedName::e_fortran_type_spec_class_star});
+       SgAccessModifier::e_public, SgAccessModifier::e_default});
 }
 
 inline SgInitializedName::preinitialization_enum
@@ -910,13 +871,6 @@ structuredBindingKindFromJson(const JsonValue &properties) {
 SgStringList stringListFromJson(const JsonValue &value,
                                 const std::string &context);
 
-std::optional<SgInitializedName::FortranProcedureComponentBinding>
-fortranProcedureComponentBindingFromJson(const JsonValue &properties);
-void requireFortranProcedureComponentBinding(
-    const std::optional<SgInitializedName::FortranProcedureComponentBinding>
-        &binding,
-    SgType *type, SgScopeStatement *scope);
-
 inline std::optional<long long> storageSizeFromJson(const JsonValue &properties,
                                                     const std::string &field) {
   const auto &value = properties.at(field);
@@ -936,10 +890,6 @@ requiredOptionalUnsignedInteger(const JsonValue &properties,
 struct InitializedNameMetadata {
   std::optional<long long> storage_size_bytes;
   std::optional<unsigned int> cxx_field_index;
-  std::optional<SgInitializedName::FortranProcedureComponentBinding>
-      procedure_component_binding;
-  SgInitializedName::fortran_type_spec_enum fortran_type_spec;
-  SgInitializedName::fortran_c_argument_passing_enum argument_passing;
   bool predefined_identifier;
   bool braced_initialized;
   bool assignment_copy_constructor_syntax;
@@ -965,42 +915,8 @@ struct InitializedNameMetadata {
   void initialize(SgInitializedName *name) const;
 };
 
-bool validFortranSeparatePointerOwnership(const SgInitializedName *name);
-
-inline void
-requireFortranProcedureInterface(SgExpression *interface, SgType *type,
-                                 SgInitializedName::fortran_type_spec_enum spec,
-                                 SgSymbol *source_symbol) {
-  if (!SgInitializedName::is_valid_fortran_procedure_interface(interface, type))
-    throw std::runtime_error("AST JSON initializedName has a contradictory "
-                             "procedure interface");
-  if (interface == nullptr)
-    return;
-  SgType *represented = nullptr;
-  if (auto *expression = isSgTypeExpression(interface))
-    represented = expression->get_represented_type();
-  if (isSgClassType(represented)) {
-    if ((spec != SgInitializedName::e_fortran_type_spec_type &&
-         spec != SgInitializedName::e_fortran_type_spec_class) ||
-        source_symbol == nullptr || source_symbol->get_type() != represented)
-      throw std::runtime_error("AST JSON derived procedure interface has no "
-                               "exact source type binding");
-  } else {
-    const auto expected =
-        isSgTypeFortranAssumed(represented)
-            ? SgInitializedName::e_fortran_type_spec_type_star
-        : isSgTypeFortranUnlimitedPolymorphic(represented)
-            ? SgInitializedName::e_fortran_type_spec_class_star
-            : SgInitializedName::e_fortran_type_spec_default;
-    if (spec != expected || source_symbol != nullptr)
-      throw std::runtime_error("AST JSON procedure interface has contradictory "
-                               "source type-spec metadata");
-  }
-}
-
 inline InitializedNameMetadata
 initializedNameMetadataFromJson(const JsonValue &properties) {
-  (void)properties.at("fortran_procedure_interface");
   const bool source_type_present =
       properties.requiredBool("source_type_qualification_present");
   const bool source_type_global =
@@ -1027,9 +943,6 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       storageSizeFromJson(properties, "storage_size_bytes"),
       requiredOptionalUnsignedInteger(properties, "cxx_field_index",
                                       "SgInitializedName"),
-      fortranProcedureComponentBindingFromJson(properties),
-      requiredFortranTypeSpec(properties, "SgInitializedName"),
-      fortranCArgumentPassingFromJson(properties),
       properties.requiredBool("is_predefined_identifier"),
       properties.requiredBool("is_braced_initialized"),
       properties.requiredBool("using_assignment_copy_constructor_syntax"),
@@ -1778,10 +1691,6 @@ std::vector<std::string> commandLine(const SgSourceFile *file);
 bool argumentSelectsCheckpoint(const std::string &value, Checkpoint checkpoint);
 bool hasCheckpointArgument(const SgSourceFile *file, Checkpoint checkpoint);
 
-void validateFortranProgramNameMetadata(const std::string &opening_name,
-                                        int64_t statement_kind,
-                                        bool named_in_end_statement,
-                                        const std::string &end_statement_name);
 std::string commandLineValue(const SgSourceFile *file,
                              const std::string &option);
 std::string defaultOutputDirectory(const SgSourceFile *file);
@@ -1825,12 +1734,9 @@ bool isRightHandSideOfMemberAccess(const SgNode *node);
 bool isAnonymousDataMemberReference(SgVarRefExp *ref);
 void validateAnonymousDataMemberReferenceQualification(SgVarRefExp *ref);
 bool isAstJsonExternalFunction(SgFunctionDeclaration *decl);
-bool isAstJsonExternalModule(SgModuleStatement *module);
 bool isAstJsonExternalClassDeclaration(SgClassDeclaration *decl);
 void markAstJsonExternalFunction(SgFunctionDeclaration *decl,
                                  const std::string &source_file);
-void markAstJsonExternalModule(SgModuleStatement *module,
-                               const std::string &source_file);
 void markAstJsonExternalClassDeclaration(SgClassDeclaration *decl,
                                          const std::string &source_file);
 void attachJsonNodeId(SgNode *node, uint64_t id);
@@ -1840,7 +1746,7 @@ uint64_t preservedSemanticArrayJsonIdentity(const SgArrayType *type);
 void attachSemanticArrayJsonIdentity(SgArrayType *type, uint64_t identity);
 inline bool typeOwnsSourceJsonIdentity(const SgType *type) {
   return type != nullptr &&
-         (type->get_fortran_source_syntax() || isSgAutoType(type) ||
+         (isSgAutoType(type) ||
           (((isSgPointerType(type) && !isSgPointerMemberType(type)) ||
             isSgReferenceType(type) || isSgRvalueReferenceType(type) ||
             isSgModifierType(type)) &&
@@ -1899,9 +1805,6 @@ struct AggregateConstructionFields {
   SgAggregateInitializer::aggregate_initializer_source_form_enum source_form;
   bool braced;
   SgType *type;
-  bool has_explicit_type;
-  SgType *explicit_type;
-  SgSymbol *source_symbol;
   SgUnsignedCharList source_roles;
 };
 struct AsmOperandConstructionFields {
@@ -1939,8 +1842,6 @@ aggregateConstructionFieldsFromJson(const JsonValue &properties,
                                     SgUnsignedCharList source_roles);
 SgUnsignedCharList
 aggregateSourceElementRolesFromJson(const JsonValue &properties);
-void validateFortranAggregateConstruction(
-    const AggregateConstructionFields &fields);
 SgAggregateInitializer *
 constructAggregateInitializer(const AggregateConstructionFields &fields,
                               SgExprListExp *initializers,
@@ -2120,8 +2021,6 @@ ExpressionSourceFields
 expressionSourceFieldsFromJson(const std::string &kind,
                                const JsonValue &properties);
 struct ExpressionConstructionFields {
-  bool folded_value_available;
-  std::int64_t folded_value;
   bool lvalue;
   bool need_paren;
   bool global_qualified;
@@ -2150,7 +2049,6 @@ std::vector<SgNode *> collectNodes(SgNode *root);
 std::string safeNodeText(SgNode *node);
 std::string sourceFileNameForNode(SgNode *node);
 std::string sourceFileNameForExternalFunction(SgFunctionDeclaration *decl);
-std::string moduleNameForNode(SgNode *node);
 bool classDeclarationHasDefinition(SgClassDeclaration *decl);
 bool classDeclarationIsFirstNondefining(SgClassDeclaration *decl);
 bool isStructuralAstChildOfParent(SgNode *node);
@@ -2243,9 +2141,6 @@ const JsonValue *validatedExpressionTypeProperty(const NodeRecord &record);
 
 std::string rawExternalClassDeclarationJson(SgClassDeclaration *decl);
 std::string
-rawExternalModuleJson(SgModuleStatement *module,
-                      const std::unordered_map<const SgNode *, uint64_t> &ids);
-std::string
 rawExternalFunctionJson(SgFunctionDeclaration *decl,
                         const std::unordered_map<const SgNode *, uint64_t> &ids,
                         bool force_external = false);
@@ -2277,13 +2172,6 @@ std::string rawExternalVariableDeclarationJson(
     SgVariableDeclaration *decl,
     const std::unordered_map<const SgNode *, uint64_t> &ids,
     const std::string &function_name);
-std::string rawExternalUseStatementJson(
-    SgUseStatement *stmt,
-    const std::unordered_map<const SgNode *, uint64_t> &ids,
-    const std::string &function_name);
-bool isExternalUseModuleEdge(
-    SgNode *source, SgNode *target, const std::string &field,
-    const std::unordered_map<const SgNode *, uint64_t> &ids);
 std::string
 rawNodeProperties(SgNode *node,
                   const std::unordered_map<const SgNode *, uint64_t> &ids);
@@ -2387,9 +2275,6 @@ struct DeclarationFields {
   bool forward;
   bool extern_brace;
   bool skip_elaborate_type;
-  std::string binding_label;
-  bool binding_cdefined;
-  bool binding_label_present;
   bool unparse_template_ast;
   SgDeclarationModifier::gnu_declaration_visibility_enum attribute_visibility;
   SgDeclarationModifier::gnu_declaration_visibility_enum type_visibility;
@@ -2514,11 +2399,6 @@ bool constructExternalFunctionParameterScopeSymbols(const AstFileRecord &ast,
 SgType *typeFromJson(const JsonValue &json, const NodeMap &nodes,
                      const std::string &exact_type_error =
                          "AST JSON type requires an exact type");
-SgFortranImplicitRange *
-constructFortranImplicitRange(char first, std::optional<char> last,
-                              SgFortranImplicitRange::type_spec_enum type_spec,
-                              const JsonValue &properties,
-                              const NodeMap &nodes);
 SgFunctionType *nullableFunctionSyntaxTypeFromJson(const JsonValue &json,
                                                    const NodeMap &nodes);
 SgFunctionType *
@@ -2587,8 +2467,6 @@ struct UnaryConstructionFields {
   SgVectorElementExp::selector_kind_enum vector_selector =
       SgVectorElementExp::e_components;
   bool vector_is_arrow = false;
-  SgName defined_operator_name;
-  SgFunctionSymbol *defined_operator_symbol = nullptr;
 };
 UnaryConstructionFields
 unaryConstructionFieldsFromJson(const JsonValue &properties,
@@ -2598,8 +2476,6 @@ SgUnaryOp *constructUnaryOp(const std::string &kind, SgExpression *operand,
                             SgType *result_type);
 SgFile::languageOption_enum fileLanguageFromJson(const JsonValue &properties,
                                                  const std::string &key);
-SgFile::outputFormatOption_enum
-fileOutputFormatFromJson(const JsonValue &properties, const std::string &key);
 Sg_File_Info *buildFileInfo(const JsonValue &json, SgNode *parent);
 struct FileInfoFields {
   int raw_file_id;
@@ -2637,9 +2513,7 @@ struct ExternalInitializedNameFields {
   SourcePositionFields positions;
   std::function<SgType *()> type;
   std::function<SgType *()> auto_decltype;
-  std::function<SgType *()> fortran_source_type;
   std::function<SgType *()> cxx_source_type;
-  SgSymbol *source_symbol;
 };
 ExternalInitializedNameFields externalInitializedNameFieldsFromJson(
     const JsonValue &json, const NodeMap &nodes, const std::string &context);
@@ -2656,14 +2530,6 @@ struct FunctionModifierFields {
   SgBitVector special;
 };
 FunctionModifierFields functionModifierFieldsFromJson(const NodeRecord &record);
-struct FortranInterfaceFields {
-  SgName name;
-  SgInterfaceStatement::generic_spec_enum kind;
-  bool is_abstract;
-};
-void validateFortranInterfaceFields(const FortranInterfaceFields &fields);
-FortranInterfaceFields
-fortranInterfaceFieldsFromJson(const JsonValue &properties);
 SgBitVector bitVectorFromJson(const JsonValue &json, const std::string &context,
                               std::size_t expected_size);
 struct ReturnStatementFields {
@@ -2699,9 +2565,6 @@ SgNode *createNodeFromRecord(const NodeRecord &record, SgProject *project,
 SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
                                          SgProject *project, SgFileList *owner,
                                          const NodeMap &dependencies = {});
-SgNode *createUseStatementFromRecord(const NodeRecord &record,
-                                     SgProject *project,
-                                     SgModuleStatement *module);
 SgNode *createNodeFromRecord(const NodeRecord &record, SgProject *project,
                              SgFunctionDeclaration *declaration,
                              SgBasicBlock *body);
@@ -2740,9 +2603,6 @@ bool exactSymbolBindingDependenciesReady(const JsonValue &json,
                                          const NodeMap &nodes);
 SgSymbol *resolveExistingSymbolFromJson(const JsonValue &json,
                                         const NodeMap &nodes);
-SgModuleStatement *externalModuleFromJson(const JsonValue &json);
-std::function<SgModuleStatement *()>
-decodeExternalModule(const JsonValue &json);
 SgFunctionDeclaration *restoredExternalFunctionFromJson(const JsonValue &json);
 std::function<SgFunctionDeclaration *()>
 decodeExternalFunction(const JsonValue &json, const NodeMap &nodes);
@@ -2782,25 +2642,9 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
     SgFunctionParameterScope *scope, const SgInitializedNamePtrList &parameters,
     const std::string &function_name);
 VariantT symbolVariantFromJsonKind(const std::string &kind);
-enum class LabelSymbolBasisKind {
-  Declaration,
-  FortranStatement,
-  AlternateReturn
-};
-struct LabelSymbolFields {
-  LabelSymbolBasisKind basis;
-  int value;
-  SgLabelSymbol::label_type_enum type;
-};
-LabelSymbolFields labelSymbolFieldsFromJson(const JsonValue &json);
-std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
-    VariantT kind, SgNode *basis,
-    const std::optional<LabelSymbolFields> &label_fields);
-std::function<SgSymbol *()>
-prepareSymbolForKindAndBasis(VariantT kind, SgNode *basis,
-                             const JsonValue &properties);
-SgSymbol *createSymbolForKindAndBasis(VariantT kind, SgNode *basis,
-                                      const JsonValue &properties);
+std::function<SgSymbol *()> prepareSymbolForKindAndBasis(VariantT kind,
+                                                         SgNode *basis);
+SgSymbol *createSymbolForKindAndBasis(VariantT kind, SgNode *basis);
 void validateNamespaceSymbolKey(const SgName &entry_name, SgNode *basis);
 std::vector<EdgeRecord> edgesFor(const NodeRecord &record,
                                  const std::string &field);
@@ -2821,14 +2665,10 @@ struct NodeConstructionFlags {
 };
 NodeConstructionFlags validateConstructionFlags(const NodeRecord &record);
 struct StatementFields {
-  std::optional<bool> case_insensitive;
   int source_sequence;
   SgStatement::directive_end_kind_enum directive_end;
-  SgStatement::omp_fortran_spelling_enum fortran_spelling;
   std::optional<bool> variable_constexpr;
   std::optional<bool> variable_thread_local;
-  std::optional<SgVariableDeclaration::fortran_declaration_origin_enum>
-      variable_origin;
   std::optional<bool> variable_global_type_qualification;
   std::optional<SgDeclarationStatement::template_specialization_enum>
       specialization;
@@ -2861,10 +2701,7 @@ struct PreprocessingInfoFields {
   PreprocessingInfo::RelativePositionType relative;
   bool transformation;
   PreprocessingInfo::OutputPlacementType placement;
-  PreprocessingInfo::FortranSourceRole fortran_source_role;
 };
-SgSourceFile::fortran_source_context
-fortranSourceContextFromJson(const JsonValue &properties);
 std::vector<PreprocessingInfoFields>
 preprocessingInfoFieldsFromJson(const NodeRecord &record);
 PreparedPreprocessingInfo
@@ -2926,12 +2763,7 @@ void validateRestoredOmpOwnedClausePayloads(const AstFileRecord &ast,
 void linkDeclarationGroupEdges(const AstFileRecord &ast, const NodeMap &nodes);
 SgScopeStatement *nearestScope(SgNode *node);
 
-LabelSymbolBasisKind labelSymbolBasisKind(const SgLabelSymbol *symbol);
 SgScopeStatement *labelSymbolScopeForBasis(SgNode *basis);
-void validateLabelSymbolFields(const SgLabelSymbol *symbol,
-                               const JsonValue &json);
-void validateLabelSymbolFields(const SgLabelSymbol *symbol,
-                               const LabelSymbolFields &fields);
 SgClassSymbol *classSymbolForDeclaration(SgClassDeclaration *decl);
 SgNonrealSymbol *nonrealSymbolForDeclaration(SgNonrealDecl *decl);
 void validateExternalSymbolBasisOwnership(SgSymbol *symbol);
@@ -2959,9 +2791,7 @@ struct SerializedSymbolTableEntry {
   std::optional<uint64_t> basis_id;
   SgName entry_name;
   std::vector<uint64_t> causal_ids;
-  std::vector<uint64_t> namelist_declarations;
   std::optional<VisibilitySymbolFields> visibility;
-  std::optional<LabelSymbolFields> label_fields;
   std::function<SgSymbol *()> construct;
   std::function<SgSymbol *()> prepare(const NodeMap &nodes) const;
 
@@ -2996,11 +2826,9 @@ struct ExpectedSymbolTablePreference {
 using SymbolTablePreferenceGroups =
     std::vector<std::vector<const ExpectedSymbolTablePreference *>>;
 SymbolTablePreferenceGroups groupSymbolTablePreferences(
-    const std::vector<ExpectedSymbolTablePreference> &entries,
-    std::optional<bool> case_insensitive = std::nullopt);
+    const std::vector<ExpectedSymbolTablePreference> &entries);
 void validateSymbolTablePreferenceGroups(
-    const std::vector<ExpectedSymbolTablePreference> &entries,
-    std::optional<bool> case_insensitive = std::nullopt);
+    const std::vector<ExpectedSymbolTablePreference> &entries);
 void enforceSymbolTablePreferences(
     const std::vector<ExpectedSymbolTablePreference> &entries);
 void validateSymbolTablePreferences(

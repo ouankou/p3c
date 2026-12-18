@@ -11,23 +11,6 @@ void Grammar::setUpExpressions() {
 
   //                                  Terminal classes in alphabetical order
 
-  // DQ (12/31/2007): This expression represents constructions such as "DIM=N"
-  // which binds a function parameter name with a function argument as in:
-  // "sum(array,DIM=1)". DQ (12/31/2007): Support for named actual arguments to
-  // functions (fortran specific).
-  NEW_TERMINAL_MACRO(ActualArgumentExpression, "ActualArgumentExpression",
-                     "ACTUAL_ARGUMENT_EXPRESSION");
-  ActualArgumentExpression.editSubstitute("PRECEDENCE_VALUE", " 2");
-  ActualArgumentExpression.setFunctionPrototype(
-      "HEADER_ACTUAL_ARGUMENT_EXPRESSION", "../Grammar/Expression.code");
-  ActualArgumentExpression.setDataPrototype(
-      "SgName", "argument_name", "= \"\"", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ActualArgumentExpression.setDataPrototype(
-      "SgExpression*", "expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
   NEW_TERMINAL_MACRO(AddOp, "AddOp", "ADD_OP");
   AddOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                           "../Grammar/Expression.code");
@@ -57,25 +40,6 @@ void Grammar::setUpExpressions() {
   AggregateInitializer.setDataPrototype(
       "SgType*", "expression_type", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // Fortran array constructors have two independent type facts: the resolved
-  // semantic type of the expression above, and whether the source explicitly
-  // spelled an element type before "::".  Do not encode absent source syntax
-  // with a null/default/unknown semantic expression type.
-  AggregateInitializer.setDataPrototype(
-      "bool", "fortran_has_source_explicit_type", "= false",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  AggregateInitializer.setDataPrototype(
-      "SgType*", "fortran_source_explicit_type", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  // An explicitly typed Fortran array constructor can name a local derived
-  // type alias.  Record that exact source binding independently of the
-  // canonical expression and element types.
-  AggregateInitializer.setDataPrototype(
-      "SgSymbol*", "fortran_source_derived_type_symbol", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
   // The producer owns the exact source surface.  The backend must never infer
   // braces or a type prefix from parent/child ancestry.
   AggregateInitializer.setDataPrototype(
@@ -242,17 +206,6 @@ void Grammar::setUpExpressions() {
   AssignOp.setFunctionPrototype("HEADER_ASSIGNMENT_OPERATOR",
                                 "../Grammar/Expression.code");
 
-  NEW_TERMINAL_MACRO(AsteriskShapeExp, "AsteriskShapeExp",
-                     "TEMP_AsteriskShapeExp");
-  AsteriskShapeExp.editSubstitute("PRECEDENCE_VALUE", " 2");
-  AsteriskShapeExp.setFunctionPrototype("HEADER_ASTERISK_SHAPE_EXPRESSION",
-                                        "../Grammar/Expression.code");
-
-  NEW_TERMINAL_MACRO(AssumedRankExp, "AssumedRankExp", "TEMP_AssumedRankExp");
-  AssumedRankExp.editSubstitute("PRECEDENCE_VALUE", " 2");
-  AssumedRankExp.setFunctionPrototype("HEADER_ASSUMED_RANK_EXPRESSION",
-                                      "../Grammar/Expression.code");
-
   NEW_TERMINAL_MACRO(AwaitExpression, "AwaitExpression", "AWAIT_EXPR");
   AwaitExpression.setFunctionSource(
       "SOURCE_AWAIT_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION",
@@ -322,56 +275,6 @@ void Grammar::setUpExpressions() {
   BracedInitializer.setDataPrototype("SgType*", "expression_type", "",
                                      CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                                      NO_TRAVERSAL, NO_DELETE);
-
-  // FMZ (2/6/2009): Added CoArray Reference Expression
-  NEW_TERMINAL_MACRO(CAFCoExpression, "CAFCoExpression", "COARRAY_REF_EXPR");
-  // FMZ (2/6/2009): Added for SgCAFCoExpression--following SgPntrArrRefExp
-  CAFCoExpression.editSubstitute("PRECEDENCE_VALUE", " 16");
-  // FMZ (2/5/2009): Added for CAFCoExpression => change teamId from "SgName" to
-  // "SgVarRefExp*"
-
-  CAFCoExpression.setDataPrototype(
-      "SgVarRefExp*", "teamId", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFCoExpression.setDataPrototype(
-      "SgExpression*", "teamRank", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFCoExpression.setDataPrototype(
-      "SgExpression*", "referData", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFCoExpression.setDataPrototype(
-      "SgType*", "expression_type", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  CAFCoExpression.setFunctionSource(
-      "SOURCE_CAF_CO_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-
-  // OpenACC/CAF image selector expression for coarray references
-  NEW_TERMINAL_MACRO(CAFImageSelectorExp, "CAFImageSelectorExp",
-                     "COARRAY_IMAGE_SELECTOR");
-  CAFImageSelectorExp.editSubstitute("PRECEDENCE_VALUE", " 16");
-  CAFImageSelectorExp.setDataPrototype(
-      "SgExprListExp*", "cosubscripts", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFImageSelectorExp.setDataPrototype(
-      "SgExpression*", "stat_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFImageSelectorExp.setDataPrototype(
-      "SgExpression*", "team_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  CAFImageSelectorExp.setDataPrototype(
-      "SgExpression*", "team_number_expression", "= NULL",
-      CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE,
-      COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
-  CAFImageSelectorExp.setFunctionSource(
-      "SOURCE_CAF_IMAGE_SELECTOR_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(CastExp, "CastExp", "CAST_OP");
   CastExp.editSubstitute("PRECEDENCE_VALUE", "15");
@@ -533,12 +436,6 @@ void Grammar::setUpExpressions() {
       "SgClassSymbol*", "symbol", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  NEW_TERMINAL_MACRO(ColonShapeExp, "ColonShapeExp", "TEMP_ColonShapeExp");
-  // Note that SgColonExp and SgAsteriskExp are used in array shape
-  // specification, but not indexing, so they are not part of subscript
-  // expressions.
-  ColonShapeExp.editSubstitute("PRECEDENCE_VALUE", " 17");
-
   NEW_TERMINAL_MACRO(CommaOpExp, "CommaOpExp", "COMMA_OP");
   CommaOpExp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                                "../Grammar/Expression.code");
@@ -554,10 +451,8 @@ void Grammar::setUpExpressions() {
   ComplexVal.setFunctionSource(
       "SOURCE_COMPLEX_VALUE_POST_CONSTRUCTION_INITIALIZATION",
       "../Grammar/Expression.code");
-  // A Fortran complex literal can use a
-  // named constant for either component, so the typed operands are arbitrary
-  // expressions rather than only immediate value nodes. real_value can be
-  // NULL for a pure imaginary value.
+  // The typed operands are arbitrary expressions rather than only immediate
+  // value nodes. real_value can be NULL for a pure imaginary value.
   ComplexVal.setDataPrototype("SgExpression*", "real_value", "= NULL",
                               CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
@@ -593,12 +488,6 @@ void Grammar::setUpExpressions() {
   // to a variable reference.
   CompoundLiteralExp.setFunctionSource("SOURCE_GET_TYPE_FROM_SYMBOL",
                                        "../Grammar/Expression.code");
-
-  NEW_TERMINAL_MACRO(ConcatenationOp, "ConcatenationOp", "CONCATENATION_OP");
-  ConcatenationOp.setFunctionSource(
-      "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-  ConcatenationOp.editSubstitute("PRECEDENCE_VALUE", " 3");
 
   NEW_TERMINAL_MACRO(ConjugateOp, "ConjugateOp", "CONJUGATE_OP");
   ConjugateOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
@@ -903,10 +792,6 @@ void Grammar::setUpExpressions() {
       "../Grammar/Expression.code");
   ExponentiationAssignOp.editSubstitute("PRECEDENCE_VALUE", " 2");
 
-  // Binary operator
-  NEW_TERMINAL_MACRO(ExponentiationOp, "ExponentiationOp", "EXPONENTIATION_OP");
-  ExponentiationOp.editSubstitute("PRECEDENCE_VALUE", " 2");
-
   NEW_TERMINAL_MACRO(ExpressionRoot, "ExpressionRoot", "EXPRESSION_ROOT");
   ExpressionRoot.setFunctionSource(
       "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
@@ -1095,20 +980,6 @@ void Grammar::setUpExpressions() {
       "SgFunctionDeclaration*", "c_implicit_declaration", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_REFERENCE);
-  // Fortran semantic resolution and source visibility are distinct.  The
-  // semantic symbol above determines the exact procedure identity;
-  // this optional edge records the exact symbol whose lexical binding supplies
-  // the source-spelled unqualified name at the use site.
-  FunctionRefExp.setDataPrototype(
-      "SgFunctionSymbol*", "fortran_source_visible_symbol", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  FunctionRefExp.setDataPrototype(
-      "SgFunctionRefExp::fortran_source_visible_binding_kind_enum",
-      "fortran_source_visible_binding_kind",
-      "= SgFunctionRefExp::e_fortran_source_visible_binding_not_applicable",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
 
   FunctionRefExp.setDataPrototype("int", "name_qualification_length", "= 0",
                                   NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
@@ -1168,39 +1039,6 @@ void Grammar::setUpExpressions() {
   ImagPartOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                                "../Grammar/Expression.code");
   ImagPartOp.editSubstitute("PRECEDENCE_VALUE", "15");
-
-  NEW_TERMINAL_MACRO(ImpliedDo, "ImpliedDo", "IMPLIED_DO");
-  ImpliedDo.editSubstitute("PRECEDENCE_VALUE", " 2");
-  ImpliedDo.setFunctionPrototype("HEADER_IMPLIED_DO",
-                                 "../Grammar/Expression.code");
-  // The loop initialization can contain an expression in the index, as in
-  // "(product(localCount(:j)), j = 1, numDims - 1)" in test2010_49.f90.
-  ImpliedDo.setDataPrototype("SgExpression*", "do_var_initialization", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  ImpliedDo.setDataPrototype("SgExpression*", "last_val", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  ImpliedDo.setDataPrototype("SgExpression*", "increment", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  // For "((A(i),B(i,j),i=0,10,2),j=0,20,3)" A(i) and B(i,j) are the objects in
-  // the object_list for the inner most implided do loop.  The inner most
-  // implied do loop is in the object list for the outer implied do loop.
-  ImpliedDo.setDataPrototype("SgExprListExp*", "object_list", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  // DQ (10/2/2010): Added scope to hold the SgVariableDeclaration and support
-  // nested scopes of multi-dimensional implied do loops. However this scope
-  // should not be traversed since its purpose is to hold a symbol table, but we
-  // don't want just have a symbol table directly.
-  ImpliedDo.setDataPrototype("SgScopeStatement*", "implied_do_scope", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
 
   NEW_TERMINAL_MACRO(IntegerDivideAssignOp, "IntegerDivideAssignOp",
                      "IDIV_ASSIGN_OP");
@@ -1374,16 +1212,6 @@ void Grammar::setUpExpressions() {
   Integer128Val.setFunctionPrototype("HEADER_INTEGER128_LITERAL",
                                      "../Grammar/Expression.code");
   Integer128Val.setFunctionSource("SOURCE_INTEGER128_LITERAL",
-                                  "../Grammar/Expression.code");
-
-  NEW_TERMINAL_MACRO(FortranBOZVal, "FortranBOZVal", "FORTRAN_BOZ_VAL");
-  FortranBOZVal.setDataPrototype("Rose::Integer128Value", "bits",
-                                 "= Rose::Integer128Value::fromBits({}, true)",
-                                 CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                                 NO_TRAVERSAL, NO_DELETE);
-  FortranBOZVal.setFunctionPrototype("HEADER_FORTRAN_BOZ_LITERAL",
-                                     "../Grammar/Expression.code");
-  FortranBOZVal.setFunctionSource("SOURCE_FORTRAN_BOZ_LITERAL",
                                   "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(LshiftAssignOp, "LshiftAssignOp", "LSHIFT_ASSIGN_OP");
@@ -1826,7 +1654,7 @@ void Grammar::setUpExpressions() {
                                    "../Grammar/Expression.code");
 
   // An OpenMP grammar identifier is syntax carried by a directive rather than
-  // a C, C++, or Fortran variable reference.  Keep it explicit so parser
+  // a C or C++ variable reference.  Keep it explicit so parser
   // clients never fabricate unresolved symbols merely to preserve spelling.
   NEW_TERMINAL_MACRO(OmpNameExpression, "OmpNameExpression",
                      "OMP_NAME_EXPRESSION");
@@ -2218,23 +2046,6 @@ void Grammar::setUpExpressions() {
   SourceLocationBuiltinExp.setFunctionSource("SOURCE_EXACT_EXPRESSION_GET_TYPE",
                                              "../Grammar/Expression.code");
 
-  // A Fortran common-block designator in an OpenMP or OpenACC variable list.
-  // Keep the exact use-site spelling separate from the semantic common-block
-  // object. Expanding the designator into member variables loses source syntax
-  // and changes the clause's meaning.
-  NEW_TERMINAL_MACRO(FortranCommonBlockRefExp, "FortranCommonBlockRefExp",
-                     "FORTRAN_COMMON_BLOCK_REF_EXP");
-  FortranCommonBlockRefExp.setFunctionSource(
-      "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-  FortranCommonBlockRefExp.editSubstitute("PRECEDENCE_VALUE", "16");
-  FortranCommonBlockRefExp.setDataPrototype(
-      "SgName", "use_name", "= \"\"", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  FortranCommonBlockRefExp.setDataPrototype(
-      "SgCommonBlockObject*", "common_block", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
   // DQ (7/31/2014): Added support for C++11 nullptr constant value expression
   // (using type nullptr_t).
   NEW_TERMINAL_MACRO(NullptrValExp, "NullptrValExp", "NULLPTR_VAL");
@@ -2280,16 +2091,6 @@ void Grammar::setUpExpressions() {
   PntrArrRefExp.setFunctionPrototype(
       "HEADER_POINTER_ARRAY_REFERENCE_EXPRESSION",
       "../Grammar/Expression.code");
-
-  // DQ (1/31/2009): Added Fortran pointer assignment operator (to support
-  // pointer assignment statement).
-  NEW_TERMINAL_MACRO(PointerAssignOp, "PointerAssignOp", "POINTER_ASSIGN_OP");
-  PointerAssignOp.setFunctionSource(
-      "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-  PointerAssignOp.editSubstitute("PRECEDENCE_VALUE", " 2");
-  PointerAssignOp.setFunctionPrototype("HEADER_POINTER_ASSIGNMENT_OPERATOR",
-                                       "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(PointerDerefExp, "PointerDerefExp", "DEREF_OP");
   PointerDerefExp.setFunctionSource(
@@ -2531,11 +2332,6 @@ void Grammar::setUpExpressions() {
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
 
-  // Fortran FORMAT items retain a quote, Hollerith, or unquoted delimiter.
-  StringVal.setDataPrototype("char", "stringDelimiter", "= 0",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-
   StringVal.setDataPrototype("bool", "isRawString", "= false",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
@@ -2545,7 +2341,6 @@ void Grammar::setUpExpressions() {
   StringVal.setDataPrototype("std::string", "raw_string_payload", "= \"\"",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
-  StringVal.editSubstitute("GENERIC_TYPE", "SgTypeString");
 
   NEW_TERMINAL_MACRO(SubscriptExpression, "SubscriptExpression",
                      "SUBSCRIPT_EXPR");
@@ -2908,36 +2703,6 @@ void Grammar::setUpExpressions() {
                                      "../Grammar/Expression.code");
   UnsignedShortVal.editSubstitute("GENERIC_TYPE", "SgTypeUnsignedShort");
 
-  // User defined operator for Fortran named operators.
-  NEW_TERMINAL_MACRO(UserDefinedBinaryOp, "UserDefinedBinaryOp",
-                     "USER_DEFINED_BINARY_OP");
-  UserDefinedBinaryOp.setFunctionSource(
-      "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-  UserDefinedBinaryOp.editSubstitute("PRECEDENCE_VALUE", " 2");
-  UserDefinedBinaryOp.setFunctionPrototype(
-      "HEADER_USER_DEFINED_BINARY_EXPRESSION", "../Grammar/Expression.code");
-  UserDefinedBinaryOp.setDataPrototype(
-      "SgName", "operator_name", "= \"\"", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  UserDefinedBinaryOp.setDataPrototype(
-      "SgFunctionSymbol*", "symbol", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // User defined operator for Fortran named operators.
-  NEW_TERMINAL_MACRO(UserDefinedUnaryOp, "UserDefinedUnaryOp",
-                     "USER_DEFINED_UNARY_OP");
-  UserDefinedUnaryOp.setFunctionSource(
-      "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
-      "../Grammar/Expression.code");
-  UserDefinedUnaryOp.editSubstitute("PRECEDENCE_VALUE", " 2");
-  UserDefinedUnaryOp.setFunctionPrototype(
-      "HEADER_USER_DEFINED_UNARY_EXPRESSION", "../Grammar/Expression.code");
-  UserDefinedUnaryOp.setDataPrototype(
-      "SgName", "operator_name", "= \"\"", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  UserDefinedUnaryOp.setDataPrototype(
-      "SgFunctionSymbol*", "symbol", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   NEW_TERMINAL_MACRO(VarArgCopyOp, "VarArgCopyOp", "VA_COPY_OP");
   VarArgCopyOp.setFunctionSource(
       "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
@@ -3195,11 +2960,10 @@ void Grammar::setUpExpressions() {
           LessOrEqualOp | GreaterOrEqualOp | AddOp | SubtractOp | MultiplyOp |
           DivideOp | IntegerDivideOp | ModOp | AndOp | OrOp | BitXorOp |
           BitAndOp | BitOrOp | BitEqvOp | CommaOpExp | LshiftOp | RshiftOp |
-          PntrArrRefExp | ScopeOp | AssignOp | ExponentiationOp |
-          ConcatenationOp | PointerAssignOp | UserDefinedBinaryOp |
-          CompoundAssignOp | SpaceshipOp | SIMDBinaryOp | SIMDLoad |
-          SIMDBroadcast | SIMDStore | SIMDPartialStore | SIMDScalarStore |
-          SIMDGather | SIMDExplicitGather | SIMDScatter,
+          PntrArrRefExp | ScopeOp | AssignOp | CompoundAssignOp | SpaceshipOp |
+          SIMDBinaryOp | SIMDLoad | SIMDBroadcast | SIMDStore |
+          SIMDPartialStore | SIMDScalarStore | SIMDGather | SIMDExplicitGather |
+          SIMDScatter,
       "BinaryOp", "BINARY_EXPRESSION", false);
   BinaryOp.setFunctionPrototype("HEADER_EXTRA_FUNCTIONS",
                                 "../Grammar/Expression.code");
@@ -3344,22 +3108,10 @@ void Grammar::setUpExpressions() {
   ExprListExp.setFunctionSource("SOURCE_SYNTAX_ONLY_GET_TYPE",
                                 "../Grammar/Expression.code");
 
-  NEW_TERMINAL_MACRO(FortranDataInitializer, "FortranDataInitializer",
-                     "FORTRAN_DATA_INIT");
-  FortranDataInitializer.setFunctionPrototype("HEADER_FORTRAN_DATA_INITIALIZER",
-                                              "../Grammar/Expression.code");
-  FortranDataInitializer.setFunctionSource("SOURCE_FORTRAN_DATA_INITIALIZER",
-                                           "../Grammar/Expression.code");
-  FortranDataInitializer.setDataPrototype(
-      "SgDataStatementValuePtrList", "values", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-  FortranDataInitializer.setDataPrototype(
-      "SgType*", "expression_type", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
   NEW_NONTERMINAL_MACRO(Initializer,
                         AggregateInitializer | ConstructorInitializer |
                             AssignInitializer | DesignatedInitializer |
-                            BracedInitializer | FortranDataInitializer,
+                            BracedInitializer,
                         "Initializer", "EXPR_INIT", false);
   Initializer.excludeFunctionPrototype("HEADER_GET_TYPE",
                                        "../Grammar/Expression.code");
@@ -3369,8 +3121,6 @@ void Grammar::setUpExpressions() {
                                           "../Grammar/Expression.code");
   Initializer.excludeFunctionPrototype("HEADER_GET_NEXT_EXPRESSION",
                                        "../Grammar/Expression.code");
-  FortranDataInitializer.excludeFunctionPrototype("HEADER_GET_NEXT_EXPRESSION",
-                                                  "../Grammar/Expression.code");
   Initializer.setFunctionPrototype("HEADER_INITIALIZER_EXPRESSION",
                                    "../Grammar/Expression.code");
   // DQ (11/6/2014): This is C++11 syntax for direct brace initalization (e.g.
@@ -3379,13 +3129,12 @@ void Grammar::setUpExpressions() {
                                NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                                NO_TRAVERSAL, NO_DELETE);
 
-  NEW_NONTERMINAL_MACRO(UnaryOp,
-                        ExpressionRoot | MinusOp | UnaryAddOp | NotOp |
-                            PointerDerefExp | AddressOfOp | MinusMinusOp |
-                            PlusPlusOp | BitComplementOp | CastExp | ThrowOp |
-                            RealPartOp | ImagPartOp | ConjugateOp |
-                            UserDefinedUnaryOp | VectorElementExp,
-                        "UnaryOp", "UNARY_EXPRESSION", false);
+  NEW_NONTERMINAL_MACRO(
+      UnaryOp,
+      ExpressionRoot | MinusOp | UnaryAddOp | NotOp | PointerDerefExp |
+          AddressOfOp | MinusMinusOp | PlusPlusOp | BitComplementOp | CastExp |
+          ThrowOp | RealPartOp | ImagPartOp | ConjugateOp | VectorElementExp,
+      "UnaryOp", "UNARY_EXPRESSION", false);
   UnaryOp.setFunctionPrototype("HEADER_EXTRA_FUNCTIONS",
                                "../Grammar/Expression.code");
   // get_type is included directly within UnaryOp and BinaryOp
@@ -3425,10 +3174,10 @@ void Grammar::setUpExpressions() {
       BoolValExp | StringVal | ShortVal | CharVal | SignedCharVal |
           UnsignedCharVal | WcharVal | UnsignedShortVal | IntVal | EnumVal |
           UnsignedIntVal | LongIntVal | LongLongIntVal | Integer128Val |
-          FortranBOZVal | UnsignedLongLongIntVal | UnsignedLongVal | FloatVal |
-          DoubleVal | LongDoubleVal | ComplexVal | TemplateParameterVal |
-          NullptrValExp | Char16Val | Char32Val | Float80Val | Float128Val |
-          BFloat16Val | Float16Val | Float32Val | Float64Val | VoidVal,
+          UnsignedLongLongIntVal | UnsignedLongVal | FloatVal | DoubleVal |
+          LongDoubleVal | ComplexVal | TemplateParameterVal | NullptrValExp |
+          Char16Val | Char32Val | Float80Val | Float128Val | BFloat16Val |
+          Float16Val | Float32Val | Float64Val | VoidVal,
       "ValueExp", "ValueExpTag", false);
 
   ValueExp.excludeFunctionPrototype("HEADER_GET_TYPE",
@@ -3441,10 +3190,8 @@ void Grammar::setUpExpressions() {
       "SgValueExp::literal_spelling_form_enum", "literal_spelling_form",
       "= SgValueExp::e_literal_spelling_unclassified", NO_CONSTRUCTOR_PARAMETER,
       NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // Most C and C++ literal node classes encode their type directly.  Other
-  // source languages, notably Fortran, attach semantic selectors such as KIND
-  // that cannot be reconstructed from the payload carrier class.  Preserve
-  // that exact frontend type independently from the carrier and its spelling.
+  // Preserve the exact frontend literal type independently from the payload
+  // carrier class and its spelling.
   ValueExp.setDataPrototype("SgType*", "literal_type", "= NULL",
                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                             NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
@@ -3461,19 +3208,16 @@ void Grammar::setUpExpressions() {
           OmpMapItem | MacroExpansionExp | OpaqueValueBinding |
           OpaqueValueReference | PseudoObjectExp | CxxSubobjectDestruction |
           CxxDecompositionRefExp | CxxArrayInitLoop | CxxArrayInitReference |
-          CxxDefaultInitExp | SourceLocationBuiltinExp |
-          FortranCommonBlockRefExp | VariantExpression | SubscriptExpression |
-          ColonShapeExp | AsteriskShapeExp | AssumedRankExp | ImpliedDo |
-          StatementExpression | AsmOp | LabelRefExp | ActualArgumentExpression |
-          PseudoDestructorRefExp | CAFCoExpression | CAFImageSelectorExp |
-          CudaKernelExecConfig | TemplateFunctionRefExp |
-          TemplateMemberFunctionRefExp | AlignOfOp | RangeExp |
-          TypeTraitBuiltinOperator | CompoundLiteralExp | TypeExpression |
-          FunctionParameterRefExp | LambdaExp | NoexceptOp | RequiresExpr |
-          SimpleRequirement | TypeRequirement | CompoundRequirement |
-          RequirementSubstitutionFailure | NestedRequirement | NonrealRefExp |
-          FoldExpression | Designator | PackExpansionExpr | AwaitExpression |
-          ChooseExpression,
+          CxxDefaultInitExp | SourceLocationBuiltinExp | VariantExpression |
+          SubscriptExpression | StatementExpression | AsmOp | LabelRefExp |
+          PseudoDestructorRefExp | CudaKernelExecConfig |
+          TemplateFunctionRefExp | TemplateMemberFunctionRefExp | AlignOfOp |
+          RangeExp | TypeTraitBuiltinOperator | CompoundLiteralExp |
+          TypeExpression | FunctionParameterRefExp | LambdaExp | NoexceptOp |
+          RequiresExpr | SimpleRequirement | TypeRequirement |
+          CompoundRequirement | RequirementSubstitutionFailure |
+          NestedRequirement | NonrealRefExp | FoldExpression | Designator |
+          PackExpansionExpr | AwaitExpression | ChooseExpression,
       "Expression", "ExpressionTag", false);
 
   // DQ (5/20/2004): Add need_paren to all expression objects so that we can
@@ -3529,17 +3273,6 @@ void Grammar::setUpExpressions() {
                               "= NULL", NO_CONSTRUCTOR_PARAMETER,
                               NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, DEF_DELETE,
                               CLONE_TREE);
-
-  // Flang folds Fortran KIND/LEN selectors and DATA repeat expressions during
-  // semantic analysis. Preserve that exact integer meaning on the source root
-  // while retaining the original typed expression tree for direct emission.
-  Expression.setDataPrototype("bool",
-                              "fortran_integer_constant_value_is_available",
-                              "= false", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  Expression.setDataPrototype("int64_t", "fortran_integer_constant_value",
-                              "= 0", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   Expression.setFunctionPrototype("HEADER", "../Grammar/Expression.code");
 

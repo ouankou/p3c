@@ -789,8 +789,6 @@ isPureCommentOrBlankPreprocessingInfo(const PreprocessingInfo *info) {
   switch (info->getTypeOfDirective()) {
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
   case PreprocessingInfo::CpreprocessorBlankLine:
     return true;
   default:
@@ -2214,9 +2212,7 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
   SgGlobal *definition_global = SageInterface::getGlobalScope(scope);
   ASSERT_not_null(definition_global);
   const bool separate_outputs = definition_global != src_global;
-  ROSE_ASSERT(separate_outputs || scope == src_global ||
-              (SageInterface::is_Fortran_language() &&
-               Outliner::isFortranModuleDefinitionScope(scope)));
+  ROSE_ASSERT(separate_outputs || scope == src_global);
 
   // Make sure this is a defining function
   ROSE_ASSERT(func->get_definition() != NULL);
@@ -2270,14 +2266,12 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
 
   FuncDeclList_t friendFunctionPrototypeList;
 
-  if (SageInterface::is_Fortran_language() == false) {
-    // Insert all necessary 'friend' declarations. This step will not build
-    // symbols for the symbol table (although the build functions will they are
-    // removed in the insertFriendDecls() function).
+  // Insert all necessary 'friend' declarations. This step will not build
+  // symbols for the symbol table (although the build functions will they are
+  // removed in the insertFriendDecls() function).
 
-    headerFileTransformation =
-        insertFriendDecls(func, src_global, friendFunctionPrototypeList);
-  }
+  headerFileTransformation =
+      insertFriendDecls(func, src_global, friendFunctionPrototypeList);
   SgFunctionDeclaration *sourceFileFunctionPrototype = NULL;
 
   // insert a pointer to function declaration if use_dlopen is true
@@ -2313,80 +2307,77 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
         var_name, buildPointerType(ftype), NULL, insertion_scope);
     SageInterface::insertStatementBefore(insertion_anchor, ptofunc);
   }
-  if (SageInterface::is_Fortran_language() == false) // C/C++ only
-  {
-    // This is done in the original file (does not effect the separate file if
-    // we outline the function there) Insert a single, global prototype (i.e., a
-    // first non-defining declaration), which specifies the linkage property of
-    // 'func'. insertGlobalPrototype (func, protos, src_global, target_func);
+  // This is done in the original file (does not effect the separate file if
+  // we outline the function there) Insert a single, global prototype (i.e., a
+  // first non-defining declaration), which specifies the linkage property of
+  // 'func'. insertGlobalPrototype (func, protos, src_global, target_func);
 
-    sourceFileFunctionPrototype = insertGlobalPrototype(
-        func, friendFunctionPrototypeList, src_global, target_func);
+  sourceFileFunctionPrototype = insertGlobalPrototype(
+      func, friendFunctionPrototypeList, src_global, target_func);
 
-    SgFunctionDeclaration *source_first_nondef =
-        sourceFileFunctionPrototype != NULL
-            ? isSgFunctionDeclaration(sourceFileFunctionPrototype
-                                          ->get_firstNondefiningDeclaration())
-            : NULL;
-    SgFunctionSymbol *sourceFileFunctionPrototypeSymbol =
-        source_first_nondef != NULL
-            ? isSgFunctionSymbol(
-                  source_first_nondef->get_symbol_from_symbol_table())
-            : NULL;
-    SgFunctionDeclaration *expected_definition = separate_outputs ? NULL : func;
-    if (sourceFileFunctionPrototype == NULL || source_first_nondef == NULL ||
-        source_first_nondef->get_firstNondefiningDeclaration() !=
-            source_first_nondef ||
-        sourceFileFunctionPrototype->get_firstNondefiningDeclaration() !=
-            source_first_nondef ||
-        sourceFileFunctionPrototypeSymbol == NULL ||
-        sourceFileFunctionPrototypeSymbol->get_declaration() !=
-            source_first_nondef ||
-        sourceFileFunctionPrototype->get_definingDeclaration() !=
-            expected_definition ||
-        source_first_nondef->get_definingDeclaration() != expected_definition) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[source-prototype-chain]: "
-              "prototype=%p canonical=%p symbol=%p symbol-declaration=%p "
-              "prototype-definition=%p canonical-definition=%p "
-              "expected-definition=%p does not identify one exact source "
-              "declaration family\n",
-              static_cast<void *>(sourceFileFunctionPrototype),
-              static_cast<void *>(source_first_nondef),
-              static_cast<void *>(sourceFileFunctionPrototypeSymbol),
-              static_cast<void *>(
-                  sourceFileFunctionPrototypeSymbol != NULL
-                      ? sourceFileFunctionPrototypeSymbol->get_declaration()
-                      : NULL),
-              static_cast<void *>(
-                  sourceFileFunctionPrototype != NULL
-                      ? sourceFileFunctionPrototype->get_definingDeclaration()
-                      : NULL),
-              static_cast<void *>(
-                  source_first_nondef != NULL
-                      ? source_first_nondef->get_definingDeclaration()
-                      : NULL),
-              static_cast<void *>(expected_definition));
-      ROSE_ABORT();
-    }
-    const SgDeclarationStatementPtrList &source_declarations =
-        src_global->get_declarations();
-    if (source_first_nondef->get_parent() != src_global ||
-        source_first_nondef->get_scope() != src_global ||
-        std::count(source_declarations.begin(), source_declarations.end(),
-                   source_first_nondef) != 1 ||
-        sourceFileFunctionPrototypeSymbol->get_parent() !=
-            src_global->get_symbol_table()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[source-call-declaration]: canonical=%p "
-              "name=%s has no exact source-global lexical and symbol "
-              "publication\n",
-              static_cast<void *>(source_first_nondef),
-              source_first_nondef->get_name().str());
-      ROSE_ABORT();
-    }
-    source_call_declaration = source_first_nondef;
+  SgFunctionDeclaration *source_first_nondef =
+      sourceFileFunctionPrototype != NULL
+          ? isSgFunctionDeclaration(
+                sourceFileFunctionPrototype->get_firstNondefiningDeclaration())
+          : NULL;
+  SgFunctionSymbol *sourceFileFunctionPrototypeSymbol =
+      source_first_nondef != NULL
+          ? isSgFunctionSymbol(
+                source_first_nondef->get_symbol_from_symbol_table())
+          : NULL;
+  SgFunctionDeclaration *expected_definition = separate_outputs ? NULL : func;
+  if (sourceFileFunctionPrototype == NULL || source_first_nondef == NULL ||
+      source_first_nondef->get_firstNondefiningDeclaration() !=
+          source_first_nondef ||
+      sourceFileFunctionPrototype->get_firstNondefiningDeclaration() !=
+          source_first_nondef ||
+      sourceFileFunctionPrototypeSymbol == NULL ||
+      sourceFileFunctionPrototypeSymbol->get_declaration() !=
+          source_first_nondef ||
+      sourceFileFunctionPrototype->get_definingDeclaration() !=
+          expected_definition ||
+      source_first_nondef->get_definingDeclaration() != expected_definition) {
+    fprintf(
+        stderr,
+        "REX_OUTLINER_INVARIANT[source-prototype-chain]: "
+        "prototype=%p canonical=%p symbol=%p symbol-declaration=%p "
+        "prototype-definition=%p canonical-definition=%p "
+        "expected-definition=%p does not identify one exact source "
+        "declaration family\n",
+        static_cast<void *>(sourceFileFunctionPrototype),
+        static_cast<void *>(source_first_nondef),
+        static_cast<void *>(sourceFileFunctionPrototypeSymbol),
+        static_cast<void *>(
+            sourceFileFunctionPrototypeSymbol != NULL
+                ? sourceFileFunctionPrototypeSymbol->get_declaration()
+                : NULL),
+        static_cast<void *>(
+            sourceFileFunctionPrototype != NULL
+                ? sourceFileFunctionPrototype->get_definingDeclaration()
+                : NULL),
+        static_cast<void *>(source_first_nondef != NULL
+                                ? source_first_nondef->get_definingDeclaration()
+                                : NULL),
+        static_cast<void *>(expected_definition));
+    ROSE_ABORT();
   }
+  const SgDeclarationStatementPtrList &source_declarations =
+      src_global->get_declarations();
+  if (source_first_nondef->get_parent() != src_global ||
+      source_first_nondef->get_scope() != src_global ||
+      std::count(source_declarations.begin(), source_declarations.end(),
+                 source_first_nondef) != 1 ||
+      sourceFileFunctionPrototypeSymbol->get_parent() !=
+          src_global->get_symbol_table()) {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[source-call-declaration]: canonical=%p "
+            "name=%s has no exact source-global lexical and symbol "
+            "publication\n",
+            static_cast<void *>(source_first_nondef),
+            source_first_nondef->get_name().str());
+    ROSE_ABORT();
+  }
+  source_call_declaration = source_first_nondef;
 
   // This is the outlined function prototype that is put into the separate file
   // (when outlining is done to a separate file).
@@ -2537,25 +2528,21 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
     {
       // Since the outlined function has been kept in the same file we can have
       // a pointer to the defining declaration.
-      if (SageInterface::is_Fortran_language() == false) {
-        if (sourceFileFunctionPrototype == NULL ||
-            sourceFileFunctionPrototype->get_definingDeclaration() != func ||
-            func->get_firstNondefiningDeclaration() !=
-                sourceFileFunctionPrototype
-                    ->get_firstNondefiningDeclaration()) {
-          fprintf(
-              stderr,
-              "REX_OUTLINER_INVARIANT[source-prototype-chain]: in-file "
-              "prototype=%p definition=%p canonical=%p did not retain "
-              "the exact builder-published declaration family\n",
-              static_cast<void *>(sourceFileFunctionPrototype),
-              static_cast<void *>(
-                  sourceFileFunctionPrototype != NULL
-                      ? sourceFileFunctionPrototype->get_definingDeclaration()
-                      : NULL),
-              static_cast<void *>(func->get_firstNondefiningDeclaration()));
-          ROSE_ABORT();
-        }
+      if (sourceFileFunctionPrototype == NULL ||
+          sourceFileFunctionPrototype->get_definingDeclaration() != func ||
+          func->get_firstNondefiningDeclaration() !=
+              sourceFileFunctionPrototype->get_firstNondefiningDeclaration()) {
+        fprintf(stderr,
+                "REX_OUTLINER_INVARIANT[source-prototype-chain]: in-file "
+                "prototype=%p definition=%p canonical=%p did not retain "
+                "the exact builder-published declaration family\n",
+                static_cast<void *>(sourceFileFunctionPrototype),
+                static_cast<void *>(
+                    sourceFileFunctionPrototype != NULL
+                        ? sourceFileFunctionPrototype->get_definingDeclaration()
+                        : NULL),
+                static_cast<void *>(func->get_firstNondefiningDeclaration()));
+        ROSE_ABORT();
       }
     }
   }
@@ -2564,10 +2551,6 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
               func->get_definition());
   ROSE_ASSERT(func->get_firstNondefiningDeclaration() != NULL);
 
-  if (SageInterface::is_Fortran_language()) {
-    source_call_declaration =
-        isSgFunctionDeclaration(func->get_firstNondefiningDeclaration());
-  }
   if (source_call_declaration == NULL) {
     fprintf(stderr,
             "REX_OUTLINER_INVARIANT[source-call-declaration]: outlined "

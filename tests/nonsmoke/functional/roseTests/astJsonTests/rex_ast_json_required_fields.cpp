@@ -113,8 +113,7 @@ void requireReturnCandidatePreflight() {
     candidate.id = 2;
     candidate.kind = "SgInitializedName";
     candidate.properties = parseJson(R"({
-      "cxx_field_index":null,"fortran_cray_pointer_pointee_shape":0,
-      "structured_binding_scope":0,
+      "cxx_field_index":null,"structured_binding_scope":0,
       "structured_binding_pattern":0,"structured_binding_kind":0,
       "structured_binding_owner":0,"structured_binding_value":0,
       "structured_binding_holding_variable":0
@@ -2119,68 +2118,6 @@ void requireDesignatedInitializerChildrenBeforeAllocation() {
   ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
 }
 
-void requireMalformedFortranInterfacesRejected() {
-  using namespace Rose::AstJson;
-  std::unique_ptr<SgNullStatement, DeleteFixtureAst> preceding(
-      SageBuilder::buildNullStatement());
-  NodeRecord prefix;
-  prefix.id = 1;
-  prefix.kind = preceding->class_name();
-  prefix.flags = parseJson(rawNodeFlagsJson(preceding.get()));
-  prefix.location = parseJson(rawLocationJson(preceding.get()));
-  prefix.properties = parseJson(rawNodeProperties(preceding.get(), {}));
-  const size_t interfaces = SgInterfaceStatement::numberOfNodes();
-  const size_t statements = SgNullStatement::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  for (int invalid = 0; invalid != 5; ++invalid) {
-    NodeRecord record;
-    record.id = 2;
-    record.kind = "SgInterfaceStatement";
-    record.flags = parseJson(R"({"is_modified":false})");
-    record.location =
-        parseJson(R"({"start":{"present":false},"end":{"present":false}})");
-    record.properties = parseJson(R"({"name":"","generic_spec":2})");
-    SgTypeModifier modifier;
-    if (invalid == 0) {
-      record.properties.object.at("generic_spec") = parseJson("1");
-    } else if (invalid == 1) {
-      record.properties.object.at("generic_spec") = parseJson("3");
-      record.properties.object.at("name") = parseJson(R"("named")");
-      modifier.setAbstract();
-    } else if (invalid == 2) {
-      record.properties.object.at("name") = parseJson(R"("unnamed")");
-    } else if (invalid == 3) {
-      record.properties.object.at("generic_spec") = parseJson("3");
-    } else {
-      record.properties.object.at("generic_spec") = parseJson("5");
-      record.properties.object.at("name") = parseJson(R"("not_assignment")");
-    }
-    record.properties.object.emplace(
-        "declaration_type_modifier_vector",
-        parseJson(rawBitVectorJson(modifier.get_modifierVector())));
-    for (bool graph : {false, true}) {
-      NodeMap nodes;
-      bool rejected = false;
-      try {
-        if (graph)
-          rebuildConstructorOnlyNodes(recordGraph({prefix, record}), nodes);
-        else
-          (void)createNodeFromRecord(record, nullptr);
-      } catch (const std::runtime_error &error) {
-        const std::string message = error.what();
-        ROSE_ASSERT(message.find(invalid == 0 ? "generic_spec"
-                                              : "contradictory source role") !=
-                    std::string::npos);
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && nodes.empty());
-      ROSE_ASSERT(SgInterfaceStatement::numberOfNodes() == interfaces);
-      ROSE_ASSERT(SgNullStatement::numberOfNodes() == statements);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    }
-  }
-}
-
 template <class Node>
 void requireSupportConstruction(Node &original,
                                 std::vector<const char *> fields = {}) {
@@ -2247,24 +2184,6 @@ void requireSupportConstruction(Node &original,
   }
   ROSE_ASSERT(
       parseJson(rawNodeFlagsJson(restored.get())).exactlyEquals(record.flags));
-  if constexpr (std::is_same_v<Node, SgCommonBlockObject>) {
-    auto *common = isSgCommonBlockObject(restored.get());
-    record.id = 1;
-    common->set_block_name("rex_changed_common");
-    const auto revision = SgNode::get_globalAstModificationSequence();
-    bool rejected = false;
-    try {
-      linkNodeEdges(record, {{1, common}});
-    } catch (const std::runtime_error &error) {
-      rejected =
-          std::string(error.what()).find("name differs from construction") !=
-          std::string::npos;
-    }
-    ROSE_ASSERT(rejected && common->get_block_name() == "rex_changed_common");
-    ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == revision);
-    common->set_block_name(original.get_block_name());
-    linkNodeEdges(record, {{1, common}});
-  }
   if constexpr (std::is_same_v<Node, SgAuxiliaryDeclarationList>) {
     auto *container = isSgAuxiliaryDeclarationList(restored.get());
     auto owner_storage = std::make_unique<SgGlobal>();
@@ -2339,39 +2258,6 @@ void requireSupportConstruction(Node &original,
     first.set_parent(nullptr);
     second.set_parent(nullptr);
   }
-}
-
-template <class Node> void requireConcreteIoStatementIdentity() {
-  using namespace Rose::AstJson;
-  auto original_storage = std::make_unique<Node>();
-  auto &original = *original_storage;
-  NodeRecord record;
-  record.id = 1;
-  record.kind = original.class_name();
-  record.flags = parseJson(rawNodeFlagsJson(&original));
-  record.location = parseJson(rawLocationJson(&original));
-  record.properties = parseJson(rawNodeProperties(&original, {}));
-  ROSE_ASSERT(record.properties.find("io_statement") == nullptr);
-  std::unique_ptr<SgNode> restored(createNodeFromRecord(record, nullptr));
-  ROSE_ASSERT(restored->variantT() == original.variantT());
-  ROSE_ASSERT(parseJson(rawLocationJson(restored.get()))
-                  .exactlyEquals(record.location));
-  requireRejectedRecordOwnership<Node>(record.kind.c_str(),
-                                       R"({"io_statement":0})",
-                                       "removed I/O statement classification");
-  record.properties.object.emplace("io_statement", parseJson("0"));
-  const size_t count = Node::numberOfNodes();
-  NodeMap nodes;
-  bool rejected = false;
-  try {
-    rebuildConstructorOnlyNodes(recordGraph({record}), nodes);
-  } catch (const std::runtime_error &error) {
-    ROSE_ASSERT(std::string(error.what())
-                    .find("removed I/O statement classification") !=
-                std::string::npos);
-    rejected = true;
-  }
-  ROSE_ASSERT(rejected && nodes.empty() && Node::numberOfNodes() == count);
 }
 
 class RuntimeStatementCollector : public StmtInfoCollect {
@@ -2985,8 +2871,6 @@ void requireRecordConstructionOwnership() {
     ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
     ROSE_ASSERT(SgExprListExp::numberOfNodes() == lists);
   }
-  requireRejectedRecordOwnership<SgCommonBlockObject>(
-      "SgCommonBlockObject", "{}", "missing key: block_name");
   requireRejectedRecordOwnership<SgNamespaceDefinitionStatement>(
       "SgNamespaceDefinitionStatement", "{}",
       "missing key: is_union_of_reentrant_namespace_definitions");
@@ -2995,67 +2879,23 @@ void requireRecordConstructionOwnership() {
       R"({"name":"rex_namespace","is_unnamed_namespace":false})",
       "missing key: is_inlined_namespace");
   requireRejectedRecordOwnership<SgIfStmt>("SgIfStmt", "{}",
-                                           "missing key: string_label");
-  requireRejectedRecordOwnership<SgIfStmt>("SgIfStmt", R"({"string_label":""})",
-                                           "missing key: has_end_statement");
+                                           "missing key: if_statement_kind");
   requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt", R"({"string_label":"","has_end_statement":true})",
-      "missing key: use_then_keyword");
-  requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt",
-      R"({"string_label":"","has_end_statement":true,"use_then_keyword":true})",
-      "missing key: is_else_if_statement");
-  requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt",
-      R"({"string_label":"","has_end_statement":false,"use_then_keyword":false,"is_else_if_statement":false})",
-      "missing key: if_statement_kind");
-  requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt",
-      R"({"string_label":"","has_end_statement":false,"use_then_keyword":false,"is_else_if_statement":false,"if_statement_kind":1})",
+      "SgIfStmt", R"({"if_statement_kind":1})",
       "missing key: if_constexpr_value_known");
   requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt",
-      R"({"string_label":"","has_end_statement":false,"use_then_keyword":false,"is_else_if_statement":false,"if_statement_kind":1,"if_constexpr_value_known":true})",
+      "SgIfStmt", R"({"if_statement_kind":1,"if_constexpr_value_known":true})",
       "missing key: if_constexpr_value");
   for (
       const char *invalid :
-      {R"({"string_label":"","has_end_statement":false,"use_then_keyword":false,"is_else_if_statement":false,"if_statement_kind":0,"if_constexpr_value_known":true,"if_constexpr_value":false})",
-       R"({"string_label":"","has_end_statement":false,"use_then_keyword":false,"is_else_if_statement":false,"if_statement_kind":1,"if_constexpr_value_known":false,"if_constexpr_value":true})"})
+      {R"({"if_statement_kind":0,"if_constexpr_value_known":true,"if_constexpr_value":false})",
+       R"({"if_statement_kind":1,"if_constexpr_value_known":false,"if_constexpr_value":true})"})
     requireRejectedRecordOwnership<SgIfStmt>(
         "SgIfStmt", invalid, "AST JSON IF has invalid constexpr state");
-  requireRejectedRecordOwnership<SgIfStmt>("SgIfStmt", R"({
-        "string_label":"","has_end_statement":false,
-        "use_then_keyword":false,"is_else_if_statement":false,
-        "if_statement_kind":0,
-        "if_constexpr_value_known":false,"if_constexpr_value":false
-      })",
-                                           "missing key: else_construct_name");
-  requireRejectedRecordOwnership<SgIfStmt>(
-      "SgIfStmt", R"({
-        "string_label":"","has_end_statement":false,
-        "use_then_keyword":false,"is_else_if_statement":false,
-        "if_statement_kind":0,
-        "if_constexpr_value_known":false,"if_constexpr_value":false,
-        "else_construct_name":"invalid"
-      })",
-      "AST JSON IF has an invalid named ELSE role");
-  requireRejectedRecordOwnership<SgWhileStmt>("SgWhileStmt", "{}",
-                                              "missing key: string_label");
-  requireRejectedRecordOwnership<SgSwitchStatement>(
-      "SgSwitchStatement", "{}", "missing key: string_label");
   requireRejectedRecordOwnership<SgCaseOptionStmt>(
-      "SgCaseOptionStmt", "{}", "missing key: case_construct_name");
+      "SgCaseOptionStmt", "{}", "requires exact typed child construction");
   requireRejectedRecordOwnership<SgDefaultOptionStmt>(
-      "SgDefaultOptionStmt", "{}", "missing key: default_construct_name");
-  requireRejectedRecordOwnership<SgCaseOptionStmt>(
-      "SgCaseOptionStmt", R"({"case_construct_name":""})",
-      "requires exact typed child construction");
-  requireRejectedRecordOwnership<SgDefaultOptionStmt>(
-      "SgDefaultOptionStmt", R"({"default_construct_name":""})",
-      "requires exact typed child construction");
-  requireRejectedRecordOwnership<SgWhileStmt>("SgWhileStmt",
-                                              R"({"string_label":""})",
-                                              "missing key: has_end_statement");
+      "SgDefaultOptionStmt", "{}", "requires exact typed child construction");
   requireRejectedRecordOwnership<SgNullStatement>(
       "SgNullStatement", "{}", "missing key: source_sequence_value");
   requireRejectedRecordOwnership<SgFunctionDeclaration>(
@@ -3066,14 +2906,6 @@ void requireRecordConstructionOwnership() {
       "SgClassDefinition", "{}", "requires its typed declaration");
   requireRejectedRecordOwnership<SgLambdaExp>(
       "SgLambdaExp", "{}", "requires exact child construction");
-  requireRejectedRecordOwnership<SgForAllStatement>(
-      "SgForAllStatement", "{}", "requires exact typed child construction");
-  requireRejectedRecordOwnership<SgFortranDo>(
-      "SgFortranDo", "{}", "requires exact typed child construction");
-  requireRejectedRecordOwnership<SgWhereStatement>(
-      "SgWhereStatement", "{}", "requires exact typed child construction");
-  requireRejectedRecordOwnership<SgElseWhereStatement>(
-      "SgElseWhereStatement", "{}", "requires exact typed child construction");
   requireRejectedRecordOwnership<SgVariableDefinition>(
       "SgVariableDefinition", "{}", "missing key: is_zero_width_bitfield");
   requireRejectedRecordOwnership<SgVariableDefinition>(
@@ -3084,31 +2916,7 @@ void requireRecordConstructionOwnership() {
       R"({"name":"rex_instantiation","constexpr_specifier":0})",
       "missing key: template_name");
   requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock", "{}", "missing key: is_fortran_block_construct");
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock", R"({"is_fortran_block_construct":false})",
-      "missing key: fortran_block_construct_name");
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock",
-      R"({"is_fortran_block_construct":false,"fortran_block_construct_name":""})",
-      "missing key: is_implicit_control_flow_scope");
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock",
-      R"({"is_fortran_block_construct":true,"fortran_block_construct_name":"","is_implicit_control_flow_scope":true})",
-      "conflicting construct roles");
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock",
-      R"({"is_fortran_block_construct":false,"fortran_block_construct_name":"rex_named_block"})",
-      "ordinary block has a Fortran construct name");
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock",
-      R"({"is_fortran_block_construct":true,"fortran_block_construct_name":""})",
-      "inconsistent END BLOCK label ownership", {{"end_numeric_label", 2, 0}});
-  requireRejectedRecordOwnership<SgBasicBlock>(
-      "SgBasicBlock",
-      R"({"is_fortran_block_construct":false,"fortran_block_construct_name":""})",
-      "inconsistent END BLOCK label ownership",
-      {{"end_numeric_label", 2, 0}, {"fortran_block_end_numeric_label", 2, 0}});
+      "SgBasicBlock", "{}", "missing key: is_implicit_control_flow_scope");
 
   using namespace Rose::AstJson;
   {
@@ -3135,8 +2943,7 @@ void requireRecordConstructionOwnership() {
     std::vector<std::pair<std::string, bool>> required;
     for (const auto &[field, value] : record.flags.object)
       required.emplace_back(field, true);
-    for (const char *field : {"source_sequence_value", "directive_end_kind",
-                              "omp_fortran_spelling"})
+    for (const char *field : {"source_sequence_value", "directive_end_kind"})
       required.emplace_back(field, false);
     for (const auto &[field, flag] : required) {
       auto malformed = record;
@@ -3193,70 +3000,6 @@ void requireRecordConstructionOwnership() {
     ROSE_ASSERT(nodes.size() == 2 && body->get_parent() == nodes.at(1));
     body.release();
     SageInterface::deleteAST(nodes.at(1));
-  }
-  {
-    auto *original = new SgSyncImagesStatement(SageBuilder::buildIntVal(1),
-                                               false, nullptr, nullptr);
-    SageInterface::setOneSourcePositionNull(original);
-    NodeRecord record;
-    record.id = 1;
-    record.kind = original->class_name();
-    record.flags = parseJson(rawNodeFlagsJson(original));
-    record.location = parseJson(rawLocationJson(original));
-    record.properties = parseJson(rawNodeProperties(original, {}));
-    record.edges = {{"image_set", 2, 0}};
-    SageInterface::deleteAST(original);
-    std::unique_ptr<SgIntVal, DeleteFixtureAst> image(
-        SageBuilder::buildIntVal(1));
-    NodeRecord child;
-    child.id = 2;
-    child.kind = image->class_name();
-    child.edges = {{"parent", 1, 0}};
-    NodeMap nodes{{2, image.get()}};
-    const auto statements = SgSyncImagesStatement::numberOfNodes();
-    const auto positions = Sg_File_Info::numberOfNodes();
-    const auto revision = SgNode::get_globalAstModificationSequence();
-    for (int corruption = 0; corruption != 5; ++corruption) {
-      auto malformed = record;
-      std::string expected;
-      if (corruption == 0) {
-        malformed.properties.object.erase("all_images");
-        expected = "missing key: all_images";
-      } else if (corruption == 1) {
-        malformed.properties.object.at("all_images") = parseJson("true");
-        expected = "inconsistent image-set operands";
-      } else if (corruption == 2) {
-        malformed.properties.object.at("image_control_statement") =
-            parseJson(std::to_string(SgImageControlStatement::e_sync_all));
-        expected = "invalid image_control_statement";
-      } else if (corruption == 3) {
-        malformed.edges.push_back({"acquired_lock", 2, 0});
-        expected = "unexpected acquired_lock operand";
-      } else {
-        malformed.edges.push_back({"stat", 2, 0});
-        expected = "conflicting operand ownership";
-      }
-      bool rejected = false;
-      try {
-        rebuildConstructorOnlyNodes(recordGraph({malformed, child}), nodes);
-      } catch (const std::runtime_error &error) {
-        if (std::string(error.what()).find(expected) == std::string::npos)
-          throw;
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && nodes.size() == 1 && nodes.at(2) == image.get());
-      ROSE_ASSERT(image->get_parent() == nullptr);
-      ROSE_ASSERT(SgSyncImagesStatement::numberOfNodes() == statements);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == revision);
-    }
-    rebuildConstructorOnlyNodes(recordGraph({record, child}), nodes);
-    auto *statement = isSgSyncImagesStatement(nodes.at(1));
-    ROSE_ASSERT(statement != nullptr && !statement->get_all_images());
-    ROSE_ASSERT(statement->get_image_set() == image.get());
-    ROSE_ASSERT(image->get_parent() == statement);
-    image.release();
-    SageInterface::deleteAST(statement);
   }
   {
     auto original_storage = std::make_unique<SgVariableDeclaration>();
@@ -3333,11 +3076,6 @@ void requireRecordConstructionOwnership() {
         SageBuilder::buildIfStmt(
             SageBuilder::buildExprStatement(SageBuilder::buildBoolValExp(true)),
             SageBuilder::buildBasicBlock(), SageBuilder::buildBasicBlock()));
-    original->set_string_label("rex_named_if");
-    original->set_else_construct_name("rex_named_else");
-    original->set_has_end_statement(false);
-    original->set_use_then_keyword(true);
-    original->set_is_else_if_statement(true);
     NodeRecord record;
     record.kind = "SgIfStmt";
     record.flags = parseJson(rawNodeFlagsJson(original.get()));
@@ -3345,11 +3083,6 @@ void requireRecordConstructionOwnership() {
     record.properties = parseJson(rawNodeProperties(original.get(), {}));
     std::unique_ptr<SgIfStmt, DeleteFixtureAst> restored(
         isSgIfStmt(createNodeFromRecord(record, nullptr)));
-    ROSE_ASSERT(restored->get_string_label() == "rex_named_if");
-    ROSE_ASSERT(restored->get_else_construct_name() == "rex_named_else");
-    ROSE_ASSERT(!restored->get_has_end_statement());
-    ROSE_ASSERT(restored->get_use_then_keyword());
-    ROSE_ASSERT(restored->get_is_else_if_statement());
     ROSE_ASSERT(!restored->get_is_if_constexpr_statement());
     ROSE_ASSERT(!restored->get_if_constexpr_value_known());
     ROSE_ASSERT(!restored->get_if_constexpr_value());
@@ -3364,23 +3097,6 @@ void requireRecordConstructionOwnership() {
           "SgIfStmt", invalid_properties.c_str(),
           "AST JSON IF has an invalid statement kind");
     }
-    for (const char *field :
-         {"has_end_statement", "use_then_keyword", "if_statement_kind"}) {
-      NodeRecord invalid = record;
-      invalid.properties.object.at(field) =
-          std::string(field) == "if_statement_kind"
-              ? parseJson("1")
-              : JsonValue::boolean(std::string(field) != "use_then_keyword");
-      std::ostringstream properties;
-      appendCanonicalJson(properties, invalid.properties);
-      const std::string invalid_properties = properties.str();
-      requireRejectedRecordOwnership<SgIfStmt>(
-          "SgIfStmt", invalid_properties.c_str(),
-          "AST JSON IF has an invalid ELSE IF role");
-    }
-    original->set_else_construct_name("");
-    original->set_is_else_if_statement(false);
-    original->set_use_then_keyword(false);
     for (bool value : {false, true}) {
       original->set_if_statement_kind(SgIfStmt::e_if_constexpr);
       original->set_if_constexpr_value_known(true);
@@ -3392,23 +3108,6 @@ void requireRecordConstructionOwnership() {
       ROSE_ASSERT(selected->get_if_constexpr_value_known());
       ROSE_ASSERT(selected->get_if_constexpr_value() == value);
     }
-  }
-  {
-    std::unique_ptr<SgWhileStmt, DeleteFixtureAst> original(
-        SageBuilder::buildWhileStmt(
-            SageBuilder::buildExprStatement(SageBuilder::buildBoolValExp(true)),
-            SageBuilder::buildBasicBlock()));
-    original->set_string_label("rex_named_while");
-    original->set_has_end_statement(true);
-    NodeRecord record;
-    record.kind = "SgWhileStmt";
-    record.flags = parseJson(rawNodeFlagsJson(original.get()));
-    record.location = parseJson(rawLocationJson(original.get()));
-    record.properties = parseJson(rawNodeProperties(original.get(), {}));
-    std::unique_ptr<SgWhileStmt, DeleteFixtureAst> restored(
-        isSgWhileStmt(createNodeFromRecord(record, nullptr)));
-    ROSE_ASSERT(restored->get_string_label() == "rex_named_while");
-    ROSE_ASSERT(restored->get_has_end_statement());
   }
   using ControlFactory = SgScopeStatement *(*)(SgStatement *, SgStatement *);
   const ControlFactory control_factories[]{
@@ -3469,7 +3168,7 @@ void requireRecordConstructionOwnership() {
     const NodeMap borrowed{{2, condition.get()},
                            {3, body.get()},
                            {4, condition->get_expression()}};
-    for (int mutation = 0; mutation != (record.kind == "SgIfStmt" ? 11 : 7);
+    for (int mutation = 0; mutation != (record.kind == "SgIfStmt" ? 9 : 7);
          ++mutation) {
       auto malformed = record;
       auto conditional = condition_record;
@@ -3488,16 +3187,8 @@ void requireRecordConstructionOwnership() {
         conditional.edges.front().target = 3;
       else if (mutation == 6)
         loop_body.edges.front().target = 2;
-      else if (mutation < 9)
+      else
         malformed.edges.push_back({"false_body", mutation == 7 ? 3u : 4u, 0});
-      else {
-        malformed.properties.object.at("is_else_if_statement") =
-            JsonValue::boolean(true);
-        malformed.properties.object.at("use_then_keyword") =
-            JsonValue::boolean(true);
-        if (mutation == 10)
-          malformed.edges.push_back({"parent", 5, 0});
-      }
       const auto controls =
           SgIfStmt::numberOfNodes() + SgWhileStmt::numberOfNodes() +
           SgDoWhileStmt::numberOfNodes() + SgSwitchStatement::numberOfNodes();
@@ -3515,8 +3206,7 @@ void requireRecordConstructionOwnership() {
             mutation < 2
                 ? std::string("required edge '") +
                       (mutation == 0 ? condition_edge : body_edge) + "'"
-            : mutation >= 9 ? "AST JSON IF has an invalid ELSE IF role"
-                            : "AST JSON control";
+                : "AST JSON control";
         if (std::string(error.what()).find(diagnostic) == std::string::npos)
           throw;
         rejected = true;
@@ -3616,46 +3306,12 @@ void requireRecordConstructionOwnership() {
     }
   }
   for (const auto &[kind, properties, diagnostic] :
-       {std::tuple{"SgForAllStatement", "{}",
-                   "missing key: forall_statement_kind"},
-        std::tuple{"SgForAllStatement", R"({"forall_statement_kind":0})",
-                   "invalid forall_statement_kind enum value"},
-        std::tuple{"SgForAllStatement", R"({"forall_statement_kind":3})",
-                   "invalid forall_statement_kind enum value"},
-        std::tuple{"SgForAllStatement", R"({"forall_statement_kind":1})",
-                   "missing key: has_end_statement"},
-        std::tuple{"SgForAllStatement",
-                   R"({"forall_statement_kind":1,"has_end_statement":true})",
-                   "missing key: string_label"},
-        std::tuple{"SgFortranDo", "{}", "missing key: has_end_statement"},
-        std::tuple{"SgFortranDo", R"({"has_end_statement":true})",
-                   "missing key: string_label"},
-        std::tuple{"SgWhereStatement", "{}", "missing key: has_end_statement"},
-        std::tuple{"SgWhereStatement", R"({"has_end_statement":true})",
-                   "missing key: string_label"},
-        std::tuple{"SgWhereStatement",
-                   R"({"has_end_statement":true,"string_label":""})",
-                   "required edge 'condition'"},
-        std::tuple{"SgElseWhereStatement", "{}", "required edge 'condition'"},
-        std::tuple{"SgWhereStatement",
-                   R"({"has_end_statement":false,"string_label":"invalid"})",
-                   "inconsistent construct form"},
-        std::tuple{"SgCaseOptionStmt", "{}",
-                   "missing key: case_construct_name"},
-        std::tuple{"SgCaseOptionStmt", R"({"case_construct_name":""})",
-                   "required edge 'body'"},
-        std::tuple{"SgDefaultOptionStmt", "{}",
-                   "missing key: default_construct_name"},
-        std::tuple{"SgDefaultOptionStmt", R"({"default_construct_name":""})",
-                   "required edge 'body'"}}) {
+       {std::tuple{"SgCaseOptionStmt", "{}", "required edge 'body'"},
+        std::tuple{"SgDefaultOptionStmt", "{}", "required edge 'body'"}}) {
     NodeRecord record;
     record.id = 1;
     record.kind = kind;
     record.properties = parseJson(properties);
-    const size_t statements = SgForAllStatement::numberOfNodes();
-    const size_t loops = SgFortranDo::numberOfNodes();
-    const size_t where = SgWhereStatement::numberOfNodes();
-    const size_t elsewhere = SgElseWhereStatement::numberOfNodes();
     const size_t cases = SgCaseOptionStmt::numberOfNodes();
     const size_t defaults = SgDefaultOptionStmt::numberOfNodes();
     const size_t blocks = SgBasicBlock::numberOfNodes();
@@ -3670,10 +3326,6 @@ void requireRecordConstructionOwnership() {
       rejected = true;
     }
     ROSE_ASSERT(rejected && nodes.empty());
-    ROSE_ASSERT(SgForAllStatement::numberOfNodes() == statements);
-    ROSE_ASSERT(SgFortranDo::numberOfNodes() == loops);
-    ROSE_ASSERT(SgWhereStatement::numberOfNodes() == where);
-    ROSE_ASSERT(SgElseWhereStatement::numberOfNodes() == elsewhere);
     ROSE_ASSERT(SgCaseOptionStmt::numberOfNodes() == cases);
     ROSE_ASSERT(SgDefaultOptionStmt::numberOfNodes() == defaults);
     ROSE_ASSERT(SgBasicBlock::numberOfNodes() == blocks);
@@ -3684,11 +3336,9 @@ void requireRecordConstructionOwnership() {
     SgStatement *original = nullptr;
     if (form == 0) {
       auto *statement = new SgDefaultOptionStmt(body);
-      statement->set_default_construct_name("rex_named_clause");
       original = statement;
     } else {
       auto *statement = new SgCaseOptionStmt(SageBuilder::buildIntVal(1), body);
-      statement->set_case_construct_name("rex_named_clause");
       if (form == 2) {
         auto *end = SageBuilder::buildIntVal(4);
         statement->set_key_range_end(end);
@@ -3756,13 +3406,10 @@ void requireRecordConstructionOwnership() {
     if (form == 0) {
       auto *statement = isSgDefaultOptionStmt(nodes.at(1));
       ROSE_ASSERT(statement && statement->get_body() == nodes.at(2));
-      ROSE_ASSERT(statement->get_default_construct_name() ==
-                  "rex_named_clause");
     } else {
       auto *statement = isSgCaseOptionStmt(nodes.at(1));
       ROSE_ASSERT(statement && statement->get_body() == nodes.at(2));
       ROSE_ASSERT(statement->get_key() == nodes.at(3));
-      ROSE_ASSERT(statement->get_case_construct_name() == "rex_named_clause");
       ROSE_ASSERT(nodes.at(3)->get_parent() == statement);
       ROSE_ASSERT(statement->get_key_range_end() ==
                   (form == 2 ? nodes.at(4) : nullptr));
@@ -3770,69 +3417,6 @@ void requireRecordConstructionOwnership() {
         ROSE_ASSERT(nodes.at(4)->get_parent() == statement);
     }
     SageInterface::deleteAST(nodes.at(1));
-  }
-  for (int invalid = 0; invalid != 4; ++invalid) {
-    NodeRecord statement, condition, body;
-    statement.id = 1;
-    statement.kind = "SgWhereStatement";
-    statement.properties =
-        parseJson(R"({"has_end_statement":true,"string_label":""})");
-    statement.edges = {{"condition", 2, 0}, {"body", 3, 0}};
-    condition.id = 2;
-    condition.kind = "SgIntVal";
-    condition.edges = {{"parent", 1, 0}};
-    body.id = 3;
-    body.kind = "SgBasicBlock";
-    body.edges = {{"parent", 1, 0}};
-    const char *diagnostic =
-        "requires a typed mask, block and exact clause chain";
-    if (invalid == 0)
-      condition.kind = "SgNullExpression";
-    else if (invalid == 1)
-      body.kind = "SgIntVal";
-    else if (invalid == 2) {
-      condition.edges.front().target = 3;
-      diagnostic = "children lack exact ownership";
-    } else {
-      statement.kind = "SgElseWhereStatement";
-      statement.edges.push_back({"parent", 1, 0});
-      statement.edges.push_back({"elsewhere", 1, 0});
-      diagnostic = "cyclic clause chain";
-    }
-    const size_t statements = SgWhereStatement::numberOfNodes();
-    const size_t clauses = SgElseWhereStatement::numberOfNodes();
-    const size_t blocks = SgBasicBlock::numberOfNodes();
-    NodeMap nodes;
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({statement, condition, body}),
-                                  nodes);
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()).find(diagnostic) == std::string::npos)
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.empty());
-    ROSE_ASSERT(SgWhereStatement::numberOfNodes() == statements);
-    ROSE_ASSERT(SgElseWhereStatement::numberOfNodes() == clauses);
-    ROSE_ASSERT(SgBasicBlock::numberOfNodes() == blocks);
-  }
-  {
-    std::unique_ptr<SgBasicBlock, DeleteFixtureAst> original(
-        SageBuilder::buildBasicBlock());
-    original->set_is_fortran_block_construct(true);
-    original->set_fortran_block_construct_name("rex_named_block");
-    NodeRecord record;
-    record.kind = "SgBasicBlock";
-    record.flags = parseJson(rawNodeFlagsJson(original.get()));
-    record.location = parseJson(rawLocationJson(original.get()));
-    record.properties = parseJson(rawNodeProperties(original.get(), {}));
-    std::unique_ptr<SgBasicBlock, DeleteFixtureAst> restored(
-        isSgBasicBlock(createNodeFromRecord(record, nullptr)));
-    ROSE_ASSERT(restored != nullptr);
-    ROSE_ASSERT(restored->get_is_fortran_block_construct());
-    ROSE_ASSERT(restored->get_fortran_block_construct_name() ==
-                "rex_named_block");
   }
   for (bool default_nonreal : {false, true}) {
     auto original_storage = std::make_unique<SgDeclarationScope>();
@@ -3850,8 +3434,6 @@ void requireRecordConstructionOwnership() {
   {
     auto original_storage = std::make_unique<SgVariableDeclaration>();
     auto &original = *original_storage;
-    original.set_fortran_declaration_origin(
-        SgVariableDeclaration::e_fortran_semantic_only_declaration);
     original.set_requiresGlobalNameQualificationOnType(true);
     NodeRecord record;
     record.kind = "SgVariableDeclaration";
@@ -3860,8 +3442,6 @@ void requireRecordConstructionOwnership() {
     record.properties = parseJson(rawNodeProperties(&original, {}));
     std::unique_ptr<SgVariableDeclaration, DeleteFixtureAst> restored(
         isSgVariableDeclaration(createNodeFromRecord(record, nullptr)));
-    ROSE_ASSERT(restored->get_fortran_declaration_origin() ==
-                SgVariableDeclaration::e_fortran_semantic_only_declaration);
     ROSE_ASSERT(restored->get_requiresGlobalNameQualificationOnType());
   }
   NodeRecord pragma_record;
@@ -3870,17 +3450,6 @@ void requireRecordConstructionOwnership() {
   pragma_record.location =
       parseJson(R"({"start":{"present":false},"end":{"present":false}})");
   pragma_record.properties = parseJson(R"({
-    "fortran_directive_family":0,
-    "fortran_directive_group_id":"",
-    "fortran_directive_member_index":0,
-    "fortran_directive_member_count":0,
-    "fortran_directive_primary":false,
-    "fortran_directive_raw_text":"",
-    "fortran_directive_logical_text":"",
-    "fortran_directive_semantic_text":"",
-    "fortran_compiler_directive_sentinel":"",
-    "fortran_selected_output_text":null,
-    "fortran_selected_output_tokens":[],
     "cxx_pragma_payload_kind":0,
     "cxx_source_text":"",
     "cxx_top_level_macro_expansion":false
@@ -3935,8 +3504,8 @@ void requireRecordConstructionOwnership() {
   valid.flags = parseJson(rawNodeFlagsJson(&statement_flags));
   valid.location =
       parseJson(R"({"start":{"present":false},"end":{"present":false}})");
-  valid.properties = parseJson(
-      R"({"source_sequence_value":37,"directive_end_kind":0,"omp_fortran_spelling":0})");
+  valid.properties =
+      parseJson(R"({"source_sequence_value":37,"directive_end_kind":0})");
   const size_t count = SgNullStatement::numberOfNodes();
   for (int repeat = 0; repeat < 100; ++repeat) {
     std::unique_ptr<SgNullStatement> statement(
@@ -3956,7 +3525,6 @@ void requireRecordConstructionOwnership() {
   auto &block_statement = *block_statement_storage;
   auto barrier_statement_storage = std::make_unique<SgOmpBarrierStatement>();
   auto &barrier_statement = *barrier_statement_storage;
-  block_statement.setCaseInsensitive(true);
   for (SgStatement *original : std::vector<SgStatement *>{
            &null_statement, &block_statement, &barrier_statement}) {
     original->set_source_sequence_value(43);
@@ -3966,14 +3534,11 @@ void requireRecordConstructionOwnership() {
     record.location = parseJson(rawLocationJson(original));
     record.properties = parseJson(rawNodeProperties(original, {}));
     for (const char *field :
-         {"source_sequence_value", "directive_end_kind", "omp_fortran_spelling",
-          "case_insensitive", "is_modified", "contains_transformation",
+         {"source_sequence_value", "directive_end_kind", "is_modified",
+          "contains_transformation",
           "contains_transformation_to_surrounding_whitespace",
           "source_range_ends_in_macro_expansion",
           "source_range_is_macro_expansion_fragment"}) {
-      if (std::string(field) == "case_insensitive" &&
-          isSgScopeStatement(original) == nullptr)
-        continue;
       for (bool missing : {false, true}) {
         NodeRecord malformed = record;
         const bool flag = record.flags.find(field) != nullptr;
@@ -3995,9 +3560,8 @@ void requireRecordConstructionOwnership() {
         } catch (const std::runtime_error &error) {
           const std::string expected =
               missing ? std::string("AST JSON object is missing key: ") + field
-              : flag || std::string(field) == "case_insensitive"
-                  ? "AST JSON value is not a bool"
-                  : "AST JSON value is not a number";
+              : flag  ? "AST JSON value is not a bool"
+                      : "AST JSON value is not a number";
           ROSE_ASSERT(error.what() == expected);
           rejected = true;
         }
@@ -4016,10 +3580,6 @@ void requireRecordConstructionOwnership() {
     ROSE_ASSERT(statement->get_source_sequence_value() == 43);
     ROSE_ASSERT(statement->get_directive_end_kind() ==
                 original->get_directive_end_kind());
-    ROSE_ASSERT(statement->get_omp_fortran_spelling() ==
-                original->get_omp_fortran_spelling());
-    if (auto *scope = isSgScopeStatement(statement))
-      ROSE_ASSERT(scope->isCaseInsensitive());
   }
 
   auto *file =
@@ -4543,8 +4103,6 @@ void requireRecordConstructionOwnership() {
                      false},
           std::tuple{"source_declarator_uses_wrapped_function_type", "1",
                      "not a bool", false},
-          std::tuple{"fortran_anonymous_program_unit_symbol_key", "1",
-                     "not a string", false},
           std::tuple{"omp_declare_variant_source_name", "1", "not a string",
                      false},
           std::tuple{"omp_declare_variant_region_ordinal", "1",
@@ -4556,8 +4114,6 @@ void requireRecordConstructionOwnership() {
           std::tuple{"name", R"("argument\u0000")", "embedded NUL", true},
           std::tuple{"omp_declare_variant_source_name", R"("rex\u0000variant")",
                      "embedded NUL", false},
-          std::tuple{"fortran_anonymous_program_unit_symbol_key",
-                     R"("rex\u0000anonymous")", "embedded NUL", false},
           std::tuple{"parameters", "null", "parameters is not an array", false},
           std::tuple{"location", "null", "location must be an object", false},
           std::tuple{"parameter_list_location", "null",
@@ -4866,8 +4422,6 @@ void requireRecordConstructionOwnership() {
         std::make_pair("constexpr_specifier", parseJson("null")),
         std::make_pair("constexpr_specifier", parseJson("false")),
         std::make_pair("is_constexpr", parseJson("true")),
-        std::make_pair("fortran_anonymous_program_unit_symbol_key",
-                       parseJson("\"unexpected\"")),
         std::make_pair("frontend_source_ownership", parseJson("-1")),
         std::make_pair("frontend_declaration_origin", parseJson("false")),
         std::make_pair("name_qualification_length_for_return_type",
@@ -5027,41 +4581,6 @@ void requireRecordConstructionOwnership() {
   }
 }
 
-void requireBaseSourceBindingRejection() {
-  using namespace Rose::AstJson;
-  std::unique_ptr<SgIntVal, DeleteFixtureAst> borrowed(
-      SageBuilder::buildIntVal(1));
-  const auto bases = SgBaseClass::numberOfNodes();
-  const auto positions = Sg_File_Info::numberOfNodes();
-  for (const auto &input :
-       {std::make_tuple("SgBaseClass", "{}",
-                        "missing key: fortran_source_derived_type_symbol"),
-        std::make_tuple("SgBaseClass", R"({
-          "fortran_source_derived_type_symbol":{
-            "symbol":{"symbol_kind":"SgVariableSymbol"}}})",
-                        "Fortran base has no exact class-symbol binding"),
-        std::make_tuple("SgExpBaseClass", R"({
-          "fortran_source_derived_type_symbol":{
-            "symbol":{"symbol_kind":"SgClassSymbol"}}})",
-                        "Fortran base has no exact class-symbol binding")}) {
-    NodeRecord record;
-    record.id = 1;
-    record.kind = std::get<0>(input);
-    record.properties = parseJson(std::get<1>(input));
-    NodeMap nodes{{2, borrowed.get()}};
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({record}), nodes);
-    } catch (const std::runtime_error &error) {
-      rejected = std::string(error.what()).find(std::get<2>(input)) !=
-                 std::string::npos;
-    }
-    ROSE_ASSERT(rejected && nodes.size() == 1 && nodes.at(2) == borrowed.get());
-    ROSE_ASSERT(SgBaseClass::numberOfNodes() == bases);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-}
-
 void requireInteger128Ownership() {
   using namespace Rose::AstJson;
   using Value = Rose::Integer128Value;
@@ -5128,80 +4647,6 @@ void requireInteger128Ownership() {
   ROSE_ASSERT(SgInteger128Val::numberOfNodes() == before);
 }
 
-void requireFortranBOZOwnership() {
-  using namespace Rose::AstJson;
-  using Value = Rose::Integer128Value;
-  enum class InvalidProperty { signed_bits, numeric_type, source_spelling };
-  const size_t before = SgFortranBOZVal::numberOfNodes();
-  for (const auto words : {Value::Words{0, 0},
-                           Value::Words{UINT64_C(0x0123456789abcdef),
-                                        UINT64_C(0xfedcba9876543210)},
-                           Value::Words{UINT64_MAX, UINT64_MAX}}) {
-    const auto bits = Value::fromBits(words, true);
-    std::unique_ptr<SgFortranBOZVal, DeleteFixtureAst> literal(
-        new SgFortranBOZVal(bits));
-    SageInterface::setOneSourcePositionNull(literal.get());
-    SageBuilder::initializeSemanticExpressionSourceProvenance(literal.get());
-    std::unique_ptr<SgFortranBOZVal, DeleteFixtureAst> copy(
-        isSgFortranBOZVal(SageInterface::deepCopy(literal.get())));
-    const auto owned = parseJson(rawTypeOwnedExpressionRef(literal.get(), {}));
-    std::unique_ptr<SgFortranBOZVal, DeleteFixtureAst> inlineCopy(
-        isSgFortranBOZVal(expressionFromRef(owned, {})));
-    NodeRecord record;
-    record.kind = "SgFortranBOZVal";
-    record.flags = owned.at("flags");
-    record.location = owned.at("location");
-    record.properties = owned.at("properties");
-    std::unique_ptr<SgFortranBOZVal, DeleteFixtureAst> recordCopy(
-        isSgFortranBOZVal(createNodeFromRecord(record, nullptr)));
-    for (const auto *value : {copy.get(), inlineCopy.get(), recordCopy.get()}) {
-      ROSE_ASSERT(value != nullptr && value->get_bits() == bits);
-      ROSE_ASSERT(value->get_type() == SgTypeFortranBOZ::createType());
-    }
-    for (const auto invalidProperty :
-         {InvalidProperty::signed_bits, InvalidProperty::numeric_type,
-          InvalidProperty::source_spelling}) {
-      auto invalid = owned;
-      auto &properties = invalid.object.at("properties");
-      if (invalidProperty == InvalidProperty::signed_bits)
-        properties.object.at("bits").object.at("unsigned") =
-            JsonValue::boolean(false);
-      else if (invalidProperty == InvalidProperty::numeric_type)
-        properties.object.at("type") =
-            parseJson(rawTypeJson(SageBuilder::buildIntType(), {}));
-      else
-        properties.object.at("literal_spelling_form") = JsonValue::number(
-            std::to_string(SgValueExp::e_literal_source_spelled));
-      const char *diagnostic =
-          invalidProperty == InvalidProperty::source_spelling
-              ? "BOZ literal requires canonical spelling"
-              : "BOZ literal requires typeless bits";
-      const size_t nodes = SgFortranBOZVal::numberOfNodes();
-      for (const bool inlineReader : {true, false}) {
-        bool rejected = false;
-        try {
-          if (inlineReader)
-            (void)expressionFromRef(invalid, {});
-          else {
-            auto invalidRecord = record;
-            invalidRecord.properties = properties;
-            (void)createNodeFromRecord(invalidRecord, nullptr);
-          }
-        } catch (const std::runtime_error &error) {
-          rejected =
-              std::string(error.what()).find(diagnostic) != std::string::npos;
-        }
-        ROSE_ASSERT(rejected && SgFortranBOZVal::numberOfNodes() == nodes);
-      }
-    }
-    literal->set_bits(Value::fromBits({9, 1}, true));
-    ROSE_ASSERT(literal->get_bits() == Value::fromBits({9, 1}, true));
-    ROSE_ASSERT(copy->get_bits() == bits && inlineCopy->get_bits() == bits &&
-                recordCopy->get_bits() == bits);
-  }
-  ROSE_ASSERT(SgFortranBOZVal::numberOfNodes() == before);
-}
-
 void requireUnaryTransformConstruction() {
   using namespace Rose::AstJson;
   SgType *operand = SageBuilder::buildIntType();
@@ -5236,34 +4681,6 @@ void requireUnaryTransformConstruction() {
     ROSE_ASSERT(rejected);
     ROSE_ASSERT(SgUnaryTransformType::numberOfNodes() == count);
   }
-}
-
-void requireProcessControlRecordRejection(const char *properties,
-                                          const char *diagnostic) {
-  using namespace Rose::AstJson;
-  NodeRecord record;
-  record.id = 1;
-  record.kind = "SgProcessControlStatement";
-  record.flags =
-      parseJson(R"({"is_modified":false,"contains_transformation":false,)"
-                R"("contains_transformation_to_surrounding_whitespace":false,)"
-                R"("source_range_ends_in_macro_expansion":false,)"
-                R"("source_range_is_macro_expansion_fragment":false})");
-  record.location =
-      parseJson(R"({"start":{"present":false},"end":{"present":false}})");
-  record.properties = parseJson(properties);
-  AstFileRecord ast;
-  ast.nodes = {record};
-  NodeMap nodes;
-  const size_t count = SgProcessControlStatement::numberOfNodes();
-  bool rejected = false;
-  try {
-    rebuildConstructorOnlyNodes(recordGraph(ast.nodes), nodes);
-  } catch (const std::runtime_error &error) {
-    rejected = std::string(error.what()).find(diagnostic) != std::string::npos;
-  }
-  ROSE_ASSERT(rejected && nodes.empty());
-  ROSE_ASSERT(SgProcessControlStatement::numberOfNodes() == count);
 }
 
 void requireUnaryTransformOperandIdentity() {
@@ -5446,7 +4863,6 @@ void requireReferenceTypeConstructionIdentity() {
     delete wrong;
 
     JsonValue source_type = type;
-    source_type.object.at("fortran_source_syntax") = JsonValue::boolean(true);
     source_type.object["source_type_identity"] = JsonValue::number("1");
     const size_t floats = SgTypeFloat::numberOfNodes();
     for (int repeat = 0; repeat != 100; ++repeat) {
@@ -5976,11 +5392,10 @@ void requireTypeRequirementConstruction() {
     ROSE_ASSERT(restored != nullptr && restored->get_required_type() == type);
     SageInterface::deleteAST(restored);
     ROSE_ASSERT(SgTypeRequirement::numberOfNodes() == count);
-    for (
-        const char *bad_type :
-        {"", R"({"present":false})",
-         R"({"present":true,"kind":"SgTypeUnknown","fortran_source_syntax":false})",
-         R"({"present":true,"kind":"SgTypeDefault","fortran_source_syntax":false})"}) {
+    for (const char *bad_type :
+         {"", R"({"present":false})",
+          R"({"present":true,"kind":"SgTypeUnknown"})",
+          R"({"present":true,"kind":"SgTypeDefault"})"}) {
       NodeRecord bad = record;
       if (*bad_type == '\0')
         bad.properties.object.erase("required_type");
@@ -6093,7 +5508,7 @@ void requireLiteralValueRange(const char *kind) {
       ROSE_ASSERT(rejected == !valid && Node::numberOfNodes() == count);
     }
   }
-  for (int mutation = 0; mutation != 4; ++mutation) {
+  for (int mutation = 0; mutation != 3; ++mutation) {
     NodeRecord record;
     record.kind = kind;
     record.flags = parseJson(rawNodeFlagsJson(&original));
@@ -6105,11 +5520,8 @@ void requireLiteralValueRange(const char *kind) {
     else if (mutation == 1)
       record.properties.object.at("literal_spelling_form") =
           JsonValue::number("0");
-    else if (mutation == 2)
-      record.properties.object.erase("lvalue");
     else
-      record.properties.object.at("fortran_integer_constant_value") =
-          JsonValue::number("1");
+      record.properties.object.erase("lvalue");
     bool rejected = false;
     try {
       std::unique_ptr<SgNode> unexpected(createNodeFromRecord(record, nullptr));
@@ -6119,9 +5531,7 @@ void requireLiteralValueRange(const char *kind) {
               ? "AST JSON object is missing key: literal_spelling_form"
           : mutation == 1 ? "AST JSON SgValueExp has an invalid "
                             "literal_spelling_form enum value"
-          : mutation == 2 ? "AST JSON object is missing key: lvalue"
-                          : "AST JSON expression has a Fortran folded selector "
-                            "value without availability";
+                          : "AST JSON object is missing key: lvalue";
       rejected = std::string(error.what()) == expected;
     }
     ROSE_ASSERT(rejected && Node::numberOfNodes() == count);
@@ -6282,7 +5692,7 @@ void requireLiteralTypeConsistency() {
   {
     std::unique_ptr<SgIntVal, DeleteFixtureAst> original(
         SageBuilder::buildIntVal(1));
-    auto *type = SageBuilder::buildIntType(SageBuilder::buildIntVal(8));
+    auto *type = SageBuilder::buildIntType();
     original->set_literal_type(type);
     NodeRecord record;
     record.kind = "SgIntVal";
@@ -6761,8 +6171,7 @@ void requireEnumValueConstruction() {
     record.id = 10;
     record.kind = "SgInitializedName";
     record.properties = parseJson(R"({
-      "structured_binding_scope":0,
-      "fortran_cray_pointer_pointee_shape":0,"structured_binding_kind":0,
+      "structured_binding_scope":0,"structured_binding_kind":0,
       "structured_binding_owner":0,"structured_binding_value":0,
       "structured_binding_holding_variable":0
     })");
@@ -8187,11 +7596,7 @@ void requireOwnedBinaryConstruction() {
         properties.object.at("lhs_operand") = parseJson(R"({"node":1})");
       else if (mutation == 4)
         properties.object.at("semantic_wrapper_mask") = parseJson("4294967296");
-      else if (mutation == 5) {
-        properties.object.at("fortran_integer_constant_value") =
-            JsonValue::number("1");
-        malformed.object.at("original_expression") = JsonValue::objectValue({});
-      } else if (mutation == 8) {
+      else if (mutation == 8) {
         properties.object.at("semantic_wrapper_mask") =
             parseJson(std::to_string(SgExpression::e_all_semantic_wrappers));
       } else if (mutation == 9) {
@@ -8226,10 +7631,6 @@ void requireOwnedBinaryConstruction() {
       try {
         (void)expressionFromRef(malformed, {{1, original->get_lhs_operand()}});
       } catch (const std::runtime_error &error) {
-        if (mutation == 5)
-          ROSE_ASSERT(std::string(error.what())
-                          .find("folded selector value without availability") !=
-                      std::string::npos);
         if (mutation == 6 || mutation == 7)
           ROSE_ASSERT(
               std::string(error.what()) ==
@@ -8276,148 +7677,6 @@ void requireOwnedBinaryConstruction() {
   }
   SageInterface::deleteAST(original);
   SageBuilder::setSourcePositionClassificationMode(original_mode);
-}
-
-void requireDefinedUnaryConstruction() {
-  using namespace Rose::AstJson;
-  auto *file = SageBuilder::buildGeneratedSourceFile("rex_defined_unary.f90");
-  std::unique_ptr<SgProject, DeleteFixtureAst> project(file->get_project());
-  auto *resultType = SageBuilder::buildFloatType();
-  auto *parameters = SageBuilder::buildFunctionParameterList();
-  parameters->append_arg(SageBuilder::buildInitializedName_nfi(
-      "value", SageBuilder::buildIntType(), nullptr));
-  auto *function = SageBuilder::buildNondefiningFunctionDeclaration(
-      SageBuilder::function_declaration_ownership::sourceLexical(),
-      "rex_defined_unary", resultType, parameters, file->get_globalScope());
-  auto *symbol =
-      isSgFunctionSymbol(function->search_for_symbol_from_symbol_table());
-  ROSE_ASSERT(symbol != nullptr);
-  std::unique_ptr<SgUserDefinedUnaryOp, DeleteFixtureAst> original(
-      new SgUserDefinedUnaryOp(SageBuilder::buildIntVal(7), resultType,
-                               SgUnaryOp::prefix, ".rexunary.", symbol));
-  SageBuilder::initializeSemanticExpressionSourceProvenance(original.get());
-  const NodeMap bindings{{1, function}, {2, file->get_globalScope()}};
-  const std::unordered_map<const SgNode *, uint64_t> ids{
-      {function, 1}, {file->get_globalScope(), 2}};
-  {
-    std::unique_ptr<SgFunctionRefExp, DeleteFixtureAst> reference(
-        SageBuilder::buildFortranFunctionRefExp_nfi(
-            symbol, symbol,
-            SgFunctionRefExp::e_fortran_source_visible_binding_exact_typed));
-    auto properties = parseJson(rawNodeProperties(reference.get(), ids));
-    {
-      std::unique_ptr<SgFunctionRefExp, DeleteFixtureAst> restored(
-          functionReferenceFromProperties(properties, bindings));
-      ROSE_ASSERT(restored->get_symbol() == symbol);
-      ROSE_ASSERT(restored->get_fortran_source_visible_symbol() == symbol);
-    }
-    auto malformed = properties;
-    malformed.object.at("type") =
-        parseJson(rawTypeJson(SageBuilder::buildIntType(), {}));
-    const auto before_references = SgFunctionRefExp::numberOfNodes();
-    bool type_rejected = false;
-    try {
-      std::unique_ptr<SgFunctionRefExp, DeleteFixtureAst> invalid(
-          functionReferenceFromProperties(malformed, bindings));
-    } catch (const std::runtime_error &error) {
-      ROSE_ASSERT(std::string(error.what()).find("function reference type") !=
-                  std::string::npos);
-      type_rejected = true;
-    }
-    ROSE_ASSERT(type_rejected &&
-                SgFunctionRefExp::numberOfNodes() == before_references);
-    auto *scope = file->get_globalScope();
-    auto *rename =
-        new SgRenameSymbol(function, symbol, "rex_missing_provenance");
-    scope->insert_symbol(rename->get_name(), rename);
-    for (auto kind :
-         {SgFunctionRefExp::
-              e_fortran_source_visible_binding_semantic_publication,
-          SgFunctionRefExp::e_fortran_source_visible_binding_use_rename,
-          SgFunctionRefExp::
-              e_fortran_source_visible_binding_generic_overload}) {
-      properties.object["fortran_source_visible_binding_kind"] =
-          JsonValue::number(std::to_string(kind));
-      properties.object["fortran_source_visible_symbol"] =
-          parseJson(rawExactBoundSymbolRef(
-              kind == SgFunctionRefExp::
-                          e_fortran_source_visible_binding_semantic_publication
-                  ? symbol
-                  : rename,
-              ids));
-      const auto references = SgFunctionRefExp::numberOfNodes();
-      const auto renames = SgRenameSymbol::numberOfNodes();
-      bool rejected = false;
-      try {
-        std::unique_ptr<SgFunctionRefExp, DeleteFixtureAst> unexpected(
-            functionReferenceFromProperties(properties, bindings));
-      } catch (const std::runtime_error &error) {
-        if (std::string(error.what()) != "AST JSON SgFunctionRefExp has no "
-                                         "exact Fortran binding for its role")
-          throw;
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && SgFunctionRefExp::numberOfNodes() == references);
-      ROSE_ASSERT(SgRenameSymbol::numberOfNodes() == renames);
-      ROSE_ASSERT(scope->find_symbol_from_declaration(function) == symbol);
-    }
-    scope->remove_symbol(rename);
-    delete rename;
-  }
-  const auto encoded =
-      parseJson(rawTypeOwnedExpressionRef(original.get(), ids));
-  {
-    std::unique_ptr<SgUserDefinedUnaryOp, DeleteFixtureAst> restored(
-        isSgUserDefinedUnaryOp(expressionFromRef(encoded, bindings)));
-    ROSE_ASSERT(restored != nullptr && restored->get_symbol() == symbol);
-    ROSE_ASSERT(restored->get_type() == resultType);
-    ROSE_ASSERT(restored->get_operand_i() != original->get_operand_i());
-  }
-  NodeRecord record;
-  record.id = 3;
-  record.kind = original->class_name();
-  record.flags = parseJson(rawNodeFlagsJson(original.get()));
-  record.location = parseJson(rawLocationJson(original.get()));
-  record.properties = parseJson(rawNodeProperties(original.get(), ids));
-  record.edges = {{"operand_i", 4, 0}};
-  NodeRecord leaf;
-  leaf.id = 4;
-  leaf.kind = "SgIntVal";
-  leaf.edges = {{"parent", 3, 0}};
-  {
-    NodeMap nodes = bindings;
-    nodes.emplace(4, SageBuilder::buildIntVal(7));
-    rebuildConstructorOnlyNodes(recordGraph({leaf, record}), nodes);
-    std::unique_ptr<SgUserDefinedUnaryOp, DeleteFixtureAst> restored(
-        isSgUserDefinedUnaryOp(nodes.at(3)));
-    ROSE_ASSERT(restored != nullptr && restored->get_symbol() == symbol);
-    ROSE_ASSERT(restored->get_type() == resultType);
-    linkNodeEdges(record, nodes);
-  }
-  for (int invalid = 0; invalid != 4; ++invalid) {
-    auto malformed = encoded;
-    auto &properties = malformed.object.at("properties");
-    if (invalid == 0)
-      properties.object.erase("operator_name");
-    else if (invalid == 1)
-      properties.object.at("operator_name") = JsonValue::string("");
-    else if (invalid == 2)
-      properties.object.at("symbol") = parseJson("null");
-    else
-      properties.object.at("mode") =
-          JsonValue::number(std::to_string(SgUnaryOp::postfix));
-    const auto count = SgUserDefinedUnaryOp::numberOfNodes();
-    const auto values = SgIntVal::numberOfNodes();
-    bool rejected = false;
-    try {
-      std::unique_ptr<SgNode, DeleteFixtureAst> unexpected(
-          expressionFromRef(malformed, bindings));
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && SgUserDefinedUnaryOp::numberOfNodes() == count);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-  }
 }
 
 void requireOwnedUnaryConstruction() {
@@ -8588,9 +7847,9 @@ void requireTypedefDeclarationConstruction() {
   };
   NodeRecord first_record = record_for(1, first.get());
   NodeRecord second_record = record_for(2, second.get());
-  second_record.properties.object.at("base_type") = parseJson(
-      R"({"present":true,"kind":"SgTypedefType","fortran_source_syntax":false,)"
-      R"("declaration":1})");
+  second_record.properties.object.at("base_type") =
+      parseJson(R"({"present":true,"kind":"SgTypedefType",)"
+                R"("declaration":1})");
   const auto declarations = SgTypedefDeclaration::numberOfNodes();
   const auto wrappers = SgTypedefType::numberOfNodes();
   SgTypedefType *firstWrapper = first->get_type();
@@ -8738,9 +7997,9 @@ void requireTypedefDeclarationConstruction() {
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   }
   for (const char *field :
-       {"source_sequence_value", "directive_end_kind", "omp_fortran_spelling",
-        "binding_label", "declaration_modifier_vector",
-        "declaration_storage_modifier", "declaration_type_modifier_vector",
+       {"source_sequence_value", "directive_end_kind",
+        "declaration_modifier_vector", "declaration_storage_modifier",
+        "declaration_type_modifier_vector",
         "declaration_gnu_attribute_visibility",
         "declaration_gnu_type_visibility"}) {
     for (bool missing : {false, true}) {
@@ -8771,8 +8030,8 @@ void requireTypedefDeclarationConstruction() {
   }
   const JsonValue pointed_typedef =
       parseJson(R"({"present":true,"kind":"SgPointerType",)"
-                R"("fortran_source_syntax":false,"base":{"present":true,)"
-                R"("kind":"SgTypedefType","fortran_source_syntax":false,)"
+                R"("base":{"present":true,)"
+                R"("kind":"SgTypedefType",)"
                 R"("declaration":1}})");
   for (SgType *placeholder :
        {static_cast<SgType *>(SageBuilder::buildUnknownType()),
@@ -8798,8 +8057,7 @@ void requireTypedefDeclarationConstruction() {
       properties.at("base_type") = parseJson(R"({"present":false})");
     else if (mutation == 1)
       properties.at("base_type") =
-          parseJson(R"({"present":true,"kind":"SgTypeUnknown",)"
-                    R"("fortran_source_syntax":false})");
+          parseJson(R"({"present":true,"kind":"SgTypeUnknown"})");
     else if (mutation == 2)
       properties.erase("base_type");
     else if (mutation == 3)
@@ -8807,7 +8065,6 @@ void requireTypedefDeclarationConstruction() {
     else if (mutation == 4)
       properties.at("base_type") =
           parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                    R"("fortran_source_syntax":false,)"
                     R"("declaration":999})");
     else if (mutation == 5)
       bad.flags.object.erase("is_modified");
@@ -8816,7 +8073,6 @@ void requireTypedefDeclarationConstruction() {
     else if (mutation == 7)
       properties.at("base_type") =
           parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                    R"("fortran_source_syntax":false,)"
                     R"("declaration":999})");
     else if (mutation == 8) {
       // A location object with valid start fields but an out-of-range end
@@ -8835,15 +8091,15 @@ void requireTypedefDeclarationConstruction() {
           R"("output_in_code_generation":false})");
       bad.location = partial;
     } else if (mutation == 9) {
-      properties.at("base_type") = parseJson(
-          R"({"present":true,"kind":"SgPointerType",)"
-          R"("fortran_source_syntax":false,"base":{"present":true,)"
-          R"("kind":"SgTypeUnknown","fortran_source_syntax":false}})");
+      properties.at("base_type") =
+          parseJson(R"({"present":true,"kind":"SgPointerType",)"
+                    R"("base":{"present":true,)"
+                    R"("kind":"SgTypeUnknown"}})");
     } else if (mutation == 10) {
-      properties.at("base_type") = parseJson(
-          R"({"present":true,"kind":"SgReferenceType",)"
-          R"("fortran_source_syntax":false,"base":{"present":true,)"
-          R"("kind":"SgTypeDefault","fortran_source_syntax":false}})");
+      properties.at("base_type") =
+          parseJson(R"({"present":true,"kind":"SgReferenceType",)"
+                    R"("base":{"present":true,)"
+                    R"("kind":"SgTypeDefault"}})");
     } else if (mutation == 11) {
       properties.erase("type_elaboration_required_for_base_type");
     }
@@ -8914,7 +8170,6 @@ void requireTypedefDeclarationConstruction() {
     bad.flags.object.erase("is_modified");
     bad.properties.object.at("base_type") =
         parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                  R"("fortran_source_syntax":false,)"
                   R"("declaration":999})");
     for (bool final : {false, true}) {
       AstFileRecord ast;
@@ -8974,11 +8229,10 @@ void requireTypedefDeclarationConstruction() {
   third_record.flags = parseJson(rawNodeFlagsJson(third.get()));
   third_record.location = parseJson(rawLocationJson(third.get()));
   third_record.properties = parseJson(rawNodeProperties(third.get(), {}));
-  third_record.properties.object.at("base_type") = parseJson(
-      R"({"present":true,"kind":"SgPointerType","fortran_source_syntax":false,)"
-      R"("base":{"present":true,"kind":"SgTypedefType",)"
-      R"("fortran_source_syntax":false,)"
-      R"("declaration":1}})");
+  third_record.properties.object.at("base_type") =
+      parseJson(R"({"present":true,"kind":"SgPointerType",)"
+                R"("base":{"present":true,"kind":"SgTypedefType",)"
+                R"("declaration":1}})");
   SageInterface::deleteAST(third.release());
   if (SgNode::isLiveNode(third_fixture_wrapper)) {
     delete third_fixture_wrapper;
@@ -9064,7 +8318,7 @@ void requireDelayedDeclarationSplitDrain() {
   }
   record.properties.object.at("base_type") =
       parseJson(R"({"present":true,"kind":"SgDeclType",)"
-                R"("fortran_source_syntax":false,"is_gnu_decltype":false,)"
+                R"("is_gnu_decltype":false,)"
                 R"("base_type":)" +
                 rawTypeJson(integer, {}) + R"(,"base_expression":{"node":7}})");
   const auto declarations = SgTypedefDeclaration::numberOfNodes();
@@ -9127,7 +8381,7 @@ void requireDelayedDeclarationSplitDrain() {
   }
   size_record.properties.object.at("type") =
       parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                R"("fortran_source_syntax":false,"declaration":2})");
+                R"("declaration":2})");
   const auto sizes = SgSizeOfOp::numberOfNodes();
   for (bool malformed_flags : {false, true}) {
     auto malformed = size_record;
@@ -9207,7 +8461,7 @@ void requireDelayedDeclarationSymbolInsertion() {
   scope_record.flags = parseJson(rawNodeFlagsJson(scope));
   scope_record.location = parseJson(rawLocationJson(scope));
   scope_record.properties =
-      parseJson(R"({"case_insensitive":false,"symbol_table":[{"symbol_kind":)"
+      parseJson(R"({"symbol_table":[{"symbol_kind":)"
                 R"("SgVariableSymbol","entry_name":"rex_json_sym",)"
                 R"("symbol":{"symbol_kind":"SgVariableSymbol",)"
                 R"("symbol_name":"rex_json_sym","symbol_declaration":2},)"
@@ -9356,10 +8610,8 @@ void requireDelayedDeclarationSymbolInsertion() {
   ROSE_ASSERT(SgAliasSymbol::numberOfNodes() == aliases);
   ROSE_ASSERT(scope->lookup_variable_symbol("rex_json_sym") == symbol);
   ROSE_ASSERT(scope->lookup_symbol("rex_json_alias") == nullptr);
-  const auto renames = SgRenameSymbol::numberOfNodes();
   for (bool missing : {true, false}) {
     auto rename = alias;
-    rename.object["symbol_kind"] = parseJson("\"SgRenameSymbol\"");
     if (missing)
       rename.object.erase("alias_causal_nodes");
     else
@@ -9376,7 +8628,6 @@ void requireDelayedDeclarationSymbolInsertion() {
       rename_rejected = true;
     }
     ROSE_ASSERT(rename_rejected);
-    ROSE_ASSERT(SgRenameSymbol::numberOfNodes() == renames);
     ROSE_ASSERT(SgAliasSymbol::numberOfNodes() == aliases);
     ROSE_ASSERT(scope->lookup_variable_symbol("rex_json_sym") == symbol);
     ROSE_ASSERT(scope->lookup_symbol("rex_json_alias") == nullptr);
@@ -9404,7 +8655,6 @@ void requireInitializedNameConstruction() {
   auto *fixture = new SgInitializedName(nullptr, SgName("rex_json_x"), integer);
   fixture->set_auto_decltype(SageBuilder::buildAutoType());
   fixture->set_cxx_source_type(integer);
-  fixture->set_fortran_source_type(integer);
   fixture->set_storage_size_bytes(4);
   fixture->set_cxx_field_index(7);
   fixture->set_enum_constant_source_ownership(
@@ -9506,7 +8756,6 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(restored != nullptr && restored->get_type() == integer);
     ROSE_ASSERT(isSgAutoType(restored->get_auto_decltype()) != nullptr);
     ROSE_ASSERT(restored->get_cxx_source_type() == integer);
-    ROSE_ASSERT(restored->get_fortran_source_type() == integer);
     ROSE_ASSERT(restored->get_storage_size_bytes() == 4);
     ROSE_ASSERT(restored->get_cxx_field_index() == 7);
     SageInterface::deleteAST(restored);
@@ -9553,7 +8802,7 @@ void requireInitializedNameConstruction() {
         parseJson("2147483648");
     bad.object.at("type") =
         parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                  R"("fortran_source_syntax":false,"declaration":999})");
+                  R"("declaration":999})");
     reject_alignment(bad, "raw_line");
   }
   {
@@ -9568,15 +8817,12 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(restored->get_type() == integer);
     ROSE_ASSERT(isSgAutoType(restored->get_auto_decltype()) != nullptr);
     ROSE_ASSERT(restored->get_cxx_source_type() == integer);
-    ROSE_ASSERT(restored->get_fortran_source_type() == integer);
     ROSE_ASSERT(restored->get_storage_size_bytes() == 4);
     ROSE_ASSERT(restored->get_cxx_field_index() == 7);
     SageInterface::deleteAST(restored);
   }
-  for (const char *field :
-       {"auto_decltype", "cxx_source_type", "fortran_source_type",
-        "fortran_procedure_interface", "storage_size_bytes",
-        "cxx_field_index"}) {
+  for (const char *field : {"auto_decltype", "cxx_source_type",
+                            "storage_size_bytes", "cxx_field_index"}) {
     JsonValue bad = external;
     bad.object.erase(field);
     bool rejected = false;
@@ -9592,13 +8838,10 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(SgInitializedName::numberOfNodes() == names);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   }
-  for (const char *field :
-       {"auto_decltype", "cxx_source_type", "fortran_source_type",
-        "fortran_procedure_interface"}) {
+  for (const char *field : {"auto_decltype", "cxx_source_type"}) {
     NodeRecord deferred = valid;
     deferred.properties.object.at(field) =
         parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                  R"("fortran_source_syntax":false,)"
                   R"("declaration":999})");
     AstFileRecord ast;
     ast.nodes = {deferred};
@@ -9646,10 +8889,8 @@ void requireInitializedNameConstruction() {
     }
   }
   const char *placeholder_types[] = {
-      R"({"present":true,"kind":"SgTypeUnknown",)"
-      R"("fortran_source_syntax":false})",
-      R"({"present":true,"kind":"SgTypeDefault",)"
-      R"("fortran_source_syntax":false})"};
+      R"({"present":true,"kind":"SgTypeUnknown"})",
+      R"({"present":true,"kind":"SgTypeDefault"})"};
   for (bool external_record : {false, true}) {
     JsonValue bad = external_record ? external : valid.properties;
     bad.object.at("cxx_source_type") =
@@ -9679,8 +8920,7 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   }
-  for (const char *field :
-       {"auto_decltype", "cxx_source_type", "fortran_source_type"}) {
+  for (const char *field : {"auto_decltype", "cxx_source_type"}) {
     for (const char *placeholder : placeholder_types) {
       JsonValue bad = external;
       bad.object.at(field) = parseJson(placeholder);
@@ -9699,13 +8939,12 @@ void requireInitializedNameConstruction() {
       ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
     }
   }
-  for (int mutation = 0; mutation != 18; ++mutation) {
+  for (int mutation = 0; mutation != 15; ++mutation) {
     NodeRecord bad = valid;
     auto &properties = bad.properties.object;
     if (mutation == 0)
       properties.at("type") =
-          parseJson(R"({"present":true,"kind":"SgTypeUnknown",)"
-                    R"("fortran_source_syntax":false})");
+          parseJson(R"({"present":true,"kind":"SgTypeUnknown"})");
     else if (mutation == 1)
       properties.erase("type");
     else if (mutation == 2)
@@ -9715,7 +8954,6 @@ void requireInitializedNameConstruction() {
     else if (mutation == 4)
       properties.at("type") =
           parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                    R"("fortran_source_syntax":false,)"
                     R"("declaration":999})");
     else if (mutation == 5)
       bad.flags.object.erase("is_modified");
@@ -9750,14 +8988,8 @@ void requireInitializedNameConstruction() {
       properties.erase("auto_decltype");
     else if (mutation == 14)
       properties.erase("cxx_source_type");
-    else if (mutation == 15)
-      properties.erase("fortran_source_type");
-    else if (mutation == 16)
-      properties.erase("shape_deferred");
-    else if (mutation == 17)
-      properties.at("shape_deferred") = JsonValue::number("1");
     AstFileRecord ast;
-    if (mutation == 5 || mutation == 6 || mutation == 8 || mutation >= 16) {
+    if (mutation == 5 || mutation == 6 || mutation == 8) {
       // Malformed input alongside a resolvable valid declaration must fail
       // immediately, before anything is published.
       bad.id = 2;
@@ -9803,9 +9035,6 @@ void requireInitializedNameConstruction() {
                       : mutation == 10 ? "not a number"
                       : mutation == 13 ? "missing key: auto_decltype"
                       : mutation == 14 ? "missing key: cxx_source_type"
-                      : mutation == 15 ? "missing key: fortran_source_type"
-                      : mutation == 16 ? "missing key: shape_deferred"
-                      : mutation == 17 ? "not a bool"
                       : mutation >= 11 ? "value and source role disagree"
                                        : "duplicate delayed declaration") !=
             std::string::npos;
@@ -9823,7 +9052,6 @@ void requireInitializedNameConstruction() {
     bad.flags.object.erase("is_modified");
     bad.properties.object.at("type") =
         parseJson(R"({"present":true,"kind":"SgTypedefType",)"
-                  R"("fortran_source_syntax":false,)"
                   R"("declaration":999})");
     for (bool final : {false, true}) {
       AstFileRecord ast;
@@ -10085,8 +9313,7 @@ void requireAggregateConstruction() {
     const size_t positions = Sg_File_Info::numberOfNodes();
     for (const char *field :
          {"initializers", "type", "aggregate_source_form",
-          "source_element_roles", "fortran_source_explicit_type",
-          "fortran_source_derived_type_symbol", "is_braced_initialized"}) {
+          "source_element_roles", "is_braced_initialized"}) {
       auto malformed = serialized;
       malformed.object.at("properties").object.erase(field);
       if (std::string(field) == "is_braced_initialized")
@@ -10147,25 +9374,6 @@ void requireAggregateConstruction() {
         ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
       }
     }
-    auto mismatched_fortran = serialized;
-    auto &fields = mismatched_fortran.object.at("properties").object;
-    fields.at("aggregate_source_form") = parseJson(std::to_string(
-        SgAggregateInitializer::e_aggregate_initializer_source_fortran));
-    fields.at("fortran_has_source_explicit_type") = parseJson("true");
-    fields.at("fortran_source_explicit_type") = fields.at("type");
-    bool rejected = false;
-    try {
-      SageInterface::deleteAST(expressionFromRef(mismatched_fortran, {}));
-    } catch (const std::runtime_error &error) {
-      rejected =
-          std::string(error.what())
-              .find("contradictory explicit source/semantic type contract") !=
-          std::string::npos;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(SgAggregateInitializer::numberOfNodes() == aggregates);
-    ROSE_ASSERT(SgExprListExp::numberOfNodes() == lists);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
     auto *restored =
         isSgAggregateInitializer(expressionFromRef(serialized, {}));
     ROSE_ASSERT(restored != nullptr && restored->get_type() == type &&
@@ -11273,7 +10481,7 @@ void requirePseudoDestructorCallableIdentity() {
 
 void requireGraphTypeExpressionConstruction() {
   using namespace Rose::AstJson;
-  auto *precision = SageBuilder::buildFloatType(SageBuilder::buildIntVal(8));
+  auto *precision = SageBuilder::buildFloatType();
   auto *original = new SgTypeExpression(precision);
   original->set_name_qualification_length(2);
   original->set_type_elaboration_required(true);
@@ -11304,7 +10512,7 @@ void requireGraphTypeExpressionConstruction() {
     SageInterface::deleteAST(result);
     ROSE_ASSERT(SgTypeExpression::numberOfNodes() == expressions);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    for (int mutation = 0; mutation != 6; ++mutation) {
+    for (int mutation = 0; mutation != 5; ++mutation) {
       AstFileRecord bad = ast;
       auto &properties = bad.nodes[0].properties;
       if (mutation == 0)
@@ -11316,22 +10524,13 @@ void requireGraphTypeExpressionConstruction() {
         properties.object.at("represented_type") = parseJson(
             mutation == 2 ? R"({"present":true,"kind":"SgTypeUnknown"})"
                           : R"({"present":true,"kind":"SgTypeDefault"})");
-      else if (mutation == 4)
+      else
         properties.object.at("semantic_wrapper_mask") = parseJson("4294967296");
-      else {
-        properties.object.at("fortran_integer_constant_value") =
-            JsonValue::number("1");
-        properties.object.at("represented_type") = JsonValue::objectValue({});
-      }
       NodeMap empty;
       bool rejected = false;
       try {
         rebuildConstructorOnlyNodes(recordGraph(bad.nodes), empty);
-      } catch (const std::runtime_error &error) {
-        if (mutation == 5)
-          ROSE_ASSERT(std::string(error.what())
-                          .find("folded selector value without availability") !=
-                      std::string::npos);
+      } catch (const std::runtime_error &) {
         rejected = true;
       }
       ROSE_ASSERT(rejected && empty.empty());
@@ -11354,7 +10553,7 @@ void requireGraphComplexConstruction() {
   const auto previousMode = SageBuilder::getSourcePositionClassificationMode();
   SageBuilder::setSourcePositionClassificationMode(
       SageBuilder::e_sourcePositionTransformation);
-  auto *precision = SageBuilder::buildFloatType(SageBuilder::buildIntVal(8));
+  auto *precision = SageBuilder::buildFloatType();
   auto *real = new SgFloatVal(1.0f, "");
   auto *imaginary = new SgFloatVal(2.0f, "");
   real->set_literal_type(precision);
@@ -11492,7 +10691,7 @@ void requireOwnedComplexConstruction() {
   const auto previousMode = SageBuilder::getSourcePositionClassificationMode();
   SageBuilder::setSourcePositionClassificationMode(
       SageBuilder::e_sourcePositionTransformation);
-  auto *precision = SageBuilder::buildFloatType(SageBuilder::buildIntVal(8));
+  auto *precision = SageBuilder::buildFloatType();
   auto *real = new SgFloatVal(1.0f, "");
   auto *imaginary = new SgFloatVal(2.0f, "");
   real->set_literal_type(precision);
@@ -11650,954 +10849,6 @@ void requireOwnedCastConstruction() {
   }
   SageInterface::deleteAST(original);
   SageBuilder::setSourcePositionClassificationMode(mode);
-}
-
-void requireFortranNamelistConstruction() {
-  using namespace Rose::AstJson;
-  auto *file =
-      SageBuilder::buildGeneratedSourceFile("rex_namelist_identity.f90");
-  std::unique_ptr<SgProject, DeleteFixtureAst> original(file->get_project());
-  auto *function = SageBuilder::buildProcedureHeaderStatement(
-      SageBuilder::function_declaration_ownership::sourceLexical(),
-      "rex_namelist_identity", SageBuilder::buildVoidType(),
-      SageBuilder::buildFunctionParameterList_nfi(),
-      SageBuilder::buildFunctionParameterList_nfi(),
-      SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-      SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-      file->get_globalScope());
-  auto *scope = function->get_definition()->get_body();
-  scope->setCaseInsensitive(true);
-  auto *declaration = SageBuilder::buildVariableDeclaration(
-      "rex_namelist_object", SageBuilder::buildIntType(), nullptr, scope);
-  scope->append_statement(declaration);
-  auto *name = declaration->get_variables().front();
-  auto *reference = SageBuilder::buildVarRefExp(name);
-  auto *group = new SgNameGroup("rex_group", {reference});
-  SageInterface::setSourcePosition(group);
-  {
-    std::unique_ptr<SgVarRefExp, DeleteFixtureAst> borrowed(
-        SageBuilder::buildVarRefExp(name));
-    const auto groups = SgNameGroup::numberOfNodes();
-    {
-      RecordNodeConstruction construction;
-      construction.borrow(borrowed.get());
-      construction.make<SgNameGroup>("rex_rollback",
-                                     SgVarRefExpPtrList{borrowed.get()});
-    }
-    ROSE_ASSERT(borrowed->get_parent() == nullptr &&
-                SgNameGroup::numberOfNodes() == groups);
-  }
-  auto *statement = new SgNamelistStatement({group});
-  SageInterface::setSourcePosition(statement);
-  statement->set_firstNondefiningDeclaration(statement);
-  statement->set_definingDeclaration(statement);
-  SageInterface::appendStatement(statement, scope);
-  auto *symbol = new SgNamelistSymbol({group});
-  scope->insert_symbol(symbol->get_name(), symbol);
-  std::unordered_map<const SgNode *, uint64_t> ids{
-      {name, 1},      {statement, 2}, {group, 3},
-      {reference, 5}, {scope, 8},     {declaration, 9}};
-  auto record = [&](SgNode *node, uint64_t id) {
-    NodeRecord result;
-    result.id = id;
-    result.kind = node->class_name();
-    result.properties = parseJson(rawNodeProperties(node, ids));
-    result.flags = parseJson(rawNodeFlagsJson(node));
-    result.location = parseJson(rawLocationJson(node));
-    return result;
-  };
-  std::vector<NodeRecord> records{record(name, 1),  record(statement, 2),
-                                  record(group, 3), record(reference, 5),
-                                  record(scope, 8), record(declaration, 9)};
-  records[0].edges = {{"scope", 8}, {"parent", 9}, {"declptr", 9}};
-  records[1].edges = {{"parent", 8}, {"scope", 8}, {"group_list", 3}};
-  records[2].edges = {{"parent", 2}, {"objects", 5}};
-  records[3].edges = {{"parent", 3}};
-  records[4].edges = {{"statements", 9, 0}, {"statements", 2, 1}};
-  records[5].edges = {{"parent", 8}, {"scope", 8}, {"variables", 1}};
-  {
-    auto *restored_function = SageBuilder::buildProcedureHeaderStatement(
-        SageBuilder::function_declaration_ownership::sourceLexical(),
-        "rex_namelist_restored", SageBuilder::buildVoidType(),
-        SageBuilder::buildFunctionParameterList_nfi(),
-        SageBuilder::buildFunctionParameterList_nfi(),
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-        file->get_globalScope());
-    auto *restored_scope = restored_function->get_definition()->get_body();
-    restored_scope->setCaseInsensitive(true);
-    auto *restored_declaration = SageBuilder::buildVariableDeclaration(
-        "rex_namelist_object", name->get_type(), nullptr, restored_scope);
-    restored_scope->append_statement(restored_declaration);
-    auto *restored_name = restored_declaration->get_variables().front();
-    auto *restored_reference = SageBuilder::buildVarRefExp(restored_name);
-    NodeMap nodes{{1, restored_name},
-                  {5, restored_reference},
-                  {8, restored_scope},
-                  {9, restored_declaration}};
-    rebuildConstructorOnlyNodes(recordGraph(records), nodes);
-    auto *restored_statement = nodeByIdAs<SgNamelistStatement>(nodes, 2);
-    SageInterface::appendStatement(restored_statement, restored_scope);
-    auto *restored_group = restored_statement->get_group_list().front();
-    restored_group->validate_group();
-    ROSE_ASSERT(restored_group->get_objects().front() == restored_reference);
-    ROSE_ASSERT(restored_reference->get_symbol()->get_declaration() ==
-                restored_name);
-  }
-  for (int mutation = 0; mutation != 9; ++mutation) {
-    auto malformed = records;
-    if (mutation == 0)
-      malformed[2].properties.object["group_name"] = JsonValue::string("");
-    else if (mutation == 1)
-      malformed[2].edges.pop_back();
-    else if (mutation == 2)
-      malformed[2].edges.push_back({"objects", 5, 1});
-    else if (mutation == 3)
-      malformed[3].kind = "SgIntVal";
-    else if (mutation == 4)
-      malformed[3].edges = {{"parent", 2}};
-    else if (mutation == 5)
-      malformed[1].edges.push_back({"group_list", 3, 1});
-    else if (mutation == 6)
-      malformed[2].properties.object["name_list"] = JsonValue::arrayValue({});
-    else if (mutation == 7)
-      malformed[2].edges.back().index = 1;
-    else
-      malformed[2].properties.object["group_name"] =
-          JsonValue::string(std::string("bad\0name", 8));
-    for (bool borrowed : {false, true}) {
-      NodeMap nodes =
-          borrowed
-              ? NodeMap{{1, name}, {5, reference}, {8, scope}, {9, declaration}}
-              : NodeMap{};
-      const auto before = nodes;
-      const auto groups = SgNameGroup::numberOfNodes();
-      const auto statements = SgNamelistStatement::numberOfNodes();
-      const auto positions = Sg_File_Info::numberOfNodes();
-      const auto revision = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        if (borrowed)
-          rebuildConstructorOnlyNodes(recordGraph(malformed), nodes);
-        else {
-          std::unique_ptr<SgNode, DeleteFixtureAst> unexpected(
-              reconstructSourceFile(recordGraph(malformed), nullptr));
-        }
-      } catch (const std::runtime_error &error) {
-        const std::string message(error.what());
-        rejected = mutation == 8
-                       ? message == "AST JSON group_name contains embedded NUL"
-                       : message.find("NAMELIST") != std::string::npos;
-      }
-      ROSE_ASSERT(rejected && nodes == before);
-      ROSE_ASSERT(SgNameGroup::numberOfNodes() == groups &&
-                  SgNamelistStatement::numberOfNodes() == statements &&
-                  Sg_File_Info::numberOfNodes() == positions &&
-                  SgNode::get_globalAstModificationSequence() == revision);
-    }
-  }
-  auto *second_declaration = SageBuilder::buildVariableDeclaration(
-      "rex_namelist_second", name->get_type(), nullptr, scope);
-  scope->append_statement(second_declaration);
-  auto *second_name = second_declaration->get_variables().front();
-  auto *second_reference = SageBuilder::buildVarRefExp(second_name);
-  auto *second_group = new SgNameGroup("rex_group", {second_reference});
-  SageInterface::setSourcePosition(second_group);
-  auto *second_statement = new SgNamelistStatement({second_group});
-  SageInterface::setSourcePosition(second_statement);
-  second_statement->set_firstNondefiningDeclaration(second_statement);
-  second_statement->set_definingDeclaration(second_statement);
-  SageInterface::appendStatement(second_statement, scope);
-  symbol->append_declaration(second_group);
-  auto *first_alias = new SgAliasSymbol(symbol, true, "rex_first_alias");
-  first_alias->get_causal_nodes().push_back(statement);
-  scope->insert_symbol(first_alias->get_name(), first_alias);
-  auto *second_alias = new SgAliasSymbol(first_alias, true, "rex_second_alias");
-  second_alias->get_causal_nodes().push_back(statement);
-  scope->insert_symbol(second_alias->get_name(), second_alias);
-  auto *write = new SgWriteStatement(symbol);
-  SageInterface::setSourcePosition(write);
-  auto *unit = SageBuilder::buildIntVal(6);
-  auto *items = SageBuilder::buildExprListExp();
-  write->set_unit(unit);
-  unit->set_parent(write);
-  write->set_io_stmt_list(items);
-  items->set_parent(write);
-  SageInterface::appendStatement(write, scope);
-  {
-    std::unique_ptr<SgNode, DeleteFixtureAst> copied(
-        SageInterface::deepCopySemantic(scope));
-    auto *body = isSgBasicBlock(copied.get());
-    auto *copied_write = isSgWriteStatement(body->get_statements().back());
-    auto *copied_symbol =
-        SgNamelistSymbol::resolve(copied_write->get_namelist());
-    auto *copied_statement = isSgNamelistStatement(body->get_statements()[1]);
-    auto *copied_name = isSgVariableDeclaration(body->get_statements().front())
-                            ->get_variables()
-                            .front();
-    auto *copied_group = copied_statement->get_group_list().front();
-    auto *copied_reference = copied_group->get_objects().front();
-    copied_group->validate_group();
-    ROSE_ASSERT(copied_group != group && copied_reference != reference &&
-                copied_name != name &&
-                copied_reference->get_symbol()->get_declaration() ==
-                    copied_name);
-    ROSE_ASSERT(copied_symbol != symbol && copied_symbol->get_scope() == body);
-    ROSE_ASSERT(copied_symbol->get_declarations().front() ==
-                copied_statement->get_group_list().front());
-    ROSE_ASSERT(copied_symbol->get_declarations().size() == 2);
-    auto *copied_first =
-        body->lookup_alias_symbol("rex_first_alias", copied_symbol);
-    auto *copied_second =
-        body->lookup_alias_symbol("rex_second_alias", copied_symbol);
-    ROSE_ASSERT(copied_first != nullptr && copied_second != nullptr &&
-                copied_first != first_alias && copied_second != second_alias &&
-                copied_second->get_alias() == copied_first &&
-                copied_first->get_alias() == copied_symbol);
-    ROSE_ASSERT(copied_symbol->get_declarations().back() ==
-                isSgNamelistStatement(body->get_statements()[3])
-                    ->get_group_list()
-                    .front());
-  }
-  ids.emplace(write, 10);
-  ids.emplace(unit, 11);
-  ids.emplace(items, 12);
-  ids.emplace(second_statement, 13);
-  ids.emplace(second_group, 14);
-  ids.emplace(second_reference, 15);
-  ids.emplace(second_name, 16);
-  ids.emplace(second_declaration, 17);
-  records[4].properties = parseJson(rawNodeProperties(scope, ids));
-  records[4].edges.push_back({"statements", 17, 2});
-  records[4].edges.push_back({"statements", 13, 3});
-  records[4].edges.push_back({"statements", 10, 4});
-  records.push_back(record(write, 10));
-  records.back().edges = {{"parent", 8}, {"unit", 11}, {"io_stmt_list", 12}};
-  records.push_back(record(unit, 11));
-  records.back().edges = {{"parent", 10}};
-  records.push_back(record(items, 12));
-  records.back().edges = {{"parent", 10}};
-  records.push_back(record(second_statement, 13));
-  records.back().edges = {{"parent", 8}, {"scope", 8}, {"group_list", 14}};
-  records.push_back(record(second_group, 14));
-  records.back().edges = {{"parent", 13}, {"objects", 15}};
-  records.push_back(record(second_reference, 15));
-  records.back().edges = {{"parent", 14}};
-  records.push_back(record(second_name, 16));
-  records.back().edges = {{"scope", 8}, {"parent", 17}, {"declptr", 17}};
-  records.push_back(record(second_declaration, 17));
-  records.back().edges = {{"parent", 8}, {"scope", 8}, {"variables", 16}};
-  const NodeMap borrowed_nodes{{1, name},
-                               {2, statement},
-                               {3, group},
-                               {5, reference},
-                               {8, scope},
-                               {9, declaration},
-                               {11, unit},
-                               {12, items},
-                               {13, second_statement},
-                               {14, second_group},
-                               {15, second_reference},
-                               {16, second_name},
-                               {17, second_declaration}};
-  {
-    auto nodes = borrowed_nodes;
-    const auto aliases = SgAliasSymbol::numberOfNodes();
-    rebuildConstructorOnlyNodes(recordGraph(records), nodes);
-    std::unique_ptr<SgNode, DeleteFixtureAst> restored(nodeById(nodes, 10));
-    ROSE_ASSERT(isSgWriteStatement(restored.get())->get_namelist() == symbol);
-    ROSE_ASSERT(scope->lookup_alias_symbol("rex_first_alias", symbol) ==
-                    first_alias &&
-                scope->lookup_alias_symbol("rex_second_alias", symbol) ==
-                    second_alias &&
-                SgAliasSymbol::numberOfNodes() == aliases);
-  }
-  for (int mutation = 0; mutation != 18; ++mutation) {
-    auto malformed = records;
-    auto &binding = malformed[6].properties.object.at("namelist");
-    if (mutation == 0)
-      malformed[6].properties.object.erase("namelist");
-    else if (mutation == 1)
-      binding = JsonValue::string("rex_group");
-    else if (mutation == 2)
-      binding.object.at("symbol").object.at("symbol_kind") =
-          JsonValue::string("SgVariableSymbol");
-    else if (mutation == 3)
-      binding.object.at("symbol").object.at("symbol_declaration") =
-          JsonValue::number("1");
-    else if (mutation == 4)
-      binding.object.at("binding_scope") = JsonValue::number("0");
-    else if (mutation == 5)
-      binding.object.at("binding_name") = JsonValue::string("other_group");
-    else if (mutation == 6)
-      malformed[6].edges.push_back({"format", 11});
-    else if (mutation >= 12) {
-      auto &entries = malformed[4].properties.object.at("symbol_table").array;
-      JsonValue *first = nullptr, *second = nullptr;
-      for (auto &entry : entries) {
-        if (entry.requiredString("entry_name") == "rex_first_alias")
-          first = &entry;
-        if (entry.requiredString("entry_name") == "rex_second_alias")
-          second = &entry;
-      }
-      ROSE_ASSERT(first != nullptr && second != nullptr);
-      auto &target = second->object.at("alias_target_binding");
-      if (mutation == 12)
-        target.object.at("binding_scope") = JsonValue::number("0");
-      else if (mutation == 13)
-        target.object.at("binding_name") = JsonValue::string("missing_alias");
-      else if (mutation == 14) {
-        target.object.at("binding_name") =
-            JsonValue::string("rex_second_alias");
-        target.object.at("symbol") = second->at("symbol");
-      } else if (mutation == 15) {
-        auto back = target;
-        back.object.at("binding_name") = JsonValue::string("rex_second_alias");
-        back.object.at("symbol") = second->at("symbol");
-        first->object.erase("alias_target");
-        first->object.emplace("alias_target_binding", std::move(back));
-      } else if (mutation == 16) {
-        second->object.erase("alias_target_binding");
-        second->object.emplace("alias_target", first->at("symbol"));
-      } else {
-        second->object.emplace("alias_target", first->at("symbol"));
-      }
-    } else
-      for (auto &entry :
-           malformed[4].properties.object.at("symbol_table").array)
-        if (entry.requiredString("symbol_kind") == "SgNamelistSymbol") {
-          auto &declarations = entry.object.at("namelist_declarations").array;
-          if (mutation == 7)
-            declarations.push_back(JsonValue::number("3"));
-          else if (mutation == 8)
-            declarations.clear();
-          else if (mutation == 9)
-            declarations.front() = JsonValue::number("1");
-          else if (mutation == 10)
-            declarations.pop_back();
-          else {
-            auto duplicate = entry;
-            duplicate.object.at("entry_name") = JsonValue::string("REX_GROUP");
-            declarations.pop_back();
-            duplicate.object.at("namelist_declarations")
-                .array.erase(
-                    duplicate.object.at("namelist_declarations").array.begin());
-            duplicate.object.at("symbol").object.at("symbol_declaration") =
-                JsonValue::number("14");
-            malformed[4]
-                .properties.object.at("symbol_table")
-                .array.push_back(std::move(duplicate));
-            break;
-          }
-        }
-    for (bool borrowed : {false, true}) {
-      auto nodes = borrowed ? borrowed_nodes : NodeMap{};
-      const auto before = nodes;
-      const auto symbols = SgNamelistSymbol::numberOfNodes();
-      const auto aliases = SgAliasSymbol::numberOfNodes();
-      const auto writes = SgWriteStatement::numberOfNodes();
-      const auto positions = Sg_File_Info::numberOfNodes();
-      const auto revision = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        if (borrowed)
-          rebuildConstructorOnlyNodes(recordGraph(malformed), nodes);
-        else {
-          std::unique_ptr<SgNode, DeleteFixtureAst> unexpected(
-              reconstructSourceFile(recordGraph(malformed), nullptr));
-        }
-      } catch (const std::runtime_error &error) {
-        const std::string message(error.what());
-        if (mutation == 0)
-          rejected = message == "AST JSON object is missing key: namelist";
-        else if (mutation == 1)
-          rejected =
-              message ==
-              "AST JSON value is not an object while reading binding_scope";
-        else if (mutation >= 12)
-          rejected = message.find("alias") != std::string::npos;
-        else
-          rejected = message.find("NAMELIST") != std::string::npos;
-      }
-      ROSE_ASSERT(rejected && nodes == before);
-      ROSE_ASSERT(SgNamelistSymbol::numberOfNodes() == symbols &&
-                  SgAliasSymbol::numberOfNodes() == aliases &&
-                  SgWriteStatement::numberOfNodes() == writes &&
-                  Sg_File_Info::numberOfNodes() == positions &&
-                  SgNode::get_globalAstModificationSequence() == revision);
-    }
-  }
-  ROSE_ASSERT(SageInterface::set_name(name, "rex_namelist_renamed") == 1);
-  ROSE_ASSERT(reference->get_symbol()->get_name() == "rex_namelist_renamed");
-  group->validate_group();
-  file->set_outputLanguage(SgFile::e_Fortran_language);
-  file->set_outputFormat(SgFile::e_free_form_output_format);
-  const auto emitted = statement->unparseToString();
-  ROSE_ASSERT(emitted.find("rex_namelist_renamed") != std::string::npos &&
-              emitted.find("rex_namelist_object") == std::string::npos);
-}
-
-void requireFortranDataConstruction() {
-  using namespace Rose::AstJson;
-  auto *type = SageBuilder::buildIntType();
-  auto *repeat = SageBuilder::buildIntVal(2);
-  repeat->set_fortran_integer_constant_value(2);
-  repeat->set_fortran_integer_constant_value_is_available(true);
-  auto *first = new SgDataStatementValue(SageBuilder::buildIntVal(2), repeat);
-  auto *second = new SgDataStatementValue(SageBuilder::buildIntVal(1), nullptr);
-  auto *initializer = new SgFortranDataInitializer({first, second}, type);
-  SageInterface::setSourcePosition(initializer);
-  auto *scope = SageBuilder::buildBasicBlock();
-  std::unique_ptr<SgNode, DeleteFixtureAst> original(scope);
-  auto *declaration = SageBuilder::buildVariableDeclaration("rex_data", type,
-                                                            initializer, scope);
-  scope->append_statement(declaration);
-  auto *owner = declaration->get_variables().front();
-  initializer->validate_initializer();
-  ROSE_ASSERT(initializer->get_parent() == owner);
-  {
-    std::unique_ptr<SgNode, DeleteFixtureAst> copied(
-        SageInterface::deepCopy(scope));
-    auto *copied_scope = isSgBasicBlock(copied.get());
-    auto *copy = isSgVariableDeclaration(copied_scope->get_statements().front())
-                     ->get_variables()
-                     .front();
-    auto *data = isSgFortranDataInitializer(copy->get_initializer());
-    data->validate_initializer();
-    ROSE_ASSERT(data != initializer && data->get_type() == copy->get_type());
-    ROSE_ASSERT(data->get_values().size() == 2);
-    ROSE_ASSERT(data->get_values()[0] != first &&
-                data->get_values()[1] != second);
-    ROSE_ASSERT(data->get_values()[0]->get_repeat_expression() != repeat);
-    ROSE_ASSERT(data->get_values()[0]
-                    ->get_repeat_expression()
-                    ->get_fortran_integer_constant_value() == 2);
-    ROSE_ASSERT(data->get_values()[1]->get_repeat_expression() == nullptr);
-    ROSE_ASSERT(first->get_parent() == initializer &&
-                repeat->get_parent() == first);
-  }
-  const std::unordered_map<const SgNode *, uint64_t> ids{
-      {owner, 1},
-      {initializer, 2},
-      {first, 3},
-      {second, 4},
-      {first->get_constant_expression(), 5},
-      {repeat, 6},
-      {second->get_constant_expression(), 7},
-      {scope, 8},
-      {declaration, 9}};
-  auto record = [&](SgNode *node, uint64_t id) {
-    NodeRecord result;
-    result.id = id;
-    result.kind = node->class_name();
-    result.properties = parseJson(rawNodeProperties(node, ids));
-    result.flags = parseJson(rawNodeFlagsJson(node));
-    result.location = parseJson(rawLocationJson(node));
-    return result;
-  };
-  std::vector<NodeRecord> records{record(owner, 1),
-                                  record(initializer, 2),
-                                  record(first, 3),
-                                  record(second, 4),
-                                  record(first->get_constant_expression(), 5),
-                                  record(repeat, 6),
-                                  record(second->get_constant_expression(), 7),
-                                  record(scope, 8),
-                                  record(declaration, 9)};
-  records[0].edges = {{"initptr", 2, 0}, {"scope", 8, 0}, {"parent", 9, 0}};
-  records[1].edges = {{"parent", 1, 0}, {"values", 3, 0}, {"values", 4, 1}};
-  records[2].edges = {{"parent", 2, 0},
-                      {"constant_expression", 5, 0},
-                      {"repeat_expression", 6, 0}};
-  records[3].edges = {{"parent", 2, 0}, {"constant_expression", 7, 0}};
-  records[4].edges = {{"parent", 3, 0}};
-  records[5].edges = {{"parent", 3, 0}};
-  records[6].edges = {{"parent", 4, 0}};
-  records[7].edges = {{"statements", 9, 0}};
-  records[8].edges = {{"parent", 8, 0}, {"scope", 8, 0}, {"variables", 1, 0}};
-  {
-    auto *restoredScope = SageBuilder::buildBasicBlock();
-    std::unique_ptr<SgNode, DeleteFixtureAst> restored(restoredScope);
-    auto *restoredDeclaration = SageBuilder::buildVariableDeclaration(
-        "rex_data", type, nullptr, restoredScope);
-    restoredScope->append_statement(restoredDeclaration);
-    auto *restoredOwner = restoredDeclaration->get_variables().front();
-    auto *restoredRepeat =
-        isSgIntVal(createNodeFromRecord(records[5], nullptr));
-    ROSE_ASSERT(restoredRepeat != nullptr);
-    ROSE_ASSERT(
-        restoredRepeat->get_fortran_integer_constant_value_is_available());
-    ROSE_ASSERT(restoredRepeat->get_fortran_integer_constant_value() == 2);
-    NodeMap nodes{{1, restoredOwner},  {5, SageBuilder::buildIntVal(2)},
-                  {6, restoredRepeat}, {7, SageBuilder::buildIntVal(1)},
-                  {8, restoredScope},  {9, restoredDeclaration}};
-    rebuildConstructorOnlyNodes(recordGraph(records), nodes);
-    auto *data = nodeByIdAs<SgFortranDataInitializer>(nodes, 2);
-    restoredOwner->set_initializer(data);
-    data->validate_initializer();
-    ROSE_ASSERT(data->get_type() == restoredOwner->get_type());
-    ROSE_ASSERT(data->get_values().size() == 2);
-    ROSE_ASSERT(data->get_values()[0]->get_repeat_expression() ==
-                restoredRepeat);
-    ROSE_ASSERT(data->get_values()[1]->get_repeat_expression() == nullptr);
-    ROSE_ASSERT(isSgIntVal(data->get_values()[1]->get_constant_expression())
-                    ->get_value() == 1);
-  }
-  const auto floatType =
-      parseJson(rawTypeJson(SageBuilder::buildFloatType(), {}));
-  const auto integerTypes = SgTypeInt::numberOfNodes();
-  const auto floatTypes = SgTypeFloat::numberOfNodes();
-  const auto initializers = SgFortranDataInitializer::numberOfNodes();
-  const auto values = SgDataStatementValue::numberOfNodes();
-  const auto integers = SgIntVal::numberOfNodes();
-  const auto names = SgInitializedName::numberOfNodes();
-  const auto positions = Sg_File_Info::numberOfNodes();
-  for (int mutation = 0; mutation < 9; ++mutation) {
-    auto malformed = records;
-    const char *diagnostic = nullptr;
-    switch (mutation) {
-    case 0:
-      malformed[1].edges.pop_back();
-      malformed[1].edges.pop_back();
-      diagnostic = "AST JSON DATA has an empty required list";
-      break;
-    case 1:
-      malformed[1].edges.back().target = 3;
-      diagnostic = "AST JSON DATA has invalid typed list children";
-      break;
-    case 2:
-      malformed[5]
-          .properties.object["fortran_integer_constant_value_is_available"] =
-          JsonValue::boolean(false);
-      diagnostic = "AST JSON DATA repeat has no valid folded integer";
-      break;
-    case 3:
-      malformed[5].properties.object["fortran_integer_constant_value"] =
-          parseJson("-1");
-      diagnostic = "AST JSON DATA repeat has no valid folded integer";
-      break;
-    case 4:
-      malformed[6].edges.front().target = 3;
-      diagnostic = "AST JSON DATA child has conflicting ownership";
-      break;
-    case 5:
-      malformed[1].properties.object["type"] = floatType;
-      diagnostic = "AST JSON DATA initializer has no exact destination type";
-      break;
-    case 6:
-      malformed[6].kind = "SgExprListExp";
-      diagnostic = "AST JSON DATA value cannot use an expression list operand";
-      break;
-    case 7:
-      malformed[5].kind = "SgExprListExp";
-      diagnostic = "AST JSON DATA value cannot use an expression list operand";
-      break;
-    case 8:
-      malformed[1].properties.object.erase("is_braced_initialized");
-      diagnostic = "AST JSON object is missing key: is_braced_initialized";
-      break;
-    }
-    NodeMap nodes;
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph(malformed), nodes);
-    } catch (const std::runtime_error &error) {
-      ROSE_ASSERT(std::string(error.what()) == diagnostic);
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.empty());
-    ROSE_ASSERT(SgFortranDataInitializer::numberOfNodes() == initializers);
-    ROSE_ASSERT(SgDataStatementValue::numberOfNodes() == values);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
-    ROSE_ASSERT(SgInitializedName::numberOfNodes() == names);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == integerTypes);
-    ROSE_ASSERT(SgTypeFloat::numberOfNodes() == floatTypes);
-    ROSE_ASSERT(initializer->get_parent() == owner &&
-                first->get_parent() == initializer);
-    ROSE_ASSERT(repeat->get_parent() == first);
-  }
-}
-
-void requireFortranImplicitRangeConstruction() {
-  using namespace Rose::AstJson;
-  using Range = SgFortranImplicitRange;
-  using Statement = SgImplicitStatement;
-  auto type = std::make_unique<SgTypeInt>();
-  type->set_fortran_source_syntax(true);
-  auto *selector = SageBuilder::buildIntVal(4);
-  selector->set_fortran_integer_constant_value(4);
-  selector->set_fortran_integer_constant_value_is_available(true);
-  selector->set_parent(type.get());
-  type->set_type_kind(selector);
-  auto *singleton =
-      new Range('A', std::nullopt, type.get(), Range::e_intrinsic, nullptr);
-  auto *explicit_range =
-      new Range('b', 'b', type.get(), Range::e_intrinsic, nullptr);
-  std::unique_ptr<SgNode, DeleteFixtureAst> original_scope(
-      SageBuilder::buildBasicBlock());
-  auto *original = new Statement(Statement::e_has_implicit_spec_list,
-                                 {singleton, explicit_range});
-  isSgBasicBlock(original_scope.get())->append_statement(original);
-  for (SgNode *node :
-       {static_cast<SgNode *>(original), static_cast<SgNode *>(singleton),
-        static_cast<SgNode *>(explicit_range)})
-    SageInterface::setSourcePosition(isSgLocatedNode(node));
-  auto record = [](SgNode *node, uint64_t id) {
-    NodeRecord result;
-    result.id = id;
-    result.kind = node->class_name();
-    result.properties = parseJson(rawNodeProperties(node, {}));
-    result.flags = parseJson(rawNodeFlagsJson(node));
-    result.location = parseJson(rawLocationJson(node));
-    return result;
-  };
-  NodeRecord statement = record(original, 1);
-  statement.edges = {{"ranges", 2, 0}, {"ranges", 3, 1}};
-  NodeRecord first = record(singleton, 2);
-  first.edges = {{"parent", 1, 0}};
-  NodeRecord second = record(explicit_range, 3);
-  second.edges = {{"parent", 1, 0}};
-  ROSE_ASSERT(first.properties.at("last_letter").kind == JsonValue::Kind::Null);
-  ROSE_ASSERT(second.properties.requiredInt("last_letter") == 'b');
-  ROSE_ASSERT(first.properties.at("type").requiredInt("source_type_identity") ==
-              second.properties.at("type").requiredInt("source_type_identity"));
-  ROSE_ASSERT(statement.properties.find("implicit_none") == nullptr);
-  ROSE_ASSERT(statement.properties.find("decl_attributes") == nullptr);
-
-  const size_t copy_statements = Statement::numberOfNodes();
-  const size_t copy_blocks = SgBasicBlock::numberOfNodes();
-  const size_t copy_ranges = Range::numberOfNodes();
-  const size_t copy_types = SgTypeInt::numberOfNodes();
-  const size_t copy_selectors = SgIntVal::numberOfNodes();
-  {
-    std::unique_ptr<SgNode, DeleteFixtureAst> copied(
-        SageInterface::deepCopy(original_scope.get()));
-    auto *block = isSgBasicBlock(copied.get());
-    ROSE_ASSERT(block != nullptr && block->get_statements().size() == 1);
-    auto *copy = isSgImplicitStatement(block->get_statements().front());
-    ROSE_ASSERT(copy != nullptr && copy->get_ranges().size() == 2);
-    copy->validate_implicit_statement();
-    ROSE_ASSERT(copy->get_ranges()[0] != singleton);
-    ROSE_ASSERT(copy->get_ranges()[1] != explicit_range);
-    ROSE_ASSERT(copy->get_ranges()[0]->get_first_letter() == 'A');
-    ROSE_ASSERT(!copy->get_ranges()[0]->get_last_letter());
-    ROSE_ASSERT(copy->get_ranges()[1]->get_last_letter() == 'b');
-    ROSE_ASSERT(copy->get_ranges()[0]->get_type() == type.get());
-    ROSE_ASSERT(copy->get_ranges()[1]->get_type() == type.get());
-    ROSE_ASSERT(Statement::numberOfNodes() == copy_statements + 1);
-    ROSE_ASSERT(SgBasicBlock::numberOfNodes() == copy_blocks + 1);
-    ROSE_ASSERT(Range::numberOfNodes() == copy_ranges + 2);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == copy_types);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == copy_selectors);
-  }
-  ROSE_ASSERT(Statement::numberOfNodes() == copy_statements);
-  ROSE_ASSERT(SgBasicBlock::numberOfNodes() == copy_blocks);
-  ROSE_ASSERT(Range::numberOfNodes() == copy_ranges);
-  ROSE_ASSERT(SgTypeInt::numberOfNodes() == copy_types);
-  ROSE_ASSERT(SgIntVal::numberOfNodes() == copy_selectors);
-  {
-    NodeMap nodes;
-    rebuildConstructorOnlyNodes(recordGraph({statement, second, first}), nodes);
-    auto *restored = nodeByIdAs<Statement>(nodes, 1);
-    restored->validate_implicit_statement();
-    ROSE_ASSERT(restored->get_ranges().size() == 2);
-    ROSE_ASSERT(restored->get_ranges()[0]->get_first_letter() == 'A');
-    ROSE_ASSERT(!restored->get_ranges()[0]->get_last_letter());
-    ROSE_ASSERT(restored->get_ranges()[1]->get_last_letter() == 'b');
-    std::set<SgType *> restored_types;
-    for (Range *range : restored->get_ranges()) {
-      ROSE_ASSERT(range->get_type() != type.get());
-      ROSE_ASSERT(isSgTypeInt(range->get_type()) != nullptr);
-      ROSE_ASSERT(range->get_type()->get_fortran_source_syntax());
-      ROSE_ASSERT(range->get_type()->get_type_kind() != selector);
-      ROSE_ASSERT(range->get_type()->get_type_kind()->get_parent() ==
-                  range->get_type());
-      restored_types.insert(range->get_type());
-    }
-    ROSE_ASSERT(restored_types.size() == 1);
-    SageInterface::deleteAST(restored);
-    for (SgType *restored_type : restored_types)
-      delete restored_type;
-  }
-  {
-    auto distinct = std::make_unique<SgTypeInt>(*type);
-    ROSE_ASSERT(distinct.get() != type.get());
-    ROSE_ASSERT(distinct->get_ast_json_type_identity() == 0);
-    ROSE_ASSERT(distinct->get_type_kind() != selector);
-    ROSE_ASSERT(distinct->get_type_kind()->get_parent() == distinct.get());
-    const uint64_t identity = sourceTypeJsonIdentity(distinct.get());
-    ROSE_ASSERT(identity != sourceTypeJsonIdentity(type.get()));
-    JsonValue different = first.properties.at("type");
-    different.object["source_type_identity"] =
-        parseJson(std::to_string(identity));
-    FullTypeDeserializationIdentityGuard identities;
-    std::unique_ptr<SgType> first_type(
-        typeFromJson(first.properties.at("type"), {}));
-    std::unique_ptr<SgType> second_type(typeFromJson(different, {}));
-    ROSE_ASSERT(first_type.get() != second_type.get());
-    ROSE_ASSERT(first_type->get_type_kind() != second_type->get_type_kind());
-    ROSE_ASSERT(typeFromJson(first.properties.at("type"), {}) ==
-                first_type.get());
-    const size_t types = SgTypeInt::numberOfNodes();
-    const size_t values = SgIntVal::numberOfNodes();
-    const size_t positions = Sg_File_Info::numberOfNodes();
-    auto contradictory = first.properties.at("type");
-    contradictory.object.at("has_type_kind_star") = parseJson("true");
-    bool rejected = false;
-    try {
-      (void)typeFromJson(contradictory, {});
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    ROSE_ASSERT(typeFromJson(first.properties.at("type"), {}) ==
-                first_type.get());
-  }
-  {
-    FullTypeDeserializationIdentityGuard identities;
-    auto borrowed = first.properties.at("type");
-    borrowed.object["type_kind"] = parseJson(R"({"node":4})");
-    const size_t types = SgTypeInt::numberOfNodes();
-    const size_t values = SgIntVal::numberOfNodes();
-    bool rejected = false;
-    try {
-      (void)typeFromJson(borrowed, {{4, selector}});
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(selector->get_parent() == type.get());
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    std::unique_ptr<SgType> restored(
-        typeFromJson(first.properties.at("type"), {}));
-    ROSE_ASSERT(restored->get_type_kind() != selector);
-    ROSE_ASSERT(restored->get_type_kind()->get_parent() == restored.get());
-  }
-
-  statement.edges.resize(1);
-  std::unique_ptr<SgNode, DeleteFixtureAst> symbol_owner(
-      SageBuilder::buildBasicBlock());
-  auto *scope = isSgBasicBlock(symbol_owner.get());
-  auto *variable = SageBuilder::buildVariableDeclaration(
-      "rex_implicit_wrong_symbol", SageBuilder::buildIntType(), nullptr, scope);
-  scope->append_statement(variable);
-  auto *name = variable->get_variables().front();
-  auto *symbol = scope->lookup_variable_symbol(name->get_name());
-  ROSE_ASSERT(symbol != nullptr);
-  const NodeMap symbol_nodes{{4, scope}, {5, name}};
-  const std::unordered_map<const SgNode *, uint64_t> symbol_ids{{scope, 4},
-                                                                {name, 5}};
-  {
-    FullTypeDeserializationIdentityGuard identities;
-    std::unique_ptr<Range> restored(constructFortranImplicitRange(
-        'A', std::nullopt, Range::e_intrinsic, first.properties, {}));
-    std::unique_ptr<SgType> restored_type(restored->get_type());
-    auto malformed = second.properties;
-    malformed.object["source_derived_type_symbol"] =
-        parseJson(rawExactBoundSymbolRef(symbol, symbol_ids));
-    const size_t types = SgTypeInt::numberOfNodes();
-    const size_t ranges = Range::numberOfNodes();
-    const size_t values = SgIntVal::numberOfNodes();
-    const size_t positions = Sg_File_Info::numberOfNodes();
-    bool rejected = false;
-    try {
-      (void)constructFortranImplicitRange('b', 'b', Range::e_intrinsic,
-                                          malformed, symbol_nodes);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && restored->get_type() == restored_type.get());
-    restored->validate_range();
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(Range::numberOfNodes() == ranges);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    std::unique_ptr<Range> later(constructFortranImplicitRange(
-        'b', 'b', Range::e_intrinsic, second.properties, {}));
-    ROSE_ASSERT(later->get_type() == restored_type.get());
-  }
-  const size_t statements = Statement::numberOfNodes();
-  const size_t ranges = Range::numberOfNodes();
-  const size_t types = SgTypeInt::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  for (int mutation = 0; mutation != 16; ++mutation) {
-    auto malformed = first;
-    auto owner = statement;
-    if (mutation == 0)
-      malformed.properties.object["first_letter"] = parseJson("256");
-    else if (mutation == 1)
-      malformed.properties.object["last_letter"] = parseJson("\"z\"");
-    else if (mutation == 2) {
-      malformed.properties.object["first_letter"] = parseJson("90");
-      malformed.properties.object["last_letter"] = parseJson("97");
-    } else if (mutation == 3)
-      malformed.properties.object["type_spec"] = parseJson("99");
-    else if (mutation == 4)
-      malformed.properties.object["type"] = parseJson(R"({"present":false})");
-    else if (mutation == 5)
-      malformed.properties.object["source_derived_type_symbol"] =
-          parseJson("7");
-    else if (mutation == 6)
-      malformed.properties.object["type_spec"] =
-          parseJson(std::to_string(Range::e_type));
-    else if (mutation == 7)
-      malformed.edges.front().target = 2;
-    else if (mutation == 8)
-      owner.edges.push_back({"ranges", 2, 1});
-    else if (mutation == 9)
-      malformed.properties.object.erase("last_letter");
-    else if (mutation == 10) {
-      malformed.properties.object["type"].object["fortran_source_syntax"] =
-          parseJson("false");
-      malformed.properties.object["type"].object.erase("source_type_identity");
-    } else if (mutation == 11)
-      owner.properties.object["implicit_spec"] =
-          parseJson(std::to_string(Statement::e_none));
-    else if (mutation == 12)
-      malformed.properties.object["source_derived_type_symbol"] =
-          parseJson(rawExactBoundSymbolRef(symbol, symbol_ids));
-    else if (mutation == 13)
-      malformed.properties.object["type"].object.erase("source_type_identity");
-    else
-      malformed.properties.object["type"].object["source_type_identity"] =
-          parseJson(mutation == 14 ? "0" : "null");
-    NodeMap nodes = mutation == 12 ? symbol_nodes : NodeMap{};
-    const size_t borrowed_nodes = nodes.size();
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({owner, malformed}), nodes);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.size() == borrowed_nodes);
-    ROSE_ASSERT(Statement::numberOfNodes() == statements);
-    ROSE_ASSERT(Range::numberOfNodes() == ranges);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-  {
-    auto owner = statement;
-    auto first_range = first;
-    owner.edges = {{"ranges", 2, 0}, {"ranges", 3, 1}};
-    first_range.properties.object["last_letter"] = parseJson("67");
-    auto second_range = second;
-    second_range.properties.object["last_letter"] = parseJson("100");
-    const size_t values = SgIntVal::numberOfNodes();
-    NodeMap nodes;
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(
-          recordGraph({owner, first_range, second_range}), nodes);
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()) !=
-          "AST JSON implicit statement has overlapping letter ranges")
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.empty());
-    ROSE_ASSERT(Statement::numberOfNodes() == statements);
-    ROSE_ASSERT(Range::numberOfNodes() == ranges);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    ROSE_ASSERT(singleton->get_parent() == original);
-    ROSE_ASSERT(explicit_range->get_parent() == original);
-    ROSE_ASSERT(singleton->get_type() == type.get());
-    ROSE_ASSERT(selector->get_parent() == type.get());
-  }
-  {
-    NodeMap nodes{{2, singleton}};
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({statement, first}), nodes);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.size() == 1);
-    ROSE_ASSERT(singleton->get_parent() == original);
-    ROSE_ASSERT(Statement::numberOfNodes() == statements);
-  }
-  {
-    auto owner = statement;
-    owner.edges.push_back({"ranges", 3, 1});
-    auto malformed = second;
-    malformed.properties.object["type_spec"] =
-        parseJson(std::to_string(Range::e_type));
-    NodeMap nodes{{2, singleton}};
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({owner, first, malformed}),
-                                  nodes);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.size() == 1);
-    ROSE_ASSERT(singleton->get_parent() == original);
-    ROSE_ASSERT(singleton->get_type() == type.get());
-    singleton->validate_range();
-    ROSE_ASSERT(Statement::numberOfNodes() == statements);
-    ROSE_ASSERT(Range::numberOfNodes() == ranges);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == types);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-  {
-    FullTypeDeserializationIdentityGuard identities;
-    auto component = std::make_unique<SgTypeFloat>();
-    component->set_fortran_source_syntax(true);
-    auto complex = std::make_unique<SgTypeComplex>(component.get());
-    complex->set_fortran_source_syntax(true);
-    auto malformed = first;
-    malformed.properties.object["type"] =
-        parseJson(rawTypeJson(complex.get(), {}));
-    malformed.properties.object["type_spec"] =
-        parseJson(std::to_string(Range::e_type));
-    const size_t floats = SgTypeFloat::numberOfNodes();
-    const size_t complexes = SgTypeComplex::numberOfNodes();
-    NodeMap nodes;
-    bool rejected = false;
-    try {
-      rebuildConstructorOnlyNodes(recordGraph({statement, malformed}), nodes);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && nodes.empty());
-    ROSE_ASSERT(Statement::numberOfNodes() == statements);
-    ROSE_ASSERT(Range::numberOfNodes() == ranges);
-    ROSE_ASSERT(SgTypeFloat::numberOfNodes() == floats);
-    ROSE_ASSERT(SgTypeComplex::numberOfNodes() == complexes);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    {
-      std::unique_ptr<SgTypeComplex> restored(
-          isSgTypeComplex(typeFromJson(malformed.properties.at("type"), {})));
-      ROSE_ASSERT(restored != nullptr);
-      std::unique_ptr<SgType> restored_component(restored->get_base_type());
-      ROSE_ASSERT(restored_component.get() != component.get());
-      ROSE_ASSERT(restored_component->get_fortran_source_syntax());
-      restored.reset();
-    }
-    ROSE_ASSERT(SgTypeFloat::numberOfNodes() == floats);
-    ROSE_ASSERT(SgTypeComplex::numberOfNodes() == complexes);
-  }
-  for (auto spec :
-       {Statement::e_none, Statement::e_none_external, Statement::e_none_type,
-        Statement::e_none_external_and_type}) {
-    std::unique_ptr<SgNode, DeleteFixtureAst> source_scope(
-        SageBuilder::buildBasicBlock());
-    auto *source = new Statement(spec, {});
-    isSgBasicBlock(source_scope.get())->append_statement(source);
-    SageInterface::setSourcePosition(source);
-    NodeMap nodes;
-    rebuildConstructorOnlyNodes(recordGraph({record(source, 1)}), nodes);
-    auto *restored = nodeByIdAs<Statement>(nodes, 1);
-    ROSE_ASSERT(restored->get_implicit_spec() == spec);
-    ROSE_ASSERT(restored->get_ranges().empty());
-    SageInterface::deleteAST(restored);
-  }
 }
 
 void requireOwnedTypeExpressionConstruction() {
@@ -12813,7 +11064,7 @@ void requireNonrealTypeOwnership() {
       new SgNonrealDecl("rex_parameter", nullptr));
   NodeMap nodes{{1, declaration.get()}};
   const JsonValue valid = parseJson(
-      R"({"present":true,"kind":"SgNonrealType","fortran_source_syntax":false,
+      R"({"present":true,"kind":"SgNonrealType",
            "declaration":1})");
   for (int repeat = 0; repeat < 100; ++repeat) {
     JsonValue malformed = valid;
@@ -13038,21 +11289,6 @@ void requireInlineExpressionListFlags() {
         }
       }
     }
-    auto malformed = serialized;
-    malformed.object.at("properties")
-        .object.at("fortran_integer_constant_value") = JsonValue::number("1");
-    malformed.object.at("original_expression") = JsonValue::objectValue({});
-    const auto lists = SgExprListExp::numberOfNodes();
-    bool metadata_rejected = false;
-    try {
-      (void)exprListExpFromTypeJson(malformed, {});
-    } catch (const std::runtime_error &error) {
-      metadata_rejected =
-          std::string(error.what())
-              .find("folded selector value without availability") !=
-          std::string::npos;
-    }
-    ROSE_ASSERT(metadata_rejected && SgExprListExp::numberOfNodes() == lists);
     serialized.object.at("properties").object.erase("preprocessing");
     bool rejected = false;
     try {
@@ -13149,27 +11385,9 @@ void requireRejectedInlineListOwnership() {
           integer, false, new SgFunctionParameterTypeList(),
           member_owner->get_type(), SgMemberFunctionType::e_const),
       std::make_unique<SgModifierType>(member_owner->get_type()),
-      std::make_unique<SgUnaryTransformType>(member_owner->get_type(),
-                                             SgUnaryTransformType::e_remove_cv),
-      std::make_unique<SgTypeBool>(),
-      std::make_unique<SgTypeInt>(),
-      std::make_unique<SgTypeUnsignedInt>(),
-      std::make_unique<SgTypeFloat>(),
-      std::make_unique<SgTypeString>(SageBuilder::buildIntVal(29))};
+      std::make_unique<SgUnaryTransformType>(
+          member_owner->get_type(), SgUnaryTransformType::e_remove_cv)};
   isSgModifierType(source_types[8].get())->get_typeModifier().setAtomic();
-  for (size_t index = 10; index != 14; ++index) {
-    auto *kind = SageBuilder::buildIntVal(16);
-    source_types[index]->set_type_kind(kind);
-    kind->set_parent(source_types[index].get());
-  }
-  auto *character = isSgTypeString(source_types[14].get());
-  character->get_lengthExpression()->set_parent(character);
-  auto *selector = SageBuilder::buildIntVal(4);
-  selector->set_fortran_integer_constant_value(4);
-  selector->set_fortran_integer_constant_value_is_available(true);
-  source_types[3]->set_fortran_source_syntax(true);
-  source_types[3]->set_type_kind(selector);
-  selector->set_parent(source_types[3].get());
   auto delete_array = [](SgArrayType *type) {
     SageInterface::deleteAST(type,
                              SageInterface::DeleteAstMode::kRequireIsolated);
@@ -13222,9 +11440,6 @@ void requireRejectedInlineListOwnership() {
     if (isSgMemberFunctionType(source_type.get()) != nullptr)
       represented_type.object.at("semantic_canonical") = parseJson("true");
     for (const auto &wrapper : wrappers) {
-      if (source_type->get_fortran_source_syntax() &&
-          wrapper.kind != JsonValue::Kind::Null)
-        continue;
       auto &type_json = children.front()
                             .object.at("properties")
                             .object.at("represented_type");
@@ -13240,7 +11455,6 @@ void requireRejectedInlineListOwnership() {
       const auto logicals = SgTypeBool::numberOfNodes();
       const auto unsigned_integers = SgTypeUnsignedInt::numberOfNodes();
       const auto reals = SgTypeFloat::numberOfNodes();
-      const auto characters = SgTypeString::numberOfNodes();
       const auto pointers = SgPointerType::numberOfNodes();
       const auto member_pointers = SgPointerMemberType::numberOfNodes();
       const auto canonical_members =
@@ -13291,7 +11505,6 @@ void requireRejectedInlineListOwnership() {
         ROSE_ASSERT(SgTypeBool::numberOfNodes() == logicals);
         ROSE_ASSERT(SgTypeUnsignedInt::numberOfNodes() == unsigned_integers);
         ROSE_ASSERT(SgTypeFloat::numberOfNodes() == reals);
-        ROSE_ASSERT(SgTypeString::numberOfNodes() == characters);
         ROSE_ASSERT(SgPointerType::numberOfNodes() == pointers);
         ROSE_ASSERT(SgPointerMemberType::numberOfNodes() == member_pointers);
         ROSE_ASSERT(SgPointerMemberType::canonicalSemanticTypes() ==
@@ -13329,17 +11542,6 @@ void requireRejectedInlineListOwnership() {
         ROSE_ASSERT(borrowed->get_parent() == original);
         ROSE_ASSERT(borrowed->get_attributeMechanism() == borrowed_attributes);
         ROSE_ASSERT(original->get_expressions().front() == borrowed);
-        ROSE_ASSERT(selector->get_parent() == source_types[3].get());
-        if (source_type->get_fortran_source_syntax()) {
-          SgType *restored = typeFromJson(represented_type, {});
-          ROSE_ASSERT(restored != source_type.get());
-          ROSE_ASSERT(restored->get_fortran_source_syntax());
-          SageInterface::deleteAST(
-              restored, SageInterface::DeleteAstMode::kRequireIsolated);
-          ROSE_ASSERT(SgTypeInt::numberOfNodes() == integers);
-          ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-          ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-        }
       }
     }
   }
@@ -13351,7 +11553,7 @@ void requireRejectedInlineListOwnership() {
   const auto canonical_json = parseJson(rawTypeJson(canonical_member, ids));
   SageInterface::deleteAST(canonical_member,
                            SageInterface::DeleteAstMode::kRequireIsolated);
-  JsonValue borrowed_wrappers[12];
+  JsonValue borrowed_wrappers[7];
   for (size_t index = 0; index != 3; ++index) {
     borrowed_wrappers[index] = wrappers[index + 1];
     borrowed_wrappers[index].object.at("base") =
@@ -13362,9 +11564,6 @@ void requireRejectedInlineListOwnership() {
   borrowed_wrappers[4].object.at("semantic_canonical") = parseJson("true");
   borrowed_wrappers[5] = parseJson(rawTypeJson(source_types[8].get(), ids));
   borrowed_wrappers[6] = parseJson(rawTypeJson(source_types[9].get(), ids));
-  for (size_t index = 0; index != 5; ++index)
-    borrowed_wrappers[7 + index] =
-        parseJson(rawTypeJson(source_types[10 + index].get(), ids));
   auto *borrowed_base = member_owner->get_type();
   const bool original_modified = borrowed_base->get_isModified();
   for (const auto &type_json : borrowed_wrappers) {
@@ -13455,7 +11654,7 @@ void requireRejectedInlineListOwnership() {
   }
   borrowed_base->set_isModified(original_modified);
   {
-    auto *component = SageBuilder::buildFloatType(SageBuilder::buildIntVal(16));
+    auto *component = SageBuilder::buildLongDoubleType();
     std::unique_ptr<SgTypeComplex, DeleteFixtureAst> prototype(
         SageBuilder::buildComplexType(component));
     std::unique_ptr<SgExprListExp, DeleteFixtureAst> list(
@@ -13556,20 +11755,8 @@ void requireRejectedInlineListOwnership() {
   }
   ROSE_ASSERT(SgPointerMemberType::findCanonicalSemanticType(
                   integer, member_owner->get_type()) == canonical_member);
-  canonical_member->set_fortran_source_syntax(true);
   {
     PointerMemberTypeDeserializationIdentityGuard member_identity;
-    bool rejected = false;
-    try {
-      (void)typeFromJson(canonical_json, member_nodes);
-    } catch (const std::runtime_error &error) {
-      rejected =
-          std::string(error.what()) ==
-          "AST JSON canonical semantic pointer-member type has source syntax";
-    }
-    ROSE_ASSERT(rejected && SgNode::isLiveNode(canonical_member));
-    ROSE_ASSERT(canonical_member->get_fortran_source_syntax());
-    canonical_member->set_fortran_source_syntax(false);
     ROSE_ASSERT(typeFromJson(canonical_json, member_nodes) == canonical_member);
     ROSE_ASSERT(typeFromJson(canonical_json, member_nodes) == canonical_member);
   }
@@ -13675,8 +11862,7 @@ void requireRejectedLeafFactoryOwnership() {
   const auto properties = parseJson(
       "{\"role\":" +
       std::to_string(SgNullExpression::e_null_expression_syntactic_absence) +
-      ",\"fortran_integer_constant_value_is_available\":false,"
-      "\"fortran_integer_constant_value\":0,\"lvalue\":false,"
+      ",\"lvalue\":false,"
       "\"need_paren\":false,\"global_qualified_name\":false,"
       "\"semantic_wrapper_mask\":0}");
   NodeRecord record;
@@ -14119,7 +12305,7 @@ void requireTypeModifierRoundTrip() {
              {"type_vector_size", "0"},
              {"type_vector_size", "4294967296"},
              {"base", "null"},
-             {"base", R"({"present":false,"fortran_source_syntax":false})"}}) {
+             {"base", R"({"present":false})"}}) {
       JsonValue malformed = valid;
       malformed.object.at(invalid.first) = parseJson(invalid.second);
       if (invalid.first != "type_modifier_vector") {
@@ -14229,9 +12415,6 @@ void requireDeclarationModifierShape() {
              {"forward", "0"},
              {"extern_brace", "0"},
              {"skip_elaborate_type", "0"},
-             {"binding_label", "0"},
-             {"binding_cdefined", "0"},
-             {"binding_label_present", "0"},
              {"unparse_template_ast", "0"},
              {"declaration_gnu_attribute_visibility", "1000"},
              {"declaration_gnu_type_visibility", "1000"}}) {
@@ -14506,8 +12689,8 @@ void requireTypeScalarValidationOwnership() {
   const size_t defaults = SgTypeDefault::numberOfNodes();
   const size_t positions = Sg_File_Info::numberOfNodes();
   for (const char *kind : {"SgTypeUnknown", "SgTypeDefault"}) {
-    JsonValue malformed = parseJson(
-        R"({"present":true,"kind":"SgTypeUnknown","fortran_source_syntax":false})");
+    JsonValue malformed =
+        parseJson(R"({"present":true,"kind":"SgTypeUnknown"})");
     malformed.object.at("kind").text = kind;
     bool rejected = false;
     try {
@@ -14527,8 +12710,6 @@ void requireTypeScalarValidationOwnership() {
   auto array =
       std::make_unique<SgArrayType>(SageBuilder::buildIntType(), nullptr);
   auto modifier = std::make_unique<SgModifierType>(SageBuilder::buildIntType());
-  auto intrinsic = std::make_unique<SgTypeInt>();
-  intrinsic->set_fortran_source_syntax(true);
   struct Case {
     SgType *type;
     std::vector<const char *> fields;
@@ -14536,15 +12717,14 @@ void requireTypeScalarValidationOwnership() {
   };
   const std::vector<Case> cases{
       {array.get(),
-       {"rank", "number_of_elements", "is_coarray", "is_variable_length_array"},
+       {"number_of_elements", "is_variable_length_array"},
        SgArrayType::numberOfNodes},
       {modifier.get(),
        {"type_modifier_vector", "type_const_volatile_modifier",
         "type_elaborated_modifier", "type_gnu_attribute_alignment",
         "type_gnu_attribute_sentinel", "type_address_space_value",
         "type_vector_size"},
-       SgModifierType::numberOfNodes},
-      {intrinsic.get(), {"has_type_kind_star"}, SgTypeInt::numberOfNodes}};
+       SgModifierType::numberOfNodes}};
   for (const Case &entry : cases) {
     const JsonValue valid = parseJson(rawTypeJson(entry.type, {}));
     {
@@ -14573,8 +12753,7 @@ void requireTypeScalarValidationOwnership() {
           reject(malformed);
         }
         if (entry.type == array.get() &&
-            (std::string(field) == "rank" ||
-             std::string(field) == "number_of_elements")) {
+            std::string(field) == "number_of_elements") {
           for (int64_t value : {int64_t(std::numeric_limits<int>::min()) - 1,
                                 int64_t(std::numeric_limits<int>::max()) + 1}) {
             JsonValue malformed = valid;
@@ -14585,81 +12764,6 @@ void requireTypeScalarValidationOwnership() {
       }
     }
   }
-}
-
-void requireArrayShapeRejectionOwnership() {
-  using namespace Rose::AstJson;
-  const auto initial_values = SgIntVal::numberOfNodes();
-  const auto initial_lists = SgExprListExp::numberOfNodes();
-  FullTypeSerializationIdentityGuard serialize_arrays;
-  auto array =
-      std::make_unique<SgArrayType>(SageBuilder::buildIntType(), nullptr);
-  auto *dimensions = SageBuilder::buildExprListExp(SageBuilder::buildIntVal(3));
-  array->set_dim_info(dimensions);
-  array->set_rank(1);
-  dimensions->set_parent(array.get());
-  const JsonValue valid = parseJson(rawTypeJson(array.get(), {}));
-  {
-    auto *restored = isSgArrayType(typeFromJson(valid, {}));
-    ROSE_ASSERT(restored != nullptr && restored->get_index() == nullptr);
-    ROSE_ASSERT(restored->get_rank() == 1);
-    ROSE_ASSERT(restored->get_dim_info()->get_parent() == restored);
-    ROSE_ASSERT(restored->get_dim_info()->get_expressions().size() == 1);
-    SageInterface::deleteAST(restored,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
-  }
-  FullTypeDeserializationIdentityGuard deserialize_arrays;
-  const size_t arrays = SgArrayType::numberOfNodes();
-  const size_t lists = SgExprListExp::numberOfNodes();
-  const size_t values = SgIntVal::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  for (const char *field : {"base", "dim_info"}) {
-    JsonValue malformed = valid;
-    if (std::string(field) == "base")
-      malformed.object.erase(field);
-    else
-      malformed.object.at(field)
-          .object.at("expressions")
-          .array.push_back(parseJson(R"({"node":0})"));
-    for (int iteration = 0; iteration != 100; ++iteration) {
-      bool rejected = false;
-      try {
-        (void)typeFromJson(malformed, {});
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      ROSE_ASSERT(SgArrayType::numberOfNodes() == arrays);
-      ROSE_ASSERT(SgExprListExp::numberOfNodes() == lists);
-      ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    }
-  }
-  for (int64_t rank : {-1, 0, 2}) {
-    JsonValue malformed = valid;
-    malformed.object.at("rank") = parseJson(std::to_string(rank));
-    bool rejected = false;
-    try {
-      (void)typeFromJson(malformed, {});
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()) !=
-          "AST JSON array has inconsistent index, dimensions or rank")
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(SgArrayType::numberOfNodes() == arrays);
-    ROSE_ASSERT(SgExprListExp::numberOfNodes() == lists);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-  array->set_dim_info(nullptr);
-  dimensions->set_parent(nullptr);
-  SageInterface::deleteAST(dimensions,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  array.reset();
-  ROSE_ASSERT(SgIntVal::numberOfNodes() == initial_values);
-  ROSE_ASSERT(SgExprListExp::numberOfNodes() == initial_lists);
 }
 
 void requireTemplateTypeValidationOwnership() {
@@ -15046,8 +13150,7 @@ void requireBorrowedTypeOperandRejectionOwnership() {
   const size_t positions = Sg_File_Info::numberOfNodes();
   for (const char *kind : {"SgDeclType", "SgTypeOfType"}) {
     JsonValue malformed = parseJson(
-        std::string("{\"present\":true,\"fortran_source_syntax\":false,") +
-        "\"kind\":\"" + kind +
+        std::string("{\"present\":true,") + "\"kind\":\"" + kind +
         "\",\"base_expression\":{\"node\":7},\"base_type\":" +
         rawTypeJson(std::string(kind) == "SgDeclType" ? integer : floating,
                     {}) +
@@ -16227,7 +14330,7 @@ void requireInlineTypeOperandRejectionOwnership() {
     };
     JsonValue malformed = valid;
     if (isDecltype)
-      malformed.object.at("base_type").object.erase("fortran_source_syntax");
+      malformed.object.at("base_type").object.erase("kind");
     else
       malformed.object.erase("base_expression");
     JsonValue inconsistent = valid;
@@ -16260,116 +14363,13 @@ void requireInlineTypeOperandRejectionOwnership() {
 
 void requireIntrinsicSelectorRejectionOwnership() {
   using namespace Rose::AstJson;
-  (void)SageBuilder::buildBoolType();
-  (void)SageBuilder::buildIntType();
-  (void)SageBuilder::buildUnsignedIntType();
-  (void)SageBuilder::buildFloatType();
-  using Factory = SgType *(*)();
-  const Factory factories[] = {
-      []() -> SgType * { return new SgTypeBool(); },
-      []() -> SgType * { return new SgTypeInt(); },
-      []() -> SgType * { return new SgTypeUnsignedInt(); },
-      []() -> SgType * { return new SgTypeFloat(); }};
-  using SemanticFactory = SgType *(*)(SgExpression *);
-  const SemanticFactory semantic_factories[] = {
-      [](SgExpression *kind) -> SgType * {
-        return SageBuilder::buildBoolType(kind);
-      },
-      [](SgExpression *kind) -> SgType * {
-        return SageBuilder::buildIntType(kind);
-      },
-      [](SgExpression *kind) -> SgType * {
-        return SageBuilder::buildUnsignedIntType(kind);
-      },
-      [](SgExpression *kind) -> SgType * {
-        return SageBuilder::buildFloatType(kind);
-      }};
-  SgExpression *invalid_selectors[] = {
-      SageBuilder::buildDoubleVal(4.0), SageBuilder::buildBoolValExp(true),
-      SageBuilder::buildCharVal(4), SageBuilder::buildIntVal(0),
-      SageBuilder::buildIntVal(-4)};
-  for (SgExpression *invalid : invalid_selectors) {
-    std::unique_ptr<SgExpression> owner(invalid);
-    const auto invalid_selector =
-        parseJson(rawTypeOwnedExpressionRef(invalid, {}));
-    for (SemanticFactory factory : semantic_factories) {
-      auto *canonical = factory(SageBuilder::buildIntVal(4));
-      auto malformed = parseJson(rawTypeJson(canonical, {}));
-      malformed.object.at("type_kind") = invalid_selector;
-      const auto reals = SgDoubleVal::numberOfNodes();
-      const auto logicals = SgBoolValExp::numberOfNodes();
-      const auto characters = SgCharVal::numberOfNodes();
-      const auto integers = SgIntVal::numberOfNodes();
-      const auto positions = Sg_File_Info::numberOfNodes();
-      bool rejected = false;
-      try {
-        (void)typeFromJson(malformed, {});
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      ROSE_ASSERT(SgDoubleVal::numberOfNodes() == reals);
-      ROSE_ASSERT(SgBoolValExp::numberOfNodes() == logicals);
-      ROSE_ASSERT(SgCharVal::numberOfNodes() == characters);
-      ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(canonical->get_type_kind()->get_parent() == canonical);
-    }
-  }
-  for (Factory factory : factories) {
-    auto *value = SageBuilder::buildIntVal(4);
-    value->set_fortran_integer_constant_value(4);
-    value->set_fortran_integer_constant_value_is_available(true);
-    std::unique_ptr<SgType> source(factory());
-    source->set_type_kind(value);
-    source->set_fortran_source_syntax(true);
-    value->set_parent(source.get());
-    const JsonValue valid = parseJson(rawTypeJson(source.get(), {}));
-    JsonValue malformed = valid;
-    malformed.object.at("fortran_source_syntax") = parseJson("false");
-    malformed.object.erase("source_type_identity");
-    JsonValue inconsistent = valid;
-    {
-      std::unique_ptr<SgIntVal> wrong(SageBuilder::buildIntVal(8));
-      wrong->set_fortran_integer_constant_value(4);
-      wrong->set_fortran_integer_constant_value_is_available(true);
-      inconsistent.object.at("type_kind") =
-          parseJson(rawTypeOwnedExpressionRef(wrong.get(), {}));
-    }
-    const size_t values = SgIntVal::numberOfNodes();
-    const size_t positions = Sg_File_Info::numberOfNodes();
-    for (int repeat = 0; repeat < 100; ++repeat) {
-      for (const JsonValue &input : {malformed, inconsistent}) {
-        bool rejected = false;
-        try {
-          (void)typeFromJson(input, {});
-        } catch (const std::runtime_error &) {
-          rejected = true;
-        }
-        ROSE_ASSERT(rejected);
-        ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-        ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-        ROSE_ASSERT(value->get_parent() == source.get());
-      }
-    }
-    {
-      std::unique_ptr<SgType> restored(typeFromJson(valid, {}));
-      ROSE_ASSERT(restored->get_type_kind() != value);
-      ROSE_ASSERT(restored->get_type_kind()->get_parent() == restored.get());
-      ROSE_ASSERT(
-          restored->get_type_kind()->get_fortran_integer_constant_value() == 4);
-    }
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-
   // Missing required metadata must not publish a type into a borrowed owner.
   auto declaration = std::make_unique<SgTypedefDeclaration>(
       nullptr, SgName("rex_json_typedef"), SageBuilder::buildIntType());
   ROSE_ASSERT(declaration->get_type() == nullptr);
   const NodeMap nodes{{7, declaration.get()}};
-  const JsonValue malformed = parseJson(
-      R"({"present":true,"fortran_source_syntax":false,"kind":"SgTypedefType","declaration":7})");
+  const JsonValue malformed =
+      parseJson(R"({"present":true,"kind":"SgTypedefType","declaration":7})");
   const size_t types = SgTypedefType::numberOfNodes();
   for (int repeat = 0; repeat < 100; ++repeat) {
     bool rejected = false;
@@ -16764,7 +14764,7 @@ void requireExternalParameterScopeOwnership() {
   const SgInitializedNamePtrList parameters{parameter.get()};
   const JsonValue valid = parseJson(
       std::string(
-          R"({"present":true,"declarations":[],"symbol_table_present":true,"symbol_table_case_insensitive":false,"symbol_table_size":1,"symbol_table":[{"symbol_kind":"SgVariableSymbol","entry_name":"arg","parameter_index":0,"lookup_preferred":true}],"location":)") +
+          R"({"present":true,"declarations":[],"symbol_table_present":true,"symbol_table_size":1,"symbol_table":[{"symbol_kind":"SgVariableSymbol","entry_name":"arg","parameter_index":0,"lookup_preferred":true}],"location":)") +
       rawRequiredLocationJson(source.get(), "parameter-scope control") + "}");
   const size_t scopes = SgFunctionParameterScope::numberOfNodes();
   const size_t tables = SgSymbolTable::numberOfNodes();
@@ -16820,9 +14820,8 @@ void requireExternalParameterScopeOwnership() {
       require_pools();
     }
   };
-  for (const char *field :
-       {"location", "declarations", "symbol_table_present",
-        "symbol_table_case_insensitive", "symbol_table", "symbol_table_size"}) {
+  for (const char *field : {"location", "declarations", "symbol_table_present",
+                            "symbol_table", "symbol_table_size"}) {
     JsonValue malformed = valid;
     malformed.object.erase(field);
     reject(malformed, parameters);
@@ -16859,20 +14858,12 @@ void requireExternalParameterScopeOwnership() {
   malformed.object["symbol_table"].array.back().object["alias_causal_nodes"] =
       parseJson(R"([{"node":0,"declaration_index":-1}])");
   reject(malformed, parameters, "alias causal node cannot be resolved");
-  malformed.object["symbol_table"].array.back().object["symbol_kind"] =
-      parseJson("\"SgRenameSymbol\"");
-  malformed.object["symbol_table"]
-      .array.back()
-      .object["symbol"]
-      .object["symbol_kind"] = parseJson("\"SgRenameSymbol\"");
-  const size_t renames = SgRenameSymbol::numberOfNodes();
   malformed.object["symbol_table"].array.back().object.erase(
       "alias_causal_nodes");
   reject(malformed, parameters, "missing key: alias_causal_nodes");
   malformed.object["symbol_table"].array.back().object["alias_causal_nodes"] =
       parseJson("null");
   reject(malformed, parameters, "alias_causal_nodes");
-  ROSE_ASSERT(SgRenameSymbol::numberOfNodes() == renames);
   for (int repeat = 0; repeat < 100; ++repeat) {
     {
       auto owner = privateExternalScopeOwner();
@@ -16903,45 +14894,13 @@ void requireExternalParameterScopeOwnership() {
     invalid_symbol_bases.emplace_back(std::move(symbol), diagnostic);
   }
   const auto label_symbol = parseJson(R"({"symbol_kind":"SgLabelSymbol",
-    "symbol_name":"arg","symbol_declaration":2,"label_basis_kind":1,
-    "label_numeric_label_value":42,"label_type":2})");
+    "symbol_name":"arg","symbol_declaration":2})");
   invalid_symbol_bases.emplace_back(label_symbol,
                                     "label basis kind disagrees with its node");
-  for (const char *field :
-       {"label_basis_kind", "label_numeric_label_value", "label_type"}) {
-    auto symbol = label_symbol;
-    symbol.object.erase(field);
-    invalid_symbol_bases.emplace_back(std::move(symbol),
-                                      std::string("missing key: ") + field);
-  }
   const auto external_symbol = parseJson(R"({"symbol_kind":"SgClassSymbol",
     "symbol_name":"arg","symbol_declaration":0})");
   invalid_symbol_bases.emplace_back(external_symbol,
                                     "exactly one declaration basis");
-  auto external_module = parseJson(R"({"present":true,"name":"arg",
-    "translation_unit_source_order":null})");
-  auto module_symbol = external_symbol;
-  module_symbol.object.emplace("external_module", external_module);
-  auto conflicting = module_symbol;
-  conflicting.object.emplace("external_function",
-                             parseJson(R"({"present":true})"));
-  invalid_symbol_bases.emplace_back(std::move(conflicting),
-                                    "exactly one declaration basis");
-  auto incompatible = module_symbol;
-  incompatible.object.at("symbol_kind") = JsonValue::string("SgVariableSymbol");
-  invalid_symbol_bases.emplace_back(
-      std::move(incompatible),
-      "external module symbol has an incompatible basis");
-  auto absent = module_symbol;
-  absent.object.at("external_module").object.at("present") =
-      JsonValue::boolean(false);
-  invalid_symbol_bases.emplace_back(
-      std::move(absent), "external module symbol has an incompatible basis");
-  auto wrong_name = module_symbol;
-  wrong_name.object.at("symbol_name") = JsonValue::string("other");
-  invalid_symbol_bases.emplace_back(std::move(wrong_name),
-                                    "conflicting basis name");
-  invalid_symbol_bases.emplace_back(module_symbol, "missing key: source_file");
   const auto function_symbol = parseJson(R"({"symbol_kind":"SgFunctionSymbol",
     "symbol_name":"arg","symbol_declaration":0,"external_function":{
       "present":true,"translation_unit_source_order":null,"name":"arg",
@@ -16954,23 +14913,7 @@ void requireExternalParameterScopeOwnership() {
       .object.at("constexpr_specifier") = JsonValue::number("0");
   invalid_symbol_bases.emplace_back(
       std::move(function_parameters),
-      "missing key: fortran_anonymous_program_unit_symbol_key");
-  for (const auto &source_file : {JsonValue::string(""), parseJson("null")}) {
-    auto malformed = module_symbol;
-    malformed.object.at("external_module")
-        .object.emplace("source_file", source_file);
-    invalid_symbol_bases.emplace_back(
-        std::move(malformed), source_file.kind == JsonValue::Kind::String
-                                  ? "requires a valid source_file"
-                                  : "not a string");
-  }
-  auto invalid_class_type = module_symbol;
-  invalid_class_type.object.at("external_module")
-      .object.emplace("source_file", JsonValue::string("module.f90"));
-  invalid_class_type.object.at("external_module")
-      .object.emplace("class_type", JsonValue::number("-1"));
-  invalid_symbol_bases.emplace_back(std::move(invalid_class_type),
-                                    "invalid class_type enum value");
+      "missing key: omp_declare_variant_source_name");
   const auto alias = parseJson(R"({
     "symbol_kind":"SgAliasSymbol","entry_name":"rex_json_alias",
     "lookup_preferred":true,"alias_is_renamed":true,
@@ -17098,196 +15041,265 @@ void requireExternalParameterScopeOwnership() {
   }
   require_pools();
   for (bool external_scope : {false, true}) {
-    for (bool case_insensitive : {false, true}) {
-      for (bool prefer_uppercase : {false, true}) {
-        auto owner = privateExternalScopeOwner();
-        auto *restored = owner->get_functionParameterScope();
-        auto *fresh =
-            SageBuilder::buildInitializedName("arg", parameter->get_type());
-        fresh->set_declptr(owner.get());
-        fresh->set_scope(restored);
-        owner->get_parameterList()->append_arg(fresh);
-        JsonValue input = valid;
-        input.object.at("symbol_table_case_insensitive") =
-            JsonValue::boolean(case_insensitive);
-        input.object.at("symbol_table_size") = JsonValue::number("2");
-        auto &entries = input.object.at("symbol_table").array;
-        entries.push_back(entries.front());
-        entries.back().object.at("entry_name") = JsonValue::string("ARG");
-        entries.front().object.at("lookup_preferred") =
-            JsonValue::boolean(!case_insensitive || !prefer_uppercase);
-        entries.back().object.at("lookup_preferred") =
-            JsonValue::boolean(!case_insensitive || prefer_uppercase);
-        if (external_scope) {
-          auto reject_entries = [&](const JsonValue &malformed,
-                                    const std::string &diagnostic) {
-            const auto sequence = SgNode::get_globalAstModificationSequence();
-            const auto symbols = SgVariableSymbol::numberOfNodes();
-            bool rejected = false;
-            try {
-              constructExternalFunctionParameterScopeSymbolsFromJson(
-                  malformed, {{2, fresh}}, restored,
-                  owner->get_parameterList()->get_args(),
-                  "parameter-scope preflight");
-            } catch (const std::runtime_error &error) {
-              if (std::string(error.what()).find(diagnostic) ==
-                  std::string::npos)
-                throw;
-              rejected = true;
-            }
-            ROSE_ASSERT(rejected &&
-                        restored->get_symbol_table()->get_table()->empty());
-            ROSE_ASSERT(SgVariableSymbol::numberOfNodes() == symbols);
-            ROSE_ASSERT(SgNode::get_globalAstModificationSequence() ==
-                        sequence);
-          };
-          for (bool preferred : {false, true}) {
-            auto malformed = input;
-            auto &group = malformed.object.at("symbol_table").array;
-            if (!case_insensitive)
-              group.back().object.at("entry_name") =
-                  group.front().object.at("entry_name");
-            for (auto &entry : group)
-              entry.object.at("lookup_preferred") =
-                  JsonValue::boolean(preferred);
+    {
+      auto owner = privateExternalScopeOwner();
+      auto *restored = owner->get_functionParameterScope();
+      auto *fresh =
+          SageBuilder::buildInitializedName("arg", parameter->get_type());
+      fresh->set_declptr(owner.get());
+      fresh->set_scope(restored);
+      owner->get_parameterList()->append_arg(fresh);
+      JsonValue input = valid;
+      input.object.at("symbol_table_size") = JsonValue::number("2");
+      auto &entries = input.object.at("symbol_table").array;
+      entries.push_back(entries.front());
+      entries.back().object.at("entry_name") = JsonValue::string("ARG");
+      entries.front().object.at("lookup_preferred") = JsonValue::boolean(true);
+      entries.back().object.at("lookup_preferred") = JsonValue::boolean(true);
+      if (external_scope) {
+        auto reject_entries = [&](const JsonValue &malformed,
+                                  const std::string &diagnostic) {
+          const auto sequence = SgNode::get_globalAstModificationSequence();
+          const auto symbols = SgVariableSymbol::numberOfNodes();
+          bool rejected = false;
+          try {
+            constructExternalFunctionParameterScopeSymbolsFromJson(
+                malformed, {{2, fresh}}, restored,
+                owner->get_parameterList()->get_args(),
+                "parameter-scope preflight");
+          } catch (const std::runtime_error &error) {
+            if (std::string(error.what()).find(diagnostic) == std::string::npos)
+              throw;
+            rejected = true;
+          }
+          ROSE_ASSERT(rejected &&
+                      restored->get_symbol_table()->get_table()->empty());
+          ROSE_ASSERT(SgVariableSymbol::numberOfNodes() == symbols);
+          ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
+        };
+        for (bool preferred : {false, true}) {
+          auto malformed = input;
+          auto &group = malformed.object.at("symbol_table").array;
+          group.back().object.at("entry_name") =
+              group.front().object.at("entry_name");
+          for (auto &entry : group)
+            entry.object.at("lookup_preferred") = JsonValue::boolean(preferred);
+          reject_entries(malformed,
+                         "does not identify one exact preferred entry");
+        }
+        {
+          auto preferred_alias = input;
+          preferred_alias.object.at("symbol_table_size") =
+              JsonValue::number("3");
+          preferred_alias.object.at("symbol_table").array.push_back(alias);
+          preferred_alias.object.at("symbol_table")
+              .array.back()
+              .object.at("alias_causal_nodes") =
+              parseJson(R"([{"node":2,"declaration_index":-1}])");
+          reject_entries(preferred_alias, "symbol lookup preference");
+          for (const char *index : {"-2", "0", "9223372036854775807"}) {
+            auto malformed = preferred_alias;
+            auto &entry = malformed.object.at("symbol_table").array.back();
+            entry.object.at("lookup_preferred") = JsonValue::boolean(false);
+            entry.object.at("alias_causal_nodes") =
+                parseJson(std::string(R"([{"node":2,"declaration_index":)") +
+                          index + "}]");
             reject_entries(malformed,
-                           "does not identify one exact preferred entry");
+                           "alias causal declaration index is out of range");
           }
-          if (!case_insensitive && !prefer_uppercase) {
-            auto preferred_alias = input;
-            preferred_alias.object.at("symbol_table_size") =
-                JsonValue::number("3");
-            preferred_alias.object.at("symbol_table").array.push_back(alias);
-            preferred_alias.object.at("symbol_table")
+          for (const char *value :
+               {R"("\u0000alias")", R"("ali\u0000as")", R"("alias\u0000")"}) {
+            auto malformed = preferred_alias;
+            malformed.object.at("symbol_table")
                 .array.back()
-                .object.at("alias_causal_nodes") =
-                parseJson(R"([{"node":2,"declaration_index":-1}])");
-            reject_entries(preferred_alias, "symbol lookup preference");
-            for (const char *index : {"-2", "0", "9223372036854775807"}) {
-              auto malformed = preferred_alias;
-              auto &entry = malformed.object.at("symbol_table").array.back();
-              entry.object.at("lookup_preferred") = JsonValue::boolean(false);
-              entry.object.at("alias_causal_nodes") =
-                  parseJson(std::string(R"([{"node":2,"declaration_index":)") +
-                            index + "}]");
-              reject_entries(malformed,
-                             "alias causal declaration index is out of range");
-            }
-            for (const char *value :
-                 {R"("\u0000alias")", R"("ali\u0000as")", R"("alias\u0000")"}) {
-              auto malformed = preferred_alias;
-              malformed.object.at("symbol_table")
-                  .array.back()
-                  .object.at("alias_new_name") = parseJson(value);
-              reject_entries(malformed, "embedded NUL");
-              malformed = input;
-              malformed.object.at("symbol_table")
-                  .array.back()
-                  .object.at("entry_name") = parseJson(value);
-              reject_entries(malformed, "embedded NUL");
-            }
-            auto missing_target = preferred_alias;
-            auto &missing_alias =
-                missing_target.object.at("symbol_table").array.back();
-            missing_alias.object.at("lookup_preferred") =
-                JsonValue::boolean(false);
-            missing_alias.object.at("alias_target")
-                .object.at("symbol_declaration") = JsonValue::number("999");
-            missing_alias.object.at("symbol").object.at("symbol_declaration") =
-                JsonValue::number("999");
-            reject_entries(missing_target, "node id that was not built 999");
-            for (bool missing_basis : {false, true}) {
-              auto malformed = preferred_alias;
-              auto &entry = malformed.object.at("symbol_table").array.back();
-              entry.object.at("lookup_preferred") = JsonValue::boolean(false);
-              auto &symbol = entry.object.at("symbol");
-              if (missing_basis)
-                symbol.object.erase("symbol_declaration");
+                .object.at("alias_new_name") = parseJson(value);
+            reject_entries(malformed, "embedded NUL");
+            malformed = input;
+            malformed.object.at("symbol_table")
+                .array.back()
+                .object.at("entry_name") = parseJson(value);
+            reject_entries(malformed, "embedded NUL");
+          }
+          auto missing_target = preferred_alias;
+          auto &missing_alias =
+              missing_target.object.at("symbol_table").array.back();
+          missing_alias.object.at("lookup_preferred") =
+              JsonValue::boolean(false);
+          missing_alias.object.at("alias_target")
+              .object.at("symbol_declaration") = JsonValue::number("999");
+          missing_alias.object.at("symbol").object.at("symbol_declaration") =
+              JsonValue::number("999");
+          reject_entries(missing_target, "node id that was not built 999");
+          for (bool missing_basis : {false, true}) {
+            auto malformed = preferred_alias;
+            auto &entry = malformed.object.at("symbol_table").array.back();
+            entry.object.at("lookup_preferred") = JsonValue::boolean(false);
+            auto &symbol = entry.object.at("symbol");
+            if (missing_basis)
+              symbol.object.erase("symbol_declaration");
+            else
+              symbol.object.at("symbol_declaration") = JsonValue::number("999");
+            reject_entries(malformed, missing_basis
+                                          ? "missing key: symbol_declaration"
+                                          : "SgAliasSymbol basis diverges");
+          }
+          for (const auto &[target, diagnostic] : invalid_symbol_bases) {
+            if (target.requiredNonnegativeNodeId("symbol_declaration") != 0)
+              continue;
+            auto malformed = missing_target;
+            auto &entry = malformed.object.at("symbol_table").array.back();
+            entry.object.at("alias_target") = target;
+            entry.object.at("symbol") = target;
+            entry.object.at("symbol").object.at("symbol_kind") =
+                JsonValue::string("SgAliasSymbol");
+            reject_entries(malformed, diagnostic);
+          }
+          for (const auto &[field, diagnostic] :
+               {std::pair{"symbol_kind", "not a string"},
+                std::pair{"entry_name", "not a string"},
+                std::pair{"lookup_preferred", "not a bool"}}) {
+            for (bool missing : {false, true}) {
+              auto malformed = input;
+              auto &last = malformed.object.at("symbol_table").array.back();
+              if (missing)
+                last.object.erase(field);
               else
-                symbol.object.at("symbol_declaration") =
-                    JsonValue::number("999");
-              reject_entries(malformed, missing_basis
-                                            ? "missing key: symbol_declaration"
-                                            : "SgAliasSymbol basis diverges");
-            }
-            for (const auto &[target, diagnostic] : invalid_symbol_bases) {
-              if (target.requiredNonnegativeNodeId("symbol_declaration") != 0)
-                continue;
-              auto malformed = missing_target;
-              auto &entry = malformed.object.at("symbol_table").array.back();
-              entry.object.at("alias_target") = target;
-              entry.object.at("symbol") = target;
-              entry.object.at("symbol").object.at("symbol_kind") =
-                  JsonValue::string("SgAliasSymbol");
-              reject_entries(malformed, diagnostic);
-            }
-            for (const auto &[field, diagnostic] :
-                 {std::pair{"symbol_kind", "not a string"},
-                  std::pair{"entry_name", "not a string"},
-                  std::pair{"lookup_preferred", "not a bool"}}) {
-              for (bool missing : {false, true}) {
-                auto malformed = input;
-                auto &last = malformed.object.at("symbol_table").array.back();
-                if (missing)
-                  last.object.erase(field);
-                else
-                  last.object.at(field) = JsonValue::number("-1");
-                reject_entries(malformed,
-                               missing ? std::string("missing key: ") + field
-                                       : diagnostic);
-              }
-            }
-            for (const auto &[symbol, diagnostic] : invalid_symbol_bases) {
-              auto malformed = input;
-              auto &last = malformed.object.at("symbol_table").array.back();
-              last.object.erase("parameter_index");
-              last.object.at("symbol_kind") = symbol.object.at("symbol_kind");
-              last.object.emplace("symbol", symbol);
-              reject_entries(malformed, diagnostic);
-            }
-            for (int role = 0; role != 4; ++role) {
-              auto malformed = input;
-              auto &last = malformed.object.at("symbol_table").array.back();
-              if (role == 0 || role == 3)
-                last.object.emplace("declaration_index",
-                                    JsonValue::number("0"));
-              if (role == 0 || role == 2)
-                last.object.emplace("variable_index", JsonValue::number("0"));
-              if (role == 1)
-                last.object.emplace("symbol", parseJson(R"({
-                  "symbol_kind":"SgVariableSymbol","symbol_name":"arg",
-                  "symbol_declaration":2})"));
-              if (role == 3)
-                last.object.erase("parameter_index");
+                last.object.at(field) = JsonValue::number("-1");
               reject_entries(malformed,
-                             "conflicting or incomplete symbol bases");
+                             missing ? std::string("missing key: ") + field
+                                     : diagnostic);
             }
           }
-          populateExternalFunctionParameterScopeFromJson(
-              input, {}, restored, owner->get_parameterList()->get_args(),
-              "parameter-scope name semantics");
-        } else {
-          restored->setCaseInsensitive(case_insensitive);
-          for (JsonValue &entry : entries) {
-            entry.object.erase("parameter_index");
-            entry.object.emplace("symbol", parseJson(R"({
+          for (const auto &[symbol, diagnostic] : invalid_symbol_bases) {
+            auto malformed = input;
+            auto &last = malformed.object.at("symbol_table").array.back();
+            last.object.erase("parameter_index");
+            last.object.at("symbol_kind") = symbol.object.at("symbol_kind");
+            last.object.emplace("symbol", symbol);
+            reject_entries(malformed, diagnostic);
+          }
+          for (int role = 0; role != 4; ++role) {
+            auto malformed = input;
+            auto &last = malformed.object.at("symbol_table").array.back();
+            if (role == 0 || role == 3)
+              last.object.emplace("declaration_index", JsonValue::number("0"));
+            if (role == 0 || role == 2)
+              last.object.emplace("variable_index", JsonValue::number("0"));
+            if (role == 1)
+              last.object.emplace("symbol", parseJson(R"({
               "symbol_kind":"SgVariableSymbol","symbol_name":"arg",
               "symbol_declaration":2})"));
+            if (role == 3)
+              last.object.erase("parameter_index");
+            reject_entries(malformed, "conflicting or incomplete symbol bases");
           }
-          NodeRecord record;
-          record.id = 1;
-          record.kind = "SgFunctionParameterScope";
-          record.properties = input;
-          record.properties.object.emplace(
-              "case_insensitive", JsonValue::boolean(case_insensitive));
-          auto reject_record = [&](const NodeRecord &malformed,
-                                   const std::string &diagnostic) {
+        }
+        populateExternalFunctionParameterScopeFromJson(
+            input, {}, restored, owner->get_parameterList()->get_args(),
+            "parameter-scope name semantics");
+      } else {
+        for (JsonValue &entry : entries) {
+          entry.object.erase("parameter_index");
+          entry.object.emplace("symbol", parseJson(R"({
+          "symbol_kind":"SgVariableSymbol","symbol_name":"arg",
+          "symbol_declaration":2})"));
+        }
+        NodeRecord record;
+        record.id = 1;
+        record.kind = "SgFunctionParameterScope";
+        record.properties = input;
+        auto reject_record = [&](const NodeRecord &malformed,
+                                 const std::string &diagnostic) {
+          const auto sequence = SgNode::get_globalAstModificationSequence();
+          const auto symbols = SgVariableSymbol::numberOfNodes();
+          bool rejected = false;
+          try {
+            restoreSerializedSymbolTables(recordGraph({malformed}),
+                                          {{1, restored}, {2, fresh}}, {1});
+          } catch (const std::runtime_error &error) {
+            if (std::string(error.what()).find(diagnostic) == std::string::npos)
+              throw;
+            rejected = true;
+          }
+          ROSE_ASSERT(rejected &&
+                      restored->get_symbol_table()->get_table()->empty());
+          ROSE_ASSERT(SgVariableSymbol::numberOfNodes() == symbols);
+          ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
+        };
+        for (bool preferred : {false, true}) {
+          auto malformed = record;
+          auto &group = malformed.properties.object.at("symbol_table").array;
+          group.back().object.at("entry_name") =
+              group.front().object.at("entry_name");
+          for (auto &entry : group)
+            entry.object.at("lookup_preferred") = JsonValue::boolean(preferred);
+          reject_record(malformed,
+                        "does not identify one exact preferred entry");
+        }
+        {
+          for (const auto &[field, diagnostic] :
+               {std::pair{"symbol_kind", "not a string"},
+                std::pair{"entry_name", "not a string"},
+                std::pair{"lookup_preferred", "not a bool"},
+                std::pair{"symbol_declaration", "negative"}}) {
+            for (bool missing : {false, true}) {
+              NodeRecord malformed = record;
+              auto &bad =
+                  malformed.properties.object.at("symbol_table").array.back();
+              auto &metadata = std::string(field) == "symbol_declaration"
+                                   ? bad.object.at("symbol")
+                                   : bad;
+              if (missing)
+                metadata.object.erase(field);
+              else
+                metadata.object.at(field) = JsonValue::number("-1");
+              reject_record(malformed,
+                            missing ? std::string("missing key: ") + field
+                                    : diagnostic);
+            }
+          }
+          for (const auto &[symbol, diagnostic] : invalid_symbol_bases) {
+            auto malformed = record;
+            auto &last =
+                malformed.properties.object.at("symbol_table").array.back();
+            last.object.at("symbol_kind") = symbol.object.at("symbol_kind");
+            last.object.at("symbol") = symbol;
+            reject_record(malformed, diagnostic);
+          }
+          auto missing_basis = record;
+          missing_basis.properties.object.at("symbol_table")
+              .array.back()
+              .object.at("symbol")
+              .object.at("symbol_declaration") = JsonValue::number("999");
+          reject_record(missing_basis, "references unknown node id 999");
+          auto later_owner = privateExternalScopeOwner();
+          auto *later_scope = later_owner->get_functionParameterScope();
+          auto *later_parameter =
+              SageBuilder::buildInitializedName("arg", parameter->get_type());
+          later_parameter->set_declptr(later_owner.get());
+          later_parameter->set_scope(later_scope);
+          later_owner->get_parameterList()->append_arg(later_parameter);
+          NodeRecord later = record;
+          later.id = 3;
+          auto &later_entries =
+              later.properties.object.at("symbol_table").array;
+          for (auto &entry : later_entries)
+            entry.object.at("symbol").object.at("symbol_declaration") =
+                JsonValue::number("4");
+          auto reject_later_scope = [&](const NodeRecord &malformed,
+                                        const std::string &diagnostic) {
             const auto sequence = SgNode::get_globalAstModificationSequence();
             const auto symbols = SgVariableSymbol::numberOfNodes();
+            const auto later_symbols =
+                later_scope->get_symbol_table()->get_table()->size();
             bool rejected = false;
             try {
-              restoreSerializedSymbolTables(recordGraph({malformed}),
-                                            {{1, restored}, {2, fresh}}, {1});
+              restoreSerializedSymbolTables(recordGraph({record, malformed}),
+                                            {{1, restored},
+                                             {2, fresh},
+                                             {3, later_scope},
+                                             {4, later_parameter}},
+                                            {1, 3});
             } catch (const std::runtime_error &error) {
               if (std::string(error.what()).find(diagnostic) ==
                   std::string::npos)
@@ -17296,249 +15308,139 @@ void requireExternalParameterScopeOwnership() {
             }
             ROSE_ASSERT(rejected &&
                         restored->get_symbol_table()->get_table()->empty());
+            ROSE_ASSERT(later_scope->get_symbol_table()->get_table()->size() ==
+                        later_symbols);
             ROSE_ASSERT(SgVariableSymbol::numberOfNodes() == symbols);
             ROSE_ASSERT(SgNode::get_globalAstModificationSequence() ==
                         sequence);
           };
-          for (bool preferred : {false, true}) {
-            auto malformed = record;
-            auto &group = malformed.properties.object.at("symbol_table").array;
-            if (!case_insensitive)
-              group.back().object.at("entry_name") =
-                  group.front().object.at("entry_name");
-            for (auto &entry : group)
-              entry.object.at("lookup_preferred") =
-                  JsonValue::boolean(preferred);
-            reject_record(malformed,
-                          "does not identify one exact preferred entry");
-          }
-          if (!case_insensitive && !prefer_uppercase) {
-            for (const auto &[field, diagnostic] :
-                 {std::pair{"symbol_kind", "not a string"},
-                  std::pair{"entry_name", "not a string"},
-                  std::pair{"lookup_preferred", "not a bool"},
-                  std::pair{"symbol_declaration", "negative"}}) {
-              for (bool missing : {false, true}) {
-                NodeRecord malformed = record;
-                auto &bad =
-                    malformed.properties.object.at("symbol_table").array.back();
-                auto &metadata = std::string(field) == "symbol_declaration"
-                                     ? bad.object.at("symbol")
-                                     : bad;
-                if (missing)
-                  metadata.object.erase(field);
-                else
-                  metadata.object.at(field) = JsonValue::number("-1");
-                reject_record(malformed,
-                              missing ? std::string("missing key: ") + field
-                                      : diagnostic);
-              }
-            }
-            for (const auto &[symbol, diagnostic] : invalid_symbol_bases) {
-              auto malformed = record;
-              auto &last =
-                  malformed.properties.object.at("symbol_table").array.back();
-              last.object.at("symbol_kind") = symbol.object.at("symbol_kind");
-              last.object.at("symbol") = symbol;
-              reject_record(malformed, diagnostic);
-            }
-            for (const char *field :
-                 {"label_basis_kind", "label_numeric_label_value",
-                  "label_type"}) {
-              auto deferred = record;
-              auto &last =
-                  deferred.properties.object.at("symbol_table").array.back();
-              last.object.at("symbol_kind") =
-                  JsonValue::string("SgLabelSymbol");
-              last.object.at("symbol") = label_symbol;
-              auto &symbol = last.object.at("symbol");
-              symbol.object.at("symbol_declaration") = JsonValue::number("999");
-              symbol.object.erase(field);
-              reject_record(deferred, std::string("missing key: ") + field);
-            }
-            auto missing_basis = record;
-            missing_basis.properties.object.at("symbol_table")
-                .array.back()
-                .object.at("symbol")
-                .object.at("symbol_declaration") = JsonValue::number("999");
-            reject_record(missing_basis, "references unknown node id 999");
-            auto later_owner = privateExternalScopeOwner();
-            auto *later_scope = later_owner->get_functionParameterScope();
-            auto *later_parameter =
-                SageBuilder::buildInitializedName("arg", parameter->get_type());
-            later_parameter->set_declptr(later_owner.get());
-            later_parameter->set_scope(later_scope);
-            later_owner->get_parameterList()->append_arg(later_parameter);
-            NodeRecord later = record;
-            later.id = 3;
-            auto &later_entries =
-                later.properties.object.at("symbol_table").array;
-            for (auto &entry : later_entries)
+          auto missing_preference = later;
+          missing_preference.properties.object.at("symbol_table")
+              .array.back()
+              .object.erase("lookup_preferred");
+          reject_later_scope(missing_preference,
+                             "missing key: lookup_preferred");
+          auto incompatible_basis = later;
+          auto &bad_basis =
+              incompatible_basis.properties.object.at("symbol_table")
+                  .array.back();
+          bad_basis.object.at("symbol_kind") =
+              JsonValue::string("SgClassSymbol");
+          bad_basis.object.at("symbol").object.at("symbol_kind") =
+              JsonValue::string("SgClassSymbol");
+          reject_later_scope(incompatible_basis, "incompatible basis node");
+          auto *unlisted = new SgVariableSymbol(later_parameter);
+          later_scope->get_symbol_table()->insert("unlisted", unlisted);
+          reject_later_scope(later, "entry not described");
+          later_scope->get_symbol_table()->remove(unlisted);
+          delete unlisted;
+          for (int duplicate = 0; duplicate != 2; ++duplicate)
+            later_scope->get_symbol_table()->insert(
+                "arg", new SgVariableSymbol(later_parameter));
+          reject_later_scope(later, "holds duplicate entries");
+          NodeRecord conflicting = record;
+          conflicting.properties.object.at("symbol_table")
+              .array.back()
+              .object.at("symbol")
+              .object.at("symbol_kind") = JsonValue::string("SgTypedefSymbol");
+          reject_record(conflicting,
+                        "symbol table entry kind disagrees with its symbol");
+          auto preferred_alias = record;
+          preferred_alias.properties.object.at("symbol_table")
+              .array.push_back(alias);
+          reject_record(preferred_alias, "symbol lookup preference");
+          for (bool missing_target : {false, true}) {
+            auto missing_dependency = record;
+            auto &entries =
+                missing_dependency.properties.object.at("symbol_table").array;
+            entries.push_back(alias);
+            auto &entry = entries.back();
+            entry.object.at("lookup_preferred") = JsonValue::boolean(false);
+            if (missing_target) {
+              entry.object.at("alias_target").object.at("symbol_declaration") =
+                  JsonValue::number("999");
               entry.object.at("symbol").object.at("symbol_declaration") =
-                  JsonValue::number("4");
-            auto reject_later_scope = [&](const NodeRecord &malformed,
-                                          const std::string &diagnostic) {
-              const auto sequence = SgNode::get_globalAstModificationSequence();
-              const auto symbols = SgVariableSymbol::numberOfNodes();
-              const auto later_symbols =
-                  later_scope->get_symbol_table()->get_table()->size();
-              bool rejected = false;
-              try {
-                restoreSerializedSymbolTables(recordGraph({record, malformed}),
-                                              {{1, restored},
-                                               {2, fresh},
-                                               {3, later_scope},
-                                               {4, later_parameter}},
-                                              {1, 3});
-              } catch (const std::runtime_error &error) {
-                if (std::string(error.what()).find(diagnostic) ==
-                    std::string::npos)
-                  throw;
-                rejected = true;
-              }
-              ROSE_ASSERT(rejected &&
-                          restored->get_symbol_table()->get_table()->empty());
-              ROSE_ASSERT(
-                  later_scope->get_symbol_table()->get_table()->size() ==
-                  later_symbols);
-              ROSE_ASSERT(SgVariableSymbol::numberOfNodes() == symbols);
-              ROSE_ASSERT(SgNode::get_globalAstModificationSequence() ==
-                          sequence);
-            };
-            auto missing_preference = later;
-            missing_preference.properties.object.at("symbol_table")
-                .array.back()
-                .object.erase("lookup_preferred");
-            reject_later_scope(missing_preference,
-                               "missing key: lookup_preferred");
-            auto incompatible_basis = later;
-            auto &bad_basis =
-                incompatible_basis.properties.object.at("symbol_table")
-                    .array.back();
-            bad_basis.object.at("symbol_kind") =
-                JsonValue::string("SgClassSymbol");
-            bad_basis.object.at("symbol").object.at("symbol_kind") =
-                JsonValue::string("SgClassSymbol");
-            reject_later_scope(incompatible_basis, "incompatible basis node");
-            auto *unlisted = new SgVariableSymbol(later_parameter);
-            later_scope->get_symbol_table()->insert("unlisted", unlisted);
-            reject_later_scope(later, "entry not described");
-            later_scope->get_symbol_table()->remove(unlisted);
-            delete unlisted;
-            for (int duplicate = 0; duplicate != 2; ++duplicate)
-              later_scope->get_symbol_table()->insert(
-                  "arg", new SgVariableSymbol(later_parameter));
-            reject_later_scope(later, "holds duplicate entries");
-            NodeRecord conflicting = record;
-            conflicting.properties.object.at("symbol_table")
-                .array.back()
-                .object.at("symbol")
-                .object.at("symbol_kind") =
-                JsonValue::string("SgTypedefSymbol");
-            reject_record(conflicting,
-                          "symbol table entry kind disagrees with its symbol");
-            auto preferred_alias = record;
-            preferred_alias.properties.object.at("symbol_table")
-                .array.push_back(alias);
-            reject_record(preferred_alias, "symbol lookup preference");
-            for (bool missing_target : {false, true}) {
-              auto missing_dependency = record;
-              auto &entries =
-                  missing_dependency.properties.object.at("symbol_table").array;
-              entries.push_back(alias);
-              auto &entry = entries.back();
-              entry.object.at("lookup_preferred") = JsonValue::boolean(false);
-              if (missing_target) {
-                entry.object.at("alias_target")
-                    .object.at("symbol_declaration") = JsonValue::number("999");
-                entry.object.at("symbol").object.at("symbol_declaration") =
-                    JsonValue::number("999");
-              } else
-                entry.object.at("alias_causal_nodes") = parseJson("[999]");
-              reject_record(missing_dependency,
-                            "references unknown node id 999");
-            }
-            for (bool missing_basis : {false, true}) {
-              auto malformed = record;
+                  JsonValue::number("999");
+            } else
+              entry.object.at("alias_causal_nodes") = parseJson("[999]");
+            reject_record(missing_dependency, "references unknown node id 999");
+          }
+          for (bool missing_basis : {false, true}) {
+            auto malformed = record;
+            auto &entries =
+                malformed.properties.object.at("symbol_table").array;
+            entries.push_back(alias);
+            auto &entry = entries.back();
+            entry.object.at("lookup_preferred") = JsonValue::boolean(false);
+            auto &symbol = entry.object.at("symbol");
+            if (missing_basis)
+              symbol.object.erase("symbol_declaration");
+            else
+              symbol.object.at("symbol_declaration") = JsonValue::number("999");
+            reject_record(malformed, missing_basis
+                                         ? "missing key: symbol_declaration"
+                                         : "SgAliasSymbol basis diverges");
+          }
+          for (const auto &[target, diagnostic] : invalid_symbol_bases) {
+            if (target.requiredNonnegativeNodeId("symbol_declaration") != 0)
+              continue;
+            auto malformed = record;
+            auto &entries =
+                malformed.properties.object.at("symbol_table").array;
+            entries.push_back(alias);
+            auto &entry = entries.back();
+            entry.object.at("lookup_preferred") = JsonValue::boolean(false);
+            entry.object.at("alias_target") = target;
+            entry.object.at("symbol") = target;
+            entry.object.at("symbol").object.at("symbol_kind") =
+                JsonValue::string("SgAliasSymbol");
+            reject_record(malformed, diagnostic);
+          }
+          for (const auto &[field, diagnostic] :
+               {std::pair{"alias_new_name", "not a string"},
+                std::pair{"alias_is_renamed", "not a bool"},
+                std::pair{"symbol_name", "not a string"},
+                std::pair{"symbol_kind", "not a string"},
+                std::pair{"symbol_declaration", "negative"}}) {
+            for (bool missing : {false, true}) {
+              NodeRecord malformed = record;
               auto &entries =
                   malformed.properties.object.at("symbol_table").array;
               entries.push_back(alias);
-              auto &entry = entries.back();
-              entry.object.at("lookup_preferred") = JsonValue::boolean(false);
-              auto &symbol = entry.object.at("symbol");
-              if (missing_basis)
-                symbol.object.erase("symbol_declaration");
+              const bool target_field =
+                  std::string(field) == "symbol_name" ||
+                  std::string(field) == "symbol_kind" ||
+                  std::string(field) == "symbol_declaration";
+              auto &metadata = target_field
+                                   ? entries.back().object.at("alias_target")
+                                   : entries.back();
+              if (missing)
+                metadata.object.erase(field);
               else
-                symbol.object.at("symbol_declaration") =
-                    JsonValue::number("999");
-              reject_record(malformed, missing_basis
-                                           ? "missing key: symbol_declaration"
-                                           : "SgAliasSymbol basis diverges");
-            }
-            for (const auto &[target, diagnostic] : invalid_symbol_bases) {
-              if (target.requiredNonnegativeNodeId("symbol_declaration") != 0)
-                continue;
-              auto malformed = record;
-              auto &entries =
-                  malformed.properties.object.at("symbol_table").array;
-              entries.push_back(alias);
-              auto &entry = entries.back();
-              entry.object.at("lookup_preferred") = JsonValue::boolean(false);
-              entry.object.at("alias_target") = target;
-              entry.object.at("symbol") = target;
-              entry.object.at("symbol").object.at("symbol_kind") =
-                  JsonValue::string("SgAliasSymbol");
-              reject_record(malformed, diagnostic);
-            }
-            for (const auto &[field, diagnostic] :
-                 {std::pair{"alias_new_name", "not a string"},
-                  std::pair{"alias_is_renamed", "not a bool"},
-                  std::pair{"symbol_name", "not a string"},
-                  std::pair{"symbol_kind", "not a string"},
-                  std::pair{"symbol_declaration", "negative"}}) {
-              for (bool missing : {false, true}) {
-                NodeRecord malformed = record;
-                auto &entries =
-                    malformed.properties.object.at("symbol_table").array;
-                entries.push_back(alias);
-                const bool target_field =
-                    std::string(field) == "symbol_name" ||
-                    std::string(field) == "symbol_kind" ||
-                    std::string(field) == "symbol_declaration";
-                auto &metadata = target_field
-                                     ? entries.back().object.at("alias_target")
-                                     : entries.back();
-                if (missing)
-                  metadata.object.erase(field);
-                else
-                  metadata.object.at(field) = JsonValue::number("-1");
-                reject_record(malformed,
-                              missing ? std::string("missing key: ") + field
-                                      : diagnostic);
-              }
+                metadata.object.at(field) = JsonValue::number("-1");
+              reject_record(malformed,
+                            missing ? std::string("missing key: ") + field
+                                    : diagnostic);
             }
           }
-          std::reverse(
-              record.properties.object.at("symbol_table").array.begin(),
-              record.properties.object.at("symbol_table").array.end());
-          restoreSerializedSymbolTables(recordGraph({record}),
-                                        {{1, restored}, {2, fresh}}, {1});
         }
-        auto *table = restored->get_symbol_table();
-        auto *lowercase = restored->lookup_variable_symbol("arg");
-        auto *uppercase = restored->lookup_variable_symbol("ARG");
-        ROSE_ASSERT(lowercase != nullptr && uppercase != nullptr);
-        ROSE_ASSERT(table->get_table()->size() == 2);
-        ROSE_ASSERT(lowercase->get_declaration() == fresh &&
-                    uppercase->get_declaration() == fresh);
-        ROSE_ASSERT((lowercase == uppercase) == case_insensitive);
-        ROSE_ASSERT(table->stored_name_of(lowercase) ==
-                    (case_insensitive && prefer_uppercase ? "ARG" : "arg"));
-        ROSE_ASSERT(table->stored_name_of(uppercase) ==
-                    (case_insensitive && !prefer_uppercase ? "arg" : "ARG"));
+        std::reverse(record.properties.object.at("symbol_table").array.begin(),
+                     record.properties.object.at("symbol_table").array.end());
+        restoreSerializedSymbolTables(recordGraph({record}),
+                                      {{1, restored}, {2, fresh}}, {1});
       }
-      require_pools();
+      auto *table = restored->get_symbol_table();
+      auto *lowercase = restored->lookup_variable_symbol("arg");
+      auto *uppercase = restored->lookup_variable_symbol("ARG");
+      ROSE_ASSERT(lowercase != nullptr && uppercase != nullptr);
+      ROSE_ASSERT(table->get_table()->size() == 2);
+      ROSE_ASSERT(lowercase->get_declaration() == fresh &&
+                  uppercase->get_declaration() == fresh);
+      ROSE_ASSERT(lowercase != uppercase);
+      ROSE_ASSERT(table->stored_name_of(lowercase) == "arg");
+      ROSE_ASSERT(table->stored_name_of(uppercase) == "ARG");
     }
+    require_pools();
   }
 }
 
@@ -17568,26 +15470,15 @@ void requireExternalParameterScopeChildOwnership() {
   SageInterface::setSourcePosition(declaration_alignment.get());
   declaration_alignment->set_parent(variable.get());
   variable->get_alignment_specifiers().push_back(declaration_alignment.get());
-  auto use = std::make_unique<SgUseStatement>(SgName("rex_module"), false, "",
-                                              nullptr);
-  SageInterface::setSourcePosition(use.get());
-  use->set_parent(scope.get());
-  use->set_scope(scope.get());
-  auto rename =
-      std::make_unique<SgRenamePair>(SgName("local"), SgName("remote"));
-  rename->set_parent(use.get());
-  use->get_rename_list().push_back(rename.get());
   const JsonValue base = parseJson(
       std::string(
-          R"({"present":true,"declarations":[],"symbol_table_present":true,"symbol_table_case_insensitive":false,"symbol_table_size":0,"symbol_table":[],"location":)") +
+          R"({"present":true,"declarations":[],"symbol_table_present":true,"symbol_table_size":0,"symbol_table":[],"location":)") +
       rawRequiredLocationJson(scope.get(), "scope-child control") + "}");
   const size_t scopes = SgFunctionParameterScope::numberOfNodes();
   const size_t tables = SgSymbolTable::numberOfNodes();
   const size_t variables = SgVariableDeclaration::numberOfNodes();
   const size_t definitions = SgVariableDefinition::numberOfNodes();
   const size_t names = SgInitializedName::numberOfNodes();
-  const size_t uses = SgUseStatement::numberOfNodes();
-  const size_t renames = SgRenamePair::numberOfNodes();
   const size_t positions = Sg_File_Info::numberOfNodes();
   const size_t alignments = SgAlignmentSpecifier::numberOfNodes();
   const size_t integers = SgIntVal::numberOfNodes();
@@ -17597,410 +15488,148 @@ void requireExternalParameterScopeChildOwnership() {
     ROSE_ASSERT(SgVariableDeclaration::numberOfNodes() == variables);
     ROSE_ASSERT(SgVariableDefinition::numberOfNodes() == definitions);
     ROSE_ASSERT(SgInitializedName::numberOfNodes() == names);
-    ROSE_ASSERT(SgUseStatement::numberOfNodes() == uses);
-    ROSE_ASSERT(SgRenamePair::numberOfNodes() == renames);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
     ROSE_ASSERT(SgAlignmentSpecifier::numberOfNodes() == alignments);
     ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
     ROSE_ASSERT(name->get_parent() == variable.get());
     ROSE_ASSERT(name->get_scope() == scope.get());
-    ROSE_ASSERT(rename->get_parent() == use.get());
   };
-  for (bool use_case : {false, true}) {
-    const JsonValue declaration = parseJson(
-        use_case
-            ? rawExternalUseStatementJson(use.get(), {}, "scope-child control")
-            : rawExternalVariableDeclarationJson(variable.get(), {},
-                                                 "scope-child control"));
-    for (const char *field :
-         {"declaration_type_modifier_vector", "declaration_storage_modifier",
-          "binding_label", "declaration_gnu_type_visibility",
-          "first_nondefining_is_self", "defining_declaration_is_self"}) {
-      auto malformed = declaration;
-      malformed.object.at(field) = JsonValue::null();
-      const auto flags = parseJson(rawNodeFlagsJson(scope.get()));
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        std::unique_ptr<SgDeclarationStatement, DeleteFixtureAst> restored(
-            externalParameterScopeDeclarationFromJson(
-                malformed, {}, scope.get(), "scope-child control"));
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && scope->get_declarations().empty());
-      require_pools();
-      ROSE_ASSERT(
-          parseJson(rawNodeFlagsJson(scope.get())).exactlyEquals(flags));
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-    }
-    for (const char *field : {"location", use_case ? "local_name" : "name",
-                              use_case ? "use_name" : "type"}) {
-      auto malformed = declaration;
-      auto &children =
-          malformed.object.at(use_case ? "rename_list" : "variables").array;
-      children.push_back(children.front());
-      const bool bad_name =
-          std::string(field) != "location" && std::string(field) != "type";
-      children.back().object.at(field) =
-          bad_name ? parseJson(R"("local\u0000remote")") : JsonValue::null();
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        std::unique_ptr<SgDeclarationStatement, DeleteFixtureAst> restored(
-            externalParameterScopeDeclarationFromJson(
-                malformed, {}, scope.get(), "scope-child control"));
-      } catch (const std::runtime_error &error) {
-        rejected =
-            std::string(error.what()).find(bad_name ? "embedded NUL" : field) !=
-            std::string::npos;
-      }
-      ROSE_ASSERT(rejected && scope->get_declarations().empty());
-      require_pools();
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-    }
-    auto reject = [&](const JsonValue &malformed,
-                      bool completed_sibling = false,
-                      const char *diagnostic = nullptr) {
-      JsonValue input = base;
-      if (completed_sibling)
-        input.object["declarations"].array.push_back(declaration);
-      input.object["declarations"].array.push_back(malformed);
-      for (int repeat = 0; repeat < 100; ++repeat) {
-        bool rejected = false;
-        {
-          auto owner = privateExternalScopeOwner();
-          try {
-            populateExternalFunctionParameterScopeFromJson(
-                input, {}, owner->get_functionParameterScope(), {},
-                "scope-child control");
-          } catch (const std::runtime_error &error) {
-            if (diagnostic != nullptr &&
-                std::string(error.what()).find(diagnostic) == std::string::npos)
-              throw;
-            rejected = true;
-          }
-        }
-        ROSE_ASSERT(rejected);
-        require_pools();
-      }
-    };
-    if (!use_case) {
-      auto malformed = declaration;
-      malformed.object.erase("is_thread_local");
-      reject(malformed, false, "is_thread_local");
-      malformed.object.emplace("is_thread_local", JsonValue::number("0"));
-      reject(malformed, false, "not a bool");
-    }
-    for (const char *field : {"start", "end"}) {
-      JsonValue malformed = declaration;
-      malformed.object.at("location").object.at(field).object.at("raw_line") =
-          parseJson("2147483648");
-      if (use_case)
-        malformed.object.at("module") = parseJson("999");
-      else
-        malformed.object.at("alignment_specifiers")
-            .array.front()
-            .object.at("operand") = parseJson(R"({"node":999})");
-      reject(malformed, false, "raw_line");
-    }
-    reject(parseJson(R"({"kind":"invalid"})"), true);
-    const char *children = use_case ? "rename_list" : "variables";
-    for (const char *field :
-         {"location", "source_name_qualification_tokens", children}) {
-      JsonValue malformed = declaration;
-      malformed.object.erase(field);
-      reject(malformed);
-    }
-    JsonValue malformed = declaration;
-    malformed.object[children] = parseJson("null");
-    reject(malformed);
-    malformed = declaration;
-    malformed.object[children].array.front().object.erase("location");
-    reject(malformed);
-    malformed = declaration;
-    JsonValue later = malformed.object[children].array.front();
-    later.object.erase("location");
-    malformed.object[children].array.push_back(later);
-    reject(malformed);
-    JsonValue input = base;
-    input.object["declarations"].array.push_back(declaration);
-    for (int repeat = 0; repeat < 100; ++repeat) {
-      auto owner = privateExternalScopeOwner();
-      auto *restored = owner->get_functionParameterScope();
-      populateExternalFunctionParameterScopeFromJson(input, {}, restored, {},
-                                                     "scope-child control");
-      ROSE_ASSERT(restored != nullptr &&
-                  restored->get_declarations().size() == 1);
-      auto *child = restored->get_declarations().front();
-      ROSE_ASSERT(child->get_parent() == restored &&
-                  child->get_scope() == restored);
-      if (use_case) {
-        auto *statement = isSgUseStatement(child);
-        ROSE_ASSERT(statement != nullptr &&
-                    statement->get_rename_list().size() == 1);
-        auto *pair = statement->get_rename_list().front();
-        ROSE_ASSERT(pair != rename.get() && pair->get_parent() == statement);
-        ROSE_ASSERT(pair->get_local_name() == rename->get_local_name());
-        ROSE_ASSERT(pair->get_use_name() == rename->get_use_name());
-      } else {
-        auto *statement = isSgVariableDeclaration(child);
-        ROSE_ASSERT(statement != nullptr &&
-                    statement->get_variables().size() == 1);
-        ROSE_ASSERT(statement->get_is_thread_local());
-        auto *entry = statement->get_variables().front();
-        ROSE_ASSERT(entry != name.get() && entry->get_parent() == statement);
-        ROSE_ASSERT(entry->get_scope() == restored);
-        ROSE_ASSERT(entry->get_type() == name->get_type());
-        ROSE_ASSERT(statement->get_alignment_specifiers().size() == 1);
-        auto *declaration_specifier =
-            statement->get_alignment_specifiers().front();
-        ROSE_ASSERT(declaration_specifier->get_parent() == statement);
-        ROSE_ASSERT(declaration_specifier->get_operand() == nullptr);
-        ROSE_ASSERT(entry->get_alignment_specifiers().size() == 1);
-        auto *specifier = entry->get_alignment_specifiers().front();
-        ROSE_ASSERT(specifier->get_parent() == entry);
-        ROSE_ASSERT(specifier->get_operand()->get_parent() == specifier);
-        ROSE_ASSERT(isSgIntVal(specifier->get_operand())->get_value() == 64);
-      }
-      owner.reset();
-      require_pools();
-    }
-  }
-}
-
-void requireCanonicalComplexSelectorIdentity() {
-  using namespace Rose::AstJson;
-  for (int kind : {4, 8, 16}) {
-    auto *component =
-        SageBuilder::buildFloatType(SageBuilder::buildIntVal(kind));
-    auto *canonical = SgTypeComplex::createType(component);
-    auto *selector = component->get_type_kind();
-    ROSE_ASSERT(selector != nullptr && selector->get_parent() == component);
-    const auto encoded = parseJson(rawTypeJson(canonical, {}));
-    const auto values = SgIntVal::numberOfNodes();
-    const auto components = SgTypeFloat::numberOfNodes();
-    const auto complexes = SgTypeComplex::numberOfNodes();
-    for (int repeat = 0; repeat != 100; ++repeat) {
-      auto *restored = isSgTypeComplex(typeFromJson(encoded, {}));
-      ROSE_ASSERT(restored == canonical &&
-                  restored->get_base_type() == component);
-      ROSE_ASSERT(component->get_type_kind() == selector);
-      ROSE_ASSERT(selector->get_parent() == component);
-      ROSE_ASSERT(isSgIntVal(selector)->get_value() == kind);
-      ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-      ROSE_ASSERT(SgTypeFloat::numberOfNodes() == components);
-      ROSE_ASSERT(SgTypeComplex::numberOfNodes() == complexes);
-    }
-  }
-}
-
-void requireComplexScalarValidationOwnership() {
-  using namespace Rose::AstJson;
-  (void)SageBuilder::buildFloatType();
-  auto base = std::make_unique<SgTypeFloat>();
-  base->set_fortran_source_syntax(true);
-  auto *selector = SageBuilder::buildIntVal(4);
-  selector->set_fortran_integer_constant_value(4);
-  selector->set_fortran_integer_constant_value_is_available(true);
-  selector->set_parent(base.get());
-  base->set_type_kind(selector);
-  auto source = std::make_unique<SgTypeComplex>(base.get());
-  source->set_fortran_source_syntax(true);
-  const JsonValue valid = parseJson(rawTypeJson(source.get(), {}));
-  auto integer = std::make_unique<SgTypeInt>();
-  integer->set_fortran_source_syntax(true);
-  const JsonValue integer_json = parseJson(rawTypeJson(integer.get(), {}));
-  using Range = SgFortranImplicitRange;
-  ROSE_ASSERT(Range::is_valid_range('a', 'c', source.get(), Range::e_intrinsic,
-                                    nullptr));
-  for (SgType *component :
-       {static_cast<SgType *>(integer.get()),
-        static_cast<SgType *>(SageBuilder::buildFloatType()),
-        static_cast<SgType *>(source.get())}) {
-    SgTypeComplex malformed(component);
-    malformed.set_fortran_source_syntax(true);
-    ROSE_ASSERT(!Range::is_valid_range('a', 'c', &malformed, Range::e_intrinsic,
-                                       nullptr));
+  const JsonValue declaration = parseJson(rawExternalVariableDeclarationJson(
+      variable.get(), {}, "scope-child control"));
+  for (const char *field :
+       {"declaration_type_modifier_vector", "declaration_storage_modifier",
+        "declaration_gnu_type_visibility", "first_nondefining_is_self",
+        "defining_declaration_is_self"}) {
+    auto malformed = declaration;
+    malformed.object.at(field) = JsonValue::null();
+    const auto flags = parseJson(rawNodeFlagsJson(scope.get()));
+    const auto sequence = SgNode::get_globalAstModificationSequence();
     bool rejected = false;
     try {
-      (void)rawTypeJson(&malformed, {});
+      std::unique_ptr<SgDeclarationStatement, DeleteFixtureAst> restored(
+          externalParameterScopeDeclarationFromJson(malformed, {}, scope.get(),
+                                                    "scope-child control"));
     } catch (const std::runtime_error &) {
       rejected = true;
     }
-    ROSE_ASSERT(rejected);
+    ROSE_ASSERT(rejected && scope->get_declarations().empty());
+    require_pools();
+    ROSE_ASSERT(parseJson(rawNodeFlagsJson(scope.get())).exactlyEquals(flags));
+    ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
   }
-  JsonValue function;
-  {
-    auto arguments = std::make_unique<SgFunctionParameterTypeList>();
-    SgFunctionType signature(base.get(), false, arguments.get());
-    signature.set_fortran_source_syntax(true);
-    function = parseJson(rawTypeJson(&signature, {}));
-    signature.set_argument_list(nullptr);
-    arguments->set_parent(nullptr);
+  for (const char *field : {"location", "name", "type"}) {
+    auto malformed = declaration;
+    auto &children = malformed.object.at("variables").array;
+    children.push_back(children.front());
+    const bool bad_name =
+        std::string(field) != "location" && std::string(field) != "type";
+    children.back().object.at(field) =
+        bad_name ? parseJson(R"("local\u0000remote")") : JsonValue::null();
+    const auto sequence = SgNode::get_globalAstModificationSequence();
+    bool rejected = false;
+    try {
+      std::unique_ptr<SgDeclarationStatement, DeleteFixtureAst> restored(
+          externalParameterScopeDeclarationFromJson(malformed, {}, scope.get(),
+                                                    "scope-child control"));
+    } catch (const std::runtime_error &error) {
+      rejected =
+          std::string(error.what()).find(bad_name ? "embedded NUL" : field) !=
+          std::string::npos;
+    }
+    ROSE_ASSERT(rejected && scope->get_declarations().empty());
+    require_pools();
+    ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
   }
-  const size_t bases = SgTypeFloat::numberOfNodes();
-  const size_t types = SgTypeComplex::numberOfNodes();
-  const size_t integers = SgTypeInt::numberOfNodes();
-  const size_t values = SgIntVal::numberOfNodes();
-  const size_t functions = SgFunctionType::numberOfNodes();
-  const size_t lists = SgFunctionParameterTypeList::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  auto require_pools = [&] {
-    ROSE_ASSERT(SgTypeFloat::numberOfNodes() == bases);
-    ROSE_ASSERT(SgTypeComplex::numberOfNodes() == types);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == integers);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(SgFunctionType::numberOfNodes() == functions);
-    ROSE_ASSERT(SgFunctionParameterTypeList::numberOfNodes() == lists);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  };
-  auto reject = [&](const JsonValue &malformed) {
+  auto reject = [&](const JsonValue &malformed, bool completed_sibling = false,
+                    const char *diagnostic = nullptr) {
+    JsonValue input = base;
+    if (completed_sibling)
+      input.object["declarations"].array.push_back(declaration);
+    input.object["declarations"].array.push_back(malformed);
     for (int repeat = 0; repeat < 100; ++repeat) {
       bool rejected = false;
-      try {
-        (void)typeFromJson(malformed, {});
-      } catch (const std::runtime_error &) {
-        rejected = true;
+      {
+        auto owner = privateExternalScopeOwner();
+        try {
+          populateExternalFunctionParameterScopeFromJson(
+              input, {}, owner->get_functionParameterScope(), {},
+              "scope-child control");
+        } catch (const std::runtime_error &error) {
+          if (diagnostic != nullptr &&
+              std::string(error.what()).find(diagnostic) == std::string::npos)
+            throw;
+          rejected = true;
+        }
       }
       ROSE_ASSERT(rejected);
       require_pools();
     }
   };
-  JsonValue wrong_component = valid;
-  wrong_component.object.at("base") = integer_json;
-  reject(wrong_component);
-  JsonValue nested = function;
-  nested.object.at("arguments")
-      .array.push_back(functionArgumentJson(wrong_component));
-  reject(nested);
-  for (const char *field : {"fortran_fixed_kind_value_is_available",
-                            "fortran_fixed_kind_value", "has_type_kind_star"}) {
-    JsonValue malformed = valid;
-    malformed.object.erase(field);
-    reject(malformed);
-    malformed = valid;
-    malformed.object[field] = parseJson("null");
-    reject(malformed);
-  }
-  JsonValue malformed = valid;
-  malformed.object["fortran_fixed_kind_value"] = parseJson("4");
-  reject(malformed);
-  malformed.object["fortran_fixed_kind_value_is_available"] = parseJson("true");
-  malformed.object["fortran_fixed_kind_value"] = parseJson("-4");
-  reject(malformed);
-  malformed = valid;
-  malformed.object["fortran_source_syntax"] = parseJson("false");
-  malformed.object.erase("source_type_identity");
-  malformed.object["has_type_kind_star"] = parseJson("true");
-  reject(malformed);
-  malformed.object["has_type_kind_star"] = parseJson("false");
-  malformed.object["fortran_fixed_kind_value_is_available"] = parseJson("true");
-  malformed.object["fortran_fixed_kind_value"] = parseJson("4");
-  reject(malformed);
   {
-    std::unique_ptr<SgType> restored(typeFromJson(valid, {}));
-    auto *complex = isSgTypeComplex(restored.get());
-    ROSE_ASSERT(complex != nullptr && complex->get_fortran_source_syntax());
-    std::unique_ptr<SgType> restored_base(complex->get_base_type());
-    ROSE_ASSERT(restored_base.get() != base.get());
-    ROSE_ASSERT(isSgTypeFloat(restored_base.get()) != nullptr);
-    ROSE_ASSERT(restored_base->get_fortran_source_syntax());
-    restored.reset();
+    auto malformed = declaration;
+    malformed.object.erase("is_thread_local");
+    reject(malformed, false, "is_thread_local");
+    malformed.object.emplace("is_thread_local", JsonValue::number("0"));
+    reject(malformed, false, "not a bool");
   }
-  require_pools();
-}
-
-void requireCharacterTypeOwnership() {
-  using namespace Rose::AstJson;
-  SgTypeString *canonical =
-      SgTypeString::createType(SageBuilder::buildIntVal(12), nullptr);
-  const JsonValue valid = parseJson(rawTypeJson(canonical, {}));
-  const size_t types = SgTypeString::numberOfNodes();
-  const size_t values = SgIntVal::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  auto require_pools = [&] {
-    ROSE_ASSERT(SgTypeString::numberOfNodes() == types);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  };
-  auto reject = [&](const JsonValue &malformed) {
-    for (int iteration = 0; iteration != 100; ++iteration) {
-      bool rejected = false;
-      try {
-        (void)typeFromJson(malformed, {});
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      require_pools();
-    }
-  };
+  for (const char *field : {"start", "end"}) {
+    JsonValue malformed = declaration;
+    malformed.object.at("location").object.at(field).object.at("raw_line") =
+        parseJson("2147483648");
+    malformed.object.at("alignment_specifiers")
+        .array.front()
+        .object.at("operand") = parseJson(R"({"node":999})");
+    reject(malformed, false, "raw_line");
+  }
+  reject(parseJson(R"({"kind":"invalid"})"), true);
+  const char *children = "variables";
   for (const char *field :
-       {"length_expression", "type_kind", "has_type_kind_star",
-        "fortran_dynamic_result_length"}) {
-    JsonValue malformed = valid;
+       {"location", "source_name_qualification_tokens", children}) {
+    JsonValue malformed = declaration;
     malformed.object.erase(field);
     reject(malformed);
-    malformed = valid;
-    malformed.object.at(field) = parseJson(R"("wrong field kind")");
-    reject(malformed);
   }
-  JsonValue malformed = valid;
-  malformed.object.at("length_expression") = parseJson(R"({"node":0})");
+  JsonValue malformed = declaration;
+  malformed.object[children] = parseJson("null");
   reject(malformed);
-  malformed = valid;
-  malformed.object.at("fortran_dynamic_result_length") = parseJson("true");
+  malformed = declaration;
+  malformed.object[children].array.front().object.erase("location");
   reject(malformed);
-  malformed = valid;
-  malformed.object.at("fortran_source_syntax") = parseJson("true");
-  malformed.object["source_type_identity"] = JsonValue::number("1");
+  malformed = declaration;
+  JsonValue later = malformed.object[children].array.front();
+  later.object.erase("location");
+  malformed.object[children].array.push_back(later);
   reject(malformed);
-  {
-    auto real = std::unique_ptr<SgDoubleVal>(SageBuilder::buildDoubleVal(12.0));
-    malformed = valid;
-    malformed.object.at("length_expression") =
-        parseJson(rawTypeOwnedExpressionRef(real.get(), {}));
-    real.reset();
-    const auto reals = SgDoubleVal::numberOfNodes();
-    reject(malformed);
-    ROSE_ASSERT(SgDoubleVal::numberOfNodes() == reals);
-  }
-  for (int iteration = 0; iteration != 100; ++iteration) {
-    ROSE_ASSERT(typeFromJson(valid, {}) == canonical);
-    ROSE_ASSERT(canonical->get_lengthExpression()->get_parent() == canonical);
+  JsonValue input = base;
+  input.object["declarations"].array.push_back(declaration);
+  for (int repeat = 0; repeat < 100; ++repeat) {
+    auto owner = privateExternalScopeOwner();
+    auto *restored = owner->get_functionParameterScope();
+    populateExternalFunctionParameterScopeFromJson(input, {}, restored, {},
+                                                   "scope-child control");
+    ROSE_ASSERT(restored != nullptr &&
+                restored->get_declarations().size() == 1);
+    auto *child = restored->get_declarations().front();
+    ROSE_ASSERT(child->get_parent() == restored &&
+                child->get_scope() == restored);
+    auto *statement = isSgVariableDeclaration(child);
+    ROSE_ASSERT(statement != nullptr && statement->get_variables().size() == 1);
+    ROSE_ASSERT(statement->get_is_thread_local());
+    auto *entry = statement->get_variables().front();
+    ROSE_ASSERT(entry != name.get() && entry->get_parent() == statement);
+    ROSE_ASSERT(entry->get_scope() == restored);
+    ROSE_ASSERT(entry->get_type() == name->get_type());
+    ROSE_ASSERT(statement->get_alignment_specifiers().size() == 1);
+    auto *declaration_specifier = statement->get_alignment_specifiers().front();
+    ROSE_ASSERT(declaration_specifier->get_parent() == statement);
+    ROSE_ASSERT(declaration_specifier->get_operand() == nullptr);
+    ROSE_ASSERT(entry->get_alignment_specifiers().size() == 1);
+    auto *specifier = entry->get_alignment_specifiers().front();
+    ROSE_ASSERT(specifier->get_parent() == entry);
+    ROSE_ASSERT(specifier->get_operand()->get_parent() == specifier);
+    ROSE_ASSERT(isSgIntVal(specifier->get_operand())->get_value() == 64);
+    owner.reset();
     require_pools();
-  }
-  JsonValue omitted_source_length;
-  {
-    SgTypeString source(nullptr);
-    source.set_fortran_source_syntax(true);
-    omitted_source_length = parseJson(rawTypeJson(&source, {}));
-  }
-  for (int iteration = 0; iteration != 100; ++iteration) {
-    auto restored = std::unique_ptr<SgTypeString>(
-        isSgTypeString(typeFromJson(omitted_source_length, {})));
-    ROSE_ASSERT(restored != nullptr && restored->get_fortran_source_syntax());
-    ROSE_ASSERT(restored->get_lengthExpression() == nullptr);
-    restored.reset();
-    require_pools();
-  }
-  for (bool is_unsigned : {false, true}) {
-    const auto length = Rose::Integer128Value::fromBits(
-        {19, is_unsigned ? 2u : 1u}, is_unsigned);
-    auto *selector = new SgInteger128Val(length);
-    SageInterface::setOneSourcePositionNull(selector);
-    SageBuilder::initializeSemanticExpressionSourceProvenance(selector);
-    auto *wide = SgTypeString::createType(selector, nullptr);
-    const auto wide_json = parseJson(rawTypeJson(wide, {}));
-    const auto wide_values = SgInteger128Val::numberOfNodes();
-    const auto wide_positions = Sg_File_Info::numberOfNodes();
-    ROSE_ASSERT(typeFromJson(wide_json, {}) == wide);
-    ROSE_ASSERT(wide->get_lengthExpression() == selector);
-    ROSE_ASSERT(selector->get_value() == length &&
-                selector->get_parent() == wide);
-    ROSE_ASSERT(SgInteger128Val::numberOfNodes() == wide_values);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == wide_positions);
   }
 }
 
@@ -18057,8 +15686,7 @@ void requireNestedTypeRejectionOwnership() {
   absent_return.object["return_type"] = absent;
   reject(absent_return);
   for (const char *wrapper : {"SgPointerType", "SgReferenceType"}) {
-    JsonValue result =
-        parseJson(R"({"present":true,"fortran_source_syntax":false})");
+    JsonValue result = parseJson(R"({"present":true})");
     result.object["kind"] = parseJson("\"" + std::string(wrapper) + "\"");
     result.object["base"] = array;
 
@@ -18086,133 +15714,6 @@ void requireNestedTypeRejectionOwnership() {
     malformed.object["arguments"].array.push_back(functionArgumentJson(result));
     malformed.object["arguments"].array.push_back(functionArgumentJson(absent));
     reject(malformed);
-  }
-}
-
-void requireNestedSourceTypeRejectionOwnership() {
-  using namespace Rose::AstJson;
-  auto *canonical = SageBuilder::buildFloatType();
-  JsonValue scalar, function, pointer, complex;
-  {
-    auto base = std::make_unique<SgTypeFloat>();
-    base->set_fortran_source_syntax(true);
-    scalar = parseJson(rawTypeJson(base.get(), {}));
-    auto signature = std::make_unique<SgFunctionType>(
-        base.get(), false, new SgFunctionParameterTypeList());
-    signature->set_fortran_source_syntax(true);
-    function = parseJson(rawTypeJson(signature.get(), {}));
-    auto arguments = std::unique_ptr<SgFunctionParameterTypeList>(
-        signature->get_argument_list());
-    signature->set_argument_list(nullptr);
-    arguments->set_parent(nullptr);
-    auto indirection = std::make_unique<SgPointerType>(base.get());
-    indirection->set_fortran_source_syntax(true);
-    pointer = parseJson(rawTypeJson(indirection.get(), {}));
-    auto components = std::make_unique<SgTypeComplex>(base.get());
-    components->set_fortran_source_syntax(true);
-    complex = parseJson(rawTypeJson(components.get(), {}));
-  }
-  const size_t floats = SgTypeFloat::numberOfNodes();
-  const size_t pointers = SgPointerType::numberOfNodes();
-  const size_t complexes = SgTypeComplex::numberOfNodes();
-  const size_t functions = SgFunctionType::numberOfNodes();
-  const size_t lists = SgFunctionParameterTypeList::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  auto require_pools = [&] {
-    ROSE_ASSERT(SgTypeFloat::numberOfNodes() == floats);
-    ROSE_ASSERT(SgPointerType::numberOfNodes() == pointers);
-    ROSE_ASSERT(SgTypeComplex::numberOfNodes() == complexes);
-    ROSE_ASSERT(SgFunctionType::numberOfNodes() == functions);
-    ROSE_ASSERT(SgFunctionParameterTypeList::numberOfNodes() == lists);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    ROSE_ASSERT(SageBuilder::buildFloatType() == canonical);
-  };
-  FunctionTypeDeserializationIdentityGuard identity;
-  for (int reader = 0; reader != 3; ++reader) {
-    auto read = [&](const JsonValue &json) -> SgType * {
-      if (reader == 0)
-        return typeFromJson(json, {});
-      if (reader == 1)
-        return nullableFunctionSyntaxTypeFromJson(json, {});
-      return semanticFunctionTypeFromJson(json, {});
-    };
-    auto reject = [&](const JsonValue &json) {
-      for (int repeat = 0; repeat != 100; ++repeat) {
-        bool rejected = false;
-        try {
-          (void)read(json);
-        } catch (const std::runtime_error &) {
-          rejected = true;
-        }
-        ROSE_ASSERT(rejected);
-        require_pools();
-      }
-    };
-    for (const char *field : {"has_ellipses", "has_prototype", "arguments"}) {
-      JsonValue malformed = function;
-      malformed.object.erase(field);
-      reject(malformed);
-      malformed = function;
-      malformed.object.at(field) = parseJson("null");
-      reject(malformed);
-    }
-    for (const JsonValue &result : {scalar, pointer, complex, function}) {
-      JsonValue malformed = function;
-      malformed.object.at("return_type") = result;
-      malformed.object.at("arguments")
-          .array.push_back(functionArgumentJson(pointer));
-      malformed.object.at("arguments")
-          .array.push_back(functionArgumentJson(scalar));
-      malformed.object.at("arguments")
-          .array.back()
-          .object.at("type")
-          .object.erase("type_kind");
-      reject(malformed);
-      malformed.object.at("arguments").array.back() =
-          functionArgumentJson(complex);
-      malformed.object.at("arguments")
-          .array.back()
-          .object.at("type")
-          .object.at("fortran_fixed_kind_value_is_available") =
-          parseJson("true");
-      malformed.object.at("arguments")
-          .array.back()
-          .object.at("type")
-          .object.at("fortran_fixed_kind_value") = parseJson("8");
-      // This contradiction is discovered from the decoded component type.
-      reject(malformed);
-    }
-    for (const JsonValue &component : {pointer, complex, function}) {
-      JsonValue mixed = component;
-      mixed.object.at("fortran_source_syntax") = parseJson("false");
-      mixed.object.erase("source_type_identity");
-      JsonValue malformed = function;
-      malformed.object.at("arguments")
-          .array.push_back(functionArgumentJson(mixed));
-      reject(malformed);
-      malformed = function;
-      malformed.object.at("return_type") = mixed;
-      reject(malformed);
-    }
-    for (int repeat = 0; repeat != 100; ++repeat) {
-      auto restored =
-          std::unique_ptr<SgFunctionType>(isSgFunctionType(read(function)));
-      ROSE_ASSERT(restored != nullptr && restored->get_fortran_source_syntax());
-      auto result = std::unique_ptr<SgTypeFloat>(
-          isSgTypeFloat(restored->get_return_type()));
-      ROSE_ASSERT(result != nullptr && result.get() != canonical &&
-                  result->get_fortran_source_syntax());
-      auto arguments = std::unique_ptr<SgFunctionParameterTypeList>(
-          restored->get_argument_list());
-      ROSE_ASSERT(arguments->get_parent() == restored.get() &&
-                  arguments->get_arguments().empty());
-      restored->set_argument_list(nullptr);
-      arguments->set_parent(nullptr);
-      arguments.reset();
-      restored.reset();
-      result.reset();
-      require_pools();
-    }
   }
 }
 
@@ -18631,219 +16132,6 @@ void requireQualifiedFunctionTypeContract() {
   }
 }
 
-void requireFortranSelectedSourceFields() {
-  using namespace Rose::AstJson;
-  const auto valid = parseJson(R"({"fortran_source_context":{
-    "root_occurrence":1,"root_entry":1,"root_exit":100,
-    "root_path":"/rex_json_source_context.f90","output_surface":1,
-    "inclusions":[{"kind":0,"parent_occurrence":1,
-      "directive_begin":10,"directive_end":20,"child_occurrence":2,
-      "child_entry":21,"child_exit":30,"physical_path":"/rex_json_child.inc",
-      "source_filename":"rex_json_child.inc"}]}})");
-  const auto parsed = fortranSourceContextFromJson(valid);
-  ROSE_ASSERT(parsed.root_occurrence == 1 && parsed.inclusions.size() == 1);
-  ROSE_ASSERT(parsed.output_surface ==
-              SgSourceFile::fortran_output_surface::selected_translation_unit);
-  ROSE_ASSERT(parsed.inclusions.front().kind ==
-              SgSourceFile::fortran_include_kind::native_include);
-  const auto reject = [](const JsonValue &properties,
-                         const std::string &diagnostic) {
-    const auto files = SgSourceFile::numberOfNodes();
-    const auto positions = Sg_File_Info::numberOfNodes();
-    bool rejected = false;
-    try {
-      (void)fortranSourceContextFromJson(properties);
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()).find(diagnostic) == std::string::npos)
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && SgSourceFile::numberOfNodes() == files &&
-                Sg_File_Info::numberOfNodes() == positions);
-  };
-  reject(parseJson("{}"), "missing key: fortran_source_context");
-  for (const char *field : {"root_occurrence", "root_entry", "root_exit",
-                            "root_path", "output_surface", "inclusions"}) {
-    auto malformed = valid;
-    malformed.at("fortran_source_context").object.erase(field);
-    reject(malformed, std::string("missing key: ") + field);
-  }
-  for (bool child : {false, true}) {
-    const std::vector<std::string> fields =
-        child
-            ? std::vector<std::string>{"parent_occurrence", "directive_begin",
-                                       "directive_end",     "child_occurrence",
-                                       "child_entry",       "child_exit"}
-            : std::vector<std::string>{"root_occurrence", "root_entry",
-                                       "root_exit"};
-    for (const auto &field : fields) {
-      for (const char *value : {"-1", "4294967296"}) {
-        auto malformed = valid;
-        auto &object = child ? malformed.at("fortran_source_context")
-                                   .at("inclusions")
-                                   .array.front()
-                             : malformed.at("fortran_source_context");
-        object.object.at(field) = parseJson(value);
-        reject(malformed,
-               "Fortran source " + field + " is outside its unsigned range");
-      }
-    }
-  }
-  for (const char *field : {"kind", "parent_occurrence", "directive_begin",
-                            "directive_end", "child_occurrence", "child_entry",
-                            "child_exit", "physical_path", "source_filename"}) {
-    auto malformed = valid;
-    malformed.at("fortran_source_context")
-        .at("inclusions")
-        .array.front()
-        .object.erase(field);
-    reject(malformed, std::string("missing key: ") + field);
-  }
-  auto malformed = valid;
-  malformed.at("fortran_source_context").at("inclusions") = parseJson("null");
-  reject(malformed, "Fortran source inclusions is not an array");
-  malformed = valid;
-  malformed.at("fortran_source_context").at("output_surface") = parseJson("42");
-  reject(malformed, "Fortran source context has an invalid output_surface");
-  malformed = valid;
-  malformed.at("fortran_source_context")
-      .at("inclusions")
-      .array.front()
-      .at("kind") = parseJson("42");
-  reject(malformed, "Fortran source inclusion has an invalid kind");
-
-  auto holder = std::make_unique<SgNullStatement>();
-  SageInterface::setSourcePosition(holder.get());
-  auto *comment = new PreprocessingInfo(
-      PreprocessingInfo::F90StyleComment, "! retained source role",
-      "rex_json_source_context.f90", 1, 1, 1, PreprocessingInfo::before);
-  comment->setFortranSourceRole(PreprocessingInfo::FortranSourceRole::comment);
-  holder->addToAttachedPreprocessingInfo(comment);
-  NodeRecord record;
-  record.preprocessing =
-      parseJson(rawNodeProperties(holder.get(), {})).at("preprocessing");
-  const auto fields = preprocessingInfoFieldsFromJson(record);
-  ROSE_ASSERT(fields.size() == 1 &&
-              fields.front().fortran_source_role ==
-                  PreprocessingInfo::FortranSourceRole::comment);
-  auto restored = constructPreprocessingInfo(fields);
-  ROSE_ASSERT(restored.front()->getFortranSourceRole() ==
-              PreprocessingInfo::FortranSourceRole::comment);
-  for (const char *value : {"", "42", "true"}) {
-    auto invalid = record;
-    auto &entry = invalid.preprocessing.array.front();
-    if (*value == '\0')
-      entry.object.erase("fortran_source_role");
-    else
-      entry.at("fortran_source_role") = parseJson(value);
-    const std::string diagnostic =
-        *value == '\0' ? "missing key: fortran_source_role"
-        : *value == 't'
-            ? "not a number"
-            : "preprocessing entry has an invalid fortran_source_role";
-    const auto positions = Sg_File_Info::numberOfNodes();
-    bool rejected = false;
-    try {
-      (void)preparePreprocessingInfo(invalid);
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()).find(diagnostic) == std::string::npos)
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && Sg_File_Info::numberOfNodes() == positions);
-  }
-
-  auto *file =
-      SageBuilder::buildGeneratedSourceFile("rex_json_selected_text.cpp");
-  std::unique_ptr<SgProject, DeleteFixtureAst> project(file->get_project());
-  auto *pragma =
-      SageBuilder::buildPragmaDeclaration("rex", file->get_globalScope());
-  file->get_globalScope()->append_statement(pragma);
-  NodeRecord pragma_record;
-  pragma_record.kind = "SgPragmaDeclaration";
-  pragma_record.flags = parseJson(rawNodeFlagsJson(pragma));
-  pragma_record.location = parseJson(rawLocationJson(pragma));
-  pragma_record.properties = parseJson(rawNodeProperties(pragma, {}));
-  ROSE_ASSERT(
-      pragma_record.properties.at("fortran_selected_output_text").kind ==
-      JsonValue::Kind::Null);
-  const auto rejectPragma = [](const NodeRecord &invalid,
-                               const std::string &diagnostic) {
-    auto partial = std::make_unique<SgPragma>("rex");
-    const auto declarations = SgPragmaDeclaration::numberOfNodes();
-    bool rejected = false;
-    try {
-      std::unique_ptr<SgNode, DeleteFixtureAst> unexpected(
-          createNodeFromRecord(invalid, nullptr, partial.get()));
-    } catch (const std::runtime_error &error) {
-      if (std::string(error.what()).find(diagnostic) == std::string::npos)
-        throw;
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected && partial->get_parent() == nullptr &&
-                SgPragmaDeclaration::numberOfNodes() == declarations);
-  };
-  ROSE_ASSERT(pragma_record.properties.at("fortran_compiler_directive_sentinel")
-                  .asString()
-                  .empty());
-  for (const char *value : {"", "42"}) {
-    auto invalid = pragma_record;
-    if (*value == '\0')
-      invalid.properties.object.erase("fortran_compiler_directive_sentinel");
-    else
-      invalid.properties.at("fortran_compiler_directive_sentinel") =
-          parseJson(value);
-    rejectPragma(invalid,
-                 *value == '\0'
-                     ? "missing key: fortran_compiler_directive_sentinel"
-                     : "not a string");
-  }
-  for (const char *value : {"", "42", "\"bad\\u0000payload\""}) {
-    auto invalid = pragma_record;
-    if (*value == '\0')
-      invalid.properties.object.erase("fortran_selected_output_text");
-    else
-      invalid.properties.at("fortran_selected_output_text") = parseJson(value);
-    const std::string diagnostic =
-        *value == '\0'  ? "missing key: fortran_selected_output_text"
-        : *value == '4' ? "not a string"
-                        : "Fortran selected output text contains a NUL byte";
-    rejectPragma(invalid, diagnostic);
-  }
-  const std::vector<std::tuple<const char *, const char *, const char *>>
-      token_mutations{
-          {"", "null", "missing key: fortran_selected_output_tokens"},
-          {"null", "null", "Fortran selected output tokens is not an array"},
-          {R"([{"spelling":"x"}])", R"("x")",
-           "missing key: quoted_literal_offset"},
-          {R"([{"quoted_literal_offset":null}])", R"("x")",
-           "missing key: spelling"},
-          {R"([{"spelling":42,"quoted_literal_offset":null}])", "null",
-           "not a string"},
-          {R"([{"spelling":"x","quoted_literal_offset":"0"}])", R"("x")",
-           "Fortran selected token has a nonnumeric quoted_literal_offset"},
-          {R"([{"spelling":"x","quoted_literal_offset":4294967296}])", R"("x")",
-           "Fortran selected token has an invalid quoted_literal_offset"},
-          {R"([{"spelling":"other","quoted_literal_offset":null}])",
-           R"("expected")",
-           "Fortran selected output tokens have inconsistent payload"},
-          {R"([{"spelling":"x","quoted_literal_offset":null}])", "null",
-           "Fortran selected output tokens have inconsistent payload"},
-          {R"([{"spelling":"\"payload\"","quoted_literal_offset":20}])",
-           R"("\"payload\"")",
-           "Fortran selected output tokens have inconsistent payload"}};
-  for (const auto &[tokens, text, diagnostic] : token_mutations) {
-    auto invalid = pragma_record;
-    invalid.properties.at("fortran_selected_output_text") = parseJson(text);
-    if (*tokens == '\0')
-      invalid.properties.object.erase("fortran_selected_output_tokens");
-    else
-      invalid.properties.at("fortran_selected_output_tokens") =
-          parseJson(tokens);
-    rejectPragma(invalid, diagnostic);
-  }
-}
-
 void requireTokenStreamOwnership() {
   using namespace Rose::AstJson;
   const std::string filename = "rex_ast_json_token_stream.cpp";
@@ -18971,9 +16259,7 @@ void requireTargetAbiContract() {
   NodeRecord source;
   source.kind = "SgSourceFile";
   source.flags = parseJson(R"({"is_modified":false})");
-  source.properties = parseJson(R"({"standard":0,"gnu_standard":false,
-    "fortran_source_context":{"root_occurrence":0,"root_entry":0,
-      "root_exit":0,"root_path":"","inclusions":[],"output_surface":0}})");
+  source.properties = parseJson(R"({"standard":0,"gnu_standard":false})");
   const auto files = SgSourceFile::numberOfNodes();
   const auto globals = SgGlobal::numberOfNodes();
   const auto positions = Sg_File_Info::numberOfNodes();
@@ -19041,12 +16327,6 @@ void requireTargetAbiContract() {
                              SgSourceFile::scalar_abi_layout{8, 8, 0, 0, true});
   const auto cLogical = parseJson(rawTargetAbiJson(logicalAbi));
   ROSE_ASSERT(targetAbiFromJson(cLogical) == logicalAbi);
-  logicalAbi.scalars.clear();
-  logicalAbi.scalars.emplace(
-      std::make_pair(V_SgTypeBool, 1),
-      SgSourceFile::scalar_abi_layout{8, 8, 0, 0, false});
-  const auto fortranLogical = parseJson(rawTargetAbiJson(logicalAbi));
-  ROSE_ASSERT(targetAbiFromJson(fortranLogical) == logicalAbi);
   const auto reject = [&](const JsonValue &malformed) {
     std::string diagnostic;
     try {
@@ -19079,10 +16359,6 @@ void requireTargetAbiContract() {
   malformed.object.at("scalars").array.front().object.at("is_unsigned") =
       JsonValue::boolean(false);
   reject(malformed);
-  malformed = fortranLogical;
-  malformed.object.at("scalars").array.front().object.at("is_unsigned") =
-      JsonValue::boolean(true);
-  reject(malformed);
   malformed = valid;
   malformed.object.at("available") = JsonValue::boolean(false);
   reject(malformed);
@@ -19110,12 +16386,12 @@ void requireTargetAbiContract() {
   reject(malformed);
   malformed = valid;
   malformed.object.at("scalars").array.front().object.at("variant") =
-      parseJson(std::to_string(V_SgTypeString));
+      parseJson(std::to_string(V_SgPointerType));
   reject(malformed);
   malformed = valid;
-  JsonValue fortranScalar = malformed.object.at("scalars").array.front();
-  fortranScalar.object.at("kind") = parseJson("4");
-  malformed.object.at("scalars").array.push_back(fortranScalar);
+  JsonValue kindedScalar = malformed.object.at("scalars").array.front();
+  kindedScalar.object.at("kind") = parseJson("4");
+  malformed.object.at("scalars").array.push_back(kindedScalar);
   reject(malformed);
 
   std::unique_ptr<SgProject, DeleteFixtureAst> project(new SgProject());
@@ -19555,9 +16831,9 @@ void requireSourceCommandLine() {
   }
   const auto arguments =
       Rose::AstJson::commandLineFromJson(Rose::AstJson::parseJson(
-          R"({"command_line":["rex","-DVALUE=","file.f90"]})"));
+          R"({"command_line":["rex","-DVALUE=","file.c"]})"));
   ROSE_ASSERT(
-      (arguments == std::vector<std::string>{"rex", "-DVALUE=", "file.f90"}));
+      (arguments == std::vector<std::string>{"rex", "-DVALUE=", "file.c"}));
 }
 
 void requireNodeIdentityLifetime() {
@@ -19608,113 +16884,27 @@ void requireTypeIdentityLifetime() {
 void requireExternalDeclarationProvenance() {
   using namespace Rose::AstJson;
   auto *file =
-      SageBuilder::buildGeneratedSourceFile("rex_external_provenance.f90");
+      SageBuilder::buildGeneratedSourceFile("rex_external_provenance.cpp");
   std::unique_ptr<SgProject, DeleteFixtureAst> project(file->get_project());
   auto *scope = file->get_globalScope();
   {
     auto *parameters = SageBuilder::buildFunctionParameterList_nfi();
     parameters->append_arg(SageBuilder::buildInitializedName_nfi(
         "rex_external_argument", SageBuilder::buildIntType(), nullptr));
-    auto *procedure = SageBuilder::buildNondefiningProcedureHeaderStatement(
+    auto *procedure = SageBuilder::buildNondefiningFunctionDeclaration(
         SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-        "rex_external_bound", SageBuilder::buildIntType(), parameters,
-        SgProcedureHeaderStatement::e_function_subprogram_kind,
-        SgProcedureHeaderStatement::
-            e_fortran_procedure_source_form_semantic_only,
-        scope);
-    procedure->set_fortran_binding_name("rex_external_c_binding");
-    procedure->get_declarationModifier().setBind();
+        "rex_external_bound", SageBuilder::buildIntType(), parameters, scope);
     procedure->set_linkage("C");
     for (auto *position :
          {procedure->get_startOfConstruct(), procedure->get_endOfConstruct()})
       position->set_filenameString(file->get_sourceFileNameWithPath());
     const JsonValue serialized =
         parseJson(rawExternalFunctionJson(procedure, {}, true));
-    {
-      FunctionTypeDeserializationIdentityGuard types;
-      ExternalFunctionDeserializationIdentityGuard identity(recordGraph({}));
-      JsonValue malformed = serialized;
-      malformed.object.at("fortran_anonymous_program_unit_symbol_key") =
-          parseJson("\"rex_conflicting_binding\"");
-      const auto procedures = SgProcedureHeaderStatement::numberOfNodes();
-      const auto lists = SgFunctionParameterList::numberOfNodes();
-      const auto positions = Sg_File_Info::numberOfNodes();
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        (void)externalFunctionFromJson(malformed, {});
-      } catch (const std::runtime_error &error) {
-        if (std::string(error.what()) !=
-            "AST JSON external function anonymous program-unit symbol key "
-            "disagrees with its typed source identity")
-          throw;
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      ROSE_ASSERT(SgProcedureHeaderStatement::numberOfNodes() == procedures);
-      ROSE_ASSERT(SgFunctionParameterList::numberOfNodes() == lists);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-    }
     DeserializationProjectGuard project_identity(project.get(), nullptr, false);
     FunctionTypeDeserializationIdentityGuard types;
     ExternalFunctionDeserializationIdentityGuard identity(recordGraph({}));
-    for (const char *field :
-         {"subprogram_kind", "block_data_name_kind",
-          "fortran_procedure_source_form", "fortran_binding_name",
-          "fortran_result_type_spec"}) {
-      for (bool missing : {false, true}) {
-        JsonValue malformed = serialized;
-        if (missing)
-          malformed.object.erase(field);
-        else
-          malformed.object.at(field) = JsonValue::number("-1");
-        const size_t procedures = SgProcedureHeaderStatement::numberOfNodes();
-        const size_t lists = SgFunctionParameterList::numberOfNodes();
-        const size_t positions = Sg_File_Info::numberOfNodes();
-        const auto sequence = SgNode::get_globalAstModificationSequence();
-        bool rejected = false;
-        try {
-          (void)externalFunctionFromJson(malformed, {});
-        } catch (const std::runtime_error &error) {
-          const std::string diagnostic =
-              !missing && std::string(field) == "fortran_binding_name"
-                  ? "not a string"
-                  : field;
-          rejected =
-              std::string(error.what()).find(diagnostic) != std::string::npos;
-        }
-        ROSE_ASSERT(rejected);
-        ROSE_ASSERT(SgProcedureHeaderStatement::numberOfNodes() == procedures);
-        ROSE_ASSERT(SgFunctionParameterList::numberOfNodes() == lists);
-        ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-        ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-      }
-    }
     ROSE_ASSERT(externalFunctionFromJson(serialized, {}) == procedure);
     ROSE_ASSERT(externalFunctionFromJson(serialized, {}) == procedure);
-    {
-      procedure->set_fortran_binding_name("rex_changed_cached_binding");
-      const auto functions = SgFunctionDeclaration::numberOfNodes();
-      const auto positions = Sg_File_Info::numberOfNodes();
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        (void)externalFunctionFromJson(serialized, {});
-      } catch (const std::runtime_error &error) {
-        if (std::string(error.what())
-                .find("cached external function differs from its completed "
-                      "record") == std::string::npos)
-          throw;
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      ROSE_ASSERT(SgFunctionDeclaration::numberOfNodes() == functions);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-      procedure->set_fortran_binding_name("rex_external_c_binding");
-      ROSE_ASSERT(externalFunctionFromJson(serialized, {}) == procedure);
-    }
     auto require_loaded_rejection =
         [&](const JsonValue &conflicting,
             const std::string &diagnostic =
@@ -19733,14 +16923,9 @@ void requireExternalDeclarationProvenance() {
           ROSE_ASSERT(rejected);
           ROSE_ASSERT(SgFunctionDeclaration::numberOfNodes() == functions);
           ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-          ROSE_ASSERT(procedure->get_fortran_binding_name() ==
-                      "rex_external_c_binding");
           const auto *parameter = parameters->get_args().front();
           ROSE_ASSERT(parameter->get_name() == "rex_external_argument");
-          ROSE_ASSERT(parameter->get_fortran_source_derived_type_symbol() ==
-                      nullptr);
           ROSE_ASSERT(parameter->get_initializer() == nullptr);
-          ROSE_ASSERT(parameter->get_fortran_procedure_interface() == nullptr);
           ROSE_ASSERT(parameter->get_alignment_specifiers().empty());
         };
     {
@@ -19763,10 +16948,8 @@ void requireExternalDeclarationProvenance() {
       require_loaded_rejection(conflicting);
     }
     for (const char *field :
-         {"name", "location", "type", "auto_decltype", "fortran_source_type",
-          "fortran_source_derived_type_symbol", "cxx_source_type",
-          "alignment_specifiers", "initializer",
-          "fortran_procedure_interface"}) {
+         {"name", "location", "type", "auto_decltype", "cxx_source_type",
+          "alignment_specifiers", "initializer"}) {
       JsonValue malformed = serialized;
       malformed.object.at("parameters").array.front().object.erase(field);
       const auto sequence = SgNode::get_globalAstModificationSequence();
@@ -19777,8 +16960,6 @@ void requireExternalDeclarationProvenance() {
       std::unique_ptr<SgAssignInitializer, DeleteFixtureAst> initializer(
           SageBuilder::buildAssignInitializer(SageBuilder::buildIntVal(7),
                                               SageBuilder::buildIntType()));
-      std::unique_ptr<SgTypeExpression, DeleteFixtureAst> interface(
-          SageBuilder::buildTypeExpression(SageBuilder::buildIntType()));
       std::unique_ptr<SgInitializedName, DeleteFixtureAst> aligned(
           SageBuilder::buildInitializedName(
               "rex_aligned_argument", SageBuilder::buildIntType(), nullptr));
@@ -19790,9 +16971,6 @@ void requireExternalDeclarationProvenance() {
       for (const auto &[field, value] :
            {std::pair{"initializer", parseJson(rawTypeOwnedExpressionRef(
                                          initializer.get(), {}))},
-            std::pair{
-                "fortran_procedure_interface",
-                parseJson(rawTypeOwnedExpressionRef(interface.get(), {}))},
             std::pair{"alignment_specifiers",
                       parseJson(rawAlignmentSpecifiersJson(
                           aligned->get_alignment_specifiers(), aligned.get(),
@@ -19803,21 +16981,6 @@ void requireExternalDeclarationProvenance() {
         require_loaded_rejection(conflicting);
       }
     }
-    {
-      auto *symbol = scope->find_symbol_from_declaration(procedure);
-      ROSE_ASSERT(symbol != nullptr);
-      JsonValue conflicting = serialized;
-      auto &parameter = conflicting.object.at("parameters").array.front();
-      parameter.object.at("fortran_source_derived_type_symbol") = parseJson(
-          rawExactBoundSymbolRef(symbol, {{scope, 1}, {procedure, 2}}));
-      const NodeMap binding_nodes{{1, scope}, {2, procedure}};
-      require_loaded_rejection(conflicting,
-                               "was not found exactly in loaded source file",
-                               binding_nodes);
-      parameter.object.erase("fortran_source_derived_type_symbol");
-      require_loaded_rejection(
-          conflicting, "missing key: fortran_source_derived_type_symbol");
-    }
     for (const auto &[field, diagnostic] :
          {std::pair{"is_predefined_identifier", "not a bool"},
           std::pair{"is_braced_initialized", "not a bool"},
@@ -19825,7 +16988,6 @@ void requireExternalDeclarationProvenance() {
           std::pair{"is_parameter_pack", "not a bool"},
           std::pair{"is_pack_element", "not a bool"},
           std::pair{"deduction_guide_default_available", "not a bool"},
-          std::pair{"fortran_type_spec", "fortran_type_spec"},
           std::pair{"storage_modifier", "storage_modifier"},
           std::pair{"storage_size_bytes", "storage size is negative"},
           std::pair{"gnu_attribute_section_name", "not a string"},
@@ -19857,24 +17019,11 @@ void requireExternalDeclarationProvenance() {
       require_loaded_rejection(malformed, std::string("missing key: ") + field);
       ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
     }
-    for (const char *field : {"fortran_binding_name",
-                              "fortran_anonymous_program_unit_symbol_key"}) {
-      JsonValue conflicting = serialized;
-      conflicting.object.at(field) = parseJson("\"rex_conflicting_binding\"");
-      require_loaded_rejection(
-          conflicting,
-          std::string(field) == "fortran_binding_name"
-              ? "was not found exactly in loaded source file"
-              : "anonymous program-unit symbol key disagrees with its typed "
-                "source identity");
-    }
     for (const auto &[field, value] :
          {std::tuple{"name", "\"rex_conflicting_argument\""},
           std::tuple{"is_predefined_identifier", "true"},
           std::tuple{"is_parameter_pack", "true"},
           std::tuple{"is_pack_element", "true"},
-          std::tuple{"fortran_type_spec", "1"},
-          std::tuple{"fortran_c_argument_passing", "1"},
           std::tuple{"storage_modifier", "3"},
           std::tuple{"storage_size_bytes", "1"},
           std::tuple{"generated_variable_role", "1"},
@@ -19896,8 +17045,7 @@ void requireExternalDeclarationProvenance() {
     conflicting_type.object.at("parameters").array.front().object.at("type") =
         parseJson(rawTypeJson(SageBuilder::buildFloatType(), {}));
     require_loaded_rejection(conflicting_type);
-    for (const char *field :
-         {"auto_decltype", "cxx_source_type", "fortran_source_type"}) {
+    for (const char *field : {"auto_decltype", "cxx_source_type"}) {
       JsonValue conflicting = serialized;
       auto &parameter = conflicting.object.at("parameters").array.front();
       parameter.object.at(field) =
@@ -19908,166 +17056,7 @@ void requireExternalDeclarationProvenance() {
                                std::string("missing key: ") + field);
     }
   }
-  auto *module = SageBuilder::buildModuleStatement(
-      SageBuilder::declaration_ownership::sourceLexical(),
-      "rex_external_module", scope);
-  module->set_isModified(false);
-  // User attributes with old implementation keys cannot manufacture semantic
-  // external declarations, and remain ordinary serializable user data.
-  module->setAttribute("rex_ast_json_external_module", new AstIntAttribute(7));
-  ROSE_ASSERT(!isAstJsonExternalModule(module));
-  ROSE_ASSERT(rawAstAttributesJson(module).find(
-                  "rex_ast_json_external_module") != std::string::npos);
-  const bool modified = module->get_isModified();
-  markAstJsonExternalModule(module, "rex_module_origin.f90");
-  ROSE_ASSERT(module->get_isModified() == modified);
-  ROSE_ASSERT(isAstJsonExternalModule(module));
-  ROSE_ASSERT(!isAstJsonExternalClassDeclaration(module));
-  ROSE_ASSERT(sourceFileNameForNode(module) == "rex_module_origin.f90");
-  const JsonValue serialized = parseJson(rawExternalModuleJson(module, {}));
-  const JsonValue module_binding = parseJson(R"({
-    "binding_scope":1,"binding_name":"rex_external_module",
-    "symbol":{"symbol_kind":"SgModuleSymbol",
-              "symbol_name":"rex_external_module","symbol_declaration":0}})");
-  for (auto class_type :
-       {SgClassDeclaration::e_class, SgClassDeclaration::e_struct,
-        SgClassDeclaration::e_union, SgClassDeclaration::e_template_parameter,
-        SgClassDeclaration::e_lambda_closure}) {
-    JsonValue malformed = serialized;
-    malformed.object.at("class_type") =
-        JsonValue::number(std::to_string(class_type));
-    const size_t modules = SgModuleStatement::numberOfNodes();
-    const size_t positions = Sg_File_Info::numberOfNodes();
-    bool rejected = false;
-    try {
-      std::unique_ptr<SgModuleStatement, DeleteFixtureAst> unexpected(
-          externalModuleFromJson(malformed));
-    } catch (const std::runtime_error &error) {
-      rejected =
-          std::string(error.what()) ==
-          "AST JSON external_module has an invalid class_type enum value";
-    }
-    ROSE_ASSERT(rejected && SgModuleStatement::numberOfNodes() == modules);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-    JsonValue binding = module_binding;
-    binding.object.at("symbol").object.emplace("external_module", malformed);
-    rejected = false;
-    try {
-      (void)exactSymbolBindingDependenciesReady(binding, {});
-    } catch (const std::runtime_error &error) {
-      rejected =
-          std::string(error.what()) ==
-          "AST JSON external_module has an invalid class_type enum value";
-    }
-    ROSE_ASSERT(rejected && SgModuleStatement::numberOfNodes() == modules);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-  for (const char *field : {"name", "source_file"}) {
-    for (int mutation = 0; mutation < 4; ++mutation) {
-      JsonValue malformed = serialized;
-      if (mutation == 0) {
-        malformed.object.erase(field);
-      } else {
-        malformed.object.at(field) =
-            parseJson(mutation == 1   ? "\"\""
-                      : mutation == 2 ? "\"rex\\u0000invalid\""
-                                      : "false");
-      }
-      const size_t modules = SgModuleStatement::numberOfNodes();
-      const size_t positions = Sg_File_Info::numberOfNodes();
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool rejected = false;
-      try {
-        std::unique_ptr<SgModuleStatement, DeleteFixtureAst> unexpected(
-            externalModuleFromJson(malformed));
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && SgModuleStatement::numberOfNodes() == modules);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-      if (mutation == 2) {
-        JsonValue binding = module_binding;
-        binding.object.at("symbol").object.emplace("external_module",
-                                                   malformed);
-        if (std::string(field) == "name") {
-          binding.object.at("binding_name") = malformed.at("name");
-          binding.object.at("symbol").object.at("symbol_name") =
-              malformed.at("name");
-        }
-        rejected = false;
-        try {
-          (void)exactSymbolBindingDependenciesReady(binding, {});
-        } catch (const std::runtime_error &error) {
-          rejected =
-              std::string(error.what()) ==
-              "AST JSON exact external module has an invalid typed identity";
-        }
-        ROSE_ASSERT(rejected && SgModuleStatement::numberOfNodes() == modules);
-        ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-        ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-      }
-    }
-  }
-  JsonValue conflicting = parseJson(R"({
-    "symbol_kind":"SgModuleSymbol","symbol_name":"conflicting_name",
-    "symbol_declaration":0})");
-  conflicting.object.emplace("external_module", serialized);
-  const size_t modules = SgModuleStatement::numberOfNodes();
   const size_t positions = Sg_File_Info::numberOfNodes();
-  bool basis_name_rejected = false;
-  try {
-    std::unique_ptr<SgSymbol> unexpected(
-        createExternalSymbolFromJson(conflicting, {}, nullptr));
-  } catch (const std::runtime_error &error) {
-    basis_name_rejected =
-        std::string(error.what()) ==
-        "AST JSON external symbol has a conflicting basis name";
-  }
-  ROSE_ASSERT(basis_name_rejected &&
-              SgModuleStatement::numberOfNodes() == modules);
-  ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  {
-    ExternalClassDeserializationIdentityGuard identity;
-    const size_t declarations = SgClassDeclaration::numberOfNodes();
-    for (const char *field : {"name", "module_name", "source_file"}) {
-      JsonValue malformed = parseJson(rawExternalClassDeclarationJson(module));
-      malformed.object.at(field) = parseJson("\"rex\\u0000invalid\"");
-      const auto sequence = SgNode::get_globalAstModificationSequence();
-      bool source_rejected = false;
-      try {
-        (void)externalClassDeclarationFromJson(malformed);
-      } catch (const std::runtime_error &error) {
-        source_rejected = std::string(error.what()) ==
-                          (std::string(field) == "module_name"
-                               ? "AST JSON external class declaration has an "
-                                 "invalid module_name"
-                               : "AST JSON external class declaration requires "
-                                 "kind, name, and source_file");
-      }
-      ROSE_ASSERT(source_rejected &&
-                  SgClassDeclaration::numberOfNodes() == declarations);
-      ROSE_ASSERT(SgModuleStatement::numberOfNodes() == modules);
-      ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-      ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
-    }
-    JsonValue malformed = parseJson(rawExternalClassDeclarationJson(module));
-    malformed.object.at("kind") = parseJson("\"SgDerivedTypeStatement\"");
-    bool kind_rejected = false;
-    const size_t derived_types = SgDerivedTypeStatement::numberOfNodes();
-    try {
-      (void)externalClassDeclarationFromJson(malformed);
-    } catch (const std::runtime_error &error) {
-      kind_rejected =
-          std::string(error.what()) ==
-          "AST JSON external derived type has an invalid class_type";
-    }
-    ROSE_ASSERT(kind_rejected &&
-                SgDerivedTypeStatement::numberOfNodes() == derived_types);
-    ROSE_ASSERT(SgClassDeclaration::numberOfNodes() == declarations);
-    ROSE_ASSERT(SgModuleStatement::numberOfNodes() == modules);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
   {
     ExternalFunctionDeserializationIdentityGuard identity(recordGraph({}));
     for (const char *field : {"source_file", "name"}) {
@@ -20094,97 +17083,16 @@ void requireExternalDeclarationProvenance() {
       ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
     }
   }
-  SgTreeCopy copy;
-  auto *copied = isSgModuleStatement(module->copy(copy));
-  ROSE_ASSERT(copied != nullptr && copied != module);
-  ROSE_ASSERT(isAstJsonExternalModule(copied));
-  ROSE_ASSERT(sourceFileNameForNode(copied) == "rex_module_origin.f90");
-  bool rejected = false;
-  try {
-    markAstJsonExternalModule(module, "different_origin.f90");
-  } catch (const std::runtime_error &) {
-    rejected = true;
-  }
-  ROSE_ASSERT(rejected);
-  DeleteFixtureAst{}(copied);
-  SgTreeCopy definitionCopy;
-  auto *copiedDefinition =
-      isSgClassDefinition(module->get_definition()->copy(definitionCopy));
-  ROSE_ASSERT(copiedDefinition != nullptr &&
-              copiedDefinition != module->get_definition());
-  auto *copiedOwner = isSgModuleStatement(copiedDefinition->get_declaration());
-  ROSE_ASSERT(copiedOwner != nullptr && copiedOwner != module);
-  ROSE_ASSERT(copiedOwner->get_definition() == copiedDefinition &&
-              copiedDefinition->get_parent() == copiedOwner);
-  ROSE_ASSERT(isAstJsonExternalModule(copiedOwner));
-  ROSE_ASSERT(sourceFileNameForNode(copiedOwner) == "rex_module_origin.f90");
-  ROSE_ASSERT(module->get_definition()->get_declaration() == module);
-  DeleteFixtureAst{}(copiedOwner);
-  for (const std::string &path : {std::string{}, std::string("bad\0path", 8)}) {
-    auto *invalid = new SgModuleStatement(SgName("rex_invalid_module"),
-                                          SgClassDeclaration::e_fortran_module,
-                                          nullptr, nullptr);
-    rejected = false;
-    try {
-      markAstJsonExternalModule(invalid, path);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(!isAstJsonExternalModule(invalid));
-    DeleteFixtureAst{}(invalid);
-  }
-  rejected = false;
-  try {
-    markAstJsonExternalModule(nullptr, "rex_module_origin.f90");
-  } catch (const std::runtime_error &) {
-    rejected = true;
-  }
-  ROSE_ASSERT(rejected);
 }
 
 void requireImportState() {
   using namespace Rose::AstJson;
   auto scope = std::make_unique<SgGlobal>();
   SageInterface::setSourcePosition(scope.get());
-  for (auto kind : {SgImportStatement::e_fortran_import_default,
-                    SgImportStatement::e_fortran_import_only,
-                    SgImportStatement::e_fortran_import_none,
-                    SgImportStatement::e_fortran_import_all}) {
-    auto *statement =
-        new SgImportStatement(SgName(), false, false,
-                              kind == SgImportStatement::e_fortran_import_only
-                                  ? SgStringList{"rex_kind"}
-                                  : SgStringList{},
-                              kind);
-    SageInterface::setSourcePosition(statement);
-    statement->set_parent(scope.get());
-    scope->get_declarations().push_back(statement);
-    statement->set_firstNondefiningDeclaration(statement);
-    statement->set_definingDeclaration(statement);
-    statement->validate_import_state();
-    SgTreeCopy copy;
-    auto *copied = isSgImportStatement(statement->copy(copy));
-    ROSE_ASSERT(copied != nullptr && copied->get_fortran_import_kind() == kind);
-    NodeRecord record;
-    record.kind = "SgImportStatement";
-    record.flags = parseJson(rawNodeFlagsJson(statement));
-    record.location = parseJson(rawLocationJson(statement));
-    record.properties = parseJson(rawNodeProperties(statement, {}));
-    auto *restored = isSgImportStatement(createNodeFromRecord(record, nullptr));
-    ROSE_ASSERT(restored != nullptr &&
-                restored->get_fortran_import_kind() == kind);
-    ROSE_ASSERT(restored->get_import_list() == statement->get_import_list());
-    delete restored;
-    delete copied;
-    scope->get_declarations().clear();
-    statement->set_parent(nullptr);
-    delete statement;
-  }
   for (bool header_unit : {false, true}) {
     auto *statement = new SgImportStatement(
         SgName(header_unit ? "\"rex_contract.hpp\"" : "rex.contract"), true,
-        header_unit, {}, SgImportStatement::e_fortran_import_default);
+        header_unit);
     SageInterface::setSourcePosition(statement);
     statement->set_parent(scope.get());
     scope->get_declarations().push_back(statement);
@@ -20588,64 +17496,6 @@ void requireTemporaryFunctionKeys() {
               SgFunctionParameterTypeList::numberOfNodes() == lists);
 }
 
-void requireProcedurePointerIdentity() {
-  using namespace Rose::AstJson;
-  auto *signature = SageBuilder::buildFunctionType(
-      SageBuilder::buildVoidType(),
-      SageBuilder::buildFunctionParameterTypeList());
-  auto *semantic = SageBuilder::buildPointerType(signature);
-  auto *source = new SgPointerType(signature);
-  source->set_fortran_source_syntax(true);
-  ROSE_ASSERT(
-      SageInterface::fortranSourceTypeMatchesSemanticType(source, semantic));
-  const JsonValue semantic_json = parseJson(rawTypeJson(semantic, {}));
-  const JsonValue source_json = parseJson(rawTypeJson(source, {}));
-  const JsonValue signature_json = parseJson(rawTypeJson(signature, {}));
-  FunctionTypeDeserializationIdentityGuard identity;
-  SgType *restored_semantic = typeFromJson(semantic_json, {});
-  SgType *restored_source = typeFromJson(source_json, {});
-  ROSE_ASSERT(restored_source != restored_semantic);
-  ROSE_ASSERT(SageInterface::fortranSourceTypeMatchesSemanticType(
-      restored_source, restored_semantic));
-  SgType *restored_signature = typeFromJson(signature_json, {});
-  ROSE_ASSERT(restored_signature == signature);
-  ROSE_ASSERT(isSgPointerType(restored_source)->get_base_type() ==
-              restored_signature);
-  SgFunctionType *first_syntax =
-      nullableFunctionSyntaxTypeFromJson(signature_json, {});
-  SgFunctionType *second_syntax =
-      nullableFunctionSyntaxTypeFromJson(signature_json, {});
-  ROSE_ASSERT(first_syntax != restored_signature &&
-              second_syntax != restored_signature &&
-              first_syntax != second_syntax);
-
-  // The procedure exception must not accept a semantic intrinsic type where
-  // an object pointer requires a distinct source declaration type.
-  auto *malformed = new SgPointerType(SageBuilder::buildIntType());
-  const JsonValue semantic_object_json = parseJson(rawTypeJson(malformed, {}));
-  malformed->set_fortran_source_syntax(true);
-  bool rejected = false;
-  try {
-    (void)rawTypeJson(malformed, {});
-  } catch (const std::runtime_error &) {
-    rejected = true;
-  }
-  ROSE_ASSERT(rejected);
-  JsonValue malformed_json = semantic_object_json;
-  malformed_json.object.at("fortran_source_syntax") = JsonValue::boolean(true);
-  malformed_json.object["source_type_identity"] =
-      JsonValue::number(std::to_string(sourceTypeJsonIdentity(malformed)));
-  rejected = false;
-  try {
-    (void)typeFromJson(malformed_json, {});
-  } catch (const std::runtime_error &) {
-    rejected = true;
-  }
-  ROSE_ASSERT(rejected);
-  delete malformed;
-  delete source;
-}
-
 void requireCheckpointOwnership() {
   const std::string valid =
       R"({"format":"rex-sage-ast-json","schema_version":)" +
@@ -20761,30 +17611,7 @@ std::string withValidStatementProperties(const std::string &members) {
          "\"source_sequence_value\":0," + "\"directive_end_kind\":" +
          std::to_string(
              static_cast<int>(SgStatement::e_directive_end_not_applicable)) +
-         ",\"omp_fortran_spelling\":" +
-         std::to_string(static_cast<int>(
-             SgStatement::e_omp_fortran_spelling_not_applicable)) +
          "}";
-}
-
-std::string withValidFortranPragmaProperties(
-    const std::string &members,
-    SgPragmaDeclaration::fortran_directive_family_enum family =
-        SgPragmaDeclaration::e_fortran_directive_none) {
-  return "{\"fortran_directive_family\":" +
-         std::to_string(static_cast<int>(family)) +
-         ","
-         "\"fortran_directive_group_id\":\"\","
-         "\"fortran_directive_member_index\":0,"
-         "\"fortran_directive_member_count\":0,"
-         "\"fortran_directive_primary\":false,"
-         "\"fortran_directive_raw_text\":\"\","
-         "\"fortran_directive_logical_text\":\"\","
-         "\"fortran_directive_semantic_text\":\"\","
-         "\"fortran_compiler_directive_sentinel\":\"\","
-         "\"fortran_selected_output_text\":null,"
-         "\"fortran_selected_output_tokens\":[]" +
-         (members.empty() ? "" : "," + members) + "}";
 }
 
 void requireFunctionCallPropertyFailure(const std::string &properties,
@@ -20949,110 +17776,12 @@ void requireAttributeFailure(const std::string &properties,
 
 } // namespace
 
-void requireTypedFormatConstruction() {
-  using namespace Rose::AstJson;
-  NodeRecord record;
-  record.id = 1;
-  record.kind = "SgFormatItem";
-  record.flags = parseJson(R"({
-    "is_modified":false,"contains_transformation":false,
-    "contains_transformation_to_surrounding_whitespace":false,
-    "source_range_ends_in_macro_expansion":false,
-    "source_range_is_macro_expansion_fragment":false})");
-  record.location =
-      parseJson(R"({"start":{"present":false},"end":{"present":false}})");
-  record.properties = parseJson(R"({"descriptor":{
-    "kind":0,"intrinsic_kind":0,"width":1,"digits":null,"exponent_width":null},
-    "repeat_count":{"unsigned":true,"words":[4294967295,4294967295,0,0]}})");
-  std::unique_ptr<SgFormatItem, DeleteFixtureAst> item(
-      isSgFormatItem(createNodeFromRecord(record, nullptr, NodeMap{})));
-  ROSE_ASSERT(item != nullptr && item->get_repeat_count() == UINT64_MAX);
-  const auto saved = parseJson(rawNodeProperties(item.get(), {}));
-  ROSE_ASSERT(formatItemFieldsFromJson(saved).repeat_count == UINT64_MAX);
-  SgTreeCopy copier;
-  std::unique_ptr<SgFormatItem, DeleteFixtureAst> copy(
-      isSgFormatItem(item->copy(copier)));
-  ROSE_ASSERT(copy != nullptr && copy->get_repeat_count() == UINT64_MAX);
-
-  NodeRecord list;
-  list.id = 2;
-  list.kind = "SgFormatItemList";
-  list.flags = record.flags;
-  list.location = record.location;
-  list.properties = JsonValue::objectValue({});
-  list.edges = {{"format_item_list", 1}};
-  auto leaf = record;
-  leaf.edges = {{"parent", 2}};
-  NodeMap restored;
-  rebuildConstructorOnlyNodes(recordGraph({list, leaf}), restored);
-  auto *restored_list = isSgFormatItemList(restored.at(2));
-  ASSERT_not_null(restored_list);
-  restored_list->validate();
-  ROSE_ASSERT(
-      restored_list->get_format_item_list().front()->get_repeat_count() ==
-      UINT64_MAX);
-  SageInterface::deleteAST(restored_list,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-
-  for (int mutation = 0; mutation != 9; ++mutation) {
-    auto malformed = record;
-    auto &properties = malformed.properties.object;
-    auto &descriptor = properties.at("descriptor").object;
-    std::string diagnostic = "FORMAT";
-    if (mutation == 0) {
-      descriptor.erase("width");
-      diagnostic = "missing key: width";
-    } else if (mutation == 1) {
-      descriptor.at("width") = JsonValue::number("-1");
-    } else if (mutation == 2) {
-      properties.at("repeat_count") =
-          parseJson(R"({"unsigned":true,"words":[0,0,0,0]})");
-    } else if (mutation == 3) {
-      properties.at("descriptor") =
-          parseJson(R"({"kind":2,"control_kind":4,"count":0})");
-      properties.at("repeat_count") = JsonValue::null();
-    } else if (mutation == 4) {
-      properties.at("descriptor") = parseJson(R"({"kind":4,"group_kind":1})");
-      properties.at("repeat_count") = JsonValue::null();
-    } else if (mutation == 5) {
-      properties.emplace("data", JsonValue::string("2I1"));
-    } else if (mutation == 6) {
-      descriptor.emplace("count", JsonValue::number("2"));
-    } else {
-      const char *field = mutation == 7 ? "descriptor" : "repeat_count";
-      properties.erase(field);
-      diagnostic = std::string("missing key: ") + field;
-    }
-    const auto count = SgFormatItem::numberOfNodes();
-    for (int reader = 0; reader != 2; ++reader) {
-      NodeMap nodes;
-      bool rejected = false;
-      try {
-        if (reader == 0) {
-          std::unique_ptr<SgNode, DeleteFixtureAst> unexpected(
-              reconstructSourceFile(recordGraph({malformed}), nullptr));
-        } else {
-          rebuildConstructorOnlyNodes(recordGraph({malformed}), nodes);
-        }
-      } catch (const std::runtime_error &error) {
-        if (std::string(error.what()).find(diagnostic) == std::string::npos)
-          throw;
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected && nodes.empty() &&
-                  SgFormatItem::numberOfNodes() == count);
-    }
-  }
-}
-
 int main() {
-  requireTypedFormatConstruction();
   requireMemberReferenceFlagPreflight();
   requireReturnCandidatePreflight();
   requireOwnedOpenMPClauseConstruction();
   requireDesignatedInitializerChildrenBeforeAllocation();
   requireMalformedStatementAttributeCombinationsRejected();
-  requireMalformedFortranInterfacesRejected();
   {
     const size_t names = SgInitializedName::numberOfNodes();
     auto scope = std::make_unique<SgGlobal>();
@@ -21151,7 +17880,7 @@ int main() {
       bool rejected = false;
       try {
         std::unique_ptr<SgSymbol> symbol(
-            createSymbolForKindAndBasis(kind, &label, parseJson("{}")));
+            createSymbolForKindAndBasis(kind, &label));
       } catch (const std::runtime_error &) {
         rejected = true;
       }
@@ -21160,25 +17889,11 @@ int main() {
       ROSE_ASSERT(SgFunctionSymbol::numberOfNodes() == functions);
       ROSE_ASSERT(SgClassSymbol::numberOfNodes() == classes);
     }
-    JsonValue properties = parseJson(R"({"label_basis_kind":0,
-      "label_numeric_label_value":-1,"label_type":0,"symbol_name":""})");
-    for (LabelSymbolBasisKind role : {LabelSymbolBasisKind::Declaration,
-                                      LabelSymbolBasisKind::FortranStatement}) {
-      properties.object.at("label_basis_kind") =
-          parseJson(std::to_string(static_cast<int>(role)));
-      if (role == LabelSymbolBasisKind::FortranStatement) {
-        properties.object.at("label_numeric_label_value") = parseJson("2");
-        properties.object.at("label_type") = parseJson("2");
-      }
+    {
       std::unique_ptr<SgSymbol> symbol(
-          createSymbolForKindAndBasis(V_SgLabelSymbol, &label, properties));
+          createSymbolForKindAndBasis(V_SgLabelSymbol, &label));
       auto *typed = isSgLabelSymbol(symbol.get());
-      ROSE_ASSERT(labelSymbolBasisKind(typed) == role);
-      ROSE_ASSERT(typed->get_symbol_basis() == &label);
-      validateLabelSymbolFields(typed, properties);
-      ROSE_ASSERT(parseJson(rawSymbolRef(typed, {{&label, 1}}))
-                      .requiredInt("label_basis_kind") ==
-                  static_cast<int>(role));
+      ROSE_ASSERT(typed != nullptr && typed->get_symbol_basis() == &label);
     }
     {
       auto scope_storage =
@@ -21212,30 +17927,6 @@ int main() {
                   scope.get_symbol_table()->get_table()->size() == 2);
       scope.get_symbol_table()->remove(duplicate);
       delete duplicate;
-      auto statement_storage =
-          std::make_unique<SgIfStmt>(nullptr, nullptr, nullptr, nullptr);
-      auto &statement = *statement_storage;
-      statement.set_parent(&scope);
-      const NodeMap numeric_nodes{{3, &statement}};
-      std::vector<SgLabelSymbol *> numeric_labels;
-      for (const auto &[value, role] :
-           {std::pair{42, SgLabelSymbol::e_start_label_type},
-            std::pair{43, SgLabelSymbol::e_end_label_type}}) {
-        auto *numeric = new SgLabelSymbol(&statement, value, role);
-        scope.insert_symbol(numeric->get_name(), numeric);
-        numeric_labels.push_back(numeric);
-      }
-      for (auto *numeric : numeric_labels) {
-        const auto numeric_reference =
-            parseJson(rawSymbolRef(numeric, {{&statement, 3}}));
-        ROSE_ASSERT(symbolFromJson(numeric_reference, numeric_nodes) ==
-                    numeric);
-      }
-      for (auto *numeric : numeric_labels) {
-        scope.get_symbol_table()->remove(numeric);
-        delete numeric;
-      }
-      statement.set_parent(nullptr);
       JsonValue referenceProperties = parseJson("{}");
       referenceProperties.object["symbol"] = reference;
       {
@@ -21286,82 +17977,18 @@ int main() {
       label.set_scope(nullptr);
     }
     const size_t count = SgLabelSymbol::numberOfNodes();
-    for (const auto &mutation :
-         {std::make_pair("label_basis_kind", "99"),
-          std::make_pair("label_basis_kind", "2"),
-          std::make_pair("label_type", "999"),
-          std::make_pair("label_type", "0"), std::make_pair("label_type", "3"),
-          std::make_pair("label_numeric_label_value", "0"),
-          std::make_pair("label_numeric_label_value", "2147483648")}) {
-      JsonValue malformed = properties;
-      malformed.object.at(mutation.first) = parseJson(mutation.second);
-      bool rejected = false;
-      try {
-        std::unique_ptr<SgSymbol> symbol(
-            createSymbolForKindAndBasis(V_SgLabelSymbol, &label, malformed));
-      } catch (const std::runtime_error &) {
-        rejected = true;
-      }
-      ROSE_ASSERT(rejected);
-      ROSE_ASSERT(SgLabelSymbol::numberOfNodes() == count);
-    }
     auto parameter_storage = std::make_unique<SgInitializedName>(
         nullptr, SgName("invalid"), SageBuilder::buildIntType());
     auto &parameter = *parameter_storage;
-    properties.object.at("label_basis_kind") = parseJson("2");
     bool rejected = false;
     try {
       std::unique_ptr<SgSymbol> symbol(
-          createSymbolForKindAndBasis(V_SgLabelSymbol, &parameter, properties));
+          createSymbolForKindAndBasis(V_SgLabelSymbol, &parameter));
     } catch (const std::runtime_error &) {
       rejected = true;
     }
     ROSE_ASSERT(rejected);
     ROSE_ASSERT(SgLabelSymbol::numberOfNodes() == count);
-    parameter.set_name("*");
-    properties.object.at("label_numeric_label_value") = parseJson("-1");
-    properties.object.at("label_type") = parseJson("5");
-    std::unique_ptr<SgSymbol> symbol(
-        createSymbolForKindAndBasis(V_SgLabelSymbol, &parameter, properties));
-    auto *typed = isSgLabelSymbol(symbol.get());
-    ROSE_ASSERT(labelSymbolBasisKind(typed) ==
-                LabelSymbolBasisKind::AlternateReturn);
-    ROSE_ASSERT(typed->get_symbol_basis() == &parameter);
-    validateLabelSymbolFields(typed, properties);
-    ROSE_ASSERT(parseJson(rawSymbolRef(typed, {{&parameter, 1}}))
-                    .requiredInt("label_basis_kind") == 2);
-    auto owner = privateExternalScopeOwner();
-    auto *scope = owner->get_functionParameterScope();
-    auto *fresh = SageBuilder::buildInitializedName("*", parameter.get_type());
-    fresh->set_declptr(owner.get());
-    fresh->set_scope(scope);
-    owner->get_parameterList()->append_arg(fresh);
-    NodeRecord scope_record;
-    scope_record.id = 2;
-    scope_record.kind = "SgFunctionParameterScope";
-    scope_record.properties = parseJson(R"({"case_insensitive":false,
-      "symbol_table":[{"symbol_kind":"SgLabelSymbol","entry_name":"*",
-        "lookup_preferred":true,"symbol":{}}]})");
-    scope_record.properties.object.at("symbol_table")
-        .array.front()
-        .object.at("symbol") =
-        parseJson(rawSymbolRef(typed, {{&parameter, 1}}));
-    NodeRecord parameter_record;
-    parameter_record.id = 1;
-    parameter_record.kind = "SgInitializedName";
-    const auto ast = recordGraph({scope_record, parameter_record});
-    SerializedSymbolTableConstruction construction;
-    restoreSerializedSymbolTables(ast, {{2, scope}}, {2}, &construction);
-    ROSE_ASSERT(construction.pending.size() == 1);
-    ROSE_ASSERT(scope->get_symbol_table()->get_table()->empty());
-    ROSE_ASSERT(constructPendingSerializedSymbols(
-        construction, {{1, fresh}, {2, scope}}, true));
-    ROSE_ASSERT(construction.pending.empty());
-    auto *restored = scope->lookup_label_symbol("*");
-    ROSE_ASSERT(restored != nullptr);
-    ROSE_ASSERT(restored->get_fortran_alternate_return_parameter() == fresh);
-    ROSE_ASSERT(labelSymbolBasisKind(restored) ==
-                LabelSymbolBasisKind::AlternateReturn);
   }
   for (const char *invalid : {R"({"allocator":-1})", R"({"allocator":999})"})
     requireRejectedRecordOwnership<SgOmpUsesAllocatorsDefination>(
@@ -21507,16 +18134,6 @@ int main() {
   ROSE_ASSERT(Rose::AstJson::typeFromJson(dependentJson, {}) == dependentType);
   requireOperandRequirementConstruction();
   requireTypeRequirementConstruction();
-  requireConcreteIoStatementIdentity<SgPrintStatement>();
-  requireConcreteIoStatementIdentity<SgReadStatement>();
-  requireConcreteIoStatementIdentity<SgWriteStatement>();
-  requireConcreteIoStatementIdentity<SgOpenStatement>();
-  requireConcreteIoStatementIdentity<SgCloseStatement>();
-  requireConcreteIoStatementIdentity<SgFlushStatement>();
-  requireConcreteIoStatementIdentity<SgBackspaceStatement>();
-  requireConcreteIoStatementIdentity<SgRewindStatement>();
-  requireConcreteIoStatementIdentity<SgEndfileStatement>();
-  requireConcreteIoStatementIdentity<SgWaitStatement>();
   requireLiteralValueRange<SgBoolValExp, bool>("SgBoolValExp");
   requireLiteralValueRange<SgCharVal, int64_t>("SgCharVal");
   requireLiteralValueRange<SgSignedCharVal, signed char>("SgSignedCharVal");
@@ -21552,7 +18169,6 @@ int main() {
   requirePseudoDestructorCallableIdentity();
   requireGraphTypeExpressionConstruction();
   requireInitializerInputBeforeAllocation();
-  requireFortranSelectedSourceFields();
   requireTokenStreamOwnership();
   const auto typedefProperties = [](const std::string &base) {
     return withValidStatementProperties(
@@ -21628,13 +18244,9 @@ int main() {
   requireComputedGotoConstruction();
   requireOwnedBinaryConstruction();
   requireOwnedUnaryConstruction();
-  requireDefinedUnaryConstruction();
   requireThrowResultTypeContract();
   requireUnaryTraitConstruction();
   requireOwnedComplexConstruction();
-  requireFortranImplicitRangeConstruction();
-  requireFortranNamelistConstruction();
-  requireFortranDataConstruction();
   requireOwnedTypeExpressionConstruction();
   requireOwnedCastConstruction();
   requireRecordConstructionOwnership();
@@ -21664,10 +18276,6 @@ int main() {
     include.set_source_file(nullptr);
     include.set_source_file_of_translation_unit(nullptr);
     include.set_including_source_file(nullptr);
-    auto common_storage = std::make_unique<SgCommonBlockObject>(nullptr);
-    auto &common = *common_storage;
-    common.set_block_name("rex_common");
-    requireSupportConstruction(common, {"block_name"});
     for (bool allocate : {false, true}) {
       const auto lists = SgExprListExp::numberOfNodes();
       const auto clause_lists = SgOmpClauseList::numberOfNodes();
@@ -21752,14 +18360,9 @@ int main() {
     auto &sequential = *sequential_storage;
     requireSupportConstruction(sequential);
   }
-  requireProcessControlRecordRejection("{}", "missing key: control_kind");
-  requireProcessControlRecordRejection(
-      "{\"control_kind\":9223372036854775807}",
-      "SgProcessControlStatement has an invalid control_kind");
   requireQualifiedFunctionTypeContract();
   requireTargetAbiContract();
   requireInteger128Ownership();
-  requireFortranBOZOwnership();
   requireNonrealTypeOwnership();
   requireNodeEditState();
   requireInlineExpressionListFlags();
@@ -21773,13 +18376,10 @@ int main() {
   requireTypeModifierRoundTrip();
   requireDeclarationModifierShape();
   requireClassInstantiationPreparation();
-  requireArrayShapeRejectionOwnership();
   requireTemplateTypeValidationOwnership();
-  requireCharacterTypeOwnership();
   requireSourcePrototypeIdentity();
   requireFunctionFactoryOwnership();
   requireNestedTypeRejectionOwnership();
-  requireNestedSourceTypeRejectionOwnership();
   requireBorrowedTypeOperandRejectionOwnership();
   requireFullTypeDescriptionRejectionOwnership();
   requireDecltypeOperandIdentity();
@@ -21789,8 +18389,6 @@ int main() {
   requireTypeOfOperandIdentity();
   requireInlineTypeOperandRejectionOwnership();
   requireIntrinsicSelectorRejectionOwnership();
-  requireCanonicalComplexSelectorIdentity();
-  requireComplexScalarValidationOwnership();
   requireExternalFunctionOwnedAttributes();
   requireGraphDeclarationAttributes();
   requireConstructorMetadataBeforePublication();
@@ -21802,8 +18400,7 @@ int main() {
   requireConstexprConditionDeclarationControlFlow();
   requireDeclarationConditionPredicatePreflight();
   requireExternalVariableCopyBinding();
-  requireBaseSourceBindingRejection();
-  if (Rose::AstJson::kSchemaVersion != 252) {
+  if (Rose::AstJson::kSchemaVersion != 253) {
     throw std::runtime_error("update the required-fields schema contract");
   }
   {
@@ -21965,17 +18562,17 @@ int main() {
     ROSE_ASSERT(restored->get_source_sequence_value() == 59);
     validateNamespaceSymbolKey(SgName("alias"), &alias);
     validateNamespaceSymbolKey(SgName("target"), &target);
-    std::unique_ptr<SgSymbol> symbol(createSymbolForKindAndBasis(
-        V_SgNamespaceSymbol, &alias, parseJson("{}")));
+    std::unique_ptr<SgSymbol> symbol(
+        createSymbolForKindAndBasis(V_SgNamespaceSymbol, &alias));
     ROSE_ASSERT(symbol != nullptr && symbol->get_symbol_basis() == &alias);
-    std::unique_ptr<SgSymbol> target_symbol(createSymbolForKindAndBasis(
-        V_SgNamespaceSymbol, &target, parseJson("{}")));
+    std::unique_ptr<SgSymbol> target_symbol(
+        createSymbolForKindAndBasis(V_SgNamespaceSymbol, &target));
     ROSE_ASSERT(target_symbol != nullptr &&
                 target_symbol->get_symbol_basis() == &target);
     bool invalid_basis_rejected = false;
     try {
-      std::unique_ptr<SgSymbol> invalid(createSymbolForKindAndBasis(
-          V_SgNamespaceSymbol, nullptr, parseJson("{}")));
+      std::unique_ptr<SgSymbol> invalid(
+          createSymbolForKindAndBasis(V_SgNamespaceSymbol, nullptr));
     } catch (const std::runtime_error &error) {
       if (std::string(error.what()) !=
           "AST JSON namespace symbol has invalid basis")
@@ -22143,7 +18740,6 @@ int main() {
   requireExternalDeclarationProvenance();
   requireNodeIdentityLifetime();
   requireTypeIdentityLifetime();
-  requireProcedurePointerIdentity();
   requireTemporaryFunctionKeys();
   requireCheckpointOwnership();
   const Rose::AstJson::JsonValue valid_visibility =
@@ -22157,43 +18753,22 @@ int main() {
   requireInvalidVisibilityRejected(SgDeclarationModifier::e_error_visibility);
   requireInvalidVisibilityRejected(
       SgDeclarationModifier::e_last_visibility_attribute);
-  requireNodeEnumFailure("SgFormTeamStatement", "{}",
-                         "missing key: image_control_statement");
-  requireNodeEnumFailure("SgFormTeamStatement",
-                         "{\"image_control_statement\":0}",
-                         "SgFormTeamStatement has an invalid "
-                         "image_control_statement");
   requireNodeEnumFailure(
       "SgClassDeclaration",
       "{\"name\":\"Malformed\",\"class_type\":9223372036854775807}",
       "SgClassDeclaration has an invalid class_type");
-  requireRejectedRecordOwnership<SgModuleStatement>(
-      "SgModuleStatement", R"({"name":"rex_invalid_module","class_type":0})",
-      "SgModuleStatement has an invalid class_type");
-  requireRejectedRecordOwnership<SgDerivedTypeStatement>(
-      "SgDerivedTypeStatement", R"({"name":"rex_invalid_type","class_type":4})",
-      "SgDerivedTypeStatement has an invalid class_type");
   requireNodeEnumFailure("SgAccessLabelStatement", "{}",
                          "missing key: access_label_kind");
-  requireNodeEnumFailure("SgImportStatement", "{}",
-                         "missing key: fortran_import_kind");
-  requireNodeEnumFailure(
-      "SgImportStatement", "{\"fortran_import_kind\":9223372036854775807}",
-      "SgImportStatement has an invalid fortran_import_kind");
-  requireNodeEnumFailure("SgImportStatement",
-                         "{\"fortran_import_kind\":0,\"import_list\":null}",
-                         "import_list is not an array");
+  requireNodeEnumFailure("SgImportStatement", "{}", "missing key: module_name");
   const auto import_nodes = SgImportStatement::numberOfNodes();
-  requireNodeEnumFailure(
-      "SgImportStatement",
-      R"({"fortran_import_kind":1,"import_list":[],"module_name":"",
+  requireNodeEnumFailure("SgImportStatement",
+                         R"({"module_name":"",
           "is_cxx_module_import":false,"is_cxx_header_unit_import":false})",
-      "AST JSON import state is invalid");
-  requireNodeEnumFailure(
-      "SgImportStatement",
-      R"({"fortran_import_kind":0,"import_list":[],"module_name":"",
+                         "AST JSON import state is invalid");
+  requireNodeEnumFailure("SgImportStatement",
+                         R"({"module_name":"",
           "is_cxx_module_import":true,"is_cxx_header_unit_import":false})",
-      "AST JSON import state is invalid");
+                         "AST JSON import state is invalid");
   ROSE_ASSERT(SgImportStatement::numberOfNodes() == import_nodes);
   requireNodeEnumFailure(
       "SgAccessLabelStatement", "{\"access_label_kind\":9223372036854775807}",
@@ -22266,66 +18841,12 @@ int main() {
           "\"translation_unit_source_order\":4294967296"),
       "SgDeclarationStatement has an invalid translation_unit_source_order");
   requireNodeEnumFailure("SgPragmaDeclaration", "{}",
-                         "missing key: fortran_directive_family");
-  requireNodeEnumFailure(
-      "SgPragmaDeclaration",
-      "{\"fortran_directive_family\":9223372036854775807}",
-      "SgPragmaDeclaration has an invalid fortran_directive_family");
-  requireNodeEnumFailure(
-      "SgPragmaDeclaration",
-      withValidFortranPragmaProperties(
-          "", SgPragmaDeclaration::e_fortran_directive_compiler),
-      "missing key: cxx_pragma_payload_kind");
-  {
-    auto properties = Rose::AstJson::parseJson(withValidFortranPragmaProperties(
-        "", SgPragmaDeclaration::e_fortran_directive_compiler));
-    properties.object.at("fortran_directive_group_id") =
-        Rose::AstJson::parseJson("\"unexpected\"");
-    std::ostringstream json;
-    Rose::AstJson::appendCanonicalJson(json, properties);
-    requireNodeEnumFailure(
-        "SgPragmaDeclaration", json.str(),
-        "SgPragmaDeclaration has malformed Fortran directive ownership");
-  }
-  requireNodeEnumFailure("SgPragmaDeclaration",
-                         withValidFortranPragmaProperties(""),
                          "missing key: cxx_pragma_payload_kind");
-  for (int index : {0, 1}) {
-    for (bool primary : {false, true}) {
-      auto properties =
-          Rose::AstJson::parseJson(withValidFortranPragmaProperties(
-              "", SgPragmaDeclaration::e_fortran_directive_openmp));
-      properties.object.at("fortran_directive_group_id") =
-          Rose::AstJson::parseJson("\"rex_group\"");
-      properties.object.at("fortran_directive_member_index") =
-          Rose::AstJson::parseJson(std::to_string(index));
-      properties.object.at("fortran_directive_member_count") =
-          Rose::AstJson::parseJson("2");
-      properties.object.at("fortran_directive_primary") =
-          Rose::AstJson::parseJson(primary ? "true" : "false");
-      properties.object.at("fortran_directive_raw_text") =
-          Rose::AstJson::parseJson("\"!$omp parallel\"");
-      if (primary) {
-        properties.object.at("fortran_directive_logical_text") =
-            Rose::AstJson::parseJson("\"omp parallel\"");
-        properties.object.at("fortran_directive_semantic_text") =
-            Rose::AstJson::parseJson("\"omp parallel\"");
-      }
-      std::ostringstream json;
-      Rose::AstJson::appendCanonicalJson(json, properties);
-      requireNodeEnumFailure("SgPragmaDeclaration", json.str(),
-                             primary == (index == 0)
-                                 ? "missing key: cxx_pragma_payload_kind"
-                                 : "SgPragmaDeclaration has malformed Fortran "
-                                   "directive ownership");
-    }
-  }
   requireNodeEnumFailure(
       "SgPragmaDeclaration",
-      withValidFortranPragmaProperties(
-          "\"cxx_pragma_payload_kind\":9223372036854775807,"
-          "\"cxx_source_text\":\"\","
-          "\"cxx_top_level_macro_expansion\":false"),
+      "{\"cxx_pragma_payload_kind\":9223372036854775807,"
+      "\"cxx_source_text\":\"\","
+      "\"cxx_top_level_macro_expansion\":false}",
       "SgPragmaDeclaration has an invalid cxx_pragma_payload_kind");
   requireNodeEnumFailure("SgCastExp", "{}", "missing key: cast_type");
   requireNodeEnumFailure("SgCastExp", "{\"cast_type\":9223372036854775807}",
@@ -22535,9 +19056,6 @@ int main() {
       "{\"source_sequence_value\":0,\"directive_end_kind\":" +
       std::to_string(
           static_cast<int>(SgStatement::e_directive_end_not_applicable)) +
-      ",\"omp_fortran_spelling\":" +
-      std::to_string(static_cast<int>(
-          SgStatement::e_omp_fortran_spelling_not_applicable)) +
       ",\"translation_unit_source_order\":null";
   requireNodeEnumFailure("SgVariableDeclaration", variable_properties + "}",
                          "missing key: is_constexpr");
@@ -22636,10 +19154,6 @@ int main() {
           SgInitializedName::e_enum_constant_source_unclassified ||
       valid_initialized_name->get_preinitialization() !=
           SgInitializedName::e_unknown_preinitialization ||
-      valid_initialized_name->get_fortran_source_type() != nullptr ||
-      valid_initialized_name->get_cray_pointer_pointee() != nullptr ||
-      valid_initialized_name->get_fortran_cray_pointer_pointee_shape() !=
-          nullptr ||
       valid_initialized_name->get_structured_binding_scope() != nullptr ||
       valid_initialized_name->get_structured_binding_kind() !=
           SgInitializedName::e_not_structured_binding ||
@@ -22653,16 +19167,6 @@ int main() {
       valid_initialized_name->get_deduction_guide_default_available() ||
       valid_initialized_name->get_generated_variable_role() !=
           SgInitializedName::e_generated_variable_none ||
-      valid_initialized_name->get_fortran_type_spec() !=
-          SgInitializedName::e_fortran_type_spec_default ||
-      valid_initialized_name->get_fortran_procedure_interface() != nullptr ||
-      valid_initialized_name->get_fortran_procedure_component_binding()
-          .has_value() ||
-      valid_initialized_name->get_fortran_separate_shape_declaration() !=
-          nullptr ||
-      valid_initialized_name->get_fortran_separate_pointer_declaration() !=
-          nullptr ||
-      valid_initialized_name->get_shapeDeferred() ||
       valid_initialized_name->get_source_type_qualification_present() ||
       valid_initialized_name->get_source_type_global_qualification() ||
       !valid_initialized_name->get_source_type_qualification_tokens().empty() ||
@@ -22675,83 +19179,6 @@ int main() {
   SageInterface::deleteAST(valid_initialized_name);
   ROSE_ASSERT(SgInitializedName::numberOfNodes() == schema_names);
   ROSE_ASSERT(Sg_File_Info::numberOfNodes() == schema_positions);
-  const auto schema_integer_types = SgTypeInt::numberOfNodes();
-  auto *invalid_interface_type = new SgTypeInt();
-  invalid_interface_type->set_fortran_source_syntax(true);
-  auto *invalid_interface = new SgTypeExpression(invalid_interface_type);
-  invalid_interface_type->set_parent(invalid_interface);
-  SageInterface::setSourcePosition(invalid_interface);
-  const auto interface_json = Rose::AstJson::parseJson(
-      Rose::AstJson::rawTypeOwnedExpressionRef(invalid_interface, {}));
-  SageInterface::deleteAST(invalid_interface);
-  const auto interface_expressions = SgTypeExpression::numberOfNodes();
-  SgFunctionType *procedure_type = SageBuilder::buildFunctionType(
-      SageBuilder::buildIntType(), new SgFunctionParameterTypeList());
-  for (bool external : {false, true}) {
-    auto mutated = valid_initialized_name_properties;
-    if (external) {
-      mutated.object.emplace("location",
-                             valid_initialized_name_record.location);
-      mutated.object.emplace("initializer",
-                             Rose::AstJson::parseJson(R"({"node":0})"));
-      mutated.object.emplace("alignment_specifiers",
-                             Rose::AstJson::parseJson("[]"));
-    }
-    mutated.object.at("fortran_procedure_interface") = interface_json;
-    bool rejected = false;
-    try {
-      SgInitializedName *unexpected =
-          external ? Rose::AstJson::externalInitializedNameFromJson(
-                         mutated, {}, nullptr, nullptr, nullptr,
-                         "invalid procedure interface")
-                   : build_schema_name(mutated);
-      SageInterface::deleteAST(unexpected);
-    } catch (const std::runtime_error &error) {
-      rejected = std::string(error.what()).find("procedure interface") !=
-                 std::string::npos;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(SgInitializedName::numberOfNodes() == schema_names);
-    ROSE_ASSERT(SgTypeExpression::numberOfNodes() == interface_expressions);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == schema_integer_types);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == schema_positions);
-    Rose::AstJson::FunctionTypeDeserializationIdentityGuard procedure_identity;
-    mutated.object.at("type") = Rose::AstJson::parseJson(
-        Rose::AstJson::rawTypeJson(procedure_type, {}));
-    SgInitializedName *restored =
-        external ? Rose::AstJson::externalInitializedNameFromJson(
-                       mutated, {}, nullptr, nullptr, nullptr,
-                       "valid procedure interface")
-                 : build_schema_name(mutated);
-    auto *interface =
-        isSgTypeExpression(restored->get_fortran_procedure_interface());
-    ROSE_ASSERT(interface != nullptr && interface->get_parent() == restored);
-    ROSE_ASSERT(interface->get_represented_type()->get_parent() == interface);
-    ROSE_ASSERT(SgInitializedName::is_valid_fortran_procedure_interface(
-        interface, restored->get_type()));
-    SageInterface::deleteAST(restored);
-    ROSE_ASSERT(SgInitializedName::numberOfNodes() == schema_names);
-    ROSE_ASSERT(SgTypeExpression::numberOfNodes() == interface_expressions);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == schema_integer_types);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == schema_positions);
-  }
-  for (const char *binding :
-       {"{}", R"({"kind":3,"passed_object_index":0,"written_dummy_name":""})",
-        R"({"kind":3,"passed_object_index":null,"written_dummy_name":""})"}) {
-    auto mutated = valid_initialized_name_properties;
-    mutated.object.at("fortran_procedure_component_binding") =
-        Rose::AstJson::parseJson(binding);
-    bool rejected = false;
-    try {
-      SgInitializedName *unexpected = build_schema_name(mutated);
-      SageInterface::deleteAST(unexpected);
-    } catch (const std::runtime_error &) {
-      rejected = true;
-    }
-    ROSE_ASSERT(rejected);
-    ROSE_ASSERT(SgInitializedName::numberOfNodes() == schema_names);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == schema_positions);
-  }
   for (bool parameter_pack : {false, true}) {
     for (bool pack_element : {false, true}) {
       auto mutated = valid_initialized_name_properties;

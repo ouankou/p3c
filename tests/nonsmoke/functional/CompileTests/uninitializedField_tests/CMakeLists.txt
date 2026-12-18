@@ -183,28 +183,6 @@ function(rex_add_uninit_cxx20_module_test)
   )
 endfunction()
 
-function(rex_add_uninit_fortran_tests prefix property_name)
-  set(_group_flags ${ARGN})
-  rex_get_registered_compile_source_set(_sources ${property_name})
-  foreach(source_rel IN LISTS _sources)
-    set(_source_path ${REX_COMPILE_TESTS_SOURCE_DIR}/${source_rel})
-    rex_uninit_test_name(_test_name ${prefix} ${source_rel})
-    rex_get_fortran_specimen_extra_flags(_extra_frontend_flags ${source_rel})
-    add_test(
-      NAME ${_test_name}
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-      COMMAND $<TARGET_FILE:testUninitializedFields>
-        ${_uninit_flags}
-        ${_group_flags}
-        ${_extra_frontend_flags}
-        -c ${_source_path}
-    )
-    set_property(
-      GLOBAL APPEND PROPERTY REX_UNINIT_FORTRAN_TEST_RECORDS
-      "${source_rel}|${_test_name}")
-  endforeach()
-endfunction()
-
 function(rex_filter_negative_sources out_property source_property negative_property)
   rex_get_registered_compile_source_set(_sources ${source_property})
   rex_get_registered_compile_source_set(_negative_sources ${negative_property})
@@ -287,42 +265,6 @@ rex_filter_negative_sources(REX_UNINIT_C99_POSITIVE_SOURCES
 rex_add_uninit_c_copy_tests(uninit_fields_c99 REX_UNINIT_C99_POSITIVE_SOURCES FALSE -std=gnu99)
 rex_add_uninit_c_copy_tests(uninit_fields_c99 REX_C99_TESTS_NEGATIVE_SOURCES TRUE -std=gnu99)
 
-if(ENABLE-FORTRAN)
-  rex_filter_negative_sources(REX_UNINIT_FORTRAN_F90_POSITIVE_SOURCES
-    REX_FORTRAN_F90_SOURCES
-    REX_FORTRAN_F90_NEGATIVE_SOURCES)
-  rex_get_registered_compile_source_set(_fortran_f2018_frontend_only_sources
-    REX_FORTRAN_F2018_FRONTEND_ONLY_SOURCES)
-  rex_get_registered_compile_source_set(_fortran_f90_positive_sources
-    REX_UNINIT_FORTRAN_F90_POSITIVE_SOURCES)
-  if(_fortran_f2018_frontend_only_sources)
-    list(REMOVE_ITEM _fortran_f90_positive_sources
-      ${_fortran_f2018_frontend_only_sources})
-    set_property(GLOBAL PROPERTY REX_UNINIT_FORTRAN_F90_POSITIVE_SOURCES
-      ${_fortran_f90_positive_sources})
-  endif()
-  rex_add_uninit_fortran_tests(uninit_fields_f90
-    REX_UNINIT_FORTRAN_F90_POSITIVE_SOURCES
-    -rose:fortran_std=f90)
-  rex_add_uninit_fortran_tests(uninit_fields_f90
-    REX_FORTRAN_F2018_FRONTEND_ONLY_SOURCES
-    -rose:skipfinalCompileStep
-    -rose:fortran_std=f2018)
-  rex_filter_negative_sources(REX_UNINIT_FORTRAN_F77_POSITIVE_SOURCES
-    REX_FORTRAN_F77_SOURCES
-    REX_FORTRAN_F77_NEGATIVE_SOURCES)
-  rex_add_uninit_fortran_tests(uninit_fields_f77
-    REX_UNINIT_FORTRAN_F77_POSITIVE_SOURCES
-    -rose:fortran_std=f77)
-  rex_filter_negative_sources(REX_UNINIT_FORTRAN_F03_POSITIVE_SOURCES
-    REX_FORTRAN_F03_SOURCES
-    REX_FORTRAN_F03_NEGATIVE_SOURCES)
-  rex_add_uninit_fortran_tests(uninit_fields_f03
-    REX_UNINIT_FORTRAN_F03_POSITIVE_SOURCES
-    -rose:skipfinalCompileStep
-    -rose:fortran_std=f2003)
-endif()
-
 get_property(_uninit_registered_tests DIRECTORY PROPERTY TESTS)
 foreach(_test IN LISTS _uninit_registered_tests)
   if(_test MATCHES "^uninit_fields_")
@@ -332,54 +274,4 @@ foreach(_test IN LISTS _uninit_registered_tests)
       WORKING_DIRECTORY ${_test_output_dir}
       ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_test_output_dir}")
   endif()
-endforeach()
-
-get_property(
-  _fortran_module_chains GLOBAL PROPERTY REX_FORTRAN_MODULE_CHAINS)
-get_property(
-  _uninit_fortran_test_records
-  GLOBAL PROPERTY REX_UNINIT_FORTRAN_TEST_RECORDS)
-foreach(_chain IN LISTS _fortran_module_chains)
-  string(REPLACE "|" ";" _chain_fields "${_chain}")
-  list(GET _chain_fields 0 _producer_source)
-  list(GET _chain_fields 1 _consumer_source)
-  list(GET _chain_fields 2 _fixture)
-  set(_uninit_fixture rex_uninit_${_fixture})
-  unset(_producer_test)
-  unset(_consumer_test)
-
-  foreach(_record IN LISTS _uninit_fortran_test_records)
-    string(REPLACE "|" ";" _record_fields "${_record}")
-    list(GET _record_fields 0 _record_source)
-    list(GET _record_fields 1 _record_test)
-    if("${_record_source}" STREQUAL "${_producer_source}")
-      set(_producer_test ${_record_test})
-    elseif("${_record_source}" STREQUAL "${_consumer_source}")
-      set(_consumer_test ${_record_test})
-    endif()
-  endforeach()
-
-  if(NOT _producer_test OR NOT _consumer_test)
-    message(FATAL_ERROR
-      "Uninitialized-field module chain '${_fixture}' has no exact "
-      "producer and consumer tests")
-  endif()
-
-  set(_chain_output_dir
-      ${_uninit_output_dir}/module-chains/${_uninit_fixture})
-  file(MAKE_DIRECTORY ${_chain_output_dir})
-  set_tests_properties(
-    ${_producer_test}
-    PROPERTIES
-      WORKING_DIRECTORY ${_chain_output_dir}
-      ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_chain_output_dir}"
-      FIXTURES_SETUP ${_uninit_fixture}
-      RESOURCE_LOCK ${_uninit_fixture})
-  set_tests_properties(
-    ${_consumer_test}
-    PROPERTIES
-      WORKING_DIRECTORY ${_chain_output_dir}
-      ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${_chain_output_dir}"
-      FIXTURES_REQUIRED ${_uninit_fixture}
-      RESOURCE_LOCK ${_uninit_fixture})
 endforeach()

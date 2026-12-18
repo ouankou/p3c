@@ -481,15 +481,14 @@ void UnparseFormat::emit_compact_directive(const std::string &text) {
               << std::endl;
     ROSE_ABORT();
   }
-  const bool hasDirectiveSentinel =
-      !text.empty() && (text.front() == '#' || text.compare(0, 2, "!$") == 0);
+  const bool hasDirectiveSentinel = !text.empty() && text.front() == '#';
   const bool hasCxxLineSplice =
       !text.empty() && text.front() == '#' && text.back() == '\\';
   if (!hasDirectiveSentinel ||
       text.find_first_of("\r\n") != std::string::npos || hasCxxLineSplice) {
     std::cerr << "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic "
                  "directive must be one nonempty logical line with a C/C++ "
-                 "or Fortran directive sentinel; a C/C++ directive must not "
+                 "directive sentinel; a C/C++ directive must not "
                  "end in a line-splicing backslash"
               << std::endl;
     ROSE_ABORT();
@@ -803,10 +802,7 @@ void UnparseFormat::format(SgLocatedNode *node, SgUnparse_Info &info,
     int v1 = (prevnode == 0) ? 0 : prevnode->variantT();
     switch (opt) {
     case FORMAT_AFTER_STMT:
-      // ENTRY has no body: its line ends at this statement boundary, after
-      // the common unparser has emitted any source trailing comment.
-      if (v == V_SgFunctionDefinition || v == V_SgClassDefinition ||
-          v == V_SgEntryStatement)
+      if (v == V_SgFunctionDefinition || v == V_SgClassDefinition)
         insert_newline(1); // DXN: changed from 2 to 1
       break;
     case FORMAT_BEFORE_STMT: {

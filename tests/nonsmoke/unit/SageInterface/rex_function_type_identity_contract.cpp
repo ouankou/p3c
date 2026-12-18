@@ -94,16 +94,6 @@ int main() {
                 bindings->find_function(first->get_name()));
     bindings->remove(firstBinding);
     bindings->remove(duplicateBinding);
-    bindings->setCaseInsensitive(true);
-    duplicate->set_name("REX_REINDEXED_FUNCTION");
-    bindings->insert(first->get_name(), firstBinding);
-    bindings->insert(duplicate->get_name(), duplicateBinding);
-    ROSE_ASSERT(bindings->find_function(first->get_name(), function) ==
-                bindings->find_function(duplicate->get_name(), function));
-    ROSE_ASSERT(bindings->find_function(first->get_name(), function) ==
-                bindings->find_function(first->get_name()));
-    bindings->remove(firstBinding);
-    bindings->remove(duplicateBinding);
     bindings->validate_exact_symbol_indexes();
     delete firstBinding;
     delete duplicateBinding;

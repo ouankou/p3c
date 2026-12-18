@@ -27,14 +27,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("cmake", "module", "cc", "cxx"):
         parser.add_argument("--" + argument, required=True)
-    parser.add_argument("--fc")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="rex linker policy ") as temporary:
         root = Path(temporary)
         source, build = root / "source", root / "build"
         source.mkdir()
         compilers = []
-        for index, compiler in enumerate((args.cc, args.cxx, *([args.fc] if args.fc else []))):
+        for index, compiler in enumerate((args.cc, args.cxx)):
             wrapper = root / f"rex_linker_driver_{index}"
             wrapper.write_text(f"""#!/usr/bin/env python3
 import os
@@ -52,11 +51,9 @@ os.execv({os.path.abspath(compiler)!r}, [{os.path.abspath(compiler)!r}, *argumen
             compilers.append(str(wrapper))
         (source / "rex_linker_input.c").write_text("int main(void) { return 0; }\n")
         (source / "rex_linker_input.cpp").write_text("int main() { return 0; }\n")
-        (source / "rex_linker_input.f90").write_text("program rex_linker_input\nend program\n")
-        fortran = "Fortran" if args.fc else ""
         (source / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.18)
-project(RexLinkerPolicy LANGUAGES C CXX {fortran})
+project(RexLinkerPolicy LANGUAGES C CXX)
 include("${{REX_LINKER_MODULE}}")
 rex_configure_linker()
 get_directory_property(options LINK_OPTIONS)
@@ -73,9 +70,6 @@ if(DEFINED REX_REQUIRED_OPTION)
 endif()
 add_executable(rex_linker_c rex_linker_input.c)
 add_executable(rex_linker_cxx rex_linker_input.cpp)
-if(CMAKE_Fortran_COMPILER_LOADED)
-  add_executable(rex_linker_fortran rex_linker_input.f90)
-endif()
 """)
         library = root / "user library directory"
         library.mkdir()
@@ -84,8 +78,6 @@ endif()
                      "-DREX_LINKER_MODULE=" + args.module,
                      "-DCMAKE_C_COMPILER=" + compilers[0],
                      "-DCMAKE_CXX_COMPILER=" + compilers[1]]
-        if args.fc:
-            configure += ["-DCMAKE_Fortran_COMPILER=" + compilers[2]]
         for kind in ("EXE", "SHARED", "MODULE"):
             configure += [f"-DCMAKE_{kind}_LINKER_FLAGS=" + user_flags]
         run([*configure, "-DREX_LINKER=auto"])
@@ -99,7 +91,7 @@ endif()
             assert selected == (automatic if policy == "auto" else policy)
             assert options == ("" if selected == "system" else "-fuse-ld=" + selected)
             run([args.cmake, "--build", str(build), "--parallel", "1"])
-            for executable in ("rex_linker_c", "rex_linker_cxx", *(["rex_linker_fortran"] if args.fc else [])):
+            for executable in ("rex_linker_c", "rex_linker_cxx"):
                 run([str(build / executable)])
         output = run([*configure, "-DREX_LINKER=invalid"], expected=1)
         assert "REX_LINKER must be" in output
@@ -111,7 +103,7 @@ endif()
         options = os.environ.get("ASAN_OPTIONS")
         sanitized = dict(os.environ, ASAN_OPTIONS=(
             options + ":" if options else "") + "detect_leaks=0")
-        for executable in ("rex_linker_c", "rex_linker_cxx", *(["rex_linker_fortran"] if args.fc else [])):
+        for executable in ("rex_linker_c", "rex_linker_cxx"):
             run([str(build / executable)], env=sanitized)
         configure += ["-UREX_TEST_C_SANITIZERS"]
         configure += ["-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY"]

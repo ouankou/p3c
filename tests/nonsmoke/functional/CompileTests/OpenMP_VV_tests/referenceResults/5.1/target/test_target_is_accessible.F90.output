@@ -1,2 +1,0 @@
-!$omp target firstprivate(fptr)
-!$omp end target

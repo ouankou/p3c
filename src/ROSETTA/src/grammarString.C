@@ -655,7 +655,6 @@ bool GrammarString::generate_override_keyword(string variableNameString) const {
   bool returnResult = false;
   if ((variableNameString == "startOfConstruct") ||
       (variableNameString == "endOfConstruct") ||
-      (variableNameString == "end_numeric_label") ||
       (variableNameString == "scope") ||
       (variableNameString == "originalExpressionTree") ||
       (variableNameString == "type") || (variableNameString == "name") ||

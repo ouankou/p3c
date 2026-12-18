@@ -5,54 +5,6 @@
 int main(int argc, char **argv) {
   if (argc == 2) {
     const std::string mode = argv[1];
-    if (mode == "valid" || mode == "rename_null" ||
-        mode == "rename_mutation_null" || mode == "rename_cycle" ||
-        mode == "mixed_cycle" || mode == "rename_basis") {
-      auto *file =
-          SageBuilder::buildGeneratedSourceFile("rex_alias_provenance.cpp");
-      auto *scope = file->get_globalScope();
-      auto *function = SageBuilder::buildNondefiningFunctionDeclaration(
-          SageBuilder::function_declaration_ownership::sourceLexical(),
-          "target", SageBuilder::buildVoidType(),
-          SageBuilder::buildFunctionParameterList(), scope);
-      auto *target =
-          isSgFunctionSymbol(function->get_symbol_from_symbol_table());
-      ROSE_ASSERT(target != nullptr);
-      auto *declaration = function;
-      if (mode == "rename_basis") {
-        declaration = SageBuilder::buildNondefiningFunctionDeclaration(
-            SageBuilder::function_declaration_ownership::sourceLexical(),
-            "other", function->get_type()->get_return_type(),
-            SageBuilder::buildFunctionParameterList(), scope);
-      }
-      {
-        SgAliasSymbol alias(target);
-        SgRenameSymbol renamed(
-            declaration, mode == "rename_null" ? nullptr : &alias, "renamed");
-        if (mode == "rename_mutation_null")
-          renamed.set_original_symbol(nullptr);
-        else if (mode == "rename_cycle")
-          renamed.set_original_symbol(&renamed);
-        else if (mode == "mixed_cycle")
-          alias.set_alias(&renamed);
-        if (mode == "valid") {
-          SgAliasSymbol visible(&renamed);
-          SgRenameSymbol outer(function, &visible, "outer");
-          ROSE_ASSERT(visible.get_base() == &renamed);
-          ROSE_ASSERT(visible.get_name() == "renamed");
-          ROSE_ASSERT(outer.get_original_symbol() == &visible);
-          ROSE_ASSERT(outer.get_symbol_basis() == function);
-          ROSE_ASSERT(outer.get_type() == function->get_type());
-          outer.set_original_symbol(&renamed);
-          ROSE_ASSERT(outer.get_original_symbol() == &renamed);
-          ROSE_ASSERT(outer.get_type() == function->get_type());
-        }
-      }
-      SageInterface::deleteAST(SageInterface::getProject(file),
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (mode != "valid")
-        return 0;
-    }
     auto basis = std::make_unique<SgInitializedName>(
         nullptr, SgName("target"), SageBuilder::buildIntType());
     SgVariableSymbol target(basis.get());

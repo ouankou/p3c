@@ -99,18 +99,3 @@ add_test(
     0
     -c ${CMAKE_CURRENT_SOURCE_DIR}/input_rex_test2026_rebuild_symbol_table_openmp.c
 )
-
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME rex_test2026_astSymbolTable_rebuild_fortran_openmp
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND $<TARGET_FILE:rex_test2026_rebuild_symbol_table_coverage>
-      --rex-copy-check=fortran-openmp
-      -rose:openmp:ast_only
-      -rose:skipfinalCompileStep
-      -w
-      -rose:verbose
-      0
-      -c ${CMAKE_CURRENT_SOURCE_DIR}/input_rex_test2026_rebuild_symbol_table_fortran.f90
-  )
-endif()

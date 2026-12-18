@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 
-build_script, manifest, flang_check = map(Path, sys.argv[1:])
+(build_script,) = map(Path, sys.argv[1:])
 real_cmake = shutil.which("cmake")
 assert real_cmake is not None
 
@@ -30,20 +30,6 @@ with tempfile.TemporaryDirectory(prefix="rex-build-prefix-") as directory:
         bindir.mkdir(parents=True)
         (libdir / "cmake/llvm").mkdir(parents=True)
         (libdir / "cmake/llvm/LLVMConfig.cmake").write_text("# fixture package\n")
-        inventory = root / "inventory.txt"
-        setup = root / "read-flang.cmake"
-        setup.write_text('''include("${REX_FIXTURE_MANIFEST}")
-file(WRITE "${REX_FIXTURE_INVENTORY}" "${REX_FLANG_FRONTEND_LIBRARIES}\n${REX_FLANG_FRONTEND_HEADERS}\n")
-''')
-        subprocess.run([real_cmake, f"-DREX_FIXTURE_MANIFEST={manifest.resolve()}",
-                        f"-DREX_FIXTURE_INVENTORY={inventory}", "-P", str(setup)], check=True)
-        libraries, headers = inventory.read_text().splitlines()
-        for library in libraries.split(";"):
-            (libdir / f"lib{library}.a").touch()
-        for header in headers.split(";"):
-            path = prefix / "include" / header
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
         executable(bindir / "llvm-config", '''#!/bin/bash
 if [ -n "${REX_LLVM_PREFIX_STATE_FIXTURE-}" ] &&
    [ -f "$REX_LLVM_PREFIX_STATE_FIXTURE" ]; then
@@ -63,10 +49,9 @@ if [ "$1" = "${REX_LLVM_FAIL_QUERY_FIXTURE-}" ]; then
   exit 7
 fi
 ''')
-        for tool in ("clang", "clang++", "flang"):
-            kind = "flang" if tool == "flang" else "clang"
+        for tool in ("clang", "clang++"):
             executable(bindir / tool,
-                       f"#!/bin/bash\nprintf '%s\\n' '{kind} version 23.1.8'\n")
+                       "#!/bin/bash\nprintf '%s\\n' 'clang version 23.1.8'\n")
         for tool in ("llvm-ar", "llvm-ranlib"):
             executable(bindir / tool, "#!/bin/bash\nexit 0\n")
         executable(bindir / "cmake", '''#!/usr/bin/python3
@@ -79,16 +64,13 @@ with open(os.environ["REX_PREFIX_RECORD"], "a") as stream:
         work = root / f"project-{index}"
         work.mkdir()
         (work / "CMakeLists.txt").write_text("# fixture project\n")
-        (work / "cmake").mkdir()
-        shutil.copyfile(manifest, work / "cmake/rex_flang_frontend_manifest.cmake")
-        shutil.copyfile(flang_check, work / "cmake/rex_check_flang_installation.cmake")
         retained_input = work / "build" / "retained-input"
         retained_input.parent.mkdir()
         retained_input.write_text("existing build input\n")
         record = work / "commands.jsonl"
         env = dict(os.environ)
-        for key in ("LLVM_DIR", "LLVM_CONFIG", "LLVM_ROOT", "FLANG_ROOT",
-                    "CC", "CXX", "FC", "LLVM_REQUIRED_MAJOR",
+        for key in ("LLVM_DIR", "LLVM_CONFIG", "LLVM_ROOT",
+                    "CC", "CXX", "LLVM_REQUIRED_MAJOR",
                     "REX_CMAKE_GENERATOR", "REX_LINKER",
                     "REX_LLVM_VERSION_FIXTURE", "REX_LLVM_FAIL_QUERY_FIXTURE",
                     "REX_LLVM_PREFIX_STATE_FIXTURE", "REX_LLVM_NEXT_PREFIX_FIXTURE"):
@@ -103,10 +85,8 @@ with open(os.environ["REX_PREFIX_RECORD"], "a") as stream:
         commands = [json.loads(line) for line in record.read_text().splitlines()]
         assert len(commands) == 3, commands
         for key, value in (("LLVM_ROOT", prefix), ("Clang_ROOT", prefix),
-                           ("FLANG_ROOT", prefix),
                            ("CMAKE_C_COMPILER", bindir / "clang"),
-                           ("CMAKE_CXX_COMPILER", bindir / "clang++"),
-                           ("CMAKE_Fortran_COMPILER", bindir / "flang")):
+                           ("CMAKE_CXX_COMPILER", bindir / "clang++")):
             assert f"-D{key}={value}" in commands[0], commands
         assert commands[1] == ["--build", ".", "-j", "2"], commands
         assert commands[2] == ["--install", "."], commands
@@ -187,15 +167,14 @@ with open(os.environ["REX_PREFIX_RECORD"], "a") as stream:
             bare_record = root / "bare-compiler-names.jsonl"
             accepted = subprocess.run(
                 invocation, cwd=work,
-                env=dict(env, CC="clang", CXX="clang++", FC="flang",
+                env=dict(env, CC="clang", CXX="clang++",
                          REX_PREFIX_RECORD=str(bare_record)), text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             assert accepted.returncode == 0, accepted.stdout
             commands = [json.loads(line)
                         for line in bare_record.read_text().splitlines()]
             assert len(commands) == 3, commands
-            for language, driver in (("C", "clang"), ("CXX", "clang++"),
-                                     ("Fortran", "flang")):
+            for language, driver in (("C", "clang"), ("CXX", "clang++")):
                 compiler_option = f"-DCMAKE_{language}_COMPILER={bindir / driver}"
                 assert compiler_option in commands[0], commands[0]
 
@@ -238,22 +217,3 @@ fi
                         for line in search_record.read_text().splitlines()]
             assert len(commands) == 3, commands
             assert f"-DLLVM_ROOT={prefix}" in commands[0], commands[0]
-
-        # Preflight must use find_library semantics, not accept backup files.
-        library = libdir / "libFortranSupport.a"
-        command = [real_cmake, f"-DREX_FLANG_ROOT={prefix}", "-P", str(flang_check.resolve())]
-        for suffix in (".a.disabled", ".dylib"):
-            backup = library.with_suffix(suffix)
-            library.rename(backup)
-            rejected = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT)
-            assert rejected.returncode != 0 and "libFortranSupport" in rejected.stdout, rejected.stdout
-            backup.rename(library)
-        header = prefix / "include/flang/Parser/parsing.h"
-        header.unlink()
-        header.mkdir()
-        rejected = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT)
-        assert rejected.returncode != 0 and "include/flang/Parser/parsing.h" in rejected.stdout, rejected.stdout
-        header.rmdir()
-        header.touch()

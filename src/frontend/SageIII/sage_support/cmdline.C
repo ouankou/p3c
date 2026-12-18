@@ -104,8 +104,6 @@ bool CommandlineProcessing::isOptionTakingSecondParameter(string argument) {
                                                 // compilation phases
       argument == "-rose:verbose" || // Used to specify output of internal
                                      // information about ROSE phases
-      argument == "-rose:backendCompileFormat" ||
-      argument == "-rose:outputFormat" ||
       argument == "-rose:includeCommentsAndDirectives" ||
       argument == "-rose:includeCommentsAndDirectivesFrom" ||
       argument == "-rose:excludeCommentsAndDirectives" ||
@@ -1100,7 +1098,6 @@ void SgProject::processCommandLine(const vector<string> &input_argv) {
   }
 
   Rose::Cmdline::Unparser::Process(this, local_commandLineArgumentList);
-  Rose::Cmdline::Fortran::Process(this, local_commandLineArgumentList);
   Rose::Cmdline::Gnu::Process(this, local_commandLineArgumentList);
 
   // DQ (9/14/2013): Adding option to copy the location of the input file as the
@@ -1332,10 +1329,7 @@ void SgProject::processCommandLine(const vector<string> &input_argv) {
     }
 
     // DQ (10/18/2010): Added support to collect "-D" options (assume no space
-    // between the "-D" and the option (e.g. "-DmyMacro=8"). Note that we want
-    // to collect these because we have to process "-D" options more explicitly
-    // for Fortran (they are not required for C/C++ because they are processed
-    // by the forontend directly.
+    // between the "-D" and the option (e.g. "-DmyMacro=8").
     if ((length > 2) && (argv[i][0] == '-') && (argv[i][1] == 'D')) {
       std::string macroSpecifier = argv[i].substr(2);
       p_macroSpecifierList.push_back(macroSpecifier);
@@ -1485,31 +1479,6 @@ void Rose::Cmdline::Unparser::ProcessClobberInputFile(
 } // ::Rose::Cmdline::Unparser::ProcessClobberInputFile
 
 //------------------------------------------------------------------------------
-//                                  Fortran
-//------------------------------------------------------------------------------
-
-void Rose::Cmdline::Fortran::Process(SgProject *project,
-                                     std::vector<std::string> &argv) {
-  if (SgProject::get_verbose() > 1)
-    std::cout << "[INFO] Processing Fortran commandline options" << std::endl;
-
-  ProcessFortranOnly(project, argv);
-}
-
-void Rose::Cmdline::Fortran::ProcessFortranOnly(
-    SgProject *project, std::vector<std::string> &argv) {
-  bool is_fortran_only =
-      CommandlineProcessing::isOption(argv, "-rose:fortran", "", true);
-
-  if (is_fortran_only) {
-    if (SgProject::get_verbose() > 1)
-      std::cout << "[INFO] Turning on Fortran only mode" << std::endl;
-
-    project->set_Fortran_only(true);
-  }
-}
-
-//------------------------------------------------------------------------------
 //                                  Gnu
 //------------------------------------------------------------------------------
 //
@@ -1540,8 +1509,8 @@ void SgFile::usage() {
   // Version details are emitted by command-line processing through
   // version_message().
   fputs("\n"
-        "This ROSE translator provides a means for operating on C, C++, and "
-        "Fortran source code.\n"
+        "This ROSE translator provides a means for operating on C and C++ "
+        "source code.\n"
         "\n"
         "Usage: rose [OPTION]... FILENAME...\n"
         "\n"
@@ -1558,7 +1527,7 @@ void SgFile::usage() {
         "Operation modifiers:\n"
         "     -rose:OpenMP, -rose:openmp\n"
         "                             follow OpenMP 3.0 specification for "
-        "C/C++ and Fortran, perform one of the following actions:\n"
+        "C/C++, perform one of the following actions:\n"
         "     -rose:OpenMP:parse_only, -rose:openmp:parse_only\n"
         "                             parse OpenMP directives to OpenMPIR, "
         "no further actions (default behavior now)\n"
@@ -1572,7 +1541,7 @@ void SgFile::usage() {
         "(__kmpc/libomp)\n"
         "     -rose:OpenACC, -rose:openacc\n"
         "                             follow OpenACC 3.0 specification for "
-        "Fortran, perform one of the following actions:\n"
+        "C/C++, perform one of the following actions:\n"
         "     -rose:OpenACC:parse_only, -rose:openacc:parse_only\n"
         "                             parse OpenACC directives to "
         "OmpAccAttributes, "
@@ -1584,17 +1553,6 @@ void SgFile::usage() {
         "-fopenmp --rose:openmp:ast_only\n"
         "     --rex-omp-lowering      REX convenience option: equivalent to "
         "-fopenmp -rose:openmp:lowering -rose:skipfinalCompileStep\n"
-        "     -rose:fortran\n"
-        "                             compile Fortran code, determining "
-        "version of\n"
-        "                             Fortran from file suffix)\n"
-        "     -rose:fortran_std <f77|f90|f95|f2003|f2008|f2018>\n"
-        "                             select a Fortran dialect for ROSE "
-        "(not a backend -std flag)\n"
-        "     -rose:CoArrayFortran\n"
-        "                             compile Co-Array Fortran code "
-        "(extension of Fortran 2003)\n"
-        "     -rose:fortran_std is the only supported dialect selector\n"
         "     -rose:strict            strict enforcement of ANSI/ISO "
         "standards\n"
         "     -rose:compilationPerformance\n"
@@ -1612,8 +1570,8 @@ void SgFile::usage() {
         "later\n"
         "                             processing (using "
         "script/graphPerformance)\n"
-        "     -rose:exit_after_parser just call the parser (C, C++, and "
-        "fortran only)\n"
+        "     -rose:exit_after_parser just call the parser (C and C++ "
+        "only)\n"
         "     -rose:skip_transformation\n"
         "                             read input file and skip all "
         "transformations\n"
@@ -1724,16 +1682,6 @@ void SgFile::usage() {
         "the project\n"
         "                               separately, TBI).\n"
         "\n"
-        "     -rose:fortran_std <f77|f90|f95|f2003|f2008|f2018>\n"
-        "                             select a Fortran dialect for ROSE\n"
-        "     -rose:cray_pointer_support\n"
-        "                             turn on internal support for cray "
-        "pointers\n"
-        "                             (Note: not implemented in front-end "
-        "yet.)\n"
-        "     -fortran:XXX            pass -XXX to independent semantic "
-        "                             (useful for turning on specific "
-        "warnings in front-end)\n"
         "\n"
         "Control code generation:\n"
         "     -rose:unparser:clobber_input_file\n"
@@ -1772,24 +1720,6 @@ void SgFile::usage() {
         "                               generates C/C++)\n"
         "     -rose:Cxx_output_language\n"
         "                             force use of C++ as output language\n"
-        "     -rose:Fortran_output_language\n"
-        "                             force use of Fortran as output "
-        "language\n"
-        "     -rose:outputFormat      generate code in either fixed/free "
-        "format (fortran only)\n"
-        "                               options are: "
-        "fixedOutput|fixedFormatOutput or \n"
-        "                                            "
-        "freeOutput|freeFormatOutput\n"
-        "     -rose:backendCompileFormat\n"
-        "                             use backend compiler option to "
-        "compile generated code\n"
-        "                               in either fixed/free format "
-        "(fortran only)\n"
-        "                               options are: "
-        "fixedOutput|fixedFormatOutput or \n"
-        "                                            "
-        "freeOutput|freeFormatOutput\n"
         "     -rose:unparseHeaderFilesRootFolder FOLDERNAME\n"
         "                             A relative or an absolute path to the "
         "root folder,\n"
@@ -1840,8 +1770,7 @@ void SgFile::usage() {
         "     -rose:unparse_tokens\n"
         "                             Unparses code using original token "
         "stream where possible.\n"
-        "                             Only C/C++ are supported now. Fortran "
-        "support is under development \n"
+        "                             Only C/C++ are supported.\n"
         "     -rose:unparse_template_ast\n"
         "                             unparse C++ templates from their AST. "
         "\n"
@@ -2035,27 +1964,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
       printf("verbose mode ON (for SgFile)\n");
   }
 
-  set_cray_pointer_support(false);
-  ROSE_ASSERT(get_cray_pointer_support() == false);
-  if (CommandlineProcessing::isOption(argv, "-rose:", "(cray_pointer_support)",
-                                      true) == true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("cray pointer mode ON \n");
-    set_cray_pointer_support(true);
-  }
-  if (std::find(argv.begin(), argv.end(), "-fcray-pointer") != argv.end()) {
-    fprintf(stderr, "REX_FRONTEND_INVARIANT[removed-cray-pointer-option]: "
-                    "-fcray-pointer is not a supported Flang option; use "
-                    "-rose:cray_pointer_support explicitly\n");
-    ROSE_ABORT();
-  }
-  if (std::find(argv.begin(), argv.end(), "-fno-cray-pointer") != argv.end()) {
-    fprintf(stderr, "REX_FRONTEND_INVARIANT[unsupported-cray-pointer-option]: "
-                    "-fno-cray-pointer is not supported by the pinned Flang "
-                    "frontend\n");
-    ROSE_ABORT();
-  }
-
   set_exit_after_parser(false);
   ROSE_ASSERT(get_exit_after_parser() == false);
   if (CommandlineProcessing::isOption(argv, "-rose:", "(exit_after_parser)",
@@ -2090,7 +1998,7 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
   //
   // DQ (11/20/2010): Added token handling support.
   // Turn on the output of the tokens from the parser (only applies to C and
-  // Fortran support).
+  // C++ support).
   //
   set_unparse_tokens(false);
   ROSE_ASSERT(get_unparse_tokens() == false);
@@ -2113,19 +2021,15 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
 
   if (CommandlineProcessing::isOption(argv, "-rose:", "(skip_syntax_check)",
                                       true) == true) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[removed-skip-syntax-check]: "
-            "-rose:skip_syntax_check was removed because Flang semantic "
-            "validation is mandatory\n");
+    fprintf(stderr, "REX_FRONTEND_INVARIANT[removed-skip-syntax-check]: "
+                    "-rose:skip_syntax_check was removed\n");
     ROSE_ABORT();
   }
 
   if (CommandlineProcessing::isOption(argv, "-rose:", "(relax_syntax_check)",
                                       true) == true) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[removed-relax-syntax-check]: "
-            "-rose:relax_syntax_check was removed because Flang semantic "
-            "validation is mandatory\n");
+    fprintf(stderr, "REX_FRONTEND_INVARIANT[removed-relax-syntax-check]: "
+                    "-rose:relax_syntax_check was removed\n");
     ROSE_ABORT();
   }
 
@@ -2166,76 +2070,12 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
   }
 
   ////////////////////////////////////////////////////////////////////////
-  // START parsing standard specifications for C/C++/Fortran (ROSE-1529)
-
-  // Parsing ROSE's Fortran dialect specification
-
-  if (CommandlineProcessing::isOption(argv, "-rose:", "(fortran)", true) ==
-      true) {
-    set_Fortran_only(true);
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-rose:",
-          "(f|F|Fortran|f77|F77|Fortran77|f90|F90|Fortran90|f95|F95|Fortran95|"
-          "f2003|F2003|Fortran2003|f2008|F2008|Fortran2008)",
-          true) == true) {
-    std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] "
-                 "error: Legacy -rose:Fortran* and -rose:fXX options are "
-                 "removed. Use -rose:fortran for language selection and "
-                 "-rose:fortran_std=<f77|f90|f95|f2003|f2008|f2018> for "
-                 "dialect selection.\n";
-    ROSE_ABORT();
-  }
-
-  std::string fortranStandardOption;
-  if (CommandlineProcessing::isOptionWithParameter(
-          argv, "-rose:", "(fortran_std)", fortranStandardOption, true) ==
-      true) {
-    std::string value =
-        Rose::StringUtility::convertToLowerCase(fortranStandardOption);
-    if (value == "f77" || value == "fortran77") {
-      set_F77_only();
-    } else if (value == "f90" || value == "fortran90") {
-      set_F90_only();
-    } else if (value == "f95" || value == "fortran95") {
-      set_F95_only();
-    } else if (value == "f2003" || value == "f03" || value == "fortran2003") {
-      set_F2003_only();
-    } else if (value == "f2008" || value == "f08" || value == "fortran2008") {
-      set_F2008_only();
-    } else if (value == "f2018" || value == "f18" || value == "fortran2018") {
-      set_F2018_only();
-    } else {
-      std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] "
-                   "error: Unknown Fortran standard '"
-                << fortranStandardOption
-                << "'. Use f77, f90, f95, f2003, f2008, or f2018.\n";
-      ROSE_ABORT();
-    }
-  }
-
-  if (CommandlineProcessing::isOption(argv, "-rose:", "(CoArrayFortran)",
-                                      true) == true) {
-    set_CoArrayFortran_only(true);
-
-    // Set this as also being F2003 code since Co-Array Fortran is an extension
-    // of Fortran 2003
-    set_F2003_only();
-  }
+  // START parsing standard specifications for C/C++ (ROSE-1529)
 
   // Parsing compiler-standard dialect specifications
 
   for (unsigned int i = 1; i < argv.size(); i++) {
-    if (argv[i] == "-std=fortran") {
-      std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] "
-                   "error: -std=fortran is no longer supported. Use "
-                   "-rose:fortran for language selection or "
-                   "-rose:fortran_std=<f77|f90|f95|f2003|f2008|f2018> "
-                   "for dialect selection.\n";
-      ROSE_ABORT();
-
-    } else if (argv[i] == "-std=c89") {
+    if (argv[i] == "-std=c89") {
       set_C89_only();
 
     } else if (argv[i] == "-std=gnu89") {
@@ -2331,18 +2171,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
 
     } else if (argv[i] == "-std=gnu++26" || argv[i] == "-std=gnu++2c") {
       set_Cxx26_gnu_only();
-
-    } else if (argv[i] == "-std=f2018") {
-      set_F2018_only();
-    } else if (argv[i].rfind("-std=f", 0) == 0 ||
-               argv[i].rfind("-std=F", 0) == 0) {
-      std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] "
-                   "error: Unsupported Fortran standard flag '"
-                << argv[i]
-                << "'. Flang accepts only -std=f2018. Use "
-                   "-rose:fortran_std=<f77|f90|f95|f2003|f2008|f2018> "
-                   "to select a Fortran dialect for ROSE.\n";
-      ROSE_ABORT();
     }
   }
 
@@ -2391,11 +2219,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
 
   switch (get_standard()) {
   case e_default_standard: {
-    if (get_Fortran_only() &&
-        get_sourceFileUsesFortranFileExtension() == false) {
-      printf("WARNING: Non Fortran source file name specified with explicit "
-             "-rose:fortran Fortran language option! \n");
-    }
     if (get_C_only() && get_sourceFileUsesCppFileExtension() == true) {
       if (explicitClangLanguage != ExplicitClangLanguage::C) {
         rejectDialectLanguageMismatch("C", "c");
@@ -2436,63 +2259,11 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
     }
     break; // NOP
   }
-  case e_f77_standard: {
-    if (get_sourceFileUsesFortran77FileExtension() == false) {
-      printf("WARNING: Non Fortran77 source file name specificed with explicit "
-             "-rose:fortran_std=f77 Fortran 77 dialect option! \n");
-    }
-    break;
-  }
-  case e_f90_standard: {
-    if (get_sourceFileUsesFortran90FileExtension() == false) {
-      printf("WARNING: Non Fortran90 source file name specificed with explicit "
-             "-rose:fortran_std=f90 Fortran 90 dialect option! \n");
-    }
-    break;
-  }
-  case e_f95_standard: {
-    if (get_sourceFileUsesFortran95FileExtension() == false) {
-      printf("WARNING: Non Fortran95 source file name specificed with explicit "
-             "-rose:fortran_std=f95 Fortran 95 dialect option! \n");
-    }
-    break;
-  }
-  case e_f03_standard: {
-    if (get_sourceFileUsesFortran2003FileExtension() == false &&
-        get_sourceFileUsesCoArrayFortranFileExtension() == false) {
-      printf(
-          "WARNING: Non Fortran2003 source file name specificed with "
-          "explicit -rose:fortran_std=f2003 Fortran 2003 dialect option! \n");
-    }
-    if (get_CoArrayFortran_only() == true &&
-        get_sourceFileUsesCoArrayFortranFileExtension() == false) {
-      printf("WARNING: Non Co-Array Fortran source file name specificed with "
-             "explicit -rose:CoArrayFortran language option! \n");
-    }
-    break;
-  }
-  case e_f08_standard: {
-    if (get_sourceFileUsesFortran2008FileExtension() == false) {
-      printf(
-          "WARNING: Non Fortran2008 source file name specificed with "
-          "explicit -rose:fortran_std=f2008 Fortran 2008 dialect option! \n");
-    }
-    break;
-  }
-  case e_f18_standard: {
-    break;
-  }
   }
 
-  if (get_standard() == e_default_standard) {
-    // Preserve the selected compiler driver's exact default for C and C++.
-    // Synthesizing a dialect here can make frontend and backend semantics
-    // diverge from the command line.  Fortran keeps the explicit REX default
-    // because its source form/dialect state is part of the Sage file model.
-    if (get_Fortran_only()) {
-      set_F2003_only();
-    }
-  }
+  // Preserve the selected compiler driver's exact default for C and C++.
+  // Synthesizing a dialect here can make frontend and backend semantics
+  // diverge from the command line.
 
   if (SgProject::get_verbose() >= 1) {
     switch (get_standard()) {
@@ -2558,30 +2329,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
       printf("C++26 mode ON \n");
       break;
     }
-    case e_f77_standard: {
-      printf("Fortran77 mode ON \n");
-      break;
-    }
-    case e_f90_standard: {
-      printf("Fortran90 mode ON \n");
-      break;
-    }
-    case e_f95_standard: {
-      printf("Fortran95 mode ON \n");
-      break;
-    }
-    case e_f03_standard: {
-      printf("Fortran2003 mode ON \n");
-      break;
-    }
-    case e_f08_standard: {
-      printf("Fortran2008 mode ON \n");
-      break;
-    }
-    case e_f18_standard: {
-      printf("Fortran2018 mode ON \n");
-      break;
-    }
     }
 
     if (is_gnu_standard()) {
@@ -2589,106 +2336,10 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
     }
   }
 
-  // END parsing standard specifications for C/C++/Fortran (ROSE-1529)
+  // END parsing standard specifications for C/C++ (ROSE-1529)
   ////////////////////////////////////////////////////////////////////////
 
-  // Fixed format v.s. free format option handling (ROSE defaults to fix or free
-  // format, depending on the file extension). F77 default is fixed format, F90
-  // and later default is free format. For Flang, use -ffixed-form/-ffree-form.
-  // Fixed form line length can be set with -ffixed-line-length=<n> (use 0 for
-  // no limit).
-
-  if (get_F77_only() == true) {
-    // Use the setting get_F77_only() == true as a default means to set this
-    // value
-    set_inputFormat(SgFile::e_fixed_form_output_format);
-    set_outputFormat(SgFile::e_fixed_form_output_format);
-    set_backendCompileFormat(SgFile::e_fixed_form_output_format);
-  } else {
-    // Use the setting get_F77_only() == true as a default means to set this
-    // value
-    set_inputFormat(SgFile::e_free_form_output_format);
-    set_outputFormat(SgFile::e_free_form_output_format);
-    set_backendCompileFormat(SgFile::e_free_form_output_format);
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-", "(ffixed-form|fixed|Mfixed|qfixed)", true) == true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Fortran fixed format mode explicitly set: ON \n");
-    set_inputFormat(SgFile::e_fixed_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Error, Non Fortran source file name specificed with explicit "
-             "fixed format code generation (unparser) option! \n");
-      ROSE_ABORT();
-    }
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-", "(ffree-form|free|Mfree|qfree)", true) == true) {
-    if (SgProject::get_verbose() >= 1) {
-      printf("Fortran free format mode explicitly set: ON \n");
-    }
-    set_inputFormat(SgFile::e_free_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Error, Non Fortran source file name specificed with explicit "
-             "free format code generation (unparser) option! \n");
-      ROSE_ABORT();
-    }
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-rose:", "(fixedOutput|fixedFormatOutput)", true) == true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Fortran fixed format output specified \n");
-    set_outputFormat(SgFile::e_fixed_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Warning, Non Fortran source file name specificed with code "
-             "generation option: free format! \n");
-      ROSE_ABORT();
-    }
-  }
-  if (CommandlineProcessing::isOption(
-          argv, "-rose:", "(freeOutput|freeFormatOutput)", true) == true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Fortran free format mode explicitly set: ON \n");
-    set_outputFormat(SgFile::e_free_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Warning, Non Fortran source file name specificed with code "
-             "generation option: fixed format! \n");
-      ROSE_ABORT();
-    }
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-rose:", "(compileFixed|backendCompileFixedFormat)", true) ==
-      true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Fortran fixed format output specified \n");
-    set_backendCompileFormat(SgFile::e_fixed_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Warning, Non Fortran source file name specificed with code "
-             "generation option: free format! \n");
-      ROSE_ABORT();
-    }
-  }
-
-  if (CommandlineProcessing::isOption(
-          argv, "-rose:", "(compileFree|backendCompileFreeFormat)", true) ==
-      true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Fortran free format mode explicitly set: ON \n");
-    set_backendCompileFormat(SgFile::e_free_form_output_format);
-    if (get_sourceFileUsesFortranFileExtension() == false) {
-      printf("Warning, Non Fortran source file name specificed with code "
-             "generation option: fixed format! \n");
-      ROSE_ABORT();
-    }
-  }
-
   // Liao 3/12/2020: handle options for OpenACC support
-  // Allows handling of OpenACC directives, enabling "!$" conditional
-  // compilation sentinels.
   set_openacc(false);
   string ompacc_macro = "-D_OPENACC=" + StringUtility::numberToString(3);
   ROSE_ASSERT(get_openacc() == false);
@@ -2741,13 +2392,7 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
     }
   }
 
-  // Liao 10/28/2008: I changed it to a more generic flag to indicate support
-  // for either Fortran or C/C++ DQ (8/19/2007): I have added the option here so
-  // that we can start to support OpenMP for Fortran. Allows handling of OpenMP
-  // "!$omp" directives in free form and "c$omp", *$omp and "!$omp" directives
-  // in fixed form, enables "!$" conditional compilation sentinels in free form
-  // and "c$", "*$" and "!$" sentinels in fixed form and when linking arranges
-  // for the OpenMP runtime library to be linked in. (Not implemented yet).
+  // Liao 10/28/2008: a generic flag to indicate OpenMP support.
   set_openmp(false);
   string ompmacro = "-D_OPENMP=" + StringUtility::numberToString(OMPVERSION);
   ROSE_ASSERT(get_openmp() == false);
@@ -2759,7 +2404,7 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
   ROSE_ASSERT(get_openmp_ast_only() == false);
   ROSE_ASSERT(get_openmp_lowering() == false);
 
-  // The command-line layer is the common C, C++, and Fortran ownership
+  // The command-line layer is the common C and C++ ownership
   // boundary for OpenMP runtime selection.  Validate joined driver options
   // before any language adapter can consume or normalize them.
   for (const string &argument : argv) {
@@ -3019,7 +2664,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
   //      e_default_output_language
   //      e_C_output_language
   //      e_Cxx_output_language
-  //      e_Fortran_output_language
   if (CommandlineProcessing::isOption(argv, "-rose:", "C_output_language",
                                       true) == true) {
     if (SgProject::get_verbose() >= 1)
@@ -3031,12 +2675,6 @@ void SgFile::processRoseCommandLineOptions(vector<string> &argv) {
     if (SgProject::get_verbose() >= 1)
       printf("Use the C++ language code generator (unparser) \n");
     set_outputLanguage(SgFile::e_Cxx_language);
-  }
-  if (CommandlineProcessing::isOption(argv, "-rose:", "Fortran_output_language",
-                                      true) == true) {
-    if (SgProject::get_verbose() >= 1)
-      printf("Use the Fortran language code generator (unparser) \n");
-    set_outputLanguage(SgFile::e_Fortran_language);
   }
 
   //
@@ -3338,8 +2976,6 @@ void SgFile::stripRoseCommandLineOptions(vector<string> &argv) {
   optionCount =
       sla(argv, "--rose:", "($)", "(openmp:analyzing|OpenMP:analyzing)", 1);
 
-  optionCount = sla(argv, "-rose:", "($)", "(cray_pointer_support)", 1);
-
   optionCount = sla(argv, "-rose:", "($)", "(unparse_tokens)", 1);
   optionCount = sla(argv, "-rose:simd:", "($)", "(intel-avx)", 1);
   optionCount = sla(argv, "-rose:simd:", "($)", "(arm-sve)", 1);
@@ -3351,24 +2987,8 @@ void SgFile::stripRoseCommandLineOptions(vector<string> &argv) {
 
   optionCount = sla(argv, "-rose:", "($)", "(unparse_template_ast)", 1);
   optionCount = sla(argv, "-rose:", "($)", "(exit_after_parser)", 1);
-  // DQ (8/11/2007): Support for Fortran and its different flavors
-  optionCount = sla(argv, "-rose:", "($)", "(fortran)", 1);
-  optionCount = sla(argv, "-rose:", "($)", "(CoArrayFortran)", 1);
-
-  // DQ (8/27/2007):Support for Fortran language output format
-
   optionCount =
-      sla(argv, "-rose:", "($)", "(fixedOutput|fixedFormatOutput)", 1);
-  optionCount = sla(argv, "-rose:", "($)", "(freeOutput|freeFormatOutput)", 1);
-
-  optionCount =
-      sla(argv, "-rose:", "($)", "(compileFixed|backendCompileFixedFormat)", 1);
-  optionCount =
-      sla(argv, "-rose:", "($)", "(compileFree|backendCompileFreeFormat)", 1);
-
-  optionCount =
-      sla(argv, "-rose:", "($)",
-          "(C_output_language|Cxx_output_language|Fortran_output_language)", 1);
+      sla(argv, "-rose:", "($)", "(C_output_language|Cxx_output_language)", 1);
 
   // DQ (5/19/2005): The output file name is constructed from the input source
   // name (as I recall) optionCount = sla(argv, "-rose:", "($)^", "(o|output)",
@@ -3497,19 +3117,6 @@ void SgFile::stripRoseCommandLineOptions(vector<string> &argv) {
   // performance evaluation).
   optionCount = sla(argv, "-rose:", "($)", "(skipAstConsistancyTests)", 1);
 
-  char *fortranStdOption = NULL;
-  optionCount =
-      sla(argv, "-rose:", "($)^", "(fortran_std)", fortranStdOption, 1);
-  for (size_t i = 0; i < argv.size();) {
-    const std::string &arg = argv[i];
-    if (arg.rfind("-rose:fortran_std=", 0) == 0 ||
-        arg.rfind("--rose:fortran_std=", 0) == 0) {
-      argv.erase(argv.begin() + i);
-      continue;
-    }
-    ++i;
-  }
-
   // Generic backend command stripping can also receive the exact supported
   // project option outside an SgFile transaction. Its arity is zero and a
   // duplicate remains malformed.
@@ -3600,51 +3207,6 @@ void SgFile::stripRoseCommandLineOptions(vector<string> &argv) {
            argv.size());
     for (size_t i = 0; i < argv.size(); i++)
       printf("     argv[%" PRIuPTR "] = %s \n", i, argv[i].c_str());
-  }
-}
-
-void SgFile::validateFortranCommandLineOptions(const vector<string> &argv) {
-  // Validate Fortran-specific options that the backend compiler must accept.
-  for (const auto &arg : argv) {
-    if (arg == "-fcray-pointer") {
-      std::cerr << "REX_BACKEND_INVARIANT[removed-cray-pointer-option]: "
-                   "-fcray-pointer must not reach the Flang backend; use "
-                   "-rose:cray_pointer_support explicitly\n";
-      ROSE_ABORT();
-    }
-    if (arg == "-fno-cray-pointer") {
-      std::cerr << "[FATAL] [ROSE] [backend] [Fortran] "
-                   "error: -fno-cray-pointer is not supported with Flang. "
-                   "Remove the flag or use standard Fortran pointers.\n";
-      ROSE_ABORT();
-    }
-    if (arg.rfind("-std=", 0) == 0 && arg != "-std=f2018") {
-      std::cerr << "[FATAL] [ROSE] [backend] [Fortran] "
-                   "error: Unsupported Fortran standard flag '"
-                << arg
-                << "'. Flang accepts only -std=f2018. Use "
-                   "-rose:fortran_std=<f77|f90|f95|f2003|f2008|f2018> "
-                   "for ROSE dialect selection.\n";
-      ROSE_ABORT();
-    } else if (arg == "-std") {
-      std::cerr << "[FATAL] [ROSE] [backend] [Fortran] "
-                   "error: -std requires an '=f2018' value for Flang. "
-                   "Use -std=f2018 or -rose:fortran_std.\n";
-      ROSE_ABORT();
-    } else if (arg == "-ffixed-line-length-none" ||
-               arg == "-ffree-line-length-none") {
-      std::cerr << "[FATAL] [ROSE] [backend] [Fortran] "
-                   "error: Unsupported line-length flag '"
-                << arg
-                << "'. Use -ffixed-line-length=0 for fixed form, or omit "
-                   "the flag for free form.\n";
-      ROSE_ABORT();
-    } else if (arg == "-fixed" || arg == "-free") {
-      std::cerr << "[FATAL] [ROSE] [backend] [Fortran] "
-                   "error: Unsupported format flag '"
-                << arg << "'. Use -ffixed-form or -ffree-form.\n";
-      ROSE_ABORT();
-    }
   }
 }
 
@@ -3804,7 +3366,7 @@ vector<string>
 SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
                                         const string &compilerName) {
   // This function assembles the commandline that will be passed to the backend
-  // (vendor) C/C++ or Fortran compiler (using the new generated source code
+  // (vendor) C/C++ compiler (using the new generated source code
   // from the ROSE unparser).
 
   ROSE_ASSERT(fileNameIndex == 0);
@@ -3860,9 +3422,6 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
       requireExactOwnedSource(originalCommandLineArgs, "original");
   std::vector<std::string> backendArgv = argv;
   SgFile::stripRoseCommandLineOptions(backendArgv);
-  if (get_Fortran_only() == true) {
-    SgFile::validateFortranCommandLineOptions(backendArgv);
-  }
   const std::string backendSourceInput =
       requireExactOwnedSource(backendArgv, "backend");
   if (backendSourceInput != ownedSourceInput) {
@@ -3946,26 +3505,6 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
     compilerNameString.assign(RexBackend::cxxCompilerCommand.begin(),
                               RexBackend::cxxCompilerCommand.end());
 
-    break;
-  }
-
-  case SgFile::e_Fortran_language: {
-    compilerNameString.assign(RexBackend::fortranCompilerCommand.begin(),
-                              RexBackend::fortranCompilerCommand.end());
-
-    if (get_backendCompileFormat() == e_fixed_form_output_format) {
-      // The fixed-form unparser emits source against the standard 72-column
-      // lexical boundary.  The backend must parse the same boundary: Flang's
-      // unlimited mode changes the meaning of a continued character literal
-      // when the first physical record ends at column 72.
-      compilerNameString.push_back("-ffixed-form");
-      compilerNameString.push_back("-ffixed-line-length=72");
-    } else if (get_backendCompileFormat() == e_free_form_output_format) {
-      // Explicit free-form compilation.
-      compilerNameString.push_back("-ffree-form");
-    } else {
-      // Rely on the output filename suffix and compiler defaults.
-    }
     break;
   }
 
@@ -4144,14 +3683,6 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
 #endif
     break;
   }
-  case e_f77_standard:
-  case e_f90_standard:
-  case e_f95_standard:
-  case e_f03_standard:
-  case e_f08_standard:
-  case e_f18_standard: {
-    break;
-  }
   default: {
     printf("Unhandled case in switch: get_standard() = %d = %s \n",
            get_standard(), display_standard(get_standard()).c_str());
@@ -4160,14 +3691,13 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
   }
 
 #if defined(BACKEND_CXX_IS_INTEL_COMPILER)
-  // DQ (3/16/2017): Only turn this on for C and C++ modes (not for Fortran (or
-  // anything else). DQ (3/15/2017): The intel compiler requires the use of the
+  // DQ (3/16/2017): Only turn this on for C and C++ modes. DQ (3/15/2017): The
+  // intel compiler requires the use of the
   // "-restrict" option to support the "restrict" keyword.
   if (get_C_only() == true || get_Cxx_only() == true) {
     compilerNameString.push_back("-restrict");
   } else {
-    // DQ (3/17/2017): It was a problem that C++11 was turned on for Fortran
-    // when using the Intel and Clang compilers (this code checks this).
+    // DQ (3/17/2017): Check that no C/C++ dialect is set for other inputs.
     ROSE_ASSERT(get_C11_only() == false);
     ROSE_ASSERT(get_C17_only() == false);
     ROSE_ASSERT(get_C23_only() == false);
@@ -4196,7 +3726,7 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
     }
   }
 
-  if (get_C_only() || get_Cxx_only() || get_Fortran_only()) {
+  if (get_C_only() || get_Cxx_only()) {
     // specify compilation only option (new style command line processing)
     if (CommandlineProcessing::isOption(backendArgv, "-", "c", false) == true) {
       set_compileOnly(true);
@@ -4220,7 +3750,7 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
       compilerNameString.push_back(ompmacro);
     }
 
-    if ((get_openmp() || get_openmp_lowering()) && !get_Fortran_only()) {
+    if (get_openmp() || get_openmp_lowering()) {
       const RosePathRoots roots = resolveRosePaths(nullptr);
       const string openmp_compat_include_dir =
           roots.compiler_header_root + "openmp-compat";
@@ -4616,7 +4146,7 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
              "= "
           << objectFileName << std::endl;
     }
-    if (get_C_only() || get_Cxx_only() || get_Fortran_only()) {
+    if (get_C_only() || get_Cxx_only()) {
       // DQ (7/14/2004): Suggested fix from Andreas, make the object file name
       // explicit
       if (objectNameSpecified == false) {
@@ -4651,7 +4181,7 @@ SgFile::buildCompilerCommandLineOptions(vector<string> &argv, int fileNameIndex,
     // final executable. We generate the final executable at the SgProject level
     // from object files of each source file
 
-    if (get_C_only() || get_Cxx_only() || get_Fortran_only()) {
+    if (get_C_only() || get_Cxx_only()) {
 
       // Liao 5/1/2015: support both single and multiple files like:
       // identityTranslator main.c introduce -c to compile this single file

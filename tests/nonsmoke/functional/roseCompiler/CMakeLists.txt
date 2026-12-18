@@ -41,10 +41,3 @@ if(ENABLE-C)
     "${CMAKE_CURRENT_SOURCE_DIR}/rex_driver_compile_run.cpp"
     "REX C++ driver smoke")
 endif()
-
-if(ENABLE-FORTRAN)
-  rex_add_rose_compiler_smoke_test(
-    fortran
-    "${CMAKE_CURRENT_SOURCE_DIR}/rex_driver_compile_run.f90"
-    "REX Fortran driver smoke")
-endif()

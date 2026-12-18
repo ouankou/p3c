@@ -6,7 +6,6 @@
 #include "OpenACCParser.h"
 #include "accAstConstruction.h"
 
-#include "FortranSourceContext.h"
 #include "astJson/sageAstJson.h"
 #include "astPostProcessing.h"
 #include "openMPConstantInteger.h"
@@ -42,14 +41,6 @@ omp_exprparser_add_context_variable_symbol(SgVariableSymbol *symbol);
 extern void omp_exprparser_begin_openacc_cxx_semantic_bindings(
     const OpenACCCxxExactSemanticBindings::ExpressionBindings *bindings);
 extern void omp_exprparser_end_openacc_cxx_semantic_bindings();
-extern void omp_exprparser_begin_fortran_exact_semantic_bindings(
-    const std::vector<OmpFortranExactSemanticBindings::Binding> *bindings,
-    const std::vector<OmpExactSubexpressionType> *subexpressions,
-    SgType *default_integer_type);
-extern void omp_exprparser_end_fortran_exact_semantic_bindings();
-extern void omp_exprparser_begin_fortran_typed_scope_semantics(
-    SgScopeStatement *scope, SgType *default_integer_type);
-extern void omp_exprparser_end_fortran_typed_scope_semantics();
 extern void omp_exprparser_require_clean_state();
 
 struct NormalizedDeclareMapperData {
@@ -78,7 +69,6 @@ struct OmpClauseParseCache {
   bool directive_owns_source_expression_spelling = false;
   std::vector<std::shared_ptr<OmpParsedExpression>> owned_nodes;
   std::vector<const OmpParsedExpression *> directive_expression_nodes;
-  std::vector<std::string> threadprivate_source_expression_texts;
   const OmpParsedExpression *declare_mapper_type_node = nullptr;
   const OmpParsedExpression *declare_mapper_variable_node = nullptr;
   SgDeclarationScope *directive_local_scope = nullptr;
@@ -141,16 +131,6 @@ private:
   std::size_t semantic_variant_ordinal_;
 };
 
-struct FortranExactSemanticConsumptionState {
-  SgPragmaDeclaration *pragma = nullptr;
-  const OmpFortranExactSemanticBindings *bindings = nullptr;
-  std::vector<bool> binding_consumed;
-  std::vector<bool> expression_consumed;
-  std::size_t source_cursor = 0;
-  std::vector<OmpFortranExactSemanticBindings::Binding> active_bindings;
-  bool expression_active = false;
-};
-
 struct CxxOpenACCExactSemanticConsumptionState {
   SgPragmaDeclaration *pragma = nullptr;
   const OpenACCCxxExactSemanticBindings *bindings = nullptr;
@@ -159,69 +139,6 @@ struct CxxOpenACCExactSemanticConsumptionState {
 };
 
 namespace OmpSupport {
-
-static void stripFortranDirectiveSentinel(std::string &text);
-static bool startsWithKeywordBoundaryCaseInsensitive(const std::string &text,
-                                                     const char *keyword);
-
-void requireFortranDirectiveSemanticProducer(
-    SgPragmaDeclaration *pragma,
-    OmpFortranExactSemanticBindings::Producer producer, const char *operation,
-    SgPragmaDeclaration::fortran_directive_family_enum expected_family) {
-  const auto family = pragma != nullptr
-                          ? pragma->get_fortran_directive_family()
-                          : SgPragmaDeclaration::e_fortran_directive_none;
-  const char *keyword = nullptr;
-  switch (family) {
-  case SgPragmaDeclaration::e_fortran_directive_openmp:
-    keyword = "omp";
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_ompx:
-    keyword = "ompx";
-    break;
-  case SgPragmaDeclaration::e_fortran_directive_openacc:
-    keyword = "acc";
-    break;
-  default:
-    break;
-  }
-  std::string selected = pragma != nullptr && pragma->get_pragma() != nullptr
-                             ? pragma->get_pragma()->get_pragma()
-                             : std::string{};
-  stripFortranDirectiveSentinel(selected);
-  if (operation == nullptr || keyword == nullptr ||
-      (expected_family != SgPragmaDeclaration::e_fortran_directive_none &&
-       family != expected_family) ||
-      !startsWithKeywordBoundaryCaseInsensitive(selected, keyword)) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-semantic-producer-family]: "
-              << (operation != nullptr ? operation : "<null>")
-              << " has no coherent typed Fortran family and selected pragma "
-                 "identity\n";
-    ROSE_ABORT();
-  }
-  if (family == SgPragmaDeclaration::e_fortran_directive_openmp ||
-      family == SgPragmaDeclaration::e_fortran_directive_ompx) {
-    if (producer !=
-        OmpFortranExactSemanticBindings::Producer::rex_typed_scope) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-openmp-producer]: "
-                << operation
-                << " rejects flang_parse_tree OpenMP semantic records; OpenMP "
-                   "requires "
-                   "the REX rex_typed_scope producer\n";
-      ROSE_ABORT();
-    }
-    if (family == SgPragmaDeclaration::e_fortran_directive_ompx) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-semantic-producer-family]: "
-                << operation << " attaches semantic records to opaque OMPX\n";
-      ROSE_ABORT();
-    }
-  } else if (producer !=
-             OmpFortranExactSemanticBindings::Producer::flang_parse_tree) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-producer]: "
-              << operation << " requires the Flang OpenACC semantic producer\n";
-    ROSE_ABORT();
-  }
-}
 
 namespace {
 std::atomic<OpenMPConversionSession *> activeOpenMPConversionSession{nullptr};
@@ -237,10 +154,6 @@ struct PendingOpenMPProducerRecords {
       SgPragmaDeclaration *,
       PendingOpenMPProducerRecord<OpenACCCxxExactSemanticBindings>>
       openacc_cxx_semantic_bindings;
-  std::unordered_map<
-      SgPragmaDeclaration *,
-      PendingOpenMPProducerRecord<OmpFortranExactSemanticBindings>>
-      fortran_exact_semantic_bindings;
 };
 
 PendingOpenMPProducerRecords &pendingOpenMPProducerRecords() {
@@ -304,11 +217,6 @@ void transferOpenMPProducerRecordsForSource(
                    "file before OpenMP conversion\n";
       ROSE_ABORT();
     }
-    if constexpr (std::is_same_v<Record, OmpFortranExactSemanticBindings>) {
-      requireFortranDirectiveSemanticProducer(
-          record->first, record->second.record.producer(),
-          "semantic-handoff consumption transfer");
-    }
     auto current = record++;
     if (!owned.emplace(current->first, std::move(current->second.record))
              .second) {
@@ -327,11 +235,6 @@ struct OpenMPConversionSession::Impl {
       function_directive_targets;
   std::unordered_map<SgPragmaDeclaration *, OpenACCCxxExactSemanticBindings>
       openacc_cxx_semantic_bindings;
-  std::unordered_map<SgPragmaDeclaration *, OmpFortranExactSemanticBindings>
-      fortran_exact_semantic_bindings;
-  std::map<SgPragmaDeclaration *, OpenMPDirective *> fortran_paired_pragmas;
-  std::map<SgPragmaDeclaration *, SgPragmaDeclaration *>
-      fortran_explicit_end_pragmas;
   std::map<SgPragmaDeclaration *, SgPragmaDeclaration *>
       cxx_explicit_end_pragmas;
   std::unordered_map<OpenMPDirective *, OmpClauseParseCache> clause_nodes;
@@ -344,8 +247,6 @@ struct OpenMPConversionSession::Impl {
   std::vector<SgNode *> expression_variables;
   std::optional<CxxOpenACCExactSemanticConsumptionState>
       openacc_cxx_semantic_consumption;
-  std::optional<FortranExactSemanticConsumptionState>
-      openacc_fortran_semantic_consumption;
   std::thread::id owner_thread = std::this_thread::get_id();
 };
 
@@ -406,10 +307,6 @@ OpenMPConversionSession::OpenMPConversionSession(SgSourceFile *source_file)
                                          impl_->openacc_cxx_semantic_bindings,
                                          source_file,
                                          "C/C++-exact-semantic-binding");
-  transferOpenMPProducerRecordsForSource(
-      pending.fortran_exact_semantic_bindings,
-      impl_->fortran_exact_semantic_bindings, source_file,
-      "Fortran-exact-semantic-binding");
 }
 
 OpenMPConversionSession::~OpenMPConversionSession() {
@@ -420,18 +317,14 @@ OpenMPConversionSession::~OpenMPConversionSession() {
     ROSE_ABORT();
   }
   omp_exprparser_require_clean_state();
-  if (!impl_->fortran_paired_pragmas.empty() ||
-      !impl_->function_directive_targets.empty() ||
+  if (!impl_->function_directive_targets.empty() ||
       !impl_->openacc_cxx_semantic_bindings.empty() ||
-      !impl_->fortran_exact_semantic_bindings.empty() ||
-      !impl_->fortran_explicit_end_pragmas.empty() ||
       !impl_->cxx_explicit_end_pragmas.empty() ||
       !impl_->clause_nodes.empty() ||
       !impl_->merged_end_clause_sources.empty() ||
       !impl_->directive_owners.empty() || !impl_->pragmas.empty() ||
       !impl_->directives.empty() || !impl_->expression_variables.empty() ||
-      impl_->openacc_cxx_semantic_consumption.has_value() ||
-      impl_->openacc_fortran_semantic_consumption.has_value()) {
+      impl_->openacc_cxx_semantic_consumption.has_value()) {
     std::cerr << "REX_OMP_AST_INVARIANT[conversion-session]: OpenMP "
                  "conversion session ended with unreleased parser state\n";
     ROSE_ABORT();
@@ -475,38 +368,6 @@ void registerOpenACCCxxExactSemanticBindings(
   }
 }
 
-void registerOpenMPFortranExactSemanticBindings(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OmpFortranExactSemanticBindings bindings) {
-  requireOpenMPProducerRegistrationSource(source_file, pragma,
-                                          "Fortran-exact-semantic-binding");
-  requireFortranDirectiveSemanticProducer(pragma, bindings.producer(),
-                                          "direct registration");
-  if (bindings.directiveSource().empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "Fortran binding record has no directive source\n";
-    ROSE_ABORT();
-  }
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
-  if (activeOpenMPConversionSession.load(std::memory_order_acquire) !=
-      nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "producer attempted to publish during OpenMP conversion\n";
-    ROSE_ABORT();
-  }
-  if (!pending.fortran_exact_semantic_bindings
-           .emplace(
-               pragma,
-               PendingOpenMPProducerRecord<OmpFortranExactSemanticBindings>{
-                   source_file, std::move(bindings)})
-           .second) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "pragma has duplicate Fortran exact semantic bindings\n";
-    ROSE_ABORT();
-  }
-}
-
 OpenMPProducerSemanticRecords
 snapshotOpenMPProducerSemanticRecords(SgPragmaDeclaration *pragma) {
   static_cast<void>(
@@ -524,19 +385,6 @@ snapshotOpenMPProducerSemanticRecords(SgPragmaDeclaration *pragma) {
       ROSE_ABORT();
     }
     result.openacc_cxx_semantic_bindings.emplace(found->second.record);
-  }
-  if (auto found = pending.fortran_exact_semantic_bindings.find(pragma);
-      found != pending.fortran_exact_semantic_bindings.end()) {
-    if (found->second.source_file !=
-        requireOpenMPProducerRecordSource(pragma,
-                                          "Fortran-exact-semantic-binding")) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-snapshot]: "
-                   "Fortran binding source ownership changed\n";
-      ROSE_ABORT();
-    }
-    requireFortranDirectiveSemanticProducer(
-        pragma, found->second.record.producer(), "semantic-record snapshot");
-    result.fortran_exact_semantic_bindings.emplace(found->second.record);
   }
   if (!result.empty() && activeOpenMPConversionSession.load(
                              std::memory_order_acquire) != nullptr) {
@@ -558,17 +406,6 @@ void registerOpenMPProducerSemanticRecords(
                  "serialized producer record set is empty\n";
     ROSE_ABORT();
   }
-  if (records.fortran_exact_semantic_bindings.has_value() &&
-      records.fortran_exact_semantic_bindings->directiveSource().empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "serialized Fortran binding record has no directive source\n";
-    ROSE_ABORT();
-  }
-  if (records.fortran_exact_semantic_bindings.has_value()) {
-    requireFortranDirectiveSemanticProducer(
-        pragma, records.fortran_exact_semantic_bindings->producer(),
-        "restored record registration");
-  }
 
   PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
   std::lock_guard<std::mutex> guard(pending.mutex);
@@ -579,10 +416,8 @@ void registerOpenMPProducerSemanticRecords(
                  "conversion\n";
     ROSE_ABORT();
   }
-  if ((records.openacc_cxx_semantic_bindings.has_value() &&
-       pending.openacc_cxx_semantic_bindings.count(pragma) != 0) ||
-      (records.fortran_exact_semantic_bindings.has_value() &&
-       pending.fortran_exact_semantic_bindings.count(pragma) != 0)) {
+  if (records.openacc_cxx_semantic_bindings.has_value() &&
+      pending.openacc_cxx_semantic_bindings.count(pragma) != 0) {
     std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
                  "serialized pragma duplicates an invocation-owned producer "
                  "record\n";
@@ -593,12 +428,6 @@ void registerOpenMPProducerSemanticRecords(
         pragma,
         PendingOpenMPProducerRecord<OpenACCCxxExactSemanticBindings>{
             source_file, std::move(*records.openacc_cxx_semantic_bindings)});
-  }
-  if (records.fortran_exact_semantic_bindings.has_value()) {
-    pending.fortran_exact_semantic_bindings.emplace(
-        pragma,
-        PendingOpenMPProducerRecord<OmpFortranExactSemanticBindings>{
-            source_file, std::move(*records.fortran_exact_semantic_bindings)});
   }
 }
 
@@ -615,11 +444,8 @@ void discardOpenMPProducerSemanticRecords(SgSourceFile *source_file) {
       return record.second.source_file == source_file;
     });
   };
-  const bool has_records =
-      has_records_for_source(pending.openacc_cxx_semantic_bindings,
-                             "C/C++-exact-semantic-binding") ||
-      has_records_for_source(pending.fortran_exact_semantic_bindings,
-                             "Fortran-exact-semantic-binding");
+  const bool has_records = has_records_for_source(
+      pending.openacc_cxx_semantic_bindings, "C/C++-exact-semantic-binding");
   if (has_records && activeOpenMPConversionSession.load(
                          std::memory_order_acquire) != nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-discard]: "
@@ -644,8 +470,6 @@ void discardOpenMPProducerSemanticRecords(SgSourceFile *source_file) {
   };
   discard_for_source(pending.openacc_cxx_semantic_bindings,
                      "C/C++-exact-semantic-binding");
-  discard_for_source(pending.fortran_exact_semantic_bindings,
-                     "Fortran-exact-semantic-binding");
 }
 
 std::vector<SgNode *> &openMPExpressionVariables() {
@@ -689,16 +513,6 @@ const std::string &getOpenMPMergedEndClauseSource(const OpenMPClause *clause) {
   return found->second;
 }
 
-static std::map<SgPragmaDeclaration *, OpenMPDirective *> &
-openMPFortranPairedPragmas() {
-  return openMPConversionState().fortran_paired_pragmas;
-}
-
-static std::map<SgPragmaDeclaration *, SgPragmaDeclaration *> &
-openMPFortranExplicitEndPragmas() {
-  return openMPConversionState().fortran_explicit_end_pragmas;
-}
-
 static std::map<SgPragmaDeclaration *, SgPragmaDeclaration *> &
 openMPCxxExplicitEndPragmas() {
   return openMPConversionState().cxx_explicit_end_pragmas;
@@ -733,12 +547,6 @@ static std::unordered_map<SgPragmaDeclaration *,
                           OpenACCCxxExactSemanticBindings> &
 openACCCxxExactSemanticBindings() {
   return openMPConversionState().openacc_cxx_semantic_bindings;
-}
-
-static std::unordered_map<SgPragmaDeclaration *,
-                          OmpFortranExactSemanticBindings> &
-openMPFortranExactSemanticBindings() {
-  return openMPConversionState().fortran_exact_semantic_bindings;
 }
 
 } // namespace OmpSupport
@@ -782,7 +590,6 @@ struct OmpExprParseContext {
   SgPragmaDeclaration *pragma_declaration = nullptr;
   OpenMPDirective *directive = nullptr;
   bool capture_source_text_only = false;
-  FortranExactSemanticConsumptionState fortran_semantics;
   SgDeclarationScope *directive_local_scope = nullptr;
   SgType *declare_mapper_type = nullptr;
   SgType *pending_iterator_type = nullptr;
@@ -837,8 +644,6 @@ ensureOpenMPDirectiveLocalScope(OmpExprParseContext *context) {
                  "scope construction failed\n";
     ROSE_ABORT();
   }
-  context->directive_local_scope->setCaseInsensitive(
-      semantic_scope->isCaseInsensitive());
   SageBuilder::attachSemanticDeclarationScope(semantic_scope,
                                               context->directive_local_scope);
   return context->directive_local_scope;
@@ -888,10 +693,9 @@ publishOpenMPDirectiveLocalVariable(OmpExprParseContext *context,
 ompparser::ParseOptions makeOpenMPParseOptions(
     OpenMPBaseLang baseLanguage,
     const ompparser::HostLanguageHooks *hostHooks = nullptr) {
-  if (baseLanguage != Lang_C && baseLanguage != Lang_Cplusplus &&
-      baseLanguage != Lang_Fortran) {
+  if (baseLanguage != Lang_C && baseLanguage != Lang_Cplusplus) {
     std::cerr << "REX_OMP_AST_INVARIANT[parse-options]: OpenMP parse requires "
-                 "an exact C, C++, or Fortran base language\n";
+                 "an exact C or C++ base language\n";
     ROSE_ABORT();
   }
   ompparser::ParseOptions options;
@@ -903,8 +707,6 @@ ompparser::ParseOptions makeOpenMPParseOptions(
     options.language = ompparser::BaseLanguage::CXX;
     break;
   case Lang_Fortran:
-    options.language = ompparser::BaseLanguage::Fortran;
-    break;
   case Lang_unknown:
     ROSE_ABORT();
   }
@@ -931,10 +733,122 @@ parseOpenMPDirectiveOrAbort(const std::string &text,
   return std::move(result.directive);
 }
 
-void mergeEndClausesToBeginDirective(OpenMPDirective *begin_decl,
-                                     OpenMPDirective *end_decl,
-                                     OpenMPDirective *end_wrapper,
-                                     const std::string &end_source_text);
+static void mergeEndClausesToBeginDirective(
+    OpenMPDirective *begin_decl, OpenMPDirective *end_decl,
+    OpenMPDirective *end_wrapper, const std::string &end_source_text) {
+  ROSE_ASSERT(begin_decl != NULL);
+  ROSE_ASSERT(end_decl != NULL);
+
+  // Make sure they match
+  OpenMPDirectiveKind begin_type = begin_decl->getKind();
+  OpenMPDirectiveKind end_type = end_decl->getKind();
+  ROSE_ASSERT(begin_type == end_type);
+
+  const auto &begin_all_clauses = begin_decl->getAllClauses();
+  auto first_clause = [](OpenMPDirective *directive,
+                         OpenMPClauseKind kind) -> OpenMPClause * {
+    if (directive == nullptr) {
+      return nullptr;
+    }
+    const std::vector<OpenMPClause *> *clauses = directive->findClauses(kind);
+    if (clauses == nullptr || clauses->empty()) {
+      return nullptr;
+    }
+    return (*clauses)[0];
+  };
+
+  // merge end directive's clause to the begin directive.
+  // Merge possible nowait clause
+  switch (end_type) {
+  case OMPD_sections:
+  case OMPD_single: {
+    OpenMPClause *end_nowait_clause = first_clause(end_decl, OMPC_nowait);
+    if (end_nowait_clause == nullptr) {
+      end_nowait_clause = first_clause(end_wrapper, OMPC_nowait);
+    }
+    if (end_nowait_clause == nullptr) {
+      break;
+    }
+    if (end_source_text.empty()) {
+      std::cerr
+          << "REX_OMP_AST_INVARIANT[end-clause-provenance]: merged nowait "
+             "clause has no end-directive source text\n";
+      ROSE_ABORT();
+    }
+    if (begin_all_clauses.find(OMPC_nowait) != begin_all_clauses.end()) {
+      std::cerr << "REX_OMP_AST_INVARIANT[end-clause-provenance]: duplicate "
+                   "nowait clause across begin and end directives\n";
+      ROSE_ABORT();
+    }
+    OpenMPClause *merged_nowait = begin_decl->addOpenMPClause(OMPC_nowait);
+    ROSE_ASSERT(merged_nowait != nullptr);
+    OmpSupport::markOpenMPMergedEndClause(merged_nowait, end_source_text);
+    const std::vector<OpenMPExpressionItem> &expressions =
+        end_nowait_clause->getExpressionItems();
+    for (const OpenMPExpressionItem &expression : expressions) {
+      if (expression.fragment.spelling.empty()) {
+        std::cerr
+            << "REX_OMP_AST_INVARIANT[end-clause-provenance]: merged nowait "
+               "contains an empty expression\n";
+        ROSE_ABORT();
+      }
+      merged_nowait->addLangExpr(
+          expression.fragment.spelling.c_str(), expression.separator,
+          static_cast<int>(expression.fragment.range.begin.line),
+          static_cast<int>(expression.fragment.range.begin.column),
+          expression.parse_mode);
+    }
+    break;
+  }
+  default:
+    break; // there should be no clause for other cases
+  }
+  // Merge possible copyrpivate (list) from end single
+  if (end_type == OMPD_single) {
+    OpenMPClause *end_copyprivate_clause =
+        first_clause(end_decl, OMPC_copyprivate);
+    if (end_copyprivate_clause == nullptr) {
+      end_copyprivate_clause = first_clause(end_wrapper, OMPC_copyprivate);
+    }
+    if (end_copyprivate_clause != nullptr) {
+      if (end_source_text.empty()) {
+        std::cerr << "REX_OMP_AST_INVARIANT[end-clause-provenance]: merged "
+                     "copyprivate clause has no end-directive source text\n";
+        ROSE_ABORT();
+      }
+      auto iter = begin_all_clauses.find(OMPC_copyprivate);
+      if (iter != begin_all_clauses.end()) {
+        std::cerr << "REX_OMP_AST_INVARIANT[end-clause-provenance]: duplicate "
+                     "copyprivate clause across begin and end directives\n";
+        ROSE_ABORT();
+      }
+      OpenMPClause *begin_copyprivate_clause =
+          begin_decl->addOpenMPClause(OMPC_copyprivate);
+      ROSE_ASSERT(begin_copyprivate_clause != nullptr);
+      OmpSupport::markOpenMPMergedEndClause(begin_copyprivate_clause,
+                                            end_source_text);
+      const std::vector<OpenMPExpressionItem> &expressions =
+          end_copyprivate_clause->getExpressionItems();
+      if (expressions.empty()) {
+        std::cerr << "REX_OMP_AST_INVARIANT[end-clause-provenance]: merged "
+                     "copyprivate clause has no variables\n";
+        ROSE_ABORT();
+      }
+      for (const OpenMPExpressionItem &expression : expressions) {
+        if (expression.fragment.spelling.empty()) {
+          std::cerr << "REX_OMP_AST_INVARIANT[end-clause-provenance]: merged "
+                       "copyprivate contains an empty variable\n";
+          ROSE_ABORT();
+        }
+        begin_copyprivate_clause->addLangExpr(
+            expression.fragment.spelling.c_str(), expression.separator,
+            static_cast<int>(expression.fragment.range.begin.line),
+            static_cast<int>(expression.fragment.range.begin.column),
+            expression.parse_mode);
+      }
+    }
+  }
+}
 
 SgOmpFailClause *
 convertFailClause(SgStatement *directive,
@@ -1026,63 +940,15 @@ public:
         });
   }
 
-  void markEndConsumed(SgPragmaDeclaration *pragma) {
-    const openacc::Directive *directive = find(pragma);
-    if (directive == nullptr ||
-        directive->kind() != openacc::DirectiveKind::End) {
-      std::cerr << "REX_ACC_AST_INVARIANT[paired-end]: cannot consume a "
-                   "non-end OpenACC pragma\n";
-      ROSE_ABORT();
-    }
-    if (!consumedEnds_.insert(pragma).second) {
-      std::cerr << "REX_ACC_AST_INVARIANT[paired-end]: OpenACC end marker was "
-                   "consumed more than once\n";
-      ROSE_ABORT();
-    }
-    OmpSupport::consumeOpenACCFortranExactSemanticEnd(pragma);
-  }
-
-  void requireAllEndsConsumed() const {
-    for (const Entry &entry : entries_) {
-      if (entry.directive.kind() == openacc::DirectiveKind::End &&
-          consumedEnds_.find(entry.pragma) == consumedEnds_.end()) {
-        std::cerr << "REX_ACC_AST_INVARIANT[paired-end]: unmatched Fortran "
-                     "OpenACC end marker\n";
-        ROSE_ABORT();
-      }
-    }
-  }
-
 private:
   SgSourceFile *sourceFile_;
   std::vector<Entry> entries_;
   std::unordered_map<SgPragmaDeclaration *, std::size_t> indices_;
-  std::unordered_set<SgPragmaDeclaration *> consumedEnds_;
 };
 
 openacc::ParseOptions getOpenACCParseOptions(SgSourceFile *sourceFile) {
   if (sourceFile == nullptr) {
     std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: null source file\n";
-    ROSE_ABORT();
-  }
-
-  const bool isFortran =
-      sourceFile->get_Fortran_only() || sourceFile->get_F77_only() ||
-      sourceFile->get_F90_only() || sourceFile->get_F95_only() ||
-      sourceFile->get_F2003_only();
-  if (isFortran) {
-    switch (sourceFile->get_inputFormat()) {
-    case SgFile::e_fixed_form_output_format:
-      return {openacc::Language::Fortran, openacc::InputForm::FortranFixed};
-    case SgFile::e_free_form_output_format:
-      return {openacc::Language::Fortran, openacc::InputForm::FortranFree};
-    case SgFile::e_unknown_output_format:
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: Fortran OpenACC "
-                   "source has no exact fixed/free input format\n";
-      ROSE_ABORT();
-    }
-    std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: invalid Fortran "
-                 "input-format value\n";
     ROSE_ABORT();
   }
 
@@ -1752,167 +1618,6 @@ SgType *resolveDeclareMapperType(SgPragmaDeclaration *directive,
   return resolved_type;
 }
 
-std::string requireFortranDirectiveText(SgPragmaDeclaration *pragma,
-                                        const std::string &text,
-                                        const char *description) {
-  if (pragma == nullptr || description == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: null directive "
-                 "text request\n";
-    ROSE_ABORT();
-  }
-  if (trimWhitespaceCopy(text).empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: source pragma "
-                 "has no exact "
-              << description << "\n";
-    ROSE_ABORT();
-  }
-  return text;
-}
-
-std::string fortranDirectiveFamilyName(
-    SgPragmaDeclaration::fortran_directive_family_enum family) {
-  switch (family) {
-  case SgPragmaDeclaration::e_fortran_directive_openmp:
-    return "omp";
-  case SgPragmaDeclaration::e_fortran_directive_ompx:
-    return "ompx";
-  case SgPragmaDeclaration::e_fortran_directive_openacc:
-    return "acc";
-  case SgPragmaDeclaration::e_fortran_directive_cuda:
-    return "cuf";
-  case SgPragmaDeclaration::e_fortran_directive_none:
-  case SgPragmaDeclaration::e_fortran_directive_compiler:
-    break;
-  }
-  std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: invalid typed "
-               "directive family\n";
-  ROSE_ABORT();
-}
-
-struct FortranDirectiveGroupView {
-  std::string id;
-  std::string family;
-  SgPragmaDeclaration *primary = nullptr;
-  std::vector<SgPragmaDeclaration *> members;
-  std::string logical_text;
-  std::string cooked_text;
-};
-
-void requireFortranDirectiveMemberSourceSpan(SgPragmaDeclaration *pragma);
-
-std::vector<FortranDirectiveGroupView>
-collectFortranDirectiveGroups(SgSourceFile *source_file,
-                              const std::string &requested_family) {
-  if (source_file == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: null source "
-                 "file\n";
-    ROSE_ABORT();
-  }
-
-  std::vector<FortranDirectiveGroupView> groups;
-  std::unordered_map<std::string, size_t> group_positions;
-  for (SgNode *node :
-       NodeQuery::querySubTree(source_file, V_SgPragmaDeclaration)) {
-    SgPragmaDeclaration *pragma = isSgPragmaDeclaration(node);
-    ROSE_ASSERT(pragma != nullptr);
-    if (getEnclosingSourceFile(pragma) != source_file) {
-      continue;
-    }
-    const SgPragmaDeclaration::fortran_directive_family_enum family_kind =
-        pragma->get_fortran_directive_family();
-    if (family_kind == SgPragmaDeclaration::e_fortran_directive_none ||
-        family_kind == SgPragmaDeclaration::e_fortran_directive_compiler) {
-      continue;
-    }
-    const std::string family = fortranDirectiveFamilyName(family_kind);
-    const bool requested = requested_family.empty() ||
-                           family == requested_family ||
-                           (requested_family == "omp" && family == "ompx");
-    if (!requested) {
-      continue;
-    }
-    requireFortranDirectiveMemberSourceSpan(pragma);
-    const std::string &group_id = pragma->get_fortran_directive_group_id();
-    const size_t member_count = pragma->get_fortran_directive_member_count();
-    const size_t member_index = pragma->get_fortran_directive_member_index();
-    if (group_id.empty() || member_count == 0 || member_index >= member_count) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: invalid "
-                   "directive group ownership\n";
-      ROSE_ABORT();
-    }
-
-    auto [position, inserted] =
-        group_positions.emplace(group_id, groups.size());
-    if (inserted) {
-      groups.push_back(FortranDirectiveGroupView{
-          group_id, family, nullptr,
-          std::vector<SgPragmaDeclaration *>(member_count, nullptr), "", ""});
-    }
-    FortranDirectiveGroupView &group = groups[position->second];
-    if (group.family != family || group.members.size() != member_count ||
-        group.members[member_index] != nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: inconsistent "
-                   "or duplicate directive group member\n";
-      ROSE_ABORT();
-    }
-    group.members[member_index] = pragma;
-    requireFortranDirectiveText(
-        pragma, pragma->get_fortran_directive_raw_text(), "raw physical text");
-
-    if (pragma->get_fortran_directive_primary()) {
-      if (member_index != 0 || group.primary != nullptr) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: directive "
-                     "group has an invalid or duplicate primary\n";
-        ROSE_ABORT();
-      }
-      group.primary = pragma;
-      group.logical_text = requireFortranDirectiveText(
-          pragma, pragma->get_fortran_directive_logical_text(),
-          "logical source spelling");
-      group.cooked_text = requireFortranDirectiveText(
-          pragma, pragma->get_fortran_directive_semantic_text(),
-          "producer-cooked semantic text");
-    } else if (!pragma->get_fortran_directive_logical_text().empty() ||
-               !pragma->get_fortran_directive_semantic_text().empty()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: nonprimary "
-                   "directive member owns primary semantic text\n";
-      ROSE_ABORT();
-    }
-  }
-
-  for (const FortranDirectiveGroupView &group : groups) {
-    if (group.primary == nullptr || group.logical_text.empty() ||
-        group.cooked_text.empty() ||
-        std::find(group.members.begin(), group.members.end(), nullptr) !=
-            group.members.end()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: incomplete "
-                   "directive group\n";
-      ROSE_ABORT();
-    }
-  }
-  return groups;
-}
-
-void removeFortranDirectiveContinuationPragmas(
-    SgSourceFile *source_file, const std::string &requested_family,
-    bool autoRelocatePreprocessingInfo) {
-  // Parsing retains the complete physical directive group. Only AST
-  // construction consumes its continuation statements: parse-only output
-  // must still own every line required by the primary pragma's spelling.
-  const std::vector<FortranDirectiveGroupView> groups =
-      collectFortranDirectiveGroups(source_file, requested_family);
-  for (const FortranDirectiveGroupView &group : groups) {
-    // Opaque extensions remain generic source groups after construction;
-    // their physical continuation members are never consumed as OpenMP IR.
-    if (group.family == "ompx") {
-      continue;
-    }
-    for (size_t index = 1; index < group.members.size(); ++index) {
-      removeStatement(group.members[index], autoRelocatePreprocessingInfo);
-    }
-  }
-}
-
 std::string getCxxOpenMPDirectiveSourceText(SgPragmaDeclaration *pragma) {
   if (pragma == nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[source-text]: null C/C++ pragma\n";
@@ -1960,54 +1665,16 @@ static int comparePhysicalDirectiveSourceLocations(const Sg_File_Info *lhs,
 
 class DirectiveSourceOrdering {
 public:
-  explicit DirectiveSourceOrdering(SgNode *context)
-      : fortran_{isFortranSource(context)} {}
+  explicit DirectiveSourceOrdering(SgNode *context) {
+    requireSourceContext(context);
+  }
 
   int compare(const Sg_File_Info *lhs, const Sg_File_Info *rhs) const {
-    if (!fortran_) {
-      return comparePhysicalDirectiveSourceLocations(lhs, rhs);
-    }
-    requireFortranPoint(lhs);
-    requireFortranPoint(rhs);
-    const unsigned int left = lhs->get_source_sequence_number();
-    const unsigned int right = rhs->get_source_sequence_number();
-    if (left != right) {
-      return left < right ? -1 : 1;
-    }
-    if (!samePhysicalPoint(lhs, rhs)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-location-identity]: "
-                   "one Fortran source ordinal names different exact physical "
-                   "points\n";
-      ROSE_ABORT();
-    }
-    return 0;
-  }
-
-  bool samePoint(const Sg_File_Info *lhs, const Sg_File_Info *rhs) const {
-    return compare(lhs, rhs) == 0 && (!fortran_ || samePhysicalPoint(lhs, rhs));
-  }
-
-  void requireWrittenSpan(const Sg_File_Info *start,
-                          const Sg_File_Info *end) const {
-    if (fortran_) {
-      requireFortranPoint(start);
-      requireFortranPoint(end);
-    }
-    if (!hasUsableSourceLocation(start) || !hasUsableSourceLocation(end) ||
-        start->get_physical_file_id() != end->get_physical_file_id() ||
-        (fortran_ && start->get_physical_file_occurrence_id() !=
-                         end->get_physical_file_occurrence_id()) ||
-        comparePhysicalDirectiveSourceLocations(start, end) > 0 ||
-        compare(start, end) > 0) {
-      std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-source-span]: written "
-                   "directive member has no coherent physical occurrence and "
-                   "ordered source span\n";
-      ROSE_ABORT();
-    }
+    return comparePhysicalDirectiveSourceLocations(lhs, rhs);
   }
 
 private:
-  static bool isFortranSource(SgNode *context) {
+  static void requireSourceContext(SgNode *context) {
     SgSourceFile *source =
         context != nullptr ? getEnclosingSourceFile(context) : nullptr;
     if (source == nullptr) {
@@ -2015,39 +1682,8 @@ private:
                    "directive ordering has no attached source-file owner\n";
       ROSE_ABORT();
     }
-    return source->get_Fortran_only() || source->get_F77_only() ||
-           source->get_F90_only() || source->get_F95_only() ||
-           source->get_F2003_only();
   }
-
-  static void requireFortranPoint(const Sg_File_Info *point) {
-    if (!hasUsableSourceLocation(point) ||
-        point->get_source_sequence_number() == 0 ||
-        point->get_physical_file_occurrence_id() == 0) {
-      std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-source-order]: "
-                   "Fortran source point requires exact physical, lexical "
-                   "order, and file-occurrence identities\n";
-      ROSE_ABORT();
-    }
-  }
-
-  static bool samePhysicalPoint(const Sg_File_Info *lhs,
-                                const Sg_File_Info *rhs) {
-    return lhs->get_physical_file_id() == rhs->get_physical_file_id() &&
-           lhs->get_physical_file_occurrence_id() ==
-               rhs->get_physical_file_occurrence_id() &&
-           lhs->get_physical_line() == rhs->get_physical_line() &&
-           lhs->get_col() == rhs->get_col();
-  }
-
-  const bool fortran_;
 };
-
-void requireFortranDirectiveMemberSourceSpan(SgPragmaDeclaration *pragma) {
-  const DirectiveSourceOrdering ordering{pragma};
-  ordering.requireWrittenSpan(pragma->get_startOfConstruct(),
-                              pragma->get_endOfConstruct());
-}
 
 static void attachDirectivePreprocessingInfoInSourceOrder(
     SgLocatedNode *destination, PreprocessingInfo *info,
@@ -2088,48 +1724,6 @@ static void attachDirectivePreprocessingInfoInSourceOrder(
   }
 }
 
-static void moveEmptyPairedDirectivePreprocessingInfo(
-    SgPragmaDeclaration *begin, SgPragmaDeclaration *end, SgBasicBlock *body,
-    const DirectiveSourceOrdering &ordering) {
-  ROSE_ASSERT(begin != nullptr && end != nullptr && body != nullptr);
-  const Sg_File_Info *begin_start = begin->get_startOfConstruct();
-  const Sg_File_Info *end_start = end->get_startOfConstruct();
-  for (SgPragmaDeclaration *owner : {begin, end}) {
-    const auto *attached = owner->get_attachedPreprocessingInfoPtr();
-    if (attached == nullptr) {
-      continue;
-    }
-    const AttachedPreprocessingInfoType records = *attached;
-    for (PreprocessingInfo *info : records) {
-      if (info == nullptr || !hasUsableSourceLocation(info->get_file_info())) {
-        std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-owner]: empty paired "
-                     "directive owns a record without an exact location\n";
-        ROSE_ABORT();
-      }
-      const int after_begin =
-          ordering.compare(begin_start, info->get_file_info());
-      const int before_end = ordering.compare(info->get_file_info(), end_start);
-      if (after_begin < 0 && before_end < 0) {
-        // This includes the BEGIN line's trailing comment. The transparent
-        // empty body emits these source records between the generated pair.
-        owner->detachPreprocessingInfo(info);
-        attachDirectivePreprocessingInfoInSourceOrder(
-            body, info, PreprocessingInfo::inside, ordering);
-      } else if (owner == end || before_end >= 0) {
-        // END will be removed. Its closing-line and following records belong
-        // after the complete paired construct, whose surviving source owner
-        // is BEGIN until conversion publishes the corresponding directive.
-        owner->detachPreprocessingInfo(info);
-        attachDirectivePreprocessingInfoInSourceOrder(
-            begin, info,
-            before_end >= 0 ? PreprocessingInfo::after
-                            : PreprocessingInfo::before,
-            ordering);
-      }
-    }
-  }
-}
-
 static void
 moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
                                              SgStatement *converted_statement) {
@@ -2162,7 +1756,6 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
                  "directive has no exact source end\n";
     ROSE_ABORT();
   }
-  const Sg_File_Info *empty_body_boundary = nullptr;
   while (hasUsableSourceLocation(body->get_startOfConstruct()) &&
          ordering.compare(pragma_end, body->get_startOfConstruct()) >= 0) {
     SgOmpBodyStatement *nested = isSgOmpBodyStatement(body);
@@ -2173,31 +1766,17 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
       continue;
     }
 
-    // A paired Fortran construct with multiple statements owns a generated
-    // basic block whose source span is the complete BEGIN/END construct.  That
+    // A paired construct with multiple statements owns a generated basic
+    // block whose source span is the complete BEGIN/END construct.  That
     // wrapper deliberately begins at the directive, so the first statement is
     // the exact boundary for preprocessing records written after BEGIN.  Do
     // not mistake the structural wrapper's source span for its body boundary.
     if (SgBasicBlock *block = isSgBasicBlock(body)) {
       const SgStatementPtrList &statements = block->get_statements();
       if (statements.empty()) {
-        const auto closing = openMPFortranExplicitEndPragmas().find(pragma);
-        SgPragmaDeclaration *end =
-            closing != openMPFortranExplicitEndPragmas().end() ? closing->second
-                                                               : nullptr;
-        if (end == nullptr ||
-            !hasUsableSourceLocation(block->get_startOfConstruct()) ||
-            !hasUsableSourceLocation(block->get_endOfConstruct()) ||
-            !ordering.samePoint(block->get_startOfConstruct(),
-                                pragma->get_startOfConstruct()) ||
-            !ordering.samePoint(block->get_endOfConstruct(),
-                                end->get_endOfConstruct())) {
-          std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: empty "
-                       "structured body has no exact matched directive span\n";
-          ROSE_ABORT();
-        }
-        empty_body_boundary = end->get_startOfConstruct();
-        break;
+        std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: empty "
+                     "structured body has no exact matched directive span\n";
+        ROSE_ABORT();
       }
       SgStatement *first = statements.empty() ? nullptr : statements.front();
       if (first == nullptr || first->get_parent() != block ||
@@ -2212,9 +1791,7 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
     }
     break;
   }
-  const Sg_File_Info *body_start = empty_body_boundary != nullptr
-                                       ? empty_body_boundary
-                                       : body->get_startOfConstruct();
+  const Sg_File_Info *body_start = body->get_startOfConstruct();
   if (!hasUsableSourceLocation(body_start) ||
       ordering.compare(pragma_end, body_start) >= 0) {
     std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: structured "
@@ -2250,14 +1827,6 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
     attachDirectivePreprocessingInfoInSourceOrder(
         body, info, PreprocessingInfo::before, ordering);
   }
-}
-
-static const Sg_File_Info *
-getPreferredLocatedNodeStartInfo(const SgLocatedNode *located) {
-  if (located == nullptr) {
-    return nullptr;
-  }
-  return located->get_startOfConstruct();
 }
 
 void initializeGeneratedOpenMPStatement(SgStatement *statement) {
@@ -2418,9 +1987,6 @@ static void appendFlattenedOmpVarExprNodes(SgOmpVariablesClause *clause,
   }
 
   SgExpression *expr = consumeOmpVarExprFromNode(node);
-  if (SgFortranCommonBlockRefExp *common = isSgFortranCommonBlockRefExp(expr)) {
-    SageInterface::validateFortranCommonBlockRef(common);
-  }
   SgExprListExp *variables = clause->get_variables();
   if (variables == nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[variable-list-owner]: OpenMP "
@@ -2612,13 +2178,12 @@ SgExpression *buildOpenMPSyntaxTokenExpression(const std::string &text,
   const bool single_quoted =
       token.size() >= 2 && token.front() == '\'' && token.back() == '\'';
   if (double_quoted || single_quoted) {
-    if (base_lang != Lang_C && base_lang != Lang_Cplusplus &&
-        base_lang != Lang_Fortran) {
+    if (base_lang != Lang_C && base_lang != Lang_Cplusplus) {
       std::cerr << "REX_OMP_AST_INVARIANT[syntax-token]: quoted token has no "
                    "exact source language\n";
       ROSE_ABORT();
     }
-    if (base_lang != Lang_Fortran && single_quoted) {
+    if (single_quoted) {
       std::cerr << "REX_OMP_AST_INVARIANT[syntax-token]: C/C++ OpenMP string "
                    "token uses a character-literal delimiter\n";
       ROSE_ABORT();
@@ -2631,242 +2196,15 @@ SgExpression *buildOpenMPSyntaxTokenExpression(const std::string &text,
   return buildOpenMPSourceExpression(token);
 }
 
-const OmpFortranExactSemanticBindings &
-requireOpenMPFortranSemanticRecord(SgPragmaDeclaration *pragma) {
-  const auto record = openMPFortranExactSemanticBindings().find(pragma);
-  if (record == openMPFortranExactSemanticBindings().end() ||
-      record->second.directiveSource().empty()) {
-    std::cerr
-        << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-binding]: pragma "
-           "has no invocation-owned REX typed-scope record\n";
-    ROSE_ABORT();
-  }
-  OmpSupport::requireFortranDirectiveSemanticProducer(
-      pragma, record->second.producer(), "OpenMP directive consumption",
-      SgPragmaDeclaration::e_fortran_directive_openmp);
-  return record->second;
-}
-
 void initializeOpenMPExactSemanticBindings(OmpExprParseContext *context) {
   ROSE_ASSERT(context != nullptr);
   ROSE_ASSERT(context->pragma_declaration != nullptr);
   ROSE_ASSERT(context->directive != nullptr);
   const OpenMPBaseLang base_language = context->directive->getBaseLang();
-  if (base_language == Lang_Fortran) {
-    const auto &record =
-        requireOpenMPFortranSemanticRecord(context->pragma_declaration);
-    context->fortran_semantics.pragma = context->pragma_declaration;
-    context->fortran_semantics.bindings = &record;
-    context->fortran_semantics.binding_consumed.assign(
-        context->fortran_semantics.bindings->bindings().size(), false);
-    context->fortran_semantics.expression_consumed.assign(
-        context->fortran_semantics.bindings->expressions().size(), false);
-    context->fortran_semantics.source_cursor = 0;
-    return;
-  }
   if (base_language != Lang_C && base_language != Lang_Cplusplus) {
     std::cerr << "REX_OMP_AST_INVARIANT[exact-semantic-binding]: directive "
-                 "has no exact C, C++, or Fortran language\n";
+                 "has no exact C or C++ language\n";
     ROSE_ABORT();
-  }
-}
-
-struct SelectedFortranExactSemanticExpression {
-  const std::vector<OmpFortranExactSemanticBindings::Binding> *identifiers;
-  const std::vector<OmpExactSubexpressionType> *subexpressions;
-};
-
-std::string
-canonicalFortranExpressionCallbackSpelling(const std::string &spelling) {
-  std::string canonical;
-  canonical.reserve(spelling.size());
-  char quote = '\0';
-  for (std::size_t index = 0; index < spelling.size(); ++index) {
-    const unsigned char character = static_cast<unsigned char>(spelling[index]);
-    if (quote != '\0') {
-      canonical.push_back(static_cast<char>(character));
-      if (character == static_cast<unsigned char>(quote)) {
-        if (index + 1 < spelling.size() && spelling[index + 1] == quote) {
-          canonical.push_back(spelling[++index]);
-        } else {
-          quote = '\0';
-        }
-      }
-      continue;
-    }
-    if (character == '\'' || character == '"') {
-      quote = static_cast<char>(character);
-      canonical.push_back(quote);
-    } else if (!std::isspace(character)) {
-      canonical.push_back(static_cast<char>(std::tolower(character)));
-    }
-  }
-  if (quote != '\0') {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-expression-callback]: "
-                 "expression callback has an unterminated character literal\n";
-    ROSE_ABORT();
-  }
-  return canonical;
-}
-
-SelectedFortranExactSemanticExpression
-selectFortranExactSemanticExpressionBindings(
-    FortranExactSemanticConsumptionState *state, const std::string &expression,
-    const char *consumer) {
-  if (state == nullptr || state->pragma == nullptr ||
-      state->bindings == nullptr || expression.empty() || consumer == nullptr ||
-      state->bindings->producer() !=
-          OmpFortranExactSemanticBindings::Producer::flang_parse_tree ||
-      state->binding_consumed.size() != state->bindings->bindings().size() ||
-      state->expression_consumed.size() !=
-          state->bindings->expressions().size()) {
-    std::cerr
-        << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-binding]: invalid "
-           "Fortran expression binding request\n";
-    ROSE_ABORT();
-  }
-  OmpSupport::requireFortranDirectiveSemanticProducer(
-      state->pragma, state->bindings->producer(),
-      "OpenACC expression consumption",
-      SgPragmaDeclaration::e_fortran_directive_openacc);
-
-  const auto &bindings = state->bindings->bindings();
-  const auto &expressions = state->bindings->expressions();
-  const std::string canonicalCallback =
-      canonicalFortranExpressionCallbackSpelling(expression);
-  std::size_t selectedExpressionIndex = std::string::npos;
-  for (std::size_t index = 0; index < expressions.size(); ++index) {
-    if (state->expression_consumed[index]) {
-      continue;
-    }
-    const auto &candidate = expressions[index];
-    if (candidate.sourceOffset() < state->source_cursor) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-expression-stale]: "
-                   "producer expression '"
-                << candidate.expression() << "' precedes the next " << consumer
-                << " expression callback\n";
-      ROSE_ABORT();
-    }
-    if (canonicalFortranExpressionCallbackSpelling(candidate.expression()) !=
-        canonicalCallback) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-expression-callback]: "
-                   "next producer expression '"
-                << candidate.expression() << "' does not match callback '"
-                << expression << "'\n";
-      ROSE_ABORT();
-    }
-    selectedExpressionIndex = index;
-    break;
-  }
-  if (selectedExpressionIndex == std::string::npos) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-expression-callback]: "
-                 "callback expression '"
-              << expression << "' has no unconsumed Flang producer record\n";
-    ROSE_ABORT();
-  }
-
-  const auto &selectedExpression = expressions[selectedExpressionIndex];
-  const std::size_t selected = selectedExpression.sourceOffset();
-  const std::size_t selectedEnd = selected + selectedExpression.sourceSize();
-  std::vector<std::size_t> selectedBindings;
-  for (std::size_t index = 0; index < bindings.size(); ++index) {
-    const auto &binding = bindings[index];
-    const std::size_t bindingEnd =
-        binding.sourceOffset() + binding.sourceSize();
-    const bool overlaps =
-        binding.sourceOffset() < selectedEnd && bindingEnd > selected;
-    const bool isContained =
-        binding.sourceOffset() >= selected && bindingEnd <= selectedEnd;
-    if (overlaps && !isContained) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                   "expression boundary splits identifier '"
-                << binding.spelling() << "'\n";
-      ROSE_ABORT();
-    }
-    if (isContained) {
-      if (state->binding_consumed[index]) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-duplicate]: "
-                     "identifier '"
-                  << binding.spelling() << "' was consumed more than once\n";
-        ROSE_ABORT();
-      }
-      selectedBindings.push_back(index);
-    }
-  }
-
-  for (std::size_t index = 0; index < bindings.size(); ++index) {
-    if (!state->binding_consumed[index] &&
-        bindings[index].sourceOffset() < selected) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-stale]: "
-                   "producer identifier '"
-                << bindings[index].spelling()
-                << "' was skipped before the next expression callback\n";
-      ROSE_ABORT();
-    }
-  }
-
-  state->active_bindings.clear();
-  state->active_bindings.reserve(selectedBindings.size());
-  for (std::size_t index : selectedBindings) {
-    state->binding_consumed[index] = true;
-    state->active_bindings.push_back(bindings[index]);
-  }
-  state->source_cursor = selectedEnd;
-  state->expression_consumed[selectedExpressionIndex] = true;
-  return {&state->active_bindings, &selectedExpression.subexpressions()};
-}
-
-void requireCompleteFortranExactSemanticConsumption(
-    const FortranExactSemanticConsumptionState *state, const char *consumer) {
-  if (state == nullptr || state->pragma == nullptr ||
-      state->bindings == nullptr || consumer == nullptr ||
-      state->expression_active ||
-      state->binding_consumed.size() != state->bindings->bindings().size() ||
-      state->expression_consumed.size() !=
-          state->bindings->expressions().size()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-binding]: "
-                 "invalid or incomplete Fortran semantic-consumption state\n";
-    ROSE_ABORT();
-  }
-  OmpSupport::requireFortranDirectiveSemanticProducer(
-      state->pragma, state->bindings->producer(),
-      "Fortran semantic consumption completion");
-  const auto &bindings = state->bindings->bindings();
-  for (std::size_t index = 0; index < bindings.size(); ++index) {
-    if (!state->binding_consumed[index]) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-stale]: "
-                   "producer identifier '"
-                << bindings[index].spelling() << "' was not consumed by the "
-                << consumer << " expression callback\n";
-      ROSE_ABORT();
-    }
-  }
-  const auto &expressions = state->bindings->expressions();
-  for (std::size_t index = 0; index < expressions.size(); ++index) {
-    if (!state->expression_consumed[index]) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-expression-stale]: "
-                   "Flang subexpression-type record '"
-                << expressions[index].expression()
-                << "' was not consumed by the " << consumer
-                << " expression callback\n";
-      ROSE_ABORT();
-    }
-  }
-}
-
-void finishOpenMPExactSemanticBindings(OmpExprParseContext *context) {
-  ROSE_ASSERT(context != nullptr);
-  ROSE_ASSERT(context->directive != nullptr);
-  if (context->directive->getBaseLang() == Lang_Fortran) {
-    if (context->fortran_semantics.bindings == nullptr) {
-      std::cerr
-          << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-binding]: parser "
-             "has no active REX typed-scope record\n";
-      ROSE_ABORT();
-    }
-    requireCompleteFortranExactSemanticConsumption(&context->fortran_semantics,
-                                                   "OpenMP");
-    return;
   }
 }
 
@@ -2920,26 +2258,6 @@ parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
     context->owned_nodes.push_back(parsed);
     return parsed;
   }
-
-  const bool is_fortran = context->directive->getBaseLang() == Lang_Fortran;
-  auto begin_exact = [&]() {
-    if (is_fortran) {
-      SgScopeStatement *scope = context->pragma_declaration->get_scope();
-      if (scope == nullptr ||
-          context->pragma_declaration->get_parent() != scope) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope]: "
-                     "REX-owned directive has no exact lexical Sage scope\n";
-        ROSE_ABORT();
-      }
-      omp_exprparser_begin_fortran_typed_scope_semantics(
-          scope, context->fortran_semantics.bindings->defaultIntegerType());
-    }
-  };
-  auto end_exact = [&]() {
-    if (is_fortran) {
-      omp_exprparser_end_fortran_typed_scope_semantics();
-    }
-  };
 
   if (parse_mode == OMP_EXPR_PARSE_openmp_declare_mapper_identifier) {
     const std::string name = trimWhitespaceCopy(parsed->text);
@@ -3008,24 +2326,9 @@ parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
       ROSE_ABORT();
     }
 
-    SgType *directiveLocalType = nullptr;
-    if (is_fortran) {
-      directiveLocalType =
-          context->pending_iterator_type != nullptr
-              ? context->pending_iterator_type
-              : context->fortran_semantics.bindings->defaultIntegerType();
-      if (directiveLocalType == nullptr ||
-          isSgTypeUnknown(directiveLocalType) != nullptr ||
-          isSgTypeDefault(directiveLocalType) != nullptr) {
-        std::cerr << "REX_OMP_AST_INVARIANT[iterator-name]: REX-owned "
-                     "Fortran iterator has no exact typed-scope type\n";
-        ROSE_ABORT();
-      }
-    } else {
-      directiveLocalType = context->pending_iterator_type != nullptr
-                               ? context->pending_iterator_type
-                               : SageBuilder::buildIntType();
-    }
+    SgType *directiveLocalType = context->pending_iterator_type != nullptr
+                                     ? context->pending_iterator_type
+                                     : SageBuilder::buildIntType();
     SgVariableSymbol *symbol = publishOpenMPDirectiveLocalVariable(
         context, name, directiveLocalType, "iterator");
     omp_exprparser_add_context_variable_symbol(symbol);
@@ -3036,28 +2339,22 @@ parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
     if (clauseExpressionIsOpenMPGrammarName(clause_kind)) {
       parsed->node = buildOpenMPNameExpression(parsed->text);
     } else {
-      begin_exact();
       parseAndStoreExpression(parsed->text, parsed.get(),
                               context->pragma_declaration, context->directive,
                               clause_kind);
-      end_exact();
       if (parse_mode == OMP_EXPR_PARSE_constant_integer) {
         requireOpenMPNonnegativeConstantInteger(isSgExpression(parsed->node),
                                                 parsed->text);
       }
     }
   } else if (parse_mode == OMP_EXPR_PARSE_variable_list) {
-    begin_exact();
     parseAndStoreVariableList(parsed->text, parsed.get(),
                               context->pragma_declaration, context->directive,
                               clause_kind);
-    end_exact();
   } else if (parse_mode == OMP_EXPR_PARSE_array_section) {
-    begin_exact();
     parseAndStoreArraySection(parsed->text, parsed.get(),
                               context->pragma_declaration, context->directive,
                               clause_kind);
-    end_exact();
   } else if (parse_mode == OMP_EXPR_PARSE_openmp_context_name) {
     const std::string token = trimWhitespaceCopy(parsed->text);
     const bool double_quoted =
@@ -3065,7 +2362,7 @@ parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
     const bool single_quoted =
         token.size() >= 2 && token.front() == '\'' && token.back() == '\'';
     if (double_quoted || single_quoted) {
-      if (context->directive->getBaseLang() != Lang_Fortran && single_quoted) {
+      if (single_quoted) {
         std::cerr << "REX_OMP_AST_INVARIANT[context-name]: C/C++ name-list "
                      "property uses a character-literal delimiter\n";
         ROSE_ABORT();
@@ -3208,16 +2505,7 @@ buildDeclareMapperLocalScope(SgPragmaDeclaration *pragma_declaration,
     }
     break;
   }
-  case Lang_Fortran: {
-    SgType *base_type = mapper_type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                               SgType::STRIP_TYPEDEF_TYPE);
-    if (isSgClassType(base_type) == nullptr) {
-      std::cerr << "REX_OMP_SEMANTIC[declare-mapper-type]: Fortran mapper "
-                   "type must be a non-parameterized derived type\n";
-      ROSE_ABORT();
-    }
-    break;
-  }
+  case Lang_Fortran:
   case Lang_unknown:
     std::cerr << "REX_OMP_AST_INVARIANT[declare-mapper-language]: mapper has "
                  "no exact base-language identity\n";
@@ -3232,7 +2520,6 @@ buildDeclareMapperLocalScope(SgPragmaDeclaration *pragma_declaration,
                  "no semantic scope\n";
     ROSE_ABORT();
   }
-  local_scope->setCaseInsensitive(directive_scope->isCaseInsensitive());
   // The mapper statement adopts this scope after the parser has consumed the
   // directive. Keep it detached during parsing so it never has to be removed
   // from a temporary owner. Exact external bindings are supplied separately
@@ -3264,33 +2551,6 @@ buildDeclareMapperLocalScope(SgPragmaDeclaration *pragma_declaration,
   return local_scope;
 }
 
-std::string normalizeOpenMPDirectiveForParser(const std::string &text,
-                                              OpenMPBaseLang base_lang) {
-  std::string normalized = text;
-  if (base_lang != Lang_Fortran) {
-    return normalized;
-  }
-
-  const std::string trimmed = trimWhitespaceCopy(normalized);
-  std::string lowered = trimmed;
-  std::transform(
-      lowered.begin(), lowered.end(), lowered.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  if (lowered.rfind("#pragma", 0) == 0) {
-    const std::string::size_type omp_pos = lowered.find("omp");
-    ROSE_ASSERT(omp_pos != std::string::npos);
-    return "!$" + trimmed.substr(omp_pos);
-  }
-  if (lowered.rfind("!$omp", 0) == 0 || lowered.rfind("c$omp", 0) == 0 ||
-      lowered.rfind("*$omp", 0) == 0) {
-    return trimmed;
-  }
-  if (lowered.rfind("omp", 0) == 0) {
-    return "!$" + trimmed;
-  }
-  return "!$omp " + trimmed;
-}
-
 } // namespace
 
 namespace OmpSupport {
@@ -3304,9 +2564,7 @@ void requireCxxOpenACCSemanticPragma(SgPragmaDeclaration *pragma,
   const bool isCxx = source != nullptr &&
                      (source->get_C_only() || source->get_Cxx_only() ||
                       source->get_Cuda_only() || source->get_OpenCL_only());
-  if (pragma == nullptr || operation == nullptr || !isCxx ||
-      pragma->get_fortran_directive_family() !=
-          SgPragmaDeclaration::e_fortran_directive_none) {
+  if (pragma == nullptr || operation == nullptr || !isCxx) {
     std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: "
               << (operation != nullptr ? operation : "<null>")
               << " has no exact C/C++ OpenACC pragma owner\n";
@@ -3314,24 +2572,6 @@ void requireCxxOpenACCSemanticPragma(SgPragmaDeclaration *pragma,
   }
 }
 
-void requireFortranOpenACCSemanticPragma(SgPragmaDeclaration *pragma,
-                                         const char *operation) {
-  SgSourceFile *source = pragma != nullptr
-                             ? SageInterface::getEnclosingSourceFile(pragma)
-                             : nullptr;
-  const bool isFortran =
-      source != nullptr && (source->get_Fortran_only() ||
-                            source->get_F77_only() || source->get_F90_only() ||
-                            source->get_F95_only() || source->get_F2003_only());
-  if (pragma == nullptr || operation == nullptr || !isFortran ||
-      pragma->get_fortran_directive_family() !=
-          SgPragmaDeclaration::e_fortran_directive_openacc) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-              << (operation != nullptr ? operation : "<null>")
-              << " has no exact Fortran OpenACC pragma owner\n";
-    ROSE_ABORT();
-  }
-}
 } // namespace
 
 void beginOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma) {
@@ -3410,115 +2650,6 @@ void finishOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma) {
   active.reset();
 }
 
-void beginOpenACCFortranExactSemanticConsumption(SgPragmaDeclaration *pragma) {
-  requireOpenMPConversionSession();
-  const auto record = openMPFortranExactSemanticBindings().find(pragma);
-  if (record != openMPFortranExactSemanticBindings().end()) {
-    // Validate the record's actual family before requiring this consumer's
-    // OpenACC owner. A prohibited OpenMP producer must not enter a shared
-    // semantic consumer even when the caller selected the wrong consumer.
-    requireFortranDirectiveSemanticProducer(pragma, record->second.producer(),
-                                            "Fortran directive consumption");
-  }
-  requireFortranOpenACCSemanticPragma(pragma, "begin directive");
-  auto &active = openMPConversionState().openacc_fortran_semantic_consumption;
-  if (active.has_value()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "nested OpenACC semantic-consumption transaction\n";
-    ROSE_ABORT();
-  }
-  if (record == openMPFortranExactSemanticBindings().end() ||
-      record->second.directiveSource().empty()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "OpenACC pragma has no invocation-owned Flang binding "
-                 "record\n";
-    ROSE_ABORT();
-  }
-  active.emplace();
-  active->pragma = pragma;
-  active->bindings = &record->second;
-  active->binding_consumed.assign(record->second.bindings().size(), false);
-  active->expression_consumed.assign(record->second.expressions().size(),
-                                     false);
-}
-
-void beginOpenACCFortranExactSemanticExpression(SgPragmaDeclaration *pragma,
-                                                const std::string &expression) {
-  requireFortranOpenACCSemanticPragma(pragma, "begin expression");
-  auto &active = openMPConversionState().openacc_fortran_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      active->expression_active) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "OpenACC expression has no unique active directive "
-                 "transaction\n";
-    ROSE_ABORT();
-  }
-  const SelectedFortranExactSemanticExpression selected =
-      selectFortranExactSemanticExpressionBindings(&*active, expression,
-                                                   "OpenACC");
-  omp_exprparser_begin_fortran_exact_semantic_bindings(
-      selected.identifiers, selected.subexpressions,
-      active->bindings->defaultIntegerType());
-  active->expression_active = true;
-}
-
-void endOpenACCFortranExactSemanticExpression(SgPragmaDeclaration *pragma) {
-  requireFortranOpenACCSemanticPragma(pragma, "end expression");
-  auto &active = openMPConversionState().openacc_fortran_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      !active->expression_active) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "OpenACC expression transaction is unbalanced\n";
-    ROSE_ABORT();
-  }
-  omp_exprparser_end_fortran_exact_semantic_bindings();
-  active->expression_active = false;
-}
-
-void consumeOpenACCFortranExactSemanticSyntax(SgPragmaDeclaration *pragma,
-                                              const std::string &spelling) {
-  requireFortranOpenACCSemanticPragma(pragma, "consume syntax");
-  auto &active = openMPConversionState().openacc_fortran_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      active->expression_active) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "OpenACC syntax has no unique active directive "
-                 "transaction\n";
-    ROSE_ABORT();
-  }
-  const SelectedFortranExactSemanticExpression selected =
-      selectFortranExactSemanticExpressionBindings(&*active, spelling,
-                                                   "OpenACC syntax");
-  if (selected.subexpressions == nullptr || !selected.subexpressions->empty()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "grammar-owned OpenACC name has semantic expression "
-                 "operations\n";
-    ROSE_ABORT();
-  }
-}
-
-void finishOpenACCFortranExactSemanticConsumption(SgPragmaDeclaration *pragma) {
-  requireFortranOpenACCSemanticPragma(pragma, "finish directive");
-  auto &active = openMPConversionState().openacc_fortran_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "OpenACC directive transaction is not active\n";
-    ROSE_ABORT();
-  }
-  requireCompleteFortranExactSemanticConsumption(&*active, "OpenACC");
-  active.reset();
-  if (openMPFortranExactSemanticBindings().erase(pragma) != 1) {
-    std::cerr << "REX_ACC_AST_INVARIANT[fortran-semantic-consumption]: "
-                 "completed OpenACC directive lost its producer record\n";
-    ROSE_ABORT();
-  }
-}
-
-void consumeOpenACCFortranExactSemanticEnd(SgPragmaDeclaration *pragma) {
-  beginOpenACCFortranExactSemanticConsumption(pragma);
-  finishOpenACCFortranExactSemanticConsumption(pragma);
-}
-
 } // namespace OmpSupport
 
 static SgDeclarationStatement *
@@ -3548,32 +2679,6 @@ bool isExactOpenMPValueSymbol(SgSymbol *symbol) {
          isSgTemplateFunctionSymbol(symbol) != nullptr ||
          isSgMemberFunctionSymbol(symbol) != nullptr ||
          isSgTemplateMemberFunctionSymbol(symbol) != nullptr;
-}
-
-std::string foldOpenMPFortranSpelling(std::string spelling) {
-  std::transform(
-      spelling.begin(), spelling.end(), spelling.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return spelling;
-}
-
-template <class Record>
-void requireOrderedDisjointOpenMPSourceRanges(
-    const std::vector<Record> &records, const char *record_kind) {
-  std::size_t previous_end = 0;
-  bool has_previous = false;
-  for (const Record &record : records) {
-    if (record.sourceSize() == 0 ||
-        (has_previous && record.sourceOffset() < previous_end)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                << record_kind
-                << " records contain an empty, duplicate, overlapping, or "
-                   "out-of-order source span\n";
-      ROSE_ABORT();
-    }
-    previous_end = record.sourceOffset() + record.sourceSize();
-    has_previous = true;
-  }
 }
 
 } // namespace
@@ -3648,146 +2753,6 @@ OpenACCCxxExactSemanticBindings::OpenACCCxxExactSemanticBindings(
     BindingSequence bindings)
     : bindings_(std::move(bindings)) {}
 
-OmpFortranExactSemanticBindings::Binding::Binding(
-    std::size_t source_offset, std::size_t source_size, std::string spelling,
-    std::string source_spelling, BindingKind kind, SgNode *semantic_node,
-    SgSymbol *symbol, SgType *directive_local_type)
-    : source_offset_(source_offset), source_size_(source_size),
-      spelling_(std::move(spelling)),
-      source_spelling_(std::move(source_spelling)), kind_(kind),
-      semantic_node_(semantic_node), symbol_(symbol),
-      directive_local_type_(directive_local_type) {
-  bool valid = source_size_ != 0 && !spelling_.empty() &&
-               !source_spelling_.empty() &&
-               foldOpenMPFortranSpelling(source_spelling_) ==
-                   foldOpenMPFortranSpelling(spelling_);
-  switch (kind_) {
-  case BindingKind::value:
-    valid = valid && semantic_node_ != nullptr && semantic_node_ == symbol_ &&
-            isExactOpenMPValueSymbol(symbol_) &&
-            foldOpenMPFortranSpelling(symbol_->get_name().getString()) ==
-                foldOpenMPFortranSpelling(spelling_) &&
-            directive_local_type_ == nullptr;
-    break;
-  case BindingKind::common_block:
-    valid = valid && isSgCommonBlockObject(semantic_node_) != nullptr &&
-            symbol_ == nullptr && directive_local_type_ == nullptr;
-    break;
-  case BindingKind::directive_local:
-  case BindingKind::directive_local_declaration:
-    valid = valid && semantic_node_ == nullptr && symbol_ == nullptr &&
-            directive_local_type_ != nullptr &&
-            isSgTypeUnknown(directive_local_type_) == nullptr &&
-            isSgTypeDefault(directive_local_type_) == nullptr;
-    break;
-  case BindingKind::syntax_name:
-    valid = valid && semantic_node_ == nullptr && symbol_ == nullptr &&
-            directive_local_type_ == nullptr;
-    break;
-  default:
-    valid = false;
-    break;
-  }
-  if (!valid) {
-    std::cerr
-        << "REX_OMP_AST_INVARIANT[fortran-exact-binding-construction]: "
-           "identifier binding has an invalid kind, source span, spelling, "
-           "or node/symbol identity\n";
-    ROSE_ABORT();
-  }
-}
-
-OmpFortranExactSemanticBindings::ExpressionTypes::ExpressionTypes(
-    std::size_t source_offset, std::size_t source_size, std::string expression,
-    std::vector<OmpExactSubexpressionType> subexpressions)
-    : source_offset_(source_offset), source_size_(source_size),
-      expression_(std::move(expression)),
-      subexpressions_(std::move(subexpressions)) {
-  if (source_size_ == 0 || expression_.empty() ||
-      expression_.size() != source_size_) {
-    std::cerr
-        << "REX_OMP_AST_INVARIANT[fortran-exact-expression-construction]: "
-           "expression record has an invalid source span or payload\n";
-    ROSE_ABORT();
-  }
-}
-
-OmpFortranExactSemanticBindings::OmpFortranExactSemanticBindings(
-    Producer producer, std::string directive_source,
-    SgType *default_integer_type, std::vector<Binding> bindings,
-    std::vector<ExpressionTypes> expressions)
-    : producer_(producer), directive_source_(std::move(directive_source)),
-      default_integer_type_(default_integer_type),
-      bindings_(std::move(bindings)), expressions_(std::move(expressions)) {
-  if (directive_source_.empty() || default_integer_type_ == nullptr ||
-      isSgTypeUnknown(default_integer_type_) != nullptr ||
-      isSgTypeDefault(default_integer_type_) != nullptr ||
-      (producer_ == Producer::rex_typed_scope &&
-       (!bindings_.empty() || !expressions_.empty())) ||
-      (producer_ != Producer::flang_parse_tree &&
-       producer_ != Producer::rex_typed_scope)) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-record-construction]: "
-                 "binding record has an invalid producer, directive source, "
-                 "default INTEGER type, or producer-owned payload\n";
-    ROSE_ABORT();
-  }
-  requireOrderedDisjointOpenMPSourceRanges(bindings_, "identifier");
-  requireOrderedDisjointOpenMPSourceRanges(expressions_, "expression");
-  for (const Binding &binding : bindings_) {
-    if (binding.sourceOffset() > directive_source_.size() ||
-        binding.sourceSize() >
-            directive_source_.size() - binding.sourceOffset() ||
-        directive_source_.compare(binding.sourceOffset(), binding.sourceSize(),
-                                  binding.spelling()) != 0) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                   "identifier span does not exactly name its directive "
-                   "source payload\n";
-      ROSE_ABORT();
-    }
-  }
-  for (const ExpressionTypes &expression : expressions_) {
-    if (expression.sourceOffset() > directive_source_.size() ||
-        expression.sourceSize() >
-            directive_source_.size() - expression.sourceOffset() ||
-        directive_source_.compare(expression.sourceOffset(),
-                                  expression.sourceSize(),
-                                  expression.expression()) != 0) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                   "expression span does not exactly match its directive "
-                   "source payload\n";
-      ROSE_ABORT();
-    }
-  }
-  for (const Binding &binding : bindings_) {
-    std::size_t containing_expressions = 0;
-    const std::size_t binding_end =
-        binding.sourceOffset() + binding.sourceSize();
-    for (const ExpressionTypes &expression : expressions_) {
-      const std::size_t expression_end =
-          expression.sourceOffset() + expression.sourceSize();
-      const bool overlaps = binding.sourceOffset() < expression_end &&
-                            binding_end > expression.sourceOffset();
-      const bool contained =
-          binding.sourceOffset() >= expression.sourceOffset() &&
-          binding_end <= expression_end;
-      if (overlaps && !contained) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                     "expression boundary splits an identifier span\n";
-        ROSE_ABORT();
-      }
-      containing_expressions += contained ? 1 : 0;
-    }
-    const std::size_t expectedContainingExpressions =
-        binding.kind() == BindingKind::directive_local_declaration ? 0 : 1;
-    if (containing_expressions != expectedContainingExpressions) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-range]: "
-                   "identifier span has the wrong typed expression "
-                   "ownership cardinality\n";
-      ROSE_ABORT();
-    }
-  }
-}
-
 namespace {
 
 static SgSymbol *
@@ -3832,7 +2797,7 @@ static ResolvedOmpFunctionDirectiveTarget *
 requireResolvedOmpFunctionDirectiveTarget(
     SgPragmaDeclaration *pragma_declaration,
     ResolvedOmpFunctionDirectiveTarget::Kind expected_kind,
-    const std::string &fortran_explicit_name, const char *contract) {
+    const char *contract) {
   if (pragma_declaration == nullptr || contract == nullptr ||
       pragma_declaration->get_scope() == nullptr ||
       pragma_declaration->get_parent() != pragma_declaration->get_scope()) {
@@ -3859,44 +2824,7 @@ requireResolvedOmpFunctionDirectiveTarget(
   SgScopeStatement *scope = pragma_declaration->get_scope();
   SgDeclarationStatement *target_declaration = nullptr;
   SgSymbol *target_symbol = nullptr;
-  const bool is_fortran = pragma_declaration->get_fortran_directive_family() ==
-                              SgPragmaDeclaration::e_fortran_directive_openmp ||
-                          pragma_declaration->get_fortran_directive_family() ==
-                              SgPragmaDeclaration::e_fortran_directive_ompx;
-  if (is_fortran) {
-    if (!fortran_explicit_name.empty()) {
-      std::string canonical_name = fortran_explicit_name;
-      std::transform(canonical_name.begin(), canonical_name.end(),
-                     canonical_name.begin(), [](unsigned char character) {
-                       return static_cast<char>(std::tolower(character));
-                     });
-      target_symbol = SageInterface::lookupSymbolInParentScopes(
-          SgName(canonical_name), scope);
-      if (auto *alias = isSgAliasSymbol(target_symbol))
-        target_symbol = alias->get_base();
-      target_declaration =
-          getOmpFunctionDirectiveSymbolDeclaration(target_symbol);
-    } else {
-      SgFunctionDeclaration *enclosing =
-          SageInterface::getEnclosingFunctionDeclaration(pragma_declaration,
-                                                         true);
-      if (enclosing != nullptr &&
-          enclosing->get_firstNondefiningDeclaration() != nullptr) {
-        enclosing = isSgFunctionDeclaration(
-            enclosing->get_firstNondefiningDeclaration());
-      }
-      target_declaration = enclosing;
-      target_symbol = enclosing != nullptr
-                          ? enclosing->get_symbol_from_symbol_table()
-                          : nullptr;
-    }
-  } else {
-    if (!fortran_explicit_name.empty()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[" << contract
-                << "]: C/C++ function directive unexpectedly supplied a "
-                   "Fortran explicit target\n";
-      ROSE_ABORT();
-    }
+  {
     bool found_pragma = false;
     for (SgNode *child : scope->get_traversalSuccessorContainer()) {
       if (child == pragma_declaration) {
@@ -4216,16 +3144,10 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
                  "nonempty directive text\n");
     ROSE_ABORT();
   }
-  if (directive->getBaseLang() == Lang_Fortran) {
-    // Even directives without host fragments consume their producer identity.
-    // Validate before the no-expression fast path can return.
-    static_cast<void>(requireOpenMPFortranSemanticRecord(pragma_declaration));
-  }
   parsed_cache.directive_owns_source_expression_spelling =
       pragma_declaration->get_cxx_top_level_macro_expansion();
 
-  const std::string parse_text = normalizeOpenMPDirectiveForParser(
-      directive_text, directive->getBaseLang());
+  const std::string &parse_text = directive_text;
 
   std::vector<OpenMPClause *> *original_clauses =
       directive->getClausesInOriginalOrder();
@@ -4302,22 +3224,21 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
 
   omp_exprparser_clear_context_variable_symbols();
   initializeOpenMPExactSemanticBindings(&context);
-  if ((directive->getKind() == OMPD_declare_simd ||
-       directive->getKind() == OMPD_declare_variant) &&
-      directive->getBaseLang() != Lang_Fortran) {
+  if (directive->getKind() == OMPD_declare_simd ||
+      directive->getKind() == OMPD_declare_variant) {
     SgNode *target_declaration = nullptr;
     if (directive->getKind() == OMPD_declare_simd) {
       target_declaration =
           requireResolvedOmpFunctionDirectiveTarget(
               pragma_declaration,
-              ResolvedOmpFunctionDirectiveTarget::Kind::declare_simd, {},
+              ResolvedOmpFunctionDirectiveTarget::Kind::declare_simd,
               "declare-simd-target")
               ->declaration();
     } else {
       target_declaration =
           requireResolvedOmpFunctionDirectiveTarget(
               pragma_declaration,
-              ResolvedOmpFunctionDirectiveTarget::Kind::declare_variant, {},
+              ResolvedOmpFunctionDirectiveTarget::Kind::declare_variant,
               "declare-variant-target")
               ->declaration();
     }
@@ -4370,7 +3291,6 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
     ROSE_ABORT();
   }
   parsed_cache.directive_local_scope = context.directive_local_scope;
-  finishOpenMPExactSemanticBindings(&context);
   omp_exprparser_clear_context_variable_symbols();
   ROSE_ASSERT(parsed_directive->getKind() == directive->getKind());
 
@@ -4954,16 +3874,8 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
     source_context.directive = directive;
     source_context.capture_source_text_only = true;
 
-    // The REX Fortran producer preserves raw and logical source separately
-    // from this parser-safe projection. Its grammar comes from selected
-    // preprocessing, while each independently owned host fragment retains
-    // exact source spelling. Raw grammar may itself be a macro invocation.
-    const std::string &source_expression_text =
-        directive->getBaseLang() == Lang_Fortran
-            ? context.fortran_semantics.bindings->directiveSource()
-            : *source_directive_text;
-    const std::string source_parse_text = normalizeOpenMPDirectiveForParser(
-        source_expression_text, directive->getBaseLang());
+    const std::string &source_expression_text = *source_directive_text;
+    const std::string &source_parse_text = source_expression_text;
     RexOpenMPHostLanguageHooks source_hooks(&source_context);
     ompparser::ParseOptions source_parse_options =
         makeOpenMPParseOptions(directive->getBaseLang(), &source_hooks);
@@ -4992,8 +3904,6 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
                  "directive has an invalid variable-list callback\n";
           ROSE_ABORT();
         }
-        parsed_cache.threadprivate_source_expression_texts.push_back(
-            parsed->text);
       }
     }
 
@@ -5578,34 +4488,16 @@ void attachOriginalOpenMPExpressionSpelling(
                    "literal has no exact directive language owner\n";
       ROSE_ABORT();
     }
-    char delimiter = '\0';
     switch (directive->getBaseLang()) {
     case Lang_C:
     case Lang_Cplusplus:
-      if (literal->get_stringDelimiter() != 0) {
-        std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: C/C++ OpenMP "
-                     "literal carries Fortran delimiter state\n";
-        ROSE_ABORT();
-      }
-      delimiter = '"';
-      break;
-    case Lang_Fortran:
-      delimiter = literal->get_stringDelimiter();
-      if (delimiter != '\'' && delimiter != '"') {
-        std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: Fortran OpenMP "
-                     "literal has no exact source delimiter\n";
-        ROSE_ABORT();
-      }
       break;
     default:
       std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: semantic OpenMP "
                    "literal has an invalid directive language\n";
       ROSE_ABORT();
     }
-    const std::string semantic_spelling =
-        delimiter == '"' && literal->get_stringDelimiter() == 0
-            ? literal->get_cxx_literal_spelling()
-            : delimiter + literal->get_byte_value() + delimiter;
+    const std::string semantic_spelling = literal->get_cxx_literal_spelling();
     if (source_expressions->size() == 1 &&
         trimWhitespaceCopy(source_expressions->front()) == semantic_spelling) {
       return;
@@ -5686,11 +4578,8 @@ void attachOriginalOpenMPVariableSpelling(
     semantic_expressions.insert(semantic_expressions.end(), expressions.begin(),
                                 expressions.end());
   }
-  const bool preserve_exact_fortran_spelling =
-      directive != nullptr && directive->getBaseLang() == Lang_Fortran;
-  if (!preserve_exact_fortran_spelling &&
-      canonicalOpenMPExpressionSequence(*source_expressions) ==
-          canonicalOpenMPExpressionSequence(semantic_expressions)) {
+  if (canonicalOpenMPExpressionSequence(*source_expressions) ==
+      canonicalOpenMPExpressionSequence(semantic_expressions)) {
     return;
   }
   if (source_expressions->empty() || semantic_expressions.empty() ||
@@ -6466,35 +5355,6 @@ bool ompListItemIdentitiesConflict(const OmpListItemIdentity &lhs,
   return true;
 }
 
-static void appendOpenMPCommonBlockMemberIdentities(
-    SgFortranCommonBlockRefExp *common,
-    std::vector<OmpListItemIdentity> &identities, const char *contract) {
-  if (common == nullptr || contract == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[copyprivate-data-environment]: "
-                 "null common-block identity input\n";
-    ROSE_ABORT();
-  }
-  SageInterface::validateFortranCommonBlockRef(common);
-  SgExprListExp *members =
-      common->get_common_block()->get_variable_reference_list();
-  if (members == nullptr || members->get_expressions().empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[" << contract
-              << "]: common block has no exact nonempty typed member list\n";
-    ROSE_ABORT();
-  }
-
-  for (SgExpression *member : members->get_expressions()) {
-    OmpListItemIdentity identity;
-    if (!buildOmpListItemIdentity(member, identity) ||
-        identity.root == nullptr || !identity.member_path.empty()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[" << contract
-                << "]: common-block member has no exact variable identity\n";
-      ROSE_ABORT();
-    }
-    identities.push_back(std::move(identity));
-  }
-}
-
 static std::vector<OmpListItemIdentity>
 requireOpenMPClauseListItemIdentities(SgOmpVariablesClause *clause,
                                       const char *contract) {
@@ -6506,11 +5366,6 @@ requireOpenMPClauseListItemIdentities(SgOmpVariablesClause *clause,
   }
   std::vector<OmpListItemIdentity> identities;
   for (SgExpression *expression : clause->get_variables()->get_expressions()) {
-    if (SgFortranCommonBlockRefExp *common =
-            isSgFortranCommonBlockRefExp(expression)) {
-      appendOpenMPCommonBlockMemberIdentities(common, identities, contract);
-      continue;
-    }
     OmpListItemIdentity identity;
     if (!buildOmpListItemIdentity(expression, identity) ||
         identity.root == nullptr) {
@@ -6634,7 +5489,6 @@ bool createsOpenMPTeam(SgNode *node) {
   case V_SgOmpTargetParallelLoopStatement:
   case V_SgOmpTargetTeamsStatement:
   case V_SgOmpTargetTeamsDistributeStatement:
-  case V_SgOmpTargetTeamsWorkdistributeStatement:
   case V_SgOmpTargetTeamsDistributeSimdStatement:
   case V_SgOmpTargetTeamsLoopStatement:
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
@@ -6660,9 +5514,7 @@ bool createsOpenMPTask(SgNode *node) {
 }
 
 class TaskDataEnvironmentConstruction {
-  SgSourceFile *source;
   std::set<SgInitializedName *> threadprivate;
-  std::set<SgInitializedName *> common;
 
   static SgOmpClauseBodyStatement *enclosingRegion(SgNode *node) {
     for (node = node->get_parent(); node != nullptr; node = node->get_parent())
@@ -6737,63 +5589,24 @@ class TaskDataEnvironmentConstruction {
     SgScopeStatement *scope = variable->get_scope();
     ASSERT_not_null(scope);
     return isSgGlobal(scope) || isSgNamespaceDefinitionStatement(scope) ||
-           isSgModuleStatement(scope) || common.count(variable) != 0 ||
            (declaration != nullptr && (SageInterface::isStatic(declaration) ||
-                                       SageInterface::isExtern(declaration) ||
-                                       declaration->get_declarationModifier()
-                                           .get_typeModifier()
-                                           .isSave()));
+                                       SageInterface::isExtern(declaration)));
   }
 
   bool predeterminedShared(SgInitializedName *variable) const {
     if (variable->get_is_predefined_identifier() ||
         isSgClassDefinition(variable->get_scope()))
       return true;
-    if (!sourceLanguageIsFortran(source))
-      return false;
-    if (SageInterface::isConstType(variable->get_type()))
-      return true;
-    if (isSgArrayType(variable->get_type()->stripTypedefsAndModifiers())) {
-      if (SgNode *syntax = variable->get_fortran_source_type())
-        return !NodeQuery::querySubTree(syntax, V_SgAsteriskShapeExp).empty();
-    }
     return false;
   }
 
   static bool loopIndexInRegion(SgInitializedName *variable,
                                 SgOmpClauseBodyStatement *region,
                                 SgStatement *body) {
-    if (sourceLanguageIsFortran(region)) {
-      if (!createsOpenMPTeam(region) && !createsOpenMPTask(region))
-        return false;
-      for (SgNode *node : NodeQuery::querySubTree(body, V_SgFortranDo)) {
-        if (SageInterface::getLoopIndexVariable(node) != variable)
-          continue;
-        bool nested_region = false;
-        for (SgNode *owner = node; owner != body && owner != nullptr;
-             owner = owner->get_parent()) {
-          if (createsOpenMPTeam(owner) || createsOpenMPTask(owner)) {
-            nested_region = true;
-            break;
-          }
-        }
-        if (!nested_region)
-          return true;
-      }
-      return false;
-    }
     if (isSgOmpForStatement(region) || isSgOmpSimdStatement(region) ||
         isSgOmpForSimdStatement(region))
       return SageInterface::getLoopIndexVariable(body) == variable;
     return false;
-  }
-
-  static bool sourceLanguageIsFortran(SgNode *node) {
-    SgSourceFile *file = SageInterface::getEnclosingSourceFile(node, true);
-    ASSERT_not_null(file);
-    return file->get_Fortran_only() || file->get_F77_only() ||
-           file->get_F90_only() || file->get_F95_only() ||
-           file->get_F2003_only();
   }
 
   omp_construct_enum attribute(SgInitializedName *variable,
@@ -6871,33 +5684,14 @@ class TaskDataEnvironmentConstruction {
   }
 
 public:
-  explicit TaskDataEnvironmentConstruction(SgSourceFile *file) : source(file) {
+  explicit TaskDataEnvironmentConstruction(SgSourceFile *file) {
     for (SgNode *node :
          NodeQuery::querySubTree(file, V_SgOmpThreadprivateStatement)) {
       auto *statement = isSgOmpThreadprivateStatement(node);
       for (SgExpression *expression : statement->get_variables()) {
-        std::vector<OmpListItemIdentity> identities;
-        if (auto *block = isSgFortranCommonBlockRefExp(expression)) {
-          appendOpenMPCommonBlockMemberIdentities(block, identities,
-                                                  "task-data-environment");
-        } else {
-          OmpListItemIdentity identity;
-          ROSE_ASSERT(buildOmpListItemIdentity(expression, identity));
-          identities.push_back(identity);
-        }
-        for (const auto &identity : identities)
-          threadprivate.insert(identity.root->get_declaration());
-      }
-    }
-    for (SgNode *node : NodeQuery::querySubTree(file, V_SgCommonBlockObject)) {
-      auto *block = isSgCommonBlockObject(node);
-      ASSERT_not_null(block->get_variable_reference_list());
-      for (SgExpression *expression :
-           block->get_variable_reference_list()->get_expressions()) {
-        auto *reference = isSgVarRefExp(expression);
-        ASSERT_not_null(reference);
-        ASSERT_not_null(reference->get_symbol());
-        common.insert(reference->get_symbol()->get_declaration());
+        OmpListItemIdentity identity;
+        ROSE_ASSERT(buildOmpListItemIdentity(expression, identity));
+        threadprivate.insert(identity.root->get_declaration());
       }
     }
   }
@@ -6974,12 +5768,6 @@ static void validateOpenMPCopyprivateDataEnvironment(SgSourceFile *sourceFile) {
         isSgOmpThreadprivateStatement(node);
     ROSE_ASSERT(statement != nullptr);
     for (SgExpression *expression : statement->get_variables()) {
-      if (SgFortranCommonBlockRefExp *common =
-              isSgFortranCommonBlockRefExp(expression)) {
-        appendOpenMPCommonBlockMemberIdentities(common, threadprivate_items,
-                                                "copyprivate-data-environment");
-        continue;
-      }
       OmpListItemIdentity identity;
       if (!buildOmpListItemIdentity(expression, identity) ||
           identity.root == nullptr) {
@@ -7153,7 +5941,6 @@ static void validateOpenMPCopyprivateDataEnvironment(SgSourceFile *sourceFile) {
 } // namespace
 
 // Liao 4/23/2011, special function to copy file info of the original SgPragma
-// or Fortran comments
 void copyStartFileInfo(SgNode *src, SgNode *dest) {
   ROSE_ASSERT(src && dest);
   // same src and dest, no copy is needed
@@ -7210,7 +5997,7 @@ void copyStartFileInfo(SgNode *src, SgNode *dest) {
 }
 
 // Liao 3/11/2013, special function to copy end file info of the original
-// SgPragma or Fortran comments (src) to OpenMP node (dest) If the OpenMP node
+// SgPragma (src) to OpenMP node (dest) If the OpenMP node
 // is a body statement, we have to use the body's end file info as the node's
 // end file info.
 void copyEndFileInfo(SgNode *src, SgNode *dest) {
@@ -7381,7 +6168,6 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
   std::unordered_set<OpenMPDirective *> observed_directives;
   std::unordered_set<SgPragmaDeclaration *> observed_pragmas;
   std::size_t expected_cxx_bindings = 0;
-  std::size_t expected_fortran_bindings = 0;
   for (const auto &entry : openMPDirectives()) {
     if (entry.first == nullptr || entry.second == nullptr ||
         !observed_directives.insert(entry.second).second ||
@@ -7391,22 +6177,9 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
       ROSE_ABORT();
     }
     const OpenMPBaseLang base_language = entry.second->getBaseLang();
-    if (base_language == Lang_Fortran) {
-      if (openMPFortranExactSemanticBindings().find(entry.first) ==
-              openMPFortranExactSemanticBindings().end() ||
-          openACCCxxExactSemanticBindings().find(entry.first) !=
-              openACCCxxExactSemanticBindings().end()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
-                     "Fortran directive does not own exactly one Fortran "
-                     "binding record\n";
-        ROSE_ABORT();
-      }
-      ++expected_fortran_bindings;
-    } else if (base_language == Lang_C || base_language == Lang_Cplusplus) {
+    if (base_language == Lang_C || base_language == Lang_Cplusplus) {
       if (openACCCxxExactSemanticBindings().find(entry.first) !=
-              openACCCxxExactSemanticBindings().end() ||
-          openMPFortranExactSemanticBindings().find(entry.first) !=
-              openMPFortranExactSemanticBindings().end()) {
+          openACCCxxExactSemanticBindings().end()) {
         std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
                      "C/C++ OpenMP directive owns a forbidden frontend "
                      "semantic record\n";
@@ -7418,45 +6191,6 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
       ROSE_ABORT();
     }
   }
-  for (const auto &entry : openMPFortranPairedPragmas()) {
-    if (entry.first == nullptr || entry.second == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[parse-state]: malformed Fortran "
-                   "pragma/directive observer\n";
-      ROSE_ABORT();
-    }
-    observed_directives.insert(entry.second);
-    if (entry.second->getKind() == OMPD_ompx) {
-      if (openMPFortranExactSemanticBindings().find(entry.first) !=
-              openMPFortranExactSemanticBindings().end() ||
-          openACCCxxExactSemanticBindings().find(entry.first) !=
-              openACCCxxExactSemanticBindings().end()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: OMPX "
-                     "directive owns a semantic-conversion record\n";
-        ROSE_ABORT();
-      }
-      continue;
-    }
-    if (!observed_pragmas.insert(entry.first).second) {
-      continue;
-    }
-    if (openMPFortranExactSemanticBindings().find(entry.first) ==
-            openMPFortranExactSemanticBindings().end() ||
-        openACCCxxExactSemanticBindings().find(entry.first) !=
-            openACCCxxExactSemanticBindings().end()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
-                   "Fortran end directive does not own exactly one Fortran "
-                   "binding record\n";
-      ROSE_ABORT();
-    }
-    ++expected_fortran_bindings;
-  }
-  for (const auto &entry : openMPFortranExplicitEndPragmas()) {
-    if (entry.first == nullptr || entry.second == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[parse-state]: malformed Fortran "
-                   "explicit-end observer\n";
-      ROSE_ABORT();
-    }
-  }
   for (const auto &entry : openMPCxxExplicitEndPragmas()) {
     if (entry.first == nullptr || entry.second == nullptr) {
       std::cerr << "REX_OMP_AST_INVARIANT[parse-state]: malformed C/C++ "
@@ -7465,9 +6199,7 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
     }
     if (!observed_pragmas.insert(entry.second).second ||
         openACCCxxExactSemanticBindings().find(entry.second) !=
-            openACCCxxExactSemanticBindings().end() ||
-        openMPFortranExactSemanticBindings().find(entry.second) !=
-            openMPFortranExactSemanticBindings().end()) {
+            openACCCxxExactSemanticBindings().end()) {
       std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: C/C++ "
                    "explicit end is duplicated or owns a forbidden semantic "
                    "record\n";
@@ -7484,23 +6216,12 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
       continue;
     }
     auto cxx = openACCCxxExactSemanticBindings().find(pragma);
-    auto fortran = openMPFortranExactSemanticBindings().find(pragma);
     if (cxx != openACCCxxExactSemanticBindings().end()) {
-      if (fortran != openMPFortranExactSemanticBindings().end()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
-                     "parse-only OpenACC pragma owns both binding families\n";
-        ROSE_ABORT();
-      }
       ++expected_cxx_bindings;
-      observed_pragmas.insert(pragma);
-    } else if (fortran != openMPFortranExactSemanticBindings().end()) {
-      ++expected_fortran_bindings;
       observed_pragmas.insert(pragma);
     }
   }
-  if (expected_cxx_bindings != openACCCxxExactSemanticBindings().size() ||
-      expected_fortran_bindings !=
-          openMPFortranExactSemanticBindings().size()) {
+  if (expected_cxx_bindings != openACCCxxExactSemanticBindings().size()) {
     std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
                  "conversion session contains stale producer records\n";
     ROSE_ABORT();
@@ -7542,288 +6263,12 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
   openMPConversionState().merged_end_clause_sources.clear();
   openMPFunctionDirectiveTargets().clear();
   openACCCxxExactSemanticBindings().clear();
-  openMPFortranExactSemanticBindings().clear();
   openMPDirectives().clear();
-  openMPFortranPairedPragmas().clear();
-  openMPFortranExplicitEndPragmas().clear();
   openMPCxxExplicitEndPragmas().clear();
   openMPPragmas().clear();
   for (OpenMPDirective *directive : owned_directives) {
     releaseOpenMPDirective(directive);
   }
-}
-
-static std::string toLowerCopy(const std::string &input) {
-  std::string result = input;
-  std::transform(
-      result.begin(), result.end(), result.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return result;
-}
-
-static std::string canonicalizeDirectiveKey(const std::string &input) {
-  std::string result;
-  result.reserve(input.size());
-  for (unsigned char ch : input) {
-    if (std::isspace(ch)) {
-      continue;
-    }
-    result.push_back(static_cast<char>(std::tolower(ch)));
-  }
-  return result;
-}
-
-static void trimLeft(std::string &text) {
-  size_t pos = 0;
-  while (pos < text.size() &&
-         std::isspace(static_cast<unsigned char>(text[pos]))) {
-    ++pos;
-  }
-  text.erase(0, pos);
-}
-
-static void trimRight(std::string &text) {
-  while (!text.empty() &&
-         std::isspace(static_cast<unsigned char>(text.back()))) {
-    text.pop_back();
-  }
-}
-
-static void trim(std::string &text) {
-  trimLeft(text);
-  trimRight(text);
-}
-
-static void stripFortranComment(std::string &text) {
-  size_t pos = text.find('!');
-  if (pos != std::string::npos) {
-    text.erase(pos);
-  }
-}
-
-static void stripFortranDirectiveSentinel(std::string &text) {
-  trimLeft(text);
-  if (text.empty()) {
-    return;
-  }
-  const char marker =
-      static_cast<char>(std::tolower(static_cast<unsigned char>(text.front())));
-  if (marker == '!' || marker == 'c' || marker == 'd' || marker == '*') {
-    size_t next = 1;
-    while (next < text.size() &&
-           std::isspace(static_cast<unsigned char>(text[next]))) {
-      ++next;
-    }
-    if (next < text.size() && text[next] == '$') {
-      text.erase(0, next + 1);
-      trimLeft(text);
-      return;
-    }
-  }
-  if (text.front() == '$') {
-    text.erase(0, 1);
-    trimLeft(text);
-  }
-}
-
-static bool hasFortranLineContinuation(const std::string &text) {
-  std::string trimmed = text;
-  trimRight(trimmed);
-  return !trimmed.empty() && trimmed.back() == '&';
-}
-
-static void stripFortranLineContinuation(std::string &text) {
-  trimRight(text);
-  if (!text.empty() && text.back() == '&') {
-    text.pop_back();
-  }
-}
-
-static bool startsWithCaseInsensitive(const std::string &text,
-                                      const std::string &prefix) {
-  if (text.size() < prefix.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < prefix.size(); ++i) {
-    const unsigned char lhs = static_cast<unsigned char>(text[i]);
-    const unsigned char rhs = static_cast<unsigned char>(prefix[i]);
-    if (std::tolower(lhs) != std::tolower(rhs)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static bool startsWithKeywordBoundaryCaseInsensitive(const std::string &text,
-                                                     const char *keyword) {
-  const size_t keyword_len = std::strlen(keyword);
-  if (text.size() < keyword_len) {
-    return false;
-  }
-  for (size_t i = 0; i < keyword_len; ++i) {
-    const unsigned char lhs = static_cast<unsigned char>(text[i]);
-    const unsigned char rhs = static_cast<unsigned char>(keyword[i]);
-    if (std::tolower(lhs) != std::tolower(rhs)) {
-      return false;
-    }
-  }
-  if (text.size() == keyword_len) {
-    return true;
-  }
-  const unsigned char next = static_cast<unsigned char>(text[keyword_len]);
-  return !std::isalnum(next) && next != '_';
-}
-
-static bool startsWithOpenMPDirectiveKeyword(const std::string &text) {
-  return startsWithKeywordBoundaryCaseInsensitive(text, "omp") ||
-         startsWithKeywordBoundaryCaseInsensitive(text, "ompx");
-}
-
-static size_t findCaseInsensitive(const std::string &haystack,
-                                  const std::string &needle, size_t pos) {
-  if (needle.empty()) {
-    return pos <= haystack.size() ? pos : std::string::npos;
-  }
-  const std::string lower_haystack = toLowerCopy(haystack);
-  const std::string lower_needle = toLowerCopy(needle);
-  return lower_haystack.find(lower_needle, pos);
-}
-
-static size_t rfindCaseInsensitive(const std::string &haystack,
-                                   const std::string &needle, size_t pos) {
-  if (needle.empty()) {
-    return pos <= haystack.size() ? pos : std::string::npos;
-  }
-  const std::string lower_haystack = toLowerCopy(haystack);
-  const std::string lower_needle = toLowerCopy(needle);
-  return lower_haystack.rfind(lower_needle, pos);
-}
-
-static bool startsWithAccKeyword(const std::string &text) {
-  if (!startsWithCaseInsensitive(text, "acc")) {
-    return false;
-  }
-  if (text.size() == 3) {
-    return true;
-  }
-  const char next = text[3];
-  return std::isspace(static_cast<unsigned char>(next)) || next == '(' ||
-         next == '&';
-}
-
-static bool extractFortranOpenMPDirectivePayload(std::string &text) {
-  std::string candidate = text;
-  trimLeft(candidate);
-  stripFortranDirectiveSentinel(candidate);
-  trimLeft(candidate);
-  if (startsWithOpenMPDirectiveKeyword(candidate)) {
-    text = candidate;
-    return true;
-  }
-
-  // Accept embedded sentinels only from preprocessor-like lines (e.g.
-  // "#define X !$omp ..."), not from regular comments that merely mention
-  // "!$omp ..." or "!$ompx ...".
-  std::string leading = text;
-  trimLeft(leading);
-  if (leading.empty() || leading.front() != '#') {
-    return false;
-  }
-
-  size_t marker = findCaseInsensitive(text, "!$ompx", 0);
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "c$ompx", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "d$ompx", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "*$ompx", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "!$omp", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "c$omp", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "d$omp", 0);
-  }
-  if (marker == std::string::npos) {
-    marker = findCaseInsensitive(text, "*$omp", 0);
-  }
-  if (marker == std::string::npos) {
-    return false;
-  }
-
-  candidate = text.substr(marker);
-  stripFortranDirectiveSentinel(candidate);
-  trimLeft(candidate);
-  if (!startsWithOpenMPDirectiveKeyword(candidate)) {
-    return false;
-  }
-
-  text = candidate;
-  return true;
-}
-
-static bool allowsImplicitFortranEnd(OpenMPDirectiveKind kind) {
-  switch (kind) {
-  case OMPD_parallel:
-  case OMPD_do:
-  case OMPD_do_simd:
-  case OMPD_parallel_do:
-  case OMPD_parallel_do_simd:
-  case OMPD_parallel_loop:
-  case OMPD_loop:
-  case OMPD_target:
-  case OMPD_target_parallel_do:
-  case OMPD_target_parallel_do_simd:
-  case OMPD_target_parallel_for:
-  case OMPD_target_parallel_for_simd:
-  case OMPD_target_parallel_loop:
-  case OMPD_target_simd:
-  case OMPD_target_teams_distribute:
-  case OMPD_target_teams_distribute_parallel_do:
-  case OMPD_target_teams_distribute_parallel_do_simd:
-  case OMPD_target_teams_distribute_parallel_for:
-  case OMPD_target_teams_distribute_parallel_for_simd:
-  case OMPD_target_teams_distribute_simd:
-  case OMPD_teams_distribute:
-  case OMPD_teams_distribute_parallel_do:
-  case OMPD_teams_distribute_parallel_do_simd:
-  case OMPD_teams_distribute_parallel_for:
-  case OMPD_teams_distribute_parallel_for_simd:
-  case OMPD_teams_distribute_simd:
-  case OMPD_distribute_parallel_do:
-  case OMPD_distribute_parallel_do_simd:
-  case OMPD_distribute_parallel_for:
-  case OMPD_distribute_parallel_for_simd:
-  case OMPD_distribute_simd:
-  case OMPD_taskloop:
-  case OMPD_taskloop_simd:
-  case OMPD_declare_target:
-    return true;
-  default:
-    return false;
-  }
-}
-
-static bool allowsImplicitOpenMPEnd(OpenMPDirective *directive) {
-  if (directive == NULL) {
-    std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: null begin directive\n";
-    ROSE_ABORT();
-  }
-
-  if (directive->getRequiresExplicitEnd()) {
-    return false;
-  }
-
-  if (allowsImplicitFortranEnd(directive->getKind())) {
-    return true;
-  }
-
-  return !isFortranPairedDirective(directive);
 }
 
 static bool isOpenMPDirectiveEndMarkerOnly(OpenMPDirective *directive) {
@@ -7840,531 +6285,11 @@ static bool shouldSkipOpenMPDirectiveAstConversion(OpenMPDirective *directive) {
   if (directive == nullptr) {
     return false;
   }
-  // OMPX is an implementation-defined source directive family.  Flang owns
-  // its exact pragma surface, while ompparser supplies only the typed family
-  // classification needed to keep it out of semantic Sage conversion.
+  // OMPX is an implementation-defined source directive family.  ompparser
+  // supplies only the typed family classification needed to keep it out of
+  // semantic Sage conversion.
   return directive->getKind() == OMPD_ompx ||
          isOpenMPDirectiveEndMarkerOnly(directive);
-}
-
-static bool
-isFortranPotentiallyExplicitEndDirective(OpenMPDirective *directive) {
-  if (directive == nullptr) {
-    return false;
-  }
-
-  switch (directive->getKind()) {
-  case OMPD_atomic:
-    return true;
-  default:
-    return false;
-  }
-}
-
-static bool usesFortranDoDirectiveSpelling(OpenMPDirectiveKind kind) {
-  switch (kind) {
-  case OMPD_parallel_do_simd:
-  case OMPD_distribute_parallel_do:
-  case OMPD_distribute_parallel_do_simd:
-  case OMPD_teams_distribute_parallel_do:
-  case OMPD_teams_distribute_parallel_do_simd:
-  case OMPD_target_parallel_do:
-  case OMPD_target_parallel_do_simd:
-  case OMPD_target_teams_distribute_parallel_do:
-  case OMPD_target_teams_distribute_parallel_do_simd:
-    return true;
-  default:
-    return false;
-  }
-}
-
-static void markFortranDoDirectiveSpelling(SgStatement *stmt) {
-  if (stmt == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-spelling]: cannot mark a null "
-                 "DO-family statement\n";
-    ROSE_ABORT();
-  }
-  switch (stmt->get_omp_fortran_spelling()) {
-  case SgStatement::e_omp_fortran_spelling_not_applicable:
-    stmt->set_omp_fortran_spelling(SgStatement::e_omp_fortran_spelling_do);
-    return;
-  case SgStatement::e_omp_fortran_spelling_do:
-    return;
-  default:
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-spelling]: statement="
-              << stmt->class_name() << " has invalid typed spelling="
-              << static_cast<int>(stmt->get_omp_fortran_spelling()) << "\n";
-    ROSE_ABORT();
-  }
-}
-
-static void setExactDirectiveEndKind(SgStatement *stmt,
-                                     SgStatement::directive_end_kind_enum kind,
-                                     const char *context) {
-  if (stmt == nullptr || context == nullptr ||
-      kind == SgStatement::e_directive_end_not_applicable) {
-    std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: invalid "
-              << (context != nullptr ? context : "<null-context>") << "\n";
-    ROSE_ABORT();
-  }
-  const SgStatement::directive_end_kind_enum current =
-      stmt->get_directive_end_kind();
-  if (current != SgStatement::e_directive_end_not_applicable &&
-      current != kind) {
-    std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: statement="
-              << stmt->class_name()
-              << " has conflicting current=" << static_cast<int>(current)
-              << " requested=" << static_cast<int>(kind)
-              << " context=" << context << "\n";
-    ROSE_ABORT();
-  }
-  stmt->set_directive_end_kind(kind);
-}
-
-static std::unique_ptr<OpenMPDirective>
-parseOpenMPDirectiveText(const std::string &text) {
-  std::string parse_buffer = text;
-  trimLeft(parse_buffer);
-  if (!startsWithCaseInsensitive(parse_buffer, "!$")) {
-    parse_buffer = std::string("!$") + parse_buffer;
-  }
-
-  return parseOpenMPDirectiveOrAbort(parse_buffer,
-                                     makeOpenMPParseOptions(Lang_Fortran));
-}
-
-static void failOpenMPFortranAstConstruction(SgSourceFile *sageFilePtr,
-                                             SgPragmaDeclaration *pragmaDecl,
-                                             const std::string &directiveText,
-                                             const std::string &reason) {
-  std::cerr << "Error: failed to build OpenMP AST for Fortran directive";
-  if (pragmaDecl != nullptr) {
-    if (Sg_File_Info *info = pragmaDecl->get_startOfConstruct()) {
-      std::cerr << " at " << info->get_filenameString() << ":"
-                << info->get_line();
-    }
-  }
-  std::cerr << ": " << reason << ": " << directiveText << std::endl;
-
-  const int openmp_parse_error = 100;
-  if (sageFilePtr != nullptr) {
-    sageFilePtr->set_frontendErrorCode(
-        std::max(sageFilePtr->get_frontendErrorCode(), openmp_parse_error));
-    if (SgProject *project = sageFilePtr->get_project()) {
-      project->set_frontendErrorCode(
-          std::max(project->get_frontendErrorCode(), openmp_parse_error));
-    }
-  }
-
-  ROSE_ABORT();
-}
-
-static bool parseOpenMPFortranPragmas(SgSourceFile *sageFilePtr) {
-  ROSE_ASSERT(sageFilePtr != NULL);
-  for (SgNode *node :
-       NodeQuery::querySubTree(sageFilePtr, V_SgPragmaDeclaration)) {
-    SgPragmaDeclaration *pragma = isSgPragmaDeclaration(node);
-    ROSE_ASSERT(pragma != nullptr);
-    if (getEnclosingSourceFile(pragma) != sageFilePtr ||
-        pragma->get_pragma() == nullptr) {
-      continue;
-    }
-    std::string text = pragma->get_pragma()->get_pragma();
-    if (extractFortranOpenMPDirectivePayload(text) &&
-        pragma->get_fortran_directive_family() ==
-            SgPragmaDeclaration::e_fortran_directive_none) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-provenance]: OpenMP "
-                   "pragma has no Flang directive group ownership\n";
-      ROSE_ABORT();
-    }
-  }
-
-  std::vector<FortranDirectiveGroupView> directive_groups =
-      collectFortranDirectiveGroups(sageFilePtr, "omp");
-  std::vector<FortranDirectiveGroupView *> omp_groups;
-  for (FortranDirectiveGroupView &group : directive_groups) {
-    if (group.family == "omp" || group.family == "ompx") {
-      omp_groups.push_back(&group);
-    }
-  }
-  if (omp_groups.empty()) {
-    return false;
-  }
-
-  for (const FortranDirectiveGroupView *group : omp_groups) {
-    ROSE_ASSERT(group != nullptr && group->primary != nullptr);
-    const Sg_File_Info *info = getPreferredLocatedNodeStartInfo(group->primary);
-    if (info == NULL || info->get_line() <= 0 || info->isTransformation()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-pragma-source]: frontend "
-                   "OpenMP pragma has no exact source location\n";
-      ROSE_ABORT();
-    }
-  }
-
-  std::vector<OpenMPDirective *> pairing_list;
-  std::vector<std::unique_ptr<OpenMPDirective>> local_directive_owners;
-  std::vector<std::pair<SgPragmaDeclaration *, OpenMPDirective *>>
-      local_OpenMPIR_list;
-  std::unordered_map<OpenMPDirective *, std::string>
-      local_pragma_semantic_text_by_ir;
-  std::unordered_map<OpenMPDirective *, std::string>
-      local_pragma_source_text_by_ir;
-  std::unordered_map<OpenMPDirective *, OmpDirectiveParseCacheTree>
-      local_parse_cache_trees;
-  std::vector<SgPragmaDeclaration *> local_omp_pragma_list;
-  std::map<SgPragmaDeclaration *, OpenMPDirective *>
-      local_fortran_paired_pragma_dict;
-  std::map<SgPragmaDeclaration *, SgPragmaDeclaration *>
-      local_fortran_explicit_end_pragma_dict;
-
-  for (const FortranDirectiveGroupView *group : omp_groups) {
-    ROSE_ASSERT(group != nullptr && group->primary != nullptr);
-    SgPragmaDeclaration *primary = group->primary;
-    const std::string &pending_semantic = group->cooked_text;
-    const std::string &directive_source_text = group->logical_text;
-    std::unique_ptr<OpenMPDirective> directive_owner =
-        parseOpenMPDirectiveText(pending_semantic);
-    OpenMPDirective *directive = directive_owner.get();
-
-    if (directive->getKind() != OMPD_ompx) {
-      OmpDirectiveParseCacheTree cache_tree = parseClauseNodesForDirective(
-          primary, directive, pending_semantic, &directive_source_text);
-      if (!local_parse_cache_trees.emplace(directive, std::move(cache_tree))
-               .second) {
-        std::cerr << "REX_OMP_AST_INVARIANT[clause-cache]: Fortran source "
-                     "directive was cached more than once\n";
-        ROSE_ABORT();
-      }
-    }
-
-    if (directive->getKind() != OMPD_end &&
-        (isFortranPairedDirective(directive) ||
-         isFortranPotentiallyExplicitEndDirective(directive))) {
-      pairing_list.push_back(directive);
-    }
-    if (directive->getKind() == OMPD_end) {
-      auto *end_wrapper = static_cast<OpenMPEndDirective *>(directive);
-      OpenMPDirective *end_directive = end_wrapper->getPairedDirective();
-      if (pairing_list.empty()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: parsed Fortran "
-                     "directive sequence before unmatched end:";
-        for (const auto &entry : local_pragma_semantic_text_by_ir) {
-          std::cerr << " [" << entry.second << "]";
-        }
-        std::cerr << "\n";
-        failOpenMPFortranAstConstruction(sageFilePtr, primary,
-                                         directive_source_text,
-                                         "unmatched OpenMP end directive");
-      }
-      bool matched = false;
-      OpenMPDirective *matched_begin_directive = NULL;
-      size_t matched_index = 0;
-      for (size_t i = pairing_list.size(); i > 0; --i) {
-        OpenMPDirective *begin_directive = pairing_list[i - 1];
-        if (end_directive->getKind() == begin_directive->getKind()) {
-          matched = true;
-          matched_begin_directive = begin_directive;
-          matched_index = i - 1;
-          break;
-        }
-      }
-      if (!matched) {
-        failOpenMPFortranAstConstruction(sageFilePtr, primary,
-                                         directive_source_text,
-                                         "mismatched OpenMP end directive");
-      } else {
-        bool recorded_pair = false;
-        for (const auto &entry : local_fortran_paired_pragma_dict) {
-          if (entry.second == matched_begin_directive) {
-            if (!local_fortran_explicit_end_pragma_dict
-                     .emplace(entry.first, primary)
-                     .second) {
-              std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: Fortran begin "
-                           "directive has multiple explicit ends\n";
-              ROSE_ABORT();
-            }
-            recorded_pair = true;
-            break;
-          }
-        }
-        if (!recorded_pair) {
-          std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: matched Fortran "
-                       "begin directive has no pragma owner\n";
-          ROSE_ABORT();
-        }
-        if (isFortranPotentiallyExplicitEndDirective(matched_begin_directive)) {
-          matched_begin_directive->setRequiresExplicitEnd(true);
-        }
-        auto begin_cache =
-            local_parse_cache_trees.find(matched_begin_directive);
-        auto end_cache = local_parse_cache_trees.find(directive);
-        if (begin_cache == local_parse_cache_trees.end() ||
-            end_cache == local_parse_cache_trees.end()) {
-          std::cerr << "REX_OMP_AST_INVARIANT[end-clause-cache-transfer]: "
-                       "Fortran begin or END cache is missing\n";
-          ROSE_ABORT();
-        }
-        mergeEndClausesToBeginDirective(matched_begin_directive, end_directive,
-                                        directive, directive_source_text);
-        transferMergedEndClauseCaches(matched_begin_directive, end_directive,
-                                      directive, directive_source_text,
-                                      std::move(end_cache->second),
-                                      begin_cache->second.root);
-        local_parse_cache_trees.erase(end_cache);
-        pairing_list.erase(pairing_list.begin() + matched_index);
-      }
-    }
-
-    if (!local_fortran_paired_pragma_dict.emplace(primary, directive).second ||
-        !local_pragma_semantic_text_by_ir.emplace(directive, pending_semantic)
-             .second ||
-        !local_pragma_source_text_by_ir
-             .emplace(directive, directive_source_text)
-             .second) {
-      std::cerr << "REX_OMP_AST_INVARIANT[parse-state]: duplicate Fortran "
-                   "pragma or directive identity\n";
-      ROSE_ABORT();
-    }
-    const bool is_end_directive = directive->getKind() == OMPD_end;
-    if (!is_end_directive &&
-        !shouldSkipOpenMPDirectiveAstConversion(directive)) {
-      local_OpenMPIR_list.push_back(std::make_pair(primary, directive));
-      local_omp_pragma_list.push_back(primary);
-    }
-    local_directive_owners.push_back(std::move(directive_owner));
-  }
-
-  for (OpenMPDirective *unmatched_begin : pairing_list) {
-    ROSE_ASSERT(unmatched_begin != nullptr);
-    if (!allowsImplicitOpenMPEnd(unmatched_begin)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: required Fortran "
-                   "OpenMP end directive is missing for kind "
-                << static_cast<int>(unmatched_begin->getKind()) << "\n";
-      ROSE_ABORT();
-    }
-  }
-
-  for (const auto &entry : local_OpenMPIR_list) {
-    openMPDirectives().push_back(entry);
-    auto cache_tree = local_parse_cache_trees.find(entry.second);
-    if (cache_tree == local_parse_cache_trees.end()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[clause-cache]: Fortran source "
-                   "directive has no parser-stage cache\n";
-      ROSE_ABORT();
-    }
-    publishOpenMPDirectiveParseCacheTree(entry.second,
-                                         std::move(cache_tree->second),
-                                         "Fortran source directive");
-    local_parse_cache_trees.erase(cache_tree);
-  }
-  if (!local_parse_cache_trees.empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[clause-cache]: unpublished Fortran "
-                 "parser-stage directive caches remain\n";
-    ROSE_ABORT();
-  }
-  for (std::unique_ptr<OpenMPDirective> &directive_owner :
-       local_directive_owners) {
-    retainOpenMPDirective(std::move(directive_owner), "Fortran source file");
-  }
-  for (SgPragmaDeclaration *decl : local_omp_pragma_list) {
-    openMPPragmas().push_back(decl);
-  }
-  for (const auto &entry : local_fortran_paired_pragma_dict) {
-    if (!openMPFortranPairedPragmas().emplace(entry).second) {
-      std::cerr << "REX_OMP_AST_INVARIANT[parse-state]: Fortran pragma "
-                   "already has a persistent directive\n";
-      ROSE_ABORT();
-    }
-  }
-  for (const auto &entry : local_fortran_explicit_end_pragma_dict) {
-    if (!openMPFortranExplicitEndPragmas().emplace(entry).second) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: Fortran begin pragma "
-                   "already has an explicit end\n";
-      ROSE_ABORT();
-    }
-  }
-  return true;
-}
-
-static bool extractFortranOpenACCDirectivePayload(std::string &text) {
-  std::string candidate = text;
-  trimLeft(candidate);
-  stripFortranDirectiveSentinel(candidate);
-  trimLeft(candidate);
-  if (!startsWithAccKeyword(candidate)) {
-    return false;
-  }
-  text = candidate;
-  return true;
-}
-
-static bool parseOpenACCFortranPragmas(SgSourceFile *sageFilePtr,
-                                       OpenACCParseSession &session) {
-  ROSE_ASSERT(sageFilePtr != nullptr);
-  const openacc::ParseOptions options = getOpenACCParseOptions(sageFilePtr);
-  if (options.language != openacc::Language::Fortran ||
-      (options.inputForm != openacc::InputForm::FortranFree &&
-       options.inputForm != openacc::InputForm::FortranFixed)) {
-    std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: Fortran parser entry "
-                 "received a non-Fortran language/form identity\n";
-    ROSE_ABORT();
-  }
-  for (SgNode *node :
-       NodeQuery::querySubTree(sageFilePtr, V_SgPragmaDeclaration)) {
-    SgPragmaDeclaration *pragma = isSgPragmaDeclaration(node);
-    ROSE_ASSERT(pragma != nullptr);
-    if (getEnclosingSourceFile(pragma) != sageFilePtr ||
-        pragma->get_pragma() == nullptr) {
-      continue;
-    }
-    std::string text = pragma->get_pragma()->get_pragma();
-    if (extractFortranOpenACCDirectivePayload(text) &&
-        pragma->get_fortran_directive_family() ==
-            SgPragmaDeclaration::e_fortran_directive_none) {
-      std::cerr << "REX_ACC_AST_INVARIANT[fortran-provenance]: OpenACC "
-                   "pragma has no Flang directive group ownership\n";
-      ROSE_ABORT();
-    }
-  }
-
-  std::vector<FortranDirectiveGroupView> acc_groups =
-      collectFortranDirectiveGroups(sageFilePtr, "acc");
-  if (acc_groups.empty()) {
-    return false;
-  }
-
-  for (const FortranDirectiveGroupView &group : acc_groups) {
-    SgPragmaDeclaration *primary = group.primary;
-    ROSE_ASSERT(primary != nullptr);
-    const Sg_File_Info *info = getPreferredLocatedNodeStartInfo(primary);
-    if (info == nullptr || info->get_line() <= 0 || info->isTransformation()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[fortran-pragma-source]: frontend "
-                   "OpenACC pragma has no exact source location\n";
-      ROSE_ABORT();
-    }
-
-    std::string semanticText = group.cooked_text;
-    trim(semanticText);
-    if (!startsWithAccKeyword(semanticText)) {
-      std::cerr << "REX_ACC_AST_INVARIANT[fortran-provenance]: frontend "
-                   "semantic directive text has no OpenACC family prefix\n";
-      ROSE_ABORT();
-    }
-    // The frontend owns macro expansion and continuation reconstruction.  The
-    // typed parser still receives an explicit envelope matching the exact
-    // SgFile fixed/free input-form identity, and is invoked exactly once.
-    const std::string parseText = "!$" + semanticText;
-    parseOpenACCDirectiveOrAbort(session, primary, parseText, options);
-    const openacc::Directive *directive = session.find(primary);
-    if (directive == nullptr) {
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: parsed Fortran "
-                   "OpenACC directive was not retained by its session\n";
-      ROSE_ABORT();
-    }
-    if (directive->kind() != openacc::DirectiveKind::End) {
-      openMPPragmas().push_back(primary);
-    }
-  }
-  return true;
-}
-
-static bool fortranAstUnparserEmitsOpenMPEnd(OpenMPDirectiveKind kind);
-
-static bool isFortranOpenMPPragmaDeclaration(SgPragmaDeclaration *decl) {
-  if (decl == NULL || decl->get_pragma() == NULL) {
-    return false;
-  }
-
-  std::string pragma_text = decl->get_pragma()->get_pragma();
-  stripFortranDirectiveSentinel(pragma_text);
-  trimLeft(pragma_text);
-  return startsWithOpenMPDirectiveKeyword(pragma_text);
-}
-
-static void removeFortranOpenMPPragmas(SgSourceFile *sageFilePtr) {
-  ROSE_ASSERT(sageFilePtr != NULL);
-
-  std::vector<SgNode *> all_pragmas =
-      NodeQuery::querySubTree(sageFilePtr, V_SgPragmaDeclaration);
-  for (SgNode *node : all_pragmas) {
-    SgPragmaDeclaration *decl = isSgPragmaDeclaration(node);
-    ROSE_ASSERT(decl != NULL);
-    Sg_File_Info *info = decl->get_file_info();
-    if (info == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: Fortran OpenMP "
-                   "pragma has no source metadata\n";
-      ROSE_ABORT();
-    }
-    if (getEnclosingSourceFile(decl) != sageFilePtr) {
-      continue;
-    }
-    if (decl->get_fortran_directive_family() ==
-            SgPragmaDeclaration::e_fortran_directive_ompx &&
-        !decl->get_fortran_directive_primary()) {
-      // Complete extension groups were validated before conversion. A
-      // continuation is physical source for its opaque primary, not another
-      // independently parsed OpenMP directive to remove here.
-      continue;
-    }
-    if (!isFortranOpenMPPragmaDeclaration(decl)) {
-      continue;
-    }
-    auto pair_it = openMPFortranPairedPragmas().find(decl);
-    if (pair_it == openMPFortranPairedPragmas().end() ||
-        pair_it->second == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: frontend OpenMP "
-                   "pragma was not parsed into a directive\n";
-      ROSE_ABORT();
-    }
-    if (pair_it->second->getKind() == OMPD_ompx) {
-      // The exact source-owned pragma is the AST representation of an opaque
-      // implementation extension and must remain available to the unparser.
-      continue;
-    }
-    if (pair_it->second->getKind() != OMPD_end) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: converted Fortran "
-                   "OpenMP begin pragma remains attached to the AST\n";
-      ROSE_ABORT();
-    }
-    OpenMPEndDirective *end_directive =
-        static_cast<OpenMPEndDirective *>(pair_it->second);
-    OpenMPDirective *end_target = end_directive->getPairedDirective();
-    SgPragmaDeclaration *begin_pragma = nullptr;
-    for (const auto &explicit_end : openMPFortranExplicitEndPragmas()) {
-      if (explicit_end.second != decl) {
-        continue;
-      }
-      if (begin_pragma != nullptr) {
-        std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: Fortran OpenMP "
-                     "end pragma has multiple begin owners\n";
-        ROSE_ABORT();
-      }
-      begin_pragma = explicit_end.first;
-    }
-    auto begin_it = openMPFortranPairedPragmas().find(begin_pragma);
-    OpenMPDirective *paired_begin =
-        begin_it != openMPFortranPairedPragmas().end() ? begin_it->second
-                                                       : nullptr;
-    if (end_target == nullptr || begin_pragma == nullptr ||
-        paired_begin == nullptr || paired_begin->getKind() == OMPD_end ||
-        paired_begin->getKind() != end_target->getKind()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: Fortran OpenMP end "
-                   "pragma has no exact, kind-compatible parsed begin owner\n";
-      ROSE_ABORT();
-    }
-    if (!fortranAstUnparserEmitsOpenMPEnd(paired_begin->getKind())) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-cleanup]: Sage OpenMP node "
-                   "cannot emit the required Fortran end directive\n";
-      ROSE_ABORT();
-    }
-    if (const auto *records = decl->getAttachedPreprocessingInfo();
-        records != nullptr && !records->empty()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-end-preprocessing]: END "
-                   "pragma still owns source records during cleanup\n";
-      ROSE_ABORT();
-    }
-    removeStatement(decl, false);
-  }
 }
 
 // Clause node builders
@@ -8840,19 +6765,6 @@ static bool splitDeclareMapperTypeAndVariable(const std::string &type_var_text,
     return false;
   }
 
-  const size_t fortran_separator_pos = trimmed.find("::");
-  if (fortran_separator_pos != std::string::npos) {
-    const std::string candidate_type =
-        trimWhitespaceCopy(trimmed.substr(0, fortran_separator_pos));
-    const std::string candidate_variable =
-        trimWhitespaceCopy(trimmed.substr(fortran_separator_pos + 2));
-    if (!candidate_type.empty() && !candidate_variable.empty()) {
-      type_text = candidate_type;
-      variable_text = candidate_variable;
-      return true;
-    }
-  }
-
   for (size_t i = trimmed.size(); i-- > 0;) {
     const char ch = trimmed[i];
     if (ch != ' ' && ch != '\t' && ch != '*' && ch != '&') {
@@ -8976,10 +6888,6 @@ toSgOmpClauseDefaultmapCategory(OpenMPDefaultmapClauseCategory category) {
   }
   case OMPC_DEFAULTMAP_CATEGORY_pointer: {
     result = SgOmpClause::e_omp_defaultmap_category_pointer;
-    break;
-  }
-  case OMPC_DEFAULTMAP_CATEGORY_allocatable: {
-    result = SgOmpClause::e_omp_defaultmap_category_allocatable;
     break;
   }
   default: {
@@ -9110,8 +7018,7 @@ toSgOmpClauseReductionModifier(OpenMPReductionClauseModifier modifier) {
 //! A helper function to convert OpenMPIR reduction identifier to SgClause
 //! reduction identifier
 static SgOmpClause::omp_reduction_identifier_enum
-toSgOmpClauseReductionIdentifier(OpenMPReductionClauseIdentifier identifier,
-                                 OpenMPBaseLang base_lang) {
+toSgOmpClauseReductionIdentifier(OpenMPReductionClauseIdentifier identifier) {
   SgOmpClause::omp_reduction_identifier_enum result =
       SgOmpClause::e_omp_reduction_unknown;
   switch (identifier) {
@@ -9148,24 +7055,12 @@ toSgOmpClauseReductionIdentifier(OpenMPReductionClauseIdentifier identifier,
   }
   case OMPC_REDUCTION_IDENTIFIER_logand: // &&
   {
-    result = base_lang == Lang_Fortran ? SgOmpClause::e_omp_reduction_and
-                                       : SgOmpClause::e_omp_reduction_logand;
+    result = SgOmpClause::e_omp_reduction_logand;
     break;
   }
   case OMPC_REDUCTION_IDENTIFIER_logor: // ||
   {
-    result = base_lang == Lang_Fortran ? SgOmpClause::e_omp_reduction_or
-                                       : SgOmpClause::e_omp_reduction_logor;
-    break;
-  }
-  case OMPC_REDUCTION_IDENTIFIER_eqv: // fortran .eqv.
-  {
-    result = SgOmpClause::e_omp_reduction_eqv;
-    break;
-  }
-  case OMPC_REDUCTION_IDENTIFIER_neqv: // fortran .neqv.
-  {
-    result = SgOmpClause::e_omp_reduction_neqv;
+    result = SgOmpClause::e_omp_reduction_logor;
     break;
   }
   case OMPC_REDUCTION_IDENTIFIER_max: {
@@ -9195,8 +7090,8 @@ toSgOmpClauseReductionIdentifier(OpenMPReductionClauseIdentifier identifier,
 //! A helper function to convert OpenMPIR reduction identifier to SgClause
 //! reduction identifier
 static SgOmpClause::omp_in_reduction_identifier_enum
-toSgOmpClauseInReductionIdentifier(OpenMPInReductionClauseIdentifier identifier,
-                                   OpenMPBaseLang base_lang) {
+toSgOmpClauseInReductionIdentifier(
+    OpenMPInReductionClauseIdentifier identifier) {
   SgOmpClause::omp_in_reduction_identifier_enum result =
       SgOmpClause::e_omp_in_reduction_identifier_unspecified;
   switch (identifier) {
@@ -9233,26 +7128,12 @@ toSgOmpClauseInReductionIdentifier(OpenMPInReductionClauseIdentifier identifier,
   }
   case OMPC_IN_REDUCTION_IDENTIFIER_logand: // &&
   {
-    result = base_lang == Lang_Fortran
-                 ? SgOmpClause::e_omp_in_reduction_identifier_and
-                 : SgOmpClause::e_omp_in_reduction_identifier_logand;
+    result = SgOmpClause::e_omp_in_reduction_identifier_logand;
     break;
   }
   case OMPC_IN_REDUCTION_IDENTIFIER_logor: // ||
   {
-    result = base_lang == Lang_Fortran
-                 ? SgOmpClause::e_omp_in_reduction_identifier_or
-                 : SgOmpClause::e_omp_in_reduction_identifier_logor;
-    break;
-  }
-  case OMPC_IN_REDUCTION_IDENTIFIER_eqv: // fortran .eqv.
-  {
-    result = SgOmpClause::e_omp_in_reduction_identifier_eqv;
-    break;
-  }
-  case OMPC_IN_REDUCTION_IDENTIFIER_neqv: // fortran .neqv.
-  {
-    result = SgOmpClause::e_omp_in_reduction_identifier_neqv;
+    result = SgOmpClause::e_omp_in_reduction_identifier_logor;
     break;
   }
   case OMPC_IN_REDUCTION_IDENTIFIER_max: {
@@ -9283,7 +7164,7 @@ toSgOmpClauseInReductionIdentifier(OpenMPInReductionClauseIdentifier identifier,
 //! reduction identifier
 static SgOmpClause::omp_task_reduction_identifier_enum
 toSgOmpClauseTaskReductionIdentifier(
-    OpenMPTaskReductionClauseIdentifier identifier, OpenMPBaseLang base_lang) {
+    OpenMPTaskReductionClauseIdentifier identifier) {
   SgOmpClause::omp_task_reduction_identifier_enum result =
       SgOmpClause::e_omp_task_reduction_identifier_unspecified;
   switch (identifier) {
@@ -9320,26 +7201,12 @@ toSgOmpClauseTaskReductionIdentifier(
   }
   case OMPC_TASK_REDUCTION_IDENTIFIER_logand: // &&
   {
-    result = base_lang == Lang_Fortran
-                 ? SgOmpClause::e_omp_task_reduction_identifier_and
-                 : SgOmpClause::e_omp_task_reduction_identifier_logand;
+    result = SgOmpClause::e_omp_task_reduction_identifier_logand;
     break;
   }
   case OMPC_TASK_REDUCTION_IDENTIFIER_logor: // ||
   {
-    result = base_lang == Lang_Fortran
-                 ? SgOmpClause::e_omp_task_reduction_identifier_or
-                 : SgOmpClause::e_omp_task_reduction_identifier_logor;
-    break;
-  }
-  case OMPC_TASK_REDUCTION_IDENTIFIER_eqv: // fortran .eqv.
-  {
-    result = SgOmpClause::e_omp_task_reduction_identifier_eqv;
-    break;
-  }
-  case OMPC_TASK_REDUCTION_IDENTIFIER_neqv: // fortran .neqv.
-  {
-    result = SgOmpClause::e_omp_task_reduction_identifier_neqv;
+    result = SgOmpClause::e_omp_task_reduction_identifier_logor;
     break;
   }
   case OMPC_TASK_REDUCTION_IDENTIFIER_max: {
@@ -9760,10 +7627,6 @@ void OpenMPIRToSageAST(SgSourceFile *sageFilePtr,
   list<SgPragmaDeclaration *>::reverse_iterator
       iter; // bottom up handling for nested cases
   ROSE_ASSERT(sageFilePtr != NULL);
-  const bool isFortran =
-      sageFilePtr->get_Fortran_only() || sageFilePtr->get_F77_only() ||
-      sageFilePtr->get_F90_only() || sageFilePtr->get_F95_only() ||
-      sageFilePtr->get_F2003_only();
   std::map<SgPragmaDeclaration *, OpenMPDirective *> omp_lookup;
   for (const auto &entry : openMPDirectives()) {
     omp_lookup[entry.first] = entry.second;
@@ -9776,14 +7639,6 @@ void OpenMPIRToSageAST(SgSourceFile *sageFilePtr,
     // information matches the current file being processed Otherwise we will
     // process the same pragma declaration multiple times!!
     SgPragmaDeclaration *decl = *iter;
-    if (isFortran) {
-      SgScopeStatement *parent_scope = isSgScopeStatement(decl->get_parent());
-      if (parent_scope == nullptr || decl->get_scope() != parent_scope) {
-        std::cerr << "REX_OMP_AST_INVARIANT[pragma-owner]: Fortran directive "
-                     "is not directly owned by its declared scope\n";
-        ROSE_ABORT();
-      }
-    }
     if (getEnclosingSourceFile(decl) != sageFilePtr) {
       continue;
     }
@@ -9821,88 +7676,9 @@ void OpenMPIRToSageAST(SgSourceFile *sageFilePtr,
 //  or all are put under a single basic block.
 //  begin_decl is the begin directive which is immediately in front of the list
 //  of statements Return the single statement or the basic block. This function
-//  is used to wrap all statement between begin and end Fortran directives into
+//  is used to wrap all statement between begin and end directives into
 //  a block, if necessary(more than one statement)
 static SgStatement *getNextStatementInSameBasicBlock(SgStatement *stmt);
-static const Sg_File_Info *getStatementStartLocation(const SgStatement *stmt);
-
-static SgStatement *moveNonemptyPairedFortranDirectivePreprocessingInfo(
-    SgPragmaDeclaration *begin, SgPragmaDeclaration *end, SgStatement *body,
-    bool owns_paired_wrapper) {
-  ROSE_ASSERT(begin != nullptr && end != nullptr && body != nullptr);
-  const DirectiveSourceOrdering ordering{begin};
-  const auto *begin_start = begin->get_startOfConstruct();
-  const auto *end_start = end->get_startOfConstruct();
-  ordering.requireWrittenSpan(begin_start, begin->get_endOfConstruct());
-  ordering.requireWrittenSpan(end_start, end->get_endOfConstruct());
-  if (ordering.compare(begin->get_endOfConstruct(), end_start) >= 0) {
-    std::cerr << "REX_OMP_AST_INVARIANT[paired-body]: paired Fortran "
-                 "directives have unordered source boundaries\n";
-    ROSE_ABORT();
-  }
-  Rose::FortranSource::preparePairedBoundary(begin, end);
-
-  SgBasicBlock *wrapper = owns_paired_wrapper ? isSgBasicBlock(body) : nullptr;
-  ROSE_ASSERT(!owns_paired_wrapper || wrapper != nullptr);
-  SgStatement *first =
-      wrapper != nullptr ? wrapper->get_statements().front() : body;
-  ROSE_ASSERT(first != nullptr);
-  const auto *first_start = first->get_startOfConstruct();
-  if (!hasUsableSourceLocation(first_start)) {
-    std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: nonempty "
-                 "paired body has no exact first statement\n";
-    ROSE_ABORT();
-  }
-
-  for (SgPragmaDeclaration *owner : {begin, end}) {
-    const auto *attached = owner->get_attachedPreprocessingInfoPtr();
-    if (attached == nullptr)
-      continue;
-    const AttachedPreprocessingInfoType records = *attached;
-    for (PreprocessingInfo *info : records) {
-      if (info == nullptr || !hasUsableSourceLocation(info->get_file_info())) {
-        std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-owner]: paired "
-                     "Fortran directive owns a record without an exact "
-                     "location\n";
-        ROSE_ABORT();
-      }
-      const auto *point = info->get_file_info();
-      const int after_begin = ordering.compare(begin_start, point);
-      const int before_end = ordering.compare(point, end_start);
-      if (after_begin < 0 && before_end < 0) {
-        owner->detachPreprocessingInfo(info);
-        if (ordering.compare(point, first_start) < 0) {
-          attachDirectivePreprocessingInfoInSourceOrder(
-              first, info, PreprocessingInfo::before, ordering);
-        } else {
-          if (wrapper == nullptr) {
-            // A single source statement also needs a stable closing trivia
-            // boundary. Keep it intact under a transparent paired wrapper;
-            // an END pragma is not a surviving attachment owner.
-            wrapper = buildBasicBlock();
-            initializeGeneratedOpenMPStatement(wrapper);
-            copyStartFileInfo(begin, wrapper);
-            copyEndFileInfo(end, wrapper);
-            removeStatement(body, false);
-            insertStatementAfter(begin, wrapper, false);
-            appendStatement(body, wrapper);
-            body = wrapper;
-          }
-          attachDirectivePreprocessingInfoInSourceOrder(
-              wrapper, info, PreprocessingInfo::inside, ordering);
-        }
-      } else if (owner == end || before_end >= 0) {
-        owner->detachPreprocessingInfo(info);
-        attachDirectivePreprocessingInfoInSourceOrder(
-            begin, info,
-            before_end >= 0 ? PreprocessingInfo::after
-                            : PreprocessingInfo::before,
-            ordering);
-      }
-    }
-  }
-  return body;
-}
 
 static SgStatement *
 ensureSingleStmtOrBasicBlock(SgPragmaDeclaration *begin_decl,
@@ -9910,50 +7686,9 @@ ensureSingleStmtOrBasicBlock(SgPragmaDeclaration *begin_decl,
                              const std::vector<SgStatement *> &stmt_vec) {
   ROSE_ASSERT(begin_decl != NULL);
   ROSE_ASSERT(end_decl != NULL);
-  SgSourceFile *source = getEnclosingSourceFile(begin_decl);
-  const bool is_fortran =
-      source != nullptr && (source->get_Fortran_only() ||
-                            source->get_F77_only() || source->get_F90_only() ||
-                            source->get_F95_only() || source->get_F2003_only());
   SgStatement *result = NULL;
   if (stmt_vec.empty()) {
-    if (!is_fortran) {
-      return NULL;
-    }
-    const auto family = begin_decl->get_fortran_directive_family();
-    SgBasicBlock *scope = isSgBasicBlock(begin_decl->get_parent());
-    if ((family != SgPragmaDeclaration::e_fortran_directive_openmp &&
-         family != SgPragmaDeclaration::e_fortran_directive_openacc) ||
-        end_decl->get_fortran_directive_family() != family ||
-        scope == nullptr || begin_decl->get_scope() != scope ||
-        end_decl->get_scope() != scope || end_decl->get_parent() != scope ||
-        getEnclosingSourceFile(end_decl) != source ||
-        getNextStatementInSameBasicBlock(begin_decl) != end_decl) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-body]: empty Fortran region "
-                   "does not have adjacent matched directives in one scope\n";
-      ROSE_ABORT();
-    }
-    const auto *begin_start = begin_decl->get_startOfConstruct();
-    const auto *begin_end = begin_decl->get_endOfConstruct();
-    const auto *end_start = end_decl->get_startOfConstruct();
-    const auto *end_end = end_decl->get_endOfConstruct();
-    const DirectiveSourceOrdering ordering{begin_decl};
-    ordering.requireWrittenSpan(begin_start, begin_end);
-    ordering.requireWrittenSpan(end_start, end_end);
-    if (ordering.compare(begin_end, end_start) >= 0) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-body]: empty Fortran region "
-                   "does not have exact ordered directive source anchors\n";
-      ROSE_ABORT();
-    }
-    Rose::FortranSource::preparePairedBoundary(begin_decl, end_decl);
-    SgBasicBlock *empty_body = buildBasicBlock();
-    initializeGeneratedOpenMPStatement(empty_body);
-    copyStartFileInfo(begin_decl, empty_body);
-    copyEndFileInfo(end_decl, empty_body);
-    insertStatementAfter(begin_decl, empty_body, false);
-    moveEmptyPairedDirectivePreprocessingInfo(begin_decl, end_decl, empty_body,
-                                              ordering);
-    return empty_body;
+    return NULL;
   }
   if (stmt_vec.size() == 1) {
     result = stmt_vec[0];
@@ -9982,30 +7717,25 @@ ensureSingleStmtOrBasicBlock(SgPragmaDeclaration *begin_decl,
     for (SgStatement *statement : stmt_vec) {
       // This operation moves the exact source statements into the generated
       // structured body.  Source tokens attached to those statements belong
-      // to the moved lexical boundary (including opaque !$ompx directives);
-      // relocating them to a surrounding statement would sever their order
-      // from the body they precede.
+      // to the moved lexical boundary; relocating them to a surrounding
+      // statement would sever their order from the body they precede.
       removeStatement(statement, false);
     }
     insertStatementAfter(begin_decl, result, false);
     appendStatementList(stmt_vec, new_scope);
-  }
-  if (is_fortran) {
-    result = moveNonemptyPairedFortranDirectivePreprocessingInfo(
-        begin_decl, end_decl, result, stmt_vec.size() > 1);
   }
   return result;
 }
 
 static SgStatement *getNextStatementInSameBasicBlock(SgStatement *stmt) {
   if (stmt == NULL) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-sibling]: null statement\n";
+    std::cerr << "REX_OMP_AST_INVARIANT[statement-sibling]: null statement\n";
     ROSE_ABORT();
   }
 
   SgBasicBlock *scope = isSgBasicBlock(stmt->get_parent());
   if (scope == NULL || stmt->get_scope() != scope) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-sibling]: directive or body "
+    std::cerr << "REX_OMP_AST_INVARIANT[statement-sibling]: directive or body "
                  "statement is not owned by its basic block\n";
     ROSE_ABORT();
   }
@@ -10013,7 +7743,7 @@ static SgStatement *getNextStatementInSameBasicBlock(SgStatement *stmt) {
   const SgStatementPtrList &statements = scope->get_statements();
   const auto found = std::find(statements.begin(), statements.end(), stmt);
   if (found == statements.end()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-sibling]: statement is not "
+    std::cerr << "REX_OMP_AST_INVARIANT[statement-sibling]: statement is not "
                  "present in its owning basic block\n";
     ROSE_ABORT();
   }
@@ -10088,448 +7818,9 @@ static void convert_Cxx_Pragma_Pairs(SgSourceFile *sageFilePtr) {
   }
 }
 
-static bool fortranAstUnparserEmitsOpenMPEnd(OpenMPDirectiveKind kind) {
-  switch (kind) {
-  case OMPD_parallel:
-  case OMPD_critical:
-  case OMPD_sections:
-  case OMPD_master:
-  case OMPD_masked:
-  case OMPD_ordered:
-  case OMPD_workshare:
-  case OMPD_single:
-  case OMPD_task:
-  case OMPD_taskgroup:
-  case OMPD_atomic:
-  case OMPD_do:
-  case OMPD_do_simd:
-  case OMPD_parallel_do:
-  case OMPD_parallel_do_simd:
-  case OMPD_parallel_for:
-  case OMPD_parallel_for_simd:
-  case OMPD_parallel_sections:
-  case OMPD_parallel_workshare:
-  case OMPD_parallel_loop:
-  case OMPD_loop:
-  case OMPD_taskloop:
-  case OMPD_taskloop_simd:
-  case OMPD_target:
-  case OMPD_target_data:
-  case OMPD_target_data_composite:
-  case OMPD_scope:
-  case OMPD_parallel_masked:
-  case OMPD_assume:
-  case OMPD_taskgraph:
-  case OMPD_fuse:
-  case OMPD_interchange:
-  case OMPD_reverse:
-  case OMPD_target_parallel:
-  case OMPD_target_parallel_do:
-  case OMPD_target_parallel_do_simd:
-  case OMPD_target_parallel_for:
-  case OMPD_target_parallel_for_simd:
-  case OMPD_target_parallel_loop:
-  case OMPD_target_simd:
-  case OMPD_target_teams:
-  case OMPD_target_teams_distribute:
-  case OMPD_target_teams_distribute_parallel_do:
-  case OMPD_target_teams_distribute_parallel_do_simd:
-  case OMPD_target_teams_distribute_parallel_for:
-  case OMPD_target_teams_distribute_parallel_for_simd:
-  case OMPD_target_teams_distribute_simd:
-  case OMPD_target_teams_workdistribute:
-  case OMPD_teams:
-  case OMPD_teams_distribute:
-  case OMPD_teams_distribute_parallel_do:
-  case OMPD_teams_distribute_parallel_do_simd:
-  case OMPD_teams_distribute_parallel_for:
-  case OMPD_teams_distribute_parallel_for_simd:
-  case OMPD_teams_distribute_simd:
-  case OMPD_distribute_simd:
-  case OMPD_distribute_parallel_do:
-  case OMPD_distribute_parallel_do_simd:
-  case OMPD_distribute_parallel_for:
-  case OMPD_distribute_parallel_for_simd:
-  case OMPD_parallel_master:
-  case OMPD_master_taskloop:
-  case OMPD_master_taskloop_simd:
-  case OMPD_masked_taskloop:
-  case OMPD_masked_taskloop_simd:
-  case OMPD_parallel_master_taskloop:
-  case OMPD_parallel_master_taskloop_simd:
-  case OMPD_workdistribute:
-  case OMPD_begin_metadirective:
-    return true;
-  default:
-    return false;
-  }
-}
-
-//! This function will Find a (optional) end pragma for an input pragma (decl)
-//  and merge clauses from the end pragma to the beginning pragma
-//  statements in between will be put into a basic block if there are more than
-//  one statements
-void merge_Matching_Fortran_Pragma_pairs(SgPragmaDeclaration *decl) {
-  SgPragmaDeclaration *end_decl = NULL;
-  auto begin_it = openMPFortranPairedPragmas().find(decl);
-  ROSE_ASSERT(begin_it != openMPFortranPairedPragmas().end());
-  OpenMPDirective *begin_directive = begin_it->second;
-  ROSE_ASSERT(begin_directive != NULL);
-
-  std::vector<SgStatement *>
-      affected_stmts; // statements which are inside the begin .. end pair
-
-  auto explicit_end_it = openMPFortranExplicitEndPragmas().find(decl);
-  if (explicit_end_it != openMPFortranExplicitEndPragmas().end()) {
-    end_decl = explicit_end_it->second;
-    if (end_decl == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[paired-end]: explicit Fortran end "
-                   "mapping has a null pragma\n";
-      ROSE_ABORT();
-    }
-  }
-
-  SgStatement *next_stmt = getNextStatementInSameBasicBlock(decl);
-  while (next_stmt != NULL) {
-    if (end_decl != NULL) {
-      if (next_stmt == end_decl) {
-        break;
-      }
-    } else if (SgPragmaDeclaration *candidate_end =
-                   isSgPragmaDeclaration(next_stmt)) {
-      auto end_it = openMPFortranPairedPragmas().find(candidate_end);
-      if (end_it != openMPFortranPairedPragmas().end()) {
-        OpenMPDirective *end_ir = end_it->second;
-        if (end_ir != NULL && end_ir->getKind() == OMPD_end) {
-          OpenMPEndDirective *end_directive =
-              static_cast<OpenMPEndDirective *>(end_ir);
-          if (end_directive != NULL &&
-              end_directive->getPairedDirective() == begin_directive) {
-            end_decl = candidate_end;
-            break;
-          }
-        }
-      }
-    }
-    affected_stmts.push_back(next_stmt);
-    next_stmt = getNextStatementInSameBasicBlock(next_stmt);
-  }
-
-  if (end_decl != NULL && next_stmt != end_decl) {
-    std::cerr << "REX_OMP_AST_INVARIANT[paired-order]: matched Fortran begin "
-                 "and end directives are not ordered siblings in one basic "
-                 "block; begin='"
-              << decl->get_pragma()->get_pragma() << "' end='"
-              << end_decl->get_pragma()->get_pragma() << "' begin-scope="
-              << (decl->get_scope() != nullptr ? decl->get_scope()->class_name()
-                                               : std::string("<null>"))
-              << " end-scope="
-              << (end_decl->get_scope() != nullptr
-                      ? end_decl->get_scope()->class_name()
-                      : std::string("<null>"))
-              << " same-scope="
-              << (decl->get_scope() == end_decl->get_scope() ? "true" : "false")
-              << " begin-parent="
-              << (decl->get_parent() != nullptr
-                      ? decl->get_parent()->class_name()
-                      : std::string("<null>"))
-              << " end-parent="
-              << (end_decl->get_parent() != nullptr
-                      ? end_decl->get_parent()->class_name()
-                      : std::string("<null>"))
-              << "\n";
-    ROSE_ABORT();
-  }
-
-  // End directives are optional for selected Fortran OpenMP constructs.
-  if (end_decl == NULL) {
-    if (!allowsImplicitOpenMPEnd(begin_directive)) {
-      cerr << "merge_Matching_Fortran_Pragma_pairs(): cannot find required end "
-              "directive for: "
-           << endl;
-      cerr << decl->get_pragma()->get_pragma() << endl;
-      ROSE_ABORT();
-    } else {
-      setExactDirectiveEndKind(decl, SgStatement::e_directive_end_implicit,
-                               "Fortran OpenMP begin without source END");
-      return; // There is nothing further to do if the optional end directives
-              // do not exist
-    }
-  } // end if sanity check
-
-  // at this point, we have found a matching end directive/pragma
-  ROSE_ASSERT(end_decl);
-  setExactDirectiveEndKind(decl, SgStatement::e_directive_end_explicit,
-                           "Fortran OpenMP matched source END");
-  SgStatement *merged_body =
-      ensureSingleStmtOrBasicBlock(decl, end_decl, affected_stmts);
-  if (merged_body == NULL) {
-    std::cerr << "REX_OMP_AST_INVARIANT[paired-body]: matched Fortran OpenMP "
-                 "directives have no structured block; begin scope="
-              << (decl->get_scope() != nullptr ? decl->get_scope()->class_name()
-                                               : std::string("<null>"))
-              << " begin parent="
-              << (decl->get_parent() != nullptr
-                      ? decl->get_parent()->class_name()
-                      : std::string("<null>"))
-              << " end scope="
-              << (end_decl->get_scope() != nullptr
-                      ? end_decl->get_scope()->class_name()
-                      : std::string("<null>"))
-              << " end parent="
-              << (end_decl->get_parent() != nullptr
-                      ? end_decl->get_parent()->class_name()
-                      : std::string("<null>"))
-              << " same-scope="
-              << (decl->get_scope() == end_decl->get_scope() ? "true" : "false")
-              << " begin-line="
-              << (getStatementStartLocation(decl) != nullptr
-                      ? getStatementStartLocation(decl)->get_line()
-                      : 0)
-              << " end-line="
-              << (getStatementStartLocation(end_decl) != nullptr
-                      ? getStatementStartLocation(end_decl)->get_line()
-                      : 0)
-              << "\n";
-    if (SgBasicBlock *diagnostic_scope = isSgBasicBlock(decl->get_scope())) {
-      for (SgStatement *candidate : diagnostic_scope->get_statements()) {
-        const Sg_File_Info *candidate_info =
-            candidate != nullptr ? getStatementStartLocation(candidate)
-                                 : nullptr;
-        std::cerr << "  paired-body candidate line="
-                  << (candidate_info != nullptr ? candidate_info->get_line()
-                                                : 0)
-                  << " class="
-                  << (candidate != nullptr ? candidate->class_name()
-                                           : std::string("<null>"))
-                  << "\n";
-      }
-    }
-    ROSE_ABORT();
-  }
-
-  // Keep end pragmas until after AST conversion. Post-conversion cleanup can
-  // then remove only those end pragmas whose begin directives successfully
-  // lowered to SgOmp nodes that emit matching END directives.
-} // end merge_Matching_Fortran_Pragma_pairs()
-
-//! This function will
-//   x. Find matching OpenMP directive pairs
-//      an inside out order is used to handle nested regions
-//   x. Put statements in between into a basic block
-//   x. Merge clauses from the ending directive to the beginning directives
-//  The result is an Fortran OpenMP AST with C/C++ pragmas
-//  so we can simply reuse convert_OpenMP_pragma_to_AST() to generate
-//  OpenMP AST nodes for Fortran programs
-void convert_Fortran_Pragma_Pairs(SgSourceFile *sageFilePtr) {
-  ROSE_ASSERT(sageFilePtr != NULL);
-  list<SgPragmaDeclaration *>::reverse_iterator
-      iter; // bottom up handling for nested cases
-  for (iter = openMPPragmas().rbegin(); iter != openMPPragmas().rend();
-       iter++) {
-    // It is possible that several source files showing up in a single
-    // compilation line We have to check if the pragma declaration's file
-    // information matches the current file being processed Otherwise we will
-    // process the same pragma declaration multiple times!!
-    SgPragmaDeclaration *decl = *iter;
-    if (getEnclosingSourceFile(decl) != sageFilePtr) {
-      continue;
-    }
-    if (decl->get_file_info() == nullptr ||
-        sageFilePtr->get_file_info() == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-file]: Fortran OpenMP "
-                   "directive or enclosing source file has no exact source "
-                   "information\n";
-      ROSE_ABORT();
-    }
-    const auto directive_it = openMPFortranPairedPragmas().find(decl);
-    if (directive_it == openMPFortranPairedPragmas().end() ||
-        directive_it->second == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[pragma-map]: Fortran OpenMP pragma "
-                   "has no parsed directive\n";
-      ROSE_ABORT();
-    }
-    OpenMPDirective *directive = directive_it->second;
-    if (isFortranPairedDirective(directive) ||
-        (directive != NULL && directive->getRequiresExplicitEnd())) {
-      merge_Matching_Fortran_Pragma_pairs(decl);
-    }
-  }
-
-} // end convert_Fortran_Pragma_Pairs()
-
-static bool allowsImplicitFortranAccEnd(openacc::DirectiveKind kind) {
-  switch (kind) {
-  case openacc::DirectiveKind::ParallelLoop:
-    return true;
-  default:
-    return false;
-  }
-}
-
-static bool hasOpenACCFlagClause(const openacc::GeneralDirective &directive,
-                                 openacc::FlagClauseKind kind) {
-  return std::any_of(directive.defaultClauses.begin(),
-                     directive.defaultClauses.end(),
-                     [kind](const openacc::Clause &clause) {
-                       const openacc::FlagClause *flag =
-                           std::get_if<openacc::FlagClause>(&clause);
-                       return flag != nullptr && flag->kind == kind;
-                     });
-}
-
-static bool isFortranAccPairedDirective(const openacc::Directive &directive) {
-  const openacc::GeneralDirective *general =
-      std::get_if<openacc::GeneralDirective>(&directive.payload());
-  if (general == nullptr) {
-    return false;
-  }
-  switch (general->kind) {
-  case openacc::DirectiveKind::Parallel:
-  case openacc::DirectiveKind::ParallelLoop:
-  case openacc::DirectiveKind::Data:
-  case openacc::DirectiveKind::Kernels:
-    return true;
-  case openacc::DirectiveKind::Atomic:
-    return hasOpenACCFlagClause(*general, openacc::FlagClauseKind::Capture);
-  default:
-    return false;
-  }
-}
-
-static bool matchesFortranAccEnd(const openacc::Directive &endDirective,
-                                 openacc::DirectiveKind beginKind) {
-  const openacc::EndDirective *end =
-      std::get_if<openacc::EndDirective>(&endDirective.payload());
-  if (end == nullptr) {
-    return false;
-  }
-  switch (beginKind) {
-  case openacc::DirectiveKind::Atomic:
-    return end->kind == openacc::EndDirectiveKind::Atomic;
-  case openacc::DirectiveKind::Data:
-    return end->kind == openacc::EndDirectiveKind::Data;
-  case openacc::DirectiveKind::Kernels:
-    return end->kind == openacc::EndDirectiveKind::Kernels;
-  case openacc::DirectiveKind::Parallel:
-    return end->kind == openacc::EndDirectiveKind::Parallel;
-  case openacc::DirectiveKind::ParallelLoop:
-    return end->kind == openacc::EndDirectiveKind::ParallelLoop;
-  default:
-    std::cerr << "REX_ACC_AST_INVARIANT[paired-begin]: unsupported OpenACC "
-                 "begin kind reached structured-region matching\n";
-    ROSE_ABORT();
-  }
-}
-
-static const Sg_File_Info *getStatementStartLocation(const SgStatement *stmt) {
-  ROSE_ASSERT(stmt != NULL);
-  if (const SgLocatedNode *located = isSgLocatedNode(stmt)) {
-    if (const Sg_File_Info *info = getPreferredLocatedNodeStartInfo(located)) {
-      return info;
-    }
-  }
-  return stmt->get_file_info();
-}
-
-void merge_Matching_Fortran_ACC_Pragma_pairs(SgPragmaDeclaration *decl,
-                                             OpenACCParseSession &session) {
-  if (decl == nullptr) {
-    std::cerr << "REX_ACC_AST_INVARIANT[paired-begin]: null begin pragma\n";
-    ROSE_ABORT();
-  }
-  const openacc::Directive *beginDirective = session.find(decl);
-  if (beginDirective == nullptr ||
-      !isFortranAccPairedDirective(*beginDirective)) {
-    std::cerr << "REX_ACC_AST_INVARIANT[paired-begin]: begin pragma has no "
-                 "paired typed OpenACC directive\n";
-    ROSE_ABORT();
-  }
-  SgPragmaDeclaration *end_decl = nullptr;
-  SgStatement *next_stmt = getNextStatementInSameBasicBlock(decl);
-  const openacc::DirectiveKind beginKind = beginDirective->kind();
-
-  std::vector<SgStatement *> affected_stmts;
-
-  while (next_stmt != nullptr) {
-    end_decl = isSgPragmaDeclaration(next_stmt);
-    if (end_decl != nullptr) {
-      const openacc::Directive *endDirective = session.find(end_decl);
-      if (endDirective != nullptr &&
-          matchesFortranAccEnd(*endDirective, beginKind)) {
-        break;
-      }
-    }
-    end_decl = nullptr;
-    affected_stmts.push_back(next_stmt);
-    next_stmt = getNextStatementInSameBasicBlock(next_stmt);
-  }
-
-  if (end_decl == nullptr) {
-    if (!allowsImplicitFortranAccEnd(beginKind)) {
-      std::cerr << "REX_ACC_AST_INVARIANT[paired-end]: cannot find required "
-                   "Fortran OpenACC end directive\n";
-      ROSE_ABORT();
-    }
-    setExactDirectiveEndKind(decl, SgStatement::e_directive_end_implicit,
-                             "Fortran OpenACC begin without source END");
-    return;
-  }
-
-  if (ensureSingleStmtOrBasicBlock(decl, end_decl, affected_stmts) == nullptr) {
-    std::cerr << "REX_ACC_AST_INVARIANT[paired-body]: matched OpenACC begin "
-                 "and end directives have no structured body\n";
-    ROSE_ABORT();
-  }
-
-  setExactDirectiveEndKind(decl, SgStatement::e_directive_end_explicit,
-                           "Fortran OpenACC matched source END");
-  session.markEndConsumed(end_decl);
-  if (const auto *records = end_decl->getAttachedPreprocessingInfo();
-      records != nullptr && !records->empty()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[paired-end-preprocessing]: END "
-                 "pragma still owns source records during cleanup\n";
-    ROSE_ABORT();
-  }
-  removeStatement(end_decl, false);
-}
-
-void convert_Fortran_ACC_Pragma_Pairs(SgSourceFile *sageFilePtr,
-                                      OpenACCParseSession &session) {
-  ROSE_ASSERT(sageFilePtr != NULL);
-  list<SgPragmaDeclaration *>::reverse_iterator iter;
-  for (iter = openMPPragmas().rbegin(); iter != openMPPragmas().rend();
-       iter++) {
-    SgPragmaDeclaration *decl = *iter;
-    if (getEnclosingSourceFile(decl) != sageFilePtr) {
-      continue;
-    }
-    if (decl->get_file_info() == nullptr ||
-        sageFilePtr->get_file_info() == nullptr) {
-      std::cerr << "REX_ACC_AST_INVARIANT[pragma-file]: Fortran OpenACC "
-                   "directive or enclosing source file has no exact source "
-                   "information\n";
-      ROSE_ABORT();
-    }
-    const openacc::Directive *directive = session.find(decl);
-    if (directive == nullptr) {
-      continue;
-    }
-    if (isFortranAccPairedDirective(*directive)) {
-      merge_Matching_Fortran_ACC_Pragma_pairs(decl, session);
-    }
-  }
-  session.requireAllEndsConsumed();
-}
-
 // Liao, 5/31/2009 an entry point for OpenMP related processing
 // including parsing, AST construction, and later on translation
 void processOpenMP(SgSourceFile *&sageFilePtr) {
-  // DQ (4/4/2010): This function processes both C/C++ and Fortran code.
-  // As a result of the Fortran processing some OMP pragmas will cause
-  // transformation (e.g. declaration of private variables will add variables
-  // to the local scope).  So this function has side-effects for all languages.
-
   if (sageFilePtr == NULL) {
     std::cerr << "REX_OMP_AST_INVARIANT[process]: null source file\n";
     ROSE_ABORT();
@@ -10566,13 +7857,7 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
     return;
   }
 
-  bool isFortran = sageFilePtr->get_Fortran_only() ||
-                   sageFilePtr->get_F77_only() || sageFilePtr->get_F90_only() ||
-                   sageFilePtr->get_F95_only() || sageFilePtr->get_F2003_only();
   OpenACCParseSession openaccSession(sageFilePtr);
-
-  bool parsed_fortran_pragmas = false;
-  bool parsed_fortran_acc_pragmas = false;
 
   // ==================================================================================================================//
   // ====== Stage 1: parse OpenMP directives using ompparser and store the
@@ -10581,20 +7866,8 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
   // find all SgPragmaDeclaration nodes within a file, parse OpenMP directives
   // using ompparser, and retain the typed IR in this conversion session.
   // ompparser only parse OpenMP directive/clauses not the expressions that are
-  // used by the directives/clauses For Fortran, search comments for OpenMP
-  // directives
-  if (isFortran) { // use ompparser to process Fortran.
-    if (wantsOpenMP) {
-      parsed_fortran_pragmas = parseOpenMPFortranPragmas(sageFilePtr);
-    }
-    if (wantsOpenACC) {
-      parsed_fortran_acc_pragmas =
-          parseOpenACCFortranPragmas(sageFilePtr, openaccSession);
-      if (!parsed_fortran_acc_pragmas && SgProject::get_verbose() > 1) {
-        std::cout << "No parser-produced Fortran OpenACC directives found.\n";
-      }
-    }
-  } else { // For C/C++, search pragma declarations for OpenMP directives
+  // used by the directives/clauses
+  { // Search pragma declarations for OpenMP directives
     OpenMPBaseLang openmp_base_language = Lang_unknown;
     if (wantsOpenMP || wantsOpenACC) {
       if (sageFilePtr->get_Cxx_only() || sageFilePtr->get_Cuda_only()) {
@@ -10762,30 +8035,9 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
     return;
   }
 
-  if (isFortran) {
-    if (parsed_fortran_pragmas) {
-      removeFortranDirectiveContinuationPragmas(
-          sageFilePtr, "omp", /*autoRelocatePreprocessingInfo=*/true);
-    }
-    if (parsed_fortran_acc_pragmas) {
-      removeFortranDirectiveContinuationPragmas(
-          sageFilePtr, "acc", /*autoRelocatePreprocessingInfo=*/false);
-    }
-  }
-
   // Build OpenMP AST nodes based on parsing results
-  if (!isFortran) {
-    convert_Cxx_Pragma_Pairs(sageFilePtr);
-  }
+  convert_Cxx_Pragma_Pairs(sageFilePtr);
 
-  if (isFortran) {
-    if (parsed_fortran_pragmas) {
-      convert_Fortran_Pragma_Pairs(sageFilePtr);
-    }
-    if (parsed_fortran_acc_pragmas) {
-      convert_Fortran_ACC_Pragma_Pairs(sageFilePtr, openaccSession);
-    }
-  }
   if (SgProject::get_verbose() > 1) {
     printf("Calling convert_OpenMP_pragma_to_AST() \n");
   }
@@ -10793,12 +8045,8 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
   if (wantsOpenMP) {
     validateOpenMPCopyprivateDataEnvironment(sageFilePtr);
   }
-  if (isFortran && parsed_fortran_pragmas) {
-    removeFortranOpenMPPragmas(sageFilePtr);
-  }
-
-  if (!isFortran && (!openMPDirectives().empty() ||
-                     openaccSession.hasConvertibleDirectives())) {
+  if (!openMPDirectives().empty() ||
+      openaccSession.hasConvertibleDirectives()) {
     markOpenMPSourceFileAsModified(sageFilePtr);
   }
   // stop here if only OpenMP AST construction is requested
@@ -10848,6 +8096,29 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
 
 } // namespace OmpSupport
 
+static void setExactDirectiveEndKind(SgStatement *stmt,
+                                     SgStatement::directive_end_kind_enum kind,
+                                     const char *context) {
+  if (stmt == nullptr || context == nullptr ||
+      kind == SgStatement::e_directive_end_not_applicable) {
+    std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: invalid "
+              << (context != nullptr ? context : "<null-context>") << "\n";
+    ROSE_ABORT();
+  }
+  const SgStatement::directive_end_kind_enum current =
+      stmt->get_directive_end_kind();
+  if (current != SgStatement::e_directive_end_not_applicable &&
+      current != kind) {
+    std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: statement="
+              << stmt->class_name()
+              << " has conflicting current=" << static_cast<int>(current)
+              << " requested=" << static_cast<int>(kind)
+              << " context=" << context << "\n";
+    ROSE_ABORT();
+  }
+  stmt->set_directive_end_kind(kind);
+}
+
 SgStatement *
 convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                      current_OpenMPIR_to_SageIII) {
@@ -10861,38 +8132,28 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   case OMPD_begin_metadirective:
   case OMPD_teams:
   case OMPD_atomic:
-  case OMPD_do:
-  case OMPD_do_simd:
   case OMPD_taskgroup:
   case OMPD_dispatch:
   case OMPD_master:
   case OMPD_masked:
   case OMPD_distribute:
-  case OMPD_workdistribute:
   case OMPD_loop:
   case OMPD_taskloop:
   case OMPD_target_parallel_for:
-  case OMPD_target_parallel_do:
   case OMPD_target_parallel:
   case OMPD_distribute_simd:
   case OMPD_distribute_parallel_for:
-  case OMPD_distribute_parallel_do:
   case OMPD_distribute_parallel_for_simd:
-  case OMPD_distribute_parallel_do_simd:
   case OMPD_taskloop_simd:
   case OMPD_target_parallel_for_simd:
-  case OMPD_target_parallel_do_simd:
   case OMPD_target_parallel_loop:
   case OMPD_target_simd:
   case OMPD_target_teams:
   case OMPD_target_teams_distribute:
-  case OMPD_target_teams_workdistribute:
   case OMPD_target_teams_distribute_simd:
   case OMPD_target_teams_loop:
   case OMPD_target_teams_distribute_parallel_for:
-  case OMPD_target_teams_distribute_parallel_do:
   case OMPD_target_teams_distribute_parallel_for_simd:
-  case OMPD_target_teams_distribute_parallel_do_simd:
   case OMPD_master_taskloop_simd:
   case OMPD_masked_taskloop_simd:
   case OMPD_parallel_master_taskloop:
@@ -10900,9 +8161,7 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   case OMPD_teams_distribute:
   case OMPD_teams_distribute_simd:
   case OMPD_teams_distribute_parallel_for:
-  case OMPD_teams_distribute_parallel_do:
   case OMPD_teams_distribute_parallel_for_simd:
-  case OMPD_teams_distribute_parallel_do_simd:
   case OMPD_teams_loop:
   case OMPD_parallel_master:
   case OMPD_master_taskloop:
@@ -10919,7 +8178,6 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   case OMPD_section:
   case OMPD_simd:
   case OMPD_parallel:
-  case OMPD_workshare:
   case OMPD_tile:
   case OMPD_target_data_composite:
   case OMPD_scope:
@@ -10955,12 +8213,9 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
       break;
     }
   }
-  case OMPD_parallel_do:
-  case OMPD_parallel_do_simd:
   case OMPD_parallel_for:
   case OMPD_parallel_for_simd:
-  case OMPD_parallel_sections:
-  case OMPD_parallel_workshare: {
+  case OMPD_parallel_sections: {
     combined_body_preprocessing_source =
         getOpenMPBlockBody(current_OpenMPIR_to_SageIII);
     result = convertCombinedBodyDirective(current_OpenMPIR_to_SageIII);
@@ -11073,35 +8328,7 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   SgScopeStatement *scope = pdecl->get_scope();
   ROSE_ASSERT(scope != NULL);
-  bool is_fortran_file = false;
-  if (SgSourceFile *source_file = getEnclosingSourceFile(pdecl)) {
-    is_fortran_file =
-        source_file->get_Fortran_only() || source_file->get_F77_only() ||
-        source_file->get_F90_only() || source_file->get_F95_only() ||
-        source_file->get_F2003_only();
-  }
-  const SgStatement::directive_end_kind_enum pragma_end_kind =
-      pdecl->get_directive_end_kind();
-  if (is_fortran_file) {
-    switch (pragma_end_kind) {
-    case SgStatement::e_directive_end_not_applicable:
-    case SgStatement::e_directive_end_implicit:
-    case SgStatement::e_directive_end_explicit:
-      result->set_directive_end_kind(pragma_end_kind);
-      break;
-    default:
-      std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: Fortran pragma "
-                   "has invalid typed end kind="
-                << static_cast<int>(pragma_end_kind) << "\n";
-      ROSE_ABORT();
-    }
-    if (current_OpenMPIR_to_SageIII.second->getRequiresExplicitEnd() &&
-        pragma_end_kind != SgStatement::e_directive_end_explicit) {
-      std::cerr << "REX_OMP_AST_INVARIANT[directive-end-kind]: parsed "
-                   "Fortran explicit END has no exact pragma provenance\n";
-      ROSE_ABORT();
-    }
-  } else if (current_OpenMPIR_to_SageIII.second->getRequiresExplicitEnd()) {
+  if (current_OpenMPIR_to_SageIII.second->getRequiresExplicitEnd()) {
     setExactDirectiveEndKind(result, SgStatement::e_directive_end_explicit,
                              "C/C++ OpenMP matched source END");
   }
@@ -11171,12 +8398,9 @@ convertCombinedBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   SgOmpBodyStatement *result = NULL;
 
   switch (directive_kind) {
-  case OMPD_parallel_do:
-  case OMPD_parallel_do_simd:
   case OMPD_parallel_for:
   case OMPD_parallel_for_simd:
-  case OMPD_parallel_sections:
-  case OMPD_parallel_workshare: {
+  case OMPD_parallel_sections: {
     result = convertOmpParallelStatementFromCombinedDirectives(
         current_OpenMPIR_to_SageIII);
     break;
@@ -12140,15 +9364,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpReverseStatement(body, new SgOmpClauseList());
     break;
   }
-  case OMPD_do: {
-    result = new SgOmpDoStatement(NULL, body);
-    break;
-  }
-  case OMPD_do_simd: {
-    result = new SgOmpForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_for: {
     result = new SgOmpForStatement(NULL, body);
     break;
@@ -12187,10 +9402,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_distribute: {
     result = new SgOmpDistributeStatement(NULL, body);
-    break;
-  }
-  case OMPD_workdistribute: {
-    result = new SgOmpWorkdistributeStatement(NULL, body);
     break;
   }
   case OMPD_loop: {
@@ -12251,11 +9462,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpTargetParallelForStatement(NULL, body);
     break;
   }
-  case OMPD_target_parallel_do: {
-    result = new SgOmpTargetParallelForStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_target_parallel: {
     result = new SgOmpTargetParallelStatement(NULL, body);
     break;
@@ -12268,18 +9474,8 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpDistributeParallelForStatement(NULL, body);
     break;
   }
-  case OMPD_distribute_parallel_do: {
-    result = new SgOmpDistributeParallelForStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_distribute_parallel_for_simd: {
     result = new SgOmpDistributeParallelForSimdStatement(NULL, body);
-    break;
-  }
-  case OMPD_distribute_parallel_do_simd: {
-    result = new SgOmpDistributeParallelForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_taskloop_simd: {
@@ -12288,11 +9484,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_target_parallel_for_simd: {
     result = new SgOmpTargetParallelForSimdStatement(NULL, body);
-    break;
-  }
-  case OMPD_target_parallel_do_simd: {
-    result = new SgOmpTargetParallelForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_target_parallel_loop: {
@@ -12311,10 +9502,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpTargetTeamsDistributeStatement(NULL, body);
     break;
   }
-  case OMPD_target_teams_workdistribute: {
-    result = new SgOmpTargetTeamsWorkdistributeStatement(NULL, body);
-    break;
-  }
   case OMPD_target_teams_distribute_simd: {
     result = new SgOmpTargetTeamsDistributeSimdStatement(NULL, body);
     break;
@@ -12327,18 +9514,8 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpTargetTeamsDistributeParallelForStatement(NULL, body);
     break;
   }
-  case OMPD_target_teams_distribute_parallel_do: {
-    result = new SgOmpTargetTeamsDistributeParallelForStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_target_teams_distribute_parallel_for_simd: {
     result = new SgOmpTargetTeamsDistributeParallelForSimdStatement(NULL, body);
-    break;
-  }
-  case OMPD_target_teams_distribute_parallel_do_simd: {
-    result = new SgOmpTargetTeamsDistributeParallelForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_master_taskloop_simd: {
@@ -12369,18 +9546,8 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     result = new SgOmpTeamsDistributeParallelForStatement(NULL, body);
     break;
   }
-  case OMPD_teams_distribute_parallel_do: {
-    result = new SgOmpTeamsDistributeParallelForStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_teams_distribute_parallel_for_simd: {
     result = new SgOmpTeamsDistributeParallelForSimdStatement(NULL, body);
-    break;
-  }
-  case OMPD_teams_distribute_parallel_do_simd: {
-    result = new SgOmpTeamsDistributeParallelForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_teams_loop: {
@@ -12405,10 +9572,6 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_end: {
     return result;
-  }
-  case OMPD_workshare: {
-    result = new SgOmpWorkshareStatement(NULL, body);
-    break;
   }
   case OMPD_unroll: {
     result = new SgOmpUnrollStatement(NULL, body);
@@ -12610,34 +9773,18 @@ SgStatement *convertOmpDeclareSimdDirective(
                  "or directive input\n";
     ROSE_ABORT();
   }
+  if (!directive->getProcName().empty()) {
+    std::cerr << "REX_OMP_AST_INVARIANT[declare-simd-target]: C/C++ function "
+                 "directive unexpectedly supplied an explicit target\n";
+    ROSE_ABORT();
+  }
   ResolvedOmpFunctionDirectiveTarget *target =
       requireResolvedOmpFunctionDirectiveTarget(
           pragma, ResolvedOmpFunctionDirectiveTarget::Kind::declare_simd,
-          directive->getProcName(), "declare-simd-target");
+          "declare-simd-target");
 
-  const bool function_reference_is_explicit = !directive->getProcName().empty();
-  SgExpression *functionReference = nullptr;
-  if (function_reference_is_explicit) {
-    const OmpClauseParseCache *cache =
-        getClauseParseCache(current_OpenMPIR_to_SageIII.second);
-    if (cache == nullptr || cache->directive_expression_nodes.size() != 1 ||
-        cache->directive_expression_nodes.front() == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[declare-simd-target]: explicit "
-                   "procedure has no single producer-bound parsed identity\n";
-      ROSE_ABORT();
-    }
-    SgExpression *parsedReference =
-        consumeParsedExpressionNode(cache->directive_expression_nodes.front());
-    if (getOmpFunctionDirectiveReferenceSymbol(parsedReference) !=
-        target->symbol()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[declare-simd-target]: explicit "
-                   "procedure identity disagrees with its exact target\n";
-      ROSE_ABORT();
-    }
-    functionReference = parsedReference;
-  } else {
-    functionReference = buildOmpFunctionDirectiveReference(target->symbol());
-  }
+  SgExpression *functionReference =
+      buildOmpFunctionDirectiveReference(target->symbol());
 
   if (functionReference == nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[declare-simd-target]: exact symbol "
@@ -12645,7 +9792,7 @@ SgStatement *convertOmpDeclareSimdDirective(
     ROSE_ABORT();
   }
   SgOmpDeclareSimdStatement *result = new SgOmpDeclareSimdStatement(
-      functionReference, function_reference_is_explicit,
+      functionReference, /*function_ref_is_explicit=*/false,
       target->semanticVariantOrdinal());
   result->set_firstNondefiningDeclaration(result);
 
@@ -12698,7 +9845,7 @@ SgStatement *convertOmpDeclareVariantDirective(
   }
   ResolvedOmpFunctionDirectiveTarget *target =
       requireResolvedOmpFunctionDirectiveTarget(
-          pragma, ResolvedOmpFunctionDirectiveTarget::Kind::declare_variant, {},
+          pragma, ResolvedOmpFunctionDirectiveTarget::Kind::declare_variant,
           "declare-variant-target");
 
   const OmpClauseParseCache *cache =
@@ -13152,31 +10299,6 @@ convertOmpAllocateDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
 // Convert an OpenMPIR Threadprivate Directive to a ROSE node
 // Because we have to do some non-standard things, I'm putting this in a
 // separate function
-static std::string
-requireExactFortranThreadprivateSourceName(const std::string &sourceExpression,
-                                           const std::string &semanticName,
-                                           bool commonBlock) {
-  std::string source = trimWhitespaceCopy(sourceExpression);
-  if (commonBlock) {
-    if (source.size() < 3 || source.front() != '/' || source.back() != '/') {
-      std::cerr << "REX_OMP_AST_INVARIANT[threadprivate-source]: semantic "
-                   "common block has no exact source designator\n";
-      ROSE_ABORT();
-    }
-    source = trimWhitespaceCopy(source.substr(1, source.size() - 2));
-  }
-  if (!SageInterface::isValidFortranSourceIdentifier(source) ||
-      !SageInterface::isValidFortranSourceIdentifier(semanticName) ||
-      toLowerCopy(source) != toLowerCopy(semanticName)) {
-    std::cerr << "REX_OMP_AST_INVARIANT[threadprivate-source]: exact source "
-                 "name '"
-              << source << "' does not identify semantic name '" << semanticName
-              << "'\n";
-    ROSE_ABORT();
-  }
-  return source;
-}
-
 SgStatement *convertOmpThreadprivateStatement(
     std::pair<SgPragmaDeclaration *, OpenMPDirective *>
         current_OpenMPIR_to_SageIII) {
@@ -13200,48 +10322,11 @@ SgStatement *convertOmpThreadprivateStatement(
                  "variable cache does not match the semantic list\n";
     ROSE_ABORT();
   }
-  const bool isFortran = current_ir->getBaseLang() == Lang_Fortran;
-  if (isFortran && cache->threadprivate_source_expression_texts.size() !=
-                       cache->directive_expression_nodes.size()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[threadprivate-source]: semantic and "
-                 "exact source variable lists have different sizes\n";
-    ROSE_ABORT();
-  }
   for (size_t index = 0; index < cache->directive_expression_nodes.size();
        ++index) {
     const OmpParsedExpression *parsed =
         cache->directive_expression_nodes[index];
     if (SgExpression *expr = consumeParsedExpressionNode(parsed)) {
-      if (isFortran) {
-        const std::string &sourceExpression =
-            cache->threadprivate_source_expression_texts[index];
-        if (SgFortranCommonBlockRefExp *common =
-                isSgFortranCommonBlockRefExp(expr)) {
-          const std::string exactName =
-              requireExactFortranThreadprivateSourceName(
-                  sourceExpression, common->get_use_name().getString(),
-                  /*commonBlock=*/true);
-          common->set_use_name(SgName(exactName));
-          SageInterface::validateFortranCommonBlockRef(common);
-        } else {
-          const std::string exactName =
-              requireExactFortranThreadprivateSourceName(sourceExpression,
-                                                         parsed->text,
-                                                         /*commonBlock=*/false);
-          if (exactName != parsed->text) {
-            if (expr->get_originalExpressionTree() != nullptr) {
-              std::cerr
-                  << "REX_OMP_AST_INVARIANT[threadprivate-source]: semantic "
-                     "variable already owns source provenance\n";
-              ROSE_ABORT();
-            }
-            SgOmpSourceExpression *source =
-                buildOpenMPSourceExpression(exactName);
-            expr->set_originalExpressionTree(source);
-            source->set_parent(expr);
-          }
-        }
-      }
       statement->get_variables().push_back(expr);
       expr->set_parent(statement);
     } else {
@@ -13814,10 +10899,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   OpenMPClauseKind clause_kind;
 
   switch (directive_kind) {
-  case OMPD_do: {
-    result = new SgOmpDoStatement(NULL, NULL, new SgOmpClauseList());
-    break;
-  }
   case OMPD_ordered: {
     result = new SgOmpOrderedStatement(NULL, NULL, new SgOmpClauseList());
     break;
@@ -13828,14 +10909,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_dispatch: {
     result = new SgOmpDispatchStatement(NULL, NULL, new SgOmpClauseList());
-    break;
-  }
-  case OMPD_parallel_do: {
-    SgStatement *second_stmt =
-        new SgOmpDoStatement(NULL, NULL, new SgOmpClauseList());
-    result = new SgOmpParallelStatement(NULL, second_stmt);
-    second_stmt->set_parent(result);
-    isSgOmpBodyStatement(result)->set_source_form_is_combined(true);
     break;
   }
   case OMPD_parallel_for: {
@@ -13854,25 +10927,9 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
     isSgOmpBodyStatement(result)->set_source_form_is_combined(true);
     break;
   }
-  case OMPD_parallel_do_simd: {
-    SgStatement *second_stmt =
-        new SgOmpForSimdStatement(NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(second_stmt);
-    result = new SgOmpParallelStatement(NULL, second_stmt);
-    second_stmt->set_parent(result);
-    isSgOmpBodyStatement(result)->set_source_form_is_combined(true);
-    break;
-  }
   case OMPD_parallel_sections: {
     SgStatement *second_stmt =
         new SgOmpSectionsStatement(NULL, NULL, new SgOmpClauseList());
-    result = new SgOmpParallelStatement(NULL, second_stmt);
-    second_stmt->set_parent(result);
-    isSgOmpBodyStatement(result)->set_source_form_is_combined(true);
-    break;
-  }
-  case OMPD_parallel_workshare: {
-    SgStatement *second_stmt = new SgOmpWorkshareStatement(NULL, NULL);
     result = new SgOmpParallelStatement(NULL, second_stmt);
     second_stmt->set_parent(result);
     isSgOmpBodyStatement(result)->set_source_form_is_combined(true);
@@ -13908,11 +10965,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_distribute: {
     result = new SgOmpDistributeStatement(NULL, NULL, new SgOmpClauseList());
-    break;
-  }
-  case OMPD_workdistribute: {
-    result =
-        new SgOmpWorkdistributeStatement(NULL, NULL, new SgOmpClauseList());
     break;
   }
   case OMPD_loop: {
@@ -13978,12 +11030,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
         new SgOmpTargetParallelForStatement(NULL, NULL, new SgOmpClauseList());
     break;
   }
-  case OMPD_target_parallel_do: {
-    result =
-        new SgOmpTargetParallelForStatement(NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_target_parallel: {
     result =
         new SgOmpTargetParallelStatement(NULL, NULL, new SgOmpClauseList());
@@ -13999,21 +11045,9 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                                                      new SgOmpClauseList());
     break;
   }
-  case OMPD_distribute_parallel_do: {
-    result = new SgOmpDistributeParallelForStatement(NULL, NULL,
-                                                     new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_distribute_parallel_for_simd: {
     result = new SgOmpDistributeParallelForSimdStatement(NULL, NULL,
                                                          new SgOmpClauseList());
-    break;
-  }
-  case OMPD_distribute_parallel_do_simd: {
-    result = new SgOmpDistributeParallelForSimdStatement(NULL, NULL,
-                                                         new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_taskloop_simd: {
@@ -14023,12 +11057,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   case OMPD_target_parallel_for_simd: {
     result = new SgOmpTargetParallelForSimdStatement(NULL, NULL,
                                                      new SgOmpClauseList());
-    break;
-  }
-  case OMPD_target_parallel_do_simd: {
-    result = new SgOmpTargetParallelForSimdStatement(NULL, NULL,
-                                                     new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_target_parallel_loop: {
@@ -14049,11 +11077,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                                                      new SgOmpClauseList());
     break;
   }
-  case OMPD_target_teams_workdistribute: {
-    result = new SgOmpTargetTeamsWorkdistributeStatement(NULL, NULL,
-                                                         new SgOmpClauseList());
-    break;
-  }
   case OMPD_target_teams_distribute_simd: {
     result = new SgOmpTargetTeamsDistributeSimdStatement(NULL, NULL,
                                                          new SgOmpClauseList());
@@ -14069,21 +11092,9 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
         NULL, NULL, new SgOmpClauseList());
     break;
   }
-  case OMPD_target_teams_distribute_parallel_do: {
-    result = new SgOmpTargetTeamsDistributeParallelForStatement(
-        NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_target_teams_distribute_parallel_for_simd: {
     result = new SgOmpTargetTeamsDistributeParallelForSimdStatement(
         NULL, NULL, new SgOmpClauseList());
-    break;
-  }
-  case OMPD_target_teams_distribute_parallel_do_simd: {
-    result = new SgOmpTargetTeamsDistributeParallelForSimdStatement(
-        NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_master_taskloop_simd: {
@@ -14121,21 +11132,9 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
         NULL, NULL, new SgOmpClauseList());
     break;
   }
-  case OMPD_teams_distribute_parallel_do: {
-    result = new SgOmpTeamsDistributeParallelForStatement(
-        NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
-    break;
-  }
   case OMPD_teams_distribute_parallel_for_simd: {
     result = new SgOmpTeamsDistributeParallelForSimdStatement(
         NULL, NULL, new SgOmpClauseList());
-    break;
-  }
-  case OMPD_teams_distribute_parallel_do_simd: {
-    result = new SgOmpTeamsDistributeParallelForSimdStatement(
-        NULL, NULL, new SgOmpClauseList());
-    markFortranDoDirectiveSpelling(result);
     break;
   }
   case OMPD_teams_loop: {
@@ -14163,10 +11162,6 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   }
   case OMPD_end: {
     return result;
-  }
-  case OMPD_workshare: {
-    result = new SgOmpWorkshareStatement(NULL, NULL);
-    break;
   }
   default: {
     std::cerr << "REX_OMP_AST_INVARIANT[variant-directive]: unsupported "
@@ -14342,33 +11337,11 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
 SgStatement *
 getOpenMPBlockBody(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                        current_OpenMPIR_to_SageIII) {
-  SgStatement *result = NULL;
-  bool current_is_fortran = false;
-  if (SgSourceFile *source_file =
-          getEnclosingSourceFile(current_OpenMPIR_to_SageIII.first)) {
-    current_is_fortran =
-        source_file->get_Fortran_only() || source_file->get_F77_only() ||
-        source_file->get_F90_only() || source_file->get_F95_only() ||
-        source_file->get_F2003_only();
-  }
-  if (current_is_fortran) {
-    result =
-        getNextStatementInSameBasicBlock(current_OpenMPIR_to_SageIII.first);
-  } else {
-    result = getNextStatement(current_OpenMPIR_to_SageIII.first);
-  }
-  while (SgPragmaDeclaration *next_pragma = isSgPragmaDeclaration(result)) {
-    auto mapped = openMPFortranPairedPragmas().find(next_pragma);
-    if (mapped != openMPFortranPairedPragmas().end() &&
-        mapped->second != NULL && mapped->second->getKind() == OMPD_end) {
-      return NULL;
-    }
-    // For C/C++, a pragma between a body directive and its statement means we
-    // cannot safely identify the structured block; keep the original pragma.
-    if (!current_is_fortran) {
-      return NULL;
-    }
-    break;
+  SgStatement *result = getNextStatement(current_OpenMPIR_to_SageIII.first);
+  // A pragma between a body directive and its statement means we cannot
+  // safely identify the structured block; keep the original pragma.
+  if (isSgPragmaDeclaration(result) != NULL) {
+    return NULL;
   }
   return result;
 }
@@ -15429,8 +12402,7 @@ convertClause(SgStatement *directive,
     OpenMPReductionClauseIdentifier identifier =
         ((OpenMPReductionClause *)current_omp_clause)->getIdentifier();
     SgOmpClause::omp_reduction_identifier_enum sg_identifier =
-        toSgOmpClauseReductionIdentifier(
-            identifier, current_OpenMPIR_to_SageIII.second->getBaseLang());
+        toSgOmpClauseReductionIdentifier(identifier);
     SgOmpNameExpression *user_defined_identifier = NULL;
     const std::string user_identifier_text =
         ((OpenMPReductionClause *)current_omp_clause)
@@ -15454,8 +12426,7 @@ convertClause(SgStatement *directive,
     OpenMPInReductionClauseIdentifier identifier =
         ((OpenMPInReductionClause *)current_omp_clause)->getIdentifier();
     SgOmpClause::omp_in_reduction_identifier_enum sg_identifier =
-        toSgOmpClauseInReductionIdentifier(
-            identifier, current_OpenMPIR_to_SageIII.second->getBaseLang());
+        toSgOmpClauseInReductionIdentifier(identifier);
     SgOmpNameExpression *user_defined_identifier = NULL;
     const std::string user_identifier_text =
         ((OpenMPInReductionClause *)current_omp_clause)
@@ -15480,8 +12451,7 @@ convertClause(SgStatement *directive,
     OpenMPTaskReductionClauseIdentifier identifier =
         ((OpenMPTaskReductionClause *)current_omp_clause)->getIdentifier();
     SgOmpClause::omp_task_reduction_identifier_enum sg_identifier =
-        toSgOmpClauseTaskReductionIdentifier(
-            identifier, current_OpenMPIR_to_SageIII.second->getBaseLang());
+        toSgOmpClauseTaskReductionIdentifier(identifier);
     SgOmpNameExpression *user_defined_identifier = NULL;
     const std::string user_identifier_text =
         ((OpenMPTaskReductionClause *)current_omp_clause)
@@ -16236,31 +13206,6 @@ convertExpressionClause(SgStatement *directive,
   return result;
 }
 
-static std::string trimAndLowercase(const std::string &text) {
-  std::string value = trimWhitespaceCopy(text);
-  std::transform(
-      value.begin(), value.end(), value.begin(),
-      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return value;
-}
-
-static bool parseFortranBooleanLiteral(const std::string &text, bool &value) {
-  std::string lowered = trimAndLowercase(text);
-  while (lowered.size() >= 2 && lowered.front() == '(' &&
-         lowered.back() == ')') {
-    lowered = trimAndLowercase(lowered.substr(1, lowered.size() - 2));
-  }
-  if (lowered == ".true.") {
-    value = true;
-    return true;
-  }
-  if (lowered == ".false.") {
-    value = false;
-    return true;
-  }
-  return false;
-}
-
 void parseOmpVariable(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                           current_OpenMPIR_to_SageIII,
                       OpenMPClauseKind, std::string expression) {
@@ -16280,18 +13225,6 @@ SgExpression *parseOmpExpression(SgPragmaDeclaration *directive,
                                  OpenMPClauseKind clause_kind,
                                  std::string expression) {
   (void)clause_kind;
-  SgSourceFile *source_file = getEnclosingSourceFile(directive);
-  const bool is_fortran_source =
-      source_file != NULL &&
-      (source_file->get_Fortran_only() || source_file->get_F77_only() ||
-       source_file->get_F90_only() || source_file->get_F95_only() ||
-       source_file->get_F2003_only());
-  if (is_fortran_source) {
-    bool bool_value = false;
-    if (parseFortranBooleanLiteral(expression, bool_value)) {
-      return SageBuilder::buildBoolValExp(bool_value);
-    }
-  }
   std::string expr_string = std::string() + "expr (" + expression + ")\n";
   SgExpression *sg_expression = parseExpression(directive, expr_string.c_str());
   if (sg_expression != NULL) {
@@ -16455,10 +13388,6 @@ SgOmpParallelStatement *convertOmpParallelStatementFromCombinedDirectives(
   // build the 2nd directive node first
   SgStatement *second_stmt = NULL;
   switch (current_OpenMPIR_to_SageIII.second->getKind()) {
-  case OMPD_parallel_do: {
-    second_stmt = new SgOmpDoStatement(NULL, body);
-    break;
-  }
   case OMPD_parallel_for: {
     second_stmt = new SgOmpForStatement(NULL, body);
     break;
@@ -16467,17 +13396,8 @@ SgOmpParallelStatement *convertOmpParallelStatementFromCombinedDirectives(
     second_stmt = new SgOmpForSimdStatement(NULL, body);
     break;
   }
-  case OMPD_parallel_do_simd: {
-    second_stmt = new SgOmpForSimdStatement(NULL, body);
-    markFortranDoDirectiveSpelling(second_stmt);
-    break;
-  }
   case OMPD_parallel_sections: {
     second_stmt = new SgOmpSectionsStatement(NULL, body);
-    break;
-  }
-  case OMPD_parallel_workshare: {
-    second_stmt = new SgOmpWorkshareStatement(NULL, body);
     break;
   }
   default: {
@@ -16659,9 +13579,6 @@ bool checkOpenMPIR(OpenMPDirective *directive) {
   case OMPD_depobj:
   case OMPD_dispatch:
   case OMPD_distribute:
-  case OMPD_distribute_parallel_do:
-  case OMPD_distribute_parallel_do_simd:
-  case OMPD_do:
   case OMPD_flush:
   case OMPD_allocate:
   case OMPD_for:
@@ -16676,12 +13593,9 @@ bool checkOpenMPIR(OpenMPDirective *directive) {
   case OMPD_nothing:
   case OMPD_ordered:
   case OMPD_parallel:
-  case OMPD_parallel_do:
-  case OMPD_parallel_do_simd:
   case OMPD_parallel_for:
   case OMPD_parallel_for_simd:
   case OMPD_parallel_sections:
-  case OMPD_parallel_workshare:
   case OMPD_scan:
   case OMPD_section:
   case OMPD_sections:
@@ -16692,7 +13606,6 @@ bool checkOpenMPIR(OpenMPDirective *directive) {
   case OMPD_target_enter_data:
   case OMPD_target_exit_data:
   case OMPD_target_parallel_for:
-  case OMPD_target_parallel_do:
   case OMPD_target_parallel:
   case OMPD_distribute_simd:
   case OMPD_distribute_parallel_for:
@@ -16701,27 +13614,21 @@ bool checkOpenMPIR(OpenMPDirective *directive) {
   case OMPD_target_update:
   case OMPD_requires:
   case OMPD_target_parallel_for_simd:
-  case OMPD_target_parallel_do_simd:
   case OMPD_target_parallel_loop:
   case OMPD_target_simd:
   case OMPD_target_teams:
   case OMPD_target_teams_distribute:
-  case OMPD_target_teams_workdistribute:
   case OMPD_target_teams_distribute_simd:
   case OMPD_target_teams_loop:
   case OMPD_target_teams_distribute_parallel_for:
-  case OMPD_target_teams_distribute_parallel_do:
   case OMPD_target_teams_distribute_parallel_for_simd:
-  case OMPD_target_teams_distribute_parallel_do_simd:
   case OMPD_master_taskloop_simd:
   case OMPD_parallel_master_taskloop:
   case OMPD_parallel_master_taskloop_simd:
   case OMPD_teams_distribute:
   case OMPD_teams_distribute_simd:
   case OMPD_teams_distribute_parallel_for:
-  case OMPD_teams_distribute_parallel_do:
   case OMPD_teams_distribute_parallel_for_simd:
-  case OMPD_teams_distribute_parallel_do_simd:
   case OMPD_teams_loop:
   case OMPD_parallel_master:
   case OMPD_master_taskloop:
@@ -16733,8 +13640,6 @@ bool checkOpenMPIR(OpenMPDirective *directive) {
   case OMPD_taskyield:
   case OMPD_teams:
   case OMPD_threadprivate:
-  case OMPD_workdistribute:
-  case OMPD_workshare:
   case OMPD_tile:
   case OMPD_unroll:
   case OMPD_ompx: {

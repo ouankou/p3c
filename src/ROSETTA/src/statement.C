@@ -45,10 +45,6 @@ void Grammar::setUpStatements() {
   NEW_TERMINAL_MACRO(DefaultOptionStmt, "DefaultOptionStmt", "DEFAULT_STMT");
   NEW_TERMINAL_MACRO(BreakStmt, "BreakStmt", "BREAK_STMT");
   NEW_TERMINAL_MACRO(ContinueStmt, "ContinueStmt", "CONTINUE_STMT");
-  // Fortran continue statement has different semantics from C/C++ continue
-  // statement [Rasmussen 6/10/2023]
-  NEW_TERMINAL_MACRO(FortranContinueStmt, "FortranContinueStmt",
-                     "FORTRAN_CONTINUE_STMT");
   NEW_TERMINAL_MACRO(ReturnStmt, "ReturnStmt", "RETURN_STMT");
   NEW_TERMINAL_MACRO(GotoStatement, "GotoStatement", "GOTO_STMT");
 
@@ -102,65 +98,6 @@ void Grammar::setUpStatements() {
 
   NEW_TERMINAL_MACRO(NonrealDecl, "NonrealDecl", "NONREAL_DECL");
 
-  NEW_TERMINAL_MACRO(ProgramHeaderStatement, "ProgramHeaderStatement",
-                     "PROGRAM_HEADER_STMT");
-  NEW_TERMINAL_MACRO(ProcedureHeaderStatement, "ProcedureHeaderStatement",
-                     "PROCEDURE_HEADER_STMT");
-  NEW_TERMINAL_MACRO(EntryStatement, "EntryStatement", "ENTRY_STMT");
-  NEW_TERMINAL_MACRO(InterfaceStatement, "InterfaceStatement",
-                     "INTERFACE_STATEMENT");
-  NEW_TERMINAL_MACRO(CommonBlock, "CommonBlock", "COMMON_BLOCK");
-  NEW_TERMINAL_MACRO(ModuleStatement, "ModuleStatement", "MODULE_STATEMENT");
-  NEW_TERMINAL_MACRO(UseStatement, "UseStatement", "USE_STATEMENT");
-  NEW_TERMINAL_MACRO(ProcessControlStatement, "ProcessControlStatement",
-                     "PROCESS_CONTROL_STATEMENT");
-
-  NEW_TERMINAL_MACRO(PrintStatement, "PrintStatement", "PRINT_STATEMENT");
-  NEW_TERMINAL_MACRO(ReadStatement, "ReadStatement", "READ_STATEMENT");
-  NEW_TERMINAL_MACRO(WriteStatement, "WriteStatement", "WRITE_STATEMENT");
-  NEW_TERMINAL_MACRO(OpenStatement, "OpenStatement", "OPEN_STATEMENT");
-  NEW_TERMINAL_MACRO(CloseStatement, "CloseStatement", "CLOSE_STATEMENT");
-  NEW_TERMINAL_MACRO(InquireStatement, "InquireStatement", "INQUIRE_STATEMENT");
-  NEW_TERMINAL_MACRO(FlushStatement, "FlushStatement", "FLUSH_STATEMENT");
-  NEW_TERMINAL_MACRO(BackspaceStatement, "BackspaceStatement",
-                     "BACKSPACE_STATEMENT");
-  NEW_TERMINAL_MACRO(RewindStatement, "RewindStatement", "REWIND_STATEMENT");
-  NEW_TERMINAL_MACRO(EndfileStatement, "EndfileStatement", "ENDFILE_STATEMENT");
-  NEW_TERMINAL_MACRO(WaitStatement, "WaitStatement", "WAIT_STATEMENT");
-
-  NEW_TERMINAL_MACRO(FormatStatement, "FormatStatement", "FORMAT_STATEMENT");
-
-  NEW_TERMINAL_MACRO(FortranDo, "FortranDo", "FORTRAN_DO");
-
-  NEW_TERMINAL_MACRO(ForAllStatement, "ForAllStatement", "FOR_ALL_STMT");
-
-  NEW_NONTERMINAL_MACRO(IOStatement,
-                        PrintStatement | ReadStatement | WriteStatement |
-                            OpenStatement | CloseStatement | InquireStatement |
-                            FlushStatement | BackspaceStatement |
-                            RewindStatement | EndfileStatement | WaitStatement,
-                        "IOStatement", "IO_STATEMENT", false);
-
-  NEW_TERMINAL_MACRO(SyncAllStatement, "SyncAllStatement",
-                     "SYNC_ALL_STATEMENT");
-  NEW_TERMINAL_MACRO(SyncImagesStatement, "SyncImagesStatement",
-                     "SYNC_IMAGES_STATEMENT");
-  NEW_TERMINAL_MACRO(SyncMemoryStatement, "SyncMemoryStatement",
-                     "SYNC_MEMORY_STATEMENT");
-  NEW_TERMINAL_MACRO(SyncTeamStatement, "SyncTeamStatement",
-                     "SYNC_TEAM_STATEMENT");
-  NEW_TERMINAL_MACRO(FormTeamStatement, "FormTeamStatement",
-                     "FORM_TEAM_STATEMENT");
-  NEW_TERMINAL_MACRO(LockStatement, "LockStatement", "LOCK_STATEMENT");
-  NEW_TERMINAL_MACRO(UnlockStatement, "UnlockStatement", "UNLOCK_STATEMENT");
-
-  NEW_NONTERMINAL_MACRO(ImageControlStatement,
-                        SyncAllStatement | SyncImagesStatement |
-                            SyncMemoryStatement | SyncTeamStatement |
-                            FormTeamStatement | LockStatement | UnlockStatement,
-                        "ImageControlStatement", "IMAGE_CONTROL_STATEMENT",
-                        false);
-
   NEW_TERMINAL_MACRO(OmpParallelStatement, "OmpParallelStatement",
                      "OMP_PARALLEL_STMT");
   NEW_TERMINAL_MACRO(OmpLoopStatement, "OmpLoopStatement", "OMP_LOOP_STMT");
@@ -190,8 +127,6 @@ void Grammar::setUpStatements() {
                      "OMP_CANCEL_STMT");
   NEW_TERMINAL_MACRO(OmpDistributeStatement, "OmpDistributeStatement",
                      "OMP_DISTRIBUTE_STMT");
-  NEW_TERMINAL_MACRO(OmpWorkdistributeStatement, "OmpWorkdistributeStatement",
-                     "OMP_WORKDISTRIBUTE_STMT");
   NEW_TERMINAL_MACRO(OmpMetadirectiveStatement, "OmpMetadirectiveStatement",
                      "OMP_METADIRECTIVE_STMT");
   NEW_TERMINAL_MACRO(OmpSingleStatement, "OmpSingleStatement",
@@ -204,7 +139,6 @@ void Grammar::setUpStatements() {
   NEW_TERMINAL_MACRO(OmpForSimdStatement, "OmpForSimdStatement",
                      "OMP_FOR_SIMD_STMT");
   NEW_TERMINAL_MACRO(OmpForStatement, "OmpForStatement", "OMP_FOR_STMT");
-  NEW_TERMINAL_MACRO(OmpDoStatement, "OmpDoStatement", "OMP_DO_STMT");
   NEW_TERMINAL_MACRO(OmpSectionsStatement, "OmpSectionsStatement",
                      "OMP_SECTIONS_STMT");
   // OpenMP 4.x : atomic can have clause now.
@@ -248,9 +182,6 @@ void Grammar::setUpStatements() {
   NEW_TERMINAL_MACRO(OmpTargetTeamsDistributeStatement,
                      "OmpTargetTeamsDistributeStatement",
                      "OMP_TARGET_TEAMS_DISTRIBUTE_STMT");
-  NEW_TERMINAL_MACRO(OmpTargetTeamsWorkdistributeStatement,
-                     "OmpTargetTeamsWorkdistributeStatement",
-                     "OMP_TARGET_TEAMS_WORKDISTRIBUTE_STMT");
   NEW_TERMINAL_MACRO(OmpTargetTeamsDistributeSimdStatement,
                      "OmpTargetTeamsDistributeSimdStatement",
                      "OMP_TARGET_TEAMS_DISTRIBUTE_SIMD_STMT");
@@ -328,13 +259,12 @@ void Grammar::setUpStatements() {
           OmpMaskedTaskloopSimdStatement | OmpOrderedStatement |
           OmpTaskgroupStatement | OmpDispatchStatement | OmpTaskloopStatement |
           OmpParallelMasterStatement | OmpMasterTaskloopStatement |
-          OmpTaskStatement | OmpForStatement | OmpDoStatement |
-          OmpSectionsStatement | OmpTargetStatement | OmpTargetDataStatement |
+          OmpTaskStatement | OmpForStatement | OmpSectionsStatement |
+          OmpTargetStatement | OmpTargetDataStatement |
           OmpTargetParallelForStatement | OmpParallelLoopStatement |
           OmpTargetParallelStatement | OmpTargetParallelForSimdStatement |
           OmpTargetParallelLoopStatement | OmpTargetSimdStatement |
           OmpTargetTeamsStatement | OmpTargetTeamsDistributeStatement |
-          OmpTargetTeamsWorkdistributeStatement |
           OmpTargetTeamsDistributeSimdStatement | OmpTargetTeamsLoopStatement |
           OmpTargetTeamsDistributeParallelForStatement |
           OmpTargetTeamsDistributeParallelForSimdStatement |
@@ -346,8 +276,7 @@ void Grammar::setUpStatements() {
           OmpTeamsDistributeParallelForStatement |
           OmpTeamsDistributeParallelForSimdStatement | OmpTeamsLoopStatement |
           OmpSimdStatement | OmpForSimdStatement | OmpCriticalStatement |
-          OmpDistributeStatement | OmpWorkdistributeStatement |
-          OmpUnrollStatement | OmpTileStatement |
+          OmpDistributeStatement | OmpUnrollStatement | OmpTileStatement |
           OmpTargetDataCompositeStatement | OmpScopeStatement |
           OmpParallelMaskedStatement | OmpAssumeStatement |
           OmpTaskgraphStatement | OmpFuseStatement | OmpInterchangeStatement |
@@ -359,8 +288,6 @@ void Grammar::setUpStatements() {
                      "OMP_MASTER_STMT");
   NEW_TERMINAL_MACRO(OmpSectionStatement, "OmpSectionStatement",
                      "OMP_SECTION_STMT"); // need this?
-  NEW_TERMINAL_MACRO(OmpWorkshareStatement, "OmpWorkshareStatement",
-                     "OMP_WORKSHARE_STMT");
   NEW_TERMINAL_MACRO(OmpFlushStatement, "OmpFlushStatement", "OMP_FLUSH_STMT");
   NEW_TERMINAL_MACRO(OmpAllocateStatement, "OmpAllocateStatement",
                      "OMP_ALLOCATE_STMT");
@@ -373,7 +300,7 @@ void Grammar::setUpStatements() {
 
   NEW_NONTERMINAL_MACRO(OmpBodyStatement,
                         OmpMasterStatement | OmpSectionStatement |
-                            OmpWorkshareStatement | OmpClauseBodyStatement,
+                            OmpClauseBodyStatement,
                         "OmpBodyStatement", "OMP_BODY_STMT", false);
 
   NEW_NONTERMINAL_MACRO(
@@ -424,54 +351,8 @@ void Grammar::setUpStatements() {
   NEW_NONTERMINAL_MACRO(AccBodyStatement, AccClauseBodyStatement,
                         "AccBodyStatement", "ACC_BODY_STMT", false);
 
-  NEW_TERMINAL_MACRO(ImplicitStatement, "ImplicitStatement",
-                     "TEMP_Implicit_Statement");
-  NEW_TERMINAL_MACRO(StatementFunctionStatement, "StatementFunctionStatement",
-                     "TEMP_Statement_Function_Statement");
-  NEW_TERMINAL_MACRO(WhereStatement, "WhereStatement", "TEMP_Where_Statement");
-  NEW_TERMINAL_MACRO(NullifyStatement, "NullifyStatement",
-                     "TEMP_Nullify_Statement");
-  NEW_TERMINAL_MACRO(EquivalenceStatement, "EquivalenceStatement",
-                     "TEMP_Equivalence_Statement");
-  NEW_TERMINAL_MACRO(DerivedTypeStatement, "DerivedTypeStatement",
-                     "TEMP_Derived_Type_Statement");
-
-  NEW_TERMINAL_MACRO(AttributeSpecificationStatement,
-                     "AttributeSpecificationStatement",
-                     "TEMP_Attribute_Specification_Statement");
-  NEW_TERMINAL_MACRO(AllocateStatement, "AllocateStatement",
-                     "TEMP_Allocate_Statement");
-  NEW_TERMINAL_MACRO(DeallocateStatement, "DeallocateStatement",
-                     "TEMP_Deallocate_Statement");
-  NEW_TERMINAL_MACRO(ContainsStatement, "ContainsStatement",
-                     "TEMP_Contains_Statement");
-
-  NEW_TERMINAL_MACRO(ElseWhereStatement, "ElseWhereStatement",
-                     "TEMP_Else_Where_Statement");
-
-  // Required for F77 support (but deprecated in F90)
-  NEW_TERMINAL_MACRO(ArithmeticIfStatement, "ArithmeticIfStatement",
-                     "TEMP_Arithmetic_If_Statement");
-  NEW_TERMINAL_MACRO(AssignStatement, "AssignStatement",
-                     "TEMP_Assign_Statement");
-  NEW_TERMINAL_MACRO(ComputedGotoStatement, "ComputedGotoStatement",
-                     "TEMP_Computed_Goto_Statement");
-  NEW_TERMINAL_MACRO(AssignedGotoStatement, "AssignedGotoStatement",
-                     "TEMP_Assigned_Goto_Statement");
-
-  NEW_TERMINAL_MACRO(NamelistStatement, "NamelistStatement",
-                     "TEMP_Namelist_Statement");
   NEW_TERMINAL_MACRO(ImportStatement, "ImportStatement",
                      "TEMP_Import_Statement");
-
-  NEW_TERMINAL_MACRO(AssociateStatement, "AssociateStatement",
-                     "TEMP_Associate_Statement");
-
-  // DQ (2/18/2008): Added support for language specific Fortran include line
-  // (not a statement in Fortran, but a declaration statement in ROSE similar to
-  // the CPP IncludeDirectiveStatement).
-  NEW_TERMINAL_MACRO(FortranIncludeLine, "FortranIncludeLine",
-                     "TEMP_Fortran_Include_Line");
 
   NEW_TERMINAL_MACRO(NamespaceDeclarationStatement,
                      "NamespaceDeclarationStatement",
@@ -506,8 +387,7 @@ void Grammar::setUpStatements() {
                      "TEMPLATE_FUNCTION_DEF_STMT");
 
   NEW_NONTERMINAL_MACRO(ClassDeclaration,
-                        TemplateClassDeclaration | TemplateInstantiationDecl |
-                            DerivedTypeStatement | ModuleStatement,
+                        TemplateClassDeclaration | TemplateInstantiationDecl,
                         "ClassDeclaration", "CLASS_DECL_STMT", true);
   NEW_NONTERMINAL_MACRO(ClassDefinition,
                         TemplateInstantiationDefn | TemplateClassDefinition,
@@ -520,9 +400,8 @@ void Grammar::setUpStatements() {
       ScopeStatement,
       Global | BasicBlock | IfStmt | ForStatement | FunctionDefinition |
           ClassDefinition | WhileStmt | DoWhileStmt | SwitchStatement |
-          CatchOptionStmt | NamespaceDefinitionStatement | AssociateStatement |
-          FortranDo | ForAllStatement | FunctionParameterScope |
-          DeclarationScope | RangeBasedForStatement,
+          CatchOptionStmt | NamespaceDefinitionStatement |
+          FunctionParameterScope | DeclarationScope | RangeBasedForStatement,
       "ScopeStatement", "SCOPE_STMT", false);
 
   NEW_NONTERMINAL_MACRO(MemberFunctionDeclaration,
@@ -530,12 +409,11 @@ void Grammar::setUpStatements() {
                             TemplateInstantiationMemberFunctionDecl,
                         "MemberFunctionDeclaration", "MFUNC_DECL_STMT", true);
 
-  NEW_NONTERMINAL_MACRO(
-      FunctionDeclaration,
-      TemplateFunctionDeclaration | MemberFunctionDeclaration |
-          TemplateInstantiationFunctionDecl | ProgramHeaderStatement |
-          ProcedureHeaderStatement | EntryStatement,
-      "FunctionDeclaration", "FUNC_DECL_STMT", true);
+  NEW_NONTERMINAL_MACRO(FunctionDeclaration,
+                        TemplateFunctionDeclaration |
+                            MemberFunctionDeclaration |
+                            TemplateInstantiationFunctionDecl,
+                        "FunctionDeclaration", "FUNC_DECL_STMT", true);
 
   NEW_TERMINAL_MACRO(IncludeDirectiveStatement, "IncludeDirectiveStatement",
                      "INCLUDE_DIRECTIVE_STMT");
@@ -572,8 +450,6 @@ void Grammar::setUpStatements() {
   NEW_TERMINAL_MACRO(IdentDirectiveStatement, "IdentDirectiveStatement",
                      "IDENT_DIRECTIVE_STMT");
 
-  // Note that this IR nodes is critical to Fortran support for CPP processed
-  // generated code.
   NEW_TERMINAL_MACRO(LinemarkerDirectiveStatement,
                      "LinemarkerDirectiveStatement",
                      "LINEMARKER_DIRECTIVE_STMT");
@@ -657,17 +533,13 @@ void Grammar::setUpStatements() {
       DeclarationStatement,
       FunctionParameterList | VariableDeclaration | VariableDefinition |
           ClinkageDeclarationStatement | EnumDeclaration | AsmStmt |
-          AttributeSpecificationStatement | FormatStatement |
           TemplateDeclaration | TemplateInstantiationDirectiveStatement |
-          UseStatement | NamespaceDeclarationStatement | EquivalenceStatement |
-          InterfaceStatement | NamespaceAliasDeclarationStatement |
-          CommonBlock | TypedefDeclaration | StatementFunctionStatement |
-          CtorInitializerList | PragmaDeclaration | UsingDirectiveStatement |
-          ClassDeclaration | ImplicitStatement | UsingDeclarationStatement |
-          NamelistStatement | ImportStatement | FunctionDeclaration |
-          ContainsStatement | C_PreprocessorDirectiveStatement |
-          OmpThreadprivateStatement | OmpRequiresStatement |
-          FortranIncludeLine | StaticAssertionDeclaration |
+          NamespaceDeclarationStatement | NamespaceAliasDeclarationStatement |
+          TypedefDeclaration | CtorInitializerList | PragmaDeclaration |
+          UsingDirectiveStatement | ClassDeclaration |
+          UsingDeclarationStatement | ImportStatement | FunctionDeclaration |
+          C_PreprocessorDirectiveStatement | OmpThreadprivateStatement |
+          OmpRequiresStatement | StaticAssertionDeclaration |
           FriendTypeDeclaration | OmpDeclareSimdStatement |
           OmpDeclareVariantStatement | OmpBeginDeclareVariantStatement |
           OmpEndDeclareVariantStatement | NonrealDecl |
@@ -691,12 +563,8 @@ void Grammar::setUpStatements() {
           ExprStatement | LabelStatement | CaseOptionStmt | TryStmt |
           DefaultOptionStmt | BreakStmt | ContinueStmt | ReturnStmt |
           GotoStatement | NullStatement | AttributedStatement |
-          ForInitStatement | CatchStatementSeq | ProcessControlStatement |
-          IOStatement | FortranContinueStmt | WhereStatement |
-          ElseWhereStatement | NullifyStatement | ArithmeticIfStatement |
-          AssignStatement | ComputedGotoStatement | AssignedGotoStatement |
-          AllocateStatement | DeallocateStatement | AccBodyStatement |
-          AccClauseStatement | OmpExecStatement | ImageControlStatement,
+          ForInitStatement | CatchStatementSeq | AccBodyStatement |
+          AccClauseStatement | OmpExecStatement,
       "Statement", "StatementTag", false);
 
   Statement.setFunctionPrototype("HEADER", "../Grammar/Statement.code");
@@ -708,11 +576,6 @@ void Grammar::setUpStatements() {
                                  "../Grammar/Statement.code");
   Statement.setSubTreeFunctionPrototype(
       "HEADER_POST_CONSTRUCTION_INITIALIZATION", "../Grammar/Statement.code");
-
-  Statement.setDataPrototype("SgLabelRefExp*", "numeric_label", "= NULL",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-                             OPTIONAL_TRAVERSAL_MEMBER);
 
   // DQ (10/1/2009): Adding support for source sequence numbers as part of name
   // qualification support which would include a test for if statements
@@ -729,11 +592,6 @@ void Grammar::setUpStatements() {
       "SgStatement::directive_end_kind_enum", "directive_end_kind",
       "= SgStatement::e_directive_end_not_applicable", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  Statement.setDataPrototype(
-      "SgStatement::omp_fortran_spelling_enum", "omp_fortran_spelling",
-      "= SgStatement::e_omp_fortran_spelling_not_applicable",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
 
   ScopeStatement.setFunctionPrototype("HEADER_SCOPE_STATEMENT",
                                       "../Grammar/Statement.code");
@@ -869,17 +727,6 @@ void Grammar::setUpStatements() {
       COPY_REFERENCE);
 
   DeclarationStatement.setDataPrototype(
-      "std::string", "binding_label", "=\"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // NAME absent and NAME="" have different Fortran binding semantics.
-  DeclarationStatement.setDataPrototype(
-      "bool", "binding_label_present", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  DeclarationStatement.setDataPrototype(
-      "bool", "binding_cdefined", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  DeclarationStatement.setDataPrototype(
       "SgDeclarationScope*", "declarationScope", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_REFERENCE);
@@ -955,25 +802,6 @@ void Grammar::setUpStatements() {
                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                               NO_TRAVERSAL, NO_DELETE, COPY_DATA);
 
-  // A Fortran implied-DO expression likewise owns a construct-local basic
-  // block before the expression can be attached to its surrounding
-  // expression tree.  Keep that exact outer semantic scope in a distinct,
-  // producer-consumed transaction so it cannot be confused with ordinary
-  // structural ownership or a GNU statement expression.
-  BasicBlock.setDataPrototype("SgScopeStatement*",
-                              "implied_do_construction_scope", "= NULL",
-                              NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
-
-  // Once the SgImpliedDo adopts the construct-local block, retain the exact
-  // outer semantic scope as a typed edge.  The implied-DO expression can
-  // subsequently move into a type-owned bound or initializer tree whose
-  // structural ancestry does not reach the declaring statement.
-  BasicBlock.setDataPrototype("SgScopeStatement*", "implied_do_semantic_scope",
-                              "= NULL", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-                              COPY_DATA);
-
   // A function body can be required as the exact lexical owner of a local
   // declaration while its function signature is still being translated.  In
   // particular, a deduced return type can contain a lambda whose closure is
@@ -984,36 +812,6 @@ void Grammar::setUpStatements() {
                               "function_body_construction_scope", "= NULL",
                               NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                               NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
-
-  // FORALL and DO CONCURRENT headers are translated in their construct-local
-  // body scope before the SgForAllStatement owner can be created.  Preserve
-  // the exact outer scope only for that bounded producer transaction.
-  BasicBlock.setDataPrototype("SgScopeStatement*", "forall_construction_scope",
-                              "= NULL", NO_CONSTRUCTOR_PARAMETER,
-                              NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-                              NO_COPY_DATA);
-
-  // PP (06/04/20) - block label support (in analogy to for and while labels)
-  BasicBlock.setDataPrototype("std::string", "string_label", "= \"\"",
-                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
-
-  // Fortran BLOCK is a lexical scope and therefore maps naturally to a basic
-  // block, but unlike a C/C++ compound statement it owns explicit BLOCK and
-  // END BLOCK source tokens.  Preserve that source role and its optional
-  // construct name as typed AST state; the backend must never infer the role
-  // from parent shape or source text.
-  BasicBlock.setDataPrototype("bool", "is_fortran_block_construct", "= false",
-                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  BasicBlock.setDataPrototype("std::string", "fortran_block_construct_name",
-                              "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-                              COPY_DATA);
-  BasicBlock.setDataPrototype(
-      "SgLabelRefExp*", "fortran_block_end_numeric_label", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
-      NO_DELETE, CLONE_PTR, OPTIONAL_TRAVERSAL_MEMBER);
 
   IfStmt.setFunctionPrototype("HEADER_IF_STATEMENT",
                               "../Grammar/Statement.code");
@@ -1045,36 +843,6 @@ void Grammar::setUpStatements() {
                           NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                           NO_TRAVERSAL, NO_DELETE);
   IfStmt.setDataPrototype("bool", "if_constexpr_value", "= false",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE);
-
-  // Fortran ELSE and END IF statements can have their own labels.
-  IfStmt.setDataPrototype("SgLabelRefExp*", "else_numeric_label", "= NULL",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-                          OPTIONAL_TRAVERSAL_MEMBER);
-  IfStmt.setDataPrototype("std::string", "string_label", "= \"\"",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE);
-  IfStmt.setDataPrototype("std::string", "else_construct_name", "= \"\"",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  IfStmt.setDataPrototype("SgLabelRefExp*", "end_numeric_label", "= NULL",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-                          OPTIONAL_TRAVERSAL_MEMBER);
-
-  IfStmt.setDataPrototype("bool", "has_end_statement", "= false",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE);
-
-  IfStmt.setDataPrototype("bool", "use_then_keyword", "= false",
-                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (12/7/2010): Fortran specific, has associated else keyword before if (is
-  // an else-if statement).
-  IfStmt.setDataPrototype("bool", "is_else_if_statement", "= false",
                           NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                           NO_TRAVERSAL, NO_DELETE);
 
@@ -1125,9 +893,6 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       REQUIRED_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
       COPY_AFTER_OWNER_CONSTRUCTION);
-  ForStatement.setDataPrototype(
-      "std::string", "string_label", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   ForInitStatement.setFunctionPrototype("HEADER_FOR_INIT_STATEMENT",
                                         "../Grammar/Statement.code");
@@ -1212,14 +977,13 @@ void Grammar::setUpStatements() {
       "SgDeclarationStatementPtrList", "declarations", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
       NO_DELETE);
-  // A nondefining Fortran procedure is typed only after its specification
-  // part has been translated, so its parameter scope is assembled while
-  // structurally detached.  Keep the physical output owner and semantic outer
-  // scope as distinct typed transaction roles, require them to agree while
-  // detached, and clear both when the final declaration consumes the scope.
-  // The completed declarative region retains the semantic outer scope as an
-  // explicit edge because a requires-expression is not a statement and can
-  // itself remain detached while its expression subtree is validated.
+  // A parameter scope can be assembled while structurally detached.  Keep the
+  // physical output owner and semantic outer scope as distinct typed
+  // transaction roles, require them to agree while detached, and clear both
+  // when the final declaration consumes the scope.  The completed declarative
+  // region retains the semantic outer scope as an explicit edge because a
+  // requires-expression is not a statement and can itself remain detached while
+  // its expression subtree is validated.
   FunctionParameterScope.setDataPrototype(
       "SgScopeStatement*", "construction_physical_output_owner", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
@@ -1296,10 +1060,6 @@ void Grammar::setUpStatements() {
   // An implicit PROGRAM or unnamed BLOCK DATA has no public source name, but
   // still requires one stable semantic symbol-table identity. Preserve the
   // producer-published key instead of reconstructing it late from a range.
-  FunctionDeclaration.setDataPrototype(
-      "SgName", "fortran_anonymous_program_unit_symbol_key", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
   // Exact lexical C/C++ declarators may spell a simple function name as
   // `(name)` to prevent invocation of a same-named function-like macro.
   // Backends consume this typed source fact instead of scanning directives.
@@ -1364,12 +1124,6 @@ void Grammar::setUpStatements() {
       "SgExpression*", "cuda_launch_bounds_expression", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
       NO_DELETE, COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
-
-  // DQ (9/3/2007): In Fortran, the function name has been used in the end
-  // statement.
-  FunctionDeclaration.setDataPrototype(
-      "bool", "named_in_end_statement", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   // DQ (1/25/2009): Added support for asm names for functions (see
   // test2009_10.C)
@@ -1552,10 +1306,8 @@ void Grammar::setUpStatements() {
       "bool", "is_deduction_guide", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  // This is the declaration's exact structural owner for declarator-local and
-  // Fortran specification-part declarations.  Traversing only parameterList
-  // aliases bypasses source-order declarations such as Fortran USE statements
-  // and reaches result/dummy types before their bindings become visible.
+  // This is the declaration's exact structural owner for declarator-local
+  // declarations.
   FunctionDeclaration.setDataPrototype(
       "SgFunctionParameterScope*", "functionParameterScope", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
@@ -1599,25 +1351,6 @@ void Grammar::setUpStatements() {
   FunctionDefinition.setDataPrototype(
       "bool", "destructor_epilogue_dependent", "= false",
       NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // Flang builds a defining procedure body before the declaration that will
-  // own it exists.  Scope statements normally derive their enclosing scope
-  // from structural ownership, so carry the exact outer scope as a typed,
-  // temporary construction transaction and clear it when the defining
-  // declaration consumes the definition.
-  FunctionDefinition.setDataPrototype(
-      "SgScopeStatement*", "construction_physical_output_owner", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      NO_COPY_DATA);
-
-  // A detached Flang definition must still provide a stable lexical scope
-  // identity while declarations and types inside its specification part are
-  // interned.  The exact source procedure name completes that typed
-  // construction transaction; it is cleared when the defining declaration
-  // adopts the definition.
-  FunctionDefinition.setDataPrototype(
-      "SgName", "fortran_construction_name", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
 
   // DQ (10/13/2007): Modifed to avoid copying within copy mechanism so that it
   // can be built as required.
@@ -1704,12 +1437,6 @@ void Grammar::setUpStatements() {
       DEF_DELETE, CLONE_TREE);
   VariableDeclaration.setDataPrototype(
       "SgNamedType*", "sourceSpelledTemplateOwnerType", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  VariableDeclaration.setDataPrototype(
-      "SgVariableDeclaration::fortran_declaration_origin_enum",
-      "fortran_declaration_origin",
-      "= SgVariableDeclaration::e_fortran_source_declaration",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
   VariableDeclaration.setDataPrototype(
@@ -1938,14 +1665,6 @@ void Grammar::setUpStatements() {
   ClassDefinition.setDataPrototype(
       "SgBaseClassPtrList", "inheritances", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL, DEF_DELETE, CLONE_TREE);
-
-  ClassDefinition.setDataPrototype(
-      "bool", "isSequence", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  ClassDefinition.setDataPrototype(
-      "bool", "isPrivate", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   TemplateDeclaration.setFunctionPrototype(
       "HEADER_TEMPLATE_DECLARATION_STATEMENT", "../Grammar/Statement.code");
@@ -2306,11 +2025,6 @@ void Grammar::setUpStatements() {
       BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
 
   EnumDeclaration.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  EnumDeclaration.setDataPrototype(
       "SgScopeStatement*", "scope", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
 
@@ -2378,9 +2092,6 @@ void Grammar::setUpStatements() {
                                   DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
                                   OPTIONAL_TRAVERSAL_MEMBER);
 
-  // Not that the SgWhileStmt is used for the Fortran do while statement
-  // (because the test is at the top of the loop and so is more closely matched
-  // to the C/C++ "while(){}" statement than the C/C++ "do {} while();")
   WhileStmt.setFunctionPrototype("HEADER_WHILE_STATEMENT",
                                  "../Grammar/Statement.code");
   WhileStmt.setDataPrototype("SgStatement*", "condition", "= NULL",
@@ -2395,20 +2106,6 @@ void Grammar::setUpStatements() {
                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
                              OPTIONAL_TRAVERSAL_MEMBER);
-
-  WhileStmt.setDataPrototype("SgLabelRefExp*", "end_numeric_label", "= NULL",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  // DQ (11/17/2007): Added support for string labels (for Fortran).
-  WhileStmt.setDataPrototype("std::string", "string_label", "= \"\"",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (12/26/2007): Fortran specific, has associated enddo statement
-  WhileStmt.setDataPrototype("bool", "has_end_statement", "= false",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
 
   DoWhileStmt.setFunctionPrototype("HEADER_DO_WHILE_STATEMENT",
                                    "../Grammar/Statement.code");
@@ -2442,15 +2139,6 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
 
-  SwitchStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  // DQ (11/16/2007): Added support for string labels (for Fortran).
-  SwitchStatement.setDataPrototype(
-      "std::string", "string_label", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
   CaseOptionStmt.setFunctionPrototype("HEADER_CASE_OPTION_STATEMENT",
                                       "../Grammar/Statement.code");
 
@@ -2470,11 +2158,6 @@ void Grammar::setUpStatements() {
       "SgExpression*", "key_range_end", " = NULL", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
-
-  // DQ (1/31/2009): Added support for named case construct.
-  CaseOptionStmt.setDataPrototype(
-      "std::string", "case_construct_name", " = \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   TryStmt.setFunctionPrototype("HEADER_TRY_STATEMENT",
                                "../Grammar/Statement.code");
@@ -2534,28 +2217,11 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
 
-  // DQ (1/31/2009): Added support for named default case construct.
-  DefaultOptionStmt.setDataPrototype("std::string", "default_construct_name",
-                                     " = \"\"", NO_CONSTRUCTOR_PARAMETER,
-                                     BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-                                     NO_DELETE);
-
   BreakStmt.setFunctionPrototype("HEADER_BREAK_STATEMENT",
                                  "../Grammar/Statement.code");
 
-  // DQ (11/17/2007): Fortran support requires string label target ("break" in C
-  // == "exit" in Fortran)
-  BreakStmt.setDataPrototype("std::string", "do_string_label", "= \"\"",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-
   ContinueStmt.setFunctionPrototype("HEADER_CONTINUE_STATEMENT",
                                     "../Grammar/Statement.code");
-  // Fortran requires string label target ("continue" in C == "cycle" in
-  // Fortran)
-  ContinueStmt.setDataPrototype(
-      "std::string", "do_string_label", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   ReturnStmt.setFunctionPrototype("HEADER_RETURN_STATEMENT",
                                   "../Grammar/Statement.code");
@@ -2579,8 +2245,6 @@ void Grammar::setUpStatements() {
                                  CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                                  NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
 
-  // DQ (12/16/2007): Added to support new way to handle labels and goto (as
-  // implemented in Fortran support)
   GotoStatement.setDataPrototype(
       "SgLabelRefExp*", "label_expression", "= NULL", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
@@ -2750,58 +2414,6 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
 
-  // Flang produces exact directive groups from its cooked-source provenance.
-  // Keep that contract in canonical AST fields; an AstAttribute string map is
-  // not a producer/consumer interface and is lost by AST serialization.
-  PragmaDeclaration.setDataPrototype(
-      "SgPragmaDeclaration::fortran_directive_family_enum",
-      "fortran_directive_family",
-      "= SgPragmaDeclaration::e_fortran_directive_none", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "std::string", "fortran_directive_group_id", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "unsigned long", "fortran_directive_member_index", "= 0",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "unsigned long", "fortran_directive_member_count", "= 0",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "bool", "fortran_directive_primary", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "std::string", "fortran_directive_raw_text", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "std::string", "fortran_directive_logical_text", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  PragmaDeclaration.setDataPrototype(
-      "std::string", "fortran_directive_semantic_text", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  // A registered compiler directive may use an arbitrary sentinel. Preserve
-  // its actual lexical identity, without the leading comment character.
-  PragmaDeclaration.setDataPrototype(
-      "std::string", "fortran_compiler_directive_sentinel", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-  // Printable selected lexical syntax, distinct from parser-normalized text
-  // and source macro invocations. Absence means that no producer supplied a
-  // selected surface; an empty value is an owned continuation member.
-  PragmaDeclaration.setDataPrototype(
-      "std::optional<std::string>", "fortran_selected_output_text",
-      "= std::nullopt", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-      NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  PragmaDeclaration.setDataPrototype(
-      "SgPragmaDeclaration::fortran_selected_tokens",
-      "fortran_selected_output_tokens", "", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
   // The REX C/C++ preprocessor callback captures both normalized pragma text
   // and the exact source-spelled directive. Preserve the latter, plus whether
   // its top-level token stream came from a macro expansion, as typed frontend
@@ -3037,132 +2649,7 @@ void Grammar::setUpStatements() {
       "bool", "global_qualification_required", "= false",
       NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  ProgramHeaderStatement.setFunctionPrototype("HEADER_PROGRAM_HEADER_STATEMENT",
-                                              "../Grammar/Statement.code");
-
-  ProgramHeaderStatement.setDataPrototype(
-      "SgProgramHeaderStatement::program_statement_kind_enum",
-      "program_statement_kind",
-      "= SgProgramHeaderStatement::e_unknown_program_statement_kind",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-
-  // Preserve the exact source spelling of the optional name on END PROGRAM.
-  // The inherited function name is the opening PROGRAM name and cannot encode
-  // independently cased Fortran source spelling.
-  ProgramHeaderStatement.setDataPrototype(
-      "SgName", "end_statement_name", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  ProgramHeaderStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  ProcedureHeaderStatement.setFunctionPrototype(
-      "HEADER_PROCEDURE_HEADER_STATEMENT", "../Grammar/Statement.code");
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgProcedureHeaderStatement::subprogram_kind_enum", "subprogram_kind",
-      "= SgProcedureHeaderStatement::e_unknown_kind", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // Exact external identity supplied by Flang semantic analysis. An empty
-  // name denotes no external binding, including BIND(C, NAME="") and internal
-  // BIND(C) procedures. It is independent of the source NAME expression.
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgName", "fortran_binding_name", "= SgName()", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // BLOCK DATA permits an optional source-level name. Keep that syntax fact
-  // separate from the declaration's internal symbol-table identity.
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgProcedureHeaderStatement::block_data_name_kind_enum",
-      "block_data_name_kind",
-      "= SgProcedureHeaderStatement::e_unknown_block_data_name_kind",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-
-  // Keep semantic-only procedure identities distinct from each exact
-  // source-written procedure surface.  Backends must never infer a type
-  // declaration from declaration modifiers or structural accidents.
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgProcedureHeaderStatement::fortran_procedure_source_form_enum",
-      "fortran_procedure_source_form",
-      "= SgProcedureHeaderStatement::"
-      "e_fortran_procedure_source_form_unknown",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgProcedureHeaderStatement::fortran_result_type_spec_enum",
-      "fortran_result_type_spec",
-      "= SgProcedureHeaderStatement::e_fortran_result_type_spec_unknown",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-
-  // Preserve the exact visible symbol named by a derived function-result
-  // prefix.  The canonical class type cannot encode a local USE rename.
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgSymbol*", "fortran_source_derived_type_symbol", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // This is a non-owning semantic reference to an initialized name whose
-  // exact structural owner is its variable declaration in the function body
-  // or parameter scope.  Traversing it here duplicates that node and bypasses
-  // the declaration's lexical source-order position.
-  ProcedureHeaderStatement.setDataPrototype(
-      "SgInitializedName*", "result_name", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-
-  // An ENTRY result is likewise a non-owning reference to a declaration-owned
-  // initialized name and must not create a second traversal edge.
-  EntryStatement.setFunctionPrototype("HEADER_ENTRY_STATEMENT",
-                                      "../Grammar/Statement.code");
-  EntryStatement.setDataPrototype(
-      "SgInitializedName*", "result_name", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-
-  InterfaceStatement.setFunctionPrototype("HEADER_INTERFACE_STATEMENT",
-                                          "../Grammar/Statement.code");
-  InterfaceStatement.setDataPrototype(
-      "SgName", "name", "= \"\"", CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-      NO_TRAVERSAL, NO_DELETE);
-  InterfaceStatement.setDataPrototype(
-      "SgInterfaceStatement::generic_spec_enum", "generic_spec",
-      "= SgInterfaceStatement::e_default_interface_type", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InterfaceStatement.setDataPrototype(
-      "SgInterfaceBodyPtrList", "interface_body_list", "",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
-      NO_DELETE);
-
-  InterfaceStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  CommonBlock.setFunctionPrototype("HEADER_COMMON_BLOCK_STATEMENT",
-                                   "../Grammar/Statement.code");
-  CommonBlock.setDataPrototype("SgCommonBlockObjectPtrList", "block_list", "",
-                               // Liao 12/8/2010, This must be traversable to
-                               // reach variable references underneath it.
-                               NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE);
-  CommonBlock.setAutomaticGenerationOfDestructor(false);
-
-  NamelistStatement.setFunctionPrototype("HEADER_NAMELIST_STATEMENT",
-                                         "../Grammar/Statement.code");
-  NamelistStatement.setDataPrototype("SgNameGroupPtrList", "group_list", "",
-                                     CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                                     DEF_TRAVERSAL, NO_DELETE, COPY_DATA);
-
-  // C++ module imports and Fortran host-association import statements.
+  // C++ module imports.
   ImportStatement.setFunctionPrototype("HEADER_IMPORT_STATEMENT",
                                        "../Grammar/Statement.code");
   ImportStatement.setDataPrototype(
@@ -3173,787 +2660,6 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   ImportStatement.setDataPrototype(
       "bool", "is_cxx_header_unit_import", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ImportStatement.setDataPrototype(
-      "SgStringList", "import_list", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ImportStatement.setDataPrototype(
-      "SgImportStatement::fortran_import_kind_enum", "fortran_import_kind", "",
-      CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  AssociateStatement.setFunctionPrototype("HEADER_ASSOCIATE_STATEMENT",
-                                          "../Grammar/Statement.code");
-  // Associations own their declarations and selector expressions. Traverse
-  // them before the body so copies include every body-symbol basis.
-  AssociateStatement.editSubstitute("HEADER_LIST_DECLARATIONS",
-                                    "HEADER_LIST_DECLARATIONS",
-                                    "../Grammar/Statement.code");
-  AssociateStatement.editSubstitute("LIST_DATA_TYPE",
-                                    "SgDeclarationStatementPtrList");
-  AssociateStatement.editSubstitute("LIST_NAME", "associates");
-  AssociateStatement.editSubstitute("LIST_FUNCTION_RETURN_TYPE", "void");
-  AssociateStatement.editSubstitute("LIST_FUNCTION_NAME", "associate");
-  AssociateStatement.editSubstitute("LIST_ELEMENT_DATA_TYPE",
-                                    "SgDeclarationStatement*");
-  AssociateStatement.setDataPrototype(
-      "SgDeclarationStatementPtrList", "associates", "",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
-      NO_DELETE);
-  AssociateStatement.setDataPrototype(
-      "SgBasicBlock*", "body", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AssociateStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  ModuleStatement.setFunctionPrototype("HEADER_MODULE_STATEMENT",
-                                       "../Grammar/Statement.code");
-  ModuleStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ModuleStatement.setDataPrototype(
-      "SgModuleStatement::fortran_module_kind_enum", "fortran_module_kind",
-      "= SgModuleStatement::e_fortran_module", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ModuleStatement.setDataPrototype(
-      "SgName", "fortran_submodule_parent", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  UseStatement.setFunctionPrototype("HEADER_USE_STATEMENT",
-                                    "../Grammar/Statement.code");
-  UseStatement.setDataPrototype("SgName", "name", "= \"\"",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-  UseStatement.setDataPrototype("bool", "only_option", "= false",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-  UseStatement.setDataPrototype("std::string", "module_nature", "= \"\"",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-  UseStatement.setDataPrototype(
-      "SgRenamePairPtrList", "rename_list", "", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
-
-  UseStatement.setDataPrototype("SgModuleStatement*", "module", "= NULL",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (3/22/2007): Note that the FortranDo statement is not a scope and that I
-  // have changed the Rice version to use SgExpressions where they had
-  // SgStatement (to conform to the grammar). This is the concept of "labeled or
-  // non-labeled do" and "block do"
-  FortranDo.setFunctionPrototype("HEADER_FORTRAN_DO",
-                                 "../Grammar/Statement.code");
-  FortranDo.setDataPrototype("SgExpression*", "initialization", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  FortranDo.setDataPrototype("SgExpression*", "bound", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  FortranDo.setDataPrototype("SgExpression*", "increment", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  FortranDo.setDataPrototype("SgBasicBlock*", "body", "= NULL",
-                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  FortranDo.setDataPrototype("SgLabelRefExp*", "end_numeric_label", "= NULL",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  FortranDo.setDataPrototype("std::string", "string_label", "= \"\"",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-  FortranDo.setDataPrototype("bool", "has_end_statement", "= false",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-
-  // Fortran 95 specific construct (different from C/C++ for loop).
-  // Rasmussen (10/25/2018): Added forall_statement_kind_enum to allow
-  // specifying as a DO CONCURRENT statement
-  ForAllStatement.setFunctionPrototype("HEADER_FORALL_STATEMENT",
-                                       "../Grammar/Statement.code");
-  ForAllStatement.setDataPrototype(
-      "SgExprListExp*", "forall_header", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ForAllStatement.setDataPrototype(
-      "SgBasicBlock*", "body", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ForAllStatement.setDataPrototype(
-      "bool", "has_end_statement", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ForAllStatement.setDataPrototype(
-      "std::string", "string_label", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ForAllStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ForAllStatement.setDataPrototype(
-      "SgForAllStatement::forall_statement_kind_enum", "forall_statement_kind",
-      "= SgForAllStatement::e_forall_statement", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (8/14/2007): Added new data members to Fortran IR nodes.
-  // Rasmussen (7/11/2020): Added F2018 addition, quiet
-  ProcessControlStatement.setFunctionPrototype(
-      "HEADER_PROCESS_CONTROL_STATEMENT", "../Grammar/Statement.code");
-  ProcessControlStatement.setDataPrototype(
-      "SgProcessControlStatement::control_enum", "control_kind",
-      "= SgProcessControlStatement::e_unknown", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ProcessControlStatement.setDataPrototype(
-      "SgExpression*", "code", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ProcessControlStatement.setDataPrototype(
-      "SgExpression*", "quiet", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // DQ (8/14/2007): Added new data members to Fortran IR nodes.
-  IOStatement.setFunctionPrototype("HEADER_IO_STATEMENT",
-                                   "../Grammar/Statement.code");
-  IOStatement.setDataPrototype("SgExprListExp*", "io_stmt_list", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-  IOStatement.setDataPrototype("SgExpression*", "unit", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-  IOStatement.setDataPrototype("SgExpression*", "iostat", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-  IOStatement.setDataPrototype("SgExpression*", "err", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-  IOStatement.setDataPrototype("SgExpression*", "iomsg", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Rasmussen (9/20/2018): Added F2018 image control statements
-  ImageControlStatement.setFunctionPrototype("HEADER_IMAGE_CONTROL_STATEMENT",
-                                             "../Grammar/Statement.code");
-  ImageControlStatement.setDataPrototype(
-      "SgImageControlStatement::image_control_statement_enum",
-      "image_control_statement", "= SgImageControlStatement::e_unknown",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  ImageControlStatement.setDataPrototype(
-      "SgExpression*", "stat", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ImageControlStatement.setDataPrototype(
-      "SgExpression*", "err_msg", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ImageControlStatement.setDataPrototype(
-      "SgExpression*", "acquired_lock", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Derived from ImageControlStatement
-  SyncAllStatement.setFunctionPrototype("HEADER_SYNC_ALL_STATEMENT",
-                                        "../Grammar/Statement.code");
-  SyncImagesStatement.setFunctionPrototype("HEADER_SYNC_IMAGES_STATEMENT",
-                                           "../Grammar/Statement.code");
-  SyncImagesStatement.setDataPrototype(
-      "SgExpression*", "image_set", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  SyncImagesStatement.setDataPrototype(
-      "bool", "all_images", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  SyncMemoryStatement.setFunctionPrototype("HEADER_SYNC_MEMORY_STATEMENT",
-                                           "../Grammar/Statement.code");
-  SyncTeamStatement.setFunctionPrototype("HEADER_SYNC_TEAM_STATEMENT",
-                                         "../Grammar/Statement.code");
-  SyncTeamStatement.setDataPrototype(
-      "SgExpression*", "team_value", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-  FormTeamStatement.setFunctionPrototype("HEADER_FORM_TEAM_STATEMENT",
-                                         "../Grammar/Statement.code");
-  FormTeamStatement.setDataPrototype(
-      "SgExpression*", "team_number", "= nullptr", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-  FormTeamStatement.setDataPrototype(
-      "SgExpression*", "team_variable", "= nullptr", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-  FormTeamStatement.setDataPrototype(
-      "SgExpression*", "new_index", "= nullptr", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  LockStatement.setFunctionPrototype("HEADER_LOCK_STATEMENT",
-                                     "../Grammar/Statement.code");
-  LockStatement.setDataPrototype("SgExpression*", "lock_variable", "= NULL",
-                                 CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                 DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-                                 REQUIRED_TRAVERSAL_MEMBER);
-  UnlockStatement.setFunctionPrototype("HEADER_UNLOCK_STATEMENT",
-                                       "../Grammar/Statement.code");
-  UnlockStatement.setDataPrototype(
-      "SgExpression*", "lock_variable", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-
-  // Derived from IOStatement, this adds the status (either "KEEP" or "DELETE")
-  CloseStatement.setFunctionPrototype("HEADER_CLOSE_STATEMENT",
-                                      "../Grammar/Statement.code");
-  CloseStatement.setDataPrototype(
-      "SgExpression*", "status", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // The Fortran print only requires a format field (and not the unit, iostat,
-  // err fields)
-  PrintStatement.setFunctionPrototype("HEADER_PRINT_STATEMENT",
-                                      "../Grammar/Statement.code");
-  PrintStatement.setDataPrototype(
-      "SgExpression*", "format", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  FlushStatement.setFunctionPrototype("HEADER_FLUSH_STATEMENT",
-                                      "../Grammar/Statement.code");
-  RewindStatement.setFunctionPrototype("HEADER_REWIND_STATEMENT",
-                                       "../Grammar/Statement.code");
-  BackspaceStatement.setFunctionPrototype("HEADER_BACKSPACE_STATEMENT",
-                                          "../Grammar/Statement.code");
-  EndfileStatement.setFunctionPrototype("HEADER_ENDFILE_STATEMENT",
-                                        "../Grammar/Statement.code");
-  WaitStatement.setFunctionPrototype("HEADER_WAIT_STATEMENT",
-                                     "../Grammar/Statement.code");
-  WaitStatement.setDataPrototype(
-      "SgExpression*", "end", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WaitStatement.setDataPrototype(
-      "SgExpression*", "eor", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WaitStatement.setDataPrototype(
-      "SgExpression*", "id", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Derived from IOStatement, this adds:
-  OpenStatement.setFunctionPrototype("HEADER_OPEN_STATEMENT",
-                                     "../Grammar/Statement.code");
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "file", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "status", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "access", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "form", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "recl", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "blank", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "position", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "action", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "delim", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "pad", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // F2003 features
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "round", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "sign", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  OpenStatement.setDataPrototype(
-      "SgExpression*", "asynchronous", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Derived from IOStatement, this adds:
-  // Added missing items to the io-control-spec-list [CR, 2019.05.31]
-  WriteStatement.setFunctionPrototype("HEADER_WRITE_STATEMENT",
-                                      "../Grammar/Statement.code");
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "format", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgSymbol*", "namelist", "= nullptr", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_CONSTRUCTOR_REFERENCE);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "advance", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "asynchronous", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "blank", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "decimal", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "delim", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "end", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "eor", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "id", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "pad", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "pos", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "rec", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "round", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "sign", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WriteStatement.setDataPrototype(
-      "SgExpression*", "size", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Derived from IOStatement, this adds:
-  // Added missing items to the io-control-spec-list [CR, 2019.05.31]
-  ReadStatement.setFunctionPrototype("HEADER_READ_STATEMENT",
-                                     "../Grammar/Statement.code");
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "format", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgSymbol*", "namelist", "= nullptr", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_CONSTRUCTOR_REFERENCE);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "advance", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "asynchronous", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "blank", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "decimal", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "delim", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "end", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "eor", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "id", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "pad", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "pos", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "rec", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "round", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "sign", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ReadStatement.setDataPrototype(
-      "SgExpression*", "size", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Derived from IOStatement, this adds (the most complex I/O statement):
-  InquireStatement.setFunctionPrototype("HEADER_INQUIRE_STATEMENT",
-                                        "../Grammar/Statement.code");
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "file", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "access", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "form", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "recl", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "blank", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "exist", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "opened", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "number", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "named", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "name", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "sequential", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "direct", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "formatted", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "unformatted", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "nextrec", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "position", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "action", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "read", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "write", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "readwrite", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "delim", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "pad", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // F2003 features
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "asynchronous", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "decimal", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "stream", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "size", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "pending", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InquireStatement.setDataPrototype(
-      "SgExpression*", "id", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (9/3/2010): Added to handle case of "INQUIRE (IOLENGTH=<VarRefExp>)"
-  InquireStatement.setDataPrototype(
-      "SgVarRefExp*", "iolengthExp", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // More IR nodes required for Fortran support
-  ImplicitStatement.setFunctionPrototype("HEADER_IMPLICIT_STATEMENT",
-                                         "../Grammar/Statement.code");
-  StatementFunctionStatement.setFunctionPrototype(
-      "HEADER_STATEMENT_FUNCTION_STATEMENT", "../Grammar/Statement.code");
-  WhereStatement.setFunctionPrototype("HEADER_WHERE_STATEMENT",
-                                      "../Grammar/Statement.code");
-  ElseWhereStatement.setFunctionPrototype("HEADER_ELSE_WHERE_STATEMENT",
-                                          "../Grammar/Statement.code");
-  EquivalenceStatement.setFunctionPrototype("HEADER_EQUIVALENCE_STATEMENT",
-                                            "../Grammar/Statement.code");
-  DerivedTypeStatement.setFunctionPrototype("HEADER_DERIVED_TYPE_STATEMENT",
-                                            "../Grammar/Statement.code");
-
-  AttributeSpecificationStatement.setFunctionPrototype(
-      "HEADER_ATTRIBUTE_SPECIFICATION_STATEMENT", "../Grammar/Statement.code");
-  ContainsStatement.setFunctionPrototype("HEADER_CONTAINS_STATEMENT",
-                                         "../Grammar/Statement.code");
-  // Required for F77 support (but deprecated in F90)
-  ArithmeticIfStatement.setFunctionPrototype("HEADER_ARITHMETIC_IF_STATEMENT",
-                                             "../Grammar/Statement.code");
-  ComputedGotoStatement.setFunctionPrototype("HEADER_COMPUTED_GOTO_STATEMENT",
-                                             "../Grammar/Statement.code");
-  ImplicitStatement.setDataPrototype(
-      "SgImplicitStatement::implicit_spec_enum", "implicit_spec",
-      "= SgImplicitStatement::e_unknown_implicit_spec", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ImplicitStatement.setDataPrototype(
-      "SgFortranImplicitRangePtrList", "ranges", "= {}", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-
-  StatementFunctionStatement.setDataPrototype(
-      "SgFunctionDeclaration*", "function", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  StatementFunctionStatement.setDataPrototype(
-      "SgExpression*", "expression", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      REQUIRED_TRAVERSAL_MEMBER);
-
-  WhereStatement.setDataPrototype("SgExpression*", "condition", "= NULL",
-                                  CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                  DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                                  OPTIONAL_TRAVERSAL_MEMBER);
-  WhereStatement.setDataPrototype("SgBasicBlock*", "body", "= NULL",
-                                  CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                  DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                                  OPTIONAL_TRAVERSAL_MEMBER);
-  WhereStatement.setDataPrototype(
-      "SgElseWhereStatement*", "elsewhere", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  WhereStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  // DQ (11/16/2007): Added support for string labels (for Fortran).
-  WhereStatement.setDataPrototype(
-      "std::string", "string_label", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  WhereStatement.setDataPrototype(
-      "bool", "has_end_statement", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  ElseWhereStatement.setDataPrototype(
-      "SgExpression*", "condition", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ElseWhereStatement.setDataPrototype(
-      "SgBasicBlock*", "body", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ElseWhereStatement.setDataPrototype(
-      "SgElseWhereStatement*", "elsewhere", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  NullifyStatement.setDataPrototype(
-      "SgExprListExp*", "pointer_list", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      REQUIRED_TRAVERSAL_MEMBER);
-
-  EquivalenceStatement.setDataPrototype(
-      "SgExprListExp*", "equivalence_set_list", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      REQUIRED_TRAVERSAL_MEMBER);
-
-  DerivedTypeStatement.setDataPrototype(
-      "SgLabelRefExp*", "end_numeric_label", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgStringList", "name_list", "", NO_CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgAttributeSpecificationStatement::attribute_spec_enum",
-      "attribute_kind",
-      "= SgAttributeSpecificationStatement::e_unknown_attribute_spec",
-      CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgExprListExp*", "parameter_list", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  // DQ (11/20/2007): Added support for data statements
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgDataStatementGroupPtrList", "data_statement_group_list", "= {}",
-      CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE,
-      CLONE_TREE);
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgExprListExp*", "bind_list", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  // DQ (12/1/2007): Addes support for dimension statement
-  AttributeSpecificationStatement.setDataPrototype(
-      "SgDimensionObjectPtrList", "dimension_object_list", "",
-      NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  AllocateStatement.setDataPrototype(
-      "SgExprListExp*", "expr_list", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      REQUIRED_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "stat_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "errmsg_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "source_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "mold_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "stream_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AllocateStatement.setDataPrototype(
-      "SgExpression*", "pinned_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  DeallocateStatement.setDataPrototype(
-      "SgExprListExp*", "expr_list", "", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      REQUIRED_TRAVERSAL_MEMBER);
-  DeallocateStatement.setDataPrototype(
-      "SgExpression*", "stat_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  DeallocateStatement.setDataPrototype(
-      "SgExpression*", "errmsg_expression", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  // Required for F77 support (but deprecated in F90)
-  ArithmeticIfStatement.setDataPrototype(
-      "SgExpression*", "conditional", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ArithmeticIfStatement.setDataPrototype(
-      "SgLabelRefExp*", "less_label", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ArithmeticIfStatement.setDataPrototype(
-      "SgLabelRefExp*", "equal_label", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ArithmeticIfStatement.setDataPrototype(
-      "SgLabelRefExp*", "greater_label", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  AssignStatement.setDataPrototype(
-      "SgLabelRefExp*", "label", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  AssignStatement.setDataPrototype(
-      "SgExpression*", "value", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  ComputedGotoStatement.setDataPrototype(
-      "SgExprListExp*", "labelList", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-  ComputedGotoStatement.setDataPrototype(
-      "SgExpression*", "label_index", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  AssignedGotoStatement.setDataPrototype(
-      "SgExprListExp*", "targets", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  FormatStatement.setFunctionPrototype("HEADER_FORMAT_STATEMENT",
-                                       "../Grammar/Statement.code");
-  FormatStatement.setDataPrototype("SgFormatItemList*", "format_item_list", "",
-                                   CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                                   DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
-                                   REQUIRED_TRAVERSAL_MEMBER);
-
-  // DQ (2/18/2008): Added support for Fortran specific include mechanism
-  // (separate from CPP include mechanism which is language independent).
-  FortranIncludeLine.setFunctionPrototype("HEADER_FORTRAN_INCLUDE_LINE",
-                                          "../Grammar/Statement.code");
-  FortranIncludeLine.setDataPrototype(
-      "std::string", "filename", "= \"\"", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   // DQ (11/23/2008): Added support for CPP directives as IR nodes.
@@ -4117,8 +2823,6 @@ void Grammar::setUpStatements() {
                               "../Grammar/Statement.code");
   ContinueStmt.setFunctionSource("SOURCE_CONTINUE_STATEMENT",
                                  "../Grammar/Statement.code");
-  FortranContinueStmt.setFunctionSource("SOURCE_FORTRAN_CONTINUE_STATEMENT",
-                                        "../Grammar/Statement.code");
 
   ReturnStmt.setFunctionSource("SOURCE_RETURN_STATEMENT",
                                "../Grammar/Statement.code");
@@ -4252,125 +2956,7 @@ void Grammar::setUpStatements() {
       "SOURCE_POST_CONSTRUCTION_INITIALIZATION_STATEMENT",
       "../Grammar/Statement.code");
 
-  ProgramHeaderStatement.setFunctionSource("SOURCE_PROGRAM_HEADER_STATEMENT",
-                                           "../Grammar/Statement.code");
-  ProcedureHeaderStatement.setFunctionSource(
-      "SOURCE_PROCEDURE_HEADER_STATEMENT", "../Grammar/Statement.code");
-  FortranDo.setFunctionSource("SOURCE_FORTRAN_DO_STATEMENT",
-                              "../Grammar/Statement.code");
-  InterfaceStatement.setFunctionSource("SOURCE_INTERFACE_STATEMENT",
-                                       "../Grammar/Statement.code");
-  CommonBlock.setFunctionSource("SOURCE_COMMON_BLOCK_STATEMENT",
-                                "../Grammar/Statement.code");
-  ModuleStatement.setFunctionSource("SOURCE_MODULE_STATEMENT",
-                                    "../Grammar/Statement.code");
-  UseStatement.setFunctionSource("SOURCE_USE_STATEMENT",
-                                 "../Grammar/Statement.code");
-  ProcessControlStatement.setFunctionSource("SOURCE_PROCESS_CONTROL_STATEMENT",
-                                            "../Grammar/Statement.code");
-
-  IOStatement.setFunctionSource("SOURCE_IO_STATEMENT",
-                                "../Grammar/Statement.code");
-
-  // Rasmussen (9/20/2018): Added F2018 image control statements
-  ImageControlStatement.setFunctionSource("SOURCE_IMAGE_CONTROL_STATEMENT",
-                                          "../Grammar/Statement.code");
-
-  // Derived from ImageControlStatement
-  SyncAllStatement.setFunctionSource("SOURCE_SYNC_ALL_STATEMENT",
-                                     "../Grammar/Statement.code");
-  SyncImagesStatement.setFunctionSource("SOURCE_SYNC_IMAGES_STATEMENT",
-                                        "../Grammar/Statement.code");
-  SyncMemoryStatement.setFunctionSource("SOURCE_SYNC_MEMORY_STATEMENT",
-                                        "../Grammar/Statement.code");
-  SyncTeamStatement.setFunctionSource("SOURCE_SYNC_TEAM_STATEMENT",
-                                      "../Grammar/Statement.code");
-  FormTeamStatement.setFunctionSource("SOURCE_FORM_TEAM_STATEMENT",
-                                      "../Grammar/Statement.code");
-  LockStatement.setFunctionSource("SOURCE_LOCK_STATEMENT",
-                                  "../Grammar/Statement.code");
-  UnlockStatement.setFunctionSource("SOURCE_UNLOCK_STATEMENT",
-                                    "../Grammar/Statement.code");
-
-  // DQ (12/27/2007): Added fortran entry statement.
-  EntryStatement.setFunctionSource("SOURCE_ENTRY_STATEMENT",
-                                   "../Grammar/Statement.code");
-
-  PrintStatement.setFunctionSource("SOURCE_PRINT_STATEMENT",
-                                   "../Grammar/Statement.code");
-  ReadStatement.setFunctionSource("SOURCE_READ_STATEMENT",
-                                  "../Grammar/Statement.code");
-  WriteStatement.setFunctionSource("SOURCE_WRITE_STATEMENT",
-                                   "../Grammar/Statement.code");
-  OpenStatement.setFunctionSource("SOURCE_OPEN_STATEMENT",
-                                  "../Grammar/Statement.code");
-  CloseStatement.setFunctionSource("SOURCE_CLOSE_STATEMENT",
-                                   "../Grammar/Statement.code");
-  InquireStatement.setFunctionSource("SOURCE_INQUIRE_STATEMENT",
-                                     "../Grammar/Statement.code");
-  FlushStatement.setFunctionSource("SOURCE_FLUSH_STATEMENT",
-                                   "../Grammar/Statement.code");
-  RewindStatement.setFunctionSource("SOURCE_REWIND_STATEMENT",
-                                    "../Grammar/Statement.code");
-  BackspaceStatement.setFunctionSource("SOURCE_BACKSPACE_STATEMENT",
-                                       "../Grammar/Statement.code");
-  EndfileStatement.setFunctionSource("SOURCE_ENDFILE_STATEMENT",
-                                     "../Grammar/Statement.code");
-  WaitStatement.setFunctionSource("SOURCE_WAIT_STATEMENT",
-                                  "../Grammar/Statement.code");
-
-  // Note that some IR nodes as so close to the semantics of C/C++
-  // IR nodes that we can reuse them directly, examples include:
-  //      SgContinueStatement maps to Fortran CYCLE statement
-  //      SgBreakStatement maps to Fortran EXIT statement
-
-  // More IR nodes required for Fortran support
-  ImplicitStatement.setFunctionSource("SOURCE_IMPLICIT_STATEMENT",
-                                      "../Grammar/Statement.code");
-  StatementFunctionStatement.setFunctionSource(
-      "SOURCE_STATEMENT_FUNCTION_STATEMENT", "../Grammar/Statement.code");
-  WhereStatement.setFunctionSource("SOURCE_WHERE_STATEMENT",
-                                   "../Grammar/Statement.code");
-  ElseWhereStatement.setFunctionSource("SOURCE_ELSE_WHERE_STATEMENT",
-                                       "../Grammar/Statement.code");
-  NullifyStatement.setFunctionSource("SOURCE_NULLIFY_STATEMENT",
-                                     "../Grammar/Statement.code");
-  EquivalenceStatement.setFunctionSource("SOURCE_EQUIVALENCE_STATEMENT",
-                                         "../Grammar/Statement.code");
-  DerivedTypeStatement.setFunctionSource("SOURCE_DERIVED_TYPE_STATEMENT",
-                                         "../Grammar/Statement.code");
-
-  AttributeSpecificationStatement.setFunctionSource(
-      "SOURCE_ATTRIBUTE_SPECIFICATION_STATEMENT", "../Grammar/Statement.code");
-  AllocateStatement.setFunctionSource("SOURCE_ALLOCATE_STATEMENT",
-                                      "../Grammar/Statement.code");
-  DeallocateStatement.setFunctionSource("SOURCE_DEALLOCATE_STATEMENT",
-                                        "../Grammar/Statement.code");
-  ContainsStatement.setFunctionSource("SOURCE_CONTAINS_STATEMENT",
-                                      "../Grammar/Statement.code");
-
-  // Required for F77 support (but deprecated in F90)
-  ArithmeticIfStatement.setFunctionSource("SOURCE_ARITHMETIC_IF_STATEMENT",
-                                          "../Grammar/Statement.code");
-  AssignStatement.setFunctionSource("SOURCE_ASSIGN_STATEMENT",
-                                    "../Grammar/Statement.code");
-  ComputedGotoStatement.setFunctionSource("SOURCE_COMPUTED_GOTO_STATEMENT",
-                                          "../Grammar/Statement.code");
-  AssignedGotoStatement.setFunctionSource("SOURCE_ASSIGNED_GOTO_STATEMENT",
-                                          "../Grammar/Statement.code");
-
-  NamelistStatement.setFunctionSource("SOURCE_NAMELIST_STATEMENT",
-                                      "../Grammar/Statement.code");
   ImportStatement.setFunctionSource("SOURCE_IMPORT_STATEMENT",
-                                    "../Grammar/Statement.code");
-
-  AssociateStatement.setFunctionSource("SOURCE_ASSOCIATE_STATEMENT",
-                                       "../Grammar/Statement.code");
-
-  FormatStatement.setFunctionSource("SOURCE_FORMAT_STATEMENT",
-                                    "../Grammar/Statement.code");
-
-  ForAllStatement.setFunctionSource("SOURCE_FORALL_STATEMENT",
                                     "../Grammar/Statement.code");
 
   // DQ (11/23/2008): Added support for CPP directives as IR nodes.
@@ -4431,10 +3017,6 @@ void Grammar::setUpStatements() {
       "SOURCE_POST_CONSTRUCTION_INITIALIZATION_STATEMENT",
       "../Grammar/Statement.code");
 
-  FortranIncludeLine.setFunctionSource(
-      "SOURCE_POST_CONSTRUCTION_INITIALIZATION_STATEMENT",
-      "../Grammar/Statement.code");
-
   LinemarkerDirectiveStatement.setFunctionSource(
       "SOURCE_POST_CONSTRUCTION_INITIALIZATION_STATEMENT",
       "../Grammar/Statement.code");
@@ -4444,9 +3026,6 @@ void Grammar::setUpStatements() {
   IdentDirectiveStatement.setFunctionSource(
       "SOURCE_POST_CONSTRUCTION_INITIALIZATION_STATEMENT",
       "../Grammar/Statement.code");
-
-  FortranIncludeLine.setFunctionSource("SOURCE_FORTRAN_INCLUDE_LINE",
-                                       "../Grammar/Statement.code");
 
   // define members for each AstNodeClass/non-AstNodeClass
   //------------------------------------------------------------
@@ -4458,10 +3037,6 @@ void Grammar::setUpStatements() {
   OmpExecStatement.setFunctionSource("SOURCE_OMP_EXEC_STATEMENT",
                                      "../Grammar/Statement.code");
 
-  OmpDoStatement.setFunctionSource("SOURCE_OMP_DO_STATEMENT",
-                                   "../Grammar/Statement.code");
-  OmpWorkshareStatement.setFunctionSource("SOURCE_OMP_WORKSHARE_STATEMENT",
-                                          "../Grammar/Statement.code");
   OmpClauseBodyStatement.setFunctionPrototype("HEADER_OMP_CLAUSEBODY_STATEMENT",
                                               "../Grammar/Statement.code");
   OmpClauseBodyStatement.setFunctionSource("SOURCE_OMP_CLAUSEBODY_STATEMENT",
@@ -4538,8 +3113,6 @@ void Grammar::setUpStatements() {
                                        "../Grammar/Statement.code");
   OmpDistributeStatement.setFunctionSource("SOURCE_OMP_DISTRIBUTE_STATEMENT",
                                            "../Grammar/Statement.code");
-  OmpWorkdistributeStatement.setFunctionSource(
-      "SOURCE_OMP_WORKDISTRIBUTE_STATEMENT", "../Grammar/Statement.code");
   OmpLoopStatement.setFunctionSource("SOURCE_OMP_LOOP_STATEMENT",
                                      "../Grammar/Statement.code");
   OmpScanStatement.setFunctionSource("SOURCE_OMP_SCAN_STATEMENT",
@@ -4639,9 +3212,6 @@ void Grammar::setUpStatements() {
                                             "../Grammar/Statement.code");
   OmpTargetTeamsDistributeStatement.setFunctionSource(
       "SOURCE_OMP_TARGET_TEAMS_DISTRIBUTE_STATEMENT",
-      "../Grammar/Statement.code");
-  OmpTargetTeamsWorkdistributeStatement.setFunctionSource(
-      "SOURCE_OMP_TARGET_TEAMS_WORKDISTRIBUTE_STATEMENT",
       "../Grammar/Statement.code");
   OmpTargetTeamsDistributeSimdStatement.setFunctionSource(
       "SOURCE_OMP_TARGET_TEAMS_DISTRIBUTE_SIMD_STATEMENT",
@@ -4884,7 +3454,7 @@ void Grammar::setUpStatements() {
       "SgExpressionPtrList", "variables", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
 
-  // Preserve the grammar distinction between `metadirective` and Fortran
+  // Preserve the grammar distinction between `metadirective` and
   // `begin metadirective` as typed source-form provenance.  The body shape is
   // not sufficient to reconstruct which spelling the frontend parsed.
   OmpMetadirectiveStatement.setDataPrototype(

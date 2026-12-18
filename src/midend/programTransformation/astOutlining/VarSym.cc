@@ -366,8 +366,6 @@ void ASTtools::collectRefdVarSyms(const SgNode *s, VarSymSet_t &syms) {
   typedef Rose_STL_Container<SgNode *> NodeList_t;
   NodeList_t var_refs =
       NodeQuery::querySubTree(const_cast<SgNode *>(s), V_SgVarRefExp);
-  SageInterface::addVarRefExpFromArrayDimInfo(const_cast<SgNode *>(s),
-                                              var_refs);
   for (SgNode *node : var_refs) {
     auto *reference = isSgVarRefExp(node);
     ROSE_ASSERT(reference != nullptr && reference->get_symbol() != nullptr);
@@ -414,8 +412,7 @@ void ASTtools::collectLocalVisibleVarSyms(const SgStatement *root,
         return;
       getVarSyms(n, &syms_);
       // Liao, 12/18/2007
-      // for Fortran, variables without declarations are legal,but easy to miss
-      // grab them all from symbol tables
+      // grab variables from symbol tables as well
       SgScopeStatement *scope = isSgScopeStatement(n);
       if (scope) {
         SgSymbolTable *table = scope->get_symbol_table();

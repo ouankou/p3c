@@ -7,5 +7,4 @@ astTokenStream supports token-aware source emission.
 sageInterface provides AST construction, query, and transformation helpers.
 virtualCFG provides a control-flow graph over Sage nodes.
 
-The Clang and Flang frontends live in src/frontend/Clang and
-src/frontend/Flang, respectively.
+The Clang frontend lives in src/frontend/Clang.

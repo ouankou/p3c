@@ -3,12 +3,6 @@ add_executable(rex_openacc_typed_integration
 target_link_libraries(rex_openacc_typed_integration
   ROSE_DLL ${link_with_libraries})
 
-add_test(
-  NAME OpenACC_rex_typed_input_forms
-  COMMAND $<TARGET_FILE:rex_openacc_typed_integration> --forms)
-set_tests_properties(OpenACC_rex_typed_input_forms
-  PROPERTIES LABELS "OpenACC;rex;typed")
-
 set(_rex_openacc_flags
   -rose:openacc:ast_only
   -rose:verbose 0
@@ -105,7 +99,3 @@ endforeach()
 unset(_rex_openacc_wait_diagnostic)
 unset(_rex_openacc_wait_mode)
 unset(_rex_openacc_wait_option)
-
-if(ENABLE-FORTRAN)
-  add_subdirectory(fortran)
-endif()

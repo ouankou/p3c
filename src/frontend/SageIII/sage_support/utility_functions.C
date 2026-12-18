@@ -88,8 +88,6 @@ bool Rose::is_C_language = false;
 bool Rose::is_OpenMP_language = false;
 bool Rose::is_C99_language = false;
 bool Rose::is_Cxx_language = false;
-bool Rose::is_Fortran_language = false;
-bool Rose::is_CAF_language = false;
 bool Rose::is_Cuda_language = false;
 bool Rose::is_OpenCL_language = false;
 
@@ -182,24 +180,6 @@ std::string version_message() {
 #endif
 
   //-----------------------------------------------------------------------
-  // Information related to Fortran analysis.
-  //-----------------------------------------------------------------------
-
-#ifdef ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT
-  ss << "  --- Fortran analysis:           enabled\n";
-
-  ss << "  ---   Fortran frontend:         Flang\n";
-
-  ss << "  ---   Fortran back-end:         "
-     << BACKEND_FORTRAN_COMPILER_MAJOR_VERSION_NUMBER << "."
-     << BACKEND_FORTRAN_COMPILER_MINOR_VERSION_NUMBER << " ("
-     << BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH << ")\n";
-
-#else
-  ss << "  --- Fortran analysis:           disabled\n";
-#endif
-
-  //-----------------------------------------------------------------------
   // Information related to other language analysis.
   //-----------------------------------------------------------------------
 
@@ -275,7 +255,7 @@ SgProject *frontend(const std::vector<std::string> &argv,
     }
 
     if (!skip_postprocessing) {
-      // Set the mode to be transformation, mostly for Fortran. Liao 8/1/2013
+      // Set the mode to be transformation. Liao 8/1/2013
       if (SageBuilder::SourcePositionClassificationMode ==
           SageBuilder::e_sourcePositionFrontendConstruction) {
         SageBuilder::setSourcePositionClassificationMode(
@@ -738,14 +718,6 @@ int backend(SgProject *project, UnparseFormatHelp *unparseFormatHelp,
       finalCombinedExitStatus =
           project->link(BACKEND_C_COMPILER_NAME_WITH_PATH);
       rosePhaseTrace("backend.link.end");
-    } else if (project->get_Fortran_only() == true) {
-      printf("Link using the Fortran language linker (when handling Fortran "
-             "programs) = %s \n",
-             BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH);
-      rosePhaseTrace("backend.link.begin");
-      finalCombinedExitStatus =
-          project->link(BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH);
-      rosePhaseTrace("backend.link.end");
     } else {
       if (SgProject::get_verbose() >= BACKEND_VERBOSE_LEVEL)
         printf("Link using the default linker (when handling non-C programs) = "
@@ -788,13 +760,11 @@ int backendCompilesUsingOriginalInputFile(
     e_none = 0,
     e_c = 1,
     e_cxx = 2,
-    e_fortran = 3,
     e_last_language
   };
 
   bool hasCInput = false;
   bool hasCxxInput = false;
-  bool hasFortranInput = false;
   auto recordExactFileLanguage = [&](const SgFile *file) {
     if (file == nullptr) {
       fprintf(stderr,
@@ -819,9 +789,6 @@ int backendCompilesUsingOriginalInputFile(
     case SgFile::e_Cxx_language:
       hasCxxInput = true;
       return;
-    case SgFile::e_Fortran_language:
-      hasFortranInput = true;
-      return;
     default:
       fprintf(stderr,
               "REX_BACKEND_INVARIANT[project-language]: file '%s' has no "
@@ -839,25 +806,13 @@ int backendCompilesUsingOriginalInputFile(
   } else {
     hasCInput = project->get_C_only();
     hasCxxInput = project->get_Cxx_only();
-    hasFortranInput = project->get_Fortran_only();
-  }
-
-  if (hasFortranInput && (hasCInput || hasCxxInput)) {
-    fprintf(stderr,
-            "REX_BACKEND_INVARIANT[project-language]: one original-input "
-            "backend command cannot compile a mixed Fortran and C/C++ "
-            "project\n");
-    ROSE_ABORT();
   }
 
   // Clang selects each translation unit's language from its exact -x setting
   // or suffix.  A mixed C/C++ link must use the C++ driver so that the C++
   // runtime is present; this does not change any SgProject/SgFile language
   // metadata.
-  const language_enum language = hasFortranInput ? e_fortran
-                                 : hasCxxInput   ? e_cxx
-                                 : hasCInput     ? e_c
-                                                 : e_none;
+  const language_enum language = hasCxxInput ? e_cxx : hasCInput ? e_c : e_none;
 
   if (language == e_none) {
     fprintf(stderr,
@@ -879,13 +834,6 @@ int backendCompilesUsingOriginalInputFile(
         RexBackend::cxxCompilerCommand.begin(),
         RexBackend::cxxCompilerCommand.end());
     break;
-  case e_fortran:
-    commandLineToGenerateObjectFile.insert(
-        commandLineToGenerateObjectFile.end(),
-        RexBackend::fortranCompilerCommand.begin(),
-        RexBackend::fortranCompilerCommand.end());
-    break;
-
   default: {
     printf("Default reached in switch in "
            "backendCompilesUsingOriginalInputFile() \n");
@@ -903,10 +851,6 @@ int backendCompilesUsingOriginalInputFile(
         project->get_originalCommandLineArgumentList();
 
     SgFile::stripRoseCommandLineOptions(originalCommandLineArgumentList);
-    if (language == e_fortran) {
-      SgFile::validateFortranCommandLineOptions(
-          originalCommandLineArgumentList);
-    }
 
     struct MixedSourceLanguageState {
       std::string selectedDriverName;
@@ -1076,8 +1020,8 @@ int backendCompilesUsingOriginalInputFile(
           systemFromVector(commandLineToGenerateObjectFile);
     }
   } else {
-    // Note that in general it is not possible to tell whether to use the C,
-    // C++, or Fortran backend compiler to do the linking. When we just have a
+    // Note that in general it is not possible to tell whether to use the C
+    // or C++ backend compiler to do the linking. When we just have a
     // list of object files then we can't assume anything (and
     // project->get_C_only() will be false). Note that
     // commandLineToGenerateObjectFile is just the name of the backend compiler

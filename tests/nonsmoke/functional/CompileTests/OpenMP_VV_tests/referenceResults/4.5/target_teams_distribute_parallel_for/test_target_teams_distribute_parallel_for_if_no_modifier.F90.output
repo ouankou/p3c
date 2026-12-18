@@ -1,3 +1,0 @@
-!$omp target teams distribute parallel do num_threads(OMPVV_NUM_THREADS_DEVICE)
-!$omp parallel do num_threads(OMPVV_NUM_THREADS_DEVICE)
-!$omp target teams distribute parallel do if(attempt .gt. ATTEMPT_THRESHOLD) map(tofrom:a,warning) num_threads(OMPVV_NUM_THREADS_DEVICE)

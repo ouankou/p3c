@@ -58,19 +58,6 @@ public:
     attached_output_trailing_line = 2
   };
 
-  // These roles are assigned by the Fortran lexical producer before source
-  // attachment. In particular, skipped text is not necessarily inactive CPP:
-  // it can be whitespace or an intentionally disabled directive surface.
-  enum class FortranSourceRole {
-    none = 0,
-    comment = 1,
-    layout = 2,
-    cpp_control = 3,
-    cpp_inactive = 4,
-    disabled_directive = 5,
-    lexical_control = 6
-  };
-
   // Enum type to help classify the type for string that has been saved.
   // This helps in the unparsing to make sure that line feeds are introduced
   // properly.
@@ -84,10 +71,6 @@ public:
     // These are a classification for comments
     C_StyleComment,
     CplusplusStyleComment,
-    FortranStyleComment,
-
-    // FMZ(5/14/2010): Added freeform comments (started with "!")
-    F90StyleComment,
 
     // DQ (11/20/2008): Added classification for blank line (a language
     // independent form of comment).
@@ -127,9 +110,9 @@ public:
 
     // DQ (11/17/2008): This handles the case CPP declarations (called
     // "linemarkers")
-    // (see Google for more details) such as: "# 1 "test2008_05.F90"",
+    // (see Google for more details) such as: "# 1 "test2008_05.c"",
     // "# 1 "<built-in>"",
-    // "# 1 "<command line>"" "# 1 "test2008_05.F90""
+    // "# 1 "<command line>"" "# 1 "test2008_05.c""
     // The first token is the line number,
     // the second token is the filename (or string),
     // the optional tokens (zero or more) are flags:
@@ -184,7 +167,6 @@ private:
   bool p_isTransformation;
 
   OutputPlacementType outputPlacement;
-  FortranSourceRole fortranSourceRole = FortranSourceRole::none;
 
   // An attached preprocessing record is an owned source-surface object, not a
   // shareable attribute.  The owning SgLocatedNode is recorded explicitly so
@@ -216,8 +198,6 @@ public:
   PreprocessingInfo(const PreprocessingInfo &prepInfo);
 
   // Access functions
-  FortranSourceRole getFortranSourceRole() const { return fortranSourceRole; }
-  void setFortranSourceRole(FortranSourceRole role);
   int getLineNumber() const;
   int getColumnNumber() const;
   std::string getString() const;
@@ -298,16 +278,6 @@ private:
   std::set<int> filenameIdSet;
 
 public:
-  // DQ (11/19/2008): Added language selection support for handling comments
-  enum languageTypeEnum {
-    e_unknown_language = 0,
-    e_C_language = 1,
-    e_Cxx_language = 2,
-    e_Fortran77_language = 3,
-    e_Fortran9x_language = 4,
-    e_lastLanguage
-  };
-
   ROSEAttributesList();
   ROSEAttributesList(const ROSEAttributesList &source);
   ROSEAttributesList &operator=(const ROSEAttributesList &) = delete;
@@ -337,19 +307,6 @@ public:
   // from the lex pass.
   void set_rawTokenStream(LexTokenStreamTypePointer s);
   LexTokenStreamTypePointer get_rawTokenStream();
-
-  // DQ (11/16/2008): Adding support for recognition of CPP directives
-  // outside of the lex tokenization.
-  void
-  collectPreprocessorDirectivesAndCommentsForAST(const std::string &filename,
-                                                 languageTypeEnum languageType);
-
-  // DQ (11/17/2008): Refactored the code.
-  bool isFortran77Comment(const std::string &line);
-  bool isFortran90Comment(const std::string &line);
-  bool isCppDirective(const std::string &line,
-                      PreprocessingInfo::DirectiveType &cppDeclarationKind,
-                      std::string &restOfTheLine);
 
   // DQ (12/15/2012): traverse the attributeList and process all of the
   // #line directives to generate a list of file ids that should be

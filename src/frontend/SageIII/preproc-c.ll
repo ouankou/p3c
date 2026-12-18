@@ -107,9 +107,6 @@ token_element ROSE_C_CXX_keyword_map[] =
 //otherwise returns the token ID
 int identify_if_C_CXX_keyword(std::string str)
    {
-  // In FORTRAN, the identifiers are case insensitive.
-  // So, variable 'ArEa' is the same as 'aReA'
-
      string lowered_str;
      for(unsigned int i = 0; i < str.size(); i++)
         {

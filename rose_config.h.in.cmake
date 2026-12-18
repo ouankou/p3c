@@ -26,16 +26,6 @@
 #define BACKEND_C_COMPILER_MAJOR_VERSION_NUMBER ${BACKEND_C_COMPILER_MAJOR_VERSION_NUMBER}
 #define BACKEND_C_COMPILER_MINOR_VERSION_NUMBER ${BACKEND_C_COMPILER_MINOR_VERSION_NUMBER}
 
-/* Name of backend Fortran compiler including path (may or may not explicit
-   include path; used to call backend). */
-
-#define BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH ${REX_CMAKE_Fortran_COMPILER_LITERAL}
-/* Major version number of backend Fortran compiler. */
-#define BACKEND_FORTRAN_COMPILER_MAJOR_VERSION_NUMBER ${BACKEND_FORTRAN_COMPILER_MAJOR_VERSION_NUMBER}
-
-/* Minor version number of backend Fortran compiler. */
-#define BACKEND_FORTRAN_COMPILER_MINOR_VERSION_NUMBER ${BACKEND_FORTRAN_COMPILER_MINOR_VERSION_NUMBER}
-
 /* Define to 1 if you have the <sys/time.h> header file. */
 #cmakedefine HAVE_SYS_TIME_H 1
 

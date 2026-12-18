@@ -2,7 +2,6 @@
 
 #include "nameQualificationSupport.h"
 #include "unparseCxx.h"
-#include "unparseFortran.h"
 #include "unparseLanguageIndependentConstructs.h"
 #include "unparser.h"
 
@@ -27,24 +26,17 @@ void attachSourceFileToProject(SgSourceFile &file) {
   ROSE_ASSERT(file.get_project() == project);
 }
 
-void initializeSourceFile(SgSourceFile &file, const std::string &filename,
-                          bool is_fortran) {
+void initializeSourceFile(SgSourceFile &file, const std::string &filename) {
   attachSourceFileToProject(file);
   file.set_file_info(new Sg_File_Info(filename, 1, 1));
   file.set_sourceFileNameWithPath(filename);
   file.set_sourceFileNameWithoutPath(filename);
-  file.set_Cxx_only(!is_fortran);
-  file.set_Fortran_only(is_fortran);
-  if (is_fortran) {
-    file.set_inputFormat(SgFile::e_free_form_output_format);
-    file.set_outputFormat(SgFile::e_free_form_output_format);
-    file.set_backendCompileFormat(SgFile::e_free_form_output_format);
-  }
+  file.set_Cxx_only(true);
 }
 
-void initializeExactSourceFile(SgSourceFile &file, const std::string &filename,
-                               bool is_fortran) {
-  initializeSourceFile(file, filename, is_fortran);
+void initializeExactSourceFile(SgSourceFile &file,
+                               const std::string &filename) {
+  initializeSourceFile(file, filename);
 }
 
 void setExactSourceRange(SgLocatedNode *node, const std::string &filename,
@@ -267,46 +259,6 @@ void unparseTemplateParameters(Unparser &unparser, SgUnparse_Info &info) {
                                                     nullptr);
 }
 
-SgExprListExp *
-buildFortranShape(int extent,
-                  const std::string &filename = "dimension-source.f90") {
-  SgExprListExp *shape =
-      markSourceExpression(SageBuilder::buildExprListExp_nfi(), filename);
-  SgIntVal *bound = markSourceLiteral(
-      SageBuilder::buildIntVal_nfi(extent, std::to_string(extent)), filename);
-  shape->append_expression(bound);
-  bound->set_parent(shape);
-  return shape;
-}
-
-SgExprListExp *buildFortranRankOnlyShape() {
-  SgExprListExp *shape = SageBuilder::buildExprListExp_nfi();
-  SgColonShapeExp *dimension = SageBuilder::buildColonShapeExp_nfi();
-  shape->append_expression(dimension);
-  dimension->set_parent(shape);
-  return shape;
-}
-
-SgTypeInt *buildSemanticFortranInteger(int kind = 4) {
-  SgExpression *selector = SageBuilder::buildIntVal_nfi(std::to_string(kind));
-  ROSE_ASSERT(selector != nullptr);
-  return SageBuilder::buildIntType(selector);
-}
-
-SgTypeInt *buildSourceFortranInteger() {
-  SgTypeInt *type = new SgTypeInt();
-  ROSE_ASSERT(type != nullptr);
-  type->set_fortran_source_syntax(true);
-  return type;
-}
-
-struct FortranDimensionFixture {
-  SgScopeStatement *scope = nullptr;
-  SgVariableDeclaration *declaration = nullptr;
-  SgInitializedName *initialized_name = nullptr;
-  SgAttributeSpecificationStatement *dimension = nullptr;
-};
-
 struct CxxFunctionCallFixture {
   SgSourceFile *source_file = nullptr;
   SgGlobal *global_scope = nullptr;
@@ -321,7 +273,7 @@ struct CxxFunctionCallFixture {
                          bool has_operand, bool operand_is_default_argument,
                          const std::string &filename) {
     source_file = new SgSourceFile();
-    initializeExactSourceFile(*source_file, filename, false);
+    initializeExactSourceFile(*source_file, filename);
     global_scope = attachExactGlobalScope(*source_file, filename);
 
     if (has_declaration) {
@@ -460,42 +412,6 @@ struct CxxMemberFunctionFixture {
   }
 };
 
-FortranDimensionFixture
-buildFortranDimensionFixture(SgScopeStatement *exact_scope,
-                             bool link_source_owner) {
-  FortranDimensionFixture fixture;
-  ROSE_ASSERT(exact_scope != nullptr);
-  fixture.scope = exact_scope;
-  SgArrayType *array_type = SageBuilder::buildArrayType(
-      buildSemanticFortranInteger(), buildFortranRankOnlyShape());
-  fixture.declaration = SageBuilder::buildVariableDeclaration(
-      "rex_dimension_value", array_type, nullptr, fixture.scope);
-  SageInterface::appendStatement(fixture.declaration, fixture.scope);
-  fixture.initialized_name = fixture.declaration->get_variables().front();
-  fixture.initialized_name->set_fortran_source_type(
-      buildSourceFortranInteger());
-  SgVariableSymbol *symbol =
-      fixture.scope->lookup_variable_symbol("rex_dimension_value");
-  ROSE_ASSERT(symbol != nullptr);
-
-  fixture.dimension = SageBuilder::buildAttributeSpecificationStatement(
-      SgAttributeSpecificationStatement::e_dimensionStatement);
-  SageInterface::appendStatement(fixture.dimension, fixture.scope);
-  SgExprListExp *parameters = fixture.dimension->get_parameter_list();
-  ROSE_ASSERT(parameters != nullptr);
-  SgVarRefExp *reference = SageBuilder::buildVarRefExp(symbol);
-  SgExprListExp *shape = buildFortranShape(10);
-  SgPntrArrRefExp *array_reference = SageBuilder::buildPntrArrRefExp(
-      reference, shape, array_type->get_base_type());
-  parameters->append_expression(array_reference);
-  array_reference->set_parent(parameters);
-  if (link_source_owner) {
-    fixture.initialized_name->set_fortran_separate_shape_declaration(
-        fixture.dimension);
-  }
-  return fixture;
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -513,11 +429,6 @@ int main(int argc, char **argv) {
   std::ostringstream output;
   Unparser unparser(&output, "rex_unparser_backend_hard_contracts.cpp",
                     options);
-
-  if (mode == "fortran-text-detached") {
-    unparser.emitFortranText("integer :: value");
-    return 0;
-  }
 
   if (mode == "current-source-file-missing" ||
       mode == "current-source-file-mismatch") {
@@ -709,7 +620,7 @@ int main(int argc, char **argv) {
   if (mode == "sizeof-foreign-target-result-type" ||
       mode == "alignof-foreign-target-result-type") {
     SgSourceFile *source = new SgSourceFile();
-    initializeExactSourceFile(*source, "foreign-target-result-type.cpp", false);
+    initializeExactSourceFile(*source, "foreign-target-result-type.cpp");
     SgGlobal *global =
         attachExactGlobalScope(*source, "foreign-target-result-type.cpp");
     source->set_target_size_type(SageBuilder::buildUnsignedLongType());
@@ -797,14 +708,6 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  if (mode == "implied-do-type-query") {
-    SgImpliedDo *implied_do =
-        new SgImpliedDo(static_cast<SgExpression *>(nullptr), nullptr, nullptr,
-                        nullptr, nullptr);
-    (void)implied_do->get_type();
-    return 0;
-  }
-
   if (mode == "conditional-missing-result-type") {
     SgConditionalExp *conditional =
         new SgConditionalExp(SageBuilder::buildBoolValExp_nfi(true),
@@ -861,10 +764,7 @@ int main(int argc, char **argv) {
           SgAggregateInitializer::e_aggregate_initializer_source_unbraced,
           SgAggregateInitializer::e_aggregate_initializer_source_typed_braced,
           SgAggregateInitializer::
-              e_aggregate_initializer_source_compound_literal,
-          SgAggregateInitializer::e_aggregate_initializer_source_fortran,
-          SgAggregateInitializer::
-              e_aggregate_initializer_source_fortran_structure}) {
+              e_aggregate_initializer_source_compound_literal}) {
       for (bool direct : {false, true}) {
         for (bool nfi : {false, true}) {
           for (bool empty : {false, true}) {
@@ -1020,12 +920,6 @@ int main(int argc, char **argv) {
   if (mode == "statement-expression-unknown-result-type") {
     (void)(new SgStatementExpression(SageBuilder::buildBasicBlock_nfi(),
                                      SageBuilder::buildUnknownType()))
-        ->get_type();
-    return 0;
-  }
-  if (mode == "caf-coexpression-missing-result-type") {
-    (void)(new SgCAFCoExpression(nullptr, SageBuilder::buildExprListExp_nfi(),
-                                 SageBuilder::buildIntVal_nfi(1, "1"), nullptr))
         ->get_type();
     return 0;
   }
@@ -1196,25 +1090,6 @@ int main(int argc, char **argv) {
     } else {
       unparser.u_exprStmt->unparseVarRef(reference, info);
     }
-    return 0;
-  }
-
-  if (mode == "asterisk-shape-type-query") {
-    (void)(new SgAsteriskShapeExp())->get_type();
-    return 0;
-  }
-  if (mode == "colon-shape-type-query") {
-    (void)(new SgColonShapeExp())->get_type();
-    return 0;
-  }
-  if (mode == "assumed-rank-type-query") {
-    (void)(new SgAssumedRankExp())->get_type();
-    return 0;
-  }
-  if (mode == "coarray-image-selector-type-query") {
-    SgCAFImageSelectorExp *selector = new SgCAFImageSelectorExp(
-        SageBuilder::buildExprListExp_nfi(), nullptr, nullptr, nullptr);
-    (void)selector->get_type();
     return 0;
   }
 
@@ -1460,7 +1335,7 @@ int main(int argc, char **argv) {
       mode == "preprocessing-retrograde-source-anchor") {
     const std::string filename = "preprocessing-source-contract.cpp";
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, filename, false);
+    initializeExactSourceFile(source_file, filename);
     unparser.currentFile = &source_file;
     SgUnparse_Info info;
     info.set_current_source_file(&source_file);
@@ -1496,139 +1371,9 @@ int main(int argc, char **argv) {
         statement, info, PreprocessingInfo::before);
     return 0;
   }
-  if (mode == "fortran-string-detached") {
-    unparser.emitFortranCharacterLiteral("value", '\'');
-    return 0;
-  }
-  if (mode == "fortran-text-cxx" || mode == "fortran-string-cxx") {
-    SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeSourceFile(cxx_file, "wrong-language.cpp", false);
-    unparser.currentFile = &cxx_file;
-    if (mode == "fortran-text-cxx") {
-      unparser.emitFortranText("integer :: value");
-    } else {
-      unparser.emitFortranCharacterLiteral("value", '\'');
-    }
-    return 0;
-  }
-
-  if (mode == "fortran-call-target-missing-type") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeSourceFile(fortran_file, "missing-call-target.f90", true);
-    unparser.currentFile = &fortran_file;
-
-    SgExpression *target = new SgExpression();
-    SgExprListExp *arguments = SageBuilder::buildExprListExp_nfi();
-    SgFunctionCallExp *call =
-        new SgFunctionCallExp(target, arguments, SageBuilder::buildVoidType());
-    target->set_parent(call);
-    arguments->set_parent(call);
-    SgExprStatement *statement = SageBuilder::buildExprStatement_nfi(call);
-    call->set_parent(statement);
-
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    FortranCodeGeneration_locatedNode fortran(&unparser,
-                                              "missing-call-target.f90");
-    fortran.unparseFuncCall(call, info);
-    return 0;
-  }
-
-  if (mode == "fortran-statement-missing-physical-owner" ||
-      mode == "fortran-statement-ambiguous-physical-owner") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeExactSourceFile(fortran_file, "exact-owner.f90", true);
-    SgGlobal *global = attachExactGlobalScope(fortran_file, "exact-owner.f90");
-    unparser.currentFile = &fortran_file;
-
-    const SgName function_name("rex_exact_owner_scope");
-    SgType *return_type = SageBuilder::buildVoidType();
-    SgFunctionDeclaration *canonical =
-        SageBuilder::buildNondefiningFunctionDeclaration(
-            SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-            function_name, return_type,
-            SageBuilder::buildFunctionParameterList_nfi(), global);
-    SgFunctionDeclaration *function =
-        SageBuilder::buildDefiningFunctionDeclaration(
-            SageBuilder::function_declaration_ownership::sourceLexical(),
-            function_name, return_type,
-            SageBuilder::buildFunctionParameterList(), global, false, canonical,
-            nullptr, false);
-    SgFunctionDefinition *definition = function->get_definition();
-    SgBasicBlock *body =
-        definition != nullptr ? definition->get_body() : nullptr;
-    ROSE_ASSERT(body != nullptr && body->get_parent() == definition);
-
-    SgNullStatement *statement = new SgNullStatement();
-    setExactSourceRange(statement, "exact-owner.f90", 2, 2);
-    SageInterface::appendStatement(statement, body);
-    Sg_File_Info *statement_start =
-        mode == "fortran-statement-missing-physical-owner"
-            ? Sg_File_Info::generateDefaultFileInfoForCompilerGeneratedNode()
-            : new Sg_File_Info("exact-owner.f90", 2, 1);
-    Sg_File_Info *statement_end = new Sg_File_Info(*statement_start);
-    if (mode == "fortran-statement-ambiguous-physical-owner") {
-      statement_start->setShared();
-      statement_end->setShared();
-    }
-    statement->set_file_info(statement_start);
-    statement->set_endOfConstruct(statement_end);
-    statement_end->set_parent(statement);
-
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    info.set_language(SgFile::e_Fortran_language);
-    FortranCodeGeneration_locatedNode fortran(&unparser, "exact-owner.f90");
-    (void)fortran.statementFromFile(statement, "exact-owner.f90", info);
-    return 0;
-  }
-
-  if (mode == "fortran-implied-do-missing-object-list" ||
-      mode == "fortran-implied-do-empty-object-list" ||
-      mode == "fortran-implied-do-foreign-object-list-owner") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeSourceFile(fortran_file, "implied-do.f90", true);
-    unparser.currentFile = &fortran_file;
-
-    SgIntVal *control = SageBuilder::buildIntVal_nfi(1, "i");
-    SgIntVal *initial = SageBuilder::buildIntVal_nfi(1, "1");
-    SgAssignOp *initialization =
-        new SgAssignOp(control, initial, SageBuilder::buildIntType());
-    control->set_parent(initialization);
-    initial->set_parent(initialization);
-    SgIntVal *upper = SageBuilder::buildIntVal_nfi(4, "4");
-    SgIntVal *step = SageBuilder::buildIntVal_nfi(1, "1");
-    SgExprListExp *objects = mode == "fortran-implied-do-missing-object-list"
-                                 ? nullptr
-                                 : SageBuilder::buildExprListExp_nfi();
-    if (objects != nullptr && mode != "fortran-implied-do-empty-object-list") {
-      SgIntVal *object = SageBuilder::buildIntVal_nfi(7, "7");
-      objects->append_expression(object);
-      object->set_parent(objects);
-    }
-
-    SgImpliedDo *implied =
-        new SgImpliedDo(initialization, upper, step, objects, nullptr);
-    initialization->set_parent(implied);
-    upper->set_parent(implied);
-    step->set_parent(implied);
-    if (objects != nullptr) {
-      objects->set_parent(mode == "fortran-implied-do-foreign-object-list-owner"
-                              ? static_cast<SgNode *>(new SgNullStatement())
-                              : static_cast<SgNode *>(implied));
-    }
-
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    info.set_language(SgFile::e_Fortran_language);
-    FortranCodeGeneration_locatedNode fortran(&unparser, "implied-do.f90");
-    fortran.unparseImpliedDo(implied, info);
-    return 0;
-  }
-
   if (mode == "template-parameter-missing-keyword") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeSourceFile(source_file, "template-parameter.cpp", false);
+    initializeSourceFile(source_file, "template-parameter.cpp");
     unparser.currentFile = &source_file;
     SgTemplateParameterPtrList parameters = buildTemplateParameters();
     parameters.front()->set_templateParameterKeyword(
@@ -1674,7 +1419,7 @@ int main(int argc, char **argv) {
   if (mode == "delegate-invalid-core-emission") {
     const std::string filename = "delegate-invalid.cpp";
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, filename, false);
+    initializeExactSourceFile(source_file, filename);
     SgGlobal *global = attachExactGlobalScope(source_file, filename);
     SgBasicBlock *scope =
         buildExactFunctionBody(global, SgName("rex_invalid_delegate_scope"));
@@ -1698,39 +1443,6 @@ int main(int argc, char **argv) {
     concept->set_is_concept(true);
     SgUnparse_Info info;
     unparser.u_exprStmt->unparseNonrealDecl(concept, info);
-    return 0;
-  }
-
-  if (mode == "fortran-print-missing-format") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeSourceFile(fortran_file, "missing-print-format.f90", true);
-    unparser.currentFile = &fortran_file;
-    SgPrintStatement *print_statement = new SgPrintStatement();
-    SgExprListExp *items = SageBuilder::buildExprListExp_nfi();
-    print_statement->set_io_stmt_list(items);
-    items->set_parent(print_statement);
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    FortranCodeGeneration_locatedNode fortran(&unparser,
-                                              "missing-print-format.f90");
-    fortran.unparsePrintStatement(print_statement, info);
-    return 0;
-  }
-
-  if (mode == "fortran-dimension-missing-source-owner") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeExactSourceFile(fortran_file, "dimension-source.f90", true);
-    SgGlobal *global =
-        attachExactGlobalScope(fortran_file, "dimension-source.f90");
-    unparser.currentFile = &fortran_file;
-    FortranDimensionFixture fixture =
-        buildFortranDimensionFixture(global, false);
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    info.set_language(SgFile::e_Fortran_language);
-    FortranCodeGeneration_locatedNode fortran(&unparser,
-                                              "dimension-source.f90");
-    fortran.unparseAttributeSpecificationStatement(fixture.dimension, info);
     return 0;
   }
 
@@ -1780,7 +1492,7 @@ int main(int argc, char **argv) {
 
   if (mode == "copy-fixup-catch-scope") {
     SgSourceFile &target_file = *new SgSourceFile();
-    initializeExactSourceFile(target_file, "copy-target.cpp", false);
+    initializeExactSourceFile(target_file, "copy-target.cpp");
     SgGlobal *target_global =
         attachExactGlobalScope(target_file, "copy-target.cpp");
     SgCatchOptionStmt *copy = SageBuilder::buildCatchOptionStmt();
@@ -1792,7 +1504,7 @@ int main(int argc, char **argv) {
 
   if (mode == "variable-partial-token") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "variable.cpp", false);
+    initializeExactSourceFile(source_file, "variable.cpp");
     SgGlobal *global = attachExactGlobalScope(source_file, "variable.cpp");
     unparser.currentFile = &source_file;
     SgVariableDeclaration *declaration = SageBuilder::buildVariableDeclaration(
@@ -1808,7 +1520,7 @@ int main(int argc, char **argv) {
   if (mode == "function-body-partial-token-missing-source" ||
       mode == "function-body-partial-token-disabled-source") {
     SgSourceFile *source_file = new SgSourceFile();
-    initializeExactSourceFile(*source_file, "function-body.cpp", false);
+    initializeExactSourceFile(*source_file, "function-body.cpp");
     SgGlobal *global =
         attachExactGlobalScope(*source_file, "function-body.cpp");
     unparser.currentFile = source_file;
@@ -1844,7 +1556,7 @@ int main(int argc, char **argv) {
 
   if (mode == "namespace-missing-fragments") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeSourceFile(source_file, "namespace.cpp", false);
+    initializeSourceFile(source_file, "namespace.cpp");
     unparser.currentFile = &source_file;
     SgNamespaceDefinitionStatement *definition =
         SageBuilder::buildNamespaceDefinition();
@@ -1860,7 +1572,7 @@ int main(int argc, char **argv) {
   if (mode == "namespace-source-fragments-string-without-owner") {
     const std::string filename = "namespace-source.cpp";
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, filename, false);
+    initializeExactSourceFile(source_file, filename);
     unparser.currentFile = &source_file;
 
     SgNamespaceDefinitionStatement *definition =
@@ -2016,7 +1728,7 @@ int main(int argc, char **argv) {
   if (mode == "constrained-auto-missing-reference" ||
       mode == "unconstrained-auto-with-reference") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeSourceFile(source_file, "constrained-auto.cpp", false);
+    initializeSourceFile(source_file, "constrained-auto.cpp");
     unparser.currentFile = &source_file;
     SgAutoType *auto_type = SageBuilder::buildAutoType();
     auto_type->set_is_constrained(mode == "constrained-auto-missing-reference");
@@ -2036,7 +1748,7 @@ int main(int argc, char **argv) {
   if (mode == "cxx-unknown-type-second" || mode == "cxx-default-type-skipped" ||
       mode == "cxx-imaginary-type-second") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeSourceFile(source_file, "bad-type.cpp", false);
+    initializeSourceFile(source_file, "bad-type.cpp");
     unparser.currentFile = &source_file;
     SgUnparse_Info info;
     info.set_current_source_file(&source_file);
@@ -2084,7 +1796,7 @@ int main(int argc, char **argv) {
   if (mode == "constructor-missing-arguments" ||
       mode == "constructor-missing-type") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeSourceFile(source_file, "constructor.cpp", false);
+    initializeSourceFile(source_file, "constructor.cpp");
     unparser.currentFile = &source_file;
     SgNullStatement *use_site = SageBuilder::buildNullStatement();
     SgExprListExp *arguments = mode == "constructor-missing-arguments"
@@ -2112,7 +1824,7 @@ int main(int argc, char **argv) {
   if (mode == "compound-literal-missing-owner" ||
       mode == "compound-literal-visible-owner") {
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "compound-literal.c", false);
+    initializeExactSourceFile(source_file, "compound-literal.c");
     source_file.set_C_only(true);
     source_file.set_Cxx_only(false);
     SgGlobal *global =
@@ -2206,24 +1918,9 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  if (mode == "fortran-aggregate-missing-list") {
-    SgSourceFile &fortran_file = *new SgSourceFile();
-    initializeSourceFile(fortran_file, "missing-array-constructor.f90", true);
-    unparser.currentFile = &fortran_file;
-    SgAggregateInitializer *initializer = new SgAggregateInitializer(
-        static_cast<SgExprListExp *>(nullptr), SageBuilder::buildIntType(),
-        SgAggregateInitializer::e_aggregate_initializer_source_fortran);
-    SgUnparse_Info info;
-    info.set_current_source_file(&fortran_file);
-    FortranCodeGeneration_locatedNode fortran(&unparser,
-                                              "missing-array-constructor.f90");
-    fortran.unparseAggrInit(initializer, info);
-    return 0;
-  }
-
   if (mode == "static-assert-message-owner") {
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeSourceFile(cxx_file, "malformed-static-assert.cpp", false);
+    initializeSourceFile(cxx_file, "malformed-static-assert.cpp");
     unparser.currentFile = &cxx_file;
     SgBoolValExp *condition = SageBuilder::buildBoolValExp(true);
     SgStringVal *message = SageBuilder::buildStringVal("message");
@@ -2511,7 +2208,7 @@ int main(int argc, char **argv) {
     SgSourceFile *source_file = nullptr;
     if (mode == "openmp-map-invalid-policy-payload") {
       source_file = new SgSourceFile();
-      initializeExactSourceFile(*source_file, "openmp-map-item.cpp", false);
+      initializeExactSourceFile(*source_file, "openmp-map-item.cpp");
       unparser.currentFile = source_file;
     }
     SgExprListExp *variables = SageBuilder::buildExprListExp_nfi();
@@ -2789,7 +2486,7 @@ int main(int argc, char **argv) {
   {
     const std::string filename = "delegate-envelope.cpp";
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, filename, false);
+    initializeExactSourceFile(source_file, filename);
     SgGlobal *global = attachExactGlobalScope(source_file, filename);
     SgBasicBlock *scope =
         buildExactFunctionBody(global, SgName("rex_delegate_scope"));
@@ -3043,7 +2740,7 @@ int main(int argc, char **argv) {
     Unparser namespace_unparser(&namespace_output, "namespace-generated.cpp",
                                 options);
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "namespace-generated.cpp", false);
+    initializeExactSourceFile(source_file, "namespace-generated.cpp");
     SgGlobal *global =
         attachExactGlobalScope(source_file, "namespace-generated.cpp");
     namespace_unparser.currentFile = &source_file;
@@ -3210,7 +2907,7 @@ int main(int argc, char **argv) {
     std::ostringstream nullptr_output;
     Unparser nullptr_unparser(&nullptr_output, "nullptr.cpp", options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeSourceFile(cxx_file, "nullptr.cpp", false);
+    initializeSourceFile(cxx_file, "nullptr.cpp");
     nullptr_unparser.currentFile = &cxx_file;
     SgUnparse_Info info;
     info.set_current_source_file(&cxx_file);
@@ -3225,7 +2922,7 @@ int main(int argc, char **argv) {
     std::ostringstream vector_output;
     Unparser vector_unparser(&vector_output, "qualified-vector.cpp", options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeExactSourceFile(cxx_file, "qualified-vector.cpp", false);
+    initializeExactSourceFile(cxx_file, "qualified-vector.cpp");
     SgGlobal *global = attachExactGlobalScope(cxx_file, "qualified-vector.cpp");
     vector_unparser.currentFile = &cxx_file;
     SgTypedefDeclaration *lane_declaration =
@@ -3270,7 +2967,7 @@ int main(int argc, char **argv) {
     std::ostringstream auto_output;
     Unparser auto_unparser(&auto_output, "constrained-auto.cpp", options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeSourceFile(cxx_file, "constrained-auto.cpp", false);
+    initializeSourceFile(cxx_file, "constrained-auto.cpp");
     auto_unparser.currentFile = &cxx_file;
     SgGlobal *scope = attachExactGlobalScope(cxx_file, "constrained-auto.cpp");
     SgNonrealRefExp *constraint = buildAutoConstraint(scope);
@@ -3295,17 +2992,6 @@ int main(int argc, char **argv) {
                 << std::endl;
       return 6;
     }
-  }
-
-  SgSourceFile &fortran_file = *new SgSourceFile();
-  initializeSourceFile(fortran_file, "raw.f90", true);
-  unparser.currentFile = &fortran_file;
-  unparser.cur.disable_linewrap();
-  unparser.emitFortranText("integer :: value");
-  unparser.emitFortranCharacterLiteral("isn't", '\'');
-  unparser.emitFortranCharacterLiteral("say \"yes\"", '"');
-  if (output.str() != "integer :: value'isn''t'\"say \"\"yes\"\"\"") {
-    return 5;
   }
 
   {
@@ -3419,7 +3105,7 @@ int main(int argc, char **argv) {
     Unparser initializer_unparser(&initializer_output, "initializer.cpp",
                                   options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeSourceFile(cxx_file, "initializer.cpp", false);
+    initializeSourceFile(cxx_file, "initializer.cpp");
     initializer_unparser.currentFile = &cxx_file;
     SgExprListExp *initializers = markSourceExpression(
         SageBuilder::buildExprListExp_nfi(), "initializer.cpp");
@@ -3462,7 +3148,7 @@ int main(int argc, char **argv) {
     std::ostringstream map_output;
     Unparser map_unparser(&map_output, "ordered-map-items.cpp", options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeExactSourceFile(cxx_file, "ordered-map-items.cpp", false);
+    initializeExactSourceFile(cxx_file, "ordered-map-items.cpp");
     SgGlobal *scope = attachExactGlobalScope(cxx_file, "ordered-map-items.cpp");
     map_unparser.currentFile = &cxx_file;
 
@@ -3553,7 +3239,7 @@ int main(int argc, char **argv) {
     std::ostringstream if_output;
     Unparser if_unparser(&if_output, "dangling-else.cpp", options);
     SgSourceFile &cxx_file = *new SgSourceFile();
-    initializeExactSourceFile(cxx_file, "dangling-else.cpp", false);
+    initializeExactSourceFile(cxx_file, "dangling-else.cpp");
     SgGlobal *if_scope = attachExactGlobalScope(cxx_file, "dangling-else.cpp");
     if_unparser.currentFile = &cxx_file;
 
@@ -3728,45 +3414,10 @@ int main(int argc, char **argv) {
     }
   }
   {
-    std::ostringstream declaration_output;
-    Unparser declaration_unparser(&declaration_output, "dimension-source.f90",
-                                  options);
-    SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "dimension-source.f90", true);
-    SgGlobal *global =
-        attachExactGlobalScope(source_file, "dimension-source.f90");
-    declaration_unparser.currentFile = &source_file;
-    FortranDimensionFixture fixture =
-        buildFortranDimensionFixture(global, true);
-    SgUnparse_Info info;
-    info.set_current_source_file(&source_file);
-    info.set_language(SgFile::e_Fortran_language);
-    FortranCodeGeneration_locatedNode declaration_fortran(
-        &declaration_unparser, "dimension-source.f90");
-    declaration_fortran.unparseVarDecl(fixture.declaration,
-                                       fixture.initialized_name, info);
-    const std::string declaration_text = declaration_output.str();
-    if (declaration_text != "INTEGER :: rex_dimension_value") {
-      return 16;
-    }
-
-    std::ostringstream dimension_output;
-    Unparser dimension_unparser(&dimension_output, "dimension-source.f90",
-                                options);
-    dimension_unparser.currentFile = &source_file;
-    FortranCodeGeneration_locatedNode dimension_fortran(&dimension_unparser,
-                                                        "dimension-source.f90");
-    dimension_fortran.unparseAttributeSpecificationStatement(fixture.dimension,
-                                                             info);
-    if (dimension_output.str() != "dimension :: rex_dimension_value(10)\n") {
-      return 17;
-    }
-  }
-  {
     std::ostringstream clause_output;
     Unparser clause_unparser(&clause_output, "openmp.cpp", options);
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "openmp.cpp", false);
+    initializeExactSourceFile(source_file, "openmp.cpp");
     clause_unparser.currentFile = &source_file;
     SgExprListExp *variables = SageBuilder::buildExprListExp_nfi();
     SgOmpPrivateClause *clause = new SgOmpPrivateClause(variables);
@@ -3787,7 +3438,7 @@ int main(int argc, char **argv) {
     std::ostringstream coroutine_output;
     Unparser coroutine_unparser(&coroutine_output, "coroutine.cpp", options);
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "coroutine.cpp", false);
+    initializeExactSourceFile(source_file, "coroutine.cpp");
     coroutine_unparser.currentFile = &source_file;
     SgIntVal *operand = SageBuilder::buildIntVal_nfi(7, "7");
     markSourceLiteral(operand, "coroutine.cpp");
@@ -3836,7 +3487,7 @@ int main(int argc, char **argv) {
     std::ostringstream alias_output;
     Unparser alias_unparser(&alias_output, "alias.cpp", options);
     SgSourceFile &source_file = *new SgSourceFile();
-    initializeExactSourceFile(source_file, "alias.cpp", false);
+    initializeExactSourceFile(source_file, "alias.cpp");
     SgGlobal *global = attachExactGlobalScope(source_file, "alias.cpp");
     alias_unparser.currentFile = &source_file;
     SgName template_name("rex_alias");
@@ -3909,7 +3560,7 @@ int main(int argc, char **argv) {
   {
     SgSourceFile &argument_owner_file = *new SgSourceFile();
     initializeExactSourceFile(argument_owner_file,
-                              "template-argument-owner.cpp", false);
+                              "template-argument-owner.cpp");
     argument_owner_file.set_Cxx03_only();
     SgGlobal *argument_owner_scope = attachExactGlobalScope(
         argument_owner_file, "template-argument-owner.cpp");
@@ -3935,7 +3586,7 @@ int main(int argc, char **argv) {
     Unparser compact_unparser(&compact_output, "template-output-cxx20.cpp",
                               options);
     SgSourceFile &compact_file = *new SgSourceFile();
-    initializeExactSourceFile(compact_file, "template-output-cxx20.cpp", false);
+    initializeExactSourceFile(compact_file, "template-output-cxx20.cpp");
     compact_unparser.currentFile = &compact_file;
     SgUnparse_Info compact_info;
     compact_info.set_current_source_file(&compact_file);
@@ -3954,8 +3605,7 @@ int main(int argc, char **argv) {
     Unparser separated_unparser(&separated_output, "template-output-cxx03.cpp",
                                 options);
     SgSourceFile &separated_file = *new SgSourceFile();
-    initializeExactSourceFile(separated_file, "template-output-cxx03.cpp",
-                              false);
+    initializeExactSourceFile(separated_file, "template-output-cxx03.cpp");
     separated_file.set_Cxx03_only();
     separated_unparser.currentFile = &separated_file;
     SgUnparse_Info separated_info;

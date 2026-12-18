@@ -87,8 +87,6 @@ cfgOutEdges(unsigned int index) override;
 virtual std::vector<VirtualCFG::CFGEdge>
 cfgInEdges(unsigned int index) override;
 
-virtual bool isDefinable() const;
-virtual bool isUsedAsDefinable() const;
 virtual bool isLValue() const;
 virtual bool isUsedAsLValue() const; // Calls parent.isChildUsedAsLValue(this)
 virtual bool isChildUsedAsLValue(const SgExpression *child)
@@ -156,46 +154,6 @@ HEADER_POST_CONSTRUCTION_INITIALIZATION_END
 HEADER_PRECEDENCE_START
 int precedence() const override { return PRECEDENCE_VALUE; }
 HEADER_PRECEDENCE_END
-
-HEADER_FORTRAN_DATA_INITIALIZER_START
-const SgDataStatementValuePtrList &get_values() const { return p_values; }
-static bool is_valid_initializer(const SgDataStatementValuePtrList &values,
-                                 SgType *type);
-void validate_initializer() const;
-unsigned int cfgIndexForEnd() const override;
-std::vector<VirtualCFG::CFGEdge> cfgOutEdges(unsigned int index) override;
-std::vector<VirtualCFG::CFGEdge> cfgInEdges(unsigned int index) override;
-HEADER_FORTRAN_DATA_INITIALIZER_END
-
-SOURCE_FORTRAN_DATA_INITIALIZER_START
-bool SgFortranDataInitializer::is_valid_initializer(
-    const SgDataStatementValuePtrList &values, SgType *type) {
-  return type != nullptr && !SageInterface::containsUnknownType(type) &&
-         SgDataStatementValue::is_valid_values(values);
-}
-
-void SgFortranDataInitializer::post_construction_initialization() {
-  SgInitializer::post_construction_initialization();
-  ROSE_ASSERT(is_valid_initializer(p_values, p_expression_type));
-  for (auto *value : p_values)
-    ROSE_ASSERT(value->get_parent() == nullptr);
-  for (auto *value : p_values)
-    value->set_parent(this);
-}
-
-SgType *SgFortranDataInitializer::get_type() const {
-  ROSE_ASSERT(p_expression_type != nullptr);
-  return p_expression_type;
-}
-
-void SgFortranDataInitializer::validate_initializer() const {
-  ROSE_ASSERT(is_valid_initializer(p_values, p_expression_type));
-  for (auto *value : p_values) {
-    ROSE_ASSERT(value->get_parent() == this);
-    value->validate_value();
-  }
-}
-SOURCE_FORTRAN_DATA_INITIALIZER_END
 
 HEADER_MACRO_EXPANSION_EXPRESSION_START
 SgMacroExpansionExp(std::string spelling, SgExpression *expression);
@@ -533,7 +491,6 @@ virtual std::vector<VirtualCFG::CFGEdge>
 cfgInEdges(unsigned int index) override;
 
 // get lvalue
-virtual bool isDefinable() const override;
 virtual bool isLValue() const override;
 virtual bool isChildUsedAsLValue(const SgExpression *child) const
     override; // INTERNAL Recursively call up the chain to answer the child
@@ -603,7 +560,6 @@ virtual std::vector<VirtualCFG::CFGEdge>
 cfgInEdges(unsigned int index) override;
 
 // get lvalue
-virtual bool isDefinable() const override;
 virtual bool isLValue() const override;
 virtual bool isChildUsedAsLValue(const SgExpression *child) const
     override; // INTERNAL Recursively call up the chain to answer the child
@@ -617,21 +573,10 @@ virtual std::vector<VirtualCFG::CFGEdge>
 cfgInEdges(unsigned int index) override;
 
 SgName get_name() const;
-
-int get_numeric_label_value() const;
 HEADER_LABEL_REF_EXPRESSION_END
 
 HEADER_FUNCTION_REF_EXPRESSION_START
 public:
-enum fortran_source_visible_binding_kind_enum {
-  e_fortran_source_visible_binding_not_applicable,
-  e_fortran_source_visible_binding_exact_typed,
-  e_fortran_source_visible_binding_use_rename,
-  e_fortran_source_visible_binding_generic_overload,
-  e_fortran_source_visible_binding_intrinsic_shadow,
-  e_fortran_source_visible_binding_semantic_publication
-};
-
 SgFunctionSymbol *get_symbol() const;
 void set_symbol(SgFunctionSymbol *symbol);
 void set_function_type(SgType *type);
@@ -832,14 +777,6 @@ std::string get_cxx_literal_contents() const;
 virtual bool isLValue() const override;
 virtual bool isChildUsedAsLValue(const SgExpression *child) const
     override; // INTERNAL Recursively call up the chain to answer the child
-
-// PP (4/25/21) implement usesSingleQuote and usesDoubleQuote based on
-//              stringDelimiter for backward compatibility.
-bool get_usesSingleQuotes() const { return get_stringDelimiter() == '\''; }
-bool get_usesDoubleQuotes() const { return get_stringDelimiter() == '"'; }
-
-void set_usesSingleQuotes(bool usesSingleQuotes);
-void set_usesDoubleQuotes(bool usesDoubleQuotes);
 
 void validate_cxx_literal_state() const;
 std::string get_cxx_literal_spelling() const;
@@ -1714,11 +1651,6 @@ virtual bool isChildUsedAsLValue(const SgExpression *child) const
     override; // INTERNAL Recursively call up the chain to answer the child
 HEADER_COMPOUND_ASSIGNMENT_OPERATOR_END
 
-HEADER_POINTER_ASSIGNMENT_OPERATOR_START
-// get lvalue
-virtual bool isDefinable() const override;
-HEADER_POINTER_ASSIGNMENT_OPERATOR_END
-
 HEADER_THROW_OPERATOR_START
 //! Throw IR node can be used in three different ways.
 enum e_throw_kind {
@@ -1748,9 +1680,7 @@ enum aggregate_initializer_source_form_enum {
   e_aggregate_initializer_source_braced,
   e_aggregate_initializer_source_unbraced,
   e_aggregate_initializer_source_typed_braced,
-  e_aggregate_initializer_source_compound_literal,
-  e_aggregate_initializer_source_fortran,
-  e_aggregate_initializer_source_fortran_structure
+  e_aggregate_initializer_source_compound_literal
 };
 enum source_element_role_enum {
   e_source_element_ast = 0,
@@ -1946,22 +1876,6 @@ virtual std::vector<VirtualCFG::CFGEdge>
 cfgInEdges(unsigned int index) override;
 HEADER_SUBSCRIPT_EXPR_EXPRESSION_END
 
-HEADER_ASTERISK_SHAPE_EXPRESSION_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_ASTERISK_SHAPE_EXPRESSION_END
-
-HEADER_ASSUMED_RANK_EXPRESSION_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_ASSUMED_RANK_EXPRESSION_END
-
 HEADER_FOLD_EXPRESSION_START
 public:
 enum operator_kind_enum {
@@ -2013,22 +1927,6 @@ enum coroutine_keyword_kind_enum {
 };
 HEADER_AWAIT_EXPRESSION_END
 
-HEADER_IMPLIED_DO_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_IMPLIED_DO_END
-
-HEADER_ACTUAL_ARGUMENT_EXPRESSION_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_ACTUAL_ARGUMENT_EXPRESSION_END
-
 HEADER_DESIGNATED_INITIALIZER_START
 virtual std::vector<VirtualCFG::CFGEdge>
 cfgOutEdges(unsigned int index) override;
@@ -2048,14 +1946,6 @@ enum designator_kind_enum {
 
 void validate_designator() const;
 HEADER_DESIGNATOR_END
-
-HEADER_USER_DEFINED_UNARY_EXPRESSION_START
-SgType *get_type() const override;
-HEADER_USER_DEFINED_UNARY_EXPRESSION_END
-
-HEADER_USER_DEFINED_BINARY_EXPRESSION_START
-SgType *get_type() const override;
-HEADER_USER_DEFINED_BINARY_EXPRESSION_END
 
 HEADER_PSEUDO_DESTRUCTOR_REF_START
 int get_name_qualification_length() const override;
@@ -2410,41 +2300,6 @@ void SgChooseExpression::validate() const {
 }
 SOURCE_CHOOSE_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_END
 
-SOURCE_CAF_CO_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_START
-void SgCAFCoExpression::post_construction_initialization() {
-  ROSE_ASSERT(p_referData != nullptr && p_referData->get_parent() == nullptr);
-  p_referData->set_parent(this);
-  if (p_teamId != nullptr) {
-    ROSE_ASSERT(p_teamId->get_parent() == nullptr);
-    p_teamId->set_parent(this);
-  }
-  if (p_teamRank != nullptr) {
-    ROSE_ASSERT(p_teamRank->get_parent() == nullptr);
-    p_teamRank->set_parent(this);
-  }
-}
-SOURCE_CAF_CO_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_END
-
-SOURCE_CAF_IMAGE_SELECTOR_POST_CONSTRUCTION_INITIALIZATION_START
-void SgCAFImageSelectorExp::post_construction_initialization() {
-  ROSE_ASSERT(p_cosubscripts != nullptr &&
-              p_cosubscripts->get_parent() == nullptr);
-  p_cosubscripts->set_parent(this);
-  if (p_stat_expression != nullptr) {
-    ROSE_ASSERT(p_stat_expression->get_parent() == nullptr);
-    p_stat_expression->set_parent(this);
-  }
-  if (p_team_expression != nullptr) {
-    ROSE_ASSERT(p_team_expression->get_parent() == nullptr);
-    p_team_expression->set_parent(this);
-  }
-  if (p_team_number_expression != nullptr) {
-    ROSE_ASSERT(p_team_number_expression->get_parent() == nullptr);
-    p_team_number_expression->set_parent(this);
-  }
-}
-SOURCE_CAF_IMAGE_SELECTOR_POST_CONSTRUCTION_INITIALIZATION_END
-
 SOURCE_REQUIRES_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_START
 void SgRequiresExpr::post_construction_initialization() {
   if (p_requirements == nullptr || p_requirements->get_expressions().empty() ||
@@ -2771,31 +2626,3 @@ SgType *$CLASSNAME::get_type() const {
   return SgTypeSigned128bitInteger::createType();
 }
 SOURCE_INTEGER128_LITERAL_END
-
-HEADER_FORTRAN_BOZ_LITERAL_START
-public:
-Rose::Integer128Value get_bits() const;
-void set_bits(Rose::Integer128Value bits);
-HEADER_FORTRAN_BOZ_LITERAL_END
-
-SOURCE_FORTRAN_BOZ_LITERAL_START
-void $CLASSNAME::post_construction_initialization() {
-  ROSE_ASSERT(p_bits.isUnsigned());
-}
-Rose::Integer128Value $CLASSNAME::get_bits() const {
-  ROSE_ASSERT(p_bits.isUnsigned());
-  return p_bits;
-}
-void $CLASSNAME::set_bits(Rose::Integer128Value bits) {
-  ROSE_ASSERT(bits.isUnsigned());
-  p_bits = bits;
-  p_literal_spelling_form = SgValueExp::e_literal_canonical_generated;
-  markAsModified();
-}
-SgType *$CLASSNAME::get_type() const {
-  ROSE_ASSERT(p_bits.isUnsigned());
-  ROSE_ASSERT(get_literal_type() == nullptr ||
-              get_literal_type() == SgTypeFortranBOZ::createType());
-  return SgTypeFortranBOZ::createType();
-}
-SOURCE_FORTRAN_BOZ_LITERAL_END

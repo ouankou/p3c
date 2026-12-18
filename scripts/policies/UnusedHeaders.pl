@@ -28,14 +28,13 @@ for my $file (FileLister->new(@ARGV)->all_files()) {
 # Look for #include statements in all source files and delete the matching entry from %index.
 my $files = FileLister->new(@ARGV);
 while (my $file = $files->next_file) {
-  next unless $file =~ /\.(h|hh|hpp|c|cc|C|cpp|[fF]\w*)$/; # look only at C/C++/Fortran source code
+  next unless $file =~ /\.(h|hh|hpp|c|cc|C|cpp)$/; # look only at C/C++ source code
   next if $file =~ /\b(tests|projects|src\/AstNodes)\//; # skip test and project directories
   open my $source, "<", $file or die "$file: cannot open: $!\n";
   local $! = 0;
   while (<$source>) {
     my($path,$name);
-    if ((($path,$name) = /^\s*#\s*include\s*["<](.*?)([^\/]*?)[>"]/) || # C/C++
-	(($path,$name) = /^\s*include\s*["'](.*?)([^\/]*?)['"]/)) {     # Fortran
+    if (($path,$name) = /^\s*#\s*include\s*["<](.*?)([^\/]*?)[>"]/) { # C/C++
 
       next unless exists $index{lc $name};
 

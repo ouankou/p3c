@@ -173,16 +173,6 @@ SgType *SgStringVal::get_type(void) const {
 
   SgType *baseType = literalType->stripType(SgType::STRIP_TYPEDEF_TYPE |
                                             SgType::STRIP_MODIFIER_TYPE);
-  if (get_stringDelimiter() != 0) {
-    if (isSgTypeString(baseType) == nullptr) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[string-literal-semantic-type]: Fortran "
-              "literal does not own an exact CHARACTER semantic type\n");
-      ROSE_ABORT();
-    }
-    return literalType;
-  }
-
   validate_cxx_literal_state();
   SgArrayType *arrayType = isSgArrayType(baseType);
   SgType *elementType =
@@ -271,23 +261,13 @@ void SgStringVal::set_value(const SgStringCodeUnitList &value) {
     ROSE_ASSERT(value.size() <
                 static_cast<size_t>(std::numeric_limits<int>::max()));
     SgType *type = get_type()->stripTypedefsAndModifiers();
-    const bool cxx = get_stringDelimiter() == 0;
-    SgIntVal *length = SageBuilder::buildIntVal_nfi(
-        static_cast<int>(value.size() + (cxx ? 1 : 0)), "");
+    SgIntVal *length =
+        SageBuilder::buildIntVal_nfi(static_cast<int>(value.size() + 1), "");
     SageBuilder::initializeSemanticExpressionSourceProvenance(length);
-    if (cxx) {
-      auto *array = isSgArrayType(type);
-      ROSE_ASSERT(array != nullptr);
-      set_literal_type(
-          SageBuilder::buildArrayType(array->get_base_type(), length));
-    } else {
-      auto *string = isSgTypeString(type);
-      ROSE_ASSERT(string != nullptr);
-      SgExpression *kind = string->get_type_kind();
-      set_literal_type(SgTypeString::createType(
-          length,
-          kind != nullptr ? SageInterface::copyExpression(kind) : nullptr));
-    }
+    auto *array = isSgArrayType(type);
+    ROSE_ASSERT(array != nullptr);
+    set_literal_type(
+        SageBuilder::buildArrayType(array->get_base_type(), length));
   }
   p_value = value;
   p_isRawString = false;
@@ -305,24 +285,6 @@ std::string SgStringVal::get_cxx_literal_contents() const {
   return escapeOrdinaryStringLiteralContentsForUnparse(p_value);
 }
 
-void SgStringVal::set_usesSingleQuotes(bool usesSingleQuotes) {
-  if (usesSingleQuotes) {
-    set_stringDelimiter('\'');
-  } else if (get_usesSingleQuotes()) {
-    // unset only if the current delimiter uses single quotes
-    set_stringDelimiter(0);
-  }
-}
-
-void SgStringVal::set_usesDoubleQuotes(bool usesDoubleQuotes) {
-  if (usesDoubleQuotes) {
-    set_stringDelimiter('"');
-  } else if (get_usesDoubleQuotes()) {
-    // unset only if the current delimiter uses double quotes
-    set_stringDelimiter(0);
-  }
-}
-
 void SgStringVal::validate_cxx_literal_state() const {
   switch (get_literal_encoding()) {
   case e_string_encoding_ordinary:
@@ -335,14 +297,6 @@ void SgStringVal::validate_cxx_literal_state() const {
     fprintf(stderr,
             "REX_AST_INVARIANT[cxx-string-encoding]: invalid encoding=%d\n",
             static_cast<int>(get_literal_encoding()));
-    ROSE_ABORT();
-  }
-
-  if (get_stringDelimiter() != 0) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[cxx-string-delimiter]: C/C++ string literal "
-            "carries a Fortran delimiter=%d\n",
-            static_cast<int>(get_stringDelimiter()));
     ROSE_ABORT();
   }
 

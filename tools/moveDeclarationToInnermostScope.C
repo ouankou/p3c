@@ -201,7 +201,7 @@ bool sourceCommentIsTrailingItsOwner(PreprocessingInfo *info,
   ROSE_ASSERT(info != nullptr);
   ROSE_ASSERT(owner != nullptr);
   if (info->getTypeOfDirective() < PreprocessingInfo::C_StyleComment ||
-      info->getTypeOfDirective() > PreprocessingInfo::F90StyleComment ||
+      info->getTypeOfDirective() > PreprocessingInfo::CplusplusStyleComment ||
       (info->getRelativePosition() != PreprocessingInfo::after &&
        info->getRelativePosition() != PreprocessingInfo::after_syntax)) {
     return false;

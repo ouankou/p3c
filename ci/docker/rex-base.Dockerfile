@@ -15,7 +15,6 @@ RUN apt-get update \
       cmake \
       clang-${LLVM_VERSION} \
       curl \
-      flang-${LLVM_VERSION} \
       flex \
       g++ \
       gdb \
@@ -26,7 +25,6 @@ RUN apt-get update \
       libclang-${LLVM_VERSION}-dev \
       libclang-cpp${LLVM_VERSION}-dev \
       libclang-rt-${LLVM_VERSION}-dev \
-      libflang-${LLVM_VERSION}-dev \
       libhpdf-dev \
       libomp-${LLVM_VERSION}-dev \
       lldb-${LLVM_VERSION} \

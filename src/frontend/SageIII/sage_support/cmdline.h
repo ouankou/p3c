@@ -41,15 +41,6 @@ void ProcessClobberInputFile(SgProject *project,
                              std::vector<std::string> &argv);
 } // namespace Unparser
 
-namespace Fortran {
-/** Process all Fortran commandline options.
- */
-void Process(SgProject *project, std::vector<std::string> &argv);
-
-// -rose:fortran
-void ProcessFortranOnly(SgProject *project, std::vector<std::string> &argv);
-} // namespace Fortran
-
 namespace Gnu {
 void Process(SgProject *project, std::vector<std::string> &argv);
 

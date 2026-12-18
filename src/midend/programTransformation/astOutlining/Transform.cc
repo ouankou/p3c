@@ -312,18 +312,11 @@ static void assertFunctionSymbolPresent(SgScopeStatement *scope,
     return;
   }
 
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionSymbol *symbol = new SgFunctionSymbol(func);
-    scope->insert_symbol(func->get_name(), symbol);
-    return;
-  }
-
   ROSE_ASSERT(!"Missing function symbol for outlined function");
 }
 
-static bool isNonFortranGlobalArray(const SgInitializedName *name) {
-  if (name == NULL || SageInterface::is_Fortran_language() ||
-      isSgGlobal(name->get_scope()) == NULL) {
+static bool isGlobalArray(const SgInitializedName *name) {
+  if (name == NULL || isSgGlobal(name->get_scope()) == NULL) {
     return false;
   }
 
@@ -539,9 +532,7 @@ requireDlopenRuntimeFunctionSymbol(SgScopeStatement *callSiteScope,
       ROSE_ABORT();
     }
     declaration->get_declarationModifier().get_storageModifier().setExtern();
-    if (SageInterface::is_Cxx_language() || is_mixed_C_and_Cxx_language() ||
-        is_mixed_Fortran_and_Cxx_language() ||
-        is_mixed_Fortran_and_C_and_Cxx_language()) {
+    if (SageInterface::is_Cxx_language() || is_mixed_C_and_Cxx_language()) {
       declaration->set_linkage("C");
     }
     Sg_File_Info *source = declaration->get_file_info();
@@ -1110,8 +1101,7 @@ static void calculateVariableRestorationSet(
 // For simplicity, we assuming Pass-by-reference (using AddressOf()) =
 // all_variables - read_only_variables So all variables which are written will
 // use addressOf operation to be passed to the outlined function
-// TODO: add more sophisticated logic, C++ reference, C array, Fortran variable
-// etc.
+// TODO: add more sophisticated logic, C++ reference, C array etc.
 static void calculateVariableUsingAddressOf(
     const ASTtools::VarSymSet_t &syms,
     const std::set<SgInitializedName *> readOnlyVars,
@@ -1242,14 +1232,6 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   SgGlobal *glob_scope =
       const_cast<SgGlobal *>(SageInterface::getGlobalScope(s));
   SgScopeStatement *outlining_scope = glob_scope;
-  if (!Outliner::useNewFile && SageInterface::is_Fortran_language()) {
-    if (SgModuleStatement *module =
-            SageInterface::getEnclosingModuleStatement(s)) {
-      if (SgClassDefinition *module_def = module->get_definition()) {
-        outlining_scope = module_def;
-      }
-    }
-  }
 
   std::vector<SgDeclarationStatement *> dependent_declarations;
   if (Outliner::useNewFile) {
@@ -1291,9 +1273,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
       local_type_template_plan, parameter_bindings);
 
   ROSE_ASSERT(func != NULL);
-  if (!Outliner::isFortranModuleDefinitionScope(outlining_scope)) {
-    assertFunctionSymbolPresent(outlining_scope, func);
-  }
+  assertFunctionSymbolPresent(outlining_scope, func);
 
   ROSE_ASSERT(s->get_statements().empty() == true);
 
@@ -1822,7 +1802,7 @@ std::string Outliner::generatePackingStatements(
           SageInterface::getElementType(wrapper_ref->get_type()));
       SgVarRefExp *rhsvar = buildVarRefExp((*i)->get_declaration(), cur_scope);
       SgExpression *value_to_pass =
-          isNonFortranGlobalArray((*i)->get_declaration())
+          isGlobalArray((*i)->get_declaration())
               ? isSgExpression(rhsvar)
               : buildAddressOfOp(
                     rhsvar,

@@ -78,16 +78,9 @@ class SgExpression;
   static const OpenACCCxxExactSemanticBindings::ExpressionBindings
       *omp_exprparser_openacc_cxx_semantic_bindings = NULL;
   static size_t omp_exprparser_exact_semantic_binding_index = 0;
-  static const std::vector<OmpFortranExactSemanticBindings::Binding>
-      *omp_exprparser_fortran_exact_semantic_bindings = NULL;
-  static size_t omp_exprparser_fortran_exact_semantic_binding_index = 0;
   static const std::vector<OmpExactSubexpressionType>
       *omp_exprparser_exact_subexpression_types = NULL;
   static size_t omp_exprparser_exact_subexpression_type_index = 0;
-  static SgScopeStatement *omp_exprparser_fortran_typed_scope = NULL;
-  static SgType *omp_exprparser_fortran_default_integer_type = NULL;
-  static std::vector<std::unique_ptr<OmpFortranExactSemanticBindings::Binding>>
-      omp_exprparser_fortran_typed_scope_bindings;
   static std::set<std::string> omp_exprparser_context_name_expressions;
 
   // We now follow the OpenMP 4.0 standard's C-style array section syntax:
@@ -238,48 +231,6 @@ class SgExpression;
       value->set_literal_spelling_form(SgValueExp::e_literal_source_spelled);
       return value;
     };
-    if (SageInterface::is_Fortran_language()) {
-      if (hexadecimal_token) {
-        std::cerr << "REX_OMP_AST_INVARIANT[integer-literal]: C-style "
-                     "hexadecimal literal in a Fortran directive\n";
-        ROSE_ABORT();
-      }
-      errno = 0;
-      char *end = NULL;
-      const long long value = std::strtoll(source, &end, 10);
-      if (errno == ERANGE || end == source || end == NULL || *end != '\0') {
-        std::cerr << "REX_OMP_AST_INVARIANT[integer-literal]: invalid or "
-                     "out-of-range Fortran integer literal '"
-                  << spelling << "'\n";
-        ROSE_ABORT();
-      }
-      if (omp_exprparser_fortran_default_integer_type == NULL ||
-          isSgTypeUnknown(omp_exprparser_fortran_default_integer_type) !=
-              NULL ||
-          isSgTypeDefault(omp_exprparser_fortran_default_integer_type) !=
-              NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[integer-literal]: Fortran "
-                     "directive has no producer-owned default INTEGER type\n";
-        ROSE_ABORT();
-      }
-      SgValueExp *literal = NULL;
-      if (value >= std::numeric_limits<int>::min() &&
-          value <= std::numeric_limits<int>::max()) {
-        literal =
-            SageBuilder::buildIntVal_nfi(static_cast<int>(value), spelling);
-      } else {
-        literal = SageBuilder::buildLongLongIntVal_nfi(value, spelling);
-      }
-      if (literal == NULL || literal->get_literal_type() != NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[integer-literal]: Fortran "
-                     "literal carrier already owns contradictory type "
-                     "metadata\n";
-        ROSE_ABORT();
-      }
-      literal->set_literal_type(omp_exprparser_fortran_default_integer_type);
-      return source_literal(literal);
-    }
-
     std::size_t numeric_end = hexadecimal_token ? 2 : 0;
     while (
         numeric_end < spelling.size() &&
@@ -440,10 +391,7 @@ class SgExpression;
   void omp_exprparser_clear_context_variable_symbols() {
     requireIdleOpenMPExpressionParser("context clear");
     if (omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-        omp_exprparser_fortran_exact_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL ||
-        omp_exprparser_fortran_typed_scope != NULL ||
-        !omp_exprparser_fortran_typed_scope_bindings.empty()) {
+        omp_exprparser_exact_subexpression_types != NULL) {
       std::cerr << "REX_OMP_AST_INVARIANT[exact-semantic-lifecycle]: "
                    "cleared parser context with active exact bindings\n";
       ROSE_ABORT();
@@ -452,96 +400,10 @@ class SgExpression;
     omp_exprparser_context_name_expressions.clear();
   }
 
-  void omp_exprparser_begin_fortran_exact_semantic_bindings(
-      const std::vector<OmpFortranExactSemanticBindings::Binding> *bindings,
-      const std::vector<OmpExactSubexpressionType> *subexpressions,
-      SgType *default_integer_type) {
-    requireIdleOpenMPExpressionParser("Fortran exact-binding installation");
-    if (!SageInterface::is_Fortran_language() || bindings == NULL ||
-        omp_exprparser_fortran_exact_semantic_bindings != NULL ||
-        omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL ||
-        subexpressions == NULL || default_integer_type == NULL ||
-        isSgTypeUnknown(default_integer_type) != NULL ||
-        isSgTypeDefault(default_integer_type) != NULL ||
-        omp_exprparser_fortran_default_integer_type != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-lifecycle]: "
-                   "invalid or nested exact-binding installation\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_fortran_exact_semantic_bindings = bindings;
-    omp_exprparser_fortran_exact_semantic_binding_index = 0;
-    omp_exprparser_exact_subexpression_types = subexpressions;
-    omp_exprparser_exact_subexpression_type_index = 0;
-    omp_exprparser_fortran_default_integer_type = default_integer_type;
-  }
-
-  void omp_exprparser_end_fortran_exact_semantic_bindings() {
-    requireIdleOpenMPExpressionParser("Fortran exact-binding release");
-    if (omp_exprparser_fortran_exact_semantic_bindings == NULL ||
-        omp_exprparser_fortran_exact_semantic_binding_index !=
-            omp_exprparser_fortran_exact_semantic_bindings->size() ||
-        omp_exprparser_exact_subexpression_types == NULL ||
-        omp_exprparser_fortran_default_integer_type == NULL ||
-        omp_exprparser_exact_subexpression_type_index !=
-            omp_exprparser_exact_subexpression_types->size()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: "
-                   "expression parser did not consume every exact Fortran "
-                   "identifier binding\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_fortran_exact_semantic_bindings = NULL;
-    omp_exprparser_fortran_exact_semantic_binding_index = 0;
-    omp_exprparser_exact_subexpression_types = NULL;
-    omp_exprparser_exact_subexpression_type_index = 0;
-    omp_exprparser_fortran_default_integer_type = NULL;
-  }
-
-  void omp_exprparser_begin_fortran_typed_scope_semantics(
-      SgScopeStatement * scope, SgType * default_integer_type) {
-    requireIdleOpenMPExpressionParser("Fortran typed-scope installation");
-    if (!SageInterface::is_Fortran_language() || scope == NULL ||
-        omp_exprparser_fortran_typed_scope != NULL ||
-        !omp_exprparser_fortran_typed_scope_bindings.empty() ||
-        omp_exprparser_fortran_exact_semantic_bindings != NULL ||
-        omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL ||
-        default_integer_type == NULL ||
-        isSgTypeUnknown(default_integer_type) != NULL ||
-        isSgTypeDefault(default_integer_type) != NULL ||
-        omp_exprparser_fortran_default_integer_type != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-lifecycle]: "
-                   "invalid or nested typed-scope installation\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_fortran_typed_scope = scope;
-    omp_exprparser_fortran_default_integer_type = default_integer_type;
-  }
-
-  void omp_exprparser_end_fortran_typed_scope_semantics() {
-    requireIdleOpenMPExpressionParser("Fortran typed-scope release");
-    if (omp_exprparser_fortran_typed_scope == NULL ||
-        omp_exprparser_fortran_default_integer_type == NULL ||
-        omp_exprparser_fortran_exact_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-lifecycle]: "
-                   "invalid typed-scope release\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_fortran_typed_scope = NULL;
-    omp_exprparser_fortran_default_integer_type = NULL;
-    omp_exprparser_fortran_typed_scope_bindings.clear();
-  }
-
   void omp_exprparser_begin_openacc_cxx_semantic_bindings(
       const OpenACCCxxExactSemanticBindings::ExpressionBindings *bindings) {
     requireIdleOpenMPExpressionParser(
         "OpenACC C/C++ exact-binding installation");
-    if (SageInterface::is_Fortran_language()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-lifecycle]: "
-                   "OpenACC Clang bindings cannot be installed for Fortran\n";
-      ROSE_ABORT();
-    }
     if (bindings == NULL || omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
         omp_exprparser_exact_subexpression_types != NULL) {
       std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-lifecycle]: "
@@ -596,82 +458,9 @@ class SgExpression;
     return binding;
   }
 
-  static const OmpFortranExactSemanticBindings::Binding &
-  consumeFortranOpenMPExactSemanticBinding(const std::string &spelling) {
-    if (omp_exprparser_fortran_typed_scope != NULL) {
-      std::string canonical = spelling;
-      std::transform(canonical.begin(), canonical.end(), canonical.begin(),
-                     [](unsigned char character) {
-                       return static_cast<char>(std::tolower(character));
-                     });
-      const auto local =
-          omp_exprparser_context_variable_symbols.find(canonical);
-      if (local != omp_exprparser_context_variable_symbols.end()) {
-        SgVariableSymbol *symbol = local->second;
-        if (symbol == NULL || symbol->get_declaration() == NULL ||
-            !isKnownVariableSymbolType(symbol)) {
-          std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-name]: "
-                       "directive-local name '"
-                    << spelling << "' has no exact typed symbol\n";
-          ROSE_ABORT();
-        }
-        omp_exprparser_fortran_typed_scope_bindings.push_back(
-            std::make_unique<OmpFortranExactSemanticBindings::Binding>(
-                0, spelling.size(), spelling, spelling,
-                OmpFortranExactSemanticBindings::BindingKind::directive_local,
-                nullptr, nullptr, symbol->get_type()));
-        return *omp_exprparser_fortran_typed_scope_bindings.back();
-      }
-
-      SgSymbol *symbol = SageInterface::lookupSymbolInParentScopes(
-          SgName(canonical), omp_exprparser_fortran_typed_scope);
-      if (auto *alias = isSgAliasSymbol(symbol))
-        symbol = alias->get_base();
-      if (symbol == NULL || (isSgVariableSymbol(symbol) == NULL &&
-                             isSgEnumFieldSymbol(symbol) == NULL &&
-                             isSgFunctionSymbol(symbol) == NULL)) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-name]: "
-                     "name '"
-                  << spelling
-                  << "' has no unique typed value in the directive scope\n";
-        ROSE_ABORT();
-      }
-      omp_exprparser_fortran_typed_scope_bindings.push_back(
-          std::make_unique<OmpFortranExactSemanticBindings::Binding>(
-              0, spelling.size(), spelling, spelling,
-              OmpFortranExactSemanticBindings::BindingKind::value, symbol,
-              symbol, nullptr));
-      return *omp_exprparser_fortran_typed_scope_bindings.back();
-    }
-    if (omp_exprparser_fortran_exact_semantic_bindings == NULL ||
-        omp_exprparser_fortran_exact_semantic_binding_index >=
-            omp_exprparser_fortran_exact_semantic_bindings->size()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: "
-                   "no producer binding for identifier '"
-                << spelling << "'\n";
-      ROSE_ABORT();
-    }
-    const auto &binding = (*omp_exprparser_fortran_exact_semantic_bindings)
-        [omp_exprparser_fortran_exact_semantic_binding_index++];
-    if (binding.spelling() != spelling) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: "
-                   "producer identifier '"
-                << binding.spelling() << "' does not match parser identifier '"
-                << spelling << "'\n";
-      ROSE_ABORT();
-    }
-    return binding;
-  }
 
   static SgType *consumeOpenMPExactSubexpressionType(
       OmpExactSubexpressionKind expected_kind) {
-    if (omp_exprparser_fortran_typed_scope != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned operation="
-                << static_cast<int>(expected_kind)
-                << " has no explicit typed-scope result-type rule\n";
-      ROSE_ABORT();
-    }
     if (expected_kind == OmpExactSubexpressionKind::invalid ||
         omp_exprparser_exact_subexpression_types == NULL ||
         omp_exprparser_exact_subexpression_type_index >=
@@ -698,56 +487,8 @@ class SgExpression;
     return record.resultType();
   }
 
-  static SgType *buildOpenMPFortranTypedScopeStringLiteralType(
-      const std::string &source_literal) {
-    if (omp_exprparser_fortran_typed_scope == NULL ||
-        source_literal.size() < 2 ||
-        source_literal.front() != source_literal.back() ||
-        (source_literal.front() != '\'' && source_literal.front() != '"')) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-string-literal-type]: "
-                   "typed-scope literal has no exact quoted Fortran source "
-                   "spelling\n";
-      ROSE_ABORT();
-    }
-
-    const char delimiter = source_literal.front();
-    std::size_t semantic_length = 0;
-    for (std::size_t offset = 1; offset + 1 < source_literal.size(); ++offset) {
-      if (source_literal[offset] == delimiter &&
-          offset + 2 < source_literal.size() &&
-          source_literal[offset + 1] == delimiter) {
-        ++offset;
-      }
-      ++semantic_length;
-    }
-    if (semantic_length >
-        static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-string-literal-type]: "
-                   "literal length exceeds the exact Sage selector range\n";
-      ROSE_ABORT();
-    }
-
-    SgIntVal *length = SageBuilder::buildIntVal_nfi(
-        static_cast<int>(semantic_length), std::to_string(semantic_length));
-    if (length == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-string-literal-type]: "
-                   "cannot construct the exact literal length selector\n";
-      ROSE_ABORT();
-    }
-    SageBuilder::initializeSemanticExpressionSourceProvenance(length);
-    SgTypeString *type = SgTypeString::createType(length, NULL);
-    if (type == NULL || type->get_lengthExpression() != length ||
-        length->get_parent() != type || type->get_fortran_source_syntax()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-string-literal-type]: "
-                   "literal did not retain one exact default-kind semantic "
-                   "CHARACTER type\n";
-      ROSE_ABORT();
-    }
-    return type;
-  }
-
   static SgType *deriveOpenMPArraySectionResultType(SgExpression * base) {
-    if (base == NULL || omp_exprparser_fortran_typed_scope != NULL) {
+    if (base == NULL) {
       std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: C/C++ array "
                    "section has no exact base expression\n";
       ROSE_ABORT();
@@ -801,9 +542,6 @@ class SgExpression;
     if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
-    if (SageInterface::is_Fortran_language()) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
     const bool assignment =
         expected_kind == OmpExactSubexpressionKind::assign ||
         expected_kind == OmpExactSubexpressionKind::rshift_assign ||
@@ -833,9 +571,6 @@ class SgExpression;
       OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
       SgExpression * rhs) {
     if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    if (SageInterface::is_Fortran_language()) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     SgType *lhs_type =
@@ -884,8 +619,7 @@ class SgExpression;
   static SgType *deriveOpenMPCxxIntegerBinaryResultType(
       OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
       SgExpression * rhs, bool shift) {
-    if (omp_exprparser_exact_subexpression_types != NULL ||
-        SageInterface::is_Fortran_language()) {
+    if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     SgType *lhs_type =
@@ -911,8 +645,7 @@ class SgExpression;
   static SgType *deriveOpenMPCxxLogicalBinaryResultType(
       OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
       SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL ||
-        SageInterface::is_Fortran_language()) {
+    if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     SgType *lhs_type =
@@ -934,8 +667,7 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxUnaryResultType(
       OmpExactSubexpressionKind expected_kind, SgExpression * operand) {
-    if (omp_exprparser_exact_subexpression_types != NULL ||
-        SageInterface::is_Fortran_language()) {
+    if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     SgType *operand_type =
@@ -991,8 +723,7 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxCastToIntResultType(
       OmpExactSubexpressionKind expected_kind) {
-    if (omp_exprparser_exact_subexpression_types != NULL ||
-        SageInterface::is_Fortran_language()) {
+    if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     if (expected_kind != OmpExactSubexpressionKind::cast) {
@@ -1005,8 +736,7 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxSizeofResultType(
       OmpExactSubexpressionKind expected_kind) {
-    if (omp_exprparser_exact_subexpression_types != NULL ||
-        SageInterface::is_Fortran_language()) {
+    if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
     if (expected_kind != OmpExactSubexpressionKind::sizeof_expression &&
@@ -1022,10 +752,6 @@ class SgExpression;
       SgExpression * condition, SgExpression * true_expression,
       SgExpression * false_expression) {
     if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::conditional);
-    }
-    if (SageInterface::is_Fortran_language()) {
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::conditional);
     }
@@ -1056,10 +782,6 @@ class SgExpression;
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::dereference);
     }
-    if (SageInterface::is_Fortran_language()) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::dereference);
-    }
     SgType *operand_type =
         requireOpenMPSageExpressionType(operand, "C/C++ dereference operand");
     operand_type = operand_type->stripType(
@@ -1082,10 +804,6 @@ class SgExpression;
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::subscript);
     }
-    if (SageInterface::is_Fortran_language()) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::subscript);
-    }
     return deriveOpenMPArraySectionResultType(base);
   }
 
@@ -1095,8 +813,7 @@ class SgExpression;
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::string_literal);
     }
-    if (SageInterface::is_Fortran_language() ||
-        literal_value.size() >=
+    if (literal_value.size() >=
             static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       std::cerr << "REX_OMP_AST_INVARIANT[string-literal-type]: C/C++ "
                    "ordinary literal has no representable exact array bound\n";
@@ -1127,43 +844,8 @@ class SgExpression;
     if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(expected_kind);
     }
-    if (!SageInterface::is_Fortran_language()) {
-      SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
-      SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-      const bool is_arithmetic =
-          expected_kind == OmpExactSubexpressionKind::add ||
-          expected_kind == OmpExactSubexpressionKind::subtract ||
-          expected_kind == OmpExactSubexpressionKind::multiply ||
-          expected_kind == OmpExactSubexpressionKind::divide;
-      if (!is_arithmetic || lhs_type == NULL || rhs_type == NULL ||
-          isSgTypeUnknown(lhs_type) != NULL ||
-          isSgTypeDefault(lhs_type) != NULL ||
-          isSgTypeUnknown(rhs_type) != NULL ||
-          isSgTypeDefault(rhs_type) != NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                     "C/C++ OpenMP arithmetic operation="
-                  << static_cast<int>(expected_kind)
-                  << " does not have two exact arithmetic operand types\n";
-        ROSE_ABORT();
-      }
-      return SageInterface::usualArithmeticConversionType(
-          lhs_type, rhs_type, omp_directive_node);
-    }
-    if (omp_exprparser_fortran_typed_scope == NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
     SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
     SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-    const bool equivalent = lhs_type != NULL && rhs_type != NULL &&
-                            SageInterface::isEquivalentType(lhs_type, rhs_type);
-    const bool lhs_source_matches_rhs =
-        lhs_type != NULL && rhs_type != NULL &&
-        SageInterface::fortranSourceTypeMatchesSemanticExpressionType(lhs_type,
-                                                                      rhs_type);
-    const bool rhs_source_matches_lhs =
-        lhs_type != NULL && rhs_type != NULL &&
-        SageInterface::fortranSourceTypeMatchesSemanticExpressionType(rhs_type,
-                                                                      lhs_type);
     const bool is_arithmetic =
         expected_kind == OmpExactSubexpressionKind::add ||
         expected_kind == OmpExactSubexpressionKind::subtract ||
@@ -1173,23 +855,15 @@ class SgExpression;
         isSgTypeUnknown(lhs_type) != NULL ||
         isSgTypeDefault(lhs_type) != NULL ||
         isSgTypeUnknown(rhs_type) != NULL ||
-        isSgTypeDefault(rhs_type) != NULL ||
-        (!equivalent && !lhs_source_matches_rhs && !rhs_source_matches_lhs)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned binary operation="
+        isSgTypeDefault(rhs_type) != NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
+                   "C/C++ OpenMP arithmetic operation="
                 << static_cast<int>(expected_kind)
-                << " does not have two compatible typed operands; lhs="
-                << (lhs_type != NULL ? lhs_type->class_name()
-                                     : std::string("<null>"))
-                << " rhs="
-                << (rhs_type != NULL ? rhs_type->class_name()
-                                     : std::string("<null>"))
-                << " equivalent/source-matches=" << equivalent << "/"
-                << lhs_source_matches_rhs << "/" << rhs_source_matches_lhs
-                << "\n";
+                << " does not have two exact arithmetic operand types\n";
       ROSE_ABORT();
     }
-    return lhs_source_matches_rhs ? rhs_type : lhs_type;
+    return SageInterface::usualArithmeticConversionType(
+        lhs_type, rhs_type, omp_directive_node);
   }
 
   static SgType *consumeOpenMPExactComparisonSubexpressionType(
@@ -1205,71 +879,33 @@ class SgExpression;
         expected_kind == OmpExactSubexpressionKind::greater ||
         expected_kind == OmpExactSubexpressionKind::less_equal ||
         expected_kind == OmpExactSubexpressionKind::greater_equal;
-    if (!SageInterface::is_Fortran_language()) {
-      SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
-      SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-      const bool arithmetic_operands =
-          isOpenMPCxxArithmeticType(lhs_type) &&
-          isOpenMPCxxArithmeticType(rhs_type);
-      const bool compatible_operands =
-          arithmetic_operands ||
-          (lhs_type != NULL && rhs_type != NULL &&
-           SageInterface::isEquivalentType(lhs_type, rhs_type));
-      if (!is_comparison || lhs_type == NULL || rhs_type == NULL ||
-          isSgTypeUnknown(lhs_type) != NULL ||
-          isSgTypeDefault(lhs_type) != NULL ||
-          isSgTypeUnknown(rhs_type) != NULL ||
-          isSgTypeDefault(rhs_type) != NULL || !compatible_operands) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                     "C/C++ OpenMP comparison operation="
-                  << static_cast<int>(expected_kind)
-                  << " does not have two compatible exact Sage operand types\n";
-        ROSE_ABORT();
-      }
-      if (arithmetic_operands) {
-        (void)SageInterface::usualArithmeticConversionType(
-            lhs_type, rhs_type, omp_directive_node);
-      }
-      return SageInterface::is_C_language()
-                 ? static_cast<SgType *>(SageBuilder::buildIntType())
-                 : static_cast<SgType *>(SageBuilder::buildBoolType());
-    }
-    if (omp_exprparser_fortran_typed_scope == NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
     SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
     SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-    const bool equivalent = lhs_type != NULL && rhs_type != NULL &&
-                            SageInterface::isEquivalentType(lhs_type, rhs_type);
-    const bool lhs_source_matches_rhs =
-        lhs_type != NULL && rhs_type != NULL &&
-        SageInterface::fortranSourceTypeMatchesSemanticExpressionType(lhs_type,
-                                                                      rhs_type);
-    const bool rhs_source_matches_lhs =
-        lhs_type != NULL && rhs_type != NULL &&
-        SageInterface::fortranSourceTypeMatchesSemanticExpressionType(rhs_type,
-                                                                      lhs_type);
+    const bool arithmetic_operands =
+        isOpenMPCxxArithmeticType(lhs_type) &&
+        isOpenMPCxxArithmeticType(rhs_type);
+    const bool compatible_operands =
+        arithmetic_operands ||
+        (lhs_type != NULL && rhs_type != NULL &&
+         SageInterface::isEquivalentType(lhs_type, rhs_type));
     if (!is_comparison || lhs_type == NULL || rhs_type == NULL ||
         isSgTypeUnknown(lhs_type) != NULL ||
         isSgTypeDefault(lhs_type) != NULL ||
         isSgTypeUnknown(rhs_type) != NULL ||
-        isSgTypeDefault(rhs_type) != NULL ||
-        (!equivalent && !lhs_source_matches_rhs && !rhs_source_matches_lhs)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned comparison="
+        isSgTypeDefault(rhs_type) != NULL || !compatible_operands) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
+                   "C/C++ OpenMP comparison operation="
                 << static_cast<int>(expected_kind)
-                << " does not have two compatible typed operands; lhs="
-                << (lhs_type != NULL ? lhs_type->class_name()
-                                     : std::string("<null>"))
-                << " rhs="
-                << (rhs_type != NULL ? rhs_type->class_name()
-                                     : std::string("<null>"))
-                << " equivalent/source-matches=" << equivalent << "/"
-                << lhs_source_matches_rhs << "/" << rhs_source_matches_lhs
-                << "\n";
+                << " does not have two compatible exact Sage operand types\n";
       ROSE_ABORT();
     }
-    return SageBuilder::buildBoolType();
+    if (arithmetic_operands) {
+      (void)SageInterface::usualArithmeticConversionType(
+          lhs_type, rhs_type, omp_directive_node);
+    }
+    return SageInterface::is_C_language()
+               ? static_cast<SgType *>(SageBuilder::buildIntType())
+               : static_cast<SgType *>(SageBuilder::buildBoolType());
   }
 
   void omp_exprparser_add_context_variable_symbol(SgVariableSymbol * symbol) {
@@ -1702,56 +1338,6 @@ class SgExpression;
     ROSE_ABORT();
   }
 
-  static SgExpression *buildFortranOpenMPExactValueExpression(
-      const OmpFortranExactSemanticBindings::Binding &binding) {
-    using BindingKind = OmpFortranExactSemanticBindings::BindingKind;
-    if (binding.kind() == BindingKind::directive_local) {
-      const auto local =
-          omp_exprparser_context_variable_symbols.find(binding.spelling());
-      if (local == omp_exprparser_context_variable_symbols.end() ||
-          local->second == NULL || local->second->get_declaration() == NULL ||
-          !isKnownVariableSymbolType(local->second) ||
-          binding.directiveLocalType() == NULL ||
-          local->second->get_declaration()->get_type() !=
-              binding.directiveLocalType()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-local]: "
-                     "directive-local identifier '"
-                  << binding.spelling()
-                  << "' has no exact typed local Sage identity\n";
-        ROSE_ABORT();
-      }
-      return SageBuilder::buildVarRefExp(local->second);
-    }
-    if (binding.kind() == BindingKind::syntax_name) {
-      SgOmpNameExpression *expression =
-          new SgOmpNameExpression(binding.spelling());
-      SageInterface::setOneSourcePositionForTransformation(expression);
-      return expression;
-    }
-    if (binding.kind() != BindingKind::value ||
-        binding.semanticNode() == NULL || binding.symbol() == NULL ||
-        binding.semanticNode() != binding.symbol()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-kind]: "
-                   "identifier '"
-                << binding.spelling()
-                << "' has no exact producer-owned Sage value identity\n";
-      ROSE_ABORT();
-    }
-    if (SgVariableSymbol *variable = isSgVariableSymbol(binding.symbol())) {
-      return SageBuilder::buildVarRefExp(variable);
-    }
-    if (SgEnumFieldSymbol *enumerator = isSgEnumFieldSymbol(binding.symbol())) {
-      return SageBuilder::buildEnumVal(enumerator);
-    }
-    if (SgFunctionSymbol *function = isSgFunctionSymbol(binding.symbol())) {
-      return SageBuilder::buildFunctionRefExp(function);
-    }
-    std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-kind]: "
-                 "identifier '"
-              << binding.spelling() << "' changed exact Sage symbol kind\n";
-    ROSE_ABORT();
-  }
-
   static SgExpression *buildOpenMPMemberReference(
       SgExpression * base, const std::string &name, bool through_pointer) {
     ROSE_ASSERT(base != NULL);
@@ -1795,35 +1381,6 @@ class SgExpression;
       std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: exact base for '"
                 << name << "' has no class definition\n";
       ROSE_ABORT();
-    }
-    if (SageInterface::is_Fortran_language()) {
-      if (omp_exprparser_fortran_typed_scope != NULL) {
-        SgVariableSymbol *member = class_def->lookup_variable_symbol(name);
-        if (member == NULL || member->get_declaration() == NULL ||
-            member->get_declaration()->get_scope() != class_def ||
-            !isKnownVariableSymbolType(member)) {
-          std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-member]: '"
-                    << name
-                    << "' is not one exact typed component of its derived "
-                       "base\n";
-          ROSE_ABORT();
-        }
-        return SageBuilder::buildVarRefExp(member);
-      }
-      const auto &binding = consumeFortranOpenMPExactSemanticBinding(name);
-      SgExpression *member = buildFortranOpenMPExactValueExpression(binding);
-      SgVarRefExp *reference = isSgVarRefExp(member);
-      SgInitializedName *declaration =
-          reference != NULL && reference->get_symbol() != NULL
-              ? reference->get_symbol()->get_declaration()
-              : NULL;
-      if (declaration == NULL || declaration->get_scope() != class_def) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-member]: '"
-                  << name
-                  << "' is not the exact component of its typed derived base\n";
-        ROSE_ABORT();
-      }
-      return member;
     }
     if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
       const std::vector<SgSymbol *> symbols =
@@ -1870,238 +1427,17 @@ class SgExpression;
         expected_kind == OmpExactSubexpressionKind::member_dot ||
         expected_kind == OmpExactSubexpressionKind::member_arrow;
     SgType *member_type = member != NULL ? member->get_type() : NULL;
-    if (!SageInterface::is_Fortran_language()) {
-      if (!exact_kind || base == NULL || member == NULL ||
-          member_type == NULL || isSgTypeUnknown(member_type) != NULL ||
-          isSgTypeDefault(member_type) != NULL ||
-          (isSgVarRefExp(member) == NULL &&
-           isSgMemberFunctionRefExp(member) == NULL &&
-           isSgTemplateMemberFunctionRefExp(member) == NULL)) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                     "OpenMP member access has no exact typed base or member\n";
-        ROSE_ABORT();
-      }
-      return member_type;
-    }
-    if (omp_exprparser_fortran_typed_scope == NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    if (!exact_kind || base == NULL || member == NULL || member_type == NULL ||
-        isSgTypeUnknown(member_type) != NULL ||
+    if (!exact_kind || base == NULL || member == NULL ||
+        member_type == NULL || isSgTypeUnknown(member_type) != NULL ||
         isSgTypeDefault(member_type) != NULL ||
         (isSgVarRefExp(member) == NULL &&
          isSgMemberFunctionRefExp(member) == NULL &&
          isSgTemplateMemberFunctionRefExp(member) == NULL)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned member access has no exact typed base, member, "
-                   "or operation kind\n";
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
+                   "OpenMP member access has no exact typed base or member\n";
       ROSE_ABORT();
     }
     return member_type;
-  }
-
-  static bool containsFortranArraySectionArgument(SgExprListExp * args) {
-    if (args == NULL) {
-      return false;
-    }
-    const SgExpressionPtrList &exprs = args->get_expressions();
-    for (SgExpression *expr : exprs) {
-      if (isSgSubscriptExpression(expr) != NULL) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static bool isFortranArrayLikeType(SgType * type) {
-    if (type == NULL) {
-      return false;
-    }
-
-    type = type->stripType(
-        SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-        SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    if (isSgArrayType(type) != NULL) {
-      return true;
-    }
-
-    if (SgPointerType *ptr_type = isSgPointerType(type)) {
-      SgType *base_type = ptr_type->get_base_type();
-      if (base_type != NULL) {
-        base_type = base_type->stripType(
-            SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-            SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-        if (isSgArrayType(base_type) != NULL) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
-  static SgVariableSymbol *lookupFortranTypedVariableSymbolFromExpression(
-      SgExpression * expr) {
-    if (!SageInterface::is_Fortran_language() || expr == NULL) {
-      return NULL;
-    }
-
-    SgVarRefExp *vref = isSgVarRefExp(expr);
-    if (vref == NULL) {
-      return NULL;
-    }
-
-    if (SgVariableSymbol *symbol = isSgVariableSymbol(vref->get_symbol())) {
-      if (!isKnownVariableSymbolType(symbol)) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-semantic-type]: "
-                     "producer-owned variable identity has no exact type\n";
-        ROSE_ABORT();
-      }
-      return symbol;
-    }
-
-    return NULL;
-  }
-
-  static bool shouldTreatFortranParenAsArrayRef(SgExpression * base,
-                                                SgExprListExp * args) {
-    if (!SageInterface::is_Fortran_language() || base == NULL || args == NULL) {
-      return false;
-    }
-
-    if (containsFortranArraySectionArgument(args)) {
-      return true;
-    }
-
-    if (SgVariableSymbol *symbol =
-            lookupFortranTypedVariableSymbolFromExpression(base)) {
-      if (isFortranArrayLikeType(symbol->get_type())) {
-        return true;
-      }
-    }
-
-    return isFortranArrayLikeType(base->get_type());
-  }
-
-  static SgType *consumeOpenMPExactArrayReferenceType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * base,
-      SgExprListExp * args) {
-    if (omp_exprparser_fortran_typed_scope == NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    if (base == NULL || args == NULL ||
-        (expected_kind != OmpExactSubexpressionKind::subscript &&
-         expected_kind != OmpExactSubexpressionKind::array_section)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned array reference has no exact base, subscript "
-                   "list, or operation kind\n";
-      ROSE_ABORT();
-    }
-
-    SgType *base_type = base->get_type();
-    if (base_type != NULL) {
-      base_type = base_type->stripType(
-          SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-          SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    }
-    if (SgPointerType *pointer = isSgPointerType(base_type)) {
-      base_type = pointer->get_base_type();
-      if (base_type != NULL) {
-        base_type = base_type->stripType(
-            SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-            SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-      }
-    }
-    SgArrayType *array_type = isSgArrayType(base_type);
-    const SgExpressionPtrList &subscripts = args->get_expressions();
-    if (array_type == NULL || array_type->get_base_type() == NULL ||
-        array_type->get_rank() <= 0 ||
-        static_cast<std::size_t>(array_type->get_rank()) != subscripts.size()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned array reference does not match one exact typed "
-                   "array rank\n";
-      ROSE_ABORT();
-    }
-
-    std::size_t section_rank = 0;
-    for (SgExpression *subscript : subscripts) {
-      if (subscript == NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                     "REX-owned array reference has a null subscript\n";
-        ROSE_ABORT();
-      }
-      if (SgSubscriptExpression *section = isSgSubscriptExpression(subscript)) {
-        auto exact_bound = [section](SgExpression *bound) {
-          if (bound == NULL || bound->get_parent() != section) {
-            return false;
-          }
-          if (SgNullExpression *absence = isSgNullExpression(bound)) {
-            return absence->get_role() ==
-                   SgNullExpression::e_null_expression_syntactic_absence;
-          }
-          SgType *type = bound->get_type();
-          return type != NULL && isSgTypeUnknown(type) == NULL &&
-                 isSgTypeDefault(type) == NULL;
-        };
-        if (!exact_bound(section->get_lowerBound()) ||
-            !exact_bound(section->get_upperBound()) ||
-            !exact_bound(section->get_stride())) {
-          std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                       "REX-owned array section has an incomplete typed "
-                       "triplet\n";
-          ROSE_ABORT();
-        }
-        ++section_rank;
-      } else {
-        SgType *subscript_type = subscript->get_type();
-        if (subscript_type == NULL || isSgTypeUnknown(subscript_type) != NULL ||
-            isSgTypeDefault(subscript_type) != NULL) {
-          std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                       "REX-owned array reference has an untyped scalar "
-                       "subscript\n";
-          ROSE_ABORT();
-        }
-      }
-    }
-    if ((expected_kind == OmpExactSubexpressionKind::subscript &&
-         section_rank != 0) ||
-        (expected_kind == OmpExactSubexpressionKind::array_section &&
-         section_rank == 0)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "REX-owned array operation kind disagrees with its exact "
-                   "section rank\n";
-      ROSE_ABORT();
-    }
-    if (section_rank == 0) {
-      return array_type->get_base_type();
-    }
-
-    SgExprListExp *dimensions = SageBuilder::buildExprListExp_nfi();
-    if (dimensions == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "cannot construct exact section result dimensions\n";
-      ROSE_ABORT();
-    }
-    for (std::size_t dimension = 0; dimension < section_rank; ++dimension) {
-      SgColonShapeExp *shape = SageBuilder::buildColonShapeExp_nfi();
-      if (shape == NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                     "cannot construct exact section result shape\n";
-        ROSE_ABORT();
-      }
-      SageBuilder::initializeSemanticExpressionSourceProvenance(shape);
-      SageInterface::appendExpression(dimensions, shape);
-    }
-    SageBuilder::initializeSemanticExpressionSourceProvenance(dimensions);
-    SgArrayType *result =
-        SageBuilder::buildArrayType(array_type->get_base_type(), dimensions);
-    if (result == NULL ||
-        result->get_rank() != static_cast<int>(section_rank)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-typed-scope-type]: "
-                   "section result did not retain its exact typed rank\n";
-      ROSE_ABORT();
-    }
-    return result;
   }
 
   static SgExpression *buildPostfixParenExpression(SgExpression * base,
@@ -2110,21 +1446,8 @@ class SgExpression;
       return NULL;
     }
 
-    if (shouldTreatFortranParenAsArrayRef(base, args)) {
-      arraySection = containsFortranArraySectionArgument(args);
-      // Keep Fortran multi-dimensional subscripts as one list node so
-      // unparsing preserves "a(i,j,k)" rather than "a(i)(j)(k)".
-      const OmpExactSubexpressionKind operation =
-          arraySection ? OmpExactSubexpressionKind::array_section
-                       : OmpExactSubexpressionKind::subscript;
-      return SageBuilder::buildPntrArrRefExp(
-          base, args,
-          consumeOpenMPExactArrayReferenceType(operation, base, args));
-    }
-
     arraySection = false;
-    if (!SageInterface::is_Fortran_language() &&
-        omp_exprparser_exact_subexpression_types == NULL) {
+    if (omp_exprparser_exact_subexpression_types == NULL) {
       SgType *function_type = base->get_type();
       if (SgPointerType *pointer = isSgPointerType(function_type)) {
         function_type = pointer->get_base_type();
@@ -2148,7 +1471,6 @@ class SgExpression;
   }
 
   // add ompparser var
-  static bool addOmpVariable(const char *);
   static bool addOmpVariableExpr(SgExpression *);
 
   static bool isKnownVariableSymbolType(SgVariableSymbol * symbol) {
@@ -2316,87 +1638,39 @@ class SgExpression;
 
   static SgExpression *buildOpenMPIdentifierExpression(
       const std::string &name, SgScopeStatement *scope) {
-    if (!SageInterface::is_Fortran_language()) {
-      if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
-        if (name == "this") {
-          return buildOpenMPThisExpression();
-        }
-        const auto local = omp_exprparser_context_variable_symbols.find(name);
-        if (local != omp_exprparser_context_variable_symbols.end()) {
-          if (local->second == NULL ||
-              local->second->get_declaration() == NULL ||
-              !isKnownVariableSymbolType(local->second)) {
-            std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: "
-                         "directive-local identifier '"
-                      << name << "' has no exact typed Sage identity\n";
-            ROSE_ABORT();
-          }
-          return SageBuilder::buildVarRefExp(local->second);
-        }
-        if (omp_exprparser_context_name_expressions.count(name) != 0 ||
-            name == "omp_all_memory" || name == "omp_cur_iteration") {
-          SgOmpNameExpression *expression = new SgOmpNameExpression(name);
-          SageInterface::setOneSourcePositionForTransformation(expression);
-          return expression;
-        }
-
-        std::vector<std::string> components;
-        const bool explicit_global = name.compare(0, 2, "::") == 0;
-        size_t begin = explicit_global ? 2 : 0;
-        while (begin <= name.size()) {
-          const size_t separator = name.find("::", begin);
-          const size_t end =
-              separator == std::string::npos ? name.size() : separator;
-          if (end == begin) {
-            std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
-                         "component in '"
-                      << name << "'\n";
-            ROSE_ABORT();
-          }
-          components.push_back(name.substr(begin, end - begin));
-          if (separator == std::string::npos) {
-            break;
-          }
-          begin = separator + 2;
-        }
-        if (components.empty()) {
-          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
-                       "identifier spelling\n";
+    if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
+      if (name == "this") {
+        return buildOpenMPThisExpression();
+      }
+      const auto local = omp_exprparser_context_variable_symbols.find(name);
+      if (local != omp_exprparser_context_variable_symbols.end()) {
+        if (local->second == NULL ||
+            local->second->get_declaration() == NULL ||
+            !isKnownVariableSymbolType(local->second)) {
+          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: "
+                       "directive-local identifier '"
+                    << name << "' has no exact typed Sage identity\n";
           ROSE_ABORT();
         }
-
-        std::vector<SgSymbol *> symbols =
-            lookupLexicalOpenMPSageSymbols(components.front(), scope);
-        if (symbols.empty() && components.size() == 1 && !explicit_global) {
-          symbols =
-              lookupOpenMPSageEnclosingMemberSymbols(components.front());
-        }
-        for (size_t i = 0; i + 1 < components.size(); ++i) {
-          if (symbols.size() != 1) {
-            std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: qualifier '"
-                      << components[i]
-                      << "' does not have one exact Sage identity\n";
-            ROSE_ABORT();
-          }
-          SgScopeStatement *qualified_scope =
-              requireOpenMPQualifierScope(symbols.front(), components[i]);
-          symbols =
-              lookupDirectOpenMPSageSymbols(components[i + 1], qualified_scope);
-        }
-        SgSymbol *symbol =
-            requireUniqueOpenMPSageValueSymbol(symbols, components.back());
-        return buildOpenMPSageValueExpression(symbol, components.back());
+        return SageBuilder::buildVarRefExp(local->second);
+      }
+      if (omp_exprparser_context_name_expressions.count(name) != 0 ||
+          name == "omp_all_memory" || name == "omp_cur_iteration") {
+        SgOmpNameExpression *expression = new SgOmpNameExpression(name);
+        SageInterface::setOneSourcePositionForTransformation(expression);
+        return expression;
       }
 
       std::vector<std::string> components;
-      size_t begin = name.compare(0, 2, "::") == 0 ? 2 : 0;
+      const bool explicit_global = name.compare(0, 2, "::") == 0;
+      size_t begin = explicit_global ? 2 : 0;
       while (begin <= name.size()) {
         const size_t separator = name.find("::", begin);
         const size_t end =
             separator == std::string::npos ? name.size() : separator;
         if (end == begin) {
-          std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
-                       "empty component in '"
+          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
+                       "component in '"
                     << name << "'\n";
           ROSE_ABORT();
         }
@@ -2407,46 +1681,88 @@ class SgExpression;
         begin = separator + 2;
       }
       if (components.empty()) {
-        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
-                     "empty identifier spelling\n";
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
+                     "identifier spelling\n";
         ROSE_ABORT();
       }
 
+      std::vector<SgSymbol *> symbols =
+          lookupLexicalOpenMPSageSymbols(components.front(), scope);
+      if (symbols.empty() && components.size() == 1 && !explicit_global) {
+        symbols =
+            lookupOpenMPSageEnclosingMemberSymbols(components.front());
+      }
       for (size_t i = 0; i + 1 < components.size(); ++i) {
-        const OpenACCCxxExactSemanticBindings::Binding &qualifier =
-            consumeOpenACCCxxExactSemanticBinding(components[i]);
-        if (qualifier.kind() !=
-                OpenACCCxxExactSemanticBindings::BindingKind::qualifier ||
-            qualifier.semanticNode() == NULL) {
-          std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: '"
+        if (symbols.size() != 1) {
+          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: qualifier '"
                     << components[i]
-                    << "' has no exact producer-owned qualifier identity\n";
+                    << "' does not have one exact Sage identity\n";
           ROSE_ABORT();
         }
+        SgScopeStatement *qualified_scope =
+            requireOpenMPQualifierScope(symbols.front(), components[i]);
+        symbols =
+            lookupDirectOpenMPSageSymbols(components[i + 1], qualified_scope);
       }
-
-      const std::string &terminal_name = components.back();
-      const OpenACCCxxExactSemanticBindings::Binding &binding =
-          consumeOpenACCCxxExactSemanticBinding(terminal_name);
-      if (components.size() == 1 &&
-          binding.kind() ==
-              OpenACCCxxExactSemanticBindings::BindingKind::current_this) {
-        if (terminal_name != "this") {
-          std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-this]: "
-                       "current-object binding spelling changed to '"
-                    << terminal_name << "'\n";
-          ROSE_ABORT();
-        }
-        return buildOpenMPThisExpression();
-      }
-
-      SgExpression *expression = buildOpenACCExactValueExpression(binding);
-      return expression;
+      SgSymbol *symbol =
+          requireUniqueOpenMPSageValueSymbol(symbols, components.back());
+      return buildOpenMPSageValueExpression(symbol, components.back());
     }
 
-    (void)scope;
-    const auto &binding = consumeFortranOpenMPExactSemanticBinding(name);
-    return buildFortranOpenMPExactValueExpression(binding);
+    std::vector<std::string> components;
+    size_t begin = name.compare(0, 2, "::") == 0 ? 2 : 0;
+    while (begin <= name.size()) {
+      const size_t separator = name.find("::", begin);
+      const size_t end =
+          separator == std::string::npos ? name.size() : separator;
+      if (end == begin) {
+        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
+                     "empty component in '"
+                  << name << "'\n";
+        ROSE_ABORT();
+      }
+      components.push_back(name.substr(begin, end - begin));
+      if (separator == std::string::npos) {
+        break;
+      }
+      begin = separator + 2;
+    }
+    if (components.empty()) {
+      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
+                   "empty identifier spelling\n";
+      ROSE_ABORT();
+    }
+
+    for (size_t i = 0; i + 1 < components.size(); ++i) {
+      const OpenACCCxxExactSemanticBindings::Binding &qualifier =
+          consumeOpenACCCxxExactSemanticBinding(components[i]);
+      if (qualifier.kind() !=
+              OpenACCCxxExactSemanticBindings::BindingKind::qualifier ||
+          qualifier.semanticNode() == NULL) {
+        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: '"
+                  << components[i]
+                  << "' has no exact producer-owned qualifier identity\n";
+        ROSE_ABORT();
+      }
+    }
+
+    const std::string &terminal_name = components.back();
+    const OpenACCCxxExactSemanticBindings::Binding &binding =
+        consumeOpenACCCxxExactSemanticBinding(terminal_name);
+    if (components.size() == 1 &&
+        binding.kind() ==
+            OpenACCCxxExactSemanticBindings::BindingKind::current_this) {
+      if (terminal_name != "this") {
+        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-this]: "
+                     "current-object binding spelling changed to '"
+                  << terminal_name << "'\n";
+        ROSE_ABORT();
+      }
+      return buildOpenMPThisExpression();
+    }
+
+    SgExpression *expression = buildOpenACCExactValueExpression(binding);
+    return expression;
   }
 
 %}
@@ -2479,7 +1795,7 @@ corresponding C type is union name defaults to YYSTYPE.
           experimental BEGIN END are defined by default, we use TARGET_BEGIN
           TARGET_END instead. Liao*/
 %token '(' ')' ',' ':' '+' '*' '-' '&' '!' '~' '^' '|' LOGAND LOGOR
-              LOGXOR SHLEFT SHRIGHT PLUSPLUS MINUSMINUS PTR_TO '.' LE_OP2 GE_OP2
+              SHLEFT SHRIGHT PLUSPLUS MINUSMINUS PTR_TO '.' LE_OP2 GE_OP2
                   EQ_OP2 NE_OP2 RIGHT_ASSIGN2 LEFT_ASSIGN2 ADD_ASSIGN2
                       SUB_ASSIGN2 MUL_ASSIGN2 DIV_ASSIGN2 MOD_ASSIGN2
                           AND_ASSIGN2 XOR_ASSIGN2 OR_ASSIGN2 DEPEND IN OUT INOUT
@@ -2489,7 +1805,7 @@ corresponding C type is union name defaults to YYSTYPE.
            relax the syntax check by allowing it as part of line continuation */
 %token <identifier> ID_EXPRESSION
 %token <stype> ICONSTANT EXPRESSION HEXCONSTANT
-              STRING_LITERAL FORTRAN_COMMON_BLOCK
+              STRING_LITERAL
 
         /* nonterminals names, types for semantic values, only for nonterminals
          * representing expressions!! not for clauses with expressions.
@@ -2500,7 +1816,6 @@ corresponding C type is union name defaults to YYSTYPE.
                     multiplicative_expr cast_expr parenthesized_argument_list
                             parenthesized_argument_list_opt
                                 parenthesized_argument_item
-                                    fortran_subscript_item
 %type <operand> primary_expr unary_expr postfix_expr
 
         /* start point for the parsing */
@@ -2676,14 +1991,6 @@ exclusive_or_expr : and_expr | exclusive_or_expr '^' and_expr {
           OmpExactSubexpressionKind::bit_xor, (SgExpression *)($1),
           (SgExpression *)($3), false));
   $$ = current_exp;
-}
-| exclusive_or_expr LOGXOR and_expr {
-  current_exp = SageBuilder::buildBitXorOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::bit_xor, (SgExpression *)($1),
-          (SgExpression *)($3), false));
-  $$ = current_exp;
 };
 
 and_expr : equality_expr | and_expr '&' equality_expr {
@@ -2834,26 +2141,17 @@ primary_expr : ICONSTANT {
   }
   SgStringVal *string_literal = SageBuilder::buildStringVal_nfi(
       source_literal.substr(1, source_literal.size() - 2));
-  SgType *literal_type =
-      omp_exprparser_fortran_typed_scope != NULL
-          ? buildOpenMPFortranTypedScopeStringLiteralType(source_literal)
-          : deriveOpenMPCxxStringLiteralType(
-                source_literal.substr(1, source_literal.size() - 2));
+  SgType *literal_type = deriveOpenMPCxxStringLiteralType(
+      source_literal.substr(1, source_literal.size() - 2));
   if (string_literal->get_literal_type() != NULL) {
     std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: reconstructed "
                  "literal unexpectedly owns a preexisting semantic type\n";
     ROSE_ABORT();
   }
   string_literal->set_literal_type(literal_type);
-  if (SageInterface::is_Fortran_language()) {
-    string_literal->set_stringDelimiter(source_literal.front());
-  } else if (source_literal.front() != '"') {
+  if (source_literal.front() != '"') {
     std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: C/C++ OpenMP "
                  "expression uses a character-literal delimiter\n";
-    ROSE_ABORT();
-  } else if (string_literal->get_stringDelimiter() != 0) {
-    std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: C/C++ OpenMP "
-                 "expression inherited Fortran delimiter state\n";
     ROSE_ABORT();
   }
   string_literal->set_literal_spelling_form(
@@ -2872,15 +2170,9 @@ primary_expr : ICONSTANT {
   ROSE_ASSERT(scope != NULL);
   current_exp = buildOpenMPIdentifierExpression($1.spelling, scope);
   if (current_exp == NULL) {
-    if (SageInterface::is_Fortran_language()) {
-      std::cerr << "[REX-OMP-UNRESOLVED-FORTRAN-NAME] no symbol for '"
-                << $1.spelling << "'\n";
-      ROSE_ABORT();
-    } else {
-      std::cerr << "[REX-OMP-UNRESOLVED-CXX-NAME] no symbol for '"
-                << $1.spelling << "'\n";
-      ROSE_ABORT();
-    }
+    std::cerr << "[REX-OMP-UNRESOLVED-CXX-NAME] no symbol for '"
+              << $1.spelling << "'\n";
+    ROSE_ABORT();
   }
   free(const_cast<char *>($1.spelling));
   $$ = {current_exp, $1.qualified};
@@ -3008,44 +2300,7 @@ parenthesized_argument_list : parenthesized_argument_item {
   $$ = args;
 };
 
-parenthesized_argument_item : assignment_expr { $$ = $1; }
-| fortran_subscript_item { $$ = $1; };
-
-fortran_subscript_item : expression ':' expression {
-  $$ = buildOpenMPArraySectionSubscript((SgExpression *)($1),
-                                        (SgExpression *)($3));
-}
-| expression ':' expression ':' expression {
-  $$ = buildOpenMPArraySectionSubscript(
-      (SgExpression *)($1), (SgExpression *)($3), (SgExpression *)($5));
-}
-| ':' expression {
-  $$ = buildOpenMPArraySectionSubscript(buildOpenMPSyntacticAbsence(),
-                                        (SgExpression *)($2));
-}
-| ':' expression ':' expression {
-  $$ = buildOpenMPArraySectionSubscript(buildOpenMPSyntacticAbsence(),
-                                        (SgExpression *)($2),
-                                        (SgExpression *)($4));
-}
-| expression ':' {
-  $$ = buildOpenMPArraySectionSubscript((SgExpression *)($1),
-                                        buildOpenMPSyntacticAbsence());
-}
-| expression ':' ':' expression {
-  $$ = buildOpenMPArraySectionSubscript((SgExpression *)($1),
-                                        buildOpenMPSyntacticAbsence(),
-                                        (SgExpression *)($4));
-}
-| ':' {
-  $$ = buildOpenMPArraySectionSubscript(buildOpenMPSyntacticAbsence(),
-                                        buildOpenMPSyntacticAbsence());
-}
-| ':' ':' expression {
-  $$ = buildOpenMPArraySectionSubscript(buildOpenMPSyntacticAbsence(),
-                                        buildOpenMPSyntacticAbsence(),
-                                        (SgExpression *)($3));
-};
+parenthesized_argument_item : assignment_expr { $$ = $1; };
 
 postfix_expr : primary_expr {
   arraySection = false;
@@ -3287,26 +2542,6 @@ variable_list : assignment_expr {
   if (!addOmpVariableExpr((SgExpression *)($3)))
     YYABORT;
 }
-| FORTRAN_COMMON_BLOCK {
-  if (!SageInterface::is_Fortran_language()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[common-block]: "
-                 "Fortran common-block syntax in a non-Fortran directive\n";
-    ROSE_ABORT();
-  }
-  if (!addOmpVariable((const char *)($1)))
-    YYABORT;
-  free(const_cast<char *>($1));
-}
-| variable_list ',' FORTRAN_COMMON_BLOCK {
-  if (!SageInterface::is_Fortran_language()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[common-block]: "
-                 "Fortran common-block syntax in a non-Fortran directive\n";
-    ROSE_ABORT();
-  }
-  if (!addOmpVariable((const char *)($3)))
-    YYABORT;
-  free(const_cast<char *>($3));
-}
 
 %%
 
@@ -3324,81 +2559,6 @@ variable_list : assignment_expr {
   return 0; // we want to the program to stop on error
 }
 
-// Preserve a common-block designator as one typed directive operand. Expanding
-// /block/ to its members changes both the source surface and the OpenMP/OpenACC
-// semantic entity, and a process-wide memory-pool search can bind another
-// source file's block.
-static void ofs_add_block_reference(const char *spelling) {
-  if (spelling == NULL) {
-    std::cerr << "REX_OMP_AST_INVARIANT[common-block-spelling]: null "
-                 "Fortran common-block designator\n";
-    ROSE_ABORT();
-  }
-  const std::string designator(spelling);
-  if (designator.size() < 3 || designator.front() != '/' ||
-      designator.back() != '/') {
-    std::cerr << "REX_OMP_AST_INVARIANT[common-block-spelling]: malformed "
-                 "Fortran common-block designator '"
-              << designator << "'\n";
-    ROSE_ABORT();
-  }
-
-  const std::string innerSpelling = designator.substr(1, designator.size() - 2);
-  SgCommonBlockObject *common_block = NULL;
-  SgName use_name(innerSpelling);
-  if (omp_exprparser_fortran_typed_scope != NULL) {
-    common_block = SageInterface::lookupFortranCommonBlockObject(
-        use_name, omp_exprparser_fortran_typed_scope);
-  } else {
-    const auto &binding =
-        consumeFortranOpenMPExactSemanticBinding(innerSpelling);
-    if (binding.kind() !=
-            OmpFortranExactSemanticBindings::BindingKind::common_block ||
-        binding.semanticNode() == NULL || binding.symbol() != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-common-block]: /"
-                << innerSpelling
-                << "/ has no exact producer-owned Sage common-block "
-                   "identity\n";
-      ROSE_ABORT();
-    }
-    common_block = isSgCommonBlockObject(binding.semanticNode());
-    use_name = SgName(binding.sourceSpelling());
-    if (common_block == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[fortran-exact-common-block]: /"
-                << innerSpelling << "/ changed exact Sage node kind\n";
-      ROSE_ABORT();
-    }
-  }
-  SgFortranCommonBlockRefExp *reference =
-      new SgFortranCommonBlockRefExp(use_name, common_block);
-  SageInterface::setOneSourcePositionForTransformation(reference);
-  SageInterface::validateFortranCommonBlockRef(reference);
-  OmpSupport::openMPExpressionVariables().push_back(reference);
-}
-
-static bool addOmpVariable(const char *var) {
-
-  if (var == NULL || var[0] == '\0') {
-    std::cerr << "REX_OMP_AST_INVARIANT[variable-spelling]: empty "
-                 "directive variable spelling\n";
-    ROSE_ABORT();
-  }
-
-  // if the leading symbol is '/', it is a block name in Fortran
-  if (var[0] == '/') {
-    if (!SageInterface::is_Fortran_language()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[common-block]: common-block "
-                   "designator reached the C/C++ expression parser\n";
-      ROSE_ABORT();
-    }
-    ofs_add_block_reference(var);
-    return true;
-  }
-  std::cerr << "REX_OMP_AST_INVARIANT[exact-variable]: raw identifier '" << var
-            << "' bypassed the exact semantic expression binding\n";
-  ROSE_ABORT();
-}
-
 static bool addOmpVariableExpr(SgExpression *expr) {
   if (expr == NULL) {
     array_symbol = NULL;
@@ -3407,11 +2567,6 @@ static bool addOmpVariableExpr(SgExpression *expr) {
 
   if (SgVarRefExp *vref = isSgVarRefExp(expr)) {
     if (SgVariableSymbol *sym = isSgVariableSymbol(vref->get_symbol())) {
-      if (SageInterface::is_Fortran_language()) {
-        OmpSupport::openMPExpressionVariables().push_back(expr);
-        array_symbol = sym;
-        return true;
-      }
       std::string name = sym->get_name().getString();
       SgInitializedName *declaration = sym->get_declaration();
       if (name.empty() || declaration == NULL ||
@@ -3480,13 +2635,8 @@ void omp_exprparser_require_clean_state() {
   requireIdleOpenMPExpressionParser("session teardown");
   if (omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
       omp_exprparser_exact_semantic_binding_index != 0 ||
-      omp_exprparser_fortran_exact_semantic_bindings != NULL ||
-      omp_exprparser_fortran_exact_semantic_binding_index != 0 ||
       omp_exprparser_exact_subexpression_types != NULL ||
       omp_exprparser_exact_subexpression_type_index != 0 ||
-      omp_exprparser_fortran_typed_scope != NULL ||
-      omp_exprparser_fortran_default_integer_type != NULL ||
-      !omp_exprparser_fortran_typed_scope_bindings.empty() ||
       !omp_exprparser_context_variable_symbols.empty() ||
       !omp_exprparser_context_name_expressions.empty()) {
     std::cerr << "REX_OMP_AST_INVARIANT[expression-parser-lifecycle]: "

@@ -1,94 +1,10 @@
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "FortranIntegerSelector.h"
-#include "FortranProcedureBinding.h"
 #include "roseInternal.h"
 #include "sageAstJsonPrivate.h"
 #include <functional>
 #include <type_traits>
 namespace Rose {
 namespace AstJson {
-
-SgSourceFile::fortran_source_context
-fortranSourceContextFromJson(const JsonValue &properties) {
-  const JsonValue &value = properties.at("fortran_source_context");
-  auto ordinal = [](const JsonValue &object, const char *field) {
-    const int64_t number = object.requiredInt(field);
-    if (number < 0 ||
-        static_cast<uint64_t>(number) > std::numeric_limits<unsigned>::max())
-      throw std::runtime_error("AST JSON Fortran source " + std::string(field) +
-                               " is outside its unsigned range");
-    return static_cast<unsigned>(number);
-  };
-  SgSourceFile::fortran_source_context context;
-  context.root_occurrence = ordinal(value, "root_occurrence");
-  context.root_entry = ordinal(value, "root_entry");
-  context.root_exit = ordinal(value, "root_exit");
-  context.root_path = value.requiredString("root_path");
-  using Surface = SgSourceFile::fortran_output_surface;
-  context.output_surface = requiredEnum<Surface>(
-      value, "output_surface", "Fortran source context",
-      {Surface::preserve_source, Surface::selected_translation_unit});
-  const JsonValue &edges = value.at("inclusions");
-  if (edges.kind != JsonValue::Kind::Array)
-    throw std::runtime_error(
-        "AST JSON Fortran source inclusions is not an array");
-  using Kind = SgSourceFile::fortran_include_kind;
-  for (const JsonValue &edge : edges.array) {
-    SgSourceFile::fortran_source_inclusion inclusion;
-    inclusion.kind = requiredEnum<Kind>(
-        edge, "kind", "Fortran source inclusion",
-        {Kind::native_include, Kind::cpp_include, Kind::cpp_include_next});
-    inclusion.parent_occurrence = ordinal(edge, "parent_occurrence");
-    inclusion.directive_begin = ordinal(edge, "directive_begin");
-    inclusion.directive_end = ordinal(edge, "directive_end");
-    inclusion.child_occurrence = ordinal(edge, "child_occurrence");
-    inclusion.child_entry = ordinal(edge, "child_entry");
-    inclusion.child_exit = ordinal(edge, "child_exit");
-    inclusion.physical_path = edge.requiredString("physical_path");
-    inclusion.source_filename = edge.requiredString("source_filename");
-    context.inclusions.push_back(std::move(inclusion));
-  }
-  return context;
-}
-
-std::optional<SgInitializedName::FortranProcedureComponentBinding>
-fortranProcedureComponentBindingFromJson(const JsonValue &properties) {
-  const JsonValue &value = properties.at("fortran_procedure_component_binding");
-  if (value.kind == JsonValue::Kind::Null)
-    return std::nullopt;
-  using Kind = SgInitializedName::FortranProcedurePassKind;
-  const Kind kind =
-      requiredEnum<Kind>(value, "kind", "Fortran procedure component",
-                         {Kind::implicit_pass, Kind::explicit_pass,
-                          Kind::named_pass, Kind::no_pass});
-  const auto index = requiredOptionalUnsignedInteger(
-      value, "passed_object_index", "Fortran procedure component");
-  const SgName name = value.requiredName("written_dummy_name");
-  if ((kind == Kind::no_pass && (index || !name.is_null())) ||
-      ((kind == Kind::implicit_pass || kind == Kind::explicit_pass) &&
-       (index != 0 || !name.is_null())) ||
-      (kind == Kind::named_pass && (!index || name.is_null())))
-    throw std::runtime_error("AST JSON Fortran procedure component has an "
-                             "inconsistent PASS role");
-  return SgInitializedName::FortranProcedureComponentBinding{kind, index, name};
-}
-
-void requireFortranProcedureComponentBinding(
-    const std::optional<SgInitializedName::FortranProcedureComponentBinding>
-        &binding,
-    SgType *type, SgScopeStatement *scope) {
-  SgClassDefinition *owner = isSgClassDefinition(scope);
-  const bool derived =
-      owner != nullptr &&
-      isSgDerivedTypeStatement(owner->get_declaration()) != nullptr;
-  SgPointerType *pointer = isSgPointerType(type);
-  const bool component = derived && pointer != nullptr &&
-                         isSgFunctionType(pointer->get_base_type()) != nullptr;
-  if (binding.has_value() != component ||
-      (binding && !binding->isValidForType(type)))
-    throw std::runtime_error("AST JSON Fortran procedure component has no "
-                             "valid typed PASS binding");
-}
 
 std::optional<SgTemplateParameter::canonical_source_identity>
 canonicalSourceIdentityFromJson(const JsonValue &serialized,
@@ -326,7 +242,7 @@ FunctionTypeFields functionTypeFieldsFromJson(const JsonValue &json,
   const bool semantic_signature =
       fields.semantic_signature.requiredBool("present");
   if (semantic_signature &&
-      (fields.canonical || json.requiredBool("fortran_source_syntax") ||
+      (fields.canonical ||
        fields.semantic_signature.requiredBool("has_prototype") !=
            fields.has_prototype ||
        fields.semantic_signature.requiredString("kind") !=
@@ -343,14 +259,9 @@ FunctionTypeFields functionTypeFieldsFromJson(const JsonValue &json,
   if ((fields.canonical &&
        (fields.source_argument_list != 0 || fields.trailing_return ||
         fields.exception.relative_source || fields.exception.written)) ||
-      (fields.trailing_return && fields.source_argument_list == 0) ||
-      (fields.source_argument_list != 0 &&
-       json.requiredBool("fortran_source_syntax")))
+      (fields.trailing_return && fields.source_argument_list == 0))
     throw std::runtime_error(
         "AST JSON function type has contradictory prototype ownership");
-  if (fields.canonical && json.requiredBool("fortran_source_syntax"))
-    throw std::runtime_error(
-        "AST JSON source function type claims canonical identity");
   if (!fields.return_type.requiredBool("present"))
     throw std::runtime_error("AST JSON function return type is absent");
   if (member)
@@ -384,8 +295,7 @@ FunctionTypeFields functionTypeFieldsFromJson(const JsonValue &json,
     throw std::runtime_error(
         "AST JSON function ellipsis flag disagrees with its typed arguments");
   if (!fields.has_prototype &&
-      (member || !fields.arguments.array.empty() ||
-       json.requiredBool("fortran_source_syntax") || fields.trailing_return ||
+      (member || !fields.arguments.array.empty() || fields.trailing_return ||
        fields.exception.kind != SgFunctionType::e_exception_none))
     throw std::runtime_error(
         "AST JSON unprototyped function has conflicting signature metadata");
@@ -463,17 +373,9 @@ struct ExternalClassDeserializationIdentity {
   JsonValue serialized_declaration;
   SgClassDeclaration *declaration = nullptr;
 };
-struct ExternalClassModuleIdentity {
-  std::string name;
-  std::string source_file;
-  SgModuleStatement *declaration = nullptr;
-  SgClassDefinition *definition = nullptr;
-};
 thread_local std::unordered_map<
     uint64_t, std::vector<ExternalClassDeserializationIdentity>>
     externalClassDeserializationIdentities;
-thread_local std::vector<ExternalClassModuleIdentity>
-    externalClassModuleIdentities;
 
 struct TemplateTypeFields {
   SgName name;
@@ -630,8 +532,7 @@ TemplateTypeDeserializationIdentityGuard::
 ExternalClassDeserializationIdentityGuard::
     ExternalClassDeserializationIdentityGuard() {
   if (externalClassDeserializationIdentityActive ||
-      !externalClassDeserializationIdentities.empty() ||
-      !externalClassModuleIdentities.empty()) {
+      !externalClassDeserializationIdentities.empty()) {
     throw std::runtime_error(
         "AST JSON external-class deserialization graph is already active");
   }
@@ -641,7 +542,6 @@ ExternalClassDeserializationIdentityGuard::
 ExternalClassDeserializationIdentityGuard::
     ~ExternalClassDeserializationIdentityGuard() {
   externalClassDeserializationIdentities.clear();
-  externalClassModuleIdentities.clear();
   externalClassDeserializationIdentityActive = false;
 }
 
@@ -989,13 +889,11 @@ struct PointerMemberSourceFields {
   bool global;
   SgStringList tokens;
   bool canonical;
-  bool source_syntax;
 };
 
 PointerMemberSourceFields
 pointerMemberSourceFieldsFromJson(const JsonValue &json) {
   const bool canonical = json.requiredBool("semantic_canonical");
-  const bool source_syntax = json.requiredBool("fortran_source_syntax");
   const bool present =
       json.requiredBool("source_base_type_qualification_present");
   const bool source_class_type_is_unqualified_injected_name =
@@ -1010,18 +908,14 @@ pointerMemberSourceFieldsFromJson(const JsonValue &json) {
         "AST JSON pointer-member source qualifier payload is present without "
         "its presence bit");
   }
-  if (canonical && source_syntax)
-    throw std::runtime_error(
-        "AST JSON canonical semantic pointer-member type has source syntax");
   if (canonical && source_class_type_is_unqualified_injected_name)
     throw std::runtime_error("AST JSON canonical semantic pointer-member type "
                              "has source-injected class spelling");
   if (canonical && present)
     throw std::runtime_error("AST JSON pointer-member source qualifiers "
                              "changed its serialized semantic/source identity");
-  return {present,   source_class_type_is_unqualified_injected_name,
-          global,    tokens,
-          canonical, source_syntax};
+  return {present, source_class_type_is_unqualified_injected_name, global,
+          tokens, canonical};
 }
 
 uint64_t requiredPointerMemberTypeSerializationIdentity(const JsonValue &json) {
@@ -1061,7 +955,6 @@ restoredPointerMemberTypeIdentity(const JsonValue &json,
       member_pointer->get_class_type() != identity.class_type ||
       SgPointerMemberType::isCanonicalSemanticType(member_pointer) !=
           fields.canonical ||
-      member_pointer->get_fortran_source_syntax() != fields.source_syntax ||
       member_pointer->get_source_base_type_qualification_present() !=
           fields.present ||
       member_pointer->get_source_base_type_global_qualification() !=
@@ -1161,15 +1054,14 @@ bool isJsonScalarLiteralKind(const std::string &kind) {
          kind == "SgUnsignedIntVal" || kind == "SgLongIntVal" ||
          kind == "SgUnsignedLongVal" || kind == "SgLongLongIntVal" ||
          kind == "SgUnsignedLongLongIntVal" || kind == "SgInteger128Val" ||
-         kind == "SgFortranBOZVal" || kind == "SgCharVal" ||
-         kind == "SgSignedCharVal" || kind == "SgUnsignedCharVal" ||
-         kind == "SgWcharVal" || kind == "SgChar16Val" ||
-         kind == "SgChar32Val" || kind == "SgFloat16Val" ||
-         kind == "SgBFloat16Val" || kind == "SgFloatVal" ||
-         kind == "SgFloat32Val" || kind == "SgFloat64Val" ||
-         kind == "SgDoubleVal" || kind == "SgLongDoubleVal" ||
-         kind == "SgFloat80Val" || kind == "SgFloat128Val" ||
-         kind == "SgStringVal";
+         kind == "SgCharVal" || kind == "SgSignedCharVal" ||
+         kind == "SgUnsignedCharVal" || kind == "SgWcharVal" ||
+         kind == "SgChar16Val" || kind == "SgChar32Val" ||
+         kind == "SgFloat16Val" || kind == "SgBFloat16Val" ||
+         kind == "SgFloatVal" || kind == "SgFloat32Val" ||
+         kind == "SgFloat64Val" || kind == "SgDoubleVal" ||
+         kind == "SgLongDoubleVal" || kind == "SgFloat80Val" ||
+         kind == "SgFloat128Val" || kind == "SgStringVal";
 }
 
 bool isJsonValueExpressionKind(const std::string &kind) {
@@ -1346,23 +1238,11 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
   if (record.kind == "SgGotoStatement" &&
       singleEdgeTarget(record, "selector_expression") != 0)
     return true;
-  if (record.kind == "SgAttributeSpecificationStatement" &&
-      record.properties.requiredInt("attribute_kind") ==
-          SgAttributeSpecificationStatement::e_dataStatement)
-    return true;
   if (record.kind == "SgTemplateParameter") {
     (void)templateParameterSourceFieldsFromJson(record.properties);
     return true;
   }
-  return record.kind == "SgSyncAllStatement" ||
-         record.kind == "SgSyncImagesStatement" ||
-         record.kind == "SgSyncMemoryStatement" ||
-         record.kind == "SgSyncTeamStatement" ||
-         record.kind == "SgFormTeamStatement" ||
-         record.kind == "SgLockStatement" ||
-         record.kind == "SgUnlockStatement" ||
-         record.kind == "SgStaticAssertionDeclaration" ||
-         record.kind == "SgStatementFunctionStatement" ||
+  return record.kind == "SgStaticAssertionDeclaration" ||
          record.kind == "SgAsmOp" || record.kind == "SgAsmStmt" ||
          record.kind == "SgMacroExpansionExp" ||
          record.kind == "SgCxxDefaultInitExp" ||
@@ -1375,28 +1255,8 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgOpaqueValueReference" ||
          record.kind == "SgPseudoObjectExp" ||
          record.kind == "SgExprStatement" || record.kind == "SgReturnStmt" ||
-         record.kind == "SgAssignStatement" ||
-         record.kind == "SgAssignedGotoStatement" ||
-         record.kind == "SgComputedGotoStatement" ||
-         record.kind == "SgFortranDo" || record.kind == "SgForAllStatement" ||
-         record.kind == "SgWhereStatement" ||
-         record.kind == "SgElseWhereStatement" ||
          record.kind == "SgCaseOptionStmt" ||
          record.kind == "SgDefaultOptionStmt" ||
-         record.kind == "SgAllocateStatement" ||
-         record.kind == "SgFortranImplicitRange" ||
-         record.kind == "SgFortranDataInitializer" ||
-         record.kind == "SgDataStatementValue" ||
-         record.kind == "SgDataStatementObject" ||
-         record.kind == "SgDataStatementGroup" ||
-         record.kind == "SgFormatItem" || record.kind == "SgFormatItemList" ||
-         record.kind == "SgFormatStatement" || record.kind == "SgNameGroup" ||
-         record.kind == "SgNamelistStatement" ||
-         record.kind == "SgReadStatement" ||
-         record.kind == "SgWriteStatement" ||
-         record.kind == "SgImplicitStatement" ||
-         record.kind == "SgDeallocateStatement" ||
-         record.kind == "SgNullifyStatement" ||
          record.kind == "SgOmpGroupprivateStatement" ||
          record.kind == "SgAccCollapseClause" ||
          record.kind == "SgAccNumGangsClause" ||
@@ -1484,7 +1344,6 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgAttributedStatement" ||
          record.kind == "SgStatementAttribute" ||
          record.kind == "SgStatementAttributeList" ||
-         record.kind == "SgProcessControlStatement" ||
          record.kind == "SgAlignmentSpecifier" || record.kind == "SgNewExp" ||
          record.kind == "SgDeleteExp" || record.kind == "SgBaseClass" ||
          record.kind == "SgExpBaseClass" ||
@@ -1502,7 +1361,6 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgTemplateTypedefDeclaration" ||
          record.kind == "SgTemplateInstantiationTypedefDeclaration" ||
          record.kind == "SgAggregateInitializer" ||
-         record.kind == "SgActualArgumentExpression" ||
          record.kind == "SgFunctionCallExp" ||
          record.kind == "SgConditionalExp" ||
          record.kind == "SgChooseExpression" ||
@@ -1571,42 +1429,11 @@ SgFunctionRefExp *functionReferenceFromProperties(const JsonValue &properties,
   auto *implicit = implicit_id == 0
                        ? nullptr
                        : nodeByIdAs<SgFunctionDeclaration>(nodes, implicit_id);
-  const JsonValue &serializedSymbol =
-      properties.at("fortran_source_visible_symbol");
-  using BindingKind =
-      SgFunctionRefExp::fortran_source_visible_binding_kind_enum;
-  const auto bindingKind = requiredEnum<BindingKind>(
-      properties, "fortran_source_visible_binding_kind", "SgFunctionRefExp",
-      {SgFunctionRefExp::e_fortran_source_visible_binding_not_applicable,
-       SgFunctionRefExp::e_fortran_source_visible_binding_exact_typed,
-       SgFunctionRefExp::e_fortran_source_visible_binding_use_rename,
-       SgFunctionRefExp::e_fortran_source_visible_binding_generic_overload,
-       SgFunctionRefExp::e_fortran_source_visible_binding_intrinsic_shadow,
-       SgFunctionRefExp::
-           e_fortran_source_visible_binding_semantic_publication});
-  SgSymbol *serialized = exactBoundSymbolFromJson(serializedSymbol, nodes);
-  SgFunctionSymbol *sourceVisible = isSgFunctionSymbol(serialized);
-  if (serialized != nullptr && sourceVisible == nullptr) {
-    throw std::runtime_error("AST JSON SgFunctionRefExp Fortran source-visible "
-                             "binding is not a function symbol");
-  }
   auto *symbol =
       isSgFunctionSymbol(symbolFromJson(properties.at("symbol"), nodes));
   if (symbol == nullptr)
     throw std::runtime_error(
         "AST JSON SgFunctionRefExp semantic symbol is not a function symbol");
-  if (bindingKind ==
-      SgFunctionRefExp::e_fortran_source_visible_binding_not_applicable) {
-    if (sourceVisible != nullptr) {
-      throw std::runtime_error(
-          "AST JSON SgFunctionRefExp has a source-visible symbol "
-          "without a Fortran binding kind");
-    }
-  } else if (!SageInterface::Detail::hasExactFortranFunctionReferenceBindings(
-                 symbol, sourceVisible, bindingKind)) {
-    throw std::runtime_error(
-        "AST JSON SgFunctionRefExp has no exact Fortran binding for its role");
-  }
   const JsonValue &semantic = properties.at("symbol");
   const int64_t declaration = semantic.requiredInt("symbol_declaration");
   if (declaration < 0 ||
@@ -1651,9 +1478,7 @@ SgFunctionRefExp *functionReferenceFromProperties(const JsonValue &properties,
                              "its use-site signature");
   }
   if (implicit != nullptr &&
-      (bindingKind !=
-           SgFunctionRefExp::e_fortran_source_visible_binding_not_applicable ||
-       !implicit->get_is_implicit_function() ||
+      (!implicit->get_is_implicit_function() ||
        implicit->get_name() != symbol->get_declaration()->get_name() ||
        implicit->get_scope() != symbol->get_declaration()->get_scope() ||
        implicit->get_firstNondefiningDeclaration() == nullptr ||
@@ -1664,8 +1489,6 @@ SgFunctionRefExp *functionReferenceFromProperties(const JsonValue &properties,
         "AST JSON function reference has an inconsistent implicit binding");
   auto *reference = new SgFunctionRefExp(symbol, reference_type);
   reference->set_c_implicit_declaration(implicit);
-  reference->set_fortran_source_visible_symbol(sourceVisible);
-  reference->set_fortran_source_visible_binding_kind(bindingKind);
   return reference;
 }
 
@@ -2123,14 +1946,6 @@ const BinaryOpFactory binaryOpFactories[] = {
     REX_JSON_BINARY_OP(SgArrowExp),
     REX_JSON_BINARY_OP(SgDotStarOp),
     REX_JSON_BINARY_OP(SgArrowStarOp),
-    REX_JSON_BINARY_OP(SgConcatenationOp),
-    REX_JSON_BINARY_OP(SgExponentiationOp),
-    {"SgPointerAssignOp",
-     +[](SgExpression *lhs, SgExpression *rhs,
-         SgType *result_type) -> SgBinaryOp * {
-       return new SgPointerAssignOp(static_cast<Sg_File_Info *>(nullptr), lhs,
-                                    rhs, result_type);
-     }},
     REX_JSON_BINARY_OP(SgPlusAssignOp),
     REX_JSON_BINARY_OP(SgMinusAssignOp),
     REX_JSON_BINARY_OP(SgMultAssignOp),
@@ -2286,13 +2101,6 @@ const UnaryOpFactory unaryOpFactories[] = {
     REX_JSON_UNARY_OP(SgMinusMinusOp),
     REX_JSON_UNARY_OP(SgMinusOp),
     REX_JSON_UNARY_OP(SgUnaryAddOp),
-    {"SgUserDefinedUnaryOp",
-     +[](SgExpression *operand, const UnaryConstructionFields &fields,
-         SgType *result_type) -> SgUnaryOp * {
-       return new SgUserDefinedUnaryOp(operand, result_type, fields.mode,
-                                       fields.defined_operator_name,
-                                       fields.defined_operator_symbol);
-     }},
     {"SgVectorElementExp",
      +[](SgExpression *operand, const UnaryConstructionFields &fields,
          SgType *result_type) -> SgUnaryOp * {
@@ -2334,20 +2142,7 @@ unaryConstructionFieldsFromJson(const JsonValue &properties,
       SgAddressOfOp::e_address_operand_unclassified,
       SgThrowOp::throw_expression};
   factory->validateMode(fields.mode);
-  if (kind == "SgUserDefinedUnaryOp") {
-    fields.defined_operator_name = properties.requiredName("operator_name");
-    fields.defined_operator_symbol =
-        isSgFunctionSymbol(symbolFromJson(properties.at("symbol"), nodes));
-    auto *declaration = fields.defined_operator_symbol != nullptr
-                            ? fields.defined_operator_symbol->get_declaration()
-                            : nullptr;
-    if (fields.defined_operator_name.getString().empty() ||
-        declaration == nullptr || declaration->get_type() == nullptr ||
-        SageInterface::containsUnknownType(declaration->get_type())) {
-      throw std::runtime_error("AST JSON SgUserDefinedUnaryOp requires its "
-                               "exact typed procedure and prefix source form");
-    }
-  } else if (kind == "SgAddressOfOp") {
+  if (kind == "SgAddressOfOp") {
     fields.address_form =
         requiredEnum<SgAddressOfOp::address_operand_form_enum>(
             properties, "address_operand_form", kind,
@@ -3015,14 +2810,7 @@ restorePointerMemberTypeIdentity(SgType *base, SgType *class_type,
         "AST JSON pointer-member semantic/source identity was not restored "
         "exactly");
   }
-  const bool fortran_source_syntax = fields.source_syntax;
-  if (semantic_canonical &&
-      (fortran_source_syntax || member_pointer->get_fortran_source_syntax())) {
-    throw std::runtime_error(
-        "AST JSON canonical semantic pointer-member type has source syntax");
-  }
   if (!semantic_canonical) {
-    member_pointer->set_fortran_source_syntax(fortran_source_syntax);
     member_pointer->set_source_base_type_global_qualification(fields.global);
     member_pointer->get_source_base_type_qualification_tokens() = fields.tokens;
     member_pointer->set_source_base_type_qualification_present(fields.present);
@@ -3194,13 +2982,11 @@ bool semanticArrayDependenciesReady(const JsonValue &json,
     return true;
   const auto *kind = json.find("kind");
   const auto *present = json.find("present");
-  const auto *source = json.find("fortran_source_syntax");
   const auto *identity_json = json.find("semantic_array_identity");
   if (kind != nullptr && kind->kind == JsonValue::Kind::String &&
       kind->asString() == "SgArrayType" && present != nullptr &&
       present->kind == JsonValue::Kind::Bool && present->bool_value &&
-      source != nullptr && source->kind == JsonValue::Kind::Bool &&
-      !source->bool_value && identity_json != nullptr) {
+      identity_json != nullptr) {
     const auto identity =
         requiredPositiveId(*identity_json, "semantic array identity");
     const auto found = arrayTypeDeserializationIdentities.find(identity);
@@ -3343,14 +3129,6 @@ expressionSourceFieldsFromJson(const std::string &kind,
 
 ExpressionConstructionFields
 expressionConstructionFieldsFromJson(const JsonValue &properties) {
-  const bool available =
-      properties.requiredBool("fortran_integer_constant_value_is_available");
-  const std::int64_t value =
-      properties.requiredInt("fortran_integer_constant_value");
-  if (!available && value != 0)
-    throw std::runtime_error(
-        "AST JSON expression has a Fortran folded selector value without "
-        "availability");
   const bool lvalue = properties.requiredBool("lvalue");
   const bool need_paren = properties.requiredBool("need_paren");
   const bool global_qualified =
@@ -3387,9 +3165,8 @@ expressionConstructionFieldsFromJson(const JsonValue &properties) {
     throw std::runtime_error(
         "AST JSON materialization data has no materialized temporary");
   }
-  return {available, value,      lvalue,  need_paren, global_qualified,
-          wrappers,  destructor, storage, owner,      std::nullopt,
-          {}};
+  return {lvalue,  need_paren, global_qualified, wrappers, destructor,
+          storage, owner,      std::nullopt,     {}};
 }
 
 void validateExpressionLifetime(const ExpressionConstructionFields &fields,
@@ -3457,9 +3234,6 @@ void ExpressionConstructionFields::initialize(SgExpression *expression,
       materialized_lifetime_owner != 0
           ? nodeByIdAs<SgInitializedName>(nodes, materialized_lifetime_owner)
           : nullptr);
-  expression->set_fortran_integer_constant_value(folded_value);
-  expression->set_fortran_integer_constant_value_is_available(
-      folded_value_available);
   if (qualification)
     qualification->initialize(expression);
 }
@@ -3637,20 +3411,17 @@ complexValueFromProperties(const JsonValue &properties, const NodeMap &nodes,
   const JsonValue &precision_json = properties.at("precision_type");
   const JsonValue &type_json = properties.at("type");
   if (!type_json.requiredBool("present") ||
-      type_json.requiredString("kind") != "SgTypeComplex" ||
-      type_json.requiredBool("fortran_source_syntax"))
+      type_json.requiredString("kind") != "SgTypeComplex")
     throw std::runtime_error(
         "AST JSON complex literal type does not match its precision");
   const JsonValue &component_json = type_json.at("base");
   const std::string component_kind = component_json.requiredString("kind");
   if (!component_json.requiredBool("present") ||
-      component_json.requiredBool("fortran_source_syntax") ||
       component_kind == "SgTypeUnknown" || component_kind == "SgTypeDefault")
     throw std::runtime_error(
         "AST JSON complex literal type does not match its precision");
   const std::string precision_kind = precision_json.requiredString("kind");
   if (!precision_json.requiredBool("present") ||
-      precision_json.requiredBool("fortran_source_syntax") ||
       precision_kind == "SgTypeUnknown" || precision_kind == "SgTypeDefault")
     throw std::runtime_error(
         "AST JSON SgComplexVal requires an exact precision type");
@@ -3664,8 +3435,7 @@ complexValueFromProperties(const JsonValue &properties, const NodeMap &nodes,
         "AST JSON complex literal type does not match its precision");
   SgType *type = typeFromJson(type_json, nodes);
   SgTypeComplex *complex_type = isSgTypeComplex(type);
-  if (complex_type == nullptr || complex_type->get_base_type() != precision ||
-      complex_type->get_fortran_source_syntax()) {
+  if (complex_type == nullptr || complex_type->get_base_type() != precision) {
     throw std::runtime_error(
         "AST JSON complex literal type does not match its precision");
   }
@@ -4479,7 +4249,7 @@ exprListExpFromTypeJson(const JsonValue &json, const NodeMap &nodes,
   const std::string kind = json.at("kind").asString();
   if (kind != "SgExprListExp") {
     throw std::runtime_error(
-        "AST JSON SgArrayType dim_info is not SgExprListExp: " + kind);
+        "AST JSON typed expression list is not SgExprListExp: " + kind);
   }
 
   NodeRecord record;
@@ -4892,11 +4662,8 @@ void constructExternalFunctionOwnedAttributes(
 }
 
 void InitializedNameMetadata::initialize(SgInitializedName *name) const {
-  name->set_fortran_procedure_component_binding(procedure_component_binding);
   name->set_storage_size_bytes(storage_size_bytes);
   name->set_cxx_field_index(cxx_field_index);
-  name->set_fortran_type_spec(fortran_type_spec);
-  name->set_fortran_c_argument_passing(argument_passing);
   name->set_is_predefined_identifier(predefined_identifier);
   name->set_is_braced_initialized(braced_initialized);
   name->set_using_assignment_copy_constructor_syntax(
@@ -4939,15 +4706,9 @@ SgInitializedName *constructExternalInitializedName(
     const ExternalInitializedNameFields &fields, SgDeclarationStatement *decl,
     SgNode *parent, SgScopeStatement *scope, const std::string &context) {
   const InitializedNameMetadata &metadata = fields.metadata;
-  const JsonValue &procedure_interface_json =
-      json.at("fortran_procedure_interface");
   auto positions = constructSourcePositions(fields.positions);
   SgType *type = fields.type();
-  requireFortranProcedureComponentBinding(metadata.procedure_component_binding,
-                                          type, scope);
   SgType *auto_decltype = fields.auto_decltype();
-  SgType *fortran_source_type = fields.fortran_source_type();
-  SgSymbol *source_symbol = fields.source_symbol;
   SgType *cxx_source_type = fields.cxx_source_type();
   if (cxx_source_type != nullptr &&
       !(isSgVariableDeclaration(decl) != nullptr
@@ -4959,18 +4720,6 @@ SgInitializedName *constructExternalInitializedName(
                              "C++ source and semantic types");
   SourceTypeConstruction interface_types;
   InlineExpressionConstruction ownership;
-  SgExpression *fortran_procedure_interface =
-      expressionFromRef(procedure_interface_json, nodes, ownership);
-  if (auto *source = isSgTypeExpression(fortran_procedure_interface))
-    if (source->get_represented_type()->get_fortran_source_syntax())
-      ownership.borrow(source->get_represented_type());
-  requireFortranProcedureInterface(fortran_procedure_interface, type,
-                                   metadata.fortran_type_spec, source_symbol);
-  if (fortran_procedure_interface != nullptr &&
-      (!ownership.owns(fortran_procedure_interface) ||
-       fortran_procedure_interface->get_parent() != nullptr))
-    throw std::runtime_error("AST JSON external initializedName has no exact "
-                             "unowned procedure interface");
   auto alignments = alignmentSpecifiersFromJson(json.at("alignment_specifiers"),
                                                 nodes, ownership);
   SgExpression *initializer_expression =
@@ -4989,14 +4738,10 @@ SgInitializedName *constructExternalInitializedName(
                              fields.name.getString());
   metadata.initialize(initialized_name);
   initialized_name->set_auto_decltype(auto_decltype);
-  initialized_name->set_fortran_source_type(fortran_source_type);
-  initialized_name->set_fortran_source_derived_type_symbol(source_symbol);
   initialized_name->set_cxx_source_type(cxx_source_type);
   initialized_name->set_parent(parent);
   initialized_name->set_declptr(decl);
   initialized_name->set_scope(scope);
-  initialized_name->set_fortran_procedure_interface(
-      fortran_procedure_interface);
   initialized_name->get_alignment_specifiers().swap(alignments);
   for (SgAlignmentSpecifier *specifier :
        initialized_name->get_alignment_specifiers())
@@ -5080,93 +4825,6 @@ externalVariableDeclarationFromJson(const JsonValue &json, const NodeMap &nodes,
   return owner.release();
 }
 
-SgUseStatement *externalUseStatementFromJson(const JsonValue &json,
-                                             const NodeMap &nodes,
-                                             SgFunctionParameterScope *scope,
-                                             const std::string &function_name) {
-  const std::string context =
-      "external_function " + function_name + " useStatement";
-  auto declaration_fields =
-      externalDeclarationFieldsFromJson(json, V_SgUseStatement, context);
-  const uint64_t module_id = json.requiredNonnegativeNodeId("module");
-  const JsonValue &external_module = json.at("external_module");
-  const bool external_module_present = external_module.requiredBool("present");
-  if (module_id != 0 && external_module_present) {
-    throw std::runtime_error(
-        "AST JSON external use statement has two module identities");
-  }
-  const JsonValue *location = json.find("location");
-  if (location == nullptr) {
-    throw std::runtime_error("AST JSON external_function " + function_name +
-                             " use statement has no location");
-  }
-  const JsonValue &rename_list = json.at("rename_list");
-  if (rename_list.kind != JsonValue::Kind::Array) {
-    throw std::runtime_error("AST JSON external_function " + function_name +
-                             " SgUseStatement rename_list is not an array");
-  }
-  const SgName name = json.requiredName("name");
-  const bool only_option = json.requiredBool("only_option");
-  const std::string module_nature = json.requiredString("module_nature");
-  struct RenameFields {
-    SgName local_name;
-    SgName use_name;
-    SourcePositionFields positions;
-  };
-  std::vector<RenameFields> rename_fields;
-  rename_fields.reserve(rename_list.array.size());
-  for (const JsonValue &rename : rename_list.array) {
-    const std::string kind = rename.requiredString("kind");
-    if (kind != "SgRenamePair")
-      throw std::runtime_error("AST JSON external_function " + function_name +
-                               " SgUseStatement rename_list entry has "
-                               "unsupported kind: " +
-                               kind);
-    const JsonValue *location = rename.find("location");
-    if (location == nullptr)
-      throw std::runtime_error("AST JSON external_function " + function_name +
-                               " SgUseStatement rename pair has no location");
-    rename_fields.push_back({rename.requiredName("local_name"),
-                             rename.requiredName("use_name"),
-                             sourcePositionFieldsFromJson(*location, false)});
-  }
-  auto positions = requiredSourcePositionsFromJson(
-      *location, "external_function useStatement " + function_name);
-  SgModuleStatement *module =
-      module_id != 0 ? nodeByIdAs<SgModuleStatement>(nodes, module_id)
-                     : externalModuleFromJson(external_module);
-  InlineExpressionConstruction alignment_ownership;
-  auto alignments = alignmentSpecifiersFromJson(json.at("alignment_specifiers"),
-                                                nodes, alignment_ownership);
-  auto owner = std::make_unique<SgUseStatement>(name, only_option,
-                                                module_nature, module);
-  SgUseStatement *stmt = owner.get();
-  installSourcePositions(stmt, std::move(positions),
-                         "external_function useStatement " + function_name);
-  stmt->set_parent(scope);
-  stmt->set_scope(scope);
-  declaration_fields.initialize(stmt);
-
-  std::vector<std::unique_ptr<SgRenamePair>> renames;
-  for (const auto &fields : rename_fields) {
-    auto rename =
-        std::make_unique<SgRenamePair>(fields.local_name, fields.use_name);
-    installSourcePositions(
-        rename.get(), constructSourcePositions(fields.positions),
-        "external_function " + function_name + " SgUseStatement rename pair");
-    rename->set_parent(stmt);
-    renames.push_back(std::move(rename));
-    stmt->get_rename_list().push_back(renames.back().get());
-  }
-  stmt->get_alignment_specifiers().swap(alignments);
-  for (SgAlignmentSpecifier *specifier : stmt->get_alignment_specifiers())
-    specifier->set_parent(stmt);
-  alignment_ownership.publish();
-  for (auto &rename : renames)
-    rename.release();
-  return owner.release();
-}
-
 SgDeclarationStatement *externalParameterScopeDeclarationFromJson(
     const JsonValue &json, const NodeMap &nodes,
     SgFunctionParameterScope *scope, const std::string &function_name) {
@@ -5174,9 +4832,6 @@ SgDeclarationStatement *externalParameterScopeDeclarationFromJson(
   if (kind == "SgVariableDeclaration") {
     return externalVariableDeclarationFromJson(json, nodes, scope,
                                                function_name);
-  }
-  if (kind == "SgUseStatement") {
-    return externalUseStatementFromJson(json, nodes, scope, function_name);
   }
   throw std::runtime_error(
       "AST JSON external_function " + function_name +
@@ -5241,9 +4896,7 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
   ASSERT_not_null(scope);
   const bool symbol_table_present = json.requiredBool("symbol_table_present");
   const JsonValue *symbol_table = nullptr;
-  bool case_insensitive = false;
   if (symbol_table_present) {
-    case_insensitive = json.requiredBool("symbol_table_case_insensitive");
     symbol_table = &json.at("symbol_table");
     if (symbol_table->kind != JsonValue::Kind::Array ||
         static_cast<int64_t>(symbol_table->array.size()) !=
@@ -5342,12 +4995,11 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
             entry_name.getString() + ": entry=" + symbol_kind +
             " symbol=" + referenced_kind);
       }
-      if (symbol_variant == V_SgAliasSymbol ||
-          symbol_variant == V_SgRenameSymbol) {
+      if (symbol_variant == V_SgAliasSymbol) {
         SgNodePtrList causes;
         const JsonValue &causal_nodes = entry.at("alias_causal_nodes");
         if (causal_nodes.kind != JsonValue::Kind::Array ||
-            (symbol_variant == V_SgAliasSymbol && causal_nodes.array.empty())) {
+            causal_nodes.array.empty()) {
           throw std::runtime_error(
               "AST JSON external_function " + function_name +
               " functionParameterScope alias_causal_nodes is not a non-empty "
@@ -5400,13 +5052,6 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
               *fields.target_binding, *symbol_table);
         if (fields.basis_id != 0)
           nodeById(nodes, fields.basis_id);
-        if (fields.kind == V_SgRenameSymbol && fields.basis_id == 0) {
-          throw std::runtime_error(
-              "AST JSON external_function " + function_name +
-              " functionParameterScope SgRenameSymbol has no collected "
-              "function declaration basis: " +
-              entry_name.getString());
-        }
         if (fields.basis_id == 0 && fields.target_binding == nullptr)
           fields.construct_external_target =
               prepareExternalSymbolFromJson(*fields.target, nodes, nullptr);
@@ -5419,8 +5064,7 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
           symbol_json->requiredNonnegativeNodeId("symbol_declaration");
       SgNode *basis = basis_id != 0 ? nodeById(nodes, basis_id) : nullptr;
       if (basis != nullptr) {
-        prepared.push_back(
-            prepareSymbolForKindAndBasis(symbol_variant, basis, *symbol_json));
+        prepared.push_back(prepareSymbolForKindAndBasis(symbol_variant, basis));
       } else {
         prepared.push_back(
             prepareExternalSymbolFromJson(*symbol_json, nodes, table));
@@ -5428,14 +5072,13 @@ void constructExternalFunctionParameterScopeSymbolsFromJson(
     }
 
     ROSE_ASSERT(prepared.size() == symbol_preferences.size());
-    validateSymbolTablePreferenceGroups(symbol_preferences, case_insensitive);
+    validateSymbolTablePreferenceGroups(symbol_preferences);
     auto order = symbolDependencyOrder(dependencies);
     std::stable_partition(order.begin(), order.end(), [&](size_t index) {
       const auto kind = symbolVariantFromJsonKind(
           symbol_table->array[index].requiredString("symbol_kind"));
-      return kind != V_SgAliasSymbol && kind != V_SgRenameSymbol;
+      return kind != V_SgAliasSymbol;
     });
-    table->setCaseInsensitive(case_insensitive);
     for (auto index : order) {
       auto &entry = symbol_preferences[index];
       SgSymbol *raw_symbol = prepared[index]();
@@ -5489,30 +5132,13 @@ decodeExternalClassDeclaration(const JsonValue &json) {
   }
 
   const auto class_type = requiredClassType(json, "external class declaration");
-  const std::string module_name = json.at("module_name").asString();
-  if (module_name.find('\0') != std::string::npos)
-    throw std::runtime_error(
-        "AST JSON external class declaration has an invalid module_name");
   const bool has_definition = json.at("has_definition").asBool();
   const bool is_first_nondefining = json.at("is_first_nondefining").asBool();
   using Factory =
       SgClassDeclaration *(*)(const SgName &, SgClassDeclaration::class_types);
   Factory factory = nullptr;
   VariantT expected_variant;
-  const bool module_record = kind == "SgModuleStatement";
-  if (kind == "SgDerivedTypeStatement") {
-    expected_variant = V_SgDerivedTypeStatement;
-    factory = +[](const SgName &n,
-                  SgClassDeclaration::class_types t) -> SgClassDeclaration * {
-      return new SgDerivedTypeStatement(n, t, nullptr, nullptr);
-    };
-  } else if (module_record) {
-    expected_variant = V_SgModuleStatement;
-    factory = +[](const SgName &n,
-                  SgClassDeclaration::class_types t) -> SgClassDeclaration * {
-      return new SgModuleStatement(n, t, nullptr, nullptr);
-    };
-  } else if (kind == "SgClassDeclaration") {
+  if (kind == "SgClassDeclaration") {
     expected_variant = V_SgClassDeclaration;
     factory = +[](const SgName &n,
                   SgClassDeclaration::class_types t) -> SgClassDeclaration * {
@@ -5523,14 +5149,6 @@ decodeExternalClassDeclaration(const JsonValue &json) {
                              "unsupported declaration kind: " +
                              kind);
   }
-  if (expected_variant == V_SgDerivedTypeStatement &&
-      class_type != SgClassDeclaration::e_struct)
-    throw std::runtime_error(
-        "AST JSON external derived type has an invalid class_type");
-  if (module_record && (class_type != SgClassDeclaration::e_fortran_module ||
-                        !has_definition || !is_first_nondefining))
-    throw std::runtime_error("AST JSON external module declaration has no "
-                             "exact canonical definition");
   if (currentDeserializationProject != nullptr) {
     SgClassDeclaration *matched = nullptr;
     bool saw_source_file = false;
@@ -5543,7 +5161,6 @@ decodeExternalClassDeclaration(const JsonValue &json) {
         if (candidate == nullptr || candidate->variantT() != expected_variant ||
             candidate->get_name().getString() != name ||
             candidate->get_class_type() != class_type ||
-            moduleNameForNode(candidate) != module_name ||
             classDeclarationHasDefinition(candidate) != has_definition ||
             classDeclarationIsFirstNondefining(candidate) !=
                 is_first_nondefining)
@@ -5561,8 +5178,8 @@ decodeExternalClassDeclaration(const JsonValue &json) {
                                source_file + ": " + kind + " " + name);
   }
   const uint64_t identity_hash = exactJsonValueHash(json);
-  return [json, name, source_file, class_type, module_name, has_definition,
-          is_first_nondefining, factory, module_record,
+  return [json, name, source_file, class_type, has_definition,
+          is_first_nondefining, factory,
           identity_hash]() -> SgClassDeclaration * {
     auto &identity_bucket =
         externalClassDeserializationIdentities[identity_hash];
@@ -5573,77 +5190,12 @@ decodeExternalClassDeclaration(const JsonValue &json) {
       if (identity.serialized_declaration.exactlyEquals(json))
         return identity.declaration;
     }
-    auto find_external_module = [&](const std::string &module_identity_name)
-        -> const ExternalClassModuleIdentity * {
-      for (const ExternalClassModuleIdentity &identity :
-           externalClassModuleIdentities) {
-        if (identity.name == module_identity_name &&
-            identity.source_file == source_file) {
-          return &identity;
-        }
-      }
-      return nullptr;
-    };
-    if (module_record) {
-      if (const ExternalClassModuleIdentity *identity =
-              find_external_module(name)) {
-        if (identity->declaration == nullptr ||
-            identity->definition == nullptr ||
-            identity->declaration->get_definition() != identity->definition ||
-            identity->definition->get_declaration() != identity->declaration) {
-          throw std::runtime_error(
-              "AST JSON external module declaration conflicts with its "
-              "canonical reconstructed module");
-        }
-        identity_bucket.push_back({json, identity->declaration});
-        return identity->declaration;
-      }
-    }
-
-    SgModuleStatement *module = nullptr;
-    SgClassDefinition *module_definition = nullptr;
-    SgGlobal *external_global = nullptr;
-    if (!module_name.empty() && !module_record) {
-      if (const ExternalClassModuleIdentity *identity =
-              find_external_module(module_name)) {
-        module = identity->declaration;
-        module_definition = identity->definition;
-      }
-      if (module == nullptr) {
-        external_global = new SgGlobal();
-        installTransformationSourcePosition(external_global);
-        module = new SgModuleStatement(SgName(module_name),
-                                       SgClassDeclaration::e_fortran_module,
-                                       nullptr, nullptr);
-        installTransformationSourcePosition(module);
-        module->set_firstNondefiningDeclaration(module);
-        module->set_definingDeclaration(module);
-        module->set_parent(external_global);
-        module->set_scope(external_global);
-        module_definition = new SgClassDefinition(module);
-        installTransformationSourcePosition(module_definition);
-        external_global->get_declarations().push_back(module);
-        constructClassTypeForDeclaration(module);
-        markAstJsonExternalModule(module, source_file);
-        externalClassModuleIdentities.push_back(
-            {module_name, source_file, module, module_definition});
-      } else if (module_definition == nullptr ||
-                 module->get_definition() != module_definition ||
-                 module_definition->get_declaration() != module) {
-        throw std::runtime_error(
-            "AST JSON external class module identity cache is malformed");
-      }
-    } else {
-      external_global = new SgGlobal();
-      installTransformationSourcePosition(external_global);
-    }
+    SgGlobal *external_global = new SgGlobal();
+    installTransformationSourcePosition(external_global);
 
     SgClassDeclaration *decl = factory(SgName(name), class_type);
     installTransformationSourcePosition(decl);
-    SgScopeStatement *declaration_scope =
-        module_definition != nullptr
-            ? static_cast<SgScopeStatement *>(module_definition)
-            : static_cast<SgScopeStatement *>(external_global);
+    SgScopeStatement *declaration_scope = external_global;
     decl->set_parent(declaration_scope);
     decl->set_scope(declaration_scope);
     markAstJsonExternalClassDeclaration(decl, source_file);
@@ -5667,34 +5219,11 @@ decodeExternalClassDeclaration(const JsonValue &json) {
       installTransformationSourcePosition(definition);
     }
 
-    if (module_definition != nullptr) {
-      module_definition->get_members().push_back(first_nondefining);
-      if (decl != first_nondefining) {
-        module_definition->get_members().push_back(decl);
-      }
-    } else {
-      if (external_global == nullptr) {
-        throw std::runtime_error(
-            "AST JSON external class has no isolated semantic scope");
-      }
-      external_global->get_declarations().push_back(first_nondefining);
-      if (decl != first_nondefining) {
-        external_global->get_declarations().push_back(decl);
-      }
+    external_global->get_declarations().push_back(first_nondefining);
+    if (decl != first_nondefining) {
+      external_global->get_declarations().push_back(decl);
     }
     constructClassTypeForDeclaration(first_nondefining);
-    if (SgModuleStatement *external_module =
-            isSgModuleStatement(first_nondefining)) {
-      SgClassDefinition *definition = external_module->get_definition();
-      if (definition == nullptr ||
-          definition->get_declaration() != external_module) {
-        throw std::runtime_error(
-            "AST JSON external module class record has no exact definition");
-      }
-      externalClassModuleIdentities.push_back(
-          {external_module->get_name().getString(), source_file,
-           external_module, definition});
-    }
 
     identity_bucket.push_back({json, decl});
 
@@ -5712,10 +5241,6 @@ namespace {
 // description has decoded successfully.
 struct FullTypeRecipe {
   std::function<SgType *()> construct;
-  bool source_syntax;
-  bool named;
-  bool function;
-  SgExpression *source_kind_selector = nullptr;
   bool top_level_qualified = false;
 
   SgType *operator()() const {
@@ -5784,30 +5309,25 @@ FullTypeRecipe decodeSemanticFunctionType(const JsonValue &, const NodeMap &);
 bool serializedTypeHasSourcePrototype(const JsonValue &json);
 
 FullTypeRecipe decodeTypeComponent(const JsonValue &json, const NodeMap &nodes,
-                                   bool source_owner,
                                    TypeRole role = TypeRole::semantic) {
-  if (!source_owner && json.requiredBool("fortran_source_syntax"))
-    throw std::runtime_error(
-        "AST JSON semantic type has a source-syntax type component");
   return decodeFullType(json, nodes,
                         "AST JSON type component requires an exact type", role);
 }
 
-std::optional<FullTypeRecipe> decodeNullableTypeComponent(const JsonValue &json,
-                                                          const NodeMap &nodes,
-                                                          bool source_owner) {
+std::optional<FullTypeRecipe>
+decodeNullableTypeComponent(const JsonValue &json, const NodeMap &nodes) {
   if (!json.requiredBool("present"))
     return std::nullopt;
-  return decodeTypeComponent(json, nodes, source_owner);
+  return decodeTypeComponent(json, nodes);
 }
 
 std::vector<FullTypeRecipe>
-decodeFunctionArguments(const FunctionTypeFields &fields, const NodeMap &nodes,
-                        bool source_owner) {
+decodeFunctionArguments(const FunctionTypeFields &fields,
+                        const NodeMap &nodes) {
   std::vector<FullTypeRecipe> result;
   result.reserve(fields.arguments.array.size());
   for (const JsonValue &argument : fields.arguments.array) {
-    auto type = decodeTypeComponent(argument.at("type"), nodes, source_owner);
+    auto type = decodeTypeComponent(argument.at("type"), nodes);
     if (fields.canonical && type.top_level_qualified)
       throw std::runtime_error(
           "AST JSON canonical callable argument has top-level qualifiers");
@@ -5853,8 +5373,7 @@ struct DecodedFunctionException {
 
 DecodedFunctionException
 decodeFunctionException(const FunctionExceptionFields &fields,
-                        const NodeMap &nodes, bool source_owner,
-                        bool canonical = false) {
+                        const NodeMap &nodes, bool canonical = false) {
   if (canonical)
     for (const JsonValue &entry : fields.types.array)
       if (serializedTypeHasSourcePrototype(entry.at("type")))
@@ -5878,8 +5397,7 @@ decodeFunctionException(const FunctionExceptionFields &fields,
       operands,
       fields.expression.requiredNonnegativeNodeId("node") != 0};
   for (const JsonValue &entry : fields.types.array) {
-    result.types.push_back(
-        decodeTypeComponent(entry.at("type"), nodes, source_owner));
+    result.types.push_back(decodeTypeComponent(entry.at("type"), nodes));
     result.packs.push_back(entry.requiredBool("is_pack_expansion"));
   }
   return result;
@@ -5940,16 +5458,6 @@ void requireExactFunctionComponents(SgType *result_type, SgType *owner,
   }
 }
 
-void publishTypeExpressions(InlineExpressionConstruction &nodes,
-                            bool source_syntax) {
-  if (source_syntax) {
-    ROSE_ASSERT(SourceTypeConstruction::current() != nullptr);
-    SourceTypeConstruction::current()->take(nodes);
-  } else {
-    nodes.publish();
-  }
-}
-
 bool serializedTypeHasSourcePrototype(const JsonValue &json) {
   const std::string kind = json.requiredString("kind");
   if (kind == "SgFunctionType" || kind == "SgMemberFunctionType")
@@ -5962,8 +5470,6 @@ bool serializedTypeHasSourcePrototype(const JsonValue &json) {
 }
 
 bool serializedTypeOwnsSourceIdentity(const JsonValue &json) {
-  if (json.requiredBool("fortran_source_syntax"))
-    return true;
   const std::string kind = json.requiredString("kind");
   return kind == "SgAutoType" ||
          ((kind == "SgPointerType" || kind == "SgReferenceType" ||
@@ -5984,37 +5490,13 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
         "AST JSON named type contains obsolete autonomous_declaration");
 
   const std::string kind = json.requiredString("kind");
-  const bool fortran_source_syntax = json.requiredBool("fortran_source_syntax");
   if (serializedTypeOwnsSourceIdentity(json) !=
       (json.find("source_type_identity") != nullptr))
     throw std::runtime_error(
         "AST JSON source type identity disagrees with source syntax");
-  const bool supports_fortran_source_syntax =
-      kind == "SgTypeBool" || kind == "SgTypeChar" || kind == "SgTypeInt" ||
-      kind == "SgTypeUnsignedInt" || kind == "SgTypeFloat" ||
-      kind == "SgTypeDouble" || kind == "SgTypeString" ||
-      kind == "SgTypeComplex" || kind == "SgTypeFortranAssumed" ||
-      kind == "SgTypeFortranUnlimitedPolymorphic" ||
-      kind == "SgTypeCrayPointer" || kind == "SgPointerType" ||
-      kind == "SgArrayType" || kind == "SgModifierType" ||
-      kind == "SgFunctionType";
-  if (fortran_source_syntax && !supports_fortran_source_syntax) {
-    throw std::runtime_error("AST JSON type " + kind +
-                             " has an invalid Fortran source-syntax identity");
-  }
   auto recipe = [&](std::function<SgType *()> construct,
-                    SgExpression *kind_selector = nullptr,
                     bool top_level_qualified = false) {
-    const bool named = kind == "SgTypedefType" || kind == "SgClassType" ||
-                       kind == "SgEnumType" || kind == "SgNonrealType";
-    const bool function =
-        kind == "SgFunctionType" || kind == "SgMemberFunctionType";
-    return FullTypeRecipe{std::move(construct),
-                          fortran_source_syntax,
-                          named,
-                          function,
-                          fortran_source_syntax ? kind_selector : nullptr,
-                          top_level_qualified};
+    return FullTypeRecipe{std::move(construct), top_level_qualified};
   };
   if (kind == "SgUnaryTransformType") {
     const int64_t operation = json.requiredInt("operation");
@@ -6023,8 +5505,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
       throw std::runtime_error(
           "AST JSON unary transform has invalid operation");
     const JsonValue &base = json.at("base");
-    const auto operand =
-        decodeTypeComponent(base, nodes, fortran_source_syntax);
+    const auto operand = decodeTypeComponent(base, nodes);
     return recipe([operand, operation] {
       auto *base = operand();
       const auto kind =
@@ -6053,40 +5534,6 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
       return SageBuilder::buildTargetBuiltinType(spelling, target);
     });
   }
-  if (kind == "SgTypeFortranAssumed") {
-    return recipe([fortran_source_syntax] {
-      auto *type = fortran_source_syntax ? new SgTypeFortranAssumed()
-                                         : SgTypeFortranAssumed::createType();
-      if (fortran_source_syntax) {
-        SourceTypeConstruction::current()->own(type);
-        type->set_fortran_source_syntax(true);
-      }
-      return type;
-    });
-  }
-  if (kind == "SgTypeFortranUnlimitedPolymorphic") {
-    return recipe([fortran_source_syntax] {
-      auto *type = fortran_source_syntax
-                       ? new SgTypeFortranUnlimitedPolymorphic()
-                       : SgTypeFortranUnlimitedPolymorphic::createType();
-      if (fortran_source_syntax) {
-        SourceTypeConstruction::current()->own(type);
-        type->set_fortran_source_syntax(true);
-      }
-      return type;
-    });
-  }
-  if (kind == "SgTypeCrayPointer") {
-    return recipe([fortran_source_syntax] {
-      auto *type = fortran_source_syntax ? new SgTypeCrayPointer()
-                                         : SgTypeCrayPointer::createType();
-      if (fortran_source_syntax) {
-        SourceTypeConstruction::current()->own(type);
-        type->set_fortran_source_syntax(true);
-      }
-      return type;
-    });
-  }
   if (kind == "SgTypeDependent") {
     return recipe([] { return SgTypeDependent::createType(); });
   }
@@ -6095,9 +5542,6 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
   }
   if (kind == "SgTypeNullptr") {
     return recipe([] { return SageBuilder::buildNullptrType(); });
-  }
-  if (kind == "SgTypeFortranBOZ") {
-    return recipe([] { return SgTypeFortranBOZ::createType(); });
   }
   if (kind == "SgTypeLabel") {
     const SgName name = json.requiredName("name");
@@ -6142,333 +5586,25 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     });
   }
   if (auto factory = primitiveTypeFactoryFromKind(kind)) {
-    if (kind == "SgTypeChar" && fortran_source_syntax) {
-      return recipe([] {
-        auto *type = new SgTypeChar();
-        SourceTypeConstruction::current()->own(type);
-        type->set_fortran_source_syntax(true);
-        return type;
-      });
-    }
-    const bool has_kind = kind == "SgTypeBool" || kind == "SgTypeInt" ||
-                          kind == "SgTypeUnsignedInt" || kind == "SgTypeFloat";
-    if (!has_kind) {
-      if (kind == "SgTypeDouble") {
-        const bool available =
-            json.requiredBool("fortran_fixed_kind_value_is_available");
-        const std::int64_t value = json.requiredInt("fortran_fixed_kind_value");
-        if ((!available && value != 0) || (available && value <= 0))
-          throw std::runtime_error(
-              "AST JSON SgTypeDouble has invalid fixed Fortran KIND metadata");
-        if (available != fortran_source_syntax)
-          throw std::runtime_error("AST JSON SgTypeDouble source-syntax and "
-                                   "fixed KIND metadata differ");
-        if (fortran_source_syntax) {
-          return recipe([value] {
-            auto *type = new SgTypeDouble();
-            SourceTypeConstruction::current()->own(type);
-            type->set_fortran_fixed_kind_value(value);
-            type->set_fortran_fixed_kind_value_is_available(true);
-            type->set_fortran_source_syntax(true);
-            return type;
-          });
-        }
-      } else if (fortran_source_syntax) {
-        throw std::runtime_error(
-            "AST JSON non-Fortran primitive type is marked as source syntax");
-      }
-      return recipe(factory);
-    }
-    const bool star = json.requiredBool("has_type_kind_star");
-    if (star && !fortran_source_syntax)
-      throw std::runtime_error(
-          "AST JSON semantic intrinsic type has source-only star KIND");
-    auto selectors = std::make_shared<InlineExpressionConstruction>();
-    SgExpression *selector =
-        expressionFromRef(json.at("type_kind"), nodes, *selectors);
-    const bool available =
-        selector != nullptr &&
-        selector->get_fortran_integer_constant_value_is_available();
-    if (available && !fortran_source_syntax)
-      throw std::runtime_error(
-          "AST JSON semantic intrinsic type owns source selector metadata");
-    if (fortran_source_syntax && selector != nullptr && !available)
-      throw std::runtime_error(
-          "AST JSON source intrinsic KIND selector has no folded value");
-    if (selector != nullptr &&
-        !SageInterface::Detail::isValidFortranKindSelector(selector))
-      throw std::runtime_error("AST JSON intrinsic KIND selector is not a "
-                               "positive integer constant");
-    enum class IntrinsicKind { Logical, Integer, UnsignedInteger, Real };
-    const IntrinsicKind intrinsic =
-        kind == "SgTypeBool"          ? IntrinsicKind::Logical
-        : kind == "SgTypeInt"         ? IntrinsicKind::Integer
-        : kind == "SgTypeUnsignedInt" ? IntrinsicKind::UnsignedInteger
-                                      : IntrinsicKind::Real;
-    return recipe(
-        [intrinsic, selector, selectors, star, fortran_source_syntax] {
-          if (fortran_source_syntax && selector != nullptr &&
-              selector->get_parent() != nullptr)
-            throw std::runtime_error(
-                "AST JSON source intrinsic KIND selector is already owned");
-          SgType *type = nullptr;
-          switch (intrinsic) {
-          case IntrinsicKind::Logical:
-            type = fortran_source_syntax ? new SgTypeBool()
-                                         : SageBuilder::buildBoolType(selector);
-            break;
-          case IntrinsicKind::Integer:
-            type = fortran_source_syntax ? new SgTypeInt()
-                                         : SageBuilder::buildIntType(selector);
-            break;
-          case IntrinsicKind::UnsignedInteger:
-            type = fortran_source_syntax
-                       ? new SgTypeUnsignedInt()
-                       : SageBuilder::buildUnsignedIntType(selector);
-            break;
-          case IntrinsicKind::Real:
-            type = fortran_source_syntax
-                       ? new SgTypeFloat()
-                       : SageBuilder::buildFloatType(selector);
-            break;
-          }
-          ROSE_ASSERT(type != nullptr);
-          if (fortran_source_syntax) {
-            selectors->own(type);
-            type->set_type_kind(selector);
-            if (selector != nullptr)
-              selector->set_parent(type);
-            type->set_hasTypeKindStar(star);
-            type->set_fortran_source_syntax(true);
-          }
-          const bool fresh = !fortran_source_syntax && selector != nullptr &&
-                             type->get_type_kind() == selector;
-          publishTypeExpressions(*selectors, fortran_source_syntax);
-          if (fresh)
-            SourceTypeConstruction::current()->own(type);
-          return type;
-        },
-        selector);
-  }
-  if (kind == "SgTypeString") {
-    const bool has_type_kind_star = json.requiredBool("has_type_kind_star");
-    const bool dynamic_result_length =
-        json.requiredBool("fortran_dynamic_result_length");
-    const JsonValue &length_json = json.at("length_expression");
-    const JsonValue &kind_json = json.at("type_kind");
-    auto selectors = std::make_shared<InlineExpressionConstruction>();
-    SgExpression *length = expressionFromRef(length_json, nodes, *selectors);
-    SgExpression *type_kind = expressionFromRef(kind_json, nodes, *selectors);
-    // A source CHARACTER declaration may omit LEN (for example
-    // CHARACTER(KIND=1)). Its separate semantic type supplies the exact length;
-    // source syntax must preserve the omission instead of inventing a selector.
-    if (length == nullptr && !fortran_source_syntax && !dynamic_result_length) {
-      throw std::runtime_error(
-          "AST JSON CHARACTER type has no exact length selector");
-    }
-    if (length != nullptr && length == type_kind) {
-      throw std::runtime_error("AST JSON CHARACTER selectors alias one node");
-    }
-    const bool length_has_source_metadata =
-        length != nullptr &&
-        length->get_fortran_integer_constant_value_is_available();
-    const bool kind_has_source_metadata =
-        type_kind != nullptr &&
-        type_kind->get_fortran_integer_constant_value_is_available();
-    if (!fortran_source_syntax &&
-        (length_has_source_metadata || kind_has_source_metadata)) {
-      throw std::runtime_error(
-          "AST JSON semantic CHARACTER type owns source selector metadata");
-    }
-    if (fortran_source_syntax && type_kind != nullptr &&
-        !kind_has_source_metadata) {
-      throw std::runtime_error(
-          "AST JSON source CHARACTER KIND selector has no folded value");
-    }
-    if (type_kind != nullptr &&
-        !SageInterface::Detail::isValidFortranKindSelector(type_kind))
-      throw std::runtime_error("AST JSON CHARACTER KIND selector is not a "
-                               "positive integer constant");
-    if (length != nullptr &&
-        !SageInterface::Detail::isValidFortranLengthSelector(length))
-      throw std::runtime_error(
-          "AST JSON CHARACTER LEN selector is not an integer or length shape");
-    if (fortran_source_syntax && length != nullptr &&
-        isSgAsteriskShapeExp(length) == nullptr &&
-        isSgColonShapeExp(length) == nullptr &&
-        ((!length_has_source_metadata &&
-          length->get_fortran_integer_constant_value() != 0) ||
-         (isSgValueExp(length) != nullptr && !length_has_source_metadata))) {
-      throw std::runtime_error(
-          "AST JSON source CHARACTER LEN selector has invalid exact-value "
-          "metadata");
-    }
-    if (dynamic_result_length && (fortran_source_syntax || length != nullptr ||
-                                  type_kind == nullptr || has_type_kind_star))
-      throw std::runtime_error("AST JSON dynamic CHARACTER result type has "
-                               "contradictory source or selector state");
-    const bool dependent_semantic_length =
-        !fortran_source_syntax && length != nullptr &&
-        isSgValueExp(length) == nullptr &&
-        isSgAsteriskShapeExp(length) == nullptr &&
-        isSgColonShapeExp(length) == nullptr;
-    if (!fortran_source_syntax && !dynamic_result_length &&
-        !dependent_semantic_length && has_type_kind_star)
-      throw std::runtime_error(
-          "AST JSON semantic CHARACTER type has a source-only star KIND");
-    return recipe(
-        [has_type_kind_star, dynamic_result_length, length, type_kind,
-         selectors, fortran_source_syntax, dependent_semantic_length] {
-          if (fortran_source_syntax &&
-              ((length != nullptr && length->get_parent() != nullptr) ||
-               (type_kind != nullptr && type_kind->get_parent() != nullptr)))
-            throw std::runtime_error(
-                "AST JSON source CHARACTER selector is already owned");
-          SgExpression *identity_selector = nullptr;
-          if (dependent_semantic_length) {
-            identity_selector = length;
-          } else if (dynamic_result_length) {
-            identity_selector = type_kind;
-          }
-          if (identity_selector != nullptr &&
-              identity_selector->get_parent() != nullptr) {
-            auto *existing = isSgTypeString(identity_selector->get_parent());
-            if (existing == nullptr ||
-                existing->get_lengthExpression() != length ||
-                existing->get_type_kind() != type_kind ||
-                existing->get_hasTypeKindStar() != has_type_kind_star ||
-                existing->get_fortran_source_syntax() ||
-                existing->get_fortran_dynamic_result_length() !=
-                    dynamic_result_length ||
-                existing->get_fortran_dynamic_length_pending() ||
-                (type_kind != nullptr && type_kind->get_parent() != existing)) {
-              throw std::runtime_error(
-                  "AST JSON CHARACTER selector conflicts with its exact owner");
-            }
-            return existing;
-          }
-          if (!fortran_source_syntax && !dynamic_result_length &&
-              !dependent_semantic_length) {
-            auto *type = SgTypeString::createType(length, type_kind);
-            const bool fresh = type->get_lengthExpression() == length;
-            selectors->publish();
-            if (fresh)
-              SourceTypeConstruction::current()->own(type);
-            return type;
-          }
-          auto *string_type = static_cast<SgTypeString *>(
-              selectors->own(new SgTypeString(length)));
-          string_type->set_type_kind(type_kind);
-          string_type->set_hasTypeKindStar(has_type_kind_star);
-          string_type->set_fortran_source_syntax(fortran_source_syntax);
-          string_type->set_fortran_dynamic_result_length(dynamic_result_length);
-          if (string_type->get_fortran_dynamic_length_pending()) {
-            throw std::runtime_error(
-                "AST JSON CHARACTER type has an unresolved semantic length");
-          }
-          if (length != nullptr)
-            length->set_parent(string_type);
-          if (type_kind != nullptr)
-            type_kind->set_parent(string_type);
-          if (dependent_semantic_length &&
-              (string_type->get_fortran_dynamic_length_pending() ||
-               string_type->get_fortran_dynamic_result_length() ||
-               string_type->get_lengthExpression() == nullptr ||
-               string_type->get_lengthExpression()->get_parent() !=
-                   string_type ||
-               (string_type->get_type_kind() != nullptr &&
-                string_type->get_type_kind()->get_parent() != string_type))) {
-            throw std::runtime_error(
-                "AST JSON failed to restore exact dependent semantic CHARACTER "
-                "type");
-          }
-          SourceTypeConstruction::current()->take(*selectors);
-          return string_type;
-        },
-        type_kind);
+    return recipe(factory);
   }
   if (kind == "SgTypeComplex") {
-    const bool fixed_kind_available =
-        json.requiredBool("fortran_fixed_kind_value_is_available");
-    const std::int64_t fixed_kind =
-        json.requiredInt("fortran_fixed_kind_value");
-    if ((!fixed_kind_available && fixed_kind != 0) ||
-        (fixed_kind_available && fixed_kind <= 0)) {
-      throw std::runtime_error(
-          "AST JSON SgTypeComplex has invalid fixed Fortran KIND metadata");
-    }
-    const bool has_type_kind_star = json.requiredBool("has_type_kind_star");
-    if ((fixed_kind_available || has_type_kind_star) &&
-        !fortran_source_syntax) {
-      throw std::runtime_error(
-          "AST JSON semantic COMPLEX type has source-only KIND metadata");
-    }
-    const JsonValue &base_json = json.at("base");
-    if (fortran_source_syntax &&
-        (!base_json.requiredBool("fortran_source_syntax") ||
-         (base_json.requiredString("kind") != "SgTypeFloat" &&
-          base_json.requiredString("kind") != "SgTypeDouble")))
-      throw std::runtime_error(
-          "AST JSON source COMPLEX requires a source REAL component");
-    const auto base =
-        decodeTypeComponent(base_json, nodes, fortran_source_syntax);
-    SgExpression *selector = base.source_kind_selector;
-    const bool source_selector =
-        selector != nullptr &&
-        selector->get_fortran_integer_constant_value_is_available();
-    if ((source_selector || fixed_kind_available) && !fortran_source_syntax)
-      throw std::runtime_error(
-          "AST JSON semantic COMPLEX type owns source syntax metadata");
-    if (fortran_source_syntax && selector != nullptr && !source_selector)
-      throw std::runtime_error(
-          "AST JSON source COMPLEX KIND selector has no folded value");
-    if (fortran_source_syntax && fixed_kind_available &&
-        (base_json.requiredString("kind") != "SgTypeDouble" ||
-         !base_json.requiredBool("fortran_fixed_kind_value_is_available") ||
-         base_json.requiredInt("fortran_fixed_kind_value") != fixed_kind))
-      throw std::runtime_error("AST JSON fixed source COMPLEX type has a "
-                               "contradictory component KIND");
-    return recipe([base, selector, fortran_source_syntax, has_type_kind_star,
-                   fixed_kind_available, fixed_kind] {
+    const auto base = decodeTypeComponent(json.at("base"), nodes);
+    return recipe([base] {
       SgType *component = base();
-      // Source selectors retain lexical identity. Semantic factories consume
-      // the decoded selector and may return an existing canonical component.
-      if (fortran_source_syntax)
-        ROSE_ASSERT(component->get_type_kind() == selector);
-      SgExpression *component_selector = component->get_type_kind();
-      if (component_selector != nullptr &&
-          component_selector->get_parent() != component)
-        throw std::runtime_error(
-            "AST JSON COMPLEX component does not solely own its KIND selector");
       const bool fresh =
-          fortran_source_syntax ||
           SgTypeComplex::findCanonicalSemanticType(component) == nullptr;
-      SgTypeComplex *complex_type = fortran_source_syntax
-                                        ? new SgTypeComplex(component)
-                                        : SgTypeComplex::createType(component);
+      SgTypeComplex *complex_type = SgTypeComplex::createType(component);
       if (fresh)
         SourceTypeConstruction::current()->own(complex_type);
-      if (fortran_source_syntax) {
-        complex_type->set_hasTypeKindStar(has_type_kind_star);
-        complex_type->set_fortran_fixed_kind_value(fixed_kind);
-        complex_type->set_fortran_fixed_kind_value_is_available(
-            fixed_kind_available);
-        complex_type->set_fortran_source_syntax(true);
-      }
       return complex_type;
     });
   }
   if (kind == "SgPointerType") {
-    const auto base = decodeTypeComponent(json.at("base"), nodes,
-                                          fortran_source_syntax, role);
-    if (fortran_source_syntax && !base.source_syntax && !base.named &&
-        !base.function)
-      throw std::runtime_error(
-          "AST JSON source pointer has a semantic base type");
-    return recipe([base, fortran_source_syntax, role]() -> SgType * {
+    const auto base = decodeTypeComponent(json.at("base"), nodes, role);
+    return recipe([base, role]() -> SgType * {
       SgType *type = base();
-      if (role == TypeRole::semantic && !fortran_source_syntax &&
-          !type->has_source_prototype()) {
+      if (role == TypeRole::semantic && !type->has_source_prototype()) {
         const bool fresh = type->get_ptr_to() == nullptr;
         auto *pointer = buildCachedJsonPointerType(type);
         if (fresh)
@@ -6477,7 +5613,6 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
       }
       auto *pointer = new SgPointerType(type);
       SourceTypeConstruction::current()->own(pointer);
-      pointer->set_fortran_source_syntax(fortran_source_syntax);
       return pointer;
     });
   }
@@ -6485,10 +5620,8 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     const auto fields = pointerMemberSourceFieldsFromJson(json);
     const uint64_t identity =
         requiredPointerMemberTypeSerializationIdentity(json);
-    const auto base = decodeTypeComponent(json.at("base"), nodes,
-                                          fortran_source_syntax, role);
-    const auto owner = decodeTypeComponent(json.at("class_type"), nodes,
-                                           fortran_source_syntax);
+    const auto base = decodeTypeComponent(json.at("base"), nodes, role);
+    const auto owner = decodeTypeComponent(json.at("class_type"), nodes);
     return recipe([base, owner, fields, json, identity] {
       if (auto *existing =
               restoredPointerMemberTypeIdentity(json, identity, fields))
@@ -6500,8 +5633,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     });
   }
   if (kind == "SgReferenceType" || kind == "SgRvalueReferenceType") {
-    const auto base = decodeTypeComponent(json.at("base"), nodes,
-                                          fortran_source_syntax, role);
+    const auto base = decodeTypeComponent(json.at("base"), nodes, role);
     const bool rvalue = kind == "SgRvalueReferenceType";
     return recipe([base, rvalue, role] {
       SgType *type = base();
@@ -6515,88 +5647,47 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     });
   }
   if (kind == "SgArrayType") {
-    const int64_t rank = json.requiredInt("rank");
     const int64_t number_of_elements = json.requiredInt("number_of_elements");
-    if (rank < std::numeric_limits<int>::min() ||
-        rank > std::numeric_limits<int>::max() ||
-        number_of_elements < std::numeric_limits<int>::min() ||
+    if (number_of_elements < std::numeric_limits<int>::min() ||
         number_of_elements > std::numeric_limits<int>::max()) {
-      throw std::runtime_error(
-          "AST JSON array rank or element count is out of range");
+      throw std::runtime_error("AST JSON array element count is out of range");
     }
-    const bool is_coarray = json.requiredBool("is_coarray");
     const bool variable_length = json.requiredBool("is_variable_length_array");
     const JsonValue &base_json = json.at("base");
     const JsonValue &index_json = json.at("index");
-    const JsonValue &dimensions_json = json.at("dim_info");
-    const bool has_dimensions = dimensions_json.requiredBool("present");
     const int64_t index_id = index_json.requiredInt("node");
     if (index_id < 0)
       throw std::runtime_error(
           "AST JSON expression reference has a negative node ID");
-    const bool has_index =
-        index_id != 0 || index_json.find("owned_kind") != nullptr;
-    if (has_dimensions &&
-        dimensions_json.at("expressions").kind != JsonValue::Kind::Array)
-      throw std::runtime_error("AST JSON expression list is not an array");
-    if (rank < 0 ||
-        (has_dimensions && (has_index || rank == 0 ||
-                            dimensions_json.at("expressions").array.size() !=
-                                static_cast<uint64_t>(rank))) ||
-        (!has_dimensions && rank != 0))
-      throw std::runtime_error(
-          "AST JSON array has inconsistent index, dimensions or rank");
     auto shape = std::make_shared<InlineExpressionConstruction>();
     SgExpression *index = expressionFromRef(index_json, nodes, *shape);
-    SgExprListExp *dimensions =
-        exprListExpFromTypeJson(dimensions_json, nodes, *shape);
-    const auto base =
-        decodeTypeComponent(base_json, nodes, fortran_source_syntax, role);
-    if (fortran_source_syntax && !base.source_syntax && !base.named) {
-      throw std::runtime_error(
-          "AST JSON source array has a semantic base type");
-    }
-    return recipe([base, shape, index, dimensions, rank, number_of_elements,
-                   is_coarray, variable_length, fortran_source_syntax] {
+    const auto base = decodeTypeComponent(base_json, nodes, role);
+    return recipe([base, shape, index, number_of_elements, variable_length] {
       auto *array = static_cast<SgArrayType *>(
           shape->own(new SgArrayType(base(), index)));
       ROSE_ASSERT(array->get_index() == index);
       if (index != nullptr) {
         index->set_parent(array);
       }
-      array->set_dim_info(dimensions);
-      if (dimensions != nullptr) {
-        dimensions->set_parent(array);
-      }
-      array->set_rank(static_cast<int>(rank));
       array->set_number_of_elements(static_cast<int>(number_of_elements));
-      array->set_isCoArray(is_coarray);
       array->set_is_variable_length_array(variable_length);
-      array->set_fortran_source_syntax(fortran_source_syntax);
-      if (!fortran_source_syntax &&
-          SemanticArrayConstruction::current() != nullptr)
+      if (SemanticArrayConstruction::current() != nullptr)
         SemanticArrayConstruction::current()->take(array, shape);
       else
-        publishTypeExpressions(*shape, fortran_source_syntax);
+        shape->publish();
       return array;
     });
   }
   if (kind == "SgModifierType") {
     const auto modifier = typeModifierFieldsFromJson(json, kind, "type");
-    const auto base = decodeTypeComponent(json.at("base"), nodes,
-                                          fortran_source_syntax, role);
-    if (fortran_source_syntax && !base.source_syntax && !base.named)
-      throw std::runtime_error(
-          "AST JSON source modifier has a semantic base type");
+    const auto base = decodeTypeComponent(json.at("base"), nodes, role);
     return recipe(
-        [base, modifier, fortran_source_syntax, role] {
+        [base, modifier, role] {
           auto candidate = std::make_unique<SgModifierType>(base());
           modifier.initialize(candidate->get_typeModifier());
-          candidate->set_fortran_source_syntax(fortran_source_syntax);
           auto *input = candidate.get();
           auto *result =
-              role == TypeRole::cxx_source || fortran_source_syntax ||
-                      input->has_source_prototype()
+              role == TypeRole::cxx_source || input->has_source_prototype()
                   ? input
                   : SgModifierType::insertModifierTypeIntoTypeTable(input);
           candidate.release();
@@ -6604,7 +5695,6 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
             SourceTypeConstruction::current()->own(result);
           return result;
         },
-        nullptr,
         base.top_level_qualified || modifier.bits[SgTypeModifier::e_restrict] ||
             modifier.const_volatile == SgConstVolatileModifier::e_const ||
             modifier.const_volatile == SgConstVolatileModifier::e_volatile ||
@@ -6627,7 +5717,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     if (SageInterface::containsUnknownType(type))
       throw std::runtime_error(
           "AST JSON SgTypedefType has an unresolved declaration base type");
-    return recipe([type] { return type; }, nullptr,
+    return recipe([type] { return type; },
                   SageInterface::isConstType(type) ||
                       SageInterface::isVolatileType(type) ||
                       SageInterface::isRestrictType(type));
@@ -6697,8 +5787,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
   if (kind == "SgDeclType") {
     const bool gnu = json.requiredBool("is_gnu_decltype");
     const JsonValue &base_json = json.at("base_type");
-    const auto base =
-        decodeTypeComponent(base_json, nodes, fortran_source_syntax);
+    const auto base = decodeTypeComponent(base_json, nodes);
     auto operands = std::make_shared<InlineExpressionConstruction>();
     SgExpression *expression = nullptr;
     if (const auto *value = json.find("base_expression"))
@@ -6726,7 +5815,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
       throw std::runtime_error(
           "AST JSON SgTypeOfType requires exactly one typed operand");
     if (base_json != nullptr) {
-      const auto base = decodeTypeComponent(*base_json, nodes, false);
+      const auto base = decodeTypeComponent(*base_json, nodes);
       return recipe([base] {
         return SourceTypeConstruction::current()->own(
             SageBuilder::buildTypeOfType(nullptr, base()));
@@ -6847,20 +5936,12 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
              fields.arguments.array.size() - (fields.has_ellipses ? 1 : 0)))
       throw std::runtime_error(
           "AST JSON source function type has no constructed prototype owner");
-    const auto return_type =
-        decodeTypeComponent(fields.return_type, nodes, fortran_source_syntax);
-    if (fortran_source_syntax && !return_type.source_syntax &&
-        !return_type.named)
-      throw std::runtime_error(
-          "AST JSON source function type has a semantic return type");
+    const auto return_type = decodeTypeComponent(fields.return_type, nodes);
     const auto class_type =
-        member ? decodeNullableTypeComponent(*fields.class_type, nodes,
-                                             fortran_source_syntax)
+        member ? decodeNullableTypeComponent(*fields.class_type, nodes)
                : std::nullopt;
-    const auto arguments =
-        decodeFunctionArguments(fields, nodes, fortran_source_syntax);
-    const auto exception =
-        decodeFunctionException(fields.exception, nodes, fortran_source_syntax);
+    const auto arguments = decodeFunctionArguments(fields, nodes);
+    const auto exception = decodeFunctionException(fields.exception, nodes);
     const std::optional<FullTypeRecipe> semantic_signature =
         fields.semantic_signature.requiredBool("present")
             ? std::optional<FullTypeRecipe>(
@@ -6871,8 +5952,7 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
                    ellipsis = fields.has_ellipses, specifier = fields.specifier,
                    hasPrototype = fields.has_prototype,
                    positions = fields.positions,
-                   trailing_return = fields.trailing_return,
-                   fortran_source_syntax]() -> SgType * {
+                   trailing_return = fields.trailing_return]() -> SgType * {
       const uint64_t hash = exactJsonValueHash(json);
       if (prototype != nullptr) {
         if (!functionTypeDeserializationIdentityActive)
@@ -6913,7 +5993,6 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
                                 specifier, exception, semantic, hasPrototype);
       if (prototype == nullptr)
         parameter_list.release();
-      function->set_fortran_source_syntax(fortran_source_syntax);
       function->set_source_trailing_return(trailing_return);
       auto *type = function.release();
       operands.own(type);
@@ -6936,20 +6015,15 @@ FullTypeRecipe decodeSemanticFunctionType(const JsonValue &json,
         "identity transaction");
   const bool member =
       semanticFunctionTypeKindFromJson(json) == V_SgMemberFunctionType;
-  if (json.requiredBool("fortran_source_syntax"))
-    return decodeFullType(json, nodes);
-
   const FunctionTypeFields fields = functionTypeFieldsFromJson(json, member);
   if (!fields.canonical)
     return decodeFullTypeUncached(json, nodes);
-  const auto return_type =
-      decodeTypeComponent(fields.return_type, nodes, false);
-  const auto arguments = decodeFunctionArguments(fields, nodes, false);
+  const auto return_type = decodeTypeComponent(fields.return_type, nodes);
+  const auto arguments = decodeFunctionArguments(fields, nodes);
   const auto class_type =
-      member ? decodeNullableTypeComponent(*fields.class_type, nodes, false)
+      member ? decodeNullableTypeComponent(*fields.class_type, nodes)
              : std::nullopt;
-  const auto exception =
-      decodeFunctionException(fields.exception, nodes, false, true);
+  const auto exception = decodeFunctionException(fields.exception, nodes, true);
   const uint64_t hash = exactJsonValueHash(json);
   return {
       [return_type, arguments, class_type, member, json, hash, exception,
@@ -6988,14 +6062,10 @@ FullTypeRecipe decodeSemanticFunctionType(const JsonValue &json,
         } else {
           exception.operands->publish();
         }
-        if (type->get_fortran_source_syntax())
-          throw std::runtime_error(
-              "AST JSON semantic function type did not reconstruct an exact "
-              "semantic function type");
         bucket.push_back({json, type});
         return static_cast<SgType *>(type);
       },
-      false, false, true};
+      false};
 }
 
 FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
@@ -7004,7 +6074,6 @@ FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
     throw std::runtime_error("AST JSON type record is not an object");
   if (!json.requiredBool("present"))
     throw std::runtime_error("AST JSON required type record is absent");
-  const bool source = json.requiredBool("fortran_source_syntax");
   const std::string kind = json.requiredString("kind");
   if (kind == "SgTypeUnknown" || kind == "SgTypeDefault")
     throw std::runtime_error(exact_type_error);
@@ -7022,16 +6091,11 @@ FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
     if (published != sourceTypeDeserializationIdentities.end()) {
       SgType *type = published->second.type;
       if (!typeOwnsSourceJsonIdentity(type) ||
-          type->get_fortran_source_syntax() != source ||
           preservedSourceTypeJsonIdentity(type) != identity ||
           !published->second.serialized_type.exactlyEquals(json))
         throw std::runtime_error(
             "AST JSON repeated source type identity is contradictory");
       return {[type] { return type; },
-              source,
-              false,
-              isSgFunctionType(type) != nullptr,
-              type->get_type_kind(),
               SageInterface::isConstType(type) ||
                   SageInterface::isVolatileType(type) ||
                   SageInterface::isRestrictType(type)};
@@ -7107,7 +6171,7 @@ FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
               bucket.push_back({json, type});
               return static_cast<SgType *>(type);
             },
-            false, false, false};
+            false};
   }
   if (array != (identity_json != nullptr))
     throw std::runtime_error(
@@ -7142,7 +6206,7 @@ FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
           return static_cast<SgType *>(found->second.type);
         }
         auto *type = isSgArrayType(decoded());
-        if (type == nullptr || type->get_fortran_source_syntax())
+        if (type == nullptr)
           throw std::runtime_error("AST JSON semantic array identity "
                                    "reconstructed a non-semantic array");
         attachSemanticArrayJsonIdentity(type, identity);
@@ -7154,7 +6218,7 @@ FullTypeRecipe decodeFullType(const JsonValue &json, const NodeMap &nodes,
               "AST JSON semantic array identity insertion failed");
         return static_cast<SgType *>(type);
       },
-      false, false, false};
+      false};
 }
 std::function<SgType *()> decodeExactType(const JsonValue &json,
                                           const NodeMap &nodes,
@@ -7217,30 +6281,7 @@ ExternalInitializedNameFields externalInitializedNameFieldsFromJson(
           decodeExactType(json.at("type"), nodes,
                           "AST JSON type requires an exact type"),
           optional_type("auto_decltype"),
-          optional_type("fortran_source_type"),
-          optional_type("cxx_source_type", TypeRole::cxx_source),
-          exactBoundSymbolFromJson(
-              json.at("fortran_source_derived_type_symbol"), nodes)};
-}
-
-SgFortranImplicitRange *
-constructFortranImplicitRange(char first, std::optional<char> last,
-                              SgFortranImplicitRange::type_spec_enum type_spec,
-                              const JsonValue &properties,
-                              const NodeMap &nodes) {
-  FullTypeDeserializationIdentityGuard identity_guard;
-  SourceTypeConstruction construction;
-  SgType *type = typeFromJson(properties.at("type"), nodes);
-  SgSymbol *symbol = exactBoundSymbolFromJson(
-      properties.at("source_derived_type_symbol"), nodes);
-  if (!SgFortranImplicitRange::is_valid_range(first, last, type, type_spec,
-                                              symbol))
-    throw std::runtime_error(
-        "AST JSON implicit range has invalid type or symbol");
-  auto range = std::make_unique<SgFortranImplicitRange>(first, last, type,
-                                                        type_spec, symbol);
-  construction.publish(type);
-  return range.release();
+          optional_type("cxx_source_type", TypeRole::cxx_source)};
 }
 
 VariantT semanticFunctionTypeKindFromJson(const JsonValue &json) {
@@ -7277,9 +6318,7 @@ SgFunctionType *nullableFunctionSyntaxTypeFromJson(const JsonValue &json,
         "AST JSON function syntax has a non-function type");
   SourceTypeConstruction construction;
   return isSgFunctionType(
-      construction.publish((json.requiredBool("fortran_source_syntax")
-                                ? decodeFullType(json, nodes)
-                                : decodeFullTypeUncached(json, nodes))()));
+      construction.publish(decodeFullTypeUncached(json, nodes)()));
 }
 
 SgFunctionType *
@@ -7291,7 +6330,7 @@ nullableDeclaredExceptionSignatureFromJson(const JsonValue &json,
       semanticFunctionTypeKindFromJson(json) == V_SgMemberFunctionType;
   const auto fields = functionTypeFieldsFromJson(json, member);
   if (fields.canonical || fields.source_argument_list != 0 ||
-      fields.trailing_return || json.requiredBool("fortran_source_syntax") ||
+      fields.trailing_return ||
       fields.exception.kind == SgFunctionType::e_exception_none)
     throw std::runtime_error("AST JSON declaration exception signature has "
                              "invalid ownership or kind");
@@ -7339,18 +6378,13 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
   const auto standard = requiredEnum<SgFile::standard_enum>(
       p, "standard", "SgSourceFile",
       {SgFile::e_default_standard, SgFile::e_c89_standard,
-       SgFile::e_c90_standard,     SgFile::e_c99_standard,
-       SgFile::e_c11_standard,     SgFile::e_c17_standard,
-       SgFile::e_c23_standard,     SgFile::e_c2y_standard,
-       SgFile::e_cxx98_standard,   SgFile::e_cxx03_standard,
-       SgFile::e_cxx11_standard,   SgFile::e_cxx14_standard,
-       SgFile::e_cxx17_standard,   SgFile::e_cxx20_standard,
-       SgFile::e_cxx23_standard,   SgFile::e_cxx26_standard,
-       SgFile::e_f77_standard,     SgFile::e_f90_standard,
-       SgFile::e_f95_standard,     SgFile::e_f03_standard,
-       SgFile::e_f08_standard,     SgFile::e_f18_standard});
+       SgFile::e_c90_standard, SgFile::e_c99_standard, SgFile::e_c11_standard,
+       SgFile::e_c17_standard, SgFile::e_c23_standard, SgFile::e_c2y_standard,
+       SgFile::e_cxx98_standard, SgFile::e_cxx03_standard,
+       SgFile::e_cxx11_standard, SgFile::e_cxx14_standard,
+       SgFile::e_cxx17_standard, SgFile::e_cxx20_standard,
+       SgFile::e_cxx23_standard, SgFile::e_cxx26_standard});
   const bool gnu_standard = p.requiredBool("gnu_standard");
-  auto fortran_source_context = fortranSourceContextFromJson(p);
   const auto target_abi = targetAbiFromJson(p.at("target_abi"));
   const auto flags = validateConstructionFlags(record);
   auto ownershipPaths = [&](const char *field) {
@@ -7416,7 +6450,6 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
       ownership.make<SgSourceFile>(args, project, owner, filename, origin);
   installSourcePositions(file, std::move(positions), record.kind);
   file->set_target_abi(target_abi);
-  file->set_fortran_source_context(fortran_source_context);
   file->set_target_size_type(target_size_type);
   file->set_standard(standard);
   if (gnu_standard)
@@ -7431,37 +6464,16 @@ SgSourceFile *createSourceFileFromRecord(const NodeRecord &record,
   file->set_skip_unparse(p.requiredBool("skip_unparse"));
   file->set_C_only(p.requiredBool("C_only"));
   file->set_Cxx_only(p.requiredBool("Cxx_only"));
-  file->set_Fortran_only(p.requiredBool("Fortran_only"));
-  file->set_CoArrayFortran_only(p.requiredBool("CoArrayFortran_only"));
   file->set_Cuda_only(p.requiredBool("Cuda_only"));
   file->set_OpenCL_only(p.requiredBool("OpenCL_only"));
-  file->set_requires_C_preprocessor(p.requiredBool("requires_C_preprocessor"));
   file->set_processedToIncludeCppDirectivesAndComments(
       p.requiredBool("processedToIncludeCppDirectivesAndComments"));
-  file->set_inputFormat(fileOutputFormatFromJson(p, "input_format"));
-  file->set_outputFormat(fileOutputFormatFromJson(p, "output_format"));
-  file->set_backendCompileFormat(
-      fileOutputFormatFromJson(p, "backend_compile_format"));
   file->set_inputLanguage(fileLanguageFromJson(p, "input_language"));
   file->set_outputLanguage(fileLanguageFromJson(p, "output_language"));
   file->set_strict_language_handling(
       p.requiredBool("strict_language_handling"));
   file->set_sourceFileUsesCppFileExtension(
       p.requiredBool("source_uses_cpp_extension"));
-  file->set_sourceFileUsesFortranFileExtension(
-      p.requiredBool("source_uses_fortran_extension"));
-  file->set_sourceFileUsesFortran77FileExtension(
-      p.requiredBool("source_uses_fortran77_extension"));
-  file->set_sourceFileUsesFortran90FileExtension(
-      p.requiredBool("source_uses_fortran90_extension"));
-  file->set_sourceFileUsesFortran95FileExtension(
-      p.requiredBool("source_uses_fortran95_extension"));
-  file->set_sourceFileUsesFortran2003FileExtension(
-      p.requiredBool("source_uses_fortran2003_extension"));
-  file->set_sourceFileUsesFortran2008FileExtension(
-      p.requiredBool("source_uses_fortran2008_extension"));
-  file->set_sourceFileUsesCoArrayFortranFileExtension(
-      p.requiredBool("source_uses_coarray_fortran_extension"));
   file->set_openmp(p.requiredBool("openmp"));
   file->set_openmp_parse_only(p.requiredBool("openmp_parse_only"));
   file->set_openmp_ast_only(p.requiredBool("openmp_ast_only"));
@@ -7483,16 +6495,8 @@ SgFile::languageOption_enum fileLanguageFromJson(const JsonValue &properties,
                                                  const std::string &key) {
   return requiredEnum<SgFile::languageOption_enum>(
       properties, key, "SgSourceFile",
-      {SgFile::e_default_language, SgFile::e_C_language, SgFile::e_Cxx_language,
-       SgFile::e_Fortran_language});
-}
-
-SgFile::outputFormatOption_enum
-fileOutputFormatFromJson(const JsonValue &properties, const std::string &key) {
-  return requiredEnum<SgFile::outputFormatOption_enum>(
-      properties, key, "SgSourceFile",
-      {SgFile::e_unknown_output_format, SgFile::e_fixed_form_output_format,
-       SgFile::e_free_form_output_format});
+      {SgFile::e_default_language, SgFile::e_C_language,
+       SgFile::e_Cxx_language});
 }
 
 } // namespace AstJson

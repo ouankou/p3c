@@ -17,8 +17,6 @@ int main(int argc, char **argv) {
         SgStringVal::code_units_from_bytes("rex_unevaluated_message"));
     unevaluatedString->set_cxx_unevaluated(true);
     SgExpression *syntaxExpressions[] = {
-        new SgFortranCommonBlockRefExp(
-            SgName("rex_common"), static_cast<SgCommonBlockObject *>(nullptr)),
         new SgOmpNameExpression("rex_name_property"),
         new SgOmpSourceExpression("nested(7)"),
         new SgOmpInductionItem(SgOmpClause::e_omp_induction_item_expression, "",

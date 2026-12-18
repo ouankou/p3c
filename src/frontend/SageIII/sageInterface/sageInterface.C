@@ -30,8 +30,6 @@
 
 #include "RoseAst.h"
 
-#include "FortranIntegerSelector.h"
-#include "FortranSourceContext.h"
 #include "IncludeDirective.h"
 #include "Preprocess.hh"
 #include "integerWidth.h"
@@ -1030,11 +1028,6 @@ SageInterface::get_name(const SgC_PreprocessorDirectiveStatement *directive) {
     break;
   }
 
-  case V_SgFortranIncludeLine: {
-    name = directive->class_name();
-    break;
-  }
-
   default:
     // name = "default name (default case reached: not handled)";
     printf("Warning: default case reached in SageInterface::get_name ( const "
@@ -1082,7 +1075,6 @@ string SageInterface::get_name(const SgDeclarationStatement *declaration) {
     break;
 
   case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement:
     name = isSgClassDeclaration(declaration)->get_name().str();
     break;
 
@@ -1097,8 +1089,6 @@ string SageInterface::get_name(const SgDeclarationStatement *declaration) {
     break;
 
   case V_SgFunctionDeclaration:
-  case V_SgProgramHeaderStatement:
-  case V_SgProcedureHeaderStatement:
   case V_SgMemberFunctionDeclaration:
   case V_SgTemplateInstantiationFunctionDecl:
   case V_SgTemplateInstantiationMemberFunctionDecl:
@@ -1237,151 +1227,13 @@ string SageInterface::get_name(const SgDeclarationStatement *declaration) {
     break;
   }
 
-  case V_SgImplicitStatement: {
-    name = "_fortran_implicit_";
-    const SgImplicitStatement *implicitStatement =
-        isSgImplicitStatement(declaration);
-    ROSE_ASSERT(implicitStatement != NULL);
-    ROSE_ASSERT(implicitStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgImplicitStatement *>(implicitStatement));
-    break;
-  }
-
-  case V_SgNamelistStatement: {
-    name = "_fortran_namelist_";
-    const SgNamelistStatement *namelistStatement =
-        isSgNamelistStatement(declaration);
-    ROSE_ASSERT(namelistStatement != NULL);
-    ROSE_ASSERT(namelistStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgNamelistStatement *>(namelistStatement));
-    break;
-  }
-
-  case V_SgEquivalenceStatement: {
-    name = "_fortran_equivalence_";
-    const SgEquivalenceStatement *equivalenceStatement =
-        isSgEquivalenceStatement(declaration);
-    ROSE_ASSERT(equivalenceStatement != NULL);
-    ROSE_ASSERT(equivalenceStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgEquivalenceStatement *>(equivalenceStatement));
-    break;
-  }
-
-  case V_SgCommonBlock: {
-    name = "_fortran_common_block_";
-    const SgCommonBlock *commonBlockStatement = isSgCommonBlock(declaration);
-    ROSE_ASSERT(commonBlockStatement != NULL);
-    ROSE_ASSERT(commonBlockStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgCommonBlock *>(commonBlockStatement));
-    break;
-  }
-
   case V_SgImportStatement: {
-    name = "_fortran_import_stmt_";
+    name = "_import_stmt_";
     const SgImportStatement *importStatement = isSgImportStatement(declaration);
     ROSE_ASSERT(importStatement != NULL);
     ROSE_ASSERT(importStatement->get_parent() != NULL);
     name += StringUtility::numberToString(
         const_cast<SgImportStatement *>(importStatement));
-    break;
-  }
-
-  case V_SgFormatStatement: {
-    name = "_fortran_format_stmt_";
-    const SgFormatStatement *formatStatement = isSgFormatStatement(declaration);
-    ROSE_ASSERT(formatStatement != NULL);
-    ROSE_ASSERT(formatStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgFormatStatement *>(formatStatement));
-    break;
-  }
-
-  case V_SgModuleStatement: {
-    name = "_fortran_module_stmt_";
-    const SgModuleStatement *moduleStatement = isSgModuleStatement(declaration);
-    ROSE_ASSERT(moduleStatement != NULL);
-    ROSE_ASSERT(moduleStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgModuleStatement *>(moduleStatement));
-    break;
-  }
-
-  case V_SgUseStatement: {
-    name = "_fortran_use_stmt_";
-    const SgUseStatement *useStatement = isSgUseStatement(declaration);
-    ROSE_ASSERT(useStatement != NULL);
-    ROSE_ASSERT(useStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgUseStatement *>(useStatement));
-    break;
-  }
-
-  case V_SgContainsStatement: {
-    name = "_fortran_contains_stmt_";
-    const SgContainsStatement *containsStatement =
-        isSgContainsStatement(declaration);
-    ROSE_ASSERT(containsStatement != NULL);
-    ROSE_ASSERT(containsStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgContainsStatement *>(containsStatement));
-    break;
-  }
-
-  case V_SgEntryStatement: {
-    name = "_fortran_entry_stmt_";
-    const SgEntryStatement *entryStatement = isSgEntryStatement(declaration);
-    ROSE_ASSERT(entryStatement != NULL);
-    ROSE_ASSERT(entryStatement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgEntryStatement *>(entryStatement));
-    break;
-  }
-
-  case V_SgStatementFunctionStatement: {
-    const SgStatementFunctionStatement *stmt =
-        isSgStatementFunctionStatement(declaration);
-    ROSE_ASSERT(stmt != NULL);
-    if (SgFunctionDeclaration *function = stmt->get_function()) {
-      name = function->get_name().str();
-    } else {
-      name = "_fortran_statement_function_";
-      name += StringUtility::numberToString(stmt);
-    }
-    break;
-  }
-
-  case V_SgAttributeSpecificationStatement: {
-    name = "_fortran_attribute_specification_stmt_";
-    const SgAttributeSpecificationStatement *statement =
-        isSgAttributeSpecificationStatement(declaration);
-    ROSE_ASSERT(statement != NULL);
-    ROSE_ASSERT(statement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgAttributeSpecificationStatement *>(statement));
-    break;
-  }
-
-  case V_SgInterfaceStatement: {
-    name = "_fortran_interface_stmt_";
-    const SgInterfaceStatement *statement = isSgInterfaceStatement(declaration);
-    ROSE_ASSERT(statement != NULL);
-    ROSE_ASSERT(statement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgInterfaceStatement *>(statement));
-    break;
-  }
-
-  case V_SgFortranIncludeLine: {
-    name = "_fortran_include_line_stmt_";
-    const SgFortranIncludeLine *statement = isSgFortranIncludeLine(declaration);
-    ROSE_ASSERT(statement != NULL);
-    ROSE_ASSERT(statement->get_parent() != NULL);
-    name += StringUtility::numberToString(
-        const_cast<SgFortranIncludeLine *>(statement));
     break;
   }
 
@@ -1496,7 +1348,6 @@ string SageInterface::get_name(const SgScopeStatement *scope) {
     break;
 
   case V_SgDeclarationScope:
-  case V_SgAssociateStatement:
   case V_SgFunctionParameterScope:
   case V_SgBasicBlock:
   case V_SgCatchOptionStmt:
@@ -1506,8 +1357,6 @@ string SageInterface::get_name(const SgScopeStatement *scope) {
   case V_SgIfStmt:
   case V_SgSwitchStatement:
   case V_SgWhileStmt:
-  case V_SgFortranDo:
-  case V_SgForAllStatement:
   case V_SgRangeBasedForStatement:
     name = StringUtility::numberToString(const_cast<SgScopeStatement *>(scope));
     break;
@@ -1648,63 +1497,6 @@ string SageInterface::get_name(const SgSupport *node) {
     const SgTypeModifier *typeModifier = isSgTypeModifier(node);
     ROSE_ASSERT(typeModifier != NULL);
     name = "_type_modifier_" + typeModifier->displayString();
-    break;
-  }
-
-  case V_SgNameGroup: {
-    const SgNameGroup *nameGroup = isSgNameGroup(node);
-    ROSE_ASSERT(nameGroup != NULL);
-    name = "_name_group_" + nameGroup->get_group_name();
-    break;
-  }
-
-  case V_SgDataStatementGroup: {
-    const SgDataStatementGroup *dataGroup = isSgDataStatementGroup(node);
-    ROSE_ASSERT(dataGroup != NULL);
-    name = "_data_statement_group_";
-    break;
-  }
-
-  case V_SgDataStatementObject: {
-    const SgDataStatementObject *dataObject = isSgDataStatementObject(node);
-    ROSE_ASSERT(dataObject != NULL);
-    name = "_data_statement_object_";
-    break;
-  }
-
-  case V_SgDataStatementValue: {
-    const SgDataStatementValue *dataValue = isSgDataStatementValue(node);
-    ROSE_ASSERT(dataValue != NULL);
-    name = "_data_statement_value_";
-    break;
-  }
-
-  case V_SgCommonBlockObject: {
-    const SgCommonBlockObject *commonBlockObject = isSgCommonBlockObject(node);
-    ROSE_ASSERT(commonBlockObject != NULL);
-    name = "_common_block_object_" + commonBlockObject->get_block_name();
-    break;
-  }
-
-  case V_SgFormatItem: {
-    const SgFormatItem *formatItem = isSgFormatItem(node);
-    ROSE_ASSERT(formatItem != NULL);
-    name = "_format_item_";
-    break;
-  }
-
-  case V_SgFormatItemList: {
-    const SgFormatItemList *formatItemList = isSgFormatItemList(node);
-    ROSE_ASSERT(formatItemList != NULL);
-    name = "_format_item_list_";
-    break;
-  }
-
-  case V_SgRenamePair: {
-    const SgRenamePair *renamePair = isSgRenamePair(node);
-    ROSE_ASSERT(renamePair != NULL);
-    name = renamePair->get_local_name() + "__" + renamePair->get_use_name() +
-           "_rename_pair_";
     break;
   }
 
@@ -1861,8 +1653,6 @@ string SageInterface::get_name(const SgExpression *expr) {
     break;
   }
 
-    // DQ (2/2/2011): Added case to support fortran use of label references in
-    // alternate return parameters.
   case V_SgLabelRefExp: {
     const SgLabelRefExp *labelRef = isSgLabelRefExp(expr);
     name = "label_ref_of_";
@@ -1943,14 +1733,6 @@ string SageInterface::get_name(const SgExpression *expr) {
     break;
   }
 
-  case V_SgActualArgumentExpression: {
-    const SgActualArgumentExpression *actualArgExp =
-        isSgActualArgumentExpression(expr);
-    name = "_exp_";
-    name += get_name(actualArgExp->get_expression());
-    break;
-  }
-
   case V_SgTemplateParameterVal: {
     const SgTemplateParameterVal *valueExp = isSgTemplateParameterVal(expr);
     name = "template_parameter_value_expression_number_";
@@ -2013,15 +1795,6 @@ string SageInterface::get_name(const SgLocatedNodeSupport *node) {
   string returnName;
 
   switch (node->variantT()) {
-  case V_SgRenamePair: {
-    const SgRenamePair *n = isSgRenamePair(node);
-    returnName = "rename_pair_";
-    returnName += n->get_local_name().str();
-    returnName += "_from_";
-    returnName += n->get_use_name().str();
-    break;
-  }
-
   case V_SgInitializedName: {
     const SgInitializedName *n = isSgInitializedName(node);
     ROSE_ASSERT(n != NULL);
@@ -2870,11 +2643,6 @@ SgScopeStatement *symbolTableOwner(const SgSymbol *symbol) {
 }
 
 SgScopeStatement *symbolBasisScope(SgNode *basis) {
-  if (auto *group = isSgNameGroup(basis)) {
-    auto *owner = isSgNamelistStatement(group->get_parent());
-    ROSE_ASSERT(owner != nullptr);
-    return owner->get_scope();
-  }
   if (SgInitializedName *name = isSgInitializedName(basis)) {
     return name->get_scope();
   }
@@ -3151,10 +2919,6 @@ public:
         mappedBasis->second != sourceBasis && sourceBasisScope != NULL) {
       SgInitializedName *copiedName = isSgInitializedName(mappedBasis->second);
       SgStatement *copiedStatement = isSgStatement(mappedBasis->second);
-      if (auto *group = isSgNameGroup(mappedBasis->second)) {
-        copiedStatement = isSgNamelistStatement(group->get_parent());
-        ROSE_ASSERT(copiedStatement != nullptr);
-      }
       SgScopeStatement *exactCopiedScope =
           mappedBasisScope != help_.get_copiedNodeMap().end()
               ? isSgScopeStatement(mappedBasisScope->second)
@@ -3240,31 +3004,10 @@ public:
       ROSE_ABORT();
     }
     SgScopeStatement *copyBasisScope = symbolBasisScope(expectedBasis);
-    if (auto *label = isSgLabelSymbol(sourceSymbol);
-        label != nullptr && label->get_fortran_statement() != nullptr) {
-      // Fortran statement labels belong to the program unit, while their
-      // target statement retains its own lexical block scope.
-      auto programUnitScope = [](SgNode *node) -> SgScopeStatement * {
-        for (; node != nullptr; node = node->get_parent()) {
-          if (auto *function = isSgFunctionDefinition(node))
-            return function;
-          if (auto *module = isSgModuleStatement(node))
-            return module->get_definition();
-        }
-        return nullptr;
-      };
-      sourceBasisScope = programUnitScope(sourceBasis);
-      copyBasisScope = programUnitScope(expectedBasis);
-      ROSE_ASSERT(sourceBasisScope != nullptr && copyBasisScope != nullptr);
-    }
-    // Both visibility-symbol kinds retain an exact target in another scope.
-    // Fortran USE procedures use SgRenameSymbol to participate in function
-    // lookup; their declaration still belongs to the producer's module.
+    // Alias symbols retain an exact target in another scope.
     auto visibilityTarget = [](SgSymbol *symbol) -> SgSymbol * {
       if (auto *alias = isSgAliasSymbol(symbol))
         return alias->get_alias();
-      if (auto *rename = isSgRenameSymbol(symbol))
-        return rename->get_original_symbol();
       return nullptr;
     };
     SgSymbol *sourceAliasTarget = visibilityTarget(sourceSymbol);
@@ -3330,23 +3073,6 @@ public:
               copyTable != NULL && copyTable->get_table() != NULL
                   ? copyTable->get_table()->size()
                   : 0);
-      ROSE_ABORT();
-    }
-
-    // Case sensitivity is part of a scope's symbol-table identity, not a
-    // property that can be repaired after symbols have been published.  A
-    // freshly copied scope owns an empty table here, so preserve the source
-    // lookup semantics before constructing any copied symbols.
-    copyScope->setCaseInsensitive(sourceScope->isCaseInsensitive());
-    if (copyScope->isCaseInsensitive() != sourceScope->isCaseInsensitive()) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[symbol-table-case-sensitivity]: "
-              "source=%p/%s case-insensitive=%d copy=%p/%s "
-              "case-insensitive=%d\n",
-              static_cast<const void *>(sourceScope),
-              sourceScope->class_name().c_str(),
-              sourceScope->isCaseInsensitive(), static_cast<void *>(copyScope),
-              copyScope->class_name().c_str(), copyScope->isCaseInsensitive());
       ROSE_ABORT();
     }
 
@@ -3833,70 +3559,8 @@ SgExpression *SageInterface::getConditionValue(SgScopeStatement *stmt) {
   return value;
 }
 
-SgExpression *SageInterface::forallMaskExpression(SgForAllStatement *stmt) {
-  SgExprListExp *el = stmt->get_forall_header();
-  const SgExpressionPtrList &ls = el->get_expressions();
-  if (ls.empty())
-    return 0;
-  if (isSgAssignOp(ls.back()))
-    return 0;
-  return ls.back();
-}
-
-// Find all SgPntrArrRefExp under astNode, add the referenced dim_info
-// SgVarRefExp (if any) into NodeList_t
-void SageInterface::addVarRefExpFromArrayDimInfo(
-    SgNode *astNode, Rose_STL_Container<SgNode *> &NodeList_t) {
-  ROSE_ASSERT(astNode != NULL);
-  Rose_STL_Container<SgNode *> arr_exp_list =
-      NodeQuery::querySubTree(astNode, V_SgPntrArrRefExp);
-  for (Rose_STL_Container<SgNode *>::iterator iter_0 = arr_exp_list.begin();
-       iter_0 != arr_exp_list.end(); iter_0++) {
-    SgPntrArrRefExp *arr_exp = isSgPntrArrRefExp(*iter_0);
-    ROSE_ASSERT(arr_exp != NULL);
-    Rose_STL_Container<SgNode *> refList =
-        NodeQuery::querySubTree(arr_exp->get_lhs_operand(), V_SgVarRefExp);
-    for (Rose_STL_Container<SgNode *>::iterator iter = refList.begin();
-         iter != refList.end(); iter++) {
-      SgVarRefExp *cur_ref = isSgVarRefExp(*iter);
-      ROSE_ASSERT(cur_ref != NULL);
-      SgVariableSymbol *sym = cur_ref->get_symbol();
-      ROSE_ASSERT(sym != NULL);
-      SgInitializedName *i_name = sym->get_declaration();
-      ROSE_ASSERT(i_name != NULL);
-      SgArrayType *a_type = isSgArrayType(i_name->get_typeptr());
-      if (a_type && a_type->get_dim_info()) {
-        Rose_STL_Container<SgNode *> dim_ref_list =
-            NodeQuery::querySubTree(a_type->get_dim_info(), V_SgVarRefExp);
-        for (Rose_STL_Container<SgNode *>::iterator iter2 =
-                 dim_ref_list.begin();
-             iter2 != dim_ref_list.end(); iter2++) {
-          SgVarRefExp *dim_ref = isSgVarRefExp(*iter2);
-          NodeList_t.push_back(dim_ref);
-        }
-      }
-    }
-  } // end for
-}
-
 bool SageInterface::is_mixed_C_and_Cxx_language() {
   return is_C_language() && is_Cxx_language();
-}
-
-bool SageInterface::is_mixed_Fortran_and_C_language() {
-  return is_Fortran_language() && is_C_language();
-}
-
-bool SageInterface::is_mixed_Fortran_and_Cxx_language() {
-  return is_Fortran_language() && is_Cxx_language();
-}
-
-bool SageInterface::is_mixed_Fortran_and_C_and_Cxx_language() {
-  return is_Fortran_language() && is_C_language() && is_Cxx_language();
-}
-
-bool SageInterface::is_language_case_insensitive() {
-  return symbol_table_case_insensitive_semantics == true;
 }
 
 void SageInterface::transferSymbols(SgScopeStatement *from_scope,
@@ -3972,13 +3636,6 @@ void SageInterface::transferSymbols(SgScopeStatement *from_scope,
       symbol->set_parent(to_scope->get_symbol_table());
     }
   }
-}
-
-// Rasmussen (3/28/2020): Collecting all languages that may have scopes that
-// contain statements that are not only declarations here. For Fortran (at
-// least), function definitions may be declared at the end of other procedures.
-bool SageInterface::language_may_contain_nondeclarations_in_scope() {
-  return is_Fortran_language();
 }
 
 // DQ (10/5/2006): Added support for faster (non-quadratic) computation of
@@ -4228,7 +3885,7 @@ SgFunctionSymbol *SageInterface::lookupTemplateFunctionSymbolInParentScopes(
     SgTemplateParameterPtrList *tplparams, SgScopeStatement *currentScope) {
   // DQ (11/24/2007): This function can return NULL.  It returns NULL when the
   // function symbol is not found. This can happen when a function is referenced
-  // before it it defined (no prototype mechanism in Fortran is required).
+  // before it is defined.
 
   // enable default search from top of StackScope, Liao, 1/24/2008
   SgFunctionSymbol *functionSymbol = NULL;
@@ -4255,7 +3912,7 @@ SageInterface::lookupTemplateMemberFunctionSymbolInParentScopes(
     SgTemplateParameterPtrList *tplparams, SgScopeStatement *currentScope) {
   // DQ (11/24/2007): This function can return NULL.  It returns NULL when the
   // function symbol is not found. This can happen when a function is referenced
-  // before it it defined (no prototype mechanism in Fortran is required).
+  // before it is defined.
 
   // enable default search from top of StackScope, Liao, 1/24/2008
   SgFunctionSymbol *functionSymbol = NULL;
@@ -5495,11 +5152,9 @@ bool preservesFrontendForSyntacticAbsenceRole(
     return false;
   }
 
-  // Frontend-specific provenance is shared by every language frontend and is
-  // not itself a for-header role.  In particular, Flang uses null expressions
-  // for absent optional operands.  Only an exact SgForStatement ownership
-  // edge makes one of these structural node kinds a candidate for this
-  // contract.
+  // Frontend-specific provenance is not itself a for-header role.  Only an
+  // exact SgForStatement ownership edge makes one of these structural node
+  // kinds a candidate for this contract.
   const bool hasForHeaderContext =
       (forInitWrapper != nullptr &&
        isSgForStatement(forInitWrapper->get_parent()) != nullptr) ||
@@ -5624,8 +5279,7 @@ bool preservesFrontendImplicitControlFlowScopeRole(
   SgStatement *onlyStatement =
       statements.size() == 1 ? statements.front() : nullptr;
   if (!exactTypedEdge || onlyStatement == nullptr ||
-      onlyStatement->get_parent() != block ||
-      block->get_is_fortran_block_construct()) {
+      onlyStatement->get_parent() != block) {
     fprintf(stderr,
             "REX_AST_INVARIANT[frontend-implicit-control-flow-scope-role]: "
             "block=%p parent=%p/%s carries semantic-only frontend "
@@ -5869,34 +5523,12 @@ resolveConstructionPhysicalOutputOwner(SgLocatedNode *exactOwner) {
 
     if (SgFunctionDefinition *definition = isSgFunctionDefinition(current)) {
       SgBasicBlock *body = definition->get_body();
-      SgScopeStatement *constructionOwner =
-          definition->get_construction_physical_output_owner();
-      const bool hasConstructionName =
-          !definition->get_fortran_construction_name().getString().empty();
       if (definition->get_parent() == nullptr) {
-        if (definition->get_declaration() != nullptr || body == nullptr ||
-            body->get_parent() != definition || constructionOwner == nullptr ||
-            !hasConstructionName) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[detached-function-definition-owner]: "
-                  "definition=%p body=%p has no exact physical-output "
-                  "construction transaction\n",
-                  static_cast<void *>(definition), static_cast<void *>(body));
-          ROSE_ABORT();
-        }
-        resolvedOwner = constructionOwner;
-        current = constructionOwner;
-        continue;
-      }
-      if (constructionOwner != nullptr || hasConstructionName) {
-        fprintf(
-            stderr,
-            "REX_AST_INVARIANT[detached-function-definition-owner]: "
-            "definition=%p retained owner=%p or name='%s' construction "
-            "state after attachment\n",
-            static_cast<void *>(definition),
-            static_cast<void *>(constructionOwner),
-            definition->get_fortran_construction_name().getString().c_str());
+        fprintf(stderr,
+                "REX_AST_INVARIANT[detached-function-definition-owner]: "
+                "definition=%p body=%p has no exact physical-output "
+                "construction transaction\n",
+                static_cast<void *>(definition), static_cast<void *>(body));
         ROSE_ABORT();
       }
     }
@@ -6204,13 +5836,6 @@ static void publishGeneratedPreprocessingInfoAtPlacement(
             "null\n");
     ROSE_ABORT();
   }
-  if (record->getFortranSourceRole() !=
-      PreprocessingInfo::FortranSourceRole::none) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[generated-preprocessing-kind]: written "
-            "Fortran preprocessing requires logical output publication\n");
-    ROSE_ABORT();
-  }
   const PreprocessingInfo::DirectiveType directive =
       record->getTypeOfDirective();
   const PreprocessingInfo::RelativePositionType position =
@@ -6226,10 +5851,11 @@ static void publishGeneratedPreprocessingInfoAtPlacement(
        position != PreprocessingInfo::after_syntax) ||
       (outputPlacement != PreprocessingInfo::attached_output_boundary &&
        !trailingComment) ||
-      (trailingComment && (directive < PreprocessingInfo::C_StyleComment ||
-                           directive > PreprocessingInfo::F90StyleComment ||
-                           (position != PreprocessingInfo::after &&
-                            position != PreprocessingInfo::after_syntax)))) {
+      (trailingComment &&
+       (directive < PreprocessingInfo::C_StyleComment ||
+        directive > PreprocessingInfo::CplusplusStyleComment ||
+        (position != PreprocessingInfo::after &&
+         position != PreprocessingInfo::after_syntax)))) {
     fprintf(stderr,
             "REX_AST_INVARIANT[generated-preprocessing-kind]: record=%p "
             "directive=%d position=%d placement=%d is not publishable\n",
@@ -6329,66 +5955,6 @@ void SageInterface::publishGeneratedTrailingComment(PreprocessingInfo *record,
       record, exactOwner, PreprocessingInfo::attached_output_trailing_line);
 }
 
-// A selected Fortran translation unit has one explicit logical output owner.
-// Its written preprocessing records retain their original lexical identities
-// when a transformation transfers them to a runtime statement boundary.
-static SgSourceFile *
-requireFortranPreprocessingPublicationFile(SgLocatedNode *exactOwner) {
-  SgSourceFile *file = exactOwner == nullptr
-                           ? nullptr
-                           : SageInterface::getEnclosingSourceFile(exactOwner);
-  if (file == nullptr || (!file->get_Fortran_only() && !file->get_F77_only() &&
-                          !file->get_F90_only() && !file->get_F95_only() &&
-                          !file->get_F2003_only())) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-preprocessing-output-owner]: lexical "
-            "record has no attached Fortran output boundary\n");
-    ROSE_ABORT();
-  }
-  return file;
-}
-
-static bool publishFortranSourcePreprocessing(
-    PreprocessingInfo *record, SgLocatedNode *exactOwner,
-    std::unique_ptr<Rose::FortranSource::Context> &context,
-    const Rose::FortranSource::Context::PendingSubtreePublication *publication =
-        nullptr) {
-  if (record == nullptr || record->getFortranSourceRole() ==
-                               PreprocessingInfo::FortranSourceRole::none)
-    return false;
-  SgSourceFile *file = requireFortranPreprocessingPublicationFile(exactOwner);
-  try {
-    if (!context)
-      context = std::make_unique<Rose::FortranSource::Context>(file);
-    const bool canAttach =
-        publication != nullptr
-            ? publication->canAttachSourcePreprocessing(record, exactOwner)
-            : context->canAttachSourcePreprocessing(record, exactOwner);
-    if (!canAttach)
-      throw std::runtime_error(
-          "Fortran source context: preprocessing transfer has no exact "
-          "logical output boundary");
-    switch (record->getOutputPlacement()) {
-    case PreprocessingInfo::source_position:
-      record->setOutputPlacement(PreprocessingInfo::attached_output_boundary);
-      break;
-    case PreprocessingInfo::attached_output_boundary:
-    case PreprocessingInfo::attached_output_trailing_line:
-      break;
-    default:
-      throw std::runtime_error(
-          "Fortran source context: preprocessing transfer has invalid output "
-          "placement");
-    }
-  } catch (const std::runtime_error &error) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-preprocessing-output-owner]: %s\n",
-            error.what());
-    ROSE_ABORT();
-  }
-  return true;
-}
-
 void SageInterface::relocateAttachedPreprocessingInfoPhysicalOutputOwner(
     PreprocessingInfo *record, SgLocatedNode *priorOwner,
     SgLocatedNode *exactOwner) {
@@ -6412,25 +5978,6 @@ void SageInterface::relocateAttachedPreprocessingInfoPhysicalOutputOwner(
             static_cast<void *>(record), prior.physicalFileId,
             prior.physicalFileOccurrence);
     ROSE_ABORT();
-  }
-
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
-  if (record->getFortranSourceRole() !=
-      PreprocessingInfo::FortranSourceRole::none) {
-    // Source records remain attached to their own descendant node while
-    // the enclosing generated subtree changes its output placement.
-    auto *attachedOwner = record->getAttachedOwner();
-    if (attachedOwner == nullptr ||
-        SageInterface::getEnclosingSourceFile(attachedOwner) !=
-            SageInterface::getEnclosingSourceFile(exactOwner)) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[attached-preprocessing-relocation]: source "
-              "record has a different translation-unit output owner\n");
-      ROSE_ABORT();
-    }
-    if (publishFortranSourcePreprocessing(record, attachedOwner,
-                                          fortranContext))
-      return;
   }
 
   Sg_File_Info *recordInfo = record->get_file_info();
@@ -6493,9 +6040,6 @@ void SageInterface::publishPreprocessingInfoPhysicalOutputOwner(
             static_cast<void *>(record));
     ROSE_ABORT();
   }
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
-  if (publishFortranSourcePreprocessing(record, exactOwner, fortranContext))
-    return;
   Sg_File_Info *recordInfo = record->get_file_info();
   if (record->isTransformation() || recordInfo->isTransformation() ||
       recordInfo->isCompilerGenerated()) {
@@ -6825,10 +6369,6 @@ void SageInterface::publishGeneratedSubtreeOutputOwner(
   const ExactPhysicalOutputOwner owner =
       requireExactPhysicalOutputOwner(exactOwner, "generated-subtree-owner");
 
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
-  std::unique_ptr<Rose::FortranSource::Context::PendingSubtreePublication>
-      fortranPublication;
-  bool inspectedFortranPublication = false;
   RoseAst ast(generatedSubtree);
   for (RoseAst::iterator current = ast.begin(); current != ast.end();
        ++current) {
@@ -7088,37 +6628,7 @@ void SageInterface::publishGeneratedSubtreeOutputOwner(
       // therefore the only valid physical-output authority for every record
       // in that subtree; a descendant becomes attached only after this
       // publication completes.
-      if (record->getFortranSourceRole() !=
-              PreprocessingInfo::FortranSourceRole::none &&
-          (generatedRecord || record->getOutputPlacement() !=
-                                  PreprocessingInfo::source_position)) {
-        if (!inspectedFortranPublication) {
-          try {
-            if (!fortranContext)
-              fortranContext = std::make_unique<Rose::FortranSource::Context>(
-                  requireFortranPreprocessingPublicationFile(exactOwner));
-            bool pending = SageInterface::getEnclosingSourceFile(
-                               generatedSubtree, true) == nullptr;
-            if (const auto *parent = generatedSubtree->get_parent()) {
-              const auto children = parent->get_traversalSuccessorContainer();
-              pending |= std::count(children.begin(), children.end(),
-                                    generatedSubtree) != 1;
-            }
-            if (pending)
-              fortranPublication = fortranContext->prepareSubtreePublication(
-                  generatedSubtree, exactOwner);
-            inspectedFortranPublication = true;
-          } catch (const std::runtime_error &error) {
-            fprintf(
-                stderr,
-                "REX_AST_INVARIANT[fortran-preprocessing-output-owner]: %s\n",
-                error.what());
-            ROSE_ABORT();
-          }
-        }
-        (void)publishFortranSourcePreprocessing(
-            record, exactOwner, fortranContext, fortranPublication.get());
-      } else if (generatedRecord) {
+      if (generatedRecord) {
         if (record->getOutputPlacement() ==
             PreprocessingInfo::attached_output_trailing_line) {
           publishGeneratedTrailingComment(record, exactOwner);
@@ -7127,9 +6637,7 @@ void SageInterface::publishGeneratedSubtreeOutputOwner(
         }
       } else if (record->getOutputPlacement() ==
                  PreprocessingInfo::attached_output_boundary) {
-        if (!publishFortranSourcePreprocessing(record, exactOwner,
-                                               fortranContext))
-          publishPreprocessingInfoPhysicalOutputOwner(record, exactOwner);
+        publishPreprocessingInfoPhysicalOutputOwner(record, exactOwner);
       } else if (recordInfo->isShared() ||
                  recordInfo->get_physical_file_id() < 0) {
         fprintf(stderr,
@@ -7138,16 +6646,6 @@ void SageInterface::publishGeneratedSubtreeOutputOwner(
                 static_cast<void *>(located), located->class_name().c_str());
         ROSE_ABORT();
       }
-    }
-  }
-  if (fortranPublication) {
-    try {
-      fortranPublication->complete();
-    } catch (const std::runtime_error &error) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-preprocessing-output-owner]: %s\n",
-              error.what());
-      ROSE_ABORT();
     }
   }
 }
@@ -7213,7 +6711,6 @@ void SageInterface::relocateGeneratedSubtreePhysicalOutputOwner(
     ROSE_ABORT();
   }
 
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
   RoseAst ast(generatedSubtree);
   for (RoseAst::iterator current = ast.begin(); current != ast.end();
        ++current) {
@@ -7418,9 +6915,8 @@ void SageInterface::relocateGeneratedSubtreePhysicalOutputOwner(
           outputPlacement == PreprocessingInfo::attached_output_boundary ||
           outputPlacement == PreprocessingInfo::attached_output_trailing_line;
       if (hasGeneratedOrigin && hasAttachedOutputPlacement) {
-        if (!publishFortranSourcePreprocessing(record, located, fortranContext))
-          relocateAttachedPreprocessingInfoPhysicalOutputOwner(
-              record, priorOwner, exactOwner);
+        relocateAttachedPreprocessingInfoPhysicalOutputOwner(record, priorOwner,
+                                                             exactOwner);
       } else if (hasGeneratedOrigin && generatedRecord) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[generated-subtree-relocation]: node=%p "
@@ -8016,9 +7512,6 @@ SageInterface::getFirstStatement(SgScopeStatement *scope,
 }
 
 bool SageInterface::isMain(const SgNode *n) {
-  if (isSgProgramHeaderStatement(n))
-    return true;
-
   const SgFunctionDeclaration *function = isSgFunctionDeclaration(n);
   return function != nullptr && isSgGlobal(function->get_scope()) != nullptr &&
          function->get_name() == "main";
@@ -8047,8 +7540,7 @@ SgFunctionDeclaration *SageInterface::findMain(SgNode *n) {
 //! statement (if any) after which
 //  another declaration statement can be inserted.
 // This is useful to find a safe place to insert a declaration statement with
-// special requirements about where it can be inserted. e.g. a variable
-// declaration statement should not be inserted before IMPLICIT none in Fortran
+// special requirements about where it can be inserted.
 // If it returns NULL, a declaration statement should be able to be prepended to
 // the scope
 SgStatement *
@@ -8070,8 +7562,6 @@ SageInterface::findLastDeclarationStatement(SgScopeStatement *scope,
       } else
         rt = cur_stmt;
     }
-    // if (isSgImplicitStatement(cur_stmt)) || isSgFortranIncludeLine(cur_stmt)
-    // || isSgDeclarationStatement
   }
 
   return rt;
@@ -9705,9 +9195,6 @@ bool TemplateExpressionComparison::operator()(
            (*this)(left->get_stride(), right->get_stride());
   }
   case V_SgNullExpression:
-  case V_SgColonShapeExp:
-  case V_SgAsteriskShapeExp:
-  case V_SgAssumedRankExp:
   case V_SgNullptrValExp:
     return true;
   case V_SgStringVal: {
@@ -9854,79 +9341,7 @@ bool templateParameterDeclarationEquivalence(
     SgDeclarationStatement *declaration1, SgDeclarationStatement *declaration2,
     const TemplateExpressionComparison &comparison);
 
-bool isFortranIntegerExpression(const SgExpression *expression) {
-  if (expression == nullptr || expression->get_type() == nullptr)
-    return false;
-  const auto *type = expression->get_type()->stripTypedefsAndModifiers();
-  switch (type->variantT()) {
-  case V_SgTypeBool:
-  case V_SgTypeChar:
-  case V_SgTypeSignedChar:
-  case V_SgTypeUnsignedChar:
-  case V_SgTypeWchar:
-  case V_SgTypeChar8:
-  case V_SgTypeChar16:
-  case V_SgTypeChar32:
-    return false;
-  default:
-    return type->isIntegerType();
-  }
-}
-
 } // namespace
-
-std::optional<Rose::Integer128Value>
-SageInterface::Detail::fortranIntegerSelectorValue(
-    const SgExpression *expression) {
-  if (!isFortranIntegerExpression(expression))
-    return std::nullopt;
-  if (!expression->get_fortran_integer_constant_value_is_available() &&
-      expression->get_fortran_integer_constant_value() != 0)
-    return std::nullopt;
-  std::optional<Rose::Integer128Value> literal;
-  if (const auto *wide = isSgInteger128Val(expression)) {
-    literal = wide->get_value();
-  } else if (const auto integer = integerLiteralValue(expression)) {
-    ROSE_ASSERT(integer->getBitWidth() <= 64);
-    const std::uint64_t low =
-        integer->isUnsigned()
-            ? integer->getZExtValue()
-            : static_cast<std::uint64_t>(integer->getSExtValue());
-    literal = Rose::Integer128Value::fromBits(
-        {low, integer->isNegative() ? UINT64_MAX : 0}, integer->isUnsigned());
-  }
-  if (!expression->get_fortran_integer_constant_value_is_available())
-    return literal;
-  const std::int64_t folded = expression->get_fortran_integer_constant_value();
-  const auto value = Rose::Integer128Value::fromBits(
-      {static_cast<std::uint64_t>(folded), folded < 0 ? UINT64_MAX : 0}, false);
-  if (literal && (literal->words() != value.words() ||
-                  literal->isNegative() != value.isNegative()))
-    return std::nullopt;
-  return literal ? literal : value;
-}
-
-bool SageInterface::Detail::isValidFortranKindSelector(
-    const SgExpression *expression) {
-  const auto value = fortranIntegerSelectorValue(expression);
-  return value && !value->isNegative() &&
-         value->words() != Rose::Integer128Value::Words{};
-}
-
-bool SageInterface::Detail::isValidFortranLengthSelector(
-    const SgExpression *expression) {
-  if (expression == nullptr)
-    return false;
-  if (isSgAsteriskShapeExp(expression) || isSgColonShapeExp(expression))
-    return !expression->get_fortran_integer_constant_value_is_available() &&
-           expression->get_fortran_integer_constant_value() == 0;
-  if (!isFortranIntegerExpression(expression))
-    return false;
-  if (isSgValueExp(expression) ||
-      expression->get_fortran_integer_constant_value_is_available())
-    return fortranIntegerSelectorValue(expression).has_value();
-  return expression->get_fortran_integer_constant_value() == 0;
-}
 
 bool SageInterface::templateExpressionEquivalence(const SgExpression *left,
                                                   const SgExpression *right) {
@@ -10260,275 +9675,6 @@ vector<SgStatement *> SageInterface::getSwitchCases(SgSwitchStatement *sw) {
   return result;
 }
 
-bool SageInterface::isValidFortranSourceIdentifier(const std::string &name) {
-  if (name.empty() || !std::isalpha(static_cast<unsigned char>(name.front()))) {
-    return false;
-  }
-  return std::all_of(name.begin() + 1, name.end(), [](unsigned char ch) {
-    return std::isalnum(ch) || ch == '_';
-  });
-}
-
-namespace {
-
-bool isValidFortranCompilerModuleIdentifier(const std::string &name) {
-  if (name.empty() ||
-      (!std::isalpha(static_cast<unsigned char>(name.front())) &&
-       name.front() != '_')) {
-    return false;
-  }
-  return std::all_of(name.begin() + 1, name.end(), [](unsigned char ch) {
-    return std::isalnum(ch) || ch == '_';
-  });
-}
-
-const SgFunctionDeclaration *
-fortranProgramUnitSourceAnchor(const SgFunctionDeclaration *decl) {
-  ASSERT_not_null(decl);
-  const SgFunctionDeclaration *defining =
-      isSgFunctionDeclaration(decl->get_definingDeclaration());
-  return defining != nullptr ? defining : decl;
-}
-
-} // namespace
-
-bool SageInterface::isFortranProgramUnitWithoutSourceName(
-    const SgFunctionDeclaration *decl) {
-  ASSERT_not_null(decl);
-  const std::string publicName = decl->get_name().getString();
-
-  if (const SgProgramHeaderStatement *program =
-          isSgProgramHeaderStatement(decl)) {
-    switch (program->get_program_statement_kind()) {
-    case SgProgramHeaderStatement::e_implicit_program_statement:
-      if (!publicName.empty() || program->get_named_in_end_statement() ||
-          !program->get_end_statement_name().is_null()) {
-        std::cerr << "REX_AST_INVARIANT[implicit-program-source-name]: "
-                     "implicit Fortran main program carries a public source "
-                     "name or a named END PROGRAM\n";
-        ROSE_ABORT();
-      }
-      return true;
-    case SgProgramHeaderStatement::e_explicit_program_statement:
-      if (!isValidFortranSourceIdentifier(publicName)) {
-        std::cerr << "REX_AST_INVARIANT[explicit-program-source-name]: "
-                     "explicit Fortran main program has no valid public "
-                     "source name\n";
-        ROSE_ABORT();
-      }
-      return false;
-    default:
-      std::cerr << "REX_AST_INVARIANT[program-statement-kind]: Fortran main "
-                   "program has no source-form metadata\n";
-      ROSE_ABORT();
-    }
-  }
-
-  if (const SgProcedureHeaderStatement *procedure =
-          isSgProcedureHeaderStatement(decl)) {
-    if (procedure->get_fortran_procedure_source_form() ==
-        SgProcedureHeaderStatement::
-            e_fortran_procedure_source_form_compiler_module_header) {
-      if (procedure->isBlockData() ||
-          procedure->get_block_data_name_kind() !=
-              SgProcedureHeaderStatement::e_unknown_block_data_name_kind ||
-          !isValidFortranCompilerModuleIdentifier(publicName)) {
-        std::cerr << "REX_AST_INVARIANT[compiler-module-procedure-name]: "
-                     "compiler module procedure has invalid typed name "
-                     "metadata\n";
-        ROSE_ABORT();
-      }
-      return false;
-    }
-    if (procedure->isBlockData()) {
-      switch (procedure->get_block_data_name_kind()) {
-      case SgProcedureHeaderStatement::e_unnamed_block_data:
-        if (!publicName.empty() || procedure->get_named_in_end_statement()) {
-          std::cerr << "REX_AST_INVARIANT[unnamed-block-data-source-name]: "
-                       "unnamed BLOCK DATA carries a public source name or a "
-                       "named END BLOCK DATA\n";
-          ROSE_ABORT();
-        }
-        return true;
-      case SgProcedureHeaderStatement::e_named_block_data:
-        if (!isValidFortranSourceIdentifier(publicName)) {
-          std::cerr << "REX_AST_INVARIANT[named-block-data-source-name]: "
-                       "named BLOCK DATA has no valid public source name\n";
-          ROSE_ABORT();
-        }
-        return false;
-      default:
-        std::cerr << "REX_AST_INVARIANT[block-data-name-kind]: BLOCK DATA "
-                     "has no source-name metadata\n";
-        ROSE_ABORT();
-      }
-    }
-    if (procedure->get_fortran_procedure_source_form() ==
-        SgProcedureHeaderStatement::
-            e_fortran_procedure_source_form_semantic_only) {
-      if (publicName.empty() ||
-          procedure->get_block_data_name_kind() !=
-              SgProcedureHeaderStatement::e_unknown_block_data_name_kind ||
-          procedure->get_named_in_end_statement()) {
-        std::cerr << "REX_AST_INVARIANT[semantic-procedure-name]: "
-                     "semantic-only Fortran procedure has malformed internal "
-                     "name or source-name metadata\n";
-        ROSE_ABORT();
-      }
-      // A semantic-only declaration has an internal symbol-table name rather
-      // than a source identifier.  It is nevertheless a named semantic entity
-      // and must not be assigned an anonymous program-unit key.
-      return false;
-    }
-    if (procedure->get_block_data_name_kind() !=
-            SgProcedureHeaderStatement::e_unknown_block_data_name_kind ||
-        !isValidFortranSourceIdentifier(publicName)) {
-      std::cerr << "REX_AST_INVARIANT[procedure-source-name]: non-BLOCK-DATA "
-                   "Fortran procedure name='"
-                << publicName << "' source-form="
-                << static_cast<int>(
-                       procedure->get_fortran_procedure_source_form())
-                << " owner="
-                << (procedure->get_parent() != nullptr
-                        ? procedure->get_parent()->class_name()
-                        : "null")
-                << " has invalid name metadata\n";
-      ROSE_ABORT();
-    }
-  }
-  return false;
-}
-
-SgName SageInterface::getFortranProgramUnitSymbolTableKey(
-    const SgFunctionDeclaration *decl) {
-  ASSERT_not_null(decl);
-  if (!isFortranProgramUnitWithoutSourceName(decl)) {
-    if (decl->get_name().is_null() ||
-        !decl->get_fortran_anonymous_program_unit_symbol_key().is_null()) {
-      std::cerr << "REX_AST_INVARIANT[function-symbol-key]: named function "
-                   "declaration has an invalid public or anonymous "
-                   "symbol-table key\n";
-      ROSE_ABORT();
-    }
-    return decl->get_name();
-  }
-
-  const SgName &symbol_key =
-      decl->get_fortran_anonymous_program_unit_symbol_key();
-  if (symbol_key.is_null()) {
-    std::cerr << "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-                 "anonymous Fortran program unit has no producer-published "
-                 "semantic key\n";
-    ROSE_ABORT();
-  }
-  const SgFunctionDeclaration *anchor = fortranProgramUnitSourceAnchor(decl);
-  if (!anchor->get_fortran_anonymous_program_unit_symbol_key().is_null() &&
-      anchor->get_fortran_anonymous_program_unit_symbol_key() != symbol_key) {
-    std::cerr << "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-                 "anonymous Fortran declaration chain has divergent "
-                 "semantic keys\n";
-    ROSE_ABORT();
-  }
-  Sg_File_Info *position = anchor->get_startOfConstruct();
-  if (position == nullptr) {
-    std::cerr << "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-                 "anonymous Fortran program unit has no exact source anchor\n";
-    ROSE_ABORT();
-  }
-  if (position->get_line() <= 0 || position->get_col() <= 0) {
-    if (!position->isSourcePositionUnavailableInFrontend() ||
-        position->get_parent() != anchor) {
-      std::cerr << "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-                   "anonymous Fortran program unit has neither exact nor "
-                   "pending producer source provenance\n";
-      ROSE_ABORT();
-    }
-    return symbol_key;
-  }
-
-  const char *prefix = isSgProgramHeaderStatement(decl) != nullptr
-                           ? "__rex_internal_implicit_program_"
-                           : "__rex_internal_unnamed_block_data_";
-  const SgName expected_key(std::string(prefix) +
-                            std::to_string(position->get_line()) + "_" +
-                            std::to_string(position->get_col()));
-  if (symbol_key != expected_key) {
-    std::cerr << "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-                 "producer semantic key disagrees with the exact source "
-                 "anchor\n";
-    ROSE_ABORT();
-  }
-  return symbol_key;
-}
-
-SgCommonBlockObject *
-SageInterface::lookupFortranCommonBlockObject(const SgName &useName,
-                                              const SgNode *context) {
-  const std::string spelling = useName.getString();
-  if (!isValidFortranSourceIdentifier(spelling) || context == nullptr) {
-    std::cerr << "REX_AST_INVARIANT[common-block-lookup-input]: common-block "
-                 "lookup requires a valid source name and AST context\n";
-    ROSE_ABORT();
-  }
-
-  SgScopeStatement *scope = getScope(context);
-  while (scope != nullptr) {
-    std::vector<SgCommonBlockObject *> matches;
-    const Rose_STL_Container<SgNode *> blocks =
-        NodeQuery::querySubTree(scope, V_SgCommonBlock);
-    for (SgNode *node : blocks) {
-      SgCommonBlock *statement = isSgCommonBlock(node);
-      if (statement == nullptr || getScope(statement) != scope) {
-        continue;
-      }
-      for (SgCommonBlockObject *object : statement->get_block_list()) {
-        if (object != nullptr &&
-            SgName::caseInsensitiveEquality(useName,
-                                            SgName(object->get_block_name()))) {
-          matches.push_back(object);
-        }
-      }
-    }
-
-    if (matches.size() == 1) {
-      return matches.front();
-    }
-    if (matches.size() > 1) {
-      std::cerr << "REX_AST_INVARIANT[common-block-lookup-ambiguous]: /"
-                << spelling << "/ resolves to " << matches.size()
-                << " common-block objects in the same lexical scope\n";
-      ROSE_ABORT();
-    }
-
-    SgNode *ancestor = scope->get_parent();
-    while (ancestor != nullptr && isSgScopeStatement(ancestor) == nullptr) {
-      ancestor = ancestor->get_parent();
-    }
-    scope = isSgScopeStatement(ancestor);
-  }
-
-  std::cerr << "REX_AST_INVARIANT[common-block-lookup-missing]: /" << spelling
-            << "/ has no common-block declaration in its lexical program "
-               "unit\n";
-  ROSE_ABORT();
-}
-
-void SageInterface::validateFortranCommonBlockRef(
-    const SgFortranCommonBlockRefExp *reference) {
-  ASSERT_not_null(reference);
-  const std::string useName = reference->get_use_name().getString();
-  SgCommonBlockObject *target = reference->get_common_block();
-  if (!isValidFortranSourceIdentifier(useName) || target == nullptr ||
-      !isValidFortranSourceIdentifier(target->get_block_name()) ||
-      !SgName::caseInsensitiveEquality(reference->get_use_name(),
-                                       SgName(target->get_block_name()))) {
-    std::cerr << "REX_AST_INVARIANT[common-block-reference]: typed Fortran "
-                 "common-block reference has no exact matching semantic "
-                 "target\n";
-    ROSE_ABORT();
-  }
-}
-
 //! Get the enclosing scope from a node n
 SgScopeStatement *
 SageInterface::getEnclosingScope(SgNode *n,
@@ -10661,98 +9807,59 @@ SageInterface::getFirstInitializedName(SgVariableDeclaration *decl) {
 }
 
 static void findBreakStmtsHelper(SgStatement *code,
-                                 const std::string &fortranLabel,
-                                 bool inOutermostBody,
                                  vector<SgBreakStmt *> &breakStmts) {
   if (isSgWhileStmt(code) || isSgDoWhileStmt(code) || isSgForStatement(code) ||
       isSgSwitchStatement(code)) {
-    if (fortranLabel == "") {
-      // Outermost loop only
-      return;
-    } else {
-      // Set this for query on children
-      inOutermostBody = false;
-    }
+    // Outermost loop only
+    return;
   }
   if (isSgBreakStmt(code)) {
-    SgBreakStmt *bs = isSgBreakStmt(code);
-    bool breakMatchesThisConstruct = false;
-    if (bs->get_do_string_label() == "") {
-      // Break matches closest construct
-      breakMatchesThisConstruct = inOutermostBody;
-    } else {
-      breakMatchesThisConstruct = (fortranLabel == bs->get_do_string_label());
-    }
-    if (breakMatchesThisConstruct) {
-      breakStmts.push_back(bs);
-    }
+    // Break matches closest construct
+    breakStmts.push_back(isSgBreakStmt(code));
     return;
   }
   vector<SgNode *> children = code->get_traversalSuccessorContainer();
   for (unsigned int i = 0; i < children.size(); ++i) {
     if (isSgStatement(children[i])) {
-      findBreakStmtsHelper(isSgStatement(children[i]), fortranLabel,
-                           inOutermostBody, breakStmts);
+      findBreakStmtsHelper(isSgStatement(children[i]), breakStmts);
     }
   }
 }
 
-vector<SgBreakStmt *>
-SageInterface::findBreakStmts(SgStatement *code,
-                              const std::string &fortranLabel) {
+vector<SgBreakStmt *> SageInterface::findBreakStmts(SgStatement *code) {
   // Run this on the body of a loop or switch, because it stops at any
   // construct which defines a new scope for break statements
   vector<SgBreakStmt *> result;
-  findBreakStmtsHelper(code, fortranLabel, true, result);
+  findBreakStmtsHelper(code, result);
   return result;
 }
 
 static void findContinueStmtsHelper(SgStatement *code,
-                                    const std::string &fortranLabel,
-                                    bool inOutermostBody,
                                     vector<SgContinueStmt *> &continueStmts) {
   if (isSgWhileStmt(code) || isSgDoWhileStmt(code) || isSgForStatement(code) ||
       isSgRangeBasedForStatement(code)) {
-    if (fortranLabel == "") {
-      // Outermost loop only
-      return;
-    } else {
-      // Set this for query on children
-      inOutermostBody = false;
-    }
+    // Outermost loop only
+    return;
   }
   if (isSgContinueStmt(code)) {
-    SgContinueStmt *cs = isSgContinueStmt(code);
-    bool continueMatchesThisConstruct = false;
-    if (cs->get_do_string_label() == "") {
-      // Continue matches closest construct
-      continueMatchesThisConstruct = inOutermostBody;
-    } else {
-      continueMatchesThisConstruct =
-          (fortranLabel == cs->get_do_string_label());
-    }
-    if (continueMatchesThisConstruct) {
-      continueStmts.push_back(cs);
-    }
+    // Continue matches closest construct
+    continueStmts.push_back(isSgContinueStmt(code));
     return;
   }
   vector<SgNode *> children = code->get_traversalSuccessorContainer();
   for (unsigned int i = 0; i < children.size(); ++i) {
     SgStatement *stmnt = isSgStatement(children[i]);
     if (stmnt != NULL) {
-      findContinueStmtsHelper(stmnt, fortranLabel, inOutermostBody,
-                              continueStmts);
+      findContinueStmtsHelper(stmnt, continueStmts);
     }
   }
 }
 
-vector<SgContinueStmt *>
-SageInterface::findContinueStmts(SgStatement *code,
-                                 const std::string &fortranLabel) {
+vector<SgContinueStmt *> SageInterface::findContinueStmts(SgStatement *code) {
   // Run this on the body of a loop, because it stops at any construct which
   // defines a new scope for continue statements
   vector<SgContinueStmt *> result;
-  findContinueStmtsHelper(code, fortranLabel, true, result);
+  findContinueStmtsHelper(code, result);
   return result;
 }
 
@@ -10875,11 +9982,6 @@ SageInterface::getEnclosingClassDeclaration(SgNode *astNode) {
   // SgClassDeclaration from that. I'm having trouble making this work for a
   // member function declared outside of the class definition.
   return getEnclosingNode<SgClassDeclaration>(astNode, true);
-}
-
-SgModuleStatement *SageInterface::getEnclosingModuleStatement(
-    SgNode *astNode, const bool includingSelf /* =false*/) {
-  return getEnclosingNode<SgModuleStatement>(astNode, includingSelf);
 }
 
 SgExprListExp *
@@ -11801,10 +10903,8 @@ void initializeMutationOwnershipCache(SgProject *project,
                                 source_externals.end());
   }
 
-  // Imported Fortran modules are parsed as nested SgSourceFiles and therefore
-  // appear in the project file inventory, while the frontend also publishes
-  // them as external dependencies.  External ownership is the authoritative
-  // mutation classification for that intentional overlap.  An application
+  // External ownership is the authoritative mutation classification when a
+  // project file is also published as an external dependency.  An application
   // include and an external dependency, however, remain contradictory.
   for (const std::string &path : cache.external_paths) {
     if (cache.include_paths.count(path) != 0) {
@@ -12877,11 +11977,9 @@ void SageInterface::moveCommentsToNewStatement(
     Sg_File_Info *recordInfo = record->get_file_info();
     const auto directive = record->getTypeOfDirective();
     const bool generated =
-        record->getFortranSourceRole() ==
-            PreprocessingInfo::FortranSourceRole::none &&
-        (record->isTransformation() ||
-         (recordInfo != nullptr && (recordInfo->isTransformation() ||
-                                    recordInfo->isCompilerGenerated())));
+        record->isTransformation() ||
+        (recordInfo != nullptr &&
+         (recordInfo->isTransformation() || recordInfo->isCompilerGenerated()));
     const int priorPhysicalFileId = recordInfo != nullptr
                                         ? recordInfo->get_physical_file_id()
                                         : Sg_File_Info::BAD_FILE_ID;
@@ -12913,7 +12011,6 @@ void SageInterface::moveCommentsToNewStatement(
   // owner.  This keeps the source and destination attachment lists valid at
   // every observable boundary instead of temporarily sharing a record and
   // repairing the source list afterward.
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
   auto transfer = [&](const PendingCommentTransfer &pending,
                       SgLocatedNode::PreprocessingInfoInsertion insertion) {
     PreprocessingInfo *detached =
@@ -12926,10 +12023,7 @@ void SageInterface::moveCommentsToNewStatement(
               static_cast<void *>(pending.record));
       ROSE_ABORT();
     }
-    if (!publishFortranSourcePreprocessing(detached, destinationStatement,
-                                           fortranContext))
-      publishPreprocessingInfoPhysicalOutputOwner(detached,
-                                                  destinationStatement);
+    publishPreprocessingInfoPhysicalOutputOwner(detached, destinationStatement);
     destinationStatement->attachPreprocessingInfo(
         detached, pending.destinationPosition, insertion);
   };
@@ -13619,15 +12713,6 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
             "expression=%p cannot own replaceable expression=%p\n",
             static_cast<void *>(parent), static_cast<void *>(oldExp));
     ROSE_ABORT();
-  } else if (SgActualArgumentExpression *actexp =
-                 isSgActualArgumentExpression(parent)) {
-    // PP (4/25/22) since SgExpression::replace_expression is deprecated, I
-    // added the
-    //              functionality for replacing
-    //              SgActualArgumentExpression::expression here. Note, this case
-    //              needs to be ordered before isSgExpression!
-    ROSE_ASSERT(oldExp == actexp->get_expression());
-    actexp->set_expression(newExp);
   } else if (isSgInitializedName(parent)) {
     SgInitializedName *initializedNameParent = isSgInitializedName(parent);
     if (oldExp == initializedNameParent->get_initializer()) {
@@ -13645,26 +12730,6 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
       case_stmt->set_key(newExp);
     } else if (oldExp == case_stmt->get_key_range_end()) {
       case_stmt->set_key_range_end(newExp);
-    } else {
-      ROSE_ABORT();
-    }
-  } else if (isSgProcessControlStatement(parent)) {
-    SgProcessControlStatement *ctrl_stmt = (SgProcessControlStatement *)parent;
-    if (oldExp == ctrl_stmt->get_quiet()) {
-      ctrl_stmt->set_quiet(newExp);
-    } else if (oldExp == ctrl_stmt->get_code()) {
-      ctrl_stmt->set_code(newExp);
-    } else {
-      ROSE_ABORT();
-    }
-  } else if (isSgFortranDo(parent)) {
-    SgFortranDo *fortranDo = isSgFortranDo(parent);
-    if (oldExp == fortranDo->get_initialization()) {
-      fortranDo->set_initialization(newExp);
-    } else if (oldExp == fortranDo->get_bound()) {
-      fortranDo->set_bound(newExp);
-    } else if (oldExp == fortranDo->get_increment()) {
-      fortranDo->set_increment(newExp);
     } else {
       ROSE_ABORT();
     }
@@ -13799,38 +12864,14 @@ SageInterface::findEnclosingOmpClauseBodyStatement(SgStatement *s) {
 }
 
 SgScopeStatement *SageInterface::findEnclosingLoop(SgStatement *s,
-                                                   const std::string &label,
                                                    bool stopOnSwitches) {
-  /* label can represent a Fortran label; other languages should pass an empty
-   * label. */
   for (; s; s = isSgStatement(s->get_parent())) {
     SgScopeStatement *sc = isSgScopeStatement(s);
-    // Need to check for empty label to detect the innermost labeled statement.
     switch (s->variantT()) {
-    case V_SgDoWhileStmt: {
-      if (label.empty()) {
-        return sc;
-      }
-      break;
-    }
-    case V_SgForStatement: {
-      if (label.empty()) {
-        return sc;
-      }
-      break;
-    }
-    case V_SgFortranDo: {
-      if (label.empty() || label == isSgFortranDo(sc)->get_string_label()) {
-        return sc;
-      }
-      break;
-    }
-    case V_SgWhileStmt: {
-      if (label.empty() || label == isSgWhileStmt(sc)->get_string_label()) {
-        return sc;
-      }
-      break;
-    }
+    case V_SgDoWhileStmt:
+    case V_SgForStatement:
+    case V_SgWhileStmt:
+      return sc;
     case V_SgSwitchStatement: {
       if (stopOnSwitches)
         return sc;
@@ -16244,30 +15285,6 @@ void SageInterface::forLoopNormalization(SgForStatement *loop,
   }
 }
 
-//! Normalize a Fortran Do loop. Make the default increment expression (1)
-//! explicit
-void SageInterface::doLoopNormalization(SgFortranDo *loop) {
-  // TODO, normalize continue to enddo ?
-  if (loop == nullptr) {
-    fprintf(stderr, "REX_AST_INVARIANT[do-loop-normalization]: loop is null\n");
-    ROSE_ABORT();
-  }
-  SgExpression *e_3 = loop->get_increment();
-  if (e_3 == nullptr || e_3->get_parent() != loop) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[do-loop-normalization]: loop=%p has no exact "
-            "increment owner\n",
-            static_cast<void *>(loop));
-    ROSE_ABORT();
-  }
-  if (isSgNullExpression(e_3)) {
-    SgIntVal *iv = buildIntVal(1);
-    loop->set_increment(iv);
-    iv->set_parent(loop);
-    delete (e_3);
-  }
-}
-
 // Unroll a canonical C/C++ loop by executing guarded source iterations inside
 // each outer iteration.  No endpoint, range, stride product, or fringe loop is
 // synthesized.
@@ -17021,22 +16038,11 @@ bool SageInterface::loopInterchange(SgForStatement *loop, size_t depth,
   return true;
 }
 
-//! Return the loop index variable for a C/C++ for or Fortran Do loop
+//! Return the loop index variable for a C/C++ for loop
 SgInitializedName *SageInterface::getLoopIndexVariable(SgNode *loop) {
   ROSE_ASSERT(loop != NULL);
   SgInitializedName *ivarname = NULL;
 
-  // Fortran case ------------------
-  if (SgFortranDo *do_loop = isSgFortranDo(loop)) {
-    SgAssignOp *assign_op = isSgAssignOp(do_loop->get_initialization());
-    ROSE_ASSERT(assign_op != NULL);
-    SgVarRefExp *var = isSgVarRefExp(assign_op->get_lhs_operand());
-    ROSE_ASSERT(var != NULL);
-    ivarname = var->get_symbol()->get_declaration();
-    ROSE_ASSERT(ivarname != NULL);
-    return ivarname;
-  }
-  // C/C++ case ------------------------------
   SgForStatement *fs = isSgForStatement(loop);
   if (fs == NULL) {
     return NULL;
@@ -17147,85 +16153,6 @@ bool SageInterface::hasMultipleInitStatmentsOrExpressions(
   }
 
   return false;
-}
-//! Get Fortran Do loop's key features
-bool SageInterface::isCanonicalDoLoop(
-    SgFortranDo *loop, SgInitializedName **ivar /*=NULL*/,
-    SgExpression **lb /*=NULL*/, SgExpression **ub /*=NULL*/,
-    SgExpression **step /*=NULL*/, SgStatement **body /*=NULL*/,
-    CanonicalFortranLoopDirection *direction /*= NULL*/,
-    bool *isInclusiveUpperBound /*=NULL*/) {
-  ROSE_ASSERT(loop != NULL);
-  SgFortranDo *fs = isSgFortranDo(loop);
-  if (fs == NULL)
-    return false;
-  // 1. Check initialization statement is something like i=xx;
-  SgExpression *init = fs->get_initialization();
-  if (init == NULL)
-    return false;
-  SgAssignOp *init_assign = isSgAssignOp(init);
-  SgExpression *lbast = NULL, *ubast = NULL;
-  // SgExpression* ivarast=NULL, *stepast=NULL;
-  SgInitializedName *ivarname = NULL;
-
-  bool isCase1 = false;
-  if (init_assign) {
-    SgVarRefExp *var = isSgVarRefExp(init_assign->get_lhs_operand());
-    if (var)
-      ivarname = var->get_symbol()->get_declaration();
-    lbast = init_assign->get_rhs_operand();
-    if (ivarname && lbast)
-      isCase1 = true;
-  }
-  // if not i=1
-  if (!isCase1)
-    return false;
-
-  // Check loop index's type
-  if (!SageInterface::isStrictIntegerType(ivarname->get_type()))
-    return false;
-  // grab the upper bound
-  ubast = loop->get_bound();
-  // Fortran Do loops always have inclusive upper bound
-  if (isInclusiveUpperBound != NULL)
-    *isInclusiveUpperBound = true;
-  // 3. Check the increment expression
-  SgExpression *incr = fs->get_increment();
-  ROSE_ASSERT(incr != NULL);
-  if (isSgNullExpression(incr)) {
-    cerr << "Error:isCanonicalDoLoop() found NULL increment expression. Please "
-            "call doLoopNormalization() first!"
-         << endl;
-    ROSE_ABORT();
-  }
-  if (direction != NULL) {
-    const std::optional<ExactIntegerValue> exact_step =
-        exactIntegerExpression(incr);
-    if (exact_step && exact_step->magnitude == 0) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-do-zero-step]: loop=%p has an "
-              "exact zero increment\n",
-              static_cast<void *>(loop));
-      ROSE_ABORT();
-    }
-    *direction = !exact_step ? CanonicalFortranLoopDirection::runtime
-                 : exact_step->negative
-                     ? CanonicalFortranLoopDirection::decreasing
-                     : CanonicalFortranLoopDirection::increasing;
-  }
-  // return loop information if requested
-  if (ivar != NULL)
-    *ivar = ivarname;
-  if (lb != NULL)
-    *lb = lbast;
-  if (ub != NULL)
-    *ub = ubast;
-  if (step != NULL)
-    *step = incr;
-  if (body != NULL) {
-    *body = fs->get_body();
-  }
-  return true;
 }
 bool isStructuredBlock(SgStatement *s) {
   ROSE_ASSERT(s != NULL);
@@ -17432,11 +16359,7 @@ void SageInterface::setLoopLowerBound(SgNode *loop, SgExpression *lb) {
       previous = initializer->get_operand();
     }
   } else {
-    auto *do_loop = isSgFortranDo(loop);
-    ROSE_ASSERT(do_loop != nullptr);
-    auto *assignment = isSgAssignOp(do_loop->get_initialization());
-    ROSE_ASSERT(assignment != nullptr && assignment->get_parent() == do_loop);
-    previous = assignment->get_rhs_operand();
+    ROSE_ABORT();
   }
   replaceExactLoopHeaderSemanticExpression(previous, lb, "lower bound");
 }
@@ -17447,7 +16370,6 @@ void SageInterface::setLoopUpperBound(SgNode *loop, SgExpression *ub) {
   ROSE_ASSERT(loop != NULL);
   ROSE_ASSERT(ub != NULL);
   SgForStatement *forstmt = isSgForStatement(loop);
-  SgFortranDo *dostmt = isSgFortranDo(loop);
   if (forstmt != NULL) {
     SgExprStatement *test = isSgExprStatement(forstmt->get_test());
     SgExpression *surface = test != NULL ? test->get_expression() : NULL;
@@ -17464,9 +16386,6 @@ void SageInterface::setLoopUpperBound(SgNode *loop, SgExpression *ub) {
       ROSE_ABORT();
     }
     replaceExactLoopHeaderSemanticExpression(binop->get_rhs_operand(), ub,
-                                             "upper bound");
-  } else if (dostmt != NULL) {
-    replaceExactLoopHeaderSemanticExpression(dostmt->get_bound(), ub,
                                              "upper bound");
   } else {
     cerr << "Error. SageInterface::setLoopUpperBound(), illegal loop type:"
@@ -17542,11 +16461,6 @@ void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,
 //! Set the signed stride of a canonical loop, retiring the previous increment.
 void SageInterface::setLoopStride(SgNode *loop, SgExpression *stride) {
   ROSE_ASSERT(loop != nullptr && stride != nullptr);
-  if (auto *do_loop = isSgFortranDo(loop)) {
-    replaceExactLoopHeaderSemanticExpression(do_loop->get_increment(), stride,
-                                             "increment");
-    return;
-  }
   auto *for_loop = isSgForStatement(loop);
   ROSE_ASSERT(for_loop != nullptr && stride->get_parent() == nullptr);
   SgInitializedName *induction = getLoopIndexVariable(for_loop);
@@ -18529,8 +17443,6 @@ SgVariableSymbol *addArg(SgFunctionParameterList *paraList,
         SageInterface::setSemanticOnlyFrontendSourcePosition(parameter_scope);
         parameter_scope->set_parent(func_decl);
         func_decl->set_functionParameterScope(parameter_scope);
-        if (func_decl->get_scope()->isCaseInsensitive())
-          parameter_scope->setCaseInsensitive(true);
         for (auto *surface : {func_decl->get_parameterList(),
                               func_decl->get_parameterList_syntax()})
           if (surface != nullptr)
@@ -18737,7 +17649,6 @@ void requireExactPublishedDeclarationSymbol(SgDeclarationStatement *declaration,
       isSgEnumDeclaration(declaration) != NULL ||
       isSgTypedefDeclaration(declaration) != NULL ||
       isSgNonrealDecl(declaration) != NULL ||
-      isSgModuleStatement(declaration) != NULL ||
       isSgNamespaceDeclarationStatement(declaration) != NULL;
   if (!requiresSymbol) {
     return;
@@ -18977,12 +17888,6 @@ void SageInterface::publishClassMemberAccessAtLexicalBoundary(
             static_cast<void *>(definition));
     ROSE_ABORT();
   }
-  if (isSgDerivedTypeStatement(classDeclaration) != nullptr) {
-    // Fortran derived-type component accessibility comes from the Flang
-    // semantic PUBLIC/PRIVATE producer.  SgDerivedTypeStatement reuses
-    // SgClassDefinition structurally, but it is not a C++ class-key surface.
-    return;
-  }
   SgAccessModifier::access_modifier_enum effectiveAccess;
   switch (classDeclaration->get_class_type()) {
   case SgClassDeclaration::e_class:
@@ -18993,12 +17898,6 @@ void SageInterface::publishClassMemberAccessAtLexicalBoundary(
   case SgClassDeclaration::e_union:
     effectiveAccess = SgAccessModifier::e_public;
     break;
-  case SgClassDeclaration::e_fortran_module:
-    // SgClassDefinition is also the structural scope node for a Fortran
-    // module.  Module accessibility is published by the Fortran frontend from
-    // PUBLIC/PRIVATE semantics, not from the C++ class-key/access-label stream.
-    // This boundary is therefore explicitly inapplicable to that typed owner.
-    return;
   default:
     fprintf(stderr,
             "REX_AST_INVARIANT[class-member-access-publication]: "
@@ -19359,12 +18258,9 @@ bool SageInterface::hasSimpleChildrenList(SgScopeStatement *scope) {
     rt = true;
     break;
 
-  case V_SgAssociateStatement:
   case V_SgCatchOptionStmt:
   case V_SgDoWhileStmt:
-  case V_SgForAllStatement:
   case V_SgForStatement:
-  case V_SgFortranDo:
   case V_SgIfStmt:
   case V_SgSwitchStatement:
   case V_SgWhileStmt:
@@ -19790,11 +18686,6 @@ void SageInterface::setOperand(SgExpression *target, SgExpression *operand) {
     operand->set_parent(target);
   };
   switch (target->variantT()) {
-  case V_SgActualArgumentExpression: {
-    SgActualArgumentExpression *node = isSgActualArgumentExpression(target);
-    replace(node->get_expression(), [&] { node->set_expression(operand); });
-    break;
-  }
   case V_SgAsmOp: {
     SgAsmOp *node = isSgAsmOp(target);
     replace(node->get_expression(), [&] { node->set_expression(operand); });
@@ -20704,14 +19595,11 @@ void SageInterface::fixLabelStatement(SgLabelStatement *stmt,
 
   SgScopeStatement *label_scope = getEnclosingFunctionDefinition(scope, true);
   if (label_scope == NULL && scope != NULL) {
-    if (!is_Fortran_language()) {
-      fprintf(stderr,
-              "REX_SYMBOL_INVARIANT[label-function-owner]: label '%s' has "
-              "no enclosing function definition\n",
-              name.getString().c_str());
-      ROSE_ABORT();
-    }
-    label_scope = scope;
+    fprintf(stderr,
+            "REX_SYMBOL_INVARIANT[label-function-owner]: label '%s' has "
+            "no enclosing function definition\n",
+            name.getString().c_str());
+    ROSE_ABORT();
   }
 
   if (isSgFunctionDefinition(scope) != NULL) {
@@ -20727,15 +19615,6 @@ void SageInterface::fixLabelStatement(SgLabelStatement *stmt,
               static_cast<void *>(label_scope));
       ROSE_ABORT();
     }
-    SgFunctionDefinition *function = isSgFunctionDefinition(label_scope);
-    if (function != nullptr &&
-        (isSgProgramHeaderStatement(function->get_declaration()) != nullptr ||
-         isSgProcedureHeaderStatement(function->get_declaration()) !=
-             nullptr)) {
-      ROSE_ASSERT(name.getString().empty());
-      stmt->set_scope(label_scope);
-      return;
-    }
     SgLabelSymbol *lsymbol = label_scope->lookup_label_symbol(name);
     if (lsymbol != nullptr && lsymbol->get_symbol_basis() != stmt) {
       std::cerr << "REX_SYMBOL_INVARIANT[label-collision]: label '" << name
@@ -20749,122 +19628,6 @@ void SageInterface::fixLabelStatement(SgLabelStatement *stmt,
       label_scope->insert_symbol(lsymbol->get_name(), lsymbol);
     }
   }
-}
-
-//! Set a numerical label for a Fortran statement in its exact program-unit
-//! label scope. SgLabelSymbol and SgLabelRefExp are created as needed.
-void SageInterface::setFortranNumericLabel(
-    SgStatement *stmt, int label_value,
-    SgLabelSymbol::label_type_enum label_type, SgScopeStatement *label_scope) {
-  ROSE_ASSERT(stmt != NULL);
-  ROSE_ASSERT(label_value > 0 &&
-              label_value <= 99999); // five digits for Fortran label
-  ROSE_ASSERT(label_scope != NULL);
-  if (label_type != SgLabelSymbol::e_start_label_type &&
-      label_type != SgLabelSymbol::e_end_label_type &&
-      label_type != SgLabelSymbol::e_else_label_type) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-numeric-label-kind]: label=%d has "
-            "unsupported typed role=%d\n",
-            label_value, static_cast<int>(label_type));
-    ROSE_ABORT();
-  }
-  if (label_type == SgLabelSymbol::e_end_label_type &&
-      !stmt->has_end_numeric_label()) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-end-label-owner]: statement=%p "
-            "type=%s cannot own end label=%d\n",
-            static_cast<void *>(stmt), stmt->class_name().c_str(), label_value);
-    ROSE_ABORT();
-  }
-  SgIfStmt *if_statement = isSgIfStmt(stmt);
-  if (label_type == SgLabelSymbol::e_else_label_type && if_statement == NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-else-label-owner]: statement=%p "
-            "type=%s cannot own else label=%d\n",
-            static_cast<void *>(stmt), stmt->class_name().c_str(), label_value);
-    ROSE_ABORT();
-  }
-  SgLabelRefExp *existing_ref = nullptr;
-  if (label_type == SgLabelSymbol::e_start_label_type)
-    existing_ref = stmt->get_numeric_label();
-  else if (label_type == SgLabelSymbol::e_else_label_type)
-    existing_ref = if_statement->get_else_numeric_label();
-  else
-    existing_ref = stmt->get_end_numeric_label();
-  if (existing_ref != NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-numeric-label-owner]: statement=%p "
-            "already owns a role=%d label reference=%p\n",
-            static_cast<void *>(stmt), static_cast<int>(label_type),
-            static_cast<void *>(existing_ref));
-    ROSE_ABORT();
-  }
-  SgName label_name(StringUtility::numberToString(label_value));
-  SgLabelSymbol *symbol = label_scope->lookup_label_symbol(label_name);
-  const bool publish_symbol = symbol == NULL;
-  if (symbol == NULL) {
-    symbol = new SgLabelSymbol(stmt, label_value, label_type);
-    ROSE_ASSERT(symbol != NULL);
-  } else {
-    if (symbol->get_symbol_basis() != stmt ||
-        symbol->get_fortran_statement() != stmt) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-numeric-label-basis]: label=%d "
-              "already belongs to another statement\n",
-              label_value);
-      ROSE_ABORT();
-    }
-  }
-
-  if (!publish_symbol && symbol->get_numeric_label_value() != label_value) {
-    cerr << "Error. SageInterface::setFortranNumericLabel() label value "
-            "mismatch!"
-         << endl;
-    ROSE_ABORT();
-  }
-  if (!publish_symbol) {
-    symbol->set_label_type(label_type);
-  }
-
-  SgLabelRefExp *ref_exp = buildLabelRefExp(symbol);
-  ref_exp->set_parent(stmt);
-  if (label_type == SgLabelSymbol::e_start_label_type) {
-    stmt->set_numeric_label(ref_exp);
-  } else if (label_type == SgLabelSymbol::e_else_label_type) {
-    if_statement->set_else_numeric_label(ref_exp);
-  } else {
-    stmt->set_end_numeric_label(ref_exp);
-  }
-
-  if (publish_symbol) {
-    label_scope->insert_symbol(label_name, symbol);
-  }
-}
-
-//! Suggest next usable (non-conflicting) numeric label value for a Fortran
-//! function definition scope
-int SageInterface::suggestNextNumericLabel(SgFunctionDefinition *func_def) {
-  int result = 10;
-  ROSE_ASSERT(func_def != NULL);
-  SgFunctionDeclaration *declaration = func_def->get_declaration();
-  ROSE_ASSERT(isSgProgramHeaderStatement(declaration) != nullptr ||
-              isSgProcedureHeaderStatement(declaration) != nullptr);
-  std::set<SgNode *> symbols = func_def->get_symbol_table()->get_symbols();
-
-  // find the max label value, +10 to be the suggested next label value
-  std::set<SgNode *>::iterator iter;
-  for (iter = symbols.begin(); iter != symbols.end(); iter++) {
-    SgLabelSymbol *l_symbol = isSgLabelSymbol(*iter);
-    if (l_symbol) {
-      int cur_val = l_symbol->get_numeric_label_value();
-      if (result <= cur_val)
-        result = cur_val + 10;
-    }
-  }
-
-  ROSE_ASSERT(result <= 99999); // max 5 digits for F77 label
-  return result;
 }
 
 //! The declaration being inserted may not yet know its target scope.  Any
@@ -20919,28 +19682,6 @@ void SageInterface::fixFunctionDeclaration(SgFunctionDeclaration *stmt,
       SgScopeStatement *owner = isSgScopeStatement(group->get_parent());
       return std::count(members.begin(), members.end(), declaration) == 1 &&
              scopeOwnsStatementExactlyOnce(owner, group);
-    }
-    if (SgInterfaceBody *body = isSgInterfaceBody(parent)) {
-      SgInterfaceStatement *interfaceStatement =
-          isSgInterfaceStatement(body->get_parent());
-      if (body->get_use_function_name() ||
-          body->get_functionDeclaration() != declaration ||
-          interfaceStatement == NULL ||
-          std::count(interfaceStatement->get_interface_body_list().begin(),
-                     interfaceStatement->get_interface_body_list().end(),
-                     body) != 1) {
-        return false;
-      }
-      return scopeOwnsStatementExactlyOnce(
-          isSgScopeStatement(interfaceStatement->get_parent()),
-          interfaceStatement);
-    }
-    if (SgStatementFunctionStatement *statementFunction =
-            isSgStatementFunctionStatement(parent)) {
-      return statementFunction->get_function() == declaration &&
-             scopeOwnsStatementExactlyOnce(
-                 isSgScopeStatement(statementFunction->get_parent()),
-                 statementFunction);
     }
     if (SgTemplateInstantiationDirectiveStatement *directive =
             isSgTemplateInstantiationDirectiveStatement(parent)) {
@@ -21127,8 +19868,6 @@ void SageInterface::fixFunctionDeclaration(SgFunctionDeclaration *stmt,
   SgTemplateFunctionDeclaration *tfunc = isSgTemplateFunctionDeclaration(stmt);
   SgTemplateMemberFunctionDeclaration *tmfunc =
       isSgTemplateMemberFunctionDeclaration(stmt);
-  SgProcedureHeaderStatement *procfunc = isSgProcedureHeaderStatement(stmt);
-  SgProgramHeaderStatement *progfunc = isSgProgramHeaderStatement(stmt);
 
   if (tmfunc != NULL)
     assert(tmfunc->variantT() == V_SgTemplateMemberFunctionDeclaration);
@@ -21137,14 +19876,9 @@ void SageInterface::fixFunctionDeclaration(SgFunctionDeclaration *stmt,
            mfunc->variantT() == V_SgTemplateInstantiationMemberFunctionDecl);
   else if (tfunc != NULL)
     assert(tfunc->variantT() == V_SgTemplateFunctionDeclaration);
-  else if (procfunc != NULL)
-    assert(procfunc->variantT() == V_SgProcedureHeaderStatement);
-  else if (progfunc != NULL)
-    assert(progfunc->variantT() == V_SgProgramHeaderStatement);
   else if (func != NULL)
     assert(func->variantT() == V_SgFunctionDeclaration ||
-           func->variantT() == V_SgTemplateInstantiationFunctionDecl ||
-           func->variantT() == V_SgEntryStatement);
+           func->variantT() == V_SgTemplateInstantiationFunctionDecl);
   else
     ROSE_ABORT();
 
@@ -21160,46 +19894,6 @@ void SageInterface::fixFunctionDeclaration(SgFunctionDeclaration *stmt,
     } else if (tfunc != NULL) {
       func_symbol = isSgTemplateFunctionSymbol(
           scope->find_symbol_from_declaration(firstNondefining));
-    } else if (procfunc != NULL) {
-      const SgName key = getFortranProgramUnitSymbolTableKey(procfunc);
-      func_symbol = scope->lookup_function_symbol(key, procfunc->get_type());
-      if (func_symbol == NULL) {
-        if (firstNondefining == NULL ||
-            firstNondefining->get_firstNondefiningDeclaration() !=
-                firstNondefining ||
-            firstNondefining->get_scope() != scope) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[function-symbol-publication]: copied "
-                  "Fortran procedure=%p/%s has no exact canonical "
-                  "declaration in destination scope=%p\n",
-                  static_cast<void *>(procfunc),
-                  procfunc->get_name().getString().c_str(),
-                  static_cast<void *>(scope));
-          ROSE_ABORT();
-        }
-        func_symbol = new SgFunctionSymbol(firstNondefining);
-        scope->insert_symbol(key, func_symbol);
-      }
-    } else if (progfunc != NULL) {
-      const SgName key = getFortranProgramUnitSymbolTableKey(progfunc);
-      func_symbol = scope->lookup_function_symbol(key, progfunc->get_type());
-      if (func_symbol == NULL) {
-        if (firstNondefining == NULL ||
-            firstNondefining->get_firstNondefiningDeclaration() !=
-                firstNondefining ||
-            firstNondefining->get_scope() != scope) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[function-symbol-publication]: copied "
-                  "Fortran program unit=%p/%s has no exact canonical "
-                  "declaration in destination scope=%p\n",
-                  static_cast<void *>(progfunc),
-                  progfunc->get_name().getString().c_str(),
-                  static_cast<void *>(scope));
-          ROSE_ABORT();
-        }
-        func_symbol = new SgFunctionSymbol(firstNondefining);
-        scope->insert_symbol(key, func_symbol);
-      }
     } else if (func != NULL) {
       // A function's canonical declaration is its semantic identity. Looking
       // it up again by source name and type can select another overload, and
@@ -21447,27 +20141,6 @@ PreprocessingInfo *SageInterface::attachComment(
       ROSE_ABORT();
     }
     comment = "// " + content;
-    break;
-  case PreprocessingInfo::FortranStyleComment:
-    if (content.rfind("C ", 0) == 0 || content.rfind("c ", 0) == 0 ||
-        content.rfind("* ", 0) == 0 || content.rfind("!", 0) == 0 ||
-        content.find('\n') != std::string::npos ||
-        content.find('\r') != std::string::npos) {
-      fprintf(stderr, "REX_AST_INVARIANT[generated-comment-style]: fixed-form "
-                      "comment payload is already spelled or multiline\n");
-      ROSE_ABORT();
-    }
-    comment = "C " + content;
-    break;
-  case PreprocessingInfo::F90StyleComment:
-    if (content.rfind("!", 0) == 0 || content.find('\n') != std::string::npos ||
-        content.find('\r') != std::string::npos) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[generated-comment-style]: free-form "
-              "Fortran comment payload is already spelled or multiline\n");
-      ROSE_ABORT();
-    }
-    comment = "! " + content;
     break;
   default:
     fprintf(stderr,
@@ -21817,14 +20490,12 @@ void SageInterface::movePreprocessingInfo(
     return;
   }
   (void)requireExactPhysicalOutputOwner(stmtDst, "move-preprocessing-owner");
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
 
   auto transferRecord = [&](PreprocessingInfo *record) {
     const auto position = dstPosition == PreprocessingInfo::undef
                               ? record->getRelativePosition()
                               : dstPosition;
-    if (!publishFortranSourcePreprocessing(record, stmtDst, fortranContext))
-      publishPreprocessingInfoPhysicalOutputOwner(record, stmtDst);
+    publishPreprocessingInfoPhysicalOutputOwner(record, stmtDst);
     stmtSrc->transferPreprocessingInfo(
         record, stmtDst, position,
         usePrepend ? SgLocatedNode::PreprocessingInfoInsertion::front
@@ -21911,7 +20582,6 @@ void SageInterface::pastePreprocessingInfo(
     return;
   }
   (void)requireExactPhysicalOutputOwner(dstNode, "paste-preprocessing-owner");
-  std::unique_ptr<Rose::FortranSource::Context> fortranContext;
 
   AttachedPreprocessingInfoType *destinationRecords =
       dstNode->getAttachedPreprocessingInfo();
@@ -21937,17 +20607,14 @@ void SageInterface::pastePreprocessingInfo(
     if (prependAtPosition) {
       for (auto record = savedRecords.rbegin(); record != savedRecords.rend();
            ++record) {
-        if (!publishFortranSourcePreprocessing(*record, dstNode,
-                                               fortranContext))
-          publishPreprocessingInfoPhysicalOutputOwner(*record, dstNode);
+        publishPreprocessingInfoPhysicalOutputOwner(*record, dstNode);
         dstNode->attachPreprocessingInfo(
             *record, position,
             SgLocatedNode::PreprocessingInfoInsertion::front);
       }
     } else {
       for (PreprocessingInfo *record : savedRecords) {
-        if (!publishFortranSourcePreprocessing(record, dstNode, fortranContext))
-          publishPreprocessingInfoPhysicalOutputOwner(record, dstNode);
+        publishPreprocessingInfoPhysicalOutputOwner(record, dstNode);
         dstNode->attachPreprocessingInfo(
             record, position, SgLocatedNode::PreprocessingInfoInsertion::back);
       }
@@ -22821,7 +21488,6 @@ bool SageInterface::isMutable(SgInitializedName *name) {
 }
 
 // Get a vector of input parameters from the function parameter list
-// TODO: Look into making this work for Fortran
 std::vector<SgInitializedName *>
 SageInterface::getInParameters(const SgInitializedNamePtrList &params) {
   std::vector<SgInitializedName *> in_params;
@@ -22833,7 +21499,6 @@ SageInterface::getInParameters(const SgInitializedNamePtrList &params) {
 }
 
 // Get a list of output parameters from the function parameter list
-// TODO: Look into making this work for Fortran
 std::vector<SgInitializedName *>
 SageInterface::getOutParameters(const SgInitializedNamePtrList &params) {
   std::vector<SgInitializedName *> out_params;
@@ -22953,8 +21618,6 @@ private:
         ((sourceMemberType != NULL) != (targetClassType != NULL)) ||
         targetType->get_has_ellipses() != sourceType->get_has_ellipses() ||
         targetType->get_has_prototype() != sourceType->get_has_prototype() ||
-        targetType->get_fortran_source_syntax() !=
-            sourceType->get_fortran_source_syntax() ||
         targetArguments->get_arguments().size() !=
             sourceArguments->get_arguments().size()) {
       return false;
@@ -23835,7 +22498,7 @@ public:
                   originalType->get_declaration() == originalCanonical &&
                   get_copiedNodeMap().count(originalType) == 0);
       copiedCanonical->set_type(NULL);
-      SgClassType *copiedType = SgClassType::createType(copiedCanonical, NULL);
+      SgClassType *copiedType = SgClassType::createType(copiedCanonical);
       for (const auto &memberPair : memberPairs)
         memberPair.second->set_type(copiedType);
       insertCopiedNodePair(originalType, copiedType);
@@ -24737,8 +23400,6 @@ public:
                 sourceSyntaxType->get_has_ellipses() ||
             temporarySyntaxType->get_has_prototype() !=
                 sourceSyntaxType->get_has_prototype() ||
-            temporarySyntaxType->get_fortran_source_syntax() !=
-                sourceSyntaxType->get_fortran_source_syntax() ||
             (temporarySyntaxMember != NULL &&
              temporarySyntaxMember->get_mfunc_specifier() !=
                  sourceSyntaxMember->get_mfunc_specifier())) {
@@ -24810,7 +23471,7 @@ public:
             "source-syntax-class=%p target-syntax-class=%p "
             "expected-class=%p source-syntax-arguments=%p owner=%p "
             "count=%zu target-syntax-arguments=%p owner=%p count=%zu "
-            "source-fortran=%d target-fortran=%d source-specifier=%u "
+            "source-specifier=%u "
             "target-specifier=%u source-ellipses=%d target-ellipses=%d "
             "target-syntax-owner=%p expected-owner=%p has no exact source "
             "syntax contract\n",
@@ -24878,12 +23539,6 @@ public:
                       ->get_arguments()
                       .size()
                 : 0,
-            sourceSyntaxType != NULL
-                ? sourceSyntaxType->get_fortran_source_syntax()
-                : -1,
-            temporarySyntaxType != NULL
-                ? temporarySyntaxType->get_fortran_source_syntax()
-                : -1,
             static_cast<unsigned int>(
                 sourceSyntaxMember != NULL
                     ? sourceSyntaxMember->get_mfunc_specifier()
@@ -26980,12 +25635,7 @@ resolveFunctionSymbolInScope(SgScopeStatement *scope,
       isSgFunctionType(SageBuilder::getTargetFileType(functionType, scope));
   ASSERT_not_null(functionType);
 
-  const SgName lookupName =
-      (isSgProgramHeaderStatement(firstNondefiningDeclaration) != NULL ||
-       isSgProcedureHeaderStatement(firstNondefiningDeclaration) != NULL)
-          ? SageInterface::getFortranProgramUnitSymbolTableKey(
-                firstNondefiningDeclaration)
-          : firstNondefiningDeclaration->get_name();
+  const SgName lookupName = firstNondefiningDeclaration->get_name();
 
   if (SgTemplateFunctionDeclaration *templateFunction =
           isSgTemplateFunctionDeclaration(firstNondefiningDeclaration)) {
@@ -31263,15 +29913,6 @@ void SageInterface::deleteAST(
         owned_source_syntax_nodes.insert(type);
       }
 
-      if (auto *impliedDo = isSgImpliedDo(node)) {
-        auto *scope = impliedDo->get_implied_do_scope();
-        ASSERT_not_null(scope);
-        ROSE_ASSERT(scope->get_parent() == impliedDo);
-        ROSE_ASSERT(std::find(succContainer.begin(), succContainer.end(),
-                              scope) == succContainer.end());
-        succContainer.push_back(scope);
-      }
-
       if (auto *prototype = isSgFunctionParameterTypeList(node);
           prototype != nullptr &&
           prototype->get_source_parameters() != nullptr) {
@@ -31740,44 +30381,6 @@ void SageInterface::deleteAST(
           ClassicVisitor visitor((SgMemberFunctionDeclaration *)node);
           visitor.setDeletionQueue(&node_deletions);
           traverseMemoryPoolVisitorPattern(visitor);
-        }
-      }
-      if (isSgInterfaceStatement(node) != NULL) {
-        if (!skipLookups) {
-          if (((SgDeclarationStatement *)node)->get_scope() != NULL) {
-            if (((SgDeclarationStatement *)node)
-                    ->get_scope()
-                    ->get_symbol_table() != NULL) {
-              SgSymbol *symbol = ((SgDeclarationStatement *)node)
-                                     ->get_symbol_from_symbol_table();
-              if (isSgInterfaceSymbol(symbol)) {
-                ((SgDeclarationStatement *)node)
-                    ->get_scope()
-                    ->get_symbol_table()
-                    ->remove(symbol);
-                delete symbol;
-              }
-            }
-          }
-        }
-      }
-
-      if (isSgModuleStatement(node) != NULL) {
-        if (!skipLookups) {
-          if (((SgClassDeclaration *)node)->get_scope() != NULL) {
-            if (((SgClassDeclaration *)node)->get_scope()->get_symbol_table() !=
-                NULL) {
-              SgSymbol *symbol =
-                  ((SgClassDeclaration *)node)->get_symbol_from_symbol_table();
-              if (isSgModuleSymbol(symbol)) {
-                ((SgClassDeclaration *)node)
-                    ->get_scope()
-                    ->get_symbol_table()
-                    ->remove(symbol);
-                delete symbol;
-              }
-            }
-          }
         }
       }
 
@@ -33261,14 +31864,7 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
       group->validate();
       break;
     }
-    case V_SgInterfaceStatement:
-    case V_SgUseStatement:
-    case V_SgNamelistStatement:
-    case V_SgEquivalenceStatement:
-    case V_SgCommonBlock:
-    case V_SgImportStatement:
-    case V_SgFormatStatement:
-    case V_SgStatementFunctionStatement: {
+    case V_SgImportStatement: {
       declaration->set_parent(targetBlock);
       declaration->set_scope(targetBlock);
       break;
@@ -33279,14 +31875,9 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
     case V_SgTemplateMemberFunctionDeclaration:
     case V_SgTemplateInstantiationFunctionDecl:
     case V_SgTemplateInstantiationMemberFunctionDecl:
-    case V_SgProcedureHeaderStatement:
-    case V_SgProgramHeaderStatement:
-    case V_SgEntryStatement:
     case V_SgClassDeclaration:
     case V_SgTemplateClassDeclaration:
     case V_SgTemplateInstantiationDecl:
-    case V_SgDerivedTypeStatement:
-    case V_SgModuleStatement:
     case V_SgEnumDeclaration:
       break;
     case V_SgTypedefDeclaration: // Rasmussen (10/19/2020)
@@ -33298,11 +31889,8 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
       typedef_decl->set_scope(targetBlock);
       break;
     }
-    case V_SgAttributeSpecificationStatement:
     case V_SgAccessLabelStatement:
     case V_SgEmptyDeclaration:
-    case V_SgFortranIncludeLine:
-    case V_SgImplicitStatement:
     case V_SgPragmaDeclaration:
     case V_SgOmpThreadprivateStatement:
     case V_SgOmpRequiresStatement:
@@ -33927,10 +32515,6 @@ bool SageInterface::isUseByAddressVariableRef(SgVarRefExp *ref) {
 
   SgFunctionDeclaration *declaration = call->getAssociatedFunctionDeclaration();
   if (declaration == nullptr) {
-    return false;
-  }
-  if (isSgProgramHeaderStatement(declaration) != nullptr ||
-      isSgProcedureHeaderStatement(declaration) != nullptr) {
     return false;
   }
 
@@ -36164,8 +34748,7 @@ bool equivalentFunctionType(const SgFunctionType *lhs,
 bool SageInterface::isFunctionPrototypeRefinement(
     const SgFunctionType *prior, const SgFunctionType *current) {
   if (prior == nullptr || current == nullptr || isSgMemberFunctionType(prior) ||
-      isSgMemberFunctionType(current) || prior->get_fortran_source_syntax() ||
-      current->get_fortran_source_syntax() || prior->get_has_prototype() ||
+      isSgMemberFunctionType(current) || prior->get_has_prototype() ||
       !current->get_has_prototype() || current->get_has_ellipses() ||
       current->get_exception_specification_kind() !=
           SgFunctionType::e_exception_none ||
@@ -36794,12 +35377,7 @@ const SgType *peelCxxTypeCv(const SgType *type,
         remaining.unsetOpenclConstant();
       }
     }
-    if (!(remaining == SgTypeModifier()) ||
-        qualified->get_type_kind() != nullptr ||
-        qualified->get_hasTypeKindStar() || qualified->get_isCoArray() ||
-        qualified->get_fortran_source_syntax() ||
-        qualified->get_fortran_fixed_kind_value_is_available() ||
-        qualified->get_fortran_fixed_kind_value() != 0)
+    if (!(remaining == SgTypeModifier()))
       return type;
     if (is_const)
       qualifiers.setConst();
@@ -36826,12 +35404,8 @@ bool cxxArrayTypeMatches(const SgType *element, const SgType *target,
              source_cv.isVolatile() == semantic_cv.isVolatile() &&
              SageInterface::cxxSourceTypeMatchesSemanticType(element, target);
     if (source_array == nullptr || target_array == nullptr ||
-        source_array->get_rank() != target_array->get_rank() ||
-        source_array->get_isCoArray() != target_array->get_isCoArray() ||
         source_array->get_is_variable_length_array() !=
-            target_array->get_is_variable_length_array() ||
-        !SageInterface::templateExpressionEquivalence(
-            source_array->get_dim_info(), target_array->get_dim_info()))
+            target_array->get_is_variable_length_array())
       return false;
     const auto *bound = target_array->get_index();
     const bool completed =
@@ -37507,21 +36081,13 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
       SgArrayType *Y_arrayType = isSgArrayType(Y_element_type);
 
       if (X_arrayType != NULL && Y_arrayType != NULL) {
-        if (X_arrayType->get_rank() != Y_arrayType->get_rank() ||
-            X_arrayType->get_isCoArray() != Y_arrayType->get_isCoArray() ||
-            X_arrayType->get_is_variable_length_array() !=
+        if (X_arrayType->get_is_variable_length_array() !=
                 Y_arrayType->get_is_variable_length_array() ||
             !(comparison != nullptr
                   ? (*comparison)(X_arrayType->get_index(),
                                   Y_arrayType->get_index())
                   : SageInterface::templateExpressionEquivalence(
-                        X_arrayType->get_index(), Y_arrayType->get_index())) ||
-            !(comparison != nullptr
-                  ? (*comparison)(X_arrayType->get_dim_info(),
-                                  Y_arrayType->get_dim_info())
-                  : SageInterface::templateExpressionEquivalence(
-                        X_arrayType->get_dim_info(),
-                        Y_arrayType->get_dim_info())))
+                        X_arrayType->get_index(), Y_arrayType->get_index())))
           return false;
         X_element_type = X_arrayType->get_base_type();
         Y_element_type = Y_arrayType->get_base_type();
