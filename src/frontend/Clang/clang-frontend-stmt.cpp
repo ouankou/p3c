@@ -2820,8 +2820,7 @@ bool ClangToSageTranslator::pragmaFileHasLexicalOwner(
   ROSE_ASSERT(file_id.isValid());
   const clang::SourceLocation start = sm.getLocForStartOfFile(file_id);
   ROSE_ASSERT(start.isValid());
-  if (sm.isWrittenInBuiltinFile(start) ||
-      sm.isWrittenInCommandLineFile(start)) {
+  if (isInPredefinesBuffer(p_compiler_instance->getPreprocessor(), start)) {
     return false;
   }
   if (file_id == sm.getMainFileID()) {
@@ -16890,7 +16889,8 @@ bool ClangToSageTranslator::VisitUnresolvedLookupExpr(
     if (loc.isMacroID()) {
       clang::SourceLocation expansion_loc = sm.getExpansionLoc(loc);
       if (expansion_loc.isValid() && !sm.isInSystemHeader(expansion_loc) &&
-          !sm.isWrittenInBuiltinFile(expansion_loc)) {
+          !isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                                expansion_loc)) {
         return true;
       }
       loc = sm.getSpellingLoc(loc);
@@ -16903,7 +16903,8 @@ bool ClangToSageTranslator::VisitUnresolvedLookupExpr(
       ROSE_ABORT();
     }
 
-    return !sm.isInSystemHeader(loc) && !sm.isWrittenInBuiltinFile(loc);
+    return !sm.isInSystemHeader(loc) &&
+           !isInPredefinesBuffer(p_compiler_instance->getPreprocessor(), loc);
   };
   const bool materialize_overload_candidates =
       should_materialize_overload_candidates();

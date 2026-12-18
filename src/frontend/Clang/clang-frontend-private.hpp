@@ -864,6 +864,17 @@ struct SFINAEFailureResult {
 
 #include <llvm/TargetParser/Triple.h>
 
+// Whether loc lies in Clang's predefines buffer, which holds the <built-in>
+// and <command line> definitions.  This tests the buffer's identity, not its
+// presumed name: a #line or linemarker in a real source file can rename the
+// presumed file to "<built-in>", and the file stays a real source file.
+inline bool isInPredefinesBuffer(const clang::Preprocessor &preprocessor,
+                                 clang::SourceLocation loc) {
+  const clang::SourceManager &sm = preprocessor.getSourceManager();
+  return loc.isValid() &&
+         sm.getFileID(sm.getFileLoc(loc)) == preprocessor.getPredefinesFileID();
+}
+
 // Capture directives as REX-owned pragma text before ordinary C/C++ parsing.
 // REX owns directive parsing and AST construction.
 class RoseOpenMPPragmaCallback : public clang::PPCallbacks {
