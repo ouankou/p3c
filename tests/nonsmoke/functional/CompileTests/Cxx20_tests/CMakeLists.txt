@@ -128,6 +128,7 @@ set(CXX20_TESTCODES
   rex_frontend_dependent_builtin_bit_cast.cpp
   rex_frontend_constrained_overload_identity.cpp
   rex_frontend_range_init_declarator_identity.cpp
+  rex_frontend_substituted_literal_template_argument.cpp
   rex_frontend_variable_template_explicit_instantiation_semantic_initializer.cpp
   rex_frontend_variable_template_semantic_cross_file_constraint.cpp
   rex_test2026_coreturn_valgrind_defined_reads.cpp
