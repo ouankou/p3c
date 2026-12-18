@@ -1885,6 +1885,7 @@ std::vector<CFGEdge> SgBreakStmt::cfgOutEdges(unsigned int idx) {
       newIndex = 3;
       break;
     case V_SgForStatement:
+    case V_SgRangeBasedForStatement:
       newIndex = 4;
       break;
     case V_SgWhileStmt:
@@ -1941,6 +1942,7 @@ std::vector<CFGEdge> SgContinueStmt::cfgOutEdges(unsigned int idx) {
       newIndex = 1;
       break;
     case V_SgForStatement:
+    case V_SgRangeBasedForStatement:
       newIndex = 3;
       break;
     case V_SgWhileStmt:

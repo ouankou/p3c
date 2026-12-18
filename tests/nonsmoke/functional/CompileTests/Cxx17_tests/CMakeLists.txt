@@ -74,6 +74,8 @@ set(CXX17_TESTCODES
   rex_frontend_recursive_default_argument_publication.cpp
   rex_frontend_constexpr_if.cpp
   rex_frontend_noexcept_explicit_instantiation.cpp
+  rex_frontend_structured_binding_array_reference.cpp
+  rex_frontend_dependent_range_for_structured_binding.cpp
   test2018_03.C
   test2018_12.C
 )

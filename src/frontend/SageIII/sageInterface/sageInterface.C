@@ -9809,7 +9809,7 @@ SageInterface::getFirstInitializedName(SgVariableDeclaration *decl) {
 static void findBreakStmtsHelper(SgStatement *code,
                                  vector<SgBreakStmt *> &breakStmts) {
   if (isSgWhileStmt(code) || isSgDoWhileStmt(code) || isSgForStatement(code) ||
-      isSgSwitchStatement(code)) {
+      isSgRangeBasedForStatement(code) || isSgSwitchStatement(code)) {
     // Outermost loop only
     return;
   }
@@ -12870,6 +12870,7 @@ SgScopeStatement *SageInterface::findEnclosingLoop(SgStatement *s,
     switch (s->variantT()) {
     case V_SgDoWhileStmt:
     case V_SgForStatement:
+    case V_SgRangeBasedForStatement:
     case V_SgWhileStmt:
       return sc;
     case V_SgSwitchStatement: {

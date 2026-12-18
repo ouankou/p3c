@@ -10,6 +10,18 @@ SgType *unqualifiedType(SgType *type) {
                                SgType::STRIP_MODIFIER_TYPE);
 }
 
+// [expr.type]/1: an expression of type "reference to T" has type T.  A Sage
+// call keeps its callee's declared return type, which can be a reference.
+SgType *adjustedExpressionType(SgExpression *expression) {
+  SgType *type = expression->get_type();
+  SgType *canonical = type->stripType(SgType::STRIP_TYPEDEF_TYPE);
+  if (auto *reference = isSgReferenceType(canonical))
+    return reference->get_base_type();
+  if (auto *reference = isSgRvalueReferenceType(canonical))
+    return reference->get_base_type();
+  return type;
+}
+
 bool exactExpression(SgExpression *expression) {
   if (expression == nullptr || !SgNode::isLiveNode(expression) ||
       !expression->has_semantic_value_type())
@@ -53,7 +65,8 @@ bool sameElementType(SgType *left, SgType *right) {
 bool SgCxxArrayInitBinding::is_valid_source(
     SgExpression *source, SgCastExp::value_category_enum category) {
   if (!exactExpression(source) ||
-      isSgArrayType(unqualifiedType(source->get_type())) == nullptr ||
+      isSgArrayType(unqualifiedType(adjustedExpressionType(source))) ==
+          nullptr ||
       (category != SgCastExp::e_value_category_lvalue &&
        category != SgCastExp::e_value_category_xvalue &&
        category != SgCastExp::e_value_category_prvalue) ||
@@ -111,7 +124,8 @@ bool SgCxxArrayInitLoop::is_valid_loop(SgCxxArrayInitBinding *binding,
       !SgCxxArrayInitBinding::is_valid_source(
           binding->get_common_source(), binding->get_common_value_category()) ||
       !exactExpression(element_initializer) || !is_valid_extent(type, count) ||
-      !is_valid_extent(binding->get_common_source()->get_type(), count))
+      !is_valid_extent(adjustedExpressionType(binding->get_common_source()),
+                       count))
     return false;
   auto *array = isSgArrayType(unqualifiedType(type));
   return sameElementType(array->get_base_type(),
@@ -198,7 +212,7 @@ bool SgCxxArrayInitReference::is_valid_reference(
   switch (kind) {
   case e_common_value:
     return SageInterface::cxxSourceTypeMatchesSemanticType(
-               binding->get_common_source()->get_type(), type) &&
+               adjustedExpressionType(binding->get_common_source()), type) &&
            category == binding->get_common_value_category();
   case e_current_index:
     return type->isUnsignedType() &&

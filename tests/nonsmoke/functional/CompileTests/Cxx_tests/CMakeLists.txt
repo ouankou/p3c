@@ -7,6 +7,7 @@ set(CXX_TESTCODES
   rex_frontend_narrow_character_literal_value.cpp
   rex_frontend_predefines_line_marker.cpp
   rex_frontend_for_init_class_definition.cpp
+  rex_cfg_range_based_for_jumps.cpp
   rex_unparser_deleted_free_function.cpp
   rex_frontend_extern_template_base_population.cpp
   rex_frontend_canonical_template_template_parameter.cpp
