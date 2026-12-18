@@ -8220,13 +8220,24 @@ void SgInitializedName::validate_structured_binding() const {
   if (p_structured_binding_kind == e_not_structured_binding) {
     ROSE_ASSERT((p_structured_binding_pattern == nullptr) ==
                 (p_structured_binding_scope == nullptr));
+    // A for-range-declaration is initialized from the range ([stmt.ranged]);
+    // while the range is dependent there is no initializer yet and its `auto`
+    // is undeduced.
+    constexpr auto qualifiers = SgType::STRIP_MODIFIER_TYPE |
+                                SgType::STRIP_REFERENCE_TYPE |
+                                SgType::STRIP_RVALUE_REFERENCE_TYPE;
     if (p_structured_binding_scope != nullptr)
       ROSE_ASSERT(
           p_name.is_null() &&
           p_structured_binding_scope->get_parent() == this &&
           p_structured_binding_scope->get_semantic_outer_scope() == nullptr &&
           !p_structured_binding_scope->get_is_default_nonreal_scope() &&
-          is_valid_structured_binding_initializer(p_typeptr, p_initptr));
+          (p_initptr == nullptr
+               ? isSgRangeBasedForStatement(p_scope) != nullptr &&
+                     p_typeptr != nullptr &&
+                     isSgAutoType(p_typeptr->stripType(qualifiers)) != nullptr
+               : is_valid_structured_binding_initializer(p_typeptr,
+                                                         p_initptr)));
     return;
   }
   ROSE_ASSERT(p_structured_binding_scope == nullptr &&
