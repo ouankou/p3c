@@ -289,7 +289,7 @@ function renderResult(result) {
   if (result.ok) {
     setStatus("ok", `${result.files.length} generated file(s)`);
   } else {
-    setStatus("error", `REX exited with ${result.exitCode}`);
+    setStatus("error", `p3c exited with ${result.exitCode}`);
   }
 }
 
@@ -302,9 +302,9 @@ function cancelActiveRun() {
 
 function runCurrentMode() {
   cancelActiveRun();
-  setStatus("running", "Loading REX WASM");
+  setStatus("running", "Loading p3c WASM");
   setOutputMode(currentMode);
-  renderTabs([ {name : "Log", content : "Starting REX WASM..."} ]);
+  renderTabs([ {name : "Log", content : "Starting p3c WASM..."} ]);
 
   const worker = new Worker("worker.js");
   activeRun = worker;
@@ -314,7 +314,7 @@ function runCurrentMode() {
       return;
     }
     if (event.data.type === "ready") {
-      setStatus("running", "Running REX");
+      setStatus("running", "Running p3c");
       return;
     }
     if (event.data.type === "result") {
@@ -326,7 +326,7 @@ function runCurrentMode() {
     if (event.data.type === "error") {
       activeRun = null;
       worker.terminate();
-      setStatus("error", "REX failed");
+      setStatus("error", "p3c failed");
       renderTabs([ {name : "Log", content : event.data.message} ]);
     }
   };

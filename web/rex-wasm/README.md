@@ -1,6 +1,6 @@
-# REX WASM static app
+# p3c WASM static app
 
-This directory contains the browser-only UI for the REX WebAssembly demo.
+This directory contains the browser-only UI for the p3c WebAssembly demo.
 The build script copies these files beside `rex_wasm.js`, `rex_wasm.wasm`, and
 `rex_wasm.data` to produce a static directory that can be published by GitHub
 Pages or any other static host.
@@ -18,8 +18,8 @@ OpenMP GPU offloading example. It exposes three modes:
 - OpenMP AST-only
 - OpenMP lowering
 
-All modes route through REX with `-rose:skipfinalCompileStep`; the browser app
-only displays generated source files and the REX log.
+All modes route through p3c with `-rose:skipfinalCompileStep`; the browser app
+only displays generated source files and the p3c log.
 
 The published browser package intentionally omits the Emscripten sysroot to keep
 the static site small. Use self-contained C/C++ examples; OpenMP pragma parsing

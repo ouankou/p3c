@@ -705,12 +705,12 @@ window.REX_WASM_BUILD_INFO = {
 EOF
 
   cat > "${dist_dir}/BUILD_INFO.txt" <<EOF
-REX WASM build
+p3c WASM build
 Commit: ${commit}
 Commit URL: ${commit_url}
 LLVM source: ${LLVM_SOURCE_DIR:-prebuilt/cache}
 LLVM wasm build: ${llvm_wasm_build_dir}
-REX wasm build: ${rex_wasm_build_dir}
+p3c wasm build: ${rex_wasm_build_dir}
 OpenMP resource include: ${REX_WASM_OMP_INCLUDE_DIR:-}
 Package Emscripten sysroot: ${package_sysroot}
 EOF

@@ -1,8 +1,8 @@
 # Build the documentation
 
-The reference is generated from REX sources and generated AST headers with MrDocs, then rendered by Zensical.
+The reference is generated from p3c sources and generated AST headers with MrDocs, then rendered by Zensical.
 
-From a configured REX build:
+From a configured p3c build:
 
 ```bash
 bash scripts/ci-docs-build

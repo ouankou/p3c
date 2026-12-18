@@ -1,6 +1,6 @@
-# REX developer documentation
+# p3c developer documentation
 
-Build notes and a generated API reference for the REX compiler source tree.
+Build notes and a generated API reference for the p3c compiler source tree.
 
 <section class="api-lookup" aria-label="API symbol lookup">
   <label for="api-lookup-q">Find a symbol</label>
@@ -16,7 +16,7 @@ Build notes and a generated API reference for the REX compiler source tree.
 ## Developer workspace
 
 <div class="reference-tasks">
-  <a class="reference-task" href="build.md"><span aria-hidden="true">01</span><strong>Build REX</strong><span>Configure the LLVM toolchain and build the compiler.</span></a>
+  <a class="reference-task" href="build.md"><span aria-hidden="true">01</span><strong>Build p3c</strong><span>Configure the LLVM toolchain and build the compiler.</span></a>
   <a class="reference-task" href="api.md"><span aria-hidden="true">02</span><strong>Explore the API</strong><span>Browse declarations, types, functions and their members.</span></a>
   <a class="reference-task" href="reference/SgNode.md"><span aria-hidden="true">03</span><strong>Inspect the AST</strong><span>Start with SgNode, its interfaces and derived node types.</span></a>
 </div>
