@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/rex
-  LOCAL_IMAGE_REPO: rex-local
+  IMAGE_REPO: ghcr.io/${{ github.repository }}
+  LOCAL_IMAGE_REPO: p3c-local
 
 jobs:
   build:
@@ -56,7 +56,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ci/docker/rex-base.Dockerfile
+          file: ci/docker/p3c-base.Dockerfile
           platforms: linux/${{ matrix.arch }}
           pull: true
           push: ${{ !env.ACT }}
