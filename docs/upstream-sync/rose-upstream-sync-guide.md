@@ -6,9 +6,9 @@ Upstream ROSE is read-only evidence for REX. Agents may fetch, inspect logs, sho
 
 ## Support target (REX)
 - Platform: Linux only (non-Linux platforms dropped).
-- Languages/features: C/C++, Fortran, OpenMP, OpenACC, OpenCL, CUDA.
-- Frontend: Clang/LLVM for C/C++ (LLVM 23); Fortran via Flang.
-- Hard dropped: PHP, JavaScript, Python, Ada, Jovial, EDG, OFP/old Fortran parser, Java/ECJ, UPC, X10, Csharp, Matlab, YAML/mini-yaml, binary analysis, Sawyer, CodeThorn, Rosebud source tree, legacy autotools/Tup paths, dropped OpenMP designs, `src/3rdPartyLibraries`, and other legacy frontends/tools.
+- Languages/features: C/C++, OpenMP, OpenACC, OpenCL, CUDA.
+- Frontend: Clang/LLVM for C/C++ (LLVM 23).
+- Hard dropped: PHP, JavaScript, Python, Ada, Jovial, EDG, Fortran (Flang frontend, OFP/old Fortran parser, Fortran unparser, Fortran tests and specimens), Java/ECJ, UPC, X10, Csharp, Matlab, YAML/mini-yaml, binary analysis, Sawyer, CodeThorn, Rosebud source tree, legacy autotools/Tup paths, dropped OpenMP designs, `src/3rdPartyLibraries`, and other legacy frontends/tools.
 - Rosebud: do not restore `src/Rosebud`. If an upstream Rosebud commit contains an idea useful to existing REX ROSETTA code, port only that retained-scope logic manually.
 - Legacy array test suites are dropped from CompileTests and CompilerOptionsTests inventories.
 
@@ -37,7 +37,6 @@ Upstream ROSE is read-only evidence for REX. Agents may fetch, inspect logs, sho
 - Treat `REX commit` IDs in the CSV as branch-shape dependent. Any rebase of a sync branch changes those local commit IDs, so audit and refresh the affected CSV rows after the last rebase and before the PR is considered ready. If a commit-ID mismatch is found only after merge, fix the CSV mapping in a documentation follow-up PR instead of leaving known-bad historical records.
 - Upstream ROSE tests may be private, absent, or dropped from REX scope. For synced retained behavior that needs local coverage and has no usable upstream public test, add focused REX-owned tests in a follow-up PR using the normal `rex_<area>_<behavior>.<ext>` naming rule. If the test is required to prove the sync commit itself is correct before landing, amend it into the owning sync commit instead.
 - Helper scripts must not leave Python cache files in the source tree. Use a temporary `pycache_prefix` for explicit compile checks.
-- Flang parse-tree snapshots are upstream-generated and may contain host-specific `#line` markers (e.g., `apple-darwin`); keep them unchanged since they are not platform-support code.
 
 ## Root files (keep list + sync status)
 Status legend: pending / in-progress / synced / inventory / skip
@@ -124,15 +123,10 @@ pending src/Rose
 pending src/backend
 in-progress src/backend/unparser
 in-progress src/backend/unparser/CxxCodeGeneration
-pending src/backend/unparser/FortranCodeGeneration
 in-progress src/backend/unparser/formatSupport
 in-progress src/backend/unparser/languageIndependenceSupport
 in-progress src/frontend
 in-progress src/frontend/Clang
-in-progress src/frontend/Flang
-in-progress src/frontend/Flang/builder
-in-progress src/frontend/Flang/driver
-synced src/frontend/Flang/intrinsics
 in-progress src/frontend/SageIII
 pending src/frontend/SageIII/GENERATED_CODE_DIRECTORY_Cxx_Grammar
 pending src/frontend/SageIII/accparser
@@ -237,29 +231,11 @@ pending tests/nonsmoke/functional/CompileTests/ElsaTestCases/notCompilable/gnu
 pending tests/nonsmoke/functional/CompileTests/ElsaTestCases/notCompilable/std
 pending tests/nonsmoke/functional/CompileTests/ElsaTestCases/std
 pending tests/nonsmoke/functional/CompileTests/ExpressionTemplateExample_tests
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/experimental_frontend_tests
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/debug
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/g77
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/gomp
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/gomp/appendix-a
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/graphite
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/guality
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/lto
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.dg/vect
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/gfortranTestSuite/gfortran.fortran-torture
-pending tests/nonsmoke/functional/CompileTests/Fortran_tests/referenceResults
 pending tests/nonsmoke/functional/CompileTests/OpenACC_tests
-pending tests/nonsmoke/functional/CompileTests/OpenACC_tests/fortran
-pending tests/nonsmoke/functional/CompileTests/OpenACC_tests/fortran/referenceResults
 pending tests/nonsmoke/functional/CompileTests/OpenClTests
 pending tests/nonsmoke/functional/CompileTests/OpenMP_tests
 pending tests/nonsmoke/functional/CompileTests/OpenMP_tests/cvalidation
 pending tests/nonsmoke/functional/CompileTests/OpenMP_tests/dataRaceBench
-pending tests/nonsmoke/functional/CompileTests/OpenMP_tests/fortran
-pending tests/nonsmoke/functional/CompileTests/OpenMP_tests/fortran/referenceResults
 pending tests/nonsmoke/functional/CompileTests/OpenMP_tests/referenceResults
 pending tests/nonsmoke/functional/CompileTests/OvertureCode
 pending tests/nonsmoke/functional/CompileTests/RoseExample_tests
@@ -313,12 +289,10 @@ pending tests/nonsmoke/functional/CompileTests/UnparseHeadersUsingTokenStream_te
 pending tests/nonsmoke/functional/CompileTests/UnparseHeadersUsingTokenStream_tests/test8/subdir
 pending tests/nonsmoke/functional/CompileTests/UnparseHeadersUsingTokenStream_tests/test9
 pending tests/nonsmoke/functional/CompileTests/copyAST_tests
-pending tests/nonsmoke/functional/CompileTests/experimental_fortran_tests
 pending tests/nonsmoke/functional/CompileTests/frontend_integration
 pending tests/nonsmoke/functional/CompileTests/hiddenTypeAndDeclarationListTests
 pending tests/nonsmoke/functional/CompileTests/hiddenTypeAndDeclarationListTests/additional_tests_Dan
 pending tests/nonsmoke/functional/CompileTests/mergeAST_tests
-pending tests/nonsmoke/functional/CompileTests/mixLanguage_tests
 pending tests/nonsmoke/functional/CompileTests/nameQualificationAndTypeElaboration_tests
 pending tests/nonsmoke/functional/CompileTests/sizeofOperation_tests
 pending tests/nonsmoke/functional/CompileTests/sourcePosition_tests
@@ -387,7 +361,6 @@ pending tests/nonsmoke/functional/roseTests/ompLoweringTests
 pending tests/nonsmoke/functional/roseTests/ompLoweringTests/REXReferenceManual
 pending tests/nonsmoke/functional/roseTests/ompLoweringTests/REXReferenceTest
 pending tests/nonsmoke/functional/roseTests/ompLoweringTests/ROSEXOMPReference
-pending tests/nonsmoke/functional/roseTests/ompLoweringTests/fortran
 pending tests/nonsmoke/functional/roseTests/programAnalysisTests
 pending tests/nonsmoke/functional/roseTests/programAnalysisTests/defUseAnalysisTests
 pending tests/nonsmoke/functional/roseTests/programAnalysisTests/defUseAnalysisTests/tests
@@ -416,7 +389,6 @@ pending tests/nonsmoke/functional/utilities
 pending tests/nonsmoke/specimens
 pending tests/nonsmoke/specimens/c++
 pending tests/nonsmoke/specimens/c
-pending tests/nonsmoke/specimens/fortran
 pending tests/nonsmoke/unit
 pending tests/nonsmoke/unit/SageInterface
 pending tests/nonsmoke/unit/SageInterface/referenceOutput
@@ -425,16 +397,12 @@ pending tests/smoke
 pending tests/smoke/ExamplesForTestWriters
 pending tests/smoke/acceptance
 pending tests/smoke/functional
-pending tests/smoke/functional/Fortran
 pending tests/smoke/specimens
 pending tests/smoke/specimens/c++
 pending tests/smoke/specimens/c
-pending tests/smoke/specimens/fortran
 pending tests/smoke/unit
 pending tests/smoke/unit/Utility
 pending tools
-pending tools/checkFortranInterfaces
-pending tools/checkFortranInterfaces/tests
 pending tools/classMemberVariablesInLambdas
 pending tools/featureVector
 pending tools/globalVariablesInLambdas

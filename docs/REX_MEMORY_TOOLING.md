@@ -186,7 +186,7 @@ of leaked anonymous-tag identities. The original inputs remain mandatory in
 regular, sanitizer, and local full CTest.
 
 CTest also contains compiler-only contract fixtures whose primary command is
-the exact C, C++, or Fortran compiler selected at configure time. The memcheck
+the exact C or C++ compiler selected at configure time. The memcheck
 wrapper recognizes only those canonical compiler paths and executes them
 without Valgrind because no REX process exists in those tests. Compiler child
 processes and test-harness utilities are excluded through the child-trace list.

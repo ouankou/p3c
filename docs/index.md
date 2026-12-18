@@ -16,7 +16,7 @@ Build notes and a generated API reference for the REX compiler source tree.
 ## Developer workspace
 
 <div class="reference-tasks">
-  <a class="reference-task" href="build.md"><span aria-hidden="true">01</span><strong>Build REX</strong><span>Configure the LLVM and Flang toolchain and build the compiler.</span></a>
+  <a class="reference-task" href="build.md"><span aria-hidden="true">01</span><strong>Build REX</strong><span>Configure the LLVM toolchain and build the compiler.</span></a>
   <a class="reference-task" href="api.md"><span aria-hidden="true">02</span><strong>Explore the API</strong><span>Browse declarations, types, functions and their members.</span></a>
   <a class="reference-task" href="reference/SgNode.md"><span aria-hidden="true">03</span><strong>Inspect the AST</strong><span>Start with SgNode, its interfaces and derived node types.</span></a>
 </div>
@@ -24,7 +24,7 @@ Build notes and a generated API reference for the REX compiler source tree.
 ## Compiler source map
 
 <div class="reference-source-map">
-  <a href="https://github.com/ouankou/rex/tree/main/src/frontend"><strong>Frontends</strong><code>src/frontend</code><span>Clang, Flang and SageIII</span></a>
+  <a href="https://github.com/ouankou/rex/tree/main/src/frontend"><strong>Frontends</strong><code>src/frontend</code><span>Clang and SageIII</span></a>
   <a href="https://github.com/ouankou/rex/tree/main/src/midend"><strong>Analysis &amp; transformation</strong><code>src/midend</code><span>AST processing, program analysis and loop processing</span></a>
   <a href="https://github.com/ouankou/rex/tree/main/src/backend"><strong>Backend</strong><code>src/backend</code><span>Source unparsing</span></a>
 </div>
