@@ -4892,23 +4892,25 @@ bool ClangToSageTranslator::VisitCXXTryStmt(clang::CXXTryStmt *cxx_try_stmt,
   return true;
 }
 
-bool ClangToSageTranslator::VisitDeclStmt(clang::DeclStmt *decl_stmt,
-                                          SgNode **node) {
-  std::vector<clang::Decl *> visible_decls;
-  for (clang::Decl *decl : decl_stmt->decls()) {
-
-    if (decl == nullptr) {
-      continue;
-    }
-    if (llvm::isa<clang::BindingDecl>(decl)) {
-      continue;
-    }
-    visible_decls.push_back(decl);
+ClangToSageTranslator::DeclStatementConstructionGuard::
+    ~DeclStatementConstructionGuard() {
+  if (frames.empty() || frames.back().statement != statement) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[declaration-statement-owner]: "
+            "DeclStmt=%p lost its exact construction frame\n",
+            static_cast<const void *>(statement));
+    ROSE_ABORT();
   }
+  frames.pop_back();
+}
 
+ClangToSageTranslator::DeclStatementConstructionGuard
+ClangToSageTranslator::beginDeclStatementConstruction(
+    clang::DeclStmt *decl_stmt, SgStatement *typed_child_owner) {
   DeclStatementConstruction construction;
   construction.statement = decl_stmt;
   construction.lexical_scope = SageBuilder::topScopeStack();
+  construction.typed_child_owner = typed_child_owner;
   if (construction.lexical_scope == nullptr) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-statement-owner]: "
@@ -4918,33 +4920,36 @@ bool ClangToSageTranslator::VisitDeclStmt(clang::DeclStmt *decl_stmt,
   }
   if (const TypedStatementChildConstruction *typed_child =
           activeTypedStatementChildConstructionFor(decl_stmt)) {
-    if (typed_child->owner == nullptr || typed_child->context == nullptr) {
+    if (typed_child_owner != nullptr || typed_child->owner == nullptr ||
+        typed_child->context == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[declaration-statement-owner]: "
-              "DeclStmt=%p has an incomplete typed-child construction "
-              "frame\n",
+              "DeclStmt=%p has an incomplete or conflicting typed-child "
+              "construction frame\n",
               static_cast<void *>(decl_stmt));
       ROSE_ABORT();
     }
     construction.typed_child_owner = typed_child->owner;
   }
-  construction.direct_declarations.insert(visible_decls.begin(),
-                                          visible_decls.end());
-  p_decl_statement_constructions.push_back(std::move(construction));
-  struct DeclStatementConstructionGuard {
-    std::deque<DeclStatementConstruction> &frames;
-    const clang::DeclStmt *statement;
-    ~DeclStatementConstructionGuard() {
-      if (frames.empty() || frames.back().statement != statement) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[declaration-statement-owner]: "
-                "DeclStmt=%p lost its exact construction frame\n",
-                static_cast<const void *>(statement));
-        ROSE_ABORT();
-      }
-      frames.pop_back();
+  for (clang::Decl *decl : decl_stmt->decls()) {
+    if (decl != nullptr && !llvm::isa<clang::BindingDecl>(decl)) {
+      construction.direct_declarations.insert(decl);
     }
-  } construction_guard{p_decl_statement_constructions, decl_stmt};
+  }
+  p_decl_statement_constructions.push_back(std::move(construction));
+  return {p_decl_statement_constructions, decl_stmt};
+}
+
+bool ClangToSageTranslator::VisitDeclStmt(clang::DeclStmt *decl_stmt,
+                                          SgNode **node) {
+  std::vector<clang::Decl *> visible_decls;
+  for (clang::Decl *decl : decl_stmt->decls()) {
+    if (decl != nullptr && !llvm::isa<clang::BindingDecl>(decl)) {
+      visible_decls.push_back(decl);
+    }
+  }
+  const DeclStatementConstructionGuard construction_guard =
+      beginDeclStatementConstruction(decl_stmt);
 
   auto detach_block_scope_function_decl_from_semantic_scope =
       [](clang::Decl *clang_decl, SgNode *translated_node) {
@@ -5184,6 +5189,13 @@ bool ClangToSageTranslator::VisitForStmt(clang::ForStmt *for_stmt,
 
     if (clang::DeclStmt *decl_stmt =
             llvm::dyn_cast_or_null<clang::DeclStmt>(clang_init)) {
+      // The init DeclStmt is a source DeclStmt like any other.  Its tags and
+      // variables, and the member bodies of a class it defines, resolve each
+      // other through this frame while the for statement is the scope; the
+      // typed for-init list adopts each declaration below.
+      const DeclStatementConstructionGuard construction_guard =
+          beginDeclStatementConstruction(decl_stmt,
+                                         sg_for_stmt->get_for_init_stmt());
       std::set<const clang::TagDecl *> inline_tag_decls;
       auto get_tag_decl_from_type =
           [&](clang::QualType qual_type) -> clang::TagDecl * {

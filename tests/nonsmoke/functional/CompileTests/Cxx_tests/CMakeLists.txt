@@ -6,6 +6,7 @@ set(CXX_TESTCODES
   rex_frontend_scalar_value_init.cpp
   rex_frontend_narrow_character_literal_value.cpp
   rex_frontend_predefines_line_marker.cpp
+  rex_frontend_for_init_class_definition.cpp
   rex_frontend_aligned_attribute_semantics.cpp
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_typedef_tag_owner.cpp

@@ -18458,7 +18458,11 @@ string NameQualificationTraversal::setNameQualificationSupport(
             }
           }
         }
-        if (isSgBasicBlock(scope) != NULL) {
+        // Blocks and the scopes of for, if, switch, while and catch
+        // statements are lexical lookup regions that no nested-name-specifier
+        // can name; a class defined in a for-init is local to its for.
+        if (isSgBasicBlock(scope) != NULL ||
+            scope_owns_lexical_statements_through_typed_edges(scope)) {
           skip_over_scope = true;
         }
       }
