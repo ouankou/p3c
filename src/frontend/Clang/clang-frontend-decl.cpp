@@ -513,6 +513,42 @@ private:
   const clang::Decl *declaration_;
 };
 
+// The semantic owner of a TypeLoc belongs to that type alone.  A declaration
+// reached on demand while the type is translated, such as the class template
+// named by a default template argument, owns its types through its own
+// scopes.
+class ScopedOnDemandDeclarationTypeOwnerRole {
+public:
+  ScopedOnDemandDeclarationTypeOwnerRole(
+      std::vector<SgScopeStatement *> &owner_stack,
+      const clang::Decl *declaration)
+      : owner_stack_(owner_stack), suspended_owners_(std::move(owner_stack)),
+        declaration_(declaration) {
+    owner_stack_.clear();
+  }
+
+  ~ScopedOnDemandDeclarationTypeOwnerRole() {
+    if (!owner_stack_.empty()) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[on-demand-type-owner]: declaration=%p "
+              "completed with %zu unbalanced TypeLoc owners\n",
+              static_cast<const void *>(declaration_), owner_stack_.size());
+      ROSE_ABORT();
+    }
+    owner_stack_ = std::move(suspended_owners_);
+  }
+
+  ScopedOnDemandDeclarationTypeOwnerRole(
+      const ScopedOnDemandDeclarationTypeOwnerRole &) = delete;
+  ScopedOnDemandDeclarationTypeOwnerRole &
+  operator=(const ScopedOnDemandDeclarationTypeOwnerRole &) = delete;
+
+private:
+  std::vector<SgScopeStatement *> &owner_stack_;
+  std::vector<SgScopeStatement *> suspended_owners_;
+  const clang::Decl *declaration_;
+};
+
 static clang::FileID
 exactExpandedEnumBodyFile(clang::EnumDecl *enum_decl,
                           clang::CompilerInstance *compiler_instance) {
@@ -23677,6 +23713,8 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
       p_reconstructed_template_argument_surface_depth,
       p_force_written_template_specialization_depth,
       p_force_written_named_type_qualification_depth, decl);
+  ScopedOnDemandDeclarationTypeOwnerRole type_owner_role(
+      p_type_loc_semantic_owner_scope_stack, decl);
   return Traverse(decl);
 }
 
