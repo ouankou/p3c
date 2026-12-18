@@ -9,6 +9,7 @@ set(CXX11_TESTCODES
   rex_frontend_dependent_friend_type.C
   rex_frontend_function_type_pack_ownership.cpp
   rex_frontend_hidden_class_member_signature_population.cpp
+  rex_frontend_early_friend_member_order.cpp
   rex_frontend_alias_template_template_parameter_qualifier.cpp
   rex_frontend_lambda_typedef_signature.cpp
   rex_frontend_source_less_implicit_parameters.cpp
