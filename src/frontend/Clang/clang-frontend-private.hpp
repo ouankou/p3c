@@ -3484,6 +3484,19 @@ protected:
       p_canonical_template_argument_context;
   clang::NonTypeTemplateParmDecl *resolveCanonicalNonTypeTemplateParameterUse(
       clang::NonTypeTemplateParmDecl *parameter);
+  // A canonical type names a template template parameter through a
+  // stand-in that no template declares.  Return the declared parameter at its
+  // depth and index in the use's template context; any other parameter is
+  // returned unchanged.
+  clang::TemplateTemplateParmDecl *resolveCanonicalTemplateTemplateParameterUse(
+      clang::TemplateTemplateParmDecl *parameter);
+  // A canonical type or expression is interned across templates: its type
+  // parameter is the one at `type`'s depth and index in the canonical
+  // context, not `written`, which belongs to whichever template produced it
+  // first.  Outside a canonical context `written` is returned unchanged.
+  const clang::TemplateTypeParmDecl *resolveCanonicalTemplateTypeParameterUse(
+      const clang::TemplateTypeParmType *type,
+      const clang::TemplateTypeParmDecl *written);
   // Expressions owned only by semantic declarations must be constructed with
   // semantic provenance from their first node. Keep that role explicit while
   // traversing the whole expression so nested requires-parameter scopes and
