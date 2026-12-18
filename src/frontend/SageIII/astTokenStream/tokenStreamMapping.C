@@ -6321,35 +6321,23 @@ void buildTokenStreamMappingForRoot(SgSourceFile *sourceFile,
   TokenMappingTraversal tokenMappingTraversal(tokenVector, sourceFile,
                                               tokenStreamSequenceMapPointer);
 
-  const TokenStreamHalfOpenInterval wholeFileInterval(
-      0, static_cast<int>(tokenVector.size()));
-  auto ensureWholeFileMapping = [&](SgNode *node) {
-    if (node == NULL) {
-      return;
-    }
-
-    std::map<SgNode *, TokenStreamSequenceToNodeMapping *>::iterator mapIt =
-        tokenStreamSequenceMapPointer->find(node);
-    if (mapIt != tokenStreamSequenceMapPointer->end() &&
-        mapIt->second != NULL) {
-      return;
-    }
-
-    (*tokenStreamSequenceMapPointer)[node] =
-        TokenStreamMappingConstructionAccess::construct(node,
-                                                        wholeFileInterval);
-  };
-
   {
     TimingPerformance timer("AST tokenMappingTraversal:");
-
-    SgNode *traversalRootNode =
-        traversalRoot != NULL ? traversalRoot : sourceFile;
-    tokenMappingTraversal.traverse(traversalRootNode, inheritedAttribute);
+    tokenMappingTraversal.traverse(traversalRoot, inheritedAttribute);
   }
   tokenMappingTraversal.validateConstructionConsistency();
 
-  ensureWholeFileMapping(sourceFile);
+  // A file mapped from its translation unit's root, as a header that shares
+  // the translation unit's global scope is, is not visited by the traversal;
+  // it still owns its whole token stream.
+  TokenStreamSequenceToNodeMapping *&sourceFileMapping =
+      (*tokenStreamSequenceMapPointer)[sourceFile];
+  if (sourceFileMapping == nullptr) {
+    sourceFileMapping = TokenStreamMappingConstructionAccess::construct(
+        sourceFile,
+        TokenStreamHalfOpenInterval(0, static_cast<int>(tokenVector.size())));
+    sourceFileMapping->nodeVector.push_back(sourceFile);
+  }
 
   // DQ (10/27/2013): Build the SgToken IR nodes and the vector of them into the
   // SgSourceFile IR node.
