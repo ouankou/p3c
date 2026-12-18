@@ -34284,6 +34284,7 @@ bool ClangToSageTranslator::VisitNamespaceAliasDecl(
   }
   p_decl_translation_map[namespace_alias_decl] = sgNamespaceAliasDeclStmt;
   if (!semantic_generated_statement_alias) {
+    spellPredeclaredAliasTarget(namespace_alias_decl);
     ensure_decl_in_scope_child_list(p_decl_attachment_session,
                                     sgNamespaceAliasDeclStmt, current_scope,
                                     "VisitNamespaceAliasDecl");
@@ -34292,6 +34293,46 @@ bool ClangToSageTranslator::VisitNamespaceAliasDecl(
   FinalizedDeclarationProvenanceGuard finalized_provenance_guard(
       p_declarations_with_finalized_provenance, sgNamespaceAliasDeclStmt);
   return VisitNamedDecl(namespace_alias_decl, node);
+}
+
+// GNU C++ predeclares std (clang-frontend.cpp), modeled as a Clang-synthesized
+// semantic namespace that is never spelled.  A namespace alias names a
+// namespace without naming any member, so it alone can rely on that
+// predeclaration.  When no source declaration of the namespace precedes such an
+// alias, spell the predeclaration once, as a generated declaration at the
+// start of the translation unit where GNU places it, so the output does not
+// depend on the GNU dialect.
+void ClangToSageTranslator::spellPredeclaredAliasTarget(
+    clang::NamespaceAliasDecl *alias) {
+  ROSE_ASSERT(alias != nullptr);
+  clang::NamespaceDecl *predeclared = alias->getNamespace()->getFirstDecl();
+  if (p_spelled_predeclared_namespace != nullptr ||
+      !isClangSynthesizedNamespace(predeclared)) {
+    return;
+  }
+  clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const clang::SourceLocation alias_begin =
+      source_manager.getExpansionLoc(alias->getBeginLoc());
+  for (const clang::NamespaceDecl *redeclaration : predeclared->redecls()) {
+    if (redeclaration != predeclared &&
+        source_manager.isBeforeInTranslationUnit(
+            source_manager.getExpansionLoc(redeclaration->getBeginLoc()),
+            alias_begin)) {
+      return;
+    }
+  }
+  SgGlobal *global = getGlobalScope();
+  SgNamespaceDeclarationStatement *spelled =
+      SageBuilder::buildNamespaceDeclaration(
+          SgName(predeclared->getNameAsString()), global);
+  SgDeclarationStatementPtrList &declarations = global->get_declarations();
+  ROSE_ASSERT(spelled != nullptr && spelled->get_parent() == global &&
+              !declarations.empty() && declarations.back() == spelled);
+  declarations.pop_back();
+  declarations.insert(declarations.begin(), spelled);
+  p_decl_attachment_session.invalidate(&declarations);
+  p_spelled_predeclared_namespace = spelled;
 }
 
 ClangToSageTranslator::NamespaceSourceRanges
