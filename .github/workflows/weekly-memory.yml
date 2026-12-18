@@ -44,12 +44,10 @@ jobs:
         source scripts/ci-llvm-env "${{ env.LLVM_VERSION }}"
         export CC="clang-${{ env.LLVM_VERSION }}"
         export CXX="clang++-${{ env.LLVM_VERSION }}"
-        export FC="flang-${{ env.LLVM_VERSION }}"
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Debug \
           "-DCMAKE_INSTALL_PREFIX=${GITHUB_WORKSPACE}/rex_install" \
           -DENABLE-C=ON \
-          -DENABLE-FORTRAN=ON \
           -DCMAKE_CXX_STANDARD=17 \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
@@ -142,12 +140,10 @@ jobs:
         source scripts/ci-llvm-env "${{ env.LLVM_VERSION }}"
         export CC="clang-${{ env.LLVM_VERSION }}"
         export CXX="clang++-${{ env.LLVM_VERSION }}"
-        export FC="flang-${{ env.LLVM_VERSION }}"
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Debug \
           "-DCMAKE_INSTALL_PREFIX=${GITHUB_WORKSPACE}/rex_install" \
           -DENABLE-C=ON \
-          -DENABLE-FORTRAN=ON \
           -DCMAKE_CXX_STANDARD=17 \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           -DREX_EXTENDED_TEST_TIMEOUTS=ON \
@@ -224,12 +220,10 @@ jobs:
         source scripts/ci-llvm-env "${{ env.LLVM_VERSION }}"
         export CC="clang-${{ env.LLVM_VERSION }}"
         export CXX="clang++-${{ env.LLVM_VERSION }}"
-        export FC="flang-${{ env.LLVM_VERSION }}"
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=Debug \
           "-DCMAKE_INSTALL_PREFIX=${GITHUB_WORKSPACE}/rex_install" \
           -DENABLE-C=ON \
-          -DENABLE-FORTRAN=ON \
           -DCMAKE_CXX_STANDARD=17 \
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
           -DENABLE-SANITIZER=ON \

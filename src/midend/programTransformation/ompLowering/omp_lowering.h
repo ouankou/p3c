@@ -11,9 +11,6 @@ extern std::vector<SgDeclarationStatement *> *target_outlined_struct_list;
 namespace OmpSupport {
 extern bool enable_accelerator;
 
-extern unsigned int nCounter; // translation generated variable counter, used to
-                              // avoid name collision
-
 typedef std::map<const SgVariableSymbol *, SgVariableSymbol *>
     VariableSymbolMap_t;
 
@@ -22,11 +19,6 @@ void commandLineProcessing(std::vector<std::string> &argvList);
 //! The top level interface to translate OpenMP directives
 void lower_omp(SgSourceFile *);
 
-//! Prepare the exact written directive/body surfaces before an actual lowering
-//! operation changes them. Direct transformation APIs use the same boundary as
-//! the lowering driver; unrelated source inclusions remain retained.
-void prepareSourceForOpenMPTransformation(SgNode *);
-
 void analyze_omp(SgSourceFile *);
 
 //! Return true when an OpenMP statement is a syntax-only construct selector
@@ -34,15 +26,9 @@ void analyze_omp(SgSourceFile *);
 bool isOmpContextSelectorMetadataDirective(const SgNode *);
 
 //! Return the exact source-language identifier for one LLVM OpenMP runtime
-//! entry point. C/C++ use the ABI spelling directly; Fortran uses the
-//! standards-conforming REX adapter spelling exported by
-//! kmpc_fortran_wrappers.c. Non-__kmpc names are contract violations.
+//! entry point, which is the ABI spelling itself. Non-__kmpc names are
+//! contract violations.
 std::string getKmpcRuntimeFunctionName(const std::string &abiName);
-
-//! Build a reference to a generated Fortran outlined procedure through its
-//! exact semantic-only publication.
-SgFunctionRefExp *
-buildFortranOutlinedFunctionRef(SgFunctionDeclaration *declaration);
 
 //! Insert #include "xxx.h", the interface of a runtime library to the compiler
 void insertRTLHeaders(SgSourceFile *);
@@ -62,7 +48,7 @@ void transOmpSections(SgNode *node);
 void transOmpTask(SgNode *node);
 void retireConsumedOmpDirective(SgStatement *directive);
 
-//! Translate omp for or omp do loops
+//! Translate omp for loops
 void transOmpLoop(SgNode *node);
 
 //! Typed allowlists for the structural path from an OpenMP directive's exact
@@ -258,7 +244,7 @@ ROSE_DLL_API bool hasClause(SgStatement *clause_stmt, const VariantT &vt);
 ROSE_DLL_API Rose_STL_Container<SgOmpClause *>
 getClause(SgStatement *clause_stmt, const VariantT &vt);
 
-//! Check if an omp for/do loop use static schedule or not, including: default
+//! Check if an omp for loop use static schedule or not, including: default
 //! schedule, or schedule(static[,chunk_size])
 ROSE_DLL_API bool useStaticSchedule(SgOmpClauseBodyStatement *omp_loop);
 
@@ -287,15 +273,6 @@ ROSE_DLL_API int patchUpPrivateVariables(SgStatement *omp_loop);
 //! avoid duplicated elements. No input parameters are needed since it finds
 //! match from memory pools
 std::set<SgInitializedName *> collectThreadprivateVariables();
-
-//! Special handling when trying to build and insert a variable declaration into
-//! a BB within Fortran OpenMP code
-SgVariableDeclaration *
-buildAndInsertDeclarationForOmp(const std::string &name, SgType *type,
-                                SgInitializer *varInit,
-                                SgBasicBlock *orig_scope);
-//! Find an enclosing parallel region or function definition's body
-SgBasicBlock *getEnclosingRegionOrFuncDefinition(SgNode *);
 
 //! Check if a variable is a threadprivate variable. It will search for all
 //! threadprivate directives to find the answer.

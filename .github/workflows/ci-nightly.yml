@@ -35,7 +35,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           IMAGE: ${{ env.ACT && format('{0}:dev-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:dev-{1}', env.IMAGE_REPO, github.sha) }}
         run: |
-          main_tests='rex|astInterface|testQuery|fortran|f90|f03|gfortran|OMPTEST_|OMPACCTEST_|OMPFORTRAN_|OMPANALYZE_|OMPVV_5_0_|OMPVV_4_5_|OMPVV_5_1_|OMPVV_5_2_|OMPVV_6_0_|omp_lowering_|OMPLOWERING_CPU_|OMPLOWERING_RODINIA_|^Cxx_tests_test2013_69_C$|^Cxx_tests_test2013_198_C$'
+          main_tests='rex|astInterface|testQuery|OMPTEST_|OMPACCTEST_|OMPANALYZE_|OMPVV_5_0_|OMPVV_4_5_|OMPVV_5_1_|OMPVV_5_2_|OMPVV_6_0_|omp_lowering_|OMPLOWERING_CPU_|OMPLOWERING_RODINIA_|^Cxx_tests_test2013_69_C$|^Cxx_tests_test2013_198_C$'
           run_tests() {
             local -a test_jobs=()
             if [[ -n "${ACT_CTEST_JOBS:-}" ]]; then
@@ -48,7 +48,7 @@ jobs:
           if [[ "$ARCH" == amd64 || ( "$ARCH" == arm64 && -z "${ACT:-}" ) ]]; then
             run_tests \
               --manifest /opt/rex/src/tests/fragile/unparser_hardening_full.txt \
-              --include-regex "$main_tests|OpenACC|openacc|^tokenStreamMapping_test2012_173_c$|^(C|copyAST|MERGEASTTEST|SOURCEPOSITIONTEST|test(Static|Virtual|Interprocedural)CFG|ASTJSON|NAMEQUALIFICATIONTEST|HIDDENTYPETEST|rosetta|unparse|FORTRANTEST|GFORTRANSUITE)"
+              --include-regex "$main_tests|OpenACC|openacc|^tokenStreamMapping_test2012_173_c$|^(C|copyAST|MERGEASTTEST|SOURCEPOSITIONTEST|test(Static|Virtual|Interprocedural)CFG|ASTJSON|NAMEQUALIFICATIONTEST|HIDDENTYPETEST|rosetta|unparse)"
           else
             run_tests \
               --manifest /opt/rex/src/tests/fragile/rex_nightly_cross_architecture.txt \

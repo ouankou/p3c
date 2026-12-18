@@ -1,7 +1,0 @@
-!$omp parallel  private(IAM,NEIGHBOR) shared(WORK,ISYNC)
-!$omp barrier
-!$omp flush (work,isync)
-!$omp flush (isync)
-!$omp flush (isync)
-!$omp flush (work,isync)
-!$omp end parallel

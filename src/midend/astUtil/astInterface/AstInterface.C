@@ -21,8 +21,6 @@
 
 #include <iostream>
 
-#define IS_FORTRAN_LANGUAGE() SageInterface::is_Fortran_language()
-
 #define NEW_EXPR_STMT(stmt, exp)                                               \
   stmt = new SgExprStatement(GetFileInfo(), exp);                              \
   stmt->set_endOfConstruct(stmt->get_file_info())
@@ -75,13 +73,11 @@
 #define NEW_IF(r, cond, tbody)                                                 \
   r = new SgIfStmt(GetFileInfo(), cond, tbody,                                 \
                    new SgBasicBlock(GetFileInfo()));                           \
-  r->set_has_end_statement(true);                                              \
   r->set_endOfConstruct(r->get_file_info());                                   \
   r->get_false_body()->set_endOfConstruct(r->get_file_info())
 
 #define NEW_IF_ELSE(r, cond, tbody, fbody)                                     \
   r = new SgIfStmt(GetFileInfo(), cond, tbody, fbody);                         \
-  r->set_has_end_statement(true);                                              \
   r->set_endOfConstruct(r->get_file_info())
 
 namespace {
@@ -601,9 +597,7 @@ SgVariableSymbol *AstInterfaceImpl::LookupVar(const std::string &name,
       if (it->scope != candidate)
         continue;
       const SgName &pendingName = it->symbol->get_name();
-      if (candidate->isCaseInsensitive()
-              ? SgName::caseInsensitiveEquality(pendingName, sought)
-              : pendingName == sought)
+      if (pendingName == sought)
         return it->symbol;
     }
     return static_cast<SgVariableSymbol *>(nullptr);
@@ -1249,13 +1243,8 @@ bool AstInterface::IsStatement(const AstNodePtr &_s) {
 }
 
 bool AstInterface::IsExecutableStmt(const AstNodePtr &_s) {
-  // jichi(9/11/2009): Add in support for fortran loops.
   AstNodePtrImpl s(_s);
   switch (s->variantT()) {
-  case V_SgFortranDo:
-    // case V_SgFortranNonBlockedDo:        // This kind of Fortran block is
-    // temporarily not supported.
-
   case V_SgForStatement:
   case V_SgCaseOptionStmt:
   case V_SgExprStatement:
@@ -1273,13 +1262,7 @@ bool AstInterface::IsExecutableStmt(const AstNodePtr &_s) {
     return true;
 
   case V_SgLabelStatement:
-    // jichi (10/9/2009): Disable process of empty Fortran label statement.
-    // Mostly the node is replaced from SgContinueStmt paired with FortranDo.
-    if (IS_FORTRAN_LANGUAGE() &&
-        isSgLabelStatement(s.get_ptr())->get_statement() == NULL)
-      return false;
-    else
-      return true;
+    return true;
 
   default:
     return false;
@@ -1419,7 +1402,6 @@ bool AstInterface::IsReturn(const AstNodePtr &_s, AstNodePtr *val) {
 }
 
 bool AstInterface::IsGoto(const AstNodePtr &_s, AstNodePtr *dest) {
-  // TODO jichi(9/11/2009): Add in support for fortran loops.
   SgNode *s = AstNodePtrImpl(_s).get_ptr();
   switch (s->variantT()) {
   case V_SgGotoStatement:
@@ -1440,7 +1422,6 @@ bool AstInterface::IsGoto(const AstNodePtr &_s, AstNodePtr *dest) {
     }
     break;
   case V_SgContinueStmt:
-    // jichi (10/9/2009): Add in FortranDo support
     if (dest != 0) {
       SgNode *scope = 0;
       for (scope = s->get_parent();; scope = scope->get_parent()) {
@@ -1448,9 +1429,6 @@ bool AstInterface::IsGoto(const AstNodePtr &_s, AstNodePtr *dest) {
         if (t == V_SgForStatement || t == V_SgWhileStmt || t == V_SgDoWhileStmt)
           break;
       }
-      if (scope->variantT() == V_SgFortranDo)
-        return false;
-
       if (scope->variantT() == V_SgForStatement)
         scope = isSgForStatement(scope)->get_increment();
       *dest = AstNodePtrImpl(scope);
@@ -1558,7 +1536,6 @@ bool AstInterface::IsFunctionDefinition(const AstNodePtr &_s, std::string *name,
 
   switch (d->variantT()) {
   case V_SgTemplateInstantiationFunctionDecl:
-  case V_SgProcedureHeaderStatement:
   case V_SgFunctionDeclaration: {
     SgFunctionDeclaration *decl = isSgFunctionDeclaration(d);
     if (skip_function_declaration && def == 0 && decl->get_definition() == 0) {
@@ -1583,17 +1560,6 @@ bool AstInterface::IsFunctionDefinition(const AstNodePtr &_s, std::string *name,
       *returntype = AstNodeTypeImpl(decl->get_type());
     if (name != 0)
       *name = string(decl->get_name().str());
-    break;
-  }
-  // Liao 2/6/2015, try to extend to support Fortran
-  case V_SgProgramHeaderStatement: {
-    SgProgramHeaderStatement *decl = isSgProgramHeaderStatement(d);
-    if (returntype != 0)
-      *returntype = AstNodeTypeImpl(decl->get_type()->get_return_type());
-    if (name != 0)
-      *name = string(decl->get_name().str());
-    if (paramtype != 0 || params != 0)
-      l = decl->get_parameterList();
     break;
   }
   case V_SgTemplateInstantiationMemberFunctionDecl:
@@ -1839,30 +1805,6 @@ bool AstInterface::IsAliasingDecl(const AstNodePtr &_s, AstNodeList *vars,
       return false;
     }
   }
-  case V_SgCommonBlockObject: {
-    if (vars != 0 || aliases != 0) {
-      SgCommonBlockObject *comm = isSgCommonBlockObject(s);
-      assert(comm != 0);
-      for (auto *e : comm->get_variable_reference_list()->get_expressions()) {
-        SgVarRefExp *v = isSgVarRefExp(e);
-        assert(v != 0);
-        if (vars != 0)
-          vars->push_back(v->get_symbol()->get_declaration());
-        if (aliases != 0) {
-          AstNodePtr global("_COMMON_" + comm->get_block_name() +
-                            "::" + v->get_symbol()->get_name().str());
-          aliases->push_back(global);
-        }
-      }
-    }
-    return true;
-  }
-  case V_SgCommonBlock:
-    for (auto *e : isSgCommonBlock(s)->get_block_list()) {
-      bool r = IsAliasingDecl(e, vars, aliases);
-      assert(r);
-    }
-    return true;
   default:
     return false;
   }
@@ -2761,8 +2703,6 @@ AstNodeType AstInterface::GetType(const string &name) {
     return AstNodeTypeImpl(SageBuilder::buildFloatType());
   else if (name == "double")
     return AstNodeTypeImpl(SageBuilder::buildDoubleType());
-  else if (name == "string")
-    return AstNodeTypeImpl(SageBuilder::buildStringType(nullptr));
   else if (name == "bool")
     return AstNodeTypeImpl(SageBuilder::buildBoolType());
   else {
@@ -2797,13 +2737,6 @@ AstNodeType AstInterface::GetArrayType(const AstNodeType &base,
                 !SageInterface::containsUnknownType(bound->get_type()));
     ROSE_ASSERT(std::find(bounds.begin(), bounds.end(), bound) == bounds.end());
     bounds.push_back(bound);
-  }
-
-  if (IS_FORTRAN_LANGUAGE()) {
-    SgExprListExp *NEW_EXPR_LIST(dim);
-    for (SgExpression *bound : bounds)
-      dim->append_expression(bound);
-    return AstNodeTypeImpl(SageBuilder::buildArrayType(type, dim));
   }
 
   for (SgExpression *bound : bounds)
@@ -3069,12 +3002,10 @@ bool AstInterface::IsArrayAccess(const AstNodePtr &_s, AstNodePtr *array,
         if (array != 0)
           *array = AstNodePtrImpl(n);
         if (index != 0) {
-          // jichi(9/25/2009): Add Support for SgExprListExp for Fortran array
-          // index.
+          // An expression-list subscript contributes one index per element.
           SgNode *exp = arr->get_rhs_operand();
           switch (exp->variantT()) {
-          case V_SgExprListExp: // Fortan indices as expression list.
-          {
+          case V_SgExprListExp: {
             SgExprListExp *indexexp = isSgExprListExp(exp);
             assert(indexexp);
 
@@ -3926,8 +3857,6 @@ std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
     return "decltype(nullptr)";
   case T_AUTO:
     return "auto";
-  case T_STRING:
-    return "string";
   case T_ELLIPSE:
     return "...";
   case T_COMPLEX: {
@@ -4027,7 +3956,6 @@ bool AstInterface::IsScalarType(const AstNodeType &__type) {
   case V_SgTypeLongLong:
   case V_SgTypeUnsignedLongLong:
   case V_SgTypeLongDouble:
-  case V_SgTypeString:
   case V_SgTypeBool:
   case V_SgTypeComplex:
   case V_SgTypeImaginary:
@@ -4168,21 +4096,6 @@ bool AstInterface::IsLoop(const AstNodePtr &_s, AstNodePtr *init,
       *body = AstNodePtrImpl(w->get_body());
   } break;
 
-  case V_SgFortranDo:
-    // FIXME: increment/bound in fortran are not equivalent to incr/cond in Cxx.
-    {
-      SgFortranDo *f = isSgFortranDo(s.get_ptr());
-      if (init != 0)
-        *init = AstNodePtrImpl(f->get_initialization());
-      if (incr != 0)
-        *incr = AstNodePtrImpl(f->get_increment());
-      if (cond != 0)
-        *cond = AstNodePtrImpl(f->get_bound());
-      if (body != 0)
-        *body = AstNodePtrImpl(f->get_body());
-    }
-    break;
-
   default:
     return false;
   }
@@ -4196,26 +4109,6 @@ bool AstInterfaceImpl::IsFortranLoop(const SgNode *s, SgNode **ivar,
   if (s == 0)
     return false;
   switch (s->variantT()) {
-  case V_SgFortranDo: {
-    const SgFortranDo *f = isSgFortranDo(s);
-    SgExpression *init = f->get_initialization();
-    SgNode *ivarast, *lbast;
-    if (!IsAssignment(init, &ivarast, &lbast))
-      ROSE_ABORT();
-
-    if (ivar != 0)
-      *ivar = ivarast;
-    if (lb != 0)
-      *lb = lbast;
-    if (ub != 0)
-      *ub = f->get_bound();
-    if (step != 0)
-      *step = f->get_increment();
-    if (body != 0)
-      *body = f->get_body();
-  }
-    return true;
-
   case V_SgForStatement: {
     const SgForStatement *fs = isSgForStatement(s);
     const SgStatementPtrList &init = fs->get_init_stmt();
@@ -4378,105 +4271,64 @@ AstInterface::CreateLoop(const AstNodePtr &_ivar, const AstNodePtr &_lb,
   if (lb.get_ptr() != nullptr)
     ROSE_ASSERT(isExpressionInput(lb.get_ptr()));
 
-  if (IS_FORTRAN_LANGUAGE()) {
-    ROSE_ASSERT(lb.get_ptr() != nullptr);
+  SgForStatement *result = new SgForStatement(GetFileInfo());
+  result->set_endOfConstruct(result->get_file_info());
+  SgExpression *ivarexp = ToExpression(ivar.get_ptr());
+  SgExpression *lbexp = (lb == 0) ? 0 : ToExpression(lb.get_ptr());
+  SgExpression *ubexp = ToExpression(ub.get_ptr());
+  SgExpression *stepexp = ToExpression(step.get_ptr());
+  SgNode *init = 0;
+  if (lbexp != 0)
+    init = ::CreateAssignment(*impl, ivarexp, lbexp);
+  SgStatement *initstmt = isSgStatement(init);
+  if (initstmt == 0 && init != 0) {
+    SgExpression *initexp = ToExpression(init);
+    NEW_EXPR_STMT(initstmt, initexp);
+  }
+  if (initstmt != 0) {
+    result->append_init_stmt(initstmt);
+    initstmt->set_parent(result->get_for_init_stmt());
+  }
+  SgExpression *ivarexp1 = isSgExpression(
+      AstNodePtrImpl(CopyAstTree(AstNodePtrImpl(ivarexp))).get_ptr());
+  if (decrementIvar) {
+    ROSE_ASSERT(HasNullParent(ubexp));
 
-    SgFortranDo *result = new SgFortranDo(GetFileInfo());
-    result->set_endOfConstruct(result->get_file_info());
-
-    SgExpression *ivarexp = ToExpression(ivar.get_ptr());
-    SgExpression *lbexp = ToExpression(lb.get_ptr());
-    SgExpression *ubexp = ToExpression(ub.get_ptr());
-    SgExpression *stepexp = ToExpression(step.get_ptr());
-
-    SgExpression *initexp =
-        isSgExpression(::CreateAssignment(*impl, ivarexp, lbexp));
-    ROSE_ASSERT(initexp != nullptr);
-
-    result->set_initialization(initexp);
-    initexp->set_parent(result);
-
-    result->set_bound(ubexp);
-    ubexp->set_parent(result);
-
-    result->set_increment(stepexp);
-    stepexp->set_parent(result);
-
-    SgStatement *stmtptr = ToStatement(stmts.get_ptr());
-    ROSE_ASSERT(stmtptr != nullptr);
-    SgBasicBlock *b = isSgBasicBlock(stmtptr);
-
-    if (b == 0) {
-      NEW_BLOCK1(b, stmtptr);
-    } else
-      ROSE_ASSERT(HasNullParent(b));
-
-    result->set_body(b);
-    b->set_parent(result);
-
-    result->set_has_end_statement(true);
-    return AstNodePtrImpl(result);
+    SgExpression *testExp = new SgGreaterOrEqualOp(
+        GetFileInfo(), ivarexp1, ubexp, logicalOperatorResultType());
+    ivarexp1->set_parent(testExp);
+    ubexp->set_parent(testExp);
+    SgExprStatement *NEW_EXPR_STMT(test, testExp);
+    result->set_test(test);
+    test->set_parent(result);
 
   } else {
-    SgForStatement *result = new SgForStatement(GetFileInfo());
-    result->set_endOfConstruct(result->get_file_info());
-    SgExpression *ivarexp = ToExpression(ivar.get_ptr());
-    SgExpression *lbexp = (lb == 0) ? 0 : ToExpression(lb.get_ptr());
-    SgExpression *ubexp = ToExpression(ub.get_ptr());
-    SgExpression *stepexp = ToExpression(step.get_ptr());
-    SgNode *init = 0;
-    if (lbexp != 0)
-      init = ::CreateAssignment(*impl, ivarexp, lbexp);
-    SgStatement *initstmt = isSgStatement(init);
-    if (initstmt == 0 && init != 0) {
-      SgExpression *initexp = ToExpression(init);
-      NEW_EXPR_STMT(initstmt, initexp);
-    }
-    if (initstmt != 0) {
-      result->append_init_stmt(initstmt);
-      initstmt->set_parent(result->get_for_init_stmt());
-    }
-    SgExpression *ivarexp1 = isSgExpression(
-        AstNodePtrImpl(CopyAstTree(AstNodePtrImpl(ivarexp))).get_ptr());
-    if (decrementIvar) {
-      ROSE_ASSERT(HasNullParent(ubexp));
+    ROSE_ASSERT(HasNullParent(ubexp));
 
-      SgExpression *testExp = new SgGreaterOrEqualOp(
-          GetFileInfo(), ivarexp1, ubexp, logicalOperatorResultType());
-      ivarexp1->set_parent(testExp);
-      ubexp->set_parent(testExp);
-      SgExprStatement *NEW_EXPR_STMT(test, testExp);
-      result->set_test(test);
-      test->set_parent(result);
-
-    } else {
-      ROSE_ASSERT(HasNullParent(ubexp));
-
-      SgExpression *NEW_BIN_OP(testExp, SgLessOrEqualOp, ivarexp1, ubexp,
-                               logicalOperatorResultType());
-      SgExprStatement *NEW_EXPR_STMT(test, testExp);
-      result->set_test(test);
-      test->set_parent(result);
-    }
-
-    SgExpression *ivarexp2 = isSgExpression(
-        AstNodePtrImpl(CopyAstTree(AstNodePtrImpl(ivarexp))).get_ptr());
-    ROSE_ASSERT(HasNullParent(stepexp));
-    SgPlusAssignOp *NEW_BIN_OP(incr, SgPlusAssignOp, ivarexp2, stepexp,
-                               ivarexp2->get_type());
-    result->set_increment(incr);
-    incr->set_parent(result);
-    SgStatement *stmtptr = ToStatement(stmts.get_ptr());
-    ROSE_ASSERT(stmtptr != nullptr);
-    SgBasicBlock *b = isSgBasicBlock(stmtptr);
-
-    if (b == 0) {
-      NEW_BLOCK1(b, stmtptr);
-    }
-    result->set_loop_body(b);
-    b->set_parent(result);
-    return AstNodePtrImpl(result);
+    SgExpression *NEW_BIN_OP(testExp, SgLessOrEqualOp, ivarexp1, ubexp,
+                             logicalOperatorResultType());
+    SgExprStatement *NEW_EXPR_STMT(test, testExp);
+    result->set_test(test);
+    test->set_parent(result);
   }
+
+  SgExpression *ivarexp2 = isSgExpression(
+      AstNodePtrImpl(CopyAstTree(AstNodePtrImpl(ivarexp))).get_ptr());
+  ROSE_ASSERT(HasNullParent(stepexp));
+  SgPlusAssignOp *NEW_BIN_OP(incr, SgPlusAssignOp, ivarexp2, stepexp,
+                             ivarexp2->get_type());
+  result->set_increment(incr);
+  incr->set_parent(result);
+  SgStatement *stmtptr = ToStatement(stmts.get_ptr());
+  ROSE_ASSERT(stmtptr != nullptr);
+  SgBasicBlock *b = isSgBasicBlock(stmtptr);
+
+  if (b == 0) {
+    NEW_BLOCK1(b, stmtptr);
+  }
+  result->set_loop_body(b);
+  b->set_parent(result);
+  return AstNodePtrImpl(result);
 }
 
 AstInterface::AstNodeList AstInterface::GetBlockStmtList(const AstNodePtr &_n) {
@@ -4579,8 +4431,6 @@ SgFunctionSymbol *CreateMinMaxFunction(AstInterfaceImpl *impl,
         new SgInitializedName(GetFileInfo(), curname, typeint);
     pars.push_back(curVar);
   }
-  if (IS_FORTRAN_LANGUAGE())
-    return impl->NewFunc(name, typeint, pars);
 
   SgScopeStatement *scope = impl->get_scope(nullptr);
   ASSERT_not_null(scope);
@@ -4691,8 +4541,7 @@ SgNode *AstInterfaceImpl ::CreateFunction(string name, int numOfPars) {
   bool isMax = (name == "max");
   if (isMin || isMax) {
     ROSE_ASSERT(numOfPars >= 2);
-    if (!IS_FORTRAN_LANGUAGE())
-      name += std::to_string(numOfPars);
+    name += std::to_string(numOfPars);
   }
   SgFunctionSymbol *funcSymbol = GetFunc(name);
   if (funcSymbol == 0) {
@@ -4936,47 +4785,16 @@ AstNodePtr AstInterface::CreateArrayAccess(const AstNodePtr &arr,
   SgExpression *r = isSgExpression(AstNodePtrImpl(arr).get_ptr());
   SgExpression *e2 = isSgExpression((SgNode *)index.get_ptr());
   assert(r);
-  if (IS_FORTRAN_LANGUAGE()) {
-    AstNodePtr arr_ref;
-    AstList arr_index;
-    arr_index.push_back(e2); // QY: prepend the new dimension now
-
-    // If arr is array access, append offsets to its first dimension.
-    if (IsArrayAccess(arr, &arr_ref, &arr_index)) {
-      return CreateArrayAccess(
-          arr_ref,
-          AstNodeList2ExpressionList(arr_index.begin(), arr_index.end()));
-    }
-
-    SgType *element_type = SageInterface::getArrayElementType(r->get_type());
-    if (element_type == nullptr || isSgTypeUnknown(element_type) != nullptr ||
-        isSgTypeDefault(element_type) != nullptr) {
-      std::cerr << "REX_AST_INVARIANT[binary-result-type-producer]: Fortran "
-                   "array access has no exact element result type"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    SgExpression *aref =
-        new SgPntrArrRefExp(GetFileInfo(), r, e2, element_type);
-    assert(aref);
-    aref->set_endOfConstruct(aref->get_file_info());
-
-    r->set_parent(aref);
-    e2->set_parent(aref);
-    return AstNodePtrImpl(aref);
-
-  } else {
-    assert(e2 != 0);
-    SgExpression *r1 = new SgPntrArrRefExp(
-        GetFileInfo(), r, e2,
-        requireElementResultType(r->get_type(),
-                                 "AstInterface::CreateArrayAccess"));
-    r1->set_endOfConstruct(r1->get_file_info());
-    r->set_parent(r1);
-    e2->set_parent(r1);
-    r = r1;
-    return AstNodePtrImpl(r);
-  }
+  assert(e2 != 0);
+  SgExpression *r1 = new SgPntrArrRefExp(
+      GetFileInfo(), r, e2,
+      requireElementResultType(r->get_type(),
+                               "AstInterface::CreateArrayAccess"));
+  r1->set_endOfConstruct(r1->get_file_info());
+  r->set_parent(r1);
+  e2->set_parent(r1);
+  r = r1;
+  return AstNodePtrImpl(r);
 }
 
 AstNodePtr GetOverloadOperatorOpd1(const AstNodePtr &_exp) {

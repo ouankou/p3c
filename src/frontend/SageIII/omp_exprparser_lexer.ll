@@ -6,8 +6,6 @@
 %option noyy_pop_state
 %option noyy_push_state
 
-%s FORTRAN
-
 
 %{
 
@@ -64,25 +62,10 @@ integer_suffix  ([uU]([lL]{1,2})?|[lL]{1,2}[uU]?)
 id              [a-zA-Z_][a-zA-Z0-9_]*
 global_id       "::"{blank}*{id}
 qualified_id    {global_id}|(("::"{blank}*)?{id}({blank}*"::"{blank}*{id})+)
-fortran_block_end [ ]*[^a-zA-Z0-9_]
 
 %%
 0[xX][0-9a-fA-F]+{integer_suffix}? { omp_exprparser_lval.stype = strdup(yytext); return (HEXCONSTANT); }
 {digit}+{integer_suffix}? { omp_exprparser_lval.stype = strdup(yytext); return (ICONSTANT); }
-
-[.][Tt][Rr][Uu][Ee][.] { omp_exprparser_lval.stype = strdup("1"); return (ICONSTANT); }
-[.][Ff][Aa][Ll][Ss][Ee][.] { omp_exprparser_lval.stype = strdup("0"); return (ICONSTANT); }
-[.][Nn][Ee][Qq][Vv][.] { return (NE_OP2); }
-[.][Ee][Qq][Vv][.] { return (EQ_OP2); }
-[.][Ee][Qq][.] { return (EQ_OP2); }
-[.][Nn][Ee][.] { return (NE_OP2); }
-[.][Ll][Ee][.] { return (LE_OP2); }
-[.][Ll][Tt][.] { return ('<'); }
-[.][Gg][Ee][.] { return (GE_OP2); }
-[.][Gg][Tt][.] { return ('>'); }
-[.][Aa][Nn][Dd][.] { return (LOGAND); }
-[.][Oo][Rr][.] { return (LOGOR); }
-[.][Xx][Oo][Rr][.] { return (LOGXOR); }
 
 "="             { return ('='); }
 "("             { return ('('); }
@@ -97,12 +80,6 @@ fortran_block_end [ ]*[^a-zA-Z0-9_]
 \/\*([^*]|\*+[^*/])*\*+\/ { /* Ignore C-style block comments */ }
 "//"[^\n]*      { /* Ignore C++-style line comments */ }
 "/"             { return ('/'); }
-"%"/[ \t]*{id}  {
-                  if (SageInterface::is_Fortran_language()) {
-                    return ('.');
-                  }
-                  return ('%');
-                }
 "%"             { return ('%'); }
 "-"             { return ('-'); }
 "&"             { return ('&'); }
@@ -152,14 +129,6 @@ int             { return (TYPE_INT); }
                   omp_exprparser_lval.stype = strdup(yytext);
                   return (STRING_LITERAL);
                 }
-<FORTRAN>\"([^\"\n]|\"\")*\" {
-                  omp_exprparser_lval.stype = strdup(yytext);
-                  return (STRING_LITERAL);
-                }
-<FORTRAN>\'([^\'\n]|\'\')*\' {
-                  omp_exprparser_lval.stype = strdup(yytext);
-                  return (STRING_LITERAL);
-                }
 {qualified_id}  { std::string spelling;
                   for (const char *character = yytext; *character != '\0';
                        ++character) {
@@ -173,7 +142,6 @@ int             { return (TYPE_INT); }
 {id}            { omp_exprparser_lval.identifier = {strdup(yytext), false};
                   return (ID_EXPRESSION); }
 
-"/"{id}"/"/{fortran_block_end}  { omp_exprparser_lval.stype = strdup(yytext); return (FORTRAN_COMMON_BLOCK); }
 {blank}*        ;
 .               { return (LEXICALERROR);}
 
@@ -190,11 +158,7 @@ extern void omp_exprparser_lexer_init(const char* str) {
   }
   ompparserinput = str;
   ompparserinput_remaining = strlen(str);
-  if (SageInterface::is_Fortran_language()) {
-    BEGIN(FORTRAN);
-  } else {
-    BEGIN(INITIAL);
-  }
+  BEGIN(INITIAL);
   /* We have omp_ suffix for all flex functions */
   omp_exprparser_restart(omp_exprparser_in);
 }

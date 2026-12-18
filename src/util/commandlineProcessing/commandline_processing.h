@@ -224,19 +224,6 @@ ROSE_UTIL_API bool isAssemblerFileNameSuffix(const std::string &suffix);
 
 ROSE_UTIL_API bool isCppFileNameSuffix(const std::string &suffix);
 
-ROSE_UTIL_API bool isFortranFileNameSuffix(const std::string &suffix);
-
-ROSE_UTIL_API bool
-isFortranFileNameSuffixRequiringCPP(const std::string &suffix);
-
-ROSE_UTIL_API bool isFortran77FileNameSuffix(const std::string &suffix);
-ROSE_UTIL_API bool isFortran90FileNameSuffix(const std::string &suffix);
-ROSE_UTIL_API bool isFortran95FileNameSuffix(const std::string &suffix);
-ROSE_UTIL_API bool isFortran2003FileNameSuffix(const std::string &suffix);
-ROSE_UTIL_API bool isFortran2008FileNameSuffix(const std::string &suffix);
-
-ROSE_UTIL_API bool isCoArrayFortranFileNameSuffix(const std::string &suffix);
-
 ROSE_UTIL_API bool isCudaFileNameSuffix(const std::string &suffix);
 ROSE_UTIL_API bool isOpenCLFileNameSuffix(const std::string &suffix);
 

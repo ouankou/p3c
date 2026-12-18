@@ -443,18 +443,10 @@ ROSE_DLL_API std::string generateProjectName(const SgProject *project,
 //! function), return the mentioned function
 SgFunctionDeclaration *getDeclarationOfNamedFunction(SgExpression *func);
 
-//! Get the mask expression from the header of a SgForAllStatement
-SgExpression *forallMaskExpression(SgForAllStatement *stmt);
-
 //! Return the converted predicate of IF, WHILE, FOR, or SWITCH; null only for
 //! consteval IF or an absent FOR condition. Declaration conditions own a
 //! separate predicate evaluated after their initializer.
 SgExpression *getConditionValue(SgScopeStatement *stmt);
-
-//! Find all SgPntrArrRefExp under astNode, then add SgVarRefExp (if any) of
-//! SgPntrArrRefExp's dim_info into NodeList_t
-void addVarRefExpFromArrayDimInfo(SgNode *astNode,
-                                  Rose_STL_Container<SgNode *> &NodeList_t);
 
 /*! \brief Support for faster mangled name generation (caching avoids
    recomputation).
@@ -669,10 +661,6 @@ ROSE_DLL_API inline bool is_OpenMP_language() {
 }
 ROSE_DLL_API inline bool is_C99_language() { return Rose::is_C99_language; }
 ROSE_DLL_API inline bool is_Cxx_language() { return Rose::is_Cxx_language; }
-ROSE_DLL_API inline bool is_Fortran_language() {
-  return Rose::is_Fortran_language;
-}
-ROSE_DLL_API inline bool is_CAF_language() { return Rose::is_CAF_language; }
 ROSE_DLL_API inline bool is_Cuda_language() { return Rose::is_Cuda_language; }
 ROSE_DLL_API inline bool is_OpenCL_language() {
   return Rose::is_OpenCL_language;
@@ -685,12 +673,7 @@ ROSE_DLL_API inline bool is_Cxx_family_language() {
 }
 
 ROSE_DLL_API bool is_mixed_C_and_Cxx_language();
-ROSE_DLL_API bool is_mixed_Fortran_and_C_language();
-ROSE_DLL_API bool is_mixed_Fortran_and_Cxx_language();
-ROSE_DLL_API bool is_mixed_Fortran_and_C_and_Cxx_language();
 
-ROSE_DLL_API bool is_language_case_insensitive();
-ROSE_DLL_API bool language_may_contain_nondeclarations_in_scope();
 ROSE_DLL_API void transferSymbols(SgScopeStatement *from_scope,
                                   SgScopeStatement *to_scope,
                                   bool skip_label_symbols = true);
@@ -1169,24 +1152,6 @@ ROSE_DLL_API bool cxxSourceTemplateArgumentPrefixMatchesSemantic(
     const SgTemplateArgumentPtrList &source,
     const SgTemplateArgumentPtrList &semantic);
 
-//! Verify that an exact Fortran source scalar type resolves to the canonical
-//! semantic scalar type without discarding explicit KIND/LEN selectors.
-ROSE_DLL_API bool fortranSourceTypeMatchesSemanticType(const SgType *source,
-                                                       const SgType *semantic);
-
-//! Verify that an exact Fortran source type resolves to a semantic expression
-//! result type.  A nonconstant source CHARACTER LEN selector may match only
-//! the explicit dynamic-result marker used by semantic expression types.
-ROSE_DLL_API bool
-fortranSourceTypeMatchesSemanticExpressionType(const SgType *source,
-                                               const SgType *semantic);
-
-//! Verify that a Fortran source-syntax function result has the same resolved
-//! meaning as its canonical semantic result. Explicit KIND/LEN selectors use
-//! typed folded metadata; only omitted selectors may match by intrinsic family.
-ROSE_DLL_API bool fortranSourceFunctionResultMatchesSemanticResult(
-    const SgFunctionType *source, const SgFunctionType *semantic);
-
 //! Find the function type matching a function signature plus a given return
 //! type
 ROSE_DLL_API SgFunctionType *
@@ -1484,18 +1449,6 @@ ROSE_DLL_API CheckedLoopTilingPlan requireCheckedLoopTilingPlan(
     const char *operation = "loop-tiling");
 ROSE_DLL_API void commitLoopTiling(const CheckedLoopTilingPlan &plan);
 
-enum class CanonicalFortranLoopDirection { increasing, decreasing, runtime };
-
-//! Check if a Fortran Do loop has a complete canonical form: Do I=1, 10, 1.
-//! A nonconstant step has runtime direction; it must never be guessed to be
-//! increasing by consumers.
-ROSE_DLL_API bool
-isCanonicalDoLoop(SgFortranDo *loop, SgInitializedName **ivar /*=NULL*/,
-                  SgExpression **lb /*=NULL*/, SgExpression **ub /*=NULL*/,
-                  SgExpression **step /*=NULL*/, SgStatement **body /*=NULL*/,
-                  CanonicalFortranLoopDirection *direction /*= NULL*/,
-                  bool *isInclusiveUpperBound /*=NULL*/);
-
 //! Set the lower bound of a loop header for (i=lb; ...)
 ROSE_DLL_API void setLoopLowerBound(SgNode *loop, SgExpression *lb);
 
@@ -1565,10 +1518,6 @@ ROSE_DLL_API void forLoopNormalization(SgForStatement *loop,
 //! Validate a for loop's typed comparison without changing its inclusivity.
 ROSE_DLL_API void normalizeForLoopTest(SgForStatement *loop);
 ROSE_DLL_API void normalizeForLoopIncrement(SgForStatement *loop);
-
-//! Normalize a Fortran Do loop. Make the default increment expression (1)
-//! explicit
-ROSE_DLL_API void doLoopNormalization(SgFortranDo *loop);
 
 //! Unroll a target loop by grouping exact source iterations.  The checked
 //! implementation never synthesizes range, endpoint, or stride products.
@@ -1722,21 +1671,17 @@ std::vector<SgVariableSymbol *> getSymbolsUsedInExpression(SgExpression *expr);
 //! loops or switches
 /*! loops or switch statements defines their own contexts for break
  statements.  The function will stop immediately if run on a loop or switch
- statement.  If fortranLabel is non-empty, breaks (EXITs) to that label within
- nested loops are included in the returned list.
+ statement.
 */
-std::vector<SgBreakStmt *> findBreakStmts(SgStatement *code,
-                                          const std::string &fortranLabel = "");
+std::vector<SgBreakStmt *> findBreakStmts(SgStatement *code);
 
 //! Find all continue statements inside a particular statement, stopping at
 //! nested loops
 /*! Nested loops define their own contexts for continue statements.  The
  function will stop immediately if run on a loop
- statement.  If fortranLabel is non-empty, continues (CYCLEs) to that label
- within nested loops are included in the returned list.
+ statement.
 */
-std::vector<SgContinueStmt *>
-findContinueStmts(SgStatement *code, const std::string &fortranLabel = "");
+std::vector<SgContinueStmt *> findContinueStmts(SgStatement *code);
 std::vector<SgGotoStatement *> findGotoStmts(SgStatement *scope,
                                              SgLabelStatement *l);
 std::vector<SgStatement *> getSwitchCases(SgSwitchStatement *sw);
@@ -1920,31 +1865,6 @@ ROSE_DLL_API SgType *requireTargetSizeType(const SgNode *context);
 //! Get the closest scope from astNode. Return astNode if it is already a scope.
 ROSE_DLL_API SgScopeStatement *getScope(const SgNode *astNode);
 
-/** Return true only for a Fortran main program or BLOCK DATA program unit
- * whose source syntax has no name.  The function hard-fails when the public
- * declaration name and the explicit source-name metadata disagree. */
-ROSE_DLL_API bool
-isFortranProgramUnitWithoutSourceName(const SgFunctionDeclaration *decl);
-
-/** Return whether a spelling is a valid Fortran source identifier. */
-ROSE_DLL_API bool isValidFortranSourceIdentifier(const std::string &name);
-
-/** Return the symbol-table key for a Fortran program unit.  Anonymous program
- * units receive a stable, source-position-derived internal key while their
- * public SgFunctionDeclaration::get_name() remains empty. */
-ROSE_DLL_API SgName
-getFortranProgramUnitSymbolTableKey(const SgFunctionDeclaration *decl);
-
-/** Resolve a Fortran common-block designator in its lexical program-unit
- * scope.  Missing and ambiguous declarations are hard errors. */
-ROSE_DLL_API SgCommonBlockObject *
-lookupFortranCommonBlockObject(const SgName &useName, const SgNode *context);
-
-/** Enforce the semantic and exact-source identity contract of a typed Fortran
- * common-block directive designator. */
-ROSE_DLL_API void
-validateFortranCommonBlockRef(const SgFortranCommonBlockRefExp *reference);
-
 //! Get the enclosing scope from a node n
 ROSE_DLL_API SgScopeStatement *
 getEnclosingScope(SgNode *n, const bool includingSelf = false);
@@ -1979,15 +1899,12 @@ ROSE_DLL_API SgSwitchStatement *findEnclosingSwitch(SgStatement *s);
 ROSE_DLL_API SgOmpClauseBodyStatement *
 findEnclosingOmpClauseBodyStatement(SgStatement *s);
 
-//! Find the closest loop outside the given statement; if fortranLabel is not
-//! empty, the Fortran label of the loop must be equal to it
-ROSE_DLL_API SgScopeStatement *
-findEnclosingLoop(SgStatement *s, const std::string &fortranLabel = "",
-                  bool stopOnSwitches = false);
+//! Find the closest loop outside the given statement
+ROSE_DLL_API SgScopeStatement *findEnclosingLoop(SgStatement *s,
+                                                 bool stopOnSwitches = false);
 
 //! Find the enclosing function declaration, including its derived instances
-//! like isSgProcedureHeaderStatement, isSgProgramHeaderStatement, and
-//! isSgMemberFunctionDeclaration.
+//! like isSgMemberFunctionDeclaration.
 ROSE_DLL_API SgFunctionDeclaration *
 getEnclosingFunctionDeclaration(SgNode *astNode,
                                 const bool includingSelf = false);
@@ -2005,10 +1922,6 @@ getEnclosingClassDefinition(SgNode *astnode, const bool includingSelf = false);
 
 //! Get the closest class declaration enclosing the specified AST node,
 ROSE_DLL_API SgClassDeclaration *getEnclosingClassDeclaration(SgNode *astNode);
-
-//! Get the closest module statement enclosing the specified AST node,
-ROSE_DLL_API SgModuleStatement *
-getEnclosingModuleStatement(SgNode *astNode, const bool includingSelf = false);
 
 //! Get the enclosing SgExprListExp (used as part of function argument index
 //! evaluation in subexpressions).
@@ -2750,17 +2663,6 @@ ROSE_DLL_API void fixVariableDeclaration(SgVariableDeclaration *varDecl,
 //! Register a label once its scope is known. A null scope defers registration.
 ROSE_DLL_API void fixLabelStatement(SgLabelStatement *label_stmt,
                                     SgScopeStatement *scope);
-
-//! Set a numerical label for a Fortran statement in its exact program-unit
-//! label scope. SgLabelSymbol and SgLabelRefExp are created as needed.
-ROSE_DLL_API void
-setFortranNumericLabel(SgStatement *stmt, int label_value,
-                       SgLabelSymbol::label_type_enum label_type,
-                       SgScopeStatement *label_scope);
-
-//! Suggest next usable (non-conflicting) numeric label value for a Fortran
-//! function definition scope
-ROSE_DLL_API int suggestNextNumericLabel(SgFunctionDefinition *func_def);
 
 //! Fix the symbol table and set scope (only if scope in declaration is not
 //! already set).

@@ -10,10 +10,6 @@ void Grammar::setUpNodes() {
   AstNodeClass &Expression = *lookupTerminal(terminalList, "Expression");
   AstNodeClass &Statement = *lookupTerminal(terminalList, "Statement");
 
-  // DQ (11/21/2007): This is part of support for the common block statement
-  NEW_TERMINAL_MACRO(CommonBlockObject, "CommonBlockObject",
-                     "TEMP_CommonBlockObject");
-
   NEW_TERMINAL_MACRO(InitializedName, "InitializedName", "InitializedNameTag");
 
   // DQ (9/3/2014): Adding support for C++11 lambda expresions.
@@ -31,8 +27,6 @@ void Grammar::setUpNodes() {
                      "T_STATEMENT_ATTRIBUTE_LIST");
   NEW_TERMINAL_MACRO(AlignmentSpecifier, "AlignmentSpecifier",
                      "T_ALIGNMENT_SPECIFIER");
-  NEW_TERMINAL_MACRO(FortranImplicitRange, "FortranImplicitRange",
-                     "T_FORTRAN_IMPLICIT_RANGE");
   NEW_TERMINAL_MACRO(NamespaceSourceFragment, "NamespaceSourceFragment",
                      "T_NAMESPACE_SOURCE_FRAGMENT");
 
@@ -406,14 +400,6 @@ void Grammar::setUpNodes() {
                             AccCaptureClause,
                         "AccClause", "AccClauseTag", false);
 
-  // DQ (10/3/2008): Support for the Fortran "USE" statement and its rename list
-  // option.
-  NEW_TERMINAL_MACRO(RenamePair, "RenamePair", "TEMP_Rename_Pair");
-
-  // DQ (10/6/2008): Support for the Fortran "USE" statement and its rename list
-  // option.
-  NEW_TERMINAL_MACRO(InterfaceBody, "InterfaceBody", "TEMP_Interface_Body");
-
   // negara1 (08/10/2011): Support for included files (i.e. headers) bodies.
   NEW_TERMINAL_MACRO(HeaderFileBody, "HeaderFileBody", "TEMP_Header_File_Body");
 
@@ -423,14 +409,12 @@ void Grammar::setUpNodes() {
 
   NEW_NONTERMINAL_MACRO(
       LocatedNodeSupport,
-      CxxLiteralToken | CxxLiteralTokenList | CommonBlockObject |
-          InitializedName | InterfaceBody | HeaderFileBody | RenamePair |
+      CxxLiteralToken | CxxLiteralTokenList | InitializedName | HeaderFileBody |
           OmpClause | AccClause | LambdaCapture | LambdaCaptureList |
           DeclarationScopeList | AuxiliaryDeclarationList | OmpClauseList |
           StatementAttribute | StatementAttributeList | AlignmentSpecifier |
-          FortranImplicitRange | NamespaceSourceFragment |
-          OmpContextSelectorProperty | OmpContextSelector |
-          OmpContextSelectorSet,
+          NamespaceSourceFragment | OmpContextSelectorProperty |
+          OmpContextSelector | OmpContextSelectorSet,
       "LocatedNodeSupport", "LocatedNodeSupportTag", false);
 
   NEW_TERMINAL_MACRO(Token, "Token", "TOKEN");
@@ -617,27 +601,6 @@ void Grammar::setUpNodes() {
                                               "../Grammar/Support.code");
   AlignmentSpecifier.setFunctionPrototype("HEADER_ALIGNMENT_SPECIFIER",
                                           "../Grammar/Support.code");
-  FortranImplicitRange.setFunctionPrototype("HEADER_FORTRAN_IMPLICIT_RANGE",
-                                            "../Grammar/LocatedNode.code");
-  FortranImplicitRange.setFunctionSource("SOURCE_FORTRAN_IMPLICIT_RANGE",
-                                         "../Grammar/LocatedNode.code");
-  FortranImplicitRange.setDataPrototype(
-      "char", "first_letter", "= 0", CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-      NO_TRAVERSAL, NO_DELETE);
-  FortranImplicitRange.setDataPrototype(
-      "std::optional<char>", "last_letter", "= std::nullopt",
-      CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  FortranImplicitRange.setDataPrototype(
-      "SgType*", "type", "= nullptr", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  FortranImplicitRange.setDataPrototype(
-      "SgFortranImplicitRange::type_spec_enum", "type_spec",
-      "= SgFortranImplicitRange::e_intrinsic", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  FortranImplicitRange.setDataPrototype(
-      "SgSymbol*", "source_derived_type_symbol", "= nullptr",
-      CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
   NamespaceSourceFragment.setFunctionPrototype(
       "HEADER_NAMESPACE_SOURCE_FRAGMENT", "../Grammar/LocatedNode.code");
   NamespaceSourceFragment.setDataPrototype(
@@ -652,46 +615,9 @@ void Grammar::setUpNodes() {
       "bool", "contains_namespace_name", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  RenamePair.setFunctionPrototype("HEADER_RENAME_PAIR",
-                                  "../Grammar/LocatedNode.code");
-  RenamePair.setDataPrototype("SgName", "local_name", "= \"\"",
-                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
-  RenamePair.setDataPrototype("SgName", "use_name", "= \"\"",
-                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
-
-  // Record whether the function declaration or the function name was used in
-  // the interface body (F90 permits either one).
-  InterfaceBody.setDataPrototype("SgName", "function_name", "= \"\"",
-                                 CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                 NO_TRAVERSAL, NO_DELETE);
-  // An interface body is the exclusive structural owner of its source
-  // procedure declaration.  Sharing this child with a CONTAINS declaration is
-  // malformed AST state and is rejected by the frontend producer.
-  InterfaceBody.setDataPrototype(
-      "SgFunctionDeclaration*", "functionDeclaration", "= NULL",
-      CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, DEF_DELETE,
-      COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
-  InterfaceBody.setDataPrototype("bool", "use_function_name", "= false",
-                                 CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                 NO_TRAVERSAL, NO_DELETE);
-
   HeaderFileBody.setDataPrototype(
       "SgSourceFile*", "include_file", "= NULL", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  CommonBlockObject.setDataPrototype(
-      "std::string", "block_name", "=\"\"", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  CommonBlockObject.setDataPrototype(
-      "SgExprListExp*", "variable_reference_list", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
-      NO_DELETE, COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
-  CommonBlockObject.setDataPrototype(
-      "SgCommonBlockObject*", "canonical_common_block", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
 
   InitializedName.setFunctionPrototype("HEADER_INITIALIZED_NAME",
                                        "../Grammar/Support.code");
@@ -716,20 +642,6 @@ void Grammar::setUpNodes() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_DATA);
 
-  // Fortran declarations have two independent type contracts.  p_typeptr is
-  // the exact semantic type published by Flang; this cross-edge records the
-  // source-spelled type surface used by the unparser (including omitted
-  // default kind/length selectors and source-owned shape syntax).
-  InitializedName.setDataPrototype(
-      "SgType*", "fortran_source_type", "= NULL", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  InitializedName.setDataPrototype(
-      "SgInitializedName::fortran_c_argument_passing_enum",
-      "fortran_c_argument_passing",
-      "= SgInitializedName::e_fortran_c_argument_none",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
   // A C/C++ declarator likewise has independent semantic and source type
   // contracts.  Clang canonicalizes an explicitly written template-id to one
   // shared class specialization, while each TypeLoc can spell equivalent
@@ -738,32 +650,6 @@ void Grammar::setUpNodes() {
   InitializedName.setDataPrototype(
       "SgType*", "cxx_source_type", "= NULL", NO_CONSTRUCTOR_PARAMETER,
       NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
-
-  // A source-written derived type-spec names a visible symbol, which may be a
-  // USE-associated alias whose spelling intentionally differs from the
-  // canonical SgClassType name.  Keep that binding separate from both the
-  // semantic type and the source-owned selector/shape type surface.
-  InitializedName.setDataPrototype(
-      "SgSymbol*", "fortran_source_derived_type_symbol", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
-  // A Cray pointer declaration is a semantic pair, POINTER(pointer, pointee).
-  // Do not overload prev_decl_item: that field is declaration-chain state and
-  // is rewritten when the pointer name already has an ordinary declaration.
-  InitializedName.setDataPrototype("SgInitializedName*", "cray_pointer_pointee",
-                                   "= NULL", NO_CONSTRUCTOR_PARAMETER,
-                                   BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-                                   NO_DELETE, COPY_DATA);
-
-  // A shaped Cray pointee owns its written ArraySpec in the POINTER
-  // statement, independently of the pointee's complete semantic array type.
-  // Keep that syntax as an owned child of the pointer name; the pointee edge
-  // above remains the semantic cross-reference.
-  InitializedName.setDataPrototype(
-      "SgExprListExp*", "fortran_cray_pointer_pointee_shape", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
-      NO_DELETE, COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
 
   // Clang predefined identifiers such as __func__ have function-local
   // variable semantics but no source declaration.  Their initialized name is
@@ -794,45 +680,6 @@ void Grammar::setUpNodes() {
       NO_DELETE);
   InitializedName.setDataPrototype(
       "std::optional<long long>", "enum_constant_value", "= std::nullopt",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
-  // REX (7/10/2026): Preserve per-declarator Fortran spelling. SgClassType and
-  // SgFunctionType are shared structural types and therefore cannot encode
-  // whether this particular declaration used TYPE/CLASS or a named procedure
-  // interface.
-  InitializedName.setDataPrototype(
-      "SgInitializedName::fortran_type_spec_enum", "fortran_type_spec",
-      "= SgInitializedName::e_fortran_type_spec_default",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
-  InitializedName.setDataPrototype(
-      "SgExpression*", "fortran_procedure_interface", "= nullptr",
-      NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, DEF_DELETE,
-      CLONE_TREE);
-  InitializedName.setDataPrototype(
-      "std::optional<SgInitializedName::FortranProcedureComponentBinding>",
-      "fortran_procedure_component_binding", "= std::nullopt",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
-  // A Fortran entity's semantic type includes its complete array shape even
-  // when a separate DIMENSION, ALLOCATABLE, COMMON, or Cray POINTER statement
-  // owns the written shape.
-  // Preserve that exact statement as a typed cross-edge so no consumer has to
-  // rediscover source ownership by scanning neighboring declarations.
-  InitializedName.setDataPrototype(
-      "SgStatement*", "fortran_separate_shape_declaration", "= NULL",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-      COPY_DATA);
-
-  // A separate Fortran POINTER statement owns the written POINTER attribute,
-  // independently of the entity's semantic SgPointerType wrapper and its
-  // declaration-type-spec source surface.  Preserve that exact statement as a
-  // typed cross-edge; source/semantic type validation must never infer the
-  // missing attribute from a type mismatch or neighboring statement text.
-  InitializedName.setDataPrototype(
-      "SgStatement*", "fortran_separate_pointer_declaration", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_DATA);
 
@@ -890,9 +737,6 @@ void Grammar::setUpNodes() {
       "std::optional<unsigned int>", "ctor_initializer_source_order",
       "= std::nullopt", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
       NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  InitializedName.setDataPrototype(
-      "bool", "isCoArray", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
 
   InitializedName.setFunctionPrototype("HEADER_ATTRIBUTE_SUPPORT",
                                        "../Grammar/Support.code");
@@ -911,14 +755,6 @@ void Grammar::setUpNodes() {
       NO_DELETE);
 
   InitializedName.setDataPrototype(
-      "bool", "shapeDeferred", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  InitializedName.setDataPrototype(
-      "bool", "initializationDeferred", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  InitializedName.setDataPrototype(
       "SgBitVector", "gnu_attribute_modifierVector", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
@@ -929,10 +765,6 @@ void Grammar::setUpNodes() {
 
   InitializedName.setDataPrototype(
       "int", "gnu_attribute_alignment", "= -1", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  InitializedName.setDataPrototype(
-      "bool", "protected_declaration", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   InitializedName.setDataPrototype(
@@ -1154,10 +986,6 @@ void Grammar::setUpNodes() {
                                            "../Grammar/Support.code");
   NamespaceSourceFragment.setFunctionSource("SOURCE_NAMESPACE_SOURCE_FRAGMENT",
                                             "../Grammar/LocatedNode.code");
-
-  // DQ (10/6/2008): Moved from SgSupport.
-  RenamePair.setFunctionSource("SOURCE_RENAME_PAIR",
-                               "../Grammar/LocatedNode.code");
 
   InitializedName.setFunctionSource("SOURCE_INITIALIZED_NAME",
                                     "../Grammar/Support.code");

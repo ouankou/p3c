@@ -1,3 +1,0 @@
-!$omp declare target
-!$omp target if(x>THRESHOLD) map(tofrom:x)
-!$omp end target

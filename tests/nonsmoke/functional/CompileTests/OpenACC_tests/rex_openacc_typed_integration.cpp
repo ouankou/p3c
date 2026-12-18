@@ -10,19 +10,6 @@
 
 namespace {
 
-void requireTypedForm(const std::string &input, openacc::InputForm form) {
-  openacc::ParseResult result =
-      openacc::parseDirective(input, {openacc::Language::Fortran, form});
-  ROSE_ASSERT(result.diagnostics.empty());
-  ROSE_ASSERT(result.succeeded() && result.directive.has_value());
-  ROSE_ASSERT(result.directive->language() == openacc::Language::Fortran);
-  ROSE_ASSERT(result.directive->inputForm() == form);
-  ROSE_ASSERT(result.directive->kind() == openacc::DirectiveKind::Parallel);
-  const openacc::GeneralDirective *general =
-      std::get_if<openacc::GeneralDirective>(&result.directive->payload());
-  ROSE_ASSERT(general != nullptr && general->deviceGroups.empty());
-}
-
 std::size_t countVariant(SgNode *root, VariantT variant) {
   return NodeQuery::querySubTree(root, variant).size();
 }
@@ -178,12 +165,6 @@ MalformedWaitMode removeMalformedWaitMode(int &argc, char **argv) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc == 2 && std::string(argv[1]) == "--forms") {
-    requireTypedForm("!$acc parallel\n", openacc::InputForm::FortranFree);
-    requireTypedForm("c$acc parallel\n", openacc::InputForm::FortranFixed);
-    return 0;
-  }
-
   const bool roundTrip = argc > 1 && std::string(argv[1]) == "--roundtrip";
   if (roundTrip) {
     for (int index = 1; index < argc; ++index)

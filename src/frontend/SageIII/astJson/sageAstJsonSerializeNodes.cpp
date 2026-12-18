@@ -185,17 +185,6 @@ void writeNodeJson(std::ostream &out, SgNode *node,
   if (SgClassDefinition *def = isSgClassDefinition(node)) {
     append_manual_edge(def->get_declaration(), "declaration");
   }
-  if (SgBasicBlock *stmt = isSgBasicBlock(node)) {
-    append_manual_edge(stmt->get_fortran_block_end_numeric_label(),
-                       "end_numeric_label");
-  }
-  if (SgAssociateStatement *stmt = isSgAssociateStatement(node)) {
-    SgLabelRefExp *label = stmt->get_end_numeric_label();
-    if (label != nullptr && label->get_parent() != stmt) {
-      throw std::runtime_error(
-          "AST JSON ASSOCIATE end label has no exact owner");
-    }
-  }
   if (SgGotoStatement *stmt = isSgGotoStatement(node)) {
     append_manual_edge(stmt->get_label(), "label");
     append_manual_edge(stmt->get_selector_expression(), "selector_expression");
@@ -329,9 +318,6 @@ void writeNodeJson(std::ostream &out, SgNode *node,
             isSgProject(entry.first) != nullptr)) &&
           (isSgFileList(entry.first) != nullptr ||
            isSgProject(entry.first) != nullptr)) {
-        continue;
-      }
-      if (isExternalUseModuleEdge(node, entry.first, entry.second, ids)) {
         continue;
       }
       auto describe_node = [](SgNode *candidate) {

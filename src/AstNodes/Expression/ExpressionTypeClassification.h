@@ -140,12 +140,6 @@ inline bool expressionHasSemanticValueType(VariantT kind,
   case V_SgNestedRequirement:
   case V_SgTypeExpression:
   case V_SgNullExpression:
-  case V_SgFortranCommonBlockRefExp:
-  case V_SgAsteriskShapeExp:
-  case V_SgColonShapeExp:
-  case V_SgAssumedRankExp:
-  case V_SgImpliedDo:
-  case V_SgCAFImageSelectorExp:
   case V_SgOmpNameExpression:
   case V_SgOmpSourceExpression:
   case V_SgOmpInductionItem:

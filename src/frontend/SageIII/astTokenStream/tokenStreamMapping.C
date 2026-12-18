@@ -332,10 +332,9 @@ transparentTokenIntervalCarrierRole(SgNode *node, SgSourceFile *source_file) {
   SgType *type = isSgType(node);
   SgFunctionType *signature = isSgFunctionType(node);
   SgFunctionParameterTypeList *parameters = isSgFunctionParameterTypeList(node);
-  if ((type != nullptr &&
-       (type->has_source_prototype() || type->get_fortran_source_syntax() ||
-        (signature != nullptr &&
-         signature->get_semantic_signature() != nullptr))) ||
+  if ((type != nullptr && (type->has_source_prototype() ||
+                           (signature != nullptr &&
+                            signature->get_semantic_signature() != nullptr))) ||
       (parameters != nullptr &&
        parameters->get_source_parameters() != nullptr)) {
     SgNode *owner = node->get_parent();

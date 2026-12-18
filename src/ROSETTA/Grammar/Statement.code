@@ -15,14 +15,6 @@ enum directive_end_kind_enum {
   e_directive_end_explicit
 };
 
-// Some OpenMP Fortran DO-family directives share a Sage node with the C/C++
-// FOR spelling.  Record the exact source family instead of recovering it from
-// the output language in the unparser.
-enum omp_fortran_spelling_enum {
-  e_omp_fortran_spelling_not_applicable = 0,
-  e_omp_fortran_spelling_do
-};
-
 // Lexical scope is stored explicitly or derived from structural ownership.
 virtual SgScopeStatement *get_scope(void) const;
 
@@ -184,12 +176,6 @@ virtual void fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const override;
 virtual void fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const override;
 virtual void fixupCopy_references(SgNode *copy,
                                   SgCopyHelp &help) const override;
-
-virtual void set_end_numeric_label(SgLabelRefExp *end_numeric_label);
-virtual SgLabelRefExp *get_end_numeric_label() const;
-
-// Report if a construct has a concept of end_numeric_label
-virtual bool has_end_numeric_label() const;
 
 /*! \brief Some statement store internal SgType pointers explicitly.  This
    function is true if it has a data member that is a type (only applies to
@@ -381,10 +367,6 @@ virtual void fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const override;
 virtual void fixupCopy_references(SgNode *copy,
                                   SgCopyHelp &help) const override;
 
-//! Whether this scope's symbol table is case insensitive (Fortran).
-bool isCaseInsensitive() const;
-void setCaseInsensitive(bool b);
-
 //! Whether this scope has a name for qualification.
 bool isNamedScope();
 
@@ -524,7 +506,6 @@ HEADER_DECLARATION_STATEMENT_START
 enum ast_json_external_role_enum {
   e_ast_json_local = 0,
   e_ast_json_external_function,
-  e_ast_json_external_module,
   e_ast_json_external_class
 };
 ast_json_external_role_enum get_ast_json_external_role() const {
@@ -688,23 +669,11 @@ void begin_statement_expression_construction(SgScopeStatement *semanticScope);
 void consume_statement_expression_construction(
     SgStatementExpression *expressionOwner,
     SgScopeStatement *expectedSemanticScope);
-SgScopeStatement *get_implied_do_construction_scope() const;
-void begin_implied_do_construction(SgImpliedDo *expressionOwner,
-                                   SgScopeStatement *semanticScope);
-void consume_implied_do_construction(SgImpliedDo *expressionOwner,
-                                     SgScopeStatement *expectedSemanticScope);
 SgScopeStatement *get_function_body_construction_scope() const;
 void begin_function_body_construction(SgScopeStatement *semanticScope);
 void consume_function_body_construction(
     SgFunctionDefinition *functionOwner,
     SgScopeStatement *expectedSemanticScope);
-SgScopeStatement *get_forall_construction_scope() const;
-void begin_forall_construction(SgScopeStatement *semanticScope);
-void consume_forall_construction(SgForAllStatement *statementOwner,
-                                 SgScopeStatement *expectedSemanticScope);
-void set_end_numeric_label(SgLabelRefExp *endNumericLabel) override;
-SgLabelRefExp *get_end_numeric_label() const override;
-bool has_end_numeric_label() const override;
 
 // Special case constructor
 SgBasicBlock(Sg_File_Info *info = NULL, SgStatement *stmt = NULL);
@@ -980,28 +949,6 @@ virtual void fixupCopy_references(SgNode *copy,
 HEADER_LIST_DECLARATIONS
 HEADER_FOR_INIT_STATEMENT_END
 
-HEADER_FORALL_STATEMENT_START
-//! This class represents forall statements and the Fortran do concurrent
-//! construct.
-public:
-// Rasmussen (11/08/2018): Needed because of addition of do-concurrent-stmt
-enum forall_statement_kind_enum {
-  e_unknown,
-  e_forall_statement,
-  e_do_concurrent_statement,
-  e_last_forall_statement_kind
-};
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual bool cfgIsIndexInteresting(unsigned int) const override;
-virtual unsigned int cfgFindChildIndex(SgNode *n) override;
-virtual unsigned int cfgFindNextChildIndex(SgNode *n) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_FORALL_STATEMENT_END
-
 HEADER_RANGE_BASED_FOR_STATEMENT_START
 
 protected:
@@ -1209,11 +1156,6 @@ void initialize_frontend_declaration_origin(
 //! different
 //!   from type()->get_return_type()
 SgType *get_orig_return_type() const;
-
-//! Exact internal symbol-table key for an implicit PROGRAM or unnamed BLOCK
-//! DATA. Only the frontend producer may initialize it, exactly once.
-const SgName &get_fortran_anonymous_program_unit_symbol_key() const;
-void initialize_fortran_anonymous_program_unit_symbol_key(const SgName &key);
 
 //! Validate the source-only function declarator form that omits parentheses.
 void validate_source_declarator_form() const;
@@ -1433,15 +1375,6 @@ void set_inline_kind(inline_kind kind) {
   markAsModified();
 }
 
-// A semantic-only declaration publishes an exact Flang object symbol but has
-// no source declaration surface.  It remains a typed AST state rather than an
-// AstAttribute marker interpreted late by the unparser.
-enum fortran_declaration_origin_enum {
-  e_fortran_source_declaration = 0,
-  e_fortran_semantic_only_declaration,
-  e_fortran_pending_source_declaration
-};
-
 /*! \brief GNU extension for declaration modifiers (multiple values may be
    specified)
 
@@ -1564,7 +1497,6 @@ enum class_types {
   e_struct,             /*!< struct declaration */
   e_union,              /*!< union declaration */
   e_template_parameter, /*!< type parameter in a template declaration */
-  e_fortran_module,     /*!< A Fortran module declaration */
   e_lambda_closure,     /*!< Canonical C++ lambda closure, without tag syntax */
 };
 
@@ -2302,72 +2234,6 @@ HEADER_TEMPLATE_INSTANTIATION_TYPEDEF_DECLARATION_STATEMENT_END
 
 HEADER_PRAGMA_STATEMENT_START
 
-// Printable selected pieces retain the owned lexer's token boundaries. The
-// optional byte offset identifies a complete quoted constant, including any
-// preceding kind or BOZ prefix; opaque/Hollerith text is never guessed to be a
-// character literal by the backend.
-struct fortran_selected_token {
-  std::string spelling;
-  std::optional<unsigned> quoted_literal_offset;
-
-  bool operator==(const fortran_selected_token &other) const {
-    return spelling == other.spelling &&
-           quoted_literal_offset == other.quoted_literal_offset;
-  }
-  friend std::ostream &operator<<(std::ostream &out,
-                                  const fortran_selected_token &token) {
-    out << token.spelling;
-    if (token.quoted_literal_offset)
-      out << " (quoted literal at " << *token.quoted_literal_offset << ')';
-    return out;
-  }
-};
-using fortran_selected_tokens = std::vector<fortran_selected_token>;
-
-static bool fortran_selected_output_is_valid(
-    const std::optional<std::string> &text,
-    const fortran_selected_tokens &tokens) {
-  if (!text)
-    return tokens.empty();
-  if (text->find('\0') != std::string::npos)
-    return false;
-  std::size_t consumed = 0;
-  for (const auto &token : tokens) {
-    const auto &piece = token.spelling;
-    if (piece.empty() || piece.find('\0') != std::string::npos ||
-        piece.find_first_of("\r\n") != std::string::npos ||
-        piece.size() > text->size() - consumed ||
-        text->compare(consumed, piece.size(), piece) != 0)
-      return false;
-    if (token.quoted_literal_offset) {
-      const auto offset = *token.quoted_literal_offset;
-      if (offset >= piece.size() - 1 ||
-          (piece[offset] != '\'' && piece[offset] != '"') ||
-          piece.back() != piece[offset])
-        return false;
-      for (std::size_t index = offset + 1; index + 1 < piece.size(); ++index) {
-        if (piece[index] == piece[offset]) {
-          if (index + 1 >= piece.size() - 1 ||
-              piece[index + 1] != piece[offset])
-            return false;
-          ++index;
-        }
-      }
-    }
-    consumed += piece.size();
-  }
-  return consumed == text->size();
-}
-
-enum fortran_directive_family_enum {
-  e_fortran_directive_none = 0,
-  e_fortran_directive_openmp,
-  e_fortran_directive_ompx,
-  e_fortran_directive_openacc,
-  e_fortran_directive_cuda,
-  e_fortran_directive_compiler
-};
-
 enum cxx_pragma_payload_kind_enum {
   e_cxx_pragma_payload_none = 0,
   e_cxx_pragma_source_spelled,
@@ -2388,21 +2254,16 @@ HEADER_PRAGMA_STATEMENT_END
 
 HEADER_EMPTY_DECLARATION_START
 
-// An empty declaration has one of four explicit lexical roles.  A source
+// An empty declaration has one of three explicit lexical roles.  A source
 // empty declaration owns the `;` token.  A preprocessing anchor owns only
 // attached comments/directives.  A zero-width source replacement preserves an
 // exact lexical position after a transformation removes a source surface, but
-// does not itself contribute spelling. A source preprocessing anchor owns one
-// original CPP inclusion directive and any source preprocessing records that
-// precede it in translation-unit order, without claiming language syntax or
-// generated origin. Each attached record retains its own physical provenance.
-// The role is a required construction
+// does not itself contribute spelling. The role is a required construction
 // parameter so an unclassified empty declaration cannot exist.
 enum empty_declaration_role_enum {
   e_empty_declaration_source_semicolon = 0,
   e_empty_declaration_preprocessing_anchor,
-  e_empty_declaration_zero_width_source_replacement,
-  e_empty_declaration_source_preprocessing_anchor
+  e_empty_declaration_zero_width_source_replacement
 };
 
 empty_declaration_role_enum get_lexical_role() const;
@@ -2644,581 +2505,12 @@ virtual void fixupCopy_references(SgNode *copy,
 
 HEADER_TEMPLATE_INSTANTIATION_DIRECTIVE_STATEMENT_END
 
-HEADER_PROGRAM_HEADER_STATEMENT_START
-/* HEADER_LIST_DECLARATIONS */
-
-/*! \brief Whether the source contained a PROGRAM statement for the main
- * program represented by this node.
- */
-enum program_statement_kind_enum {
-  e_unknown_program_statement_kind,
-  e_implicit_program_statement,
-  e_explicit_program_statement
-};
-SgName get_mangled_name() const override;
-
-protected:
-virtual bool replace_child($GRAMMAR_PREFIX_Statement *,
-                           $GRAMMAR_PREFIX_Statement *,
-                           bool extractListFromBasicBlock = false) override;
-
-public:
-HEADER_PROGRAM_HEADER_STATEMENT_END
-
-HEADER_PROCEDURE_HEADER_STATEMENT_START
-
-/*! \brief Classification for different types of Fortran subprograms.
- */
-enum subprogram_kind_enum {
-  e_unknown_kind,               /*!< error value */
-  e_function_subprogram_kind,   /*!< Fortran function value */
-  e_subroutine_subprogram_kind, /*!< Fortran subroutine value */
-  e_block_data_subprogram_kind, /*!< Fortran data block value */
-  e_last_subprogram_kind /*!< last value (upper bound on range of values, used
-                            in error checking) */
-};
-
-/*! \brief Source-level naming of a BLOCK DATA program unit. */
-enum block_data_name_kind_enum {
-  e_unknown_block_data_name_kind,
-  e_unnamed_block_data,
-  e_named_block_data
-};
-
-/*! \brief Exact Fortran source surface represented by this procedure.
-
-    A semantic-only declaration is not emitted.  The other values identify
-    the lexical syntax that owns the declaration and must be preserved by the
-    unparser; in particular a typed procedure declaration is not a variable
-    declaration and must retain its canonical function symbol.
- */
-enum fortran_procedure_source_form_enum {
-  e_fortran_procedure_source_form_unknown,
-  e_fortran_procedure_source_form_semantic_only,
-  e_fortran_procedure_source_form_header,
-  e_fortran_procedure_source_form_compiler_module_header,
-  e_fortran_procedure_source_form_type_declaration,
-  e_fortran_procedure_source_form_type_external
-};
-
-/*! \brief Exact source type-spec spelling for a Fortran function result.
-
-    Function prefixes and typed procedure entities do not own an
-    SgInitializedName for their leading type-spec, so intrinsic versus TYPE
-    versus CLASS identity must live on the lexical procedure declaration
-    itself. UNKNOWN is valid only when that declaration has no leading typed
-    result surface.
- */
-enum fortran_result_type_spec_enum {
-  e_fortran_result_type_spec_unknown,
-  e_fortran_result_type_spec_intrinsic,
-  e_fortran_result_type_spec_type,
-  e_fortran_result_type_spec_class,
-  e_fortran_result_type_spec_type_star,
-  e_fortran_result_type_spec_class_star
-};
-
-SgName get_mangled_name() const override;
-
-/* HEADER_LIST_DECLARATIONS */
-
-public:
-bool isFunction() const;
-bool isSubroutine() const;
-bool isBlockData() const;
-
-HEADER_PROCEDURE_HEADER_STATEMENT_END
-
-HEADER_ENTRY_STATEMENT_START
-
-SgName get_mangled_name() const override;
-
-HEADER_ENTRY_STATEMENT_END
-
-HEADER_FORTRAN_DO_START
-protected:
-bool replace_child(SgStatement *target, SgStatement *replacement,
-                   bool extractListFromBasicBlock = false) override;
-
-public:
-virtual unsigned int cfgIndexForEnd() const override;
-virtual bool cfgIsIndexInteresting(unsigned int) const override;
-virtual unsigned int cfgFindChildIndex(SgNode *n) override;
-virtual unsigned int cfgFindNextChildIndex(SgNode *n) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-virtual SgName get_mangled_name() const override;
-
-HEADER_FORTRAN_DO_END
-
-HEADER_INTERFACE_STATEMENT_START
-
-enum generic_spec_enum {
-  e_error_interface_type = 0,      /*!< error value */
-  e_default_interface_type = 1,    /*!< default value */
-  e_unnamed_interface_type = 2,    /*!< default value */
-  e_named_interface_type = 3,      /*!< named interface value */
-  e_operator_interface_type = 4,   /*!< operator value */
-  e_assignment_interface_type = 5, /*!< assignement operator value */
-  e_last_interface_type = 6 /*!< last value (upper bound on range of values,
-                               used in error checking) */
-};
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-virtual SgName get_mangled_name() const override;
-HEADER_INTERFACE_STATEMENT_END
-
-HEADER_COMMON_BLOCK_STATEMENT_START
-SgName get_mangled_name() const override;
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-const SgCommonBlockObjectPtrList &get_block_list() const;
-SgCommonBlockObjectPtrList &get_block_list();
-HEADER_COMMON_BLOCK_STATEMENT_END
-
-HEADER_MODULE_STATEMENT_START
-enum fortran_module_kind_enum { e_fortran_module = 0, e_fortran_submodule };
-
-virtual SgName get_mangled_name() const override;
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-std::vector<SgInterfaceStatement *> get_interfaces() const;
-
-HEADER_MODULE_STATEMENT_END
-
-HEADER_CONTAINS_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-virtual SgName get_mangled_name() const override;
-HEADER_CONTAINS_STATEMENT_END
-
-HEADER_USE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-virtual SgName get_mangled_name() const override;
-HEADER_USE_STATEMENT_END
-
-HEADER_PROCESS_CONTROL_STATEMENT_START
-public:
-// Rasmussen (7/11/2020): Renamed SgStopOrPauseStatement to
-// SgProcessControlStatement
-enum control_enum {
-  e_unknown,
-  e_abort,
-  e_stop,
-  e_error_stop,
-  e_exit,
-  e_fail_image,
-  e_pause,
-};
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_PROCESS_CONTROL_STATEMENT_END
-
 // Rasmussen (9/20/2018): Added image control statements
 //
-HEADER_IMAGE_CONTROL_STATEMENT_START
-// This is a base class for all the image control statements.
-// Except for allocate and deallocate statements
-
-public:
-//! Fortran specific classification for image control statements
-enum image_control_statement_enum {
-  e_unknown,
-  e_sync_all,
-  e_sync_images,
-  e_sync_memory,
-  e_sync_team,
-  e_change_team,
-  e_critical,
-  e_event_post,
-  e_event_wait,
-  e_form_team,
-  e_lock,
-  e_unlock,
-  // e_allocate,      /* does not derive from SgImageControlStatement */
-  // e_deallocate,    /* does not derive from SgImageControlStatement */
-  e_last_image_control_statement
-};
-
-HEADER_IMAGE_CONTROL_STATEMENT_END
-
-HEADER_SYNC_ALL_STATEMENT_START
-public:
-SgSyncAllStatement(SgExpression *stat, SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_SYNC_ALL_STATEMENT_END
-
-HEADER_SYNC_IMAGES_STATEMENT_START
-public:
-SgSyncImagesStatement(SgExpression *image_set, bool all_images,
-                      SgExpression *stat, SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_SYNC_IMAGES_STATEMENT_END
-
-HEADER_SYNC_MEMORY_STATEMENT_START
-public:
-SgSyncMemoryStatement(SgExpression *stat, SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_SYNC_MEMORY_STATEMENT_END
-
-HEADER_SYNC_TEAM_STATEMENT_START
-public:
-SgSyncTeamStatement(SgExpression *team_value, SgExpression *stat,
-                    SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_SYNC_TEAM_STATEMENT_END
-
-HEADER_FORM_TEAM_STATEMENT_START
-public:
-SgFormTeamStatement(SgExpression *team_number, SgExpression *team_variable,
-                    SgExpression *new_index, SgExpression *stat,
-                    SgExpression *err_msg);
-void validate_operands() const;
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge> cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge> cfgInEdges(unsigned int index) override;
-HEADER_FORM_TEAM_STATEMENT_END
-
-HEADER_LOCK_STATEMENT_START
-public:
-SgLockStatement(SgExpression *lock_variable, SgExpression *acquired_lock,
-                SgExpression *stat, SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_LOCK_STATEMENT_END
-
-HEADER_UNLOCK_STATEMENT_START
-public:
-SgUnlockStatement(SgExpression *lock_variable, SgExpression *stat,
-                  SgExpression *err_msg);
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_UNLOCK_STATEMENT_END
-
-HEADER_IO_STATEMENT_START
-public:
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-
-HEADER_IO_STATEMENT_END
-
-HEADER_PRINT_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_PRINT_STATEMENT_END
-
-HEADER_READ_STATEMENT_START
-SgReadStatement() : SgReadStatement(static_cast<SgSymbol *>(nullptr)) {}
-SgSymbol *get_namelist() const { return p_namelist; }
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_READ_STATEMENT_END
-
-HEADER_WRITE_STATEMENT_START
-SgWriteStatement() : SgWriteStatement(static_cast<SgSymbol *>(nullptr)) {}
-SgSymbol *get_namelist() const { return p_namelist; }
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_WRITE_STATEMENT_END
-
-HEADER_OPEN_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_OPEN_STATEMENT_END
-
-HEADER_CLOSE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_CLOSE_STATEMENT_END
-
-HEADER_INQUIRE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_INQUIRE_STATEMENT_END
-
-HEADER_FLUSH_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_FLUSH_STATEMENT_END
-
-HEADER_REWIND_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_REWIND_STATEMENT_END
-
-HEADER_BACKSPACE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_BACKSPACE_STATEMENT_END
-
-HEADER_ENDFILE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_ENDFILE_STATEMENT_END
-
-HEADER_WAIT_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual unsigned int cfgFindChildIndex(SgNode *child) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-HEADER_WAIT_STATEMENT_END
-
-HEADER_IMPLICIT_STATEMENT_START
-
-/*! Specifiers for the implicit-none-spec-list */
-enum implicit_spec_enum {
-  e_unknown_implicit_spec = 0,
-  e_has_implicit_spec_list,
-  e_none,                  /*!< IMPLICIT NONE */
-  e_none_external,         /*!< IMPLICIT NONE (EXTERNAL) */
-  e_none_type,             /*!< IMPLICIT NONE (TYPE) */
-  e_none_external_and_type /*!< IMPLICIT NONE (EXTERNAL, TYPE) : order not
-                              specified */
-};
-
-implicit_spec_enum get_implicit_spec() const { return p_implicit_spec; }
-const SgFortranImplicitRangePtrList &get_ranges() const { return p_ranges; }
-static bool
-is_valid_implicit_statement(implicit_spec_enum spec,
-                            const SgFortranImplicitRangePtrList &ranges);
-void validate_implicit_statement() const;
-
-SgName get_mangled_name() const override;
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_IMPLICIT_STATEMENT_END
-
-HEADER_STATEMENT_FUNCTION_STATEMENT_START
-SgName get_mangled_name() const override;
-HEADER_STATEMENT_FUNCTION_STATEMENT_END
-
-HEADER_WHERE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_WHERE_STATEMENT_END
-
-HEADER_ELSE_WHERE_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_ELSE_WHERE_STATEMENT_END
-
-HEADER_EQUIVALENCE_STATEMENT_START
-SgName get_mangled_name() const override;
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_EQUIVALENCE_STATEMENT_END
-
-HEADER_DERIVED_TYPE_STATEMENT_START
-SgName get_mangled_name() const override;
-HEADER_DERIVED_TYPE_STATEMENT_END
-
-HEADER_ATTRIBUTE_SPECIFICATION_STATEMENT_START
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-public:
-//! Fortran specific classification of attribute statements (each corresponds to
-//! a declaration attribute).
-enum attribute_spec_enum {
-  e_unknown_attribute_spec,
-  e_accessStatement_private,
-  e_accessStatement_public,
-  e_allocatableStatement,
-  e_asynchronousStatement,
-  e_bindStatement,
-  e_dataStatement,
-  e_dimensionStatement,
-  e_externalStatement,
-  e_intrinsicStatement = 10,
-  e_optionalStatement,
-  e_parameterStatement,
-  e_pointerStatement,
-  e_protectedStatement,
-  e_saveStatement,
-  e_targetStatement,
-  e_valueStatement,
-  e_volatileStatement,
-  e_last_attribute_spec
-};
-
-virtual SgName get_mangled_name() const override;
-
-const SgStringList &get_name_list() const;
-SgStringList &get_name_list();
-
-//! Support for Fortran data statement
-const SgDataStatementGroupPtrList &get_data_statement_group_list() const;
-static bool is_valid_data_groups(attribute_spec_enum kind,
-                                 const SgDataStatementGroupPtrList &groups);
-void validate_data_groups() const;
-
-//! Support for Fortran data statement
-const SgDimensionObjectPtrList &get_dimension_object_list() const;
-SgDimensionObjectPtrList &get_dimension_object_list();
-
-SgSymbol *search_for_symbol_from_symbol_table() const;
-
-HEADER_ATTRIBUTE_SPECIFICATION_STATEMENT_END
-
-HEADER_ARITHMETIC_IF_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_ARITHMETIC_IF_STATEMENT_END
-
-HEADER_COMPUTED_GOTO_STATEMENT_START
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual bool cfgIsIndexInteresting(unsigned int) const override;
-virtual unsigned int cfgFindChildIndex(SgNode *n) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-HEADER_COMPUTED_GOTO_STATEMENT_END
-
-HEADER_NAMELIST_STATEMENT_START
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-virtual SgName get_mangled_name() const override;
-
-const SgNameGroupPtrList &get_group_list() const;
-SgNameGroupPtrList &get_group_list();
-HEADER_NAMELIST_STATEMENT_END
-
 HEADER_IMPORT_STATEMENT_START
-enum fortran_import_kind_enum {
-  e_fortran_import_default,
-  e_fortran_import_only,
-  e_fortran_import_none,
-  e_fortran_import_all
-};
-
 static bool is_valid_import_state(const SgName &module_name,
                                   bool is_cxx_module_import,
-                                  bool is_cxx_header_unit_import,
-                                  const SgStringList &import_list,
-                                  fortran_import_kind_enum fortran_import_kind);
+                                  bool is_cxx_header_unit_import);
 void validate_import_state() const;
 
 virtual unsigned int cfgIndexForEnd() const override;
@@ -3230,33 +2522,6 @@ cfgInEdges(unsigned int index) override;
 virtual SgName get_mangled_name() const override;
 
 HEADER_IMPORT_STATEMENT_END
-
-HEADER_ASSOCIATE_STATEMENT_START
-HEADER_LIST_DECLARATIONS
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-
-virtual SgName get_mangled_name() const override;
-HEADER_ASSOCIATE_STATEMENT_END
-
-HEADER_FORMAT_STATEMENT_START
-SgFormatItemList *get_format_item_list() const { return p_format_item_list; }
-
-virtual unsigned int cfgIndexForEnd() const override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgOutEdges(unsigned int index) override;
-virtual std::vector<VirtualCFG::CFGEdge>
-cfgInEdges(unsigned int index) override;
-virtual SgName get_mangled_name() const override;
-
-HEADER_FORMAT_STATEMENT_END
-
-HEADER_FORTRAN_INCLUDE_LINE_START
-virtual SgName get_mangled_name() const override;
-HEADER_FORTRAN_INCLUDE_LINE_END
 
 HEADER_PREPROCESSOR_DIRECTIVE_STATEMENT_START
 
@@ -3705,45 +2970,6 @@ SgScopeStatement *SgStatement::get_scope(void) const {
   ROSE_ASSERT(returnScope != NULL);
 
   return returnScope;
-}
-
-void SgStatement::set_end_numeric_label(SgLabelRefExp *end_numeric_label) {
-  fprintf(stderr,
-          "REX_AST_INVARIANT[end-numeric-label]: statement=%p type=%s "
-          "cannot own end label=%p\n",
-          static_cast<void *>(this), class_name().c_str(),
-          static_cast<void *>(end_numeric_label));
-  ROSE_ABORT();
-}
-
-SgLabelRefExp *SgStatement::get_end_numeric_label() const {
-  fprintf(stderr,
-          "REX_AST_INVARIANT[end-numeric-label]: statement=%p type=%s "
-          "cannot provide an end label\n",
-          static_cast<const void *>(this), class_name().c_str());
-  ROSE_ABORT();
-}
-
-// Report if a construct has a concept of end_numeric_label
-bool SgStatement::has_end_numeric_label() const {
-  switch (variantT()) {
-  case V_SgIfStmt:
-  case V_SgWhileStmt:
-  case V_SgSwitchStatement:
-  case V_SgProgramHeaderStatement:
-  case V_SgProcedureHeaderStatement:
-  case V_SgInterfaceStatement:
-  case V_SgModuleStatement:
-  case V_SgFortranDo:
-  case V_SgForAllStatement:
-  case V_SgAssociateStatement:
-  case V_SgWhereStatement:
-  case V_SgDerivedTypeStatement:
-  case V_SgEnumDeclaration:
-    return true;
-  default:
-    return false;
-  }
 }
 
 bool SgStatement::hasExplicitType() {
@@ -4959,7 +4185,6 @@ void SgScopeStatement::print_symboltable(const std::string &str) {
 
 bool SgScopeStatement::containsOnlyDeclarations() const {
   switch (variantT()) {
-  case V_SgAssociateStatement:
   case V_SgBasicBlock:
   case V_SgCatchOptionStmt:
   case V_SgDoWhileStmt:
@@ -4970,8 +4195,6 @@ bool SgScopeStatement::containsOnlyDeclarations() const {
   case V_SgIfStmt:
   case V_SgSwitchStatement:
   case V_SgWhileStmt:
-  case V_SgFortranDo:
-  case V_SgForAllStatement:
     return false;
 
   case V_SgTemplateClassDefinition:
@@ -5257,32 +4480,6 @@ SgStatementPtrList &SgScopeStatement::getStatementList() {
     break;
   }
 
-  case V_SgFortranDo: {
-    SgFortranDo *doStatement = isSgFortranDo(currentScope);
-    ROSE_ASSERT(doStatement != NULL);
-    ROSE_ASSERT(doStatement->get_body() != NULL);
-    currentStatementList = &(doStatement->get_body()->getStatementList());
-    break;
-  }
-
-  case V_SgAssociateStatement: {
-    SgAssociateStatement *associateStatement =
-        isSgAssociateStatement(currentScope);
-    ROSE_ASSERT(associateStatement != NULL);
-    ROSE_ASSERT(associateStatement->get_body() != NULL);
-    currentStatementList =
-        &(associateStatement->get_body()->getStatementList());
-    break;
-  }
-
-  case V_SgForAllStatement: {
-    SgForAllStatement *forAllScope = isSgForAllStatement(currentScope);
-    ROSE_ASSERT(forAllScope != NULL);
-    ROSE_ASSERT(forAllScope->get_body() != NULL);
-    currentStatementList = &(forAllScope->get_body()->getStatementList());
-    break;
-  }
-
   case V_SgRangeBasedForStatement: {
     SgRangeBasedForStatement *forScope =
         isSgRangeBasedForStatement(currentScope);
@@ -5406,28 +4603,6 @@ const SgStatementPtrList &SgScopeStatement::getStatementList() const {
     return (isSgBasicBlock(whileStatement->get_body()) != NULL)
                ? isSgBasicBlock(whileStatement->get_body())->getStatementList()
                : emptyStatementList;
-  }
-
-  case V_SgAssociateStatement: {
-    const SgAssociateStatement *associateStatement =
-        isSgAssociateStatement(currentScope);
-    ROSE_ASSERT(associateStatement != NULL);
-    ROSE_ASSERT(associateStatement->get_body() != NULL);
-    return associateStatement->get_body()->getStatementList();
-  }
-
-  case V_SgFortranDo: {
-    const SgFortranDo *doStatement = isSgFortranDo(currentScope);
-    ROSE_ASSERT(doStatement != NULL);
-    ROSE_ASSERT(doStatement->get_body() != NULL);
-    return doStatement->get_body()->getStatementList();
-  }
-
-  case V_SgForAllStatement: {
-    const SgForAllStatement *forAllScope = isSgForAllStatement(currentScope);
-    ROSE_ASSERT(forAllScope != NULL);
-    ROSE_ASSERT(forAllScope->get_body() != NULL);
-    return forAllScope->get_body()->getStatementList();
   }
 
   default:
@@ -5554,21 +4729,6 @@ SgStatement *SgScopeStatement::lastStatement() const {
   }
 
   return last;
-}
-
-bool SgScopeStatement::isCaseInsensitive() const {
-  // Case sensitive scopes are for C/C++ and case insensitive scopes are for
-  // Fortran. The case sensitive behavior is property of the symbol table only,
-  // but it represented in the scope API to be consistatn with the symbol table
-  // handling API being presented at the scope level (SgScopeStatment).
-
-  ROSE_ASSERT(p_symbol_table != NULL);
-  return p_symbol_table->isCaseInsensitive();
-}
-
-void SgScopeStatement::setCaseInsensitive(bool b) {
-  ROSE_ASSERT(p_symbol_table != NULL);
-  p_symbol_table->setCaseInsensitive(b);
 }
 
 bool SgScopeStatement::isNamedScope() {
@@ -6077,7 +5237,6 @@ void SgDeclarationStatement::initialize_ast_json_external_provenance(
     ast_json_external_role_enum role, const std::string &source_file) {
   const bool valid_role =
       (role == e_ast_json_external_function && isSgFunctionDeclaration(this)) ||
-      (role == e_ast_json_external_module && isSgModuleStatement(this)) ||
       (role == e_ast_json_external_class && isSgClassDeclaration(this));
   if (!valid_role || source_file.empty() ||
       source_file.find('\0') != std::string::npos ||
@@ -6299,10 +5458,7 @@ void SgBasicBlock::begin_statement_expression_construction(
   if (semanticScope == NULL || semanticScope == this || get_parent() != NULL ||
       p_statement_expression_construction_scope != NULL ||
       get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL) {
+      p_function_body_construction_scope != NULL) {
     fprintf(stderr,
             "REX_AST_INVARIANT[statement-expression-construction-begin]: "
             "block=%p parent=%p requested-scope=%p active-scope=%p "
@@ -6323,10 +5479,8 @@ void SgBasicBlock::consume_statement_expression_construction(
   if (expressionOwner == NULL || expectedSemanticScope == NULL ||
       p_statement_expression_construction_scope != expectedSemanticScope ||
       get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
       p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL || get_parent() != expressionOwner ||
+      get_parent() != expressionOwner ||
       expressionOwner->get_statement() != this) {
     fprintf(stderr,
             "REX_AST_INVARIANT[statement-expression-construction-consume]: "
@@ -6356,85 +5510,6 @@ void SgBasicBlock::consume_statement_expression_construction(
   }
 }
 
-SgScopeStatement *SgBasicBlock::get_implied_do_construction_scope() const {
-  return p_implied_do_construction_scope;
-}
-
-void SgBasicBlock::begin_implied_do_construction(
-    SgImpliedDo *expressionOwner, SgScopeStatement *semanticScope) {
-  if (expressionOwner == NULL || semanticScope == NULL ||
-      semanticScope == this || get_parent() != NULL ||
-      expressionOwner->get_parent() != NULL ||
-      expressionOwner->get_implied_do_scope() != this ||
-      p_statement_expression_construction_scope != NULL ||
-      get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[implied-do-construction-begin]: block=%p "
-            "parent=%p expression-owner=%p expression-parent=%p "
-            "requested-scope=%p statement-expression-construction-scope=%p "
-            "statement-expression-semantic-scope=%p active-scope=%p does not "
-            "form one fresh typed construction transaction\n",
-            static_cast<void *>(this), static_cast<void *>(get_parent()),
-            static_cast<void *>(expressionOwner),
-            expressionOwner != NULL
-                ? static_cast<void *>(expressionOwner->get_parent())
-                : NULL,
-            static_cast<void *>(semanticScope),
-            static_cast<void *>(p_statement_expression_construction_scope),
-            static_cast<void *>(get_statement_expression_semantic_scope()),
-            static_cast<void *>(p_implied_do_construction_scope));
-    ROSE_ABORT();
-  }
-  p_implied_do_construction_scope = semanticScope;
-}
-
-void SgBasicBlock::consume_implied_do_construction(
-    SgImpliedDo *expressionOwner, SgScopeStatement *expectedSemanticScope) {
-  if (expressionOwner == NULL || expectedSemanticScope == NULL ||
-      p_statement_expression_construction_scope != NULL ||
-      get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != expectedSemanticScope ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL || get_parent() != expressionOwner ||
-      expressionOwner->get_parent() != NULL ||
-      expressionOwner->get_implied_do_scope() != this) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[implied-do-construction-consume]: block=%p "
-            "parent=%p expression-owner=%p expression-parent=%p "
-            "expected-scope=%p statement-expression-construction-scope=%p "
-            "statement-expression-semantic-scope=%p active-scope=%p does not "
-            "form one exact typed owner transaction\n",
-            static_cast<void *>(this), static_cast<void *>(get_parent()),
-            static_cast<void *>(expressionOwner),
-            expressionOwner != NULL
-                ? static_cast<void *>(expressionOwner->get_parent())
-                : NULL,
-            static_cast<void *>(expectedSemanticScope),
-            static_cast<void *>(p_statement_expression_construction_scope),
-            static_cast<void *>(get_statement_expression_semantic_scope()),
-            static_cast<void *>(p_implied_do_construction_scope));
-    ROSE_ABORT();
-  }
-  set_implied_do_semantic_scope(expectedSemanticScope);
-  p_implied_do_construction_scope = NULL;
-  if (get_implied_do_semantic_scope() != expectedSemanticScope ||
-      get_scope() != expectedSemanticScope) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[implied-do-construction-publish]: block=%p "
-            "expression-owner=%p expected-scope=%p published=%p resolved=%p\n",
-            static_cast<void *>(this), static_cast<void *>(expressionOwner),
-            static_cast<void *>(expectedSemanticScope),
-            static_cast<void *>(get_implied_do_semantic_scope()),
-            static_cast<void *>(get_scope()));
-    ROSE_ABORT();
-  }
-}
-
 SgScopeStatement *SgBasicBlock::get_function_body_construction_scope() const {
   return p_function_body_construction_scope;
 }
@@ -6444,25 +5519,17 @@ void SgBasicBlock::begin_function_body_construction(
   if (semanticScope == NULL || semanticScope == this || get_parent() != NULL ||
       p_statement_expression_construction_scope != NULL ||
       get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL) {
+      p_function_body_construction_scope != NULL) {
     fprintf(stderr,
             "REX_AST_INVARIANT[function-body-construction-begin]: block=%p "
             "parent=%p requested-scope=%p statement-expression-construction="
-            "%p statement-expression-semantic=%p implied-do-construction=%p "
-            "implied-do-semantic=%p function-body-construction=%p "
-            "forall-construction=%p does not form one fresh detached "
-            "function-body transaction\n",
+            "%p statement-expression-semantic=%p function-body-construction=%p "
+            "does not form one fresh detached function-body transaction\n",
             static_cast<void *>(this), static_cast<void *>(get_parent()),
             static_cast<void *>(semanticScope),
             static_cast<void *>(p_statement_expression_construction_scope),
             static_cast<void *>(get_statement_expression_semantic_scope()),
-            static_cast<void *>(p_implied_do_construction_scope),
-            static_cast<void *>(get_implied_do_semantic_scope()),
-            static_cast<void *>(p_function_body_construction_scope),
-            static_cast<void *>(p_forall_construction_scope));
+            static_cast<void *>(p_function_body_construction_scope));
     ROSE_ABORT();
   }
   p_function_body_construction_scope = semanticScope;
@@ -6482,10 +5549,8 @@ void SgBasicBlock::consume_function_body_construction(
   if (functionOwner == NULL || expectedSemanticScope == NULL ||
       p_statement_expression_construction_scope != NULL ||
       get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
       p_function_body_construction_scope != expectedSemanticScope ||
-      p_forall_construction_scope != NULL || get_parent() != functionOwner ||
+      get_parent() != functionOwner ||
       functionOwner->get_body() != this ||
       functionOwner->get_scope() != expectedSemanticScope) {
     fprintf(stderr,
@@ -6510,101 +5575,27 @@ void SgBasicBlock::consume_function_body_construction(
   }
 }
 
-SgScopeStatement *SgBasicBlock::get_forall_construction_scope() const {
-  return p_forall_construction_scope;
-}
-
-void SgBasicBlock::begin_forall_construction(SgScopeStatement *semanticScope) {
-  if (semanticScope == NULL || semanticScope == this || get_parent() != NULL ||
-      p_statement_expression_construction_scope != NULL ||
-      get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[forall-construction-begin]: block=%p "
-            "parent=%p requested-scope=%p statement-expression-construction="
-            "%p statement-expression-semantic=%p implied-do-construction=%p "
-            "implied-do-semantic=%p active-scope=%p does not form one fresh "
-            "typed FORALL construction transaction\n",
-            static_cast<void *>(this), static_cast<void *>(get_parent()),
-            static_cast<void *>(semanticScope),
-            static_cast<void *>(p_statement_expression_construction_scope),
-            static_cast<void *>(get_statement_expression_semantic_scope()),
-            static_cast<void *>(p_implied_do_construction_scope),
-            static_cast<void *>(get_implied_do_semantic_scope()),
-            static_cast<void *>(p_forall_construction_scope));
-    ROSE_ABORT();
-  }
-  p_forall_construction_scope = semanticScope;
-}
-
-void SgBasicBlock::consume_forall_construction(
-    SgForAllStatement *statementOwner,
-    SgScopeStatement *expectedSemanticScope) {
-  if (statementOwner == NULL || expectedSemanticScope == NULL ||
-      p_statement_expression_construction_scope != NULL ||
-      get_statement_expression_semantic_scope() != NULL ||
-      p_implied_do_construction_scope != NULL ||
-      get_implied_do_semantic_scope() != NULL ||
-      p_function_body_construction_scope != NULL ||
-      p_forall_construction_scope != expectedSemanticScope ||
-      get_parent() != statementOwner || statementOwner->get_body() != this ||
-      statementOwner->get_scope() != expectedSemanticScope) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[forall-construction-consume]: block=%p "
-            "parent=%p statement-owner=%p expected-scope=%p active-scope=%p "
-            "does not form one exact typed FORALL owner transaction\n",
-            static_cast<void *>(this), static_cast<void *>(get_parent()),
-            static_cast<void *>(statementOwner),
-            static_cast<void *>(expectedSemanticScope),
-            static_cast<void *>(p_forall_construction_scope));
-    ROSE_ABORT();
-  }
-  p_forall_construction_scope = NULL;
-  if (get_scope() != statementOwner) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[forall-construction-publish]: block=%p "
-            "statement-owner=%p expected-outer-scope=%p resolved=%p\n",
-            static_cast<void *>(this), static_cast<void *>(statementOwner),
-            static_cast<void *>(expectedSemanticScope),
-            static_cast<void *>(get_scope()));
-    ROSE_ABORT();
-  }
-}
-
 SgScopeStatement *SgBasicBlock::get_scope(void) const {
   SgScopeStatement *statement_expression_construction_scope =
       get_statement_expression_construction_scope();
   SgScopeStatement *statement_expression_semantic_scope =
       get_statement_expression_semantic_scope();
-  SgScopeStatement *implied_do_scope = get_implied_do_construction_scope();
-  SgScopeStatement *implied_do_semantic_scope = get_implied_do_semantic_scope();
   SgScopeStatement *function_body_construction_scope =
       get_function_body_construction_scope();
-  SgScopeStatement *forall_construction_scope = get_forall_construction_scope();
   const unsigned int special_scope_count =
       (statement_expression_construction_scope != NULL ? 1U : 0U) +
       (statement_expression_semantic_scope != NULL ? 1U : 0U) +
-      (implied_do_scope != NULL ? 1U : 0U) +
-      (implied_do_semantic_scope != NULL ? 1U : 0U) +
-      (function_body_construction_scope != NULL ? 1U : 0U) +
-      (forall_construction_scope != NULL ? 1U : 0U);
+      (function_body_construction_scope != NULL ? 1U : 0U);
   if (special_scope_count > 1) {
     fprintf(stderr,
             "REX_AST_INVARIANT[basic-block-construction-scope]: block=%p "
             "has simultaneous statement-expression-construction-scope=%p, "
-            "statement-expression-semantic-scope=%p, and implied-do-scope=%p "
-            "implied-do-semantic-scope=%p, function-body-construction-scope=%p,"
-            " and forall-construction-scope=%p roles\n",
+            "statement-expression-semantic-scope=%p, and "
+            "function-body-construction-scope=%p roles\n",
             static_cast<const void *>(this),
             static_cast<void *>(statement_expression_construction_scope),
             static_cast<void *>(statement_expression_semantic_scope),
-            static_cast<void *>(implied_do_scope),
-            static_cast<void *>(implied_do_semantic_scope),
-            static_cast<void *>(function_body_construction_scope),
-            static_cast<void *>(forall_construction_scope));
+            static_cast<void *>(function_body_construction_scope));
     ROSE_ABORT();
   }
   if (statement_expression_construction_scope != NULL) {
@@ -6636,38 +5627,6 @@ SgScopeStatement *SgBasicBlock::get_scope(void) const {
     }
     return statement_expression_semantic_scope;
   }
-  if (implied_do_scope != NULL) {
-    SgImpliedDo *expressionOwner = isSgImpliedDo(get_parent());
-    if (expressionOwner == NULL || expressionOwner->get_parent() != NULL ||
-        expressionOwner->get_implied_do_scope() != this ||
-        implied_do_scope == this) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[implied-do-construction-scope]: block=%p "
-              "parent=%p construction-scope=%p does not form one detached "
-              "typed implied-DO owner transaction\n",
-              static_cast<const void *>(this),
-              static_cast<void *>(get_parent()),
-              static_cast<void *>(implied_do_scope));
-      ROSE_ABORT();
-    }
-    return implied_do_scope;
-  }
-  if (implied_do_semantic_scope != NULL) {
-    SgImpliedDo *expressionOwner = isSgImpliedDo(get_parent());
-    if (expressionOwner == NULL ||
-        expressionOwner->get_implied_do_scope() != this ||
-        implied_do_semantic_scope == this) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[implied-do-semantic-scope]: block=%p "
-              "parent=%p semantic-scope=%p does not form one exact typed "
-              "implied-DO owner\n",
-              static_cast<const void *>(this),
-              static_cast<void *>(get_parent()),
-              static_cast<void *>(implied_do_semantic_scope));
-      ROSE_ABORT();
-    }
-    return implied_do_semantic_scope;
-  }
   if (function_body_construction_scope != NULL) {
     if (get_parent() != NULL || function_body_construction_scope == this) {
       fprintf(stderr,
@@ -6681,19 +5640,6 @@ SgScopeStatement *SgBasicBlock::get_scope(void) const {
     }
     return function_body_construction_scope;
   }
-  if (forall_construction_scope != NULL) {
-    if (get_parent() != NULL || forall_construction_scope == this) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[forall-construction-scope]: block=%p "
-              "parent=%p construction-scope=%p does not form one detached "
-              "typed FORALL construction transaction\n",
-              static_cast<const void *>(this),
-              static_cast<void *>(get_parent()),
-              static_cast<void *>(forall_construction_scope));
-      ROSE_ABORT();
-    }
-    return forall_construction_scope;
-  }
 
   return SgStatement::get_scope();
 }
@@ -6702,44 +5648,7 @@ void SgBasicBlock::post_construction_initialization() {
   p_is_implicit_control_flow_scope = false;
   p_statement_expression_construction_scope = NULL;
   set_statement_expression_semantic_scope(NULL);
-  p_implied_do_construction_scope = NULL;
-  set_implied_do_semantic_scope(NULL);
   p_function_body_construction_scope = NULL;
-  p_forall_construction_scope = NULL;
-  p_is_fortran_block_construct = false;
-  p_fortran_block_construct_name.clear();
-  p_fortran_block_end_numeric_label = NULL;
-}
-
-void SgBasicBlock::set_end_numeric_label(SgLabelRefExp *endNumericLabel) {
-  if (!p_is_fortran_block_construct ||
-      (p_fortran_block_end_numeric_label != NULL &&
-       p_fortran_block_end_numeric_label != endNumericLabel)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-block-end-label]: block=%p role=%d "
-            "old-label=%p new-label=%p cannot accept END BLOCK label\n",
-            static_cast<void *>(this), p_is_fortran_block_construct ? 1 : 0,
-            static_cast<void *>(p_fortran_block_end_numeric_label),
-            static_cast<void *>(endNumericLabel));
-    ROSE_ABORT();
-  }
-  p_fortran_block_end_numeric_label = endNumericLabel;
-  markAsModified();
-}
-
-SgLabelRefExp *SgBasicBlock::get_end_numeric_label() const {
-  if (!p_is_fortran_block_construct) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-block-end-label]: block=%p is not a "
-            "Fortran BLOCK construct\n",
-            static_cast<const void *>(this));
-    ROSE_ABORT();
-  }
-  return p_fortran_block_end_numeric_label;
-}
-
-bool SgBasicBlock::has_end_numeric_label() const {
-  return p_is_fortran_block_construct;
 }
 
 void SgBasicBlock::append_statement(SgStatement *what) {
@@ -7044,18 +5953,6 @@ int SgForStatement::replace_expression(SgExpression *original_expression,
 SgName SgForStatement::get_mangled_name(void) const { return SgName(""); }
 
 SOURCE_FOR_STATEMENT_END
-
-SOURCE_FORALL_STATEMENT_START
-
-void SgForAllStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_forall_header != nullptr && p_body != nullptr);
-  ROSE_ASSERT(p_forall_header->get_parent() == nullptr);
-  ROSE_ASSERT(p_body->get_parent() == nullptr);
-  p_forall_header->set_parent(this);
-  p_body->set_parent(this);
-}
-
-SOURCE_FORALL_STATEMENT_END
 
 SOURCE_RANGE_BASED_FOR_STATEMENT_START
 
@@ -7580,51 +6477,6 @@ void SgFunctionDeclaration::initialize_frontend_declaration_origin(
   p_frontend_declaration_origin = origin;
 }
 
-const SgName &
-SgFunctionDeclaration::get_fortran_anonymous_program_unit_symbol_key() const {
-  return p_fortran_anonymous_program_unit_symbol_key;
-}
-
-void SgFunctionDeclaration::
-    initialize_fortran_anonymous_program_unit_symbol_key(const SgName &key) {
-  const SgProgramHeaderStatement *program = isSgProgramHeaderStatement(this);
-  const bool anonymous_program =
-      program != nullptr &&
-      program->get_program_statement_kind() ==
-          SgProgramHeaderStatement::e_implicit_program_statement;
-  const SgProcedureHeaderStatement *procedure =
-      isSgProcedureHeaderStatement(this);
-  const bool unnamed_block_data =
-      procedure != nullptr && procedure->isBlockData() &&
-      procedure->get_block_data_name_kind() ==
-          SgProcedureHeaderStatement::e_unnamed_block_data;
-  const std::string key_string = key.getString();
-  const std::string required_prefix =
-      anonymous_program ? "__rex_internal_implicit_program_"
-                        : "__rex_internal_unnamed_block_data_";
-  if ((!anonymous_program && !unnamed_block_data) || key.is_null() ||
-      !get_name().is_null() || key_string.rfind(required_prefix, 0) != 0) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-            "declaration=%p type=%s cannot initialize key='%s' for its "
-            "typed source identity\n",
-            static_cast<void *>(this), class_name().c_str(),
-            key_string.c_str());
-    ROSE_ABORT();
-  }
-  if (!p_fortran_anonymous_program_unit_symbol_key.is_null()) {
-    const std::string current_key =
-        p_fortran_anonymous_program_unit_symbol_key.getString();
-    fprintf(stderr,
-            "REX_AST_INVARIANT[anonymous-program-unit-symbol-key]: "
-            "declaration=%p type=%s cannot replace key='%s' with '%s'\n",
-            static_cast<void *>(this), class_name().c_str(),
-            current_key.c_str(), key_string.c_str());
-    ROSE_ABORT();
-  }
-  p_fortran_anonymous_program_unit_symbol_key = key;
-}
-
 void SgFunctionDeclaration::post_construction_initialization() {
 
   ROSE_ASSERT(p_type == nullptr || p_declared_exception_signature != nullptr ||
@@ -7916,10 +6768,7 @@ bool SgFunctionDeclaration::hasExplicitScope() const {
 }
 
 SgName SgFunctionDeclaration::get_symbol_table_key() const {
-  return isSgProgramHeaderStatement(this) != nullptr ||
-                 isSgProcedureHeaderStatement(this) != nullptr
-             ? SageInterface::getFortranProgramUnitSymbolTableKey(this)
-             : get_name();
+  return get_name();
 }
 
 SgSymbol *SgFunctionDeclaration::get_symbol_from_symbol_table() const {
@@ -8074,8 +6923,6 @@ SOURCE_FUNCTION_PARAMETER_LIST_END
 SOURCE_FUNCTION_DEFINTION_STATEMENT_START
 
 void SgFunctionDefinition::post_construction_initialization() {
-  p_construction_physical_output_owner = NULL;
-  p_fortran_construction_name = "";
   p_destructor_epilogue = nullptr;
   p_destructor_epilogue_dependent = false;
   if (p_body != nullptr) {
@@ -10189,12 +9036,6 @@ void SgContinueStmt::post_construction_initialization() {}
 
 SOURCE_CONTINUE_STATEMENT_END
 
-SOURCE_FORTRAN_CONTINUE_STATEMENT_START
-
-void SgFortranContinueStmt::post_construction_initialization() {}
-
-SOURCE_FORTRAN_CONTINUE_STATEMENT_END
-
 SOURCE_RETURN_STATEMENT_START
 
 SgExpression *SgReturnStmt::get_expression() const { return p_expression; }
@@ -10991,8 +9832,6 @@ SOURCE_TEMPLATE_FUNCTION_DEFINITION_STATEMENT_END
 
 SOURCE_PRAGMA_STATEMENT_START
 void SgPragmaDeclaration::post_construction_initialization() {
-  ROSE_ASSERT(p_fortran_directive_family >= e_fortran_directive_none &&
-              p_fortran_directive_family <= e_fortran_directive_compiler);
   if (SgPragma *pragma = get_pragma()) {
     ROSE_ASSERT(pragma->get_parent() == nullptr);
     const bool has_start = pragma->get_startOfConstruct() != nullptr;
@@ -11027,11 +9866,6 @@ void SgEmptyDeclaration::validate_lexical_role() const {
   case e_empty_declaration_source_semicolon:
   case e_empty_declaration_preprocessing_anchor:
   case e_empty_declaration_zero_width_source_replacement:
-    return;
-  case e_empty_declaration_source_preprocessing_anchor:
-    // Source anchors are constructed before positions and attachment lists
-    // are published. Rooted Fortran context validation subsequently proves
-    // the one inclusion event and its ordered source preprocessing prefix.
     return;
   }
 
@@ -12018,769 +10852,23 @@ SgName SgTemplateInstantiationDirectiveStatement::get_mangled_name(void) const {
 
 SOURCE_TEMPLATE_INSTANTIATION_DIRECTIVE_STATEMENT_END
 
-// DQ (3/19/2007): Fortran IR node support
-SOURCE_PROGRAM_HEADER_STATEMENT_START
-void SgProgramHeaderStatement::post_construction_initialization() {}
 
-SgName SgProgramHeaderStatement::get_mangled_name() const {
-  if (SageInterface::isFortranProgramUnitWithoutSourceName(this)) {
-    return SgName();
-  }
-  return SgFunctionDeclaration::get_mangled_name();
-}
 
-bool SgProgramHeaderStatement::replace_child(SgStatement *target,
-                                             SgStatement *newstmt,
-                                             bool extractBasicBlock) {
-  if (StatementReplace(this, p_definition, target, newstmt))
-    return true;
-  else
-    return (StatementReplace(this, p_parameterList, target, newstmt));
-}
 
-SOURCE_PROGRAM_HEADER_STATEMENT_END
-
-SOURCE_PROCEDURE_HEADER_STATEMENT_START
-
-void SgProcedureHeaderStatement::post_construction_initialization() {}
-
-SgName SgProcedureHeaderStatement::get_mangled_name() const {
-  if (SageInterface::isFortranProgramUnitWithoutSourceName(this)) {
-    return SgName();
-  }
-  return SgFunctionDeclaration::get_mangled_name();
-}
-
-bool SgProcedureHeaderStatement::isFunction() const {
-  bool result = false;
-  if (p_subprogram_kind == e_function_subprogram_kind)
-    result = true;
-
-  return result;
-}
-
-bool SgProcedureHeaderStatement::isSubroutine() const {
-  bool result = false;
-  if (p_subprogram_kind == e_subroutine_subprogram_kind)
-    result = true;
-
-  return result;
-}
-
-bool SgProcedureHeaderStatement::isBlockData() const {
-  bool result = false;
-  if (p_subprogram_kind == e_block_data_subprogram_kind)
-    result = true;
-
-  return result;
-}
-
-SOURCE_PROCEDURE_HEADER_STATEMENT_END
-
-SOURCE_ENTRY_STATEMENT_START
-
-void SgEntryStatement::post_construction_initialization() {}
-
-SgName SgEntryStatement::get_mangled_name() const {
-  return SgFunctionDeclaration::get_mangled_name();
-}
-
-SOURCE_ENTRY_STATEMENT_END
-
-
-
-
-SOURCE_COMMON_BLOCK_STATEMENT_START
-
-void SgCommonBlock::post_construction_initialization() {}
-
-SgName SgCommonBlock::get_mangled_name() const {
-  return SgName("");
-}
-
-const SgCommonBlockObjectPtrList &SgCommonBlock::get_block_list() const {
-  return p_block_list;
-}
-
-SgCommonBlockObjectPtrList &SgCommonBlock::get_block_list() {
-  return p_block_list;
-}
-
-SOURCE_COMMON_BLOCK_STATEMENT_END
-
-SOURCE_MODULE_STATEMENT_START
-
-void SgModuleStatement::post_construction_initialization() {}
-
-SgName SgModuleStatement::get_mangled_name() const {
-  std::string module_name = get_name().getString();
-  module_name = Rose::StringUtility::convertToLowerCase(module_name);
-  return SgName("_module_" + module_name);
-}
-
-SOURCE_MODULE_STATEMENT_END
-
-SOURCE_CONTAINS_STATEMENT_START
-
-void SgContainsStatement::post_construction_initialization() {}
-
-SgName SgContainsStatement::get_mangled_name() const {
-  return SgName("_contains_");
-}
-
-SOURCE_CONTAINS_STATEMENT_END
-
-SOURCE_USE_STATEMENT_START
-
-void SgUseStatement::post_construction_initialization() {}
-
-SgName SgUseStatement::get_mangled_name() const {
-  return SgName("_use_");
-}
-
-SOURCE_USE_STATEMENT_END
-
-SOURCE_PROCESS_CONTROL_STATEMENT_START
-
-void SgProcessControlStatement::post_construction_initialization() {
-  if (p_code != NULL) {
-    p_code->set_parent(this);
-  }
-  if (p_quiet != NULL) {
-    p_quiet->set_parent(this);
-  }
-}
-
-SOURCE_PROCESS_CONTROL_STATEMENT_END
-
-SOURCE_IMAGE_CONTROL_STATEMENT_START
-
-static void
-adoptImageControlOperands(SgImageControlStatement *owner,
-                          std::initializer_list<SgExpression *> operands) {
-  for (auto current = operands.begin(); current != operands.end(); ++current) {
-    if (*current == nullptr)
-      continue;
-    ROSE_ASSERT((*current)->get_parent() == nullptr);
-    for (auto previous = operands.begin(); previous != current; ++previous)
-      ROSE_ASSERT(*previous != *current);
-  }
-  for (SgExpression *operand : operands) {
-    if (operand != nullptr)
-      operand->set_parent(owner);
-  }
-}
-
-void SgImageControlStatement::post_construction_initialization() {}
-
-SOURCE_IMAGE_CONTROL_STATEMENT_END
-
-SOURCE_SYNC_ALL_STATEMENT_START
-
-SgSyncAllStatement::SgSyncAllStatement(SgExpression *stat,
-                                       SgExpression *err_msg)
-    : SgImageControlStatement() {
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this, {stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgSyncAllStatement::post_construction_initialization() {
-  p_image_control_statement = e_sync_all;
-}
-
-SOURCE_SYNC_ALL_STATEMENT_END
-
-SOURCE_SYNC_IMAGES_STATEMENT_START
-
-SgSyncImagesStatement::SgSyncImagesStatement(SgExpression *image_set,
-                                             bool all_images,
-                                             SgExpression *stat,
-                                             SgExpression *err_msg)
-    : SgImageControlStatement() {
-  ROSE_ASSERT(all_images == (image_set == nullptr));
-  ROSE_ASSERT(image_set == nullptr || isSgNullExpression(image_set) == nullptr);
-  p_image_set = image_set;
-  p_all_images = all_images;
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this, {image_set, stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgSyncImagesStatement::post_construction_initialization() {
-  p_image_control_statement = e_sync_images;
-}
-
-SOURCE_SYNC_IMAGES_STATEMENT_END
-
-SOURCE_SYNC_MEMORY_STATEMENT_START
-
-SgSyncMemoryStatement::SgSyncMemoryStatement(SgExpression *stat,
-                                             SgExpression *err_msg)
-    : SgImageControlStatement() {
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this, {stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgSyncMemoryStatement::post_construction_initialization() {
-  p_image_control_statement = e_sync_memory;
-}
-
-SOURCE_SYNC_MEMORY_STATEMENT_END
-
-SOURCE_SYNC_TEAM_STATEMENT_START
-
-SgSyncTeamStatement::SgSyncTeamStatement(SgExpression *team_value,
-                                         SgExpression *stat,
-                                         SgExpression *err_msg)
-    : SgImageControlStatement() {
-  ROSE_ASSERT(team_value != nullptr);
-  p_team_value = team_value;
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this, {team_value, stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgSyncTeamStatement::post_construction_initialization() {
-  p_image_control_statement = e_sync_team;
-}
-
-SOURCE_SYNC_TEAM_STATEMENT_END
-
-SOURCE_FORM_TEAM_STATEMENT_START
-
-SgFormTeamStatement::SgFormTeamStatement(SgExpression *team_number,
-                                         SgExpression *team_variable,
-                                         SgExpression *new_index,
-                                         SgExpression *stat,
-                                         SgExpression *err_msg)
-    : SgImageControlStatement() {
-  ROSE_ASSERT(team_number != nullptr && team_variable != nullptr);
-  p_team_number = team_number;
-  p_team_variable = team_variable;
-  p_new_index = new_index;
-  p_stat = stat;
-  p_err_msg = err_msg;
-  post_construction_initialization();
-}
-
-void SgFormTeamStatement::post_construction_initialization() {
-  p_image_control_statement = e_form_team;
-  adoptImageControlOperands(
-      this, {p_team_number, p_team_variable, p_new_index, p_stat, p_err_msg});
-}
-
-void SgFormTeamStatement::validate_operands() const {
-  ROSE_ASSERT(p_image_control_statement == e_form_team);
-  ROSE_ASSERT(p_team_number != nullptr && p_team_variable != nullptr);
-  ROSE_ASSERT(p_acquired_lock == nullptr);
-  SgExpression *operands[] = {p_team_number, p_team_variable, p_new_index,
-                             p_stat, p_err_msg};
-  for (SgExpression *operand : operands) {
-    if (operand != nullptr)
-      ROSE_ASSERT(operand->get_parent() == this);
-  }
-}
-
-SOURCE_FORM_TEAM_STATEMENT_END
-
-SOURCE_LOCK_STATEMENT_START
-
-SgLockStatement::SgLockStatement(SgExpression *lock_variable,
-                                 SgExpression *acquired_lock,
-                                 SgExpression *stat, SgExpression *err_msg)
-    : SgImageControlStatement() {
-  ROSE_ASSERT(lock_variable != nullptr);
-  p_lock_variable = lock_variable;
-  p_acquired_lock = acquired_lock;
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this,
-                            {lock_variable, acquired_lock, stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgLockStatement::post_construction_initialization() {
-  p_image_control_statement = e_lock;
-}
-
-SOURCE_LOCK_STATEMENT_END
-
-SOURCE_UNLOCK_STATEMENT_START
-
-SgUnlockStatement::SgUnlockStatement(SgExpression *lock_variable,
-                                     SgExpression *stat, SgExpression *err_msg)
-    : SgImageControlStatement() {
-  ROSE_ASSERT(lock_variable != nullptr);
-  p_lock_variable = lock_variable;
-  p_stat = stat;
-  p_err_msg = err_msg;
-  adoptImageControlOperands(this, {lock_variable, stat, err_msg});
-  post_construction_initialization();
-}
-
-void SgUnlockStatement::post_construction_initialization() {
-  p_image_control_statement = e_unlock;
-}
-
-SOURCE_UNLOCK_STATEMENT_END
-
-SOURCE_IO_STATEMENT_START
-
-void SgIOStatement::post_construction_initialization() {}
-
-SOURCE_IO_STATEMENT_END
-
-SOURCE_PRINT_STATEMENT_START
-
-void SgPrintStatement::post_construction_initialization() {}
-
-SOURCE_PRINT_STATEMENT_END
-
-SOURCE_READ_STATEMENT_START
-
-void SgReadStatement::post_construction_initialization() {
-  if (p_namelist != nullptr)
-    SgNamelistSymbol::resolve(p_namelist);
-}
-
-SOURCE_READ_STATEMENT_END
-
-SOURCE_WRITE_STATEMENT_START
-
-void SgWriteStatement::post_construction_initialization() {
-  if (p_namelist != nullptr)
-    SgNamelistSymbol::resolve(p_namelist);
-}
-
-SOURCE_WRITE_STATEMENT_END
-
-SOURCE_OPEN_STATEMENT_START
-
-void SgOpenStatement::post_construction_initialization() {}
-
-SOURCE_OPEN_STATEMENT_END
-
-SOURCE_CLOSE_STATEMENT_START
-
-void SgCloseStatement::post_construction_initialization() {}
-
-SOURCE_CLOSE_STATEMENT_END
-
-SOURCE_INQUIRE_STATEMENT_START
-
-void SgInquireStatement::post_construction_initialization() {}
-
-SOURCE_INQUIRE_STATEMENT_END
-
-SOURCE_FLUSH_STATEMENT_START
-
-void SgFlushStatement::post_construction_initialization() {}
-
-SOURCE_FLUSH_STATEMENT_END
-
-SOURCE_REWIND_STATEMENT_START
-
-void SgRewindStatement::post_construction_initialization() {}
-
-SOURCE_REWIND_STATEMENT_END
-
-SOURCE_BACKSPACE_STATEMENT_START
-
-void SgBackspaceStatement::post_construction_initialization() {}
-
-SOURCE_BACKSPACE_STATEMENT_END
-
-SOURCE_ENDFILE_STATEMENT_START
-
-void SgEndfileStatement::post_construction_initialization() {}
-
-SOURCE_ENDFILE_STATEMENT_END
-
-SOURCE_WAIT_STATEMENT_START
-
-void SgWaitStatement::post_construction_initialization() {}
-
-SOURCE_WAIT_STATEMENT_END
-
-SOURCE_FORTRAN_DO_STATEMENT_START
-bool SgFortranDo::replace_child(SgStatement *target, SgStatement *replacement,
-                                bool) {
-  if (target != p_body)
-    return false;
-  ROSE_ASSERT(target != nullptr && replacement != nullptr);
-  return StatementReplace(this, p_body, target, replacement);
-}
-
-void SgFortranDo::post_construction_initialization() {
-  if (p_initialization != nullptr)
-    p_initialization->set_parent(this);
-  if (p_bound != nullptr)
-    p_bound->set_parent(this);
-  if (p_increment != nullptr)
-    p_increment->set_parent(this);
-  if (p_body != nullptr)
-    p_body->set_parent(this);
-}
-
-SgName SgFortranDo::get_mangled_name(void) const { return SgName(""); }
-
-SOURCE_FORTRAN_DO_STATEMENT_END
-
-SOURCE_INTERFACE_STATEMENT_START
-void SgInterfaceStatement::post_construction_initialization() {}
-
-SgName SgInterfaceStatement::get_mangled_name() const {
-  return SgName("_interface_");
-}
-
-SOURCE_INTERFACE_STATEMENT_END
-
-SOURCE_IMPLICIT_STATEMENT_START
-bool SgImplicitStatement::is_valid_implicit_statement(
-    implicit_spec_enum spec, const SgFortranImplicitRangePtrList &ranges) {
-  if (spec == e_none || spec == e_none_external || spec == e_none_type ||
-      spec == e_none_external_and_type)
-    return ranges.empty();
-  if (spec != e_has_implicit_spec_list || ranges.empty())
-    return false;
-  bool assigned[26] = {};
-  for (const SgFortranImplicitRange *range : ranges) {
-    if (range == nullptr ||
-        !SgFortranImplicitRange::is_valid_range(
-            range->get_first_letter(), range->get_last_letter(),
-            range->get_type(), range->get_type_spec(),
-            range->get_source_derived_type_symbol()))
-      return false;
-    auto index = [](char letter) {
-      return letter >= 'a' && letter <= 'z' ? letter - 'a' : letter - 'A';
-    };
-    const int first = index(range->get_first_letter());
-    const int last =
-        index(range->get_last_letter().value_or(range->get_first_letter()));
-    for (int letter = first; letter <= last; ++letter) {
-      if (assigned[letter])
-        return false;
-      assigned[letter] = true;
-    }
-  }
-  return true;
-}
-
-void SgImplicitStatement::post_construction_initialization() {
-  ROSE_ASSERT(is_valid_implicit_statement(p_implicit_spec, p_ranges));
-  for (SgFortranImplicitRange *range : p_ranges)
-    ROSE_ASSERT(range->get_parent() == nullptr);
-  for (SgFortranImplicitRange *range : p_ranges)
-    range->set_parent(this);
-}
-
-void SgImplicitStatement::validate_implicit_statement() const {
-  ROSE_ASSERT(is_valid_implicit_statement(p_implicit_spec, p_ranges));
-  for (const SgFortranImplicitRange *range : p_ranges)
-    ROSE_ASSERT(range->get_parent() == this);
-}
-
-SgName SgImplicitStatement::get_mangled_name() const {
-  return SgName("");
-}
-SOURCE_IMPLICIT_STATEMENT_END
-
-SOURCE_STATEMENT_FUNCTION_STATEMENT_START
-void SgStatementFunctionStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_expression != nullptr);
-  ROSE_ASSERT(p_expression->get_parent() == nullptr);
-  p_expression->set_parent(this);
-}
-
-SgName SgStatementFunctionStatement::get_mangled_name() const {
-  SgFunctionDeclaration *function = get_function();
-  ROSE_ASSERT(function != nullptr && function->get_parent() == this);
-  return function->get_mangled_name();
-}
-SOURCE_STATEMENT_FUNCTION_STATEMENT_END
-
-SOURCE_WHERE_STATEMENT_START
-void SgWhereStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_condition != nullptr && p_body != nullptr);
-  ROSE_ASSERT(p_condition->get_parent() == nullptr);
-  ROSE_ASSERT(p_body->get_parent() == nullptr);
-  p_condition->set_parent(this);
-  p_body->set_parent(this);
-  if (p_elsewhere != nullptr) {
-    ROSE_ASSERT(p_elsewhere->get_parent() == nullptr);
-    p_elsewhere->set_parent(this);
-  }
-}
-SOURCE_WHERE_STATEMENT_END
-
-SOURCE_ELSE_WHERE_STATEMENT_START
-void SgElseWhereStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_condition != nullptr && p_body != nullptr);
-  ROSE_ASSERT(p_condition->get_parent() == nullptr);
-  ROSE_ASSERT(p_body->get_parent() == nullptr);
-  p_condition->set_parent(this);
-  p_body->set_parent(this);
-  if (p_elsewhere != nullptr) {
-    ROSE_ASSERT(p_elsewhere->get_parent() == nullptr);
-    p_elsewhere->set_parent(this);
-  }
-}
-SOURCE_ELSE_WHERE_STATEMENT_END
-
-SOURCE_NULLIFY_STATEMENT_START
-void SgNullifyStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_pointer_list != nullptr);
-  ROSE_ASSERT(p_pointer_list->get_parent() == nullptr);
-  p_pointer_list->set_parent(this);
-}
-SOURCE_NULLIFY_STATEMENT_END
-
-SOURCE_EQUIVALENCE_STATEMENT_START
-
-void SgEquivalenceStatement::post_construction_initialization() {
-  ROSE_ASSERT(p_equivalence_set_list != nullptr);
-  ROSE_ASSERT(p_equivalence_set_list->get_parent() == nullptr);
-  p_equivalence_set_list->set_parent(this);
-}
-
-SgName SgEquivalenceStatement::get_mangled_name() const {
-  return SgName("");
-}
-SOURCE_EQUIVALENCE_STATEMENT_END
-
-SOURCE_DERIVED_TYPE_STATEMENT_START
-
-void SgDerivedTypeStatement::post_construction_initialization() {}
-
-SgName SgDerivedTypeStatement::get_mangled_name() const {
-  // A derived type has nominal identity through its canonical declaration.
-  // Its containing procedure may return that very type, so a procedure's
-  // function signature is not a construction dependency of this identity.
-  SgClassType *type = get_type();
-  ROSE_ASSERT(type != nullptr);
-  auto *owner = isSgDerivedTypeStatement(type->get_declaration());
-  ROSE_ASSERT(owner != nullptr);
-  ROSE_ASSERT(owner->get_firstNondefiningDeclaration() == owner);
-  ROSE_ASSERT(owner->get_type() == type);
-  SgName result;
-  result << "__fortran_derived_type_"
-         << Rose::StringUtility::numberToString(owner);
-  return result;
-}
-
-SOURCE_DERIVED_TYPE_STATEMENT_END
-
-SOURCE_ATTRIBUTE_SPECIFICATION_STATEMENT_START
-bool SgAttributeSpecificationStatement::is_valid_data_groups(
-    attribute_spec_enum kind, const SgDataStatementGroupPtrList &groups) {
-  if (kind != e_dataStatement)
-    return groups.empty();
-  if (groups.empty())
-    return false;
-  std::set<SgDataStatementGroup *> seen;
-  for (auto *group : groups)
-    if (group == nullptr || !seen.insert(group).second ||
-        !SgDataStatementGroup::is_valid_group(group->get_object_list(),
-                                              group->get_value_list()))
-      return false;
-  return true;
-}
-
-void SgAttributeSpecificationStatement::post_construction_initialization() {
-  SgDeclarationStatement::post_construction_initialization();
-  ROSE_ASSERT(
-      is_valid_data_groups(p_attribute_kind, p_data_statement_group_list));
-  for (auto *group : p_data_statement_group_list)
-    ROSE_ASSERT(group->get_parent() == nullptr);
-  for (auto *group : p_data_statement_group_list)
-    group->set_parent(this);
-}
-
-void SgAttributeSpecificationStatement::validate_data_groups() const {
-  ROSE_ASSERT(
-      is_valid_data_groups(p_attribute_kind, p_data_statement_group_list));
-  for (auto *group : p_data_statement_group_list) {
-    ROSE_ASSERT(group->get_parent() == this);
-    group->validate_group();
-  }
-}
-
-SgName SgAttributeSpecificationStatement::get_mangled_name(void) const {
-  return SgName("__attribute_specification_statement__");
-}
-
-const SgStringList &SgAttributeSpecificationStatement::get_name_list() const {
-  return p_name_list;
-}
-
-SgStringList &SgAttributeSpecificationStatement::get_name_list() {
-  return p_name_list;
-}
-
-const SgDataStatementGroupPtrList &
-SgAttributeSpecificationStatement::get_data_statement_group_list() const {
-  return p_data_statement_group_list;
-}
-
-const SgDimensionObjectPtrList &
-SgAttributeSpecificationStatement::get_dimension_object_list() const {
-  return p_dimension_object_list;
-}
-
-SgDimensionObjectPtrList &
-SgAttributeSpecificationStatement::get_dimension_object_list() {
-  return p_dimension_object_list;
-}
-
-SgSymbol *
-SgAttributeSpecificationStatement::search_for_symbol_from_symbol_table() const {
-  // If we are searching for a symbol associated with this declaration, then it
-  // could only be a numeric label in which case we have to search for it in the
-  // function scope (SgFunctionDefinition).
-
-  SgScopeStatement *tempScope = get_scope();
-  ROSE_ASSERT(tempScope != NULL);
-  while (tempScope != NULL && isSgFunctionDefinition(tempScope) == NULL) {
-    tempScope = tempScope->get_scope();
-  }
-
-  SgFunctionDefinition *functionDefinition = isSgFunctionDefinition(tempScope);
-  if (functionDefinition == NULL) {
-    printf("Labels are stored in the SgFunctionDefinition (function scope), "
-           "could not locate associated function scope \n");
-  }
-  ROSE_ASSERT(functionDefinition != NULL);
-  return functionDefinition->find_symbol_from_declaration(this);
-}
-
-SOURCE_ATTRIBUTE_SPECIFICATION_STATEMENT_END
-
-SOURCE_ALLOCATE_STATEMENT_START
-void SgAllocateStatement::post_construction_initialization() {
-  SgNode *children[] = {p_expr_list, p_stat_expression, p_errmsg_expression,
-                        p_source_expression, p_mold_expression,
-                        p_stream_expression, p_pinned_expression};
-  ROSE_ASSERT(p_expr_list != nullptr);
-  for (unsigned i = 0; i < 7; ++i) {
-    if (children[i] == nullptr)
-      continue;
-    ROSE_ASSERT(children[i]->get_parent() == nullptr);
-    for (unsigned j = 0; j < i; ++j)
-      ROSE_ASSERT(children[i] != children[j]);
-  }
-  for (SgNode *child : children)
-    if (child != nullptr)
-      child->set_parent(this);
-}
-SOURCE_ALLOCATE_STATEMENT_END
-
-SOURCE_DEALLOCATE_STATEMENT_START
-void SgDeallocateStatement::post_construction_initialization() {
-  SgNode *children[] = {p_expr_list, p_stat_expression, p_errmsg_expression};
-  ROSE_ASSERT(p_expr_list != nullptr);
-  for (unsigned i = 0; i < 3; ++i) {
-    if (children[i] == nullptr)
-      continue;
-    ROSE_ASSERT(children[i]->get_parent() == nullptr);
-    for (unsigned j = 0; j < i; ++j)
-      ROSE_ASSERT(children[i] != children[j]);
-  }
-  for (SgNode *child : children)
-    if (child != nullptr)
-      child->set_parent(this);
-}
-SOURCE_DEALLOCATE_STATEMENT_END
-
-
-SOURCE_ARITHMETIC_IF_STATEMENT_START
-void SgArithmeticIfStatement::post_construction_initialization() {}
-SOURCE_ARITHMETIC_IF_STATEMENT_END
-
-SOURCE_ASSIGN_STATEMENT_START
-void SgAssignStatement::post_construction_initialization() {}
-SOURCE_ASSIGN_STATEMENT_END
-
-SOURCE_COMPUTED_GOTO_STATEMENT_START
-
-void SgComputedGotoStatement::post_construction_initialization() {}
-
-SOURCE_COMPUTED_GOTO_STATEMENT_END
-
-SOURCE_ASSIGNED_GOTO_STATEMENT_START
-void SgAssignedGotoStatement::post_construction_initialization() {}
-SOURCE_ASSIGNED_GOTO_STATEMENT_END
-
-SOURCE_NAMELIST_STATEMENT_START
-void SgNamelistStatement::post_construction_initialization() {
-  ROSE_ASSERT(!p_group_list.empty());
-  for (size_t i = 0; i < p_group_list.size(); ++i) {
-    SgNameGroup *group = p_group_list[i];
-    ROSE_ASSERT(group != nullptr && group->get_parent() == nullptr);
-    group->validate_group();
-    for (size_t j = 0; j < i; ++j)
-      ROSE_ASSERT(group != p_group_list[j]);
-  }
-  for (SgNameGroup *group : p_group_list)
-    group->set_parent(this);
-}
-
-SgName SgNamelistStatement::get_mangled_name(void) const {
-  return SgName("__namelist__");
-}
-
-const SgNameGroupPtrList &SgNamelistStatement::get_group_list() const {
-  return p_group_list;
-}
-
-SgNameGroupPtrList &SgNamelistStatement::get_group_list() {
-  return p_group_list;
-}
-
-SOURCE_NAMELIST_STATEMENT_END
 
 SOURCE_IMPORT_STATEMENT_START
 void SgImportStatement::post_construction_initialization() {}
 
-bool SgImportStatement::is_valid_import_state(
-    const SgName &module_name, bool is_cxx_module_import,
-    bool is_cxx_header_unit_import, const SgStringList &import_list,
-    fortran_import_kind_enum fortran_import_kind) {
-  if (is_cxx_module_import)
-    return !module_name.getString().empty() && import_list.empty() &&
-           fortran_import_kind == e_fortran_import_default;
-  if (!module_name.getString().empty() || is_cxx_header_unit_import)
-    return false;
-  switch (fortran_import_kind) {
-  case e_fortran_import_default:
-    break;
-  case e_fortran_import_only:
-    if (import_list.empty())
-      return false;
-    break;
-  case e_fortran_import_none:
-  case e_fortran_import_all:
-    if (!import_list.empty())
-      return false;
-    break;
-  default:
-    return false;
-  }
-  for (const std::string &name : import_list)
-    if (name.empty())
-      return false;
-  return true;
+bool SgImportStatement::is_valid_import_state(const SgName &module_name,
+                                              bool is_cxx_module_import,
+                                              bool is_cxx_header_unit_import) {
+  (void)is_cxx_header_unit_import;
+  return is_cxx_module_import && !module_name.getString().empty();
 }
 
 void SgImportStatement::validate_import_state() const {
   ROSE_ASSERT(is_valid_import_state(p_module_name, p_is_cxx_module_import,
-                                    p_is_cxx_header_unit_import, p_import_list,
-                                    p_fortran_import_kind));
+                                    p_is_cxx_header_unit_import));
 }
 
 SgName SgImportStatement::get_mangled_name(void) const {
@@ -12788,48 +10876,6 @@ SgName SgImportStatement::get_mangled_name(void) const {
 }
 
 SOURCE_IMPORT_STATEMENT_END
-
-SOURCE_ASSOCIATE_STATEMENT_START
-
-void SgAssociateStatement::post_construction_initialization() {}
-
-SgName SgAssociateStatement::get_mangled_name(void) const {
-  return SgName("__associate__");
-}
-
-void SgAssociateStatement::prepend_associate(SgDeclarationStatement *what) {
-  get_associates().insert(get_associates().begin(), what);
-  what->set_parent(this);
-  ROSE_ASSERT(what->get_parent() != NULL);
-}
-
-void SgAssociateStatement::append_associate(SgDeclarationStatement *what) {
-  get_associates().push_back(what);
-  what->set_parent(this);
-  ROSE_ASSERT(what->get_parent() != NULL);
-}
-SOURCE_ASSOCIATE_STATEMENT_END
-
-SOURCE_FORMAT_STATEMENT_START
-
-void SgFormatStatement::post_construction_initialization() {
-  ASSERT_not_null(p_format_item_list);
-  ROSE_ASSERT(p_format_item_list->get_parent() == nullptr);
-  p_format_item_list->validate();
-  p_format_item_list->set_parent(this);
-}
-
-SgName SgFormatStatement::get_mangled_name(void) const {
-  return SgName("__format__");
-}
-
-SOURCE_FORMAT_STATEMENT_END
-
-SOURCE_FORTRAN_INCLUDE_LINE_START
-SgName SgFortranIncludeLine::get_mangled_name(void) const {
-  return SgName("__fortran_include_line__");
-}
-SOURCE_FORTRAN_INCLUDE_LINE_END
 
 SOURCE_PREPROCESSOR_DIRECTIVE_STATEMENT_START
 
@@ -13360,10 +11406,6 @@ SOURCE_OMP_DEPOBJ_STATEMENT_END
 SOURCE_OMP_DISTRIBUTE_STATEMENT_START
 void SgOmpDistributeStatement::post_construction_initialization() {}
 SOURCE_OMP_DISTRIBUTE_STATEMENT_END
-
-SOURCE_OMP_WORKDISTRIBUTE_STATEMENT_START
-void SgOmpWorkdistributeStatement::post_construction_initialization() {}
-SOURCE_OMP_WORKDISTRIBUTE_STATEMENT_END
 
 SOURCE_OMP_LOOP_STATEMENT_START
 void SgOmpLoopStatement::post_construction_initialization() {}
@@ -14046,10 +12088,6 @@ SgName SgOmpEndDeclareTargetStatement::get_mangled_name(void) const {
 
 SOURCE_OMP_END_DECLARE_TARGET_STATEMENT_END
 
-SOURCE_OMP_DO_STATEMENT_START
-void SgOmpDoStatement::post_construction_initialization() {}
-SOURCE_OMP_DO_STATEMENT_END
-
 SOURCE_OMP_SINGLE_STATEMENT_START
 void SgOmpSingleStatement::post_construction_initialization() {}
 SOURCE_OMP_SINGLE_STATEMENT_END
@@ -14193,11 +12231,6 @@ SOURCE_OMP_TARGET_TEAMS_DISTRIBUTE_STATEMENT_START
 void SgOmpTargetTeamsDistributeStatement::post_construction_initialization() {}
 SOURCE_OMP_TARGET_TEAMS_DISTRIBUTE_STATEMENT_END
 
-SOURCE_OMP_TARGET_TEAMS_WORKDISTRIBUTE_STATEMENT_START
-void SgOmpTargetTeamsWorkdistributeStatement::
-    post_construction_initialization() {}
-SOURCE_OMP_TARGET_TEAMS_WORKDISTRIBUTE_STATEMENT_END
-
 SOURCE_OMP_TARGET_TEAMS_DISTRIBUTE_SIMD_STATEMENT_START
 void SgOmpTargetTeamsDistributeSimdStatement::
     post_construction_initialization() {}
@@ -14275,10 +12308,6 @@ SOURCE_OMP_ATOMIC_STATEMENT_END
 SOURCE_OMP_ORDERED_STATEMENT_START
 void SgOmpOrderedStatement::post_construction_initialization() {}
 SOURCE_OMP_ORDERED_STATEMENT_END
-
-SOURCE_OMP_WORKSHARE_STATEMENT_START
-void SgOmpWorkshareStatement::post_construction_initialization() {}
-SOURCE_OMP_WORKSHARE_STATEMENT_END
 
 SOURCE_OMP_FOR_SIMD_STATEMENT_START
 void SgOmpForSimdStatement::post_construction_initialization() {}

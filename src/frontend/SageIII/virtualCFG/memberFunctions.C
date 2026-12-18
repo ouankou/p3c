@@ -218,78 +218,12 @@ void makeEdge(NodeT from, NodeT to, vector<EdgeT> &result) {
     if (fromIndex == 1 || (fromIndex == 0 && !rs->get_expression()))
       return;
   }
-  if (isSgProcessControlStatement(fromNode) &&
-      toNode == fromNode->get_parent()) {
-    SgProcessControlStatement *sps = isSgProcessControlStatement(fromNode);
-    if (fromIndex == 0 &&
-        sps->get_control_kind() == SgProcessControlStatement::e_stop)
-      return;
-  }
   if (fromIndex == 1 && isSgSwitchStatement(fromNode) &&
       isSgSwitchStatement(fromNode)->get_body() == toNode)
     return;
 
   // Create the edge
   result.push_back(CFGEdge(from, to));
-}
-
-static void addIncomingFortranGotos(SgStatement *stmt, unsigned int index,
-                                    vector<CFGEdge> &result) {
-  bool hasLabel = false;
-  ASSERT_not_null(stmt);
-  if (index == 0 && stmt->get_numeric_label())
-    hasLabel = true;
-  if (index == stmt->cfgIndexForEnd() && stmt->has_end_numeric_label())
-    hasLabel = true;
-  if (index == 0 && isSgIfStmt(stmt->get_parent()) && stmt != nullptr &&
-      stmt == isSgIfStmt(stmt->get_parent())->get_false_body())
-    hasLabel = true;
-  if (isSgProcedureHeaderStatement(stmt) || isSgProgramHeaderStatement(stmt) ||
-      isSgFunctionDefinition(stmt))
-    hasLabel = true;
-  if (index == 0 && isSgLabelStatement(stmt) != nullptr)
-    hasLabel = true;
-  if (!hasLabel)
-    return;
-
-  CFGNode cfgNode(stmt, index);
-  // Find all gotos to this CFG node, functionwide
-  SgFunctionDefinition *thisFunction =
-      SageInterface::getEnclosingProcedure(stmt, true);
-
-  if (thisFunction != nullptr) {
-    VariantVector branchKinds(V_SgGotoStatement);
-    branchKinds.push_back(V_SgComputedGotoStatement);
-    branchKinds.push_back(V_SgArithmeticIfStatement);
-    for (SgNode *branch : NodeQuery::querySubTree(thisFunction, branchKinds)) {
-      if (SageInterface::getEnclosingProcedure(branch) != thisFunction)
-        continue;
-      if (auto *statement = isSgGotoStatement(branch)) {
-        if (auto *label = statement->get_label_expression())
-          if (getCFGTargetOfFortranLabelRef(label) == cfgNode)
-            makeEdge(CFGNode(statement, 0), cfgNode, result);
-      } else if (auto *statement = isSgComputedGotoStatement(branch)) {
-        ASSERT_not_null(statement->get_labelList());
-        for (SgExpression *expression :
-             statement->get_labelList()->get_expressions()) {
-          auto *label = isSgLabelRefExp(expression);
-          ASSERT_not_null(label);
-          if (getCFGTargetOfFortranLabelRef(label) == cfgNode)
-            makeEdge(CFGNode(statement, 1), cfgNode, result);
-        }
-      } else {
-        auto *arithmeticIf = isSgArithmeticIfStatement(branch);
-        ASSERT_not_null(arithmeticIf);
-        if (getCFGTargetOfFortranLabelRef(arithmeticIf->get_less_label()) ==
-                cfgNode ||
-            getCFGTargetOfFortranLabelRef(arithmeticIf->get_equal_label()) ==
-                cfgNode ||
-            getCFGTargetOfFortranLabelRef(arithmeticIf->get_greater_label()) ==
-                cfgNode)
-          makeEdge(CFGNode(arithmeticIf, 1), cfgNode, result);
-      }
-    }
-  }
 }
 
 static SgInitializedName *structuredBindingExecutionOwner(SgNode *node) {
@@ -377,16 +311,6 @@ static CFGNode getNodeJustAfterInContainer(SgNode *n) {
     return handlerRethrows(isSgCatchOptionStmt(n)) ? sequence->cfgForEnd()
                                                    : owner->cfgForEnd();
   }
-  if (SgInitializedName *init_name = isSgInitializedName(n)) {
-    if (SgProcedureHeaderStatement *proc =
-            isSgProcedureHeaderStatement(parent)) {
-      if (proc->get_result_name() == init_name) {
-        ASSERT_not_null(proc->get_definition());
-        return CFGNode(proc->get_definition(), 1);
-      }
-    }
-  }
-
   if (SgLambdaCapture *capture = isSgLambdaCapture(parent)) {
     ROSE_ASSERT(getLambdaCaptureExpression(capture) == n);
 
@@ -489,16 +413,6 @@ static CFGNode getNodeJustBeforeInContainer(SgNode *n) {
     ASSERT_not_null(decl);
     return CFGNode(decl->get_definition(), 0);
   }
-  if (SgInitializedName *init_name = isSgInitializedName(n)) {
-    if (SgProcedureHeaderStatement *proc =
-            isSgProcedureHeaderStatement(parent)) {
-      if (proc->get_result_name() == init_name) {
-        ASSERT_not_null(proc->get_definition());
-        return CFGNode(proc->get_definition(), 0);
-      }
-    }
-  }
-
   if (SgLambdaCapture *capture = isSgLambdaCapture(parent)) {
     ROSE_ASSERT(getLambdaCaptureExpression(capture) == n);
 
@@ -549,7 +463,6 @@ static std::vector<CFGEdge> simpleDeclarationCfgInEdges(StatementT *node,
                                                         unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(node, idx, result);
   makeEdge(getNodeJustBeforeInContainer(node), CFGNode(node, idx), result);
   return result;
 }
@@ -560,10 +473,6 @@ unsigned int SgStatement::cfgIndexForEnd() const {
   if (const auto *statement = isSgAttributedStatement(this)) {
     statement->validate();
     return 1;
-  }
-  if (isSgFortranContinueStmt(this) != nullptr ||
-      isSgStatementFunctionStatement(this) != nullptr) {
-    return 0;
   }
   std::cerr << "Bad statement case " << this->class_name()
             << " in cfgIndexForEnd()" << std::endl;
@@ -579,13 +488,6 @@ bool SgStatement::cfgIsIndexInteresting(unsigned int idx) const {
            SgInitializedName::e_virtual_base_class;
   }
   // Default -- overridden in some cases
-  if (isSgFortranContinueStmt(this) != nullptr ||
-      isSgStatementFunctionStatement(this) != nullptr) {
-    return idx == 0;
-  }
-  if (isSgArithmeticIfStatement(this) != nullptr) {
-    return idx == 1;
-  }
   return idx == this->cfgIndexForEnd();
 }
 
@@ -632,37 +534,13 @@ unsigned int SgStatement::cfgFindChildIndex(SgNode *n) {
     ROSE_ASSERT(n == statement->get_body());
     return 1;
   }
-  if (auto *statement = isSgWhereStatement(this)) {
-    if (n == statement->get_condition())
-      return 0;
-    if (n == statement->get_body())
-      return 1;
-    ROSE_ASSERT(n != nullptr && n == statement->get_elsewhere());
-    return 2;
-  }
-  if (auto *statement = isSgElseWhereStatement(this)) {
-    if (n == statement->get_condition())
-      return 0;
-    if (n == statement->get_body())
-      return 1;
-    ROSE_ASSERT(n != nullptr && n == statement->get_elsewhere());
-    return 2;
-  }
   if (auto *statement = isSgAttributedStatement(this)) {
     ROSE_ASSERT(n == statement->get_statement());
     return 0;
   }
-  // Default -- overridden in some cases.  A Fortran statement label is the
-  // first traversal successor of its labeled statement but never an evaluated
-  // child, so CFG child positions exclude it.
-  SgLabelRefExp *const label = this->get_numeric_label();
-  ROSE_ASSERT(n != nullptr && n != label);
-  const unsigned int index = this->get_childIndex(n);
-  if (label == nullptr) {
-    return index;
-  }
-  ROSE_ASSERT(index > 0 && this->get_childIndex(label) == 0);
-  return index - 1;
+  // Default -- overridden in some cases
+  ROSE_ASSERT(n != nullptr);
+  return this->get_childIndex(n);
 }
 
 unsigned int SgStatement::cfgFindNextChildIndex(SgNode *n) {
@@ -680,12 +558,6 @@ std::vector<CFGEdge> SgStatement::cfgOutEdges(unsigned int idx) {
              result);
     return result;
   }
-  if (isSgFortranContinueStmt(this) != nullptr ||
-      isSgStatementFunctionStatement(this) != nullptr) {
-    std::vector<CFGEdge> result;
-    makeEdge(CFGNode(this, 0), getNodeJustAfterInContainer(this), result);
-    return result;
-  }
   std::cerr << "Bad statement case " << this->class_name()
             << " in cfgOutEdges()" << std::endl;
   ROSE_ABORT();
@@ -698,13 +570,6 @@ std::vector<CFGEdge> SgStatement::cfgInEdges(unsigned int idx) {
     makeEdge(idx == 0 ? getNodeJustBeforeInContainer(this)
                       : statement->get_statement()->cfgForEnd(),
              CFGNode(this, idx), result);
-    return result;
-  }
-  if (isSgFortranContinueStmt(this) != nullptr ||
-      isSgStatementFunctionStatement(this) != nullptr) {
-    std::vector<CFGEdge> result;
-    addIncomingFortranGotos(this, 0, result);
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, 0), result);
     return result;
   }
   std::cerr << "Bad statement case " << this->class_name() << " in cfgInEdges()"
@@ -774,7 +639,6 @@ std::vector<CFGEdge> SgBasicBlock::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgBasicBlock::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
 
   if (idx == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -841,7 +705,6 @@ std::vector<CFGEdge> SgIfStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgIfStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -887,7 +750,6 @@ std::vector<CFGEdge> SgForInitStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgForInitStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   if (idx == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   } else if (idx <= this->get_init_stmt().size()) {
@@ -975,7 +837,6 @@ std::vector<CFGEdge> SgForStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgForStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -992,7 +853,7 @@ std::vector<CFGEdge> SgForStatement::cfgInEdges(unsigned int idx) {
   case 3: {
     makeEdge(this->get_loop_body()->cfgForEnd(), CFGNode(this, idx), result);
     vector<SgContinueStmt *> continueStmts =
-        SageInterface::findContinueStmts(this->get_loop_body(), "");
+        SageInterface::findContinueStmts(this->get_loop_body());
     for (unsigned int i = 0; i < continueStmts.size(); ++i) {
       makeEdge(CFGNode(continueStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1001,7 +862,7 @@ std::vector<CFGEdge> SgForStatement::cfgInEdges(unsigned int idx) {
   case 4: {
     makeEdge(CFGNode(this, 2), CFGNode(this, idx), result);
     vector<SgBreakStmt *> breakStmts =
-        SageInterface::findBreakStmts(this->get_loop_body(), "");
+        SageInterface::findBreakStmts(this->get_loop_body());
     for (unsigned int i = 0; i < breakStmts.size(); ++i) {
       makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1011,26 +872,6 @@ std::vector<CFGEdge> SgForStatement::cfgInEdges(unsigned int idx) {
     ROSE_ASSERT(!"Bad index for SgForStatement");
   }
   return result;
-}
-
-static void addOutEdgeOrBypassForExpressionChild(SgNode *me, unsigned int idx,
-                                                 SgExpression *e,
-                                                 vector<CFGEdge> &result) {
-  if (e) {
-    makeEdge(CFGNode(me, idx), e->cfgForBeginning(), result);
-  } else {
-    makeEdge(CFGNode(me, idx), CFGNode(me, idx + 1), result);
-  }
-}
-
-static void addInEdgeOrBypassForExpressionChild(SgNode *me, unsigned int idx,
-                                                SgExpression *e,
-                                                vector<CFGEdge> &result) {
-  if (e) {
-    makeEdge(e->cfgForEnd(), CFGNode(me, idx), result);
-  } else {
-    makeEdge(CFGNode(me, idx - 1), CFGNode(me, idx), result);
-  }
 }
 
 unsigned int SgRangeBasedForStatement::cfgIndexForEnd() const { return 4; }
@@ -1122,7 +963,6 @@ std::vector<CFGEdge> SgRangeBasedForStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgRangeBasedForStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -1139,7 +979,7 @@ std::vector<CFGEdge> SgRangeBasedForStatement::cfgInEdges(unsigned int idx) {
   case 3: {
     makeEdge(this->get_loop_body()->cfgForEnd(), CFGNode(this, idx), result);
     vector<SgContinueStmt *> continueStmts =
-        SageInterface::findContinueStmts(this->get_loop_body(), "");
+        SageInterface::findContinueStmts(this->get_loop_body());
     for (unsigned int i = 0; i < continueStmts.size(); ++i) {
       makeEdge(CFGNode(continueStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1148,7 +988,7 @@ std::vector<CFGEdge> SgRangeBasedForStatement::cfgInEdges(unsigned int idx) {
   case 4: {
     makeEdge(CFGNode(this, 2), CFGNode(this, idx), result);
     vector<SgBreakStmt *> breakStmts =
-        SageInterface::findBreakStmts(this->get_loop_body(), "");
+        SageInterface::findBreakStmts(this->get_loop_body());
     for (unsigned int i = 0; i < breakStmts.size(); ++i) {
       makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1156,117 +996,6 @@ std::vector<CFGEdge> SgRangeBasedForStatement::cfgInEdges(unsigned int idx) {
   }
   default:
     ROSE_ASSERT(!"Bad index for SgRangeBasedForStatement");
-  }
-  return result;
-}
-
-// Forall CFG layout:
-// forall:0 -> header -> forall:1 (representing initial assignments)
-// forall:1 -> forall:2 (conditioned on loop tests) and forall:7
-// forall:2 -> mask (if any) -> forall:3
-// forall:3 -> forall:4 (on mask)
-// forall:3 -> forall:6 (on !mask)
-// forall:4 -> body -> forall:5 -> forall:6 (for increment(s)) -> forall:1
-// forall:7 -> successor
-
-unsigned int SgForAllStatement::cfgIndexForEnd() const { return 7; }
-
-bool SgForAllStatement::cfgIsIndexInteresting(unsigned int idx) const {
-  return idx == 1 || idx == 3 || idx == 6;
-}
-
-unsigned int SgForAllStatement::cfgFindChildIndex(SgNode *tgt) {
-  if (tgt == this->get_forall_header()) {
-    return 0;
-  } else if (tgt && tgt == SageInterface::forallMaskExpression(this)) {
-    return 2;
-  } else if (tgt == this->get_body()) {
-    return 4;
-  } else {
-    ROSE_ASSERT(!"Bad child in SgForAllStatement::cfgFindChildIndex()");
-    return 0;
-  }
-}
-
-unsigned int SgForAllStatement::cfgFindNextChildIndex(SgNode *n) {
-  return this->cfgFindChildIndex(n) + 1;
-}
-
-std::vector<CFGEdge> SgForAllStatement::cfgOutEdges(unsigned int idx) {
-  vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_forall_header(),
-                                         result);
-    break;
-  case 1: {
-    makeEdge(CFGNode(this, 1), CFGNode(this, 2), result);
-    makeEdge(CFGNode(this, 1), CFGNode(this, 7), result);
-    break;
-  }
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(
-        this, idx, SageInterface::forallMaskExpression(this), result);
-    break;
-  case 3: {
-    makeEdge(CFGNode(this, 3), CFGNode(this, 4), result);
-    makeEdge(CFGNode(this, 3), CFGNode(this, 6), result);
-    break;
-  }
-  case 4:
-    makeEdge(CFGNode(this, 4), this->get_body()->cfgForBeginning(), result);
-    break;
-  case 5:
-    makeEdge(CFGNode(this, 5), CFGNode(this, 6), result);
-    break;
-  case 6:
-    makeEdge(CFGNode(this, 6), CFGNode(this, 1), result);
-    break;
-  case 7:
-    makeEdge(CFGNode(this, 7), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index in SgForAllStatement::cfgOutEdges()");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgForAllStatement::cfgInEdges(unsigned int idx) {
-  vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1: {
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_forall_header(),
-                                        result);
-    makeEdge(CFGNode(this, 6), CFGNode(this, 1), result);
-    break;
-  }
-  case 2:
-    makeEdge(CFGNode(this, 1), CFGNode(this, 2), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(
-        this, idx, SageInterface::forallMaskExpression(this), result);
-    break;
-  case 4:
-    makeEdge(CFGNode(this, 3), CFGNode(this, 4), result);
-    break;
-  case 5:
-    makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, 5), result);
-    break;
-  case 6: {
-    makeEdge(CFGNode(this, 3), CFGNode(this, 6), result);
-    makeEdge(CFGNode(this, 5), CFGNode(this, 6), result);
-    break;
-  }
-  case 7:
-    makeEdge(CFGNode(this, 1), CFGNode(this, 7), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index in SgForAllStatement::cfgInEdges()");
   }
   return result;
 }
@@ -1283,7 +1012,6 @@ std::vector<CFGEdge> SgFunctionDeclaration::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgFunctionDeclaration::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -1310,7 +1038,6 @@ std::vector<CFGEdge> SgFunctionParameterList::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgFunctionParameterList::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   if (idx == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   } else {
@@ -1406,7 +1133,6 @@ std::vector<CFGEdge> SgFunctionDefinition::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgFunctionDefinition::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0: {
     if (virtualInterproceduralControlFlowGraphs) {
@@ -1475,7 +1201,6 @@ SgMemberFunctionDeclaration::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgMemberFunctionDeclaration::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   if (isSgDeclarationGroupStatement(this->get_parent()) != nullptr) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   }
@@ -1549,7 +1274,6 @@ std::vector<CFGEdge> SgVariableDeclaration::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgVariableDeclaration::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   if (idx == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   } else if (idx <= this->get_variables().size()) {
@@ -1572,7 +1296,6 @@ std::vector<CFGEdge> SgClassDeclaration::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgClassDeclaration::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -1589,7 +1312,6 @@ std::vector<CFGEdge> SgEnumDeclaration::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgEnumDeclaration::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -1614,7 +1336,6 @@ std::vector<CFGEdge> SgExprStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgExprStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
 
   switch (idx) {
   case 0:
@@ -1665,7 +1386,6 @@ std::vector<CFGEdge> SgLabelStatement::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgLabelStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
 
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0: {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -1739,14 +1459,12 @@ std::vector<CFGEdge> SgWhileStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgWhileStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0: {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
     makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
     std::vector<SgContinueStmt *> continueStmts =
-        SageInterface::findContinueStmts(this->get_body(),
-                                         this->get_string_label());
+        SageInterface::findContinueStmts(this->get_body());
     for (unsigned int i = 0; i < continueStmts.size(); ++i) {
       makeEdge(CFGNode(continueStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1758,8 +1476,8 @@ std::vector<CFGEdge> SgWhileStmt::cfgInEdges(unsigned int idx) {
     break;
   case 2: {
     makeEdge(CFGNode(this, 1), CFGNode(this, idx), result);
-    std::vector<SgBreakStmt *> breakStmts = SageInterface::findBreakStmts(
-        this->get_body(), this->get_string_label());
+    std::vector<SgBreakStmt *> breakStmts =
+        SageInterface::findBreakStmts(this->get_body());
     for (unsigned int i = 0; i < breakStmts.size(); ++i) {
       makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1802,7 +1520,6 @@ std::vector<CFGEdge> SgDoWhileStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgDoWhileStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -1811,7 +1528,7 @@ std::vector<CFGEdge> SgDoWhileStmt::cfgInEdges(unsigned int idx) {
   case 1: {
     makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
     vector<SgContinueStmt *> continueStmts =
-        SageInterface::findContinueStmts(this->get_body(), "");
+        SageInterface::findContinueStmts(this->get_body());
     for (unsigned int i = 0; i < continueStmts.size(); ++i) {
       makeEdge(CFGNode(continueStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1824,7 +1541,7 @@ std::vector<CFGEdge> SgDoWhileStmt::cfgInEdges(unsigned int idx) {
   case 3: {
     makeEdge(CFGNode(this, 2), CFGNode(this, idx), result);
     vector<SgBreakStmt *> breakStmts =
-        SageInterface::findBreakStmts(this->get_body(), "");
+        SageInterface::findBreakStmts(this->get_body());
     for (unsigned int i = 0; i < breakStmts.size(); ++i) {
       makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1875,7 +1592,6 @@ std::vector<CFGEdge> SgSwitchStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgSwitchStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -1887,7 +1603,7 @@ std::vector<CFGEdge> SgSwitchStatement::cfgInEdges(unsigned int idx) {
   case 2: {
     makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
     vector<SgBreakStmt *> breakStmts =
-        SageInterface::findBreakStmts(this->get_body(), "");
+        SageInterface::findBreakStmts(this->get_body());
     for (unsigned int i = 0; i < breakStmts.size(); ++i) {
       makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
     }
@@ -1940,7 +1656,6 @@ std::vector<CFGEdge> SgCaseOptionStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgCaseOptionStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0: {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -1985,7 +1700,6 @@ std::vector<CFGEdge> SgTryStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgTryStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2093,7 +1807,6 @@ std::vector<CFGEdge> SgCatchOptionStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgCatchOptionStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2135,7 +1848,6 @@ std::vector<CFGEdge> SgDefaultOptionStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgDefaultOptionStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0: {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2165,8 +1877,7 @@ std::vector<CFGEdge> SgBreakStmt::cfgOutEdges(unsigned int idx) {
   switch (idx) {
   case 0: {
     SgStatement *enc = SageInterface::findEnclosingLoop(
-        this, this->get_do_string_label(),
-        true); // May also find a switch statement in C or C++
+        this, true); // May also find a switch statement in C or C++
     ASSERT_not_null(enc);
     unsigned int newIndex;
     switch (enc->variantT()) {
@@ -2181,9 +1892,6 @@ std::vector<CFGEdge> SgBreakStmt::cfgOutEdges(unsigned int idx) {
       break;
     case V_SgSwitchStatement:
       newIndex = 2;
-      break;
-    case V_SgFortranDo:
-      newIndex = 6;
       break;
     default:
       ROSE_ABORT();
@@ -2201,7 +1909,6 @@ std::vector<CFGEdge> SgBreakStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgBreakStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2226,8 +1933,7 @@ std::vector<CFGEdge> SgContinueStmt::cfgOutEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
   switch (idx) {
   case 0: {
-    SgStatement *loop = SageInterface::findEnclosingLoop(
-        this, this->get_do_string_label(), false);
+    SgStatement *loop = SageInterface::findEnclosingLoop(this, false);
     ASSERT_not_null(loop);
     unsigned int newIndex;
     switch (loop->variantT()) {
@@ -2239,9 +1945,6 @@ std::vector<CFGEdge> SgContinueStmt::cfgOutEdges(unsigned int idx) {
       break;
     case V_SgWhileStmt:
       newIndex = 0;
-      break;
-    case V_SgFortranDo:
-      newIndex = 5;
       break;
     default:
       ROSE_ABORT();
@@ -2259,7 +1962,6 @@ std::vector<CFGEdge> SgContinueStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgContinueStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2294,7 +1996,6 @@ std::vector<CFGEdge> SgReturnStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgReturnStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2323,10 +2024,6 @@ std::vector<CFGEdge> SgGotoStatement::cfgOutEdges(unsigned int idx) {
   case 0: {
     if (get_selector_expression() != nullptr) {
       makeEdge(CFGNode(this, idx), get_selector_expression()->cfgForBeginning(),
-               result);
-    } else if (this->get_label_expression()) { // A Fortran goto
-      makeEdge(CFGNode(this, idx),
-               getCFGTargetOfFortranLabelRef(this->get_label_expression()),
                result);
     } else { // A C/C++ goto
       ASSERT_not_null(this->get_label());
@@ -2364,7 +2061,6 @@ std::vector<CFGEdge> SgGotoStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgGotoStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2402,7 +2098,6 @@ std::vector<CFGEdge> SgAsmStmt::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgAsmStmt::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
 
   if (idx == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -2427,7 +2122,6 @@ std::vector<CFGEdge> SgNullStatement::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgNullStatement::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -2454,7 +2148,6 @@ std::vector<CFGEdge>
 SgStaticAssertionDeclaration::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -2597,7 +2290,6 @@ SgDeclarationGroupStatement::cfgInEdges(unsigned int index) {
   validate();
   const SgDeclarationStatementPtrList &declarations = get_declarations();
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, index, result);
   if (index == 0) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, index), result);
   } else if (index <= declarations.size()) {
@@ -2622,1629 +2314,6 @@ std::vector<CFGEdge> SgUsingDeclarationStatement::cfgInEdges(unsigned int idx) {
   return simpleDeclarationCfgInEdges(this, idx);
 }
 
-unsigned int SgCommonBlock::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgCommonBlock::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgCommonBlock::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgModuleStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgModuleStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgModuleStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgContainsStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgContainsStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgContainsStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgUseStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgUseStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgUseStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgProcessControlStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgProcessControlStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  if (this->get_control_kind() == SgProcessControlStatement::e_pause) {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgProcessControlStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-// Rasmussen (9/20/2018): TODO: Are image control statements correct?
-// I think expressions from the sync-stat-list may need to be added.
-unsigned int SgSyncAllStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgSyncAllStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgSyncAllStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgSyncImagesStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgSyncImagesStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgSyncImagesStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgSyncMemoryStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgSyncMemoryStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgSyncMemoryStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgSyncTeamStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgSyncTeamStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgSyncTeamStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgFormTeamStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgFormTeamStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgFormTeamStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgLockStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgLockStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgLockStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgUnlockStatement::cfgIndexForEnd() const { return 0; }
-std::vector<CFGEdge> SgUnlockStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-std::vector<CFGEdge> SgUnlockStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-static const unsigned int numberOfFortranIOCommonEdges = 5;
-
-static unsigned int findExactFortranIOChildIndex(
-    SgIOStatement *statement, SgNode *child,
-    std::initializer_list<SgExpression *> statement_specific_children) {
-  ASSERT_not_null(statement);
-  ASSERT_not_null(child);
-
-  unsigned int index = 0;
-  for (SgExpression *candidate : statement_specific_children) {
-    if (candidate == child)
-      return index;
-    ++index;
-  }
-
-  for (SgExpression *candidate : std::initializer_list<SgExpression *>{
-           statement->get_io_stmt_list(), statement->get_unit(),
-           statement->get_iostat(), statement->get_err(),
-           statement->get_iomsg()}) {
-    if (candidate == child)
-      return index;
-    ++index;
-  }
-
-  fprintf(stderr,
-          "REX_CFG_INVARIANT[fortran-io-child]: statement=%p/%s child=%p/%s "
-          "is not one of the exact executable I/O operands\n",
-          static_cast<void *>(statement), statement->class_name().c_str(),
-          static_cast<void *>(child), child->class_name().c_str());
-  ROSE_ABORT();
-}
-
-unsigned int SgIOStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(this, child, {});
-}
-
-unsigned int SgPrintStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(this, child, {get_format()});
-}
-
-unsigned int SgReadStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(
-      this, child,
-      {get_format(), get_advance(), get_asynchronous(), get_blank(),
-       get_decimal(), get_delim(), get_end(), get_eor(), get_id(), get_pad(),
-       get_pos(), get_rec(), get_round(), get_sign(), get_size()});
-}
-
-unsigned int SgWriteStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(
-      this, child,
-      {get_format(), get_advance(), get_asynchronous(), get_blank(),
-       get_decimal(), get_delim(), get_end(), get_eor(), get_id(), get_pad(),
-       get_pos(), get_rec(), get_round(), get_sign(), get_size()});
-}
-
-unsigned int SgOpenStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(
-      this, child,
-      {get_file(), get_status(), get_access(), get_form(), get_recl(),
-       get_blank(), get_position(), get_action(), get_delim(), get_pad(),
-       get_round(), get_sign(), get_asynchronous()});
-}
-
-unsigned int SgCloseStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(this, child, {get_status()});
-}
-
-unsigned int SgInquireStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(
-      this, child,
-      {get_file(),      get_access(),      get_form(),         get_recl(),
-       get_blank(),     get_exist(),       get_opened(),       get_number(),
-       get_named(),     get_name(),        get_sequential(),   get_direct(),
-       get_formatted(), get_unformatted(), get_nextrec(),      get_position(),
-       get_action(),    get_read(),        get_write(),        get_readwrite(),
-       get_delim(),     get_pad(),         get_asynchronous(), get_decimal(),
-       get_stream(),    get_size(),        get_pending()});
-}
-
-unsigned int SgWaitStatement::cfgFindChildIndex(SgNode *child) {
-  return findExactFortranIOChildIndex(this, child,
-                                      {get_end(), get_eor(), get_id()});
-}
-
-static bool handleFortranIOCommonOutEdges(SgIOStatement *me, unsigned int idx,
-                                          unsigned int numChildren,
-                                          vector<CFGEdge> &result) {
-  switch (idx - numChildren) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(me, idx, me->get_io_stmt_list(),
-                                         result);
-    return true;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(me, idx, me->get_unit(), result);
-    return true;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(me, idx, me->get_iostat(), result);
-    return true;
-  case 3:
-    addOutEdgeOrBypassForExpressionChild(me, idx, me->get_err(), result);
-    return true;
-  case 4:
-    addOutEdgeOrBypassForExpressionChild(me, idx, me->get_iomsg(), result);
-    return true;
-  default:
-    return false;
-  }
-}
-
-static bool handleFortranIOCommonInEdges(SgIOStatement *me, unsigned int idx,
-                                         unsigned int numChildren,
-                                         vector<CFGEdge> &result) {
-  switch (idx - numChildren) {
-  case 1:
-    addInEdgeOrBypassForExpressionChild(me, idx, me->get_io_stmt_list(),
-                                        result);
-    return true;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(me, idx, me->get_unit(), result);
-    return true;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(me, idx, me->get_iostat(), result);
-    return true;
-  case 4:
-    addInEdgeOrBypassForExpressionChild(me, idx, me->get_err(), result);
-    return true;
-  case 5:
-    addInEdgeOrBypassForExpressionChild(me, idx, me->get_iomsg(), result);
-    return true;
-  default:
-    return false;
-  }
-}
-
-unsigned int SgPrintStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 1;
-}
-
-std::vector<CFGEdge> SgPrintStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 1, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  case numberOfFortranIOCommonEdges + 1: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgPrintStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgPrintStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 1, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgPrintStatement");
-  }
-  return result;
-}
-
-unsigned int SgReadStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 15;
-}
-
-std::vector<CFGEdge> SgReadStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 15, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_advance(),
-                                         result);
-    break;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                         result);
-    break;
-  case 3:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 4:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(),
-                                         result);
-    break;
-  case 5:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 6:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 7:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 8:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  case 9:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 10:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pos(), result);
-    break;
-  case 11:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_rec(), result);
-    break;
-  case 12:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 13:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 14:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  case numberOfFortranIOCommonEdges + 15: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgReadStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgReadStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 15, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_advance(), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                        result);
-    break;
-  case 4:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 5:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(), result);
-    break;
-  case 6:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 7:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 8:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 9:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  case 10:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 11:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pos(), result);
-    break;
-  case 12:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_rec(), result);
-    break;
-  case 13:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 14:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 15:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgReadStatement");
-  }
-  return result;
-}
-
-unsigned int SgWriteStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 15;
-}
-
-std::vector<CFGEdge> SgWriteStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 15, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_advance(),
-                                         result);
-    break;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                         result);
-    break;
-  case 3:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 4:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(),
-                                         result);
-    break;
-  case 5:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 6:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 7:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 8:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  case 9:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 10:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pos(), result);
-    break;
-  case 11:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_rec(), result);
-    break;
-  case 12:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 13:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 14:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  case numberOfFortranIOCommonEdges + 15: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgWriteStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgWriteStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 15, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_format(), result);
-    break;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_advance(), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                        result);
-    break;
-  case 4:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 5:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(), result);
-    break;
-  case 6:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 7:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 8:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 9:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  case 10:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 11:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pos(), result);
-    break;
-  case 12:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_rec(), result);
-    break;
-  case 13:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 14:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 15:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgWriteStatement");
-  }
-  return result;
-}
-
-unsigned int SgOpenStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 13;
-}
-
-std::vector<CFGEdge> SgOpenStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 13, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_file(), result);
-    break;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_status(), result);
-    break;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_access(), result);
-    break;
-  case 3:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_form(), result);
-    break;
-  case 4:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_recl(), result);
-    break;
-  case 5:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 6:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_position(),
-                                         result);
-    break;
-  case 7:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_action(), result);
-    break;
-  case 8:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 9:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 10:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 11:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 12:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                         result);
-    break;
-  case numberOfFortranIOCommonEdges + 13: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgOpenStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgOpenStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 13, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_file(), result);
-    break;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_status(), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_access(), result);
-    break;
-  case 4:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_form(), result);
-    break;
-  case 5:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_recl(), result);
-    break;
-  case 6:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 7:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_position(),
-                                        result);
-    break;
-  case 8:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_action(), result);
-    break;
-  case 9:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 10:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 11:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_round(), result);
-    break;
-  case 12:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_sign(), result);
-    break;
-  case 13:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                        result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgOpenStatement");
-  }
-  return result;
-}
-
-unsigned int SgCloseStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 1;
-}
-
-std::vector<CFGEdge> SgCloseStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 1, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_status(), result);
-    break;
-  case numberOfFortranIOCommonEdges + 1: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgCloseStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgCloseStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 1, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_status(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgCloseStatement");
-  }
-  return result;
-}
-
-unsigned int SgInquireStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 27;
-}
-
-std::vector<CFGEdge> SgInquireStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 27, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_file(), result);
-    break;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_access(), result);
-    break;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_form(), result);
-    break;
-  case 3:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_recl(), result);
-    break;
-  case 4:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 5:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_exist(), result);
-    break;
-  case 6:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_opened(), result);
-    break;
-  case 7:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_number(), result);
-    break;
-  case 8:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_named(), result);
-    break;
-  case 9:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_name(), result);
-    break;
-  case 10:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_sequential(),
-                                         result);
-    break;
-  case 11:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_direct(), result);
-    break;
-  case 12:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_formatted(),
-                                         result);
-    break;
-  case 13:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_unformatted(),
-                                         result);
-    break;
-  case 14:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_nextrec(),
-                                         result);
-    break;
-  case 15:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_position(),
-                                         result);
-    break;
-  case 16:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_action(), result);
-    break;
-  case 17:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_read(), result);
-    break;
-  case 18:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_write(), result);
-    break;
-  case 19:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_readwrite(),
-                                         result);
-    break;
-  case 20:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 21:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 22:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                         result);
-    break;
-  case 23:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(),
-                                         result);
-    break;
-  case 24:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_stream(), result);
-    break;
-  case 25:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  case 26:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_pending(),
-                                         result);
-    break;
-  case numberOfFortranIOCommonEdges + 27: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgInquireStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgInquireStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 27, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_file(), result);
-    break;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_access(), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_form(), result);
-    break;
-  case 4:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_recl(), result);
-    break;
-  case 5:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_blank(), result);
-    break;
-  case 6:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_exist(), result);
-    break;
-  case 7:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_opened(), result);
-    break;
-  case 8:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_number(), result);
-    break;
-  case 9:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_named(), result);
-    break;
-  case 10:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_name(), result);
-    break;
-  case 11:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_sequential(),
-                                        result);
-    break;
-  case 12:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_direct(), result);
-    break;
-  case 13:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_formatted(),
-                                        result);
-    break;
-  case 14:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_unformatted(),
-                                        result);
-    break;
-  case 15:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_nextrec(), result);
-    break;
-  case 16:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_position(),
-                                        result);
-    break;
-  case 17:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_action(), result);
-    break;
-  case 18:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_read(), result);
-    break;
-  case 19:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_write(), result);
-    break;
-  case 20:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_readwrite(),
-                                        result);
-    break;
-  case 21:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_delim(), result);
-    break;
-  case 22:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pad(), result);
-    break;
-  case 23:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_asynchronous(),
-                                        result);
-    break;
-  case 24:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_decimal(), result);
-    break;
-  case 25:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_stream(), result);
-    break;
-  case 26:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_size(), result);
-    break;
-  case 27:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_pending(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgInquireStatement");
-  }
-  return result;
-}
-
-unsigned int SgFlushStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 0;
-}
-
-std::vector<CFGEdge> SgFlushStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case numberOfFortranIOCommonEdges + 0: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgFlushStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgFlushStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgFlushStatement");
-  }
-  return result;
-}
-
-unsigned int SgRewindStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 0;
-}
-
-std::vector<CFGEdge> SgRewindStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case numberOfFortranIOCommonEdges + 0: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgRewindStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgRewindStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgRewindStatement");
-  }
-  return result;
-}
-
-unsigned int SgBackspaceStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 0;
-}
-
-std::vector<CFGEdge> SgBackspaceStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case numberOfFortranIOCommonEdges + 0: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgBackspaceStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgBackspaceStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgBackspaceStatement");
-  }
-  return result;
-}
-
-unsigned int SgEndfileStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 0;
-}
-
-std::vector<CFGEdge> SgEndfileStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case numberOfFortranIOCommonEdges + 0: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgEndfileStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgEndfileStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 0, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgEndfileStatement");
-  }
-  return result;
-}
-
-unsigned int SgWaitStatement::cfgIndexForEnd() const {
-  return numberOfFortranIOCommonEdges + 3;
-}
-
-std::vector<CFGEdge> SgWaitStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  if (handleFortranIOCommonOutEdges(this, idx, 3, result))
-    return result;
-  switch (idx) {
-  case 0:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 1:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 2:
-    addOutEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  case numberOfFortranIOCommonEdges + 3: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Invalid index for SgWaitStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgWaitStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  if (handleFortranIOCommonInEdges(this, idx, 3, result))
-    return result;
-  switch (idx) {
-  case 0: {
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  }
-  case 1:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_end(), result);
-    break;
-  case 2:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_eor(), result);
-    break;
-  case 3:
-    addInEdgeOrBypassForExpressionChild(this, idx, this->get_id(), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Invalid index for SgWaitStatement");
-  }
-  return result;
-}
-
-unsigned int SgFortranDo::cfgIndexForEnd() const { return 6; }
-
-bool SgFortranDo::cfgIsIndexInteresting(unsigned int idx) const {
-  return idx == 3 || idx == 5;
-}
-
-unsigned int SgFortranDo::cfgFindChildIndex(SgNode *n) {
-  if (n == this->get_initialization()) {
-    return 0;
-  } else if (n == this->get_increment()) {
-    return 1;
-  } else if (n == this->get_bound()) {
-    return 2;
-  } else if (n == this->get_body()) {
-    return 4;
-  } else {
-    ROSE_ASSERT(!"Bad child in for statement");
-  }
-
-  return 0;
-}
-
-unsigned int SgFortranDo::cfgFindNextChildIndex(SgNode *n) {
-  unsigned int parentIndex = this->cfgFindChildIndex(n);
-  return parentIndex + 1;
-}
-
-std::vector<CFGEdge> SgFortranDo::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(CFGNode(this, idx), this->get_initialization()->cfgForBeginning(),
-             result);
-    break;
-  case 1:
-    makeEdge(CFGNode(this, idx), this->get_increment()->cfgForBeginning(),
-             result);
-    break;
-  case 2:
-    makeEdge(CFGNode(this, idx), this->get_bound()->cfgForBeginning(), result);
-    break;
-  case 3:
-    makeEdge(CFGNode(this, idx), CFGNode(this, 4), result);
-    makeEdge(CFGNode(this, idx), CFGNode(this, 6), result);
-    break;
-  case 4:
-    makeEdge(CFGNode(this, idx), this->get_body()->cfgForBeginning(), result);
-    break;
-  case 5:
-    makeEdge(CFGNode(this, idx), CFGNode(this, 3), result);
-    break;
-  case 6:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgFortranDo");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgFortranDo::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    makeEdge(this->get_initialization()->cfgForEnd(), CFGNode(this, idx),
-             result);
-    break;
-  case 2:
-    makeEdge(this->get_increment()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 3:
-    makeEdge(this->get_bound()->cfgForEnd(), CFGNode(this, idx), result);
-    makeEdge(CFGNode(this, 5), CFGNode(this, idx), result);
-    break;
-  case 4:
-    makeEdge(CFGNode(this, 3), CFGNode(this, idx), result);
-    break;
-  case 5: {
-    makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
-    vector<SgContinueStmt *> continueStmts = SageInterface::findContinueStmts(
-        this->get_body(), this->get_string_label());
-    for (unsigned int i = 0; i < continueStmts.size(); ++i) {
-      makeEdge(CFGNode(continueStmts[i], 0), CFGNode(this, idx), result);
-    }
-    break;
-  }
-  case 6: {
-    makeEdge(CFGNode(this, 3), CFGNode(this, idx), result);
-    vector<SgBreakStmt *> breakStmts = SageInterface::findBreakStmts(
-        this->get_body(), this->get_string_label());
-    for (unsigned int i = 0; i < breakStmts.size(); ++i) {
-      makeEdge(CFGNode(breakStmts[i], 0), CFGNode(this, idx), result);
-    }
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Bad index for SgFortranDo");
-  }
-  return result;
-}
-
-unsigned int SgInterfaceStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgInterfaceStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgInterfaceStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgImplicitStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgImplicitStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgImplicitStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgWhereStatement::cfgIndexForEnd() const { return 3; }
-
-std::vector<CFGEdge> SgWhereStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    if (this->get_condition()) {
-      makeEdge(CFGNode(this, idx), this->get_condition()->cfgForBeginning(),
-               result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx), CFGNode(this, idx + 1), result);
-      break;
-    }
-  case 1:
-    makeEdge(CFGNode(this, idx), this->get_body()->cfgForBeginning(), result);
-    break;
-  case 2:
-    if (this->get_elsewhere()) {
-      makeEdge(CFGNode(this, idx), this->get_elsewhere()->cfgForBeginning(),
-               result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx), CFGNode(this, idx + 1), result);
-      break;
-    }
-  case 3:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgWhereStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgWhereStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    if (this->get_condition()) {
-      makeEdge(this->get_condition()->cfgForEnd(), CFGNode(this, idx), result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx - 1), CFGNode(this, idx), result);
-      break;
-    }
-  case 2:
-    makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 3:
-    if (this->get_elsewhere()) {
-      makeEdge(this->get_elsewhere()->cfgForEnd(), CFGNode(this, idx), result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx - 1), CFGNode(this, idx), result);
-      break;
-    }
-  default:
-    ROSE_ASSERT(!"Bad index for SgWhereStatement");
-  }
-  return result;
-}
-
-unsigned int SgElseWhereStatement::cfgIndexForEnd() const { return 3; }
-
-std::vector<CFGEdge> SgElseWhereStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    if (this->get_condition()) {
-      makeEdge(CFGNode(this, idx), this->get_condition()->cfgForBeginning(),
-               result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx), CFGNode(this, idx + 1), result);
-      break;
-    }
-  case 1:
-    makeEdge(CFGNode(this, idx), this->get_body()->cfgForBeginning(), result);
-    break;
-  case 2:
-    if (this->get_elsewhere()) {
-      makeEdge(CFGNode(this, idx), this->get_elsewhere()->cfgForBeginning(),
-               result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx), CFGNode(this, idx + 1), result);
-      break;
-    }
-  case 3:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgElseWhereStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgElseWhereStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    if (this->get_condition()) {
-      makeEdge(this->get_condition()->cfgForEnd(), CFGNode(this, idx), result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx - 1), CFGNode(this, idx), result);
-      break;
-    }
-  case 2:
-    makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 3:
-    if (this->get_elsewhere()) {
-      makeEdge(this->get_elsewhere()->cfgForEnd(), CFGNode(this, idx), result);
-      break;
-    } else {
-      makeEdge(CFGNode(this, idx - 1), CFGNode(this, idx), result);
-      break;
-    }
-  default:
-    ROSE_ASSERT(!"Bad index for SgElseWhereStatement");
-  }
-  return result;
-}
-
-unsigned int SgEquivalenceStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgEquivalenceStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgEquivalenceStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgAttributeSpecificationStatement::cfgIndexForEnd() const {
-  return 0;
-}
-
-std::vector<CFGEdge>
-SgAttributeSpecificationStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge>
-SgAttributeSpecificationStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-// Index 1 dispatches to the three label targets.  Control never falls through
-// an arithmetic IF, so its end (like a goto's) is a distinct, unreachable node
-// that the enclosing block's sequential in-edge can name consistently.
-unsigned int SgArithmeticIfStatement::cfgIndexForEnd() const { return 2; }
-
-std::vector<CFGEdge> SgArithmeticIfStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(CFGNode(this, idx), this->get_conditional()->cfgForBeginning(),
-             result);
-    break;
-  case 1: {
-    makeEdge(CFGNode(this, idx),
-             getCFGTargetOfFortranLabelRef(this->get_less_label()), result);
-    makeEdge(CFGNode(this, idx),
-             getCFGTargetOfFortranLabelRef(this->get_equal_label()), result);
-    makeEdge(CFGNode(this, idx),
-             getCFGTargetOfFortranLabelRef(this->get_greater_label()), result);
-    break;
-  }
-  case 2:
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgArithmeticIfStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgArithmeticIfStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    makeEdge(this->get_conditional()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 2:
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgArithmeticIfStatement");
-  }
-  return result;
-}
-
-unsigned int SgComputedGotoStatement::cfgIndexForEnd() const { return 2; }
-
-bool SgComputedGotoStatement::cfgIsIndexInteresting(unsigned int idx) const {
-  return idx == 1;
-}
-
-// Someone got the order of the fields of SgComputedGotoStatement backwards so
-// the switch condition is not the first field (like it is in
-// SgSwitchStatement), so we need to change the order for CFG purposes
-unsigned int SgComputedGotoStatement::cfgFindChildIndex(SgNode *n) {
-  if (n == this->get_label_index()) {
-    return 0;
-  } else if (n == this->get_labelList()) {
-    ROSE_ASSERT(
-        !"Should not be doing SgComputedGotoStatement::cfgFindChildIndex() on "
-         "the label list");
-    return 1;
-  } else {
-    ROSE_ASSERT(!"Bad child in SgComputedGotoStatement::cfgFindChildIndex()");
-    return 0;
-  }
-}
-
-std::vector<CFGEdge> SgComputedGotoStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(CFGNode(this, idx), this->get_label_index()->cfgForBeginning(),
-             result);
-    break;
-  case 1: {
-    SgExprListExp *labels = this->get_labelList();
-    const vector<SgExpression *> &cases = labels->get_expressions();
-    for (unsigned int i = 0; i < cases.size(); ++i) {
-      SgLabelRefExp *lRef = isSgLabelRefExp(cases[i]);
-      makeEdge(CFGNode(this, idx), getCFGTargetOfFortranLabelRef(lRef), result);
-    }
-    makeEdge(CFGNode(this, idx), CFGNode(this, 2), result); // For default
-    break;
-  }
-  case 2:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgComputedGotoStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgComputedGotoStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    makeEdge(this->get_label_index()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 2: {
-    makeEdge(CFGNode(this, 1), CFGNode(this, idx), result); // For default
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Bad index for SgComputedGotoStatement");
-  }
-  return result;
-}
-
-unsigned int SgNamelistStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgNamelistStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgNamelistStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
 unsigned int SgImportStatement::cfgIndexForEnd() const { return 0; }
 
 std::vector<CFGEdge> SgImportStatement::cfgOutEdges(unsigned int idx) {
@@ -4257,68 +2326,6 @@ std::vector<CFGEdge> SgImportStatement::cfgOutEdges(unsigned int idx) {
 std::vector<CFGEdge> SgImportStatement::cfgInEdges(unsigned int idx) {
   ASSERT_require(idx == 0);
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgAssociateStatement::cfgIndexForEnd() const { return 2; }
-
-std::vector<CFGEdge> SgAssociateStatement::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0: /* ROSE_ASSERT (!"No longer support, having
-             SgDeclarationStatementPtrList instead");*/
-    break;
-    // makeEdge(CFGNode(this, idx),
-    // this->get_variable_declaration()->cfgForBeginning(), result); break;
-  case 1:
-    makeEdge(CFGNode(this, idx), this->get_body()->cfgForBeginning(), result);
-    break;
-  case 2: {
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  }
-  default:
-    ROSE_ASSERT(!"Bad index for SgAssociateStatement");
-  }
-  return result;
-}
-
-std::vector<CFGEdge> SgAssociateStatement::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1: /* ROSE_ASSERT (!"No longer support, having
-             SgDeclarationStatementPtrList instead"); */
-    break;
-    // makeEdge(this->get_variable_declaration()->cfgForEnd(), CFGNode(this,
-    // idx), result); break;
-  case 2:
-    makeEdge(this->get_body()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgAssociateStatement");
-  }
-  return result;
-}
-
-unsigned int SgFormatStatement::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgFormatStatement::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgFormatStatement::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
   return result;
 }
@@ -5878,22 +3885,6 @@ std::vector<CFGEdge> SgThisExp::cfgInEdges(unsigned int idx) {
 
 unsigned int SgInitializer::cfgIndexForEnd() const { return 1; }
 
-unsigned int SgFortranDataInitializer::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgFortranDataInitializer::cfgOutEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgFortranDataInitializer::cfgInEdges(unsigned int idx) {
-  ASSERT_require(idx == 0);
-  std::vector<CFGEdge> result;
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
 std::vector<CFGEdge> SgAggregateInitializer::cfgOutEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
   switch (idx) {
@@ -6226,123 +4217,6 @@ std::vector<CFGEdge> SgSubscriptExpression::cfgInEdges(unsigned int idx) {
   return result;
 }
 
-unsigned int SgAsteriskShapeExp::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgAsteriskShapeExp::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  ASSERT_require(idx == 0);
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgAsteriskShapeExp::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  ASSERT_require(idx == 0);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgAssumedRankExp::cfgIndexForEnd() const { return 0; }
-
-std::vector<CFGEdge> SgAssumedRankExp::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  ASSERT_require(idx == 0);
-  makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-  return result;
-}
-
-std::vector<CFGEdge> SgAssumedRankExp::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  ASSERT_require(idx == 0);
-  makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-  return result;
-}
-
-unsigned int SgImpliedDo::cfgIndexForEnd() const { return 3; }
-
-std::vector<CFGEdge> SgImpliedDo::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(CFGNode(this, idx),
-             this->get_do_var_initialization()->cfgForBeginning(), result);
-    break;
-  case 1:
-    makeEdge(CFGNode(this, idx), this->get_last_val()->cfgForBeginning(),
-             result);
-    break;
-  case 2:
-    makeEdge(CFGNode(this, idx), this->get_increment()->cfgForBeginning(),
-             result);
-    break;
-  case 3:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgImpliedDo");
-  }
-
-  return result;
-}
-
-std::vector<CFGEdge> SgImpliedDo::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    makeEdge(this->get_do_var_initialization()->cfgForEnd(), CFGNode(this, idx),
-             result);
-    break;
-  case 2:
-    makeEdge(this->get_last_val()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  case 3:
-    makeEdge(this->get_increment()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgImpliedDo");
-  }
-
-  return result;
-}
-
-unsigned int SgActualArgumentExpression::cfgIndexForEnd() const { return 1; }
-
-std::vector<CFGEdge> SgActualArgumentExpression::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(CFGNode(this, idx), this->get_expression()->cfgForBeginning(),
-             result);
-    break;
-  case 1:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgActualArgumentExpression");
-  }
-
-  return result;
-}
-
-std::vector<CFGEdge> SgActualArgumentExpression::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    makeEdge(this->get_expression()->cfgForEnd(), CFGNode(this, idx), result);
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgActualArgumentExpression");
-  }
-
-  return result;
-}
-
 std::vector<CFGEdge> SgDesignatedInitializer::cfgOutEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
   switch (idx) {
@@ -6482,7 +4356,6 @@ std::vector<CFGEdge> SgOmpBodyStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgOmpBodyStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -6564,7 +4437,6 @@ std::vector<CFGEdge> SgOmpClauseBodyStatement::cfgOutEdges(unsigned int idx) {
 
 std::vector<CFGEdge> SgOmpClauseBodyStatement::cfgInEdges(unsigned int idx) {
   std::vector<CFGEdge> result;
-  addIncomingFortranGotos(this, idx, result);
   switch (idx) {
   case 0:
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
@@ -6582,19 +4454,6 @@ std::vector<CFGEdge> SgOmpClauseBodyStatement::cfgInEdges(unsigned int idx) {
 }
 
 bool SgStatement::isChildUsedAsLValue(const SgExpression * /*child*/) const {
-  return false;
-}
-
-bool SgExpression::isDefinable() const { return false; }
-
-bool SgExpression::isUsedAsDefinable() const {
-  if (isDefinable()) {
-    if (SgAssignOp *expr = isSgAssignOp(get_parent())) {
-      if (expr == expr->get_lhs_operand()) {
-        return true;
-      }
-    }
-  }
   return false;
 }
 
@@ -6894,30 +4753,12 @@ bool SgMemberFunctionRefExp::isChildUsedAsLValue(const SgExpression *) const {
   return false;
 }
 
-/*! std:2.5 par:5 */
-bool SgVarRefExp::isDefinable() const {
-  // if not constant
-  if (SageInterface::isConstType(get_type()))
-    return false;
-  // if it is protected, it is not definable
-  return true;
-}
-
 /*! std:5.1 par:7,8 */
 bool SgVarRefExp::isLValue() const { return true; }
 
 bool SgVarRefExp::isChildUsedAsLValue(const SgExpression *) const {
   ROSE_ASSERT(!"Bad child in isChildUsedAsLValue on SgVarRefExp");
   return false;
-}
-
-/*! std:2.5 par:5 */
-bool SgCompoundLiteralExp::isDefinable() const {
-  // if not constant
-  if (SageInterface::isConstType(get_type()))
-    return false;
-  // if it is protected, it is not definable
-  return true;
 }
 
 /*! std:5.1 par:7,8 */
@@ -7010,8 +4851,6 @@ bool SgCompoundAssignOp::isChildUsedAsLValue(const SgExpression *child) const {
     return false;
   }
 }
-
-bool SgPointerAssignOp::isDefinable() const { return true; }
 
 /*! std:5.17 par:1 */
 bool SgCommaOpExp::isLValue() const { return get_rhs_operand()->isLValue(); }

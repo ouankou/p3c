@@ -1,2 +1,0 @@
-!$omp target defaultmap(default)
-!$omp end target

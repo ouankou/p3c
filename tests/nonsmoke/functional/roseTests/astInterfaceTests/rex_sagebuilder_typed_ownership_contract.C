@@ -212,18 +212,11 @@ void assertCompleteInitializedNameDefaults() {
   ROSE_ASSERT(name != nullptr);
   ROSE_ASSERT(name->get_initializer() == initializer);
   ROSE_ASSERT(initializer->get_parent() == name);
-  ROSE_ASSERT(name->get_fortran_source_type() == nullptr);
-  ROSE_ASSERT(name->get_cray_pointer_pointee() == nullptr);
   ROSE_ASSERT(!name->get_is_predefined_identifier());
   ROSE_ASSERT(name->get_generated_variable_role() ==
               SgInitializedName::e_generated_variable_none);
   ROSE_ASSERT(name->get_enum_constant_source_ownership() ==
               SgInitializedName::e_enum_constant_source_unclassified);
-  ROSE_ASSERT(name->get_fortran_type_spec() ==
-              SgInitializedName::e_fortran_type_spec_default);
-  ROSE_ASSERT(name->get_fortran_procedure_interface() == nullptr);
-  ROSE_ASSERT(name->get_fortran_separate_shape_declaration() == nullptr);
-  ROSE_ASSERT(name->get_fortran_separate_pointer_declaration() == nullptr);
   ROSE_ASSERT(!name->get_source_type_qualification_present());
   ROSE_ASSERT(!name->get_source_type_global_qualification());
   ROSE_ASSERT(name->get_source_type_qualification_tokens().empty());
@@ -312,27 +305,6 @@ void assertNullSourceProvenance(SgLocatedNode *node) {
   ROSE_ASSERT(node->get_file_info() == nullptr);
   ROSE_ASSERT(node->get_startOfConstruct() == nullptr);
   ROSE_ASSERT(node->get_endOfConstruct() == nullptr);
-}
-
-void installExactPhysicalSourceProvenance(SgLocatedNode *node, int line) {
-  ROSE_ASSERT(node != nullptr);
-  ROSE_ASSERT(line > 0);
-  assertNullSourceProvenance(node);
-  Sg_File_Info *start = new Sg_File_Info(kSourceFilename, line, 1);
-  Sg_File_Info *end = new Sg_File_Info(kSourceFilename, line, 20);
-  ROSE_ASSERT(start != nullptr);
-  ROSE_ASSERT(end != nullptr);
-  node->set_startOfConstruct(start);
-  node->set_endOfConstruct(end);
-  start->set_parent(node);
-  end->set_parent(node);
-  if (isSgStatement(node) != nullptr) {
-    start->setOutputInCodeGeneration();
-    end->setOutputInCodeGeneration();
-  }
-  ROSE_ASSERT(node->get_file_info() == start);
-  ROSE_ASSERT(start->get_physical_file_id() >= 0);
-  ROSE_ASSERT(end->get_physical_file_id() == start->get_physical_file_id());
 }
 
 void assertDetachedTransformationProvenance(SgLocatedNode *node) {
@@ -432,8 +404,7 @@ int main(int argc, char **argv) {
   if (mode == "--reject-owned-pragma-payload") {
     auto *scope = SageBuilder::buildBasicBlock();
     auto *owner = SageBuilder::buildPragmaDeclaration("rex", scope);
-    new SgPragmaDeclaration(owner->get_pragma(),
-                            SgPragmaDeclaration::e_fortran_directive_none);
+    new SgPragmaDeclaration(owner->get_pragma());
     return 1;
   }
   if (mode == "--reject-partial-pragma-source") {
@@ -441,8 +412,7 @@ int main(int argc, char **argv) {
     auto *start = new Sg_File_Info("rex_pragma_source.cpp", 1, 1);
     pragma->set_startOfConstruct(start);
     start->set_parent(pragma);
-    new SgPragmaDeclaration(pragma,
-                            SgPragmaDeclaration::e_fortran_directive_none);
+    new SgPragmaDeclaration(pragma);
     return 1;
   }
   if (mode == "--reject-owned-simple-requirement" ||
@@ -836,68 +806,6 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  auto buildPendingCanonicalProcedure = [&]() {
-    SgFunctionParameterList *parameters =
-        SageBuilder::buildFunctionParameterList_nfi();
-    SgInitializedName *argument = SageBuilder::buildInitializedName_nfi(
-        "argument", SageBuilder::buildIntType(), nullptr);
-    SageInterface::appendArg(parameters, argument);
-    return SageBuilder::buildNondefiningProcedureHeaderStatement(
-        SageBuilder::function_declaration_ownership::
-            semanticAuxiliaryPendingExactSource(),
-        SgName("rex_pending_exact_canonical"), SageBuilder::buildVoidType(),
-        parameters, SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::
-            e_fortran_procedure_source_form_semantic_only,
-        global);
-  };
-  if (mode == "--check-pending-exact-semantic-function-source-boundary") {
-    const SageBuilder::SourcePositionClassification savedMode =
-        SageBuilder::getSourcePositionClassificationMode();
-    SageBuilder::setSourcePositionClassificationMode(
-        SageBuilder::e_sourcePositionFrontendConstruction);
-    SgProcedureHeaderStatement *canonical = buildPendingCanonicalProcedure();
-    SageBuilder::setSourcePositionClassificationMode(savedMode);
-    ROSE_ASSERT(canonical != nullptr);
-    ROSE_ASSERT(canonical->get_parent() ==
-                global->get_auxiliary_declarations());
-    assertNullSourceProvenance(canonical);
-    SgFunctionParameterList *parameters = canonical->get_parameterList();
-    ROSE_ASSERT(parameters != nullptr);
-    ROSE_ASSERT(parameters->get_parent() == canonical);
-    ROSE_ASSERT(parameters->get_args().size() == 1);
-    assertNullSourceProvenance(parameters);
-    assertNullSourceProvenance(parameters->get_args().front());
-    return 0;
-  }
-  if (mode == "--reject-pending-exact-semantic-function-outside-frontend") {
-    buildPendingCanonicalProcedure();
-    return 1;
-  }
-
-  if (mode == "--reject-pending-exact-source-without-provenance") {
-    SgModuleStatement *module = SageBuilder::buildModuleStatement(
-        SageBuilder::declaration_ownership::sourceLexicalPendingExactSource(),
-        "rex_missing_pending_exact_source", global);
-    ROSE_ASSERT(module != nullptr);
-    ROSE_ASSERT(module->get_parent() == nullptr);
-    SageBuilder::publishExactSourceLexicalDeclaration(module, global);
-    return 1;
-  }
-  if (mode == "--reject-duplicate-pending-exact-source-publication") {
-    SgModuleStatement *module = SageBuilder::buildModuleStatement(
-        SageBuilder::declaration_ownership::sourceLexicalPendingExactSource(),
-        "rex_duplicate_pending_exact_source", global);
-    ROSE_ASSERT(module != nullptr);
-    SgClassDefinition *definition = module->get_definition();
-    ROSE_ASSERT(definition != nullptr);
-    installExactPhysicalSourceProvenance(module, 40);
-    installExactPhysicalSourceProvenance(definition, 40);
-    SageBuilder::publishExactSourceLexicalDeclaration(module, global);
-    SageBuilder::publishExactSourceLexicalDeclaration(module, global);
-    return 1;
-  }
-
   if (mode == "--check-direct-nfi-source-provenance") {
     SgSubscriptExpression *subscript =
         SageBuilder::buildSubscriptExpression_nfi(
@@ -967,26 +875,6 @@ int main(int argc, char **argv) {
     ROSE_ASSERT(namedParameters->get_args().size() == 1);
     assertExactSemanticProvenance(namedParameters);
     assertExactSemanticProvenance(namedParameters->get_args().front());
-
-    SgModuleStatement *module = SageBuilder::buildModuleStatement(
-        SageBuilder::declaration_ownership::sourceLexicalPendingExactSource(),
-        "rex_pending_exact_module", global);
-    ROSE_ASSERT(module != nullptr);
-    ROSE_ASSERT(module->get_parent() == nullptr);
-    ROSE_ASSERT(module->get_scope() == global);
-    assertNullSourceProvenance(module);
-    SgClassDefinition *moduleDefinition = module->get_definition();
-    ROSE_ASSERT(moduleDefinition != nullptr);
-    ROSE_ASSERT(moduleDefinition->get_parent() == module);
-    assertNullSourceProvenance(moduleDefinition);
-    ROSE_ASSERT(std::count(global->get_declarations().begin(),
-                           global->get_declarations().end(), module) == 0);
-    installExactPhysicalSourceProvenance(module, 30);
-    installExactPhysicalSourceProvenance(moduleDefinition, 30);
-    SageBuilder::publishExactSourceLexicalDeclaration(module, global);
-    ROSE_ASSERT(module->get_parent() == global);
-    ROSE_ASSERT(std::count(global->get_declarations().begin(),
-                           global->get_declarations().end(), module) == 1);
     return 0;
   }
 
@@ -1156,66 +1044,6 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  auto buildProcedureParameters = [](const char *name, SgType *type) {
-    SgFunctionParameterList *parameters =
-        SageBuilder::buildFunctionParameterList_nfi();
-    if (name != nullptr) {
-      SageInterface::appendArg(
-          parameters,
-          SageBuilder::buildInitializedName_nfi(SgName(name), type, nullptr));
-    }
-    return parameters;
-  };
-  auto buildCanonicalProcedure = [&](const char *name,
-                                     SgFunctionParameterList *parameters) {
-    return SageBuilder::buildNondefiningProcedureHeaderStatement(
-        SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-        SgName(name), SageBuilder::buildVoidType(), parameters,
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::
-            e_fortran_procedure_source_form_semantic_only,
-        global);
-  };
-
-  if (mode == "--reject-procedure-parameter-arity") {
-    SgProcedureHeaderStatement *canonical = buildCanonicalProcedure(
-        "rex_parameter_arity", buildProcedureParameters(nullptr, nullptr));
-    SageBuilder::buildProcedureHeaderStatement(
-        SageBuilder::function_declaration_ownership::sourceLexical(),
-        "rex_parameter_arity", SageBuilder::buildVoidType(),
-        buildProcedureParameters("argument", SageBuilder::buildIntType()),
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-        global, canonical);
-    return 1;
-  }
-  if (mode == "--reject-procedure-parameter-name") {
-    SageBuilder::buildProcedureHeaderStatement(
-        SageBuilder::function_declaration_ownership::sourceLexical(),
-        SgName("rex_parameter_name"), SageBuilder::buildVoidType(),
-        buildProcedureParameters("source_name", SageBuilder::buildIntType()),
-        buildProcedureParameters("canonical_name", SageBuilder::buildIntType()),
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-        global);
-    return 1;
-  }
-  if (mode == "--reject-exact-procedure-parameter-type") {
-    SgProcedureHeaderStatement *canonical = buildCanonicalProcedure(
-        "rex_parameter_type",
-        buildProcedureParameters("argument", SageBuilder::buildFloatType()));
-    SgFunctionDefinition *exactDefinition =
-        new SgFunctionDefinition(SageBuilder::buildBasicBlock_nfi());
-    SageBuilder::buildProcedureHeaderStatementFromExactDefinition(
-        SageBuilder::function_declaration_ownership::sourceLexical(),
-        exactDefinition, "rex_parameter_type", SageBuilder::buildVoidType(),
-        buildProcedureParameters("argument", SageBuilder::buildIntType()),
-        SgProcedureHeaderStatement::e_subroutine_subprogram_kind,
-        SgProcedureHeaderStatement::e_fortran_procedure_source_form_header,
-        global, canonical);
-    return 1;
-  }
-
   if (mode == "--reject-auxiliary-output-role") {
     SageBuilder::buildNondefiningFunctionDeclaration(
         SageBuilder::function_declaration_ownership::semanticAuxiliary(),
@@ -1307,9 +1135,6 @@ int main(int argc, char **argv) {
   }
 
   {
-    ROSE_ASSERT(!global->isCaseInsensitive());
-    const bool savedCase = SageBuilder::symbol_table_case_insensitive_semantics;
-    SageBuilder::symbol_table_case_insensitive_semantics = true;
     auto *parameters = SageBuilder::buildFunctionParameterList(
         SageBuilder::buildInitializedName("Case_Value",
                                           SageBuilder::buildIntType()));
@@ -1321,7 +1146,6 @@ int main(int argc, char **argv) {
         SageBuilder::function_declaration_ownership::sourceLexicalIn(global),
         "rex_owner_case_function", SageBuilder::buildVoidType(), parameters,
         global, false, canonical, nullptr, false);
-    SageBuilder::symbol_table_case_insensitive_semantics = savedCase;
     auto *definition = function->get_definition();
     ROSE_ASSERT(definition->lookup_variable_symbol("Case_Value") != nullptr);
     ROSE_ASSERT(definition->lookup_variable_symbol("case_value") == nullptr);
@@ -1376,34 +1200,6 @@ int main(int argc, char **argv) {
   ROSE_ASSERT(global->get_auxiliary_declaration_scopes() == nullptr);
   delete detachedScope;
 
-  if (mode == "--reject-derived-forward-lexical") {
-    SageBuilder::buildNondefiningDerivedTypeStatement(
-        SageBuilder::declaration_ownership::sourceLexical(),
-        "rex_invalid_lexical_forward", global);
-    return 1;
-  }
-  if (mode == "--reject-duplicate-derived-forward") {
-    SageBuilder::buildNondefiningDerivedTypeStatement(
-        SageBuilder::declaration_ownership::semanticAuxiliary(),
-        "rex_duplicate_derived_forward", global);
-    SageBuilder::buildNondefiningDerivedTypeStatement(
-        SageBuilder::declaration_ownership::semanticAuxiliary(),
-        "rex_duplicate_derived_forward", global);
-    return 1;
-  }
-  if (mode == "--reject-duplicate-derived-definition") {
-    SageBuilder::buildNondefiningDerivedTypeStatement(
-        SageBuilder::declaration_ownership::semanticAuxiliary(),
-        "rex_duplicate_derived_definition", global);
-    SageBuilder::buildDerivedTypeStatement(
-        SageBuilder::declaration_ownership::sourceLexical(),
-        "rex_duplicate_derived_definition", global);
-    SageBuilder::buildDerivedTypeStatement(
-        SageBuilder::declaration_ownership::sourceLexical(),
-        "rex_duplicate_derived_definition", global);
-    return 1;
-  }
-
   if (mode == "--reject-ordinary-variable-for-embedded-tag") {
     SgClassDeclaration *pending = SageBuilder::buildStructDeclaration(
         SageBuilder::declaration_ownership::embeddedDeclaratorChild(),
@@ -1444,33 +1240,6 @@ int main(int argc, char **argv) {
                          global->get_declarations().end(),
                          lexicalFunction) == 1);
   assertExactPublishedProvenance(lexicalFunction, global);
-
-  SgDerivedTypeStatement *derivedForward =
-      SageBuilder::buildNondefiningDerivedTypeStatement(
-          SageBuilder::declaration_ownership::semanticAuxiliary(),
-          "rex_typed_derived_owner", global);
-  SgDerivedTypeStatement *derivedDefinition =
-      SageBuilder::buildDerivedTypeStatement(
-          SageBuilder::declaration_ownership::sourceLexical(),
-          "rex_typed_derived_owner", global);
-  ROSE_ASSERT(derivedForward != nullptr);
-  ROSE_ASSERT(derivedDefinition != nullptr);
-  ROSE_ASSERT(derivedForward != derivedDefinition);
-  ROSE_ASSERT(derivedForward->get_parent() ==
-              global->get_auxiliary_declarations());
-  ROSE_ASSERT(derivedForward->get_firstNondefiningDeclaration() ==
-              derivedForward);
-  ROSE_ASSERT(derivedForward->get_definingDeclaration() == derivedDefinition);
-  ROSE_ASSERT(derivedDefinition->get_parent() == global);
-  ROSE_ASSERT(derivedDefinition->get_scope() == global);
-  ROSE_ASSERT(derivedDefinition->get_firstNondefiningDeclaration() ==
-              derivedForward);
-  ROSE_ASSERT(derivedDefinition->get_definingDeclaration() ==
-              derivedDefinition);
-  ROSE_ASSERT(derivedDefinition->get_type() == derivedForward->get_type());
-  ROSE_ASSERT(std::count(global->get_declarations().begin(),
-                         global->get_declarations().end(),
-                         derivedDefinition) == 1);
 
   SgClassDeclaration *host = SageBuilder::buildClassDeclaration(
       SageBuilder::declaration_ownership::sourceLexical(),

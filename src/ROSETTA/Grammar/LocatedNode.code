@@ -116,12 +116,6 @@ Sg_File_Info *generateMatchingFileInfo();
 
 HEADER_END
 
-HEADER_RENAME_PAIR_START
-
-bool isRename() const;
-
-HEADER_RENAME_PAIR_END
-
 HEADER_AUXILIARY_DECLARATION_LIST_START
 void post_construction_initialization() override;
 void validate_semantic_non_output_role() const;
@@ -789,15 +783,6 @@ Sg_File_Info *SgLocatedNode::generateMatchingFileInfo() {
 
 SOURCE_END
 
-SOURCE_RENAME_PAIR_START
-
-bool SgRenamePair::isRename() const {
-  // This a treated as a valid renaming if the names are different.
-  return (p_local_name != p_use_name);
-}
-
-SOURCE_RENAME_PAIR_END
-
 SOURCE_AUXILIARY_DECLARATION_LIST_START
 void SgAuxiliaryDeclarationList::post_construction_initialization() {
   SgLocatedNode::post_construction_initialization();
@@ -1078,91 +1063,3 @@ void validate_literal_token() const {
   ROSE_ASSERT(!p_spelling.empty());
 }
 HEADER_CXX_LITERAL_TOKEN_END
-
-HEADER_FORTRAN_IMPLICIT_RANGE_START
-enum type_spec_enum {
-  e_intrinsic = 0,
-  e_type = 1,
-  e_class = 2,
-  e_type_star = 3,
-  e_class_star = 4
-};
-char get_first_letter() const { return p_first_letter; }
-std::optional<char> get_last_letter() const { return p_last_letter; }
-SgType *get_type() const { return p_type; }
-type_spec_enum get_type_spec() const { return p_type_spec; }
-SgSymbol *get_source_derived_type_symbol() const {
-  return p_source_derived_type_symbol;
-}
-static bool is_valid_range(char first_letter, std::optional<char> last_letter,
-                           SgType *type, type_spec_enum type_spec,
-                           SgSymbol *source_derived_type_symbol);
-void validate_range() const;
-void post_construction_initialization() override;
-HEADER_FORTRAN_IMPLICIT_RANGE_END
-
-SOURCE_FORTRAN_IMPLICIT_RANGE_START
-bool SgFortranImplicitRange::is_valid_range(
-    char first_letter, std::optional<char> last_letter, SgType *type,
-    type_spec_enum type_spec, SgSymbol *source_derived_type_symbol) {
-  auto letter_index = [](char letter) {
-    if (letter >= 'a' && letter <= 'z')
-      return letter - 'a';
-    if (letter >= 'A' && letter <= 'Z')
-      return letter - 'A';
-    return -1;
-  };
-  const int first = letter_index(first_letter);
-  const int last = letter_index(last_letter.value_or(first_letter));
-  if (first < 0 || last < first || type == nullptr)
-    return false;
-  if (type_spec == e_type || type_spec == e_class) {
-    if (isSgClassType(type) == nullptr ||
-        source_derived_type_symbol == nullptr ||
-        source_derived_type_symbol->get_name().is_null())
-      return false;
-    SgSymbol *symbol = source_derived_type_symbol;
-    std::set<SgAliasSymbol *> aliases;
-    while (SgAliasSymbol *alias = isSgAliasSymbol(symbol)) {
-      if (!aliases.insert(alias).second || alias->get_alias() == nullptr)
-        return false;
-      symbol = alias->get_alias();
-    }
-    SgClassSymbol *class_symbol = isSgClassSymbol(symbol);
-    return class_symbol != nullptr &&
-           class_symbol->get_declaration() != nullptr &&
-           class_symbol->get_declaration()->get_type() == type;
-  }
-  if (source_derived_type_symbol != nullptr ||
-      !type->get_fortran_source_syntax())
-    return false;
-  switch (type_spec) {
-  case e_intrinsic:
-    if (const auto *complex = isSgTypeComplex(type)) {
-      const SgType *base = complex->get_base_type();
-      return base != nullptr && base->get_fortran_source_syntax() &&
-             (isSgTypeFloat(base) != nullptr || isSgTypeDouble(base) != nullptr);
-    }
-    return isSgTypeBool(type) != nullptr || isSgTypeChar(type) != nullptr ||
-           isSgTypeString(type) != nullptr || isSgTypeInt(type) != nullptr ||
-           isSgTypeUnsignedInt(type) != nullptr ||
-           isSgTypeFloat(type) != nullptr || isSgTypeDouble(type) != nullptr;
-  case e_type_star:
-    return isSgTypeFortranAssumed(type) != nullptr;
-  case e_class_star:
-    return isSgTypeFortranUnlimitedPolymorphic(type) != nullptr;
-  default:
-    return false;
-  }
-}
-
-void SgFortranImplicitRange::post_construction_initialization() {
-  SgLocatedNode::post_construction_initialization();
-  validate_range();
-}
-
-void SgFortranImplicitRange::validate_range() const {
-  ROSE_ASSERT(is_valid_range(p_first_letter, p_last_letter, p_type, p_type_spec,
-                             p_source_derived_type_symbol));
-}
-SOURCE_FORTRAN_IMPLICIT_RANGE_END

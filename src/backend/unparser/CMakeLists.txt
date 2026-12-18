@@ -1,14 +1,8 @@
 add_subdirectory(CxxCodeGeneration)
 add_subdirectory(languageIndependenceSupport)
 add_subdirectory(formatSupport)
-add_subdirectory(FortranCodeGeneration)
 
 add_library (unparser OBJECT
-  FortranLineWrapSupport.C
-  FortranCodeGeneration/unparseFortran_expressions.C
-  FortranCodeGeneration/unparseFortran_modfile.C
-  FortranCodeGeneration/unparseFortran_statements.C
-  FortranCodeGeneration/unparseFortran_types.C
   CxxCodeGeneration/unparseCxx_types.C
   CxxCodeGeneration/unparseCxx_expressions.C
   CxxCodeGeneration/unparseCxx_statements.C

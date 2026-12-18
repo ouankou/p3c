@@ -130,9 +130,6 @@ bool CommandlineProcessing::isSourceFilename(string name) {
   const string extension = std::filesystem::path(name).extension().string();
   const string suffix = extension.empty() ? "" : extension.substr(1);
 
-  if (CommandlineProcessing::isFortranFileNameSuffix(suffix))
-    return true;
-
   const bool builtInSource =
       std::find(std::begin(sourceSuffixes), std::end(sourceSuffixes),
                 extension) != std::end(sourceSuffixes);
@@ -181,82 +178,6 @@ bool CommandlineProcessing::isCppFileNameSuffix(const std::string &suffix) {
          find(extraCppSourceFileSuffixes.begin(),
               extraCppSourceFileSuffixes.end(),
               suffix) != extraCppSourceFileSuffixes.end();
-}
-
-bool CommandlineProcessing::isFortranFileNameSuffix(const std::string &suffix) {
-  // Returns true only if this is a valid Fortran source file name extension
-  // (suffix)
-
-  // Uppercase Fortran variants request preprocessing.
-  return suffix == "f" || suffix == "f77" || suffix == "f90" ||
-         suffix == "f95" || suffix == "f03" || suffix == "f08" ||
-         suffix == "fxx" || suffix == "caf" || suffix == "F" ||
-         suffix == "F77" || suffix == "F90" || suffix == "F95" ||
-         suffix == "F03" || suffix == "F08" || suffix == "FXX" ||
-         suffix == "CAF" || suffix == "rmod" || suffix == "mod" ||
-         suffix == "RMOD" || suffix == "MOD";
-}
-
-bool CommandlineProcessing::isFortranFileNameSuffixRequiringCPP(
-    const std::string &suffix) {
-  // Lowercase Fortran suffixes do not request preprocessing.
-
-  return suffix != "f" && suffix != "f77" && suffix != "f90" &&
-         suffix != "f95" && suffix != "f03" && suffix != "f08" &&
-         suffix != "fxx" && suffix != "caf" && suffix != "rmod" &&
-         suffix != "mod";
-}
-
-bool CommandlineProcessing::isFortran77FileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Fortran 77 source file name extension
-  // (suffix)
-
-  // DQ (12/10/2007): Fortran 77 codes are defined by a *.f suffix, not a *.F77
-  // suffix. But to make the system more robust, accept either as recognised F77
-  // Fortran source.
-  return suffix == "f" || suffix == "F" || suffix == "f77" || suffix == "F77";
-}
-
-bool CommandlineProcessing::isFortran90FileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Fortran 90 source file name extension
-  // (suffix)
-
-  return suffix == "f90" || suffix == "F90" || suffix == "rmod" ||
-         suffix == "mod" || suffix == "RMOD" || suffix == "MOD";
-}
-
-bool CommandlineProcessing::isFortran95FileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Fortran 95 source file name extension
-  // (suffix)
-
-  return suffix == "f95" || suffix == "F95";
-}
-
-bool CommandlineProcessing::isFortran2003FileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Fortran 2003 source file name
-  // extension (suffix)
-
-  return suffix == "f03" || suffix == "F03";
-}
-
-bool CommandlineProcessing::isFortran2008FileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Fortran 2008 source file name
-  // extension (suffix)
-
-  return suffix == "f08" || suffix == "F08";
-}
-
-bool CommandlineProcessing::isCoArrayFortranFileNameSuffix(
-    const std::string &suffix) {
-  // Returns true only if this is a valid Co-Array Fortran (extension of Fortran
-  // 2003) source file name extension (suffix)
-
-  return suffix == "caf" || suffix == "CAF";
 }
 
 bool CommandlineProcessing::isCudaFileNameSuffix(const std::string &suffix) {

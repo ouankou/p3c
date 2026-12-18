@@ -1,7 +1,4 @@
 // Example of code to change the types of variables in an applications: changes "float" to "double".
-// This is a prelude to a translator for Fortran to fixup literal constants to be type REAL*8 from 
-// their defaul in F77 as REAL*4.  This example will be finished once the ROSE Fortran support is 
-// available.
 
 #include "rose.h"
 

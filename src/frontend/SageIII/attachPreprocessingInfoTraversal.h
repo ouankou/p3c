@@ -9,7 +9,6 @@ class AttachPreprocessingInfoTreeTraversalInheritedAttrribute {
 public:
   bool isPartOfTemplateDeclaration = false;
   bool isPartOfTemplateInstantiationDeclaration = false;
-  bool isPartOfFunctionParameterList = false;
   bool isPartOfAuxiliaryDeclaration = false;
   bool isPartOfSemanticDeclarationScope = false;
 };

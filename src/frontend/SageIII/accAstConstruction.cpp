@@ -27,19 +27,6 @@ template <class... Ts> struct Overloaded : Ts... {
 };
 template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
 
-bool isFortranOpenACCPragma(SgPragmaDeclaration *pragma) {
-  SgSourceFile *source = pragma != nullptr
-                             ? SageInterface::getEnclosingSourceFile(pragma)
-                             : nullptr;
-  if (source == nullptr) {
-    failAccAstInvariant("directive-owner",
-                        "OpenACC pragma has no exact source-file owner");
-  }
-  return source->get_Fortran_only() || source->get_F77_only() ||
-         source->get_F90_only() || source->get_F95_only() ||
-         source->get_F2003_only();
-}
-
 SgAccClausePtrList &requireAccClauseList(SgStatement *directive) {
   if (directive == nullptr) {
     failAccAstInvariant("clause-owner", "null OpenACC directive owner");
@@ -75,19 +62,10 @@ SgExpression *parseAccExpression(SgPragmaDeclaration *pragma,
                         "invalid OpenACC host-expression parse request");
   }
   const std::string parserInput = "expr (" + spelling + ")\n";
-  const bool useFortranExactSemantics = isFortranOpenACCPragma(pragma);
-  if (useFortranExactSemantics) {
-    OmpSupport::beginOpenACCFortranExactSemanticExpression(pragma, spelling);
-  } else {
-    OmpSupport::beginOpenACCCxxExactSemanticExpression(
-        pragma, spelling, OMP_EXPR_PARSE_expression);
-  }
+  OmpSupport::beginOpenACCCxxExactSemanticExpression(pragma, spelling,
+                                                     OMP_EXPR_PARSE_expression);
   SgExpression *expression = parseExpression(pragma, parserInput.c_str());
-  if (useFortranExactSemantics) {
-    OmpSupport::endOpenACCFortranExactSemanticExpression(pragma);
-  } else {
-    OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
-  }
+  OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
   if (expression == nullptr) {
     failAccAstInvariant("expression",
                         std::string("base-language parser produced no ") +
@@ -125,20 +103,10 @@ parseAccVariables(SgPragmaDeclaration *pragma,
   for (const openacc::VariableRef &variable : variables.values()) {
     const std::size_t oldSize = OmpSupport::openMPExpressionVariables().size();
     const std::string parserInput = "varlist " + variable.spelling() + "\n";
-    const bool useFortranExactSemantics = isFortranOpenACCPragma(pragma);
-    if (useFortranExactSemantics) {
-      OmpSupport::beginOpenACCFortranExactSemanticExpression(
-          pragma, variable.spelling());
-    } else {
-      OmpSupport::beginOpenACCCxxExactSemanticExpression(
-          pragma, variable.spelling(), OMP_EXPR_PARSE_variable_list);
-    }
+    OmpSupport::beginOpenACCCxxExactSemanticExpression(
+        pragma, variable.spelling(), OMP_EXPR_PARSE_variable_list);
     parseExpression(pragma, parserInput.c_str());
-    if (useFortranExactSemantics) {
-      OmpSupport::endOpenACCFortranExactSemanticExpression(pragma);
-    } else {
-      OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
-    }
+    OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
     if (OmpSupport::openMPExpressionVariables().size() != oldSize + 1) {
       failAccAstInvariant(
           "variable-list-cardinality",
@@ -180,10 +148,6 @@ parseAccVariables(SgPragmaDeclaration *pragma,
     if (expression->get_parent() != nullptr) {
       failAccAstInvariant("variable-list-owner",
                           "parsed OpenACC variable already has an AST owner");
-    }
-    if (SgFortranCommonBlockRefExp *common =
-            isSgFortranCommonBlockRefExp(expression)) {
-      SageInterface::validateFortranCommonBlockRef(common);
     }
     result->get_expressions().push_back(expression);
     expression->set_parent(result);
@@ -744,10 +708,6 @@ buildClauseDirective(SgPragmaDeclaration *pragma,
     result = new SgAccExitDataStatement();
     break;
   case openacc::DirectiveKind::Routine:
-    if (directive.routineName && isFortranOpenACCPragma(pragma)) {
-      OmpSupport::consumeOpenACCFortranExactSemanticSyntax(
-          pragma, directive.routineName->spelling());
-    }
     result = new SgAccRoutineStatement(
         directive.routineName ? SgName(directive.routineName->spelling())
                               : SgName());
@@ -846,17 +806,6 @@ void finalizeConvertedDirective(SgPragmaDeclaration *pragma,
   copyStartFileInfo(pragma, result);
   copyEndFileInfo(pragma, result);
 
-  switch (pragma->get_directive_end_kind()) {
-  case SgStatement::e_directive_end_not_applicable:
-  case SgStatement::e_directive_end_implicit:
-  case SgStatement::e_directive_end_explicit:
-    result->set_directive_end_kind(pragma->get_directive_end_kind());
-    break;
-  default:
-    failAccAstInvariant("directive-end-kind",
-                        "pragma has invalid typed source END provenance");
-  }
-
   // Establish the exact structural and physical-output owner before moving
   // preprocessing records. Detached converted directives are not valid
   // preprocessing destinations.
@@ -877,12 +826,7 @@ SgStatement *convertOpenACCDirective(SgPragmaDeclaration *pragma,
                         "typed OpenACC directive has no pragma owner");
   }
 
-  const bool useFortranExactSemantics = isFortranOpenACCPragma(pragma);
-  if (useFortranExactSemantics) {
-    OmpSupport::beginOpenACCFortranExactSemanticConsumption(pragma);
-  } else {
-    OmpSupport::beginOpenACCCxxExactSemanticConsumption(pragma);
-  }
+  OmpSupport::beginOpenACCCxxExactSemanticConsumption(pragma);
 
   // This complete semantic validation must run before body removal, clause
   // construction, or any other AST mutation.
@@ -906,11 +850,7 @@ SgStatement *convertOpenACCDirective(SgPragmaDeclaration *pragma,
     failAccAstInvariant("directive-dispatch",
                         "typed OpenACC conversion produced no statement");
   }
-  if (useFortranExactSemantics) {
-    OmpSupport::finishOpenACCFortranExactSemanticConsumption(pragma);
-  } else {
-    OmpSupport::finishOpenACCCxxExactSemanticConsumption(pragma);
-  }
+  OmpSupport::finishOpenACCCxxExactSemanticConsumption(pragma);
   finalizeConvertedDirective(pragma, result);
   return result;
 }

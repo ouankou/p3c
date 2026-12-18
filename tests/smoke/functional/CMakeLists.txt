@@ -1,1 +1,1 @@
-add_subdirectory(Fortran)
+# No tests registered in this directory.

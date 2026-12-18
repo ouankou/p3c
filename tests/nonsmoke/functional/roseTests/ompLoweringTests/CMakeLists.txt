@@ -266,125 +266,11 @@ set(_omp_legacy_labels
   OMPLOWERING_LEGACY)
 
 set(_omp_sanitizer_test_environment)
-set(_omp_fortran_sanitizer_test_environment)
-
-function(_omp_require_clang_runtime out_variable runtime_name)
-  execute_process(
-    COMMAND "${CMAKE_C_COMPILER}" --print-target-triple
-    RESULT_VARIABLE _target_query_status
-    OUTPUT_VARIABLE _target_triple
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_VARIABLE _target_query_error)
-  if(NOT _target_query_status EQUAL 0 OR
-     NOT _target_triple MATCHES "^([A-Za-z0-9_]+)-")
-    string(STRIP "${_target_query_error}" _target_query_error)
-    message(FATAL_ERROR
-      "Clang did not publish one target triple for sanitizer runtime "
-      "selection: status=${_target_query_status} "
-      "triple='${_target_triple}' error='${_target_query_error}'")
-  endif()
-  set(_target_arch "${CMAKE_MATCH_1}")
-
-  if(runtime_name MATCHES "\\.a\\.syms$")
-    string(REGEX REPLACE "\\.a\\.syms$" "-${_target_arch}.a.syms"
-           _target_runtime_name "${runtime_name}")
-  elseif(runtime_name MATCHES "\\.a$")
-    string(REGEX REPLACE "\\.a$" "-${_target_arch}.a"
-           _target_runtime_name "${runtime_name}")
-  else()
-    message(FATAL_ERROR
-      "unsupported Clang sanitizer runtime name '${runtime_name}'")
-  endif()
-
-  set(_runtime_candidates
-      "${runtime_name}"
-      "${_target_runtime_name}")
-  list(REMOVE_DUPLICATES _runtime_candidates)
-  set(_runtime_matches)
-  set(_runtime_query_results)
-  foreach(_runtime_candidate_name IN LISTS _runtime_candidates)
-    execute_process(
-      COMMAND "${CMAKE_C_COMPILER}"
-              "--print-file-name=${_runtime_candidate_name}"
-      RESULT_VARIABLE _runtime_query_status
-      OUTPUT_VARIABLE _runtime_candidate
-      OUTPUT_STRIP_TRAILING_WHITESPACE
-      ERROR_VARIABLE _runtime_query_error)
-    string(STRIP "${_runtime_query_error}" _runtime_query_error)
-    if(NOT _runtime_query_status EQUAL 0)
-      message(FATAL_ERROR
-        "Clang failed to query sanitizer runtime "
-        "'${_runtime_candidate_name}': status=${_runtime_query_status} "
-        "error='${_runtime_query_error}'")
-    endif()
-    list(APPEND _runtime_query_results
-         "${_runtime_candidate_name}='${_runtime_candidate}'")
-    if(IS_ABSOLUTE "${_runtime_candidate}" AND
-       EXISTS "${_runtime_candidate}" AND
-       NOT IS_DIRECTORY "${_runtime_candidate}")
-      list(APPEND _runtime_matches "${_runtime_candidate}")
-    endif()
-  endforeach()
-  list(REMOVE_DUPLICATES _runtime_matches)
-  list(LENGTH _runtime_matches _runtime_match_count)
-  if(NOT _runtime_match_count EQUAL 1)
-    message(FATAL_ERROR
-      "Clang resolved ${_runtime_match_count} exact target-ABI matches for "
-      "'${runtime_name}' (target '${_target_triple}'); candidates: "
-      "${_runtime_query_results}")
-  endif()
-  list(GET _runtime_matches 0 _runtime_path)
-  set(${out_variable} "${_runtime_path}" PARENT_SCOPE)
-endfunction()
 
 if(ROSE_USE_SANITIZER AND ROSE_SANITIZERS)
   string(REPLACE ";" "," _omp_sanitizer_test_list "${ROSE_SANITIZERS}")
   list(APPEND _omp_sanitizer_test_environment
        "ROSE_TEST_SANITIZER_FLAGS=-fsanitize=${_omp_sanitizer_test_list}")
-
-  if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
-    set(_omp_fortran_sanitizer_link_flags)
-    if("address" IN_LIST ROSE_SANITIZERS OR "leak" IN_LIST ROSE_SANITIZERS)
-      _omp_require_clang_runtime(
-        _omp_asan_static libclang_rt.asan_static.a)
-      _omp_require_clang_runtime(_omp_asan libclang_rt.asan.a)
-      _omp_require_clang_runtime(_omp_asan_syms libclang_rt.asan.a.syms)
-      list(APPEND _omp_fortran_sanitizer_link_flags
-           -Wl,--whole-archive
-           "${_omp_asan_static}"
-           "${_omp_asan}"
-           -Wl,--no-whole-archive
-           "-Wl,--dynamic-list=${_omp_asan_syms}")
-    # Clang's AddressSanitizer runtime supplies the compatible undefined-
-    # behavior handlers when both families are enabled.  The standalone UBSan
-    # archive owns a second sanitizer_common implementation and is valid only
-    # when ASan/LSan is absent; whole-archiving both creates duplicate runtime
-    # definitions instead of the link plan emitted by the Clang driver.
-    elseif("undefined" IN_LIST ROSE_SANITIZERS)
-      _omp_require_clang_runtime(
-        _omp_ubsan libclang_rt.ubsan_standalone.a)
-      _omp_require_clang_runtime(
-        _omp_ubsan_syms libclang_rt.ubsan_standalone.a.syms)
-      list(APPEND _omp_fortran_sanitizer_link_flags
-           -Wl,--whole-archive
-           "${_omp_ubsan}"
-           -Wl,--no-whole-archive
-           "-Wl,--dynamic-list=${_omp_ubsan_syms}")
-    endif()
-
-    if(_omp_fortran_sanitizer_link_flags)
-      list(APPEND _omp_fortran_sanitizer_link_flags
-           -pthread
-           -lrt
-           -lm
-           -ldl
-           -lresolv)
-      list(JOIN _omp_fortran_sanitizer_link_flags " "
-           _omp_fortran_sanitizer_link_flags_string)
-      list(APPEND _omp_fortran_sanitizer_test_environment
-           "ROSE_TEST_SANITIZER_LINK_FLAGS=${_omp_fortran_sanitizer_link_flags_string}")
-    endif()
-  endif()
 endif()
 
 function(_set_omp_test_sanitizer_environment test_name)
@@ -1154,16 +1040,3 @@ if(ENABLE-C)
   _omp_set_test_timeout(omp_acc_lowering_c_compile_only_target_literal_scalar 540)
   _label_omp_compile_only(omp_acc_lowering_c_compile_only_target_literal_scalar)
 endif()
-
-set(OMP_LOWERING_FORTRAN_LABELS ${_omp_legacy_labels})
-set(OMP_LOWERING_TRANSLATE_SCRIPT ${_omp_translate_script})
-set(OMP_LOWERING_FORTRAN_SEMANTIC_SCRIPT
-    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_fortran_semantic_compare.sh)
-set(OMP_LOWERING_FORTRAN_CHECKPOINT_SCRIPT
-    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_fortran_checkpoint_compare.sh)
-set(OMP_LOWERING_INVARIANT_VERIFY_SCRIPT
-    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_lowering_invariants.sh)
-set(OMP_LOWERING_TEST_DIR ${_omp_test_dir})
-set(OMP_LOWERING_INC_DIR ${_omp_lowering_inc})
-
-add_subdirectory(fortran)

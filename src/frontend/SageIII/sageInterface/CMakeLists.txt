@@ -5,7 +5,6 @@ add_library(sageInterface OBJECT
   nonrealQualificationSupport.C
   generateUniqueName.C
   sageBuilder.C
-  sageBuilder_fortran.C
   abiStuff.C)
 
 add_dependencies(sageInterface rosetta_generated)

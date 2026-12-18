@@ -64,12 +64,6 @@ ElsaTestCases:
 ExpressionTemplateExample_tests:
    This is a few examples of C++ expression template usage.
 
-Fortran_tests:
-   This is a directory of many Fortran tests.  It has subdirectories of
-   many different test for different versions of Fortran plus it includes
-   the LANL POP code (used with permission) as a test of the F90 capabilities
-   in ROSE.
-
 hiddenTypeAndDeclarationListTests:
    This directory contains some hidden type tests tha trigger name qualification and
    includes tests specific to where type elaboration is required. Many more name qualification

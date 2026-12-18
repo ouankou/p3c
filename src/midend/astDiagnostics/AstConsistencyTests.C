@@ -41,47 +41,6 @@ bool isOpenmpNonentityDirective(const SgNode *node) {
          isSgOmpRequiresStatement(node) != NULL;
 }
 
-SgArrayType *ordinaryFortranArrayType(SgType *type) {
-  while (type != nullptr) {
-    if (SgModifierType *modifier = isSgModifierType(type)) {
-      type = modifier->get_base_type();
-      continue;
-    }
-    if (SgPointerType *pointer = isSgPointerType(type)) {
-      type = pointer->get_base_type();
-      continue;
-    }
-    if (SgArrayType *array = isSgArrayType(type)) {
-      if (!array->get_isCoArray()) {
-        return array;
-      }
-      type = array->get_base_type();
-      continue;
-    }
-    return nullptr;
-  }
-  return nullptr;
-}
-
-bool exactFortranRedeclarationIdentity(const SgInitializedName *source,
-                                       const SgInitializedName *canonical) {
-  std::unordered_set<const SgInitializedName *> visited;
-  for (const SgInitializedName *current = source; current != nullptr;
-       current = current->get_prev_decl_item()) {
-    if (!visited.insert(current).second) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-redeclaration-chain]: object=%p "
-              "name=%s has a cyclic initialized-name chain\n",
-              static_cast<const void *>(source), source->get_name().str());
-      ROSE_ABORT();
-    }
-    if (current == canonical) {
-      return true;
-    }
-  }
-  return false;
-}
-
 struct ChildPointerCollector : SimpleReferenceToPointerHandler {
   explicit ChildPointerCollector(std::unordered_set<SgNode *> &children)
       : children(children) {}
@@ -708,10 +667,6 @@ void AstTests::runAllTests(SgProject *sageProject) {
   if (SgProject::get_verbose() >= DIAGNOSTICS_VERBOSE_LEVEL)
     cout << "Test expressions for properly set l-values finished." << endl;
 
-  // DQ (11/28/2010): Test to make sure that Fortran is using case insensitive
-  // symbol tables and that C/C++ is using case sensitive symbol tables.
-  TestForProperLanguageAndSymbolTableCaseSensitivity::test(sageProject);
-
   {
     TimingPerformance timer("AST check for references to deleted IR nodes:");
 
@@ -1002,30 +957,6 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
 
   AstTests::validateTraversalSuccessors(node);
 
-  if (SgImplicitStatement *implicit = isSgImplicitStatement(node))
-    implicit->validate_implicit_statement();
-  if (auto *initializer = isSgFortranDataInitializer(node)) {
-    initializer->validate_initializer();
-    auto *owner = isSgInitializedName(initializer->get_parent());
-    ROSE_ASSERT(owner != nullptr && owner->get_initializer() == initializer);
-    ROSE_ASSERT(initializer->get_type() == owner->get_type());
-  }
-  if (auto *data = isSgAttributeSpecificationStatement(node))
-    data->validate_data_groups();
-  if (auto *group = isSgDataStatementGroup(node))
-    group->validate_group();
-  if (auto *object = isSgDataStatementObject(node))
-    object->validate_object();
-  if (auto *value = isSgDataStatementValue(node))
-    value->validate_value();
-  if (SgFortranImplicitRange *range = isSgFortranImplicitRange(node)) {
-    range->validate_range();
-    SgImplicitStatement *owner = isSgImplicitStatement(range->get_parent());
-    ROSE_ASSERT(owner != nullptr);
-    ROSE_ASSERT(std::count(owner->get_ranges().begin(),
-                           owner->get_ranges().end(), range) == 1);
-  }
-
   if (SgUsingDeclarationStatement *usingDeclaration =
           isSgUsingDeclarationStatement(node)) {
     SgAuxiliaryDeclarationList *auxiliary =
@@ -1162,261 +1093,6 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
                 static_cast<void *>(initializedName),
                 initializedName->get_name().str(),
                 static_cast<void *>(current));
-        ROSE_ABORT();
-      }
-    }
-
-    const bool isCrayPointer =
-        isSgTypeCrayPointer(initializedName->get_fortran_source_type()) !=
-        nullptr;
-    SgInitializedName *pointee = initializedName->get_cray_pointer_pointee();
-    SgExprListExp *crayPointeeShape =
-        initializedName->get_fortran_cray_pointer_pointee_shape();
-    SgType *semanticPointerBase = initializedName->get_type();
-    while (SgModifierType *modifier = isSgModifierType(semanticPointerBase)) {
-      semanticPointerBase = modifier->get_base_type();
-    }
-    SgVariableDeclaration *pointerDeclaration =
-        isSgVariableDeclaration(initializedName->get_parent());
-    SgArrayType *semanticPointeeArray =
-        pointee != nullptr ? ordinaryFortranArrayType(pointee->get_type())
-                           : nullptr;
-    if (isCrayPointer != (pointee != nullptr) || pointee == initializedName ||
-        (pointee != nullptr &&
-         isSgTypeCrayPointer(pointee->get_fortran_source_type()) != nullptr) ||
-        (isCrayPointer &&
-         (pointerDeclaration == nullptr || semanticPointerBase == nullptr ||
-          !initializedName->get_fortran_source_type()
-               ->get_fortran_source_syntax() ||
-          (isSgTypeInt(semanticPointerBase) == nullptr &&
-           isSgTypeSignedInt(semanticPointerBase) == nullptr))) ||
-        (!isCrayPointer && crayPointeeShape != nullptr) ||
-        (crayPointeeShape != nullptr &&
-         (semanticPointeeArray == nullptr ||
-          semanticPointeeArray->get_rank() <= 0 ||
-          crayPointeeShape->get_parent() != initializedName ||
-          crayPointeeShape->get_expressions().empty() ||
-          crayPointeeShape->get_expressions().size() !=
-              static_cast<size_t>(semanticPointeeArray->get_rank()) ||
-          pointee->get_fortran_separate_shape_declaration() !=
-              pointerDeclaration ||
-          !pointee->get_shapeDeferred()))) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[cray-pointer-pair]: pointer=%p name=%s "
-              "type=%s pointee=%p pointee-type=%s shape=%p\n",
-              static_cast<void *>(initializedName),
-              initializedName->get_name().str(),
-              initializedName->get_type() != nullptr
-                  ? initializedName->get_type()->class_name().c_str()
-                  : "<null>",
-              static_cast<void *>(pointee),
-              pointee != nullptr && pointee->get_type() != nullptr
-                  ? pointee->get_type()->class_name().c_str()
-                  : "<null>",
-              static_cast<void *>(crayPointeeShape));
-      ROSE_ABORT();
-    }
-
-    SgStatement *shapeOwner =
-        initializedName->get_fortran_separate_shape_declaration();
-    if (shapeOwner != nullptr) {
-      SgAttributeSpecificationStatement *attributeOwner =
-          isSgAttributeSpecificationStatement(shapeOwner);
-      SgCommonBlock *commonOwner = isSgCommonBlock(shapeOwner);
-      SgVariableDeclaration *crayPointerOwner =
-          isSgVariableDeclaration(shapeOwner);
-      if (shapeOwner->get_scope() == nullptr ||
-          shapeOwner->get_scope() != initializedName->get_scope() ||
-          (attributeOwner == nullptr && commonOwner == nullptr &&
-           crayPointerOwner == nullptr)) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[fortran-separate-shape-owner]: object=%p "
-                "name=%s has malformed owner=%p type=%s\n",
-                static_cast<void *>(initializedName),
-                initializedName->get_name().str(),
-                static_cast<void *>(shapeOwner),
-                shapeOwner->class_name().c_str());
-        ROSE_ABORT();
-      }
-
-      size_t exactReferences = 0;
-      if (crayPointerOwner != nullptr) {
-        if (crayPointerOwner->get_variables().size() != 1) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[fortran-cray-pointer-shape-owner]: "
-                  "object=%p name=%s has malformed Cray POINTER owner=%p\n",
-                  static_cast<void *>(initializedName),
-                  initializedName->get_name().str(),
-                  static_cast<void *>(crayPointerOwner));
-          ROSE_ABORT();
-        }
-        SgInitializedName *pointer = crayPointerOwner->get_variables().front();
-        SgExprListExp *shape =
-            pointer != nullptr
-                ? pointer->get_fortran_cray_pointer_pointee_shape()
-                : nullptr;
-        SgArrayType *semanticArray =
-            ordinaryFortranArrayType(initializedName->get_type());
-        if (pointer == nullptr || pointer->get_parent() != crayPointerOwner ||
-            isSgTypeCrayPointer(pointer->get_fortran_source_type()) ==
-                nullptr ||
-            pointer->get_cray_pointer_pointee() != initializedName ||
-            shape == nullptr || shape->get_parent() != pointer ||
-            semanticArray == nullptr || semanticArray->get_rank() <= 0 ||
-            shape->get_expressions().size() !=
-                static_cast<size_t>(semanticArray->get_rank())) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[fortran-cray-pointer-shape-owner]: "
-                  "object=%p name=%s has malformed Cray POINTER owner=%p\n",
-                  static_cast<void *>(initializedName),
-                  initializedName->get_name().str(),
-                  static_cast<void *>(crayPointerOwner));
-          ROSE_ABORT();
-        }
-        exactReferences = 1;
-      } else if (commonOwner != nullptr) {
-        for (SgCommonBlockObject *block : commonOwner->get_block_list()) {
-          SgExprListExp *objects =
-              block != nullptr ? block->get_variable_reference_list() : nullptr;
-          if (block == nullptr || block->get_parent() != commonOwner ||
-              objects == nullptr || objects->get_parent() != block) {
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[fortran-common-shape-owner]: "
-                    "object=%p name=%s has malformed COMMON owner=%p\n",
-                    static_cast<void *>(initializedName),
-                    initializedName->get_name().str(),
-                    static_cast<void *>(commonOwner));
-            ROSE_ABORT();
-          }
-          for (SgExpression *object : objects->get_expressions()) {
-            SgPntrArrRefExp *arrayReference = isSgPntrArrRefExp(object);
-            SgVarRefExp *variableReference =
-                arrayReference != nullptr
-                    ? isSgVarRefExp(arrayReference->get_lhs_operand())
-                    : nullptr;
-            SgVariableSymbol *symbol = variableReference != nullptr
-                                           ? variableReference->get_symbol()
-                                           : nullptr;
-            if (symbol != nullptr &&
-                symbol->get_declaration() == initializedName) {
-              ++exactReferences;
-            }
-          }
-        }
-      } else {
-        SgExprListExp *parameters = attributeOwner->get_parameter_list();
-        const auto attributeKind = attributeOwner->get_attribute_kind();
-        if ((attributeKind !=
-                 SgAttributeSpecificationStatement::e_dimensionStatement &&
-             attributeKind !=
-                 SgAttributeSpecificationStatement::e_allocatableStatement &&
-             attributeKind !=
-                 SgAttributeSpecificationStatement::e_pointerStatement) ||
-            parameters == nullptr ||
-            parameters->get_parent() != attributeOwner) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[fortran-attribute-shape-owner]: "
-                  "object=%p name=%s has malformed attribute owner=%p\n",
-                  static_cast<void *>(initializedName),
-                  initializedName->get_name().str(),
-                  static_cast<void *>(attributeOwner));
-          ROSE_ABORT();
-        }
-
-        for (SgExpression *parameter : parameters->get_expressions()) {
-          SgPntrArrRefExp *arrayReference = isSgPntrArrRefExp(parameter);
-          SgVarRefExp *variableReference =
-              arrayReference != nullptr
-                  ? isSgVarRefExp(arrayReference->get_lhs_operand())
-                  : nullptr;
-          SgVariableSymbol *symbol = variableReference != nullptr
-                                         ? variableReference->get_symbol()
-                                         : nullptr;
-          if (symbol != nullptr &&
-              symbol->get_declaration() == initializedName) {
-            ++exactReferences;
-          }
-        }
-      }
-      if (exactReferences != 1) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[fortran-separate-shape-owner]: object=%p "
-                "name=%s is referenced %zu times by shape owner=%p\n",
-                static_cast<void *>(initializedName),
-                initializedName->get_name().str(), exactReferences,
-                static_cast<void *>(shapeOwner));
-        ROSE_ABORT();
-      }
-    }
-
-    SgStatement *pointerOwner =
-        initializedName->get_fortran_separate_pointer_declaration();
-    if (pointerOwner != nullptr) {
-      SgAttributeSpecificationStatement *pointerStatement =
-          isSgAttributeSpecificationStatement(pointerOwner);
-      SgExprListExp *parameters = pointerStatement != nullptr
-                                      ? pointerStatement->get_parameter_list()
-                                      : nullptr;
-      SgType *semanticType = initializedName->get_type();
-      SgType *sourceType = initializedName->get_fortran_source_type();
-      while (SgModifierType *modifier = isSgModifierType(semanticType)) {
-        semanticType = modifier->get_base_type();
-      }
-      while (SgModifierType *modifier = isSgModifierType(sourceType)) {
-        sourceType = modifier->get_base_type();
-      }
-      if (pointerStatement == nullptr ||
-          pointerStatement->get_attribute_kind() !=
-              SgAttributeSpecificationStatement::e_pointerStatement ||
-          pointerStatement->get_scope() == nullptr ||
-          pointerStatement->get_scope() != initializedName->get_scope() ||
-          parameters == nullptr ||
-          parameters->get_parent() != pointerStatement ||
-          parameters->get_expressions().empty() ||
-          isSgPointerType(semanticType) == nullptr ||
-          isSgPointerType(sourceType) != nullptr) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[fortran-pointer-owner]: object=%p "
-                "name=%s has malformed POINTER owner=%p\n",
-                static_cast<void *>(initializedName),
-                initializedName->get_name().str(),
-                static_cast<void *>(pointerOwner));
-        ROSE_ABORT();
-      }
-      size_t exactReferences = 0;
-      for (SgExpression *item : parameters->get_expressions()) {
-        SgPntrArrRefExp *arrayReference = isSgPntrArrRefExp(item);
-        SgVarRefExp *variableReference =
-            arrayReference != nullptr
-                ? isSgVarRefExp(arrayReference->get_lhs_operand())
-                : isSgVarRefExp(item);
-        SgVariableSymbol *symbol = variableReference != nullptr
-                                       ? variableReference->get_symbol()
-                                       : nullptr;
-        SgInitializedName *declaration =
-            symbol != nullptr ? symbol->get_declaration() : nullptr;
-        if (item == nullptr || item->get_parent() != parameters ||
-            declaration == nullptr ||
-            declaration->get_fortran_separate_pointer_declaration() !=
-                pointerStatement ||
-            (arrayReference != nullptr &&
-             declaration->get_fortran_separate_shape_declaration() !=
-                 pointerStatement)) {
-          fprintf(stderr, "REX_AST_INVARIANT[fortran-pointer-owner]: POINTER "
-                          "statement contains a malformed or unowned item\n");
-          ROSE_ABORT();
-        }
-        if (exactFortranRedeclarationIdentity(initializedName, declaration)) {
-          ++exactReferences;
-        }
-      }
-      if (exactReferences != 1) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[fortran-pointer-owner]: object=%p "
-                "name=%s is referenced %zu times by POINTER owner=%p\n",
-                static_cast<void *>(initializedName),
-                initializedName->get_name().str(), exactReferences,
-                static_cast<void *>(pointerOwner));
         ROSE_ABORT();
       }
     }
@@ -1849,8 +1525,6 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
                "information in their file info objects: \n",
                (long)listOfNodesWithoutValidFileInfo.size());
 
-      // DQ 12/17/2007): Commented these out since there are so many for Fortran
-      // right now!
       printf("\n     COMMENTED OUT List of %ld IR nodes in the AST with "
              "default information in their file info objects: \n",
              (long)listOfNodesWithoutValidFileInfo.size());
@@ -1963,7 +1637,6 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
   }
 
   case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement:
   case V_SgTemplateInstantiationDecl: {
     // DQ (11/28/2004): Verify that newly added explicit scope data members are
     // initialized properly (should be a valid pointer)
@@ -2892,7 +2565,6 @@ void TestAstForProperlySetDefiningAndNondefiningDeclarations::visit(
     // These are special case declarations
     // case V_SgFunctionParameterList:
   case V_SgCtorInitializerList:
-  case V_SgFortranIncludeLine:
 
     // A variable definition appears with a variable declaration, but a variable
     // declaration can be a forward reference to the variable declaration
@@ -2961,15 +2633,11 @@ void TestAstForProperlySetDefiningAndNondefiningDeclarations::visit(
   case V_SgTemplateDeclaration:
   case V_SgFunctionDeclaration:
   case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement:
   case V_SgTypedefDeclaration:
   case V_SgMemberFunctionDeclaration:
   case V_SgTemplateInstantiationFunctionDecl:
   case V_SgTemplateInstantiationDecl:
-  case V_SgTemplateInstantiationMemberFunctionDecl:
-  // Liao 12/2/2010, add new Fortran function nodes
-  case V_SgProcedureHeaderStatement:
-  case V_SgProgramHeaderStatement: {
+  case V_SgTemplateInstantiationMemberFunctionDecl: {
     // For some declarations, the only declaration is a defining declaration, in
     // which case the non-defining declaration is NULL (except in the case of
     // SgClassDeclarations, where a non-defining declarations in generated
@@ -2988,8 +2656,7 @@ void TestAstForProperlySetDefiningAndNondefiningDeclarations::visit(
         break;
       }
 
-      case V_SgClassDeclaration:
-      case V_SgDerivedTypeStatement: {
+      case V_SgClassDeclaration: {
         printf("Warning AST Consistancy Test: declaration %p = %s has no "
                "firstNondefiningDeclaration = %p \n",
                declaration, declaration->sage_class_name(),
@@ -3006,9 +2673,7 @@ void TestAstForProperlySetDefiningAndNondefiningDeclarations::visit(
       }
 
       case V_SgFunctionDeclaration:
-      case V_SgMemberFunctionDeclaration:
-      case V_SgProcedureHeaderStatement:
-      case V_SgProgramHeaderStatement: {
+      case V_SgMemberFunctionDeclaration: {
         // This is the reasonable case, where a function or template or typedef
         // is declared once (and only once and contains its definition).  Verify
         // that the definition is present!
@@ -3112,8 +2777,7 @@ void TestAstSymbolTables::visit(SgNode *node) {
       SgDeclarationStatement *declarationStatement =
           isSgDeclarationStatement(declarationNode);
 
-      // DQ (12/9/2007): Skip symbols that come from labels since they are often
-      // numeric labels and need to be tested in a Fortran specific way.
+      // DQ (12/9/2007): Skip symbols that come from labels.
       if (declarationStatement != nullptr &&
           isSgLabelSymbol(symbol) == nullptr) {
         SgSymbol *local_symbol =
@@ -3128,11 +2792,6 @@ void TestAstSymbolTables::visit(SgNode *node) {
           ROSE_ASSERT(declarationStatement->get_firstNondefiningDeclaration() !=
                       nullptr);
         }
-      } else if (auto *group = isSgNameGroup(declarationNode)) {
-        auto *namelist = SgNamelistSymbol::resolve(symbol);
-        ROSE_ASSERT(namelist->get_symbol_basis() == group);
-        ROSE_ASSERT(
-            namelist->get_scope()->get_symbol_table()->exists(namelist));
       } else {
         SgInitializedName *initializedName =
             isSgInitializedName(declarationNode);
@@ -3199,16 +2858,10 @@ void TestAstSymbolTables::visit(SgNode *node) {
             }
             ROSE_ASSERT(local_symbol != NULL);
           } else {
-            // DQ (12/9/2007): Added support for fortran in SgLabelSymbol.
-            SgLabelSymbol *labelSymbol = isSgLabelSymbol(symbol);
-            if (labelSymbol != NULL) {
-              ROSE_ASSERT(labelSymbol->get_fortran_statement() != NULL);
-            } else {
-              printf("Error: declaration found in symbol not handled "
-                     "(declarationNode = %s) \n",
-                     declarationNode->class_name().c_str());
-              ROSE_ABORT();
-            }
+            printf("Error: declaration found in symbol not handled "
+                   "(declarationNode = %s) \n",
+                   declarationNode->class_name().c_str());
+            ROSE_ABORT();
           }
         }
       }
@@ -3281,24 +2934,6 @@ void TestAstSymbolTables::visit(SgNode *node) {
         break;
       }
 
-        // DQ (10/11/2008): Added to support renaming of functions using the
-        // Fortran 90 interface statement. Note that the SgRenameSymbol is
-        // derived from the SgFunctionSymbol. Unclear if any other symbols
-        // should have a similar renamed version (e.g. SgMemberFunctionSymbol).
-        // If this technique is uesd for C++ then the target of C++ aliases
-        // might be supported.  It is not clear if this technique will be used
-        // outside of the Fortran support.
-      case V_SgRenameSymbol: {
-        // This is an alias for a symbol injected from another scope as part of
-        // a Fortran "use" statement (or perhaps eventually a C++ using
-        // declaration or using directive).
-        SgRenameSymbol *renameSymbol = isSgRenameSymbol(symbol);
-        ROSE_ASSERT(renameSymbol != NULL);
-        ROSE_ASSERT(renameSymbol->get_original_symbol() != NULL);
-        ROSE_ASSERT(renameSymbol->get_declaration() != NULL);
-        break;
-      }
-
       case V_SgFunctionTypeSymbol: {
         // Note that we check the get_type() function here and not
         // get_declaration()
@@ -3312,32 +2947,7 @@ void TestAstSymbolTables::visit(SgNode *node) {
       case V_SgLabelSymbol: {
         SgLabelSymbol *labelSymbol = isSgLabelSymbol(symbol);
         ROSE_ASSERT(labelSymbol != NULL);
-
-        // DQ (12/9/2007): Modified to reflect added support for fortran
-        // statement numeric labels. ROSE_ASSERT(labelSymbol->get_declaration()
-        // != NULL);
-        if (labelSymbol->get_declaration() == NULL) {
-          // DQ (2/2/2011): Added support in SgLabelSymbol for Fortran
-          // alternative return parameters (see test2010_164.f90).
-          if (labelSymbol->get_fortran_statement() == NULL) {
-            ROSE_ASSERT(labelSymbol->get_fortran_alternate_return_parameter() !=
-                        NULL);
-          }
-        }
-        break;
-      }
-
-      case V_SgInterfaceSymbol: {
-        SgInterfaceSymbol *interfaceSymbol = isSgInterfaceSymbol(symbol);
-        ROSE_ASSERT(interfaceSymbol != NULL);
-        ROSE_ASSERT(interfaceSymbol->get_declaration() != NULL);
-        break;
-      }
-
-      case V_SgModuleSymbol: {
-        SgModuleSymbol *moduleSymbol = isSgModuleSymbol(symbol);
-        ROSE_ASSERT(moduleSymbol != NULL);
-        ROSE_ASSERT(moduleSymbol->get_declaration() != NULL);
+        ROSE_ASSERT(labelSymbol->get_declaration() != NULL);
         break;
       }
 
@@ -3375,16 +2985,9 @@ void TestAstSymbolTables::visit(SgNode *node) {
 
         // DQ (9/29/2008): Added support for symbols that are alias for other
         // symbol from othe scopes.
-      case V_SgNamelistSymbol: {
-        auto *namelist = isSgNamelistSymbol(symbol);
-        ROSE_ASSERT(namelist != nullptr);
-        namelist->get_scope();
-        break;
-      }
       case V_SgAliasSymbol: {
         // This is an alias for a symbol injected from another scope as part of
-        // a Fortran "use" statement (or perhaps eventually a C++ using
-        // declaration or using directive).
+        // a C++ using declaration or using directive.
         SgAliasSymbol *aliasSymbol = isSgAliasSymbol(symbol);
         ROSE_ASSERT(aliasSymbol != NULL);
         ROSE_ASSERT(aliasSymbol->get_alias() != NULL);
@@ -3592,16 +3195,7 @@ void TestAstAccessToDeclarations::test(SgNode *node) {
     // tested)
   case V_SgLabelSymbol: {
     SgLabelSymbol *tmp = isSgLabelSymbol(node);
-
-    // DQ (12/9/2007): Modified to reflect added support for fortran statement
-    // numeric labels. ROSE_ASSERT(tmp->get_declaration() != NULL);
-    if (tmp->get_declaration() == NULL) {
-      // DQ (2/2/2011): Added support in SgLabelSymbol for Fortran alternative
-      // return parameters (see test2010_164.f90).
-      if (tmp->get_fortran_statement() == NULL) {
-        ROSE_ASSERT(tmp->get_fortran_alternate_return_parameter() != NULL);
-      }
-    }
+    ROSE_ASSERT(tmp->get_declaration() != NULL);
     break;
   }
 
@@ -3729,227 +3323,165 @@ void TestExpressionTypes::visit(SgNode *node) {
       ROSE_ABORT();
     }
 
-    const bool is_fortran_module =
-        isSgModuleStatement(class_declaration) != NULL;
-    const bool is_fortran_derived_type =
-        isSgDerivedTypeStatement(class_declaration) != NULL;
-    if (is_fortran_module || is_fortran_derived_type) {
-      const SgClassDeclaration::class_types expected_kind =
-          is_fortran_module ? SgClassDeclaration::e_fortran_module
-                            : SgClassDeclaration::e_struct;
-      if (class_declaration->get_class_type() != expected_kind ||
-          !definition->isCaseInsensitive()) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[fortran-definition-kind]: class=%p "
-                "declaration=%p type=%s class-key=%d expected=%d "
-                "case-insensitive=%d\n",
-                static_cast<void *>(definition),
-                static_cast<void *>(class_declaration),
-                class_declaration->class_name().c_str(),
-                static_cast<int>(class_declaration->get_class_type()),
-                static_cast<int>(expected_kind),
-                definition->isCaseInsensitive() ? 1 : 0);
-        ROSE_ABORT();
-      }
-
-      // Fortran MODULE and derived-type accessibility is expressed by typed
-      // PUBLIC/PRIVATE attribute statements and declaration attributes.  It
-      // does not have C++'s lexical access-label state machine.
-      for (SgDeclarationStatement *member : definition->get_members()) {
-        if (member == NULL || isSgAccessLabelStatement(member) != NULL) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[fortran-member-access]: class=%p "
-                  "member=%p type=%s cannot use a C++ access label\n",
-                  static_cast<void *>(definition), static_cast<void *>(member),
-                  member != NULL ? member->class_name().c_str() : "<null>");
-          ROSE_ABORT();
-        }
-        const SgAccessModifier::access_modifier_enum access =
-            member->get_declarationModifier()
-                .get_accessModifier()
-                .get_modifier();
-        switch (access) {
-        case SgAccessModifier::e_private:
-        case SgAccessModifier::e_public:
-        case SgAccessModifier::e_default:
-        case SgAccessModifier::e_not_applicable:
-        case SgAccessModifier::e_undefined:
-          break;
-        default:
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[fortran-member-access]: class=%p "
-                  "member=%p type=%s has invalid access=%d\n",
-                  static_cast<void *>(definition), static_cast<void *>(member),
-                  member->class_name().c_str(), static_cast<int>(access));
-          ROSE_ABORT();
-        }
-      }
-    } else {
-      const bool semantic_template_instantiation =
-          isSgTemplateInstantiationDefn(definition) != NULL &&
-          class_declaration->get_specialization() !=
-              SgDeclarationStatement::e_specialization;
-      const bool semantic_auxiliary_class_definition =
-          SageInterface::hasExactSemanticAuxiliaryOwnership(
-              class_declaration) &&
-          SageInterface::hasSemanticOnlyFrontendSourcePosition(
-              class_declaration) &&
-          SageInterface::hasSemanticOnlyFrontendSourcePosition(definition);
-      // A source-less semantic class has no lexical class body in the Sage
-      // tree.  Its on-demand members still retain Clang's exact effective
-      // access, but manufacturing access-label statements would invent a
-      // second source surface.  Validate that typed effective access directly,
-      // just as for semantic template instantiations.  Source-backed
-      // auxiliary declarations remain on the lexical access-label path.
-      const bool effective_access_only = semantic_template_instantiation ||
-                                         semantic_auxiliary_class_definition;
-      SgAccessModifier::access_modifier_enum current_access;
-      switch (class_declaration->get_class_type()) {
-      case SgClassDeclaration::e_class:
-      case SgClassDeclaration::e_lambda_closure:
-        current_access = SgAccessModifier::e_private;
-        break;
-      case SgClassDeclaration::e_struct:
-      case SgClassDeclaration::e_union:
-        current_access = SgAccessModifier::e_public;
-        break;
-      default:
-        fprintf(
-            stderr,
-            "REX_AST_INVARIANT[class-member-access]: class=%p has invalid "
-            "class-key=%d\n",
-            static_cast<void *>(definition),
-            static_cast<int>(definition->get_declaration()->get_class_type()));
-        ROSE_ABORT();
-      }
-      for (SgDeclarationStatement *member : definition->get_members()) {
-        if (SgAccessLabelStatement *label = isSgAccessLabelStatement(member)) {
-          if (effective_access_only) {
-            Sg_File_Info *class_info = class_declaration->get_file_info();
-            Sg_File_Info *label_info = label->get_file_info();
-            fprintf(
-                stderr,
-                "REX_AST_INVARIANT[class-member-access]: effective-access-only "
-                "class=%p name=%s source=%s:%d owns "
-                "lexical access label=%p source=%s:%d\n",
-                static_cast<void *>(definition),
-                class_declaration->get_name().str(),
-                class_info != nullptr ? class_info->get_filenameString().c_str()
-                                      : "<null>",
-                class_info != nullptr ? class_info->get_line() : 0,
-                static_cast<void *>(label),
-                label_info != nullptr ? label_info->get_filenameString().c_str()
-                                      : "<null>",
-                label_info != nullptr ? label_info->get_line() : 0);
-            ROSE_ABORT();
-          }
-          label->validate();
-          switch (label->get_label_kind()) {
-          case SgAccessLabelStatement::e_access_label_private:
-            current_access = SgAccessModifier::e_private;
-            break;
-          case SgAccessLabelStatement::e_access_label_protected:
-            current_access = SgAccessModifier::e_protected;
-            break;
-          case SgAccessLabelStatement::e_access_label_public:
-            current_access = SgAccessModifier::e_public;
-            break;
-          }
-          continue;
-        }
-        const SgAccessModifier &access =
-            member->get_declarationModifier().get_accessModifier();
-        if (isSgPragmaDeclaration(member) != nullptr ||
-            isOpenmpNonentityDirective(member)) {
-          if (!access.isNotApplicable() || access.get_is_explicit()) {
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[class-nonentity-access]: member=%p "
-                    "type=%s effective=%d explicit=%d\n",
-                    static_cast<void *>(member), member->class_name().c_str(),
-                    static_cast<int>(access.get_modifier()),
-                    access.get_is_explicit() ? 1 : 0);
-            ROSE_ABORT();
-          }
-          continue;
-        }
-        if (member->get_declarationModifier().isFriend()) {
-          if (!access.isNotApplicable() || access.get_is_explicit()) {
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[class-friend-access]: member=%p "
-                    "type=%s effective=%d explicit=%d\n",
-                    static_cast<void *>(member), member->class_name().c_str(),
-                    static_cast<int>(access.get_modifier()),
-                    access.get_is_explicit() ? 1 : 0);
-            ROSE_ABORT();
-          }
-          continue;
-        }
+    const bool semantic_template_instantiation =
+        isSgTemplateInstantiationDefn(definition) != NULL &&
+        class_declaration->get_specialization() !=
+            SgDeclarationStatement::e_specialization;
+    const bool semantic_auxiliary_class_definition =
+        SageInterface::hasExactSemanticAuxiliaryOwnership(class_declaration) &&
+        SageInterface::hasSemanticOnlyFrontendSourcePosition(
+            class_declaration) &&
+        SageInterface::hasSemanticOnlyFrontendSourcePosition(definition);
+    // A source-less semantic class has no lexical class body in the Sage
+    // tree.  Its on-demand members still retain Clang's exact effective
+    // access, but manufacturing access-label statements would invent a
+    // second source surface.  Validate that typed effective access directly,
+    // just as for semantic template instantiations.  Source-backed
+    // auxiliary declarations remain on the lexical access-label path.
+    const bool effective_access_only =
+        semantic_template_instantiation || semantic_auxiliary_class_definition;
+    SgAccessModifier::access_modifier_enum current_access;
+    switch (class_declaration->get_class_type()) {
+    case SgClassDeclaration::e_class:
+    case SgClassDeclaration::e_lambda_closure:
+      current_access = SgAccessModifier::e_private;
+      break;
+    case SgClassDeclaration::e_struct:
+    case SgClassDeclaration::e_union:
+      current_access = SgAccessModifier::e_public;
+      break;
+    default:
+      fprintf(
+          stderr,
+          "REX_AST_INVARIANT[class-member-access]: class=%p has invalid "
+          "class-key=%d\n",
+          static_cast<void *>(definition),
+          static_cast<int>(definition->get_declaration()->get_class_type()));
+      ROSE_ABORT();
+    }
+    for (SgDeclarationStatement *member : definition->get_members()) {
+      if (SgAccessLabelStatement *label = isSgAccessLabelStatement(member)) {
         if (effective_access_only) {
-          if (access.get_is_explicit() || access.isUnknown() ||
-              access.isDefault() || access.isNotApplicable()) {
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[class-member-access]: "
-                    "effective-access-only class=%p member=%p/%s has invalid "
-                    "effective "
-                    "access=%d explicit=%d\n",
-                    static_cast<void *>(definition),
-                    static_cast<void *>(member), member->class_name().c_str(),
-                    static_cast<int>(access.get_modifier()),
-                    access.get_is_explicit() ? 1 : 0);
-            ROSE_ABORT();
-          }
-          continue;
-        }
-        if (access.get_is_explicit() ||
-            access.get_modifier() != current_access) {
-          SgClassDeclaration *namedMember = isSgClassDeclaration(member);
-          Sg_File_Info *memberInfo = member->get_file_info();
-          Sg_File_Info *classInfo = class_declaration->get_file_info();
+          Sg_File_Info *class_info = class_declaration->get_file_info();
+          Sg_File_Info *label_info = label->get_file_info();
           fprintf(
               stderr,
-              "REX_AST_INVARIANT[class-member-access]: class=%p type=%s "
-              "name=%s class-key=%d specialization=%d source=%s:%d "
-              "compiler-generated=%d member=%p type=%s name=%s effective=%d "
-              "explicit=%d lexical=%d source=%s:%d compiler-generated=%d\n",
-              static_cast<void *>(class_declaration),
-              class_declaration->class_name().c_str(),
+              "REX_AST_INVARIANT[class-member-access]: effective-access-only "
+              "class=%p name=%s source=%s:%d owns "
+              "lexical access label=%p source=%s:%d\n",
+              static_cast<void *>(definition),
               class_declaration->get_name().str(),
-              static_cast<int>(class_declaration->get_class_type()),
-              static_cast<int>(class_declaration->get_specialization()),
-              classInfo != nullptr ? classInfo->get_filenameString().c_str()
-                                   : "<null>",
-              classInfo != nullptr ? classInfo->get_line() : 0,
-              classInfo != nullptr && classInfo->isCompilerGenerated() ? 1 : 0,
-              static_cast<void *>(member), member->class_name().c_str(),
-              namedMember != nullptr ? namedMember->get_name().str() : "",
-              static_cast<int>(access.get_modifier()),
-              access.get_is_explicit() ? 1 : 0,
-              static_cast<int>(current_access),
-              memberInfo != nullptr ? memberInfo->get_filenameString().c_str()
+              class_info != nullptr ? class_info->get_filenameString().c_str()
                                     : "<null>",
-              memberInfo != nullptr ? memberInfo->get_line() : 0,
-              memberInfo != nullptr && memberInfo->isCompilerGenerated() ? 1
-                                                                         : 0);
-          size_t memberIndex = 0;
-          for (SgDeclarationStatement *orderedMember :
-               definition->get_members()) {
-            Sg_File_Info *orderedInfo = orderedMember != nullptr
-                                            ? orderedMember->get_file_info()
-                                            : nullptr;
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[class-member-access-order]: "
-                    "index=%zu member=%p type=%s source=%s:%d\n",
-                    memberIndex++, static_cast<void *>(orderedMember),
-                    orderedMember != nullptr
-                        ? orderedMember->class_name().c_str()
-                        : "<null>",
-                    orderedInfo != nullptr
-                        ? orderedInfo->get_filenameString().c_str()
-                        : "<null>",
-                    orderedInfo != nullptr ? orderedInfo->get_line() : 0);
-          }
+              class_info != nullptr ? class_info->get_line() : 0,
+              static_cast<void *>(label),
+              label_info != nullptr ? label_info->get_filenameString().c_str()
+                                    : "<null>",
+              label_info != nullptr ? label_info->get_line() : 0);
           ROSE_ABORT();
         }
+        label->validate();
+        switch (label->get_label_kind()) {
+        case SgAccessLabelStatement::e_access_label_private:
+          current_access = SgAccessModifier::e_private;
+          break;
+        case SgAccessLabelStatement::e_access_label_protected:
+          current_access = SgAccessModifier::e_protected;
+          break;
+        case SgAccessLabelStatement::e_access_label_public:
+          current_access = SgAccessModifier::e_public;
+          break;
+        }
+        continue;
+      }
+      const SgAccessModifier &access =
+          member->get_declarationModifier().get_accessModifier();
+      if (isSgPragmaDeclaration(member) != nullptr ||
+          isOpenmpNonentityDirective(member)) {
+        if (!access.isNotApplicable() || access.get_is_explicit()) {
+          fprintf(stderr,
+                  "REX_AST_INVARIANT[class-nonentity-access]: member=%p "
+                  "type=%s effective=%d explicit=%d\n",
+                  static_cast<void *>(member), member->class_name().c_str(),
+                  static_cast<int>(access.get_modifier()),
+                  access.get_is_explicit() ? 1 : 0);
+          ROSE_ABORT();
+        }
+        continue;
+      }
+      if (member->get_declarationModifier().isFriend()) {
+        if (!access.isNotApplicable() || access.get_is_explicit()) {
+          fprintf(stderr,
+                  "REX_AST_INVARIANT[class-friend-access]: member=%p "
+                  "type=%s effective=%d explicit=%d\n",
+                  static_cast<void *>(member), member->class_name().c_str(),
+                  static_cast<int>(access.get_modifier()),
+                  access.get_is_explicit() ? 1 : 0);
+          ROSE_ABORT();
+        }
+        continue;
+      }
+      if (effective_access_only) {
+        if (access.get_is_explicit() || access.isUnknown() ||
+            access.isDefault() || access.isNotApplicable()) {
+          fprintf(stderr,
+                  "REX_AST_INVARIANT[class-member-access]: "
+                  "effective-access-only class=%p member=%p/%s has invalid "
+                  "effective "
+                  "access=%d explicit=%d\n",
+                  static_cast<void *>(definition), static_cast<void *>(member),
+                  member->class_name().c_str(),
+                  static_cast<int>(access.get_modifier()),
+                  access.get_is_explicit() ? 1 : 0);
+          ROSE_ABORT();
+        }
+        continue;
+      }
+      if (access.get_is_explicit() || access.get_modifier() != current_access) {
+        SgClassDeclaration *namedMember = isSgClassDeclaration(member);
+        Sg_File_Info *memberInfo = member->get_file_info();
+        Sg_File_Info *classInfo = class_declaration->get_file_info();
+        fprintf(
+            stderr,
+            "REX_AST_INVARIANT[class-member-access]: class=%p type=%s "
+            "name=%s class-key=%d specialization=%d source=%s:%d "
+            "compiler-generated=%d member=%p type=%s name=%s effective=%d "
+            "explicit=%d lexical=%d source=%s:%d compiler-generated=%d\n",
+            static_cast<void *>(class_declaration),
+            class_declaration->class_name().c_str(),
+            class_declaration->get_name().str(),
+            static_cast<int>(class_declaration->get_class_type()),
+            static_cast<int>(class_declaration->get_specialization()),
+            classInfo != nullptr ? classInfo->get_filenameString().c_str()
+                                 : "<null>",
+            classInfo != nullptr ? classInfo->get_line() : 0,
+            classInfo != nullptr && classInfo->isCompilerGenerated() ? 1 : 0,
+            static_cast<void *>(member), member->class_name().c_str(),
+            namedMember != nullptr ? namedMember->get_name().str() : "",
+            static_cast<int>(access.get_modifier()),
+            access.get_is_explicit() ? 1 : 0, static_cast<int>(current_access),
+            memberInfo != nullptr ? memberInfo->get_filenameString().c_str()
+                                  : "<null>",
+            memberInfo != nullptr ? memberInfo->get_line() : 0,
+            memberInfo != nullptr && memberInfo->isCompilerGenerated() ? 1 : 0);
+        size_t memberIndex = 0;
+        for (SgDeclarationStatement *orderedMember :
+             definition->get_members()) {
+          Sg_File_Info *orderedInfo = orderedMember != nullptr
+                                          ? orderedMember->get_file_info()
+                                          : nullptr;
+          fprintf(stderr,
+                  "REX_AST_INVARIANT[class-member-access-order]: "
+                  "index=%zu member=%p type=%s source=%s:%d\n",
+                  memberIndex++, static_cast<void *>(orderedMember),
+                  orderedMember != nullptr ? orderedMember->class_name().c_str()
+                                           : "<null>",
+                  orderedInfo != nullptr
+                      ? orderedInfo->get_filenameString().c_str()
+                      : "<null>",
+                  orderedInfo != nullptr ? orderedInfo->get_line() : 0);
+        }
+        ROSE_ABORT();
       }
     }
   }
@@ -5032,29 +4564,6 @@ void TestExpressionTypes::visit(SgNode *node) {
     }
   }
 
-  // A common-block designator is syntax naming a Fortran storage entity in a
-  // directive clause, not a value expression. Validate its typed semantic edge
-  // and ownership without asking it for a fabricated value type.
-  if (SgFortranCommonBlockRefExp *reference =
-          isSgFortranCommonBlockRefExp(expression)) {
-    SageInterface::validateFortranCommonBlockRef(reference);
-    SgExprListExp *list = isSgExprListExp(reference->get_parent());
-    SgNode *clause = list != NULL ? list->get_parent() : NULL;
-    if (isSgOmpVariablesClause(clause) == NULL &&
-        isSgAccVariablesClause(clause) == NULL &&
-        isSgOmpThreadprivateStatement(reference->get_parent()) == NULL) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-common-block-context]: reference=%p "
-              "name=/%s/ parent=%p clause=%p is not a directive "
-              "variable-list operand\n",
-              static_cast<void *>(reference), reference->get_use_name().str(),
-              static_cast<void *>(reference->get_parent()),
-              static_cast<void *>(clause));
-      ROSE_ABORT();
-    }
-    return;
-  }
-
   if (expression != NULL && expression->has_semantic_value_type()) {
     SgType *type = expression->get_type();
     ROSE_ASSERT(type != NULL);
@@ -5068,8 +4577,7 @@ void TestExpressionTypes::visit(SgNode *node) {
        object and is not an lvalue. */
     type = type->stripTypedefsAndModifiers();
     ROSE_ASSERT(type != NULL);
-    if (type->variantT() == V_SgArrayType ||
-        type->variantT() == V_SgTypeString) {
+    if (type->variantT() == V_SgArrayType) {
       SgExpression *parentExpr = isSgExpression(expression->get_parent());
       if (parentExpr != NULL && parentExpr->has_semantic_value_type() &&
           !(
@@ -5089,8 +4597,7 @@ void TestExpressionTypes::visit(SgNode *node) {
           SgValueExp *parentValueExpr = isSgValueExp(parentExpr);
           if (parentValueExpr == NULL ||
               expression != parentValueExpr->get_originalExpressionTree()) {
-            // DQ (9/14/2010): Make this a level 1 warning. It is common for
-            // Fortran code but never see for C++ code.
+            // DQ (9/14/2010): Make this a level 1 warning.
             if (SgProject::get_verbose() > 0) {
               printf("Warning: encountered a case where an array type did not "
                      "decay to a pointer type\n"
@@ -5261,8 +4768,7 @@ void TestExpressionTypes::visit(SgNode *node) {
     type = x->get_type();
     break;
   }
-  case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement: {
+  case V_SgClassDeclaration: {
     SgClassDeclaration *x = isSgClassDeclaration(node);
     ROSE_ASSERT(x->get_type() != NULL);
     type = x->get_type();
@@ -5295,7 +4801,6 @@ void TestExpressionTypes::visit(SgNode *node) {
 
         // This case applies to template or non-template classes
       case V_SgClassDeclaration:
-      case V_SgDerivedTypeStatement:
       case V_SgTemplateInstantiationDecl: {
         SgClassDeclaration *definingClassDeclaration =
             isSgClassDeclaration(definingDeclaration);
@@ -5523,27 +5028,9 @@ void TestParentPointersInMemoryPool::visit(SgNode *node) {
       break;
     }
 
-      // DQ (6/11/2007): Added this case
-    case V_SgCommonBlockObject: {
-      SgNode *parent = support->get_parent();
-      if (parent == NULL) {
-        printf("Warning: detected SgCommonBlockObject without parent set "
-               "properly at %p = %s parent is currently NULL \n",
-               support, support->class_name().c_str());
-      }
-      break;
-    }
-
       // DQ (1/23/2010): Added this case
     case V_SgFileList:
-    case V_SgDirectoryList:
-
-      // DQ (10/4/2008): Added this case
-    case V_SgRenamePair:
-
-      // DQ (12/23/2007): Added this case
-    case V_SgFormatItem:
-    case V_SgFormatItemList: {
+    case V_SgDirectoryList: {
       SgNode *parent = support->get_parent();
       if (parent == NULL) {
         printf("Warning: detected SgSupport IR node without parent set "
@@ -5650,8 +5137,7 @@ void TestChildPointersInMemoryPool::reportMissingChild(SgNode *node,
 
   switch (node->variantT()) {
   case V_SgTemplateInstantiationDecl:
-  case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement: {
+  case V_SgClassDeclaration: {
     // Ignore this case, there a lots of cases where non-defining
     // declarations are built and they are assigned parents where they are
     // not children.
@@ -5956,81 +5442,6 @@ void TestLValueExpressions::visit(SgNode *node) {
   }
 }
 
-TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute::
-    TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute(
-        bool b)
-    : sourceFile(NULL), caseInsensitive(b) {}
-
-TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute::
-    TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute(
-        const TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute
-            &X) {
-  sourceFile = X.sourceFile;
-  caseInsensitive = X.caseInsensitive;
-}
-
-TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute
-TestForProperLanguageAndSymbolTableCaseSensitivity::evaluateInheritedAttribute(
-    SgNode *node,
-    TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute
-        inheritedAttribute) {
-  TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute
-      return_inheritedAttribute(inheritedAttribute);
-
-  SgSourceFile *sourceFile = isSgSourceFile(node);
-  if (sourceFile != NULL) {
-    return_inheritedAttribute.sourceFile = sourceFile;
-    if (sourceFile->get_Fortran_only()) {
-      return_inheritedAttribute.caseInsensitive = true;
-    }
-  }
-
-  SgScopeStatement *scope = isSgScopeStatement(node);
-  if (scope != NULL) {
-    if (scope->isCaseInsensitive() !=
-        return_inheritedAttribute.caseInsensitive) {
-      printf("Error: scope->isCaseInsensitive() = %s "
-             "inheritedAttribute.caseInsensitive = %s \n",
-             scope->isCaseInsensitive() ? "true" : "false",
-             return_inheritedAttribute.caseInsensitive ? "true" : "false");
-      printf("       type of scope = %s\n", scope->class_name().c_str());
-      scope->get_startOfConstruct()->display(
-          "scope->isCaseInsensitive() incorrectly set");
-      ROSE_ASSERT(return_inheritedAttribute.sourceFile != NULL);
-      SgSourceFile *originFile = return_inheritedAttribute.sourceFile;
-
-      if (originFile->get_Fortran_only()) {
-        printf("Fortran file %s should have an AST with scopes marked as case "
-               "insensitive \n",
-               originFile->getFileName().c_str());
-      } else {
-        printf("Non-fortran file %s should have an AST with scopes marked as "
-               "case sensitive \n",
-               originFile->getFileName().c_str());
-      }
-    }
-    ROSE_ASSERT(scope->isCaseInsensitive() ==
-                return_inheritedAttribute.caseInsensitive);
-  }
-
-  return return_inheritedAttribute;
-}
-
-void TestForProperLanguageAndSymbolTableCaseSensitivity::test(SgNode *node) {
-  // Inherited attribute with caseInsensitive marked as false.
-  bool caseInsensitive = false;
-  TestForProperLanguageAndSymbolTableCaseSensitivity_InheritedAttribute IH(
-      caseInsensitive);
-
-  TestForProperLanguageAndSymbolTableCaseSensitivity traversal;
-
-  // This should be a SgProject or SgFile so that we can evaluate the language
-  // type (obtained from the SgFile).
-  ROSE_ASSERT(isSgProject(node) != NULL || isSgFile(node) != NULL);
-
-  traversal.traverse(node, IH);
-}
-
 TestForReferencesToDeletedNodes::TestForReferencesToDeletedNodes(
     int input_detect_dangling_pointers, const string &s)
     : detect_dangling_pointers(input_detect_dangling_pointers), filename(s) {
@@ -6065,7 +5476,6 @@ void TestForReferencesToDeletedNodes::visit(SgNode *node) {
       // DQ (9/26/2011): Other failing tests include:
       //    projects/backstroke/tests/expNormalizationTest/test2006_74.C
       //    projects/backstroke/tests/expNormalizationTest/test2006_87.C
-      // Large percentage of Fortran tests fail this test!
       if (detect_dangling_pointers > 1) {
         ROSE_ASSERT((child == NULL) ||
                     (child != NULL && child->variantT() != V_SgNode));

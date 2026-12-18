@@ -73,53 +73,6 @@ for (my $i = 0; $i <= $#lines; ++$i) {
         $directive =~ s/^[ \t]*\#\s*pragma[ \t]+omp\b/#pragma omp/i;
         $directive = canonicalize_directive($directive);
         push @directives, $directive if length $directive;
-        next;
-    }
-
-    # Fortran directives, including free-form continuation via trailing '&' and
-    # following '!$omp&'/'!$ompx&' or plain '&' continuation lines.
-    if ($line =~ /^[ \t]*[!cC\*]\$(omp|ompx)\b/i) {
-        my $sentinel = lc($1);
-        my $segment = $line;
-        $segment =~ s/^[ \t]*[!cC\*]\$(?:omp|ompx)\b[ \t]*//i;
-        if ($sentinel eq "ompx") {
-            $segment = "!\$ompx " . $segment;
-        } else {
-            $segment = "!\$omp " . $segment;
-        }
-        $segment =~ s/[ \t]*&[ \t]*$//;
-        $segment =~ s/[ \t]+!.*$//;
-        my $directive = trim($segment);
-        my $continued = ($line =~ /&[ \t]*$/) ? 1 : 0;
-
-        while ($continued && $i + 1 <= $#lines) {
-            my $next_raw = $lines[$i + 1];
-            my $is_omp_cont = ($next_raw =~ /^[ \t]*[!cC\*]\$(?:omp|ompx)\b/i);
-            my $is_amp_cont = ($next_raw =~ /^[ \t]*&/);
-            last unless ($is_omp_cont || $is_amp_cont);
-
-            ++$i;
-            my $next = $lines[$i];
-            $continued = ($next =~ /&[ \t]*$/) ? 1 : 0;
-            if ($is_omp_cont) {
-                $next =~ s/^[ \t]*[!cC\*]\$(?:omp|ompx)\b[ \t]*&?[ \t]*//i;
-            } else {
-                $next =~ s/^[ \t]*&[ \t]*//;
-            }
-            $next =~ s/[ \t]*&[ \t]*$//;
-            $next =~ s/[ \t]+!.*$//;
-            $next = trim($next);
-            if (length $next) {
-                # Fortran continuation removes the continuation markers, not
-                # the lexical boundary between adjacent source fragments.
-                # Canonicalization below removes whitespace where punctuation
-                # makes it insignificant (for example, "{ vendor").
-                $directive .= " " . $next;
-            }
-        }
-
-        $directive = canonicalize_directive($directive);
-        push @directives, $directive if length $directive;
     }
 }
 

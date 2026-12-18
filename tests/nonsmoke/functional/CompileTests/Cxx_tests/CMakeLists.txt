@@ -5784,25 +5784,6 @@ rex_lock_test_for_input(
   rex_frontend_preprocessor_scope_gap.cpp)
 
 add_test(
-  NAME Cxx_tests_rex_malformed_implicit_control_flow_scope_is_rejected
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; log=rex_malformed_implicit_control_flow_scope.log; rm -f \"\$log\"; set +e; REX_TEST_MALFORMED_IMPLICIT_CONTROL_FLOW_SCOPE=1 \"\$@\" >\"\$log\" 2>&1; status=\$?; set -e; test \"\$status\" -eq 134; test \"\$(grep -Ec '^REX_UNPARSE_INVARIANT\\[implicit-control-flow-scope\\]: block=0x[[:xdigit:]]+ has malformed typed ownership or synthesized provenance$' \"\$log\")\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_frontend_implicit_control_flow_scope_translator>
-    ${ROSE_FLAGS} -rose:skipfinalCompileStep
-    ${ROSE_INCLUDE_FLAGS}
-    -I${CMAKE_CURRENT_SOURCE_DIR}
-    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_implicit_control_flow_scope.cpp
-)
-set_tests_properties(
-  Cxx_tests_rex_malformed_implicit_control_flow_scope_is_rejected
-  PROPERTIES LABELS "Cxx_tests;rex;CFE;UNPARSER;death")
-rex_lock_test_for_input(
-  Cxx_tests_rex_malformed_implicit_control_flow_scope_is_rejected
-  rex_frontend_implicit_control_flow_scope.cpp)
-
-add_test(
   NAME Cxx_tests_rex_frontend_new_initializer_source_form_structure
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMAND

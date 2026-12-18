@@ -1,5 +1,5 @@
-ROSE Handling of C/C++/Fortran standard/dialect
-===============================================
+ROSE Handling of C/C++ standard/dialect
+=======================================
 
 ## Mapping of -std= option
 
@@ -65,24 +65,6 @@ ROSE recognizes the following standard specification. If more than one specifica
  * -std=c++20
  * -std=c++2a
 
-#### Fortran (ROSE dialect selection)
-
-ROSE uses a dedicated option for Fortran dialect selection; these are not
-passed through as backend `-std` flags:
-
- * -rose:fortran_std=f77
- * -rose:fortran_std=f90
- * -rose:fortran_std=f95
- * -rose:fortran_std=f2003
- * -rose:fortran_std=f2008
- * -rose:fortran_std=f2018
-
-#### Fortran backend `-std`
-
-Flang accepts only the following backend `-std` value:
-
- * -std=f2018
-
 ### GNU
 
 In addition, ROSE recognizes the GNU specific version for C/C++ standard (such as -std=gnu90).
@@ -99,6 +81,5 @@ ROSE also recognize:
 #### Proposed?
 
 Does it make sense to support language extension using the same technique:
- * -std=caf for CoArray Fortran ?
  * -std=opencl
  * -std=cuda

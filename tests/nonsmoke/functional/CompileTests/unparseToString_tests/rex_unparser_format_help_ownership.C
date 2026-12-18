@@ -26,7 +26,7 @@ int main() {
 
   {
     std::ostringstream output;
-    Unparser first(&output, "first.f90", options, &format);
+    Unparser first(&output, "first.c", options, &format);
   }
   if (LifetimeCheckedFormat::destroyed) {
     return 1;
@@ -34,7 +34,7 @@ int main() {
 
   {
     std::ostringstream output;
-    Unparser second(&output, "second.f90", options, &format);
+    Unparser second(&output, "second.c", options, &format);
   }
   return LifetimeCheckedFormat::destroyed ? 2 : 0;
 }

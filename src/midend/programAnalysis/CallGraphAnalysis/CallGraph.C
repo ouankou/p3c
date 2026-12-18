@@ -1061,9 +1061,8 @@ static SgType *stripCallableValueWrappers(SgType *type) {
 static SgFunctionType *callableIndirectSignature(SgType *type) {
   type = stripCallableValueWrappers(type);
   if (SgFunctionType *function = isSgFunctionType(type)) {
-    // Fortran dummy procedures and procedure variables carry the callable
-    // signature directly.  C and C++ function-pointer variables wrap the same
-    // signature in SgPointerType.
+    // Function references carry the callable signature directly.  C and C++
+    // function-pointer variables wrap the same signature in SgPointerType.
     return function;
   }
   SgPointerType *pointer = isSgPointerType(type);

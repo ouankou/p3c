@@ -100,21 +100,6 @@ int main(int argc, char **argv) {
                       " REX_SEPARATOR_SPLICE 1");
     ROSE_ASSERT(separatorAfterSplice.getMacroName() == "REX_SEPARATOR_SPLICE");
 
-    ROSEAttributesList attributes;
-    PreprocessingInfo::DirectiveType kind =
-        PreprocessingInfo::CpreprocessorUnknownDeclaration;
-    std::string rest;
-    ROSE_ASSERT(
-        attributes.isCppDirective("  #pragma rex collector", kind, rest));
-    ROSE_ASSERT(kind == PreprocessingInfo::CpreprocessorPragmaDeclaration);
-    ROSE_ASSERT(rest == " rex collector");
-    for (const std::string &emptyDirective : {"#", " # \t"}) {
-      ROSE_ASSERT(attributes.isCppDirective(emptyDirective, kind, rest));
-      ROSE_ASSERT(kind == PreprocessingInfo::CpreprocessorEmptyDeclaration);
-      ROSE_ASSERT(rest.empty());
-    }
-    ROSE_ASSERT(!attributes.isFortran90Comment(""));
-    ROSE_ASSERT(attributes.isFortran77Comment(""));
     return 0;
   }
 
@@ -140,24 +125,10 @@ int main(int argc, char **argv) {
                         "#define\\"
                         "\n"
                         "REX_BROKEN 1");
-  } else if (mode == "unknown-hash-directive") {
-    ROSEAttributesList attributes;
-    PreprocessingInfo::DirectiveType kind;
-    std::string rest;
-    (void)attributes.isCppDirective("#rex_unknown payload", kind, rest);
-  } else if (mode == "invalid-hash-identifier") {
-    ROSEAttributesList attributes;
-    PreprocessingInfo::DirectiveType kind;
-    std::string rest;
-    (void)attributes.isCppDirective("#@invalid", kind, rest);
   } else if (mode == "null-list-entry") {
     ROSEAttributesList attributes;
     attributes.getList().push_back(NULL);
     (void)attributes.lastElement();
-  } else if (mode == "invalid-fortran-fixed-byte") {
-    ROSEAttributesList attributes;
-    const std::string sourceLine(1, static_cast<char>(0xff));
-    (void)attributes.isFortran77Comment(sourceLine);
   } else if (mode == "scan-valid-source") {
     ROSE_ASSERT(argc == 3);
     ROSEAttributesList *attributes =
@@ -206,79 +177,11 @@ int main(int argc, char **argv) {
     ROSE_ASSERT(actual == expected);
     delete attributes;
     return 0;
-  } else if (mode == "scan-fortran-source") {
-    ROSE_ASSERT(argc == 3);
-    ROSEAttributesList attributes;
-    attributes.collectPreprocessorDirectivesAndCommentsForAST(
-        argv[2], ROSEAttributesList::e_Fortran9x_language);
-
-    bool sawPragma = false;
-    bool sawSplitKeywordDefine = false;
-    bool sawMultilineDefine = false;
-    bool sawFollowingDefine = false;
-    bool sawLinemarker = false;
-    for (PreprocessingInfo *entry : attributes.getList()) {
-      ROSE_ASSERT(entry != NULL);
-      if (entry->getTypeOfDirective() ==
-          PreprocessingInfo::CpreprocessorPragmaDeclaration) {
-        ROSE_ASSERT(!sawPragma);
-        ROSE_ASSERT(entry->getLineNumber() == 1);
-        ROSE_ASSERT(entry->getColumnNumber() == 1);
-        ROSE_ASSERT(entry->getString() == "#pragma rex collector");
-        sawPragma = true;
-      } else if (entry->getTypeOfDirective() ==
-                 PreprocessingInfo::CpreprocessorDefineDeclaration) {
-        if (entry->getMacroName() == "REX_SPLIT") {
-          ROSE_ASSERT(!sawSplitKeywordDefine);
-          ROSE_ASSERT(entry->getLineNumber() == 2);
-          ROSE_ASSERT(entry->getString() == "#def\\\nine REX_SPLIT 1");
-          sawSplitKeywordDefine = true;
-        } else if (entry->getMacroName() == "REX_MULTI") {
-          ROSE_ASSERT(!sawMultilineDefine);
-          ROSE_ASSERT(entry->getLineNumber() == 4);
-          ROSE_ASSERT(entry->getString() == "#define REX_MULTI(value) \\\n");
-          sawMultilineDefine = true;
-        } else {
-          ROSE_ASSERT(entry->getMacroName() == "REX_AFTER");
-          ROSE_ASSERT(!sawFollowingDefine);
-          ROSE_ASSERT(entry->getLineNumber() == 6);
-          sawFollowingDefine = true;
-        }
-      } else if (entry->getTypeOfDirective() ==
-                 PreprocessingInfo::CpreprocessorCompilerGeneratedLinemarker) {
-        ROSE_ASSERT(!sawLinemarker);
-        ROSE_ASSERT(entry->getLineNumber() == 7);
-        ROSE_ASSERT(entry->get_lineNumberForCompilerGeneratedLinemarker() ==
-                    42);
-        ROSE_ASSERT(entry->get_filenameForCompilerGeneratedLinemarker() ==
-                    "\"generated source.f90\"");
-        ROSE_ASSERT(entry->get_optionalflagsForCompilerGeneratedLinemarker() ==
-                    "1 3");
-        sawLinemarker = true;
-      } else {
-        ROSE_ABORT();
-      }
-    }
-    ROSE_ASSERT(attributes.getList().size() == 5);
-    ROSE_ASSERT(sawPragma && sawSplitKeywordDefine && sawMultilineDefine &&
-                sawFollowingDefine && sawLinemarker);
-    return 0;
   } else if (mode == "scan-invalid-source") {
     ROSE_ASSERT(argc == 3);
     ROSEAttributesList *attributes =
         getPreprocessorDirectives(argv[2], argv[2]);
     delete attributes;
-  } else if (mode == "scan-invalid-fortran-source") {
-    ROSE_ASSERT(argc == 3);
-    ROSEAttributesList attributes;
-    attributes.collectPreprocessorDirectivesAndCommentsForAST(
-        argv[2], ROSEAttributesList::e_Fortran9x_language);
-  } else if (mode == "missing-source-file") {
-    ROSE_ASSERT(argc == 3);
-    std::remove(argv[2]);
-    ROSEAttributesList attributes;
-    attributes.collectPreprocessorDirectivesAndCommentsForAST(
-        argv[2], ROSEAttributesList::e_C_language);
   } else {
     fprintf(stderr, "unknown preprocessing contract mode: %s\n", mode.c_str());
     return 2;

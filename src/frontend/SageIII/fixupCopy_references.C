@@ -477,114 +477,6 @@ void SgInitializedName::fixupCopy_references(SgNode *copy,
             static_cast<const void *>(this), static_cast<void *>(copy));
     ROSE_ABORT();
   }
-
-  SgInitializedName *crayPointee = get_cray_pointer_pointee();
-  if (crayPointee == nullptr) {
-    initializedNameCopy->set_cray_pointer_pointee(nullptr);
-  } else {
-    SgCopyHelp::copiedNodeMapTypeIterator copiedPointee =
-        help.get_copiedNodeMap().find(crayPointee);
-    if (copiedPointee == help.get_copiedNodeMap().end()) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[cray-pointer-copy]: pointer=%p name=%s was "
-              "copied without its exact pointee=%p\n",
-              static_cast<const void *>(this), get_name().str(),
-              static_cast<void *>(crayPointee));
-      ROSE_ABORT();
-    }
-    SgInitializedName *crayPointeeCopy =
-        isSgInitializedName(copiedPointee->second);
-    SgExprListExp *sourceShape = get_fortran_cray_pointer_pointee_shape();
-    SgExprListExp *copiedShape =
-        initializedNameCopy->get_fortran_cray_pointer_pointee_shape();
-    if (crayPointeeCopy == nullptr ||
-        (sourceShape == nullptr) != (copiedShape == nullptr) ||
-        (copiedShape != nullptr &&
-         copiedShape->get_parent() != initializedNameCopy)) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[cray-pointer-copy]: pointer=%p name=%s "
-              "does not preserve its exact pointee or owned shape\n",
-              static_cast<const void *>(this), get_name().str());
-      ROSE_ABORT();
-    }
-    initializedNameCopy->set_cray_pointer_pointee(crayPointeeCopy);
-  }
-
-  SgStatement *pointerOwner = get_fortran_separate_pointer_declaration();
-  if (pointerOwner == nullptr) {
-    initializedNameCopy->set_fortran_separate_pointer_declaration(nullptr);
-  } else {
-    SgCopyHelp::copiedNodeMapTypeIterator copiedPointerOwner =
-        help.get_copiedNodeMap().find(pointerOwner);
-    if (copiedPointerOwner == help.get_copiedNodeMap().end()) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-pointer-copy]: entity=%p name=%s "
-              "was copied without its exact POINTER statement=%p\n",
-              static_cast<const void *>(this), get_name().str(),
-              static_cast<void *>(pointerOwner));
-      ROSE_ABORT();
-    }
-    SgAttributeSpecificationStatement *pointerOwnerCopy =
-        isSgAttributeSpecificationStatement(copiedPointerOwner->second);
-    if (pointerOwnerCopy == nullptr ||
-        pointerOwnerCopy->get_attribute_kind() !=
-            SgAttributeSpecificationStatement::e_pointerStatement) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[fortran-pointer-copy]: POINTER owner=%p "
-              "mapped to an invalid copied node=%p\n",
-              static_cast<void *>(pointerOwner),
-              static_cast<void *>(copiedPointerOwner->second));
-      ROSE_ABORT();
-    }
-    initializedNameCopy->set_fortran_separate_pointer_declaration(
-        pointerOwnerCopy);
-  }
-
-  SgStatement *shapeOwner = get_fortran_separate_shape_declaration();
-  if (shapeOwner == nullptr) {
-    initializedNameCopy->set_fortran_separate_shape_declaration(nullptr);
-    return;
-  }
-
-  SgCopyHelp::copiedNodeMapTypeIterator copiedOwner =
-      help.get_copiedNodeMap().find(shapeOwner);
-  if (copiedOwner == help.get_copiedNodeMap().end()) {
-    // A copied declaration without its separate shape statement must emit its
-    // semantic array shape directly. Keeping the original cross-edge would
-    // suppress that shape and leave the copy dependent on another AST.
-    initializedNameCopy->set_fortran_separate_shape_declaration(nullptr);
-    return;
-  }
-
-  SgStatement *shapeOwnerCopy = isSgStatement(copiedOwner->second);
-  SgAttributeSpecificationStatement *attributeOwnerCopy =
-      isSgAttributeSpecificationStatement(shapeOwnerCopy);
-  SgVariableDeclaration *crayPointerOwnerCopy =
-      isSgVariableDeclaration(shapeOwnerCopy);
-  if (shapeOwnerCopy == nullptr ||
-      (attributeOwnerCopy == nullptr &&
-       isSgCommonBlock(shapeOwnerCopy) == nullptr &&
-       crayPointerOwnerCopy == nullptr) ||
-      (attributeOwnerCopy != nullptr &&
-       attributeOwnerCopy->get_attribute_kind() !=
-           SgAttributeSpecificationStatement::e_dimensionStatement &&
-       attributeOwnerCopy->get_attribute_kind() !=
-           SgAttributeSpecificationStatement::e_allocatableStatement &&
-       attributeOwnerCopy->get_attribute_kind() !=
-           SgAttributeSpecificationStatement::e_pointerStatement) ||
-      (crayPointerOwnerCopy != nullptr &&
-       (crayPointerOwnerCopy->get_variables().size() != 1 ||
-        isSgTypeCrayPointer(crayPointerOwnerCopy->get_variables()
-                                .front()
-                                ->get_fortran_source_type()) == nullptr))) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[fortran-separate-shape-copy]: owner=%p "
-            "mapped to an invalid copied node=%p\n",
-            static_cast<void *>(shapeOwner),
-            static_cast<void *>(copiedOwner->second));
-    ROSE_ABORT();
-  }
-  initializedNameCopy->set_fortran_separate_shape_declaration(shapeOwnerCopy);
 }
 
 void SgStatement::fixupCopy_references(SgNode *copy, SgCopyHelp &help) const {
@@ -1148,44 +1040,9 @@ void SgLocatedNode::fixupCopy_references(SgNode *copy, SgCopyHelp &help) const {
         SgFunctionSymbol *functionSymbol_original =
             functionRefExp->get_symbol();
         ROSE_ASSERT(functionSymbol_original != NULL);
-        SgFunctionSymbol *sourceVisibleSymbol_original =
-            functionRefExp->get_fortran_source_visible_symbol();
         SgFunctionDeclaration *functionDeclaration_original =
             functionSymbol_original->get_declaration();
         ROSE_ASSERT(functionDeclaration_original != NULL);
-        if (sourceVisibleSymbol_original != nullptr) {
-          SgFunctionDeclaration *sourceVisibleDeclaration_original =
-              sourceVisibleSymbol_original->get_declaration();
-          if (sourceVisibleDeclaration_original == nullptr) {
-            fprintf(stderr,
-                    "REX_AST_INVARIANT[fortran-function-copy-reference]: "
-                    "source-visible symbol=%p has no exact declaration\n",
-                    static_cast<void *>(sourceVisibleSymbol_original));
-            ROSE_ABORT();
-          }
-          auto sourceVisibleCopy = helpSupport.get_copiedNodeMap().find(
-              sourceVisibleDeclaration_original);
-          if (sourceVisibleCopy != helpSupport.get_copiedNodeMap().end()) {
-            SgFunctionDeclaration *sourceVisibleDeclaration_copy =
-                isSgFunctionDeclaration(sourceVisibleCopy->second);
-            SgFunctionSymbol *sourceVisibleSymbol_copy =
-                sourceVisibleDeclaration_copy != nullptr
-                    ? isSgFunctionSymbol(sourceVisibleDeclaration_copy
-                                             ->get_symbol_from_symbol_table())
-                    : nullptr;
-            if (sourceVisibleSymbol_copy == nullptr ||
-                sourceVisibleSymbol_copy->get_declaration() !=
-                    sourceVisibleDeclaration_copy) {
-              fprintf(stderr,
-                      "REX_AST_INVARIANT[fortran-function-copy-reference]: "
-                      "copied source-visible declaration has no exact copied "
-                      "function symbol\n");
-              ROSE_ABORT();
-            }
-            functionRefExp->set_fortran_source_visible_symbol(
-                sourceVisibleSymbol_copy);
-          }
-        }
         break;
       }
 

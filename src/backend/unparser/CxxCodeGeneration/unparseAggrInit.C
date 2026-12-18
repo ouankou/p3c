@@ -176,8 +176,6 @@ void Unparse_ExprStmt::unparseAggrInit(SgExpression *expr,
     need_explicit_braces = true;
     is_compound_literal = true;
     break;
-  case SgAggregateInitializer::e_aggregate_initializer_source_fortran:
-  case SgAggregateInitializer::e_aggregate_initializer_source_fortran_structure:
   case SgAggregateInitializer::e_aggregate_initializer_source_unclassified:
   default:
     fprintf(stderr,

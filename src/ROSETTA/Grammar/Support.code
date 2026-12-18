@@ -38,10 +38,8 @@ enum omp_default_option_enum {
   e_omp_default_unknown = 0,
   e_omp_default_variant,
   // 4 values for default clause
-  // C/C++ default values
   e_omp_default_none,
   e_omp_default_shared,
-  // Fortran default values
   e_omp_default_private,
   e_omp_default_firstprivate,
   e_omp_default_last
@@ -75,15 +73,8 @@ enum omp_in_reduction_identifier_enum {
   e_omp_in_reduction_identifier_logand, // &&
   e_omp_in_reduction_identifier_logor,  // ||
 
-  e_omp_in_reduction_identifier_and,  // .and.
-  e_omp_in_reduction_identifier_or,   // .or.
-  e_omp_in_reduction_identifier_eqv,  // fortran .eqv.
-  e_omp_in_reduction_identifier_neqv, // fortran .neqv.
   e_omp_in_reduction_identifier_max,
   e_omp_in_reduction_identifier_min,
-  e_omp_in_reduction_identifier_iand,
-  e_omp_in_reduction_identifier_ior,
-  e_omp_in_reduction_identifier_ieor,
   e_omp_in_reduction_user_defined_identifier,
   e_omp_in_reduction_identifier_last
 
@@ -101,15 +92,8 @@ enum omp_task_reduction_identifier_enum {
   e_omp_task_reduction_identifier_logand, // &&
   e_omp_task_reduction_identifier_logor,  // ||
 
-  e_omp_task_reduction_identifier_and,  // .and.
-  e_omp_task_reduction_identifier_or,   // .or.
-  e_omp_task_reduction_identifier_eqv,  // fortran .eqv.
-  e_omp_task_reduction_identifier_neqv, // fortran .neqv.
   e_omp_task_reduction_identifier_max,
   e_omp_task_reduction_identifier_min,
-  e_omp_task_reduction_identifier_iand,
-  e_omp_task_reduction_identifier_ior,
-  e_omp_task_reduction_identifier_ieor,
   e_omp_task_reduction_user_defined_identifier,
   e_omp_task_reduction_identifier_last
 
@@ -131,15 +115,13 @@ enum omp_defaultmap_category_enum {
   e_omp_defaultmap_category_unspecified,
   e_omp_defaultmap_category_scalar,
   e_omp_defaultmap_category_aggregate,
-  e_omp_defaultmap_category_pointer,
-  e_omp_defaultmap_category_allocatable
+  e_omp_defaultmap_category_pointer
 };
 
 enum omp_reduction_identifier_enum {
   e_omp_reduction_unknown,
   // reduction operations
   // 8 operand for C/C++
-  //  shared 3 common operators for both C and Fortran
   e_omp_reduction_plus,  //+
   e_omp_reduction_mul,   //*
   e_omp_reduction_minus, // -
@@ -150,15 +132,8 @@ enum omp_reduction_identifier_enum {
   e_omp_reduction_logand, // &&
   e_omp_reduction_logor,  // ||
 
-  e_omp_reduction_and,  // .and.
-  e_omp_reduction_or,   // .or.
-  e_omp_reduction_eqv,  // fortran .eqv.
-  e_omp_reduction_neqv, // fortran .neqv.
   e_omp_reduction_max,
   e_omp_reduction_min,
-  e_omp_reduction_iand,
-  e_omp_reduction_ior,
-  e_omp_reduction_ieor,
   e_omp_reduction_user_defined_identifier,
   e_omp_reduction_last
 
@@ -908,17 +883,6 @@ enum storage_modifier_enum {
                         storage modifier */
   e_asm = 9, /*!< not used, not included in C++ grammar definition of storage
                 modifier */
-#ifdef FORTRAN_SUPPORTED
-  // included for later FORTRAN support
-  e_local = 10,         /*!< Auto or static at back end's preference */
-  e_common = 11,        /*!< A COMMON block */
-  e_associated = 12,    /*!< Variable is part of an association */
-  e_intrinsic = 13,     /*!< Intrinsic function or subroutine */
-  e_pointer_based = 14, /*!< Pointee of a POINTER definition */
-#endif
-
-  // Rasmussen (02/04/2018): Fortran contiguous array storage attribute
-  e_contiguous = 15, /*!< Contiguous array memory-storage attribute */
 
   // TV (04/08/2010): Support for CUDA storage modifiers
   e_cuda_global = 16,   /*!< CUDA, in device's global memory */
@@ -976,10 +940,6 @@ void setTypedef();
 bool isAsm() const;
 void setAsm();
 
-// Rasmussen (02/06/2018): Fortran contiguous array storage attribute
-bool isContiguous() const;
-void setContiguous();
-
 // TV (04/08/2010): Support for CUDA storage modifiers
 
 bool isCudaGlobal() const;
@@ -1025,8 +985,6 @@ HEADER_ACCESS_MODIFIER_START
 /*! \brief Access Modifiers (only one value can be specified)
 
     \internal Only one value can be specified (at least in C and C++)
-
-    \note Added an undefined value for Fortran 90 support.
  */
 enum access_modifier_enum {
   e_unknown = 0,   /*!< error value */
@@ -1038,7 +996,6 @@ enum access_modifier_enum {
   e_default = 4,
   /*!< default value (public access) */ /*NO_STRINGIFY*/
   e_not_applicable = 5, /*!< declaration is not a class member */
-  e_undefined = 6,      /*!< fortran default value */
   e_last_modifier /*!< last value (upper bound on range of values, used in error
                      checking) */
 };
@@ -1069,9 +1026,6 @@ void setPublic();
 bool isNotApplicable() const;
 void setNotApplicable();
 
-bool isUndefined() const;
-void setUndefined();
-
 std::string displayString() const;
 void display(std::string label) const;
 friend std::ostream &operator<<(std::ostream &os, const SgAccessModifier &m);
@@ -1101,14 +1055,6 @@ enum function_modifier_enum {
   e_pure_virtual = 4, /*!< pure virtual function */
   e_explicit = 5, /*!< explicit function (avoids type resolution through auto
                      type promotion of function arguments) */
-  // e_bind               = 6, /*!< Fortran bind attribute for functions (see
-  // also type modifier) */
-  e_pure =
-      7, /*!< Fortran pure attribute for functions (see also type modifier) */
-  e_elemental = 8, /*!< Fortran elemental attribute for functions (see also type
-                      modifier) */
-  e_recursive = 9, /*!< Fortran recursive attribute for functions (see also type
-                      modifier) */
 
   // DQ (12/4/2007): Added support for GNU specific attributes
   e_gnu_attribute__constructor__ =
@@ -1222,20 +1168,6 @@ void unsetPureVirtual();
 bool isExplicit() const;
 void setExplicit();
 void unsetExplicit();
-// DQ (11/21/2007): support for Fortran pure attribute on functions
-bool isPure() const;
-void setPure();
-void unsetPure();
-
-// DQ (11/30/2007): support for Fortran elemental attribute on functions
-bool isElemental() const;
-void setElemental();
-void unsetElemental();
-
-// DQ (11/30/2007): support for Fortran recursive attribute on functions
-bool isRecursive() const;
-void setRecursive();
-void unsetRecursive();
 
 bool isGnuAttributeConstructor() const;
 void setGnuAttributeConstructor();
@@ -1478,8 +1410,6 @@ enum declaration_modifier_enum {
                     think typedef is a modifier) */
   e_export = 4,  /*!< Export qualifier */
   e_throw = 5,   /*!< Exception handling support (throw) */
-  e_bind = 6, /*!< Fortran bind attribute for declarations (functions, variable,
-                 and classes) */
   e_final = 7,    /*!< C++11 support for specification to not be extended */
   e_override = 8, /*!< C++11 support for specification to not be extended */
 
@@ -1549,10 +1479,6 @@ bool isThrow() const;
 void setThrow();
 void unsetThrow();
 
-bool isBind() const;
-void setBind();
-void unsetBind();
-
 // C++11 specific attribute
 bool isFinal() const;
 void setFinal();
@@ -1577,7 +1503,7 @@ HEADER_TYPE_MODIFIER_START
 
 /*! \brief Type Modifiers (multiple values can be specified at one time)
 
-    Type modifier information for C/C++ and Fortran.
+    Type modifier information for C/C++.
 
     \internal These are used in a SgBitVector so that multiple values may be
    specified.
@@ -1586,28 +1512,6 @@ enum type_modifier_enum {
   e_unknown = 0,  /*!< Unknown value (error) */
   e_default = 1,  /*!< Unknown value (default) */
   e_restrict = 2, /*!< Restrict qualifier (for C/C++) */
-
-  // Fortran attribute specifiers.
-  e_allocatable = 3, /*!< allocatable attribute specifier (for Fortran 90) */
-  e_asynchronous =
-      4,      /*!< asynchronous attribute specifier (for Fortran 2003) */
-  e_bind = 5, /*!< bind attribute specifier (for Fortran 2003, this is closely
-                 related to the SgLinkageModifier) */
-  e_data = 6, /*!< data attribute specifier (for Fortran 77) */
-  e_dimension = 7,  /*!< dimension attribute specifier (for Fortran 77) */
-  e_intent_in = 8,  /*!< intent(in) attribute specifier (for Fortran 90) */
-  e_intent_out = 9, /*!< intent(out) attribute specifier (for Fortran 90) */
-  e_intent_inout =
-      10,           /*!< intent(inout) attribute specifier (for Fortran 90) */
-  e_intrinsic = 11, /*!< intrinsic attribute specifier (for Fortran 90) */
-  e_optional = 12,  /*!< optional attribute specifier (for Fortran 90) */
-
-  e_extends = 13,  /*!< optional attribute specifier (for Fortran 90) */
-  e_abstract = 14, /*!< optional attribute specifier (for Fortran 90) */
-
-  e_save = 15,   /*!< save attribute specifier (for Fortran 77) */
-  e_target = 16, /*!< target attribute specifier (for Fortran 90) */
-  e_value = 17,  /*!< value attribute specifier (for Fortran 2003) */
 
   e_gnu_attribute__unused__ =
       18, /*!< GNU specific attribute for (GNU extension) */
@@ -1677,66 +1581,6 @@ void unsetRestrict();
 bool isAtomic() const;
 void setAtomic();
 void unsetAtomic();
-
-bool isAllocatable() const;
-void setAllocatable();
-void unsetAllocatable();
-
-bool isBind() const;
-void setBind();
-void unsetBind();
-
-bool isAsynchronous() const;
-void setAsynchronous();
-void unsetAsynchronous();
-
-bool isData() const;
-void setData();
-void unsetData();
-
-bool isDimension() const;
-void setDimension();
-void unsetDimension();
-
-bool isIntent_in() const;
-void setIntent_in();
-void unsetIntent_in();
-
-bool isIntent_out() const;
-void setIntent_out();
-void unsetIntent_out();
-
-bool isIntent_inout() const;
-void setIntent_inout();
-void unsetIntent_inout();
-
-bool isIntrinsic() const;
-void setIntrinsic();
-void unsetIntrinsic();
-
-bool isOptional() const;
-void setOptional();
-void unsetOptional();
-
-bool isSave() const;
-void setSave();
-void unsetSave();
-
-bool isTarget() const;
-void setTarget();
-void unsetTarget();
-
-bool isValue() const;
-void setValue();
-void unsetValue();
-
-bool isExtends() const;
-void setExtends();
-void unsetExtends();
-
-bool isAbstract() const;
-void setAbstract();
-void unsetAbstract();
 
 bool isGnuAttributeUnused() const;
 void setGnuAttributeUnused();
@@ -1882,13 +1726,12 @@ HEADER_ELABORATED_TYPE_MODIFIER_END
 
 HEADER_LINKAGE_MODIFIER_START
 
-// linkage-specification (extern, extern "C", extern "C++", extern "Fortran")
+// linkage-specification (extern, extern "C", extern "C++")
 
 // DQ (4/6/2004): Added to provide uniform support for access modifiers
 /*! \brief Linkage Modifiers (only one value can be specified)
 
-    Modifier information about (C linkage, C++ linkage, Fortran linkage, and
-   Fortran 90 linkage).
+    Modifier information about (C linkage and C++ linkage).
 
     \internal Only one value can be specified (at least in C and C++)
  */
@@ -1897,8 +1740,6 @@ enum linkage_modifier_enum {
   e_default = 1,           /*!< default value */
   e_C_linkage = 2,         /*!< C linkage */
   e_Cpp_linkage = 3,       /*!< C++ linkage */
-  e_fortran_linkage = 4,   /*!< FORTRAN linkage (not really used yet) */
-  e_fortran90_linkage = 5, /*!< FORTRAN 90 linkage (not really used yet) */
   e_last_modifier /*!< last value (upper bound on range of values, used in error
                      checking) */
 };
@@ -1922,9 +1763,6 @@ void setC_Linkage();
 
 bool isCppLinkage() const;
 void setCppLinkage();
-
-bool isFortranLinkage() const;
-void setFortranLinkage();
 
 std::string displayString() const;
 void display(std::string label) const;
@@ -2042,127 +1880,6 @@ virtual int numberOfAttributes() const override;
 /* */
 
 HEADER_ATTRIBUTE_SUPPORT_END
-
-HEADER_NAME_GROUP_START
-const std::string &get_group_name() const { return p_group_name; }
-const SgVarRefExpPtrList &get_objects() const { return p_objects; }
-static bool is_valid_group(const std::string &name,
-                           const SgVarRefExpPtrList &objects);
-void validate_group() const;
-void post_construction_initialization() override;
-HEADER_NAME_GROUP_END
-
-HEADER_DATA_STATEMENT_GROUP_START
-
-const SgDataStatementObjectPtrList &get_object_list() const {
-  return p_object_list;
-}
-const SgDataStatementValuePtrList &get_value_list() const {
-  return p_value_list;
-}
-static bool is_valid_group(const SgDataStatementObjectPtrList &objects,
-                           const SgDataStatementValuePtrList &values);
-void validate_group() const;
-void post_construction_initialization() override;
-
-HEADER_DATA_STATEMENT_GROUP_END
-
-HEADER_DATA_STATEMENT_OBJECT_START
-SgExprListExp *get_variableReference_list() const {
-  return p_variableReference_list;
-}
-static bool is_valid_object(SgExprListExp *expressions);
-void validate_object() const;
-void post_construction_initialization() override;
-HEADER_DATA_STATEMENT_OBJECT_END
-
-HEADER_DATA_STATEMENT_VALUE_START
-SgExpression *get_constant_expression() const { return p_constant_expression; }
-SgExpression *get_repeat_expression() const { return p_repeat_expression; }
-static bool is_valid_value(SgExpression *constant, SgExpression *repeat);
-static bool is_valid_values(const SgDataStatementValuePtrList &values);
-void validate_value() const;
-void post_construction_initialization() override;
-
-HEADER_DATA_STATEMENT_VALUE_END
-
-HEADER_FORMAT_ITEM_START
-struct Intrinsic {
-  enum class Kind { I, B, O, Z, F, E, EN, ES, EX, G, L, A, D };
-  Kind kind;
-  std::optional<int> width, digits, exponent_width;
-};
-struct Character {
-  enum class Delimiter {
-    single_quote,
-    double_quote,
-    hollerith_upper,
-    hollerith_lower
-  };
-  std::string value;
-  Delimiter delimiter;
-};
-struct Derived {
-  std::optional<Character> tag;
-  std::vector<std::int64_t> parameters;
-};
-struct Control {
-  enum class Kind {
-    T,
-    TL,
-    TR,
-    X,
-    Slash,
-    Colon,
-    SS,
-    SP,
-    S,
-    P,
-    BN,
-    BZ,
-    RU,
-    RD,
-    RZ,
-    RN,
-    RC,
-    RP,
-    DC,
-    DP,
-    Dollar,
-    Backslash
-  };
-  Kind kind;
-  std::int64_t count;
-};
-enum class Group { nested, unlimited };
-struct Descriptor {
-  std::variant<Intrinsic, Derived, Control, Character, Group> value;
-  friend std::ostream &operator<<(std::ostream &out,
-                                  const Descriptor &descriptor) {
-    return out << "Fortran FORMAT descriptor variant "
-               << descriptor.value.index();
-  }
-};
-const Descriptor &get_descriptor() const { return p_descriptor; }
-const std::optional<std::uint64_t> &get_repeat_count() const {
-  return p_repeat_count;
-}
-SgFormatItemList *get_format_item_list() const { return p_format_item_list; }
-static bool is_valid_descriptor(const Descriptor &descriptor,
-                                std::optional<std::uint64_t> repeat,
-                                bool has_group);
-void validate() const;
-void post_construction_initialization() override;
-HEADER_FORMAT_ITEM_END
-
-HEADER_FORMAT_ITEM_LIST_START
-
-const SgFormatItemPtrList &get_format_item_list() const;
-bool contains_data_edit() const;
-void validate() const;
-void post_construction_initialization() override;
-
-HEADER_FORMAT_ITEM_LIST_END
 
 HEADER_TYPE_TABLE_START
 $CLASSNAME();
@@ -2402,32 +2119,6 @@ void $CLASSNAME::setMutable() { p_modifier = e_mutable; }
 bool $CLASSNAME::isAsm() const { return p_modifier == e_asm; }
 void $CLASSNAME::setAsm() { p_modifier = e_asm; }
 
-#ifdef FORTRAN_SUPPORTED
-// These remaining access functions are specific to FORTRAN
-bool $CLASSNAME::isLocal() const { return p_modifier == e_local; }
-void $CLASSNAME::setLocal() { p_modifier = e_local; }
-
-bool $CLASSNAME::isCommon() const { return p_modifier == e_common; }
-void $CLASSNAME::setCommon() { p_modifier = e_common; }
-
-bool $CLASSNAME::isAssociated() const { return p_modifier == e_associated; }
-void $CLASSNAME::setAssociated() { p_modifier = e_associated; }
-
-bool $CLASSNAME::isIntrinsic() const { return p_modifier == e_intrinsic; }
-void $CLASSNAME::setIntrinsic() { p_modifier = e_intrinsic; }
-
-bool $CLASSNAME::isPointerBased() const {
-  return p_modifier == e_pointer_based;
-}
-void $CLASSNAME::setPointerBased() { p_modifier = e_pointer_based; }
-#endif
-
-// Rasmussen (02/04/2018): Fortran contiguous array storage attribute
-bool SgStorageModifier::isContiguous() const {
-  return p_modifier == e_contiguous;
-}
-void SgStorageModifier::setContiguous() { p_modifier = e_contiguous; }
-
 // TV (08/04/2010): Support for CUDA storage modifiers
 
 bool SgStorageModifier::isCudaGlobal() const {
@@ -2501,18 +2192,6 @@ string $CLASSNAME::displayString() const {
   s += std::string("isMutable() = ") +
        std::string(isMutable() ? "true " : "false ");
   s += std::string("isAsm() = ") + std::string(isAsm() ? "true " : "false ");
-#ifdef FORTRAN_SUPPORTED
-  s +=
-      std::string("isLocal() = ") + std::string(isLocal() ? "true " : "false ");
-  s += std::string("isCommon() = ") +
-       std::string(isCommon() ? "true " : "false ");
-  s += std::string("isAssociated() = ") +
-       std::string(isAssociated() ? "true " : "false ");
-  s += std::string("isIntrinsic() = ") +
-       std::string(isIntrinsic() ? "true " : "false ");
-  s += std::string("isPointerBased() = ") +
-       std::string(isPointerBased() ? "true " : "false ");
-#endif
   s += ")";
   return s;
 }
@@ -2576,9 +2255,6 @@ bool SgAccessModifier::isNotApplicable() const {
 }
 void SgAccessModifier::setNotApplicable() { p_modifier = e_not_applicable; }
 
-bool SgAccessModifier::isUndefined() const { return p_modifier == e_undefined; }
-void SgAccessModifier::setUndefined() { p_modifier = e_undefined; }
-
 string SgAccessModifier::displayString() const {
   std::string s = "$CLASSNAME(";
   s += std::string("isUnknown() = ") +
@@ -2593,8 +2269,6 @@ string SgAccessModifier::displayString() const {
        std::string(isPublic() ? "true " : "false ");
   s += std::string("isNotApplicable() = ") +
        std::string(isNotApplicable() ? "true " : "false ");
-  s += std::string("isUndefined() = ") +
-       std::string(isUndefined() ? "true " : "false ");
   s += ")";
   return s;
 }
@@ -2696,32 +2370,6 @@ bool SgFunctionModifier::isExplicit() const {
 void SgFunctionModifier::setExplicit() { setBit(e_explicit, p_modifierVector); }
 void SgFunctionModifier::unsetExplicit() {
   unsetBit(e_explicit, p_modifierVector);
-}
-
-bool SgFunctionModifier::isPure() const {
-  return checkBit(e_pure, p_modifierVector);
-}
-void SgFunctionModifier::setPure() { setBit(e_pure, p_modifierVector); }
-void SgFunctionModifier::unsetPure() { unsetBit(e_pure, p_modifierVector); }
-
-bool SgFunctionModifier::isElemental() const {
-  return checkBit(e_elemental, p_modifierVector);
-}
-void SgFunctionModifier::setElemental() {
-  setBit(e_elemental, p_modifierVector);
-}
-void SgFunctionModifier::unsetElemental() {
-  unsetBit(e_elemental, p_modifierVector);
-}
-
-bool SgFunctionModifier::isRecursive() const {
-  return checkBit(e_recursive, p_modifierVector);
-}
-void SgFunctionModifier::setRecursive() {
-  setBit(e_recursive, p_modifierVector);
-}
-void SgFunctionModifier::unsetRecursive() {
-  unsetBit(e_recursive, p_modifierVector);
 }
 
 bool SgFunctionModifier::isGnuAttributeConstructor() const {
@@ -3104,16 +2752,6 @@ string SgFunctionModifier::displayString() const {
        std::string(isPureVirtual() ? "true " : "false ");
   s += std::string("isExplicit() = ") +
        std::string(isExplicit() ? "true " : "false ");
-  // s += std::string("isBind() = ")             + std::string(isBind() ? "true
-  // " : "false ");
-  s += std::string("isPure() = ") + std::string(isPure() ? "true " : "false ");
-
-  // DQ (2/26/2013): Bug report noticed that a set of these attributes were not
-  // properly support.
-  s += std::string("isElemental() = ") +
-       std::string(isElemental() ? "true " : "false ");
-  s += std::string("isRecursive() = ") +
-       std::string(isRecursive() ? "true " : "false ");
   s += std::string("isGnuAttributeConstructor() = ") +
        std::string(isGnuAttributeConstructor() ? "true " : "false ");
   s += std::string("isGnuAttributeDestructor() = ") +
@@ -3400,12 +3038,6 @@ void SgDeclarationModifier::unsetThrow() {
   unsetBit(e_throw, p_modifierVector);
 }
 
-bool SgDeclarationModifier::isBind() const {
-  return checkBit(e_bind, p_modifierVector);
-}
-void SgDeclarationModifier::setBind() { setBit(e_bind, p_modifierVector); }
-void SgDeclarationModifier::unsetBind() { unsetBit(e_bind, p_modifierVector); }
-
 bool SgDeclarationModifier::isFinal() const {
   return checkBit(e_final, p_modifierVector);
 }
@@ -3439,7 +3071,6 @@ string SgDeclarationModifier::displayString() const {
        std::string(isExport() ? "true " : "false ");
   s +=
       std::string("isThrow() = ") + std::string(isThrow() ? "true " : "false ");
-  s += std::string("isBind() = ") + std::string(isBind() ? "true " : "false ");
   s +=
       std::string("isFinal() = ") + std::string(isFinal() ? "true " : "false ");
   s += std::string("\n     ") + get_typeModifier().displayString() + " ";
@@ -3551,116 +3182,6 @@ bool SgTypeModifier::isAtomic() const {
 }
 void SgTypeModifier::setAtomic() { setBit(e_atomic, p_modifierVector); }
 void SgTypeModifier::unsetAtomic() { unsetBit(e_atomic, p_modifierVector); }
-
-bool SgTypeModifier::isAllocatable() const {
-  return checkBit(e_allocatable, p_modifierVector);
-}
-void SgTypeModifier::setAllocatable() {
-  setBit(e_allocatable, p_modifierVector);
-}
-void SgTypeModifier::unsetAllocatable() {
-  unsetBit(e_allocatable, p_modifierVector);
-}
-
-bool SgTypeModifier::isAsynchronous() const {
-  return checkBit(e_asynchronous, p_modifierVector);
-}
-void SgTypeModifier::setAsynchronous() {
-  setBit(e_asynchronous, p_modifierVector);
-}
-void SgTypeModifier::unsetAsynchronous() {
-  unsetBit(e_asynchronous, p_modifierVector);
-}
-
-bool SgTypeModifier::isBind() const {
-  return checkBit(e_bind, p_modifierVector);
-}
-void SgTypeModifier::setBind() { setBit(e_bind, p_modifierVector); }
-void SgTypeModifier::unsetBind() { unsetBit(e_bind, p_modifierVector); }
-
-bool SgTypeModifier::isData() const {
-  return checkBit(e_data, p_modifierVector);
-}
-void SgTypeModifier::setData() { setBit(e_data, p_modifierVector); }
-void SgTypeModifier::unsetData() { unsetBit(e_data, p_modifierVector); }
-
-bool SgTypeModifier::isDimension() const {
-  return checkBit(e_dimension, p_modifierVector);
-}
-void SgTypeModifier::setDimension() { setBit(e_dimension, p_modifierVector); }
-void SgTypeModifier::unsetDimension() {
-  unsetBit(e_dimension, p_modifierVector);
-}
-
-bool SgTypeModifier::isIntent_in() const {
-  return checkBit(e_intent_in, p_modifierVector);
-}
-void SgTypeModifier::setIntent_in() { setBit(e_intent_in, p_modifierVector); }
-void SgTypeModifier::unsetIntent_in() {
-  unsetBit(e_intent_in, p_modifierVector);
-}
-
-bool SgTypeModifier::isIntent_out() const {
-  return checkBit(e_intent_out, p_modifierVector);
-}
-void SgTypeModifier::setIntent_out() { setBit(e_intent_out, p_modifierVector); }
-void SgTypeModifier::unsetIntent_out() {
-  unsetBit(e_intent_out, p_modifierVector);
-}
-
-bool SgTypeModifier::isIntent_inout() const {
-  return checkBit(e_intent_inout, p_modifierVector);
-}
-void SgTypeModifier::setIntent_inout() {
-  setBit(e_intent_inout, p_modifierVector);
-}
-void SgTypeModifier::unsetIntent_inout() {
-  unsetBit(e_intent_inout, p_modifierVector);
-}
-
-bool SgTypeModifier::isIntrinsic() const {
-  return checkBit(e_intrinsic, p_modifierVector);
-}
-void SgTypeModifier::setIntrinsic() { setBit(e_intrinsic, p_modifierVector); }
-void SgTypeModifier::unsetIntrinsic() {
-  unsetBit(e_intrinsic, p_modifierVector);
-}
-
-bool SgTypeModifier::isOptional() const {
-  return checkBit(e_optional, p_modifierVector);
-}
-void SgTypeModifier::setOptional() { setBit(e_optional, p_modifierVector); }
-void SgTypeModifier::unsetOptional() { unsetBit(e_optional, p_modifierVector); }
-
-bool SgTypeModifier::isSave() const {
-  return checkBit(e_save, p_modifierVector);
-}
-void SgTypeModifier::setSave() { setBit(e_save, p_modifierVector); }
-void SgTypeModifier::unsetSave() { unsetBit(e_save, p_modifierVector); }
-
-bool SgTypeModifier::isTarget() const {
-  return checkBit(e_target, p_modifierVector);
-}
-void SgTypeModifier::setTarget() { setBit(e_target, p_modifierVector); }
-void SgTypeModifier::unsetTarget() { unsetBit(e_target, p_modifierVector); }
-
-bool SgTypeModifier::isValue() const {
-  return checkBit(e_value, p_modifierVector);
-}
-void SgTypeModifier::setValue() { setBit(e_value, p_modifierVector); }
-void SgTypeModifier::unsetValue() { unsetBit(e_value, p_modifierVector); }
-
-bool SgTypeModifier::isExtends() const {
-  return checkBit(e_extends, p_modifierVector);
-}
-void SgTypeModifier::setExtends() { setBit(e_extends, p_modifierVector); }
-void SgTypeModifier::unsetExtends() { unsetBit(e_extends, p_modifierVector); }
-
-bool SgTypeModifier::isAbstract() const {
-  return checkBit(e_abstract, p_modifierVector);
-}
-void SgTypeModifier::setAbstract() { setBit(e_abstract, p_modifierVector); }
-void SgTypeModifier::unsetAbstract() { unsetBit(e_abstract, p_modifierVector); }
 
 bool SgTypeModifier::isGnuAttributeUnused() const {
   return checkBit(e_gnu_attribute__unused__, p_modifierVector);
@@ -4015,11 +3536,6 @@ void $CLASSNAME::setC_Linkage() { p_modifier = e_C_linkage; }
 bool $CLASSNAME::isCppLinkage() const { return p_modifier == e_Cpp_linkage; }
 void $CLASSNAME::setCppLinkage() { p_modifier = e_Cpp_linkage; }
 
-bool $CLASSNAME::isFortranLinkage() const {
-  return p_modifier == e_fortran_linkage;
-}
-void $CLASSNAME::setFortranLinkage() { p_modifier = e_fortran_linkage; }
-
 string $CLASSNAME::displayString() const {
   std::string s = "$CLASSNAME(";
   s += std::string("isUnknown() = ") +
@@ -4030,8 +3546,6 @@ string $CLASSNAME::displayString() const {
        std::string(isC_Linkage() ? "true " : "false ");
   s += std::string("isCppLinkage() = ") +
        std::string(isCppLinkage() ? "true " : "false ");
-  s += std::string("isFortranLinkage() = ") +
-       std::string(isFortranLinkage() ? "true " : "false ");
   s += ")";
   return s;
 }
@@ -4052,8 +3566,7 @@ bool operator==(const $CLASSNAME &lhs, const $CLASSNAME &rhs) {
   return (lhs.isUnknown() == rhs.isUnknown()) &&
          (lhs.isDefault() == rhs.isDefault()) &&
          (lhs.isC_Linkage() == rhs.isC_Linkage()) &&
-         (lhs.isCppLinkage() == rhs.isCppLinkage()) &&
-         (lhs.isFortranLinkage() == rhs.isFortranLinkage()) && true;
+         (lhs.isCppLinkage() == rhs.isCppLinkage());
 }
 
 void $CLASSNAME::reset() { setDefault(); }
@@ -4144,29 +3657,15 @@ typedef std::map<const SgSymbol *, SgName> SymbolStoredNameMap;
 /*! \brief Name equality operator support for symbol tables within ROSE.
  */
 struct eqstr {
-  const rose_hash_multimap *hash_multimap;
-
-  eqstr(const rose_hash_multimap *p) : hash_multimap(p) {}
-
-  // The definition of this function requires the reference to the member
-  // function rose_hash_multimap::get_case_insensitive_semantics() so it must be
-  // seen after the rose_hash_multimap class definition.
   bool operator()(const SgName &s1, const SgName &s2) const;
 };
 
 /*! \brief Hash name support for symbol tables within ROSE.
  */
 struct hash_Name {
-  const rose_hash_multimap *hash_multimap;
-
   rose_hash::hash<std::string> hasher;
 
 public:
-  hash_Name(const rose_hash_multimap *p) : hash_multimap(p) {}
-
-  // The definition of this function requires the reference to the member
-  // function rose_hash_multimap::get_case_insensitive_semantics() so it must be
-  // seen after the rose_hash_multimap class definition.
   size_t operator()(const SgName &name) const;
 };
 
@@ -4175,35 +3674,25 @@ class rose_hash_multimap
                                            eqstr> {
 protected:
   SgNode *parent;
-  bool case_insensitive_semantics;
 
 public:
   rose_hash_multimap()
       : rose_hash::unordered_multimap<SgName, SgSymbol *, hash_Name, eqstr>(
-            17, hash_Name(this), eqstr(this)),
-        parent(NULL), case_insensitive_semantics(false) {}
+            17),
+        parent(NULL) {}
 
   rose_hash_multimap(int sz)
       : rose_hash::unordered_multimap<SgName, SgSymbol *, hash_Name, eqstr>(
-            sz, hash_Name(this), eqstr(this)),
-        parent(NULL), case_insensitive_semantics(false) {}
+            sz),
+        parent(NULL) {}
 
   rose_hash_multimap(const rose_hash_multimap &rhs)
       : rose_hash::unordered_multimap<SgName, SgSymbol *, hash_Name, eqstr>(
             rhs),
-        parent(rhs.parent),
-        case_insensitive_semantics(rhs.case_insensitive_semantics) {}
+        parent(rhs.parent) {}
   void set_parent(SgNode *new_parent) { parent = new_parent; }
 
   SgNode *get_parent() const { return parent; }
-
-  void set_case_insensitive_semantics(bool b) {
-    case_insensitive_semantics = b;
-  }
-
-  bool get_case_insensitive_semantics() const {
-    return case_insensitive_semantics;
-  }
 };
 
 HEADER_SYMBOL_TABLE_PREDECLARATION_END
@@ -4396,17 +3885,6 @@ std::set<SgNode *> get_symbols() const;
 //! specific IR nodes)
 SgName get_name(const SgNode *node) const;
 
-// DQ (11/28/2010): Added case sensitive/insensitive option to symbol table
-// behavior.
-/*! \brief Query of scope symbol table behavior (is symbol table behavior case
-   sensitive (C/C++) or case insensitive (Fortran).
-
-    Note that a case insensitive symbol table can only be built that way from
-   the SgSymbolTable constructor and not be toggled back and forth at will.
- */
-bool isCaseInsensitive() const;
-void setCaseInsensitive(bool b);
-
 protected:
 template <class ReturnType>
 ReturnType *find_symbol_with_type_support(
@@ -4496,59 +3974,6 @@ void construct_source_prototype_copy_symbol(const SgInitializedName &source,
 
 public:
 SgInitializedName(SgName name, SgType *typeptr);
-// BIND(C) parameter convention published from Flang characteristics. This is
-// independent of source declaration modifiers and the semantic object type.
-enum fortran_c_argument_passing_enum {
-  e_fortran_c_argument_none,
-  e_fortran_c_argument_value,
-  e_fortran_c_argument_reference,
-  e_fortran_c_argument_descriptor,
-  e_fortran_c_argument_procedure,
-  e_fortran_c_argument_procedure_pointer
-};
-
-/*! Preserve the source-level Fortran declaration type-spec at its use
-    site. A single derived type can be referenced by both TYPE and CLASS
-    declarations, so this information cannot live on SgClassType. */
-enum fortran_type_spec_enum {
-  e_fortran_type_spec_default = 0,
-  e_fortran_type_spec_type,
-  e_fortran_type_spec_class,
-  e_fortran_type_spec_type_star,
-  e_fortran_type_spec_class_star,
-  e_last_fortran_type_spec
-};
-
-enum class FortranProcedurePassKind {
-  implicit_pass,
-  explicit_pass,
-  named_pass,
-  no_pass
-};
-struct FortranProcedureComponentBinding {
-  FortranProcedurePassKind kind;
-  std::optional<unsigned int> passed_object_index;
-  SgName written_dummy_name;
-
-  bool isValidForType(SgType *type) const;
-
-  friend std::ostream &
-  operator<<(std::ostream &out,
-             const FortranProcedureComponentBinding &binding) {
-    out << "PASS kind=" << static_cast<int>(binding.kind) << " argument=";
-    if (binding.passed_object_index)
-      out << *binding.passed_object_index;
-    else
-      out << "none";
-    return out << " written dummy=" << binding.written_dummy_name;
-  }
-};
-
-SgExpression *get_fortran_procedure_interface() const;
-void set_fortran_procedure_interface(SgExpression *interface);
-static bool is_valid_fortran_procedure_interface(SgExpression *interface,
-                                                 SgType *type);
-
 /*! Identify generated variables whose semantic role is consumed by a
     later transformation.  Generated spellings are output identity,
    not an inter-pass API. */
@@ -4781,10 +4206,6 @@ SgName(const SgName &n);
 int operator!=(const SgName &n1) const;
 int operator==(const SgName &n1) const;
 int operator<(const SgName &n1) const;
-
-// DQ (11/27/2010): Added to support case sensitive and case insensitive
-// semantics.
-static bool caseInsensitiveEquality(const SgName &x, const SgName &y);
 
 operator std::string() const;
 
@@ -5138,20 +4559,6 @@ HEADER_FILE_INFORMATION_END
 HEADER_APPLICATION_FILE_START
 
 public:
-/*! \brief Enum type used to specify output of Fortran as fixed for free format.
-
-    \internal Has no effect on C/C++ code generation.
- */
-enum outputFormatOption_enum {
-  e_unknown_output_format,    /*!< default value (uses filename extension to
-                                 determine the output format, f77: fixed, F90 and
-                                 later: free) */
-  e_fixed_form_output_format, /*!< value used to specify output of Fortran as
-                                 fixed format */
-  e_free_form_output_format /*!< value used to specify output of Fortran as free
-                               format */
-};
-
 /*! \brief Enum type used to specify output language (option used for testing
    unparsers).
 
@@ -5162,18 +4569,15 @@ enum outputFormatOption_enum {
  */
 // enum outputLanguageOption_enum
 enum languageOption_enum {
-  e_error_language,   /*!< error value (uses filename extension to determine the
-                         output format, f77: fixed, F90 and later: free) */
+  e_error_language,   /*!< error value */
   e_default_language, /*!< default value (uses filename extension to determine
-                         the output format, f77: fixed, F90 and later: free) */
+                         the output language) */
   e_C_language, /*!< value used to specify output of C (for testing C unparser)
                  */
-  e_Cxx_language,     /*!< value used to specify output of C++ (for testing C++
-                         unparser) */
-  e_Fortran_language, /*!< value used to specify output of Fortran (for testing
-                         the Fortran unparser) */
-  e_last_language     /*!< upper bound on the range of values supported for the
-                         outputLanguageOption_enum */
+  e_Cxx_language, /*!< value used to specify output of C++ (for testing C++
+                     unparser) */
+  e_last_language /*!< upper bound on the range of values supported for the
+                     outputLanguageOption_enum */
 };
 
 public:
@@ -5193,13 +4597,7 @@ enum standard_enum {
   e_cxx17_standard,
   e_cxx20_standard,
   e_cxx23_standard,
-  e_cxx26_standard,
-  e_f77_standard,
-  e_f90_standard,
-  e_f95_standard,
-  e_f03_standard,
-  e_f08_standard,
-  e_f18_standard
+  e_cxx26_standard
 };
 
 public:
@@ -5305,24 +4703,6 @@ void set_Cxx26_only(void);
 bool get_Cxx26_gnu_only(void) const;
 void set_Cxx26_gnu_only(void);
 
-bool get_F77_only(void) const;
-void set_F77_only(void);
-
-bool get_F90_only(void) const;
-void set_F90_only(void);
-
-bool get_F95_only(void) const;
-void set_F95_only(void);
-
-bool get_F2003_only(void) const;
-void set_F2003_only(void);
-
-bool get_F2008_only(void) const;
-void set_F2008_only(void);
-
-bool get_F2018_only(void) const;
-void set_F2018_only(void);
-
 public:
   SgFile(int &argc, char **&argv, SgProject *project = NULL);
   SgFile(std::vector<std::string> &argv, SgProject *project = NULL);
@@ -5368,10 +4748,6 @@ public:
   //! function that removes all rose related options from a command line
   static void stripRoseCommandLineOptions(std::vector<std::string> &argv);
 
-  //! Validate Fortran options before passing the command line to Flang.
-  static void
-  validateFortranCommandLineOptions(const std::vector<std::string> &argv);
-
   // TV: 02/15/12, CLANG frontend command line builder
   void build_CLANG_CommandLine(std::vector<std::string> &inputCommandLine,
                                std::vector<std::string> &argv,
@@ -5385,10 +4761,6 @@ public:
   //! Generate an output filename from the source file name (xxx.C -> rose_xxx.C
   //! -> xxx.o -> xxx)
   std::string generateOutputFileName() const;
-
-  //! Support for C preprocessed files (Fortran only).
-  static std::string
-  generate_C_preprocessor_intermediate_filename(std::string filename);
 
   std::vector<std::string>
   buildCompilerCommandLineOptions(std::vector<std::string> &argv,
@@ -5435,71 +4807,8 @@ public:
 
   HEADER_APPLICATION_SOURCE_FILE_START
 public:
-  // A selected Fortran translation unit has already executed preprocessing in
-  // each native INCLUDE's independent macro environment. Its source graph is
-  // value-owned so copies and checkpoints cannot retain frontend arena nodes.
-  enum class fortran_output_surface {
-    preserve_source = 0,
-    selected_translation_unit = 1
-  };
-  enum class fortran_include_kind {
-    native_include = 0,
-    cpp_include = 1,
-    cpp_include_next = 2
-  };
-  struct fortran_source_inclusion {
-    fortran_include_kind kind = fortran_include_kind::native_include;
-    unsigned parent_occurrence = 0;
-    unsigned directive_begin = 0;
-    unsigned directive_end = 0;
-    unsigned child_occurrence = 0;
-    unsigned child_entry = 0;
-    unsigned child_exit = 0;
-    std::string physical_path;
-    std::string source_filename;
-
-    bool operator==(const fortran_source_inclusion &other) const {
-      return kind == other.kind &&
-             parent_occurrence == other.parent_occurrence &&
-             directive_begin == other.directive_begin &&
-             directive_end == other.directive_end &&
-             child_occurrence == other.child_occurrence &&
-             child_entry == other.child_entry && child_exit == other.child_exit &&
-             physical_path == other.physical_path &&
-             source_filename == other.source_filename;
-    }
-  };
-  struct fortran_source_context {
-    unsigned root_occurrence = 0;
-    unsigned root_entry = 0;
-    unsigned root_exit = 0;
-    std::string root_path;
-    std::vector<fortran_source_inclusion> inclusions;
-    fortran_output_surface output_surface =
-        fortran_output_surface::preserve_source;
-
-    bool operator==(const fortran_source_context &other) const {
-      return root_occurrence == other.root_occurrence &&
-             root_entry == other.root_entry && root_exit == other.root_exit &&
-             root_path == other.root_path && inclusions == other.inclusions &&
-             output_surface == other.output_surface;
-    }
-    friend std::ostream &operator<<(std::ostream &out,
-                                    const fortran_source_context &context) {
-      return out << "Fortran source occurrence " << context.root_occurrence
-                 << ", inclusions " << context.inclusions.size()
-                 << ", output surface " << static_cast<int>(context.output_surface);
-    }
-  };
-
-  // Output queries run for each statement and preprocessing record. Read the
-  // policy directly instead of copying the value-owned inclusion snapshot.
-  fortran_output_surface get_fortran_output_surface() const {
-    return p_fortran_source_context.output_surface;
-  }
-
-  // Frontend-provided scalar representation for this translation unit. KIND is
-  // zero for C/C++ scalar variants and the resolved positive KIND for Fortran.
+  // Frontend-provided scalar representation for this translation unit. The
+  // integer key component is zero for every C/C++ scalar variant.
   // Floating precision and exponent range distinguish equally sized storage
   // such as x87 extended precision and IEEE binary128.
   struct scalar_abi_layout {
@@ -5556,9 +4865,6 @@ public:
 
   virtual int buildAST(std::vector<std::string> argv,
                        std::vector<std::string> inputCommandLine) override;
-
-  //! Divide up the handling of different languages
-  int build_Fortran_AST(std::vector<std::string> argv);
 
   int build_C_and_Cxx_AST(std::vector<std::string> argv,
                           std::vector<std::string> inputCommandLine);
@@ -5802,17 +5108,6 @@ bool get_Cxx23_gnu_only(void) const;
 bool get_Cxx26_only(void) const;
 bool get_Cxx26_gnu_only(void) const;
 
-void set_Fortran_only(bool value);
-bool get_Fortran_only(void) const;
-
-bool get_F77_only(void) const;
-bool get_F90_only(void) const;
-bool get_F95_only(void) const;
-bool get_F2003_only(void) const;
-bool get_F2008_only(void) const;
-bool get_F2018_only(void) const;
-bool get_CoArrayFortran_only(void) const;
-
 void display(const std::string &label) const;
 
 void initialization();
@@ -6034,18 +5329,8 @@ enum unparse_type_num {
   b_requiresGlobalNameQualification =
       40, /*!< Requires global qualifier on generated name. */
 
-  b_SkipFormatting = 42, /*!< Fortran code generation requires that we skip some
-                            formatting (e.g. column 7 formatting, even if fixed
-                            format output). */
-
-  // FMZ: Added for generate fortran xxx.rose_mod file
-  b_outputFortranModFile = 43, /*!< Fortran mod file generation */
-
-  // DQ (1/16/2011): Fortran support required.
-  b_supressStrippedTypeName =
-      44, /*!< Unparsing of Fortran types with multiple attributes
-             requires skipping the stripped base type name if it has
-             already been output. */
+  b_SkipFormatting = 42, /*!< Skip statement formatting (e.g. keep a nested
+                            statement on the line of its owner). */
 
   // DQ (4/13/2013): Added support to unparse code using overloaded
   // operator names or operator syntax (to match the input code).
@@ -6352,10 +5637,6 @@ bool SkipFormatting() const;
 void set_SkipFormatting();
 void unset_SkipFormatting();
 
-bool supressStrippedTypeName() const;
-void set_supressStrippedTypeName();
-void unset_supressStrippedTypeName();
-
 std::string get_operator_name();
 void set_operator_name(const std::string &on);
 
@@ -6427,12 +5708,6 @@ void unset_usedInUparseToStringFunction();
 bool useRestrictKeywordInsideArrayBrackets() const;
 void set_useRestrictKeywordInsideArrayBrackets();
 void unset_useRestrictKeywordInsideArrayBrackets();
-
-// FMZ (5/8/2008) Added to support to generate fortran XX.rose_mod file for a
-// module the code will based on fortran unparser code
-bool outputFortranModFile() const;
-void set_outputFortranModFile();
-void unset_outputFortranModFile();
 
 // Record when this unparser session is in an extern "C" block so that
 // nested inherited attributes do not emit a second block.
@@ -6633,32 +5908,13 @@ void eraseSymbolBasisFromExactLookup(SgSymbolTable *table, SgSymbol *symbol,
 } // namespace
 
 bool eqstr::operator()(const SgName &s1, const SgName &s2) const {
-  ROSE_ASSERT(hash_multimap != NULL);
-
-  if (hash_multimap->get_case_insensitive_semantics() == true) {
-    return SgName::caseInsensitiveEquality(s1, s2);
-  } else {
-    // This is the SgName::operator==(const SgName & s1, const SgName & s2)
-    // member function
-    return s1 == s2;
-  }
+  // This is the SgName::operator==(const SgName & s1, const SgName & s2)
+  // member function
+  return s1 == s2;
 }
 
 size_t hash_Name::operator()(const SgName &name) const {
-  ROSE_ASSERT(hash_multimap != NULL);
-  if (hash_multimap->get_case_insensitive_semantics() == true) {
-    // We need to compute the hash on the normalized form of the name (pick
-    // lower case).
-    std::string s = name;
-
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char byte) {
-      return static_cast<char>(::tolower(byte));
-    });
-    // Return hashed value on the normalized (lower case) string.
-    return hasher(s.c_str());
-  } else {
-    return hasher(name.getString());
-  }
+  return hasher(name.getString());
 }
 
 SgSymbolTable::SgSymbolTable() : p_no_name(true) {
@@ -6673,49 +5929,18 @@ SgSymbolTable::SgSymbolTable(int symbolTableSize) : p_no_name(true) {
   ROSE_ASSERT(p_table != NULL);
 }
 
-bool SgSymbolTable::isCaseInsensitive() const {
-  ROSE_ASSERT(p_table != NULL);
-  return p_table->get_case_insensitive_semantics();
-}
-
-void SgSymbolTable::setCaseInsensitive(bool b) {
-  ROSE_ASSERT(p_table != NULL);
-
-  // Make it NOT an error to redundantly set the case sensitivity/insensitivity.
-  bool changingCaseSensitivity = b != p_table->get_case_insensitive_semantics();
-  if (changingCaseSensitivity == true) {
-    if (p_table->empty() == false) {
-      MLOG_ERROR_C(
-          "ROSETTA",
-          "Error: Can't change case sensitivity of non-empty symbol table.\n");
-      MLOG_ERROR_MORE_C(
-          "   Solution: set the case sensitivity/insensitivity earlier in "
-          "processing (immediately after the call to build the scope) \n");
-    }
-    ROSE_ASSERT(p_table->empty() == true);
-
-    p_table->set_case_insensitive_semantics(b);
-  }
-}
-
 SgName SgSymbolTable::get_name(const SgNode *node) const {
   SgName name;
 
   switch (node->variantT()) {
   case V_SgLabelStatement: {
     const SgLabelStatement *labelStatement = isSgLabelStatement(node);
-    if (labelStatement->get_label() != NULL) {
-      name = labelStatement->get_label();
-    } else {
-      ROSE_ASSERT(labelStatement->get_numeric_label() != NULL);
-      name = labelStatement->get_numeric_label()->get_name();
-    }
+    ROSE_ASSERT(labelStatement->get_label() != NULL);
+    name = labelStatement->get_label();
     break;
   }
 
-  case V_SgClassDeclaration:
-  case V_SgDerivedTypeStatement:
-  case V_SgModuleStatement: {
+  case V_SgClassDeclaration: {
     const SgClassDeclaration *classDeclaration = isSgClassDeclaration(node);
     name = classDeclaration->get_name();
     break;
@@ -6734,18 +5959,7 @@ SgName SgSymbolTable::get_name(const SgNode *node) const {
     break;
   }
 
-  case V_SgProgramHeaderStatement:
-  case V_SgProcedureHeaderStatement: {
-    const SgFunctionDeclaration *functionDeclaration =
-        isSgFunctionDeclaration(node);
-    ROSE_ASSERT(functionDeclaration != NULL);
-    name =
-        SageInterface::getFortranProgramUnitSymbolTableKey(functionDeclaration);
-    break;
-  }
-
   case V_SgFunctionDeclaration:
-  case V_SgEntryStatement:
   case V_SgMemberFunctionDeclaration: {
     const SgFunctionDeclaration *functionDeclaration =
         isSgFunctionDeclaration(node);
@@ -9070,62 +8284,6 @@ SgInitializedName *SgInitializedName::get_structured_binding_alias() const {
   return alias;
 }
 
-SgExpression *SgInitializedName::get_fortran_procedure_interface() const {
-  return p_fortran_procedure_interface;
-}
-
-bool SgInitializedName::is_valid_fortran_procedure_interface(
-    SgExpression *interface, SgType *type) {
-  if (interface == nullptr)
-    return true;
-  while (SgModifierType *modifier = isSgModifierType(type))
-    type = modifier->get_base_type();
-  if (SgPointerType *pointer = isSgPointerType(type))
-    type = pointer->get_base_type();
-  SgFunctionType *procedure = isSgFunctionType(type);
-  if (procedure == nullptr || SageInterface::containsUnknownType(type))
-    return false;
-  if (auto *reference = isSgFunctionRefExp(interface))
-    return reference->get_symbol() != nullptr &&
-           SageInterface::isEquivalentType(reference->get_type(), procedure);
-  if (auto *reference = isSgVarRefExp(interface)) {
-    SgType *binding = reference->get_type();
-    while (SgModifierType *modifier = isSgModifierType(binding))
-      binding = modifier->get_base_type();
-    if (SgPointerType *pointer = isSgPointerType(binding))
-      binding = pointer->get_base_type();
-    return reference->get_symbol() != nullptr &&
-           isSgFunctionType(binding) != nullptr &&
-           SageInterface::isEquivalentType(binding, procedure);
-  }
-  if (auto *source = isSgTypeExpression(interface))
-    return !SageInterface::containsUnknownType(
-               source->get_represented_type()) &&
-           SageInterface::fortranSourceTypeMatchesSemanticType(
-               source->get_represented_type(), procedure->get_return_type());
-  return false;
-}
-
-void SgInitializedName::set_fortran_procedure_interface(
-    SgExpression *interface) {
-  ROSE_ASSERT(p_fortran_procedure_interface == nullptr ||
-              p_fortran_procedure_interface == interface);
-  ROSE_ASSERT(interface == nullptr || interface->get_parent() == nullptr ||
-              interface->get_parent() == this);
-  ROSE_ASSERT(is_valid_fortran_procedure_interface(interface, p_typeptr));
-  if (auto *source = isSgTypeExpression(interface)) {
-    SgType *type = source->get_represented_type();
-    if (type->get_fortran_source_syntax()) {
-      ROSE_ASSERT(type->get_parent() == nullptr ||
-                  type->get_parent() == source);
-      type->set_parent(source);
-    }
-  }
-  p_fortran_procedure_interface = interface;
-  if (interface != nullptr)
-    interface->set_parent(this);
-}
-
 void $CLASSNAME::construct_source_prototype_copy_symbol(
     const SgInitializedName &source, SgCopyHelp &help) {
   auto *source_list = isSgFunctionParameterList(source.get_parent());
@@ -9153,27 +8311,6 @@ void $CLASSNAME::construct_source_prototype_copy_symbol(
   auto symbol = std::make_unique<SgVariableSymbol>(this);
   scope->insert_symbol(get_name(), symbol.get());
   help.insertCopiedNodePair(original, symbol.release());
-}
-bool SgInitializedName::FortranProcedureComponentBinding::isValidForType(
-    SgType *type) const {
-  SgPointerType *pointer = isSgPointerType(type);
-  SgFunctionType *procedure =
-      pointer != nullptr ? isSgFunctionType(pointer->get_base_type()) : nullptr;
-  if (procedure == nullptr)
-    return false;
-  switch (kind) {
-  case FortranProcedurePassKind::no_pass:
-    return !passed_object_index && written_dummy_name.is_null();
-  case FortranProcedurePassKind::implicit_pass:
-  case FortranProcedurePassKind::explicit_pass:
-    return passed_object_index == 0 && written_dummy_name.is_null() &&
-           !procedure->get_arguments().empty();
-  case FortranProcedurePassKind::named_pass:
-    return passed_object_index &&
-           *passed_object_index < procedure->get_arguments().size() &&
-           !written_dummy_name.is_null();
-  }
-  return false;
 }
 
 SgInitializedName::SgInitializedName(SgName name, SgType *typeptr)
@@ -9299,12 +8436,6 @@ void SgInitializedName::post_construction_initialization() {
 
   // Negative alignment denotes an absent explicit alignment.
   p_gnu_attribute_alignment = -1;
-
-  p_isCoArray = false;
-
-  p_shapeDeferred = false;
-  p_initializationDeferred = false;
-  p_protected_declaration = false;
 
   p_name_qualification_length_for_type = 0;
   p_type_elaboration_required_for_type = false;
@@ -9805,19 +8936,6 @@ int SgName::operator!=(const SgName &n1) const {
 int SgName::operator==(const SgName &n1) const {
 
   return p_char == n1.p_char;
-}
-
-// DQ (11/27/2010): Added support for case insensitive name matching.
-bool SgName::caseInsensitiveEquality(const SgName &x, const SgName &y) {
-  // This function checks a case insensitive match of x against y.
-  // This is required because Fortran is case insensitive.
-
-  size_t x_length = x.p_char.length();
-  size_t y_length = y.p_char.length();
-
-  return (x_length == y_length)
-             ? strncasecmp(x.p_char.c_str(), y.p_char.c_str(), x_length) == 0
-             : false;
 }
 
 int SgName::operator<(const SgName &n1) const {
@@ -11036,9 +10154,6 @@ SgFile::get_outputLanguageOptionName(SgFile::languageOption_enum lang) {
   case SgFile::e_Cxx_language:
     s = "C++";
     break;
-  case SgFile::e_Fortran_language:
-    s = "Fortran";
-    break;
   default: {
     MLOG_INFO_C("ROSETTA",
                 "In SgFile::outputLanguageOption(): lang = %" PRIuPTR " \n",
@@ -11112,26 +10227,12 @@ void SgFile::initialization() {
 
   p_Cxx_only = false;
 
-  // DQ (8/11/2007): Added support for Fortran
-  p_Fortran_only = false;
-
-  // DQ (1/23/2009): Added CoArray Fortran support.
-  p_CoArrayFortran_only = false;
-
-  p_requires_C_preprocessor = false;
-
-  p_inputFormat = SgFile::e_unknown_output_format;
-  p_outputFormat = SgFile::e_unknown_output_format;
-  p_backendCompileFormat = SgFile::e_unknown_output_format;
   p_openmp = false;
   p_openmp_parse_only = true;
   p_openmp_ast_only = false;
   p_openmp_lowering = false;
   p_openmp_analyzing = false;
   p_openmp_processed = false;
-
-  // DQ (12/8/2007): Added commandline support for cray pointers.
-  p_cray_pointer_support = false;
 
   p_exit_after_parser = false;
 
@@ -11194,19 +10295,6 @@ void SgFile::initialization() {
   // files will turn on C++ language mode and only ".c" (C files) will turn on C
   // language mode).
   p_sourceFileUsesCppFileExtension = false;
-
-  // DQ (12/11/2007): Added default initialization of these values
-  p_sourceFileUsesFortranFileExtension = false;
-  p_sourceFileUsesFortran77FileExtension = false;
-  p_sourceFileUsesFortran90FileExtension = false;
-  p_sourceFileUsesFortran95FileExtension = false;
-  p_sourceFileUsesFortran2003FileExtension = false;
-
-  // DQ (9/17/2020): Adding missing data member initialization.
-  p_sourceFileUsesFortran2008FileExtension = false;
-
-  // DQ (1/23/2009): Added support for Co-Array Fortran (file extensions)
-  p_sourceFileUsesCoArrayFortranFileExtension = false;
 
   // DQ (9/26/2011): New support for option to specify debugging support in ROSE
   // to detect dangling pointers to IR nodes as part of the AST Consistancy
@@ -11318,24 +10406,6 @@ std::string SgFile::display_standard(enum standard_enum e_std) {
     break;
   case e_cxx26_standard:
     s = "e_cxx26_standard";
-    break;
-  case e_f77_standard:
-    s = "e_f77_standard";
-    break;
-  case e_f90_standard:
-    s = "e_f90_standard";
-    break;
-  case e_f95_standard:
-    s = "e_f95_standard";
-    break;
-  case e_f03_standard:
-    s = "e_f03_standard";
-    break;
-  case e_f08_standard:
-    s = "e_f08_standard";
-    break;
-  case e_f18_standard:
-    s = "e_f18_standard";
     break;
 
   default: {
@@ -11624,42 +10694,6 @@ void SgFile::set_Cxx26_gnu_only(void) {
   p_gnu_standard = true;
 }
 
-bool SgFile::get_F77_only(void) const { return p_standard == e_f77_standard; }
-void SgFile::set_F77_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f77_standard;
-}
-
-bool SgFile::get_F90_only(void) const { return p_standard == e_f90_standard; }
-void SgFile::set_F90_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f90_standard;
-}
-
-bool SgFile::get_F95_only(void) const { return p_standard == e_f95_standard; }
-void SgFile::set_F95_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f95_standard;
-}
-
-bool SgFile::get_F2003_only(void) const { return p_standard == e_f03_standard; }
-void SgFile::set_F2003_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f03_standard;
-}
-
-bool SgFile::get_F2008_only(void) const { return p_standard == e_f08_standard; }
-void SgFile::set_F2008_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f08_standard;
-}
-
-bool SgFile::get_F2018_only(void) const { return p_standard == e_f18_standard; }
-void SgFile::set_F2018_only(void) {
-  set_Fortran_only(true);
-  p_standard = e_f18_standard;
-}
-
 int SgFile::compileOutput(int fileNameIndex) {
   vector<string> argv = get_originalCommandLineArgumentList();
   ROSE_ASSERT(fileNameIndex == 0);
@@ -11668,10 +10702,6 @@ int SgFile::compileOutput(int fileNameIndex) {
   // BP : 10/31/2001, strip out any rose options before passing the command
   // line.
   stripRoseCommandLineOptions(argv);
-
-  if (get_Fortran_only()) {
-    validateFortranCommandLineOptions(argv);
-  }
 
   int errorCode = compileOutput(argv, fileNameIndex);
 
@@ -11737,93 +10767,11 @@ void SgFile::display(const std::string &label) const {
 
   printf("     p_Cxx_only()                                = %s \n",
          (p_Cxx_only == true) ? "true" : "false");
-  printf("     p_Fortran_only()                            = %s \n",
-         (p_Fortran_only == true) ? "true" : "false");
-  printf("     p_CoArrayFortran_only()                     = %s \n",
-         (p_CoArrayFortran_only == true) ? "true" : "false");
-
-  printf("     p_requires_C_preprocessor                   = %s \n",
-         (p_requires_C_preprocessor == true) ? "true" : "false");
-
-  // DQ (2/5/2009): Putting this back now, so we have one at the SgProject and
-  // one at the SgFile.
-  string inputFormatName;
-  switch (p_inputFormat) {
-  case SgFile::e_unknown_output_format:
-    inputFormatName = "unknown";
-    break;
-  case SgFile::e_fixed_form_output_format:
-    inputFormatName = "fixed";
-    break;
-  case SgFile::e_free_form_output_format:
-    inputFormatName = "free";
-    break;
-
-  default: {
-    fprintf(stderr, "REX_AST_INVARIANT[file-input-format]: invalid value %d\n",
-            p_inputFormat);
-    ROSE_ABORT();
-  }
-  }
-
-  printf(
-      "     p_inputFormat                               = %s input format \n",
-      inputFormatName.c_str());
-
-  string outputFormatName;
-  switch (p_outputFormat) {
-  case SgFile::e_unknown_output_format:
-    outputFormatName = "unknown";
-    break;
-  case SgFile::e_fixed_form_output_format:
-    outputFormatName = "fixed";
-    break;
-  case SgFile::e_free_form_output_format:
-    outputFormatName = "free";
-    break;
-
-  default: {
-    fprintf(stderr, "REX_AST_INVARIANT[file-output-format]: invalid value %d\n",
-            p_outputFormat);
-    ROSE_ABORT();
-  }
-  }
-
-  printf(
-      "     p_outputFormat                              = %s output format \n",
-      outputFormatName.c_str());
-
-  string backendCompileFormatName;
-  switch (p_backendCompileFormat) {
-  case SgFile::e_unknown_output_format:
-    backendCompileFormatName = "unknown";
-    break;
-  case SgFile::e_fixed_form_output_format:
-    backendCompileFormatName = "fixed";
-    break;
-  case SgFile::e_free_form_output_format:
-    backendCompileFormatName = "free";
-    break;
-
-  default: {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[file-backend-compile-format]: invalid value "
-            "%d\n",
-            p_backendCompileFormat);
-    ROSE_ABORT();
-  }
-  }
-
-  printf(
-      "     p_backendCompileFormat                      = %s output format \n",
-      backendCompileFormatName.c_str());
 
   printf("     p_openmp                                    = %s \n",
          (p_openmp == true) ? "true" : "false");
   printf("     p_openmp_processed                          = %s \n",
          (p_openmp_processed == true) ? "true" : "false");
-  printf("     p_cray_pointer_support                      = %s \n",
-         (p_cray_pointer_support == true) ? "true" : "false");
   printf("     p_exit_after_parser                         = %s \n",
          (p_exit_after_parser == true) ? "true" : "false");
 
@@ -11875,14 +10823,6 @@ void SgFile::display(const std::string &label) const {
          (p_strict_language_handling == true) ? "true" : "false");
   printf("     p_sourceFileUsesCppFileExtension            = %s \n",
          (p_sourceFileUsesCppFileExtension == true) ? "true" : "false");
-  printf("     p_sourceFileUsesFortranFileExtension        = %s \n",
-         (p_sourceFileUsesFortranFileExtension == true) ? "true" : "false");
-  printf("     p_sourceFileUsesFortran77FileExtension      = %s \n",
-         (p_sourceFileUsesFortran77FileExtension == true) ? "true" : "false");
-  printf("     p_sourceFileUsesFortran90FileExtension      = %s \n",
-         (p_sourceFileUsesFortran90FileExtension == true) ? "true" : "false");
-  printf("     p_sourceFileUsesFortran95FileExtension      = %s \n",
-         (p_sourceFileUsesFortran95FileExtension == true) ? "true" : "false");
 
   printf("     p_unparse_tokens                            = %s \n",
          (p_unparse_tokens == true) ? "true" : "false");
@@ -12348,7 +11288,6 @@ void SgProject::initialization() {
   p_C14_only = false;
   p_Cxx14_only = false;
 
-  p_Fortran_only = false;
   p_addCppDirectivesToAST = false;
 
   p_frontendConstantFolding = e_original_expressions_only;
@@ -12561,10 +11500,6 @@ void SgProject::set_C_only(bool value) {
 
 void SgProject::set_Cxx_only(bool value) {
   p_Cxx_only = value;
-}
-
-void SgProject::set_Fortran_only(bool value) {
-  p_Fortran_only = value;
 }
 
 bool SgProject::get_C_only(void) const {
@@ -12851,79 +11786,6 @@ bool SgProject::get_Cxx26_gnu_only(void) const {
   for (int i = 0; i < numberOfFiles(); i++) {
     SgFile &file = get_file(i);
     result = result || (bool)file.get_Cxx26_gnu_only();
-  }
-  return result;
-}
-
-bool SgProject::get_Fortran_only(void) const {
-  bool result = p_Fortran_only;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_Fortran_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F77_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F77_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F90_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F90_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F95_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F95_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F2003_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F2003_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F2008_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F2008_only();
-  }
-  return result;
-}
-
-bool SgProject::get_F2018_only(void) const {
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_F2018_only();
-  }
-  return result;
-}
-
-bool SgProject::get_CoArrayFortran_only(void) const {
-  // look at how the files are set
-  bool result = false;
-  for (int i = 0; i < numberOfFiles(); i++) {
-    SgFile &file = get_file(i);
-    result = result || (bool)file.get_CoArrayFortran_only();
   }
   return result;
 }
@@ -13650,10 +12512,6 @@ void SgUnparse_Info::unset_requiresGlobalNameQualification() {
   unsetBit(b_requiresGlobalNameQualification);
 }
 
-// DQ (12/26/2007): Added support to restrict formatting of Fortran code.
-// This allows us to put statements on the same line as if-stmt, where-stmt,
-// etc. Plus it allows us to skip the insertion of leading 6 spaces in fixed
-// format output.
 bool SgUnparse_Info::SkipFormatting() const {
   return checkBit(b_SkipFormatting);
 }
@@ -13662,37 +12520,11 @@ void SgUnparse_Info::set_SkipFormatting() { setBit(b_SkipFormatting); }
 
 void SgUnparse_Info::unset_SkipFormatting() { unsetBit(b_SkipFormatting); }
 
-bool SgUnparse_Info::supressStrippedTypeName() const {
-  return checkBit(b_supressStrippedTypeName);
-}
-
-void SgUnparse_Info::set_supressStrippedTypeName() {
-  setBit(b_supressStrippedTypeName);
-}
-
-void SgUnparse_Info::unset_supressStrippedTypeName() {
-  unsetBit(b_supressStrippedTypeName);
-}
-
 int SgUnparse_Info::get_nested_expression() { return p_nested_expression; }
 
 void SgUnparse_Info::set_nested_expression() { p_nested_expression++; }
 
 void SgUnparse_Info::unset_nested_expression() { p_nested_expression--; }
-
-// FMZ : Added to support to generated XX.rose_mod file for a module
-//       (based on fortran unparser).
-bool SgUnparse_Info::outputFortranModFile() const {
-  return checkBit(b_outputFortranModFile);
-}
-
-void SgUnparse_Info::set_outputFortranModFile() {
-  setBit(b_outputFortranModFile);
-}
-
-void SgUnparse_Info::unset_outputFortranModFile() {
-  unsetBit(b_outputFortranModFile);
-}
 
 // DQ (4/13/2013): Added support to mark overloaded operators as prefix
 // operators so they can be unparsed before the lhs.
@@ -14909,309 +13741,6 @@ bool SgIncidenceDirectedGraph::checkIfDirectedGraphEdgeExists(
 }
 
 SOURCE_INCIDENCE_DIRECTED_GRAPH_END
-
-SOURCE_NAME_GROUP_START
-bool SgNameGroup::is_valid_group(const std::string &name,
-                                 const SgVarRefExpPtrList &objects) {
-  if (name.empty() || name.find('\0') != std::string::npos || objects.empty())
-    return false;
-  for (auto *reference : objects) {
-    auto *symbol = reference != nullptr ? reference->get_symbol() : nullptr;
-    auto *declaration = symbol != nullptr ? symbol->get_declaration() : nullptr;
-    if (declaration == nullptr || declaration->get_type() == nullptr ||
-        SageInterface::containsUnknownType(declaration->get_type()) ||
-        std::count(objects.begin(), objects.end(), reference) != 1)
-      return false;
-  }
-  return true;
-}
-
-void SgNameGroup::post_construction_initialization() {
-  ROSE_ASSERT(is_valid_group(p_group_name, p_objects));
-  for (auto *reference : p_objects)
-    ROSE_ASSERT(reference->get_parent() == nullptr);
-  for (auto *reference : p_objects)
-    reference->set_parent(this);
-}
-
-void SgNameGroup::validate_group() const {
-  ROSE_ASSERT(is_valid_group(p_group_name, p_objects));
-  for (auto *reference : p_objects)
-    ROSE_ASSERT(reference->get_parent() == this);
-}
-
-SOURCE_NAME_GROUP_END
-
-SOURCE_DATA_STATEMENT_GROUP_START
-
-bool SgDataStatementGroup::is_valid_group(
-    const SgDataStatementObjectPtrList &objects,
-    const SgDataStatementValuePtrList &values) {
-  if (objects.empty() || !SgDataStatementValue::is_valid_values(values))
-    return false;
-  std::set<SgDataStatementObject *> seen;
-  for (auto *object : objects)
-    if (object == nullptr || !seen.insert(object).second ||
-        !SgDataStatementObject::is_valid_object(
-            object->get_variableReference_list()))
-      return false;
-  return true;
-}
-
-void SgDataStatementGroup::post_construction_initialization() {
-  SgSupport::post_construction_initialization();
-  ROSE_ASSERT(is_valid_group(p_object_list, p_value_list));
-  for (auto *object : p_object_list)
-    ROSE_ASSERT(object->get_parent() == nullptr);
-  for (auto *value : p_value_list)
-    ROSE_ASSERT(value->get_parent() == nullptr);
-  for (auto *object : p_object_list)
-    object->set_parent(this);
-  for (auto *value : p_value_list)
-    value->set_parent(this);
-}
-
-void SgDataStatementGroup::validate_group() const {
-  ROSE_ASSERT(is_valid_group(p_object_list, p_value_list));
-  for (auto *object : p_object_list) {
-    ROSE_ASSERT(object->get_parent() == this);
-    object->validate_object();
-  }
-  for (auto *value : p_value_list) {
-    ROSE_ASSERT(value->get_parent() == this);
-    value->validate_value();
-  }
-}
-
-SOURCE_DATA_STATEMENT_GROUP_END
-
-SOURCE_DATA_STATEMENT_OBJECT_START
-bool SgDataStatementObject::is_valid_object(SgExprListExp *expressions) {
-  if (expressions == nullptr || expressions->get_expressions().empty())
-    return false;
-  std::set<SgExpression *> seen;
-  for (auto *expression : expressions->get_expressions())
-    if (expression == nullptr || !seen.insert(expression).second ||
-        expression->get_parent() != expressions)
-      return false;
-  return true;
-}
-
-void SgDataStatementObject::post_construction_initialization() {
-  SgSupport::post_construction_initialization();
-  ROSE_ASSERT(is_valid_object(p_variableReference_list));
-  ROSE_ASSERT(p_variableReference_list->get_parent() == nullptr);
-  p_variableReference_list->set_parent(this);
-}
-
-void SgDataStatementObject::validate_object() const {
-  ROSE_ASSERT(is_valid_object(p_variableReference_list));
-  ROSE_ASSERT(p_variableReference_list->get_parent() == this);
-}
-SOURCE_DATA_STATEMENT_OBJECT_END
-
-SOURCE_DATA_STATEMENT_VALUE_START
-
-bool SgDataStatementValue::is_valid_value(SgExpression *constant,
-                                          SgExpression *repeat) {
-  if (constant == nullptr || constant == repeat ||
-      isSgExprListExp(constant) != nullptr || constant->get_type() == nullptr ||
-      SageInterface::containsUnknownType(constant->get_type()))
-    return false;
-  if (repeat == nullptr)
-    return true;
-  return isSgExprListExp(repeat) == nullptr && repeat->get_type() != nullptr &&
-         repeat->get_type()->isIntegerType() &&
-         repeat->get_fortran_integer_constant_value_is_available() &&
-         repeat->get_fortran_integer_constant_value() >= 0;
-}
-
-bool SgDataStatementValue::is_valid_values(
-    const SgDataStatementValuePtrList &values) {
-  if (values.empty())
-    return false;
-  std::set<SgDataStatementValue *> seen;
-  for (auto *value : values)
-    if (value == nullptr || !seen.insert(value).second ||
-        !is_valid_value(value->get_constant_expression(),
-                        value->get_repeat_expression()))
-      return false;
-  return true;
-}
-
-void SgDataStatementValue::post_construction_initialization() {
-  SgSupport::post_construction_initialization();
-  ROSE_ASSERT(is_valid_value(p_constant_expression, p_repeat_expression));
-  ROSE_ASSERT(p_constant_expression->get_parent() == nullptr);
-  ROSE_ASSERT(p_repeat_expression == nullptr ||
-              p_repeat_expression->get_parent() == nullptr);
-  p_constant_expression->set_parent(this);
-  if (p_repeat_expression != nullptr)
-    p_repeat_expression->set_parent(this);
-}
-
-void SgDataStatementValue::validate_value() const {
-  ROSE_ASSERT(is_valid_value(p_constant_expression, p_repeat_expression));
-  ROSE_ASSERT(p_constant_expression->get_parent() == this);
-  ROSE_ASSERT(p_repeat_expression == nullptr ||
-              p_repeat_expression->get_parent() == this);
-}
-
-SOURCE_DATA_STATEMENT_VALUE_END
-
-SOURCE_FORMAT_ITEM_START
-bool SgFormatItem::is_valid_descriptor(const Descriptor &descriptor,
-                                       std::optional<std::uint64_t> repeat,
-                                       bool has_group) {
-  if (repeat && *repeat == 0)
-    return false;
-  const auto &value = descriptor.value;
-  const auto *group = std::get_if<Group>(&value);
-  if (has_group != (group != nullptr))
-    return false;
-  if (group != nullptr)
-    return *group == Group::nested || (*group == Group::unlimited && !repeat);
-  if (const auto *intrinsic = std::get_if<Intrinsic>(&value)) {
-    using Kind = Intrinsic::Kind;
-    const auto kind = intrinsic->kind;
-    if (kind < Kind::I || kind > Kind::D ||
-        (intrinsic->width && *intrinsic->width < 0) ||
-        (intrinsic->digits && *intrinsic->digits < 0) ||
-        (intrinsic->exponent_width && *intrinsic->exponent_width < 0))
-      return false;
-    if (kind == Kind::A || kind == Kind::L)
-      return (kind == Kind::A || intrinsic->width) &&
-             (kind == Kind::L || !intrinsic->width || *intrinsic->width > 0) &&
-             !intrinsic->digits && !intrinsic->exponent_width;
-    const bool integer = kind == Kind::I || kind == Kind::B ||
-                         kind == Kind::O || kind == Kind::Z;
-    const bool exponent = kind == Kind::E || kind == Kind::EN ||
-                          kind == Kind::ES || kind == Kind::EX ||
-                          kind == Kind::G;
-    return intrinsic->width &&
-           (integer || (kind == Kind::G && *intrinsic->width == 0) ||
-            intrinsic->digits) &&
-           (kind != Kind::G || *intrinsic->width != 0 ||
-            !intrinsic->exponent_width) &&
-           (exponent || !intrinsic->exponent_width) &&
-           (!intrinsic->exponent_width || intrinsic->digits);
-  }
-  const auto valid_character = [](const Character &character, bool tag) {
-    using Delimiter = Character::Delimiter;
-    return character.delimiter == Delimiter::single_quote ||
-           character.delimiter == Delimiter::double_quote ||
-           (!tag && !character.value.empty() &&
-            (character.delimiter == Delimiter::hollerith_upper ||
-             character.delimiter == Delimiter::hollerith_lower));
-  };
-  if (const auto *derived = std::get_if<Derived>(&value))
-    return !derived->tag || valid_character(*derived->tag, true);
-  if (const auto *character = std::get_if<Character>(&value))
-    return !repeat && valid_character(*character, false);
-  const auto *control = std::get_if<Control>(&value);
-  if (control == nullptr || repeat)
-    return false;
-  using Kind = Control::Kind;
-  switch (control->kind) {
-  case Kind::T:
-  case Kind::TL:
-  case Kind::TR:
-  case Kind::X:
-  case Kind::Slash:
-    return control->count > 0;
-  case Kind::P:
-    return true;
-  case Kind::Colon:
-  case Kind::SS:
-  case Kind::SP:
-  case Kind::S:
-  case Kind::BN:
-  case Kind::BZ:
-  case Kind::RU:
-  case Kind::RD:
-  case Kind::RZ:
-  case Kind::RN:
-  case Kind::RC:
-  case Kind::RP:
-  case Kind::DC:
-  case Kind::DP:
-  case Kind::Dollar:
-  case Kind::Backslash:
-    return control->count == 1;
-  }
-  return false;
-}
-
-void SgFormatItem::post_construction_initialization() {
-  SgSupport::post_construction_initialization();
-  if (p_format_item_list != nullptr) {
-    ROSE_ASSERT(p_format_item_list->get_parent() == nullptr);
-    p_format_item_list->set_parent(this);
-  }
-  validate();
-}
-
-void SgFormatItem::validate() const {
-  ROSE_ASSERT(is_valid_descriptor(p_descriptor, p_repeat_count,
-                                  p_format_item_list != nullptr));
-  if (p_format_item_list != nullptr) {
-    ROSE_ASSERT(p_format_item_list->get_parent() == this);
-    ROSE_ASSERT(!p_format_item_list->get_format_item_list().empty());
-    p_format_item_list->validate();
-    if (std::get<Group>(p_descriptor.value) == Group::unlimited)
-      ROSE_ASSERT(p_format_item_list->contains_data_edit());
-    for (auto *child : p_format_item_list->get_format_item_list())
-      ROSE_ASSERT(
-          std::get_if<Group>(&child->get_descriptor().value) == nullptr ||
-          std::get<Group>(child->get_descriptor().value) != Group::unlimited);
-  }
-}
-SOURCE_FORMAT_ITEM_END
-
-SOURCE_FORMAT_ITEM_LIST_START
-
-const SgFormatItemPtrList &SgFormatItemList::get_format_item_list() const {
-  return p_format_item_list;
-}
-
-bool SgFormatItemList::contains_data_edit() const {
-  for (const auto *item : p_format_item_list) {
-    const auto &value = item->get_descriptor().value;
-    if (std::holds_alternative<SgFormatItem::Intrinsic>(value) ||
-        std::holds_alternative<SgFormatItem::Derived>(value) ||
-        (item->get_format_item_list() != nullptr &&
-         item->get_format_item_list()->contains_data_edit()))
-      return true;
-  }
-  return false;
-}
-
-void SgFormatItemList::post_construction_initialization() {
-  SgSupport::post_construction_initialization();
-  std::unordered_set<SgFormatItem *> seen;
-  for (auto *item : p_format_item_list) {
-    ASSERT_not_null(item);
-    ROSE_ASSERT(seen.insert(item).second && item->get_parent() == nullptr);
-    item->set_parent(this);
-  }
-  validate();
-}
-
-void SgFormatItemList::validate() const {
-  std::unordered_set<SgFormatItem *> seen;
-  for (std::size_t index = 0; index < p_format_item_list.size(); ++index) {
-    auto *item = p_format_item_list[index];
-    ASSERT_not_null(item);
-    ROSE_ASSERT(seen.insert(item).second && item->get_parent() == this);
-    item->validate();
-    const auto *group =
-        std::get_if<SgFormatItem::Group>(&item->get_descriptor().value);
-    ROSE_ASSERT(group == nullptr || *group != SgFormatItem::Group::unlimited ||
-                index + 1 == p_format_item_list.size());
-  }
-}
-
-SOURCE_FORMAT_ITEM_LIST_END
 
 SOURCE_OPENCL_ACCESS_MODE_MODIFIER_START
 

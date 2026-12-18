@@ -81,7 +81,6 @@ SgClassDeclaration *validateImplicitScope(SgBasicBlock *block,
   ROSE_ASSERT(block != nullptr);
   ROSE_ASSERT(block->get_is_implicit_control_flow_scope());
   ROSE_ASSERT(hasExactControlledEdge(block, counts));
-  ROSE_ASSERT(!block->get_is_fortran_block_construct());
   ROSE_ASSERT(hasExactSynthesizedProvenance(block->get_file_info()));
   ROSE_ASSERT(hasExactSynthesizedProvenance(block->get_startOfConstruct()));
   ROSE_ASSERT(hasExactSynthesizedProvenance(block->get_endOfConstruct()));
@@ -163,12 +162,7 @@ int main(int argc, char **argv) {
   ROSE_ASSERT(ifClasses[0]->get_type() != ifClasses[1]->get_type());
   ROSE_ASSERT(ifClasses[0]->get_scope() != ifClasses[1]->get_scope());
 
-  if (std::getenv("REX_TEST_MALFORMED_IMPLICIT_CONTROL_FLOW_SCOPE") !=
-      nullptr) {
-    implicitScopes.front()->set_is_fortran_block_construct(true);
-  } else {
-    AstTests::runAllTests(project);
-  }
+  AstTests::runAllTests(project);
 
   return backend(project);
 }

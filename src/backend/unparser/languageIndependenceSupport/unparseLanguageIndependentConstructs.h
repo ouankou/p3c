@@ -269,10 +269,6 @@ public:
       PreprocessingInfo::RelativePositionType whereToUnparse);
   bool RemoveArgs(SgExpression *expr);
 
-  //! Support for Fortran numeric labels (can appear on any statement), this is
-  //! an empty function for C/C++.
-  virtual void unparseStatementNumbers(SgStatement *stmt, SgUnparse_Info &info);
-
   virtual std::string languageName() const = 0;
 
   //! unparse expression functions implemented in unparse_expr.C
@@ -311,7 +307,6 @@ public:
   virtual void unparseUIntVal(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseLongIntVal(SgExpression *expr, SgUnparse_Info &info);
   void unparseInteger128Val(SgExpression *expr, SgUnparse_Info &info);
-  void unparseFortranBOZVal(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseLongLongIntVal(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseULongLongIntVal(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseULongIntVal(SgExpression *expr, SgUnparse_Info &info);
@@ -429,12 +424,8 @@ public:
   // of a directive
   virtual void unparseOmpDirectivePrefixAndName(SgStatement *stmt,
                                                 SgUnparse_Info &info);
-  virtual void unparseOmpEndDirectivePrefixAndName(SgStatement *stmt,
-                                                   SgUnparse_Info &info);
   virtual void unparseOmpBeginDirectiveClauses(SgStatement *stmt,
                                                SgUnparse_Info &info);
-  virtual void unparseOmpEndDirectiveClauses(SgStatement *stmt,
-                                             SgUnparse_Info &info);
   virtual void unparseOmpGenericStatement(SgStatement *stmt,
                                           SgUnparse_Info &info);
 

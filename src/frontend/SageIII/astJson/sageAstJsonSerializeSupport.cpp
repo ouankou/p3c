@@ -867,12 +867,6 @@ bool isAstJsonExternalFunction(SgFunctionDeclaration *decl) {
              SgDeclarationStatement::e_ast_json_external_function;
 }
 
-bool isAstJsonExternalModule(SgModuleStatement *module) {
-  return module != nullptr &&
-         module->get_ast_json_external_role() ==
-             SgDeclarationStatement::e_ast_json_external_module;
-}
-
 bool isAstJsonExternalClassDeclaration(SgClassDeclaration *decl) {
   return decl != nullptr &&
          decl->get_ast_json_external_role() ==
@@ -902,12 +896,6 @@ void markAstJsonExternalFunction(SgFunctionDeclaration *decl,
       decl, SgDeclarationStatement::e_ast_json_external_function, source_file);
 }
 
-void markAstJsonExternalModule(SgModuleStatement *module,
-                               const std::string &source_file) {
-  initializeExternalProvenance(
-      module, SgDeclarationStatement::e_ast_json_external_module, source_file);
-}
-
 void markAstJsonExternalClassDeclaration(SgClassDeclaration *decl,
                                          const std::string &source_file) {
   initializeExternalProvenance(
@@ -930,9 +918,9 @@ uint64_t preservedJsonNodeId(SgNode *node) {
 }
 
 uint64_t semanticArrayJsonIdentity(SgArrayType *type) {
-  if (type == nullptr || type->get_fortran_source_syntax()) {
+  if (type == nullptr) {
     throw std::runtime_error(
-        "AST JSON cannot assign semantic identity to a source array type");
+        "AST JSON cannot assign semantic identity to a null array type");
   }
   return assignTypeJsonIdentity(type, "semantic array", nextTypeJsonIdentity);
 }
@@ -942,9 +930,9 @@ uint64_t preservedSemanticArrayJsonIdentity(const SgArrayType *type) {
 }
 
 void attachSemanticArrayJsonIdentity(SgArrayType *type, uint64_t identity) {
-  if (type == nullptr || type->get_fortran_source_syntax()) {
+  if (type == nullptr) {
     throw std::runtime_error(
-        "AST JSON cannot restore semantic identity on a source array type");
+        "AST JSON cannot restore semantic identity on a null array type");
   }
   attachTypeJsonIdentity(type, "semantic array", identity,
                          nextTypeJsonIdentity);
@@ -1275,12 +1263,6 @@ rawSymbolRef(SgSymbol *symbol,
            isSgFunctionDeclaration(const_cast<SgNode *>(basis))) ||
        (isSgFunctionDeclaration(basis) != nullptr &&
         !insideCollectionBoundary(const_cast<SgNode *>(basis))));
-  const bool external_module =
-      basis_id == 0 &&
-      (isAstJsonExternalModule(
-           isSgModuleStatement(const_cast<SgNode *>(basis))) ||
-       (isSgModuleStatement(basis) != nullptr &&
-        !insideCollectionBoundary(const_cast<SgNode *>(basis))));
   const bool external_class =
       basis_id == 0 &&
       (isAstJsonExternalClassDeclaration(
@@ -1288,7 +1270,7 @@ rawSymbolRef(SgSymbol *symbol,
        (isSgClassDeclaration(basis) != nullptr &&
         !insideCollectionBoundary(const_cast<SgNode *>(basis))));
   if (symbol != nullptr && basis_id == 0 && !external_function &&
-      !external_module && !external_class) {
+      !external_class) {
     std::ostringstream message;
     message << "AST JSON symbol reference target was not collected: "
             << symbol->get_name().getString();
@@ -1302,26 +1284,11 @@ rawSymbolRef(SgSymbol *symbol,
   fields.push_back(rawIntegerField("symbol_declaration", basis_id));
   fields.push_back(rawStringField("symbol_name", symbolName(symbol)));
   fields.push_back(rawStringField("symbol_kind", symbol->class_name()));
-  if (const SgLabelSymbol *label_symbol = isSgLabelSymbol(symbol)) {
-    fields.push_back(
-        rawIntegerField("label_basis_kind",
-                        static_cast<int>(labelSymbolBasisKind(label_symbol))));
-    fields.push_back(rawIntegerField("label_numeric_label_value",
-                                     label_symbol->get_numeric_label_value()));
-    fields.push_back(rawIntegerField(
-        "label_type", static_cast<int>(label_symbol->get_label_type())));
-  }
   if (external_function) {
     fields.push_back(
         jsonString("external_function") + ": " +
         rawExternalFunctionJson(
             isSgFunctionDeclaration(const_cast<SgNode *>(basis)), ids));
-  }
-  if (external_module) {
-    fields.push_back(
-        jsonString("external_module") + ": " +
-        rawExternalModuleJson(isSgModuleStatement(const_cast<SgNode *>(basis)),
-                              ids));
   }
   if (external_class) {
     fields.push_back(jsonString("external_class") + ": " +
@@ -1393,27 +1360,20 @@ std::vector<std::string> rawVisibilitySymbolFields(
     SgSymbol *symbol, const std::unordered_map<const SgNode *, uint64_t> &ids,
     const SgScopeStatement *inline_scope) {
   auto *alias = isSgAliasSymbol(symbol);
-  auto *rename = isSgRenameSymbol(symbol);
-  ROSE_ASSERT(alias != nullptr || rename != nullptr);
-  auto *target =
-      alias != nullptr ? alias->get_alias() : rename->get_original_symbol();
+  ROSE_ASSERT(alias != nullptr);
+  auto *target = alias->get_alias();
   if (target == nullptr)
-    throw std::runtime_error("AST JSON alias/rename has no target");
+    throw std::runtime_error("AST JSON alias has no target");
   std::vector<std::string> fields;
-  if (isSgAliasSymbol(target) || isSgRenameSymbol(target))
-    fields.push_back(jsonString(alias != nullptr ? "alias_target_binding"
-                                                 : "original_symbol_binding") +
-                     ": " + rawExactBoundSymbolRef(target, ids, inline_scope));
+  if (isSgAliasSymbol(target))
+    fields.push_back(jsonString("alias_target_binding") + ": " +
+                     rawExactBoundSymbolRef(target, ids, inline_scope));
   else
-    fields.push_back(
-        jsonString(alias != nullptr ? "alias_target" : "original_symbol") +
-        ": " + rawSymbolRef(target, ids));
-  if (alias != nullptr)
-    fields.push_back(rawBoolField("alias_is_renamed", alias->get_isRenamed()));
-  fields.push_back(rawStringField(
-      alias != nullptr ? "alias_new_name" : "rename_new_name",
-      (alias != nullptr ? alias->get_new_name() : rename->get_new_name())
-          .getString()));
+    fields.push_back(jsonString("alias_target") + ": " +
+                     rawSymbolRef(target, ids));
+  fields.push_back(rawBoolField("alias_is_renamed", alias->get_isRenamed()));
+  fields.push_back(
+      rawStringField("alias_new_name", alias->get_new_name().getString()));
   return fields;
 }
 
@@ -1481,35 +1441,16 @@ rawSymbolTableJson(SgScopeStatement *scope,
           "AST JSON encountered a null symbol table entry");
     }
     const SgNode *basis = symbolBasis(symbol);
-    if (const SgFunctionDeclaration *function =
-            isSgFunctionDeclaration(basis)) {
-      if (SageInterface::isFortranProgramUnitWithoutSourceName(function)) {
-        const SgName internalKey =
-            SageInterface::getFortranProgramUnitSymbolTableKey(function);
-        if (isSgFunctionSymbol(symbol) == nullptr ||
-            entry.first != internalKey) {
-          throw std::runtime_error(
-              "AST JSON anonymous Fortran program-unit symbol has an "
-              "invalid internal key or symbol kind");
-        }
-        // This key is implementation identity, not source AST state. Rebuild
-        // it from the declaration's exact source anchor after deserialization.
-        continue;
-      }
-    }
     const uint64_t basis_id = idFor(ids, basis);
     const bool external_basis =
         basis_id == 0 &&
         (isAstJsonExternalFunction(
              isSgFunctionDeclaration(const_cast<SgNode *>(basis))) ||
-         isAstJsonExternalModule(
-             isSgModuleStatement(const_cast<SgNode *>(basis))) ||
          isAstJsonExternalClassDeclaration(
              isSgClassDeclaration(const_cast<SgNode *>(basis))) ||
          (basis != nullptr &&
           !insideCollectionBoundary(const_cast<SgNode *>(basis)) &&
           (isSgFunctionDeclaration(basis) != nullptr ||
-           isSgModuleStatement(basis) != nullptr ||
            isSgClassDeclaration(basis) != nullptr)));
     if (basis_id == 0 && !external_basis) {
       std::ostringstream message;
@@ -1535,37 +1476,16 @@ rawSymbolTableJson(SgScopeStatement *scope,
     fields.push_back(rawBoolField("lookup_preferred", lookup_preferred));
     fields.push_back(jsonString("symbol") + ": " + rawSymbolRef(symbol, ids));
 
-    if (auto *namelist = isSgNamelistSymbol(symbol)) {
-      std::ostringstream declarations;
-      declarations << "[";
-      const auto &groups = namelist->get_declarations();
-      for (size_t index = 0; index < groups.size(); ++index) {
-        const auto id = idFor(ids, groups[index]);
-        if (id == 0)
-          throw std::runtime_error(
-              "AST JSON NAMELIST declaration was not collected");
-        if (index != 0)
-          declarations << ", ";
-        declarations << id;
-      }
-      declarations << "]";
-      fields.push_back(jsonString("namelist_declarations") + ": " +
-                       declarations.str());
-    }
-
     SgAliasSymbol *alias = isSgAliasSymbol(symbol);
-    SgRenameSymbol *rename = isSgRenameSymbol(symbol);
-    if (alias != nullptr || rename != nullptr) {
+    if (alias != nullptr) {
       auto visibility_fields = rawVisibilitySymbolFields(symbol, ids);
       fields.insert(fields.end(), visibility_fields.begin(),
                     visibility_fields.end());
     }
-    const SgNodePtrList *causes = alias != nullptr ? &alias->get_causal_nodes()
-                                  : rename != nullptr
-                                      ? &rename->get_causal_nodes()
-                                      : nullptr;
+    const SgNodePtrList *causes =
+        alias != nullptr ? &alias->get_causal_nodes() : nullptr;
     if (causes != nullptr) {
-      if (alias != nullptr && causes->empty()) {
+      if (causes->empty()) {
         throw std::runtime_error(
             "AST JSON encountered a visibility symbol without causal "
             "provenance");

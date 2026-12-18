@@ -170,30 +170,6 @@ template <class Type, class Factory> void requireInterning(Factory factory) {
   }
 }
 
-template <class Type, class Factory>
-void requireKindInterning(Factory factory) {
-  Type *first = factory(SageBuilder::buildIntVal(4));
-  Type *second = factory(SageBuilder::buildIntVal(8));
-  ROSE_ASSERT(first != nullptr && second != nullptr && first != second);
-  ROSE_ASSERT(first->get_type_kind()->get_parent() == first);
-  ROSE_ASSERT(second->get_type_kind()->get_parent() == second);
-  const size_t types = Type::numberOfNodes();
-  const size_t integers = SgTypeInt::numberOfNodes();
-  const size_t selectors = SgIntVal::numberOfNodes();
-  const size_t positions = Sg_File_Info::numberOfNodes();
-  for (int iteration = 0; iteration != 1000; ++iteration) {
-    Type *canonical = iteration % 2 == 0 ? first : second;
-    SgExpression *selector = canonical->get_type_kind();
-    ROSE_ASSERT(factory(SageBuilder::buildIntVal(iteration % 2 == 0 ? 4 : 8)) ==
-                canonical);
-    ROSE_ASSERT(canonical->get_type_kind() == selector);
-    ROSE_ASSERT(selector->get_parent() == canonical);
-    ROSE_ASSERT(Type::numberOfNodes() == types);
-    ROSE_ASSERT(SgTypeInt::numberOfNodes() == integers);
-    ROSE_ASSERT(SgIntVal::numberOfNodes() == selectors);
-    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
-  }
-}
 void requireAliasProjectionRetirement(const char *executable,
                                       const char *source) {
   std::vector<std::string> arguments{executable, "-std=gnu++14", "-c", source};
@@ -312,24 +288,6 @@ int main(int argc, char **argv) {
     auto *candidate = new SgModifierType(SageBuilder::buildIntType());
     candidate->get_typeModifier().get_constVolatileModifier().setConst();
     return SgModifierType::insertModifierTypeIntoTypeTable(candidate);
-  });
-  requireKindInterning<SgTypeBool>(
-      [](SgExpression *kind) { return SageBuilder::buildBoolType(kind); });
-  requireKindInterning<SgTypeInt>(
-      [](SgExpression *kind) { return SageBuilder::buildIntType(kind); });
-  requireKindInterning<SgTypeUnsignedInt>([](SgExpression *kind) {
-    return SageBuilder::buildUnsignedIntType(kind);
-  });
-  requireKindInterning<SgTypeFloat>(
-      [](SgExpression *kind) { return SageBuilder::buildFloatType(kind); });
-  for (int length : {0, 12}) {
-    requireInterning<SgTypeString>([=] {
-      return SgTypeString::createType(SageBuilder::buildIntVal(length),
-                                      nullptr);
-    });
-  }
-  requireKindInterning<SgTypeString>([](SgExpression *kind) {
-    return SgTypeString::createType(SageBuilder::buildIntVal(12), kind);
   });
   requireAliasProjectionRetirement(argv[0], argv[1]);
   return 0;

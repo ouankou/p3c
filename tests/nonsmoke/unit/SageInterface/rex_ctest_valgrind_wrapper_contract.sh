@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 7 ]]; then
-  echo "usage: $0 <wrapper> <bash> <c-compiler> <cxx-compiler> <fortran-compiler> <work-directory> <configured-memcheck-options>..." >&2
+if [[ $# -lt 6 ]]; then
+  echo "usage: $0 <wrapper> <bash> <c-compiler> <cxx-compiler> <work-directory> <configured-memcheck-options>..." >&2
   exit 2
 fi
 
@@ -10,9 +10,9 @@ wrapper="$1"
 shift
 bash_executable="$1"
 shift
-compilers=("$1" "$2" "$3")
-work_directory="$4"
-configured_options=("${@:5}")
+compilers=("$1" "$2")
+work_directory="$3"
+configured_options=("${@:4}")
 
 run_wrapper() {
   "$bash_executable" "$wrapper" "${configured_options[@]}" "$@"

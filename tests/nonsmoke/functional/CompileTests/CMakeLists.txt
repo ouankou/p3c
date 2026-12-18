@@ -844,35 +844,6 @@ function(rex_add_clang_frontend_negative_test
     PROPERTIES LABELS "${label};death")
 endfunction()
 
-# Register a Flang frontend rejection against one exact source diagnostic.
-# Flang may diagnose either the original physical source or its preprocessed
-# temporary copy, so require the exact specimen stem on every matching line.
-function(rex_add_flang_frontend_negative_test
-         test_name label working_directory log_file source_stem
-         expected_diagnostic expected_count)
-  if(expected_diagnostic STREQUAL "")
-    message(FATAL_ERROR
-      "Flang frontend-negative test '${test_name}' requires an exact diagnostic")
-  endif()
-  if(NOT expected_count MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR
-      "Flang frontend-negative test '${test_name}' requires a positive exact diagnostic count")
-  endif()
-  add_test(
-    NAME ${test_name}
-    WORKING_DIRECTORY ${working_directory}
-    COMMAND ${BASH_EXECUTABLE} -c
-      "ulimit -c 0; log=\"\$1\"; source_stem=\"\$2\"; expected=\"\$3\"; expected_count=\"\$4\"; shift 4; rm -f \"\$log\"; set +e; \"\$@\" >\"\$log\" 2>&1; status=\$?; set -e; test \"\$status\" -eq 1; test \"\$(grep -F -- \"\$source_stem\" \"\$log\" | sed -nE 's/^.*:[0-9]+:[0-9]+: (error:.*)$/\\1/p' | grep -Fxc -- \"error: \$expected\")\" -eq \"\$expected_count\"; test \"\$(grep -Fxc -- 'Errors in Processing Input File: throwing an instance of \"frontend_failed\" exception due to syntax errors detected in the input code ' \"\$log\")\" -eq 1"
-      dummy
-      ${log_file}
-      ${source_stem}
-      "${expected_diagnostic}"
-      ${expected_count}
-      ${ARGN})
-  set_tests_properties(${test_name}
-    PROPERTIES LABELS "${label};death")
-endfunction()
-
 function(compile_negative_test input_file label)
   rex_get_clang_frontend_negative_diagnostic(
     _expected_diagnostic "${CMAKE_CURRENT_SOURCE_DIR}/${input_file}")
@@ -1116,13 +1087,6 @@ endfunction()
 
 add_subdirectory(CudaTests)
 
-# REX: Fortran tests are independent of which C/C++ compiler is used to build REX itself
-# Move Fortran test registration outside the Clang-specific if/else block
-if(ENABLE-FORTRAN)
-  add_subdirectory(Fortran_tests)
-  add_subdirectory(experimental_fortran_tests)
-endif()
-
 # REX: Enable all tests regardless of compiler (Clang frontend is now standard)
 if(ENABLE-C)
   add_subdirectory(C_tests)
@@ -1171,12 +1135,11 @@ if(ENABLE-C)
   add_subdirectory(mergeAST_tests)
   add_subdirectory(ElsaTestCases)
   add_subdirectory(virtualCFG_tests)
-  add_subdirectory(mixLanguage_tests)
   add_subdirectory(systemc_tests)
   add_subdirectory(staticCFG_tests)
 endif()
 
-if(ENABLE-C OR ENABLE-FORTRAN)
+if(ENABLE-C)
   if(NOT IS_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/external/OpenMP_VV/tests")
     message(FATAL_ERROR
       "The OpenMP_VV test submodule is incomplete. Initialize the required "

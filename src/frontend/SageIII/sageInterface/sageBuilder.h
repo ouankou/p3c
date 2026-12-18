@@ -55,10 +55,6 @@ pop
  */
 extern std::list<SgScopeStatement *> ScopeStack;
 
-//! Support for construction of case sensitive/insensitive symbol table handling
-//! in scopes.
-extern bool symbol_table_case_insensitive_semantics;
-
 //! Public interfaces of the scope stack, should be stable
 ROSE_DLL_API void pushScopeStack(SgScopeStatement *stmt);
 
@@ -146,10 +142,6 @@ ROSE_DLL_API SgTypeTargetBuiltin *
 buildTargetBuiltinType(const SgName &spelling,
                        SgTypeTargetBuiltin::target_family_enum target_family);
 
-//! Build a Fortran CHARACTER type from its typed length expression.
-ROSE_DLL_API SgTypeString *
-buildStringType(SgExpression *stringLengthExpression);
-
 ROSE_DLL_API SgTypeVoid *buildVoidType();
 ROSE_DLL_API SgTypeWchar *buildWcharType();
 
@@ -174,12 +166,6 @@ ROSE_DLL_API SgTypeUnsignedShort *buildUnsignedShortType();
 ROSE_DLL_API SgTypeUnknown *buildUnknownType();
 
 ROSE_DLL_API SgAutoType *buildAutoType();
-
-//! Builder functions for primitive types with type size (kind) expressions
-ROSE_DLL_API SgTypeBool *buildBoolType(SgExpression *kind_expr);
-ROSE_DLL_API SgTypeInt *buildIntType(SgExpression *kind_expr);
-ROSE_DLL_API SgTypeFloat *buildFloatType(SgExpression *kind_expr);
-ROSE_DLL_API SgTypeUnsignedInt *buildUnsignedIntType(SgExpression *kind_expr);
 
 //! Build a pointer type
 ROSE_DLL_API SgPointerType *buildPointerType(SgType *base_type = nullptr);
@@ -219,20 +205,6 @@ ROSE_DLL_API SgModifierType *buildRestrictType(SgType *base_type);
 //! Build ArrayType
 ROSE_DLL_API SgArrayType *buildArrayType(SgType *base_type = nullptr,
                                          SgExpression *index = nullptr);
-
-//! Build an ArrayType based on dimension information.
-//!
-//! \param base_type The base type of the array.
-//!        Note that if the base type is itself an array type, the shape of the
-//!        array may be changed.
-//! \param dim_info A list of expressions describing the shape of the array.
-//!        The rank of the array is set from the length of this list.
-ROSE_DLL_API SgArrayType *buildArrayType(SgType *base_type,
-                                         SgExprListExp *dim_info);
-
-//! Build a type based on the Fortran kind mechanism
-ROSE_DLL_API SgModifierType *buildFortranKindType(SgType *base_type,
-                                                  SgExpression *kindExpression);
 
 //! Build a canonical function type from a return type and exact parameter
 //! types. A final SgTypeEllipse atomically publishes variadic identity;
@@ -317,12 +289,6 @@ buildNullExpression(SgNullExpression::null_expression_role_enum role);
 //! on.
 ROSE_DLL_API SgNullExpression *
 buildNullExpression_nfi(SgNullExpression::null_expression_role_enum role);
-
-//! Build a Fortran colon-shape expression, set file info as the default one.
-ROSE_DLL_API SgColonShapeExp *buildColonShapeExp();
-//! No file info version of buildColonShapeExp(). File info is to be set later
-//! on.
-ROSE_DLL_API SgColonShapeExp *buildColonShapeExp_nfi();
 
 //! Build a bool value expression.
 ROSE_DLL_API SgBoolValExp *buildBoolValExp(int value = 0);
@@ -674,14 +640,12 @@ BUILD_BINARY_PROTO(BitOrOp)
 BUILD_BINARY_PROTO(BitXorOp)
 
 BUILD_BINARY_PROTO(CommaOpExp)
-BUILD_BINARY_PROTO(ConcatenationOp)
 BUILD_BINARY_PROTO(DivAssignOp)
 BUILD_BINARY_PROTO(DivideOp)
 BUILD_BINARY_PROTO(DotExp)
 BUILD_BINARY_PROTO(DotStarOp)
 BUILD_BINARY_PROTO(EqualityOp)
 
-BUILD_BINARY_PROTO(ExponentiationOp)
 BUILD_BINARY_PROTO(ExponentiationAssignOp)
 BUILD_BINARY_PROTO(GreaterOrEqualOp)
 BUILD_BINARY_PROTO(GreaterThanOp)
@@ -789,7 +753,7 @@ ROSE_DLL_API SgVarRefExp *buildVarRefExp(SgInitializedName *initname,
 SgCompoundLiteralExp *buildCompoundLiteralExp_nfi(SgVariableSymbol *varSymbol);
 SgCompoundLiteralExp *buildCompoundLiteralExp(SgVariableSymbol *varSymbol);
 
-//! Build a Fortran numeric label ref exp
+//! Build a label ref exp
 ROSE_DLL_API SgLabelRefExp *buildLabelRefExp(SgLabelSymbol *s);
 
 //! Build SgFunctionRefExp based on a C++ function's name and function type. It
@@ -827,15 +791,6 @@ SgFunctionRefExp *buildFunctionRefExp_nfi(const SgName &name,
 SgFunctionRefExp *buildFunctionRefExp_nfi(SgFunctionSymbol *sym);
 ROSE_DLL_API SgFunctionRefExp *buildFunctionRefExp_nfi(SgFunctionSymbol *sym,
                                                        SgType *referenceType);
-
-//! Build a Fortran function reference with separate resolved-procedure and
-//! source-visible binding identities.
-ROSE_DLL_API SgFunctionRefExp *buildFortranFunctionRefExp(
-    SgFunctionSymbol *semantic_symbol, SgFunctionSymbol *source_visible_symbol,
-    SgFunctionRefExp::fortran_source_visible_binding_kind_enum kind);
-ROSE_DLL_API SgFunctionRefExp *buildFortranFunctionRefExp_nfi(
-    SgFunctionSymbol *semantic_symbol, SgFunctionSymbol *source_visible_symbol,
-    SgFunctionRefExp::fortran_source_visible_binding_kind_enum kind);
 
 SgTemplateFunctionRefExp *
 buildTemplateFunctionRefExp_nfi(SgTemplateFunctionSymbol *sym);
@@ -1479,9 +1434,7 @@ public:
     source_group_member,
     source_group_redeclaration,
     semantic_group_member,
-    source_instantiation_directive_member,
-    source_interface_body,
-    source_statement_function
+    source_instantiation_directive_member
   };
 
   static function_declaration_ownership sourceLexical();
@@ -1572,10 +1525,6 @@ public:
   semanticGroupMember(SgDeclarationGroupStatement *owner);
   static function_declaration_ownership sourceInstantiationDirectiveMember(
       SgTemplateInstantiationDirectiveStatement *owner);
-  static function_declaration_ownership
-  sourceInterfaceBody(SgInterfaceBody *owner);
-  static function_declaration_ownership
-  sourceStatementFunction(SgStatementFunctionStatement *owner);
 
   //! Preserve a source function declarator whose complete type comes from a
   //! typeof specifier and therefore owns semantic parameters but no written
@@ -1673,8 +1622,6 @@ public:
   SgDeclarationGroupStatement *getDeclarationGroupOwner() const;
   SgTemplateInstantiationDirectiveStatement *
   getSourceInstantiationDirectiveOwner() const;
-  SgInterfaceBody *getSourceInterfaceBodyOwner() const;
-  SgStatementFunctionStatement *getSourceStatementFunctionOwner() const;
 
 private:
   void validate() const;
@@ -1684,8 +1631,6 @@ private:
       SgFunctionDeclaration *replacement_target,
       SgDeclarationGroupStatement *group_owner,
       SgTemplateInstantiationDirectiveStatement *instantiation_owner,
-      SgInterfaceBody *interface_body_owner,
-      SgStatementFunctionStatement *statement_function_owner,
       bool source_declarator_uses_wrapped_function_type = false,
       SgExpression *trailing_requires_clause = nullptr,
       SgExpression *template_requires_clause = nullptr,
@@ -1704,8 +1649,6 @@ private:
   SgFunctionDeclaration *replacement_target_;
   SgDeclarationGroupStatement *group_owner_;
   SgTemplateInstantiationDirectiveStatement *instantiation_owner_;
-  SgInterfaceBody *interface_body_owner_;
-  SgStatementFunctionStatement *statement_function_owner_;
   bool source_declarator_uses_wrapped_function_type_;
   SgExpression *trailing_requires_clause_;
   SgExpression *template_requires_clause_;
@@ -1835,61 +1778,6 @@ ROSE_DLL_API SgFunctionDeclaration *
 completeSemanticFunctionDeclarationAsDefinition(
     SgFunctionDeclaration *declaration);
 
-//! Build a defining Fortran procedure with an explicit lexical source form.
-ROSE_DLL_API SgProcedureHeaderStatement *buildProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const SgName &name,
-    SgType *return_type, SgFunctionParameterList *parameter_list,
-    SgFunctionParameterList *canonical_parameter_list,
-    SgProcedureHeaderStatement::subprogram_kind_enum,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope);
-
-//! Build a Fortran subroutine or procedure
-struct FortranBlockDataBuilderIdentity {
-  SgName symbol_table_key;
-  SgProcedureHeaderStatement::block_data_name_kind_enum source_name_kind;
-  std::string source_path;
-  int start_line;
-  int start_column;
-  int end_line;
-  int end_column;
-};
-
-ROSE_DLL_API SgProcedureHeaderStatement *buildProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const char *name,
-    SgType *return_type, SgFunctionParameterList *parlist,
-    SgProcedureHeaderStatement::subprogram_kind_enum,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    SgProcedureHeaderStatement *first_nondefining_declaration,
-    const FortranBlockDataBuilderIdentity *block_data_identity = nullptr);
-
-//! Complete a bottom-up Fortran procedure construction around its exact
-//! preconstructed definition and body. The definition is consumed exactly
-//! once and must already carry final source classification and scope identity.
-ROSE_DLL_API SgProcedureHeaderStatement *
-buildProcedureHeaderStatementFromExactDefinition(
-    const function_declaration_ownership &ownership,
-    SgFunctionDefinition *exact_definition, const char *name,
-    SgType *return_type, SgFunctionParameterList *parlist,
-    SgProcedureHeaderStatement::subprogram_kind_enum,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    SgProcedureHeaderStatement *first_nondefining_declaration,
-    const FortranBlockDataBuilderIdentity *block_data_identity = nullptr);
-
-// Rasmussen (9/24/2020)
-//! Build a nondefining SgProcedureHeaderStatement, handle function type, symbol
-//! etc transparently
-ROSE_DLL_API SgProcedureHeaderStatement *
-buildNondefiningProcedureHeaderStatement(
-    const function_declaration_ownership &ownership, const SgName &name,
-    SgType *return_type, SgFunctionParameterList *param_list,
-    SgProcedureHeaderStatement::subprogram_kind_enum,
-    SgProcedureHeaderStatement::fortran_procedure_source_form_enum source_form,
-    SgScopeStatement *scope,
-    const FortranBlockDataBuilderIdentity *block_data_identity = nullptr);
-
 //! Build a regular function call statement
 ROSE_DLL_API SgExprStatement *
 buildFunctionCallStmt(const SgName &name, SgType *return_type,
@@ -1921,12 +1809,10 @@ ROSE_DLL_API SgGotoStatement *
 buildGotoStatement(SgLabelStatement *label = NULL);
 SgGotoStatement *buildGotoStatement_nfi(SgLabelStatement *label);
 
-//! Build a goto statement from a label symbol, supporting both C/C++ and
-//! Fortran cases
+//! Build a goto statement from a label symbol
 ROSE_DLL_API SgGotoStatement *buildGotoStatement(SgLabelSymbol *symbol);
 
-//! Build a goto statement from a label expression, supporting only C/C++ and
-//! not Fortran cases
+//! Build a goto statement from a label expression
 SgGotoStatement *buildGotoStatement_nfi(SgExpression *expr);
 
 //! Build a case option statement
@@ -1974,16 +1860,6 @@ inline SgIfStmt *buildIfStmt(SgExpression *conditional, SgStatement *true_body,
 ROSE_DLL_API SgIfStmt *buildIfStmt_nfi(SgStatement *conditional,
                                        SgStatement *true_body,
                                        SgStatement *false_body);
-
-//! Build a Fortran do construct
-ROSE_DLL_API SgFortranDo *buildFortranDo(SgExpression *initialization,
-                                         SgExpression *bound,
-                                         SgExpression *increment,
-                                         SgBasicBlock *loop_body);
-ROSE_DLL_API SgFortranDo *buildFortranDo_nfi(SgExpression *initialization,
-                                             SgExpression *bound,
-                                             SgExpression *increment,
-                                             SgBasicBlock *loop_body);
 
 //! Build a for init statement
 ROSE_DLL_API SgForInitStatement *buildForInitStatement();
@@ -2041,9 +1917,6 @@ ROSE_DLL_API SgPragmaDeclaration *
 buildPragmaDeclaration(const std::string &name, SgScopeStatement *scope = NULL);
 SgPragmaDeclaration *buildPragmaDeclaration_nfi(const std::string &name,
                                                 SgScopeStatement *scope);
-SgPragmaDeclaration *buildPragmaDeclaration_nfi(
-    const std::string &name, SgScopeStatement *scope,
-    SgPragmaDeclaration::fortran_directive_family_enum family);
 
 //! Build SgPragma
 ROSE_DLL_API SgPragma *buildPragma(const std::string &name);
@@ -2080,14 +1953,6 @@ SgBreakStmt *buildBreakStmt_nfi();
 
 //! Build a continue statement
 SgContinueStmt *buildContinueStmt_nfi();
-
-//! Build a Fortran continue statement
-ROSE_DLL_API SgFortranContinueStmt *buildFortranContinueStmt();
-SgFortranContinueStmt *buildFortranContinueStmt_nfi();
-
-//! Build an Actual Argument Expression
-SgActualArgumentExpression *
-buildActualArgumentExpression_nfi(SgName arg_name, SgExpression *arg);
 
 //! Build a delete statement
 ROSE_DLL_API SgDeleteExp *
@@ -2443,35 +2308,6 @@ ROSE_DLL_API SgTemplateClassDeclaration *buildTemplateClassDeclaration(
     SgTemplateArgumentPtrList *templateSpecializationArgumentList,
     const SgName *templateSpecializationNameOverride);
 
-//! Build an SgDerivedTypeStatement Fortran derived type declaration with a
-//! class declaration and definition (creating both the defining and nondefining
-//! declarations as required).
-ROSE_DLL_API SgDerivedTypeStatement *
-buildDerivedTypeStatement(const declaration_ownership &ownership,
-                          const SgName &name, SgScopeStatement *scope);
-
-//! Build the canonical semantic forward declaration for a Fortran derived
-//! type.  A derived-type forward has no source surface or definition and must
-//! be completed later by exactly one buildDerivedTypeStatement() call.
-ROSE_DLL_API SgDerivedTypeStatement *
-buildNondefiningDerivedTypeStatement(const declaration_ownership &ownership,
-                                     const SgName &name,
-                                     SgScopeStatement *scope);
-
-//! Build a Fortran module declaration.
-ROSE_DLL_API SgModuleStatement *
-buildModuleStatement(const declaration_ownership &ownership, const SgName &name,
-                     SgScopeStatement *scope);
-
-//! Build a generic class declaration statement (SgClassDeclaration or subclass)
-//! with a class declaration and definition (creating both the defining and
-//! nondefining declarations as required.
-template <class DeclClass>
-ROSE_DLL_API DeclClass *buildClassDeclarationStatement_nfi(
-    const declaration_ownership &ownership, const SgName &name,
-    SgClassDeclaration::class_types kind, SgScopeStatement *scope,
-    SgClassDeclaration *nonDefiningDecl);
-
 //! Build an enum, It is also a declaration statement in SAGE III
 ROSE_DLL_API SgEnumDeclaration *
 buildEnumDeclaration(const declaration_ownership &ownership, const SgName &name,
@@ -2494,32 +2330,6 @@ buildReturnStmt_nfi(SgExpression *expression,
 ROSE_DLL_API SgNullStatement *buildNullStatement();
 SgNullStatement *buildNullStatement_nfi();
 
-//! Build Fortran attribute specification statement
-ROSE_DLL_API SgAttributeSpecificationStatement *
-buildAttributeSpecificationStatement(
-    SgAttributeSpecificationStatement::attribute_spec_enum kind,
-    const SgDataStatementGroupPtrList &groups = {});
-//! Build a source-backed Fortran attribute specification statement whose exact
-//! file information will be published by the frontend.
-ROSE_DLL_API SgAttributeSpecificationStatement *
-buildAttributeSpecificationStatement_nfi(
-    SgAttributeSpecificationStatement::attribute_spec_enum kind,
-    const SgDataStatementGroupPtrList &groups = {});
-
-//! Build Fortran include line
-ROSE_DLL_API SgFortranIncludeLine *
-buildFortranIncludeLine(std::string filename);
-ROSE_DLL_API SgFortranIncludeLine *
-buildFortranIncludeLine_nfi(std::string filename);
-
-//! Build a Fortran common block, possibly with a name
-ROSE_DLL_API SgCommonBlockObject *
-buildCommonBlockObject(std::string name = "", SgExprListExp *exp_list = NULL);
-
-//! Build a Fortran Common statement
-ROSE_DLL_API SgCommonBlock *
-buildCommonBlock(SgCommonBlockObject *first_block = NULL);
-
 // driscoll6 (6/9/2011): Adding support for try stmts.
 //! Build a catch statement.
 ROSE_DLL_API SgCatchOptionStmt *
@@ -2540,10 +2350,10 @@ ROSE_DLL_API SgTryStmt *buildTryStmt(SgStatement *body,
 //! Build an asm statement
 ROSE_DLL_API SgAsmStmt *buildAsmStatement(std::string s);
 
-ROSE_DLL_API SgBaseClass *
-buildBaseClass(SgClassDeclaration *classDeclaration, SgType *sourceType,
-               SgClassDefinition *classDefinition, bool isVirtual,
-               bool isDirect, SgSymbol *fortranSourceSymbol = nullptr);
+ROSE_DLL_API SgBaseClass *buildBaseClass(SgClassDeclaration *classDeclaration,
+                                         SgType *sourceType,
+                                         SgClassDefinition *classDefinition,
+                                         bool isVirtual, bool isDirect);
 
 ROSE_DLL_API SgNonrealBaseClass *
 buildNonrealBaseClass(SgNonrealDecl *classDeclaration, SgType *sourceType,
@@ -2609,13 +2419,8 @@ ROSE_DLL_API SgSourceFile *buildSourceFile(const std::string &inputFileName,
 /*! The source file must still identify the primary file it was parsed from.
  * Positions owned by that primary file are rebound to newFileName. Positions
  * originating in included files retain their exact physical provenance.
- * Incomplete or shared source ranges are hard producer errors. Rooted Fortran
- * transfers only the primary occurrence, preserving included occurrences even
- * when they refer to the same physical file. Composite Fortran endpoints keep
- * their independent occurrence identities and canonical lexical order. Mixed
- * physical ranges outside that validated Fortran contract still fail. The
- * requested spelling remains the logical identity; its absolute resolved
- * destination is the physical identity recorded by the Fortran context.
+ * Incomplete or shared source ranges, and ranges that cross the primary-file
+ * boundary, are hard producer errors.
  */
 ROSE_DLL_API void
 rebindCopiedSourceFilePhysicalIdentity(SgSourceFile *sourceFile,
@@ -2634,9 +2439,6 @@ ROSE_DLL_API PreprocessingInfo *buildCpreprocessorDefineDeclaration(
     SgLocatedNode *target, const std::string &content,
     PreprocessingInfo::RelativePositionType position =
         PreprocessingInfo::before);
-
-ROSE_DLL_API SgEquivalenceStatement *
-buildEquivalenceStatement(SgExpression *lhs, SgExpression *rhs);
 
 ROSE_DLL_API void fixupCopyOfNodeFromSeparateFileInNewTargetAst(
     SgStatement *insertionPoint, bool insertionPointIsScope, SgNode *node_copy,

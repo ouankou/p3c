@@ -630,11 +630,6 @@ string SageInterface::generateUniqueName(
         break;
       }
 
-      case SgAccessModifier::e_undefined: {
-        accessString = "__undefined_access_";
-        break;
-      }
-
       case SgAccessModifier::e_last_modifier: {
         fprintf(stderr,
                 "REX_AST_INVARIANT[unique-name-access]: declaration=%p has "
@@ -768,11 +763,6 @@ string SageInterface::generateUniqueName(
       break;
     }
 
-    case V_SgNamelistSymbol: {
-      key = symbol->get_mangled_name().getString();
-      additionalSuffix = "__namelist_symbol";
-      break;
-    }
     case V_SgAliasSymbol: {
       const SgAliasSymbol *aliasSymbol = isSgAliasSymbol(symbol);
       key = aliasSymbol->get_name();

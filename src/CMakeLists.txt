@@ -107,11 +107,6 @@ if(ENABLE-C)
     $<TARGET_OBJECTS:libroseClangFrontend>)
 endif()
 
-if(ENABLE-FORTRAN)
-  list(APPEND rose_LIB_SRCS
-    $<TARGET_OBJECTS:libroseFlangFrontend>)
-endif()
-
 if(REX_ENABLE_WASM)
   add_library(ROSE_DLL STATIC ${rose_LIB_SRCS})
 else()
@@ -129,7 +124,6 @@ target_sources(ROSE_DLL PRIVATE
   docs/mrdocs/modules/backend.h
   docs/mrdocs/modules/backend_generator.h
   docs/mrdocs/modules/cxx_code_generator.h
-  docs/mrdocs/modules/fortran_code_generator.h
   docs/mrdocs/modules/frontend.h
   docs/mrdocs/modules/frontend_sage_interface.h
   docs/mrdocs/modules/language_independent_code_generator.h
@@ -178,10 +172,6 @@ if(ENABLE-C)
     PUBLIC ${link_with_libraries} ${CLANG_LIBS} ${LLVM_LIBS})
 else()
   target_link_libraries(ROSE_DLL PUBLIC ${link_with_libraries} ${LLVM_LIBS})
-endif()
-
-if(ENABLE-FORTRAN)
-  target_link_libraries(ROSE_DLL PRIVATE ${FLANG_LIBS})
 endif()
 
 set_target_properties(ROSE_DLL PROPERTIES

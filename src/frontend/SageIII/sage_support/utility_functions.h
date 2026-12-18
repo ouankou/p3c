@@ -162,8 +162,6 @@ extern bool is_C_language;
 extern bool is_OpenMP_language;
 extern bool is_C99_language;
 extern bool is_Cxx_language;
-extern bool is_Fortran_language;
-extern bool is_CAF_language;
 extern bool is_Cuda_language;
 extern bool is_OpenCL_language;
 }; // namespace Rose

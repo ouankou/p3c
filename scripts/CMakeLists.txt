@@ -12,7 +12,6 @@ install(PROGRAMS
   policies/NoTabCharacters.pl
   policies/NoUsingInHeaders.pl
   policies/RoseNamespace.pl
-  policies/UniqueFortranModules.pl
   policies/UniqueHeaderNames.pl
   policies/UnixLineTermination.pl
   policies/UnusedHeaders.pl

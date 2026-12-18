@@ -92,8 +92,6 @@ static bool shouldMovePreprocInfoUp(const PreprocessingInfo *info) {
   case PreprocessingInfo::CSkippedToken:
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
     return true;
   default:
     break;

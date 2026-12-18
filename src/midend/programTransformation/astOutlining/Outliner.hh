@@ -59,30 +59,11 @@ struct OutlinedLocalTypeTemplatePlan {
   std::vector<OutlinedLocalTypeTemplateEntry> entries;
 };
 
-inline bool isFortranModuleDefinitionScope(const SgScopeStatement *scope) {
-  if (scope == nullptr) {
-    return false;
-  }
-  const SgClassDefinition *class_def = isSgClassDefinition(scope);
-  if (class_def == nullptr) {
-    return false;
-  }
-  const SgClassDeclaration *decl = class_def->get_declaration();
-  if (decl == nullptr) {
-    return false;
-  }
-  return isSgModuleStatement(decl) != nullptr;
-}
-
 inline bool isValidOutliningScope(const SgScopeStatement *scope) {
   if (scope == nullptr) {
     return false;
   }
-  if (isSgGlobal(scope) != nullptr) {
-    return true;
-  }
-  return SageInterface::is_Fortran_language() &&
-         isFortranModuleDefinitionScope(scope);
+  return isSgGlobal(scope) != nullptr;
 }
 
 //! A set of flags to control the internal behavior of the outliner
@@ -458,7 +439,7 @@ generatePackingStatements(SgStatement *target, ASTtools::VarSymSet_t &syms,
  *
  *  The caller specifies the scope into which this routine will insert the
  *  declaration. This is needed since we support inserting into the original
- *  global scope, a global scope in a new file, and Fortran module definitions.
+ *  global scope or a global scope in a new file.
  *
  *  The caller also provides the original target to be outlined. This
  *  information is used to insert the prototypes into the correct places in the

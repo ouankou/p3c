@@ -53,11 +53,9 @@ SgBasicBlock *Outliner::Preprocess::preprocessOutlineTarget(SgStatement *s) {
   s_post = transformThisExprs(s_post);
 
   // Transform non-local control flow.
-  // We skip this during OpenMP lowering for two reasons:
-  //  1. non-local jump within a parallel region is illegal
-  //  2. The support for Fortran is lacking.
-  // TODO better solution is to add Fortran support and report illegal non-local
-  // jumps Liao, 1/10/2011
+  // We skip this during OpenMP lowering because a non-local jump within a
+  // parallel region is illegal.
+  // TODO better solution is to report illegal non-local jumps Liao, 1/10/2011
   if (!SageInterface::getEnclosingFileNode(s)->get_openmp_lowering())
     s_post = transformNonLocalControlFlow(s_post);
 

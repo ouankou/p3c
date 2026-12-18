@@ -329,57 +329,6 @@ set(OUTLINE_CXX6_TESTS
   test_2023_3_21.cpp
 )
 
-set(OUTLINE_FORTRAN_TESTS
-  array-variable.f
-  array.f
-  assignment.f
-  assignmentmain.f
-  assignmentmain2.f
-  arithmeticIf.f
-  blockdo.f90
-  column72.f
-  contains1.f90
-  contains.f90
-  continue.f
-  dimension.f
-  doloop.f
-  doloop2.f
-  doloop3.f90
-  doloop4.f90
-  doloop5.f90
-  doloop_nested.f90
-  format.f
-  format2.f
-  function.f
-  function2.f
-  hello.f
-  implicit.f90
-  integer.f
-  intent.f90
-  lengthlimit.f
-  loan.f
-  module.f90
-  module1.f90
-  module3.f90
-  moduleParameter.f90
-  moduleSubprogram.f90
-  parameter.f
-  parameter2.f
-  power.f
-  print.f
-  read.f
-  read2.f
-  real8.f
-  stop.f90
-  stop1.f90
-  stop2.f90
-  subroutine1.f
-  subroutine.f90
-  ugoto.f
-  useModule1.f90
-  write.f
-)
-
 set(OUTLINE_OPENMP_C_TESTS
   jacobi.c
 )
@@ -935,16 +884,11 @@ set(_outline_flags
   -rose:outline:parameter_wrapper
   -rose:detect_dangling_pointers 1)
 
-set(_outline_noswitch_args -rose:verbose 0)
-set(_outline_fortran_fixed_form "-ffixed-form -ffixed-line-length=0")
-set(_outline_fortran_free_form "-ffree-form")
-
 set(_outline_dlopen_header_include
   -I${CMAKE_SOURCE_DIR}/src/midend/programTransformation/astOutlining)
 
 string(JOIN " " _outline_includes_str ${_outline_includes})
 string(JOIN " " _outline_flags_str ${_outline_flags})
-string(JOIN " " _outline_noswitch_str ${_outline_noswitch_args})
 
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)
@@ -1043,60 +987,6 @@ foreach(specimen IN LISTS _outline_c_and_cxx_tests)
   )
 endforeach()
 
-# Fortran tests without outline-specific switches
-if(ENABLE-FORTRAN)
-  set(_outline_use_module1_fixture outline_use_module1_fortran_module)
-  set(_outline_use_module1_fixture_dir
-    "${CMAKE_CURRENT_BINARY_DIR}/fortran_module_fixtures/use_module1")
-  set(_outline_use_module1_mod
-    "${_outline_use_module1_fixture_dir}/test.mod")
-  set(_outline_use_module1_obj
-    "${_outline_use_module1_fixture_dir}/module1.o")
-  file(MAKE_DIRECTORY "${_outline_use_module1_fixture_dir}")
-
-  add_test(
-    NAME outline_prepare_useModule1_module
-    COMMAND /bin/sh -c
-      "rm -f \"${_outline_use_module1_mod}\" \"${_outline_use_module1_obj}\" && \
-       \"${CMAKE_Fortran_COMPILER}\" -ffree-form -c \
-       \"${CMAKE_CURRENT_SOURCE_DIR}/module1.f90\" \
-       -module-dir \"${_outline_use_module1_fixture_dir}\" \
-       -o \"${_outline_use_module1_obj}\" && \
-       test -s \"${_outline_use_module1_mod}\""
-  )
-  set_tests_properties(outline_prepare_useModule1_module
-    PROPERTIES FIXTURES_SETUP "${_outline_use_module1_fixture}")
-
-  foreach(specimen IN LISTS OUTLINE_FORTRAN_TESTS)
-    string(REPLACE "." "_" _name ${specimen})
-    if(specimen MATCHES "\\.f$")
-      set(_format_flags "${_outline_fortran_fixed_form}")
-    else()
-      set(_format_flags "${_outline_fortran_free_form}")
-    endif()
-    set(_module_include "")
-    if(specimen STREQUAL "useModule1.f90")
-      set(_module_include "-I${_outline_use_module1_fixture_dir}")
-    endif()
-    set(_target noswitch_${specimen}.passed)
-    add_test(
-      NAME outline_noswitch_${_name}
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-      COMMAND ${_rth}
-        TITLE="outline ${specimen} [${_target}]"
-        USE_SUBDIR=yes
-        CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_module_include} ${_outline_noswitch_str} ${_format_flags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${specimen}"
-        ${_exit_status}
-        ${_target}
-    )
-    if(specimen STREQUAL "useModule1.f90")
-      set_tests_properties(outline_noswitch_${_name}
-        PROPERTIES
-          FIXTURES_REQUIRED "${_outline_use_module1_fixture}")
-    endif()
-  endforeach()
-endif()
-
 # outlineSelection: seq7 tests on external C++ specimens
 foreach(specimen IN LISTS OUTLINE_EXTERNAL_CXX_TESTS)
   string(REPLACE "." "_" _name ${specimen})
@@ -1113,38 +1003,6 @@ foreach(specimen IN LISTS OUTLINE_EXTERNAL_CXX_TESTS)
       ${_target}
   )
 endforeach()
-
-# outlineSelection: seq7 tests on local Fortran specimens
-if(ENABLE-FORTRAN)
-  foreach(specimen IN LISTS OUTLINE_FORTRAN_TESTS)
-    string(REPLACE "." "_" _name ${specimen})
-    if(specimen MATCHES "\\.f$")
-      set(_format_flags "${_outline_fortran_fixed_form}")
-    else()
-      set(_format_flags "${_outline_fortran_free_form}")
-    endif()
-    set(_module_include "")
-    if(specimen STREQUAL "useModule1.f90")
-      set(_module_include "-I${_outline_use_module1_fixture_dir}")
-    endif()
-    set(_target seq7b_${specimen}.passed)
-    add_test(
-      NAME outline_seq7b_${_name}
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-      COMMAND ${_rth}
-        TITLE="outlineSelection seq7 ${specimen} [${_target}]"
-        USE_SUBDIR=yes
-        CMD="$<TARGET_FILE:outlineSelection> ${_outline_includes_str} ${_module_include} -rose:verbose 0 -rose:outline:seq 7 ${_format_flags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${specimen}"
-        ${_exit_status}
-        ${_target}
-    )
-    if(specimen STREQUAL "useModule1.f90")
-      set_tests_properties(outline_seq7b_${_name}
-        PROPERTIES
-          FIXTURES_REQUIRED "${_outline_use_module1_fixture}")
-    endif()
-  endforeach()
-endif()
 
 # Complex structural outlining test
 set(_complexStruct_flags

@@ -8,8 +8,7 @@
 #endif
 
 #if !defined(ROSE_ENABLE_SOURCE_ANALYSIS) &&                                   \
-    (defined(ROSE_BUILD_C_LANGUAGE_SUPPORT) ||                                 \
-     defined(ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT))
+    defined(ROSE_BUILD_C_LANGUAGE_SUPPORT)
 #define ROSE_ENABLE_SOURCE_ANALYSIS
 #endif
 

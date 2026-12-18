@@ -40,12 +40,6 @@ string toString(omp_construct_enum omp_type) {
   case e_for_simd:
     result = "for simd";
     break;
-  case e_do:
-    result = "do";
-    break;
-  case e_workshare:
-    result = "workshare";
-    break;
   case e_sections:
     result = "sections";
     break;
@@ -81,14 +75,8 @@ string toString(omp_construct_enum omp_type) {
   case e_parallel_for_simd:
     result = "parallel for simd";
     break;
-  case e_parallel_do:
-    result = "parallel do";
-    break;
   case e_parallel_sections:
     result = "parallel sections";
-    break;
-  case e_parallel_workshare:
-    result = "parallel workshare";
     break;
   case e_task:
     result = "task";
@@ -111,44 +99,6 @@ string toString(omp_construct_enum omp_type) {
     break;
   case e_target_update:
     result = "target update";
-    break;
-
-    // Fortran only end directives
-  case e_end_critical:
-    result = "end critical";
-    break;
-  case e_end_do:
-    result = "end do";
-    break;
-  case e_end_master:
-    result = "end master";
-    break;
-  case e_end_ordered:
-    result = "end ordered";
-    break;
-  case e_end_parallel_do:
-    result = "end parallel do";
-    break;
-  case e_end_parallel_sections:
-    result = "end parallel sections";
-    break;
-  case e_end_parallel_workshare:
-    result = "end parallel workshare";
-    break;
-  case e_end_parallel:
-    result = "end parallel_support";
-    break;
-  case e_end_sections:
-    result = "end sections";
-    break;
-  case e_end_single:
-    result = "end single";
-    break;
-  case e_end_task:
-    result = "end task";
-    break;
-  case e_end_workshare:
-    result = "end workshare";
     break;
 
   // clauses
@@ -285,30 +235,6 @@ string toString(omp_construct_enum omp_type) {
     result = "max";
     break;
 
-  case e_reduction_and:
-    result = ".and.";
-    break;
-  case e_reduction_or:
-    result = ".or.";
-    break;
-  case e_reduction_eqv:
-    result = ".eqv.";
-    break;
-
-  case e_reduction_neqv:
-    result = ".neqv.";
-    break;
-  case e_reduction_iand:
-    result = "iand";
-    break;
-
-  case e_reduction_ior:
-    result = "ior";
-    break;
-  case e_reduction_ieor:
-    result = "ieor";
-    break;
-
   case e_schedule_none:
     result = "not-specified";
     break;
@@ -423,20 +349,14 @@ string toString(omp_construct_enum omp_type) {
     ROSE_ABORT();
   }
   }
-  // Not true for Fortran!!
-  //    if (isDirective(omp_type))
-  //      result= "omp " + result;
   return result;
 }
 bool isDirective(omp_construct_enum omp_type) {
   bool result = false;
   switch (omp_type) { // 16 directives as OpenMP 3.0
-  //+2 for Fortran
   case e_parallel:
   case e_for:
   case e_for_simd:
-  case e_do:
-  case e_workshare:
   case e_sections:
   case e_section:
   case e_single:
@@ -450,27 +370,11 @@ bool isDirective(omp_construct_enum omp_type) {
   case e_threadprivate:
   case e_parallel_for:
   case e_parallel_for_simd:
-  case e_parallel_do: // fortran
   case e_parallel_sections:
-  case e_parallel_workshare: // fortran
   case e_task:
   case e_taskwait:
 
   case e_ordered_directive:
-
-    // Fortran only end directives
-  case e_end_critical:
-  case e_end_do:
-  case e_end_master:
-  case e_end_ordered:
-  case e_end_parallel_do:
-  case e_end_parallel_sections:
-  case e_end_parallel_workshare:
-  case e_end_parallel:
-  case e_end_sections:
-  case e_end_single:
-  case e_end_task:
-  case e_end_workshare:
 
   // Experimental OpenMP Accelerator directives
   case e_target:
@@ -489,166 +393,14 @@ bool isDirective(omp_construct_enum omp_type) {
   return result;
 }
 
-//! Get the corresponding begin construct enum from an end construct enum
-omp_construct_enum getBeginOmpConstructEnum(omp_construct_enum end_enum) {
-  ROSE_ASSERT(isFortranEndDirective(end_enum));
-  omp_construct_enum begin_enum;
-  switch (end_enum) {
-  case e_end_parallel:
-    begin_enum = e_parallel;
-    break;
-  case e_end_do:
-    begin_enum = e_do;
-    break;
-  case e_end_sections:
-    begin_enum = e_sections;
-    break;
-  case e_end_single:
-    begin_enum = e_single;
-    break;
-  case e_end_workshare:
-    begin_enum = e_workshare;
-    break;
-  case e_end_parallel_do:
-    begin_enum = e_parallel_do;
-    break;
-  case e_end_parallel_sections:
-    begin_enum = e_parallel_sections;
-    break;
-  case e_end_parallel_workshare:
-    begin_enum = e_parallel_workshare;
-    break;
-  case e_end_task:
-    begin_enum = e_task;
-    break;
-  case e_end_master:
-    begin_enum = e_master;
-    break;
-  case e_end_critical:
-    begin_enum = e_critical;
-    break;
-  case e_end_ordered:
-    begin_enum = e_ordered_directive;
-    break;
-  default: {
-    ROSE_ABORT();
-  }
-  } // end switch
-  return begin_enum;
-}
-
-//! Check if the construct is a Fortran directive which can (optionally) have a
-//! corresponding END directive
-bool isFortranBeginDirective(omp_construct_enum omp_type) {
-  bool rt = false;
-  switch (omp_type) {
-  case e_parallel:
-  case e_do:
-  case e_sections:
-  case e_single:
-  case e_workshare:
-  case e_parallel_do:
-  case e_parallel_sections:
-  case e_parallel_workshare:
-  case e_task:
-  case e_master:
-  case e_critical:
-  case e_ordered_directive: {
-    rt = true;
-    break;
-  }
-  default: {
-    break;
-  }
-  }
-  return rt;
-}
-//! Get the corresponding end construct enum from a begin construct enum
-omp_construct_enum getEndOmpConstructEnum(omp_construct_enum begin_enum) {
-  omp_construct_enum rt;
-  switch (begin_enum) {
-  case e_parallel:
-    rt = e_end_parallel;
-    break;
-  case e_do:
-    rt = e_end_do;
-    break;
-  case e_sections:
-    rt = e_end_sections;
-    break;
-  case e_single:
-    rt = e_end_single;
-    break;
-  case e_workshare:
-    rt = e_end_workshare;
-    break;
-  case e_parallel_do:
-    rt = e_end_parallel_do;
-    break;
-  case e_parallel_sections:
-    rt = e_end_parallel_sections;
-    break;
-  case e_parallel_workshare:
-    rt = e_end_parallel_workshare;
-    break;
-  case e_task:
-    rt = e_end_task;
-    break;
-  case e_master:
-    rt = e_end_master;
-    break;
-  case e_critical:
-    rt = e_end_critical;
-    break;
-  case e_ordered_directive: {
-    rt = e_end_ordered;
-    break;
-  }
-  default: {
-    cerr << "In getEndOmpConstructEnum(): illegal begin enum is found:"
-         << toString(begin_enum) << endl;
-    ROSE_ABORT();
-  }
-  } // end switch
-  return rt;
-}
-
-//! Check if the construct is a Fortran END ... directive
-bool isFortranEndDirective(omp_construct_enum omp_type) {
-  bool rt = false;
-  switch (omp_type) { // 16 directives as OpenMP 3.0
-  //+2 for Fortran
-  case e_end_critical:
-  case e_end_do:
-  case e_end_master:
-  case e_end_ordered:
-  case e_end_parallel_do:
-  case e_end_parallel_sections:
-  case e_end_parallel_workshare:
-  case e_end_parallel:
-  case e_end_sections:
-  case e_end_single:
-  case e_end_task:
-  case e_end_workshare:
-    rt = true;
-    break;
-  default:
-    break;
-  }
-  return rt;
-}
-
 //! Check if an OpenMP directive has a structured body
 bool isDirectiveWithBody(omp_construct_enum omp_type) {
   bool result = false;
   ROSE_ASSERT(isDirective(omp_type));
   switch (omp_type) { // 16 directives as OpenMP 3.0
-  //+2 for Fortran
   case e_parallel:
   case e_for:
   case e_for_simd:
-  case e_do:
-  case e_workshare:
   case e_sections:
   case e_section:
   case e_single:
@@ -665,29 +417,13 @@ bool isDirectiveWithBody(omp_construct_enum omp_type) {
     //      case e_threadprivate:
   case e_parallel_for:
   case e_parallel_for_simd:
-  case e_parallel_do: // fortran
   case e_parallel_sections:
-  case e_parallel_workshare: // fortran
   case e_task:
     //      case e_taskwait:
 
   case e_ordered_directive:
 
   case e_simd:
-
-    // Fortran only end directives
-    //      case e_end_critical:
-    //      case e_end_do:
-    //      case e_end_master:
-    //      case e_end_ordered:
-    //      case e_end_parallel_do:
-    //      case e_end_parallel_sections:
-    //      case e_end_parallel_workshare:
-    //      case e_end_parallel:
-    //      case e_end_sections:
-    //      case e_end_single:
-    //      case e_end_task:
-    //      case e_end_workshare:
 
     result = true;
     break;
@@ -768,7 +504,6 @@ bool isReductionOperator(omp_construct_enum omp_type) {
   case e_reduction_bitxor:
   case e_reduction_logand:
   case e_reduction_logor:
-    // TODO more reduction intrinsic procedure name for Fortran
   case e_reduction_min: //?
   case e_reduction_max:
     result = true;

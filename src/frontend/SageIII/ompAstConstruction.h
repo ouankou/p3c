@@ -12,10 +12,9 @@
 #include <utility>
 #include <vector>
 
-// Ordered operation contract shared by the OpenACC semantic producer and the
-// Fortran directive frontend. C/C++ OpenMP has no frontend semantic producer;
-// its independent pragma parser derives result types from the completed Sage
-// AST.
+// Ordered operation contract used by the OpenACC semantic producer. C/C++
+// OpenMP has no frontend semantic producer; its independent pragma parser
+// derives result types from the completed Sage AST.
 enum class OmpExactSubexpressionKind {
   invalid,
   conditional,
@@ -133,96 +132,10 @@ private:
   BindingSequence bindings_;
 };
 
-class OmpFortranExactSemanticBindings {
-public:
-  enum class Producer { flang_parse_tree = 0, rex_typed_scope = 1 };
-
-  enum class BindingKind {
-    value,
-    common_block,
-    directive_local,
-    syntax_name,
-    directive_local_declaration
-  };
-
-  class Binding {
-  public:
-    Binding(std::size_t source_offset, std::size_t source_size,
-            std::string spelling, std::string source_spelling, BindingKind kind,
-            SgNode *semantic_node, SgSymbol *symbol,
-            SgType *directive_local_type);
-
-    std::size_t sourceOffset() const { return source_offset_; }
-    std::size_t sourceSize() const { return source_size_; }
-    const std::string &spelling() const { return spelling_; }
-    const std::string &sourceSpelling() const { return source_spelling_; }
-    BindingKind kind() const { return kind_; }
-    SgNode *semanticNode() const { return semantic_node_; }
-    SgSymbol *symbol() const { return symbol_; }
-    SgType *directiveLocalType() const { return directive_local_type_; }
-
-  private:
-    const std::size_t source_offset_;
-    const std::size_t source_size_;
-    const std::string spelling_;
-    const std::string source_spelling_;
-    const BindingKind kind_;
-    SgNode *const semantic_node_;
-    SgSymbol *const symbol_;
-    SgType *const directive_local_type_;
-  };
-
-  class ExpressionTypes {
-  public:
-    ExpressionTypes(std::size_t source_offset, std::size_t source_size,
-                    std::string expression,
-                    std::vector<OmpExactSubexpressionType> subexpressions);
-
-    std::size_t sourceOffset() const { return source_offset_; }
-    std::size_t sourceSize() const { return source_size_; }
-    const std::string &expression() const { return expression_; }
-    const std::vector<OmpExactSubexpressionType> &subexpressions() const {
-      return subexpressions_;
-    }
-
-  private:
-    const std::size_t source_offset_;
-    const std::size_t source_size_;
-    const std::string expression_;
-    const std::vector<OmpExactSubexpressionType> subexpressions_;
-  };
-
-  OmpFortranExactSemanticBindings(Producer producer,
-                                  std::string directive_source,
-                                  SgType *default_integer_type,
-                                  std::vector<Binding> bindings,
-                                  std::vector<ExpressionTypes> expressions);
-
-  Producer producer() const { return producer_; }
-  const std::string &directiveSource() const { return directive_source_; }
-  SgType *defaultIntegerType() const { return default_integer_type_; }
-  const std::vector<Binding> &bindings() const { return bindings_; }
-  const std::vector<ExpressionTypes> &expressions() const {
-    return expressions_;
-  }
-
-private:
-  Producer producer_;
-  std::string directive_source_;
-  SgType *default_integer_type_;
-  std::vector<Binding> bindings_;
-  std::vector<ExpressionTypes> expressions_;
-};
-
 struct OpenMPProducerSemanticRecords {
   std::optional<OpenACCCxxExactSemanticBindings> openacc_cxx_semantic_bindings;
-  std::optional<OmpFortranExactSemanticBindings>
-      fortran_exact_semantic_bindings;
 
-  bool empty() const {
-    return !openacc_cxx_semantic_bindings.has_value() &&
-           !fortran_exact_semantic_bindings.has_value();
-  }
+  bool empty() const { return !openacc_cxx_semantic_bindings.has_value(); }
 };
 
 namespace OmpSupport {
@@ -251,19 +164,9 @@ private:
 void processOpenMP(SgSourceFile *&sageFilePtr);
 
 void requireOpenMPConversionSession();
-// The selected pragma family owns the producer policy. OpenMP resolves names
-// through REX's Sage scope; Flang semantic payloads belong only to OpenACC.
-void requireFortranDirectiveSemanticProducer(
-    SgPragmaDeclaration *pragma,
-    OmpFortranExactSemanticBindings::Producer producer, const char *operation,
-    SgPragmaDeclaration::fortran_directive_family_enum expected_family =
-        SgPragmaDeclaration::e_fortran_directive_none);
 void registerOpenACCCxxExactSemanticBindings(
     SgSourceFile *source_file, SgPragmaDeclaration *pragma,
     OpenACCCxxExactSemanticBindings bindings);
-void registerOpenMPFortranExactSemanticBindings(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OmpFortranExactSemanticBindings bindings);
 OpenMPProducerSemanticRecords
 snapshotOpenMPProducerSemanticRecords(SgPragmaDeclaration *pragma);
 void registerOpenMPProducerSemanticRecords(
@@ -276,14 +179,6 @@ void beginOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma,
                                             OpenMPExprParseMode parse_mode);
 void endOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma);
 void finishOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma);
-void beginOpenACCFortranExactSemanticConsumption(SgPragmaDeclaration *pragma);
-void beginOpenACCFortranExactSemanticExpression(SgPragmaDeclaration *pragma,
-                                                const std::string &expression);
-void endOpenACCFortranExactSemanticExpression(SgPragmaDeclaration *pragma);
-void consumeOpenACCFortranExactSemanticSyntax(SgPragmaDeclaration *pragma,
-                                              const std::string &spelling);
-void finishOpenACCFortranExactSemanticConsumption(SgPragmaDeclaration *pragma);
-void consumeOpenACCFortranExactSemanticEnd(SgPragmaDeclaration *pragma);
 std::vector<SgNode *> &openMPExpressionVariables();
 void markOpenMPMergedEndClause(OpenMPClause *clause,
                                const std::string &source_text);
@@ -297,9 +192,6 @@ const std::string &getOpenMPMergedEndClauseSource(const OpenMPClause *clause);
 // is attached since macro calls may exist within pragmas, Liao, 3/31/2009
 extern SgExpression *parseExpression(SgNode *, const char *);
 extern SgExpression *parseArraySectionExpression(SgNode *, const char *);
-
-// Fortran OpenMP parser interface
-extern bool isFortranPairedDirective(OpenMPDirective *node);
 
 bool checkOpenMPIR(OpenMPDirective *);
 SgStatement *

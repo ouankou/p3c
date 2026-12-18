@@ -89,10 +89,6 @@ if(ENABLE-C)
   add_subdirectory(cvalidation)
 endif()
 
-if(ENABLE-FORTRAN)
-  add_subdirectory(fortran)
-endif()
-
 if(NOT ENABLE-C)
   return()
 endif()
@@ -754,10 +750,7 @@ set_tests_properties(
 
 foreach(_mode_diagnostic IN ITEMS
     "malformed-subexpression-type|^REX_OMP_AST_INVARIANT\\[exact-subexpression-construction\\]: record has no valid operation kind and exact Sage result type$"
-    "combined-order-republication|^REX_AST_INVARIANT\\[omp-clause-source-order-publication\\]: clause=0x[[:xdigit:]]+ already owns combined source order 0$"
-    "fortran-range|^REX_OMP_AST_INVARIANT\\[fortran-exact-semantic-range\\]: identifier span does not exactly name its directive source payload$"
-    "fortran-overlap|^REX_OMP_AST_INVARIANT\\[fortran-exact-semantic-range\\]: identifier records contain an empty, duplicate, overlapping, or out-of-order source span$"
-    "fortran-duplicate-span|^REX_OMP_AST_INVARIANT\\[fortran-exact-semantic-range\\]: identifier records contain an empty, duplicate, overlapping, or out-of-order source span$")
+    "combined-order-republication|^REX_AST_INVARIANT\\[omp-clause-source-order-publication\\]: clause=0x[[:xdigit:]]+ already owns combined source order 0$")
   string(REPLACE "|" ";" _mode_and_diagnostic "${_mode_diagnostic}")
   list(GET _mode_and_diagnostic 0 _mode)
   list(GET _mode_and_diagnostic 1 _diagnostic)
@@ -823,54 +816,6 @@ set_tests_properties(OMPTEST_rex_openmp_combined_clause_source_order
   PROPERTIES LABELS "OMPTEST;rex;AST;ASTJSON")
 rex_lock_test_for_input(OMPTEST_rex_openmp_combined_clause_source_order
   rex_openmp_combined_clause_source_order.c)
-
-add_test(
-  NAME OMPTEST_rex_openmp_fortran_exact_semantic_mismatch_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_fortran_exact_semantic_mismatch.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: producer identifier 'producer_identity' does not match parser identifier 'consumer_identity'\" rex_openmp_fortran_exact_semantic_mismatch.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_openmp_hard_contracts>
-    fortran-mismatch)
-set_tests_properties(
-  OMPTEST_rex_openmp_fortran_exact_semantic_mismatch_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
-
-add_test(
-  NAME OMPTEST_rex_openmp_fortran_exact_semantic_wrong_kind_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_fortran_exact_semantic_wrong_kind.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[fortran-exact-binding-construction]: identifier binding has an invalid kind, source span, spelling, or node/symbol identity\" rex_openmp_fortran_exact_semantic_wrong_kind.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_openmp_hard_contracts>
-    fortran-wrong-kind)
-set_tests_properties(
-  OMPTEST_rex_openmp_fortran_exact_semantic_wrong_kind_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
-
-add_test(
-  NAME OMPTEST_rex_openmp_fortran_exact_semantic_missing_record_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_fortran_exact_semantic_missing_record.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: no producer binding for identifier 'consumer_identity'\" rex_openmp_fortran_exact_semantic_missing_record.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_openmp_hard_contracts>
-    fortran-missing-record)
-set_tests_properties(
-  OMPTEST_rex_openmp_fortran_exact_semantic_missing_record_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
-
-add_test(
-  NAME OMPTEST_rex_openmp_fortran_exact_semantic_stale_record_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_fortran_exact_semantic_stale_record.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[fortran-exact-semantic-consumption]: expression parser did not consume every exact Fortran identifier binding\" rex_openmp_fortran_exact_semantic_stale_record.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_openmp_hard_contracts>
-    fortran-stale)
-set_tests_properties(
-  OMPTEST_rex_openmp_fortran_exact_semantic_stale_record_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
 
 add_test(
   NAME OMPTEST_rex_openmp_declare_simd_missing_target_is_rejected
@@ -1636,18 +1581,6 @@ add_test(
           ${ROSE_OMP_ANALYZING_FLAGS}
           -c ${CMAKE_CURRENT_SOURCE_DIR}/ompfor4.c)
 set_tests_properties(OMPANALYZE_schedule_dynamic_for PROPERTIES LABELS OMPANALYZE)
-
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME OMPANALYZE_schedule_default_do
-    WORKING_DIRECTORY ${_omp_test_output_dir}
-    COMMAND checkOmpAnalyzing
-            --rex-check=schedule-default-do
-            ${ROSE_OMP_ANALYZING_FLAGS}
-            -I${CMAKE_SOURCE_DIR}/src/frontend/SageIII
-            -c ${CMAKE_CURRENT_SOURCE_DIR}/fortran/ompdo-default.f)
-  set_tests_properties(OMPANALYZE_schedule_default_do PROPERTIES LABELS OMPANALYZE)
-endif()
 
 add_test(
   NAME OMPANALYZE_target_implicit_map

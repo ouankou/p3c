@@ -13,8 +13,6 @@ set(OMPVV_RUN_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/run_ompvv_5_0_case.sh")
 set(OMPVV_NEGATIVE_PARSE_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/rex_ompvv_parse_must_fail.sh")
-set(OMPVV_EXTRACTOR_CASE_SCRIPT
-    "${CMAKE_CURRENT_SOURCE_DIR}/run_ompvv_extractor_case.sh")
 set(OMPVV_ROOT "${CMAKE_SOURCE_DIR}/tests/external/OpenMP_VV")
 set(OMPVV_SUPPORT_ROOT "${OMPVV_ROOT}/ompvv")
 
@@ -36,43 +34,9 @@ if(NOT EXISTS "${OMPVV_NEGATIVE_PARSE_SCRIPT}")
   message(FATAL_ERROR "OpenMP_VV negative parser script missing: ${OMPVV_NEGATIVE_PARSE_SCRIPT}")
 endif()
 
-if(NOT EXISTS "${OMPVV_EXTRACTOR_CASE_SCRIPT}")
-  message(FATAL_ERROR "OpenMP_VV extractor test script missing: ${OMPVV_EXTRACTOR_CASE_SCRIPT}")
-endif()
-
 if(NOT EXISTS "${OMPVV_SUPPORT_ROOT}")
   message(FATAL_ERROR "OpenMP_VV support tree not found: ${OMPVV_SUPPORT_ROOT}")
 endif()
-
-set(OMPVV_NEGATIVE_OUTPUT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/negative-test-output")
-file(MAKE_DIRECTORY "${OMPVV_NEGATIVE_OUTPUT_ROOT}")
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME OMPVV_negative_bad_fortran_directive_parse_failure
-    WORKING_DIRECTORY "${OMPVV_NEGATIVE_OUTPUT_ROOT}"
-    COMMAND ${BASH_EXECUTABLE} "${OMPVV_NEGATIVE_PARSE_SCRIPT}"
-            "$<TARGET_FILE:parseOmp>"
-            "${CMAKE_CURRENT_SOURCE_DIR}/negative/bad_openmp_directive.F90"
-            "REX_FLANG_INVARIANT[source-stream-directive]: REX OpenMP parser did not produce one typed Fortran directive"
-            "  1:32: syntax error, unexpected EXPR_STRING")
-  set_tests_properties(OMPVV_negative_bad_fortran_directive_parse_failure
-    PROPERTIES LABELS "OMPVV;OMPVV_negative"
-               ENVIRONMENT "ROSE_TEST_OUTPUT_DIR=${OMPVV_NEGATIVE_OUTPUT_ROOT}")
-endif()
-
-set(OMPVV_EXTRACTOR_OUTPUT_ROOT
-    "${CMAKE_CURRENT_BINARY_DIR}/extractor-test-output")
-file(MAKE_DIRECTORY "${OMPVV_EXTRACTOR_OUTPUT_ROOT}")
-add_test(
-  NAME OMPVV_rex_directive_extractor_continuation_reassembly
-  WORKING_DIRECTORY "${OMPVV_EXTRACTOR_OUTPUT_ROOT}"
-  COMMAND ${BASH_EXECUTABLE} "${OMPVV_EXTRACTOR_CASE_SCRIPT}"
-          "${OMPVV_EXTRACT_SCRIPT}"
-          "${CMAKE_CURRENT_SOURCE_DIR}/extractor/rex_openmp_vv_continuation_reassembly.F90"
-          "${CMAKE_CURRENT_SOURCE_DIR}/extractor/rex_openmp_vv_continuation_reassembly.F90.output"
-          "rex_openmp_vv_continuation_reassembly.F90.output")
-set_tests_properties(OMPVV_rex_directive_extractor_continuation_reassembly
-  PROPERTIES LABELS "OMPVV;OMPVV_extractor")
 
 function(add_ompvv_version_tests version)
   string(REPLACE "." "_" version_tag "${version}")
@@ -99,15 +63,6 @@ function(add_ompvv_version_tests version)
          "${source_root}/*.cxx"
          "${source_root}/*.C")
     list(APPEND version_tests ${c_version_tests})
-  endif()
-  if(ENABLE-FORTRAN)
-    file(GLOB_RECURSE fortran_version_tests CONFIGURE_DEPENDS
-         RELATIVE "${source_root}"
-         "${source_root}/*.f"
-         "${source_root}/*.F"
-         "${source_root}/*.f90"
-         "${source_root}/*.F90")
-    list(APPEND version_tests ${fortran_version_tests})
   endif()
   list(SORT version_tests)
 
@@ -153,11 +108,6 @@ function(add_ompvv_version_tests version)
         OR source_extension STREQUAL ".cxx"
         OR source_extension STREQUAL ".C")
       list(APPEND rose_flags -std=c++17)
-    elseif(source_extension STREQUAL ".f"
-        OR source_extension STREQUAL ".F"
-        OR source_extension STREQUAL ".f90"
-        OR source_extension STREQUAL ".F90")
-      list(APPEND rose_flags -cpp)
     endif()
 
     set(versioned_source "${version}/${file_to_test}")

@@ -507,10 +507,7 @@ bool isExactCanonicalTypeConvergence(const SgNode *firstOriginal,
   if (auto *targetModifier = isSgModifierType(target)) {
     auto *firstModifier = isSgModifierType(first);
     auto *secondModifier = isSgModifierType(second);
-    return firstModifier->get_type_kind() == nullptr &&
-           secondModifier->get_type_kind() == nullptr &&
-           targetModifier->get_type_kind() == nullptr &&
-           targetModifier->get_base_type() ==
+    return targetModifier->get_base_type() ==
                mappedType(firstModifier->get_base_type()) &&
            targetModifier->get_base_type() ==
                mappedType(secondModifier->get_base_type()) &&
@@ -670,11 +667,8 @@ bool scopeDirectlyContainsStatement(SgScopeStatement *scope,
   }
 
   switch (scope->variantT()) {
-  case V_SgAssociateStatement:
   case V_SgBasicBlock:
   case V_SgCatchOptionStmt:
-  case V_SgFortranDo:
-  case V_SgForAllStatement:
   case V_SgFunctionDefinition:
   case V_SgTemplateFunctionDefinition: {
     const SgStatementPtrList &statements = scope->getStatementList();
@@ -1788,26 +1782,7 @@ class ExactCopiedTypeGraphMaterializer {
   ExactTypeReplacementTable replacements_;
   std::unordered_map<const SgType *, SgType *> provisionalCopySources_;
   std::set<const SgType *> active_;
-  std::unordered_set<const SgType *> fortranSourceTypes_;
   const bool copyOwnedSyntax_;
-
-  class CollectFortranSourceTypes : public SimpleReferenceToPointerHandler {
-    std::unordered_set<const SgType *> &types_;
-
-  public:
-    explicit CollectFortranSourceTypes(
-        std::unordered_set<const SgType *> &types)
-        : types_(types) {}
-
-    void operator()(SgNode *&edge, const SgName &field, bool) override {
-      if (isTypeReverseCacheField(field) || isTypeReverseOwnershipField(field))
-        return;
-      auto *type = isSgType(edge);
-      if (type != nullptr && type->get_fortran_source_syntax() &&
-          types_.insert(type).second)
-        type->processDataMemberReferenceToPointers(this);
-    }
-  };
 
   class DiscoverDependencies : public SimpleReferenceToPointerHandler {
     ExactCopiedTypeGraphMaterializer &materializer_;
@@ -1951,14 +1926,7 @@ public:
                                    ExactTypeReplacementTable replacements,
                                    bool copyOwnedSyntax = true)
       : help_(help), replacements_(std::move(replacements)),
-        copyOwnedSyntax_(copyOwnedSyntax) {
-    CollectFortranSourceTypes collect(fortranSourceTypes_);
-    for (const SgNode *source : help_.get_copiedFortranSourceNames()) {
-      SgNode *syntax = isSgInitializedName(source)->get_fortran_source_type();
-      ROSE_ASSERT(syntax != nullptr);
-      collect(syntax, SgName(), false);
-    }
-  }
+        copyOwnedSyntax_(copyOwnedSyntax) {}
 
   SgNode *materializeCopiedEdge(SgNode *source) {
     if (source == NULL) {
@@ -2153,8 +2121,8 @@ public:
     const bool ownsSyntax =
         std::find(ownedChildren.begin(), ownedChildren.end(), source) !=
             ownedChildren.end() ||
-        fortranSourceTypes_.count(source) != 0 || sourcePrototype ||
-        isSgTypeOfType(source) != nullptr || isSgDeclType(source) != nullptr ||
+        sourcePrototype || isSgTypeOfType(source) != nullptr ||
+        isSgDeclType(source) != nullptr ||
         (memberSource != nullptr &&
          !SgPointerMemberType::isCanonicalSemanticType(memberSource) &&
          isSgTypedefDeclaration(source->get_parent()) != nullptr);
@@ -2255,11 +2223,9 @@ public:
                    isSgRvalueReferenceType(source)) {
       sourceWrapperBase = reference->get_base_type();
     } else if (SgModifierType *modifier = isSgModifierType(source)) {
-      if (modifier->get_type_kind() == nullptr)
-        sourceWrapperBase = modifier->get_base_type();
+      sourceWrapperBase = modifier->get_base_type();
     }
-    if (sourceWrapperBase != NULL && !ownsSyntax &&
-        !source->get_fortran_source_syntax()) {
+    if (sourceWrapperBase != NULL && !ownsSyntax) {
       SgType *copiedWrapperBase = materialize(sourceWrapperBase);
       SgType *copiedMemberClass =
           sourceMemberClass != NULL ? materialize(sourceMemberClass) : NULL;
@@ -2776,7 +2742,7 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
       member->set_type(NULL);
     }
     copyType = hasExactTranslationUnitStructuralAncestry(copyFirst)
-                   ? SgClassType::createType(copyFirst, NULL)
+                   ? SgClassType::createType(copyFirst)
                    : new SgClassType(copyFirst);
     for (SgClassDeclaration *member : copiedFamilyMembers) {
       member->set_type(copyType);
@@ -2925,7 +2891,7 @@ void constructCopiedEnumType(const SgEnumDeclaration *originalFirst,
       member->set_type(NULL);
     }
     copyType = hasExactTranslationUnitStructuralAncestry(copyFirst)
-                   ? SgEnumType::createType(copyFirst, NULL)
+                   ? SgEnumType::createType(copyFirst)
                    : new SgEnumType(copyFirst);
     for (SgEnumDeclaration *member : copiedFamilyMembers) {
       member->set_type(copyType);
@@ -6203,9 +6169,7 @@ void resetVariableDefinitionSupport(
   case V_SgFunctionDeclaration:
   case V_SgMemberFunctionDeclaration:
   case V_SgTemplateInstantiationFunctionDecl:
-  case V_SgTemplateInstantiationMemberFunctionDecl:
-  case V_SgProcedureHeaderStatement:
-  case V_SgProgramHeaderStatement: {
+  case V_SgTemplateInstantiationMemberFunctionDecl: {
     // In this case the target declaration is a SgFunctionDeclaration, and
     // it has already been copied so it need not be created.
     ROSE_ASSERT(targetDeclaration != NULL);
@@ -6813,12 +6777,6 @@ void SgScopeStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
   ROSE_ASSERT(copyScopeStatement != NULL);
   ROSE_ASSERT(copyScopeStatement->variantT() == this->variantT());
 
-  // Preserve case-sensitivity semantics across deep copies (critical for
-  // Fortran scopes and symbol-table lookup behavior).
-  if (copyScopeStatement->isCaseInsensitive() != this->isCaseInsensitive()) {
-    copyScopeStatement->setCaseInsensitive(this->isCaseInsensitive());
-  }
-
   // A completed GNU statement-expression body retains an explicit outer
   // semantic scope because its expression can be owned through a shared type
   // edge.  Remap that semantic reference independently of the copied
@@ -6863,53 +6821,6 @@ void SgScopeStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
       ROSE_ABORT();
     }
     copiedBlock->set_statement_expression_semantic_scope(resolvedSemantic);
-
-    SgScopeStatement *originalImpliedConstruction =
-        originalBlock->get_implied_do_construction_scope();
-    SgScopeStatement *copiedImpliedConstruction =
-        copiedBlock->get_implied_do_construction_scope();
-    SgScopeStatement *originalForallConstruction =
-        originalBlock->get_forall_construction_scope();
-    SgScopeStatement *copiedForallConstruction =
-        copiedBlock->get_forall_construction_scope();
-    SgScopeStatement *originalImpliedSemantic =
-        originalBlock->get_implied_do_semantic_scope();
-    SgScopeStatement *provisionalImpliedSemantic =
-        copiedBlock->get_implied_do_semantic_scope();
-    if (originalImpliedConstruction != NULL ||
-        copiedImpliedConstruction != NULL ||
-        originalForallConstruction != NULL ||
-        copiedForallConstruction != NULL) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[typed-block-construction-scope]: "
-              "original=%p implied-do=%p forall=%p copy=%p implied-do=%p "
-              "forall=%p cannot copy an active semantic-scope transaction\n",
-              static_cast<const void *>(originalBlock),
-              static_cast<void *>(originalImpliedConstruction),
-              static_cast<void *>(originalForallConstruction),
-              static_cast<void *>(copiedBlock),
-              static_cast<void *>(copiedImpliedConstruction),
-              static_cast<void *>(copiedForallConstruction));
-      ROSE_ABORT();
-    }
-    SgScopeStatement *resolvedImpliedSemantic =
-        isSgScopeStatement(remapExactCopiedOrExternalSemanticEdge(
-            originalImpliedSemantic, provisionalImpliedSemantic, help,
-            "implied-do-semantic-scope"));
-    if ((originalImpliedSemantic == NULL) !=
-        (resolvedImpliedSemantic == NULL)) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[implied-do-semantic-scope]: original=%p "
-              "semantic=%p copy=%p provisional=%p resolved=%p lost its exact "
-              "semantic role\n",
-              static_cast<const void *>(originalBlock),
-              static_cast<void *>(originalImpliedSemantic),
-              static_cast<void *>(copiedBlock),
-              static_cast<void *>(provisionalImpliedSemantic),
-              static_cast<void *>(resolvedImpliedSemantic));
-      ROSE_ABORT();
-    }
-    copiedBlock->set_implied_do_semantic_scope(resolvedImpliedSemantic);
   }
 
   // Auxiliary declaration scopes are structurally owned by every scope
@@ -7497,8 +7408,6 @@ void SgFunctionDeclaration::fixupCopy_scopes(SgNode *copy,
                     sourceSyntaxArguments->get_arguments().size() &&
                 copiedSyntaxType->get_has_ellipses() ==
                     sourceSyntaxType->get_has_ellipses() &&
-                copiedSyntaxType->get_fortran_source_syntax() ==
-                    sourceSyntaxType->get_fortran_source_syntax() &&
                 ((sourceSyntaxMember != NULL) ==
                  (copiedSyntaxMember != NULL)) &&
                 (sourceSyntaxMember == NULL ||

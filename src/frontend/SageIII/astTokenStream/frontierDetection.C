@@ -1143,14 +1143,14 @@ static SgStatement *requireExactImplicitControlFlowFrontierOwner(SgNode *node) {
       !block->get_is_implicit_control_flow_scope() || !exactTypedEdge ||
       std::count(ownerSuccessors.begin(), ownerSuccessors.end(), block) != 1 ||
       payload == nullptr || payload->get_parent() != block ||
-      !exactBlockSuccessors || block->get_is_fortran_block_construct() ||
+      !exactBlockSuccessors ||
       !nodeHasExactSemanticDeclarationScopeProvenance(block)) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[frontier-implicit-control-flow-detail]: "
             "block=%p owner=%p implicit=%d typed-edge=%d owner-edges=%zu "
             "statements=%zu payload=%p payload-parent=%p successors=%zu "
             "expected-successors=%zu declaration-scopes=%p "
-            "declarations=%p exact-successors=%d fortran=%d semantic=%d\n",
+            "declarations=%p exact-successors=%d semantic=%d\n",
             static_cast<void *>(block), static_cast<void *>(owner),
             block != nullptr
                 ? static_cast<int>(block->get_is_implicit_control_flow_scope())
@@ -1166,9 +1166,6 @@ static SgStatement *requireExactImplicitControlFlowFrontierOwner(SgNode *node) {
             static_cast<void *>(declarationScopes),
             static_cast<void *>(declarations),
             static_cast<int>(exactBlockSuccessors),
-            block != nullptr
-                ? static_cast<int>(block->get_is_fortran_block_construct())
-                : -1,
             static_cast<int>(
                 nodeHasExactSemanticDeclarationScopeProvenance(block)));
     rejectImplicitControlFlowFrontierOwnership(

@@ -138,7 +138,6 @@ requireExactStatementOutputOwnership(Unparser *unparser, SgStatement *statement,
 
 template <class Emit>
 void withExactDirectiveLanguageContext(Unparser *unp, SgUnparse_Info &info,
-                                       Unparser::FortranDirectiveKind kind,
                                        Emit &&emit) {
   ASSERT_not_null(unp);
   SgSourceFile *source_file = info.get_current_source_file();
@@ -148,9 +147,8 @@ void withExactDirectiveLanguageContext(Unparser *unp, SgUnparse_Info &info,
       source_file->get_outputLanguage() != language) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[directive-language-context]: directive "
-            "kind=%d requires one exact current source file and matching "
-            "explicit input/output language\n",
-            static_cast<int>(kind));
+            "requires one exact current source file and matching "
+            "explicit input/output language\n");
     ROSE_ABORT();
   }
 
@@ -159,24 +157,19 @@ void withExactDirectiveLanguageContext(Unparser *unp, SgUnparse_Info &info,
   case SgFile::e_Cxx_language:
     std::forward<Emit>(emit)();
     return;
-  case SgFile::e_Fortran_language: {
-    Unparser::FortranDirectiveContextGuard directive_context(unp, kind);
-    std::forward<Emit>(emit)();
-    return;
-  }
   case SgFile::e_error_language:
   case SgFile::e_default_language:
   case SgFile::e_last_language:
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[directive-language-context]: directive "
-            "kind=%d has non-explicit or invalid language=%d\n",
-            static_cast<int>(kind), static_cast<int>(language));
+            "has non-explicit or invalid language=%d\n",
+            static_cast<int>(language));
     ROSE_ABORT();
   }
   fprintf(stderr,
           "REX_UNPARSE_INVARIANT[directive-language-context]: directive "
-          "kind=%d has unknown language=%d\n",
-          static_cast<int>(kind), static_cast<int>(language));
+          "has unknown language=%d\n",
+          static_cast<int>(language));
   ROSE_ABORT();
 }
 
@@ -780,19 +773,8 @@ bool pointer_deref_needs_leading_space(const SgUnaryOp *unary_op) {
          parent_binary_op->get_rhs_operand() == unary_op;
 }
 
-bool source_supports_partial_token_replay(
-    const SgSourceFile *source_file, const SgUnparse_Info *info = nullptr) {
+bool source_supports_partial_token_replay(const SgSourceFile *source_file) {
   if (source_file == nullptr) {
-    return false;
-  }
-  if (info != nullptr && info->outputFortranModFile()) {
-    if (info->get_current_source_file() != source_file ||
-        info->get_language() != SgFile::e_Fortran_language) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-module-invocation]: AST-only "
-              "module emission has no exact Fortran source-file context\n");
-      ROSE_ABORT();
-    }
     return false;
   }
   return source_file->get_unparse_tokens();
@@ -1089,29 +1071,12 @@ bool is_function_body_basic_block(const SgStatement *statement) {
 
 bool is_preprocessing_comment_directive(
     PreprocessingInfo::DirectiveType directive_type) {
-  return directive_type == PreprocessingInfo::FortranStyleComment ||
-         directive_type == PreprocessingInfo::F90StyleComment ||
-         directive_type == PreprocessingInfo::C_StyleComment ||
+  return directive_type == PreprocessingInfo::C_StyleComment ||
          directive_type == PreprocessingInfo::CplusplusStyleComment;
 }
 
-const Rose::FortranSource::Context *
-fortranOutputSourceContext(Unparser *unparser, SgUnparse_Info &info) {
-  auto *file = info.get_current_source_file();
-  if (file == nullptr)
-    return nullptr;
-  if (Rose::FortranSource::selectedOutput(file))
-    return &unparser->fortranSourceContext(file);
-  if (!file->get_Fortran_only() && !file->get_F77_only() &&
-      !file->get_F90_only() && !file->get_F95_only() && !file->get_F2003_only())
-    return nullptr;
-  const auto &context = unparser->fortranSourceContext(file);
-  return context.hasLexicalSource() ? &context : nullptr;
-}
-
-bool preprocessing_uses_attached_output_placement(
-    PreprocessingInfo *info, SgLocatedNode *owner,
-    const Rose::FortranSource::Context *context = nullptr) {
+bool preprocessing_uses_attached_output_placement(PreprocessingInfo *info,
+                                                  SgLocatedNode *owner) {
   if (info == nullptr || owner == nullptr) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[preprocessing-output-placement]: output "
@@ -1153,8 +1118,6 @@ bool preprocessing_uses_attached_output_placement(
       relative_position == PreprocessingInfo::inside ||
       relative_position == PreprocessingInfo::before_syntax ||
       relative_position == PreprocessingInfo::after_syntax;
-  const bool logicalOwner =
-      context != nullptr && context->canAttachSourcePreprocessing(info, owner);
   if (info->getAttachedOwner() != owner || owner_info == nullptr ||
       owner_start == nullptr || owner_end == nullptr ||
       record_info->isShared() || owner_info->isShared() ||
@@ -1167,12 +1130,12 @@ bool preprocessing_uses_attached_output_placement(
       owner_info->get_physical_file_id() < 0 ||
       owner_start->get_physical_file_id() < 0 ||
       owner_end->get_physical_file_id() < 0 ||
-      (!logicalOwner && (record_info->get_physical_file_id() !=
-                             owner_info->get_physical_file_id() ||
-                         record_info->get_physical_file_id() !=
-                             owner_start->get_physical_file_id() ||
-                         record_info->get_physical_file_id() !=
-                             owner_end->get_physical_file_id())) ||
+      record_info->get_physical_file_id() !=
+          owner_info->get_physical_file_id() ||
+      record_info->get_physical_file_id() !=
+          owner_start->get_physical_file_id() ||
+      record_info->get_physical_file_id() !=
+          owner_end->get_physical_file_id() ||
       owner_info->get_parent() != owner || owner_start->get_parent() != owner ||
       owner_end->get_parent() != owner || !valid_relative_position) {
     fprintf(stderr,
@@ -1186,9 +1149,8 @@ bool preprocessing_uses_attached_output_placement(
   return true;
 }
 
-bool preprocessing_info_is_within_node_construct(
-    PreprocessingInfo *info, SgLocatedNode *node,
-    const Rose::FortranSource::Context *context = nullptr) {
+bool preprocessing_info_is_within_node_construct(PreprocessingInfo *info,
+                                                 SgLocatedNode *node) {
   if (info == nullptr || node == nullptr) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[preprocessing-source-provenance]: source "
@@ -1210,15 +1172,6 @@ bool preprocessing_info_is_within_node_construct(
             "REX_UNPARSE_INVARIANT[preprocessing-source-anchor]: source "
             "preprocessing owner has no complete source range\n");
     ROSE_ABORT();
-  }
-  if (context != nullptr && context->ownsSourcePoint(info_fi) &&
-      context->ownsSourcePoint(start_fi) && context->ownsSourcePoint(end_fi)) {
-    ROSE_ASSERT(start_fi->get_source_sequence_number() <=
-                end_fi->get_source_sequence_number());
-    return start_fi->get_source_sequence_number() <=
-               info_fi->get_source_sequence_number() &&
-           info_fi->get_source_sequence_number() <=
-               end_fi->get_source_sequence_number();
   }
   if (info_fi->get_line() <= 0 || info_fi->get_col() < 0 ||
       info_fi->get_physical_file_id() < 0 || start_fi->get_line() <= 0 ||
@@ -1287,8 +1240,7 @@ int preprocessing_info_text_end_line(PreprocessingInfo *info) {
 
 bool is_inline_block_comment_before_construct(
     PreprocessingInfo *info, SgLocatedNode *node,
-    PreprocessingInfo::RelativePositionType where_to_unparse,
-    const Rose::FortranSource::Context *context = nullptr) {
+    PreprocessingInfo::RelativePositionType where_to_unparse) {
   if (info == nullptr || node == nullptr) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[preprocessing-source-provenance]: comment "
@@ -1310,11 +1262,11 @@ bool is_inline_block_comment_before_construct(
       info_fi->isCompilerGenerated()) {
     return false;
   }
-  if (preprocessing_uses_attached_output_placement(info, node, context)) {
+  if (preprocessing_uses_attached_output_placement(info, node)) {
     return false;
   }
 
-  if (!preprocessing_info_is_within_node_construct(info, node, context)) {
+  if (!preprocessing_info_is_within_node_construct(info, node)) {
     return false;
   }
 
@@ -1330,9 +1282,8 @@ bool is_inline_block_comment_before_construct(
          comment_end_line == start_fi->get_line();
 }
 
-bool preprocessing_infos_share_source_line(
-    PreprocessingInfo *lhs, PreprocessingInfo *rhs,
-    const Rose::FortranSource::Context *context = nullptr) {
+bool preprocessing_infos_share_source_line(PreprocessingInfo *lhs,
+                                           PreprocessingInfo *rhs) {
   if (lhs == nullptr) {
     return false;
   }
@@ -1348,12 +1299,6 @@ bool preprocessing_infos_share_source_line(
   if (lhs->isTransformation() || rhs->isTransformation() ||
       lhs_fi->isTransformation() || rhs_fi->isTransformation() ||
       lhs_fi->isCompilerGenerated() || rhs_fi->isCompilerGenerated()) {
-    return false;
-  }
-  if (context != nullptr && lhs_fi->get_physical_file_occurrence_id() !=
-                                rhs_fi->get_physical_file_occurrence_id()) {
-    ROSE_ASSERT(context->ownsSourcePoint(lhs_fi) &&
-                context->ownsSourcePoint(rhs_fi));
     return false;
   }
   if (lhs->getOutputPlacement() != PreprocessingInfo::source_position ||
@@ -1373,8 +1318,7 @@ bool preprocessing_infos_share_source_line(
 
 bool is_trailing_comment_after_node(
     PreprocessingInfo *info, SgLocatedNode *node,
-    PreprocessingInfo::RelativePositionType where_to_unparse,
-    const Rose::FortranSource::Context *context = nullptr) {
+    PreprocessingInfo::RelativePositionType where_to_unparse) {
   if (info == nullptr || node == nullptr) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[preprocessing-source-provenance]: trailing "
@@ -1396,14 +1340,14 @@ bool is_trailing_comment_after_node(
   Sg_File_Info *info_fi = info->get_file_info();
   if (info->getOutputPlacement() ==
       PreprocessingInfo::attached_output_trailing_line) {
-    (void)preprocessing_uses_attached_output_placement(info, node, context);
+    (void)preprocessing_uses_attached_output_placement(info, node);
     return true;
   }
   if (info->isTransformation() || info_fi->isTransformation() ||
       info_fi->isCompilerGenerated()) {
     return false;
   }
-  if (preprocessing_uses_attached_output_placement(info, node, context)) {
+  if (preprocessing_uses_attached_output_placement(info, node)) {
     return false;
   }
   Sg_File_Info *end_fi = node->get_endOfConstruct();
@@ -1452,9 +1396,7 @@ bool located_node_has_real_source_extent(SgLocatedNode *node) {
          file_info_is_real_source_position(end) && end->isSameFile(start);
 }
 
-bool statement_has_source_trailing_comment(
-    SgStatement *statement,
-    const Rose::FortranSource::Context *context = nullptr) {
+bool statement_has_source_trailing_comment(SgStatement *statement) {
   if (!located_node_has_real_source_extent(statement)) {
     return false;
   }
@@ -1473,7 +1415,7 @@ bool statement_has_source_trailing_comment(
     }
 
     if (is_trailing_comment_after_node(info, statement,
-                                       PreprocessingInfo::after, context)) {
+                                       PreprocessingInfo::after)) {
       return true;
     }
   }
@@ -1487,9 +1429,7 @@ bool preprocessing_info_matches_unparse_position(
   return info_position == unparse_position;
 }
 
-bool located_node_has_inline_leading_block_comment(
-    SgLocatedNode *node,
-    const Rose::FortranSource::Context *context = nullptr) {
+bool located_node_has_inline_leading_block_comment(SgLocatedNode *node) {
   if (node == nullptr) {
     return false;
   }
@@ -1503,8 +1443,8 @@ bool located_node_has_inline_leading_block_comment(
   for (size_t index = 0; index < prep_info->size(); ++index) {
     PreprocessingInfo *info =
         requiredAttachedPreprocessingInfoEntry(*prep_info, index);
-    if (is_inline_block_comment_before_construct(
-            info, node, PreprocessingInfo::before, context)) {
+    if (is_inline_block_comment_before_construct(info, node,
+                                                 PreprocessingInfo::before)) {
       return true;
     }
   }
@@ -1819,56 +1759,11 @@ UnparseLanguageIndependentConstructs::validatedOriginalExpressionSource(
 
 void UnparseLanguageIndependentConstructs::curprint(
     const std::string &str) const {
-#if USE_RICE_FORTRAN_WRAPPING
-  if (unp->currentFile != nullptr && unp->currentFile->get_Fortran_only()) {
-    unp->emitFortranText(str);
-  } else {
-    unp->u_sage->curprint(str);
-  }
-
-#else // ! USE_RICE_FORTRAN_WRAPPING
-
-  bool is_fortran90 = (unp->currentFile != NULL) &&
-                      (unp->currentFile->get_F90_only() ||
-                       unp->currentFile->get_CoArrayFortran_only());
-
-  int str_len = str.size();
-  int curr_line_len = unp->cur.current_col();
-
-  if (is_fortran90 && curr_line_len != 0 &&
-      (str_len + curr_line_len) > MAX_F90_LINE_LEN) {
-    unp->u_sage->curprint("&");
-    unp->cur.insert_newline(1);
-  }
-
-  if (is_fortran90) {
-    if (str_len <= MAX_F90_LINE_LEN || str[0] == '#' || str[0] == '!') {
-      unp->u_sage->curprint(str);
-    } else {
-      for (int stridx = 0; stridx < str_len; stridx += MAX_F90_LINE_LEN) {
-        std::string substring =
-            str.substr(stridx, std::min(MAX_F90_LINE_LEN, str_len - stridx));
-        unp->u_sage->curprint(substring);
-        if (stridx + MAX_F90_LINE_LEN < str_len) {
-          unp->u_sage->curprint("&");
-          unp->cur.insert_newline(1);
-        }
-      }
-    }
-  } else {
-    unp->u_sage->curprint(str);
-  }
-
-#endif // USE_RICE_FORTRAN_WRAPPING
+  unp->u_sage->curprint(str);
 }
 
 void UnparseLanguageIndependentConstructs::curprintLiteral(
     const std::string &text) const {
-  if (unp->currentFile != nullptr && unp->currentFile->get_Fortran_only() &&
-      !unp->cur.get_compact_output()) {
-    unp->emitFortranText(text);
-    return;
-  }
   unp->cur.emit_literal(text);
 }
 
@@ -2005,7 +1900,6 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
         };
     if (!exactTypedEdge || onlyStatement == nullptr ||
         onlyStatement->get_parent() != implicitScope ||
-        implicitScope->get_is_fortran_block_construct() ||
         !exactSynthesizedProvenance(implicitScope->get_file_info()) ||
         !exactSynthesizedProvenance(implicitScope->get_startOfConstruct()) ||
         !exactSynthesizedProvenance(implicitScope->get_endOfConstruct())) {
@@ -2027,7 +1921,7 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
               static_cast<void *>(implicitScope));
       fprintf(stderr,
               "  parent=%p/%s exact-edge=%d statement-count=%zu child=%p/%s "
-              "child-parent=%p fortran=%d\n",
+              "child-parent=%p\n",
               static_cast<void *>(parent),
               parent != nullptr ? parent->class_name().c_str() : "<null>",
               exactTypedEdge, statements.size(),
@@ -2036,8 +1930,7 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
                                        : "<null>",
               onlyStatement != nullptr
                   ? static_cast<void *>(onlyStatement->get_parent())
-                  : nullptr,
-              implicitScope->get_is_fortran_block_construct());
+                  : nullptr);
       reportPosition("file-info", implicitScope->get_file_info());
       reportPosition("start", implicitScope->get_startOfConstruct());
       reportPosition("end", implicitScope->get_endOfConstruct());
@@ -2141,23 +2034,13 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
     }
     ROSE_ABORT();
   }
-  const bool selectedFortranOwner =
-      Rose::FortranSource::selectedOutput(sourceFile) &&
-      (unp->fortranSourceContext(sourceFile).ownsSourcePoint(statementInfo) ||
-       unp->fortranSourceContext(sourceFile).ownsOutputBoundary(stmt));
-  const auto *fortranContext = fortranOutputSourceContext(unp, info);
-  const bool fortranProgramUnitContainer =
-      fortranContext != nullptr &&
-      fortranContext->ownsProgramUnitContainer(stmt);
-  if (!selectedFortranOwner && !fortranProgramUnitContainer &&
-      statementInfo->get_physical_file_id() !=
-          sourceInfo->get_physical_file_id()) {
+  if (statementInfo->get_physical_file_id() !=
+      sourceInfo->get_physical_file_id()) {
     return false;
   }
   const unsigned int activeOccurrence =
       info.get_current_physical_file_occurrence_id();
-  if (!selectedFortranOwner && !fortranProgramUnitContainer &&
-      activeOccurrence != 0) {
+  if (activeOccurrence != 0) {
     const unsigned int statementOccurrence =
         statementInfo->get_physical_file_occurrence_id();
     if (statementOccurrence == 0) {
@@ -2179,8 +2062,6 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
     const bool ownsZeroWidthSurface =
         role == SgEmptyDeclaration::e_empty_declaration_preprocessing_anchor ||
         role == SgEmptyDeclaration::
-                    e_empty_declaration_source_preprocessing_anchor ||
-        role == SgEmptyDeclaration::
                     e_empty_declaration_zero_width_source_replacement;
     if (ownsZeroWidthSurface) {
       if (!statementInfo->isOutputInCodeGeneration()) {
@@ -2201,21 +2082,13 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
 
       AttachedPreprocessingInfoType *attached =
           empty->getAttachedPreprocessingInfo();
-      if ((role ==
-               SgEmptyDeclaration::e_empty_declaration_preprocessing_anchor ||
-           role == SgEmptyDeclaration::
-                       e_empty_declaration_source_preprocessing_anchor) &&
+      if (role ==
+              SgEmptyDeclaration::e_empty_declaration_preprocessing_anchor &&
           (attached == nullptr || attached->empty())) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[preprocessing-anchor]: anchor has no "
                 "exactly owned preprocessing record\n");
         ROSE_ABORT();
-      }
-      if (role ==
-          SgEmptyDeclaration::e_empty_declaration_source_preprocessing_anchor) {
-        unp->fortranSourceContext(sourceFile)
-            .validateSourcePreprocessingAnchor(empty);
-        return true;
       }
       if (attached != nullptr) {
         for (size_t index = 0; index < attached->size(); ++index) {
@@ -2250,7 +2123,7 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
   }
 
   const bool exactTokenSurface =
-      source_supports_partial_token_replay(sourceFile, &info) &&
+      source_supports_partial_token_replay(sourceFile) &&
       lookup_statement_token_subsequence_mapping(sourceFile, stmt) != nullptr;
   if (!statementInfo->isOutputInCodeGeneration() && !exactTokenSurface) {
     fprintf(stderr,
@@ -2294,13 +2167,6 @@ void UnparseLanguageIndependentConstructs::printOutComments(
     printf("No attached comments (at %p of type: %s): \n", locatedNode,
            locatedNode->sage_class_name());
   }
-}
-
-void UnparseLanguageIndependentConstructs::unparseStatementNumbers(
-    SgStatement *stmt, SgUnparse_Info &info) {
-  // This is the base class (which is called only for C/C++ code generation).
-
-  ROSE_ASSERT(stmt->get_numeric_label() == NULL);
 }
 
 void UnparseLanguageIndependentConstructs::unparseLineDirectives(
@@ -2375,16 +2241,6 @@ bool UnparseLanguageIndependentConstructs::canBeUnparsedFromTokenStream(
 
   if (stmt->isTransformation()) {
     return false;
-  }
-
-  if (sourceFile->get_Fortran_only() || sourceFile->get_F90_only() ||
-      sourceFile->get_CoArrayFortran_only()) {
-    bool isOpenMP = (isSgOmpExecStatement(stmt) != NULL) ||
-                    SageInterface::isOmpStatement(stmt);
-    if (isOpenMP) {
-      // Normalize Fortran OpenMP directive formatting via AST unparsing.
-      return false;
-    }
   }
 
   validateAttachedPreprocessingInfoList(stmt->getAttachedPreprocessingInfo());
@@ -3257,24 +3113,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
   if (leading_preprocessing_emitted_from_file_prefix) {
     skipOutputOfPreprocessingInfo = true;
   }
-  bool skipStatementNumbers = false;
-  if (skipOutputOfPreprocessingInfo == false) {
-    if (SgFunctionDeclaration *func_decl = isSgFunctionDeclaration(stmt)) {
-      SgSourceFile *source_file = info.get_current_source_file();
-      const bool is_fortran_file =
-          source_file != NULL &&
-          (source_file->get_Fortran_only() || source_file->get_F90_only() ||
-           source_file->get_CoArrayFortran_only());
-      if (is_fortran_file && func_decl->get_definition() != NULL &&
-          !func_decl->isForward() && !info.SkipFunctionDefinition()) {
-        // The declaration is the sole physical owner of its leading source
-        // records.  The nested function-definition path only emits records
-        // owned after the declaration, so the common statement path must
-        // claim and emit the declaration's BEFORE records here.
-        skipStatementNumbers = true;
-      }
-    }
-  }
   // DQ (1/30/2004): We need this to permit knowing when to unparse the
   // trialing CPP directives and comments from the AST.  If they were unparsed
   // from the token steam (as part of unparsing the last statement from the
@@ -3324,12 +3162,12 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
                        cur_file->get_unparse_tokens());
 
     const bool partial_token_replay_enabled =
-        source_supports_partial_token_replay(current_source_file, &info);
+        source_supports_partial_token_replay(current_source_file);
     bool insideExplicitAstRegion = false;
     bool global_preprocessing_owned_by_file_prefix = false;
     if (SgGlobal *global_scope = isSgGlobal(stmt);
         global_scope != nullptr &&
-        source_supports_partial_token_replay(current_source_file, &info)) {
+        source_supports_partial_token_replay(current_source_file)) {
       const SgDeclarationStatementPtrList &global_declarations =
           global_scope->get_declarations();
       requireExactOwnedDeclarationList(global_scope, global_declarations);
@@ -3449,7 +3287,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       // the AST.
 
       bool unparseViaTokenStream =
-          source_supports_partial_token_replay(current_source_file, &info) &&
+          source_supports_partial_token_replay(current_source_file) &&
           isFrontierNode == true &&
           associatedFrontierNode->unparseUsingTokenStream == true;
       bool canUseTokenStream =
@@ -3487,7 +3325,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       };
       const bool canReplayDeclarationOwnedScopeTokens =
           info.unparsedPartiallyUsingTokenStream() == true &&
-          !source_supports_partial_token_replay(current_source_file, &info) &&
+          !source_supports_partial_token_replay(current_source_file) &&
           is_declaration_owned_scope_statement(stmt) &&
           has_token_subsequence_mapping(current_source_file, stmt);
       auto function_declaration_body_contains_transformation =
@@ -3757,7 +3595,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
           direct_partial_control_statement_requires_ast_unparse =
               [&](SgStatement *candidate) -> bool {
         if (candidate == NULL || current_source_file == NULL ||
-            source_supports_partial_token_replay(current_source_file, &info) ==
+            source_supports_partial_token_replay(current_source_file) ==
                 false) {
           return false;
         }
@@ -4357,13 +4195,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       // DQ (12/4/2007): Added to ROSE (was removed at some point).
       unparseLineDirectives(stmt);
 
-      // DQ (7/19/2007): This only applies to Fortran where every statement
-      // can have a statement number (numeric label, different from
-      // SgLabelStatement)
-      if (!skipStatementNumbers) {
-        unparseStatementNumbers(stmt, info);
-      }
-
       // DQ (6/5/2021): Adding some formatting support for the transitions.
       if (info.get_previousStatementUnparsedFromTokenStream() == true) {
         const bool current_statement_requires_direct_partial_spacing =
@@ -4530,7 +4361,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
         case V_SgOmpTaskgroupStatement:
         case V_SgOmpDispatchStatement:
         case V_SgOmpDistributeStatement:
-        case V_SgOmpWorkdistributeStatement:
         case V_SgOmpLoopStatement:
         case V_SgOmpScanStatement:
         case V_SgOmpTaskloopStatement:
@@ -4551,7 +4381,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
         case V_SgOmpTargetSimdStatement:
         case V_SgOmpTargetTeamsStatement:
         case V_SgOmpTargetTeamsDistributeStatement:
-        case V_SgOmpTargetTeamsWorkdistributeStatement:
         case V_SgOmpTargetTeamsDistributeSimdStatement:
         case V_SgOmpTargetTeamsLoopStatement:
         case V_SgOmpTargetTeamsDistributeParallelForStatement:
@@ -4567,7 +4396,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
         case V_SgOmpParallelMasterStatement:
         case V_SgOmpMasterTaskloopStatement:
         case V_SgOmpParallelLoopStatement:
-        case V_SgOmpWorkshareStatement:
         case V_SgOmpSimdStatement:
         case V_SgOmpForSimdStatement:
         case V_SgOmpTileStatement:
@@ -4603,14 +4431,12 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
           unparseAccGenericStatement(stmt, info);
           break;
         default:
-          // DQ (11/4/2008): This is a bug for the case of a SgFortranDo
-          // statement, unclear what to do about this. Call the derived class
-          // implementation for C, C++, or Fortran specific language unparsing.
+          // Call the derived class implementation for C or C++ specific
+          // language unparsing.
           // unparseLanguageSpecificStatement(stmt,info);
           // unp->repl->unparseLanguageSpecificStatement(stmt,info);
           SgUnparse_Info language_info(info);
-          if (located_node_has_inline_leading_block_comment(
-                  stmt, fortranOutputSourceContext(unp, info))) {
+          if (located_node_has_inline_leading_block_comment(stmt)) {
             // The leading block comment belongs on the statement's source line.
             // Suppress the second formatter pass inside the language-specific
             // unparser so the statement stays on that same line.
@@ -4629,7 +4455,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
     SgStatement *firstStatement = NULL;
     SgStatement *lastStatement = NULL;
     if (sourceFile != nullptr &&
-        source_supports_partial_token_replay(sourceFile, &info)) {
+        source_supports_partial_token_replay(sourceFile)) {
       const auto &scopeStatementBoundsBySourceFile =
           unp->tokenUnparseContext().scopeStatementBoundsBySourceFile;
       auto sourceBounds = scopeStatementBoundsBySourceFile.find(sourceFile);
@@ -4748,9 +4574,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
                                         outputStatementAsTokens == false &&
                                         outputPartialStatementAsTokens == false;
     const bool defer_format_for_trailing_comment =
-        format_after_statement &&
-        statement_has_source_trailing_comment(
-            stmt, fortranOutputSourceContext(unp, info));
+        format_after_statement && statement_has_source_trailing_comment(stmt);
     if (format_after_statement && !defer_format_for_trailing_comment) {
       // DQ (comments) This is where new lines are output after the statement.
       // I think this will only output a newline if the statement unparsed is
@@ -4885,8 +4709,7 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
   SgExpression *source_expression =
       validatedOriginalExpressionSource(expr, "unparse-expression");
 
-  if (source_expression != nullptr && !info.SkipConstantFoldedExpressions() &&
-      !Rose::FortranSource::selectedOutput(info.get_current_source_file())) {
+  if (source_expression != nullptr && !info.SkipConstantFoldedExpressions()) {
     // Separator placement belongs to the exact expression syntax that is
     // emitted.  Source-expression provenance is an owned syntax edge, so pass
     // the placement through the semantic wrapper instead of printing a comma
@@ -4970,8 +4793,8 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
     }
 
     default: {
-      // Call the derived class implementation for C, C++, or Fortran specific
-      // language unparsing.
+      // Call the derived class implementation for C or C++ specific language
+      // unparsing.
       unparseLanguageSpecificExpression(expr, info);
 
       break;
@@ -5097,8 +4920,7 @@ void UnparseLanguageIndependentConstructs::unparseNullExpression(
 
   switch (null_expression->get_role()) {
   case SgNullExpression::e_null_expression_syntactic_absence:
-    if (info.get_language() == SgFile::e_Fortran_language ||
-        is_optional_context(null_expression)) {
+    if (is_optional_context(null_expression)) {
       return;
     }
     fprintf(stderr,
@@ -5224,7 +5046,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
       ROSE_ABORT();
     }
     if (sourceFile->get_isHeaderFile() &&
-        source_supports_partial_token_replay(sourceFile, &info)) {
+        source_supports_partial_token_replay(sourceFile)) {
       const auto &includeBounds =
           unp->tokenUnparseContext().includeFileStatementBounds;
       auto includeBoundsEntry = includeBounds.find(includeFile);
@@ -5244,7 +5066,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
     // DQ (1/4/2015): Find the first statement so that we can unparse the
     // tokens leading up to it.
     SgStatement *first_statement = NULL;
-    if (source_supports_partial_token_replay(sourceFile, &info)) {
+    if (source_supports_partial_token_replay(sourceFile)) {
       // Setup an iterator to go through all the statements in the top scope
       // of the file.
       SgDeclarationStatementPtrList &globalStatementList =
@@ -5381,7 +5203,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
         unp->cur.insert_newline(2);
       }
       if (current_statement_will_be_emitted &&
-          source_supports_partial_token_replay(sourceFile, &info) &&
+          source_supports_partial_token_replay(sourceFile) &&
           last_emitted_token_backed_global_statement != NULL &&
           inter_statement_boundary_contains_non_whitespace_token(
               sourceFile, last_emitted_token_backed_global_statement,
@@ -5409,7 +5231,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
     // DQ (12/10/2014): Unparse the trailing whitespace at the end of the file
     // (global scope). SgSourceFile* sourceFile =
     // isSgSourceFile(globalScope->get_parent()); ASSERT_not_null(sourceFile);
-    if (source_supports_partial_token_replay(sourceFile, &info)) {
+    if (source_supports_partial_token_replay(sourceFile)) {
       // DQ (12/26/2014): Handle case where last_statement == NULL.
       // ASSERT_not_null(last_statement);
       // DQ (7/23/2021): To follow the POSIX standard, we must end the file
@@ -5502,7 +5324,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
     // There's no preprocessing info attached to the current statement
     return;
   }
-  const auto *source_context = fortranOutputSourceContext(unp, info);
 
   // When token-stream unparsing is active, file-level directives/comments
   // attached to SgGlobal are already emitted from token ranges. Re-emitting
@@ -5534,11 +5355,7 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
   };
   auto emit_preprocessing_comment = [&](const std::string &comment) {
     unp->cur.require_noncompact_category("comment");
-    if (unp->currentFile != nullptr && unp->currentFile->get_Fortran_only()) {
-      unp->emitFortranComment(comment);
-    } else {
-      curprint(comment);
-    }
+    curprint(comment);
   };
   auto strip_trailing_line_breaks = [](std::string text) {
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
@@ -5644,16 +5461,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
           return false;
         }
 
-        if (source_context != nullptr) {
-          ROSE_ASSERT(source_context->ownsSourcePoint(preproc_file_info));
-          if (isSgGlobal(stmt) == nullptr) {
-            ROSE_ASSERT(source_context->ownsSourcePoint(anchor_info));
-            ROSE_ASSERT(preproc_file_info->get_source_sequence_number() <=
-                        anchor_info->get_source_sequence_number());
-          }
-          return true;
-        }
-
         if (anchor_info == nullptr || anchor_info->get_line() <= 0 ||
             anchor_info->get_physical_file_id() < 0 ||
             preproc_file_info->get_physical_file_id() < 0 ||
@@ -5705,15 +5512,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
       return false;
     }
 
-    if (unp->currentFile != nullptr && unp->currentFile->get_Fortran_only() &&
-        unp->currentFile->get_outputFormat() ==
-            SgFile::e_fixed_form_output_format) {
-      // A standalone fixed-form comment is a column-one lexical record.  It
-      // cannot inherit the indentation selected for the statement to which
-      // the preprocessing record is attached.
-      return false;
-    }
-
     SgStatement *statement = isSgStatement(stmt);
     if (statement == nullptr) {
       return false;
@@ -5751,13 +5549,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
         if (preproc_info == nullptr ||
             !is_preprocessing_comment_directive(
                 preproc_info->getTypeOfDirective())) {
-          return false;
-        }
-
-        if (unp->currentFile != nullptr &&
-            unp->currentFile->get_Fortran_only() &&
-            unp->currentFile->get_outputFormat() ==
-                SgFile::e_fixed_form_output_format) {
           return false;
         }
 
@@ -5863,13 +5654,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
     if (previous_is_comment != current_is_comment) {
       return;
     }
-    if (source_context != nullptr &&
-        previous_file_info->get_physical_file_occurrence_id() !=
-            current_file_info->get_physical_file_occurrence_id()) {
-      ROSE_ASSERT(source_context->ownsSourcePoint(previous_file_info) &&
-                  source_context->ownsSourcePoint(current_file_info));
-      return;
-    }
 
     if (previous_file_info->get_physical_file_id() < 0 ||
         current_file_info->get_physical_file_id() < 0 ||
@@ -5946,10 +5730,7 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
               "bit\n");
       ROSE_ABORT();
     }
-    if (source_context != nullptr && !source_context->emitPreprocessing(*i))
-      continue;
-    (void)preprocessing_uses_attached_output_placement(*i, stmt,
-                                                       source_context);
+    (void)preprocessing_uses_attached_output_placement(*i, stmt);
 
     if (suppressNonTransformedGlobalPreproc == true) {
       Sg_File_Info *preprocFileInfo = (*i)->get_file_info();
@@ -5984,13 +5765,8 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
     const bool is_transformation_preprocessing =
         (*i)->isTransformation() || (preprocessing_info_fi != nullptr &&
                                      preprocessing_info_fi->isTransformation());
-    const bool selected_source_record =
-        source_context != nullptr && source_context->selectedOutput() &&
-        (*i)->getFortranSourceRole() !=
-            PreprocessingInfo::FortranSourceRole::none &&
-        source_context->ownsSourcePoint(preprocessing_info_fi);
     if (infoSaysGoAhead && current_source_file != nullptr &&
-        !is_transformation_preprocessing && !selected_source_record) {
+        !is_transformation_preprocessing) {
       Sg_File_Info *current_file_info = current_source_file->get_file_info();
       if (current_file_info == nullptr || preprocessing_info_fi == nullptr ||
           current_file_info->get_physical_file_id() < 0 ||
@@ -6036,29 +5812,17 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
           located_node_has_real_source_extent(statement);
       const bool source_trailing_comment =
           statement_has_source_extent &&
-          is_trailing_comment_after_node(*i, statement, whereToUnparse,
-                                         source_context);
-      // A fixed-form comment is a column-one lexical record, so even a source
-      // trailing comment starts its own line in fixed-form output.
-      const bool fixed_form_fortran_output =
-          unp->currentFile != nullptr && unp->currentFile->get_Fortran_only() &&
-          unp->currentFile->get_outputFormat() ==
-              SgFile::e_fixed_form_output_format;
+          is_trailing_comment_after_node(*i, statement, whereToUnparse);
       const bool keep_comment_on_current_line =
-          !fixed_form_fortran_output &&
           is_preprocessing_comment_directive((*i)->getTypeOfDirective()) &&
           (source_trailing_comment ||
            preprocessing_infos_share_source_line(
-               last_unparsed_preprocessing_info, *i, source_context));
+               last_unparsed_preprocessing_info, *i));
 
       const bool is_commented_pragma =
           (((*i)->getTypeOfDirective() ==
             PreprocessingInfo::CplusplusStyleComment) ||
-           ((*i)->getTypeOfDirective() == PreprocessingInfo::C_StyleComment) ||
-           ((*i)->getTypeOfDirective() ==
-            PreprocessingInfo::FortranStyleComment) ||
-           ((*i)->getTypeOfDirective() ==
-            PreprocessingInfo::F90StyleComment)) &&
+           ((*i)->getTypeOfDirective() == PreprocessingInfo::C_StyleComment)) &&
           is_commented_openmp_or_openacc_pragma((*i)->getString());
       if (is_commented_pragma) {
         emit_forced_newline(unp);
@@ -6070,8 +5834,7 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
         const bool use_current_line_indentation =
             comment_uses_current_line_indentation(*i);
         const bool inline_block_comment =
-            is_inline_block_comment_before_construct(*i, stmt, whereToUnparse,
-                                                     source_context);
+            is_inline_block_comment_before_construct(*i, stmt, whereToUnparse);
         if (inline_block_comment) {
           if (SgStatement *statement = isSgStatement(stmt)) {
             if (unp->cur.line_is_empty()) {
@@ -6121,14 +5884,12 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
           break;
 
           // Comments don't have to be further commented
-        case PreprocessingInfo::FortranStyleComment:
-        case PreprocessingInfo::F90StyleComment:
         case PreprocessingInfo::C_StyleComment:
         case PreprocessingInfo::CplusplusStyleComment:
           if (!info.SkipComments()) {
             const bool inline_block_comment =
-                is_inline_block_comment_before_construct(
-                    *i, stmt, whereToUnparse, source_context);
+                is_inline_block_comment_before_construct(*i, stmt,
+                                                         whereToUnparse);
             std::string comment_text = (*i)->getString();
             if (inline_block_comment) {
               comment_text = strip_trailing_line_breaks(comment_text);
@@ -6181,13 +5942,11 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
           break;
 
           // Comments don't have to be further commented
-        case PreprocessingInfo::FortranStyleComment:
-        case PreprocessingInfo::F90StyleComment:
         case PreprocessingInfo::C_StyleComment:
           if (!info.SkipComments()) {
             const bool inline_block_comment =
-                is_inline_block_comment_before_construct(
-                    *i, stmt, whereToUnparse, source_context);
+                is_inline_block_comment_before_construct(*i, stmt,
+                                                         whereToUnparse);
             std::string comment_text = (*i)->getString();
             if (inline_block_comment) {
               comment_text = strip_trailing_line_breaks(comment_text);
@@ -6540,10 +6299,6 @@ void UnparseLanguageIndependentConstructs::unparseValue(SgExpression *expr,
   }
   case V_SgInteger128Val: {
     unparseInteger128Val(expr, info);
-    break;
-  }
-  case V_SgFortranBOZVal: {
-    unparseFortranBOZVal(expr, info);
     break;
   }
   case V_SgLongLongIntVal: {
@@ -7097,9 +6852,7 @@ void UnparseLanguageIndependentConstructs::unparseExprList(
       SgExpression *next_source_expression = validatedOriginalExpressionSource(
           next_expression, "expression-list-separator");
       if (next_source_expression != nullptr &&
-          !newinfo.SkipConstantFoldedExpressions() &&
-          !Rose::FortranSource::selectedOutput(
-              newinfo.get_current_source_file())) {
+          !newinfo.SkipConstantFoldedExpressions()) {
         next_separator_owner = next_source_expression;
       }
       separatorBelongsToNextExpression = locatedNodeHasConditionalRegionOpening(
@@ -8695,43 +8448,13 @@ reductionIdentifierToString(SgOmpClause::omp_reduction_identifier_enum ro) {
     result = "||";
     break;
   }
-  case SgOmpClause::e_omp_reduction_and: {
-    result = ".and.";
-    break;
-  }
-  case SgOmpClause::e_omp_reduction_or: {
-    result = ".or.";
-    break;
-  }
     //------------
-  case SgOmpClause::e_omp_reduction_eqv: {
-    result = ".eqv.";
-    break;
-  }
-  case SgOmpClause::e_omp_reduction_neqv: {
-    result = ".neqv.";
-    break;
-  }
   case SgOmpClause::e_omp_reduction_max: {
     result = "max";
     break;
   }
   case SgOmpClause::e_omp_reduction_min: {
     result = "min";
-    break;
-  }
-  case SgOmpClause::e_omp_reduction_iand: {
-    result = "iand";
-    break;
-  }
-
-    //------------
-  case SgOmpClause::e_omp_reduction_ior: {
-    result = "ior";
-    break;
-  }
-  case SgOmpClause::e_omp_reduction_ieor: {
-    result = "ieor";
     break;
   }
   default: {
@@ -8782,43 +8505,13 @@ static std::string inReductionIdentifierToString(
     result = "||";
     break;
   }
-  case SgOmpClause::e_omp_in_reduction_identifier_and: {
-    result = ".and.";
-    break;
-  }
-  case SgOmpClause::e_omp_in_reduction_identifier_or: {
-    result = ".or.";
-    break;
-  }
     //------------
-  case SgOmpClause::e_omp_in_reduction_identifier_eqv: {
-    result = ".eqv.";
-    break;
-  }
-  case SgOmpClause::e_omp_in_reduction_identifier_neqv: {
-    result = ".neqv.";
-    break;
-  }
   case SgOmpClause::e_omp_in_reduction_identifier_max: {
     result = "max";
     break;
   }
   case SgOmpClause::e_omp_in_reduction_identifier_min: {
     result = "min";
-    break;
-  }
-  case SgOmpClause::e_omp_in_reduction_identifier_iand: {
-    result = "iand";
-    break;
-  }
-
-    //------------
-  case SgOmpClause::e_omp_in_reduction_identifier_ior: {
-    result = "ior";
-    break;
-  }
-  case SgOmpClause::e_omp_in_reduction_identifier_ieor: {
-    result = "ieor";
     break;
   }
   default: {
@@ -8869,43 +8562,13 @@ static std::string taskReductionIdentifierToString(
     result = "||";
     break;
   }
-  case SgOmpClause::e_omp_task_reduction_identifier_and: {
-    result = ".and.";
-    break;
-  }
-  case SgOmpClause::e_omp_task_reduction_identifier_or: {
-    result = ".or.";
-    break;
-  }
     //------------
-  case SgOmpClause::e_omp_task_reduction_identifier_eqv: {
-    result = ".eqv.";
-    break;
-  }
-  case SgOmpClause::e_omp_task_reduction_identifier_neqv: {
-    result = ".neqv.";
-    break;
-  }
   case SgOmpClause::e_omp_task_reduction_identifier_max: {
     result = "max";
     break;
   }
   case SgOmpClause::e_omp_task_reduction_identifier_min: {
     result = "min";
-    break;
-  }
-  case SgOmpClause::e_omp_task_reduction_identifier_iand: {
-    result = "iand";
-    break;
-  }
-
-    //------------
-  case SgOmpClause::e_omp_task_reduction_identifier_ior: {
-    result = "ior";
-    break;
-  }
-  case SgOmpClause::e_omp_task_reduction_identifier_ieor: {
-    result = "ieor";
     break;
   }
   default: {
@@ -9158,10 +8821,6 @@ defaultmapCategoryToString(SgOmpClause::omp_defaultmap_category_enum rm) {
   }
   case SgOmpClause::e_omp_defaultmap_category_pointer: {
     result = "pointer";
-    break;
-  }
-  case SgOmpClause::e_omp_defaultmap_category_allocatable: {
-    result = "allocatable";
     break;
   }
   default: {
@@ -10379,9 +10038,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpVariablesClause(
 
   const SgExpressionPtrList &semantic_items =
       required_omp_clause_items(c, semantic_variables);
-  const bool use_source_variables =
-      source_overrides_semantics &&
-      !Rose::FortranSource::selectedOutput(info.get_current_source_file());
+  const bool use_source_variables = source_overrides_semantics;
   SgExprListExp *variables_for_output =
       use_source_variables ? source_variables : semantic_variables;
   const SgExpressionPtrList &clause_items =
@@ -10554,9 +10211,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpVariablesComplexClause(
          << endl;
     ROSE_ABORT();
   }
-  const bool use_source_variables =
-      source_overrides_semantics &&
-      !Rose::FortranSource::selectedOutput(info.get_current_source_file());
+  const bool use_source_variables = source_overrides_semantics;
   SgExprListExp *variables_for_output =
       use_source_variables ? source_variables : semantic_variables;
   const SgExpressionPtrList &clause_items =
@@ -11727,11 +11382,10 @@ void UnparseLanguageIndependentConstructs::unparseOmpPrefix(
 void UnparseLanguageIndependentConstructs::unparseOmpSimpleStatement(
     SgStatement *stmt, SgUnparse_Info &info) {
   ASSERT_not_null(stmt);
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        unp->u_sage->curprint_newline();
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    unp->u_sage->curprint_newline();
+  });
   SgOmpBodyStatement *b_stmt = isSgOmpBodyStatement(stmt);
   if (b_stmt) {
     ROSE_ASSERT(stmt->variantT() == V_SgOmpSectionStatement);
@@ -11747,7 +11401,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpFlushStatement(
   SgOmpFlushStatement *s = isSgOmpFlushStatement(stmt);
   ASSERT_not_null(s);
   withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
+      unp, info, [&] {
         unparseOmpDirectivePrefixAndName(stmt, info);
         SgOmpClauseStatement *clause_stmt = isSgOmpClauseStatement(stmt);
         bool has_clauses = clause_stmt != NULL &&
@@ -11781,33 +11435,31 @@ void UnparseLanguageIndependentConstructs::unparseOmpAllocateStatement(
   ASSERT_not_null(stmt);
   SgOmpAllocateStatement *s = isSgOmpAllocateStatement(stmt);
   ASSERT_not_null(s);
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        if (!s->get_variables().empty()) {
-          curprint(string(" ("));
-        }
-        for (size_t index = 0; index < s->get_variables().size(); ++index) {
-          SgExpression *variable = s->get_variables()[index];
-          ASSERT_not_null(variable);
-          unparseExpression(variable, info);
-          if (index + 1 != s->get_variables().size()) {
-            curprint(string(","));
-          }
-        }
-        if (!s->get_variables().empty()) {
-          curprint(string(")"));
-        }
-        if (SgOmpClauseStatement *clause_stmt = isSgOmpClauseStatement(stmt)) {
-          const SgOmpClausePtrList &clauses =
-              requiredLanguageIndependentOmpClauses(
-                  clause_stmt, clause_stmt->get_clause_list());
-          for (SgOmpClause *clause : clauses) {
-            unparseOmpClause(clause, info);
-          }
-        }
-        unp->u_sage->curprint_newline();
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    if (!s->get_variables().empty()) {
+      curprint(string(" ("));
+    }
+    for (size_t index = 0; index < s->get_variables().size(); ++index) {
+      SgExpression *variable = s->get_variables()[index];
+      ASSERT_not_null(variable);
+      unparseExpression(variable, info);
+      if (index + 1 != s->get_variables().size()) {
+        curprint(string(","));
+      }
+    }
+    if (!s->get_variables().empty()) {
+      curprint(string(")"));
+    }
+    if (SgOmpClauseStatement *clause_stmt = isSgOmpClauseStatement(stmt)) {
+      const SgOmpClausePtrList &clauses = requiredLanguageIndependentOmpClauses(
+          clause_stmt, clause_stmt->get_clause_list());
+      for (SgOmpClause *clause : clauses) {
+        unparseOmpClause(clause, info);
+      }
+    }
+    unp->u_sage->curprint_newline();
+  });
 }
 
 void UnparseLanguageIndependentConstructs::unparseOmpDeclareSimdStatement(
@@ -11817,20 +11469,14 @@ void UnparseLanguageIndependentConstructs::unparseOmpDeclareSimdStatement(
   ASSERT_not_null(s);
   static_cast<void>(s->get_mangled_name());
   withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
+      unp, info, [&] {
         unparseOmpDirectivePrefixAndName(stmt, info);
 
-        const bool fortran = info.get_language() == SgFile::e_Fortran_language;
-        if (s->get_function_ref_is_explicit() && !fortran) {
+        if (s->get_function_ref_is_explicit()) {
           fprintf(stderr,
                   "REX_UNPARSE_INVARIANT[declare-simd-function-role]: "
                   "explicit procedure target is not valid in C/C++ source\n");
           ROSE_ABORT();
-        }
-        if (s->get_function_ref_is_explicit()) {
-          curprint(string("("));
-          unparseExpression(s->get_function_ref(), info);
-          curprint(string(")"));
         }
 
         unparseOmpBeginDirectiveClauses(stmt, info);
@@ -11844,28 +11490,21 @@ void UnparseLanguageIndependentConstructs::unparseOmpDeclareVariantStatement(
   SgOmpDeclareVariantStatement *s = isSgOmpDeclareVariantStatement(stmt);
   ASSERT_not_null(s);
   static_cast<void>(s->get_mangled_name());
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        curprint(string("("));
-        const bool fortran = info.get_language() == SgFile::e_Fortran_language;
-        if (s->get_base_function_ref_is_explicit()) {
-          if (!fortran) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[declare-variant-base-role]: "
-                    "explicit base procedure is not valid in C/C++ source\n");
-            ROSE_ABORT();
-          }
-          unparseExpression(s->get_base_function_ref(), info);
-          curprint(string(":"));
-        }
-        if (s->get_variant_function_ref() != nullptr) {
-          unparseExpression(s->get_variant_function_ref(), info);
-        }
-        curprint(string(")"));
-        unparseOmpBeginDirectiveClauses(stmt, info);
-        unp->u_sage->curprint_newline();
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    curprint(string("("));
+    if (s->get_base_function_ref_is_explicit()) {
+      fprintf(stderr, "REX_UNPARSE_INVARIANT[declare-variant-base-role]: "
+                      "explicit base procedure is not valid in C/C++ source\n");
+      ROSE_ABORT();
+    }
+    if (s->get_variant_function_ref() != nullptr) {
+      unparseExpression(s->get_variant_function_ref(), info);
+    }
+    curprint(string(")"));
+    unparseOmpBeginDirectiveClauses(stmt, info);
+    unp->u_sage->curprint_newline();
+  });
 }
 
 void UnparseLanguageIndependentConstructs::
@@ -11876,11 +11515,10 @@ void UnparseLanguageIndependentConstructs::
       isSgOmpBeginDeclareVariantStatement(stmt);
   ASSERT_not_null(s);
 
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        unparseOmpBeginDirectiveClauses(stmt, info);
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    unparseOmpBeginDirectiveClauses(stmt, info);
+  });
   unp->u_sage->curprint_newline();
 }
 
@@ -11889,60 +11527,25 @@ void UnparseLanguageIndependentConstructs::unparseOmpThreadprivateStatement(
   ASSERT_not_null(stmt);
   SgOmpThreadprivateStatement *s = isSgOmpThreadprivateStatement(stmt);
   ASSERT_not_null(s);
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        curprint(string(" ("));
-        for (size_t index = 0; index < s->get_variables().size(); ++index) {
-          SgExpression *variable = s->get_variables()[index];
-          ASSERT_not_null(variable);
-          unparseExpression(variable, info);
-          if (index + 1 != s->get_variables().size()) {
-            curprint(string(","));
-          }
-        }
-        curprint(string(")"));
-        unp->u_sage->curprint_newline();
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    curprint(string(" ("));
+    for (size_t index = 0; index < s->get_variables().size(); ++index) {
+      SgExpression *variable = s->get_variables()[index];
+      ASSERT_not_null(variable);
+      unparseExpression(variable, info);
+      if (index + 1 != s->get_variables().size()) {
+        curprint(string(","));
+      }
+    }
+    curprint(string(")"));
+    unp->u_sage->curprint_newline();
+  });
 }
 
 // A helper function to just unparse omp-prefix directive-name, without
 // bothering clauses examples:
 //  #pragma omp parallel,
-//  !$omp parallel,
-static bool ompUsesFortranDoDirectiveSpelling(SgStatement *stmt,
-                                              const SgUnparse_Info &info) {
-  ASSERT_not_null(stmt);
-  const bool is_fortran = info.get_language() == SgFile::e_Fortran_language;
-  switch (stmt->get_omp_fortran_spelling()) {
-  case SgStatement::e_omp_fortran_spelling_do:
-    if (!is_fortran) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[openmp-source-spelling]: statement=%s "
-              "carries Fortran DO spelling in a non-Fortran unparse\n",
-              stmt->class_name().c_str());
-      ROSE_ABORT();
-    }
-    return true;
-  case SgStatement::e_omp_fortran_spelling_not_applicable:
-    if (is_fortran) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[openmp-source-spelling]: statement=%s "
-              "has no exact Fortran DO-family spelling\n",
-              stmt->class_name().c_str());
-      ROSE_ABORT();
-    }
-    return false;
-  default:
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[openmp-source-spelling]: statement=%s "
-            "has invalid spelling=%d\n",
-            stmt->class_name().c_str(),
-            static_cast<int>(stmt->get_omp_fortran_spelling()));
-    ROSE_ABORT();
-  }
-}
-
 void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     SgStatement *stmt, SgUnparse_Info &info) {
   ROSE_ASSERT(stmt != NULL);
@@ -12094,16 +11697,13 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     SgOmpMetadirectiveStatement *metadirective =
         isSgOmpMetadirectiveStatement(stmt);
     ROSE_ASSERT(metadirective != nullptr);
-    if (metadirective->get_source_form_is_begin() &&
-        info.get_language() != SgFile::e_Fortran_language) {
+    if (metadirective->get_source_form_is_begin()) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[omp-metadirective-source-form]: begin "
-              "metadirective is only valid in Fortran\n");
+              "metadirective has no C/C++ source form\n");
       ROSE_ABORT();
     }
-    curprint(metadirective->get_source_form_is_begin()
-                 ? string("begin metadirective")
-                 : string("metadirective"));
+    curprint(string("metadirective"));
     break;
   }
   case V_SgOmpParallelStatement: {
@@ -12112,10 +11712,6 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
   }
   case V_SgOmpDistributeStatement: {
     curprint(string("distribute"));
-    break;
-  }
-  case V_SgOmpWorkdistributeStatement: {
-    curprint(string("workdistribute"));
     break;
   }
   case V_SgOmpTeamsStatement: {
@@ -12200,9 +11796,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpTargetParallelForStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("target parallel do")
-                 : string("target parallel for"));
+    curprint(string("target parallel for"));
     break;
   }
   case V_SgOmpTargetParallelStatement: {
@@ -12214,15 +11808,11 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpDistributeParallelForStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("distribute parallel do")
-                 : string("distribute parallel for"));
+    curprint(string("distribute parallel for"));
     break;
   }
   case V_SgOmpDistributeParallelForSimdStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("distribute parallel do simd")
-                 : string("distribute parallel for simd"));
+    curprint(string("distribute parallel for simd"));
     break;
   }
   case V_SgOmpTaskloopSimdStatement: {
@@ -12238,9 +11828,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpTargetParallelForSimdStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("target parallel do simd")
-                 : string("target parallel for simd"));
+    curprint(string("target parallel for simd"));
     break;
   }
   case V_SgOmpTargetParallelLoopStatement: {
@@ -12259,10 +11847,6 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     curprint(string("target teams distribute"));
     break;
   }
-  case V_SgOmpTargetTeamsWorkdistributeStatement: {
-    curprint(string("target teams workdistribute"));
-    break;
-  }
   case V_SgOmpTargetTeamsDistributeSimdStatement: {
     curprint(string("target teams distribute simd"));
     break;
@@ -12272,15 +11856,11 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpTargetTeamsDistributeParallelForStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("target teams distribute parallel do")
-                 : string("target teams distribute parallel for"));
+    curprint(string("target teams distribute parallel for"));
     break;
   }
   case V_SgOmpTargetTeamsDistributeParallelForSimdStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("target teams distribute parallel do simd")
-                 : string("target teams distribute parallel for simd"));
+    curprint(string("target teams distribute parallel for simd"));
     break;
   }
   case V_SgOmpMasterTaskloopSimdStatement: {
@@ -12308,15 +11888,11 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpTeamsDistributeParallelForStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("teams distribute parallel do")
-                 : string("teams distribute parallel for"));
+    curprint(string("teams distribute parallel for"));
     break;
   }
   case V_SgOmpTeamsDistributeParallelForSimdStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("teams distribute parallel do simd")
-                 : string("teams distribute parallel for simd"));
+    curprint(string("teams distribute parallel for simd"));
     break;
   }
   case V_SgOmpTeamsLoopStatement: {
@@ -12380,13 +11956,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
     break;
   }
   case V_SgOmpForSimdStatement: {
-    curprint(ompUsesFortranDoDirectiveSpelling(stmt, info)
-                 ? string("do simd")
-                 : string("for simd"));
-    break;
-  }
-  case V_SgOmpDoStatement: {
-    curprint(string("do"));
+    curprint(string("for simd"));
     break;
   }
   case V_SgOmpMasterStatement: {
@@ -12403,10 +11973,6 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
   }
   case V_SgOmpOrderedStatement: {
     curprint(string("ordered"));
-    break;
-  }
-  case V_SgOmpWorkshareStatement: {
-    curprint(string("workshare"));
     break;
   }
   case V_SgOmpSingleStatement: {
@@ -12430,10 +11996,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpDirectivePrefixAndName(
   } // end switch
 }
 
-// This is necessary since some clauses should only appear with the begin part
-// of a directive C/C++ derivation: unparse all clauses attached to the
-// directive Fortran derivation: unparse most clauses except a few nowait,
-// copyprivate clauses which should appear with the end directive
+// The C/C++ derivation unparses all clauses attached to the directive.
 void UnparseLanguageIndependentConstructs::unparseOmpBeginDirectiveClauses(
     SgStatement *stmt, SgUnparse_Info &info) {
   cerr << "Error: "
@@ -12443,32 +12006,12 @@ void UnparseLanguageIndependentConstructs::unparseOmpBeginDirectiveClauses(
   ROSE_ABORT();
 }
 
-// Output the corresponding end directive text for an OpenMP AST nodes for
-// directive
-void UnparseLanguageIndependentConstructs::unparseOmpEndDirectivePrefixAndName(
-    SgStatement *stmt, SgUnparse_Info &info) {
-  ASSERT_not_null(stmt);
-  // This one should do nothing by default
-  // Only Fortran derived implementation should output something there
-}
-
-// Default behavior for unparsing clauses appearing with 'end xxx'
-void UnparseLanguageIndependentConstructs::unparseOmpEndDirectiveClauses(
-    SgStatement *stmt, SgUnparse_Info &info) {
-  // it should not do anything here , and for C/C++ subclass
-  // Derived implementation in Fortran should do something.
-}
-
 // This is a catch-all helper function
 void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
     SgStatement *stmt, SgUnparse_Info &info) {
   ASSERT_not_null(stmt);
   ASSERT_not_null(unp);
-  const bool is_fortran = info.get_language() == SgFile::e_Fortran_language;
-  std::optional<LinewrapGuard> disable_linewrap;
-  if (!is_fortran) {
-    disable_linewrap.emplace(*unp);
-  }
+  LinewrapGuard disable_linewrap(*unp);
 
   SgOmpBodyStatement *outer_body_stmt = isSgOmpBodyStatement(stmt);
   SgStatement *nested_stmt =
@@ -12485,9 +12028,7 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
       nested_stmt != nullptr &&
       (isSgOmpForStatement(nested_stmt) != nullptr ||
        isSgOmpForSimdStatement(nested_stmt) != nullptr ||
-       isSgOmpDoStatement(nested_stmt) != nullptr ||
-       isSgOmpSectionsStatement(nested_stmt) != nullptr ||
-       isSgOmpWorkshareStatement(nested_stmt) != nullptr);
+       isSgOmpSectionsStatement(nested_stmt) != nullptr);
   if (source_form_is_combined &&
       (isSgOmpParallelStatement(stmt) == nullptr || !has_known_nested_omp ||
        nested_stmt->get_parent() != stmt || nested_body_stmt == nullptr)) {
@@ -12509,31 +12050,18 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
   bool emit_cxx_explicit_end = false;
   switch (stmt->get_directive_end_kind()) {
   case SgStatement::e_directive_end_not_applicable:
-    if (is_fortran && source_form_is_combined && !isVariant) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: combined "
-                      "Fortran directive has no exact END provenance\n");
-      ROSE_ABORT();
-    }
     break;
   case SgStatement::e_directive_end_implicit:
-    if (isVariant) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: nested "
-                      "variant directive cannot own Fortran END provenance\n");
-      ROSE_ABORT();
-    }
-    if (!is_fortran) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: C/C++ "
-                      "directive cannot own implicit Fortran END provenance\n");
-      ROSE_ABORT();
-    }
-    break;
+    fprintf(stderr, "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: C/C++ "
+                    "directive cannot own implicit END provenance\n");
+    ROSE_ABORT();
   case SgStatement::e_directive_end_explicit:
     if (isVariant) {
       fprintf(stderr, "REX_UNPARSE_INVARIANT[omp-directive-end-kind]: nested "
-                      "variant directive cannot own Fortran END provenance\n");
+                      "variant directive cannot own END provenance\n");
       ROSE_ABORT();
     }
-    emit_cxx_explicit_end = !is_fortran;
+    emit_cxx_explicit_end = true;
     break;
   default:
     fprintf(stderr,
@@ -12643,60 +12171,37 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
   }
 
   if (emit_combined_with_body || emit_combined_variant_selector) {
-    withExactDirectiveLanguageContext(
-        unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-          unparseOmpDirectivePrefixAndName(stmt, info);
-          curprint(string(" "));
-          const bool saved_is_variant = isVariant;
-          isVariant = true;
-          unparseOmpDirectivePrefixAndName(nested_stmt, info);
-          isVariant = saved_is_variant;
-          unparse_combined_clauses_in_original_order(stmt, nested_stmt);
-          if (emit_combined_with_body) {
-            unp->u_sage->curprint_newline();
-          }
-        });
+    withExactDirectiveLanguageContext(unp, info, [&] {
+      unparseOmpDirectivePrefixAndName(stmt, info);
+      curprint(string(" "));
+      const bool saved_is_variant = isVariant;
+      isVariant = true;
+      unparseOmpDirectivePrefixAndName(nested_stmt, info);
+      isVariant = saved_is_variant;
+      unparse_combined_clauses_in_original_order(stmt, nested_stmt);
+      if (emit_combined_with_body) {
+        unp->u_sage->curprint_newline();
+      }
+    });
     if (emit_combined_with_body) {
       SgUnparse_Info ninfo(info);
       unparseStatement(nested_body_stmt->get_body(), ninfo);
-      const bool emit_fortran_combined_end =
-          is_fortran && stmt->get_directive_end_kind() ==
-                            SgStatement::e_directive_end_explicit;
-      if (emit_fortran_combined_end) {
-        withExactDirectiveLanguageContext(
-            unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-              unp->u_sage->curprint_newline();
-              unparseOmpPrefix(info);
-              curprint(string("end "));
-              const bool saved_end_variant = isVariant;
-              isVariant = true;
-              unparseOmpDirectivePrefixAndName(stmt, info);
-              curprint(string(" "));
-              unparseOmpDirectivePrefixAndName(nested_stmt, info);
-              isVariant = saved_end_variant;
-              // Combined Fortran constructs carry end-clause state on the
-              // nested worksharing part (e.g., nowait on do/sections).
-              unparseOmpEndDirectiveClauses(nested_stmt, info);
-              emit_forced_newline(unp);
-            });
-      }
     }
     return;
   }
 
   // unparse the begin directive
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-        unparseOmpDirectivePrefixAndName(stmt, info);
-        // unparse the begin directive's clauses
-        unparseOmpBeginDirectiveClauses(stmt, info);
-        if (auto *directive = isSgOmpExecStatement(stmt))
-          if (directive->get_source_form_is_attribute())
-            curprint(")]]");
-        if (!isVariant) {
-          unp->u_sage->curprint_newline();
-        }
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseOmpDirectivePrefixAndName(stmt, info);
+    // unparse the begin directive's clauses
+    unparseOmpBeginDirectiveClauses(stmt, info);
+    if (auto *directive = isSgOmpExecStatement(stmt))
+      if (directive->get_source_form_is_attribute())
+        curprint(")]]");
+    if (!isVariant) {
+      unp->u_sage->curprint_newline();
+    }
+  });
   // Body-owning directives require an exact structural body. Standalone and
   // declarative directives have distinct AST types.
   SgOmpBodyStatement *b_stmt = isSgOmpBodyStatement(stmt);
@@ -12735,16 +12240,6 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
         unparseStatement(b_stmt->get_body(), ninfo);
       }
     }
-  }
-
-  if (!isVariant) {
-    // Variant directives inside metadirective/declarative-variant clauses
-    // are selector syntax, not full structured regions.
-    withExactDirectiveLanguageContext(
-        unp, info, Unparser::FortranDirectiveKind::openmp, [&] {
-          unparseOmpEndDirectivePrefixAndName(stmt, info);
-          unparseOmpEndDirectiveClauses(stmt, info);
-        });
   }
 
 } // end unparseOmpGenericStatement
@@ -12797,20 +12292,6 @@ static std::string accReductionOperatorToString(int op) {
     return "&&";
   case openacc::ReductionOperator::LogicalOr:
     return "||";
-  case openacc::ReductionOperator::FortranAnd:
-    return ".and.";
-  case openacc::ReductionOperator::FortranOr:
-    return ".or.";
-  case openacc::ReductionOperator::FortranEqv:
-    return ".eqv.";
-  case openacc::ReductionOperator::FortranNeqv:
-    return ".neqv.";
-  case openacc::ReductionOperator::FortranIand:
-    return ".iand.";
-  case openacc::ReductionOperator::FortranIor:
-    return ".ior.";
-  case openacc::ReductionOperator::FortranIeor:
-    return ".ieor.";
   default:
     fprintf(
         stderr,
@@ -13234,12 +12715,11 @@ void UnparseLanguageIndependentConstructs::unparseAccBeginDirectiveClauses(
 void UnparseLanguageIndependentConstructs::unparseAccGenericStatement(
     SgStatement *stmt, SgUnparse_Info &info) {
   ASSERT_not_null(stmt);
-  withExactDirectiveLanguageContext(
-      unp, info, Unparser::FortranDirectiveKind::openacc, [&] {
-        unparseAccDirectivePrefixAndName(stmt, info);
-        unparseAccBeginDirectiveClauses(stmt, info);
-        unp->u_sage->curprint_newline();
-      });
+  withExactDirectiveLanguageContext(unp, info, [&] {
+    unparseAccDirectivePrefixAndName(stmt, info);
+    unparseAccBeginDirectiveClauses(stmt, info);
+    unp->u_sage->curprint_newline();
+  });
 
   if (SgAccBodyStatement *b_stmt = isSgAccBodyStatement(stmt)) {
     SgUnparse_Info ninfo(info);
@@ -13270,7 +12750,6 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
     break;
 
   case V_SgAssignOp:
-  case V_SgPointerAssignOp:
   case V_SgPlusAssignOp:
   case V_SgMinusAssignOp:
   case V_SgAndAssignOp:
@@ -13412,17 +12891,8 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
     precedence_value = 17;
     break;
 
-  case V_SgImpliedDo:
-
   case V_SgLabelRefExp:
-  case V_SgActualArgumentExpression:
-
-  case V_SgExponentiationOp:
     precedence_value = 16;
-    break;
-
-  case V_SgConcatenationOp:
-    precedence_value = 11;
     break;
 
   case V_SgSubscriptExpression:
@@ -13465,7 +12935,6 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
   }
 
   case V_SgBracedInitializer:
-  case V_SgFortranDataInitializer:
   case V_SgAggregateInitializer:
   case V_SgTemplateParameterVal:
   case V_SgNullptrValExp:
@@ -13486,7 +12955,6 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
   case V_SgFloat80Val:
   case V_SgFloat128Val:
   case V_SgInteger128Val:
-  case V_SgFortranBOZVal:
   case V_SgWcharVal:
   case V_SgChar16Val:
   case V_SgChar32Val:
@@ -13507,19 +12975,9 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
     precedence_value = 0;
     break;
 
-  case V_SgCAFCoExpression:
-    precedence_value = 16;
-    break;
-  case V_SgCAFImageSelectorExp:
-    precedence_value = 16;
-    break;
-
   case V_SgNullExpression:
   case V_SgCudaKernelExecConfig:
   case V_SgCudaKernelCallExp:
-    precedence_value = 0;
-    break;
-  case V_SgAssumedRankExp:
     precedence_value = 0;
     break;
   case V_SgOmpNameExpression:
@@ -13532,9 +12990,6 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
     precedence_value = 16;
     break;
   case V_SgSourceLocationBuiltinExp:
-    precedence_value = 16;
-    break;
-  case V_SgFortranCommonBlockRefExp:
     precedence_value = 16;
     break;
 
@@ -13570,18 +13025,6 @@ UnparseLanguageIndependentConstructs::getPrecedence(SgExpression *expr) {
 
   case V_SgCompoundLiteralExp:
     precedence_value = 0;
-    break;
-
-    // DQ (9/25/2013): Defined Fortran binary operators have lower precedence
-    // than the intrinsic operators.
-  case V_SgUserDefinedBinaryOp:
-    precedence_value = 0;
-    break;
-
-    // Defined Fortran unary operators bind like other unary operators and
-    // more weakly than exponentiation.
-  case V_SgUserDefinedUnaryOp:
-    precedence_value = 15;
     break;
 
   case V_SgAsmOp:
@@ -13777,23 +13220,8 @@ UnparseLanguageIndependentConstructs::getAssociativity(SgExpression *expr) {
     return e_assoc_right;
   }
 
-  case V_SgExponentiationOp: {
-    return e_assoc_right;
-  }
-
-  case V_SgConcatenationOp: {
-    return e_assoc_left;
-  }
-
   case V_SgMinusOp:
   case V_SgUnaryAddOp: {
-    return e_assoc_none;
-  }
-
-  case V_SgUserDefinedUnaryOp:
-  case V_SgUserDefinedBinaryOp: {
-    // Defined operators are not generally associative, so keep the
-    // parenthesization logic conservative when precedence ties occur.
     return e_assoc_none;
   }
 
@@ -13873,18 +13301,10 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
     }
   }
 
-  if (isSgAssumedRankExp(expr) != NULL) {
-    return false;
-  }
-
   // This node already carries the exact source spelling of an OpenMP
   // operand. Any parentheses required by that spelling are part of the
   // spelling itself; synthesizing another pair corrupts the source model.
   if (isSgOmpSourceExpression(expr) != NULL) {
-    return false;
-  }
-
-  if (isSgFortranCommonBlockRefExp(expr) != NULL) {
     return false;
   }
 
@@ -13896,8 +13316,7 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
   }
 
   if (isSgSubscriptExpression(expr) != NULL || isSgRangeExp(expr) ||
-      isSgDotExp(expr) || isSgCAFCoExpression(expr) ||
-      isSgPntrArrRefExp(expr)) {
+      isSgDotExp(expr) || isSgPntrArrRefExp(expr)) {
     return false;
   }
 
@@ -13968,10 +13387,6 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
   }
 
   switch (expr->variant()) {
-    // DQ (11/18/2007): Don't use parens for these cases
-  case TEMP_ColonShapeExp:
-  case TEMP_AsteriskShapeExp:
-
     // DQ (12/2/2004): Original cases
   case VAR_REF:
   case NONREAL_REF:
@@ -14078,25 +13493,5 @@ void UnparseLanguageIndependentConstructs::unparseInteger128Val(
     SgExpression *expr, SgUnparse_Info &) {
   auto *value = isSgInteger128Val(expr);
   ASSERT_not_null(value);
-  if (unp->currentFile != nullptr && unp->currentFile->get_Fortran_only()) {
-    auto *type = isSgTypeInt(value->get_literal_type());
-    ASSERT_not_null(type);
-    auto *kind = isSgIntVal(type->get_type_kind());
-    ROSE_ASSERT(kind != nullptr && kind->get_value() == 16);
-    curprint(value->get_value().decimal());
-    curprint("_16");
-  } else {
-    curprint(value->get_value().cxxExpression());
-  }
-}
-
-void UnparseLanguageIndependentConstructs::unparseFortranBOZVal(
-    SgExpression *expr, SgUnparse_Info &) {
-  const auto *value = isSgFortranBOZVal(expr);
-  ASSERT_not_null(value);
-  ROSE_ASSERT(unp->currentFile != nullptr &&
-              unp->currentFile->get_Fortran_only());
-  ROSE_ASSERT(isSgTypeFortranBOZ(value->get_type()) != nullptr);
-  requireGeneratedCanonicalLiteralSpelling(value);
-  curprint(value->get_constant_folded_value_as_string());
+  curprint(value->get_value().cxxExpression());
 }

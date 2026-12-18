@@ -198,7 +198,7 @@ bool consumesObjectValue(SgVarRefExp *reference) {
         continue;
       }
       return !isSgMemberAccessExp(binary) && !isSgDotStarOp(binary) &&
-             !isSgArrowStarOp(binary) && !isSgUserDefinedBinaryOp(binary) &&
+             !isSgArrowStarOp(binary) &&
              (!isSgPntrArrRefExp(binary) || binary->get_rhs_operand() == value);
     }
     if (auto *unary = isSgUnaryOp(parent)) {
@@ -306,8 +306,7 @@ public:
     }
     if (isSgConstructorInitializer(node) || isSgNewExp(node) ||
         isSgDeleteExp(node) || isSgAsmStmt(node) || isSgThrowOp(node) ||
-        isSgAwaitExpression(node) || isSgUserDefinedBinaryOp(node) ||
-        isSgUserDefinedUnaryOp(node)) {
+        isSgAwaitExpression(node)) {
       effects.mayModifyInputs = true;
       effects.mayInterrupt = true;
       effects.mayInterruptBeforeComputation = true;

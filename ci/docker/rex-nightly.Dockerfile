@@ -13,7 +13,6 @@ ENV CMAKE_PREFIX_PATH=/usr/lib/llvm-${LLVM_VERSION}
 ENV LLVM_DIR=/usr/lib/llvm-${LLVM_VERSION}/lib/cmake/llvm
 ENV CC=clang-${LLVM_VERSION}
 ENV CXX=clang++-${LLVM_VERSION}
-ENV FC=flang-${LLVM_VERSION}
 ENV LD_LIBRARY_PATH=${REX_INSTALL_DIR}/lib:/usr/lib/llvm-${LLVM_VERSION}/lib
 
 FROM rex-base AS builder

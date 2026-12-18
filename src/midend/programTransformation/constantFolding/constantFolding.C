@@ -127,7 +127,6 @@ static SgValueExp *evaluateBinaryOp(SgBinaryOp *binaryOperator) {
     case V_SgGreaterThanOp:
     case V_SgLessOrEqualOp:
     case V_SgLessThanOp:
-    case V_SgExponentiationOp:
       break;
     default:
       return NULL;
@@ -137,8 +136,7 @@ static SgValueExp *evaluateBinaryOp(SgBinaryOp *binaryOperator) {
          isSgLongDoubleVal(lhsValue)) &&
         (isSgModOp(binaryOperator) || isSgLshiftOp(binaryOperator) ||
          isSgRshiftOp(binaryOperator) || isSgBitAndOp(binaryOperator) ||
-         isSgBitOrOp(binaryOperator) || isSgBitXorOp(binaryOperator) ||
-         isSgExponentiationOp(binaryOperator)))
+         isSgBitOrOp(binaryOperator) || isSgBitXorOp(binaryOperator)))
       return NULL;
 
     // TODO what if lhs and rhs have different types?

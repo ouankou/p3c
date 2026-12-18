@@ -1,6 +1,5 @@
 add_custom_target(tools)
 
-add_subdirectory(checkFortranInterfaces)
 add_subdirectory(classMemberVariablesInLambdas)
 add_subdirectory(featureVector)
 add_subdirectory(globalVariablesInLambdas)

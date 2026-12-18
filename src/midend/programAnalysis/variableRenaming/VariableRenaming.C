@@ -2827,7 +2827,6 @@ VariableRenaming::DefsAndUsesTraversal::evaluateSynthesizedAttribute(
     case V_SgModAssignOp:
     case V_SgMultAssignOp:
     case V_SgPlusAssignOp:
-    case V_SgPointerAssignOp:
     case V_SgRshiftAssignOp:
     case V_SgXorAssignOp:
     case V_SgAssignOp: {

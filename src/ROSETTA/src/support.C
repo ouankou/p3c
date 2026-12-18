@@ -134,36 +134,18 @@ void Grammar::setUpSupport() {
   NEW_TERMINAL_MACRO(GraphNodeList, "GraphNodeList", "GraphNodeListTag");
   NEW_TERMINAL_MACRO(GraphEdgeList, "GraphEdgeList", "GraphEdgeListTag");
 
-  NEW_TERMINAL_MACRO(NameGroup, "NameGroup", "TEMP_Name_Group");
-
-  NEW_TERMINAL_MACRO(DimensionObject, "DimensionObject",
-                     "TEMP_DimensionObject");
-
-  NEW_TERMINAL_MACRO(DataStatementGroup, "DataStatementGroup",
-                     "TEMP_DataStatementGroup");
-  NEW_TERMINAL_MACRO(DataStatementObject, "DataStatementObject",
-                     "TEMP_DataStatementObject");
-  NEW_TERMINAL_MACRO(DataStatementValue, "DataStatementValue",
-                     "TEMP_DataStatementValue");
-
-  NEW_TERMINAL_MACRO(FormatItem, "FormatItem", "TEMP_FormatItem");
-
-  NEW_TERMINAL_MACRO(FormatItemList, "FormatItemList", "TEMP_FormatItemList");
-
   NEW_TERMINAL_MACRO(TypeTable, "TypeTable", "TYPE_TABLE");
 
-  NEW_NONTERMINAL_MACRO(
-      Support,
-      Modifier | Name | SymbolTable | Attribute | File_Info | File | Project |
-          Options | Unparse_Info | BaseClass | TemplateParameter |
-          TemplateArgument | Directory | FileList | DirectoryList |
-          FunctionTypeArgument | OmpIteratorDefinition |
-          FunctionParameterTypeList | TemplateParameterList | Graph |
-          GraphNode | GraphEdge | GraphNodeList | GraphEdgeList | TypeTable |
-          NameGroup | DimensionObject | FormatItem | FormatItemList |
-          DataStatementGroup | DataStatementObject | IncludeFile |
-          DataStatementValue,
-      "Support", "SupportTag", false);
+  NEW_NONTERMINAL_MACRO(Support,
+                        Modifier | Name | SymbolTable | Attribute | File_Info |
+                            File | Project | Options | Unparse_Info |
+                            BaseClass | TemplateParameter | TemplateArgument |
+                            Directory | FileList | DirectoryList |
+                            FunctionTypeArgument | OmpIteratorDefinition |
+                            FunctionParameterTypeList | TemplateParameterList |
+                            Graph | GraphNode | GraphEdge | GraphNodeList |
+                            GraphEdgeList | TypeTable | IncludeFile,
+                        "Support", "SupportTag", false);
 
   // ***********************************************************************
   // ***********************************************************************
@@ -402,10 +384,6 @@ void Grammar::setUpSupport() {
   BaseClass.setDataPrototype("SgType*", "source_type", "= nullptr",
                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
-  BaseClass.setDataPrototype("SgSymbol*", "fortran_source_derived_type_symbol",
-                             "= nullptr", NO_CONSTRUCTOR_PARAMETER,
-                             BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
-                             COPY_REFERENCE);
 
   // Preserve the exact nested-name-specifier written on this inheritance use
   // site.  SgType nodes are shared semantic identities, so source spelling
@@ -570,10 +548,6 @@ void Grammar::setUpSupport() {
                               "= SgSourceFile::target_abi_info()",
                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                               NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  SourceFile.setDataPrototype(
-      "SgSourceFile::fortran_source_context", "fortran_source_context",
-      "= SgSourceFile::fortran_source_context()", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
 
   SourceFile.setDataPrototype(
       "SgTokenPtrList", "token_list", "", NO_CONSTRUCTOR_PARAMETER,
@@ -626,9 +600,8 @@ void Grammar::setUpSupport() {
       "frontendResolvedIncludeDirectivesMap", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
   // Physical dependencies whose declarations must not be mutated in place.
-  // This includes system headers and imported Fortran module files.  Keeping
-  // it separate from the include lists avoids pretending that every frontend
-  // dependency is a C/C++ include.
+  // This includes system headers.  Keeping it separate from the include lists
+  // avoids pretending that every frontend dependency is a C/C++ include.
   SourceFile.setDataPrototype(
       "SgStringList", "frontendExternalOwnershipPathList", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
@@ -717,13 +690,6 @@ void Grammar::setUpSupport() {
   File.setDataPrototype("bool", "Cxx_only", "= false", NO_CONSTRUCTOR_PARAMETER,
                         BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  File.setDataPrototype("bool", "Fortran_only", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("bool", "CoArrayFortran_only", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-
   File.setDataPrototype("bool", "Cuda_only", "= false",
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
                         NO_TRAVERSAL, NO_DELETE);
@@ -731,25 +697,9 @@ void Grammar::setUpSupport() {
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
                         NO_TRAVERSAL, NO_DELETE);
 
-  File.setDataPrototype("bool", "requires_C_preprocessor", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-
-  File.setDataPrototype("SgFile::outputFormatOption_enum", "inputFormat",
-                        "= SgFile::e_unknown_output_format",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("SgFile::outputFormatOption_enum", "outputFormat",
-                        "= SgFile::e_unknown_output_format",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype(
-      "SgFile::outputFormatOption_enum", "backendCompileFormat",
-      "= SgFile::e_unknown_output_format", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   File.setDataPrototype("bool", "openmp", "= false", NO_CONSTRUCTOR_PARAMETER,
                         BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // Liao, 5/31/2009: Only invoke the OpenMP C/C++ and Fortran directive parsers
+  // Liao, 5/31/2009: Only invoke the OpenMP C/C++ directive parsers
   // and generate OmpAttributes
   File.setDataPrototype("bool", "openmp_parse_only", "= false",
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
@@ -776,10 +726,6 @@ void Grammar::setUpSupport() {
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
                         NO_TRAVERSAL, NO_DELETE);
   File.setDataPrototype("bool", "openacc_ast_only", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-
-  File.setDataPrototype("bool", "cray_pointer_support", "= false",
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
                         NO_TRAVERSAL, NO_DELETE);
 
@@ -905,29 +851,6 @@ void Grammar::setUpSupport() {
                         NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
                         NO_TRAVERSAL, NO_DELETE);
 
-  File.setDataPrototype("bool", "sourceFileUsesFortranFileExtension", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("bool", "sourceFileUsesFortran77FileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("bool", "sourceFileUsesFortran90FileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("bool", "sourceFileUsesFortran95FileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  File.setDataPrototype("bool", "sourceFileUsesFortran2003FileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  File.setDataPrototype("bool", "sourceFileUsesFortran2008FileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  File.setDataPrototype("bool", "sourceFileUsesCoArrayFortranFileExtension",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   // DQ (9/26/2011): Added support to detect dangling pointers in ROSE
   // translators. This is not an expensive test, but it fails for isolated parts
   // of ROSE currently so it should be made optional at this early stage (before
@@ -1212,9 +1135,6 @@ void Grammar::setUpSupport() {
                            BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
                            NO_DELETE);
 
-  // DQ (10/18/2010): Added support to extract "-D" options so that for Fortran
-  // we could process them separately by triggering the use of the C
-  // preprocessor and passing them to CPP explicitly.
   Project.setDataPrototype(
       "SgStringList", "macroSpecifierList", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
@@ -1286,7 +1206,7 @@ void Grammar::setUpSupport() {
                            NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                            NO_TRAVERSAL, DEF_DELETE, CLONE_TREE);
 
-  // DQ (4/7/2010): Support for C, C++, and Fortran. The SgProject needs this
+  // DQ (4/7/2010): Support for C and C++. The SgProject needs this
   // state so that it can save information from the command line when there are
   // no files such as when it is used for linking (where there is just a list of
   // object files).
@@ -1311,10 +1231,6 @@ void Grammar::setUpSupport() {
                            NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                            NO_TRAVERSAL, NO_DELETE);
   Project.setDataPrototype("bool", "Cxx14_only", "= false",
-                           NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                           NO_TRAVERSAL, NO_DELETE);
-
-  Project.setDataPrototype("bool", "Fortran_only", "= false",
                            NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                            NO_TRAVERSAL, NO_DELETE);
 
@@ -1840,70 +1756,6 @@ void Grammar::setUpSupport() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
 
-  NameGroup.setFunctionPrototype("HEADER_NAME_GROUP",
-                                 "../Grammar/Support.code");
-  NameGroup.setDataPrototype("std::string", "group_name", "",
-                             CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE);
-  NameGroup.setDataPrototype("SgVarRefExpPtrList", "objects", "",
-                             CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-
-  DimensionObject.setDataPrototype(
-      "SgInitializedName*", "array", "= nullptr", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  DimensionObject.setDataPrototype(
-      "SgExprListExp*", "shape", "= nullptr", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
-  DataStatementGroup.setFunctionPrototype("HEADER_DATA_STATEMENT_GROUP",
-                                          "../Grammar/Support.code");
-  DataStatementGroup.setDataPrototype(
-      "SgDataStatementObjectPtrList", "object_list", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-  DataStatementGroup.setDataPrototype(
-      "SgDataStatementValuePtrList", "value_list", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-
-  DataStatementObject.setFunctionPrototype("HEADER_DATA_STATEMENT_OBJECT",
-                                           "../Grammar/Support.code");
-  DataStatementObject.setFunctionSource("SOURCE_DATA_STATEMENT_OBJECT",
-                                        "../Grammar/Support.code");
-  DataStatementObject.setDataPrototype(
-      "SgExprListExp*", "variableReference_list", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-
-  DataStatementValue.setFunctionPrototype("HEADER_DATA_STATEMENT_VALUE",
-                                          "../Grammar/Support.code");
-  DataStatementValue.setDataPrototype(
-      "SgExpression*", "constant_expression", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
-      REQUIRED_TRAVERSAL_MEMBER);
-  DataStatementValue.setDataPrototype(
-      "SgExpression*", "repeat_expression", "= nullptr", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
-      OPTIONAL_TRAVERSAL_MEMBER);
-
-  FormatItem.setFunctionPrototype("HEADER_FORMAT_ITEM",
-                                  "../Grammar/Support.code");
-  FormatItem.setFunctionSource("SOURCE_FORMAT_ITEM", "../Grammar/Support.code");
-  FormatItem.setDataPrototype("SgFormatItem::Descriptor", "descriptor", "",
-                              CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
-  FormatItem.setDataPrototype("std::optional<std::uint64_t>", "repeat_count",
-                              "", CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
-  FormatItem.setDataPrototype("SgFormatItemList*", "format_item_list", "",
-                              CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                              DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
-                              OPTIONAL_TRAVERSAL_MEMBER);
-  FormatItemList.setFunctionPrototype("HEADER_FORMAT_ITEM_LIST",
-                                      "../Grammar/Support.code");
-  FormatItemList.setDataPrototype("SgFormatItemPtrList", "format_item_list", "",
-                                  CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                                  DEF_TRAVERSAL, NO_DELETE, CLONE_TREE);
-
   OpenclAccessModeModifier.setFunctionPrototype(
       "HEADER_OPENCL_ACCESS_MODE_MODIFIER", "../Grammar/Support.code");
 
@@ -2053,16 +1905,6 @@ void Grammar::setUpSupport() {
   Graph.setFunctionSource("SOURCE_GRAPH", "../Grammar/Support.code");
   GraphNode.setFunctionSource("SOURCE_GRAPHNODE", "../Grammar/Support.code");
   GraphEdge.setFunctionSource("SOURCE_GRAPHEDGE", "../Grammar/Support.code");
-
-  NameGroup.setFunctionSource("SOURCE_NAME_GROUP", "../Grammar/Support.code");
-
-  DataStatementGroup.setFunctionSource("SOURCE_DATA_STATEMENT_GROUP",
-                                       "../Grammar/Support.code");
-  DataStatementValue.setFunctionSource("SOURCE_DATA_STATEMENT_VALUE",
-                                       "../Grammar/Support.code");
-
-  FormatItemList.setFunctionSource("SOURCE_FORMAT_ITEM_LIST",
-                                   "../Grammar/Support.code");
 
   OpenclAccessModeModifier.setFunctionSource(
       "SOURCE_OPENCL_ACCESS_MODE_MODIFIER", "../Grammar/Support.code");

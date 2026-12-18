@@ -34,7 +34,6 @@ void Grammar::setUpTypes() {
   NEW_TERMINAL_MACRO(TypeLongDouble, "TypeLongDouble", "T_LONG_DOUBLE");
   NEW_TERMINAL_MACRO(TypeFloat80, "TypeFloat80", "T_FLOAT80");
   NEW_TERMINAL_MACRO(TypeFloat128, "TypeFloat128", "T_FLOAT128");
-  NEW_TERMINAL_MACRO(TypeString, "TypeString", "T_STRING");
   NEW_TERMINAL_MACRO(TypeBool, "TypeBool", "T_BOOL");
   NEW_TERMINAL_MACRO(TypeFloat16, "TypeFloat16", "T_FLOAT16");
   NEW_TERMINAL_MACRO(TypeFp16, "TypeFp16", "T_FP16");
@@ -45,18 +44,12 @@ void Grammar::setUpTypes() {
   NEW_TERMINAL_MACRO(TypeFloat64, "TypeFloat64", "T_FLOAT64");
 
   NEW_TERMINAL_MACRO(TypeNullptr, "TypeNullptr", "T_NULLPTR");
-  NEW_TERMINAL_MACRO(TypeFortranBOZ, "TypeFortranBOZ", "T_FORTRAN_BOZ");
 
   NEW_TERMINAL_MACRO(TypeComplex, "TypeComplex", "T_COMPLEX");
   NEW_TERMINAL_MACRO(TypeImaginary, "TypeImaginary", "T_IMAGINARY");
   NEW_TERMINAL_MACRO(TypeDefault, "TypeDefault", "T_DEFAULT");
   NEW_TERMINAL_MACRO(TypeTargetBuiltin, "TypeTargetBuiltin",
                      "T_TARGET_BUILTIN");
-  NEW_TERMINAL_MACRO(TypeFortranAssumed, "TypeFortranAssumed",
-                     "T_FORTRAN_ASSUMED");
-  NEW_TERMINAL_MACRO(TypeFortranUnlimitedPolymorphic,
-                     "TypeFortranUnlimitedPolymorphic",
-                     "T_FORTRAN_UNLIMITED_POLYMORPHIC");
   NEW_TERMINAL_MACRO(PointerMemberType, "PointerMemberType",
                      "T_MEMBER_POINTER");
   NEW_TERMINAL_MACRO(ReferenceType, "ReferenceType", "T_REFERENCE");
@@ -75,6 +68,7 @@ void Grammar::setUpTypes() {
   NEW_TERMINAL_MACRO(TypeSigned128bitInteger, "TypeSigned128bitInteger",
                      "T_SIGNED_128BIT_INTEGER");
 
+  // The type of a GNU address-of-label expression (`&&label`).
   NEW_TERMINAL_MACRO(TypeLabel, "TypeLabel", "T_LABEL");
 
   NEW_TERMINAL_MACRO(TemplateType, "TemplateType", "T_TEMPLATE");
@@ -89,8 +83,6 @@ void Grammar::setUpTypes() {
 
   NEW_TERMINAL_MACRO(ArrayType, "ArrayType", "T_ARRAY");
   NEW_TERMINAL_MACRO(TypeEllipse, "TypeEllipse", "T_ELLIPSE");
-
-  NEW_TERMINAL_MACRO(TypeCrayPointer, "TypeCrayPointer", "T_CRAY_POINTER");
 
   NEW_TERMINAL_MACRO(MemberFunctionType, "MemberFunctionType",
                      "T_MEMBERFUNCTION");
@@ -138,14 +130,12 @@ void Grammar::setUpTypes() {
 
   NEW_NONTERMINAL_MACRO(
       Type,
-      TypeUnknown | TypeDependent | TypeVoid | TypeGlobalVoid | TypeString |
-          PointerType | ReferenceType | NamedType | ModifierType |
-          FunctionType | ArrayType | TypeEllipse | TemplateType | TypeComplex |
-          TypeImaginary | TypeDefault | TypeTargetBuiltin | TypeCrayPointer |
-          TypeLabel | TypeFortranAssumed | TypeFortranUnlimitedPolymorphic |
-          RvalueReferenceType | TypeNullptr | TypeFortranBOZ | DeclType |
-          TypeOfType | UnaryTransformType | AutoType | IntegralType |
-          FloatingPointType,
+      TypeUnknown | TypeDependent | TypeVoid | TypeGlobalVoid | PointerType |
+          ReferenceType | NamedType | ModifierType | FunctionType | ArrayType |
+          TypeEllipse | TemplateType | TypeComplex | TypeImaginary |
+          TypeDefault | TypeTargetBuiltin | TypeLabel | RvalueReferenceType |
+          TypeNullptr | DeclType | TypeOfType | UnaryTransformType | AutoType |
+          IntegralType | FloatingPointType,
       "Type", "TypeTag", false);
 
   Type.setFunctionPrototype("HEADER", "../Grammar/Type.code");
@@ -173,9 +163,6 @@ void Grammar::setUpTypes() {
                                    "../Grammar/Type.code");
   Type.excludeFunctionPrototype("HEADER_GET_MANGLED", "../Grammar/Type.code");
 
-  Type.setDataPrototype("bool", "isCoArray", "= 0", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
   // Reverse caches belong to one type identity. Copy construction leaves them
   // empty; copying source entries and clearing them after publication can erase
   // wrappers already created for the new type.
@@ -195,32 +182,6 @@ void Grammar::setUpTypes() {
                         "unary_transform_types", "", NO_CONSTRUCTOR_PARAMETER,
                         NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
                         NO_COPY_DATA);
-
-  Type.setDataPrototype("SgExpression*", "type_kind", "= nullptr",
-                        NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                        DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
-                        OPTIONAL_TRAVERSAL_MEMBER);
-  Type.setDataPrototype("bool", "hasTypeKindStar", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-
-  // DOUBLE PRECISION and DOUBLE COMPLEX have no source selector expression,
-  // but their implied KIND is target-configured Flang semantic state. Keep
-  // that value distinct from type_kind so the exact fixed source spelling is
-  // emitted unchanged while consumers can still validate its resolved type.
-  Type.setDataPrototype("bool", "fortran_fixed_kind_value_is_available",
-                        "= false", NO_CONSTRUCTOR_PARAMETER,
-                        BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  Type.setDataPrototype("int64_t", "fortran_fixed_kind_value", "= 0",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
-  // Source-spelled Fortran intrinsic types are structural syntax records, not
-  // semantic canonical types. This marker keeps reconstruction and copying
-  // from interning them into the global semantic type tables even when every
-  // selector is omitted or represented by a nonconstant sentinel.
-  Type.setDataPrototype("bool", "fortran_source_syntax", "= false",
-                        NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                        NO_TRAVERSAL, NO_DELETE);
 
   // Embedded checkpoint type identities belong to one object lifetime.
   Type.setDataPrototype("uint64_t", "ast_json_type_identity", "= 0",
@@ -302,28 +263,7 @@ void Grammar::setUpTypes() {
       "= SgUnaryTransformType::e_invalid", CONSTRUCTOR_PARAMETER,
       NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_DATA);
 
-  TypeString.excludeFunctionPrototype("HEADER_CREATE_TYPE_WITH_PARAMETER",
-                                      "../Grammar/Type.code");
-
   // String types depend on their length expression.
-
-  TypeString.setDataPrototype("SgExpression*", "lengthExpression", "= NULL",
-                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                              DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
-                              OPTIONAL_TRAVERSAL_MEMBER);
-  // A nonconstant semantic CHARACTER length is resolved against the exact
-  // typed source expression during the same declaration transaction. Such a
-  // type may be used for semantic name publication while pending, but it must
-  // never cross an AST finalization, JSON, copy, or unparse boundary.
-  TypeString.setDataPrototype("bool", "fortran_dynamic_length_pending",
-                              "= false", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // A semantic expression can have a runtime CHARACTER length even when it is
-  // neither an assumed-length (*) nor deferred-length (:) declaration. Keep
-  // that valid semantic category explicit instead of collapsing it to ':'.
-  TypeString.setDataPrototype("bool", "fortran_dynamic_result_length",
-                              "= false", NO_CONSTRUCTOR_PARAMETER,
-                              BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
 #define CUSTOM_CREATE_TYPE_MACRO(typeObjectName, sourceCodeName,               \
                                  parameterString)                              \
@@ -375,9 +315,6 @@ void Grammar::setUpTypes() {
                            "SgTypedefDeclaration* decl = NULL");
   ModifierType.setFunctionSource("SOURCE_MODIFIER_TYPE_INTERNING",
                                  "../Grammar/Type.code");
-
-  CUSTOM_CREATE_TYPE_MACRO(TypeString, "SOURCE_CREATE_TYPE_FOR_STRING_TYPE",
-                           "SgExpression* expr = NULL, size_t length = 0");
 
   TypeComplex.setFunctionSource("SOURCE_CREATE_TYPE_FOR_COMPLEX_TYPE",
                                 "../Grammar/Type.code");
@@ -684,12 +621,6 @@ void Grammar::setUpTypes() {
                              DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
                              OPTIONAL_TRAVERSAL_MEMBER);
 
-  ArrayType.setDataPrototype("SgExprListExp*", "dim_info", "= NULL",
-                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                             DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
-  ArrayType.setDataPrototype("int", "rank", "= 0", NO_CONSTRUCTOR_PARAMETER,
-                             BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   ArrayType.setDataPrototype("int", "number_of_elements", "= 0",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
@@ -713,9 +644,6 @@ void Grammar::setUpTypes() {
                                  NO_TRAVERSAL, NO_DELETE);
   TypeImaginary.setMemberDestructor("base_type",
                                     "forgetCanonicalSemanticType(this);");
-
-  TypeString.setFunctionPrototype("HEADER_TYPE_STRING_TYPE",
-                                  "../Grammar/Type.code");
 
   // Target-defined Clang builtin types (SVE, RVV, PPC MMA, WebAssembly,
   // AMDGPU, OpenCL, and HLSL) are semantic types in their own right.  They
@@ -840,17 +768,12 @@ void Grammar::setUpTypes() {
   TypeChar32.editSubstitute("MANGLED_ID_STRING", "c32");
 
   TypeLongDouble.editSubstitute("MANGLED_ID_STRING", "ld");
-  TypeString.editSubstitute("MANGLED_ID_STRING", "str");
   TypeBool.editSubstitute("MANGLED_ID_STRING", "b");
 
   TypeNullptr.editSubstitute("MANGLED_ID_STRING", "nullptr_t");
-  TypeFortranBOZ.editSubstitute("MANGLED_ID_STRING", "fortran_boz");
 
   TypeComplex.editSubstitute("MANGLED_ID_STRING", "Complex");
   TypeImaginary.editSubstitute("MANGLED_ID_STRING", "Imaginary");
-  TypeFortranAssumed.editSubstitute("MANGLED_ID_STRING", "FortranAssumed");
-  TypeFortranUnlimitedPolymorphic.editSubstitute("MANGLED_ID_STRING",
-                                                 "FortranUnlimitedPolymorphic");
   PointerType.editSubstitute("MANGLED_ID_STRING", "P");
   ReferenceType.editSubstitute("MANGLED_ID_STRING", "R");
   RvalueReferenceType.editSubstitute("MANGLED_ID_STRING", "Rvalue");
@@ -884,12 +807,6 @@ void Grammar::setUpTypes() {
   ArrayType.setFunctionSource("SOURCE_ARRAY_TYPE", "../Grammar/Type.code");
   ModifierType.setFunctionSource("SOURCE_MODIFIER_TYPE",
                                  "../Grammar/Type.code");
-  TypeCrayPointer.editSubstitute("MANGLED_ID_STRING", "CrayPointer");
-
-  TypeString.excludeFunctionSource("SOURCE_GET_MANGLED",
-                                   "../Grammar/Type.code");
-  TypeString.setFunctionSource("SOURCE_GET_MANGLED_STRING_TYPE",
-                               "../Grammar/Type.code");
 
   TypeDefault.excludeFunctionSource("SOURCE_GET_MANGLED",
                                     "../Grammar/Type.code");

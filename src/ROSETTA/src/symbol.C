@@ -41,20 +41,10 @@ void Grammar::setUpSymbols() {
 
   NEW_TERMINAL_MACRO(NamespaceSymbol, "NamespaceSymbol", "NAMESPACE_NAME");
 
-  NEW_TERMINAL_MACRO(IntrinsicSymbol, "IntrinsicSymbol", "INTRINSIC_SYMBOL");
-  NEW_TERMINAL_MACRO(ModuleSymbol, "ModuleSymbol", "MODULE_SYMBOL");
-  NEW_TERMINAL_MACRO(InterfaceSymbol, "InterfaceSymbol", "INTERFACE_SYMBOL");
-  NEW_TERMINAL_MACRO(CommonSymbol, "CommonSymbol", "COMMON_SYMBOL");
-  NEW_TERMINAL_MACRO(NamelistSymbol, "NamelistSymbol", "NAMELIST_SYMBOL");
-
-  // Fortran interface renames retain function-symbol identity.
-  NEW_TERMINAL_MACRO(RenameSymbol, "RenameSymbol", "RENAME_SYMBOL");
-
   NEW_NONTERMINAL_MACRO(MemberFunctionSymbol, TemplateMemberFunctionSymbol,
                         "MemberFunctionSymbol", "MEMBER_FUNC_NAME", true);
   NEW_NONTERMINAL_MACRO(FunctionSymbol,
-                        MemberFunctionSymbol | TemplateFunctionSymbol |
-                            RenameSymbol,
+                        MemberFunctionSymbol | TemplateFunctionSymbol,
                         "FunctionSymbol", "FUNCTION_NAME", true);
 
   NEW_TERMINAL_MACRO(AliasSymbol, "AliasSymbol", "ALIAS_SYMBOL");
@@ -66,8 +56,7 @@ void Grammar::setUpSymbols() {
                             FunctionTypeSymbol | ClassSymbol | TemplateSymbol |
                             EnumSymbol | EnumFieldSymbol | TypedefSymbol |
                             LabelSymbol | DefaultSymbol | NamespaceSymbol |
-                            IntrinsicSymbol | ModuleSymbol | InterfaceSymbol |
-                            CommonSymbol | NamelistSymbol | AliasSymbol,
+                            AliasSymbol,
                         "Symbol", "SymbolTag", false);
 
   Symbol.setFunctionPrototype("HEADER", "../Grammar/Symbol.code");
@@ -80,20 +69,6 @@ void Grammar::setUpSymbols() {
                                      "../Grammar/Symbol.code");
   Symbol.excludeFunctionPrototype("HEADER_GET_TYPE", "../Grammar/Symbol.code");
   Symbol.setAutomaticGenerationOfCopyFunction(false);
-
-  NamelistSymbol.excludeFunctionPrototype("HEADER_GET_NAME",
-                                          "../Grammar/Symbol.code");
-  NamelistSymbol.excludeFunctionPrototype("HEADER_GET_TYPE",
-                                          "../Grammar/Symbol.code");
-  NamelistSymbol.setFunctionPrototype("HEADER_NAMELIST_SYMBOL",
-                                      "../Grammar/Symbol.code");
-  NamelistSymbol.setFunctionSource("SOURCE_NAMELIST_SYMBOL",
-                                   "../Grammar/Symbol.code");
-  NamelistSymbol.setFunctionSource("SOURCE_EMPTY_GET_TYPE",
-                                   "../Grammar/Symbol.code");
-  NamelistSymbol.setDataPrototype(
-      "SgNameGroupPtrList", "declarations", "", CONSTRUCTOR_PARAMETER,
-      NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_CONSTRUCTOR_REFERENCE);
 
   // Attribute accessors must not mark the symbol as modified.
   Symbol.setDataPrototype("AstAttributeMechanism*", "attributeMechanism",
@@ -162,20 +137,6 @@ void Grammar::setUpSymbols() {
   LabelSymbol.setDataPrototype("SgLabelStatement*", "declaration", "= NULL",
                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                                NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  LabelSymbol.setDataPrototype("SgStatement*", "fortran_statement", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               NO_TRAVERSAL, NO_DELETE);
-  LabelSymbol.setDataPrototype("SgInitializedName*",
-                               "fortran_alternate_return_parameter", "= NULL",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               NO_TRAVERSAL, NO_DELETE);
-  LabelSymbol.setDataPrototype("int", "numeric_label_value", "= -1",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               NO_TRAVERSAL, NO_DELETE);
-  LabelSymbol.setDataPrototype("SgLabelSymbol::label_type_enum", "label_type",
-                               "= SgLabelSymbol::e_unknown_label_type",
-                               NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               NO_TRAVERSAL, NO_DELETE);
   DefaultSymbol.excludeFunctionPrototype("HEADER_GET_TYPE",
                                          "../Grammar/Symbol.code");
 
@@ -193,37 +154,6 @@ void Grammar::setUpSymbols() {
       "SgNamespaceAliasDeclarationStatement*", "aliasDeclaration", "= NULL",
       CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_DATA);
-
-  IntrinsicSymbol.setFunctionPrototype("HEADER_GET_NAME",
-                                       "../Grammar/Symbol.code");
-  ModuleSymbol.setFunctionPrototype("HEADER_GET_NAME",
-                                    "../Grammar/Symbol.code");
-  InterfaceSymbol.setFunctionPrototype("HEADER_GET_NAME",
-                                       "../Grammar/Symbol.code");
-  CommonSymbol.setFunctionPrototype("HEADER_GET_NAME",
-                                    "../Grammar/Symbol.code");
-
-  IntrinsicSymbol.setFunctionPrototype("HEADER_GET_TYPE",
-                                       "../Grammar/Symbol.code");
-  ModuleSymbol.setFunctionPrototype("HEADER_GET_TYPE",
-                                    "../Grammar/Symbol.code");
-  InterfaceSymbol.setFunctionPrototype("HEADER_GET_TYPE",
-                                       "../Grammar/Symbol.code");
-  CommonSymbol.setFunctionPrototype("HEADER_GET_TYPE",
-                                    "../Grammar/Symbol.code");
-
-  IntrinsicSymbol.setDataPrototype(
-      "SgInitializedName*", "declaration", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  InterfaceSymbol.setDataPrototype(
-      "SgInterfaceStatement*", "declaration", "= NULL", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  ModuleSymbol.setDataPrototype("SgModuleStatement*", "declaration", "= NULL",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE, COPY_DATA);
-  CommonSymbol.setDataPrototype("SgInitializedName*", "declaration", "= NULL",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
 
   AliasSymbol.setFunctionPrototype("HEADER_ALIAS_SYMBOL",
                                    "../Grammar/Symbol.code");
@@ -244,31 +174,11 @@ void Grammar::setUpSymbols() {
       "SgNodePtrList", "causal_nodes", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
-  RenameSymbol.setFunctionPrototype("HEADER_RENAME_SYMBOL",
-                                    "../Grammar/Symbol.code");
-  RenameSymbol.setDataPrototype("SgSymbol*", "original_symbol", "= NULL",
-                                CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-  RenameSymbol.setDataPrototype("SgName", "new_name", "= \"\"",
-                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                                NO_TRAVERSAL, NO_DELETE);
-  RenameSymbol.setDataPrototype(
-      "SgNodePtrList", "causal_nodes", "", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-
   Symbol.setFunctionSource("SOURCE", "../Grammar/Symbol.code");
 
   VariableSymbol.setFunctionSource("SOURCE_GET_TYPE", "../Grammar/Symbol.code");
   TemplateVariableSymbol.setFunctionSource("SOURCE_GET_TYPE",
                                            "../Grammar/Symbol.code");
-
-  IntrinsicSymbol.setFunctionSource("SOURCE_GET_TYPE",
-                                    "../Grammar/Symbol.code");
-  ModuleSymbol.setFunctionSource("SOURCE_EMPTY_GET_TYPE",
-                                 "../Grammar/Symbol.code");
-  InterfaceSymbol.setFunctionSource("SOURCE_EMPTY_GET_TYPE",
-                                    "../Grammar/Symbol.code");
-  CommonSymbol.setFunctionSource("SOURCE_GET_TYPE", "../Grammar/Symbol.code");
 
   FunctionSymbol.setFunctionSource("SOURCE_GET_TYPE", "../Grammar/Symbol.code");
   TemplateFunctionSymbol.setFunctionSource("SOURCE_GET_TYPE",
@@ -303,8 +213,7 @@ void Grammar::setUpSymbols() {
         &TemplateFunctionSymbol, &ClassSymbol, &TemplateClassSymbol,
         &NonrealSymbol, &TemplateSymbol, &EnumSymbol, &EnumFieldSymbol,
         &TypedefSymbol, &TemplateTypedefSymbol, &MemberFunctionSymbol,
-        &TemplateMemberFunctionSymbol, &ModuleSymbol, &IntrinsicSymbol,
-        &InterfaceSymbol, &CommonSymbol})
+        &TemplateMemberFunctionSymbol})
     symbol->setFunctionSource("SOURCE_SHORT_GET_NAME",
                               "../Grammar/Symbol.code");
 
@@ -322,6 +231,4 @@ void Grammar::setUpSymbols() {
   AliasSymbol.setFunctionSource("SOURCE_ALIAS_SYMBOL",
                                 "../Grammar/Symbol.code");
 
-  RenameSymbol.setFunctionSource("SOURCE_RENAME_SYMBOL",
-                                 "../Grammar/Symbol.code");
 }

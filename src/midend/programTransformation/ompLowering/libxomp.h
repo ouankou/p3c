@@ -5,9 +5,6 @@
 #ifndef LIB_XOMP_H
 #define LIB_XOMP_H
 
-// Fortran outlined function uses one parameter for each variable to be passed
-// by reference We predefine a max number of parameters to be allowed here.
-#define MAX_OUTLINED_FUNC_PARAMETER_COUNT 256
 #ifdef __cplusplus
 extern "C" {
 #endif

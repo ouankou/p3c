@@ -29,9 +29,6 @@ fi
 
 rose_flags=(-rose:openmp:ast_only -rose:skipfinalCompileStep -w
             -rose:verbose 0 -rose:output "$rose_file" "$@" -c "$source_file")
-case "$source_file" in
-  *.f|*.F|*.f90|*.F90|*.f95|*.F95) rose_flags=(-cpp "${rose_flags[@]}") ;;
-esac
 
 set +e
 "$parse_omp" "${rose_flags[@]}" >"$parse_log" 2>&1

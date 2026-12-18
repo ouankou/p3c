@@ -1,5 +1,4 @@
 add_library(roseAstNodesExpression OBJECT
-  SgActualArgumentExpression.C
   SgAddressOfOp.C
   SgAggregateInitializer.C
   SgAlignOfOp.C
@@ -8,16 +7,11 @@ add_library(roseAstNodesExpression OBJECT
   SgArrowStarOp.C
   SgAsmOp.C
   SgAssignInitializer.C
-  SgAssumedRankExp.C
-  SgAsteriskShapeExp.C
   SgAwaitExpression.C
   SgBinaryOp.C
   SgBracedInitializer.C
-  SgCAFCoExpression.C
-  SgCAFImageSelectorExp.C
   SgCallExpression.C
   SgCastExp.C
-  SgColonShapeExp.C
   SgCommaOpExp.C
   SgComplexVal.C
   SgConditionalExp.C
@@ -33,15 +27,12 @@ add_library(roseAstNodesExpression OBJECT
   SgDotExp.C
   SgDotStarOp.C
   SgEnumVal.C
-  SgExponentiationOp.C
   SgExpression.C
   SgExprListExp.C
   SgFoldExpression.C
   SgFunctionCallExp.C
   SgFunctionParameterRefExp.C
   SgFunctionRefExp.C
-  SgFortranCommonBlockRefExp.C
-  SgImpliedDo.C
   SgLabelRefExp.C
   SgLambdaExp.C
   SgMacroExpansionExp.C
@@ -80,8 +71,6 @@ add_library(roseAstNodesExpression OBJECT
   SgTypeIdOp.C
   SgTypeTraitBuiltinOperator.C
   SgUnaryOp.C
-  SgUserDefinedBinaryOp.C
-  SgUserDefinedUnaryOp.C
   SgVarArgEndOp.C
   SgVarArgOp.C
   SgVarRefExp.C

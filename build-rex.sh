@@ -2,7 +2,7 @@
 #
 # REX Build Script with Clang Frontend
 # This script automates the build process for REX compiler
-# with the LLVM 23 Clang and Flang frontends enabled.
+# with the LLVM 23 Clang frontend enabled.
 #
 # Usage:
 #   ./build-rex.sh [install-prefix] [build-type]
@@ -114,7 +114,7 @@ validate_llvm_compiler() {
     }
     version_line="${version_output%%$'\n'*}"
     case "$expected_kind:$version_line" in
-        clang:*[cC][lL][aA][nN][gG]*|flang:*[fF][lL][aA][nN][gG]*) ;;
+        clang:*[cC][lL][aA][nN][gG]*) ;;
         *)
             echo -e "${RED}Error: $role compiler '$resolved' is not LLVM $expected_kind.${NC}" >&2
             return 1
@@ -131,10 +131,6 @@ validate_llvm_compiler() {
     fi
     resolved_dir="$(cd "$(dirname "$resolved")" && pwd -P)" || return 1
     printf '%s/%s\n' "$resolved_dir" "${resolved##*/}"
-}
-
-validate_flang_installation() {
-    cmake "-DREX_FLANG_ROOT=$1" -P cmake/rex_check_flang_installation.cmake
 }
 
 is_required_llvm_version() {
@@ -266,9 +262,7 @@ find_llvm_config() {
            find_first_executable "$bindir" \
                "clang-$LLVM_REQUIRED_MAJOR" clang >/dev/null &&
            find_first_executable "$bindir" \
-               "clang++-$LLVM_REQUIRED_MAJOR" clang++ >/dev/null &&
-           find_first_executable "$bindir" \
-               "flang-$LLVM_REQUIRED_MAJOR" flang >/dev/null; then
+               "clang++-$LLVM_REQUIRED_MAJOR" clang++ >/dev/null; then
             LLVM_CONFIG_CMD="$candidate"
             LLVM_VERSION="$version"
             LLVM_BINDIR="$bindir"
@@ -278,7 +272,7 @@ find_llvm_config() {
         fi
     done
     if [ "$explicit_selection" -eq 1 ]; then
-        echo "Error: the explicit LLVM selector does not provide one coherent LLVM/Clang/Flang $LLVM_REQUIRED_MAJOR installation." >&2
+        echo "Error: the explicit LLVM selector does not provide one coherent LLVM/Clang $LLVM_REQUIRED_MAJOR installation." >&2
     fi
     return 1
 }
@@ -317,13 +311,12 @@ echo ""
 echo -e "${YELLOW}[2/5] Checking for LLVM/Clang installation...${NC}"
 if ! find_llvm_config; then
     echo -e "${RED}Error: llvm-config not found. Please install exactly LLVM/Clang $LLVM_REQUIRED_MAJOR.${NC}"
-    echo "On Ubuntu/Debian: sudo apt-get install llvm-$LLVM_REQUIRED_MAJOR llvm-$LLVM_REQUIRED_MAJOR-dev clang-$LLVM_REQUIRED_MAJOR libclang-$LLVM_REQUIRED_MAJOR-dev flang-$LLVM_REQUIRED_MAJOR libflang-$LLVM_REQUIRED_MAJOR-dev lld-$LLVM_REQUIRED_MAJOR mold"
+    echo "On Ubuntu/Debian: sudo apt-get install llvm-$LLVM_REQUIRED_MAJOR llvm-$LLVM_REQUIRED_MAJOR-dev clang-$LLVM_REQUIRED_MAJOR libclang-$LLVM_REQUIRED_MAJOR-dev lld-$LLVM_REQUIRED_MAJOR mold"
     exit 1
 fi
 
 AUTO_C_COMPILER="$(find_first_executable "$LLVM_BINDIR" "clang-$LLVM_REQUIRED_MAJOR" clang || true)"
 AUTO_CXX_COMPILER="$(find_first_executable "$LLVM_BINDIR" "clang++-$LLVM_REQUIRED_MAJOR" clang++ || true)"
-AUTO_FORTRAN_COMPILER="$(find_first_executable "$LLVM_BINDIR" "flang-$LLVM_REQUIRED_MAJOR" flang || true)"
 AUTO_LLVM_AR="$(find_first_executable "$LLVM_BINDIR" llvm-ar || true)"
 AUTO_LLVM_RANLIB="$(find_first_executable "$LLVM_BINDIR" llvm-ranlib || true)"
 AUTO_LLVM_NM="$(find_first_executable "$LLVM_BINDIR" llvm-nm || true)"
@@ -332,9 +325,9 @@ AUTO_LLVM_OBJDUMP="$(find_first_executable "$LLVM_BINDIR" llvm-objdump || true)"
 AUTO_LLVM_READELF="$(find_first_executable "$LLVM_BINDIR" llvm-readelf || true)"
 AUTO_LLVM_STRIP="$(find_first_executable "$LLVM_BINDIR" llvm-strip || true)"
 
-if [ -z "$AUTO_C_COMPILER" ] || [ -z "$AUTO_CXX_COMPILER" ] || [ -z "$AUTO_FORTRAN_COMPILER" ]; then
-    echo -e "${RED}Error: coherent Clang/Flang compiler set not found under $LLVM_BINDIR.${NC}"
-    echo "Expected to find clang, clang++, and flang from the same LLVM installation."
+if [ -z "$AUTO_C_COMPILER" ] || [ -z "$AUTO_CXX_COMPILER" ]; then
+    echo -e "${RED}Error: coherent Clang compiler set not found under $LLVM_BINDIR.${NC}"
+    echo "Expected to find clang and clang++ from the same LLVM installation."
     exit 1
 fi
 
@@ -350,17 +343,14 @@ export CMAKE_PREFIX_PATH="$LLVM_PREFIX${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 
 EFFECTIVE_C_COMPILER="${CC:-$AUTO_C_COMPILER}"
 EFFECTIVE_CXX_COMPILER="${CXX:-$AUTO_CXX_COMPILER}"
-EFFECTIVE_FORTRAN_COMPILER="${FC:-$AUTO_FORTRAN_COMPILER}"
 EFFECTIVE_C_COMPILER="$(validate_llvm_compiler "$EFFECTIVE_C_COMPILER" clang C)"
 EFFECTIVE_CXX_COMPILER="$(validate_llvm_compiler "$EFFECTIVE_CXX_COMPILER" clang C++)"
-EFFECTIVE_FORTRAN_COMPILER="$(validate_llvm_compiler "$EFFECTIVE_FORTRAN_COMPILER" flang Fortran)"
 
 echo -e "${GREEN}Found LLVM version: $LLVM_VERSION (${LLVM_CONFIG_CMD})${NC}"
 echo "LLVM prefix:    $LLVM_PREFIX"
 echo "LLVM bindir:    $LLVM_BINDIR"
 echo "C compiler:     $EFFECTIVE_C_COMPILER"
 echo "C++ compiler:   $EFFECTIVE_CXX_COMPILER"
-echo "Fortran compiler: $EFFECTIVE_FORTRAN_COMPILER"
 echo "Archiver:       $AUTO_LLVM_AR"
 echo "Ranlib:         $AUTO_LLVM_RANLIB"
 
@@ -391,22 +381,6 @@ else
     echo "CMake generator: CMake default"
 fi
 
-RESOLVED_FLANG_ROOT="${FLANG_ROOT:-$LLVM_PREFIX}"
-
-if [ "$(readlink -f "$RESOLVED_FLANG_ROOT" 2>/dev/null || true)" != \
-     "$(readlink -f "$LLVM_PREFIX" 2>/dev/null || true)" ]; then
-    echo -e "${RED}Error: FLANG_ROOT must be the selected LLVM installation prefix: $LLVM_PREFIX${NC}" >&2
-    exit 1
-fi
-
-if ! validate_flang_installation "$RESOLVED_FLANG_ROOT"; then
-    echo -e "${RED}Error: build-rex.sh requires the complete LLVM/Flang $LLVM_REQUIRED_MAJOR frontend installation.${NC}" >&2
-    echo "Install the matching Flang development package or set FLANG_ROOT to its absolute installation prefix." >&2
-    exit 1
-fi
-
-echo "Fortran support: ON"
-echo "Flang root:     $RESOLVED_FLANG_ROOT"
 echo ""
 
 # Create and enter build directory
@@ -418,11 +392,9 @@ CMAKE_ARGS=(
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
     -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX"
     -DENABLE-C=ON
-    -DENABLE-FORTRAN=ON
     -DCMAKE_CXX_STANDARD=17
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     -DLLVM_ROOT="$LLVM_PREFIX"
-    -DFLANG_ROOT="$RESOLVED_FLANG_ROOT"
     -DClang_ROOT="$LLVM_PREFIX"
     -DLLVM_REQUIRED_MAJOR="$LLVM_REQUIRED_MAJOR"
     -DREX_LINKER="$REX_LINKER"
@@ -434,7 +406,6 @@ CMAKE_ARGS=(
     -DCMAKE_CXX_COMPILER_RANLIB="$AUTO_LLVM_RANLIB"
     -DCMAKE_C_COMPILER="$EFFECTIVE_C_COMPILER"
     -DCMAKE_CXX_COMPILER="$EFFECTIVE_CXX_COMPILER"
-    -DCMAKE_Fortran_COMPILER="$EFFECTIVE_FORTRAN_COMPILER"
 )
 
 if [ -n "$AUTO_LLVM_NM" ]; then

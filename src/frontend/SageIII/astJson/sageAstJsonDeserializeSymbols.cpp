@@ -17,39 +17,17 @@ void validateNamespaceSymbolKey(const SgName &entry_name, SgNode *basis) {
   }
 }
 
-LabelSymbolBasisKind labelSymbolBasisKind(const SgLabelSymbol *symbol) {
-  ASSERT_not_null(symbol);
-  const bool declaration = symbol->get_declaration() != nullptr;
-  const bool statement = symbol->get_fortran_statement() != nullptr;
-  const bool parameter =
-      symbol->get_fortran_alternate_return_parameter() != nullptr;
-  if (static_cast<int>(declaration) + statement + parameter != 1)
-    throw std::runtime_error(
-        "AST JSON label symbol must have exactly one typed basis");
-  if (declaration)
-    return LabelSymbolBasisKind::Declaration;
-  if (statement)
-    return LabelSymbolBasisKind::FortranStatement;
-  return LabelSymbolBasisKind::AlternateReturn;
-}
-
 VariantT symbolVariantFromJsonKind(const std::string &kind) {
   static const std::pair<const char *, VariantT> variants[] = {
       {"SgAliasSymbol", V_SgAliasSymbol},
       {"SgClassSymbol", V_SgClassSymbol},
-      {"SgCommonSymbol", V_SgCommonSymbol},
-      {"SgNamelistSymbol", V_SgNamelistSymbol},
       {"SgEnumFieldSymbol", V_SgEnumFieldSymbol},
       {"SgEnumSymbol", V_SgEnumSymbol},
       {"SgFunctionSymbol", V_SgFunctionSymbol},
-      {"SgInterfaceSymbol", V_SgInterfaceSymbol},
-      {"SgIntrinsicSymbol", V_SgIntrinsicSymbol},
       {"SgLabelSymbol", V_SgLabelSymbol},
       {"SgMemberFunctionSymbol", V_SgMemberFunctionSymbol},
-      {"SgModuleSymbol", V_SgModuleSymbol},
       {"SgNamespaceSymbol", V_SgNamespaceSymbol},
       {"SgNonrealSymbol", V_SgNonrealSymbol},
-      {"SgRenameSymbol", V_SgRenameSymbol},
       {"SgTemplateClassSymbol", V_SgTemplateClassSymbol},
       {"SgTemplateFunctionSymbol", V_SgTemplateFunctionSymbol},
       {"SgTemplateMemberFunctionSymbol", V_SgTemplateMemberFunctionSymbol},
@@ -76,54 +54,7 @@ std::function<SgSymbol *()> symbolWithBasis(Basis *basis) {
 
 } // namespace
 
-LabelSymbolFields labelSymbolFieldsFromJson(const JsonValue &json) {
-  const auto basis = requiredEnum<LabelSymbolBasisKind>(
-      json, "label_basis_kind", "label symbol",
-      {LabelSymbolBasisKind::Declaration,
-       LabelSymbolBasisKind::FortranStatement,
-       LabelSymbolBasisKind::AlternateReturn});
-  const int64_t value = json.requiredInt("label_numeric_label_value");
-  if (value < std::numeric_limits<int>::min() ||
-      value > std::numeric_limits<int>::max())
-    throw std::runtime_error("AST JSON label numeric value is out of range");
-  const auto type = requiredEnum<SgLabelSymbol::label_type_enum>(
-      json, "label_type", "label symbol",
-      {SgLabelSymbol::e_unknown_label_type,
-       SgLabelSymbol::e_non_numeric_label_type,
-       SgLabelSymbol::e_start_label_type, SgLabelSymbol::e_else_label_type,
-       SgLabelSymbol::e_end_label_type,
-       SgLabelSymbol::e_alternative_return_type});
-  if ((basis == LabelSymbolBasisKind::Declaration &&
-       (value != -1 || type != SgLabelSymbol::e_unknown_label_type)) ||
-      (basis == LabelSymbolBasisKind::FortranStatement &&
-       (value < 1 || value > 99999 ||
-        (type != SgLabelSymbol::e_start_label_type &&
-         type != SgLabelSymbol::e_end_label_type &&
-         type != SgLabelSymbol::e_else_label_type))) ||
-      (basis == LabelSymbolBasisKind::AlternateReturn &&
-       (value != -1 || type != SgLabelSymbol::e_alternative_return_type)))
-    throw std::runtime_error(
-        "AST JSON label symbol has invalid typed identity");
-  return {basis, static_cast<int>(value), type};
-}
-void validateLabelSymbolFields(const SgLabelSymbol *symbol,
-                               const LabelSymbolFields &fields) {
-  if (labelSymbolBasisKind(symbol) != fields.basis ||
-      symbol->get_numeric_label_value() != fields.value ||
-      symbol->get_label_type() != fields.type ||
-      (fields.type == SgLabelSymbol::e_else_label_type &&
-       isSgIfStmt(symbol->get_fortran_statement()) == nullptr))
-    throw std::runtime_error(
-        "AST JSON label symbol differs from its constructed identity");
-}
-
-void validateLabelSymbolFields(const SgLabelSymbol *symbol,
-                               const JsonValue &json) {
-  validateLabelSymbolFields(symbol, labelSymbolFieldsFromJson(json));
-}
-
 SgScopeStatement *labelSymbolScopeForBasis(SgNode *basis) {
-  auto *parameter = isSgInitializedName(basis);
   if (SgLabelStatement *label = isSgLabelStatement(basis)) {
     if (label->get_scope() != nullptr) {
       return label->get_scope();
@@ -134,15 +65,11 @@ SgScopeStatement *labelSymbolScopeForBasis(SgNode *basis) {
     if (SgFunctionDefinition *function = isSgFunctionDefinition(current)) {
       return function;
     }
-    if (auto *module = isSgModuleStatement(current);
-        module != nullptr && parameter == nullptr)
-      return module->get_definition();
   }
-  return parameter != nullptr ? parameter->get_scope() : nullptr;
+  return nullptr;
 }
 
-static SgLabelSymbol *
-labelSymbolForExactBasis(SgNode *basis, const LabelSymbolFields &fields) {
+static SgLabelSymbol *labelSymbolForExactBasis(SgNode *basis) {
   SgScopeStatement *scope = labelSymbolScopeForBasis(basis);
   if (scope == nullptr)
     throw std::runtime_error("AST JSON label reference has no exact scope");
@@ -153,10 +80,7 @@ labelSymbolForExactBasis(SgNode *basis, const LabelSymbolFields &fields) {
     ROSE_ASSERT(entry != nullptr && entry->get_symbol_basis() == basis &&
                 entry->get_parent() == table && table->exists(entry));
     auto *candidate = isSgLabelSymbol(entry);
-    if (candidate == nullptr ||
-        labelSymbolBasisKind(candidate) != fields.basis ||
-        candidate->get_numeric_label_value() != fields.value ||
-        candidate->get_label_type() != fields.type)
+    if (candidate == nullptr)
       continue;
     if (symbol != nullptr)
       throw std::runtime_error(
@@ -167,7 +91,6 @@ labelSymbolForExactBasis(SgNode *basis, const LabelSymbolFields &fields) {
     throw std::runtime_error(
         "AST JSON label reference basis differs from its symbol binding");
   }
-  validateLabelSymbolFields(symbol, fields);
   return symbol;
 }
 
@@ -183,21 +106,7 @@ SgSymbol *symbolFromJson(const JsonValue &json, const NodeMap &nodes) {
   SgNode *basis = nodeById(nodes, declaration_id);
   SgSymbol *symbol = nullptr;
   if (expected_kind == V_SgLabelSymbol) {
-    symbol = labelSymbolForExactBasis(basis, labelSymbolFieldsFromJson(json));
-  } else if (auto *group = isSgNameGroup(basis)) {
-    auto *owner = isSgNamelistStatement(group->get_parent());
-    if (owner != nullptr && owner->get_parent() != nullptr) {
-      auto *scope = owner->get_scope();
-      for (auto *candidate :
-           scope->get_symbol_table()->find_symbols_with_exact_basis(group)) {
-        if (candidate->variantT() == expected_kind) {
-          if (symbol != nullptr)
-            throw std::runtime_error(
-                "AST JSON duplicate NAMELIST symbol basis");
-          symbol = candidate;
-        }
-      }
-    }
+    symbol = labelSymbolForExactBasis(basis);
   } else if (SgInitializedName *name = isSgInitializedName(basis)) {
     SgScopeStatement *scope = name->get_scope();
     if (scope != nullptr)
@@ -251,23 +160,17 @@ findConstructedExactSymbolBinding(const JsonValue &json, const NodeMap &nodes,
   if (local != nullptr && (!local->asBool() || local_table == nullptr ||
                            json.find("binding_scope") != nullptr))
     throw std::runtime_error(
-        "AST JSON alias/rename local binding has no exact receiver");
+        "AST JSON alias local binding has no exact receiver");
   if (local == nullptr && scope_id == 0) {
     throw std::runtime_error(
         "AST JSON exact symbol reference has a null binding scope");
   }
   auto basis = nodes.find(basis_id);
   SgNode *expected_basis = basis != nodes.end() ? basis->second : nullptr;
-  const JsonValue *external_module = nullptr;
-  std::optional<SgClassDeclaration::class_types> external_module_type;
-  std::string external_module_source;
   if (basis_id == 0) {
     const JsonValue *external_function = symbol_json.find("external_function");
-    external_module = symbol_json.find("external_module");
     const JsonValue *external_class = symbol_json.find("external_class");
-    if ((external_function != nullptr) + (external_module != nullptr) +
-            (external_class != nullptr) !=
-        1) {
+    if ((external_function != nullptr) + (external_class != nullptr) != 1) {
       throw std::runtime_error(
           "AST JSON exact external symbol requires one declaration basis");
     }
@@ -277,31 +180,12 @@ findConstructedExactSymbolBinding(const JsonValue &json, const NodeMap &nodes,
       expected_basis = function != nullptr
                            ? function->get_firstNondefiningDeclaration()
                            : nullptr;
-    } else if (external_class != nullptr) {
-      expected_basis = restoredExternalClassFromJson(*external_class);
     } else {
-      external_module_type = requiredEnum<SgClassDeclaration::class_types>(
-          *external_module, "class_type", "external_module",
-          {SgClassDeclaration::e_fortran_module});
-      external_module_source = external_module->requiredString("source_file");
-      const std::string external_module_name =
-          external_module->requiredString("name");
-      if (!external_module->requiredBool("present") ||
-          requiredTranslationUnitSourceOrder(*external_module,
-                                             "external_module")
-              .has_value() ||
-          external_module_name.empty() ||
-          external_module_name.find('\0') != std::string::npos ||
-          external_module_name != expected_basis_name ||
-          external_module_source.empty() ||
-          external_module_source.find('\0') != std::string::npos) {
-        throw std::runtime_error(
-            "AST JSON exact external module has an invalid typed identity");
-      }
+      expected_basis = restoredExternalClassFromJson(*external_class);
     }
   }
   const SgName binding_name = json.requiredName("binding_name");
-  if ((external_module == nullptr && expected_basis == nullptr) ||
+  if (expected_basis == nullptr ||
       (local == nullptr && nodes.count(scope_id) == 0))
     return nullptr;
   SgScopeStatement *scope = local != nullptr
@@ -326,19 +210,8 @@ findConstructedExactSymbolBinding(const JsonValue &json, const NodeMap &nodes,
       continue;
     }
     const SgNode *candidate_basis = symbolBasis(candidate);
-    bool basis_matches = candidate_basis == expected_basis;
-    if (external_module != nullptr) {
-      const SgModuleStatement *module = isSgModuleStatement(candidate_basis);
-      basis_matches =
-          module != nullptr &&
-          module->get_ast_json_external_role() ==
-              SgDeclarationStatement::e_ast_json_external_module &&
-          module->get_name().getString() ==
-              external_module->requiredString("name") &&
-          module->get_class_type() == *external_module_type &&
-          module->get_ast_json_external_source_file() == external_module_source;
-    }
-    if (basis_matches && symbolName(candidate) == expected_basis_name) {
+    if (candidate_basis == expected_basis &&
+        symbolName(candidate) == expected_basis_name) {
       result = candidate;
       ++matches;
     }
@@ -375,8 +248,7 @@ SgSymbol *exactBoundSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
 size_t exactSymbolBindingEntryIndex(const JsonValue &binding,
                                     const JsonValue &entries) {
   if (entries.kind != JsonValue::Kind::Array)
-    throw std::runtime_error(
-        "AST JSON alias/rename binding table is not an array");
+    throw std::runtime_error("AST JSON alias binding table is not an array");
   const auto name = binding.requiredName("binding_name");
   const auto &symbol = binding.at("symbol");
   const auto kind = symbol.requiredString("symbol_kind");
@@ -388,13 +260,12 @@ size_t exactSymbolBindingEntryIndex(const JsonValue &binding,
         !candidate.at("symbol").exactlyEquals(symbol))
       continue;
     if (result)
-      throw std::runtime_error(
-          "AST JSON alias/rename target binding is ambiguous");
+      throw std::runtime_error("AST JSON alias target binding is ambiguous");
     result = index;
   }
   if (!result)
     throw std::runtime_error(
-        "AST JSON alias/rename target has no exact recorded binding");
+        "AST JSON alias target has no exact recorded binding");
   return *result;
 }
 
@@ -410,8 +281,7 @@ symbolDependencyOrder(const std::vector<std::optional<size_t>> &dependencies) {
       if (states.at(current) == Complete)
         break;
       if (states[current] == Visiting)
-        throw std::runtime_error(
-            "AST JSON alias/rename targets contain a cycle");
+        throw std::runtime_error("AST JSON alias targets contain a cycle");
       states[current] = Visiting;
       path.push_back(current);
       if (!dependencies[current])
@@ -425,10 +295,8 @@ symbolDependencyOrder(const std::vector<std::optional<size_t>> &dependencies) {
   return order;
 }
 
-std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
-    VariantT kind, SgNode *basis,
-    const std::optional<LabelSymbolFields> &label_fields) {
-  ROSE_ASSERT((kind == V_SgLabelSymbol) == label_fields.has_value());
+std::function<SgSymbol *()> prepareSymbolForKindAndBasis(VariantT kind,
+                                                         SgNode *basis) {
   switch (kind) {
   case V_SgVariableSymbol:
     return symbolWithBasis<SgVariableSymbol>(isSgInitializedName(basis));
@@ -437,10 +305,6 @@ std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
         isSgInitializedName(basis));
   case V_SgEnumFieldSymbol:
     return symbolWithBasis<SgEnumFieldSymbol>(isSgInitializedName(basis));
-  case V_SgIntrinsicSymbol:
-    return symbolWithBasis<SgIntrinsicSymbol>(isSgInitializedName(basis));
-  case V_SgCommonSymbol:
-    return symbolWithBasis<SgCommonSymbol>(isSgInitializedName(basis));
   case V_SgFunctionSymbol:
     return symbolWithBasis<SgFunctionSymbol>(isSgFunctionDeclaration(basis));
   case V_SgMemberFunctionSymbol:
@@ -468,26 +332,12 @@ std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
     return symbolWithBasis<SgTemplateTypedefSymbol>(
         isSgTemplateTypedefDeclaration(basis));
   case V_SgLabelSymbol: {
-    const auto fields = label_fields.value();
     auto *declaration = isSgLabelStatement(basis);
-    auto *statement = isSgStatement(basis);
-    auto *parameter = isSgInitializedName(basis);
-    if ((fields.basis == LabelSymbolBasisKind::Declaration &&
-         declaration == nullptr) ||
-        (fields.basis == LabelSymbolBasisKind::FortranStatement &&
-         (statement == nullptr ||
-          (fields.type == SgLabelSymbol::e_else_label_type &&
-           isSgIfStmt(statement) == nullptr))) ||
-        (fields.basis == LabelSymbolBasisKind::AlternateReturn &&
-         (parameter == nullptr || parameter->get_name() != "*")))
+    if (declaration == nullptr)
       throw std::runtime_error(
           "AST JSON label basis kind disagrees with its node");
-    return [fields, declaration, statement, parameter]() -> SgSymbol * {
-      if (fields.basis == LabelSymbolBasisKind::AlternateReturn)
-        return new SgLabelSymbol(parameter);
-      if (fields.basis == LabelSymbolBasisKind::Declaration)
-        return new SgLabelSymbol(declaration);
-      return new SgLabelSymbol(statement, fields.value, fields.type);
+    return [declaration]() -> SgSymbol * {
+      return new SgLabelSymbol(declaration);
     };
   }
   case V_SgNamespaceSymbol:
@@ -500,10 +350,6 @@ std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
       return [alias] { return new SgNamespaceSymbol(nullptr, alias); };
     }
     throw std::runtime_error("AST JSON namespace symbol has invalid basis");
-  case V_SgModuleSymbol:
-    return symbolWithBasis<SgModuleSymbol>(isSgModuleStatement(basis));
-  case V_SgInterfaceSymbol:
-    return symbolWithBasis<SgInterfaceSymbol>(isSgInterfaceStatement(basis));
   case V_SgNonrealSymbol:
     return symbolWithBasis<SgNonrealSymbol>(isSgNonrealDecl(basis));
   case V_SgTemplateSymbol:
@@ -514,18 +360,8 @@ std::function<SgSymbol *()> prepareSymbolForKindAndBasis(
   }
 }
 
-std::function<SgSymbol *()>
-prepareSymbolForKindAndBasis(VariantT kind, SgNode *basis,
-                             const JsonValue &properties) {
-  std::optional<LabelSymbolFields> fields;
-  if (kind == V_SgLabelSymbol)
-    fields = labelSymbolFieldsFromJson(properties);
-  return prepareSymbolForKindAndBasis(kind, basis, fields);
-}
-
-SgSymbol *createSymbolForKindAndBasis(VariantT kind, SgNode *basis,
-                                      const JsonValue &properties) {
-  auto construct = prepareSymbolForKindAndBasis(kind, basis, properties);
+SgSymbol *createSymbolForKindAndBasis(VariantT kind, SgNode *basis) {
+  auto construct = prepareSymbolForKindAndBasis(kind, basis);
   return construct();
 }
 
@@ -536,11 +372,9 @@ prepareExternalSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
   const VariantT symbol_variant = symbolVariantFromJsonKind(kind);
   const std::string name = json.requiredString("symbol_name");
   const JsonValue *external_function = json.find("external_function");
-  const JsonValue *external_module = json.find("external_module");
   const JsonValue *external_class = json.find("external_class");
-  const int identity_count = (external_function != nullptr) +
-                             (external_module != nullptr) +
-                             (external_class != nullptr);
+  const int identity_count =
+      (external_function != nullptr) + (external_class != nullptr);
   if (identity_count != 1) {
     throw std::runtime_error(
         "AST JSON external symbol requires exactly one declaration basis");
@@ -551,19 +385,9 @@ prepareExternalSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
     throw std::runtime_error(
         "AST JSON external function symbol has an incompatible basis");
   }
-  if (external_module != nullptr &&
-      (!external_module->requiredBool("present") ||
-       (symbol_variant != V_SgModuleSymbol &&
-        symbol_variant != V_SgClassSymbol))) {
-    throw std::runtime_error(
-        "AST JSON external module symbol has an incompatible basis");
-  }
   if (external_class != nullptr) {
-    const std::string class_kind = external_class->requiredString("kind");
-    const bool compatible_kind = symbol_variant == V_SgClassSymbol ||
-                                 (class_kind == "SgModuleStatement" &&
-                                  symbol_variant == V_SgModuleSymbol);
-    if (!external_class->requiredBool("present") || !compatible_kind) {
+    if (!external_class->requiredBool("present") ||
+        symbol_variant != V_SgClassSymbol) {
       throw std::runtime_error(
           "AST JSON external class symbol has an incompatible basis");
     }
@@ -571,8 +395,6 @@ prepareExternalSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
   const JsonValue *identity;
   if (external_function != nullptr)
     identity = external_function;
-  else if (external_module != nullptr)
-    identity = external_module;
   else
     identity = external_class;
   if (identity->requiredString("name") != name)
@@ -581,8 +403,6 @@ prepareExternalSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
   std::function<SgNode *()> construct_basis;
   if (external_function != nullptr) {
     construct_basis = decodeExternalFunction(*external_function, nodes);
-  } else if (external_module != nullptr) {
-    construct_basis = decodeExternalModule(*external_module);
   } else {
     construct_basis = decodeExternalClassDeclaration(*external_class);
   }
@@ -625,7 +445,7 @@ prepareExternalSymbolFromJson(const JsonValue &json, const NodeMap &nodes,
       return canonical_symbol;
     }
     std::unique_ptr<SgSymbol> symbol(
-        prepareSymbolForKindAndBasis(symbol_variant, basis, std::nullopt)());
+        prepareSymbolForKindAndBasis(symbol_variant, basis)());
     if (symbol == nullptr || symbol->get_symbol_basis() == nullptr ||
         symbolName(symbol.get()) != name) {
       throw std::runtime_error(
@@ -671,13 +491,6 @@ void validateExternalSymbolBasisOwnership(SgSymbol *symbol) {
             "AST JSON external function has conflicting auxiliary ownership");
     }
   }
-  if (SgModuleStatement *module = isSgModuleStatement(basis)) {
-    if (isAstJsonExternalModule(module) &&
-        (module->get_scope() != nullptr || module->get_parent() != nullptr)) {
-      throw std::runtime_error(
-          "AST JSON external module shell is not detached");
-    }
-  }
   if (SgClassDeclaration *decl = isSgClassDeclaration(basis)) {
     if (!isAstJsonExternalClassDeclaration(decl)) {
       return;
@@ -689,18 +502,6 @@ void validateExternalSymbolBasisOwnership(SgSymbol *symbol) {
           "semantic scope");
     }
     SgGlobal *external_global = isSgGlobal(scope);
-    if (SgClassDefinition *module_definition = isSgClassDefinition(scope)) {
-      SgModuleStatement *module =
-          isSgModuleStatement(module_definition->get_declaration());
-      if (module == nullptr || !isAstJsonExternalModule(module) ||
-          module_definition->get_parent() != module ||
-          module->get_scope() != module->get_parent()) {
-        throw std::runtime_error(
-            "AST JSON external class shell has an invalid external module "
-            "owner");
-      }
-      external_global = isSgGlobal(module->get_parent());
-    }
     if (external_global == nullptr ||
         external_global->get_parent() != nullptr) {
       throw std::runtime_error(
@@ -752,12 +553,8 @@ void insertSymbolTablePreferenceGroup(
 }
 
 SymbolTablePreferenceGroups groupSymbolTablePreferences(
-    const std::vector<ExpectedSymbolTablePreference> &entries,
-    std::optional<bool> case_insensitive) {
+    const std::vector<ExpectedSymbolTablePreference> &entries) {
   SymbolTablePreferenceGroups groups;
-  rose_hash_multimap name_semantics;
-  if (case_insensitive)
-    name_semantics.set_case_insensitive_semantics(*case_insensitive);
   using NameGroups = std::unordered_map<SgName, size_t, hash_Name, eqstr>;
   std::map<std::pair<SgSymbolTable *, VariantT>, NameGroups> indexes;
   for (const ExpectedSymbolTablePreference &entry : entries) {
@@ -769,13 +566,9 @@ SymbolTablePreferenceGroups groupSymbolTablePreferences(
             entry.entry_name.getString());
       continue;
     }
-    ROSE_ASSERT(entry.table != nullptr || case_insensitive.has_value());
     if (entry.table != nullptr)
       ROSE_ASSERT(entry.table->get_table() != nullptr);
-    const auto *semantics =
-        case_insensitive ? &name_semantics : entry.table->get_table();
-    auto names = indexes.try_emplace(std::make_pair(entry.table, category), 0,
-                                     hash_Name(semantics), eqstr(semantics));
+    auto names = indexes.try_emplace(std::make_pair(entry.table, category));
     auto group =
         names.first->second.try_emplace(entry.entry_name, groups.size());
     if (group.second)
@@ -786,10 +579,8 @@ SymbolTablePreferenceGroups groupSymbolTablePreferences(
 }
 
 void validateSymbolTablePreferenceGroups(
-    const std::vector<ExpectedSymbolTablePreference> &entries,
-    std::optional<bool> case_insensitive) {
-  for (const auto &group :
-       groupSymbolTablePreferences(entries, case_insensitive)) {
+    const std::vector<ExpectedSymbolTablePreference> &entries) {
+  for (const auto &group : groupSymbolTablePreferences(entries)) {
     const auto preferred_count =
         std::count_if(group.begin(), group.end(),
                       [](const ExpectedSymbolTablePreference *entry) {
@@ -874,7 +665,7 @@ SerializedSymbolTableEntry::SerializedSymbolTableEntry(const JsonValue &entry)
     : symbol_kind(
           symbolVariantFromJsonKind(entry.requiredString("symbol_kind"))),
       lookup_preferred(entry.requiredBool("lookup_preferred")),
-      basis_id(symbol_kind == V_SgAliasSymbol || symbol_kind == V_SgRenameSymbol
+      basis_id(symbol_kind == V_SgAliasSymbol
                    ? std::nullopt
                    : std::optional<uint64_t>(
                          entry.at("symbol").requiredNonnegativeNodeId(
@@ -886,28 +677,9 @@ SerializedSymbolTableEntry::SerializedSymbolTableEntry(const JsonValue &entry)
       throw std::runtime_error(
           "AST JSON symbol table entry kind disagrees with its symbol");
   }
-  if (symbol_kind == V_SgLabelSymbol)
-    label_fields = labelSymbolFieldsFromJson(entry.at("symbol"));
-  if (symbol_kind == V_SgNamelistSymbol) {
-    const auto &groups = entry.at("namelist_declarations");
-    if (groups.kind != JsonValue::Kind::Array || groups.array.empty())
-      throw std::runtime_error("AST JSON NAMELIST symbol has no declarations");
-    std::set<uint64_t> seen;
-    for (const auto &group : groups.array) {
-      const auto id = requiredPositiveId(group, "NAMELIST declaration");
-      if (!seen.insert(id).second)
-        throw std::runtime_error(
-            "AST JSON NAMELIST has duplicate declarations");
-      namelist_declarations.push_back(id);
-    }
-    if (namelist_declarations.front() != basis_id.value())
-      throw std::runtime_error(
-          "AST JSON NAMELIST symbol has a different first declaration");
-  }
-  if (symbol_kind == V_SgAliasSymbol || symbol_kind == V_SgRenameSymbol) {
+  if (symbol_kind == V_SgAliasSymbol) {
     const JsonValue &causes = entry.at("alias_causal_nodes");
-    if (causes.kind != JsonValue::Kind::Array ||
-        (symbol_kind == V_SgAliasSymbol && causes.array.empty()))
+    if (causes.kind != JsonValue::Kind::Array || causes.array.empty())
       throw std::runtime_error(
           "AST JSON alias_causal_nodes field is not a non-empty array");
     for (const JsonValue &cause : causes.array) {
@@ -925,29 +697,19 @@ SerializedSymbolTableEntry::SerializedSymbolTableEntry(const JsonValue &entry)
 VisibilitySymbolFields::VisibilitySymbolFields(const JsonValue &entry,
                                                SgSymbolTable *receiver_table)
     : kind(symbolVariantFromJsonKind(entry.requiredString("symbol_kind"))),
-      target_binding(kind == V_SgAliasSymbol
-                         ? entry.find("alias_target_binding")
-                         : entry.find("original_symbol_binding")),
-      target(target_binding != nullptr
-                 ? &target_binding->at("symbol")
-                 : &entry.at(kind == V_SgAliasSymbol ? "alias_target"
-                                                     : "original_symbol")),
+      target_binding(entry.find("alias_target_binding")),
+      target(target_binding != nullptr ? &target_binding->at("symbol")
+                                       : &entry.at("alias_target")),
       target_kind(
           symbolVariantFromJsonKind(target->requiredString("symbol_kind"))),
       basis_id(target->requiredNonnegativeNodeId("symbol_declaration")),
-      new_name(entry.requiredName(kind == V_SgAliasSymbol ? "alias_new_name"
-                                                          : "rename_new_name")),
-      is_renamed(kind == V_SgAliasSymbol
-                     ? entry.requiredBool("alias_is_renamed")
-                     : false),
+      new_name(entry.requiredName("alias_new_name")),
+      is_renamed(entry.requiredBool("alias_is_renamed")),
       local_table(receiver_table) {
-  ROSE_ASSERT(kind == V_SgAliasSymbol || kind == V_SgRenameSymbol);
-  const bool visibility_target =
-      target_kind == V_SgAliasSymbol || target_kind == V_SgRenameSymbol;
+  ROSE_ASSERT(kind == V_SgAliasSymbol);
+  const bool visibility_target = target_kind == V_SgAliasSymbol;
   if (visibility_target != (target_binding != nullptr) ||
-      (target_binding != nullptr &&
-       entry.find(kind == V_SgAliasSymbol ? "alias_target"
-                                          : "original_symbol") != nullptr))
+      (target_binding != nullptr && entry.find("alias_target") != nullptr))
     throw std::runtime_error(
         "AST JSON alias target requires one exact binding representation");
   if (target_binding != nullptr) {
@@ -955,7 +717,7 @@ VisibilitySymbolFields::VisibilitySymbolFields(const JsonValue &entry,
       if (!local->asBool() || local_table == nullptr ||
           target_binding->find("binding_scope") != nullptr)
         throw std::runtime_error(
-            "AST JSON alias/rename local binding has no exact receiver");
+            "AST JSON alias local binding has no exact receiver");
     } else
       requiredPositiveId(target_binding->at("binding_scope"),
                          "alias target scope");
@@ -966,23 +728,9 @@ VisibilitySymbolFields::VisibilitySymbolFields(const JsonValue &entry,
   const std::string name = target->requiredString("symbol_name");
   const JsonValue &serializedSymbol = entry.at("symbol");
   if (basis_id !=
-          serializedSymbol.requiredNonnegativeNodeId("symbol_declaration") ||
-      (kind == V_SgRenameSymbol &&
-       (serializedSymbol.requiredString("symbol_kind") != "SgRenameSymbol" ||
-        serializedSymbol.requiredString("symbol_name") != name))) {
+      serializedSymbol.requiredNonnegativeNodeId("symbol_declaration")) {
     throw std::runtime_error("AST JSON " + std::string(getVariantName(kind)) +
                              " basis diverges from its original symbol");
-  }
-  if (kind == V_SgRenameSymbol && basis_id == 0) {
-    const JsonValue *external = serializedSymbol.find("external_function");
-    const JsonValue *originalExternal = target->find("external_function");
-    if (external == nullptr || originalExternal == nullptr ||
-        !external->requiredBool("present") ||
-        !external->exactlyEquals(*originalExternal)) {
-      throw std::runtime_error(
-          "AST JSON external SgRenameSymbol payload diverges from its "
-          "original function");
-    }
   }
 }
 
@@ -1007,21 +755,11 @@ static SgSymbol *visibilitySymbolTarget(const VisibilitySymbolFields &fields,
 static std::unique_ptr<SgSymbol>
 constructVisibilitySymbol(const VisibilitySymbolFields &fields,
                           SgSymbol *target, SgNodePtrList causes) {
-  if (fields.kind == V_SgAliasSymbol) {
-    auto alias = std::make_unique<SgAliasSymbol>(target, fields.is_renamed,
-                                                 fields.new_name);
-    alias->get_causal_nodes().swap(causes);
-    return alias;
-  }
-  ROSE_ASSERT(fields.kind == V_SgRenameSymbol);
-  auto *basis = isSgFunctionDeclaration(target->get_symbol_basis());
-  if (basis == nullptr)
-    throw std::runtime_error(
-        "AST JSON SgRenameSymbol has no exact function basis");
-  auto rename =
-      std::make_unique<SgRenameSymbol>(basis, target, fields.new_name);
-  rename->get_causal_nodes().swap(causes);
-  return rename;
+  ROSE_ASSERT(fields.kind == V_SgAliasSymbol);
+  auto alias = std::make_unique<SgAliasSymbol>(target, fields.is_renamed,
+                                               fields.new_name);
+  alias->get_causal_nodes().swap(causes);
+  return alias;
 }
 
 std::unique_ptr<SgSymbol>
@@ -1051,8 +789,6 @@ existingOrdinarySymbolTableEntry(const SerializedSymbolTableEntry &record,
   }
   if (expected_variant == V_SgNamespaceSymbol)
     validateNamespaceSymbolKey(entry_name, basis);
-  if (auto *label = isSgLabelSymbol(symbol))
-    validateLabelSymbolFields(label, record.label_fields.value());
   if (symbol != nullptr)
     validateExternalSymbolBasisOwnership(symbol);
   return symbol;
@@ -1060,27 +796,8 @@ existingOrdinarySymbolTableEntry(const SerializedSymbolTableEntry &record,
 
 std::function<SgSymbol *()>
 SerializedSymbolTableEntry::prepare(const NodeMap &nodes) const {
-  if (symbol_kind != V_SgNamelistSymbol)
-    return prepareSymbolForKindAndBasis(
-        symbol_kind, nodeById(nodes, basis_id.value()), label_fields);
-  SgNameGroupPtrList groups;
-  for (auto id : namelist_declarations) {
-    auto *group = nodeByIdAs<SgNameGroup>(nodes, id);
-    auto *owner = isSgNamelistStatement(group->get_parent());
-    if (owner == nullptr || owner->get_parent() != table->get_parent() ||
-        !table->get_table()->key_eq()(entry_name,
-                                      SgName(group->get_group_name())) ||
-        !SgNameGroup::is_valid_group(group->get_group_name(),
-                                     group->get_objects()))
-      throw std::runtime_error(
-          "AST JSON NAMELIST symbol has inconsistent declarations");
-    for (auto *object : group->get_objects())
-      if (object->get_parent() != group)
-        throw std::runtime_error(
-            "AST JSON NAMELIST symbol has unowned objects");
-    groups.push_back(group);
-  }
-  return [groups] { return new SgNamelistSymbol(groups); };
+  return prepareSymbolForKindAndBasis(symbol_kind,
+                                      nodeById(nodes, basis_id.value()));
 }
 
 static SgSymbol *
@@ -1091,13 +808,6 @@ constructOrdinarySymbolTableEntry(const SerializedSymbolTableEntry &record,
   const VariantT expected_variant = record.symbol_kind;
   SgNode *basis = nodeById(nodes, record.basis_id.value());
   SgSymbol *symbol = existingOrdinarySymbolTableEntry(record, basis);
-  if (auto *namelist = isSgNamelistSymbol(symbol)) {
-    SgNameGroupPtrList groups;
-    for (auto id : record.namelist_declarations)
-      groups.push_back(nodeByIdAs<SgNameGroup>(nodes, id));
-    if (namelist->get_declarations() != groups)
-      throw std::runtime_error("AST JSON NAMELIST declaration family changed");
-  }
   std::unique_ptr<SgSymbol> owned_symbol;
   if (symbol == nullptr) {
     auto construct = record.construct;
@@ -1129,20 +839,6 @@ deferredSymbolDependenciesReady(const SerializedSymbolTableEntry &record,
     if (basis_id == 0)
       throw std::runtime_error(
           "AST JSON pending ordinary symbol has no declaration basis");
-    if (record.symbol_kind == V_SgNamelistSymbol) {
-      for (auto id : record.namelist_declarations) {
-        const auto found = nodes.find(id);
-        if (found == nodes.end())
-          return false;
-        auto *group = isSgNameGroup(found->second);
-        if (group == nullptr)
-          throw std::runtime_error(
-              "AST JSON NAMELIST symbol has a non-group declaration");
-        auto *owner = isSgNamelistStatement(group->get_parent());
-        if (owner == nullptr || owner->get_parent() == nullptr)
-          return false;
-      }
-    }
     return nodes.count(basis_id) != 0;
   }
   bool ready = true;
@@ -1166,11 +862,6 @@ deferredSymbolDependenciesReady(const SerializedSymbolTableEntry &record,
     scope = declaration->get_scope();
   else if (record.visibility->target_kind == V_SgLabelSymbol)
     scope = labelSymbolScopeForBasis(basis->second);
-  else if (auto *group = isSgNameGroup(basis->second)) {
-    auto *owner = isSgNamelistStatement(group->get_parent());
-    if (owner != nullptr && owner->get_parent() != nullptr)
-      scope = owner->get_scope();
-  }
   if (!ready || scope == nullptr)
     return false;
   ROSE_ASSERT(scope->get_symbol_table() != nullptr);
@@ -1204,17 +895,11 @@ bool constructPendingSerializedSymbols(
             existingOrdinarySymbolTableEntry(entry, target->get_symbol_basis());
         if (symbol != nullptr) {
           auto *alias = isSgAliasSymbol(symbol);
-          auto *rename = isSgRenameSymbol(symbol);
-          const bool matches =
-              alias != nullptr
-                  ? alias->get_alias() == target &&
-                        alias->get_isRenamed() == fields.is_renamed &&
-                        alias->get_new_name() == fields.new_name &&
-                        alias->get_causal_nodes() == causes
-                  : rename != nullptr &&
-                        rename->get_original_symbol() == target &&
-                        rename->get_new_name() == fields.new_name &&
-                        rename->get_causal_nodes() == causes;
+          const bool matches = alias != nullptr &&
+                               alias->get_alias() == target &&
+                               alias->get_isRenamed() == fields.is_renamed &&
+                               alias->get_new_name() == fields.new_name &&
+                               alias->get_causal_nodes() == causes;
           if (!matches)
             throw std::runtime_error("AST JSON visibility symbol differs from "
                                      "its existing exact binding");
@@ -1264,8 +949,7 @@ symbolTableEntriesFromRecord(const NodeRecord &record) {
   for (const auto &entry : decoded)
     preferences.emplace_back(nullptr, entry.entry_name, entry.symbol_kind,
                              entry.lookup_preferred);
-  validateSymbolTablePreferenceGroups(
-      preferences, record.properties.requiredBool("case_insensitive"));
+  validateSymbolTablePreferenceGroups(preferences);
   return decoded;
 }
 
@@ -1290,7 +974,6 @@ void restoreSerializedSymbolTables(
   auto &deferred_entries = state.pending;
   auto &expected_preferences = state.preferences;
   state.preferences_finalized = false;
-  std::unordered_set<SgScopeStatement *> restored_scopes;
   struct ScopeSymbols {
     SgSymbolTable *table;
     std::vector<SerializedSymbolTableEntry> entries;
@@ -1311,15 +994,9 @@ void restoreSerializedSymbolTables(
       throw std::runtime_error("AST JSON symbol table owner is not a scope: " +
                                record.kind);
     }
-    restored_scopes.insert(scope);
 
     SgSymbolTable *table = scope->get_symbol_table();
     ROSE_ASSERT(table != nullptr && table->get_parent() == scope);
-    if (scope->isCaseInsensitive() !=
-        record.properties.requiredBool("case_insensitive")) {
-      throw std::runtime_error(
-          "AST JSON scope case sensitivity differs from construction");
-    }
     auto decoded_entries = records.at(record.id);
     for (std::size_t index = 0; index < decoded_entries.size(); ++index) {
       auto &decoded = decoded_entries[index];
@@ -1352,7 +1029,6 @@ void restoreSerializedSymbolTables(
       if (basis == nodes.end()) {
         const NodeRecord &basis_record = ast.node(*decoded.basis_id);
         if (basis_record.kind != "SgInitializedName" &&
-            basis_record.kind != "SgNameGroup" &&
             basis_record.kind != "SgEnumDeclaration" &&
             basis_record.kind != "SgNamespaceAliasDeclarationStatement" &&
             basis_record.kind != "SgTypedefDeclaration" &&
@@ -1367,8 +1043,6 @@ void restoreSerializedSymbolTables(
         }
         continue;
       }
-      if (decoded.symbol_kind == V_SgNamelistSymbol)
-        continue;
       decoded.construct = decoded.prepare(nodes);
       existingOrdinarySymbolTableEntry(decoded, basis->second);
     }
@@ -1447,69 +1121,6 @@ void restoreSerializedSymbolTables(
       expected_preferences.push_back(
           {table, entry_name, symbol, lookup_preferred});
     }
-  }
-
-  struct AnonymousFortranProgramUnitSymbol {
-    SgScopeStatement *scope = nullptr;
-    SgName internal_key;
-    SgFunctionSymbol *symbol = nullptr;
-  };
-  std::unordered_map<SgFunctionDeclaration *, AnonymousFortranProgramUnitSymbol>
-      anonymous_fortran_program_unit_symbols;
-  for (const auto &entry : nodes) {
-    SgFunctionDeclaration *declaration = isSgFunctionDeclaration(entry.second);
-    if (declaration == nullptr ||
-        !SageInterface::isFortranProgramUnitWithoutSourceName(declaration)) {
-      continue;
-    }
-    SgScopeStatement *scope = declaration->get_scope();
-    if (scope == nullptr || scope->get_symbol_table() == nullptr) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran program unit has no symbol scope");
-    }
-    if (restored_scopes.count(scope) == 0)
-      continue;
-    SgFunctionDeclaration *basis =
-        isSgFunctionDeclaration(declaration->get_firstNondefiningDeclaration());
-    if (basis == nullptr) {
-      basis = declaration;
-    }
-    const SgName internalKey =
-        SageInterface::getFortranProgramUnitSymbolTableKey(declaration);
-    auto reconstructed = anonymous_fortran_program_unit_symbols.find(basis);
-    if (reconstructed != anonymous_fortran_program_unit_symbols.end()) {
-      const AnonymousFortranProgramUnitSymbol &record = reconstructed->second;
-      if (record.scope != scope || record.internal_key != internalKey ||
-          record.symbol == nullptr ||
-          record.symbol->get_declaration() != basis ||
-          scope->get_symbol_table()->find_function(internalKey) !=
-              record.symbol ||
-          scope->find_symbol_from_declaration(basis) != record.symbol) {
-        throw std::runtime_error(
-            "AST JSON anonymous Fortran program-unit declaration chain does "
-            "not resolve to one exact reconstructed symbol");
-      }
-      continue;
-    }
-    if (scope->get_symbol_table()->find_function(internalKey) != nullptr ||
-        scope->find_symbol_from_declaration(basis) != nullptr) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran program-unit internal symbol already "
-          "exists before reconstruction");
-    }
-    auto owned_symbol = std::make_unique<SgFunctionSymbol>(basis);
-    SgFunctionSymbol *symbol = owned_symbol.get();
-    scope->get_symbol_table()->insert(internalKey, symbol);
-    owned_symbol.release();
-    if (scope->get_symbol_table()->find_function(internalKey) != symbol ||
-        scope->find_symbol_from_declaration(basis) != symbol ||
-        symbol->get_declaration() != basis) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran program-unit symbol was not published "
-          "with its exact declaration-chain identity");
-    }
-    anonymous_fortran_program_unit_symbols.emplace(
-        basis, AnonymousFortranProgramUnitSymbol{scope, internalKey, symbol});
   }
 
   constructPendingSerializedSymbols(state, nodes, construction == nullptr);

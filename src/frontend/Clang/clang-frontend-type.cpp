@@ -7068,8 +7068,7 @@ static bool templateArgumentNeedsExplicitAddressOf(SgType *param_type,
     return false;
   }
 
-  if (isSgArrayType(expr_type) != nullptr ||
-      isSgTypeString(expr_type) != nullptr) {
+  if (isSgArrayType(expr_type) != nullptr) {
     return false;
   }
 

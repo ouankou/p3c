@@ -108,7 +108,7 @@ int main(int argc, char *argv[]) {
             "Help-----------------------------------"
          << endl;
     cout << "This is a program transformation tool to inline function calls in "
-            "your C/C++ or Fortran code."
+            "your C/C++ code."
          << endl;
     cout << "Usage: " << argvList[0] << " -c [options] " << "input.c" << endl;
     cout << endl;

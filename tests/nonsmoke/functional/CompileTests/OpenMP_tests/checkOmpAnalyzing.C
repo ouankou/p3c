@@ -239,8 +239,6 @@ int main(int argc, char *argv[]) {
   bool ok = false;
   if (check_kind == "schedule-default-for") {
     ok = checkScheduleDefaults(project, V_SgOmpForStatement);
-  } else if (check_kind == "schedule-default-do") {
-    ok = checkScheduleDefaults(project, V_SgOmpDoStatement);
   } else if (check_kind == "schedule-dynamic-for") {
     ok = checkDynamicChunkDefault(project, V_SgOmpForStatement);
   } else if (check_kind == "target-implicit-map") {

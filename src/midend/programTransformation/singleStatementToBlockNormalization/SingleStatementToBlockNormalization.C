@@ -107,7 +107,6 @@ protected:
 
   BLOCKIFY_ONE_BODY(SgWhileStmt, get_body)
   BLOCKIFY_ONE_BODY(SgDoWhileStmt, get_body)
-  BLOCKIFY_ONE_BODY(SgForAllStatement, get_body)
   BLOCKIFY_ONE_BODY(SgForStatement, get_loop_body)
   BLOCKIFY_ONE_BODY(SgRangeBasedForStatement, get_loop_body)
   BLOCKIFY_ONE_BODY(SgSwitchStatement, get_body)

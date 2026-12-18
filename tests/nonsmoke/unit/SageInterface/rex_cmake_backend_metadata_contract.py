@@ -29,13 +29,12 @@ with tempfile.TemporaryDirectory(prefix="rex-cmake-metadata-") as temp:
     alias.symlink_to(compiler)
     common = f'''
 cmake_minimum_required(VERSION 3.15)
-foreach(language C CXX Fortran)
+foreach(language C CXX)
   set(CMAKE_${{language}}_COMPILER [=[{compiler}]=])
   set(CMAKE_${{language}}_COMPILER_LOADED TRUE)
   set(CMAKE_${{language}}_COMPILER_ID Clang)
   set(CMAKE_${{language}}_COMPILER_VERSION 23.1.7)
 endforeach()
-set(ENABLE-FORTRAN ON)
 foreach(field ROSE_TOP_BINARY_DIR ROSE_TOP_SRC_DIR
     ROSE_LLVM_OPENMP_RUNTIME_LIBRARY ROSE_CLANG_CUDA_RUNTIME_INCLUDE_DIR
     LLVM_OPENMP_INCLUDE_PATH)
@@ -44,10 +43,9 @@ endforeach()
 '''
     common += r'''
 set(CMAKE_CXX_COMPILER_ARG1 [=[--target=x86_64-linux-gnu "-DREX_TEXT=two words" "-DREX_ESCAPE=quote\" and \\ slash"]=])
-set(CMAKE_Fortran_COMPILER_ARG1 "-ffree-form")
 '''
     verify = '''
-foreach(language C CXX FORTRAN)
+foreach(language C CXX)
   if(NOT BACKEND_${language}_COMPILER_MAJOR_VERSION_NUMBER STREQUAL "23" OR
      NOT BACKEND_${language}_COMPILER_MINOR_VERSION_NUMBER STREQUAL "1" OR
      NOT BACKEND_${language}_COMPILER_NAME_WITHOUT_PATH STREQUAL "clang-23")
@@ -61,24 +59,8 @@ endif()
     verify += r'''
 set(expected "${CMAKE_CXX_COMPILER};--target=x86_64-linux-gnu;-DREX_TEXT=two words;-DREX_ESCAPE=quote\" and \\ slash")
 if(NOT BACKEND_CXX_COMPILER_COMMAND STREQUAL expected OR
-   NOT BACKEND_C_COMPILER_COMMAND STREQUAL CMAKE_C_COMPILER OR
-   NOT BACKEND_FORTRAN_COMPILER_COMMAND STREQUAL "${CMAKE_Fortran_COMPILER};-ffree-form")
+   NOT BACKEND_C_COMPILER_COMMAND STREQUAL CMAKE_C_COMPILER)
   message(FATAL_ERROR "Compiler command lost configured arguments")
-endif()
-set(CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES "/shared;/cxx runtime")
-set(CMAKE_Fortran_IMPLICIT_LINK_DIRECTORIES "/shared;/fortran runtime")
-set(CMAKE_CXX_IMPLICIT_LINK_FRAMEWORK_DIRECTORIES "/shared frameworks;/cxx frameworks")
-set(CMAKE_Fortran_IMPLICIT_LINK_FRAMEWORK_DIRECTORIES "/shared frameworks")
-set(CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "c;stdc++;m;/runtime with spaces/libquoted\".a;-pthread;stdc++")
-set(CMAKE_Fortran_IMPLICIT_LINK_LIBRARIES "flang_rt.runtime;m;c")
-rex_backend_runtime_options(CXX Fortran runtime_options)
-set(expected "-L/cxx runtime;-F/cxx frameworks;-lstdc++;/runtime with spaces/libquoted\".a;-pthread;-lstdc++")
-if(NOT runtime_options STREQUAL expected)
-  message(FATAL_ERROR "Wrong runtime arguments: '${runtime_options}'")
-endif()
-rex_backend_runtime_options(CXX CXX runtime_options)
-if(NOT "${runtime_options}" STREQUAL "")
-  message(FATAL_ERROR "A driver must not add its own implicit runtimes twice")
 endif()
 '''
     cases = [
@@ -88,7 +70,7 @@ endif()
          "must identify the configured"),
         ("missing_identity", 'unset(CMAKE_CXX_COMPILER_ID)', "enabled, identified"),
         ("missing_version", 'unset(CMAKE_CXX_COMPILER_VERSION)', "complete numeric"),
-        ("malformed_version", 'set(CMAKE_Fortran_COMPILER_VERSION "banner 23.1.7")',
+        ("malformed_version", 'set(CMAKE_C_COMPILER_VERSION "banner 23.1.7")',
          "complete numeric"),
     ]
     for name, override, error in cases:
@@ -114,7 +96,6 @@ int main(int argc, char **argv) {
   return argc != 3 ||
     strcmp(BACKEND_C_COMPILER_NAME_WITH_PATH, argv[1]) ||
     strcmp(BACKEND_CXX_COMPILER_NAME_WITH_PATH, argv[1]) ||
-    strcmp(BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH, argv[1]) ||
     strcmp(ROSE_COMPILE_TREE_PATH, argv[2]) ||
     strcmp(ROSE_SOURCE_TREE_PATH, argv[2]) ||
     strcmp(ROSE_LLVM_OPENMP_RUNTIME_LIBRARY, argv[2]) ||

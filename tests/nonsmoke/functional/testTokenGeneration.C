@@ -29,15 +29,8 @@ main( int argc, char * argv[] )
                printf ("Number of tokens in file %s = %zu \n",sourceFile->get_sourceFileNameWithPath().c_str(),numberOfTokens);
                if (numberOfTokens == 0)
                   {
-                 // We output an error, but since this test is only presently valid for fortran files it is not serious.
-                    if (sourceFile->get_Fortran_only() == true)
-                       {
-                         printf ("Warning: numberOfTokens in file equal zero (could be an error). \n");
-                       }
-                      else
-                       {
-                         printf ("Warning: token evaluation only valid for Fortran files at present. \n");
-                       }
+                 printf("Warning: numberOfTokens in file equal zero (could be "
+                        "an error). \n");
                   }
              }
             else

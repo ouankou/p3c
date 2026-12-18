@@ -65,31 +65,25 @@ void Outliner::appendIndividualFunctionCallArgs(
     SgVarRefExp *v_ref =
         SageBuilder::buildVarRefExp(const_cast<SgVariableSymbol *>(*i));
     ROSE_ASSERT(v_ref);
-    // Liao, 12/14/2007  Pass by reference is default behavior for Fortran
-    if (SageInterface::is_Fortran_language())
-      e_list->append_expression(v_ref);
-    else // C/C++ call convention
+    // Construct actual function argument. //TODO: consider array types, they
+    // can only be passed by reference, no further addressing/de-referencing
+    // is needed
+    SgExpression *i_arg = NULL;
+    if (Outliner::enable_classic &&
+        using_orig_type) // TODO expand to the default case also: using local
+                         // declaration for transfer parameters
+                         //      if (using_orig_type ) // using a
+    { // classic translation, read only variable, pass by value directly
+      i_arg = v_ref;
+    } else // conservatively always use &a for the default case (no wrapper,
+           // none classic)
     {
-      // Construct actual function argument. //TODO: consider array types, they
-      // can only be passed by reference, no further addressing/de-referencing
-      // is needed
-      SgExpression *i_arg = NULL;
-      if (Outliner::enable_classic &&
-          using_orig_type) // TODO expand to the default case also: using local
-                           // declaration for transfer parameters
-                           //      if (using_orig_type ) // using a
-      { // classic translation, read only variable, pass by value directly
-        i_arg = v_ref;
-      } else // conservatively always use &a for the default case (no wrapper,
-             // none classic)
-      {
-        i_arg = SageBuilder::buildAddressOfOp(
-            v_ref, SageBuilder::buildAddressOfResultType(v_ref->get_type()),
-            SgAddressOfOp::e_address_operand_object);
-      }
-      ROSE_ASSERT(i_arg);
-      e_list->append_expression(i_arg);
-    } // end if
+      i_arg = SageBuilder::buildAddressOfOp(
+          v_ref, SageBuilder::buildAddressOfResultType(v_ref->get_type()),
+          SgAddressOfOp::e_address_operand_object);
+    }
+    ROSE_ASSERT(i_arg);
+    e_list->append_expression(i_arg);
   } // end for
 }
 
@@ -412,23 +406,21 @@ SgStatement *Outliner::generateCall(
     ROSE_ABORT();
   }
 
-  if (!SageInterface::is_Fortran_language()) {
-    const SgDeclarationStatementPtrList &declarations =
-        glob_scope->get_declarations();
-    if (declaration_scope != glob_scope ||
-        source_call_declaration->get_parent() != glob_scope ||
-        std::count(declarations.begin(), declarations.end(),
-                   source_call_declaration) != 1 ||
-        source_call_declaration->get_file_info() == NULL ||
-        !source_call_declaration->get_file_info()->isOutputInCodeGeneration()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[source-call-declaration]: "
-              "declaration=%p name=%s is not one exact source-global "
-              "declaration\n",
-              static_cast<void *>(source_call_declaration),
-              source_call_declaration->get_name().str());
-      ROSE_ABORT();
-    }
+  const SgDeclarationStatementPtrList &declarations =
+      glob_scope->get_declarations();
+  if (declaration_scope != glob_scope ||
+      source_call_declaration->get_parent() != glob_scope ||
+      std::count(declarations.begin(), declarations.end(),
+                 source_call_declaration) != 1 ||
+      source_call_declaration->get_file_info() == NULL ||
+      !source_call_declaration->get_file_info()->isOutputInCodeGeneration()) {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[source-call-declaration]: "
+            "declaration=%p name=%s is not one exact source-global "
+            "declaration\n",
+            static_cast<void *>(source_call_declaration),
+            source_call_declaration->get_name().str());
+    ROSE_ABORT();
   }
 
   SgExpression *func_ref = NULL;
@@ -466,14 +458,7 @@ SgStatement *Outliner::generateCall(
               source_call_declaration->get_name().str());
       ROSE_ABORT();
     }
-    func_ref = SageInterface::is_Fortran_language()
-                   ? static_cast<SgExpression *>(
-                         SageBuilder::buildFortranFunctionRefExp(
-                             func_symbol, func_symbol,
-                             SgFunctionRefExp::
-                                 e_fortran_source_visible_binding_exact_typed))
-                   : static_cast<SgExpression *>(
-                         SageBuilder::buildFunctionRefExp(func_symbol));
+    func_ref = SageBuilder::buildFunctionRefExp(func_symbol);
   }
   ROSE_ASSERT(func_ref != NULL);
 

@@ -1,6 +1,5 @@
 // tps (01/14/2010) : Switching from rose.h to sage3.
 #include "omp_lowering.h"
-#include "FortranSourceContext.h"
 
 #include "Outliner.hh"
 
@@ -34,27 +33,6 @@ using namespace SageInterface;
 using namespace SageBuilder;
 using namespace OmpSupport;
 
-void OmpSupport::prepareSourceForOpenMPTransformation(SgNode *node) {
-  auto *statement = isSgStatement(node);
-  // Each transformation retains its own typed-input diagnostics. A missing
-  // statement has no written Fortran surface for this preparation step.
-  if (statement == nullptr)
-    return;
-  auto *file = getEnclosingSourceFile(statement);
-  if (file == nullptr ||
-      !(file->get_Fortran_only() || file->get_F77_only() ||
-        file->get_F90_only() || file->get_F95_only() || file->get_F2003_only()))
-    return;
-  std::vector<const SgStatement *> bodies;
-  if (auto *directive = isSgOmpBodyStatement(statement)) {
-    if (directive->get_body() != nullptr)
-      bodies.push_back(directive->get_body());
-  }
-  Rose::FortranSource::prepareEdit(
-      file, Rose::FortranSource::EditReason::directive_lowering, {statement},
-      bodies);
-}
-
 std::string OmpSupport::getKmpcRuntimeFunctionName(const std::string &abiName) {
   static const std::string prefix = "__kmpc_";
   if (abiName.rfind(prefix, 0) != 0 || abiName.size() == prefix.size()) {
@@ -62,47 +40,8 @@ std::string OmpSupport::getKmpcRuntimeFunctionName(const std::string &abiName) {
               << "' is not one exact LLVM OpenMP runtime name\n";
     ROSE_ABORT();
   }
-  if (!SageInterface::is_Fortran_language())
-    return abiName;
-
-  // A standard Fortran identifier must begin with a letter. The adapter owns
-  // the ABI transition and exports this exact compiler-mangled source name.
-  return "rex_" + abiName.substr(2);
+  return abiName;
 }
-
-SgFunctionRefExp *OmpSupport::buildFortranOutlinedFunctionRef(
-    SgFunctionDeclaration *declaration) {
-  ROSE_ASSERT(declaration != NULL);
-  SgFunctionDeclaration *canonical =
-      isSgFunctionDeclaration(declaration->get_firstNondefiningDeclaration());
-  SgScopeStatement *scope = canonical != NULL ? canonical->get_scope() : NULL;
-  SgSymbolTable *table = scope != NULL ? scope->get_symbol_table() : NULL;
-  SgFunctionSymbol *symbol =
-      scope != NULL && canonical != NULL
-          ? isSgFunctionSymbol(scope->find_symbol_from_declaration(canonical))
-          : NULL;
-  if (canonical == NULL || scope == NULL || table == NULL || symbol == NULL ||
-      symbol->get_declaration() != canonical || symbol->get_parent() != table ||
-      !table->exists(symbol)) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-outlined-reference]: "
-            "outlined declaration=%p canonical=%p scope=%p table=%p "
-            "symbol=%p has no exact semantic publication\n",
-            static_cast<void *>(declaration), static_cast<void *>(canonical),
-            static_cast<void *>(scope), static_cast<void *>(table),
-            static_cast<void *>(symbol));
-    ROSE_ABORT();
-  }
-  return SageBuilder::buildFortranFunctionRefExp(
-      symbol, symbol,
-      SgFunctionRefExp::e_fortran_source_visible_binding_semantic_publication);
-}
-
-static void insert_fortran_statement_in_specification_part(SgStatement *stmt,
-                                                           SgBasicBlock *body);
-static void
-insert_fortran_declaration_into_procedure(SgVariableDeclaration *decl,
-                                          SgScopeStatement *scope);
 
 namespace {
 std::map<const SgOmpClauseBodyStatement *, std::set<const SgInitializedName *>>
@@ -363,38 +302,6 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
   }
 }
 
-SgTypeInt *buildKmpcInt32Type() {
-  static_assert(sizeof(std::int32_t) == 4,
-                "LLVM OpenMP runtime requires a 32-bit kmp_int32");
-  return SageBuilder::buildIntType(SageBuilder::buildIntVal(4));
-}
-
-SgTypeInt *buildKmpcInt64Type() {
-  static_assert(sizeof(std::int64_t) == 8,
-                "LLVM OpenMP runtime requires a 64-bit kmp_int64");
-  return SageBuilder::buildIntType(SageBuilder::buildIntVal(8));
-}
-
-void markStatementSubtreeForOutput(SgNode *root) {
-  if (root == nullptr)
-    return;
-
-  Rose_STL_Container<SgNode *> statements =
-      NodeQuery::querySubTree(root, V_SgStatement);
-  for (SgNode *node : statements) {
-    SgLocatedNode *located = isSgLocatedNode(node);
-    if (located == nullptr)
-      continue;
-
-    if (Sg_File_Info *info = located->get_file_info())
-      info->setOutputInCodeGeneration();
-    if (Sg_File_Info *start = located->get_startOfConstruct())
-      start->setOutputInCodeGeneration();
-    if (Sg_File_Info *end = located->get_endOfConstruct())
-      end->setOutputInCodeGeneration();
-  }
-}
-
 SgVarRefExp *extractVarRefFromExpression(SgExpression *expr) {
   if (expr == nullptr) {
     return nullptr;
@@ -528,75 +435,6 @@ bool isSharedByDefaultInOrphanedConstruct(const SgInitializedName *init_var) {
   return false;
 }
 
-bool isOmpLibUseStatement(const SgStatement *stmt) {
-  const SgUseStatement *use_stmt = isSgUseStatement(stmt);
-  if (use_stmt == nullptr) {
-    return false;
-  }
-
-  std::string module_name = use_stmt->get_name().getString();
-  std::transform(module_name.begin(), module_name.end(), module_name.begin(),
-                 [](unsigned char c) { return std::tolower(c); });
-  return module_name == "omp_lib";
-}
-
-bool isOmpLibIncludeStatement(const SgStatement *stmt) {
-  const SgFortranIncludeLine *include_stmt = isSgFortranIncludeLine(stmt);
-  if (include_stmt == nullptr) {
-    return false;
-  }
-
-  const std::filesystem::path include_path(include_stmt->get_filename());
-  return include_path.filename() == "omp_lib.h";
-}
-
-SgBasicBlock *getEnclosingFortranProcedureBody(SgScopeStatement *scope) {
-  ROSE_ASSERT(scope != nullptr);
-  SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-  ROSE_ASSERT(func_def != nullptr);
-  SgBasicBlock *body = func_def->get_body();
-  ROSE_ASSERT(body != nullptr);
-  return body;
-}
-
-const Sg_File_Info *getStatementStartInfo(const SgStatement *stmt) {
-  ROSE_ASSERT(stmt != nullptr);
-  if (const SgLocatedNode *located = isSgLocatedNode(stmt)) {
-    if (const Sg_File_Info *info = located->get_startOfConstruct()) {
-      return info;
-    }
-  }
-  return stmt->get_file_info();
-}
-
-const Sg_File_Info *getStatementEndInfo(const SgStatement *stmt) {
-  ROSE_ASSERT(stmt != nullptr);
-  if (const SgLocatedNode *located = isSgLocatedNode(stmt)) {
-    if (const Sg_File_Info *info = located->get_endOfConstruct()) {
-      return info;
-    }
-  }
-  return stmt->get_file_info();
-}
-
-bool sourcePositionLess(const Sg_File_Info *lhs, const Sg_File_Info *rhs) {
-  ROSE_ASSERT(lhs != nullptr);
-  ROSE_ASSERT(rhs != nullptr);
-  if (lhs->get_line() != rhs->get_line()) {
-    return lhs->get_line() < rhs->get_line();
-  }
-  return lhs->get_col() < rhs->get_col();
-}
-
-bool sourcePositionAfter(const Sg_File_Info *lhs, const Sg_File_Info *rhs) {
-  ROSE_ASSERT(lhs != nullptr);
-  ROSE_ASSERT(rhs != nullptr);
-  if (lhs->get_line() != rhs->get_line()) {
-    return lhs->get_line() > rhs->get_line();
-  }
-  return lhs->get_col() > rhs->get_col();
-}
-
 struct ExactLoweringRootOrder {
   size_t tree_index;
   std::vector<size_t> structural_path;
@@ -680,210 +518,6 @@ void sortOpenMpRootsForLowering(Rose_STL_Container<SgNode *> &omp_nodes,
       ROSE_ABORT();
     }
   }
-}
-
-SgStatement *findNextOriginalStatementInScope(SgStatement *target) {
-  ROSE_ASSERT(target != nullptr);
-  SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != nullptr);
-
-  bool saw_target = false;
-  const SgStatementPtrList &stmts = scope->getStatementList();
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgStatement *stmt = *it;
-    if (stmt == nullptr) {
-      continue;
-    }
-    if (!saw_target) {
-      if (stmt == target) {
-        saw_target = true;
-      }
-      continue;
-    }
-
-    const Sg_File_Info *stmt_start = getStatementStartInfo(stmt);
-    if (stmt_start == nullptr || stmt_start->isTransformation()) {
-      continue;
-    }
-    return stmt;
-  }
-
-  const Sg_File_Info *target_end = getStatementEndInfo(target);
-  ROSE_ASSERT(target_end != nullptr);
-
-  SgStatement *next_stmt = nullptr;
-  const Sg_File_Info *next_info = nullptr;
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgStatement *stmt = *it;
-    if (stmt == nullptr || stmt == target) {
-      continue;
-    }
-
-    const Sg_File_Info *stmt_start = getStatementStartInfo(stmt);
-    if (stmt_start == nullptr || stmt_start->isTransformation()) {
-      continue;
-    }
-    if (stmt_start->get_filenameString() != target_end->get_filenameString()) {
-      continue;
-    }
-    if (!sourcePositionAfter(stmt_start, target_end)) {
-      continue;
-    }
-
-    if (next_info == nullptr || sourcePositionLess(stmt_start, next_info)) {
-      next_stmt = stmt;
-      next_info = stmt_start;
-    }
-  }
-
-  return next_stmt;
-}
-
-void ensureFortranOmpAllocatorInterfaces(SgScopeStatement *scope) {
-  SgBasicBlock *body = getEnclosingFortranProcedureBody(scope);
-  const SgStatementPtrList &stmts = body->get_statements();
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgStatement *stmt = *it;
-    if (stmt == nullptr) {
-      continue;
-    }
-    if (isOmpLibUseStatement(stmt) || isOmpLibIncludeStatement(stmt)) {
-      return;
-    }
-  }
-
-  SgFortranIncludeLine *include_stmt = buildFortranIncludeLine("omp_lib.h");
-  insert_fortran_statement_in_specification_part(include_stmt, body);
-}
-
-std::string
-ompAllocatorModifierName(SgOmpClause::omp_allocator_modifier_enum modifier) {
-  switch (modifier) {
-  case SgOmpClause::e_omp_allocator_default_mem_alloc:
-    return "omp_default_mem_alloc";
-  case SgOmpClause::e_omp_allocator_large_cap_mem_alloc:
-    return "omp_large_cap_mem_alloc";
-  case SgOmpClause::e_omp_allocator_const_mem_alloc:
-    return "omp_const_mem_alloc";
-  case SgOmpClause::e_omp_allocator_high_bw_mem_alloc:
-    return "omp_high_bw_mem_alloc";
-  case SgOmpClause::e_omp_allocator_low_lat_mem_alloc:
-    return "omp_low_lat_mem_alloc";
-  case SgOmpClause::e_omp_allocator_cgroup_mem_alloc:
-    return "omp_cgroup_mem_alloc";
-  case SgOmpClause::e_omp_allocator_pteam_mem_alloc:
-    return "omp_pteam_mem_alloc";
-  case SgOmpClause::e_omp_allocator_thread_mem_alloc:
-    return "omp_thread_mem_alloc";
-  default:
-    return "";
-  }
-}
-
-SgExpression *
-buildAllocatorArgumentExpression(const SgOmpAllocatorClause *clause,
-                                 SgScopeStatement *scope) {
-  ROSE_ASSERT(clause != nullptr);
-  ROSE_ASSERT(scope != nullptr);
-
-  const SgOmpClause::omp_allocator_modifier_enum modifier =
-      clause->get_modifier();
-  if (modifier == SgOmpClause::e_omp_allocator_user_defined_modifier) {
-    SgExpression *user_defined = clause->get_user_defined_modifier();
-    ROSE_ASSERT(user_defined != nullptr);
-    return copyExpression(user_defined);
-  }
-
-  const std::string allocator_name = ompAllocatorModifierName(modifier);
-  if (!allocator_name.empty()) {
-    return buildVarRefExp(allocator_name, scope);
-  }
-
-  MLOG_ERROR_CXX("ompLowering")
-      << "Unsupported allocator modifier in OpenMP allocate lowering: "
-      << static_cast<int>(modifier);
-  ROSE_ABORT();
-}
-
-SgOmpAllocatorClause *
-getAllocatorClauseOrAbort(SgOmpAllocateStatement *target) {
-  ROSE_ASSERT(target != nullptr);
-
-  SgOmpAllocatorClause *allocator_clause = nullptr;
-  const SgOmpClausePtrList &clauses = target->get_clauses();
-  for (SgOmpClausePtrList::const_iterator it = clauses.begin();
-       it != clauses.end(); ++it) {
-    SgOmpClause *clause = *it;
-    if (clause == nullptr) {
-      continue;
-    }
-    if (SgOmpAllocatorClause *current = isSgOmpAllocatorClause(clause)) {
-      if (allocator_clause != nullptr) {
-        MLOG_ERROR_CXX("ompLowering")
-            << "OpenMP allocate lowering expects at most one allocator clause";
-        ROSE_ABORT();
-      }
-      allocator_clause = current;
-      continue;
-    }
-
-    MLOG_ERROR_CXX("ompLowering")
-        << "Unsupported clause on OpenMP allocate statement in lowering: "
-        << clause->sage_class_name();
-    ROSE_ABORT();
-  }
-
-  if (allocator_clause == nullptr) {
-    MLOG_ERROR_CXX("ompLowering")
-        << "OpenMP allocate lowering requires an explicit allocator clause";
-    ROSE_ABORT();
-  }
-
-  return allocator_clause;
-}
-
-std::set<SgInitializedName *>
-collectReferencedBaseObjects(const SgExpressionPtrList &expressions) {
-  std::set<SgInitializedName *> result;
-  for (SgExpressionPtrList::const_iterator it = expressions.begin();
-       it != expressions.end(); ++it) {
-    SgExpression *expr = *it;
-    if (expr == nullptr) {
-      continue;
-    }
-    SgInitializedName *name = SageInterface::convertRefToInitializedName(expr);
-    if (name == nullptr) {
-      MLOG_ERROR_CXX("ompLowering")
-          << "Unable to resolve allocate object from expression " << expr
-          << " type=" << expr->class_name();
-      ROSE_ABORT();
-    }
-    result.insert(name);
-  }
-  return result;
-}
-
-std::set<SgInitializedName *>
-collectAllocateStatementBaseObjects(const SgAllocateStatement *stmt) {
-  ROSE_ASSERT(stmt != nullptr);
-  SgExprListExp *expr_list = stmt->get_expr_list();
-  ROSE_ASSERT(expr_list != nullptr);
-
-  SgExpressionPtrList allocate_objects;
-  const SgExpressionPtrList &exprs = expr_list->get_expressions();
-  for (SgExpressionPtrList::const_iterator it = exprs.begin();
-       it != exprs.end(); ++it) {
-    SgExpression *expr = *it;
-    if (expr == nullptr || isSgTypeExpression(expr) != nullptr) {
-      continue;
-    }
-    allocate_objects.push_back(expr);
-  }
-
-  return collectReferencedBaseObjects(allocate_objects);
 }
 
 bool requiresOnlyDynamicAllocators(const SgOmpRequiresStatement *stmt) {
@@ -2122,11 +1756,6 @@ std::string trimMapperCopy(const std::string &value) {
 
 std::string normalizeMapperIdentifierString(const std::string &value) {
   std::string trimmed = trimMapperCopy(value);
-  if (SageInterface::is_Fortran_language()) {
-    std::transform(
-        trimmed.begin(), trimmed.end(), trimmed.begin(),
-        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  }
   return trimmed;
 }
 
@@ -3815,30 +3444,6 @@ static bool isOpenMPPragmaText(const std::string &raw_text) {
   return false;
 }
 
-static bool isOpenMPDirectivePreprocessingInfo(const PreprocessingInfo *info) {
-  if (info == nullptr)
-    return false;
-
-  const std::string text = toLowerCopy(trimCopy(info->getString()));
-  if (text.empty())
-    return false;
-
-  // C/C++ pragma forms.
-  if (text.rfind("#pragma omp", 0) == 0 ||
-      text.rfind("// #pragma omp", 0) == 0 ||
-      text.rfind("/* #pragma omp", 0) == 0) {
-    return true;
-  }
-
-  // Fortran directive sentinel forms (free/fixed form).
-  if (text.rfind("!$omp", 0) == 0 || text.rfind("c$omp", 0) == 0 ||
-      text.rfind("*$omp", 0) == 0) {
-    return true;
-  }
-
-  return false;
-}
-
 static void removeOpenMPPragmaDeclarations(SgNode *root) {
   if (root == nullptr)
     return;
@@ -3914,43 +3519,6 @@ static void removeOpenMPPragmaDeclarations(SgNode *root) {
            to_remove.begin();
        it != to_remove.end(); ++it) {
     SageInterface::removeStatement(*it, true);
-  }
-}
-
-static void removeOpenMPDirectivePreprocessingInfo(SgNode *root) {
-  if (root == nullptr)
-    return;
-
-  std::unordered_set<PreprocessingInfo *> removed_infos;
-  auto filter_attached =
-      [&removed_infos](AttachedPreprocessingInfoType *attached) {
-        if (attached == nullptr)
-          return;
-        for (AttachedPreprocessingInfoType::iterator it = attached->begin();
-             it != attached->end();) {
-          PreprocessingInfo *info = *it;
-          if (isOpenMPDirectivePreprocessingInfo(info)) {
-            removed_infos.insert(info);
-            it = attached->erase(it);
-          } else {
-            ++it;
-          }
-        }
-      };
-
-  if (SgLocatedNode *located_root = isSgLocatedNode(root))
-    filter_attached(located_root->getAttachedPreprocessingInfo());
-
-  Rose_STL_Container<SgNode *> located_nodes =
-      NodeQuery::querySubTree(root, V_SgLocatedNode);
-  for (Rose_STL_Container<SgNode *>::const_iterator it = located_nodes.begin();
-       it != located_nodes.end(); ++it) {
-    if (SgLocatedNode *located = isSgLocatedNode(*it))
-      filter_attached(located->getAttachedPreprocessingInfo());
-  }
-
-  for (PreprocessingInfo *info : removed_infos) {
-    delete info;
   }
 }
 
@@ -5114,12 +4682,6 @@ static void preserve_kmpc_source_context(SgOmpExecStatement *directive) {
 static SgVariableDeclaration *
 get_kmpc_global_tid(const KmpcGlobalTidSourceContext &, SgScopeStatement *,
                     SgStatement **);
-static void ensure_fortran_variable_declaration(SgBasicBlock *, const SgName &,
-                                                SgType *);
-static void insert_fortran_statement_in_specification_part(SgStatement *,
-                                                           SgBasicBlock *);
-static void insert_fortran_declaration_into_procedure(SgVariableDeclaration *,
-                                                      SgScopeStatement *);
 // move the outlined function to a separate file
 
 static SgFunctionDeclaration *move_outlined_function(SgFunctionDeclaration *,
@@ -5143,8 +4705,6 @@ namespace OmpSupport {
 bool enable_accelerator = false; /* default is to not recognize and lowering
                                     OpenMP accelerator directives */
 bool enable_debugging = false;   /* default is not to debug the process */
-
-unsigned int nCounter = 0;
 
 struct GpuReductionBinding {
   SgVariableDeclaration *buffer;
@@ -5506,8 +5066,7 @@ static bool shouldInheritDataSharingAttributeFromParent(
     return false;
   }
 
-  return isSgOmpDoStatement(omp_clause_body_stmt) ||
-         isSgOmpForStatement(omp_clause_body_stmt) ||
+  return isSgOmpForStatement(omp_clause_body_stmt) ||
          isSgOmpForSimdStatement(omp_clause_body_stmt) ||
          isSgOmpSimdStatement(omp_clause_body_stmt) ||
          isSgOmpSingleStatement(omp_clause_body_stmt) ||
@@ -5677,9 +5236,6 @@ omp_construct_enum getDataSharingAttribute(SgSymbol *sym, SgNode *anchor_node) {
   ROSE_ASSERT(var_sym != NULL);
 
   SgInitializedName *iname = isSgInitializedName(var_sym->get_declaration());
-  // TODO: what to do with SgOmpWorkshareStatement ?  it is a
-  // region/SgOmpBodyStatement, but it does not belong to OmpClauseBodyStatement
-
   // obtain the enclosing OpenMP clause body statement: SgOmpForStatement,
   // parallel, sections, single, target, target data, task, etc.
   // TODO: this may not be reliable:  region {stmtlist ;  loop; stmtlist; }
@@ -5759,8 +5315,7 @@ bool isThreadprivate(SgSymbol *sym) {
 
 void insertRTLHeaders(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
-  if (!file->get_Fortran_only() &&
-      (hasOpenMPRuntimeConstructs(file) || hasTargetOffloadConstructs(file))) {
+  if (hasOpenMPRuntimeConstructs(file) || hasTargetOffloadConstructs(file)) {
     SageInterface::insertHeader(file, "rex_kmp.h",
                                 /*isSystemHeader=*/false,
                                 /*asLastHeader=*/true);
@@ -5994,15 +5549,14 @@ int replaceVariablesWithPointerDereference(SgNode *root,
 // source contract before crossing the runtime ABI boundary.
 static SgExpression *buildKmpcInclusiveUpperBound(SgExpression *source_upper,
                                                   bool is_incremental,
-                                                  bool is_inclusive,
-                                                  bool is_fortran) {
+                                                  bool is_inclusive) {
   if (source_upper == nullptr || source_upper->get_type() == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[runtime-loop-upper]: source upper "
             "bound has no exact type\n");
     ROSE_ABORT();
   }
-  if (is_fortran || is_inclusive)
+  if (is_inclusive)
     return copyExpression(source_upper);
 
   SgExpression *upper = copyExpression(source_upper);
@@ -6015,8 +5569,7 @@ static SgExpression *buildKmpcInclusiveUpperBound(SgExpression *source_upper,
 }
 
 static SgExpression *buildKmpcSignedStride(SgExpression *source_stride,
-                                           bool is_incremental,
-                                           bool is_fortran) {
+                                           bool is_incremental) {
   if (source_stride == nullptr || source_stride->get_type() == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[runtime-loop-stride]: source stride "
@@ -6024,7 +5577,7 @@ static SgExpression *buildKmpcSignedStride(SgExpression *source_stride,
     ROSE_ABORT();
   }
   SgExpression *stride = copyExpression(source_stride);
-  if (is_fortran || is_incremental)
+  if (is_incremental)
     return stride;
   return buildMinusOp(stride, source_stride->get_type());
 }
@@ -6033,16 +5586,7 @@ static SgExpression *buildKmpcLoopChunkArgument(SgExpression *chunk,
                                                 SgType *runtime_type,
                                                 SgBasicBlock *scope) {
   ROSE_ASSERT(chunk != nullptr && runtime_type != nullptr && scope != nullptr);
-  if (!SageInterface::is_Fortran_language())
-    return chunk;
-  SgBasicBlock *body = getEnclosingRegionOrFuncDefinition(scope);
-  ROSE_ASSERT(body != nullptr);
-  auto *declaration = buildAndInsertDeclarationForOmp(
-      generateUniqueVariableName(body, "rex_loop_chunk_"), runtime_type,
-      nullptr, scope);
-  appendStatement(buildAssignStatement(buildVarRefExp(declaration), chunk),
-                  scope);
-  return buildVarRefExp(declaration);
+  return chunk;
 }
 
 static SgStatement *
@@ -6094,7 +5638,7 @@ generateTargetReduceOnCPU(SgInitializedName *orig_var,
   return for_scope;
 }
 
-//! check if an omp for/do loop use static schedule or not
+//! check if an omp for loop use static schedule or not
 // Static schedule include: default schedule, or schedule(static[,chunk_size])
 bool useStaticSchedule(SgOmpClauseBodyStatement *omp_loop) {
   ROSE_ASSERT(omp_loop);
@@ -6206,9 +5750,7 @@ static void transOmpLoop_others(
   // The OpenMP syntax requires that the omp for pragma is immediately followed
   // by the for loop.
   SgForStatement *for_loop = isSgForStatement(associated_loop);
-  SgFortranDo *do_loop = isSgFortranDo(associated_loop);
-  SgStatement *loop =
-      for_loop != NULL ? (SgStatement *)for_loop : (SgStatement *)do_loop;
+  SgStatement *loop = for_loop;
   ROSE_ASSERT(loop != nullptr && orig_index != nullptr &&
               orig_stride != nullptr);
   ROSE_ASSERT(runtime_upper_bound != nullptr &&
@@ -6219,10 +5761,7 @@ static void transOmpLoop_others(
   SgStatement *kmpc_global_tid_init = NULL;
   SgVariableDeclaration *kmpc_global_tid_declaration =
       get_kmpc_global_tid(tid_context, bb1, &kmpc_global_tid_init);
-  if (SageInterface::is_Fortran_language())
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration, bb1);
-  else
-    appendStatement(kmpc_global_tid_declaration, bb1);
+  appendStatement(kmpc_global_tid_declaration, bb1);
   if (kmpc_global_tid_init != NULL)
     appendStatement(kmpc_global_tid_init, bb1);
 
@@ -6316,18 +5855,10 @@ static void transOmpLoop_others(
     SgExpression *e_lower = nullptr;
     SgExpression *e_upper = nullptr;
     SgExpression *e_stride = nullptr;
-    if (do_loop != nullptr) {
-      // Fortran arguments are pass-by-reference already.
-      e_last_iter = buildVarRefExp(last_iter_decl);
-      e_lower = buildVarRefExp(lower_decl);
-      e_upper = buildVarRefExp(upper_decl);
-      e_stride = buildVarRefExp(stride_decl);
-    } else {
-      e_last_iter = build_declaration_address(last_iter_decl);
-      e_lower = build_declaration_address(lower_decl);
-      e_upper = build_declaration_address(upper_decl);
-      e_stride = build_declaration_address(stride_decl);
-    }
+    e_last_iter = build_declaration_address(last_iter_decl);
+    e_lower = build_declaration_address(lower_decl);
+    e_upper = build_declaration_address(upper_decl);
+    e_stride = build_declaration_address(stride_decl);
     parameters = buildExprListExp(
         buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
         buildIntVal(schedule_type), e_last_iter, e_lower, e_upper, e_stride,
@@ -6341,61 +5872,23 @@ static void transOmpLoop_others(
       s_kind != SgOmpClause::e_omp_schedule_kind_runtime)
     ROSE_ASSERT(orig_chunk_size != NULL);
 
-  if (SageInterface::is_Fortran_language() && use_dispatch_runtime) {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(bb1);
-    ROSE_ASSERT(func_def != NULL);
-    ensure_fortran_variable_declaration(
-        func_def->get_body(),
-        SgName(getKmpcRuntimeFunctionName(
-            get_kmpc_dispatch_next_name(use_64_runtime))),
-        buildKmpcInt32Type());
-  }
-
   SgExprStatement *func_init_stmt =
       buildFunctionCallStmt(func_init_name, buildVoidType(), parameters, bb1);
   appendStatement(func_init_stmt, bb1);
 
   auto build_dispatch_next_expr = [&]() -> SgExpression * {
-    SgExprListExp *dispatch_parameters = NULL;
-    if (for_loop) {
-      dispatch_parameters = buildExprListExp(
-          buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
-          build_declaration_address(last_iter_decl),
-          build_declaration_address(lower_decl),
-          build_declaration_address(upper_decl),
-          build_declaration_address(stride_decl));
-    } else {
-      dispatch_parameters = buildExprListExp(
-          buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
-          buildVarRefExp(last_iter_decl), buildVarRefExp(lower_decl),
-          buildVarRefExp(upper_decl), buildVarRefExp(stride_decl));
-    }
+    SgExprListExp *dispatch_parameters = buildExprListExp(
+        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
+        build_declaration_address(last_iter_decl),
+        build_declaration_address(lower_decl),
+        build_declaration_address(upper_decl),
+        build_declaration_address(stride_decl));
     return buildFunctionCallExp(
         getKmpcRuntimeFunctionName(get_kmpc_dispatch_next_name(use_64_runtime)),
-        SageInterface::is_Fortran_language()
-            ? static_cast<SgType *>(buildKmpcInt32Type())
-            : static_cast<SgType *>(buildIntType()),
-        dispatch_parameters, bb1);
+        buildIntType(), dispatch_parameters, bb1);
   };
 
   auto build_static_chunk_continue_expr = [&]() -> SgExpression * {
-    if (do_loop != nullptr) {
-      SgExpression *increasing =
-          buildAndOp(buildGreaterThanOp(copyExpression(orig_stride),
-                                        buildIntVal(0), logical_result_type),
-                     buildLessOrEqualOp(buildVarRefExp(lower_decl),
-                                        copyExpression(runtime_upper_bound),
-                                        logical_result_type),
-                     logical_result_type);
-      SgExpression *decreasing =
-          buildAndOp(buildLessThanOp(copyExpression(orig_stride),
-                                     buildIntVal(0), logical_result_type),
-                     buildGreaterOrEqualOp(buildVarRefExp(lower_decl),
-                                           copyExpression(runtime_upper_bound),
-                                           logical_result_type),
-                     logical_result_type);
-      return buildOrOp(increasing, decreasing, logical_result_type);
-    }
     return isIncremental
                ? static_cast<SgExpression *>(buildLessOrEqualOp(
                      buildVarRefExp(lower_decl),
@@ -6406,62 +5899,21 @@ static void transOmpLoop_others(
   };
 
   auto build_upper_clamp_stmt = [&]() -> SgStatement * {
-    SgExpression *if_condition = nullptr;
-    if (do_loop != nullptr) {
-      SgExpression *increasing =
-          buildAndOp(buildGreaterThanOp(copyExpression(orig_stride),
-                                        buildIntVal(0), logical_result_type),
-                     buildGreaterThanOp(buildVarRefExp(upper_decl),
-                                        copyExpression(runtime_upper_bound),
-                                        logical_result_type),
-                     logical_result_type);
-      SgExpression *decreasing =
-          buildAndOp(buildLessThanOp(copyExpression(orig_stride),
-                                     buildIntVal(0), logical_result_type),
-                     buildLessThanOp(buildVarRefExp(upper_decl),
-                                     copyExpression(runtime_upper_bound),
-                                     logical_result_type),
-                     logical_result_type);
-      if_condition = buildOrOp(increasing, decreasing, logical_result_type);
-    } else {
-      if_condition =
-          isIncremental
-              ? static_cast<SgExpression *>(buildGreaterThanOp(
-                    buildVarRefExp(upper_decl),
-                    copyExpression(runtime_upper_bound), logical_result_type))
-              : static_cast<SgExpression *>(buildLessThanOp(
-                    buildVarRefExp(upper_decl),
-                    copyExpression(runtime_upper_bound), logical_result_type));
-    }
+    SgExpression *if_condition =
+        isIncremental
+            ? static_cast<SgExpression *>(buildGreaterThanOp(
+                  buildVarRefExp(upper_decl),
+                  copyExpression(runtime_upper_bound), logical_result_type))
+            : static_cast<SgExpression *>(buildLessThanOp(
+                  buildVarRefExp(upper_decl),
+                  copyExpression(runtime_upper_bound), logical_result_type));
     SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
         buildVarRefExp(upper_decl), copyExpression(runtime_upper_bound));
     SgStatement *if_true_body = update_upper_bound_stmt;
-    if (SageInterface::is_Fortran_language()) {
-      // Assemble the generated block as one detached subtree. It acquires its
-      // exact physical output owner only when the enclosing if statement is
-      // appended to the already attached lowering block.
-      if_true_body = buildBasicBlock(update_upper_bound_stmt);
-    }
     return buildIfStmt(if_condition, if_true_body, NULL);
   };
 
   auto append_static_chunk_advance = [&](SgBasicBlock *scope) {
-    if (SageInterface::is_Fortran_language()) {
-      appendStatement(
-          buildAssignStatement(buildVarRefExp(lower_decl),
-                               buildAddOp(buildVarRefExp(lower_decl),
-                                          buildVarRefExp(stride_decl),
-                                          loop_control_type)),
-          scope);
-      appendStatement(
-          buildAssignStatement(buildVarRefExp(upper_decl),
-                               buildAddOp(buildVarRefExp(upper_decl),
-                                          buildVarRefExp(stride_decl),
-                                          loop_control_type)),
-          scope);
-      return;
-    }
-
     appendStatement(buildExprStatement(buildPlusAssignOp(
                         buildVarRefExp(lower_decl), buildVarRefExp(stride_decl),
                         loop_control_type)),
@@ -6473,19 +5925,7 @@ static void transOmpLoop_others(
   };
 
   SgBasicBlock *true_body = buildBasicBlock();
-  if (SageInterface::is_Fortran_language()) {
-    SgExpression *entry_cond = NULL;
-    if (use_dispatch_runtime) {
-      entry_cond = buildEqualityOp(build_dispatch_next_expr(), buildIntVal(1),
-                                   logical_result_type);
-    } else {
-      entry_cond = build_static_chunk_continue_expr();
-    }
-    SgIfStmt *if_stmt = buildIfStmt(entry_cond, true_body, NULL);
-    appendStatement(if_stmt, bb1);
-  } else {
-    appendStatement(true_body, bb1);
-  }
+  appendStatement(true_body, bb1);
 
   // do {} while (__kmpc_dispatch_next_*(...)) or while (lower <= upper)
   if (for_loop) {
@@ -6513,53 +5953,6 @@ static void transOmpLoop_others(
                       bb1);
     };
   }
-  else if (do_loop) {
-    SgFunctionDefinition *funcDef = getEnclosingFunctionDefinition(bb1);
-    ROSE_ASSERT(funcDef != NULL);
-    // label  CONTINUE
-    SgLabelStatement *label_stmt_1 =
-        buildLabelStatement("", buildFortranContinueStmt());
-    appendStatement(label_stmt_1, true_body);
-    int l_val = suggestNextNumericLabel(funcDef);
-    setFortranNumericLabel(label_stmt_1, l_val,
-                           SgLabelSymbol::e_start_label_type, funcDef);
-    appendStatement(build_upper_clamp_stmt(), true_body);
-    // loop here
-    appendStatement(loop, true_body);
-
-    if (!use_dispatch_runtime)
-      append_static_chunk_advance(true_body);
-
-    // if () goto label
-    SgExpression *func_next_exp = NULL;
-    if (use_dispatch_runtime) {
-      func_next_exp = buildEqualityOp(build_dispatch_next_expr(),
-                                      buildIntVal(1), logical_result_type);
-    } else {
-      func_next_exp = build_static_chunk_continue_expr();
-    }
-    SgGotoStatement *gt_stmt =
-        buildGotoStatement(label_stmt_1->get_numeric_label()->get_symbol());
-    // Assemble both branches while detached.  appendStatement is an attached
-    // publication transaction and therefore cannot use a not-yet-published
-    // basic block as its physical output owner.
-    SgIfStmt *if_stmt_2 =
-        buildIfStmt(func_next_exp, buildBasicBlock(gt_stmt), buildBasicBlock());
-    appendStatement(if_stmt_2, true_body);
-    // assertion from unparser
-    SgStatementPtrList &statementList =
-        isSgBasicBlock(if_stmt_2->get_true_body())->get_statements();
-    ROSE_ASSERT(statementList.size() == 1);
-
-    if (!use_dispatch_runtime) {
-      parameters = buildExprListExp(
-          buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-      appendStatement(buildFunctionCallStmt(
-                          getKmpcRuntimeFunctionName("__kmpc_for_static_fini"),
-                          buildVoidType(), parameters, bb1),
-                      bb1);
-    }
-  }
 
   // Rewrite loop control variables
   replaceVariableReferences(
@@ -6571,9 +5964,7 @@ static void transOmpLoop_others(
                                                           isIncremental);
   SageInterface::setLoopUpperBound(loop, buildVarRefExp(upper_decl));
   if (hasOrder) {
-    SgBasicBlock *iteration_body = for_loop != nullptr
-                                       ? ensureBasicBlockAsBodyOfFor(for_loop)
-                                       : isSgBasicBlock(do_loop->get_body());
+    SgBasicBlock *iteration_body = ensureBasicBlockAsBodyOfFor(for_loop);
     ROSE_ASSERT(iteration_body != nullptr);
     auto build_iteration_end = [&]() {
       return buildFunctionCallStmt(
@@ -6587,21 +5978,7 @@ static void transOmpLoop_others(
     for (SgNode *node :
          NodeQuery::querySubTree(iteration_body, V_SgContinueStmt)) {
       SgContinueStmt *next_iteration = isSgContinueStmt(node);
-      if (findEnclosingLoop(next_iteration,
-                            next_iteration->get_do_string_label(),
-                            false) == loop) {
-        if (do_loop != nullptr) {
-          auto *body = isSgBasicBlock(next_iteration->get_parent());
-          auto *owner =
-              body != nullptr ? isSgIfStmt(body->get_parent()) : nullptr;
-          if (owner != nullptr && !owner->get_use_then_keyword()) {
-            ROSE_ASSERT(owner->get_true_body() == body &&
-                        !owner->get_has_end_statement() &&
-                        owner->get_false_body() == nullptr);
-            owner->set_use_then_keyword(true);
-            owner->set_has_end_statement(true);
-          }
-        }
+      if (findEnclosingLoop(next_iteration) == loop) {
         insertStatementBefore(next_iteration, build_iteration_end());
       }
     }
@@ -6621,14 +5998,10 @@ static void transOmpLoop_others(
 }
 
 void transOmpLoop(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpForStatement *target1 = isSgOmpForStatement(node);
-  SgOmpDoStatement *target2 = isSgOmpDoStatement(node);
 
-  SgOmpClauseBodyStatement *target =
-      (target1 != NULL ? (SgOmpClauseBodyStatement *)target1
-                       : (SgOmpClauseBodyStatement *)target2);
+  SgOmpClauseBodyStatement *target = target1;
   ROSE_ASSERT(target != NULL);
 
   // Lowering replaces the directive before all runtime declarations are
@@ -6646,7 +6019,6 @@ void transOmpLoop(SgNode *node) {
   SgStatement *loop = requireExactAssociatedLoop(
       target, body, AssociatedLoopPathContract::Worksharing, "omp-loop");
   SgForStatement *for_loop = isSgForStatement(loop);
-  SgFortranDo *do_loop = isSgFortranDo(loop);
 
   if (for_loop != NULL) {
     // Outlined OpenMP regions can represent induction variables as pointer
@@ -6660,8 +6032,6 @@ void transOmpLoop(SgNode *node) {
   // Normalize the source loop before constructing runtime bounds.
   if (for_loop) {
     SageInterface::forLoopNormalization(for_loop);
-  } else if (do_loop) {
-    SageInterface::doLoopNormalization(do_loop);
   }
 
   SgInitializedName *orig_index = NULL;
@@ -6669,19 +6039,13 @@ void transOmpLoop(SgNode *node) {
   SgExpression *orig_upper = NULL;
   SgExpression *orig_stride = NULL;
   bool isIncremental = true; // if the loop iteration space is incremental
-  SageInterface::CanonicalFortranLoopDirection fortran_direction =
-      SageInterface::CanonicalFortranLoopDirection::runtime;
-  bool isInclusiveUpperBound = do_loop != nullptr;
+  bool isInclusiveUpperBound = false;
   // grab the original loop 's controlling information
   bool is_canonical = false;
   if (for_loop)
     is_canonical = isCanonicalForLoop(for_loop, &orig_index, &orig_lower,
                                       &orig_upper, &orig_stride, NULL,
                                       &isIncremental, &isInclusiveUpperBound);
-  else if (do_loop)
-    is_canonical =
-        isCanonicalDoLoop(do_loop, &orig_index, &orig_lower, &orig_upper,
-                          &orig_stride, NULL, &fortran_direction, NULL);
   if (!is_canonical) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[omp-loop]: loop=%p kind=%s is not "
@@ -6690,7 +6054,7 @@ void transOmpLoop(SgNode *node) {
     ROSE_ABORT();
   }
   SgExpression *runtime_upper_bound = buildKmpcInclusiveUpperBound(
-      orig_upper, isIncremental, isInclusiveUpperBound, do_loop != nullptr);
+      orig_upper, isIncremental, isInclusiveUpperBound);
   if (runtime_upper_bound == nullptr ||
       runtime_upper_bound->get_parent() != nullptr) {
     fprintf(stderr,
@@ -6723,20 +6087,6 @@ void transOmpLoop(SgNode *node) {
       loop_var_type = getRuntimeInt64Type(bb1);
     else
       loop_var_type = buildIntType();
-  } else if (do_loop) {
-    loop_var_type = orig_index != NULL ? orig_index->get_type() : NULL;
-    if (loop_var_type == NULL || (isSgTypeInt(loop_var_type) == NULL &&
-                                  isSgTypeSignedInt(loop_var_type) == NULL)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-loop-control-type]: "
-              "canonical DO induction variable=%p has no exact integer "
-              "semantic type\n",
-              static_cast<void *>(orig_index));
-      ROSE_ABORT();
-    }
-    loop_var_type = use_kmpc_loop_64bit_runtime(loop_var_type, bb1)
-                        ? static_cast<SgType *>(buildKmpcInt64Type())
-                        : static_cast<SgType *>(buildKmpcInt32Type());
   }
   SgVariableDeclaration *index_decl = NULL;
   SgVariableDeclaration *lower_decl = NULL;
@@ -6744,77 +6094,35 @@ void transOmpLoop(SgNode *node) {
   SgVariableDeclaration *last_iter_decl = NULL;
   SgVariableDeclaration *stride_decl = NULL;
 
-  if (SageInterface::is_Fortran_language()) { // special rules to insert
-                                              // variable declarations in
-                                              // Fortran
-    // They have to be inserted to enclosing function body or enclosing parallel
-    // region body and after existing declaration statement sequence, if any.
-    nCounter++;
-    index_decl = buildAndInsertDeclarationForOmp(
-        "p_index_" + StringUtility::numberToString(nCounter),
-        orig_index->get_type(), NULL, bb1);
-    lower_decl = buildAndInsertDeclarationForOmp(
-        "p_lower_" + StringUtility::numberToString(nCounter), loop_var_type,
-        NULL, bb1);
-    upper_decl = buildAndInsertDeclarationForOmp(
-        "p_upper_" + StringUtility::numberToString(nCounter), loop_var_type,
-        NULL, bb1);
-    stride_decl = buildAndInsertDeclarationForOmp(
-        "p_stride_" + StringUtility::numberToString(nCounter), loop_var_type,
-        NULL, bb1);
-    last_iter_decl = buildAndInsertDeclarationForOmp(
-        "p_last_iter_" + StringUtility::numberToString(nCounter),
-        buildKmpcInt32Type(), NULL, bb1);
-  } else {
-    // Only scheduler bounds and stride use the runtime ABI type. The source
-    // induction variable remains observable through sizeof, signed arithmetic,
-    // overload resolution, and reference binding in the loop body.
-    ROSE_ASSERT(orig_index != nullptr && orig_index->get_type() != nullptr);
-    index_decl = buildVariableDeclaration("__index_", orig_index->get_type(),
-                                          nullptr, bb1);
-    lower_decl = buildVariableDeclaration(
-        "__lower_", loop_var_type,
-        buildAssignInitializer(copyExpression(orig_lower), loop_var_type), bb1);
-    upper_decl = buildVariableDeclaration(
-        "__upper_", loop_var_type,
-        buildAssignInitializer(copyExpression(runtime_upper_bound),
-                               loop_var_type),
-        bb1);
-    stride_decl = buildVariableDeclaration(
-        "__stride_", loop_var_type,
-        buildAssignInitializer(
-            buildKmpcSignedStride(orig_stride, isIncremental, false),
-            loop_var_type),
-        bb1);
-    SgType *last_iter_type = buildIntType();
-    last_iter_decl = buildVariableDeclaration(
-        "__last_iter_", last_iter_type,
-        buildAssignInitializer(buildIntVal(0), last_iter_type), bb1);
+  // Only scheduler bounds and stride use the runtime ABI type. The source
+  // induction variable remains observable through sizeof, signed arithmetic,
+  // overload resolution, and reference binding in the loop body.
+  ROSE_ASSERT(orig_index != nullptr && orig_index->get_type() != nullptr);
+  index_decl = buildVariableDeclaration("__index_", orig_index->get_type(),
+                                        nullptr, bb1);
+  lower_decl = buildVariableDeclaration(
+      "__lower_", loop_var_type,
+      buildAssignInitializer(copyExpression(orig_lower), loop_var_type), bb1);
+  upper_decl = buildVariableDeclaration(
+      "__upper_", loop_var_type,
+      buildAssignInitializer(copyExpression(runtime_upper_bound),
+                             loop_var_type),
+      bb1);
+  stride_decl = buildVariableDeclaration(
+      "__stride_", loop_var_type,
+      buildAssignInitializer(buildKmpcSignedStride(orig_stride, isIncremental),
+                             loop_var_type),
+      bb1);
+  SgType *last_iter_type = buildIntType();
+  last_iter_decl = buildVariableDeclaration(
+      "__last_iter_", last_iter_type,
+      buildAssignInitializer(buildIntVal(0), last_iter_type), bb1);
 
-    appendStatement(index_decl, bb1);
-    appendStatement(lower_decl, bb1);
-    appendStatement(upper_decl, bb1);
-    appendStatement(stride_decl, bb1);
-    appendStatement(last_iter_decl, bb1);
-  }
-
-  if (SageInterface::is_Fortran_language()) {
-    // LLVM runtime loop init expects input lower/upper/stride to be
-    // initialized.
-    appendStatement(buildAssignStatement(buildVarRefExp(lower_decl),
-                                         copyExpression(orig_lower)),
-                    bb1);
-    appendStatement(buildAssignStatement(buildVarRefExp(upper_decl),
-                                         copyExpression(runtime_upper_bound)),
-                    bb1);
-    appendStatement(buildAssignStatement(buildVarRefExp(stride_decl),
-                                         buildKmpcSignedStride(
-                                             orig_stride, isIncremental, true)),
-                    bb1);
-    appendStatement(
-        buildAssignStatement(buildVarRefExp(last_iter_decl), buildIntVal(0)),
-        bb1);
-  }
+  appendStatement(index_decl, bb1);
+  appendStatement(lower_decl, bb1);
+  appendStatement(upper_decl, bb1);
+  appendStatement(stride_decl, bb1);
+  appendStatement(last_iter_decl, bb1);
 
   bool hasOrder = false;
   if (hasClause(target, V_SgOmpOrderedClause))
@@ -6848,11 +6156,7 @@ void transOmpLoop(SgNode *node) {
         get_kmpc_global_tid(tid_context, bb1, &kmpc_global_tid_init);
     SgExpression *thread_global_tid = buildVarRefExp(
         getFirstVariable(*kmpc_global_tid_declaration).get_name(), bb1);
-    if (SageInterface::is_Fortran_language())
-      insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                                bb1);
-    else
-      appendStatement(kmpc_global_tid_declaration, bb1);
+    appendStatement(kmpc_global_tid_declaration, bb1);
     if (kmpc_global_tid_init != NULL)
       appendStatement(kmpc_global_tid_init, bb1);
 
@@ -6861,22 +6165,14 @@ void transOmpLoop(SgNode *node) {
     if (for_loop) {
       e4 = buildExactAddressOfOp(buildVarRefExp(lower_decl));
       e5 = buildExactAddressOfOp(buildVarRefExp(upper_decl));
-    } else if (do_loop) { // Fortran, pass-by-reference by default
-      e4 = buildVarRefExp(lower_decl);
-      e5 = buildVarRefExp(upper_decl);
     }
     ROSE_ASSERT(e4 && e5);
     // by default, LLVM uses 34 as the scheduling policy enum
     SgExpression *schedule_type = buildIntVal(kmp_sched_static_nochunk);
     SgExpression *e_last_iter = NULL;
     SgExpression *e_stride = NULL;
-    if (do_loop) {
-      e_last_iter = buildVarRefExp(last_iter_decl);
-      e_stride = buildVarRefExp(stride_decl);
-    } else {
-      e_last_iter = buildExactAddressOfOp(buildVarRefExp(last_iter_decl));
-      e_stride = buildExactAddressOfOp(buildVarRefExp(stride_decl));
-    }
+    e_last_iter = buildExactAddressOfOp(buildVarRefExp(last_iter_decl));
+    e_stride = buildExactAddressOfOp(buildVarRefExp(stride_decl));
     parameters = buildExprListExp(
         buildIntVal(0), thread_global_tid, schedule_type, e_last_iter, e4, e5,
         e_stride, buildVarRefExp(stride_decl),
@@ -6889,42 +6185,17 @@ void transOmpLoop(SgNode *node) {
 
     // insert the upper bound checking
     SgType *logical_result_type = exactLogicalResultType();
-    SgExpression *if_condition = nullptr;
-    if (do_loop != nullptr) {
-      SgExpression *increasing =
-          buildAndOp(buildGreaterThanOp(copyExpression(orig_stride),
-                                        buildIntVal(0), logical_result_type),
-                     buildGreaterThanOp(buildVarRefExp(upper_decl),
-                                        copyExpression(runtime_upper_bound),
-                                        logical_result_type),
-                     logical_result_type);
-      SgExpression *decreasing =
-          buildAndOp(buildLessThanOp(copyExpression(orig_stride),
-                                     buildIntVal(0), logical_result_type),
-                     buildLessThanOp(buildVarRefExp(upper_decl),
-                                     copyExpression(runtime_upper_bound),
-                                     logical_result_type),
-                     logical_result_type);
-      if_condition = buildOrOp(increasing, decreasing, logical_result_type);
-    } else {
-      if_condition =
-          isIncremental
-              ? static_cast<SgExpression *>(buildGreaterThanOp(
-                    buildVarRefExp(upper_decl),
-                    copyExpression(runtime_upper_bound), logical_result_type))
-              : static_cast<SgExpression *>(buildLessThanOp(
-                    buildVarRefExp(upper_decl),
-                    copyExpression(runtime_upper_bound), logical_result_type));
-    }
+    SgExpression *if_condition =
+        isIncremental
+            ? static_cast<SgExpression *>(buildGreaterThanOp(
+                  buildVarRefExp(upper_decl),
+                  copyExpression(runtime_upper_bound), logical_result_type))
+            : static_cast<SgExpression *>(buildLessThanOp(
+                  buildVarRefExp(upper_decl),
+                  copyExpression(runtime_upper_bound), logical_result_type));
     SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
         buildVarRefExp(upper_decl), copyExpression(runtime_upper_bound));
     SgStatement *if_true_body = update_upper_bound_stmt;
-    if (SageInterface::is_Fortran_language()) {
-      // Assemble the generated block as one detached subtree. It acquires its
-      // exact physical output owner only when the enclosing if statement is
-      // appended to the already attached lowering block.
-      if_true_body = buildBasicBlock(update_upper_bound_stmt);
-    }
     SgIfStmt *if_statement = buildIfStmt(if_condition, if_true_body, NULL);
     appendStatement(if_statement, bb1);
 
@@ -7051,8 +6322,7 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   }
   SgFunctionDeclaration *result = NULL;
   Outliner::enable_classic = false;
-  Outliner::useStructureWrapper =
-      target1 != nullptr && !SageInterface::is_Fortran_language();
+  Outliner::useStructureWrapper = target1 != nullptr;
   Outliner::useParameterWrapper = Outliner::useStructureWrapper;
   SgBasicBlock *body_block = Outliner::preprocess(body);
 
@@ -7143,15 +6413,10 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   Outliner::OutlinedFunctionParameterBindings parameter_bindings;
   SgFunctionParameterList *runtime_parameters = nullptr;
   if (insert_runtime_ids) {
-    const bool fortran = SageInterface::is_Fortran_language();
-    SgType *thread_id_type =
-        fortran ? static_cast<SgType *>(buildKmpcInt32Type())
-                : buildPointerType(SgTypeInt::createType());
+    SgType *thread_id_type = buildPointerType(SgTypeInt::createType());
     runtime_parameters = buildFunctionParameterList(
-        buildInitializedName(fortran ? "rex_global_tid" : "__global_tid",
-                             thread_id_type),
-        buildInitializedName(fortran ? "rex_bound_tid" : "__bound_tid",
-                             thread_id_type));
+        buildInitializedName("__global_tid", thread_id_type),
+        buildInitializedName("__bound_tid", thread_id_type));
   }
   result = Outliner::generateFunction(
       body_block, func_name, syms, pdSyms3, restoreVars, struct_decl, g_scope,
@@ -7191,14 +6456,10 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
         Outliner::generatePackingStatements(target, syms, pdSyms3, struct_decl);
   ROSE_ASSERT(result != NULL);
 
-  if (SageInterface::is_Fortran_language()) {
-    markStatementSubtreeForOutput(result);
-  }
   return result;
 }
 
 void transOmpParallel(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpParallelStatement *target = isSgOmpParallelStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -7226,15 +6487,6 @@ void transOmpParallel(SgNode *node) {
     cached_num_threads = copyExpression(num_threads_clause->get_expression());
   }
 
-  // Liao 12/7/2010
-  // For Fortran code, we have to insert EXTERNAL OUTLINED_FUNC into
-  // the function body containing the parallel region
-  SgFunctionDefinition *func_def = NULL;
-  SgAttributeSpecificationStatement *outlined_external_declaration = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    func_def = getEnclosingFunctionDefinition(target);
-    ROSE_ASSERT(func_def != NULL);
-  }
   SgStatement *body = target->get_body();
   ROSE_ASSERT(body != NULL);
   // Save preprocessing info as early as possible, avoiding mess up from the
@@ -7253,27 +6505,6 @@ void transOmpParallel(SgNode *node) {
   SgFunctionDeclaration *outlined_func =
       generateOutlinedTask(node, wrapper_name, syms, pdSyms3);
 
-  if (SageInterface::is_Fortran_language()) { // EXTERNAL outlined_function ,
-                                              // otherwise the function name
-                                              // will be interpreted as a
-                                              // integer/real variable
-    ROSE_ASSERT(func_def != NULL);
-    SgBasicBlock *func_body = func_def->get_body();
-    ROSE_ASSERT(func_body != NULL);
-    SgAttributeSpecificationStatement *external_stmt1 =
-        buildAttributeSpecificationStatement(
-            SgAttributeSpecificationStatement::e_externalStatement);
-    outlined_external_declaration = external_stmt1;
-    SgFunctionRefExp *func_ref1 =
-        buildFortranOutlinedFunctionRef(outlined_func);
-    external_stmt1->get_parameter_list()->prepend_expression(func_ref1);
-    func_ref1->set_parent(external_stmt1->get_parameter_list());
-    // Publish through the typed Fortran specification-part transaction so an
-    // INCLUDE-only host still places EXTERNAL after its source INCLUDE anchor
-    // and before executable statements.
-    insert_fortran_statement_in_specification_part(external_stmt1, func_body);
-  }
-
   SgScopeStatement *p_scope = target->get_scope();
   ROSE_ASSERT(p_scope != NULL);
 
@@ -7290,35 +6521,25 @@ void transOmpParallel(SgNode *node) {
   SgExpression *source_location_info = buildIntVal(0);
   SgExpression *outlined_function_parameter_amount = buildIntVal(syms.size());
   SgExpression *outlined_function_argument =
-      SageInterface::is_Fortran_language()
-          ? static_cast<SgExpression *>(
-                buildFortranOutlinedFunctionRef(outlined_func))
-          : static_cast<SgExpression *>(buildFunctionRefExp(outlined_func));
-  if (!SageInterface::is_Fortran_language()) {
-    SgFunctionParameterTypeList *micro_parameters =
-        new SgFunctionParameterTypeList();
-    micro_parameters->append_argument(buildPointerType(buildIntType()));
-    micro_parameters->append_argument(buildPointerType(buildIntType()));
-    micro_parameters->append_argument(SgTypeEllipse::createType());
-    SgType *micro_function_type =
-        buildFunctionType(buildVoidType(), micro_parameters);
-    outlined_function_argument = buildCastExp(
-        outlined_function_argument, buildPointerType(micro_function_type),
-        SgCastExp::e_C_style_cast);
-  }
+      static_cast<SgExpression *>(buildFunctionRefExp(outlined_func));
+  SgFunctionParameterTypeList *micro_parameters =
+      new SgFunctionParameterTypeList();
+  micro_parameters->append_argument(buildPointerType(buildIntType()));
+  micro_parameters->append_argument(buildPointerType(buildIntType()));
+  micro_parameters->append_argument(SgTypeEllipse::createType());
+  SgType *micro_function_type =
+      buildFunctionType(buildVoidType(), micro_parameters);
+  outlined_function_argument = buildCastExp(
+      outlined_function_argument, buildPointerType(micro_function_type),
+      SgCastExp::e_C_style_cast);
   parameters =
       buildExprListExp(source_location_info, outlined_function_parameter_amount,
                        outlined_function_argument);
   ASTtools::VarSymSet_t::iterator iter;
   for (iter = syms.begin(); iter != syms.end(); iter++) {
     const SgVariableSymbol *sb = *iter;
-    SgExpression *actual_arg = NULL;
-    if (SageInterface::is_Fortran_language()) {
-      actual_arg = buildVarRefExp(const_cast<SgVariableSymbol *>(sb));
-    } else {
-      actual_arg = buildExactAddressOfOp(
-          buildVarRefExp(const_cast<SgVariableSymbol *>(sb)));
-    }
+    SgExpression *actual_arg = buildExactAddressOfOp(
+        buildVarRefExp(const_cast<SgVariableSymbol *>(sb)));
     ROSE_ASSERT(actual_arg != NULL);
     appendExpression(parameters, actual_arg);
   }
@@ -7342,18 +6563,10 @@ void transOmpParallel(SgNode *node) {
     kmpc_global_tid_declaration =
         get_kmpc_global_tid(require_kmpc_global_tid_source_context(target),
                             p_scope, &kmpc_global_tid_init);
-    if (SageInterface::is_Fortran_language()) {
-      insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                                p_scope);
-    } else {
-      insertStatement(target, kmpc_global_tid_declaration);
-      kmpc_global_tid_declaration->set_parent(target->get_parent());
-    }
+    insertStatement(target, kmpc_global_tid_declaration);
+    kmpc_global_tid_declaration->set_parent(target->get_parent());
     if (kmpc_global_tid_init != NULL) {
-      if (SageInterface::is_Fortran_language())
-        insertStatement(target, kmpc_global_tid_init);
-      else
-        insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
     }
     parameters = buildExprListExp(buildIntVal(0),
                                   buildVarRefExp(kmpc_global_tid_declaration),
@@ -7375,41 +6588,22 @@ void transOmpParallel(SgNode *node) {
       kmpc_global_tid_declaration =
           get_kmpc_global_tid(require_kmpc_global_tid_source_context(target),
                               p_scope, &kmpc_global_tid_init);
-      if (SageInterface::is_Fortran_language()) {
-        insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                                  p_scope);
-      } else {
-        insertStatement(target, kmpc_global_tid_declaration);
-        kmpc_global_tid_declaration->set_parent(target->get_parent());
-      }
+      insertStatement(target, kmpc_global_tid_declaration);
+      kmpc_global_tid_declaration->set_parent(target->get_parent());
       if (kmpc_global_tid_init != NULL) {
-        if (SageInterface::is_Fortran_language())
-          insertStatement(target, kmpc_global_tid_init);
-        else
-          insertStatementAfter(kmpc_global_tid_declaration,
-                               kmpc_global_tid_init);
+        insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
       }
     };
     SgExprStatement *else_stmt = NULL;
     SgBasicBlock *false_body = buildBasicBlock();
-    if (SageInterface::is_Fortran_language()) {
-      parameters = buildExprListExp(buildVarRefExp(kmpc_global_tid_declaration),
-                                    buildIntVal(0));
-    } else {
-      parameters = buildExprListExp(
-          buildExactAddressOfOp(buildVarRefExp(kmpc_global_tid_declaration)),
-          buildIntVal(0));
-    }
+    parameters = buildExprListExp(
+        buildExactAddressOfOp(buildVarRefExp(kmpc_global_tid_declaration)),
+        buildIntVal(0));
     ASTtools::VarSymSet_t::iterator iter;
     for (iter = syms.begin(); iter != syms.end(); iter++) {
       const SgVariableSymbol *sb = *iter;
-      SgExpression *actual_arg = NULL;
-      if (SageInterface::is_Fortran_language()) {
-        actual_arg = buildVarRefExp(const_cast<SgVariableSymbol *>(sb));
-      } else {
-        actual_arg = buildExactAddressOfOp(
-            buildVarRefExp(const_cast<SgVariableSymbol *>(sb)));
-      }
+      SgExpression *actual_arg = buildExactAddressOfOp(
+          buildVarRefExp(const_cast<SgVariableSymbol *>(sb)));
       ROSE_ASSERT(actual_arg != NULL);
       appendExpression(parameters, actual_arg);
     }
@@ -7444,29 +6638,10 @@ void transOmpParallel(SgNode *node) {
   pastePreprocessingInfo(s2, PreprocessingInfo::after, save_buf2);
 
   retireConsumedOmpDirective(target);
-  if (SageInterface::is_Fortran_language()) {
-    SgBasicBlock *func_body = func_def->get_body();
-    if (outlined_external_declaration == NULL || func_body == NULL ||
-        outlined_external_declaration->get_parent() != func_body ||
-        !func_body->statementExistsInScope(outlined_external_declaration) ||
-        outlined_external_declaration->get_parameter_list() == NULL ||
-        outlined_external_declaration->get_parameter_list()
-                ->get_expressions()
-                .size() != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[outlined-external-declaration]: "
-              "outlined procedure '%s' lost its exact host EXTERNAL "
-              "declaration\n",
-              outlined_func->get_name().getString().c_str());
-      ROSE_ABORT();
-    }
-  }
-  // Keep outlined procedures in the original file for Fortran and C++.
-  // Fortran needs declaration-link consistency; C++ currently hits
+  // Keep outlined procedures in the original file for C++. C++ currently hits
   // qualification/ODR issues when outlined functions are moved to a synthesized
   // source file.
-  if (!enable_accelerator && !SageInterface::is_Fortran_language() &&
-      !SageInterface::is_Cxx_language()) {
+  if (!enable_accelerator && !SageInterface::is_Cxx_language()) {
     // Generate a new source file for the outlined function if necessary
     if (cpu_outlined_file == NULL) {
       cpu_outlined_file = generate_outlined_function_file(outlined_func, "");
@@ -7729,86 +6904,6 @@ extractMapClauses(const Rose_STL_Container<SgOmpClause *> &map_clauses,
   } // end for
 }
 
-static int
-generate_mapping_variable_type(const OmpMapItemLoweringRecord &record) {
-  bool needCopyTo = false;
-  bool needCopyFrom = false;
-  switch (record.operation) {
-  case SgOmpClause::e_omp_map_to:
-    needCopyTo = true;
-    break;
-  case SgOmpClause::e_omp_map_from:
-    needCopyFrom = true;
-    break;
-  case SgOmpClause::e_omp_map_tofrom:
-  case SgOmpClause::e_omp_map_present:
-  case SgOmpClause::e_omp_map_self:
-  case SgOmpClause::e_omp_map_unknown:
-    needCopyTo = true;
-    needCopyFrom = true;
-    break;
-  case SgOmpClause::e_omp_map_alloc:
-  case SgOmpClause::e_omp_map_storage:
-  case SgOmpClause::e_omp_map_release:
-  case SgOmpClause::e_omp_map_delete:
-    break;
-  default:
-    failMapperLoweringIdentity("map item has an invalid mapping operation");
-  }
-
-  int type_value = OMP_TGT_MAPTYPE_TARGET_PARAM;
-
-  if (needCopyTo) {
-    type_value = type_value | OMP_TGT_MAPTYPE_TO;
-  };
-
-  if (needCopyFrom) {
-    type_value = type_value | OMP_TGT_MAPTYPE_FROM;
-  };
-
-  return type_value;
-}
-
-static void appendFortranMappedArrayArguments(
-    const OmpMapItemLoweringRecord &record, SgBasicBlock *insertion_scope,
-    SgExprListExp *map_variable_list, SgExprListExp *map_variable_base_list,
-    SgExprListExp *map_variable_size_list,
-    SgExprListExp *map_variable_type_list) {
-  SgVariableSymbol *sym = record.symbol;
-  ROSE_ASSERT(sym != nullptr);
-  SgType *orig_type = sym->get_type();
-  const std::vector<ResolvedOmpArraySectionDimension> effective_dimensions =
-      resolveOmpArraySectionDimensions(record.dimensions, orig_type,
-                                       "legacy-map-item-section");
-  if (effective_dimensions.empty()) {
-    failMapperLoweringIdentity(
-        "mapped array item has neither a section nor declared dimensions");
-  }
-
-  SgType *element_type = getOmpArraySectionElementType(
-      orig_type, effective_dimensions.size(), "legacy-map-item-section");
-  const int mapping_variable_type_enum = generate_mapping_variable_type(record);
-  SgExpression *mapping_array_size =
-      buildOmpArraySectionExtentExpression(effective_dimensions);
-  SgExpression *mapping_array_offset =
-      buildOmpArraySectionLinearOffsetExpression(effective_dimensions);
-  SgType *mapped_pointer_type = buildPointerType(element_type);
-  map_variable_list->append_expression(
-      buildAddOp(buildCastExp(buildVarRefExp(sym), mapped_pointer_type),
-                 mapping_array_offset, mapped_pointer_type));
-  map_variable_base_list->append_expression(buildVarRefExp(sym));
-  SgType *size_type = SageInterface::requireTargetSizeType(insertion_scope);
-  SgExpression *mapping_variable_total_size =
-      buildCastExp(buildMultiplyOp(buildSizeOfOp(element_type, size_type),
-                                   mapping_array_size, size_type),
-                   buildLongLongType());
-  map_variable_size_list->append_expression(mapping_variable_total_size);
-
-  SgExpression *mapping_variable_value =
-      buildIntVal(mapping_variable_type_enum);
-  map_variable_type_list->append_expression(mapping_variable_value);
-}
-
 ASTtools::VarSymSet_t transOmpMapVariables(
     SgStatement *node, SgExprListExp *map_variable_list,
     SgExprListExp *map_variable_base_list,
@@ -7985,16 +7080,6 @@ ASTtools::VarSymSet_t transOmpMapVariables(
     if (used_variables.count(orig_sym) != 0)
       all_syms.insert(new_sym);
   } // end for
-
-  if (SageInterface::is_Fortran_language()) {
-    for (const OmpMapItemLoweringRecord &record : map_item_records) {
-      if (array_syms.find(record.symbol) == array_syms.end())
-        continue;
-      appendFortranMappedArrayArguments(
-          record, insertion_scope, map_variable_list, map_variable_base_list,
-          map_variable_size_list, map_variable_type_list);
-    }
-  }
 
   // Step 5. TODO  replace indexing element access with address calculation
   // (only needed for 2/3 -D) We switch the order of 4 and 5 since we want to
@@ -8610,7 +7695,6 @@ static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
 void transOmpTargetSpmd(SgNode *node, SgExpression *omp_num_teams,
                         SgExpression *omp_num_threads,
                         SgExpression *kernel_launch_bounds) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
@@ -9712,7 +8796,6 @@ SgBasicBlock *transOmpTargetLoopBlock(SgNode *node,
 
   TargetLoopLoweringInfo info = analyzeTargetLoopForGpu(for_loop);
 
-  // TODO: Fortran support later on
   ROSE_ASSERT(for_loop != NULL);
 
   // Step 2. Insert a basic block to replace SgOmpForStatement
@@ -9817,7 +8900,6 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
                                    SgExpression *kernel_launch_bounds,
                                    bool has_explicit_num_teams,
                                    bool has_explicit_num_threads) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
@@ -10364,7 +9446,6 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
 }
 
 void transOmpLoopInTargetRegion(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
@@ -10381,7 +9462,6 @@ void transOmpLoopInTargetRegion(SgNode *node) {
 
 // transformation for combined directive omp target teams
 void transOmpTargetTeams(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetTeamsStatement *target = isSgOmpTargetTeamsStatement(node);
@@ -10406,7 +9486,6 @@ void transOmpTargetTeams(SgNode *node) {
 
 // transformation for combined directive omp target parallel
 void transOmpTargetParallel(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetParallelStatement *target = isSgOmpTargetParallelStatement(node);
@@ -10432,7 +9511,6 @@ void transOmpTargetParallel(SgNode *node) {
 
 // transformation for omp target
 void transOmpTarget(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetStatement *target = isSgOmpTargetStatement(node);
@@ -10448,7 +9526,6 @@ void transOmpTarget(SgNode *node) {
 
 // transformation for combined directive omp target teams distribute
 void transOmpTargetTeamsDistribute(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetTeamsDistributeStatement *target =
@@ -10476,7 +9553,6 @@ void transOmpTargetTeamsDistribute(SgNode *node) {
 
 // transformation for combined directive omp target parallel for
 void transOmpTargetParallelFor(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetParallelForStatement *target =
@@ -10506,7 +9582,6 @@ void transOmpTargetParallelFor(SgNode *node) {
 // transformation for combined directive omp target teams distribute parallel
 // for
 void transOmpTargetTeamsDistributeParallelFor(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpTargetTeamsDistributeParallelForStatement *target =
@@ -10552,10 +9627,9 @@ void transOmpTargetTeamsDistributeParallelFor(SgNode *node) {
  * Lowering strategy:
  *   Translate sections as a static-scheduled iteration space [0, N-1] using
  *   __kmpc_for_static_init_4/__kmpc_for_static_fini so host lowering uses the
- *   LLVM OpenMP runtime for both C/C++ and Fortran.
+ *   LLVM OpenMP runtime.
  * */
 void transOmpSections(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   //    cout<<"Entering transOmpSections() ..."<<endl;
   ROSE_ASSERT(node != NULL);
   // verify the AST is expected
@@ -10608,11 +9682,7 @@ void transOmpSections(SgNode *node) {
                              SageInterface::DeleteAstMode::kRequireIsolated);
   }
 
-  std::string sec_var_name;
-  if (SageInterface::is_Fortran_language())
-    sec_var_name = "_section_";
-  else
-    sec_var_name = "xomp_section_";
+  std::string sec_var_name = "xomp_section_";
 
   sec_var_name += StringUtility::numberToString(++gensym_counter);
   const int sec_max_value = section_count - 1;
@@ -10623,40 +9693,25 @@ void transOmpSections(SgNode *node) {
 
   replaceStatement(target, bb1, true);
 
-  SgScopeStatement *kmpc_tid_decl_scope = scope;
-  if (!SageInterface::is_Fortran_language())
-    kmpc_tid_decl_scope = bb1;
+  SgScopeStatement *kmpc_tid_decl_scope = bb1;
 
   SgStatement *kmpc_global_tid_init = NULL;
   SgVariableDeclaration *kmpc_global_tid_declaration = get_kmpc_global_tid(
       tid_context, kmpc_tid_decl_scope, &kmpc_global_tid_init);
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                              scope);
-  } else {
-    appendStatement(kmpc_global_tid_declaration, bb1);
-  }
+  appendStatement(kmpc_global_tid_declaration, bb1);
   if (kmpc_global_tid_init != NULL)
     appendStatement(kmpc_global_tid_init, bb1);
 
   // Declare a variable to store the current section id
   // Only used to support lastprivate
-  SgScopeStatement *section_declaration_scope =
-      SageInterface::is_Fortran_language()
-          ? static_cast<SgScopeStatement *>(scope)
-          : static_cast<SgScopeStatement *>(bb1);
-  SgType *section_index_type = SageInterface::is_Fortran_language()
-                                   ? static_cast<SgType *>(buildKmpcInt32Type())
-                                   : static_cast<SgType *>(buildIntType());
+  SgScopeStatement *section_declaration_scope = bb1;
+  SgType *section_index_type = buildIntType();
   SgVariableDeclaration *sec_var_decl_save = NULL;
   if (hasClause(target, V_SgOmpLastprivateClause)) {
     sec_var_decl_save =
         buildVariableDeclaration(sec_var_name + "_save", section_index_type,
                                  NULL, section_declaration_scope);
-    if (SageInterface::is_Fortran_language())
-      insert_fortran_declaration_into_procedure(sec_var_decl_save, scope);
-    else
-      appendStatement(sec_var_decl_save, bb1);
+    appendStatement(sec_var_decl_save, bb1);
   }
 
   SgVariableDeclaration *sec_var_decl = buildVariableDeclaration(
@@ -10670,22 +9725,12 @@ void transOmpSections(SgNode *node) {
   SgVariableDeclaration *sec_last_iter_decl = buildVariableDeclaration(
       sec_last_iter_name, section_index_type, NULL, section_declaration_scope);
 
-  if (SageInterface::is_Fortran_language())
-    insert_fortran_declaration_into_procedure(sec_var_decl, scope);
-  else
-    appendStatement(sec_var_decl, bb1);
+  appendStatement(sec_var_decl, bb1);
 
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(sec_lower_decl, scope);
-    insert_fortran_declaration_into_procedure(sec_upper_decl, scope);
-    insert_fortran_declaration_into_procedure(sec_stride_decl, scope);
-    insert_fortran_declaration_into_procedure(sec_last_iter_decl, scope);
-  } else {
-    appendStatement(sec_lower_decl, bb1);
-    appendStatement(sec_upper_decl, bb1);
-    appendStatement(sec_stride_decl, bb1);
-    appendStatement(sec_last_iter_decl, bb1);
-  }
+  appendStatement(sec_lower_decl, bb1);
+  appendStatement(sec_upper_decl, bb1);
+  appendStatement(sec_stride_decl, bb1);
+  appendStatement(sec_last_iter_decl, bb1);
 
   appendStatement(
       buildAssignStatement(buildVarRefExp(sec_lower_decl), buildIntVal(0)),
@@ -10704,18 +9749,10 @@ void transOmpSections(SgNode *node) {
   SgExpression *e_lower = NULL;
   SgExpression *e_upper = NULL;
   SgExpression *e_stride = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    // Fortran scalar arguments are pass-by-reference.
-    e_last_iter = buildVarRefExp(sec_last_iter_decl);
-    e_lower = buildVarRefExp(sec_lower_decl);
-    e_upper = buildVarRefExp(sec_upper_decl);
-    e_stride = buildVarRefExp(sec_stride_decl);
-  } else {
-    e_last_iter = buildExactAddressOfOp(buildVarRefExp(sec_last_iter_decl));
-    e_lower = buildExactAddressOfOp(buildVarRefExp(sec_lower_decl));
-    e_upper = buildExactAddressOfOp(buildVarRefExp(sec_upper_decl));
-    e_stride = buildExactAddressOfOp(buildVarRefExp(sec_stride_decl));
-  }
+  e_last_iter = buildExactAddressOfOp(buildVarRefExp(sec_last_iter_decl));
+  e_lower = buildExactAddressOfOp(buildVarRefExp(sec_lower_decl));
+  e_upper = buildExactAddressOfOp(buildVarRefExp(sec_upper_decl));
+  e_stride = buildExactAddressOfOp(buildVarRefExp(sec_stride_decl));
   SgExprListExp *init_parameters = buildExprListExp(
       buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
       buildIntVal(kmp_sched_static_chunk), e_last_iter, e_lower, e_upper,
@@ -10747,9 +9784,6 @@ void transOmpSections(SgNode *node) {
       buildGreaterOrEqualOp(buildVarRefExp(sec_var_decl), buildIntVal(0),
                             exactLogicalResultType()),
       buildBasicBlock());
-  if (SageInterface::is_Fortran_language()) {
-    while_stmt->set_has_end_statement(true);
-  }
   appendStatement(while_stmt, bb1);
   // switch () {}
   SgSwitchStatement *switch_stmt = buildSwitchStatement(
@@ -10841,7 +9875,6 @@ void transOmpSections(SgNode *node) {
 }
 
 void transOmpAtomic(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpAtomicStatement *target = isSgOmpAtomicStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -10866,7 +9899,6 @@ void transOmpAtomic(SgNode *node) {
 
 //! Translate the ordered directive, (not the ordered clause)
 void transOmpOrdered(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpOrderedStatement *target = isSgOmpOrderedStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -10879,16 +9911,9 @@ void transOmpOrdered(SgNode *node) {
   SgVariableDeclaration *tid_declaration = get_kmpc_global_tid(
       require_kmpc_global_tid_source_context(target), scope, &tid_init);
   const SgName tid_name = getFirstVariable(*tid_declaration).get_name();
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(tid_declaration, scope);
-  } else {
-    insertStatement(target, tid_declaration);
-  }
+  insertStatement(target, tid_declaration);
   if (tid_init != nullptr) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, tid_init);
-    else
-      insertStatementAfter(tid_declaration, tid_init);
+    insertStatementAfter(tid_declaration, tid_init);
   }
   SgExprStatement *func_call_stmt1 = buildFunctionCallStmt(
       getKmpcRuntimeFunctionName("__kmpc_ordered"), buildVoidType(),
@@ -10905,7 +9930,6 @@ static const int kKmpCriticalNameBytes = 32; // kmp_critical_name is int32_t[8]
 static const int kKmpCriticalNameAlignment = alignof(void *);
 
 void transOmpCritical(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpCriticalStatement *target = isSgOmpCriticalStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -10921,176 +9945,53 @@ void transOmpCritical(SgNode *node) {
   // Assign a default lock variable name for unnamed critical directives.
   string g_lock_name = "xomp_critical_user_" + c_name;
   SgVariableSymbol *sym = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-    ROSE_ASSERT(func_def != NULL);
-    SgBasicBlock *proc_body = func_def->get_body();
-    ROSE_ASSERT(proc_body != NULL);
-
-    auto is_direct_module_scope = [](SgScopeStatement *candidate) -> bool {
-      if (candidate == NULL)
-        return false;
-      if (isSgModuleStatement(candidate) != NULL)
-        return true;
-      if (SgDeclarationStatement *parent_decl =
-              isSgDeclarationStatement(candidate->get_parent())) {
-        if (isSgModuleStatement(parent_decl) != NULL)
-          return true;
-      }
-      if (SgClassDefinition *class_def = isSgClassDefinition(candidate)) {
-        SgDeclarationStatement *decl = class_def->get_declaration();
-        return isSgModuleStatement(decl) != NULL;
-      }
-      return false;
-    };
-
-    auto is_symbol_from_current_procedure =
-        [&](SgVariableSymbol *candidate) -> bool {
-      if (candidate == NULL)
-        return false;
-
-      SgScopeStatement *decl_scope = NULL;
-      if (SgInitializedName *candidate_decl = candidate->get_declaration())
-        decl_scope = candidate_decl->get_scope();
-      if (decl_scope == NULL)
-        decl_scope = candidate->get_scope();
-      if (decl_scope == NULL)
-        return false;
-
-      SgFunctionDefinition *decl_func_def =
-          getEnclosingFunctionDefinition(decl_scope);
-      return decl_func_def != NULL && decl_func_def == func_def;
-    };
-
-    auto ensure_local_fortran_lock_symbol = [&]() -> SgVariableSymbol * {
-      // INTEGER(8) provides alignment for the runtime's embedded pointer.
-      SgExprListExp *lock_dims = buildExprListExp(
-          buildIntVal(kKmpCriticalNameBytes / sizeof(std::int64_t)));
-      SgType *lock_type = buildArrayType(buildKmpcInt64Type(), lock_dims);
-      SgVariableDeclaration *vardecl =
-          buildVariableDeclaration(g_lock_name, lock_type, NULL, proc_body);
-      insert_fortran_declaration_into_procedure(vardecl, proc_body);
-      return getFirstVarSym(vardecl);
-    };
-
-    sym = lookupVariableSymbolInParentScopes(SgName(g_lock_name), scope);
-    bool symbol_is_module_entity = false;
-    bool symbol_is_current_procedure_entity = false;
-    if (sym != NULL) {
-      symbol_is_module_entity = is_direct_module_scope(sym->get_scope());
-      if (!symbol_is_module_entity) {
-        if (SgInitializedName *sym_decl = sym->get_declaration()) {
-          symbol_is_module_entity =
-              is_direct_module_scope(sym_decl->get_scope());
-        }
-      }
-      symbol_is_current_procedure_entity =
-          is_symbol_from_current_procedure(sym);
+  SgGlobal *global = getGlobalScope(target);
+  ROSE_ASSERT(global != NULL);
+  sym = lookupVariableSymbolInParentScopes(SgName(g_lock_name), global);
+  if (sym == NULL) {
+    SgType *lock_type =
+        buildArrayType(buildIntType(), buildIntVal(kKmpCriticalNameBytes /
+                                                   sizeof(std::int32_t)));
+    SgVariableDeclaration *vardecl =
+        buildVariableDeclaration(g_lock_name, lock_type, NULL, global);
+    if (SgInitializedName *lock_decl = getFirstInitializedName(vardecl)) {
+      lock_decl->set_gnu_attribute_alignment(kKmpCriticalNameAlignment);
     }
-
-    // Host-associated variables from parent procedures cannot appear in COMMON
-    // inside this procedure. If we found such a symbol, create a local lock
-    // declaration to provide valid COMMON-backed global storage semantics.
-    if (sym == NULL ||
-        (!symbol_is_module_entity && !symbol_is_current_procedure_entity)) {
-      sym = ensure_local_fortran_lock_symbol();
-      symbol_is_module_entity = false;
-      symbol_is_current_procedure_entity = true;
-    }
-    ROSE_ASSERT(sym != NULL);
-
-    if (!symbol_is_module_entity) {
-      // Fortran COMMON provides global storage semantics for named/unnamed
-      // critical locks across procedures in a translation unit.
-      const std::string common_block_name = "xomp_critical_block_" + c_name;
-      bool has_common_block = false;
-      const SgStatementPtrList &stmts = proc_body->get_statements();
-      for (SgStatementPtrList::const_iterator it = stmts.begin();
-           it != stmts.end(); ++it) {
-        SgCommonBlock *common_block = isSgCommonBlock(*it);
-        if (common_block == NULL)
-          continue;
-
-        const SgCommonBlockObjectPtrList &blocks =
-            common_block->get_block_list();
-        for (SgCommonBlockObjectPtrList::const_iterator bit = blocks.begin();
-             bit != blocks.end(); ++bit) {
-          if ((*bit)->get_block_name() == common_block_name) {
-            has_common_block = true;
-            break;
-          }
-        }
-        if (has_common_block)
-          break;
-      }
-
-      if (!has_common_block) {
-        SgExprListExp *common_vars = buildExprListExp(buildVarRefExp(sym));
-        SgCommonBlockObject *common_obj =
-            buildCommonBlockObject(common_block_name, common_vars);
-        SgCommonBlock *common_decl = buildCommonBlock(common_obj);
-        insert_fortran_statement_in_specification_part(common_decl, proc_body);
-      }
-    }
-  } else {
-    SgGlobal *global = getGlobalScope(target);
-    ROSE_ASSERT(global != NULL);
-    sym = lookupVariableSymbolInParentScopes(SgName(g_lock_name), global);
-    if (sym == NULL) {
-      SgType *lock_type = buildArrayType(
-          buildKmpcInt32Type(),
-          buildIntVal(kKmpCriticalNameBytes / sizeof(std::int32_t)));
-      SgVariableDeclaration *vardecl =
-          buildVariableDeclaration(g_lock_name, lock_type, NULL, global);
-      if (SgInitializedName *lock_decl = getFirstInitializedName(vardecl)) {
-        lock_decl->set_gnu_attribute_alignment(kKmpCriticalNameAlignment);
-      }
-      setStatic(vardecl);
-      prependStatement(vardecl, global);
-      sym = getFirstVarSym(vardecl);
-    }
+    setStatic(vardecl);
+    prependStatement(vardecl, global);
+    sym = getFirstVarSym(vardecl);
   }
   ROSE_ASSERT(sym != NULL);
 
-  if (SageInterface::is_Fortran_language()) {
-    SgExprListExp *param1 = buildExprListExp(buildVarRefExp(sym));
-    SgExprListExp *param2 = buildExprListExp(buildVarRefExp(sym));
+  SgStatement *kmpc_global_tid_init = NULL;
+  SgVariableDeclaration *kmpc_global_tid_declaration =
+      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
+                          &kmpc_global_tid_init);
+  SgName tid_name = getFirstVariable(*kmpc_global_tid_declaration).get_name();
 
-    func_call_stmt1 = buildFunctionCallStmt("XOMP_critical_start",
-                                            buildVoidType(), param1, scope);
-    func_call_stmt2 = buildFunctionCallStmt("XOMP_critical_end",
-                                            buildVoidType(), param2, scope);
-  } else {
-    SgStatement *kmpc_global_tid_init = NULL;
-    SgVariableDeclaration *kmpc_global_tid_declaration =
-        get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                            &kmpc_global_tid_init);
-    SgName tid_name = getFirstVariable(*kmpc_global_tid_declaration).get_name();
+  insertStatement(target, kmpc_global_tid_declaration);
+  kmpc_global_tid_declaration->set_parent(target->get_parent());
+  if (kmpc_global_tid_init != NULL)
+    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
 
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-    if (kmpc_global_tid_init != NULL)
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+  SgExpression *lock_ref1 =
+      buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
+                   SgCastExp::e_C_style_cast);
+  SgExpression *lock_ref2 =
+      buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
+                   SgCastExp::e_C_style_cast);
 
-    SgExpression *lock_ref1 =
-        buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
-                     SgCastExp::e_C_style_cast);
-    SgExpression *lock_ref2 =
-        buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
-                     SgCastExp::e_C_style_cast);
+  SgExprListExp *param1 = buildExprListExp(
+      buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref1);
+  SgExprListExp *param2 = buildExprListExp(
+      buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref2);
 
-    SgExprListExp *param1 = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref1);
-    SgExprListExp *param2 = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref2);
-
-    func_call_stmt1 =
-        buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_critical"),
-                              buildVoidType(), param1, scope);
-    func_call_stmt2 =
-        buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_end_critical"),
-                              buildVoidType(), param2, scope);
-  }
+  func_call_stmt1 =
+      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_critical"),
+                            buildVoidType(), param1, scope);
+  func_call_stmt2 =
+      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_end_critical"),
+                            buildVoidType(), param2, scope);
 
   replaceOmpDirectiveWithBody(target, "critical-owner");
   insertStatementBefore(body, func_call_stmt1);
@@ -11098,7 +9999,6 @@ void transOmpCritical(SgNode *node) {
 }
 
 void transOmpTaskwait(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpTaskwaitStatement *target = isSgOmpTaskwaitStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11112,19 +10012,11 @@ void transOmpTaskwait(SgNode *node) {
   SgExpression *thread_global_tid = buildVarRefExp(
       getFirstVariable(*kmpc_global_tid_declaration).get_name(), scope);
 
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                              scope);
-  } else {
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-  }
+  insertStatement(target, kmpc_global_tid_declaration);
+  kmpc_global_tid_declaration->set_parent(target->get_parent());
 
   if (kmpc_global_tid_init != NULL) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, kmpc_global_tid_init);
-    else
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
   }
 
   SgExprListExp *parameters =
@@ -11138,7 +10030,6 @@ void transOmpTaskwait(SgNode *node) {
 
 //! Lower one taskgroup to the exact LLVM OpenMP runtime scope operations.
 void transOmpTaskgroup(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   if (node == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[taskgroup-owner]: directive is null\n");
@@ -11176,17 +10067,10 @@ void transOmpTaskgroup(SgNode *node) {
     ROSE_ABORT();
   }
   const SgName tid_name = getFirstVariable(*tid_declaration).get_name();
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(tid_declaration, scope);
-  } else {
-    insertStatement(target, tid_declaration);
-    tid_declaration->set_parent(target->get_parent());
-  }
+  insertStatement(target, tid_declaration);
+  tid_declaration->set_parent(target->get_parent());
   if (tid_init != nullptr) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, tid_init);
-    else
-      insertStatementAfter(tid_declaration, tid_init);
+    insertStatementAfter(tid_declaration, tid_init);
   }
 
   SgExprStatement *begin_call = buildFunctionCallStmt(
@@ -11221,7 +10105,6 @@ void transOmpTaskgroup(SgNode *node) {
 }
 
 void transOmpBarrier(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpBarrierStatement *target = isSgOmpBarrierStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11235,19 +10118,11 @@ void transOmpBarrier(SgNode *node) {
   SgExpression *thread_global_tid = buildVarRefExp(
       getFirstVariable(*kmpc_global_tid_declaration).get_name(), scope);
 
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                              scope);
-  } else {
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-  }
+  insertStatement(target, kmpc_global_tid_declaration);
+  kmpc_global_tid_declaration->set_parent(target->get_parent());
 
   if (kmpc_global_tid_init != NULL) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, kmpc_global_tid_init);
-    else
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
   }
 
   SgExprListExp *parameters =
@@ -11261,7 +10136,6 @@ void transOmpBarrier(SgNode *node) {
 
 //! Simply replace the pragma with a function call to __sync_synchronize ();
 void transOmpFlush(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpFlushStatement *target = isSgOmpFlushStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11269,19 +10143,14 @@ void transOmpFlush(SgNode *node) {
   ROSE_ASSERT(scope != NULL);
 
   SgExprStatement *func_call_stmt = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    func_call_stmt =
-        buildFunctionCallStmt("XOMP_flush", buildVoidType(), NULL, scope);
-  } else
-    func_call_stmt = buildFunctionCallStmt("__sync_synchronize",
-                                           buildVoidType(), NULL, scope);
+  func_call_stmt =
+      buildFunctionCallStmt("__sync_synchronize", buildVoidType(), NULL, scope);
   replaceStatement(target, func_call_stmt, true);
   retireConsumedOmpDirective(target);
 }
 
 // TODO: translate if() and device() clauses
 void transOmpTargetData(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpTargetDataStatement *target = isSgOmpTargetDataStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11446,7 +10315,6 @@ void transOmpTargetData(SgNode *node) {
 }
 
 void transOmpTargetUpdate(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpTargetUpdateStatement *target = isSgOmpTargetUpdateStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11571,86 +10439,16 @@ void transOmpTargetUpdate(SgNode *node) {
 }
 
 void transOmpAllocate(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpAllocateStatement *target = isSgOmpAllocateStatement(node);
   ROSE_ASSERT(target != NULL);
 
-  if (!SageInterface::is_Fortran_language()) {
-    MLOG_ERROR_CXX("ompLowering")
-        << "OpenMP allocate statement lowering is currently implemented only "
-           "for Fortran allocate statements";
-    ROSE_ABORT();
-  }
-
-  SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != NULL);
-
-  SgStatement *next_stmt = findNextOriginalStatementInScope(target);
-  SgAllocateStatement *allocate_stmt = isSgAllocateStatement(next_stmt);
-  if (allocate_stmt == NULL) {
-    MLOG_ERROR_CXX("ompLowering")
-        << "OpenMP allocate statement lowering expects the next statement to "
-           "be a Fortran allocate statement";
-    ROSE_ABORT();
-  }
-
-  const std::set<SgInitializedName *> target_objects =
-      collectReferencedBaseObjects(target->get_variables());
-  const std::set<SgInitializedName *> allocate_objects =
-      collectAllocateStatementBaseObjects(allocate_stmt);
-  if (target_objects.empty() || target_objects != allocate_objects) {
-    MLOG_ERROR_CXX("ompLowering")
-        << "OpenMP allocate lowering currently requires the directive variable "
-           "list to match the following allocate statement exactly";
-    ROSE_ABORT();
-  }
-
-  Rose::FortranSource::prepareEdit(
-      getEnclosingSourceFile(target),
-      Rose::FortranSource::EditReason::associated_statement_rewrite,
-      {target, allocate_stmt});
-  ensureFortranOmpAllocatorInterfaces(scope);
-
-  SgOmpAllocatorClause *allocator_clause = getAllocatorClauseOrAbort(target);
-  SgExpression *allocator_expr =
-      buildAllocatorArgumentExpression(allocator_clause, scope);
-  SgType *allocator_type = allocator_expr->get_type();
-  if (allocator_type == NULL) {
-    allocator_type = buildIntType();
-  }
-
-  SgBasicBlock *procedure_body = getEnclosingFortranProcedureBody(scope);
-  const std::string saved_name =
-      generateUniqueVariableName(procedure_body, "__rex_saved_allocator_");
-  SgVariableDeclaration *saved_decl = buildVariableDeclaration(
-      saved_name, allocator_type, NULL, procedure_body);
-  insert_fortran_declaration_into_procedure(saved_decl, scope);
-
-  SgInitializedName &saved_var = getFirstVariable(*saved_decl);
-  SgExprStatement *save_stmt = buildAssignStatement(
-      buildVarRefExp(saved_var.get_name(), scope),
-      buildFunctionCallExp("omp_get_default_allocator", allocator_type,
-                           buildExprListExp(), scope));
-  SgExprStatement *set_stmt =
-      buildFunctionCallStmt("omp_set_default_allocator", buildVoidType(),
-                            buildExprListExp(allocator_expr), scope);
-  SgExprStatement *restore_stmt = buildFunctionCallStmt(
-      "omp_set_default_allocator", buildVoidType(),
-      buildExprListExp(buildVarRefExp(saved_var.get_name(), scope)), scope);
-
-  removeStatement(target);
-  insertStatementBefore(allocate_stmt, save_stmt);
-  attachComment(save_stmt,
-                "Translated from OpenMP allocate using explicit allocator "
-                "runtime calls.",
-                PreprocessingInfo::F90StyleComment);
-  insertStatementAfter(save_stmt, set_stmt);
-  insertStatementAfter(allocate_stmt, restore_stmt);
+  MLOG_ERROR_CXX("ompLowering")
+      << "OpenMP allocate statement lowering is not implemented";
+  ROSE_ABORT();
 }
 
 void transOmpRequires(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpRequiresStatement *target = isSgOmpRequiresStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -11660,14 +10458,6 @@ void transOmpRequires(SgNode *node) {
         << "OpenMP requires lowering currently supports only "
            "requires(dynamic_allocators)";
     ROSE_ABORT();
-  }
-
-  if (SgStatement *next_stmt = SageInterface::getNextStatement(target)) {
-    attachComment(
-        next_stmt,
-        "Translated from OpenMP requires(dynamic_allocators); allocator "
-        "semantics are lowered to explicit runtime calls.",
-        PreprocessingInfo::F90StyleComment);
   }
 
   removeStatement(target);
@@ -11738,8 +10528,7 @@ SgStatement *requireExactAssociatedLoop(
               contract, static_cast<void *>(cursor), cursor->sage_class_name());
       ROSE_ABORT();
     }
-    if (isSgForStatement(cursor) != nullptr ||
-        isSgFortranDo(cursor) != nullptr) {
+    if (isSgForStatement(cursor) != nullptr) {
       return cursor;
     }
 
@@ -12354,7 +11143,6 @@ requireExactPositiveIntegralConstant(SgExpression *expression,
 //! Add __thread for each threadprivate variable's declaration statement and
 //! remove the #pragma omp threadprivate(...)
 void transOmpThreadprivate(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpThreadprivateStatement *target = isSgOmpThreadprivateStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -12366,76 +11154,6 @@ void transOmpThreadprivate(SgNode *node) {
     ROSE_ABORT();
   }
 
-  auto prepare_fortran_parallel_uses = [target](SgInitializedName
-                                                    *threadprivate_var) {
-    if (threadprivate_var == nullptr ||
-        threadprivate_var->get_declaration() == nullptr) {
-      fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: "
-                      "Fortran variable has no exact declaration\n");
-      ROSE_ABORT();
-    }
-    SgProject *project = SageInterface::getProject(target);
-    if (project == nullptr) {
-      fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: "
-                      "directive has no exact project owner\n");
-      ROSE_ABORT();
-    }
-    for (SgNode *parallel_node :
-         NodeQuery::querySubTree(project, V_SgOmpParallelStatement)) {
-      SgOmpParallelStatement *parallel =
-          isSgOmpParallelStatement(parallel_node);
-      if (parallel == nullptr ||
-          isOmpContextSelectorMetadataDirective(parallel))
-        continue;
-
-      bool referenced = false;
-      SgStatement *body = parallel->get_body();
-      if (body == nullptr) {
-        fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: "
-                        "parallel directive has no exact body\n");
-        ROSE_ABORT();
-      }
-      for (SgNode *reference_node :
-           NodeQuery::querySubTree(body, V_SgVarRefExp)) {
-        SgVarRefExp *reference = isSgVarRefExp(reference_node);
-        SgVariableSymbol *symbol =
-            reference != nullptr ? reference->get_symbol() : nullptr;
-        if (symbol == nullptr || symbol->get_declaration() == nullptr) {
-          fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: "
-                          "parallel body contains a variable reference without "
-                          "exact identity\n");
-          ROSE_ABORT();
-        }
-        if (symbol->get_declaration() == threadprivate_var) {
-          referenced = true;
-          break;
-        }
-      }
-
-      const bool is_copyin = isInClauseVariableList(threadprivate_var, parallel,
-                                                    V_SgOmpCopyinClause);
-      if (!referenced && !is_copyin)
-        continue;
-
-      for (VariantT incompatible :
-           {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
-            V_SgOmpLastprivateClause, V_SgOmpSharedClause,
-            V_SgOmpReductionClause, V_SgOmpCopyprivateClause}) {
-        if (isInClauseVariableList(threadprivate_var, parallel, incompatible)) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[threadprivate-clause]: "
-                  "Fortran threadprivate variable '%s' appears in "
-                  "incompatible clause variant=%d\n",
-                  threadprivate_var->get_name().getString().c_str(),
-                  static_cast<int>(incompatible));
-          ROSE_ABORT();
-        }
-      }
-      if (!is_copyin)
-        addClauseVariable(threadprivate_var, parallel, V_SgOmpPrivateClause);
-    }
-  };
-
   for (size_t i = 0; i < nameList.size(); i++) {
     SgExpression *item = nameList[i];
     if (item == nullptr || item->get_parent() != target) {
@@ -12444,26 +11162,6 @@ void transOmpThreadprivate(SgNode *node) {
               "has no exact directive ownership\n",
               i);
       ROSE_ABORT();
-    }
-    if (SgFortranCommonBlockRefExp *common =
-            isSgFortranCommonBlockRefExp(item)) {
-      validateFortranCommonBlockRef(common);
-      SgExprListExp *members =
-          common->get_common_block()->get_variable_reference_list();
-      if (members == nullptr || members->get_expressions().empty())
-        ROSE_ABORT();
-      for (SgExpression *member : members->get_expressions()) {
-        SgVarRefExp *member_ref = isSgVarRefExp(member);
-        if (member_ref == nullptr || member_ref->get_symbol() == nullptr)
-          ROSE_ABORT();
-        SgInitializedName *member_name =
-            member_ref->get_symbol()->get_declaration();
-        if (member_name == nullptr ||
-            isSgVariableDeclaration(member_name->get_declaration()) == nullptr)
-          ROSE_ABORT();
-        prepare_fortran_parallel_uses(member_name);
-      }
-      continue;
     }
     SgVarRefExp *vref = isSgVarRefExp(item);
     if (vref == nullptr) {
@@ -12497,13 +11195,9 @@ void transOmpThreadprivate(SgNode *node) {
               i);
       ROSE_ABORT();
     }
-    if (SageInterface::is_Fortran_language()) {
-      prepare_fortran_parallel_uses(init_name);
-    } else {
-      decl->get_declarationModifier()
-          .get_storageModifier()
-          .set_thread_local_storage(true);
-    }
+    decl->get_declarationModifier()
+        .get_storageModifier()
+        .set_thread_local_storage(true);
   }
 
   AttachedPreprocessingInfoType *attached =
@@ -12561,7 +11255,6 @@ void transOmpThreadprivate(SgNode *node) {
 
 //! Lowers the OMP unroll statement
 void transOmpUnroll(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   if (node == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[unroll-owner]: directive is null\n");
@@ -12642,7 +11335,6 @@ void transOmpUnroll(SgNode *node) {
 //! Lowers the OMP tile statement
 // Yes, this is basically the same as the unroll
 void transOmpTile(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   if (node == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[tile-owner]: directive is null\n");
@@ -12779,36 +11471,6 @@ SgInitializedNamePtrList collectClauseVariables(SgStatement *clause_stmt,
     }
     for (SgExpression *reference : vars->get_expressions()) {
       SgVariableSymbol *symbol = extractClauseVariableSymbol(reference);
-      if (symbol == nullptr) {
-        if (SgFortranCommonBlockRefExp *common =
-                isSgFortranCommonBlockRefExp(reference)) {
-          validateFortranCommonBlockRef(common);
-          SgExprListExp *members =
-              common->get_common_block()->get_variable_reference_list();
-          if (members == nullptr || members->get_expressions().empty()) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[common-block-clause]: /%s/ "
-                    "has no exact member list\n",
-                    common->get_use_name().getString().c_str());
-            ROSE_ABORT();
-          }
-          for (SgExpression *member : members->get_expressions()) {
-            SgVarRefExp *member_ref = isSgVarRefExp(member);
-            SgVariableSymbol *member_symbol =
-                member_ref != nullptr ? member_ref->get_symbol() : nullptr;
-            if (member_symbol == nullptr ||
-                member_symbol->get_declaration() == nullptr) {
-              fprintf(stderr,
-                      "REX_OMP_LOWERING_INVARIANT[common-block-clause]: /%s/ "
-                      "contains a member without exact variable identity\n",
-                      common->get_use_name().getString().c_str());
-              ROSE_ABORT();
-            }
-            result.push_back(member_symbol->get_declaration());
-          }
-          continue;
-        }
-      }
       if (symbol == NULL) {
         MLOG_ERROR_CXX("ompLowering")
             << "OpenMP variable clause contains an unresolved semantic "
@@ -12912,14 +11574,11 @@ SgExpression *
 createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator) {
   SgExpression *result = NULL;
   switch (r_operator) {
-  // 0: + - ! ^ ||  ior ieor
+  // 0: + - ! ^
   case SgOmpClause::e_omp_reduction_plus:
   case SgOmpClause::e_omp_reduction_minus:
   case SgOmpClause::e_omp_reduction_bitor:
   case SgOmpClause::e_omp_reduction_bitxor:
-  case SgOmpClause::e_omp_reduction_or:
-  case SgOmpClause::e_omp_reduction_ior:
-  case SgOmpClause::e_omp_reduction_ieor:
     result = buildIntVal(0);
     break;
   // 1: * &&
@@ -12930,12 +11589,8 @@ createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator) {
     // TODO
   case SgOmpClause::e_omp_reduction_logand:
   case SgOmpClause::e_omp_reduction_logor:
-  case SgOmpClause::e_omp_reduction_and:
-  case SgOmpClause::e_omp_reduction_eqv:
-  case SgOmpClause::e_omp_reduction_neqv:
   case SgOmpClause::e_omp_reduction_max:
   case SgOmpClause::e_omp_reduction_min:
-  case SgOmpClause::e_omp_reduction_iand:
 
   case SgOmpClause::e_omp_reduction_unknown:
   case SgOmpClause::e_omp_reduction_last:
@@ -13015,7 +11670,7 @@ static void insertOmpLastprivateCopyBackStmts(
   }
   if (orig_var_exp == NULL)
     orig_var_exp = buildVarRefExp(orig_var, bb1);
-  if (isSgOmpForStatement(ompStmt) || isSgOmpDoStatement(ompStmt)) {
+  if (isSgOmpForStatement(ompStmt)) {
     ROSE_ASSERT(orig_loop_upper != NULL);
     SgInitializedName *loop_index = NULL;
     SgExpression *loop_lower = NULL;
@@ -13023,11 +11678,8 @@ static void insertOmpLastprivateCopyBackStmts(
     SgExpression *loop_step = NULL;
     SgStatement *loop_body = NULL;
     bool isIncremental = true;
-    SageInterface::CanonicalFortranLoopDirection fortran_direction =
-        SageInterface::CanonicalFortranLoopDirection::runtime;
     bool isInclusiveBound = false;
     bool isCanonical = false;
-    bool selected_fortran_loop = false;
 
     SgStatement *selected_loop = NULL;
     size_t selected_loop_depth = 0;
@@ -13056,12 +11708,6 @@ static void insertOmpLastprivateCopyBackStmts(
          it != c_loops.end(); ++it)
       consider_loop_candidate(isSgStatement(*it));
 
-    Rose_STL_Container<SgNode *> f_loops =
-        NodeQuery::querySubTree(bb1, V_SgFortranDo);
-    for (Rose_STL_Container<SgNode *>::const_iterator it = f_loops.begin();
-         it != f_loops.end(); ++it)
-      consider_loop_candidate(isSgStatement(*it));
-
     if (selected_loop == NULL) {
       MLOG_ERROR_CXX("ompLowering") << "Failed to find a lowered loop under "
                                     << ompStmt->sage_class_name()
@@ -13074,11 +11720,6 @@ static void insertOmpLastprivateCopyBackStmts(
       isCanonical = SageInterface::isCanonicalForLoop(
           top_loop, &loop_index, &loop_lower, &loop_upper, &loop_step,
           &loop_body, &isIncremental, &isInclusiveBound);
-    } else if (SgFortranDo *top_loop = isSgFortranDo(selected_loop)) {
-      selected_fortran_loop = true;
-      isCanonical = SageInterface::isCanonicalDoLoop(
-          top_loop, &loop_index, &loop_lower, &loop_upper, &loop_step,
-          &loop_body, &fortran_direction, &isInclusiveBound);
     } else {
       MLOG_ERROR_CXX("ompLowering")
           << "Selected non-loop node " << selected_loop->sage_class_name()
@@ -13097,32 +11738,7 @@ static void insertOmpLastprivateCopyBackStmts(
     SgStatement *if_cond_stmt = NULL;
     SgType *logical_result_type = exactLogicalResultType();
     // we need the original upper bound!!
-    if (selected_fortran_loop) {
-      SgExpression *increasing_terminal =
-          isInclusiveBound
-              ? static_cast<SgExpression *>(buildGreaterThanOp(
-                    buildVarRefExp(loop_index, bb1),
-                    copyExpression(orig_loop_upper), logical_result_type))
-              : static_cast<SgExpression *>(buildGreaterOrEqualOp(
-                    buildVarRefExp(loop_index, bb1),
-                    copyExpression(orig_loop_upper), logical_result_type));
-      SgExpression *decreasing_terminal =
-          isInclusiveBound
-              ? static_cast<SgExpression *>(buildLessThanOp(
-                    buildVarRefExp(loop_index, bb1),
-                    copyExpression(orig_loop_upper), logical_result_type))
-              : static_cast<SgExpression *>(buildLessOrEqualOp(
-                    buildVarRefExp(loop_index, bb1),
-                    copyExpression(orig_loop_upper), logical_result_type));
-      if_cond = buildOrOp(
-          buildAndOp(buildGreaterThanOp(copyExpression(loop_step),
-                                        buildIntVal(0), logical_result_type),
-                     increasing_terminal, logical_result_type),
-          buildAndOp(buildLessThanOp(copyExpression(loop_step), buildIntVal(0),
-                                     logical_result_type),
-                     decreasing_terminal, logical_result_type),
-          logical_result_type);
-    } else if (isIncremental) {
+    if (isIncremental) {
       if (isInclusiveBound) // <= --> >
       {
         if_cond = buildGreaterThanOp(buildVarRefExp(loop_index, bb1),
@@ -13270,16 +11886,8 @@ static void insertOmpReductionCopyBackStmts(
     r_exp = buildOrOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
                       reduction_result_type);
     break;
-    // TODO Fortran operators.
-  case SgOmpClause::e_omp_reduction_and: // Fortran .and.
-  case SgOmpClause::e_omp_reduction_or:  // Fortran .or.
-  case SgOmpClause::e_omp_reduction_eqv:
-  case SgOmpClause::e_omp_reduction_neqv:
   case SgOmpClause::e_omp_reduction_max:
   case SgOmpClause::e_omp_reduction_min:
-  case SgOmpClause::e_omp_reduction_iand:
-  case SgOmpClause::e_omp_reduction_ior:
-  case SgOmpClause::e_omp_reduction_ieor:
   case SgOmpClause::e_omp_reduction_unknown:
   case SgOmpClause::e_omp_reduction_last:
   default:
@@ -13338,15 +11946,8 @@ static void insertInnerThreadBlockReduction(
     op_value = 13;
     break;
     // TODO: more operation types
-  case SgOmpClause::e_omp_reduction_and: // Fortran .and.
-  case SgOmpClause::e_omp_reduction_or:  // Fortran .or.
-  case SgOmpClause::e_omp_reduction_eqv:
-  case SgOmpClause::e_omp_reduction_neqv:
   case SgOmpClause::e_omp_reduction_max:
   case SgOmpClause::e_omp_reduction_min:
-  case SgOmpClause::e_omp_reduction_iand:
-  case SgOmpClause::e_omp_reduction_ior:
-  case SgOmpClause::e_omp_reduction_ieor:
   case SgOmpClause::e_omp_reduction_unknown:
   case SgOmpClause::e_omp_reduction_last:
   default:
@@ -13467,78 +12068,6 @@ generateArrayAssignmentStatements(SgInitializedName *left_operand,
   SageInterface::publishGeneratedSubtreeOutputOwner(bb, scope);
 
   return bb;
-}
-
-// SgBasicBlock * getEnclosingRegionOrFuncDefinition(SgBasicBlock *orig_scope)
-SgBasicBlock *getEnclosingRegionOrFuncDefinition(SgNode *orig_scope) {
-  ROSE_ASSERT(SageInterface::is_Fortran_language() == true);
-  // find the right scope (target body) to insert the declaration, start from
-  // the original scope
-  SgBasicBlock *t_body = NULL;
-
-  // find enclosing parallel region's body
-  SgOmpParallelStatement *omp_stmt = isSgOmpParallelStatement(
-      getEnclosingNode<SgOmpParallelStatement>(orig_scope));
-  if (omp_stmt) {
-    SgBasicBlock *omp_body = isSgBasicBlock(omp_stmt->get_body());
-    ROSE_ASSERT(omp_body != NULL);
-    t_body = omp_body;
-  } else {
-    // Find enclosing function body
-    SgFunctionDefinition *func_def = getEnclosingProcedure(orig_scope);
-    ROSE_ASSERT(func_def != NULL);
-    SgBasicBlock *f_body = func_def->get_body();
-    ROSE_ASSERT(f_body != NULL);
-    t_body = f_body;
-  }
-  ROSE_ASSERT(t_body != NULL);
-  return t_body;
-}
-
-//! This is a highly specialized operation which can find the right place to
-//! insert a Fortran variable declaration
-//  during OpenMP lowering.
-//
-//  The reasons are:
-//    1)Fortran (at least F77) requires declaration statements to be consecutive
-//    within an enclosing function definition. The C99-style generation of 'int
-//    loop_index' within a SgBasicBlock in the middle of some executable
-//    statement is illegal
-//     for Fortran. We have to find the enclosing function body, located the
-//     declaration sequence, and add the new declaration after it.
-//
-//    2) When translating OpenMP constructs within a parallel region, the
-//    declaration (such as those for private variables of the construct )
-//       should be inserted into the declaration part of the body of the
-//       parallel region, which will become function body of the outlined
-//       function when translating the region later on.
-//       Insert the declaration to the current enclosing function definition is
-//       not correct.
-//
-// Liao 1/12/2011
-SgVariableDeclaration *
-buildAndInsertDeclarationForOmp(const std::string &name, SgType *type,
-                                SgInitializer *varInit,
-                                SgBasicBlock *orig_scope) {
-  ROSE_ASSERT(SageInterface::is_Fortran_language() == true);
-  SgVariableDeclaration *result = NULL;
-
-  // find the right scope (target body) to insert the declaration, start from
-  // the original scope
-
-  SgBasicBlock *t_body = NULL;
-
-  t_body = getEnclosingRegionOrFuncDefinition(orig_scope);
-  // Build the required variable declaration
-  result = buildVariableDeclaration(name, type, varInit, t_body);
-
-  // Publish and insert through the Fortran specification-part transaction.
-  // The generic legacy helper can select a semantic declaration imported from
-  // an INCLUDE file as its lexical anchor, which assigns the generated host
-  // declaration to the included file's physical output surface.
-  insert_fortran_statement_in_specification_part(result, t_body);
-  ROSE_ASSERT(result != NULL);
-  return result;
 }
 
 struct ExactOmpPrivateNameReservations {
@@ -13758,9 +12287,7 @@ static void transOmpVariablesWithContext(
   std::set<SgVariableSymbol *> generated_private_symbols;
   ExactOmpPrivateNameReservations private_name_reservations;
 
-  vector<SgStatement *> front_stmt_list, end_stmt_list, front_init_list;
-  vector<SgStatement *> threadprivate_end_stmt_list;
-  bool has_fortran_threadprivate = false;
+  vector<SgStatement *> front_stmt_list, end_stmt_list;
 
   for (size_t i = 0; i < var_list.size(); i++) {
     SgInitializedName *orig_var = var_list[i];
@@ -13804,8 +12331,6 @@ static void transOmpVariablesWithContext(
     VariantVector vvt(V_SgOmpPrivateClause);
     vvt.push_back(V_SgOmpReductionClause);
     vvt.push_back(V_SgOmpFirstprivateClause);
-    if (SageInterface::is_Fortran_language())
-      vvt.push_back(V_SgOmpCopyinClause);
 
     // TODO: No such concept of firstprivate and lastprivate in accelerator
     // model??
@@ -13860,15 +12385,11 @@ static void transOmpVariablesWithContext(
           orig_var, clause_stmt, V_SgOmpFirstprivateClause);
       const bool is_copyin =
           isInClauseVariableList(orig_var, clause_stmt, V_SgOmpCopyinClause);
-      const bool is_fortran_threadprivate =
-          SageInterface::is_Fortran_language() &&
-          isThreadprivate(active_symbol);
       const bool is_function_scope_array =
           isSgArrayType(effective_type) &&
-          isSgFunctionDefinition(orig_var->get_scope()) &&
-          !is_fortran_threadprivate;
+          isSgFunctionDefinition(orig_var->get_scope());
 
-      if (is_copyin && !is_fortran_threadprivate) {
+      if (is_copyin) {
         fprintf(stderr,
                 "REX_OMP_LOWERING_INVARIANT[copyin-variable]: variable '%s' "
                 "is not one exact threadprivate object\n",
@@ -13878,7 +12399,6 @@ static void transOmpVariablesWithContext(
 
       if (!is_function_scope_array) {
         SgInitializer *init = NULL;
-        SgExpression *fortran_firstprivate_value = NULL;
         // use copy constructor for firstprivate on C++ class object variables
         // For simplicity, we handle C and C++ scalar variables the same way
         //
@@ -13906,42 +12426,19 @@ static void transOmpVariablesWithContext(
             init_value = copyExpression(orig_var_exp);
           }
 
-          if (SageInterface::is_Fortran_language()) {
-            fortran_firstprivate_value = init_value;
-          } else {
-            init = buildAssignInitializer(init_value, effective_type);
-          }
+          init = buildAssignInitializer(init_value, effective_type);
         }
 
-        string private_name;
-        if (SageInterface::is_Fortran_language()) {
-          // leading _ is not allowed in Fortran
-          private_name = "i_" + orig_name;
-          nCounter++; // Fortran does not have basic block as a scope at source
-                      // level
-          // I have to generated all declarations at the same flat level under
-          // function definitions So a name counter is needed to avoid name
-          // collision
-          private_name =
-              private_name + "_" + StringUtility::numberToString(nCounter);
-
-          // Special handling for variable declarations in Fortran
-          local_decl = buildAndInsertDeclarationForOmp(
-              private_name, effective_type, init, bb1);
-        } else {
-          private_name = allocateExactOmpPrivateName(active_symbol, bb1,
-                                                     private_name_reservations);
-          local_decl =
-              buildVariableDeclaration(private_name, effective_type, init, bb1);
-          front_stmt_list.push_back(local_decl);
-        }
+        string private_name = allocateExactOmpPrivateName(
+            active_symbol, bb1, private_name_reservations);
+        local_decl =
+            buildVariableDeclaration(private_name, effective_type, init, bb1);
+        front_stmt_list.push_back(local_decl);
         // record the map from old to new symbol
         SgVariableSymbol *local_symbol = getFirstVarSym(local_decl);
         ROSE_ASSERT(local_symbol != NULL);
-        if (!SageInterface::is_Fortran_language()) {
-          requireExactOmpPrivateNamePublication(
-              private_name_reservations, active_symbol, local_symbol, bb1);
-        }
+        requireExactOmpPrivateNamePublication(private_name_reservations,
+                                              active_symbol, local_symbol, bb1);
         SgScopeStatement *local_symbol_scope = local_symbol->get_scope();
         if (local_symbol_scope == nullptr ||
             local_symbol->get_declaration() == nullptr ||
@@ -13954,56 +12451,6 @@ static void transOmpVariablesWithContext(
           ROSE_ABORT();
         }
 
-        if (fortran_firstprivate_value != NULL) {
-          SgExprStatement *init_stmt = buildAssignStatement(
-              buildVarRefExp(local_symbol), fortran_firstprivate_value);
-          front_init_list.push_back(init_stmt);
-        }
-
-        if (is_fortran_threadprivate) {
-          SgVariableDeclaration *source_decl =
-              isSgVariableDeclaration(orig_var->get_declaration());
-          if (source_decl == nullptr ||
-              source_decl->get_declarationModifier()
-                  .get_typeModifier()
-                  .isAllocatable() ||
-              isSgPointerType(stripTypeAliases(effective_type)) != nullptr) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[threadprivate-type]: "
-                    "Fortran variable '%s' is not one fixed-storage object\n",
-                    orig_name.c_str());
-            ROSE_ABORT();
-          }
-          const auto storage_size = orig_var->get_storage_size_bytes();
-          if (!storage_size.has_value() || *storage_size < 0) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[threadprivate-type]: "
-                    "Fortran variable '%s' has no exact frontend storage "
-                    "size\n",
-                    orig_name.c_str());
-            ROSE_ABORT();
-          }
-          const long long object_size = *storage_size;
-          auto build_exact_size_argument = [object_size]() -> SgExpression * {
-            return buildLongLongIntVal(object_size);
-          };
-          SgExprListExp *load_parameters = buildExprListExp(
-              copyExpression(orig_var_exp), buildVarRefExp(local_symbol),
-              build_exact_size_argument());
-          front_init_list.push_back(
-              buildFunctionCallStmt(is_copyin ? "rex_kmpc_threadprivate_copyin"
-                                              : "rex_kmpc_threadprivate_load",
-                                    buildVoidType(), load_parameters, bb1));
-
-          SgExprListExp *store_parameters = buildExprListExp(
-              copyExpression(orig_var_exp), buildVarRefExp(local_symbol),
-              build_exact_size_argument());
-          threadprivate_end_stmt_list.push_back(
-              buildFunctionCallStmt("rex_kmpc_threadprivate_store",
-                                    buildVoidType(), store_parameters, bb1));
-          has_fortran_threadprivate = true;
-        }
-
         recordExactOmpPrivateSymbolMapping(var_map, active_symbol, local_symbol,
                                            local_symbol_scope,
                                            generated_private_symbols, true);
@@ -14012,7 +12459,7 @@ static void transOmpVariablesWithContext(
                 NULL) {
           scalar_locals_from_pointer_symbols.insert(local_symbol);
         }
-      } else if (is_firstprivate && !SageInterface::is_Fortran_language()) {
+      } else if (is_firstprivate) {
         // C/C++ function parameters declared as arrays decay to pointers. For
         // firstprivate, create a local pointer copy instead of rewriting uses
         // with an extra dereference, which can create invalid forms such as
@@ -14060,14 +12507,7 @@ static void transOmpVariablesWithContext(
       r_operator = getReductionOperationType(orig_var, clause_stmt);
       SgExprStatement *init_stmt = buildAssignStatement(
           buildVarRefExp(local_decl), createInitialValueExp(r_operator));
-      if (SageInterface::is_Fortran_language()) {
-        // Fortran initialization statements  cannot be interleaved with
-        // declaration statements. We save them here and insert them after all
-        // declaration statements are inserted.
-        front_init_list.push_back(init_stmt);
-      } else {
-        front_stmt_list.push_back(init_stmt);
-      }
+      front_stmt_list.push_back(init_stmt);
     }
 
     SgVariableDeclaration *per_block_decl = NULL;
@@ -14126,21 +12566,6 @@ static void transOmpVariablesWithContext(
 
   } // end for (each variable)
 
-  if (has_fortran_threadprivate) {
-    front_init_list.push_back(buildFunctionCallStmt(
-        "rex_kmpc_threadprivate_barrier", buildVoidType(), nullptr, bb1));
-    end_stmt_list.push_back(buildFunctionCallStmt(
-        "rex_kmpc_threadprivate_barrier", buildVoidType(), nullptr, bb1));
-    end_stmt_list.insert(end_stmt_list.end(),
-                         threadprivate_end_stmt_list.begin(),
-                         threadprivate_end_stmt_list.end());
-  } else if (!threadprivate_end_stmt_list.empty()) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[threadprivate-runtime]: store list "
-            "exists without an exact Fortran threadprivate transaction\n");
-    ROSE_ABORT();
-  }
-
   // step 4. Variable replacement for all original bb1
   replaceVariableReferences(bb1, var_map);
   for (SgNode *node : NodeQuery::querySubTree(bb1, V_SgVarRefExp)) {
@@ -14172,14 +12597,6 @@ static void transOmpVariablesWithContext(
   // statements until variable replacement is done in order to avoid replacing
   // variables of these newly generated statements.
   prependStatementList(front_stmt_list, bb1);
-  // Fortran: add initialization statements after all front statements are
-  // inserted
-  if (SageInterface::is_Fortran_language()) {
-    SgBasicBlock *target_bb = getEnclosingRegionOrFuncDefinition(bb1);
-    insertStatementAfterLastDeclaration(front_init_list, target_bb);
-  } else {
-    ROSE_ASSERT(front_init_list.size() == 0);
-  }
   appendStatementList(end_stmt_list, bb1);
   // Liao 1/7/2010 , add assertion here, useful when generating outlined
   // functions by moving statements to a function body
@@ -14219,7 +12636,6 @@ static void transOmpVariablesWithContext(
 void transOmpVariables(SgStatement *ompStmt, SgBasicBlock *bb1,
                        SgExpression *orig_loop_upper /*= NULL*/,
                        bool isAcceleratorModel /*= false*/) {
-  prepareSourceForOpenMPTransformation(ompStmt);
   transOmpVariablesWithContext(ompStmt, bb1, orig_loop_upper,
                                isAcceleratorModel, NULL);
 }
@@ -14229,7 +12645,6 @@ void transOmpVariables(SgStatement *ompStmt, SgBasicBlock *bb1,
 //  Or if (XOMP_master())
 //     { ...  }
 void transOmpMaster(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpMasterStatement *target = isSgOmpMasterStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -14248,42 +12663,19 @@ void transOmpMaster(SgNode *node) {
                           &kmpc_global_tid_init);
   SgName tid_name = getFirstVariable(*kmpc_global_tid_declaration).get_name();
 
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-    ROSE_ASSERT(func_def != NULL);
-    ensure_fortran_variable_declaration(
-        func_def->get_body(),
-        SgName(getKmpcRuntimeFunctionName("__kmpc_master")),
-        buildKmpcInt32Type());
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                              scope);
-  } else {
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-  }
+  insertStatement(target, kmpc_global_tid_declaration);
+  kmpc_global_tid_declaration->set_parent(target->get_parent());
 
   if (kmpc_global_tid_init != NULL) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, kmpc_global_tid_init);
-    else
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
   }
 
   SgExprListExp *parameters =
       buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope));
   SgExpression *func_exp =
       buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_master"),
-                           SageInterface::is_Fortran_language()
-                               ? static_cast<SgType *>(buildKmpcInt32Type())
-                               : static_cast<SgType *>(buildIntType()),
-                           parameters, scope);
-  if (SageInterface::is_Fortran_language()) {
-    if_stmt = buildIfStmt(
-        buildEqualityOp(func_exp, buildIntVal(1), exactLogicalResultType()),
-        body, NULL);
-  } else {
-    if_stmt = buildIfStmt(func_exp, body, NULL);
-  }
+                           buildIntType(), parameters, scope);
+  if_stmt = buildIfStmt(func_exp, body, NULL);
 
   replaceStatement(target, if_stmt, true);
   SgExprListExp *end_parameters =
@@ -14304,7 +12696,6 @@ void transOmpMaster(SgNode *node) {
 }
 
 void transOmpSingle(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
   ROSE_ASSERT(node != NULL);
   SgOmpSingleStatement *target = isSgOmpSingleStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -14326,42 +12717,18 @@ void transOmpSingle(SgNode *node) {
   SgVariableDeclaration *kmpc_global_tid_declaration =
       get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
                           &kmpc_global_tid_init);
-  if (SageInterface::is_Fortran_language()) {
-    insert_fortran_declaration_into_procedure(kmpc_global_tid_declaration,
-                                              scope);
-  } else {
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-  }
+  insertStatement(target, kmpc_global_tid_declaration);
+  kmpc_global_tid_declaration->set_parent(target->get_parent());
   if (kmpc_global_tid_init != NULL) {
-    if (SageInterface::is_Fortran_language())
-      insertStatement(target, kmpc_global_tid_init);
-    else
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
+    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
   }
   SgExprListExp *single_parameters = buildExprListExp(
       buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
 
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-    ROSE_ASSERT(func_def != NULL);
-    ensure_fortran_variable_declaration(
-        func_def->get_body(),
-        SgName(getKmpcRuntimeFunctionName("__kmpc_single")),
-        buildKmpcInt32Type());
-    SgExpression *func_exp =
-        buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_single"),
-                             buildKmpcInt32Type(), single_parameters, scope);
-    if_stmt = buildIfStmt(
-        buildEqualityOp(func_exp, buildIntVal(1), exactLogicalResultType()),
-        body, NULL);
-  } else // C/C++
-  {
-    SgExpression *func_exp =
-        buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_single"),
-                             buildBoolType(), single_parameters, scope);
-    if_stmt = buildIfStmt(func_exp, body, NULL);
-  }
+  SgExpression *func_exp =
+      buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_single"),
+                           buildBoolType(), single_parameters, scope);
+  if_stmt = buildIfStmt(func_exp, body, NULL);
 
   replaceStatement(target, if_stmt, true);
   SgBasicBlock *true_body = ensureBasicBlockAsTrueBodyOfIf(if_stmt);
@@ -14490,18 +12857,14 @@ void addClauseVariable(SgInitializedName *var,
   }
 }
 
-// Patch up private variables for a single OpenMP For or DO loop
+// Patch up private variables for a single OpenMP For loop
 // return the number of private variables added.
 int patchUpPrivateVariables(SgStatement *omp_loop) {
   int result = 0;
   ROSE_ASSERT(omp_loop != NULL);
 
-  SgOmpDoStatement *do_node = NULL;
   SgOmpClauseBodyStatement *for_node = NULL;
   switch (omp_loop->variantT()) {
-  case V_SgOmpDoStatement:
-    do_node = isSgOmpDoStatement(omp_loop);
-    break;
   case V_SgOmpForStatement:
   case V_SgOmpTargetParallelForStatement:
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
@@ -14515,20 +12878,14 @@ int patchUpPrivateVariables(SgStatement *omp_loop) {
     ROSE_ABORT();
   }
 
-  if (do_node)
-    omp_loop = do_node;
-  else
-    omp_loop = for_node;
+  omp_loop = for_node;
 
   SgScopeStatement *directive_scope = omp_loop->get_scope();
   ROSE_ASSERT(directive_scope != NULL);
   // Collected nested loops and their indices
   // skip the top level loop?
-  Rose_STL_Container<SgNode *> loops;
-  if (do_node)
-    loops = NodeQuery::querySubTree(do_node->get_body(), V_SgFortranDo);
-  else
-    loops = NodeQuery::querySubTree(for_node->get_body(), V_SgForStatement);
+  Rose_STL_Container<SgNode *> loops =
+      NodeQuery::querySubTree(for_node->get_body(), V_SgForStatement);
   // For all loops within the OpenMP loop
   Rose_STL_Container<SgNode *>::iterator loopIter = loops.begin();
   for (; loopIter != loops.end(); loopIter++) {
@@ -14552,14 +12909,13 @@ int patchUpPrivateVariables(SgStatement *omp_loop) {
         omp_stmt = isSgOmpClauseBodyStatement(omp_loop);
         break;
       case V_SgOmpForStatement:
-      case V_SgOmpDoStatement:
         omp_stmt = isSgOmpParallelStatement(
             getEnclosingNode<SgOmpParallelStatement>(omp_loop));
         break;
       default:
         ROSE_ABORT();
       }
-      // Orphaned omp do/for constructs can be outside an explicit enclosing
+      // Orphaned omp for constructs can be outside an explicit enclosing
       // parallel clause body in the local AST context.
       if (omp_stmt != NULL) {
         isPrivateInRegion = isInClauseVariableList(
@@ -14603,289 +12959,7 @@ int patchUpPrivateVariables(SgStatement *omp_loop) {
  * the collapse clause comes with target directive.
  *
  */
-namespace {
-struct FortranCollapseLoop {
-  SgFortranDo *loop = nullptr;
-  SgInitializedName *index = nullptr;
-  SgExpression *lower = nullptr;
-  SgExpression *upper = nullptr;
-  SgExpression *step = nullptr;
-  bool positive_step = false;
-  SgVariableDeclaration *captured_lower = nullptr;
-  SgVariableDeclaration *captured_upper = nullptr;
-  SgVariableDeclaration *captured_step = nullptr;
-  SgVariableDeclaration *trip_count = nullptr;
-};
-
-bool expressionReferencesFortranCollapseIndex(
-    SgExpression *expression,
-    const std::unordered_set<SgInitializedName *> &indices) {
-  if (expression == nullptr)
-    return false;
-  const Rose_STL_Container<SgNode *> references =
-      NodeQuery::querySubTree(expression, V_SgVarRefExp);
-  for (SgNode *node : references) {
-    SgVarRefExp *reference = isSgVarRefExp(node);
-    SgVariableSymbol *symbol =
-        reference != nullptr ? reference->get_symbol() : nullptr;
-    if (symbol != nullptr && indices.count(symbol->get_declaration()) != 0)
-      return true;
-  }
-  return false;
-}
-
-std::vector<FortranCollapseLoop>
-requireExactFortranCollapseNest(SgFortranDo *outer, size_t factor) {
-  if (outer == nullptr || factor == 0) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-collapse-preflight]: loop=%p "
-            "factor=%zu does not identify a collapsible nest\n",
-            static_cast<void *>(outer), factor);
-    ROSE_ABORT();
-  }
-
-  std::vector<FortranCollapseLoop> loops;
-  loops.reserve(factor);
-  SgFortranDo *current = outer;
-  for (size_t level = 0; level < factor; ++level) {
-    SageInterface::doLoopNormalization(current);
-    FortranCollapseLoop info;
-    info.loop = current;
-    SgStatement *body = nullptr;
-    SageInterface::CanonicalFortranLoopDirection direction =
-        SageInterface::CanonicalFortranLoopDirection::runtime;
-    bool inclusive = false;
-    if (!SageInterface::isCanonicalDoLoop(current, &info.index, &info.lower,
-                                          &info.upper, &info.step, &body,
-                                          &direction, &inclusive) ||
-        info.index == nullptr || info.lower == nullptr ||
-        info.upper == nullptr || info.step == nullptr || body == nullptr ||
-        !inclusive) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-preflight]: "
-              "level=%zu loop=%p is not one exact canonical Fortran DO\n",
-              level, static_cast<void *>(current));
-      ROSE_ABORT();
-    }
-    std::unordered_set<SgInitializedName *> active;
-    const std::optional<ExactIntegralConstant> step_value =
-        evaluateTypedIntegralConstant(info.step, active);
-    if (!step_value || step_value->type.is_unsigned ||
-        signedIntegralValue(*step_value) == 0) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-stride]: "
-              "level=%zu stride=%p/%s is not one exact nonzero signed "
-              "constant\n",
-              level, static_cast<void *>(info.step),
-              info.step->sage_class_name());
-      ROSE_ABORT();
-    }
-    info.positive_step = signedIntegralValue(*step_value) > 0;
-    const SageInterface::CanonicalFortranLoopDirection expected_direction =
-        info.positive_step
-            ? SageInterface::CanonicalFortranLoopDirection::increasing
-            : SageInterface::CanonicalFortranLoopDirection::decreasing;
-    if (direction != expected_direction) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-direction]: "
-              "level=%zu canonical direction=%d does not match exact "
-              "stride direction=%d\n",
-              level, static_cast<int>(direction),
-              static_cast<int>(expected_direction));
-      ROSE_ABORT();
-    }
-    loops.push_back(info);
-
-    if (level + 1 == factor)
-      break;
-    SgBasicBlock *block = isSgBasicBlock(body);
-    const SgStatementPtrList *statements =
-        block != nullptr ? &block->get_statements() : nullptr;
-    if (statements == nullptr || statements->size() != 1 ||
-        statements->front() == nullptr ||
-        statements->front()->get_parent() != block ||
-        isSgFortranDo(statements->front()) == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-perfect-nest]: "
-              "level=%zu body=%p does not own exactly one nested Fortran DO\n",
-              level, static_cast<void *>(body));
-      ROSE_ABORT();
-    }
-    current = isSgFortranDo(statements->front());
-  }
-
-  std::unordered_set<SgInitializedName *> indices;
-  for (const FortranCollapseLoop &loop : loops) {
-    if (!indices.insert(loop.index).second) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-index]: one loop "
-              "index is reused by multiple associated loops\n");
-      ROSE_ABORT();
-    }
-  }
-  for (size_t level = 0; level < loops.size(); ++level) {
-    const FortranCollapseLoop &loop = loops[level];
-    if (expressionReferencesFortranCollapseIndex(loop.lower, indices) ||
-        expressionReferencesFortranCollapseIndex(loop.upper, indices) ||
-        expressionReferencesFortranCollapseIndex(loop.step, indices)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-rectangular]: "
-              "level=%zu loop bounds or stride depend on a collapsed index\n",
-              level);
-      ROSE_ABORT();
-    }
-  }
-  return loops;
-}
-
-SgExpression *
-buildFortranCollapseProduct(const std::vector<FortranCollapseLoop> &loops,
-                            size_t begin, SgType *type) {
-  SgExpression *product = buildIntVal(1);
-  for (size_t index = begin; index < loops.size(); ++index) {
-    product =
-        buildMultiplyOp(product, buildVarRefExp(loops[index].trip_count), type);
-  }
-  return product;
-}
-
-SgExprListExp *collapseFortranDoNest(SgOmpClauseBodyStatement *target,
-                                     SgFortranDo *outer, size_t factor) {
-  std::vector<FortranCollapseLoop> loops =
-      requireExactFortranCollapseNest(outer, factor);
-  SgScopeStatement *scope = target->get_scope();
-  SgBasicBlock *procedure_body = getEnclosingFortranProcedureBody(scope);
-  if (scope == nullptr || procedure_body == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-collapse-owner]: directive "
-            "has no exact procedure scope\n");
-    ROSE_ABORT();
-  }
-
-  SgType *flattened_type = buildKmpcInt64Type();
-  auto declare_state = [&](const std::string &prefix) {
-    const std::string name = generateUniqueVariableName(procedure_body, prefix);
-    SgVariableDeclaration *declaration =
-        buildVariableDeclaration(name, flattened_type, nullptr, procedure_body);
-    insert_fortran_declaration_into_procedure(declaration, scope);
-    return declaration;
-  };
-
-  SgExprListExp *new_variables = buildExprListExp();
-  for (size_t level = 0; level < loops.size(); ++level) {
-    FortranCollapseLoop &loop = loops[level];
-    const std::string stem =
-        "__rex_collapse_" + StringUtility::numberToString(level) + "_";
-    loop.captured_lower = declare_state(stem + "lower_");
-    loop.captured_upper = declare_state(stem + "upper_");
-    loop.captured_step = declare_state(stem + "step_");
-    loop.trip_count = declare_state(stem + "count_");
-
-    insertStatementBefore(
-        target, buildAssignStatement(buildVarRefExp(loop.captured_lower),
-                                     copyExpression(loop.lower)));
-    insertStatementBefore(
-        target, buildAssignStatement(buildVarRefExp(loop.captured_upper),
-                                     copyExpression(loop.upper)));
-    insertStatementBefore(
-        target, buildAssignStatement(buildVarRefExp(loop.captured_step),
-                                     copyExpression(loop.step)));
-    insertStatementBefore(
-        target,
-        buildAssignStatement(buildVarRefExp(loop.trip_count), buildIntVal(0)));
-
-    SgExpression *has_iterations =
-        loop.positive_step
-            ? static_cast<SgExpression *>(
-                  buildLessOrEqualOp(buildVarRefExp(loop.captured_lower),
-                                     buildVarRefExp(loop.captured_upper),
-                                     exactLogicalResultType()))
-            : static_cast<SgExpression *>(
-                  buildGreaterOrEqualOp(buildVarRefExp(loop.captured_lower),
-                                        buildVarRefExp(loop.captured_upper),
-                                        exactLogicalResultType()));
-    SgExpression *distance =
-        loop.positive_step
-            ? static_cast<SgExpression *>(buildSubtractOp(
-                  buildVarRefExp(loop.captured_upper),
-                  buildVarRefExp(loop.captured_lower), flattened_type))
-            : static_cast<SgExpression *>(buildSubtractOp(
-                  buildVarRefExp(loop.captured_lower),
-                  buildVarRefExp(loop.captured_upper), flattened_type));
-    SgExpression *stride_magnitude =
-        loop.positive_step
-            ? static_cast<SgExpression *>(buildVarRefExp(loop.captured_step))
-            : static_cast<SgExpression *>(buildMinusOp(
-                  buildVarRefExp(loop.captured_step), flattened_type));
-    SgExpression *count =
-        buildAddOp(buildDivideOp(distance, stride_magnitude, flattened_type),
-                   buildIntVal(1), flattened_type);
-    insertStatementBefore(
-        target, buildIfStmt(has_iterations,
-                            buildAssignStatement(
-                                buildVarRefExp(loop.trip_count), count),
-                            nullptr));
-
-    new_variables->append_expression(buildVarRefExp(loop.captured_lower));
-    new_variables->append_expression(buildVarRefExp(loop.captured_upper));
-    new_variables->append_expression(buildVarRefExp(loop.captured_step));
-    new_variables->append_expression(buildVarRefExp(loop.trip_count));
-  }
-
-  SgVariableDeclaration *total_count = declare_state("__rex_collapse_total_");
-  SgVariableDeclaration *flattened_index =
-      declare_state("__rex_collapse_index_");
-  insertStatementBefore(
-      target, buildAssignStatement(
-                  buildVarRefExp(total_count),
-                  buildFortranCollapseProduct(loops, 0, flattened_type)));
-  new_variables->append_expression(buildVarRefExp(total_count));
-  new_variables->append_expression(buildVarRefExp(flattened_index));
-
-  SgBasicBlock *collapsed_body =
-      isSgBasicBlock(deepCopy(loops.back().loop->get_body()));
-  if (collapsed_body == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-collapse-body]: innermost "
-            "loop body did not copy as one basic block\n");
-    ROSE_ABORT();
-  }
-
-  std::vector<SgStatement *> index_assignments;
-  SgExpression *remainder = buildVarRefExp(flattened_index);
-  for (size_t level = 0; level < loops.size(); ++level) {
-    FortranCollapseLoop &loop = loops[level];
-    SgExpression *position = remainder;
-    if (level + 1 < loops.size()) {
-      SgExpression *interval =
-          buildFortranCollapseProduct(loops, level + 1, flattened_type);
-      position = buildDivideOp(copyExpression(remainder),
-                               copyExpression(interval), flattened_type);
-      remainder = buildModOp(remainder, interval, flattened_type);
-    }
-    SgExpression *value =
-        buildAddOp(buildVarRefExp(loop.captured_lower),
-                   buildMultiplyOp(position, buildVarRefExp(loop.captured_step),
-                                   flattened_type),
-                   flattened_type);
-    index_assignments.push_back(
-        buildAssignStatement(buildVarRefExp(loop.index), value));
-  }
-  SgExpression *initialization = buildAssignOp(buildVarRefExp(flattened_index),
-                                               buildIntVal(0), flattened_type);
-  SgExpression *bound = buildSubtractOp(buildVarRefExp(total_count),
-                                        buildIntVal(1), flattened_type);
-  SgFortranDo *collapsed =
-      buildFortranDo(initialization, bound, buildIntVal(1), collapsed_body);
-  collapsed->set_has_end_statement(true);
-  replaceStatement(outer, collapsed, true);
-  prependStatementList(index_assignments, collapsed_body);
-  return new_variables;
-}
-} // namespace
-
 void transOmpCollapse(SgStatement *node) {
-  prepareSourceForOpenMPTransformation(node);
 
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -14908,8 +12982,6 @@ void transOmpCollapse(SgStatement *node) {
     (void)requireExactCollapsePreflight(target, for_loop);
     new_var_list =
         SageInterface::loopCollapsing(for_loop, collapse_factor, target);
-  } else if (SgFortranDo *fortran_loop = isSgFortranDo(associated_loop)) {
-    new_var_list = collapseFortranDoNest(target, fortran_loop, collapse_factor);
   } else {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[collapse-associated-loop]: loop=%p "
@@ -14930,15 +13002,6 @@ void transOmpCollapse(SgStatement *node) {
   if (SgForStatement *collapsed_for = isSgForStatement(collapsed_loop)) {
     (void)SageInterface::requireCheckedCanonicalLoopPlan(
         collapsed_for, "omp-collapse-postcommit");
-  } else if (SgFortranDo *collapsed_do = isSgFortranDo(collapsed_loop)) {
-    if (!SageInterface::isCanonicalDoLoop(collapsed_do, nullptr, nullptr,
-                                          nullptr, nullptr, nullptr, nullptr,
-                                          nullptr)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-collapse-postcommit]: "
-              "generated loop is not canonical\n");
-      ROSE_ABORT();
-    }
   } else {
     ROSE_ABORT();
   }
@@ -15046,243 +13109,13 @@ void transOmpCollapse(SgStatement *node) {
                              SageInterface::DeleteAstMode::kRequireIsolated);
 }
 
-//! Lower a canonical Fortran taskloop into exact striped tasks.  A task owns
-//! every `effective_task_count`-th logical iteration, which creates precisely
-//! min(num_tasks, trip_count) nonempty tasks without evaluating the source
-//! loop bounds or num_tasks expression more than once.
+//! Taskloop lowering is not implemented; reject the directive explicitly.
 void transOmpTaskloop(SgNode *node) {
-  prepareSourceForOpenMPTransformation(node);
-  SgOmpTaskloopStatement *target = isSgOmpTaskloopStatement(node);
-  SgScopeStatement *scope = target != nullptr ? target->get_scope() : nullptr;
-  SgOmpClauseList *clause_list =
-      target != nullptr ? getOmpClauseList(target) : nullptr;
-  if (target == nullptr || scope == nullptr || clause_list == nullptr ||
-      clause_list->get_parent() != target ||
-      !SageInterface::is_Fortran_language()) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[taskloop-owner]: node=%p is not one "
-            "attached Fortran taskloop with exact clause ownership\n",
-            static_cast<void *>(node));
-    ROSE_ABORT();
-  }
-
-  SgStatement *associated = requireExactAssociatedLoop(
-      target, target->get_body(), AssociatedLoopPathContract::Worksharing,
-      "taskloop-associated-loop");
-  SgFortranDo *source_loop = isSgFortranDo(associated);
-  if (source_loop == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[taskloop-loop]: associated statement "
-            "is %s instead of one canonical Fortran DO\n",
-            associated->sage_class_name());
-    ROSE_ABORT();
-  }
-  std::vector<FortranCollapseLoop> loop_info =
-      requireExactFortranCollapseNest(source_loop, 1);
-  FortranCollapseLoop &loop = loop_info.front();
-
-  SgExpression *num_tasks_expression = nullptr;
-  bool nogroup = false;
-  for (SgOmpClause *clause : clause_list->get_clauses()) {
-    if (clause == nullptr || clause->get_parent() != clause_list) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[taskloop-clause]: clause has no "
-              "exact list ownership\n");
-      ROSE_ABORT();
-    }
-    if (SgOmpNumTasksClause *num_tasks = isSgOmpNumTasksClause(clause)) {
-      if (num_tasks_expression != nullptr ||
-          num_tasks->get_expression() == nullptr ||
-          num_tasks->get_expression()->get_parent() != num_tasks) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[taskloop-num-tasks]: directive "
-                "does not own one exact num_tasks expression\n");
-        ROSE_ABORT();
-      }
-      num_tasks_expression = num_tasks->get_expression();
-    } else if (isSgOmpNogroupClause(clause) != nullptr) {
-      if (nogroup) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[taskloop-nogroup]: directive "
-                "contains duplicate nogroup clauses\n");
-        ROSE_ABORT();
-      }
-      nogroup = true;
-    } else {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[taskloop-clause]: clause %s "
-              "requires a distinct exact lowering path\n",
-              clause->sage_class_name());
-      ROSE_ABORT();
-    }
-  }
-
-  SgBasicBlock *procedure_body = getEnclosingFortranProcedureBody(scope);
-  if (procedure_body == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[taskloop-procedure]: directive has "
-            "no exact enclosing Fortran procedure body\n");
-    ROSE_ABORT();
-  }
-  SgType *counter_type = buildKmpcInt64Type();
-  auto declare_counter = [&](const std::string &prefix) {
-    const std::string name = generateUniqueVariableName(procedure_body, prefix);
-    SgVariableDeclaration *declaration =
-        buildVariableDeclaration(name, counter_type, nullptr, procedure_body);
-    insert_fortran_declaration_into_procedure(declaration, scope);
-    return declaration;
-  };
-
-  SgVariableDeclaration *captured_lower =
-      declare_counter("__rex_taskloop_lower_");
-  SgVariableDeclaration *captured_upper =
-      declare_counter("__rex_taskloop_upper_");
-  SgVariableDeclaration *captured_step =
-      declare_counter("__rex_taskloop_step_");
-  SgVariableDeclaration *trip_count =
-      declare_counter("__rex_taskloop_trip_count_");
-  SgVariableDeclaration *requested_tasks =
-      declare_counter("__rex_taskloop_requested_tasks_");
-  SgVariableDeclaration *effective_tasks =
-      declare_counter("__rex_taskloop_effective_tasks_");
-  SgVariableDeclaration *task_index =
-      declare_counter("__rex_taskloop_task_index_");
-
-  insertStatementBefore(target,
-                        buildAssignStatement(buildVarRefExp(captured_lower),
-                                             copyExpression(loop.lower)));
-  insertStatementBefore(target,
-                        buildAssignStatement(buildVarRefExp(captured_upper),
-                                             copyExpression(loop.upper)));
-  insertStatementBefore(target,
-                        buildAssignStatement(buildVarRefExp(captured_step),
-                                             copyExpression(loop.step)));
-  insertStatementBefore(
-      target, buildAssignStatement(buildVarRefExp(trip_count), buildIntVal(0)));
-
-  SgExpression *has_iterations =
-      loop.positive_step
-          ? static_cast<SgExpression *>(buildLessOrEqualOp(
-                buildVarRefExp(captured_lower), buildVarRefExp(captured_upper),
-                exactLogicalResultType()))
-          : static_cast<SgExpression *>(buildGreaterOrEqualOp(
-                buildVarRefExp(captured_lower), buildVarRefExp(captured_upper),
-                exactLogicalResultType()));
-  SgExpression *distance =
-      loop.positive_step
-          ? static_cast<SgExpression *>(
-                buildSubtractOp(buildVarRefExp(captured_upper),
-                                buildVarRefExp(captured_lower), counter_type))
-          : static_cast<SgExpression *>(
-                buildSubtractOp(buildVarRefExp(captured_lower),
-                                buildVarRefExp(captured_upper), counter_type));
-  SgExpression *stride_magnitude =
-      loop.positive_step
-          ? static_cast<SgExpression *>(buildVarRefExp(captured_step))
-          : static_cast<SgExpression *>(
-                buildMinusOp(buildVarRefExp(captured_step), counter_type));
-  SgExpression *computed_trip_count =
-      buildAddOp(buildDivideOp(distance, stride_magnitude, counter_type),
-                 buildIntVal(1), counter_type);
-  insertStatementBefore(
-      target, buildIfStmt(has_iterations,
-                          buildAssignStatement(buildVarRefExp(trip_count),
-                                               computed_trip_count),
-                          nullptr));
-
-  insertStatementBefore(
-      target, buildAssignStatement(buildVarRefExp(requested_tasks),
-                                   num_tasks_expression != nullptr
-                                       ? copyExpression(num_tasks_expression)
-                                       : buildVarRefExp(trip_count)));
-  SgExprStatement *abort_call = buildFunctionCallStmt(
-      "abort", buildVoidType(), buildExprListExp(), scope);
-  insertStatementBefore(
-      target,
-      buildIfStmt(buildLessOrEqualOp(buildVarRefExp(requested_tasks),
-                                     buildIntVal(0), exactLogicalResultType()),
-                  abort_call, nullptr));
-  insertStatementBefore(target,
-                        buildAssignStatement(buildVarRefExp(effective_tasks),
-                                             buildVarRefExp(trip_count)));
-  insertStatementBefore(
-      target, buildIfStmt(buildLessThanOp(buildVarRefExp(requested_tasks),
-                                          buildVarRefExp(effective_tasks),
-                                          exactLogicalResultType()),
-                          buildAssignStatement(buildVarRefExp(effective_tasks),
-                                               buildVarRefExp(requested_tasks)),
-                          nullptr));
-
-  SgBasicBlock *task_loop_body =
-      isSgBasicBlock(deepCopy(loop.loop->get_body()));
-  if (task_loop_body == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[taskloop-body]: canonical loop body "
-            "did not copy as one exact basic block\n");
-    ROSE_ABORT();
-  }
-  SgExpression *task_lower =
-      buildAddOp(buildVarRefExp(captured_lower),
-                 buildMultiplyOp(buildVarRefExp(task_index),
-                                 buildVarRefExp(captured_step), counter_type),
-                 counter_type);
-  SgExpression *task_stride =
-      buildMultiplyOp(buildVarRefExp(captured_step),
-                      buildVarRefExp(effective_tasks), counter_type);
-  SgFortranDo *striped_loop = buildFortranDo(
-      buildAssignOp(buildVarRefExp(loop.index), task_lower, counter_type),
-      buildVarRefExp(captured_upper), task_stride, task_loop_body);
-  striped_loop->set_has_end_statement(true);
-
-  const KmpcGlobalTidSourceContext generated_source =
-      require_kmpc_global_tid_source_context(target);
-  SgOmpTaskStatement *task =
-      new SgOmpTaskStatement(striped_loop, new SgOmpClauseList());
-  SageInterface::setOneSourcePositionForTransformation(task);
-  striped_loop->set_parent(task);
-  task->get_clause_list()->set_parent(task);
-  initializeTaskDataEnvironment(task, target,
-                                {captured_lower->get_variables().front(),
-                                 captured_upper->get_variables().front(),
-                                 captured_step->get_variables().front(),
-                                 effective_tasks->get_variables().front(),
-                                 task_index->get_variables().front()},
-                                {loop.index});
-  attach_kmpc_source_context(task, generated_source,
-                             SgOmpExecStatement::e_runtime_source_generated);
-  SgBasicBlock *generation_body = buildBasicBlock();
-  SageInterface::publishGeneratedSubtreeOutputOwner(generation_body, target);
-  generation_body->append_statement(task);
-  task->set_parent(generation_body);
-  SgFortranDo *generation_loop = buildFortranDo(
-      buildAssignOp(buildVarRefExp(task_index), buildIntVal(0), counter_type),
-      buildSubtractOp(buildVarRefExp(effective_tasks), buildIntVal(1),
-                      counter_type),
-      buildIntVal(1), generation_body);
-  generation_loop->set_has_end_statement(true);
-
-  SgStatement *replacement = generation_loop;
-  if (!nogroup) {
-    SgBasicBlock *taskgroup_body = buildBasicBlock();
-    SageInterface::publishGeneratedSubtreeOutputOwner(taskgroup_body, target);
-    taskgroup_body->append_statement(generation_loop);
-    generation_loop->set_parent(taskgroup_body);
-    SgOmpTaskgroupStatement *taskgroup =
-        new SgOmpTaskgroupStatement(taskgroup_body, new SgOmpClauseList());
-    SageInterface::setOneSourcePositionForTransformation(taskgroup);
-    taskgroup_body->set_parent(taskgroup);
-    taskgroup->get_clause_list()->set_parent(taskgroup);
-    attach_kmpc_source_context(taskgroup, generated_source,
-                               SgOmpExecStatement::e_runtime_source_generated);
-    replacement = taskgroup;
-  }
-
-  AttachedPreprocessingInfoType before, after;
-  cutPreprocessingInfo(target, PreprocessingInfo::before, before);
-  cutPreprocessingInfo(target, PreprocessingInfo::after, after);
-  replaceStatement(target, replacement, true);
-  pastePreprocessingInfo(replacement, PreprocessingInfo::before, before);
-  pastePreprocessingInfo(replacement, PreprocessingInfo::after, after);
+  fprintf(stderr,
+          "REX_OMP_LOWERING_INVARIANT[taskloop-owner]: node=%p taskloop "
+          "lowering is not implemented\n",
+          static_cast<void *>(node));
+  ROSE_ABORT();
 }
 
 bool isInOmpTargetOffloadingFunc(SgNode *node) {
@@ -15316,8 +13149,6 @@ bool isInOmpTargetOffloadingFunc(SgNode *node) {
 //                SgOmpParallelStatement
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
-  bool saved_case_insensitive =
-      SageBuilder::symbol_table_case_insensitive_semantics;
 
   for (VariantT unsupported_declarative :
        {V_SgOmpDeclareSimdStatement, V_SgOmpDeclareVariantStatement}) {
@@ -15335,12 +13166,8 @@ void lower_omp(SgSourceFile *file) {
   }
 
   const bool has_target_offload = hasTargetOffloadConstructs(file);
-  if (file->get_Fortran_only())
-    SageBuilder::symbol_table_case_insensitive_semantics = true;
 
-  // Liao 12/2/2010, Fortran does not require function prototypes
-  if (!SageInterface::is_Fortran_language())
-    insertRTLHeaders(file);
+  insertRTLHeaders(file);
   if (!enable_accelerator)
     if (has_target_offload)
       insertAcceleratorInit(file);
@@ -15530,8 +13357,7 @@ void lower_omp(SgSourceFile *file) {
           transOmpTaskloop(node);
           break;
         }
-        case V_SgOmpForStatement:
-        case V_SgOmpDoStatement: {
+        case V_SgOmpForStatement: {
           /*Winnie, handle Collapse clause.*/
           if (hasClause(node, V_SgOmpCollapseClause))
             transOmpCollapse(node);
@@ -15718,7 +13544,6 @@ void lower_omp(SgSourceFile *file) {
   clearClauseVariableRenamingRecord();
   delete target_outlined_function_list;
   target_outlined_function_list = nullptr;
-  SageBuilder::symbol_table_case_insensitive_semantics = saved_case_insensitive;
 }
 
 } // namespace OmpSupport
@@ -15843,242 +13668,22 @@ get_kmpc_global_tid(const KmpcGlobalTidSourceContext &context,
   std::stringstream kmpc_global_tid_number;
   kmpc_global_tid_number << kmpc_global_tid_counter;
   kmpc_global_tid_counter += 1;
-  const std::string tid_prefix = SageInterface::is_Fortran_language()
-                                     ? "rex_global_tid_"
-                                     : "__global_tid_";
+  const std::string tid_prefix = "__global_tid_";
   std::string kmpc_tid_name = tid_prefix + enclosing_function_name + "_" +
                               statement_line_number.str() + "_" +
                               kmpc_global_tid_number.str();
-  SgScopeStatement *declaration_scope = scope;
-  if (SageInterface::is_Fortran_language()) {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-    SgBasicBlock *func_body =
-        func_def != nullptr ? func_def->get_body() : nullptr;
-    if (func_body == nullptr) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[kmpc-tid-scope]: Fortran "
-                   "runtime thread identity has no exact procedure body\n";
-      ROSE_ABORT();
-    }
-    declaration_scope = func_body;
-    ensure_fortran_variable_declaration(
-        func_body,
-        SgName(getKmpcRuntimeFunctionName("__kmpc_global_thread_num")),
-        buildKmpcInt32Type());
-  }
-  SgType *tid_type = SageInterface::is_Fortran_language()
-                         ? static_cast<SgType *>(buildKmpcInt32Type())
-                         : static_cast<SgType *>(buildIntType());
+  SgType *tid_type = buildIntType();
   SgExpression *get_thread_global_tid = buildFunctionCallExp(
       getKmpcRuntimeFunctionName("__kmpc_global_thread_num"), tid_type,
       buildExprListExp(buildIntVal(0)), scope);
-  SgVariableDeclaration *kmpc_tid_declaration = NULL;
-  if (SageInterface::is_Fortran_language()) {
-    if (init_stmt == NULL) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[kmpc-tid-initializer]: Fortran "
-              "thread identity requires an explicit initialization owner\n");
-      ROSE_ABORT();
-    }
-    kmpc_tid_declaration = buildVariableDeclaration(
-        SgName(kmpc_tid_name), tid_type, NULL, declaration_scope);
-    *init_stmt = buildAssignStatement(
-        buildVarRefExp(getFirstVariable(*kmpc_tid_declaration).get_name(),
-                       scope),
-        get_thread_global_tid);
-  } else {
-    kmpc_tid_declaration = buildVariableDeclaration(
-        SgName(kmpc_tid_name), tid_type,
-        buildAssignInitializer(get_thread_global_tid, tid_type), scope);
-    if (init_stmt != NULL)
-      *init_stmt = NULL;
-  }
+  SgVariableDeclaration *kmpc_tid_declaration = buildVariableDeclaration(
+      SgName(kmpc_tid_name), tid_type,
+      buildAssignInitializer(get_thread_global_tid, tid_type), scope);
+  if (init_stmt != NULL)
+    *init_stmt = NULL;
 
   return kmpc_tid_declaration;
 }
-
-static bool has_fortran_variable_declaration(SgBasicBlock *body,
-                                             const SgName &name) {
-  ROSE_ASSERT(body != NULL);
-  const SgStatementPtrList &stmts = body->get_statements();
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgVariableDeclaration *decl = isSgVariableDeclaration(*it);
-    if (decl == NULL)
-      continue;
-    const SgInitializedNamePtrList &vars = decl->get_variables();
-    for (SgInitializedNamePtrList::const_iterator vit = vars.begin();
-         vit != vars.end(); ++vit) {
-      if ((*vit)->get_name() == name)
-        return true;
-    }
-  }
-  return false;
-}
-
-static SgProcedureHeaderStatement *
-find_fortran_procedure_declaration(SgBasicBlock *body, const SgName &name) {
-  ROSE_ASSERT(body != NULL);
-  const SgStatementPtrList &stmts = body->get_statements();
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgProcedureHeaderStatement *proc = isSgProcedureHeaderStatement(*it);
-    if (proc != NULL && proc->get_name() == name)
-      return proc;
-  }
-  return NULL;
-}
-
-static bool is_fortran_data_specification_statement(const SgStatement *stmt) {
-  const SgAttributeSpecificationStatement *attr_spec =
-      isSgAttributeSpecificationStatement(stmt);
-  if (attr_spec == NULL)
-    return false;
-
-  attr_spec->validate_data_groups();
-  return attr_spec->get_attribute_kind() ==
-         SgAttributeSpecificationStatement::e_dataStatement;
-}
-
-static SgStatement *
-find_fortran_specification_insertion_anchor(SgBasicBlock *body) {
-  ROSE_ASSERT(body != NULL);
-  Sg_File_Info *body_info = body->get_file_info();
-  if (body_info == NULL || body_info->get_physical_file_id() < 0) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-specification-owner]: "
-            "procedure body=%p has no exact physical output owner\n",
-            static_cast<void *>(body));
-    ROSE_ABORT();
-  }
-  const int body_physical_file_id = body_info->get_physical_file_id();
-  SgStatement *anchor = NULL;
-  const SgStatementPtrList &stmts = body->get_statements();
-  for (SgStatementPtrList::const_iterator it = stmts.begin(); it != stmts.end();
-       ++it) {
-    SgStatement *stmt = *it;
-    ROSE_ASSERT(stmt != NULL);
-    Sg_File_Info *stmt_info = stmt->get_file_info();
-    if (stmt_info == NULL || stmt_info->get_physical_file_id() < 0) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-specification-owner]: "
-              "procedure body=%p contains statement=%p/%s without exact "
-              "physical ownership\n",
-              static_cast<void *>(body), static_cast<void *>(stmt),
-              stmt->class_name().c_str());
-      ROSE_ABORT();
-    }
-
-    // Semantic declarations imported from an INCLUDE file are structurally
-    // visible in the host body but own a different physical source surface.
-    // They cannot be lexical insertion anchors for generated host
-    // declarations: insertStatementAfter() publishes against the anchor's
-    // exact physical owner.  Ignore them and classify only statements that
-    // belong to the host procedure's output file.
-    if (stmt_info->get_physical_file_id() != body_physical_file_id)
-      continue;
-
-    // Declarations and COMMON must remain in the specification part and before
-    // DATA statements or internal subprogram definitions.
-    if (is_fortran_data_specification_statement(stmt))
-      break;
-    if (SgProcedureHeaderStatement *proc = isSgProcedureHeaderStatement(stmt)) {
-      if (proc->get_definition() != NULL)
-        break;
-    }
-    if (!isSgDeclarationStatement(stmt))
-      break;
-
-    anchor = stmt;
-  }
-  return anchor;
-}
-
-static void insert_fortran_statement_in_specification_part(SgStatement *stmt,
-                                                           SgBasicBlock *body) {
-  ROSE_ASSERT(stmt != NULL);
-  ROSE_ASSERT(body != NULL);
-
-  SgStatement *anchor = find_fortran_specification_insertion_anchor(body);
-  if (anchor != NULL)
-    insertStatementAfter(anchor, stmt);
-  else
-    prependStatement(stmt, body);
-
-  Sg_File_Info *stmt_info = stmt->get_file_info();
-  if (stmt_info == NULL || stmt_info->get_physical_file_id() !=
-                               body->get_file_info()->get_physical_file_id()) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[fortran-specification-owner]: "
-            "generated specification statement=%p/%s was not published to "
-            "its host procedure's exact physical output owner\n",
-            static_cast<void *>(stmt), stmt->class_name().c_str());
-    ROSE_ABORT();
-  }
-
-  if (stmt->isTransformation()) {
-    bool reached_procedure = false;
-    for (SgNode *current = body; current != nullptr;
-         current = current->get_parent()) {
-      current->set_containsTransformation(true);
-      if (SgLocatedNode *located = isSgLocatedNode(current)) {
-        located->set_containsTransformationToSurroundingWhitespace(true);
-      }
-      if (isSgFunctionDeclaration(current) != nullptr) {
-        reached_procedure = true;
-        break;
-      }
-    }
-    if (!reached_procedure) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[fortran-specification-owner]: "
-              "generated specification statement=%p has no exact enclosing "
-              "procedure declaration\n",
-              static_cast<void *>(stmt));
-      ROSE_ABORT();
-    }
-  }
-}
-
-static void ensure_fortran_variable_declaration(SgBasicBlock *body,
-                                                const SgName &name,
-                                                SgType *type) {
-  ROSE_ASSERT(body != NULL);
-  ROSE_ASSERT(type != NULL);
-  if (has_fortran_variable_declaration(body, name))
-    return;
-
-  SgProcedureHeaderStatement *proc =
-      find_fortran_procedure_declaration(body, name);
-  if (proc != NULL) {
-    if (proc->get_subprogram_kind() ==
-        SgProcedureHeaderStatement::e_function_subprogram_kind)
-      return;
-
-    fprintf(stderr,
-            "REX OpenMP lowering: conflicting Fortran declaration for '%s' "
-            "(existing subroutine declaration)\n",
-            name.getString().c_str());
-    ROSE_ABORT();
-  }
-
-  SgVariableDeclaration *decl =
-      buildVariableDeclaration(name, type, NULL, body);
-  insert_fortran_statement_in_specification_part(decl, body);
-}
-
-static void
-insert_fortran_declaration_into_procedure(SgVariableDeclaration *decl,
-                                          SgScopeStatement *scope) {
-  ROSE_ASSERT(decl != NULL);
-  ROSE_ASSERT(scope != NULL);
-  SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(scope);
-  ROSE_ASSERT(func_def != NULL);
-  SgBasicBlock *func_body = func_def->get_body();
-  ROSE_ASSERT(func_body != NULL);
-
-  insert_fortran_statement_in_specification_part(decl, func_body);
-}
-
 
 static SgFunctionDeclaration *
 move_outlined_function(SgFunctionDeclaration *outlined_func,
@@ -17389,21 +14994,19 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
   // mappings from the original source are not valid for them.
   new_file->set_unparse_tokens(false);
 
-  // insert REX runtime header to the new file (C/C++ only)
+  // insert REX runtime header to the new file
   SgGlobal *new_scope = new_file->get_globalScope();
   bool inserted_header = false;
-  if (!new_file->get_Fortran_only()) {
-    if (file_extension == "cu") {
-      SageInterface::insertHeader(new_file, "rex_nvidia.h",
-                                  /*isSystemHeader=*/false,
-                                  /*asLastHeader=*/true);
-      inserted_header = true;
-    } else {
-      SageInterface::insertHeader(new_file, "rex_kmp.h",
-                                  /*isSystemHeader=*/false,
-                                  /*asLastHeader=*/true);
-      inserted_header = true;
-    }
+  if (file_extension == "cu") {
+    SageInterface::insertHeader(new_file, "rex_nvidia.h",
+                                /*isSystemHeader=*/false,
+                                /*asLastHeader=*/true);
+    inserted_header = true;
+  } else {
+    SageInterface::insertHeader(new_file, "rex_kmp.h",
+                                /*isSystemHeader=*/false,
+                                /*asLastHeader=*/true);
+    inserted_header = true;
   }
   if (inserted_header) {
     new_file->set_processedToIncludeCppDirectivesAndComments(true);
@@ -17735,12 +15338,8 @@ static void post_processing(SgSourceFile *file) {
 
   if (new_file != NULL) {
     removeOpenMPPragmaDeclarations(new_file);
-    if (new_file->get_Fortran_only())
-      removeOpenMPDirectivePreprocessingInfo(new_file);
     AstPostProcessing(new_file);
   };
   removeOpenMPPragmaDeclarations(file);
-  if (file->get_Fortran_only())
-    removeOpenMPDirectivePreprocessingInfo(file);
   AstPostProcessing(file);
 };

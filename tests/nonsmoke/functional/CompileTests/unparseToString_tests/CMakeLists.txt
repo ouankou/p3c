@@ -79,11 +79,6 @@ add_executable(rex_unparser_compiler_generated_order
 target_link_libraries(rex_unparser_compiler_generated_order
   ROSE_DLL ${link_with_libraries})
 
-add_executable(rex_ast_user_defined_binary_type_contract
-  rex_ast_user_defined_binary_type_contract.C)
-target_link_libraries(rex_ast_user_defined_binary_type_contract
-  ROSE_DLL ${link_with_libraries})
-
 add_executable(rex_ast_source_surface_ownership
   rex_ast_source_surface_ownership.C)
 target_link_libraries(rex_ast_source_surface_ownership
@@ -92,26 +87,6 @@ target_link_libraries(rex_ast_source_surface_ownership
 add_executable(rex_ast_using_terminal_name_contract
   rex_ast_using_terminal_name_contract.C)
 target_link_libraries(rex_ast_using_terminal_name_contract
-  ROSE_DLL ${link_with_libraries})
-
-add_executable(rex_unparser_fortran_custom_line_width
-  rex_unparser_fortran_custom_line_width.C)
-target_link_libraries(rex_unparser_fortran_custom_line_width
-  ROSE_DLL ${link_with_libraries})
-
-add_executable(rex_unparser_fortran_string_boundary
-  rex_unparser_fortran_string_boundary.C)
-target_link_libraries(rex_unparser_fortran_string_boundary
-  ROSE_DLL ${link_with_libraries})
-
-add_executable(rex_unparser_fortran_fixed_comment_wrap
-  rex_unparser_fortran_fixed_comment_wrap.C)
-target_link_libraries(rex_unparser_fortran_fixed_comment_wrap
-  ROSE_DLL ${link_with_libraries})
-
-add_executable(rex_unparser_fortran_source_form_contracts
-  rex_unparser_fortran_source_form_contracts.C)
-target_link_libraries(rex_unparser_fortran_source_form_contracts
   ROSE_DLL ${link_with_libraries})
 
 add_executable(rex_unparser_backend_hard_contracts
@@ -173,13 +148,6 @@ add_executable(rex_unparser_template_and_tag_ownership_contract
   rex_unparser_template_and_tag_ownership_contract.C)
 target_link_libraries(rex_unparser_template_and_tag_ownership_contract
   ROSE_DLL ${link_with_libraries})
-
-if(ENABLE-FORTRAN)
-  add_executable(rex_unparser_fortran_format_literal_spaces
-    rex_unparser_fortran_format_literal_spaces.C)
-  target_link_libraries(rex_unparser_fortran_format_literal_spaces
-    ROSE_DLL ${link_with_libraries})
-endif()
 
 set(ROSE_FLAGS)
 
@@ -406,18 +374,6 @@ set_tests_properties(rex_unparser_format_help_retrograde_position_is_rejected
   PROPERTIES LABELS "rex;UNPARSER;death")
 
 add_test(
-  NAME rex_ast_user_defined_binary_null_result_type_is_rejected
-  COMMAND
-    sh -c
-    "ulimit -c 0; set +e; \"$1\" >rex_ast_user_defined_binary_type_contract.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Fxc 'REX_AST_INVARIANT[binary-result-type]: expression=SgUserDefinedBinaryOp has no exact semantic result type' rex_ast_user_defined_binary_type_contract.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_ast_user_defined_binary_type_contract>
-)
-set_tests_properties(
-  rex_ast_user_defined_binary_null_result_type_is_rejected
-  PROPERTIES LABELS "rex;AST;UNPARSER;death")
-
-add_test(
   NAME rex_ast_hidden_direct_source_surface_is_rejected
   COMMAND
     sh -c
@@ -485,150 +441,6 @@ set_tests_properties(
   PROPERTIES LABELS "rex;AST;UNPARSER;death")
 
 add_test(
-  NAME rex_unparser_fortran_string_boundary
-  COMMAND $<TARGET_FILE:rex_unparser_fortran_string_boundary>)
-set_tests_properties(rex_unparser_fortran_string_boundary
-  PROPERTIES LABELS "rex;UNPARSER")
-
-add_test(
-  NAME rex_unparser_fortran_fixed_comment_wrap
-  COMMAND $<TARGET_FILE:rex_unparser_fortran_fixed_comment_wrap>)
-set_tests_properties(rex_unparser_fortran_fixed_comment_wrap
-  PROPERTIES LABELS "rex;UNPARSER")
-
-add_test(
-  NAME rex_unparser_fortran_comment_preserves_linewrap_state
-  COMMAND $<TARGET_FILE:rex_unparser_fortran_fixed_comment_wrap>
-    linewrap-state)
-set_tests_properties(rex_unparser_fortran_comment_preserves_linewrap_state
-  PROPERTIES LABELS "rex;Fortran;UNPARSER")
-
-set(_fortran_fixed_comment_modes
-  invalid-marker
-  non-column-one)
-set(_fortran_fixed_comment_diagnostics
-  "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: preprocessing record is not a Fortran comment"
-  "REX_UNPARSE_INVARIANT[fortran-comment-wrap]: fixed-format comment does not begin in column one")
-foreach(_fortran_fixed_comment_index RANGE 0 1)
-  list(GET _fortran_fixed_comment_modes ${_fortran_fixed_comment_index} _mode)
-  list(GET _fortran_fixed_comment_diagnostics ${_fortran_fixed_comment_index}
-    _diagnostic)
-  string(REPLACE "-" "_" _suffix "${_mode}")
-  add_test(
-    NAME rex_unparser_fortran_fixed_comment_${_suffix}_is_rejected
-    COMMAND
-      sh -c
-      "ulimit -c 0; set +e; \"$1\" \"$2\" >rex_unparser_fortran_fixed_comment_$3.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Fxc -- \"$4\" rex_unparser_fortran_fixed_comment_$3.log)\" -eq 1"
-      dummy
-      $<TARGET_FILE:rex_unparser_fortran_fixed_comment_wrap>
-      ${_mode}
-      ${_suffix}
-      "${_diagnostic}")
-  set_tests_properties(
-    rex_unparser_fortran_fixed_comment_${_suffix}_is_rejected
-    PROPERTIES LABELS "rex;Fortran;UNPARSER;death")
-endforeach()
-unset(_fortran_fixed_comment_modes)
-unset(_fortran_fixed_comment_diagnostics)
-unset(_fortran_fixed_comment_index)
-
-add_test(
-  NAME rex_unparser_fortran_source_form_contracts
-  COMMAND $<TARGET_FILE:rex_unparser_fortran_source_form_contracts>)
-set_tests_properties(rex_unparser_fortran_source_form_contracts
-  PROPERTIES LABELS "rex;AST;UNPARSER")
-
-set(_fortran_source_form_contract_modes
-  directive-context-missing-file
-  directive-context-nonfortran-file
-  module-kind-invalid
-  module-parent-on-module
-  submodule-missing-parent
-  submodule-parent-invalid
-  declaration-origin-invalid
-  declaration-origin-pending
-  declaration-origin-semantic-source
-  object-kind-selector-mismatch
-  auxiliary-lexical-owner-conflict
-  pragma-family-invalid
-  openmp-clause-context-missing-file
-  openmp-clause-context-missing-scope
-  openmp-clause-context-nonfortran-language
-  openmp-end-kind-invalid
-  openmp-explicit-end-unsupported
-  openmp-spelling-missing
-  openmp-spelling-invalid
-  openacc-end-kind-invalid
-  openacc-end-provenance-missing
-  openacc-implicit-end-unsupported
-  openacc-atomic-capture-end-missing)
-set(_fortran_source_form_contract_diagnostics
-  "REX_UNPARSE_INVARIANT[fortran-directive-context]: directive context requires an exact Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-directive-context]: directive context requires an exact Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-module-kind]: invalid value=999"
-  "REX_UNPARSE_INVARIANT[fortran-module-kind]: MODULE has unexpected submodule parent='ancestor'"
-  "REX_UNPARSE_INVARIANT[fortran-submodule-parent]: invalid parent=''"
-  "REX_UNPARSE_INVARIANT[fortran-submodule-parent]: invalid parent='ancestor:parent:extra'"
-  "REX_UNPARSE_INVARIANT[fortran-declaration-origin]: invalid value=999"
-  "REX_UNPARSE_INVARIANT[fortran-declaration-origin]: pending source declaration reached the unparser"
-  "REX_UNPARSE_INVARIANT[fortran-declaration-origin]: semantic-only declaration reached a source-emission list"
-  "REX_UNPARSE_INVARIANT[fortran-source-type]: source declaration has a missing or contradictory semantic/source type pair"
-  "[REX-AST-DUPLICATE-AUXILIARY-DECLARATION] declaration is already structurally owned by its scope"
-  "REX_UNPARSE_INVARIANT[fortran-pragma-family]: pragma has invalid family=999"
-  "REX_UNPARSE_INVARIANT[fortran-openmp-clause-context]: directive has no exact active Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-openmp-clause-context]: directive has no exact source scope"
-  "REX_UNPARSE_INVARIANT[fortran-openmp-clause-context]: directive has a non-Fortran language context"
-  "REX_UNPARSE_INVARIANT[fortran-directive-end-kind]: statement=SgOmpParallelStatement has invalid value=999"
-  "Error: unsupported explicit END form for SgOmpFlushStatement"
-  "REX_UNPARSE_INVARIANT[openmp-source-spelling]: statement=SgOmpTargetParallelForStatement has no exact Fortran DO-family spelling"
-  "REX_UNPARSE_INVARIANT[openmp-source-spelling]: statement=SgOmpTargetParallelForStatement has invalid spelling=999"
-  "REX_UNPARSE_INVARIANT[fortran-directive-end-kind]: statement=SgAccParallelStatement has invalid value=999"
-  "REX_UNPARSE_INVARIANT[fortran-directive-end-kind]: statement=SgAccParallelStatement has no exact source END provenance"
-  "REX_UNPARSE_INVARIANT[fortran-directive-end-kind]: statement=SgAccParallelStatement cannot omit its source END directive"
-  "REX_UNPARSE_INVARIANT[fortran-directive-end-kind]: statement=SgAccAtomicStatement has no exact source END provenance")
-list(LENGTH _fortran_source_form_contract_modes
-  _fortran_source_form_contract_mode_count)
-list(LENGTH _fortran_source_form_contract_diagnostics
-  _fortran_source_form_contract_diagnostic_count)
-if(NOT _fortran_source_form_contract_mode_count EQUAL
-   _fortran_source_form_contract_diagnostic_count)
-  message(FATAL_ERROR
-    "Fortran source-form hard-contract test tables have different lengths")
-endif()
-math(EXPR _fortran_source_form_contract_last
-  "${_fortran_source_form_contract_mode_count} - 1")
-foreach(_fortran_source_form_contract_index RANGE
-    ${_fortran_source_form_contract_last})
-  list(GET _fortran_source_form_contract_modes
-    ${_fortran_source_form_contract_index} _mode)
-  list(GET _fortran_source_form_contract_diagnostics
-    ${_fortran_source_form_contract_index} _diagnostic)
-  string(REPLACE "-" "_" _suffix "${_mode}")
-  add_test(
-    NAME rex_unparser_fortran_source_form_${_suffix}_is_rejected
-    COMMAND
-      sh -c
-      "ulimit -c 0; set +e; \"$1\" \"$2\" >rex_unparser_fortran_source_form_$3.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Fxc -- \"$4\" rex_unparser_fortran_source_form_$3.log)\" -eq 1"
-      dummy
-      $<TARGET_FILE:rex_unparser_fortran_source_form_contracts>
-      ${_mode}
-      ${_suffix}
-      "${_diagnostic}")
-  set_tests_properties(
-    rex_unparser_fortran_source_form_${_suffix}_is_rejected
-    PROPERTIES LABELS "rex;AST;UNPARSER;death")
-endforeach()
-unset(_fortran_source_form_contract_modes)
-unset(_fortran_source_form_contract_diagnostics)
-unset(_fortran_source_form_contract_mode_count)
-unset(_fortran_source_form_contract_diagnostic_count)
-unset(_fortran_source_form_contract_last)
-unset(_fortran_source_form_contract_index)
-unset(_mode)
-unset(_diagnostic)
-unset(_suffix)
-
-add_test(
   NAME rex_frontend_preprocessing_spelling_contract
   COMMAND $<TARGET_FILE:rex_frontend_preprocessing_hard_contract>)
 set_tests_properties(rex_frontend_preprocessing_spelling_contract
@@ -642,10 +454,7 @@ set(_frontend_preprocessing_modes
   tokens-after-header-name
   missing-include-target
   missing-separator-after-splice
-  unknown-hash-directive
-  invalid-hash-identifier
-  null-list-entry
-  invalid-fortran-fixed-byte)
+  null-list-entry)
 set(_frontend_preprocessing_diagnostics
   "REX_FRONTEND_INVARIANT[macro-definition-spelling]: reason=missing-define-keyword spelling=#undef REX_BROKEN"
   "REX_FRONTEND_INVARIANT[macro-definition-spelling]: reason=missing-macro-name spelling=#define /* nothing */"
@@ -654,10 +463,7 @@ set(_frontend_preprocessing_diagnostics
   "REX_FRONTEND_INVARIANT[include-directive-spelling]: reason=tokens-after-header-name spelling=#include <rex/path.hpp> REX_EXTRA"
   "REX_FRONTEND_INVARIANT[include-directive-spelling]: reason=missing-target spelling=#include"
   [=[REX_FRONTEND_INVARIANT[macro-definition-spelling]: reason=missing-name-separator spelling=#define\\nREX_BROKEN 1]=]
-  "REX_FRONTEND_INVARIANT[preprocessing-directive-kind]: unsupported hash directive=rex_unknown"
-  "REX_FRONTEND_INVARIANT[preprocessing-directive-kind]: hash directive starts with invalid identifier character"
-  "REX_AST_INVARIANT[preprocessing-list-entry]: lastElement contains null entry"
-  "REX_FRONTEND_INVARIANT[fortran-fixed-source-byte]: first-byte=255 is not printable ASCII, space, or tab")
+  "REX_AST_INVARIANT[preprocessing-list-entry]: lastElement contains null entry")
 list(LENGTH _frontend_preprocessing_modes
   _frontend_preprocessing_mode_count)
 list(LENGTH _frontend_preprocessing_diagnostics
@@ -733,83 +539,6 @@ set_tests_properties(
   rex_frontend_preprocessing_missing_splice_separator_scanner_is_rejected
   PROPERTIES LABELS "rex;CFE;death")
 unset(_frontend_preprocessing_fixture_dir)
-
-set(_frontend_fortran_preprocessing_fixture_dir
-  "${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(
-  NAME rex_frontend_fortran_preprocessing_collector_contract
-  COMMAND $<TARGET_FILE:rex_frontend_preprocessing_hard_contract>
-    scan-fortran-source
-    ${_frontend_fortran_preprocessing_fixture_dir}/rex_fortran_preprocessing_collector_contract.F90)
-set_tests_properties(
-  rex_frontend_fortran_preprocessing_collector_contract
-  PROPERTIES LABELS "rex;CFE;Fortran")
-
-set(_frontend_fortran_preprocessing_invalid_fixtures
-  rex_fortran_preprocessing_unterminated_continuation.F90
-  rex_fortran_preprocessing_missing_linemarker_filename.F90
-  rex_fortran_preprocessing_linemarker_overflow.F90)
-set(_frontend_fortran_preprocessing_invalid_diagnostics
-  "REX_FRONTEND_INVARIANT[preprocessing-continuation]: file=${_frontend_fortran_preprocessing_fixture_dir}/rex_fortran_preprocessing_unterminated_continuation.F90 line=1 ends in a continuation at end of file"
-  "REX_FRONTEND_INVARIANT[preprocessing-linemarker]: file=${_frontend_fortran_preprocessing_fixture_dir}/rex_fortran_preprocessing_missing_linemarker_filename.F90 line=1 has no quoted filename"
-  "REX_FRONTEND_INVARIANT[preprocessing-linemarker]: file=${_frontend_fortran_preprocessing_fixture_dir}/rex_fortran_preprocessing_linemarker_overflow.F90 line=1 line number is out of range")
-list(LENGTH _frontend_fortran_preprocessing_invalid_fixtures
-  _frontend_fortran_preprocessing_invalid_fixture_count)
-list(LENGTH _frontend_fortran_preprocessing_invalid_diagnostics
-  _frontend_fortran_preprocessing_invalid_diagnostic_count)
-if(NOT _frontend_fortran_preprocessing_invalid_fixture_count EQUAL
-   _frontend_fortran_preprocessing_invalid_diagnostic_count)
-  message(FATAL_ERROR
-    "Fortran preprocessing hard-contract tables have different lengths")
-endif()
-math(EXPR _frontend_fortran_preprocessing_invalid_last
-  "${_frontend_fortran_preprocessing_invalid_fixture_count} - 1")
-foreach(_frontend_fortran_preprocessing_invalid_index
-        RANGE ${_frontend_fortran_preprocessing_invalid_last})
-  list(GET _frontend_fortran_preprocessing_invalid_fixtures
-    ${_frontend_fortran_preprocessing_invalid_index} _fixture)
-  list(GET _frontend_fortran_preprocessing_invalid_diagnostics
-    ${_frontend_fortran_preprocessing_invalid_index} _diagnostic)
-  string(REGEX REPLACE "\\.[^.]+$" "" _suffix "${_fixture}")
-  add_test(
-    NAME rex_frontend_${_suffix}_is_rejected
-    COMMAND
-      sh -c
-      "ulimit -c 0; set +e; \"$1\" scan-invalid-fortran-source \"$2\" >rex_frontend_$3.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Fxc -- \"$4\" rex_frontend_$3.log)\" -eq 1"
-      dummy
-      $<TARGET_FILE:rex_frontend_preprocessing_hard_contract>
-      ${_frontend_fortran_preprocessing_fixture_dir}/${_fixture}
-      ${_suffix}
-      "${_diagnostic}")
-  set_tests_properties(
-    rex_frontend_${_suffix}_is_rejected
-    PROPERTIES LABELS "rex;CFE;Fortran;death")
-endforeach()
-unset(_frontend_fortran_preprocessing_fixture_dir)
-unset(_frontend_fortran_preprocessing_invalid_fixtures)
-unset(_frontend_fortran_preprocessing_invalid_diagnostics)
-unset(_frontend_fortran_preprocessing_invalid_fixture_count)
-unset(_frontend_fortran_preprocessing_invalid_diagnostic_count)
-unset(_frontend_fortran_preprocessing_invalid_last)
-unset(_frontend_fortran_preprocessing_invalid_index)
-unset(_fixture)
-unset(_diagnostic)
-unset(_suffix)
-
-set(_frontend_preprocessing_missing_source
-  "${CMAKE_CURRENT_BINARY_DIR}/rex_frontend_preprocessing_missing_source.c")
-add_test(
-  NAME rex_frontend_preprocessing_missing_source_file_is_rejected
-  COMMAND
-    sh -c
-    "ulimit -c 0; set +e; \"$1\" missing-source-file \"$2\" >rex_frontend_preprocessing_missing_source_file.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Ec '^REX_FRONTEND_INVARIANT\\[preprocessing-source-open\\]: file=.*rex_frontend_preprocessing_missing_source\\.c errno=[1-9][0-9]* message=.+$' rex_frontend_preprocessing_missing_source_file.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_frontend_preprocessing_hard_contract>
-    ${_frontend_preprocessing_missing_source})
-set_tests_properties(
-  rex_frontend_preprocessing_missing_source_file_is_rejected
-  PROPERTIES LABELS "rex;CFE;death")
-unset(_frontend_preprocessing_missing_source)
 
 add_test(
   NAME rex_unparser_backend_hard_contracts
@@ -1146,24 +875,12 @@ set(_hard_contract_modes
   preprocessing-missing-file-info
   preprocessing-invalid-source-line
   preprocessing-retrograde-source-anchor
-  fortran-text-detached
-  fortran-string-detached
-  fortran-text-cxx
-  fortran-string-cxx
-  fortran-call-target-missing-type
-  fortran-statement-missing-physical-owner
-  fortran-statement-ambiguous-physical-owner
-  fortran-implied-do-missing-object-list
-  fortran-implied-do-empty-object-list
-  fortran-implied-do-foreign-object-list-owner
   template-parameter-missing-keyword
   template-argument-explicit-after-deduced
   template-argument-source-type-nonexplicit
   declaration-missing-semantic-scope
   delegate-invalid-core-emission
   concept-missing-constraint
-  fortran-print-missing-format
-  fortran-dimension-missing-source-owner
   requires-missing-requirements
   template-identity-only
   required-name-qualification-missing-record
@@ -1208,7 +925,6 @@ set(_hard_contract_modes
   aggregate-initializer-null-element
   aggregate-initializer-unclassified-source
   designated-initializer-nondesignator
-  fortran-aggregate-missing-list
   static-assert-message-owner
   cuda-launch-bounds-owner
   declare-mapper-missing-user-identifier
@@ -1287,24 +1003,12 @@ set(_hard_contract_diagnostics
   "REX_AST_INVARIANT[preprocessing-source-owner]: replacement requires detached file info and an exact existing owner"
   "REX_UNPARSE_INVARIANT[preprocessing-source-anchor]: source preprocessing entry or owner has an invalid physical range"
   "REX_UNPARSE_INVARIANT[preprocessing-source-anchor]: source comment follows its typed attachment boundary"
-  "REX_UNPARSE_INVARIANT[fortran-text-context]: emission requires an active Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-string-context]: emission requires an active Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-text-context]: emission requires an active Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-string-context]: emission requires an active Fortran source file"
-  "REX_UNPARSE_INVARIANT[fortran-call-target-type]: standalone call target type=SgExpression has no exact semantic procedure type"
-  "REX_UNPARSE_INVARIANT[statement-physical-owner]: lexical statement type=SgNullStatement has missing or ambiguous physical output ownership"
-  "REX_UNPARSE_INVARIANT[statement-physical-owner]: lexical statement type=SgNullStatement has missing or ambiguous physical output ownership"
-  "REX_UNPARSE_INVARIANT[fortran-implied-do-object-list]: implied-do requires one owned nonempty object list"
-  "REX_UNPARSE_INVARIANT[fortran-implied-do-object-list]: implied-do requires one owned nonempty object list"
-  "REX_UNPARSE_INVARIANT[fortran-implied-do-object-list]: implied-do requires one owned nonempty object list"
   "REX_UNPARSE_INVARIANT[template-parameter-keyword]: template parameter has no exact source keyword"
   "REX_UNPARSE_INVARIANT[template-argument-prefix]: explicit argument follows a non-explicit semantic argument"
   "REX_UNPARSE_INVARIANT[template-argument-source-type]: exact source type belongs only to an explicit type argument"
   "REX_UNPARSE_INVARIANT[declaration-semantic-scope]: declaration has no exact semantic scope"
   "REX_UNPARSE_INVARIANT[delegate-core-emission]: delegate returned an invalid statement-core result"
   "REX_UNPARSE_INVARIANT[concept-constraint]: concept name=rex_concept has no exact constraint expression"
-  "REX_UNPARSE_INVARIANT[fortran-print-format]: PRINT statement has no exact format expression"
-  "REX_UNPARSE_INVARIANT[fortran-dimension-source]: DIMENSION item does not have an exact variable-to-statement ownership edge"
   "REX_AST_INVARIANT[requires-construction]: requires expression needs a nonempty detached requirement list and a paired detached parameter list and scope"
   "REX_UNPARSE_INVARIANT[template-identity-only]: base SgTemplateDeclaration name=rex_identity kind=1 is a semantic template identity and has no standalone source declaration\; source templates must use a typed SgTemplate*Declaration node"
   "REX_UNPARSE_INVARIANT[required-name-qualification]: required contextual qualification is missing"
@@ -1349,7 +1053,6 @@ set(_hard_contract_diagnostics
   "REX_SAGE_BUILDER_INVARIANT[aggregate-initializer-elements]: initializer elements must be distinct and owned by the list"
   "REX_UNPARSE_INVARIANT[aggregate-initializer-source-form]: C/C++ aggregate initializer has invalid source form=0"
   "REX_UNPARSE_INVARIANT[designator-element]: designator 0 is not an exactly owned SgDesignator"
-  "REX_SAGE_BUILDER_INVARIANT[aggregate-initializer]: exact initializer list, semantic type, and source form are required"
   "REX_AST_INVARIANT[static-assert-message]: declaration has neither exact unevaluated-string syntax nor an exactly owned semantic message"
   "^REX_AST_INVARIANT\\[cuda-launch-bounds\\]: function=0x[[:xdigit:]]+ has a launch bounds expression without exact ownership and semantic type$"
   "REX_UNPARSE_INVARIANT[declare-mapper-identifier]: user-defined mapper has no exact explicit identifier expression"
@@ -1734,7 +1437,6 @@ set(_ast_type_contract_modes
   function-call-missing-result-type
   function-call-callable-result-type
   function-call-builder-callable-result-type
-  implied-do-type-query
   conditional-missing-result-type
   typed-builtin-missing-result-type
   typed-builtin-builder-invalid-type-operand
@@ -1751,7 +1453,6 @@ set(_ast_type_contract_modes
   fold-invalid-operator-type-query
   fold-invalid-operator-builder
   statement-expression-unknown-result-type
-  caf-coexpression-missing-result-type
   typeid-missing-result-type
   null-expression-type-query
   null-expression-invalid-role
@@ -1776,11 +1477,7 @@ set(_ast_type_contract_modes
   pseudo-destructor-missing-result-type
   vararg-missing-result-type
   function-parameter-reference-missing-type
-  function-parameter-reference-placeholder-type
-  asterisk-shape-type-query
-  colon-shape-type-query
-  assumed-rank-type-query
-  coarray-image-selector-type-query)
+  function-parameter-reference-placeholder-type)
 set(_ast_type_contract_diagnostics
   "REX_SAGE_BUILDER_INVARIANT[aggregate-initializer]: exact initializer list, semantic type, and source form are required"
   "REX_SAGE_BUILDER_INVARIANT[aggregate-initializer-owner]: initializer list already has a structural owner"
@@ -1822,7 +1519,6 @@ set(_ast_type_contract_diagnostics
   "REX_AST_INVARIANT[call-result-type]: SgFunctionCallExp has no exact semantic result type"
   "REX_AST_INVARIANT[call-result-type]: SgFunctionCallExp stores a callable type instead of its exact semantic result type"
   "REX_AST_INVARIANT[call-result-type-producer]: producer=buildFunctionCallExp_nfi(expression) published invalid result type=SgFunctionType"
-  "REX_AST_INVARIANT[implied-do-type]: implied-do is a control/list construct and has no standalone expression type"
   "REX_AST_INVARIANT[conditional-result-type]: conditional expression has no exact semantic result type"
   "REX_AST_INVARIANT[typed-builtin-result-type]: builtin=__builtin_offsetof has no exact semantic result type"
   "ASSERTION:NULL pointer:.*post_construction_initialization.*p_represented_type$"
@@ -1839,7 +1535,6 @@ set(_ast_type_contract_diagnostics
   "REX_AST_INVARIANT[fold-operator]: invalid fold operator kind"
   "REX_AST_INVARIANT[fold-operator]: invalid fold operator kind"
   "REX_AST_INVARIANT[statement-expression-result-type]: SgStatementExpression has no exact semantic result type"
-  "REX_AST_INVARIANT[caf-coexpression-result-type]: coarray reference has no exact semantic result type"
   "REX_AST_INVARIANT[typeid-result-type]: typeid expression must store its exact const reference result type"
   "REX_AST_INVARIANT[syntax-expression-type]: node=SgNullExpression has no standalone semantic value type"
   "REX_AST_INVARIANT[null-expression-role]: null-expression builders require the exact syntactic-absence role"
@@ -1864,11 +1559,7 @@ set(_ast_type_contract_diagnostics
   "REX_AST_INVARIANT[pseudo-destructor-type-producer]: pseudo-destructor requires a nullary, non-variadic void member-function type bound to its exact object type"
   "REX_AST_INVARIANT[vararg-result-type]: SgVarArgOp has no exact semantic result type"
   "REX_AST_INVARIANT[function-parameter-reference-type]: SgFunctionParameterRefExp has no exact semantic result type"
-  "REX_AST_INVARIANT[function-parameter-reference-type]: SgFunctionParameterRefExp has no exact semantic result type"
-  "REX_AST_INVARIANT[fortran-shape-syntax-type]: asterisk shape has no standalone semantic value type"
-  "REX_AST_INVARIANT[fortran-shape-syntax-type]: colon shape has no standalone semantic value type"
-  "REX_AST_INVARIANT[fortran-shape-syntax-type]: assumed-rank shape has no standalone semantic value type"
-  "REX_AST_INVARIANT[fortran-image-selector-type]: coarray image selector has no standalone semantic value type")
+  "REX_AST_INVARIANT[function-parameter-reference-type]: SgFunctionParameterRefExp has no exact semantic result type")
 list(LENGTH _ast_type_contract_modes _ast_type_contract_mode_count)
 list(LENGTH _ast_type_contract_diagnostics
   _ast_type_contract_diagnostic_count)
@@ -1925,28 +1616,6 @@ unset(_hard_contract_count)
 unset(_hard_contract_diagnostic_count)
 unset(_hard_contract_last)
 unset(_hard_contract_index)
-
-if(ENABLE-FORTRAN)
-  add_test(
-    NAME rex_unparser_fortran_format_literal_spaces
-    COMMAND $<TARGET_FILE:rex_unparser_fortran_format_literal_spaces>
-      -rose:skipfinalCompileStep
-      -c
-      ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Fortran_tests/rex_fortran_format_literal_spaces.f90)
-  set_tests_properties(rex_unparser_fortran_format_literal_spaces
-    PROPERTIES LABELS "rex;UNPARSER;UNPARSETOSTRING;Fortran")
-endif()
-
-add_test(
-  NAME rex_unparser_fortran_malformed_string_boundary_is_rejected
-  COMMAND
-    sh -c
-    "ulimit -c 0; set +e; \"$1\" --malformed >rex_unparser_fortran_malformed_string_boundary.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Fxc 'REX_UNPARSE_INVARIANT[fortran-string]: delimiter inside a literal is not doubled' rex_unparser_fortran_malformed_string_boundary.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_unparser_fortran_string_boundary>)
-set_tests_properties(
-  rex_unparser_fortran_malformed_string_boundary_is_rejected
-  PROPERTIES LABELS "rex;UNPARSER;death")
 
 add_test(
   NAME rex_unparser_info_session_state_is_per_root
@@ -2032,9 +1701,9 @@ set(_compact_directive_death_modes
   failed-compact-output
   failed-compact-finalize)
 set(_compact_directive_death_diagnostics
-  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ or Fortran directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
-  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ or Fortran directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
-  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ or Fortran directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
+  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
+  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
+  "REX_UNPARSE_INVARIANT[compact-directive]: dense diagnostic directive must be one nonempty logical line with a C/C++ directive sentinel\; a C/C++ directive must not end in a line-splicing backslash"
   "REX_UNPARSE_INVARIANT[compact-directive]: nested or stale directive assembly"
   "REX_UNPARSE_INVARIANT[compact-directive]: compact output was finalized with an unterminated directive"
   "REX_UNPARSE_INVARIANT[compact-output]: failed writing exact compact payload"
@@ -2082,7 +1751,6 @@ unset(_suffix)
 
 foreach(_mode IN ITEMS
     invalid-string-encoding
-    invalid-cxx-string-delimiter
     invalid-raw-string-state
     invalid-raw-string-delimiter
     invalid-raw-string-control-delimiter
@@ -2091,9 +1759,6 @@ foreach(_mode IN ITEMS
   if(_mode STREQUAL "invalid-string-encoding")
     set(_expected_diagnostic
         "REX_AST_INVARIANT[cxx-string-encoding]: invalid encoding=999")
-  elseif(_mode STREQUAL "invalid-cxx-string-delimiter")
-    set(_expected_diagnostic
-        "REX_AST_INVARIANT[cxx-string-delimiter]: C/C++ string literal carries a Fortran delimiter=34")
   elseif(_mode STREQUAL "invalid-raw-string-state")
     set(_expected_diagnostic
         "REX_AST_INVARIANT[cxx-raw-string-state]: non-raw literal carries raw delimiter or payload state")
@@ -2248,15 +1913,9 @@ set_tests_properties(rex_unparser_malformed_nonreal_template_is_rejected
 add_test(NAME rex_ast_alias_chain_valid
   COMMAND $<TARGET_FILE:rex_ast_alias_provenance> valid)
 set_tests_properties(rex_ast_alias_chain_valid PROPERTIES LABELS "rex;AST")
-foreach(_alias_mode IN ITEMS self cycle null rename_null rename_mutation_null
-    rename_cycle mixed_cycle rename_basis)
-  if(_alias_mode STREQUAL "null" OR _alias_mode STREQUAL "rename_null" OR
-      _alias_mode STREQUAL "rename_mutation_null")
+foreach(_alias_mode IN ITEMS self cycle null)
+  if(_alias_mode STREQUAL "null")
     set(_alias_assertion "symbol != nullptr")
-  elseif(_alias_mode STREQUAL "rename_cycle")
-    set(_alias_assertion "seen.insert(rename).second")
-  elseif(_alias_mode STREQUAL "rename_basis")
-    set(_alias_assertion "base->get_symbol_basis() == rename->get_declaration()")
   else()
     set(_alias_assertion "seen.insert(alias).second")
   endif()

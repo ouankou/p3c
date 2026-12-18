@@ -7,8 +7,6 @@
 #include <memory>
 #include <unordered_map>
 
-#include "FortranSourceContext.h"
-
 #include "unparse_format.h"
 
 #include "unparser_opt.h"
@@ -23,10 +21,6 @@
 
 #include "unparse_debug.h"
 
-#include "unparseFortran.h"
-
-#include "unparseFortran_types.h"
-
 #include "UnparserDelegate.h"
 
 #include "unparseQualificationSession.h"
@@ -40,19 +34,6 @@ struct TokenUnparseFrontierFileContext;
 
 using UnparsePreprocessingInfoRewriteMap =
     std::map<const PreprocessingInfo *, std::string>;
-
-// Whether to use Rice's code to wrap long lines in Fortran.
-#define USE_RICE_FORTRAN_WRAPPING                                              \
-  1 // Enable fixed/free form wrapping to preserve Fortran line-length rules.
-
-// Maximum line lengths for Fortran fixed source form and free source form, per
-// the F90 specification.
-#if USE_RICE_FORTRAN_WRAPPING
-#define MAX_F90_LINE_LEN_FIXED 72
-#define MAX_F90_LINE_LEN_FREE 132
-#else
-#define MAX_F90_LINE_LEN 132
-#endif
 
 /** @brief Backend C and C++ code generator.
  *
@@ -81,53 +62,11 @@ using UnparsePreprocessingInfoRewriteMap =
  */
 class Unparser {
 public:
-  enum class FortranDirectiveKind {
-    none,
-    openmp,
-    openacc,
-    openmp_extension,
-    cuda,
-    compiler
-  };
-
-  class FortranDirectiveContextGuard {
-  public:
-    FortranDirectiveContextGuard(Unparser *unparser, FortranDirectiveKind kind,
-                                 bool exactTokenBoundaries = false,
-                                 const std::string &compilerSentinel = {});
-    ~FortranDirectiveContextGuard();
-
-    FortranDirectiveContextGuard(const FortranDirectiveContextGuard &) = delete;
-    FortranDirectiveContextGuard &
-    operator=(const FortranDirectiveContextGuard &) = delete;
-
-  private:
-    Unparser *unparser_ = nullptr;
-    FortranDirectiveKind kind_ = FortranDirectiveKind::none;
-    FortranDirectiveKind previous_ = FortranDirectiveKind::none;
-    bool previousExact_ = false;
-    bool exact_ = false;
-    bool active_ = false;
-    std::string previousCompilerPrefix_;
-    std::string compilerPrefix_;
-  };
-
-  struct FortranLineWrapLayout {
-    bool fixedFormat = false;
-    int physicalColumns = 0;
-    int textColumns = 0;
-  };
-
   Unparse_Type *u_type;
   Unparser_Nameq *u_name;
   Unparse_Debug *u_debug;
   Unparse_MOD_SAGE *u_sage;
   Unparse_ExprStmt *u_exprStmt;
-
-  // DQ (8/14/2007): I have added this here to be consistant, but I question if
-  // this is a good design!
-  UnparseFortran_type *u_fortran_type;
-  FortranCodeGeneration_locatedNode *u_fortran_locatedNode;
 
 public:
   //! Used to support unparsing of doubles and long double as x.0 instead of
@@ -176,15 +115,6 @@ private:
       exactChildOwnershipIndices;
   std::unordered_map<const SgNode *, SgAuxiliaryDeclarationList *>
       exactAuxiliaryOwners;
-  FortranDirectiveKind fortranDirectiveKind;
-  bool exactFortranDirectiveTokens = false;
-  std::string fortranCompilerDirectiveContinuationPrefix;
-  void emitFortranQuotedLiteralSource(const std::string &literal,
-                                      char delimiter);
-  std::unordered_map<const SgSourceFile *,
-                     std::unique_ptr<Rose::FortranSource::Context>>
-      fortranSourceContexts;
-  void emitFortranRawText(const std::string &text);
 
 public:
   //! constructor
@@ -206,8 +136,6 @@ public:
   NameQualificationContext &get_name_qualification_context();
 
   std::string preprocessingInfoText(const PreprocessingInfo *info) const;
-  const Rose::FortranSource::Context &
-  fortranSourceContext(const SgSourceFile *file);
   void claimPreprocessingInfoReceipt(const PreprocessingInfo *record,
                                      const SgLocatedNode *owner,
                                      int relativePosition);
@@ -218,16 +146,6 @@ public:
   requireExactAuxiliaryDeclarationOwner(SgNode *node, const char *contract);
   void requireExactStatementChild(SgNode *parent, SgStatement *statement,
                                   const char *contract);
-
-  FortranDirectiveKind getFortranDirectiveKind() const;
-  void setFortranDirectiveKind(FortranDirectiveKind kind);
-  void requireFortranDirectiveKind(FortranDirectiveKind kind) const;
-  const char *fortranDirectiveContinuationPrefix(bool fixedFormat) const;
-  FortranLineWrapLayout fortranLineWrapLayout() const;
-  void emitFortranText(const std::string &text);
-  void emitFortranComment(const std::string &text);
-  void emitFortranCharacterLiteral(const std::string &value, char delimiter);
-  void emitFortranSelectedDirective(const SgPragmaDeclaration *pragma);
 
   //! true if SgLocatedNode is part of a transformation on the AST
   bool isPartOfTransformation(SgLocatedNode *n);

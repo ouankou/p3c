@@ -285,8 +285,6 @@ static bool isCommentPreprocessingInfo(const PreprocessingInfo *info) {
   switch (info->getTypeOfDirective()) {
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
     return true;
   default:
     return false;
@@ -6768,8 +6766,6 @@ void SagePreprocessorRecord::registerRecordedDirective(
   switch (preprocessing_info->getTypeOfDirective()) {
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
     line_state.comment_records.push_back(entry);
     break;
   default:
@@ -6881,9 +6877,7 @@ void SagePreprocessorRecord::unregisterRecordedDirective(
     auto &line_state = line_it->second;
     switch (preprocessing_info->getTypeOfDirective()) {
     case PreprocessingInfo::C_StyleComment:
-    case PreprocessingInfo::CplusplusStyleComment:
-    case PreprocessingInfo::FortranStyleComment:
-    case PreprocessingInfo::F90StyleComment: {
+    case PreprocessingInfo::CplusplusStyleComment: {
       auto &comments = line_state.comment_records;
       comments.erase(std::remove_if(comments.begin(), comments.end(),
                                     [&](const RecordedDirectiveRef &entry) {
@@ -7019,8 +7013,6 @@ bool isCommentDirectiveType(PreprocessingInfo::DirectiveType type) {
   switch (type) {
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
-  case PreprocessingInfo::F90StyleComment:
     return true;
   default:
     return false;

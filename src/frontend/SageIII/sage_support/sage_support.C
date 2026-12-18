@@ -33,12 +33,6 @@
 #include "rose_paths.h"
 #include "rose_test_output_path.h"
 
-#if defined(ROSE_FLANG_FRONTEND)
-#include "FlangModuleInfo.h"
-#include "fortran_flang_support.h"
-#include "unparseFortran_modfile.h"
-#endif
-
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -140,88 +134,6 @@ static bool shouldBuildTokenMapping(const SgSourceFile *sourceFile) {
   return sourceFile->get_unparse_tokens();
 }
 
-static std::string toLowerCopy(const std::string &text) {
-  std::string lowered = text;
-  for (char &ch : lowered) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return lowered;
-}
-
-static bool commandLineSelectsFortran(const std::vector<std::string> &argv) {
-  for (size_t i = 0; i < argv.size(); ++i) {
-    const std::string &arg = argv[i];
-    if (arg == "-rose:fortran" || arg == "--rose:fortran" ||
-        arg == "-rose:CoArrayFortran" || arg == "--rose:CoArrayFortran" ||
-        arg == "-std=f2018" || arg == "--std=f2018" ||
-        arg.rfind("-rose:fortran_std=", 0) == 0 ||
-        arg.rfind("--rose:fortran_std=", 0) == 0) {
-      return true;
-    }
-    if ((arg == "-rose:fortran_std" || arg == "--rose:fortran_std") &&
-        i + 1 < argv.size()) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static bool sourceContainsPreprocessorDirectives(const std::string &path) {
-  std::ifstream input(path.c_str());
-  if (!input) {
-    return false;
-  }
-
-  std::string line;
-  while (std::getline(input, line)) {
-    const size_t first_non_space = line.find_first_not_of(" \t\f\v\r");
-    if (first_non_space != std::string::npos && line[first_non_space] == '#') {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-static bool hasIncludeDir(const std::vector<std::string> &args,
-                          const std::string &dir) {
-  if (dir.empty()) {
-    return false;
-  }
-  const std::string normalized_dir = FileHelper::normalizePathIfPossible(dir);
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string &arg = args[i];
-    if (arg == "-I") {
-      if (i + 1 < args.size()) {
-        if (FileHelper::normalizePathIfPossible(args[i + 1]) ==
-            normalized_dir) {
-          return true;
-        }
-      }
-      continue;
-    }
-    if (arg.rfind("-I", 0) == 0 && arg.size() > 2) {
-      if (FileHelper::normalizePathIfPossible(arg.substr(2)) ==
-          normalized_dir) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-static void addFlangIntrinsicIncludeDir(std::vector<std::string> &args) {
-#if defined(ROSE_FLANG_INTRINSIC_INCLUDEDIR)
-  const std::string include_dir = ROSE_FLANG_INTRINSIC_INCLUDEDIR;
-  std::error_code ec;
-  if (!include_dir.empty() && std::filesystem::exists(include_dir, ec) && !ec &&
-      !hasIncludeDir(args, include_dir)) {
-    args.push_back("-I");
-    args.push_back(include_dir);
-  }
-#endif
-}
-
 static void copyLanguageSettings(SgSourceFile *target,
                                  const SgSourceFile *reference) {
   ROSE_ASSERT(target != NULL);
@@ -241,7 +153,6 @@ static void copyLanguageSettings(SgSourceFile *target,
 
   target->set_Cuda_only(reference->get_Cuda_only());
   target->set_OpenCL_only(reference->get_OpenCL_only());
-  target->set_Fortran_only(reference->get_Fortran_only());
 }
 
 static SgSourceFile *buildHeaderSourceFile(SgProject *project,
@@ -323,7 +234,6 @@ static SgSourceFile *buildHeaderSourceFile(SgProject *project,
   headerFile->set_unparse_tokens(referenceFile->get_unparse_tokens());
   copyLanguageSettings(headerFile, referenceFile);
 
-  headerFile->set_requires_C_preprocessor(false);
 
   if (headerFile->get_preprocessorDirectivesAndCommentsList() == NULL) {
     headerFile->set_preprocessorDirectivesAndCommentsList(
@@ -1000,19 +910,6 @@ std::string SgValueExp::get_constant_folded_value_as_string() const {
   case V_SgInteger128Val:
     return isSgInteger128Val(this)->get_value().decimal();
 
-  case V_SgFortranBOZVal: {
-    const auto *value = isSgFortranBOZVal(this);
-    ROSE_ASSERT(isSgTypeFortranBOZ(value->get_type()) != nullptr);
-    const auto words = value->get_bits().words();
-    std::string spelling = "z\"";
-    for (std::size_t word = words.size(); word > 0; --word) {
-      for (int shift = 60; shift >= 0; shift -= 4)
-        spelling.push_back("0123456789abcdef"[(words[word - 1] >> shift) & 15]);
-    }
-    spelling += '"';
-    return spelling;
-  }
-
   case V_SgIntVal: {
     const SgIntVal *integerValueExpression = isSgIntVal(this);
     ASSERT_not_null(integerValueExpression);
@@ -1100,9 +997,7 @@ std::string SgValueExp::get_constant_folded_value_as_string() const {
   case V_SgStringVal: {
     const SgStringVal *stringValueExpression = isSgStringVal(this);
     ASSERT_not_null(stringValueExpression);
-    s = stringValueExpression->get_stringDelimiter() != 0
-            ? stringValueExpression->get_byte_value()
-            : stringValueExpression->get_cxx_literal_contents();
+    s = stringValueExpression->get_cxx_literal_contents();
     break;
   }
 
@@ -1373,11 +1268,6 @@ void SgSourceFile::initializeGlobalScope() {
   set_globalScope(new SgGlobal(globalScopeFileInfo));
   ASSERT_not_null(get_globalScope());
 
-  if (SageInterface::is_language_case_insensitive()) {
-    ROSE_ASSERT(SageBuilder::symbol_table_case_insensitive_semantics == true);
-    get_globalScope()->setCaseInsensitive(true);
-  }
-
   get_globalScope()->set_parent(this);
 
   ROSE_ASSERT(get_globalScope()->get_endOfConstruct() == nullptr);
@@ -1453,15 +1343,6 @@ SgSourceFile *determineFileType(vector<string> argv, SgProject *project,
         clangLanguage.family ==
         CommandlineProcessing::ClangLanguageFamily::OpenCL;
 
-    if (!suffixSelected && commandLineSelectsFortran(argv)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[input-language]: source '%s' has both "
-              "an explicit Clang -x language and an explicit Fortran "
-              "language selection\n",
-              sourceOperand.c_str());
-      ROSE_ABORT();
-    }
-
     const string sourceFilename =
         origin == SgSourceFile::e_generated_source
             ? sourceOperand
@@ -1470,199 +1351,64 @@ SgSourceFile *determineFileType(vector<string> argv, SgProject *project,
         StringUtility::fileNameSuffix(sourceOperand);
     file = new SgSourceFile(argv, project, owner, sourceFilename, origin);
 
-    if (suffixSelected &&
-        CommandlineProcessing::isFortranFileNameSuffix(filenameExtension)) {
-      file->set_sourceFileUsesFortranFileExtension(true);
+    if (cxxSelected ||
+        (suffixSelected &&
+         CommandlineProcessing::isCppFileNameSuffix(filenameExtension))) {
+      file->set_sourceFileUsesCppFileExtension(true);
 
-      file->set_outputLanguage(SgFile::e_Fortran_language);
+      file->set_outputLanguage(SgFile::e_Cxx_language);
+      file->set_inputLanguage(SgFile::e_Cxx_language);
 
-      file->set_inputLanguage(SgFile::e_Fortran_language);
+      file->set_Cxx_only(true);
 
-      file->set_Fortran_only(true);
+      Rose::is_Cxx_language = true;
 
-      Rose::is_Fortran_language = true;
-
-      SageBuilder::symbol_table_case_insensitive_semantics = true;
-
-      // determine whether to run this file through the C preprocessor
-      const std::string lowerExtension = toLowerCopy(filenameExtension);
-      bool is_module_file_suffix =
-          (lowerExtension == "rmod" || lowerExtension == "rcmp" ||
-           lowerExtension == "mod");
-      bool requires_C_preprocessor =
-          // Module interface files should never require preprocessing.
-          !is_module_file_suffix &&
-          (
-              // if the file extension implies it
-              CommandlineProcessing::isFortranFileNameSuffixRequiringCPP(
-                  filenameExtension) ||
-              // if the command line includes "-D" options
-              !getProject()->get_macroSpecifierList().empty());
-
-      file->set_requires_C_preprocessor(requires_C_preprocessor);
-
-      // The global scope uses the selected preprocessing source position.
       file->initializeGlobalScope();
+    } else if (cSelected ||
+               (suffixSelected &&
+                (CommandlineProcessing::isCFileNameSuffix(filenameExtension) ||
+                 CommandlineProcessing::isAssemblerFileNameSuffix(
+                     filenameExtension)))) {
+      file->set_sourceFileUsesCppFileExtension(false);
 
-      // Now set the specific types of Fortran file extensions
-      if (CommandlineProcessing::isFortran77FileNameSuffix(filenameExtension) ==
-          true) {
-        file->set_sourceFileUsesFortran77FileExtension(true);
+      file->set_outputLanguage(SgFile::e_C_language);
+      file->set_inputLanguage(SgFile::e_C_language);
 
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_fixed_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_fixed_form_output_format);
+      file->set_C_only(true);
 
-        file->set_F77_only();
-      }
+      Rose::is_C_language = true;
 
-      if (CommandlineProcessing::isFortran90FileNameSuffix(filenameExtension) ==
-          true) {
-        file->set_sourceFileUsesFortran90FileExtension(true);
+      // Default C standard is handled in cmdline.C; avoid forcing GNU here.
 
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_free_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_free_form_output_format);
+      file->initializeGlobalScope();
+    } else if (cudaSelected ||
+               (suffixSelected && CommandlineProcessing::isCudaFileNameSuffix(
+                                      filenameExtension))) {
+      file->set_outputLanguage(SgFile::e_Cxx_language);
 
-        file->set_F90_only();
-      }
+      file->set_inputLanguage(SgFile::e_Cxx_language);
 
-      if (CommandlineProcessing::isFortran95FileNameSuffix(filenameExtension) ==
-          true) {
-        file->set_sourceFileUsesFortran95FileExtension(true);
+      file->set_Cuda_only(true);
 
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_free_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_free_form_output_format);
+      Rose::is_Cuda_language = true;
 
-        file->set_F95_only();
-      }
+      file->initializeGlobalScope();
+    } else if (openclSelected ||
+               (suffixSelected && CommandlineProcessing::isOpenCLFileNameSuffix(
+                                      filenameExtension))) {
+      file->set_outputLanguage(SgFile::e_C_language);
+      file->set_inputLanguage(SgFile::e_C_language);
+      file->set_OpenCL_only(true);
 
-      if (CommandlineProcessing::isFortran2003FileNameSuffix(
-              filenameExtension) == true) {
-        file->set_sourceFileUsesFortran2003FileExtension(true);
+      Rose::is_OpenCL_language = true;
 
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_free_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_free_form_output_format);
-
-        file->set_F2003_only();
-      }
-
-      if (CommandlineProcessing::isCoArrayFortranFileNameSuffix(
-              filenameExtension) == true) {
-        file->set_sourceFileUsesCoArrayFortranFileExtension(true);
-
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_free_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_free_form_output_format);
-
-        file->set_F2003_only();
-        file->set_CoArrayFortran_only(true);
-      }
-
-      if (CommandlineProcessing::isFortran2008FileNameSuffix(
-              filenameExtension) == true) {
-        file->set_sourceFileUsesFortran2008FileExtension(true);
-
-        // Use the filename suffix as a default means to set this value
-        file->set_outputFormat(SgFile::e_free_form_output_format);
-        file->set_backendCompileFormat(SgFile::e_free_form_output_format);
-
-        file->set_F2008_only();
-      }
+      file->initializeGlobalScope();
     } else {
-      SageBuilder::symbol_table_case_insensitive_semantics = false;
-
-      {
-
-        if (cxxSelected ||
-            (suffixSelected &&
-             CommandlineProcessing::isCppFileNameSuffix(filenameExtension))) {
-          file->set_sourceFileUsesCppFileExtension(true);
-
-          file->set_outputLanguage(SgFile::e_Cxx_language);
-          file->set_inputLanguage(SgFile::e_Cxx_language);
-
-          file->set_Cxx_only(true);
-
-          Rose::is_Cxx_language = true;
-
-          ROSE_ASSERT(file->get_requires_C_preprocessor() == false);
-          file->initializeGlobalScope();
-        } else {
-          if (cSelected ||
-              (suffixSelected &&
-               (CommandlineProcessing::isCFileNameSuffix(filenameExtension) ||
-                CommandlineProcessing::isAssemblerFileNameSuffix(
-                    filenameExtension)))) {
-            file->set_sourceFileUsesCppFileExtension(false);
-
-            file->set_outputLanguage(SgFile::e_C_language);
-            file->set_inputLanguage(SgFile::e_C_language);
-
-            file->set_C_only(true);
-
-            Rose::is_C_language = true;
-
-            // Default C standard is handled in cmdline.C; avoid forcing GNU
-            // here.
-
-            ROSE_ASSERT(file->get_requires_C_preprocessor() == false);
-            file->initializeGlobalScope();
-          } else {
-            if (cudaSelected ||
-                (suffixSelected && CommandlineProcessing::isCudaFileNameSuffix(
-                                       filenameExtension))) {
-              file->set_outputLanguage(SgFile::e_Cxx_language);
-
-              file->set_inputLanguage(SgFile::e_Cxx_language);
-
-              file->set_Cuda_only(true);
-
-              Rose::is_Cuda_language = true;
-
-              ROSE_ASSERT(file->get_requires_C_preprocessor() == false);
-              file->initializeGlobalScope();
-            } else if (openclSelected ||
-                       (suffixSelected &&
-                        CommandlineProcessing::isOpenCLFileNameSuffix(
-                            filenameExtension))) {
-              file->set_outputLanguage(SgFile::e_C_language);
-              file->set_inputLanguage(SgFile::e_C_language);
-              file->set_OpenCL_only(true);
-
-              Rose::is_OpenCL_language = true;
-
-              ROSE_ASSERT(file->get_requires_C_preprocessor() == false);
-              file->initializeGlobalScope();
-            } else if (suffixSelected && commandLineSelectsFortran(argv)) {
-              file->set_sourceFileUsesFortranFileExtension(false);
-              file->set_outputLanguage(SgFile::e_Fortran_language);
-              file->set_inputLanguage(SgFile::e_Fortran_language);
-              file->set_Fortran_only(true);
-
-              Rose::is_Fortran_language = true;
-              SageBuilder::symbol_table_case_insensitive_semantics = true;
-
-              const bool requires_C_preprocessor =
-                  sourceContainsPreprocessorDirectives(sourceFilename) ||
-                  !project->get_macroSpecifierList().empty();
-              file->set_requires_C_preprocessor(requires_C_preprocessor);
-
-              file->initializeGlobalScope();
-            } else {
-              fprintf(stderr,
-                      "REX_FRONTEND_INVARIANT[unsupported-input-language]: "
-                      "file=%s has no supported input language\n",
-                      sourceFilename.c_str());
-              ROSE_ABORT();
-            }
-          }
-        }
-      }
-
-      file->set_sourceFileUsesFortranFileExtension(false);
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[unsupported-input-language]: "
+              "file=%s has no supported input language\n",
+              sourceFilename.c_str());
+      ROSE_ABORT();
     }
   } else {
     fprintf(stderr,
@@ -1753,28 +1499,6 @@ SgSourceFile::SgSourceFile(vector<string> &argv, SgProject *project,
 
 int SgSourceFile::callFrontEnd() {
   int frontendErrorLevel = SgFile::callFrontEnd();
-  if (get_Fortran_only() && get_requires_C_preprocessor()) {
-    ASSERT_not_null(get_globalScope());
-    ASSERT_not_null(get_globalScope()->get_startOfConstruct());
-    ASSERT_not_null(get_globalScope()->get_endOfConstruct());
-    Sg_File_Info *sourceInfo = get_file_info();
-    Sg_File_Info *globalStart = get_globalScope()->get_startOfConstruct();
-    Sg_File_Info *globalEnd = get_globalScope()->get_endOfConstruct();
-    if (sourceInfo == nullptr || sourceInfo->get_physical_file_id() < 0 ||
-        globalStart->get_physical_file_id() !=
-            sourceInfo->get_physical_file_id() ||
-        globalEnd->get_physical_file_id() !=
-            sourceInfo->get_physical_file_id() ||
-        globalStart->get_filenameString() != sourceInfo->get_filenameString() ||
-        globalEnd->get_filenameString() != sourceInfo->get_filenameString()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[global-output-owner-producer]: "
-              "preprocessed Flang source file=%p reached frontend completion "
-              "without its original exact physical global owner\n",
-              static_cast<void *>(this));
-      ROSE_ABORT();
-    }
-  }
   ASSERT_not_null(get_globalScope());
   ASSERT_not_null(get_globalScope()->get_file_info());
   ROSE_ASSERT(
@@ -1796,10 +1520,6 @@ int SgProject::parse() {
   int errorCode = 0;
 
   TimingPerformance timer("AST (SgProject::parse()):");
-
-#if defined(ROSE_FLANG_FRONTEND)
-  FlangModuleInfo moduleSession(this);
-#endif
 
   // Construct every file before running any frontend so one input can
   // reference declarations from another.
@@ -2363,35 +2083,6 @@ void SgFile::doSetupForConstructor(const vector<string> &argv,
   ROSE_ASSERT(get_parent() == owner);
 }
 
-string
-SgFile::generate_C_preprocessor_intermediate_filename(string sourceFilename) {
-  // DQ (9/24/2013): We need this assertion to make sure we are not causing what
-  // might be strange errors in memory.
-  ROSE_ASSERT(sourceFilename.empty() == false);
-
-  // Note: for "foo.F90" the fileNameSuffix() returns "F90"
-  string filenameExtension = StringUtility::fileNameSuffix(sourceFilename);
-
-  ROSE_ASSERT(filenameExtension.empty() == false);
-
-  string sourceFileNameWithoutExtension =
-      StringUtility::stripFileSuffixFromFileName(sourceFilename);
-
-  ROSE_ASSERT(sourceFileNameWithoutExtension.empty() == false);
-
-  // We need to turn on the 5th bit to make the capital a lower case character
-  // (assume ASCII)
-  filenameExtension[0] = filenameExtension[0] | (1 << 5);
-
-  string sourceFileNameWithoutPathAndWithoutExtension =
-      StringUtility::stripPathFromFileName(sourceFileNameWithoutExtension);
-  string sourceFileNameOutputFromCpp =
-      sourceFileNameWithoutPathAndWithoutExtension + "_postprocessed." +
-      filenameExtension;
-
-  return sourceFileNameOutputFromCpp;
-}
-
 int SgFile::callFrontEnd() {
   if (SgProject::get_verbose() > 0) {
     std::cout << "[INFO] [SgFile::callFrontEnd]" << std::endl;
@@ -2447,21 +2138,6 @@ int SgFile::callFrontEnd() {
            << endl;
   }
 
-#if defined(ROSE_FLANG_FRONTEND)
-  // FMZ: 05/30/2008.  Do not generate module files for nested module loads.
-  if (get_Fortran_only() == true && frontendErrorLevel == 0) {
-    if (!FlangModuleInfo::isModuleFile()) {
-      if (get_verbose() > 1)
-        printf("Generating a Fortran module file (*.rmod) \n");
-
-      generateModFile(this);
-
-      if (get_verbose() > 1)
-        printf("DONE: Generating a Fortran module file (*.rmod) \n");
-    }
-  }
-#endif
-
   return frontendErrorLevel;
 }
 
@@ -2481,28 +2157,23 @@ void SgFile::secondaryPassOverSourceFile() {
       SgSourceFile *sourceFile = isSgSourceFile(this);
       ASSERT_not_null(sourceFile);
 
-      const bool using_flang_frontend = sourceFile->get_Fortran_only();
       const bool using_clang_frontend =
           sourceFile->get_C_only() || sourceFile->get_Cxx_only() ||
           sourceFile->get_Cuda_only() || sourceFile->get_OpenCL_only();
-      ROSE_ASSERT(using_flang_frontend != using_clang_frontend);
+      ROSE_ASSERT(using_clang_frontend);
       ROSE_ASSERT(
           !sourceFile->get_processedToIncludeCppDirectivesAndComments());
       rosePhaseTrace("secondaryPassOverSourceFile.attachPreprocessing.begin");
-      if (using_flang_frontend) {
-        sourceFile->set_processedToIncludeCppDirectivesAndComments(true);
-      } else {
-        // Clang already attached the exact preprocessing stream. Collect raw
-        // tokens without attaching it a second time.
-        attachPreprocessingInfo(sourceFile, "", false);
-      }
+      // Clang already attached the exact preprocessing stream. Collect raw
+      // tokens without attaching it a second time.
+      attachPreprocessingInfo(sourceFile, "", false);
       rosePhaseTrace("secondaryPassOverSourceFile.attachPreprocessing.end");
 
       {
         TimingPerformance timer("Header file support for tokens:");
         rosePhaseTrace("secondaryPassOverSourceFile.tokenSupport.begin");
 
-        if (using_clang_frontend && sourceFile->get_unparse_tokens()) {
+        if (sourceFile->get_unparse_tokens()) {
           ASSERT_not_null(sourceFile->get_globalScope());
           detectMacroOrIncludeFileExpansions(sourceFile);
         }
@@ -2529,72 +2200,6 @@ void SgFile::secondaryPassOverSourceFile() {
 
   ROSE_ASSERT(SgNode::get_globalFunctionTypeTable()->get_parent() == nullptr);
   ROSE_ASSERT(SgNode::get_globalTypeTable()->get_parent() == nullptr);
-}
-
-int SgSourceFile::build_Fortran_AST(vector<string> argv) {
-#if !defined(ROSE_FLANG_FRONTEND)
-  std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] Flang was not enabled "
-               "in this build.\n";
-  ROSE_ABORT();
-#else
-
-  vector<string> flangCommandLine;
-  flangCommandLine.push_back("rex-flang-frontend");
-  vector<string> flangArgs = argv;
-  SgFile::stripRoseCommandLineOptions(flangArgs);
-  // The REX lexical stage obtains OpenMP mode from this source file and
-  // preserves generic directive groups with physical provenance. Never turn
-  // that mode back into a native Flang OpenMP switch. OpenACC retains its
-  // existing grammar/semantic configuration independently.
-  if (get_openmp() || get_openacc()) {
-    flangArgs.erase(std::remove_if(flangArgs.begin(), flangArgs.end(),
-                                   [&](const std::string &arg) {
-                                     if (get_openmp() &&
-                                         (arg == "-fopenmp" ||
-                                          arg == "-fopenmp-simd" ||
-                                          arg.rfind("-fopenmp=", 0) == 0)) {
-                                       return true;
-                                     }
-                                     return get_openacc() && arg == "-fopenacc";
-                                   }),
-                    flangArgs.end());
-    if (get_openacc()) {
-      flangArgs.push_back("-fopenacc");
-    }
-  }
-  // Flang parses the selected file directly, independently of its extension.
-  // Preserve its physical path and bytes so cooked provenance owns the real
-  // source, including preprocessor diagnostics and include boundaries.
-  const std::string &source_path = get_sourceFileNameWithPath();
-  ASSERT_require(!source_path.empty());
-  const std::string source_dir =
-      std::filesystem::path(source_path).parent_path().string();
-  const std::filesystem::path temp_dir =
-      Rose::FileSystem::createTemporaryDirectory();
-  const std::string flang_include_temp_dir = temp_dir.string();
-
-  addFlangIntrinsicIncludeDir(flangCommandLine);
-  if (flangArgs.size() > 1) {
-    flangCommandLine.insert(flangCommandLine.end(), flangArgs.begin() + 1,
-                            flangArgs.end());
-  }
-  if (!source_dir.empty() && !hasIncludeDir(flangCommandLine, source_dir)) {
-    flangCommandLine.push_back("-I");
-    flangCommandLine.push_back(source_dir);
-  }
-  CommandlineProcessing::ArgvStorage flangArgvStorage(flangCommandLine);
-  int flangArgc = flangArgvStorage.argc();
-  char **flangArgv = flangArgvStorage.argv();
-
-  // SG (7/9/2015) In case of a mixed language project, force case sensitivity
-  // here.
-  SageBuilder::symbol_table_case_insensitive_semantics = true;
-
-  const int status = experimental_fortran_main(flangArgc, flangArgv, this,
-                                               flang_include_temp_dir);
-  std::filesystem::remove_all(temp_dir);
-  return status;
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -2627,9 +2232,6 @@ int Rose::Frontend::RunSerial(SgProject *project) {
 
 int SgSourceFile::build_C_and_Cxx_AST(vector<string> argv,
                                       vector<string> inputCommandLine) {
-  // Mixed-language projects still need case-sensitive C/C++ symbols.
-  SageBuilder::symbol_table_case_insensitive_semantics = false;
-
   const std::string filenameExtension =
       StringUtility::fileNameSuffix(get_sourceFileNameWithPath());
   if (CommandlineProcessing::isAssemblerFileNameSuffix(filenameExtension)) {
@@ -2676,18 +2278,7 @@ int SgSourceFile::buildAST(vector<string> argv,
   if (get_skip_parser())
     return 0;
 
-  int frontendErrorLevel = 0;
-  if (get_Fortran_only() == true) {
-#if defined(ROSE_BUILD_FORTRAN_LANGUAGE_SUPPORT) || defined(ROSE_FLANG_FRONTEND)
-    frontendErrorLevel = build_Fortran_AST(argv);
-#else
-    std::cerr << "[FATAL] [ROSE] [frontend] [Fortran] Flang was not enabled "
-                 "in this build.\n";
-    ROSE_ABORT();
-#endif
-  } else {
-    frontendErrorLevel = build_C_and_Cxx_AST(argv, inputCommandLine);
-  }
+  int frontendErrorLevel = build_C_and_Cxx_AST(argv, inputCommandLine);
 
   if (get_verbose() > 1)
     printf("DONE: frontend called (frontendErrorLevel = %d) \n",
@@ -2733,10 +2324,6 @@ int SgFile::compileOutput(vector<string> &argv, int fileNameIndex) {
 
   string compilerNameOrig = BACKEND_CXX_COMPILER_NAME_WITH_PATH;
 
-  if (get_Fortran_only() == true) {
-    compilerNameOrig = BACKEND_FORTRAN_COMPILER_NAME_WITH_PATH;
-  }
-
   string compilerName = compilerNameOrig + " ";
 
   SgProject *project = SageInterface::getProject(this);
@@ -2780,10 +2367,6 @@ int SgFile::compileOutput(vector<string> &argv, int fileNameIndex) {
   string filenameExtension = StringUtility::fileNameSuffix(sourceFilename);
   const bool isAssemblerSource =
       CommandlineProcessing::isAssemblerFileNameSuffix(filenameExtension);
-  if (get_Fortran_only()) {
-    addFlangIntrinsicIncludeDir(compilerCmdLine);
-  }
-
   if (!isAssemblerSource && (get_C_only() || get_Cxx_only() ||
                              get_Cuda_only() || get_OpenCL_only())) {
     std::string clang_include_root = ROSE_BUILD_CLANG_INCLUDE_STAGING_DIR;
@@ -2857,7 +2440,7 @@ int SgFile::compileOutput(vector<string> &argv, int fileNameIndex) {
       }
     }
 
-    if (get_C_only() || get_Cxx_only() || get_Fortran_only()) {
+    if (get_C_only() || get_Cxx_only()) {
       CommandlineProcessing::validateBackendCompileOnlyCommandLine(
           compilerCmdLine, get_unparse_output_filename());
     }
@@ -2945,9 +2528,7 @@ int SgProject::compileOutput() {
     ROSE_ASSERT(!originalCommandLine.empty());
 
     auto compiler_command = RexBackend::cxxCompilerCommand;
-    if (get_Fortran_only()) {
-      compiler_command = RexBackend::fortranCompilerCommand;
-    } else if (get_C_only()) {
+    if (get_C_only()) {
       compiler_command = RexBackend::cCompilerCommand;
     }
     ROSE_ASSERT(compiler_command.size() != 0);
@@ -3070,13 +2651,9 @@ int SgProject::link(std::string linkerName) {
 int SgProject::link(const std::vector<std::string> &argv,
                     std::string linkerName) {
   // These project predicates mean that at least one input uses the language.
-  // Select the driver with the required language runtime, then supplement a
-  // mixed Fortran/C++ link with the detected C++ runtime options below.
+  // Select the driver with the required language runtime.
   Rose_STL_Container<string> linkingCommand;
-  if (get_Fortran_only()) {
-    linkingCommand.assign(RexBackend::fortranCompilerCommand.begin(),
-                          RexBackend::fortranCompilerCommand.end());
-  } else if (get_Cxx_only()) {
+  if (get_Cxx_only()) {
     linkingCommand.assign(RexBackend::cxxCompilerCommand.begin(),
                           RexBackend::cxxCompilerCommand.end());
   } else if (get_C_only() || get_C99_only()) {
@@ -3102,12 +2679,6 @@ int SgProject::link(const std::vector<std::string> &argv,
   // Add any options specified in the original command line (after
   // preprocessing)
   linkingCommand.insert(linkingCommand.end(), argv.begin(), argv.end());
-
-  if (get_Fortran_only() && get_Cxx_only()) {
-    linkingCommand.insert(linkingCommand.end(),
-                          RexBackend::cxxRuntimeLinkOptions.begin(),
-                          RexBackend::cxxRuntimeLinkOptions.end());
-  }
 
   // Object-only link invocations also require the selected OpenMP runtime.
   if (get_openmp_linking()) {
@@ -3208,34 +2779,6 @@ int SgNode::depthOfSubtree() {
   return value;
 }
 
-// DQ (10/3/2008): Added support for getting interfaces in a module
-std::vector<SgInterfaceStatement *> SgModuleStatement::get_interfaces() const {
-  std::vector<SgInterfaceStatement *> returnList;
-
-  SgModuleStatement *definingModuleStatement =
-      isSgModuleStatement(get_definingDeclaration());
-  ASSERT_not_null(definingModuleStatement);
-
-  SgClassDefinition *moduleDefinition =
-      definingModuleStatement->get_definition();
-  ASSERT_not_null(moduleDefinition);
-
-  SgDeclarationStatementPtrList &declarationList =
-      moduleDefinition->getDeclarationList();
-
-  SgDeclarationStatementPtrList::iterator i = declarationList.begin();
-  while (i != declarationList.end()) {
-    SgInterfaceStatement *interfaceStatement = isSgInterfaceStatement(*i);
-    if (interfaceStatement != nullptr) {
-      returnList.push_back(interfaceStatement);
-    }
-
-    i++;
-  }
-
-  return returnList;
-}
-
 // DQ (11/23/2008): This is a static function
 SgC_PreprocessorDirectiveStatement *
 SgC_PreprocessorDirectiveStatement::createDirective(
@@ -3259,7 +2802,6 @@ SgC_PreprocessorDirectiveStatement::createDirective(
 
   case PreprocessingInfo::C_StyleComment:
   case PreprocessingInfo::CplusplusStyleComment:
-  case PreprocessingInfo::FortranStyleComment:
   case PreprocessingInfo::CpreprocessorBlankLine:
   case PreprocessingInfo::CpreprocessorPragmaDeclaration: {
     printf("Error: these cases could not generate a new IR node "

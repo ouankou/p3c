@@ -23,7 +23,6 @@ add_subdirectory(astTokenStream)
 add_subdirectory(includeDirectivesProcessing)
 
 set(SAGE3_SOURCES
-  FortranSourceContext.cpp
   rose_attributes_list.C
   attachPreprocessingInfo.C
   attachPreprocessingInfoTraversal.C
@@ -87,7 +86,7 @@ if(ENABLE-CPP)
 
   list(APPEND SAGE3_SOURCES
     ompSupport.C
-    ompAstConstruction.cpp ompFortranParser.C
+    ompAstConstruction.cpp
     omp_exprparser_lexer.ll omp_exprparser_parser.yy
     ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C
     ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_parser.cc
@@ -103,14 +102,9 @@ set_source_files_properties(
 add_library(sage3 OBJECT ${SAGE3_SOURCES})
 add_dependencies(sage3 rosetta_generated)
 target_include_directories(sage3 PRIVATE ${LLVM_INCLUDE_DIRS})
-if(ENABLE-FORTRAN AND FLANG_INTRINSIC_INCLUDE_DIR)
-  target_compile_definitions(sage3 PRIVATE
-    "ROSE_FLANG_INTRINSIC_INCLUDEDIR=\"${FLANG_INTRINSIC_INCLUDE_DIR}\"")
-endif()
 
 install(
   FILES
-    FortranSourceContext.h
     sage3.h ${CMAKE_CURRENT_BINARY_DIR}/sage3basic.h rose_attributes_list.h attachPreprocessingInfo.h
     astJson/sageAstJson.h
     attachPreprocessingInfoTraversal.h manglingSupport.h

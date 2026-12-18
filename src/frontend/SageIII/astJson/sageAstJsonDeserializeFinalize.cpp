@@ -1,6 +1,5 @@
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "FortranSourceContext.h"
 #include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 #include "tokenStreamMapping.h"
@@ -11,12 +10,6 @@ namespace Rose {
 namespace AstJson {
 
 namespace {
-
-struct FortranImplicitRangeInput {
-  char first;
-  std::optional<char> last;
-  SgFortranImplicitRange::type_spec_enum type_spec;
-};
 
 uint64_t declarationScopeOuterId(const AstFileRecord &ast,
                                  const NodeRecord &scope) {
@@ -32,64 +25,6 @@ uint64_t declarationScopeOuterId(const AstFileRecord &ast,
     return singleEdgeTarget(owner, "scope");
   }
   return singleEdgeTarget(scope, "semantic_outer_scope");
-}
-
-FortranImplicitRangeInput
-fortranImplicitRangeInput(const JsonValue &properties) {
-  auto letter = [](const JsonValue &value) {
-    const int64_t code = value.asInt();
-    if (!((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')))
-      throw std::runtime_error(
-          "AST JSON implicit range endpoint is not a letter");
-    return static_cast<char>(code);
-  };
-  const char first = letter(properties.at("first_letter"));
-  const JsonValue &last_value = properties.at("last_letter");
-  const std::optional<char> last =
-      last_value.kind == JsonValue::Kind::Null
-          ? std::nullopt
-          : std::optional<char>(letter(last_value));
-  auto letter_index = [](char value) {
-    return value >= 'a' ? value - 'a' : value - 'A';
-  };
-  if (last && letter_index(first) > letter_index(*last))
-    throw std::runtime_error(
-        "AST JSON implicit range endpoints are descending");
-  const auto spec = requiredEnum<SgFortranImplicitRange::type_spec_enum>(
-      properties, "type_spec", "SgFortranImplicitRange",
-      {SgFortranImplicitRange::e_intrinsic, SgFortranImplicitRange::e_type,
-       SgFortranImplicitRange::e_class, SgFortranImplicitRange::e_type_star,
-       SgFortranImplicitRange::e_class_star});
-  if (!properties.at("type").requiredBool("present"))
-    throw std::runtime_error("AST JSON implicit range has no exact type");
-  const auto &symbol = properties.at("source_derived_type_symbol");
-  if (symbol.kind != JsonValue::Kind::Null &&
-      symbol.kind != JsonValue::Kind::Object)
-    throw std::runtime_error("AST JSON implicit range symbol is not typed");
-  return {first, last, spec};
-}
-
-SgImplicitStatement::implicit_spec_enum
-implicitStatementSpec(const JsonValue &properties) {
-  return requiredEnum<SgImplicitStatement::implicit_spec_enum>(
-      properties, "implicit_spec", "SgImplicitStatement",
-      {SgImplicitStatement::e_has_implicit_spec_list,
-       SgImplicitStatement::e_none, SgImplicitStatement::e_none_external,
-       SgImplicitStatement::e_none_type,
-       SgImplicitStatement::e_none_external_and_type});
-}
-
-std::size_t requiredOpenMPProducerSize(const JsonValue &object,
-                                       const std::string &field,
-                                       const std::string &context,
-                                       bool require_positive = false) {
-  const int64_t raw = object.requiredInt(field);
-  if (raw < 0 || (require_positive && raw == 0) ||
-      static_cast<uint64_t>(raw) > std::numeric_limits<std::size_t>::max()) {
-    throw std::runtime_error("AST JSON OpenMP " + context + " has invalid " +
-                             field);
-  }
-  return static_cast<std::size_t>(raw);
 }
 
 SgNode *openMPProducerNodeFromJson(const JsonValue &object,
@@ -220,85 +155,6 @@ openACCCxxExactSemanticBindingsFromJson(const JsonValue &json,
   return OpenACCCxxExactSemanticBindings(std::move(restored_expressions));
 }
 
-OmpFortranExactSemanticBindings openMPFortranSemanticBindingsFromJson(
-    const JsonValue &json, const NodeMap &nodes, SgPragmaDeclaration *pragma) {
-  if (json.kind != JsonValue::Kind::Object) {
-    throw std::runtime_error(
-        "AST JSON OpenMP Fortran semantic bindings is not an object");
-  }
-  const auto producer = requiredEnum<OmpFortranExactSemanticBindings::Producer>(
-      json, "producer", "Fortran semantic producer",
-      {OmpFortranExactSemanticBindings::Producer::flang_parse_tree,
-       OmpFortranExactSemanticBindings::Producer::rex_typed_scope});
-  OmpSupport::requireFortranDirectiveSemanticProducer(pragma, producer,
-                                                      "AST JSON restoration");
-  const JsonValue &bindings = json.at("bindings");
-  const JsonValue &expressions = json.at("expressions");
-  if (bindings.kind != JsonValue::Kind::Array ||
-      expressions.kind != JsonValue::Kind::Array) {
-    throw std::runtime_error(
-        "AST JSON OpenMP Fortran semantic records are not arrays");
-  }
-  std::vector<OmpFortranExactSemanticBindings::Binding> restored_bindings;
-  restored_bindings.reserve(bindings.array.size());
-  for (const JsonValue &binding : bindings.array) {
-    if (binding.kind != JsonValue::Kind::Object) {
-      throw std::runtime_error(
-          "AST JSON OpenMP Fortran semantic binding is not an object");
-    }
-    const auto kind =
-        requiredEnum<OmpFortranExactSemanticBindings::BindingKind>(
-            binding, "kind", "Fortran semantic identifier",
-            {OmpFortranExactSemanticBindings::BindingKind::value,
-             OmpFortranExactSemanticBindings::BindingKind::common_block,
-             OmpFortranExactSemanticBindings::BindingKind::directive_local,
-             OmpFortranExactSemanticBindings::BindingKind::syntax_name,
-             OmpFortranExactSemanticBindings::BindingKind::
-                 directive_local_declaration});
-    SgNode *semantic_node = openMPProducerNodeFromJson(
-        binding, "semantic_node", nodes, "Fortran semantic identifier");
-    SgSymbol *symbol = exactBoundSymbolFromJson(binding.at("symbol"), nodes);
-    if (kind == OmpFortranExactSemanticBindings::BindingKind::value) {
-      if (semantic_node != nullptr || symbol == nullptr) {
-        throw std::runtime_error(
-            "AST JSON OpenMP Fortran value binding has contradictory node "
-            "and symbol identity");
-      }
-      semantic_node = symbol;
-    }
-    restored_bindings.emplace_back(
-        requiredOpenMPProducerSize(binding, "source_offset",
-                                   "Fortran semantic identifier"),
-        requiredOpenMPProducerSize(binding, "source_size",
-                                   "Fortran semantic identifier", true),
-        binding.requiredString("spelling"),
-        binding.requiredString("source_spelling"), kind, semantic_node, symbol,
-        nullableTypeFromJson(binding.at("directive_local_type"), nodes));
-  }
-
-  std::vector<OmpFortranExactSemanticBindings::ExpressionTypes>
-      restored_expressions;
-  restored_expressions.reserve(expressions.array.size());
-  for (const JsonValue &expression : expressions.array) {
-    if (expression.kind != JsonValue::Kind::Object) {
-      throw std::runtime_error(
-          "AST JSON OpenMP Fortran semantic expression is not an object");
-    }
-    restored_expressions.emplace_back(
-        requiredOpenMPProducerSize(expression, "source_offset",
-                                   "Fortran semantic expression"),
-        requiredOpenMPProducerSize(expression, "source_size",
-                                   "Fortran semantic expression", true),
-        expression.requiredString("expression"),
-        openMPSubexpressionsFromJson(expression.at("subexpressions"), nodes,
-                                     "Fortran semantic expression"));
-  }
-  return OmpFortranExactSemanticBindings(
-      producer, json.requiredString("directive_source"),
-      typeFromJson(json.at("default_integer_type"), nodes),
-      std::move(restored_bindings), std::move(restored_expressions));
-}
-
 void restoreOpenMPProducerSemanticRecords(const AstFileRecord &ast,
                                           const NodeMap &nodes) {
   struct RestoredRecord {
@@ -327,17 +183,6 @@ void restoreOpenMPProducerSemanticRecords(const AstFileRecord &ast,
     if (exact.kind != JsonValue::Kind::Null) {
       records.openacc_cxx_semantic_bindings.emplace(
           openACCCxxExactSemanticBindingsFromJson(exact, nodes));
-    }
-    const JsonValue &fortran = json.at("fortran_exact_semantic_bindings");
-    if (fortran.kind != JsonValue::Kind::Null) {
-      records.fortran_exact_semantic_bindings.emplace(
-          openMPFortranSemanticBindingsFromJson(fortran, nodes, pragma));
-    }
-    if (records.openacc_cxx_semantic_bindings.has_value() &&
-        records.fortran_exact_semantic_bindings.has_value()) {
-      throw std::runtime_error(
-          "AST JSON OpenMP pragma owns both C/C++ and Fortran semantic "
-          "records");
     }
     if (!records.empty()) {
       restored_records.push_back({nullptr, pragma, std::move(records)});
@@ -739,8 +584,7 @@ static void validateNamespaceCanonicalDefinitionChains(const AstFileRecord &ast,
 
 static bool isClassDeclarationRecordKind(const std::string &kind) {
   return kind == "SgClassDeclaration" || kind == "SgTemplateClassDeclaration" ||
-         kind == "SgTemplateInstantiationDecl" ||
-         kind == "SgDerivedTypeStatement" || kind == "SgModuleStatement";
+         kind == "SgTemplateInstantiationDecl";
 }
 
 static bool isFunctionDeclarationRecordKind(const std::string &kind) {
@@ -749,9 +593,7 @@ static bool isFunctionDeclarationRecordKind(const std::string &kind) {
          kind == "SgTemplateInstantiationFunctionDecl" ||
          kind == "SgMemberFunctionDeclaration" ||
          kind == "SgTemplateMemberFunctionDeclaration" ||
-         kind == "SgTemplateInstantiationMemberFunctionDecl" ||
-         kind == "SgProgramHeaderStatement" ||
-         kind == "SgProcedureHeaderStatement" || kind == "SgEntryStatement";
+         kind == "SgTemplateInstantiationMemberFunctionDecl";
 }
 
 static bool isMemberFunctionDeclarationRecordKind(const std::string &kind) {
@@ -853,12 +695,6 @@ struct DesignatorInput {
   uint64_t first, second, list;
 };
 
-struct ProcessControlFields {
-  uint64_t code;
-  uint64_t quiet;
-  SgProcessControlStatement::control_enum kind;
-};
-
 struct OmpApplyTransformationFields {
   SgOmpClause::omp_apply_transform_kind_enum kind;
   SgOmpClause::omp_clause_separator_enum separator;
@@ -931,7 +767,6 @@ struct RecordConstructionFields {
   std::vector<uint64_t> destructor_members;
   std::optional<DeclarationFields> declaration;
   std::optional<OmpClauseFields> clause;
-  std::optional<ProcessControlFields> process_control;
   std::optional<StatementAttributeFields> statement_attribute;
   std::optional<DesignatorInput> designator;
   std::optional<SgOmpClause::omp_init_modifier_kind_enum> init_modifier;
@@ -996,23 +831,6 @@ static void prepareRecordPublicationFields(const NodeRecord &record,
         return record.kind == roseGlobalVariantNameList[variant];
       });
   if (kind != statements.end()) {
-    if (*kind == V_SgProcessControlStatement) {
-      const uint64_t code = singleEdgeTarget(record, "code");
-      const uint64_t quiet = singleEdgeTarget(record, "quiet");
-      if (code != 0 && code == quiet)
-        throw std::runtime_error(
-            "AST JSON process control operands claim the same child");
-      fields.process_control = ProcessControlFields{
-          code, quiet,
-          requiredEnum<SgProcessControlStatement::control_enum>(
-              record.properties, "control_kind", "SgProcessControlStatement",
-              {SgProcessControlStatement::e_abort,
-               SgProcessControlStatement::e_stop,
-               SgProcessControlStatement::e_error_stop,
-               SgProcessControlStatement::e_exit,
-               SgProcessControlStatement::e_fail_image,
-               SgProcessControlStatement::e_pause})};
-    }
     fields.statement = statementFieldsFromJson(record, *kind);
     if (kindInVariants(record.kind, declarations))
       fields.declaration =
@@ -1209,15 +1027,8 @@ static void prepareRecordPublicationFields(const NodeRecord &record,
                    SgOmpClause::e_omp_reduction_bitxor,
                    SgOmpClause::e_omp_reduction_logand,
                    SgOmpClause::e_omp_reduction_logor,
-                   SgOmpClause::e_omp_reduction_and,
-                   SgOmpClause::e_omp_reduction_or,
-                   SgOmpClause::e_omp_reduction_eqv,
-                   SgOmpClause::e_omp_reduction_neqv,
                    SgOmpClause::e_omp_reduction_max,
                    SgOmpClause::e_omp_reduction_min,
-                   SgOmpClause::e_omp_reduction_iand,
-                   SgOmpClause::e_omp_reduction_ior,
-                   SgOmpClause::e_omp_reduction_ieor,
                    SgOmpClause::e_omp_reduction_user_defined_identifier}),
               source_override};
       named = fields.reduction->identifier ==
@@ -1236,15 +1047,8 @@ static void prepareRecordPublicationFields(const NodeRecord &record,
                    SgOmpClause::e_omp_in_reduction_identifier_bitxor,
                    SgOmpClause::e_omp_in_reduction_identifier_logand,
                    SgOmpClause::e_omp_in_reduction_identifier_logor,
-                   SgOmpClause::e_omp_in_reduction_identifier_and,
-                   SgOmpClause::e_omp_in_reduction_identifier_or,
-                   SgOmpClause::e_omp_in_reduction_identifier_eqv,
-                   SgOmpClause::e_omp_in_reduction_identifier_neqv,
                    SgOmpClause::e_omp_in_reduction_identifier_max,
                    SgOmpClause::e_omp_in_reduction_identifier_min,
-                   SgOmpClause::e_omp_in_reduction_identifier_iand,
-                   SgOmpClause::e_omp_in_reduction_identifier_ior,
-                   SgOmpClause::e_omp_in_reduction_identifier_ieor,
                    SgOmpClause::e_omp_in_reduction_user_defined_identifier}),
               source_override};
       named = fields.in_reduction->identifier ==
@@ -1263,15 +1067,8 @@ static void prepareRecordPublicationFields(const NodeRecord &record,
                    SgOmpClause::e_omp_task_reduction_identifier_bitxor,
                    SgOmpClause::e_omp_task_reduction_identifier_logand,
                    SgOmpClause::e_omp_task_reduction_identifier_logor,
-                   SgOmpClause::e_omp_task_reduction_identifier_and,
-                   SgOmpClause::e_omp_task_reduction_identifier_or,
-                   SgOmpClause::e_omp_task_reduction_identifier_eqv,
-                   SgOmpClause::e_omp_task_reduction_identifier_neqv,
                    SgOmpClause::e_omp_task_reduction_identifier_max,
                    SgOmpClause::e_omp_task_reduction_identifier_min,
-                   SgOmpClause::e_omp_task_reduction_identifier_iand,
-                   SgOmpClause::e_omp_task_reduction_identifier_ior,
-                   SgOmpClause::e_omp_task_reduction_identifier_ieor,
                    SgOmpClause::e_omp_task_reduction_user_defined_identifier}),
               source_override};
       named = fields.task_reduction->identifier ==
@@ -1770,7 +1567,6 @@ static void validateNonrealAliasTypes(const AstFileRecord &ast,
       const auto &type = declaration.properties.at("type");
       if (!type.requiredBool("present") ||
           type.requiredString("kind") != "SgNonrealType" ||
-          type.requiredBool("fortran_source_syntax") ||
           requiredPositiveId(type.at("declaration"),
                              "nonreal type declaration") != id)
         throw std::runtime_error(
@@ -1853,7 +1649,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
   const VariantVector expression_variants(V_SgExpression);
   const VariantVector initializer_variants(V_SgInitializer);
   const VariantVector statement_variants(V_SgStatement);
-  const VariantVector image_control_variants(V_SgImageControlStatement);
   const VariantVector declaration_variants(V_SgDeclarationStatement);
   const VariantVector class_variants(V_SgClassDeclaration);
   const VariantVector scope_variants(V_SgScopeStatement);
@@ -1995,8 +1790,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
               "AST JSON materialized temporary has no exact lifetime owner");
       }
     }
-    if (record.kind == "SgInterfaceStatement")
-      (void)fortranInterfaceFieldsFromJson(record.properties);
     if (kindInVariants(record.kind, omp_executable_statements))
       (void)record.properties.requiredBool("source_form_is_attribute");
     if (record.kind == "SgOmpTaskStatement") {
@@ -2044,9 +1837,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
     }
     (void)binaryStorageSizeFromJson(record.properties, record.kind);
     (void)binarySubscriptStridesFromJson(record.properties, record.kind);
-    if (record.properties.find("io_statement"))
-      throw std::runtime_error(
-          "AST JSON retains removed I/O statement classification");
     if (record.kind == "SgStatementAttribute") {
       if (uint64_t operand = singleEdgeTarget(record, "expression_argument")) {
         const auto &child = ast.node(operand);
@@ -2188,32 +1978,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
             singleEdgeTarget(child, "parent") != record.id)
           throw std::runtime_error(
               "AST JSON control child has no exact statement owner");
-      }
-      if (record.kind == "SgIfStmt") {
-        const bool use_then =
-            record.properties.requiredBool("use_then_keyword");
-        const bool is_constexpr = if_kind == SgIfStmt::e_if_constexpr;
-        if (use_then && if_kind != SgIfStmt::e_if_ordinary)
-          throw std::runtime_error("AST JSON IF has an invalid Fortran role");
-        if (record.properties.requiredBool("is_else_if_statement")) {
-          const uint64_t owner = singleEdgeTarget(record, "parent");
-          if (!use_then || is_constexpr ||
-              record.properties.requiredBool("has_end_statement") ||
-              owner == 0 || ast.node(owner).kind != "SgIfStmt" ||
-              singleEdgeTarget(ast.node(owner), "false_body") != record.id)
-            throw std::runtime_error("AST JSON IF has an invalid ELSE IF role");
-        }
-        if (use_then && alternative != 0 &&
-            ast.node(alternative).kind != "SgBasicBlock" &&
-            (ast.node(alternative).kind != "SgIfStmt" ||
-             !ast.node(alternative)
-                  .properties.requiredBool("is_else_if_statement")))
-          throw std::runtime_error("AST JSON IF has an invalid ELSE IF role");
-        if (!record.properties.requiredString("else_construct_name").empty() &&
-            (!use_then || is_constexpr || alternative == 0 ||
-             ast.node(alternative).kind != "SgBasicBlock"))
-          throw std::runtime_error(
-              "AST JSON IF has an invalid named ELSE role");
       }
     }
     if (record.kind == "SgRangeBasedForStatement") {
@@ -2445,22 +2209,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
                                      "an invalid named binding");
         }
       }
-      const uint64_t shape =
-          singleEdgeTarget(record, "fortran_cray_pointer_pointee_shape");
-      if (record.properties.requiredNonnegativeNodeId(
-              "fortran_cray_pointer_pointee_shape") != shape)
-        throw std::runtime_error(
-            "AST JSON initialized-name Cray pointee shape property does not "
-            "match its exact owned edge");
-      if (shape != 0 &&
-          (ast.node(shape).kind != "SgExprListExp" ||
-           singleEdgeTarget(ast.node(shape), "parent") != record.id))
-        throw std::runtime_error(
-            "AST JSON initialized-name Cray pointee shape has invalid "
-            "serialized ownership");
-      if (shape != 0 && edgesFor(ast.node(shape), "expressions").empty())
-        throw std::runtime_error(
-            "AST JSON Cray pointee shape has no dimensions");
     }
     if (record.kind == "SgAuxiliaryDeclarationList") {
       std::unordered_set<uint64_t> declarations;
@@ -2908,18 +2656,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
               "AST JSON initialized name has no exact construction-time scope");
       }
     }
-    if (record.kind == "SgStatementFunctionStatement") {
-      const auto &function =
-          ast.node(requiredSingleEdgeTarget(record, "function"));
-      const auto &expression =
-          ast.node(requiredSingleEdgeTarget(record, "expression"));
-      if (!isFunctionDeclarationRecordKind(function.kind) ||
-          !is_expression(expression) ||
-          requiredSingleEdgeTarget(function, "parent") != record.id ||
-          requiredSingleEdgeTarget(expression, "parent") != record.id)
-        throw std::runtime_error("AST JSON statement function has conflicting "
-                                 "typed child ownership");
-    }
     if (isFunctionDeclarationRecordKind(record.kind)) {
       (void)functionConstexprSpecifierFromJson(record.properties, record.kind);
       const auto modifiers = functionModifierFieldsFromJson(record);
@@ -3190,13 +2926,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
           owner.properties.requiredNonnegativeNodeId("type_owner") != owner_id)
         throw std::runtime_error(
             "AST JSON enum declaration has contradictory typed type ownership");
-      if (uint64_t label_id = singleEdgeTarget(record, "end_numeric_label")) {
-        const NodeRecord &label = ast.node(label_id);
-        if (label.kind != "SgLabelRefExp" ||
-            singleEdgeTarget(label, "parent") != record.id)
-          throw std::runtime_error(
-              "AST JSON ENUM end label has no exact typed owner");
-      }
     } else if (record.kind == "SgFunctionParameterTypeList") {
       const uint64_t scope_id =
           requiredSingleEdgeTarget(record, "source_parameter_scope");
@@ -3323,24 +3052,7 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
     } else if (record.kind == "SgBaseClass" ||
                record.kind == "SgExpBaseClass" ||
                record.kind == "SgNonrealBaseClass") {
-      const JsonValue &source =
-          record.properties.at("fortran_source_derived_type_symbol");
-      const std::string source_kind =
-          source.kind != JsonValue::Kind::Null
-              ? source.at("symbol").requiredString("symbol_kind")
-              : std::string();
-      if (source.kind != JsonValue::Kind::Null &&
-          (record.kind != "SgBaseClass" ||
-           (source_kind != "SgClassSymbol" && source_kind != "SgAliasSymbol")))
-        throw std::runtime_error(
-            "AST JSON Fortran base has no exact class-symbol binding");
-      const uint64_t class_id =
-          exactSerializedPointerTarget(record, "base_class", "base_class");
-      if (class_id != 0 &&
-          ast.node(class_id).kind == "SgDerivedTypeStatement" &&
-          source.kind == JsonValue::Kind::Null)
-        throw std::runtime_error(
-            "AST JSON Fortran base has no exact class-symbol binding");
+      (void)exactSerializedPointerTarget(record, "base_class", "base_class");
       if (record.kind == "SgNonrealBaseClass")
         (void)exactSerializedPointerTarget(record, "base_class_nonreal",
                                            "base_class_nonreal");
@@ -3393,71 +3105,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
         throw std::runtime_error(
             "AST JSON template instantiation directive has no exact owned "
             "declaration");
-    } else if (kindInVariants(record.kind, image_control_variants)) {
-      using Kind = SgImageControlStatement::image_control_statement_enum;
-      Kind kind;
-      if (record.kind == "SgSyncAllStatement")
-        kind = SgImageControlStatement::e_sync_all;
-      else if (record.kind == "SgSyncImagesStatement")
-        kind = SgImageControlStatement::e_sync_images;
-      else if (record.kind == "SgSyncMemoryStatement")
-        kind = SgImageControlStatement::e_sync_memory;
-      else if (record.kind == "SgSyncTeamStatement")
-        kind = SgImageControlStatement::e_sync_team;
-      else if (record.kind == "SgFormTeamStatement")
-        kind = SgImageControlStatement::e_form_team;
-      else if (record.kind == "SgLockStatement")
-        kind = SgImageControlStatement::e_lock;
-      else if (record.kind == "SgUnlockStatement")
-        kind = SgImageControlStatement::e_unlock;
-      else
-        throw std::runtime_error(
-            "AST JSON unsupported image-control statement " + record.kind);
-      (void)requiredEnum<SgImageControlStatement::image_control_statement_enum>(
-          record.properties, "image_control_statement", record.kind.c_str(),
-          {kind});
-      if (kind == SgImageControlStatement::e_form_team &&
-          singleEdgeTarget(record, "acquired_lock") != 0)
-        throw std::runtime_error(
-            "AST JSON FORM TEAM cannot have ACQUIRED_LOCK");
-      std::unordered_set<uint64_t> children;
-      auto check_child = [&](const char *field, bool allowed, bool required) {
-        const uint64_t target = required
-                                    ? requiredSingleEdgeTarget(record, field)
-                                    : singleEdgeTarget(record, field);
-        if (target == 0)
-          return;
-        if (!allowed)
-          throw std::runtime_error("AST JSON " + record.kind +
-                                   " has an unexpected " + field + " operand");
-        if (target == record.id || !children.insert(target).second ||
-            !is_expression(ast.node(target)) ||
-            requiredSingleEdgeTarget(ast.node(target), "parent") != record.id)
-          throw std::runtime_error("AST JSON " + record.kind +
-                                   " has conflicting operand ownership");
-      };
-      check_child("stat", true, false);
-      check_child("err_msg", true, false);
-      check_child("acquired_lock", kind == SgImageControlStatement::e_lock,
-                  false);
-      const bool form_team = kind == SgImageControlStatement::e_form_team;
-      check_child("team_number", form_team, form_team);
-      check_child("team_variable", form_team, form_team);
-      check_child("new_index", form_team, false);
-      const bool lock = kind == SgImageControlStatement::e_lock ||
-                        kind == SgImageControlStatement::e_unlock;
-      check_child("lock_variable", lock, lock);
-      const bool sync_team = kind == SgImageControlStatement::e_sync_team;
-      check_child("team_value", sync_team, sync_team);
-      const bool sync_images = kind == SgImageControlStatement::e_sync_images;
-      check_child("image_set", sync_images, false);
-      if (sync_images) {
-        const uint64_t image_set = singleEdgeTarget(record, "image_set");
-        if (record.properties.requiredBool("all_images") != (image_set == 0) ||
-            (image_set != 0 && ast.node(image_set).kind == "SgNullExpression"))
-          throw std::runtime_error(
-              "AST JSON SYNC IMAGES has inconsistent image-set operands");
-      }
     } else if (record.kind == "SgNamespaceDeclarationStatement") {
       const uint64_t definition_id =
           requiredSingleEdgeTarget(record, "definition");
@@ -4181,279 +3828,9 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
           throw std::runtime_error("AST JSON " + record.kind +
                                    " expression has no exact owning statement");
       }
-    } else if (record.kind == "SgAssignStatement" ||
-               record.kind == "SgAssignedGotoStatement" ||
-               record.kind == "SgComputedGotoStatement") {
-      auto require_operand = [&](const char *field) {
-        const uint64_t id = requiredSingleEdgeTarget(record, field);
-        if (singleEdgeTarget(ast.node(id), "parent") != record.id)
-          throw std::runtime_error(
-              "AST JSON Fortran branch operand has no exact statement owner");
-      };
-      if (record.kind == "SgAssignStatement") {
-        require_operand("label");
-        require_operand("value");
-      } else if (record.kind == "SgAssignedGotoStatement") {
-        require_operand("targets");
-      } else {
-        require_operand("labelList");
-        require_operand("label_index");
-      }
-    } else if (record.kind == "SgReadStatement" ||
-               record.kind == "SgWriteStatement") {
-      const auto &binding = record.properties.at("namelist");
-      if (binding.kind != JsonValue::Kind::Null) {
-        const auto scope =
-            requiredPositiveId(binding.at("binding_scope"), "NAMELIST scope");
-        const auto &symbol = binding.at("symbol");
-        const auto group = requiredPositiveId(symbol.at("symbol_declaration"),
-                                              "NAMELIST declaration");
-        const auto kind =
-            symbolVariantFromJsonKind(symbol.requiredString("symbol_kind"));
-        const auto name = binding.requiredName("binding_name");
-        if ((kind != V_SgNamelistSymbol && kind != V_SgAliasSymbol) ||
-            ast.node(group).kind != "SgNameGroup" || name.is_null() ||
-            symbol.requiredName("symbol_name").is_null() ||
-            singleEdgeTarget(record, "format") != 0)
-          throw std::runtime_error(
-              "AST JSON NAMELIST I/O has an invalid typed binding");
-        const auto entries = symbolTableEntriesFromRecord(ast.node(scope));
-        rose_hash_multimap names;
-        names.set_case_insensitive_semantics(
-            ast.node(scope).properties.requiredBool("case_insensitive"));
-        size_t matches = 0;
-        for (const auto &entry : entries) {
-          const auto basis = entry.visibility ? entry.visibility->basis_id
-                                              : entry.basis_id.value();
-          if (entry.symbol_kind == kind && basis == group &&
-              names.key_eq()(entry.entry_name, name))
-            ++matches;
-        }
-        if (matches != 1)
-          throw std::runtime_error(
-              "AST JSON NAMELIST I/O has no exact symbol binding");
-      }
-    } else if (record.kind == "SgNameGroup" ||
-               record.kind == "SgNamelistStatement") {
-      if (record.properties.find("name_list") != nullptr)
-        throw std::runtime_error(
-            "AST JSON NAMELIST retains string object names");
-      const char *role =
-          record.kind == "SgNameGroup" ? "objects" : "group_list";
-      const auto children = edgesFor(record, role);
-      if (children.empty() ||
-          (record.kind == "SgNameGroup" &&
-           record.properties.requiredName("group_name").is_null()))
-        throw std::runtime_error(
-            "AST JSON NAMELIST has incomplete typed inputs");
-      if (record.kind == "SgNamelistStatement") {
-        static const VariantVector scopes(V_SgScopeStatement);
-        if (!kindInVariants(
-                ast.node(requiredSingleEdgeTarget(record, "parent")).kind,
-                scopes))
-          throw std::runtime_error(
-              "AST JSON NAMELIST has no exact owning scope");
-      }
-      std::unordered_set<uint64_t> seen;
-      for (size_t index = 0; index < children.size(); ++index) {
-        const auto &edge = children[index];
-        const auto &child = ast.node(edge.target);
-        if (edge.index != index || !seen.insert(edge.target).second ||
-            requiredSingleEdgeTarget(child, "parent") != record.id ||
-            child.kind !=
-                (record.kind == "SgNameGroup" ? "SgVarRefExp" : "SgNameGroup"))
-          throw std::runtime_error(
-              "AST JSON NAMELIST has conflicting child ownership");
-      }
-    } else if (record.kind == "SgFormatItem" ||
-               record.kind == "SgFormatItemList" ||
-               record.kind == "SgFormatStatement") {
-      const auto children = edgesFor(record, "format_item_list");
-      if (record.kind != "SgFormatItemList" && children.size() > 1)
-        throw std::runtime_error("AST JSON FORMAT has multiple child lists");
-      if (record.kind == "SgFormatStatement" && children.size() != 1)
-        throw std::runtime_error(
-            "AST JSON FORMAT statement requires its item list");
-      if (record.kind == "SgFormatItem") {
-        const auto fields = formatItemFieldsFromJson(record.properties);
-        if (!edgesFor(record, "data").empty() ||
-            !SgFormatItem::is_valid_descriptor(
-                fields.descriptor, fields.repeat_count, !children.empty()))
-          throw std::runtime_error(
-              "AST JSON FORMAT descriptor has inconsistent children");
-      }
-      std::unordered_set<uint64_t> seen;
-      for (std::size_t index = 0; index < children.size(); ++index) {
-        const auto &edge = children[index];
-        const auto &child = ast.node(edge.target);
-        if (edge.index != index || !seen.insert(edge.target).second ||
-            singleEdgeTarget(child, "parent") != record.id ||
-            child.kind != (record.kind == "SgFormatItemList"
-                               ? "SgFormatItem"
-                               : "SgFormatItemList"))
-          throw std::runtime_error(
-              "AST JSON FORMAT child has conflicting ownership");
-      }
-    } else if (record.kind == "SgDataStatementValue" ||
-               record.kind == "SgDataStatementObject" ||
-               record.kind == "SgDataStatementGroup" ||
-               record.kind == "SgFortranDataInitializer" ||
-               record.kind == "SgAttributeSpecificationStatement") {
-      auto require_child = [&](uint64_t id, uint64_t owner) {
-        if (id == 0 || singleEdgeTarget(ast.node(id), "parent") != owner)
-          throw std::runtime_error(
-              "AST JSON DATA child has conflicting ownership");
-      };
-      auto require_list = [&](const char *field, const char *kind) {
-        const auto edges = edgesFor(record, field);
-        if (edges.empty())
-          throw std::runtime_error("AST JSON DATA has an empty required list");
-        std::unordered_set<uint64_t> children;
-        for (size_t index = 0; index < edges.size(); ++index) {
-          const auto &edge = edges[index];
-          require_child(edge.target, record.id);
-          if (edge.index != index || ast.node(edge.target).kind != kind ||
-              !children.insert(edge.target).second)
-            throw std::runtime_error(
-                "AST JSON DATA has invalid typed list children");
-        }
-      };
-      auto require_owner = [&](const char *kind, const char *field) {
-        const auto &owner =
-            ast.node(requiredSingleEdgeTarget(record, "parent"));
-        const auto edges = edgesFor(owner, field);
-        if (owner.kind != kind || std::count_if(edges.begin(), edges.end(),
-                                                [&](const EdgeRecord &edge) {
-                                                  return edge.target ==
-                                                         record.id;
-                                                }) != 1)
-          throw std::runtime_error(
-              "AST JSON DATA child has no exact typed owner");
-      };
-      if (record.kind == "SgDataStatementValue") {
-        const uint64_t constant =
-            requiredSingleEdgeTarget(record, "constant_expression");
-        const uint64_t repeat = singleEdgeTarget(record, "repeat_expression");
-        if (ast.node(constant).kind == "SgExprListExp" ||
-            (repeat != 0 && ast.node(repeat).kind == "SgExprListExp"))
-          throw std::runtime_error(
-              "AST JSON DATA value cannot use an expression list operand");
-        require_child(constant, record.id);
-        if (repeat != 0) {
-          require_child(repeat, record.id);
-          const auto &properties = ast.node(repeat).properties;
-          if (repeat == constant ||
-              !properties.requiredBool(
-                  "fortran_integer_constant_value_is_available") ||
-              properties.requiredInt("fortran_integer_constant_value") < 0)
-            throw std::runtime_error(
-                "AST JSON DATA repeat has no valid folded integer");
-        }
-        const auto &owner =
-            ast.node(requiredSingleEdgeTarget(record, "parent"));
-        const char *field =
-            owner.kind == "SgDataStatementGroup" ? "value_list" : "values";
-        const auto owner_edges = edgesFor(owner, field);
-        if ((owner.kind != "SgDataStatementGroup" &&
-             owner.kind != "SgFortranDataInitializer") ||
-            std::count_if(owner_edges.begin(), owner_edges.end(),
-                          [&](const EdgeRecord &edge) {
-                            return edge.target == record.id;
-                          }) != 1)
-          throw std::runtime_error(
-              "AST JSON DATA value has no exact typed owner");
-      } else if (record.kind == "SgDataStatementObject") {
-        require_owner("SgDataStatementGroup", "object_list");
-        const uint64_t id =
-            requiredSingleEdgeTarget(record, "variableReference_list");
-        require_child(id, record.id);
-        const auto &list = ast.node(id);
-        if (list.kind != "SgExprListExp" ||
-            edgesFor(list, "expressions").empty())
-          throw std::runtime_error(
-              "AST JSON DATA object has no expression list");
-        std::unordered_set<uint64_t> children;
-        size_t index = 0;
-        for (const auto &edge : edgesFor(list, "expressions")) {
-          require_child(edge.target, id);
-          if (edge.index != index++ || !children.insert(edge.target).second)
-            throw std::runtime_error(
-                "AST JSON DATA object has invalid expression ownership");
-        }
-      } else if (record.kind == "SgDataStatementGroup") {
-        require_owner("SgAttributeSpecificationStatement",
-                      "data_statement_group_list");
-        require_list("object_list", "SgDataStatementObject");
-        require_list("value_list", "SgDataStatementValue");
-      } else if (record.kind == "SgFortranDataInitializer") {
-        require_list("values", "SgDataStatementValue");
-        const auto &owner =
-            ast.node(requiredSingleEdgeTarget(record, "parent"));
-        if (owner.kind != "SgInitializedName" ||
-            singleEdgeTarget(owner, "initptr") != record.id ||
-            !record.properties.at("type").exactlyEquals(
-                owner.properties.at("type")))
-          throw std::runtime_error(
-              "AST JSON DATA initializer has no exact destination type");
-      } else if (record.properties.requiredInt("attribute_kind") ==
-                 SgAttributeSpecificationStatement::e_dataStatement) {
-        require_list("data_statement_group_list", "SgDataStatementGroup");
-        if (record.properties.find("intent") != nullptr ||
-            !stringListFromJson(record.properties.at("name_list"), "name_list")
-                 .empty() ||
-            singleEdgeTarget(record, "parameter_list") != 0 ||
-            singleEdgeTarget(record, "bind_list") != 0)
-          throw std::runtime_error(
-              "AST JSON DATA statement has contradictory attribute payloads");
-      } else if (!edgesFor(record, "data_statement_group_list").empty()) {
-        throw std::runtime_error(
-            "AST JSON non-DATA attribute owns DATA groups");
-      }
-    } else if (record.kind == "SgFortranImplicitRange") {
-      (void)fortranImplicitRangeInput(record.properties);
-      const auto &owner = ast.node(requiredSingleEdgeTarget(record, "parent"));
-      const auto ranges = edgesFor(owner, "ranges");
-      if (owner.kind != "SgImplicitStatement" ||
-          std::count_if(ranges.begin(), ranges.end(),
-                        [&](const EdgeRecord &edge) {
-                          return edge.target == record.id;
-                        }) != 1)
-        throw std::runtime_error("AST JSON implicit range has no exact owner");
-    } else if (record.kind == "SgImplicitStatement") {
-      const auto spec = implicitStatementSpec(record.properties);
-      const auto ranges = edgesFor(record, "ranges");
-      if ((spec == SgImplicitStatement::e_has_implicit_spec_list) ==
-          ranges.empty())
-        throw std::runtime_error(
-            "AST JSON implicit statement has invalid ranges");
-      std::unordered_set<uint64_t> children;
-      bool assigned_letters[26] = {};
-      auto letter_index = [](char letter) {
-        return letter >= 'a' ? letter - 'a' : letter - 'A';
-      };
-      for (size_t index = 0; index < ranges.size(); ++index) {
-        const auto &edge = ranges[index];
-        const auto &range = ast.node(edge.target);
-        if (edge.index != index || range.kind != "SgFortranImplicitRange" ||
-            singleEdgeTarget(range, "parent") != record.id ||
-            !children.insert(edge.target).second)
-          throw std::runtime_error(
-              "AST JSON implicit statement has invalid range ownership");
-        const auto input = fortranImplicitRangeInput(range.properties);
-        const int first = letter_index(input.first);
-        const int last = letter_index(input.last.value_or(input.first));
-        for (int letter = first; letter <= last; ++letter) {
-          if (assigned_letters[letter])
-            throw std::runtime_error(
-                "AST JSON implicit statement has overlapping letter ranges");
-          assigned_letters[letter] = true;
-        }
-      }
     } else if (record.kind == "SgCaseOptionStmt" ||
                record.kind == "SgDefaultOptionStmt") {
       const bool is_case = record.kind == "SgCaseOptionStmt";
-      (void)record.properties.requiredString(
-          is_case ? "case_construct_name" : "default_construct_name");
       const uint64_t body = requiredSingleEdgeTarget(record, "body");
       const uint64_t key =
           is_case ? requiredSingleEdgeTarget(record, "key") : 0;
@@ -4470,145 +3847,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
                         singleEdgeTarget(ast.node(id), "parent") != record.id))
           throw std::runtime_error(
               "AST JSON CASE/DEFAULT children lack distinct exact ownership");
-      if (key != 0 && ast.node(key).kind == "SgExprListExp") {
-        if (end != 0 || edgesFor(ast.node(key), "expressions").empty())
-          throw std::runtime_error("AST JSON CASE has an invalid key list");
-        std::unordered_set<uint64_t> keys;
-        const auto &elements = edgesFor(ast.node(key), "expressions");
-        for (size_t index = 0; index != elements.size(); ++index) {
-          const auto &edge = elements[index];
-          if (edge.index != index || !is_expression(ast.node(edge.target)) ||
-              !keys.insert(edge.target).second ||
-              singleEdgeTarget(ast.node(edge.target), "parent") != key)
-            throw std::runtime_error(
-                "AST JSON CASE key list lacks exact ordered ownership");
-        }
-      }
-    } else if (record.kind == "SgWhereStatement" ||
-               record.kind == "SgElseWhereStatement") {
-      const bool where = record.kind == "SgWhereStatement";
-      if (where) {
-        const bool has_end =
-            record.properties.requiredBool("has_end_statement");
-        const auto name = record.properties.requiredString("string_label");
-        if (!has_end &&
-            (!name.empty() || singleEdgeTarget(record, "elsewhere") != 0 ||
-             singleEdgeTarget(record, "end_numeric_label") != 0))
-          throw std::runtime_error(
-              "AST JSON WHERE has inconsistent construct form");
-      }
-      const uint64_t condition = requiredSingleEdgeTarget(record, "condition");
-      const uint64_t body = requiredSingleEdgeTarget(record, "body");
-      const uint64_t next = singleEdgeTarget(record, "elsewhere");
-      const uint64_t label = singleEdgeTarget(record, "end_numeric_label");
-      if (!is_expression(ast.node(condition)) ||
-          ast.node(body).kind != "SgBasicBlock" ||
-          (next != 0 && ast.node(next).kind != "SgElseWhereStatement") ||
-          (label != 0 && (!where || ast.node(label).kind != "SgLabelRefExp")) ||
-          (ast.node(condition).kind == "SgNullExpression" &&
-           (where || next != 0)))
-        throw std::runtime_error("AST JSON WHERE requires a typed mask, block "
-                                 "and exact clause chain");
-      std::unordered_set<uint64_t> children;
-      for (uint64_t id : {condition, body, next, label})
-        if (id != 0 && (!children.insert(id).second ||
-                        singleEdgeTarget(ast.node(id), "parent") != record.id))
-          throw std::runtime_error(
-              "AST JSON WHERE children lack exact ownership");
-      if (!where) {
-        const auto &owner =
-            ast.node(requiredSingleEdgeTarget(record, "parent"));
-        if ((owner.kind != "SgWhereStatement" &&
-             owner.kind != "SgElseWhereStatement") ||
-            singleEdgeTarget(owner, "elsewhere") != record.id)
-          throw std::runtime_error(
-              "AST JSON ELSEWHERE has no exact clause owner");
-        std::unordered_set<uint64_t> chain{record.id};
-        for (const NodeRecord *clause = &owner;
-             clause->kind == "SgElseWhereStatement";
-             clause = &ast.node(requiredSingleEdgeTarget(*clause, "parent")))
-          if (!chain.insert(clause->id).second)
-            throw std::runtime_error(
-                "AST JSON ELSEWHERE has a cyclic clause chain");
-      }
-    } else if (record.kind == "SgForAllStatement") {
-      (void)requiredEnum<SgForAllStatement::forall_statement_kind_enum>(
-          record.properties, "forall_statement_kind", "SgForAllStatement",
-          {SgForAllStatement::e_forall_statement,
-           SgForAllStatement::e_do_concurrent_statement});
-      (void)record.properties.requiredBool("has_end_statement");
-      (void)record.properties.requiredString("string_label");
-      const uint64_t header = requiredSingleEdgeTarget(record, "forall_header");
-      const uint64_t body = requiredSingleEdgeTarget(record, "body");
-      const uint64_t label = singleEdgeTarget(record, "end_numeric_label");
-      if (ast.node(header).kind != "SgExprListExp" ||
-          edgesFor(ast.node(header), "expressions").empty() ||
-          ast.node(body).kind != "SgBasicBlock" ||
-          (label != 0 && ast.node(label).kind != "SgLabelRefExp"))
-        throw std::runtime_error("AST JSON FORALL requires an exact nonempty "
-                                 "header, block and label");
-      std::unordered_set<uint64_t> children;
-      for (uint64_t id : {header, body, label})
-        if (id != 0 && (!children.insert(id).second ||
-                        singleEdgeTarget(ast.node(id), "parent") != record.id))
-          throw std::runtime_error(
-              "AST JSON FORALL children lack distinct exact ownership");
-    } else if (record.kind == "SgFortranDo") {
-      (void)record.properties.requiredBool("has_end_statement");
-      (void)record.properties.requiredString("string_label");
-      const uint64_t body_id = requiredSingleEdgeTarget(record, "body");
-      if (ast.node(body_id).kind != "SgBasicBlock")
-        throw std::runtime_error("AST JSON SgFortranDo body is not a block");
-      std::unordered_set<uint64_t> children{body_id};
-      for (const char *field :
-           {"initialization", "bound", "increment", "end_numeric_label"}) {
-        if (const uint64_t id = singleEdgeTarget(record, field)) {
-          if ((std::string(field) == "end_numeric_label"
-                   ? ast.node(id).kind != "SgLabelRefExp"
-                   : !is_expression(ast.node(id))) ||
-              !children.insert(id).second ||
-              singleEdgeTarget(ast.node(id), "parent") != record.id)
-            throw std::runtime_error(
-                "AST JSON SgFortranDo has duplicate or misowned children");
-        }
-      }
-      if (singleEdgeTarget(ast.node(body_id), "parent") != record.id)
-        throw std::runtime_error("AST JSON SgFortranDo body is not owned");
-    } else if (record.kind == "SgAllocateStatement" ||
-               record.kind == "SgDeallocateStatement") {
-      const uint64_t list_id = requiredSingleEdgeTarget(record, "expr_list");
-      const NodeRecord &list = ast.node(list_id);
-      if (list.kind != "SgExprListExp" ||
-          singleEdgeTarget(list, "parent") != record.id ||
-          edgesFor(list, "expressions").empty()) {
-        throw std::runtime_error("AST JSON " + record.kind +
-                                 " requires an owned nonempty expression list");
-      }
-      std::unordered_set<uint64_t> children{list_id};
-      auto validate_operand = [&](const char *field) {
-        if (const uint64_t id = singleEdgeTarget(record, field)) {
-          if (!children.insert(id).second ||
-              singleEdgeTarget(ast.node(id), "parent") != record.id)
-            throw std::runtime_error("AST JSON " + record.kind +
-                                     " has duplicate or misowned operands");
-        }
-      };
-      validate_operand("stat_expression");
-      validate_operand("errmsg_expression");
-      if (record.kind == "SgAllocateStatement") {
-        for (const char *field : {"source_expression", "mold_expression",
-                                  "stream_expression", "pinned_expression"})
-          validate_operand(field);
-      }
-    } else if (record.kind == "SgNullifyStatement") {
-      const uint64_t list_id = requiredSingleEdgeTarget(record, "pointer_list");
-      const NodeRecord &list = ast.node(list_id);
-      if (list.kind != "SgExprListExp" ||
-          singleEdgeTarget(list, "parent") != record.id ||
-          edgesFor(list, "expressions").empty()) {
-        throw std::runtime_error(
-            "AST JSON NULLIFY requires an owned nonempty pointer list");
-      }
     } else if (record.kind == "SgOmpFlushStatement" ||
                record.kind == "SgOmpAllocateStatement") {
       if (!edgesFor(record, "variables").empty())
@@ -5227,11 +4465,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
          nonreal_scope == singleEdgeTarget(record, "source_declarator_scope")))
       throw std::runtime_error(
           "AST JSON declaration scope repeats distinct ownership roles");
-    if (record.kind == "SgBasicBlock" &&
-        singleEdgeTarget(record, "statement_expression_semantic_scope") != 0 &&
-        singleEdgeTarget(record, "implied_do_semantic_scope") != 0)
-      throw std::runtime_error(
-          "AST JSON SgBasicBlock has multiple typed expression semantic roles");
   }
   for (const NodeRecord &record : ast.nodes) {
     const auto prepared = construction_fields.find(record.id);
@@ -5399,11 +4632,7 @@ static void publishRecordedNode(const NodeRecord &record, SgNode *node,
     if (expression->get_lvalue() != fields.lvalue ||
         expression->get_need_paren() != fields.need_paren ||
         expression->get_global_qualified_name() != fields.global_qualified ||
-        expression->get_semantic_wrapper_mask() != fields.wrappers ||
-        expression->get_fortran_integer_constant_value() !=
-            fields.folded_value ||
-        expression->get_fortran_integer_constant_value_is_available() !=
-            fields.folded_value_available)
+        expression->get_semantic_wrapper_mask() != fields.wrappers)
       throw std::runtime_error(
           "AST JSON literal lost its constructed expression metadata");
   }
@@ -5496,7 +4725,6 @@ struct SymbolBindingIndex {
 
 SymbolBindingIndex indexSymbolBindings(const AstFileRecord &ast) {
   SymbolBindingIndex bindings;
-  std::unordered_set<uint64_t> namelist_groups;
   for (const NodeRecord &record : ast.nodes) {
     if (record.properties.find("symbol_table") == nullptr)
       continue;
@@ -5506,41 +4734,11 @@ SymbolBindingIndex indexSymbolBindings(const AstFileRecord &ast) {
     for (const auto &decoded : inserted.first->second) {
       if (decoded.visibility)
         continue;
-      if (decoded.symbol_kind == V_SgNamelistSymbol) {
-        rose_hash_multimap names;
-        names.set_case_insensitive_semantics(
-            record.properties.requiredBool("case_insensitive"));
-        for (const auto &prior : inserted.first->second) {
-          if (&prior == &decoded)
-            break;
-          if (prior.symbol_kind == V_SgNamelistSymbol &&
-              names.key_eq()(prior.entry_name, decoded.entry_name))
-            throw std::runtime_error(
-                "AST JSON NAMELIST name has multiple canonical symbols");
-        }
-        for (auto id : decoded.namelist_declarations) {
-          const auto &group = ast.node(id);
-          const auto &owner =
-              ast.node(requiredSingleEdgeTarget(group, "parent"));
-          if (group.kind != "SgNameGroup" ||
-              owner.kind != "SgNamelistStatement" ||
-              requiredSingleEdgeTarget(owner, "parent") != record.id ||
-              !names.key_eq()(decoded.entry_name,
-                              group.properties.requiredName("group_name")) ||
-              !namelist_groups.insert(id).second)
-            throw std::runtime_error(
-                "AST JSON NAMELIST symbol has conflicting declarations");
-        }
-      }
       const uint64_t basis = decoded.basis_id.value();
       if (basis != 0)
         bindings.by_basis[basis].push_back({record.id, &decoded});
     }
   }
-  for (const auto &record : ast.nodes)
-    if (record.kind == "SgNameGroup" && namelist_groups.count(record.id) == 0)
-      throw std::runtime_error(
-          "AST JSON NAMELIST declaration has no canonical symbol");
   using Entry = SerializedSymbolTableEntry;
   std::vector<const Entry *> entries;
   std::unordered_map<const Entry *, size_t> indices;
@@ -6259,18 +5457,6 @@ void validateReconstructedTypesAndSymbols(const AstFileRecord &ast,
             "AST JSON SgFunctionDeclaration " + decl->get_name().getString() +
             " lost its constructed source function type syntax");
       }
-      const bool is_fortran_program_unit =
-          isSgProgramHeaderStatement(decl) != nullptr ||
-          isSgProcedureHeaderStatement(decl) != nullptr;
-      const bool requires_anonymous_symbol_key =
-          is_fortran_program_unit &&
-          SageInterface::isFortranProgramUnitWithoutSourceName(decl);
-      if (requires_anonymous_symbol_key !=
-          !decl->get_fortran_anonymous_program_unit_symbol_key().is_null()) {
-        throw std::runtime_error(
-            "AST JSON function anonymous program-unit identity was not "
-            "published before property restoration");
-      }
       if (decl->get_source_declarator_uses_wrapped_function_type()) {
         decl->validate_source_declarator_form();
       }
@@ -6553,11 +5739,6 @@ void collectDelayedDeclarationDependencies(
     return;
   }
   const bool function = isFunctionDeclarationRecordKind(record.kind);
-  if (record.kind == "SgInitializedName" ||
-      record.kind == "SgProcedureHeaderStatement")
-    collectTypeDependencyIds(
-        record.properties.at("fortran_source_derived_type_symbol"), ids,
-        symbol_ids, type_ids);
   const JsonValue &type =
       record.properties.at(function ? "function_type"
                            : record.kind == "SgInitializedName" ? "type"
@@ -6592,8 +5773,7 @@ void collectDelayedDeclarationDependencies(
       }
   }
   if (record.kind == "SgInitializedName") {
-    for (const char *field : {"auto_decltype", "fortran_source_type",
-                              "cxx_source_type", "fortran_procedure_interface"})
+    for (const char *field : {"auto_decltype", "cxx_source_type"})
       collectTypeDependencyIds(record.properties.at(field), ids, symbol_ids,
                                type_ids);
     if (uint64_t declaration = singleEdgeTarget(record, "declptr")) {
@@ -6603,13 +5783,6 @@ void collectDelayedDeclarationDependencies(
         ids.insert(declaration);
       else
         (void)nodeByIdAs<SgDeclarationStatement>(nodes, declaration);
-    }
-    if (uint64_t declaration = record.properties.requiredNonnegativeNodeId(
-            "fortran_separate_shape_declaration")) {
-      if (nodes.find(declaration) == nodes.end())
-        ids.insert(declaration);
-      else
-        (void)nodeByIdAs<SgStatement>(nodes, declaration);
     }
     if (uint64_t previous = singleEdgeTarget(record, "prev_decl_item"))
       ids.insert(previous);
@@ -6622,8 +5795,7 @@ void collectDelayedDeclarationDependencies(
       }
     }
     for (const char *field :
-         {"cray_pointer_pointee", "fortran_separate_pointer_declaration",
-          "ctor_initializer_field_target", "structured_binding_owner",
+         {"ctor_initializer_field_target", "structured_binding_owner",
           "structured_binding_value", "structured_binding_holding_variable"}) {
       if (uint64_t target = record.properties.requiredNonnegativeNodeId(field))
         ids.insert(target);
@@ -6714,15 +5886,8 @@ void validateDelayedDeclarationRecord(const NodeRecord &record) {
       throw std::runtime_error(
           "AST JSON initialized-name required type is absent");
     (void)record.properties.at("auto_decltype");
-    (void)record.properties.at("fortran_source_type");
     (void)record.properties.at("cxx_source_type");
     (void)initializedNameMetadataFromJson(record.properties);
-    (void)record.properties.requiredBool("shape_deferred");
-    (void)record.properties.requiredNonnegativeNodeId("cray_pointer_pointee");
-    (void)record.properties.requiredNonnegativeNodeId(
-        "fortran_separate_shape_declaration");
-    (void)record.properties.requiredNonnegativeNodeId(
-        "fortran_separate_pointer_declaration");
     (void)singleEdgeTarget(record, "prev_decl_item");
   } else {
     (void)record.properties.requiredName("name");
@@ -6916,7 +6081,7 @@ public:
 };
 
 // Construct symbols after their exact basis, before dependent references.
-// Alias/rename entries require complete tables and remain on their own path.
+// Alias entries require complete tables and remain on their own path.
 void restoreConstructedBasisSymbols(const SymbolBindingIndex &bindings,
                                     uint64_t built_id, NodeMap &nodes,
                                     ArrayConstruction *construction) {
@@ -6938,13 +6103,9 @@ void restoreConstructedBasisSymbols(const SymbolBindingIndex &bindings,
           "AST JSON delayed declaration symbol scope has no table");
     }
     const SerializedSymbolTableEntry &decoded = *binding.entry;
-    if (decoded.symbol_kind == V_SgNamelistSymbol)
-      continue; // The full declaration family is constructed by pending
-                // symbols.
     if (decoded.symbol_kind == V_SgNamespaceSymbol)
       validateNamespaceSymbolKey(decoded.entry_name, basis);
-    auto construct = prepareSymbolForKindAndBasis(decoded.symbol_kind, basis,
-                                                  decoded.label_fields);
+    auto construct = prepareSymbolForKindAndBasis(decoded.symbol_kind, basis);
     std::unique_ptr<SgSymbol> symbol(construct());
     if (symbol == nullptr || symbol->get_symbol_basis() == nullptr) {
       throw std::runtime_error(
@@ -7218,8 +6379,6 @@ void buildDelayedDeclaration(
         initializedNameRolesFromJson(record.properties);
     const InitializedNameMetadata metadata =
         initializedNameMetadataFromJson(record.properties);
-    const bool shape_deferred =
-        record.properties.requiredBool("shape_deferred");
     SgType *type = exactInitializedNameType(record.properties, nodes);
     SgScopeStatement *semantic_scope =
         singleEdgeTarget(record, "scope") != 0
@@ -7230,8 +6389,6 @@ void buildDelayedDeclaration(
       semantic_scope = nodeByIdAs<SgFunctionParameterScope>(
           nodes, requiredSingleEdgeTarget(*constructing_function,
                                           "functionParameterScope"));
-    requireFortranProcedureComponentBinding(
-        metadata.procedure_component_binding, type, semantic_scope);
     SgInitializedName *field_target =
         roles.ctor_field_target != 0
             ? nodeByIdAs<SgInitializedName>(nodes, roles.ctor_field_target)
@@ -7248,8 +6405,6 @@ void buildDelayedDeclaration(
                                "invalid field type or role");
     SgType *auto_decltype =
         nullableTypeFromJson(record.properties.at("auto_decltype"), nodes);
-    SgType *fortran_source_type = nullableTypeFromJson(
-        record.properties.at("fortran_source_type"), nodes);
     SgType *cxx_source_type = nullableCxxSourceTypeFromJson(
         record.properties.at("cxx_source_type"), nodes);
     const uint64_t source_declaration = singleEdgeTarget(record, "declptr");
@@ -7263,28 +6418,6 @@ void buildDelayedDeclaration(
                                    cxx_source_type, type)))
       throw std::runtime_error("AST JSON initializedName has contradictory "
                                "C++ source and semantic types");
-    SgSymbol *source_symbol = exactBoundSymbolFromJson(
-        record.properties.at("fortran_source_derived_type_symbol"), nodes);
-    const uint64_t cray_pointee_id =
-        record.properties.requiredNonnegativeNodeId("cray_pointer_pointee");
-    SgInitializedName *cray_pointee =
-        cray_pointee_id != 0
-            ? nodeByIdAs<SgInitializedName>(nodes, cray_pointee_id)
-            : nullptr;
-    const uint64_t separate_shape_id =
-        record.properties.requiredNonnegativeNodeId(
-            "fortran_separate_shape_declaration");
-    SgStatement *separate_shape =
-        separate_shape_id != 0
-            ? nodeByIdAs<SgStatement>(nodes, separate_shape_id)
-            : nullptr;
-    const uint64_t separate_pointer_id =
-        record.properties.requiredNonnegativeNodeId(
-            "fortran_separate_pointer_declaration");
-    SgStatement *separate_pointer =
-        separate_pointer_id != 0
-            ? nodeByIdAs<SgStatement>(nodes, separate_pointer_id)
-            : nullptr;
     const uint64_t previous_id = singleEdgeTarget(record, "prev_decl_item");
     SgInitializedName *previous =
         previous_id != 0 ? nodeByIdAs<SgInitializedName>(nodes, previous_id)
@@ -7317,17 +6450,6 @@ void buildDelayedDeclaration(
             "AST JSON structured-binding pattern is already owned");
       ownership.borrow(pattern);
     }
-    SgExpression *procedure_interface = expressionFromRef(
-        record.properties.at("fortran_procedure_interface"), nodes, ownership);
-    if (auto *source = isSgTypeExpression(procedure_interface))
-      if (source->get_represented_type()->get_fortran_source_syntax())
-        ownership.borrow(source->get_represented_type());
-    requireFortranProcedureInterface(procedure_interface, type,
-                                     metadata.fortran_type_spec, source_symbol);
-    if (procedure_interface != nullptr &&
-        procedure_interface->get_parent() != nullptr)
-      throw std::runtime_error("AST JSON initializedName has no exact unowned "
-                               "procedure interface");
     const auto binding_kind = structuredBindingKindFromJson(record.properties);
     SgInitializedName *binding_owner = nullptr, *binding_holding = nullptr;
     SgExpression *binding_value = nullptr;
@@ -7373,17 +6495,9 @@ void buildDelayedDeclaration(
       initialized_name->initialize_structured_binding_scope(binding_scope);
     initialized_name->set_structured_binding_pattern(pattern);
     initialized_name->set_auto_decltype(auto_decltype);
-    initialized_name->set_fortran_source_type(fortran_source_type);
-    initialized_name->set_fortran_source_derived_type_symbol(source_symbol);
     initialized_name->set_cxx_source_type(cxx_source_type);
-    initialized_name->set_cray_pointer_pointee(cray_pointee);
-    initialized_name->set_fortran_separate_shape_declaration(separate_shape);
-    initialized_name->set_fortran_separate_pointer_declaration(
-        separate_pointer);
     if (previous != nullptr)
       initialized_name->set_prev_decl_item(previous);
-    initialized_name->set_fortran_procedure_interface(procedure_interface);
-    initialized_name->set_shapeDeferred(shape_deferred);
     if (uint64_t declaration = singleEdgeTarget(record, "declptr")) {
       if (constructing_function == nullptr)
         initialized_name->set_declptr(
@@ -7714,8 +6828,6 @@ bool declarationConstructionDependencyReady(const AstFileRecord &ast,
       SgSymbol *symbol = nullptr;
       if (auto *statement = isSgStatement(found->second))
         symbol = scope->find_symbol_from_declaration(statement);
-      else if (auto *parameter = isSgInitializedName(found->second))
-        symbol = scope->find_symbol_from_declaration(parameter);
       else
         throw std::runtime_error("AST JSON label has an invalid typed basis");
       return isSgLabelSymbol(symbol) != nullptr;
@@ -7794,11 +6906,6 @@ missingDeclarationDependencies(const AstFileRecord &ast, const NodeMap &nodes,
       first = false;
     }
     message += "]";
-    if (const auto *source =
-            record->properties.find("fortran_source_derived_type_symbol");
-        source != nullptr &&
-        !exactSymbolBindingDependenciesReady(*source, nodes))
-      message += " waits for one exact source symbol binding";
   }
   return message;
 }
@@ -8042,9 +7149,6 @@ void drainDelayedDeclarationsWithArrays(
             nodes, requiredSingleEdgeTarget(record, "declptr"));
         ready = function->get_functionParameterScope() != nullptr;
       }
-      if (ready && record.kind == "SgInitializedName")
-        ready = exactSymbolBindingDependenciesReady(
-            record.properties.at("fortran_source_derived_type_symbol"), nodes);
       if (!ready) {
         if (construction == nullptr) {
           const auto built = constructReciprocalSourceAliases(
@@ -8126,7 +7230,6 @@ static void constructRecordedNodes(
   static const VariantVector omp_clause_statements(V_SgOmpClauseStatement);
   static const VariantVector omp_clause_bodies(V_SgOmpClauseBodyStatement);
   static const VariantVector omp_clauses(V_SgOmpClause);
-  static const VariantVector image_control_variants(V_SgImageControlStatement);
   if (prepared_construction_fields == nullptr) {
     for (const NodeRecord *record : records) {
       if (nodes.count(record->id) != 0)
@@ -8221,22 +7324,7 @@ static void constructRecordedNodes(
     }
     RecordNodeConstruction ownership(node_ids);
     ownership.own(node);
-    const bool label_basis =
-        isSgStatement(node) != nullptr &&
-        (singleEdgeTarget(record, "numeric_label") != 0 ||
-         singleEdgeTarget(record, "end_numeric_label") != 0 ||
-         singleEdgeTarget(record, "else_numeric_label") != 0);
-    if (label_basis) {
-      SgNode *parent =
-          nodeById(nodes, requiredSingleEdgeTarget(record, "parent"));
-      if (node->get_parent() != nullptr && node->get_parent() != parent)
-        throw std::runtime_error(
-            "AST JSON labeled statement has a conflicting exact owner");
-      node->set_parent(parent);
-    }
     publish();
-    if (label_basis)
-      restoreConstructedBasisSymbols(bindings, record.id, nodes, nullptr);
     ownership.publish();
     node_ids.emplace(node, record.id);
   };
@@ -8316,101 +7404,6 @@ static void constructRecordedNodes(
       publish_delayed_node(
           record, std::move(positions),
           new SgCxxSubobjectDestruction(callee, member, base, kind, type));
-    } else if (record.kind == "SgAllocateStatement" ||
-               record.kind == "SgDeallocateStatement") {
-      const uint64_t list_id = requiredSingleEdgeTarget(record, "expr_list");
-      auto *list = isSgExprListExp(require_unowned_delayed_child(
-          list_id, record, record.kind + " expr_list"));
-      if (list == nullptr)
-        throw std::runtime_error("AST JSON " + record.kind +
-                                 " expr_list is not an expression list");
-      auto operand = [&](const char *field) -> SgExpression * {
-        const uint64_t id = singleEdgeTarget(record, field);
-        if (id == 0)
-          return nullptr;
-        auto *child = isSgExpression(require_unowned_delayed_child(
-            id, record, record.kind + " " + field));
-        if (child == nullptr)
-          throw std::runtime_error("AST JSON " + record.kind + " " + field +
-                                   " is not an expression");
-        return child;
-      };
-      if (record.kind == "SgAllocateStatement") {
-        publish_delayed_node(
-            record, std::move(positions),
-            new SgAllocateStatement(
-                list, operand("stat_expression"), operand("errmsg_expression"),
-                operand("source_expression"), operand("mold_expression"),
-                operand("stream_expression"), operand("pinned_expression")));
-      } else {
-        publish_delayed_node(
-            record, std::move(positions),
-            new SgDeallocateStatement(list, operand("stat_expression"),
-                                      operand("errmsg_expression")));
-      }
-    } else if (record.kind == "SgNullifyStatement") {
-      auto *list = isSgExprListExp(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "pointer_list"), record,
-          "SgNullifyStatement pointer_list"));
-      if (list == nullptr)
-        throw std::runtime_error(
-            "AST JSON NULLIFY pointer_list is not an expression list");
-      publish_delayed_node(record, std::move(positions),
-                           new SgNullifyStatement(list));
-    } else if (record.kind == "SgAssignStatement" ||
-               record.kind == "SgAssignedGotoStatement" ||
-               record.kind == "SgComputedGotoStatement") {
-      auto operand = [&](const char *field) {
-        return require_unowned_delayed_child(
-            requiredSingleEdgeTarget(record, field), record,
-            record.kind + "." + field);
-      };
-      if (record.kind == "SgAssignStatement") {
-        auto *label = isSgLabelRefExp(operand("label"));
-        auto *value = isSgVarRefExp(operand("value"));
-        if (label == nullptr || value == nullptr)
-          throw std::runtime_error(
-              "AST JSON ASSIGN requires an exact label and variable reference");
-        auto *statement = new SgAssignStatement(label, value);
-        label->set_parent(statement);
-        value->set_parent(statement);
-        publish_delayed_node(record, std::move(positions), statement);
-        return;
-      }
-      const char *field =
-          record.kind == "SgAssignedGotoStatement" ? "targets" : "labelList";
-      auto *list = isSgExprListExp(operand(field));
-      if (list == nullptr)
-        throw std::runtime_error(
-            "AST JSON Fortran GOTO requires its exact operand list");
-      const NodeRecord &list_record =
-          ast.node(requiredSingleEdgeTarget(record, field));
-      const auto edges = edgesFor(list_record, "expressions");
-      if (edges.empty())
-        throw std::runtime_error("AST JSON Fortran GOTO operand list is empty");
-      for (size_t i = 0; i < edges.size(); ++i) {
-        auto *child = nodeByIdAs<SgExpression>(nodes, edges[i].target);
-        const bool selector =
-            record.kind == "SgAssignedGotoStatement" && i == 0;
-        if ((selector && isSgVarRefExp(child) == nullptr) ||
-            (!selector && isSgLabelRefExp(child) == nullptr))
-          throw std::runtime_error("AST JSON Fortran GOTO has an invalid typed "
-                                   "selector or label reference");
-      }
-      if (record.kind == "SgAssignedGotoStatement") {
-        auto *statement = new SgAssignedGotoStatement(list);
-        list->set_parent(statement);
-        publish_delayed_node(record, std::move(positions), statement);
-      } else {
-        auto *index = isSgExpression(operand("label_index"));
-        if (index == nullptr)
-          throw std::runtime_error(
-              "AST JSON computed GOTO has no exact selector expression");
-        auto *statement = new SgComputedGotoStatement(list, index);
-        list->set_parent(statement);
-        index->set_parent(statement);
-        publish_delayed_node(record, std::move(positions), statement);
-      }
     } else if (record.kind == "SgStaticAssertionDeclaration") {
       const uint64_t condition_id =
           requiredSingleEdgeTarget(record, "condition");
@@ -8569,64 +7562,6 @@ static void constructRecordedNodes(
       ROSE_ASSERT(statement != nullptr);
       body->set_parent(statement);
       publish_delayed_node(record, std::move(positions), statement);
-    } else if (kindInVariants(record.kind, image_control_variants)) {
-      auto operand = [&](const char *field, bool required) -> SgExpression * {
-        const uint64_t id = required ? requiredSingleEdgeTarget(record, field)
-                                     : singleEdgeTarget(record, field);
-        if (id == 0)
-          return nullptr;
-        auto *expression = isSgExpression(require_unowned_delayed_child(
-            id, record, record.kind + " " + field));
-        if (expression == nullptr)
-          throw std::runtime_error("AST JSON " + record.kind + " " + field +
-                                   " is not an expression");
-        return expression;
-      };
-      auto *stat = operand("stat", false);
-      auto *err_msg = operand("err_msg", false);
-      SgImageControlStatement *statement = nullptr;
-      if (record.kind == "SgSyncAllStatement")
-        statement = new SgSyncAllStatement(stat, err_msg);
-      else if (record.kind == "SgSyncMemoryStatement")
-        statement = new SgSyncMemoryStatement(stat, err_msg);
-      else if (record.kind == "SgSyncImagesStatement")
-        statement = new SgSyncImagesStatement(
-            operand("image_set", false),
-            record.properties.requiredBool("all_images"), stat, err_msg);
-      else if (record.kind == "SgSyncTeamStatement")
-        statement =
-            new SgSyncTeamStatement(operand("team_value", true), stat, err_msg);
-      else if (record.kind == "SgLockStatement")
-        statement =
-            new SgLockStatement(operand("lock_variable", true),
-                                operand("acquired_lock", false), stat, err_msg);
-      else if (record.kind == "SgUnlockStatement")
-        statement = new SgUnlockStatement(operand("lock_variable", true), stat,
-                                          err_msg);
-      else if (record.kind == "SgFormTeamStatement")
-        statement = new SgFormTeamStatement(
-            operand("team_number", true), operand("team_variable", true),
-            operand("new_index", false), stat, err_msg);
-      ROSE_ASSERT(statement != nullptr);
-      publish_delayed_node(record, std::move(positions), statement);
-    } else if (record.kind == "SgProcessControlStatement") {
-      const auto &prepared = construction_fields.at(record.id).process_control;
-      ROSE_ASSERT(prepared.has_value());
-      const auto &input = *prepared;
-      auto operand = [&](uint64_t id, const char *field) -> SgExpression * {
-        if (id == 0)
-          return nullptr;
-        auto *expression =
-            isSgExpression(require_unowned_delayed_child(id, record, field));
-        if (expression == nullptr)
-          throw std::runtime_error("AST JSON process control operand is not an "
-                                   "expression");
-        return expression;
-      };
-      publish_delayed_node(
-          record, std::move(positions),
-          new SgProcessControlStatement(input.kind, operand(input.code, "code"),
-                                        operand(input.quiet, "quiet")));
     } else if (record.kind == "SgOmpNowaitClause" ||
                record.kind == "SgOmpOrderedClause" ||
                record.kind == "SgOmpAlignClause" ||
@@ -9391,10 +8326,7 @@ static void constructRecordedNodes(
                kindInVariants(record.kind, omp_clause_statements) ||
                record.kind == "SgOmpGroupprivateStatement" ||
                isJsonScalarLiteralKind(record.kind) ||
-               record.kind == "SgFunctionParameterScope" ||
-               record.kind == "SgFormatItem" ||
-               record.kind == "SgFormatItemList" ||
-               record.kind == "SgFormatStatement") {
+               record.kind == "SgFunctionParameterScope") {
       if (kindInVariants(record.kind, omp_body_variants))
         if (uint64_t body = singleEdgeTarget(record, "body"))
           require_unowned_delayed_child(body, record, "OpenMP body");
@@ -9404,19 +8336,6 @@ static void constructRecordedNodes(
         publishRecordedNode(record, node, nodes,
                             construction_fields.at(record.id));
       });
-    } else if (record.kind == "SgStatementFunctionStatement") {
-      auto *function = isSgFunctionDeclaration(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "function"), record,
-          "statement function declaration"));
-      auto *expression = isSgExpression(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "expression"), record,
-          "statement function expression"));
-      if (function == nullptr || expression == nullptr)
-        throw std::runtime_error(
-            "AST JSON statement function requires its exact typed children");
-      auto *statement = new SgStatementFunctionStatement(function, expression);
-      function->set_parent(statement);
-      publish_delayed_node(record, std::move(positions), statement);
     } else if (record.kind == "SgLambdaCapture") {
       auto operand = [&](const char *field, bool required) -> SgExpression * {
         const uint64_t id = required ? requiredSingleEdgeTarget(record, field)
@@ -9481,40 +8400,9 @@ static void constructRecordedNodes(
       lambda->set_has_parameter_decl(p.requiredBool("has_parameter_decl"));
       lambda->set_is_device(p.requiredBool("is_device"));
       publish_delayed_node(record, std::move(positions), lambda);
-    } else if (record.kind == "SgFortranDo") {
-      const bool has_end = record.properties.requiredBool("has_end_statement");
-      const std::string name = record.properties.requiredString("string_label");
-      const bool insensitive =
-          record.properties.requiredBool("case_insensitive");
-      auto control = [&](const char *field) -> SgExpression * {
-        const uint64_t id = singleEdgeTarget(record, field);
-        if (id == 0)
-          return nullptr;
-        auto *child = isSgExpression(require_unowned_delayed_child(
-            id, record, std::string("SgFortranDo ") + field));
-        if (child == nullptr)
-          throw std::runtime_error(
-              "AST JSON SgFortranDo has a non-expression " +
-              std::string(field));
-        return child;
-      };
-      auto *body = isSgBasicBlock(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "body"), record,
-          "SgFortranDo body"));
-      if (body == nullptr)
-        throw std::runtime_error("AST JSON SgFortranDo body is not a block");
-      auto *statement =
-          new SgFortranDo(control("initialization"), control("bound"),
-                          control("increment"), body);
-      statement->set_has_end_statement(has_end);
-      statement->set_string_label(name);
-      statement->setCaseInsensitive(insensitive);
-      publish_delayed_node(record, std::move(positions), statement);
     } else if (record.kind == "SgCaseOptionStmt" ||
                record.kind == "SgDefaultOptionStmt") {
       const bool is_case = record.kind == "SgCaseOptionStmt";
-      const auto name = record.properties.requiredString(
-          is_case ? "case_construct_name" : "default_construct_name");
       auto *body = isSgStatement(require_unowned_delayed_child(
           requiredSingleEdgeTarget(record, "body"), record,
           "CASE/DEFAULT body"));
@@ -9534,86 +8422,11 @@ static void constructRecordedNodes(
         statement->set_key_range_end(end);
         if (end != nullptr)
           end->set_parent(statement);
-        statement->set_case_construct_name(name);
         publish_delayed_node(record, std::move(positions), statement);
       } else {
         auto *statement = new SgDefaultOptionStmt(body);
-        statement->set_default_construct_name(name);
         publish_delayed_node(record, std::move(positions), statement);
       }
-    } else if (record.kind == "SgWhereStatement" ||
-               record.kind == "SgElseWhereStatement") {
-      const bool where = record.kind == "SgWhereStatement";
-      auto *condition = isSgExpression(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "condition"), record,
-          "WHERE condition"));
-      auto *body = isSgBasicBlock(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "body"), record, "WHERE body"));
-      const uint64_t next_id = singleEdgeTarget(record, "elsewhere");
-      auto *next = next_id != 0
-                       ? isSgElseWhereStatement(require_unowned_delayed_child(
-                             next_id, record, "ELSEWHERE clause"))
-                       : nullptr;
-      if (condition == nullptr || body == nullptr ||
-          (next_id != 0 && next == nullptr))
-        throw std::runtime_error(
-            "AST JSON WHERE requires exact typed children");
-      if (where) {
-        const bool has_end =
-            record.properties.requiredBool("has_end_statement");
-        const auto name = record.properties.requiredString("string_label");
-        SgNode *parent =
-            nodeById(nodes, requiredSingleEdgeTarget(record, "parent"));
-        auto *statement = new SgWhereStatement(condition, body, next);
-        statement->set_has_end_statement(has_end);
-        statement->set_string_label(name);
-        statement->set_parent(parent);
-        publish_delayed_node(record, std::move(positions), statement);
-        for (auto *clause = next; clause != nullptr;
-             clause = clause->get_elsewhere())
-          restoreConstructedBasisSymbols(bindings, node_ids.at(clause), nodes,
-                                         nullptr);
-      } else {
-        // The owning WHERE attaches the complete chain before binding its
-        // program-unit label symbols; requiring that owner here creates a
-        // cycle.
-        RecordNodeConstruction ownership(node_ids);
-        auto *statement = new SgElseWhereStatement(condition, body, next);
-        ownership.own(statement);
-        publishConstructorOnlyNode(record, statement, nodes,
-                                   std::move(positions),
-                                   construction_fields.at(record.id));
-        ownership.publish();
-        node_ids.emplace(statement, record.id);
-      }
-    } else if (record.kind == "SgForAllStatement") {
-      const auto kind =
-          requiredEnum<SgForAllStatement::forall_statement_kind_enum>(
-              record.properties, "forall_statement_kind", "SgForAllStatement",
-              {SgForAllStatement::e_forall_statement,
-               SgForAllStatement::e_do_concurrent_statement});
-      const bool has_end = record.properties.requiredBool("has_end_statement");
-      const std::string name = record.properties.requiredString("string_label");
-      const bool insensitive =
-          record.properties.requiredBool("case_insensitive");
-      const uint64_t header_id =
-          requiredSingleEdgeTarget(record, "forall_header");
-      auto *header = isSgExprListExp(
-          require_unowned_delayed_child(header_id, record, "FORALL header"));
-      auto *body = isSgBasicBlock(require_unowned_delayed_child(
-          requiredSingleEdgeTarget(record, "body"), record, "FORALL body"));
-      if (header == nullptr || body == nullptr)
-        throw std::runtime_error(
-            "AST JSON FORALL requires fresh typed children");
-      SgNode *parent =
-          nodeById(nodes, requiredSingleEdgeTarget(record, "parent"));
-      auto *statement = new SgForAllStatement(header, body);
-      statement->set_forall_statement_kind(kind);
-      statement->set_has_end_statement(has_end);
-      statement->set_string_label(name);
-      statement->setCaseInsensitive(insensitive);
-      statement->set_parent(parent);
-      publish_delayed_node(record, std::move(positions), statement);
     } else if (record.kind == "SgTemplateParameterVal") {
       publish_delayed_node(
           record, std::move(positions),
@@ -9638,73 +8451,9 @@ static void constructRecordedNodes(
           record, std::move(positions),
           functionParameterReferenceFromProperties(record.properties, nodes));
     } else if (record.kind == "SgLabelRefExp") {
-      SgStatement *owner = nullptr;
-      auto role = SgLabelSymbol::e_unknown_label_type;
-      const uint64_t parent = singleEdgeTarget(record, "parent");
-      if (parent != 0) {
-        for (const auto &[field, field_role] :
-             {std::pair{"numeric_label", SgLabelSymbol::e_start_label_type},
-              std::pair{"else_numeric_label", SgLabelSymbol::e_else_label_type},
-              std::pair{"end_numeric_label",
-                        SgLabelSymbol::e_end_label_type}}) {
-          if (singleEdgeTarget(ast.node(parent), field) != record.id)
-            continue;
-          if (owner != nullptr)
-            throw std::runtime_error(
-                "AST JSON label has multiple owning roles");
-          owner = nodeByIdAs<SgStatement>(nodes, parent);
-          role = field_role;
-          SgLabelRefExp *existing = nullptr;
-          if (role == SgLabelSymbol::e_start_label_type) {
-            existing = owner->get_numeric_label();
-          } else if (role == SgLabelSymbol::e_else_label_type) {
-            auto *statement = isSgIfStmt(owner);
-            if (statement == nullptr || !statement->get_use_then_keyword() ||
-                singleEdgeTarget(ast.node(parent), "false_body") == 0)
-              throw std::runtime_error(
-                  "AST JSON ELSE label has no exact IF owner");
-            existing = statement->get_else_numeric_label();
-          } else {
-            if (!owner->has_end_numeric_label())
-              throw std::runtime_error(
-                  "AST JSON end label has no construct owner");
-            existing = owner->get_end_numeric_label();
-          }
-          if (existing != nullptr)
-            throw std::runtime_error(
-                "AST JSON label owner already has a reference");
-        }
-      }
-      std::unique_ptr<SgLabelRefExp> pending_label(
+      publish_delayed_node(
+          record, std::move(positions),
           labelReferenceFromProperties(record.properties, nodes));
-      if (owner != nullptr) {
-        SgLabelSymbol *symbol = pending_label->get_symbol();
-        if (symbol->get_fortran_statement() == nullptr ||
-            (role != SgLabelSymbol::e_end_label_type &&
-             symbol->get_fortran_statement() != owner))
-          throw std::runtime_error(
-              "AST JSON label has a contradictory statement basis");
-        if (role == SgLabelSymbol::e_start_label_type) {
-          if (symbol->get_label_type() != SgLabelSymbol::e_start_label_type &&
-              symbol->get_label_type() != SgLabelSymbol::e_end_label_type)
-            throw std::runtime_error(
-                "AST JSON numeric label has an invalid typed role");
-        } else if (symbol->get_label_type() != role) {
-          throw std::runtime_error(
-              "AST JSON boundary label has an invalid typed role");
-        }
-      }
-      auto *label = pending_label.release();
-      publish_delayed_node(record, std::move(positions), label);
-      if (owner != nullptr) {
-        if (role == SgLabelSymbol::e_start_label_type)
-          owner->set_numeric_label(label);
-        else if (role == SgLabelSymbol::e_else_label_type)
-          isSgIfStmt(owner)->set_else_numeric_label(label);
-        else
-          owner->set_end_numeric_label(label);
-        label->set_parent(owner);
-      }
     } else if (record.kind == "SgNonrealRefExp") {
       if (record.properties.requiredInt("name_kind") ==
               SgNonrealRefExp::e_destructor_id &&
@@ -9912,10 +8661,6 @@ static void constructRecordedNodes(
     uint64_t operand;
     AssignmentInitializerSourceFields source;
   };
-  struct ActualArgumentInput {
-    uint64_t expression;
-    SgName name;
-  };
   struct MacroInput {
     uint64_t expanded;
   };
@@ -10100,53 +8845,22 @@ static void constructRecordedNodes(
   struct OwnedListInput {
     std::vector<uint64_t> children;
   };
-  struct ImplicitStatementInput {
-    SgImplicitStatement::implicit_spec_enum spec;
-    std::vector<uint64_t> ranges;
-  };
-  struct DataValueInput {
-    uint64_t constant, repeat;
-  };
-  struct DataObjectInput {
-    uint64_t list;
-  };
-  struct NamelistGroupInput {
-    std::string name;
-    std::vector<uint64_t> objects;
-  };
-  struct NamelistInput {
-    std::vector<uint64_t> groups;
-  };
-  struct NamelistIoInput {
-    const JsonValue *binding;
-  };
-  struct DataGroupInput {
-    std::vector<uint64_t> objects, values;
-  };
-  struct DataOwnerInput {
-    std::vector<uint64_t> children;
-    std::optional<bool> braced;
-  };
   struct ExpressionInput {
     const NodeRecord *record;
     std::variant<
         DirectInput, MacroInput, DefaultInitializerInput, ArrayBindingInput,
         ArrayLoopInput, ArrayReferenceInput, OpaqueBindingInput,
         OpaqueReferenceInput, PseudoObjectInput, AsmOperandInput,
-        AsmStatementInput, ActualArgumentInput, AssignmentInput,
-        DesignatorInput, DesignatedInput, CastInput, FoldInput, PackInput,
-        AwaitInput, ComplexInput, UnaryTraitInput, BuiltinInput,
-        ConditionalInput, ChooseInput, CallInput, AggregateInput,
-        ConstructorInput, NewInput, DeleteInput, BinaryInput, UnaryInput,
-        BoundsInput, RequirementInput, RequiresInput, OperandInput,
+        AsmStatementInput, AssignmentInput, DesignatorInput, DesignatedInput,
+        CastInput, FoldInput, PackInput, AwaitInput, ComplexInput,
+        UnaryTraitInput, BuiltinInput, ConditionalInput, ChooseInput, CallInput,
+        AggregateInput, ConstructorInput, NewInput, DeleteInput, BinaryInput,
+        UnaryInput, BoundsInput, RequirementInput, RequiresInput, OperandInput,
         OmpItemInput, OmpMapPolicyInput, OmpListClauseInput, OmpApplyInput,
         AttributedStatementInput, StatementAttributeInput,
         StatementAttributeListInput, OperandStatementInput, AlignmentInput,
         DeclarationAttributesInput, FunctionSyntaxInput, ParameterListInput,
-        PrototypeInput, InitializedNameInput, VariableListInput, OwnedListInput,
-        FortranImplicitRangeInput, ImplicitStatementInput, DataValueInput,
-        DataObjectInput, DataGroupInput, DataOwnerInput, NamelistGroupInput,
-        NamelistInput, NamelistIoInput>
+        PrototypeInput, InitializedNameInput, VariableListInput, OwnedListInput>
         input;
     SourcePositions positions;
     bool completed = false;
@@ -10222,13 +8936,7 @@ static void constructRecordedNodes(
             "AST JSON template-instantiation definition lost its exact "
             "declaration owner");
     }
-    if (record.kind == "SgAllocateStatement" ||
-        record.kind == "SgDeallocateStatement" ||
-        record.kind == "SgNullifyStatement" ||
-        record.kind == "SgAssignStatement" ||
-        record.kind == "SgAssignedGotoStatement" ||
-        record.kind == "SgComputedGotoStatement" ||
-        record.kind == "SgStaticAssertionDeclaration" ||
+    if (record.kind == "SgStaticAssertionDeclaration" ||
         record.kind == "SgAccCollapseClause" ||
         record.kind == "SgAccNumGangsClause" ||
         record.kind == "SgAccNumWorkersClause" ||
@@ -10251,8 +8959,6 @@ static void constructRecordedNodes(
         record.kind == "SgAccDataStatement" ||
         record.kind == "SgAccKernelsStatement" ||
         record.kind == "SgAccAtomicStatement" ||
-        kindInVariants(record.kind, image_control_variants) ||
-        record.kind == "SgProcessControlStatement" ||
         (kindInVariants(record.kind, omp_clauses) &&
          record.kind != "SgOmpInductionClause" &&
          record.kind != "SgOmpApplyClause") ||
@@ -10264,12 +8970,8 @@ static void constructRecordedNodes(
         kindInVariants(record.kind, omp_clause_statements) ||
         record.kind == "SgOmpGroupprivateStatement" ||
         ompContextHierarchyVariant(record.kind) ||
-        isJsonScalarLiteralKind(record.kind) || record.kind == "SgFortranDo" ||
-        record.kind == "SgLambdaExp" || record.kind == "SgLambdaCapture" ||
-        record.kind == "SgForAllStatement" ||
-        record.kind == "SgWhereStatement" ||
-        record.kind == "SgElseWhereStatement" ||
-        record.kind == "SgCaseOptionStmt" ||
+        isJsonScalarLiteralKind(record.kind) || record.kind == "SgLambdaExp" ||
+        record.kind == "SgLambdaCapture" || record.kind == "SgCaseOptionStmt" ||
         record.kind == "SgDefaultOptionStmt" ||
         record.kind == "SgTemplateParameterVal" || record.kind == "SgEnumVal" ||
         record.kind == "SgNullptrValExp" || record.kind == "SgVarRefExp" ||
@@ -10292,9 +8994,6 @@ static void constructRecordedNodes(
         record.kind == "SgCxxSubobjectDestruction" ||
         record.kind == "SgCxxDecompositionRefExp" ||
         record.kind == "SgBracedInitializer" ||
-        record.kind == "SgStatementFunctionStatement" ||
-        record.kind == "SgFormatItem" || record.kind == "SgFormatItemList" ||
-        record.kind == "SgFormatStatement" ||
         (record.kind == "SgFunctionParameterScope" &&
          ast.node(requiredSingleEdgeTarget(record, "parent")).kind ==
              "SgRequiresExpr")) {
@@ -10320,59 +9019,6 @@ static void constructRecordedNodes(
           singleEdgeTarget(record, "explicit_specifier_expression")};
       for (const auto &edge : edgesFor(record, "alignment_specifiers"))
         input.alignments.push_back(edge.target);
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgDataStatementValue") {
-      expressions.push_back(
-          {&record, DataValueInput{
-                        requiredSingleEdgeTarget(record, "constant_expression"),
-                        singleEdgeTarget(record, "repeat_expression")}});
-    } else if (record.kind == "SgReadStatement" ||
-               record.kind == "SgWriteStatement") {
-      expressions.push_back(
-          {&record, NamelistIoInput{&record.properties.at("namelist")}});
-    } else if (record.kind == "SgNameGroup") {
-      NamelistGroupInput input{record.properties.requiredString("group_name"),
-                               {}};
-      for (const auto &edge : edgesFor(record, "objects"))
-        input.objects.push_back(edge.target);
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgNamelistStatement") {
-      NamelistInput input;
-      for (const auto &edge : edgesFor(record, "group_list"))
-        input.groups.push_back(edge.target);
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgDataStatementObject") {
-      DataObjectInput input{
-          requiredSingleEdgeTarget(record, "variableReference_list")};
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgDataStatementGroup") {
-      DataGroupInput input;
-      for (const auto &edge : edgesFor(record, "object_list"))
-        input.objects.push_back(edge.target);
-      for (const auto &edge : edgesFor(record, "value_list"))
-        input.values.push_back(edge.target);
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgFortranDataInitializer" ||
-               (record.kind == "SgAttributeSpecificationStatement" &&
-                record.properties.requiredInt("attribute_kind") ==
-                    SgAttributeSpecificationStatement::e_dataStatement)) {
-      DataOwnerInput input;
-      if (record.kind == "SgFortranDataInitializer")
-        input.braced = record.properties.requiredBool("is_braced_initialized");
-      for (const auto &edge :
-           edgesFor(record, record.kind == "SgFortranDataInitializer"
-                                ? "values"
-                                : "data_statement_group_list"))
-        input.children.push_back(edge.target);
-      expressions.push_back({&record, std::move(input)});
-    } else if (record.kind == "SgFortranImplicitRange") {
-      expressions.push_back(
-          {&record, fortranImplicitRangeInput(record.properties)});
-    } else if (record.kind == "SgImplicitStatement") {
-      ImplicitStatementInput input{implicitStatementSpec(record.properties),
-                                   {}};
-      for (const auto &edge : edgesFor(record, "ranges"))
-        input.ranges.push_back(edge.target);
       expressions.push_back({&record, std::move(input)});
     } else if (record.kind == "SgAlignmentSpecifier") {
       expressions.push_back(
@@ -10494,14 +9140,6 @@ static void constructRecordedNodes(
     } else if (record.kind == "SgMacroExpansionExp") {
       expressions.push_back({&record, MacroInput{requiredSingleEdgeTarget(
                                           record, "expanded_expression")}});
-    } else if (record.kind == "SgActualArgumentExpression") {
-      const SgName name = record.properties.requiredName("argument_name");
-      if (name.is_null())
-        throw std::runtime_error(
-            "AST JSON named argument has an empty argument name");
-      expressions.push_back(
-          {&record, ActualArgumentInput{
-                        requiredSingleEdgeTarget(record, "expression"), name}});
     } else if (record.kind == "SgAssignInitializer") {
       expressions.push_back(
           {&record,
@@ -10840,22 +9478,6 @@ static void constructRecordedNodes(
         dependencies.insert(record.id);
         dependencies.insert(input->children.begin(), input->children.end());
       } else if (const auto *input =
-                     std::get_if<NamelistGroupInput>(&pending.input)) {
-        dependencies.insert(input->objects.begin(), input->objects.end());
-      } else if (const auto *input =
-                     std::get_if<NamelistInput>(&pending.input)) {
-        dependencies.insert(input->groups.begin(), input->groups.end());
-        dependencies.insert(requiredSingleEdgeTarget(record, "parent"));
-      } else if (const auto *input =
-                     std::get_if<NamelistIoInput>(&pending.input)) {
-        if (input->binding->kind != JsonValue::Kind::Null) {
-          dependencies.insert(
-              input->binding->requiredNonnegativeNodeId("binding_scope"));
-          dependencies.insert(
-              input->binding->at("symbol").requiredNonnegativeNodeId(
-                  "symbol_declaration"));
-        }
-      } else if (const auto *input =
                      std::get_if<VariableListInput>(&pending.input)) {
         dependencies.insert(record.id);
         dependencies.insert(input->variables.begin(), input->variables.end());
@@ -10893,16 +9515,9 @@ static void constructRecordedNodes(
                 requiredSingleEdgeTarget(ast.node(member), "parent"));
         }
         for (const auto &edge : record.edges)
-          if (edge.field != "parent" && edge.field != "numeric_label" &&
-              edge.field != "else_numeric_label" &&
-              edge.field != "end_numeric_label" &&
+          if (edge.field != "parent" &&
               singleEdgeTarget(ast.node(edge.target), "parent") == record.id)
             dependencies.insert(edge.target);
-        if (record.kind != "SgElseWhereStatement" &&
-            (singleEdgeTarget(record, "numeric_label") != 0 ||
-             singleEdgeTarget(record, "else_numeric_label") != 0 ||
-             singleEdgeTarget(record, "end_numeric_label") != 0))
-          dependencies.insert(requiredSingleEdgeTarget(record, "parent"));
         if (ompContextHierarchyVariant(record.kind)) {
           for (const char *role : {"expression", "requires_expression", "score",
                                    "construct_directive", "variant_directive"})
@@ -10933,15 +9548,6 @@ static void constructRecordedNodes(
           dependencies.insert(requiredSingleEdgeTarget(record, "depobj"));
         if (record.kind == "SgOmpGroupprivateStatement")
           dependencies.insert(requiredSingleEdgeTarget(record, "variables"));
-        if (record.kind == "SgStatementFunctionStatement") {
-          dependencies.insert(requiredSingleEdgeTarget(record, "function"));
-          dependencies.insert(requiredSingleEdgeTarget(record, "expression"));
-        }
-        if (record.kind == "SgFormatItem" ||
-            record.kind == "SgFormatItemList" ||
-            record.kind == "SgFormatStatement")
-          for (const auto &edge : edgesFor(record, "format_item_list"))
-            dependencies.insert(edge.target);
         if (record.kind == "SgFunctionParameterScope")
           dependencies.insert(
               requiredSingleEdgeTarget(record, "completed_semantic_scope"));
@@ -11012,15 +9618,6 @@ static void constructRecordedNodes(
           dependencies.insert(requiredSingleEdgeTarget(
               ast.node(requiredSingleEdgeTarget(record, "statement")),
               "statement_expression_semantic_scope"));
-        if (record.kind == "SgForAllStatement") {
-          const uint64_t header =
-              requiredSingleEdgeTarget(record, "forall_header");
-          dependencies.insert(header);
-          dependencies.insert(requiredSingleEdgeTarget(record, "body"));
-          dependencies.insert(requiredSingleEdgeTarget(record, "parent"));
-          for (const auto &edge : edgesFor(ast.node(header), "expressions"))
-            dependencies.insert(edge.target);
-        }
         if (record.kind == "SgCaseOptionStmt" ||
             record.kind == "SgDefaultOptionStmt") {
           dependencies.insert(requiredSingleEdgeTarget(record, "body"));
@@ -11029,50 +9626,15 @@ static void constructRecordedNodes(
             dependencies.insert(key);
             if (const uint64_t end = singleEdgeTarget(record, "key_range_end"))
               dependencies.insert(end);
-            if (ast.node(key).kind == "SgExprListExp")
-              for (const auto &edge : edgesFor(ast.node(key), "expressions"))
-                dependencies.insert(edge.target);
           }
-          if (singleEdgeTarget(record, "numeric_label") != 0)
-            dependencies.insert(requiredSingleEdgeTarget(record, "parent"));
-        }
-        if (record.kind == "SgWhereStatement" ||
-            record.kind == "SgElseWhereStatement") {
-          dependencies.insert(requiredSingleEdgeTarget(record, "condition"));
-          dependencies.insert(requiredSingleEdgeTarget(record, "body"));
-          if (const uint64_t next = singleEdgeTarget(record, "elsewhere"))
-            dependencies.insert(next);
-          if (record.kind == "SgWhereStatement")
-            dependencies.insert(requiredSingleEdgeTarget(record, "parent"));
-        }
-        if (record.kind == "SgFortranDo") {
-          dependencies.insert(requiredSingleEdgeTarget(record, "body"));
-          for (const char *field : {"initialization", "bound", "increment"})
-            if (uint64_t id = singleEdgeTarget(record, field))
-              dependencies.insert(id);
-        }
-        if (record.kind == "SgLabelRefExp") {
-          const uint64_t parent = singleEdgeTarget(record, "parent");
-          if (parent != 0)
-            for (const char *field :
-                 {"numeric_label", "else_numeric_label", "end_numeric_label"})
-              if (singleEdgeTarget(ast.node(parent), field) == record.id)
-                dependencies.insert(parent);
         }
       }
-      for (const char *field :
-           {"type", "source_type", "operand_type", "conversion_base_path",
-            "source_derived_type_symbol", "source_declaration"}) {
+      for (const char *field : {"type", "source_type", "operand_type",
+                                "conversion_base_path", "source_declaration"}) {
         if (const JsonValue *type = record.properties.find(field)) {
           collectTypeDependencyIds(*type, dependencies, symbol_dependencies,
                                    type_dependencies);
         }
-      }
-      if (record.kind == "SgFortranImplicitRange") {
-        const auto &symbol = record.properties.at("source_derived_type_symbol");
-        if (symbol.kind != JsonValue::Kind::Null)
-          dependencies.insert(requiredPositiveId(
-              symbol.at("binding_scope"), "implicit range binding scope"));
       }
       if (function_syntax == nullptr &&
           !std::holds_alternative<DesignatorInput>(pending.input))
@@ -11089,7 +9651,6 @@ static void constructRecordedNodes(
                 if (direct || function_syntax != nullptr ||
                     lifetime_declarations.count(id) != 0 ||
                     type_dependencies.count(id) != 0 ||
-                    record.kind == "SgFortranImplicitRange" ||
                     (id != record.id &&
                      !std::holds_alternative<DesignatorInput>(pending.input) &&
                      ast.node(id).kind == "SgExprListExp"))
@@ -11360,22 +9921,6 @@ static void constructRecordedNodes(
         }
         constructed_initializers.insert(record.id);
       } else if (const auto *input =
-                     std::get_if<DataValueInput>(&pending.input)) {
-        if (nodes.count(input->constant) == 0 ||
-            (input->repeat != 0 && nodes.count(input->repeat) == 0))
-          continue;
-        auto *constant = isSgExpression(require_unowned_delayed_child(
-            input->constant, record, "DATA constant"));
-        auto *repeat = input->repeat == 0
-                           ? nullptr
-                           : isSgExpression(require_unowned_delayed_child(
-                                 input->repeat, record, "DATA repeat"));
-        if (!SgDataStatementValue::is_valid_value(constant, repeat))
-          throw std::runtime_error(
-              "AST JSON DATA value has invalid typed expressions");
-        publish_delayed_node(record, std::move(positions),
-                             new SgDataStatementValue(constant, repeat));
-      } else if (const auto *input =
                      std::get_if<OwnedListInput>(&pending.input)) {
         if (auto *clause_list = isSgOmpClauseList(nodeById(nodes, record.id))) {
           SgOmpClausePtrList children;
@@ -11436,114 +9981,6 @@ static void constructRecordedNodes(
             if (child->get_parent() != list)
               throw std::runtime_error(
                   "AST JSON expression list lost its constructed child owner");
-        }
-      } else if (const auto *input =
-                     std::get_if<NamelistIoInput>(&pending.input)) {
-        if (!exactSymbolBindingDependenciesReady(*input->binding, nodes))
-          continue;
-        auto *symbol = exactBoundSymbolFromJson(*input->binding, nodes);
-        SgIOStatement *statement;
-        if (record.kind == "SgReadStatement")
-          statement = new SgReadStatement(symbol);
-        else
-          statement = new SgWriteStatement(symbol);
-        publish_delayed_node(record, std::move(positions), statement);
-      } else if (const auto *input =
-                     std::get_if<NamelistGroupInput>(&pending.input)) {
-        SgVarRefExpPtrList objects;
-        for (uint64_t id : input->objects) {
-          auto *reference = isSgVarRefExp(
-              require_unowned_delayed_child(id, record, "NAMELIST object"));
-          if (reference == nullptr)
-            throw std::runtime_error(
-                "AST JSON NAMELIST object is not a variable reference");
-          objects.push_back(reference);
-        }
-        if (!SgNameGroup::is_valid_group(input->name, objects))
-          throw std::runtime_error(
-              "AST JSON NAMELIST has invalid typed objects");
-        publish_delayed_node(record, std::move(positions),
-                             new SgNameGroup(input->name, objects));
-      } else if (const auto *input =
-                     std::get_if<NamelistInput>(&pending.input)) {
-        if (!all_constructed(input->groups))
-          continue;
-        SgNameGroupPtrList groups;
-        for (uint64_t id : input->groups) {
-          auto *group = isSgNameGroup(
-              require_unowned_delayed_child(id, record, "NAMELIST group"));
-          if (group == nullptr)
-            throw std::runtime_error("AST JSON NAMELIST has an invalid group");
-          group->validate_group();
-          groups.push_back(group);
-        }
-        auto *statement = new SgNamelistStatement(groups);
-        statement->set_parent(nodeByIdAs<SgScopeStatement>(
-            nodes, requiredSingleEdgeTarget(record, "parent")));
-        publish_delayed_node(record, std::move(positions), statement);
-      } else if (const auto *input =
-                     std::get_if<DataObjectInput>(&pending.input)) {
-        if (nodes.count(input->list) == 0)
-          continue;
-        auto *list = isSgExprListExp(require_unowned_delayed_child(
-            input->list, record, "DATA object list"));
-        if (list == nullptr)
-          throw std::runtime_error(
-              "AST JSON DATA object requires a typed expression list");
-        publish_delayed_node(record, std::move(positions),
-                             new SgDataStatementObject(list));
-      } else if (const auto *input =
-                     std::get_if<DataGroupInput>(&pending.input)) {
-        if (!all_constructed(input->objects) || !all_constructed(input->values))
-          continue;
-        SgDataStatementObjectPtrList objects;
-        SgDataStatementValuePtrList values;
-        for (uint64_t id : input->objects)
-          objects.push_back(isSgDataStatementObject(
-              require_unowned_delayed_child(id, record, "DATA object")));
-        for (uint64_t id : input->values)
-          values.push_back(isSgDataStatementValue(
-              require_unowned_delayed_child(id, record, "DATA value")));
-        if (!SgDataStatementGroup::is_valid_group(objects, values))
-          throw std::runtime_error(
-              "AST JSON DATA group has invalid typed children");
-        publish_delayed_node(record, std::move(positions),
-                             new SgDataStatementGroup(objects, values));
-      } else if (const auto *input =
-                     std::get_if<DataOwnerInput>(&pending.input)) {
-        if (!all_constructed(input->children))
-          continue;
-        if (record.kind == "SgFortranDataInitializer") {
-          const bool braced = input->braced.value();
-          const uint64_t owner = requiredSingleEdgeTarget(record, "parent");
-          if (nodes.count(owner) == 0)
-            continue;
-          SgType *type =
-              nodeByIdAs<SgInitializedName>(nodes, owner)->get_type();
-          SgDataStatementValuePtrList values;
-          for (uint64_t id : input->children)
-            values.push_back(
-                isSgDataStatementValue(require_unowned_delayed_child(
-                    id, record, "DATA initializer value")));
-          if (!SgFortranDataInitializer::is_valid_initializer(values, type))
-            throw std::runtime_error("AST JSON DATA initializer has invalid "
-                                     "destination type or values");
-          auto *initializer = new SgFortranDataInitializer(values, type);
-          initializer->set_is_braced_initialized(braced);
-          publish_delayed_node(record, std::move(positions), initializer);
-        } else {
-          SgDataStatementGroupPtrList groups;
-          for (uint64_t id : input->children)
-            groups.push_back(isSgDataStatementGroup(
-                require_unowned_delayed_child(id, record, "DATA group")));
-          if (!SgAttributeSpecificationStatement::is_valid_data_groups(
-                  SgAttributeSpecificationStatement::e_dataStatement, groups))
-            throw std::runtime_error(
-                "AST JSON DATA statement has invalid typed groups");
-          publish_delayed_node(
-              record, std::move(positions),
-              new SgAttributeSpecificationStatement(
-                  SgAttributeSpecificationStatement::e_dataStatement, groups));
         }
       } else if (attributes != nullptr) {
         if (nodes.count(record.id) == 0 ||
@@ -11614,32 +10051,6 @@ static void constructRecordedNodes(
           launch_bounds->set_parent(function);
           function->validate_cuda_launch_bounds_expression();
         }
-      } else if (const auto *input =
-                     std::get_if<FortranImplicitRangeInput>(&pending.input)) {
-        publish_delayed_node(record, std::move(positions),
-                             constructFortranImplicitRange(
-                                 input->first, input->last, input->type_spec,
-                                 record.properties, nodes));
-      } else if (const auto *input =
-                     std::get_if<ImplicitStatementInput>(&pending.input)) {
-        if (std::any_of(input->ranges.begin(), input->ranges.end(),
-                        [&](uint64_t id) { return nodes.count(id) == 0; }))
-          continue;
-        SgFortranImplicitRangePtrList ranges;
-        for (uint64_t id : input->ranges) {
-          auto *range = isSgFortranImplicitRange(
-              require_unowned_delayed_child(id, record, "implicit range"));
-          if (range == nullptr)
-            throw std::runtime_error(
-                "AST JSON implicit child is not a typed range");
-          ranges.push_back(range);
-        }
-        if (!SgImplicitStatement::is_valid_implicit_statement(input->spec,
-                                                              ranges))
-          throw std::runtime_error(
-              "AST JSON implicit statement has invalid typed ranges");
-        publish_delayed_node(record, std::move(positions),
-                             new SgImplicitStatement(input->spec, ranges));
       } else if (const auto *input =
                      std::get_if<AlignmentInput>(&pending.input)) {
         if (input->operand != 0 && nodes.count(input->operand) == 0)
@@ -12034,19 +10445,6 @@ static void constructRecordedNodes(
             record.properties.requiredBool("expansion_is_modified");
         auto *macro = new SgMacroExpansionExp(spelling, expanded, modified);
         publish_delayed_node(record, std::move(positions), macro);
-      } else if (const auto *input =
-                     std::get_if<ActualArgumentInput>(&pending.input)) {
-        if (nodes.count(input->expression) == 0)
-          continue;
-        auto *expression = isSgExpression(require_unowned_delayed_child(
-            input->expression, record, "named argument expression"));
-        if (expression == nullptr)
-          throw std::runtime_error(
-              "AST JSON named argument child is not an expression");
-        auto *argument =
-            new SgActualArgumentExpression(input->name, expression);
-        expression->set_parent(argument);
-        publish_delayed_node(record, std::move(positions), argument);
       } else if (const auto *input =
                      std::get_if<AssignmentInput>(&pending.input)) {
         if (nodes.find(input->operand) == nodes.end()) {
@@ -12848,27 +11246,6 @@ static void constructVariableDefinitions(const AstFileRecord &ast,
   }
 }
 
-bool exactFortranSourceDerivedTypeBinding(SgSymbol *symbol,
-                                          SgClassType *expected_type) {
-  if (expected_type == nullptr) {
-    return symbol == nullptr;
-  }
-  if (symbol == nullptr || symbol->get_name().getString().empty()) {
-    return false;
-  }
-  std::unordered_set<SgAliasSymbol *> aliases;
-  while (SgAliasSymbol *alias = isSgAliasSymbol(symbol)) {
-    if (!aliases.insert(alias).second || alias->get_alias() == nullptr) {
-      return false;
-    }
-    symbol = alias->get_alias();
-  }
-  SgClassSymbol *class_symbol = isSgClassSymbol(symbol);
-  SgClassDeclaration *declaration =
-      class_symbol != nullptr ? class_symbol->get_declaration() : nullptr;
-  return declaration != nullptr && declaration->get_type() == expected_type;
-}
-
 static void
 constructBaseClassRecord(const NodeRecord &record, NodeMap &nodes,
                          RecordConstructionFields &fields,
@@ -12937,17 +11314,8 @@ constructBaseClassRecord(const NodeRecord &record, NodeMap &nodes,
   if (source_type == nullptr) {
     throw std::runtime_error("AST JSON SgBaseClass has no exact source_type");
   }
-  SgSymbol *source_symbol = exactBoundSymbolFromJson(
-      p.at("fortran_source_derived_type_symbol"), nodes);
   SgClassDeclaration *declaration =
       plain ? nodeByIdAs<SgClassDeclaration>(nodes, class_id) : nullptr;
-  if ((source_symbol != nullptr ||
-       isSgDerivedTypeStatement(declaration) != nullptr) &&
-      (declaration == nullptr || source_type != declaration->get_type() ||
-       !exactFortranSourceDerivedTypeBinding(source_symbol,
-                                             declaration->get_type())))
-    throw std::runtime_error(
-        "AST JSON Fortran base binding disagrees with its semantic type");
   if (expression) {
     SgDeclType *decl_type = isSgDeclType(source_type);
     if (decl_type == nullptr || decl_type->get_base_expression() == nullptr) {
@@ -12972,7 +11340,6 @@ constructBaseClassRecord(const NodeRecord &record, NodeMap &nodes,
         nodeByIdAs<SgNonrealDecl>(nodes, nonreal_id));
   }
   ROSE_ASSERT(base->get_baseClassModifier() != nullptr);
-  base->set_fortran_source_derived_type_symbol(source_symbol);
   base->get_baseClassModifier()->set_modifier(modifier);
   base->get_baseClassModifier()->get_accessModifier().set_modifier(access);
   base->get_baseClassModifier()->get_accessModifier().set_is_explicit(
@@ -13381,78 +11748,6 @@ void restoreRecordedParentEdges(const AstFileRecord &ast,
   }
 }
 
-void publishAnonymousFortranProgramUnitSymbolKeys(const AstFileRecord &ast,
-                                                  const NodeMap &nodes) {
-  std::unordered_map<SgFunctionDeclaration *, SgName> chain_keys;
-  for (const NodeRecord &record : ast.nodes) {
-    const auto restored = nodes.find(record.id);
-    if (restored == nodes.end()) {
-      continue;
-    }
-    SgFunctionDeclaration *declaration =
-        isSgFunctionDeclaration(restored->second);
-    if (declaration == nullptr) {
-      continue;
-    }
-    const bool anonymous =
-        (isSgProgramHeaderStatement(declaration) != nullptr ||
-         isSgProcedureHeaderStatement(declaration) != nullptr) &&
-        SageInterface::isFortranProgramUnitWithoutSourceName(declaration);
-    if (!anonymous) {
-      if (!declaration->get_fortran_anonymous_program_unit_symbol_key()
-               .is_null()) {
-        throw std::runtime_error(
-            "AST JSON named function owns an anonymous program-unit key");
-      }
-      continue;
-    }
-    if (!declaration->get_fortran_anonymous_program_unit_symbol_key()
-             .is_null()) {
-      throw std::runtime_error(
-          "AST JSON anonymous program-unit key was published before its "
-          "exact declaration identity and source anchor");
-    }
-
-    SgFunctionDeclaration *basis =
-        isSgFunctionDeclaration(declaration->get_firstNondefiningDeclaration());
-    if (basis == nullptr) {
-      basis = declaration;
-    }
-    SgFunctionDeclaration *source_anchor =
-        isSgFunctionDeclaration(declaration->get_definingDeclaration());
-    if (source_anchor == nullptr) {
-      source_anchor = declaration;
-    }
-    Sg_File_Info *position = source_anchor->get_startOfConstruct();
-    if (position == nullptr || position->get_line() <= 0 ||
-        position->get_col() <= 0 || position->get_parent() != source_anchor) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran program unit has no exact source "
-          "anchor for symbol-key publication");
-    }
-    const bool implicit_program =
-        isSgProgramHeaderStatement(declaration) != nullptr;
-    if (implicit_program != (isSgProgramHeaderStatement(basis) != nullptr)) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran declaration chain changes program-unit "
-          "kind");
-    }
-    const char *prefix = implicit_program
-                             ? "__rex_internal_implicit_program_"
-                             : "__rex_internal_unnamed_block_data_";
-    const SgName key(std::string(prefix) +
-                     std::to_string(position->get_line()) + "_" +
-                     std::to_string(position->get_col()));
-    auto [chain, inserted] = chain_keys.emplace(basis, key);
-    if (!inserted && chain->second != key) {
-      throw std::runtime_error(
-          "AST JSON anonymous Fortran declaration chain has divergent exact "
-          "source anchors");
-    }
-    declaration->initialize_fortran_anonymous_program_unit_symbol_key(key);
-  }
-}
-
 void finalizeAuxiliaryDeclarationContainers(const AstFileRecord &ast,
                                             const NodeMap &nodes) {
   for (const NodeRecord &record : ast.nodes) {
@@ -13556,514 +11851,6 @@ void validateAccessLabels(const AstFileRecord &ast, const NodeMap &nodes) {
                    label) != 1) {
       throw std::runtime_error(
           "AST JSON access label has no exact lexical class-member owner");
-    }
-  }
-}
-
-struct FortranTypeContractSurface {
-  SgType *base = nullptr;
-  size_t ordinary_rank = 0;
-  bool pointer = false;
-};
-
-FortranTypeContractSurface fortranTypeContractSurface(SgType *type) {
-  FortranTypeContractSurface result;
-  while (type != nullptr) {
-    if (SgModifierType *modifier = isSgModifierType(type)) {
-      type = modifier->get_base_type();
-    } else if (SgPointerType *pointer = isSgPointerType(type)) {
-      result.pointer = true;
-      type = pointer->get_base_type();
-    } else if (SgArrayType *array = isSgArrayType(type)) {
-      if (!array->get_isCoArray()) {
-        result.ordinary_rank += array->get_rank();
-      }
-      type = array->get_base_type();
-    } else {
-      result.base = type;
-      break;
-    }
-  }
-  return result;
-}
-
-void validateFortranAggregateConstruction(
-    const AggregateConstructionFields &fields) {
-  const bool is_array_constructor =
-      fields.source_form ==
-      SgAggregateInitializer::e_aggregate_initializer_source_fortran;
-  const bool is_structure_constructor =
-      fields.source_form ==
-      SgAggregateInitializer::e_aggregate_initializer_source_fortran_structure;
-  if (SageInterface::containsUnknownType(fields.type) ||
-      fields.has_explicit_type != (fields.explicit_type != nullptr) ||
-      ((!is_array_constructor && !is_structure_constructor) &&
-       (fields.has_explicit_type || fields.source_symbol != nullptr))) {
-    throw std::runtime_error(
-        "AST JSON aggregate has contradictory Fortran source type-spec state");
-  }
-  if (fields.has_explicit_type) {
-    if (SageInterface::containsUnknownType(fields.explicit_type))
-      throw std::runtime_error(
-          "AST JSON Fortran constructor has no exact explicit source type");
-    const FortranTypeContractSurface source_surface =
-        fortranTypeContractSurface(fields.explicit_type);
-    const FortranTypeContractSurface semantic_surface =
-        fortranTypeContractSurface(fields.type);
-    const bool rank_contract =
-        is_array_constructor
-            ? (source_surface.ordinary_rank == 0 &&
-               semantic_surface.ordinary_rank != 0)
-            : (is_structure_constructor && source_surface.ordinary_rank == 0 &&
-               semantic_surface.ordinary_rank == 0);
-    if (source_surface.base == nullptr || semantic_surface.base == nullptr ||
-        !rank_contract ||
-        !SageInterface::fortranSourceTypeMatchesSemanticType(
-            source_surface.base, semantic_surface.base)) {
-      throw std::runtime_error(
-          "AST JSON Fortran constructor has a contradictory explicit "
-          "source/semantic type contract");
-    }
-    if (!exactFortranSourceDerivedTypeBinding(
-            fields.source_symbol, isSgClassType(source_surface.base))) {
-      throw std::runtime_error(
-          "AST JSON Fortran constructor has a contradictory exact "
-          "source derived-type binding");
-    }
-    if (is_structure_constructor && fields.explicit_type != fields.type) {
-      throw std::runtime_error(
-          "AST JSON Fortran structure constructor split its exact "
-          "source and semantic derived type identity");
-    }
-  } else if (fields.source_symbol != nullptr) {
-    throw std::runtime_error(
-        "AST JSON Fortran constructor without an explicit type "
-        "owns a source derived-type binding");
-  } else if (is_structure_constructor) {
-    throw std::runtime_error(
-        "AST JSON Fortran structure constructor has no explicit source "
-        "type identity");
-  }
-}
-
-bool validFortranSeparatePointerOwnership(const SgInitializedName *name) {
-  SgStatement *owner = name != nullptr
-                           ? name->get_fortran_separate_pointer_declaration()
-                           : nullptr;
-  if (owner == nullptr) {
-    return true;
-  }
-  SgAttributeSpecificationStatement *pointer =
-      isSgAttributeSpecificationStatement(owner);
-  SgExprListExp *parameters =
-      pointer != nullptr ? pointer->get_parameter_list() : nullptr;
-  const FortranTypeContractSurface source =
-      fortranTypeContractSurface(name->get_fortran_source_type());
-  const FortranTypeContractSurface semantic =
-      fortranTypeContractSurface(name->get_type());
-  auto *declaration = isSgVariableDeclaration(name->get_parent());
-  auto *auxiliary =
-      declaration != nullptr
-          ? isSgAuxiliaryDeclarationList(declaration->get_parent())
-          : nullptr;
-  auto *scope = name->get_scope();
-  const bool implicitDeclaration =
-      name->get_fortran_source_type() == nullptr && declaration != nullptr &&
-      declaration->get_fortran_declaration_origin() ==
-          SgVariableDeclaration::e_fortran_semantic_only_declaration &&
-      scope != nullptr && declaration->get_scope() == scope &&
-      auxiliary != nullptr && auxiliary->get_parent() == scope &&
-      scope->get_auxiliary_declarations() == auxiliary &&
-      std::count(auxiliary->get_declarations().begin(),
-                 auxiliary->get_declarations().end(), declaration) == 1 &&
-      std::count(declaration->get_variables().begin(),
-                 declaration->get_variables().end(), name) == 1 &&
-      name->get_fortran_source_derived_type_symbol() == nullptr;
-  if (pointer == nullptr ||
-      pointer->get_attribute_kind() !=
-          SgAttributeSpecificationStatement::e_pointerStatement ||
-      pointer->get_scope() == nullptr || pointer->get_scope() != scope ||
-      pointer->get_parent() != scope ||
-      !scope->statementExistsInScope(pointer) || parameters == nullptr ||
-      parameters->get_parent() != pointer ||
-      parameters->get_expressions().empty() ||
-      (source.base == nullptr && !implicitDeclaration) ||
-      semantic.base == nullptr || source.pointer || !semantic.pointer) {
-    return false;
-  }
-  size_t matches = 0;
-  for (SgExpression *item : parameters->get_expressions()) {
-    SgPntrArrRefExp *array = isSgPntrArrRefExp(item);
-    SgVarRefExp *reference = array != nullptr
-                                 ? isSgVarRefExp(array->get_lhs_operand())
-                                 : isSgVarRefExp(item);
-    SgVariableSymbol *symbol =
-        reference != nullptr ? reference->get_symbol() : nullptr;
-    SgInitializedName *declaration =
-        symbol != nullptr ? symbol->get_declaration() : nullptr;
-    if (item == nullptr || item->get_parent() != parameters ||
-        declaration == nullptr ||
-        declaration->get_fortran_separate_pointer_declaration() != pointer) {
-      return false;
-    }
-    if (array != nullptr) {
-      SgExprListExp *shape = isSgExprListExp(array->get_rhs_operand());
-      if (reference->get_parent() != array || shape == nullptr ||
-          shape->get_parent() != array || shape->get_expressions().empty() ||
-          declaration->get_fortran_separate_shape_declaration() != pointer) {
-        return false;
-      }
-    }
-    if (declaration == name) {
-      ++matches;
-    }
-  }
-  return matches == 1;
-}
-
-bool validFortranTypeContract(const SgInitializedName *name) {
-  SgType *source = name != nullptr ? name->get_fortran_source_type() : nullptr;
-  SgType *semantic = name != nullptr ? name->get_type() : nullptr;
-  if (isSgTypeCrayPointer(source) != nullptr) {
-    const FortranTypeContractSurface semantic_surface =
-        fortranTypeContractSurface(semantic);
-    SgInitializedName *pointee = name->get_cray_pointer_pointee();
-    SgExprListExp *shape = name->get_fortran_cray_pointer_pointee_shape();
-    SgVariableDeclaration *pointer_declaration =
-        isSgVariableDeclaration(name->get_parent());
-    const FortranTypeContractSurface pointee_surface =
-        fortranTypeContractSurface(pointee != nullptr ? pointee->get_type()
-                                                      : nullptr);
-    const bool valid_shape =
-        shape == nullptr
-            ? (pointee == nullptr ||
-               pointee->get_fortran_separate_shape_declaration() !=
-                   pointer_declaration)
-            : (pointee != nullptr && pointer_declaration != nullptr &&
-               shape->get_parent() == name &&
-               !shape->get_expressions().empty() &&
-               pointee_surface.ordinary_rank > 0 &&
-               shape->get_expressions().size() ==
-                   pointee_surface.ordinary_rank &&
-               pointee->get_fortran_separate_shape_declaration() ==
-                   pointer_declaration &&
-               pointee->get_shapeDeferred());
-    return source->get_fortran_source_syntax() &&
-           semantic_surface.base != nullptr &&
-           (isSgTypeInt(semantic_surface.base) != nullptr ||
-            isSgTypeSignedInt(semantic_surface.base) != nullptr) &&
-           semantic_surface.ordinary_rank == 0 && !semantic_surface.pointer &&
-           pointee != nullptr &&
-           isSgTypeCrayPointer(pointee->get_fortran_source_type()) == nullptr &&
-           name->get_fortran_source_derived_type_symbol() == nullptr &&
-           valid_shape;
-  }
-  if (name->get_cray_pointer_pointee() != nullptr ||
-      name->get_fortran_cray_pointer_pointee_shape() != nullptr) {
-    return false;
-  }
-  FortranTypeContractSurface source_surface =
-      fortranTypeContractSurface(source);
-  FortranTypeContractSurface semantic_surface =
-      fortranTypeContractSurface(semantic);
-  if (auto *interface =
-          isSgTypeExpression(name->get_fortran_procedure_interface())) {
-    auto *procedure = isSgFunctionType(semantic_surface.base);
-    if (procedure == nullptr ||
-        !SageInterface::fortranSourceTypeMatchesSemanticType(
-            source_surface.base, semantic_surface.base))
-      return false;
-    source_surface.base =
-        fortranTypeContractSurface(interface->get_represented_type()).base;
-    semantic_surface.base =
-        fortranTypeContractSurface(procedure->get_return_type()).base;
-  } else if (auto *procedure = isSgFunctionType(semantic_surface.base);
-             procedure != nullptr &&
-             isSgFunctionType(source_surface.base) == nullptr) {
-    auto *declaration = isSgVariableDeclaration(name->get_parent());
-    if (name->get_fortran_procedure_interface() != nullptr ||
-        declaration == nullptr ||
-        !declaration->get_declarationModifier()
-             .get_storageModifier()
-             .isExtern())
-      return false;
-    semantic_surface.base =
-        fortranTypeContractSurface(procedure->get_return_type()).base;
-  }
-  const bool source_assumed =
-      isSgTypeFortranAssumed(source_surface.base) != nullptr;
-  const bool source_unlimited =
-      isSgTypeFortranUnlimitedPolymorphic(source_surface.base) != nullptr;
-  const bool source_derived = isSgClassType(source_surface.base) != nullptr;
-  if ((source_assumed &&
-       name->get_fortran_type_spec() !=
-           SgInitializedName::e_fortran_type_spec_type_star) ||
-      (source_unlimited &&
-       name->get_fortran_type_spec() !=
-           SgInitializedName::e_fortran_type_spec_class_star) ||
-      (!source_assumed && !source_unlimited &&
-       (name->get_fortran_type_spec() ==
-            SgInitializedName::e_fortran_type_spec_type_star ||
-        name->get_fortran_type_spec() ==
-            SgInitializedName::e_fortran_type_spec_class_star)) ||
-      (source_derived &&
-       name->get_fortran_type_spec() !=
-           SgInitializedName::e_fortran_type_spec_type &&
-       name->get_fortran_type_spec() !=
-           SgInitializedName::e_fortran_type_spec_class) ||
-      (!source_derived && (name->get_fortran_type_spec() ==
-                               SgInitializedName::e_fortran_type_spec_type ||
-                           name->get_fortran_type_spec() ==
-                               SgInitializedName::e_fortran_type_spec_class))) {
-    return false;
-  }
-  SgStatement *separate_shape_owner =
-      name != nullptr ? name->get_fortran_separate_shape_declaration()
-                      : nullptr;
-  SgAttributeSpecificationStatement *attribute_owner =
-      isSgAttributeSpecificationStatement(separate_shape_owner);
-  SgVariableDeclaration *cray_pointer_owner =
-      isSgVariableDeclaration(separate_shape_owner);
-  const bool separate_statement_owns_shape = separate_shape_owner != nullptr;
-  if (separate_statement_owns_shape &&
-      (separate_shape_owner->get_scope() == nullptr ||
-       separate_shape_owner->get_scope() != name->get_scope() ||
-       (attribute_owner == nullptr &&
-        isSgCommonBlock(separate_shape_owner) == nullptr &&
-        cray_pointer_owner == nullptr) ||
-       (attribute_owner != nullptr &&
-        attribute_owner->get_attribute_kind() !=
-            SgAttributeSpecificationStatement::e_dimensionStatement &&
-        attribute_owner->get_attribute_kind() !=
-            SgAttributeSpecificationStatement::e_allocatableStatement &&
-        attribute_owner->get_attribute_kind() !=
-            SgAttributeSpecificationStatement::e_pointerStatement))) {
-    return false;
-  }
-  if (cray_pointer_owner != nullptr) {
-    if (cray_pointer_owner->get_variables().size() != 1) {
-      return false;
-    }
-    SgInitializedName *pointer = cray_pointer_owner->get_variables().front();
-    SgExprListExp *shape =
-        pointer != nullptr ? pointer->get_fortran_cray_pointer_pointee_shape()
-                           : nullptr;
-    if (pointer == nullptr ||
-        isSgTypeCrayPointer(pointer->get_fortran_source_type()) == nullptr ||
-        pointer->get_cray_pointer_pointee() != name || shape == nullptr ||
-        shape->get_parent() != pointer || shape->get_expressions().empty() ||
-        shape->get_expressions().size() != semantic_surface.ordinary_rank) {
-      return false;
-    }
-  }
-  const bool separate_pointer_owner =
-      name->get_fortran_separate_pointer_declaration() != nullptr;
-  return validFortranSeparatePointerOwnership(name) &&
-         source_surface.base != nullptr && semantic_surface.base != nullptr &&
-         (source_surface.pointer == semantic_surface.pointer ||
-          (separate_pointer_owner && !source_surface.pointer &&
-           semantic_surface.pointer)) &&
-         (source_surface.ordinary_rank == semantic_surface.ordinary_rank ||
-          (separate_statement_owns_shape && source_surface.ordinary_rank == 0 &&
-           semantic_surface.ordinary_rank > 0)) &&
-         exactFortranSourceDerivedTypeBinding(
-             name->get_fortran_source_derived_type_symbol(),
-             isSgClassType(source_surface.base)) &&
-         SageInterface::fortranSourceTypeMatchesSemanticType(
-             source_surface.base, semantic_surface.base);
-}
-
-void validateFortranTypeContracts(const AstFileRecord &ast,
-                                  const NodeMap &nodes) {
-  for (const NodeRecord &record : ast.nodes) {
-    SgSourceFile *file = nullptr;
-    for (SgNode *owner = nodeById(nodes, record.id); owner != nullptr;
-         owner = owner->get_parent()) {
-      if ((file = isSgSourceFile(owner)) != nullptr)
-        break;
-    }
-    if (file == nullptr ||
-        file->get_inputLanguage() != SgFile::e_Fortran_language)
-      continue;
-    if (SgInitializedName *parameter =
-            isSgInitializedName(nodeById(nodes, record.id));
-        parameter != nullptr &&
-        isSgFunctionParameterList(parameter->get_parent()) != nullptr &&
-        (parameter->get_fortran_source_type() != nullptr ||
-         parameter->get_fortran_source_derived_type_symbol() != nullptr ||
-         parameter->get_fortran_type_spec() !=
-             SgInitializedName::e_fortran_type_spec_default ||
-         parameter->get_fortran_procedure_interface() != nullptr ||
-         parameter->get_fortran_separate_shape_declaration() != nullptr ||
-         parameter->get_fortran_separate_pointer_declaration() != nullptr ||
-         parameter->get_cray_pointer_pointee() != nullptr ||
-         parameter->get_fortran_cray_pointer_pointee_shape() != nullptr ||
-         parameter->get_shapeDeferred())) {
-      throw std::runtime_error(
-          "AST JSON Fortran procedure parameter owns declaration-statement "
-          "source syntax");
-    }
-    if (SgProcedureHeaderStatement *procedure =
-            isSgProcedureHeaderStatement(nodeById(nodes, record.id))) {
-      const auto source_form = procedure->get_fortran_procedure_source_form();
-      const bool typed_source =
-          source_form == SgProcedureHeaderStatement::
-                             e_fortran_procedure_source_form_type_declaration ||
-          source_form == SgProcedureHeaderStatement::
-                             e_fortran_procedure_source_form_type_external;
-      const bool source_header =
-          source_form == SgProcedureHeaderStatement::
-                             e_fortran_procedure_source_form_header ||
-          source_form ==
-              SgProcedureHeaderStatement::
-                  e_fortran_procedure_source_form_compiler_module_header;
-      const auto result_type_spec = procedure->get_fortran_result_type_spec();
-      const bool has_explicit_result_surface =
-          typed_source ||
-          (source_header &&
-           result_type_spec !=
-               SgProcedureHeaderStatement::e_fortran_result_type_spec_unknown);
-      if (!has_explicit_result_surface &&
-          (result_type_spec !=
-               SgProcedureHeaderStatement::e_fortran_result_type_spec_unknown ||
-           procedure->get_type_syntax() != nullptr ||
-           procedure->get_type_syntax_is_available() ||
-           procedure->get_fortran_source_derived_type_symbol() != nullptr)) {
-        throw std::runtime_error(
-            "AST JSON Fortran procedure without an explicit result surface "
-            "owns source result type state");
-      }
-      if (has_explicit_result_surface &&
-          (!procedure->get_type_syntax_is_available() ||
-           !SageInterface::fortranSourceFunctionResultMatchesSemanticResult(
-               procedure->get_type_syntax(), procedure->get_type()))) {
-        throw std::runtime_error(
-            "AST JSON Fortran procedure has a contradictory explicit "
-            "source/semantic result type contract");
-      }
-      if (has_explicit_result_surface) {
-        SgType *source_result = procedure->get_type_syntax()->get_return_type();
-        while (source_result != nullptr) {
-          if (SgModifierType *modifier = isSgModifierType(source_result)) {
-            source_result = modifier->get_base_type();
-          } else if (SgPointerType *pointer = isSgPointerType(source_result)) {
-            source_result = pointer->get_base_type();
-          } else if (SgArrayType *array = isSgArrayType(source_result)) {
-            source_result = array->get_base_type();
-          } else {
-            break;
-          }
-        }
-        const bool valid_result_spec =
-            isSgClassType(source_result) != nullptr
-                ? (result_type_spec == SgProcedureHeaderStatement::
-                                           e_fortran_result_type_spec_type ||
-                   result_type_spec == SgProcedureHeaderStatement::
-                                           e_fortran_result_type_spec_class)
-            : isSgTypeFortranAssumed(source_result) != nullptr
-                ? result_type_spec == SgProcedureHeaderStatement::
-                                          e_fortran_result_type_spec_type_star
-            : isSgTypeFortranUnlimitedPolymorphic(source_result) != nullptr
-                ? result_type_spec == SgProcedureHeaderStatement::
-                                          e_fortran_result_type_spec_class_star
-                : result_type_spec == SgProcedureHeaderStatement::
-                                          e_fortran_result_type_spec_intrinsic;
-        if (!valid_result_spec) {
-          throw std::runtime_error(
-              "AST JSON Fortran procedure has a contradictory result "
-              "source type-spec identity");
-        }
-        if (!exactFortranSourceDerivedTypeBinding(
-                procedure->get_fortran_source_derived_type_symbol(),
-                isSgClassType(source_result))) {
-          throw std::runtime_error(
-              "AST JSON Fortran procedure has a contradictory exact source "
-              "derived-type binding");
-        }
-      }
-    }
-    SgVariableDeclaration *declaration =
-        isSgVariableDeclaration(nodeById(nodes, record.id));
-    if (declaration == nullptr) {
-      continue;
-    }
-    switch (declaration->get_fortran_declaration_origin()) {
-    case SgVariableDeclaration::e_fortran_source_declaration:
-      if (declaration->get_variables().empty()) {
-        throw std::runtime_error(
-            "AST JSON Fortran source declaration has no entities");
-      }
-      for (SgInitializedName *name : declaration->get_variables()) {
-        if (!validFortranTypeContract(name)) {
-          SgType *source =
-              name != nullptr ? name->get_fortran_source_type() : nullptr;
-          SgType *semantic = name != nullptr ? name->get_type() : nullptr;
-          const FortranTypeContractSurface source_surface =
-              fortranTypeContractSurface(source);
-          const FortranTypeContractSurface semantic_surface =
-              fortranTypeContractSurface(semantic);
-          fprintf(
-              stderr,
-              "REX_AST_JSON_INVARIANT[fortran-type-contract]: name=%p/'%s' "
-              "source=%p/%s semantic=%p/%s source-base=%p/%s "
-              "semantic-base=%p/%s source-rank=%zu semantic-rank=%zu "
-              "source-pointer=%d semantic-pointer=%d source-syntax=%d "
-              "type-spec=%d source-matches-semantic=%d\n",
-              static_cast<void *>(name),
-              name != nullptr ? name->get_name().str() : "<null>",
-              static_cast<void *>(source),
-              source != nullptr ? source->class_name().c_str() : "<null>",
-              static_cast<void *>(semantic),
-              semantic != nullptr ? semantic->class_name().c_str() : "<null>",
-              static_cast<void *>(source_surface.base),
-              source_surface.base != nullptr
-                  ? source_surface.base->class_name().c_str()
-                  : "<null>",
-              static_cast<void *>(semantic_surface.base),
-              semantic_surface.base != nullptr
-                  ? semantic_surface.base->class_name().c_str()
-                  : "<null>",
-              source_surface.ordinary_rank, semantic_surface.ordinary_rank,
-              source_surface.pointer ? 1 : 0, semantic_surface.pointer ? 1 : 0,
-              source != nullptr && source->get_fortran_source_syntax() ? 1 : 0,
-              name != nullptr ? static_cast<int>(name->get_fortran_type_spec())
-                              : -1,
-              source_surface.base != nullptr &&
-                      semantic_surface.base != nullptr &&
-                      SageInterface::fortranSourceTypeMatchesSemanticType(
-                          source_surface.base, semantic_surface.base)
-                  ? 1
-                  : 0);
-          throw std::runtime_error(
-              "AST JSON Fortran source declaration has a missing or "
-              "contradictory semantic/source type pair: " +
-              (name != nullptr ? name->get_name().getString()
-                               : std::string("<null>")));
-        }
-      }
-      break;
-    case SgVariableDeclaration::e_fortran_semantic_only_declaration:
-      for (SgInitializedName *name : declaration->get_variables()) {
-        if (name == nullptr || name->get_type() == nullptr ||
-            name->get_fortran_source_type() != nullptr ||
-            name->get_fortran_source_derived_type_symbol() != nullptr ||
-            name->get_cray_pointer_pointee() != nullptr ||
-            name->get_fortran_cray_pointer_pointee_shape() != nullptr ||
-            name->get_fortran_separate_shape_declaration() != nullptr ||
-            !validFortranSeparatePointerOwnership(name) ||
-            name->get_shapeDeferred()) {
-          throw std::runtime_error(
-              "AST JSON semantic-only Fortran declaration has malformed type "
-              "ownership");
-        }
-      }
-      break;
-    case SgVariableDeclaration::e_fortran_pending_source_declaration:
-      throw std::runtime_error(
-          "AST JSON pending Fortran source declaration escaped the frontend");
-    default:
-      throw std::runtime_error(
-          "AST JSON Fortran declaration has an invalid typed origin");
     }
   }
 }
@@ -15542,7 +13329,7 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
         ctor_initializer_list_owners.count(record.id) != 0 ||
         requiresDelayedRebuild(record) || record.kind == "SgRequiresExpr" ||
         record.kind == "SgVariableDefinition" ||
-        record.kind == "SgEnumDeclaration" || record.kind == "SgUseStatement" ||
+        record.kind == "SgEnumDeclaration" ||
         record.kind == "SgPragmaDeclaration" ||
         record.kind == "SgTemplateInstantiationDecl" ||
         isFunctionDeclarationRecordKind(record.kind) ||
@@ -15688,22 +13475,6 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
           "dependencies:"));
   }
   for (const NodeRecord &record : ast.nodes) {
-    if (record.kind != "SgUseStatement")
-      continue;
-    const uint64_t module_id = singleEdgeTarget(record, "module");
-    const JsonValue &external_module = record.properties.at("external_module");
-    const bool external_present = external_module.requiredBool("present");
-    if (module_id != 0 && external_present)
-      throw std::runtime_error(
-          "AST JSON USE statement has two module identities");
-    SgModuleStatement *module =
-        module_id != 0 ? nodeByIdAs<SgModuleStatement>(nodes, module_id)
-                       : externalModuleFromJson(external_module);
-    SgNode *node = createUseStatementFromRecord(record, project, module);
-    requireRestoredKind(node, record);
-    nodes.emplace(record.id, node);
-  }
-  for (const NodeRecord &record : ast.nodes) {
     if (record.kind != "SgUsingDirectiveStatement")
       continue;
     auto *declaration = nodeByIdAs<SgNamespaceDeclarationStatement>(
@@ -15744,7 +13515,6 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
   restoreAvailableConstructionScopes(ast, nodes);
   restoreAvailableAuxiliaryDeclarationOwnership(ast, nodes);
   validateDeclarationSpecializationFamilies(nodes);
-  publishAnonymousFortranProgramUnitSymbolKeys(ast, nodes);
   validateNamespaceCanonicalDefinitionChains(ast, nodes);
   constructClassDefinitions(ast, nodes, project,
                             restored_declaration_identities, true);
@@ -16045,7 +13815,6 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
           reference, "AST JSON deserialization");
     }
   }
-  validateFortranTypeContracts(ast, nodes);
   validateRestoredCombinedClauseSourceOrders(ast, nodes);
   for (const NodeRecord &record : ast.nodes) {
     SgNode *node = nodeById(nodes, record.id);
@@ -16105,9 +13874,6 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
   }
   restoreFileIdMapFromMetadata(ast.metadata);
   restoreOpenMPProducerSemanticRecords(ast, nodes);
-  for (const NodeRecord &record : ast.nodes)
-    if (auto *source = isSgSourceFile(nodeById(nodes, record.id)))
-      Rose::FortranSource::validate(source);
   source_types.preparePublish();
   records.preparePublish();
   source_types.publish();

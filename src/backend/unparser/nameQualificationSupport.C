@@ -645,12 +645,6 @@ bool is_class_like_scope_for_name_qualification(SgScopeStatement *scope) {
          isSgTemplateInstantiationDefn(scope) != NULL;
 }
 
-bool is_fortran_source_file(const SgSourceFile *source) {
-  return source != nullptr &&
-         (source->get_Fortran_only() || source->get_F77_only() ||
-          source->get_F90_only() || source->get_CoArrayFortran_only());
-}
-
 struct ExactDeclarationUseSite {
   SgScopeStatement *scope = nullptr;
   SgStatement *statement = nullptr;
@@ -1163,12 +1157,9 @@ bool scope_owns_lexical_statements_through_typed_edges(
     const SgScopeStatement *scope) {
   ASSERT_not_null(scope);
   switch (scope->variantT()) {
-  case V_SgAssociateStatement:
   case V_SgCatchOptionStmt:
   case V_SgDoWhileStmt:
-  case V_SgForAllStatement:
   case V_SgForStatement:
-  case V_SgFortranDo:
   case V_SgFunctionDefinition:
   case V_SgTemplateFunctionDefinition:
   case V_SgIfStmt:
@@ -3119,116 +3110,6 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
     return {ownerSite.scope, owner, false};
   }
 
-  if (SgStatementFunctionStatement *statementFunction =
-          isSgStatementFunctionStatement(declaration->get_parent())) {
-    SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration);
-    SgScopeStatement *structuralScope =
-        isSgScopeStatement(statementFunction->get_parent());
-    Sg_File_Info *declarationInfo = declaration->get_file_info();
-    Sg_File_Info *statementInfo = statementFunction->get_file_info();
-    if (function == nullptr || structuralScope == nullptr ||
-        statementFunction->get_function() != function ||
-        statementFunction->get_expression() == nullptr ||
-        statementFunction->get_expression()->get_parent() !=
-            statementFunction ||
-        declaration->get_scope() == nullptr ||
-        !scopes_are_equivalent_for_name_qualification(declaration->get_scope(),
-                                                      structuralScope) ||
-        !structuralScope->statementExistsInScope(statementFunction) ||
-        count_direct_declaration_occurrences(structuralScope,
-                                             statementFunction) != 1 ||
-        declarationInfo == nullptr || statementInfo == nullptr ||
-        !declarationInfo->isOutputInCodeGeneration() ||
-        !statementInfo->isOutputInCodeGeneration()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[declaration-owner]: declaration=%p/%s "
-              "has malformed statement-function source ownership\n",
-              static_cast<void *>(declaration),
-              declaration->class_name().c_str());
-      ROSE_ABORT();
-    }
-    return {declaration->get_scope(), statementFunction, true};
-  }
-
-  if (SgInterfaceBody *interfaceBody =
-          isSgInterfaceBody(declaration->get_parent())) {
-    SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration);
-    SgInterfaceStatement *interfaceStatement =
-        isSgInterfaceStatement(interfaceBody->get_parent());
-    SgScopeStatement *structuralScope =
-        interfaceStatement != nullptr
-            ? isSgScopeStatement(interfaceStatement->get_parent())
-            : nullptr;
-    Sg_File_Info *declarationInfo = declaration->get_file_info();
-    Sg_File_Info *bodyInfo = interfaceBody->get_file_info();
-    Sg_File_Info *statementInfo = interfaceStatement != nullptr
-                                      ? interfaceStatement->get_file_info()
-                                      : nullptr;
-    SgSourceFile *sourceFile =
-        interfaceStatement != nullptr
-            ? SageInterface::getEnclosingSourceFile(interfaceStatement)
-            : nullptr;
-    auto exactFrontendInput = [&](Sg_File_Info *info) {
-      if (info == nullptr || sourceFile == nullptr ||
-          info->isOutputInCodeGeneration() || info->isCompilerGenerated()) {
-        return false;
-      }
-      const std::string path = info->get_physical_filename();
-      if (path.empty()) {
-        return false;
-      }
-      return frontendInputOwnership(sourceFile, path).isExact();
-    };
-    const bool exactOutputSurface =
-        declarationInfo != nullptr && bodyInfo != nullptr &&
-        statementInfo != nullptr &&
-        declarationInfo->isOutputInCodeGeneration() &&
-        bodyInfo->isOutputInCodeGeneration() &&
-        statementInfo->isOutputInCodeGeneration();
-    const bool exactFrontendInputSurface =
-        exactFrontendInput(declarationInfo) && exactFrontendInput(bodyInfo) &&
-        exactFrontendInput(statementInfo) &&
-        declarationInfo->get_physical_filename() ==
-            bodyInfo->get_physical_filename() &&
-        bodyInfo->get_physical_filename() ==
-            statementInfo->get_physical_filename();
-    if (function == nullptr || interfaceStatement == nullptr ||
-        structuralScope == nullptr ||
-        interfaceBody->get_functionDeclaration() != function ||
-        std::count(interfaceStatement->get_interface_body_list().begin(),
-                   interfaceStatement->get_interface_body_list().end(),
-                   interfaceBody) != 1 ||
-        declaration->get_scope() == nullptr ||
-        !scopes_are_equivalent_for_name_qualification(declaration->get_scope(),
-                                                      structuralScope) ||
-        !structuralScope->statementExistsInScope(interfaceStatement) ||
-        count_direct_declaration_occurrences(structuralScope,
-                                             interfaceStatement) != 1 ||
-        declarationInfo == nullptr || bodyInfo == nullptr ||
-        statementInfo == nullptr ||
-        (!exactOutputSurface && !exactFrontendInputSurface)) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[declaration-owner]: declaration=%p/%s "
-              "has malformed INTERFACE-body source ownership\n",
-              static_cast<void *>(declaration),
-              declaration->class_name().c_str());
-      ROSE_ABORT();
-    }
-    ExactDeclarationUseSite interfaceSite = require_exact_declaration_use_site(
-        interfaceStatement, typeEmissionContext);
-    if (auto *procedure = isSgProcedureHeaderStatement(declaration);
-        procedure != nullptr &&
-        procedure->get_fortran_procedure_source_form() ==
-            SgProcedureHeaderStatement::
-                e_fortran_procedure_source_form_compiler_module_header) {
-      ROSE_ASSERT(is_fortran_source_file(sourceFile) &&
-                  sourceFile->get_skip_unparse());
-      return {declaration->get_scope(), interfaceStatement, false};
-    }
-    return {declaration->get_scope(), interfaceStatement,
-            interfaceSite.emitted};
-  }
-
   if (SgDeclarationGroupStatement *group =
           isSgDeclarationGroupStatement(declaration->get_parent())) {
     group->validate();
@@ -3823,418 +3704,6 @@ bool is_c_source_file(const SgSourceFile *source) {
           source->get_OpenCL_only());
 }
 
-// A Fortran procedure header spells only each dummy argument's name.  The
-// SgInitializedName::type edge is nevertheless required to publish the exact
-// semantic function signature and to support references to the dummy from the
-// procedure body.  It is not a type-use source surface and therefore must not
-// participate in name qualification.  Recognize only the complete typed AST
-// contract produced for that role; a partially populated or misplaced
-// parameter remains a hard frontend error.
-bool require_nonemitting_fortran_parameter_type_use(
-    SgInitializedName *parameter, SgType *type, SgScopeStatement *currentScope,
-    SgStatement *currentStatement) {
-  ASSERT_not_null(parameter);
-  ASSERT_not_null(type);
-  ASSERT_not_null(currentScope);
-  ASSERT_not_null(currentStatement);
-
-  SgFunctionParameterList *parameters =
-      isSgFunctionParameterList(parameter->get_parent());
-  if (parameters == nullptr) {
-    return false;
-  }
-
-  SgProcedureHeaderStatement *procedure =
-      isSgProcedureHeaderStatement(parameters->get_parent());
-  if (procedure == nullptr) {
-    return false;
-  }
-
-  const auto sourceForm = procedure->get_fortran_procedure_source_form();
-  bool knownSourceForm = false;
-  switch (sourceForm) {
-  case SgProcedureHeaderStatement::
-      e_fortran_procedure_source_form_semantic_only:
-  case SgProcedureHeaderStatement::e_fortran_procedure_source_form_header:
-  case SgProcedureHeaderStatement::
-      e_fortran_procedure_source_form_compiler_module_header:
-  case SgProcedureHeaderStatement::
-      e_fortran_procedure_source_form_type_declaration:
-  case SgProcedureHeaderStatement::
-      e_fortran_procedure_source_form_type_external:
-    knownSourceForm = true;
-    break;
-  case SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown:
-    break;
-  }
-
-  SgSourceFile *source = SageInterface::getEnclosingSourceFile(procedure);
-  SgFunctionDefinition *definition = procedure->get_definition();
-  SgBasicBlock *body = definition != nullptr ? definition->get_body() : nullptr;
-  SgScopeStatement *parameterScope = parameter->get_scope();
-  SgScopeStatement *listScope = SageInterface::getScope(parameters);
-  const bool exactQualificationContext =
-      currentStatement == parameters &&
-      (currentScope == procedure->get_scope() ||
-       currentScope == parameterScope || currentScope == listScope ||
-       currentScope == definition || currentScope == body);
-  const bool exactParameterList =
-      parameters->get_parent() == procedure &&
-      (procedure->get_parameterList() == parameters ||
-       procedure->get_parameterList_syntax() == parameters) &&
-      std::count(parameters->get_args().begin(), parameters->get_args().end(),
-                 parameter) == 1 &&
-      std::count(procedure->get_args().begin(), procedure->get_args().end(),
-                 parameter) == 1;
-  const bool exactSemanticSurface =
-      parameter->get_type() == type && parameter->get_declptr() == procedure &&
-      parameter->get_initializer() == nullptr &&
-      parameter->get_fortran_source_type() == nullptr &&
-      parameter->get_fortran_source_derived_type_symbol() == nullptr &&
-      parameter->get_fortran_type_spec() ==
-          SgInitializedName::e_fortran_type_spec_default &&
-      parameter->get_fortran_procedure_interface() == nullptr &&
-      parameter->get_fortran_separate_shape_declaration() == nullptr &&
-      parameter->get_fortran_separate_pointer_declaration() == nullptr &&
-      parameter->get_cray_pointer_pointee() == nullptr &&
-      parameter->get_fortran_cray_pointer_pointee_shape() == nullptr &&
-      !parameter->get_shapeDeferred();
-
-  if (!knownSourceForm || !is_fortran_source_file(source) ||
-      is_c_family_source_file(source) || !exactQualificationContext ||
-      !exactParameterList || !exactSemanticSurface) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[fortran-parameter-semantic-type]: "
-            "parameter=%p('%s') type=%p list=%p procedure=%p/%s source-form=%d "
-            "current-scope=%p parameter-scope=%p list-scope=%p "
-            "current-statement=%p definition=%p body=%p known-source-form=%d "
-            "fortran-source=%d c-family-source=%d context=%d list-contract=%d "
-            "semantic-surface=%d\n",
-            static_cast<void *>(parameter), parameter->get_name().str(),
-            static_cast<void *>(type), static_cast<void *>(parameters),
-            static_cast<void *>(procedure), procedure->get_name().str(),
-            static_cast<int>(sourceForm), static_cast<void *>(currentScope),
-            static_cast<void *>(parameterScope), static_cast<void *>(listScope),
-            static_cast<void *>(currentStatement),
-            static_cast<void *>(definition), static_cast<void *>(body),
-            knownSourceForm ? 1 : 0, is_fortran_source_file(source) ? 1 : 0,
-            is_c_family_source_file(source) ? 1 : 0,
-            exactQualificationContext ? 1 : 0, exactParameterList ? 1 : 0,
-            exactSemanticSurface ? 1 : 0);
-    ROSE_ABORT();
-  }
-
-  return true;
-}
-
-// Fortran procedures can be semantically visible throughout a scope without a
-// preceding lexical header (for example, an implicit external or an internal
-// procedure referenced before CONTAINS).  Those canonical declarations live in
-// the typed auxiliary owner and therefore must not be inserted into the
-// source-order referencedNameSet.  Validate the exact semantic visibility and
-// the absence of a C++-style qualifier at the reference itself.
-void require_exact_semantic_fortran_function_reference(
-    SgFunctionRefExp *reference, SgFunctionDeclaration *declaration,
-    const ExactDeclarationUseSite &declarationSite,
-    SgScopeStatement *currentScope, SgStatement *currentStatement,
-    int qualificationDepth) {
-  ASSERT_not_null(reference);
-  ASSERT_not_null(declaration);
-  ASSERT_not_null(currentScope);
-  ASSERT_not_null(currentStatement);
-
-  SgProcedureHeaderStatement *procedure =
-      isSgProcedureHeaderStatement(declaration);
-  SgAuxiliaryDeclarationList *container =
-      isSgAuxiliaryDeclarationList(declaration->get_parent());
-  SgFunctionDeclaration *canonical =
-      isSgFunctionDeclaration(declaration->get_firstNondefiningDeclaration());
-  SgFunctionSymbol *symbol = reference->get_symbol();
-  SgFunctionSymbol *visible =
-      symbol != nullptr && declaration->get_type() != nullptr
-          ? SageInterface::lookupFunctionSymbolInParentScopes(
-                symbol->get_name(), declaration->get_type(), currentScope)
-          : nullptr;
-  SgFunctionSymbol *visibleByName =
-      symbol != nullptr ? SageInterface::lookupFunctionSymbolInParentScopes(
-                              symbol->get_name(), currentScope)
-                        : nullptr;
-  SgFunctionSymbol *sourceVisible =
-      reference->get_fortran_source_visible_symbol();
-  SgFunctionDeclaration *sourceVisibleDeclaration =
-      sourceVisible != nullptr ? sourceVisible->get_declaration() : nullptr;
-  SgScopeStatement *sourceVisibleScope =
-      sourceVisible != nullptr ? sourceVisible->get_scope() : nullptr;
-  SgSymbolTable *sourceVisibleTable =
-      sourceVisibleScope != nullptr ? sourceVisibleScope->get_symbol_table()
-                                    : nullptr;
-  SgScopeStatement *declarationScope = declaration->get_scope();
-  SgFunctionSymbol *publishedInDeclarationScope =
-      symbol != nullptr && declarationScope != nullptr &&
-              declaration->get_type() != nullptr
-          ? declarationScope->lookup_function_symbol(symbol->get_name(),
-                                                     declaration->get_type())
-          : nullptr;
-  SgSymbolTable *declarationTable = declarationScope != nullptr
-                                        ? declarationScope->get_symbol_table()
-                                        : nullptr;
-  Sg_File_Info *declarationInfo = declaration->get_file_info();
-  Sg_File_Info *statementInfo = currentStatement->get_file_info();
-  SgSourceFile *source =
-      SageInterface::getEnclosingSourceFile(currentStatement);
-  SgSourceFile *declarationSource =
-      SageInterface::getEnclosingSourceFile(declaration);
-  const std::string declarationPhysicalPath =
-      declarationInfo != nullptr ? declarationInfo->get_physical_filename()
-                                 : std::string{};
-  const FrontendInputOwnership declarationInputOwnership =
-      frontendInputOwnership(declarationSource, declarationPhysicalPath);
-  const FrontendInputOwnership currentDeclarationInputOwnership =
-      frontendInputOwnership(source, declarationPhysicalPath);
-  const std::string statementPhysicalPath =
-      statementInfo != nullptr ? statementInfo->get_physical_filename()
-                               : std::string{};
-  const FrontendInputOwnership currentStatementInputOwnership =
-      frontendInputOwnership(source, statementPhysicalPath);
-
-  const bool exactSemanticAuxiliaryRole =
-      procedure != nullptr && container != nullptr &&
-      procedure->get_fortran_procedure_source_form() ==
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_semantic_only &&
-      declarationInfo != nullptr && declarationInfo->isCompilerGenerated() &&
-      declarationInfo->isOutputInCodeGeneration();
-  const auto sourceForm =
-      procedure != nullptr
-          ? procedure->get_fortran_procedure_source_form()
-          : SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown;
-  const bool exactDirectFrontendInputRole =
-      procedure != nullptr && container == nullptr &&
-      declaration->get_parent() == declarationScope &&
-      sourceForm !=
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown &&
-      sourceForm != SgProcedureHeaderStatement::
-                        e_fortran_procedure_source_form_semantic_only &&
-      declarationInfo != nullptr && !declarationInfo->isCompilerGenerated() &&
-      !declarationInfo->isOutputInCodeGeneration();
-  SgInterfaceBody *interfaceBody = isSgInterfaceBody(declaration->get_parent());
-  SgInterfaceStatement *interfaceStatement =
-      interfaceBody != nullptr
-          ? isSgInterfaceStatement(interfaceBody->get_parent())
-          : nullptr;
-  const bool exactInterfaceFrontendInputRole =
-      procedure != nullptr && container == nullptr &&
-      interfaceStatement != nullptr &&
-      interfaceBody->get_functionDeclaration() == procedure &&
-      declarationSite.statement == interfaceStatement &&
-      sourceForm !=
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown &&
-      sourceForm != SgProcedureHeaderStatement::
-                        e_fortran_procedure_source_form_semantic_only &&
-      declarationInfo != nullptr && !declarationInfo->isCompilerGenerated() &&
-      !declarationInfo->isOutputInCodeGeneration() &&
-      declarationInputOwnership.isExact() &&
-      is_fortran_source_file(declarationSource) &&
-      !is_c_family_source_file(declarationSource);
-  const bool exactCompilerModuleDirectOwner =
-      declaration->get_parent() == declarationScope &&
-      declarationSite.statement == declaration;
-  const bool exactCompilerModuleInterfaceOwner =
-      interfaceStatement != nullptr &&
-      interfaceBody->get_functionDeclaration() == procedure &&
-      declarationSite.statement == interfaceStatement;
-  const bool exactCompilerModuleInputRole =
-      procedure != nullptr && container == nullptr &&
-      sourceForm ==
-          SgProcedureHeaderStatement::
-              e_fortran_procedure_source_form_compiler_module_header &&
-      (exactCompilerModuleDirectOwner || exactCompilerModuleInterfaceOwner) &&
-      declarationInfo != nullptr && !declarationInfo->isCompilerGenerated() &&
-      declarationSource != nullptr && declarationSource->get_skip_unparse() &&
-      currentDeclarationInputOwnership.isExact() &&
-      currentDeclarationInputOwnership.externals == 1 &&
-      is_fortran_source_file(source) && !is_c_family_source_file(source) &&
-      is_fortran_source_file(declarationSource) &&
-      !is_c_family_source_file(declarationSource);
-  // A USE-associated procedure can retain an exact interface from a compiler
-  // module that is not itself part of the reconstructed source tree.  Its
-  // declaration is semantic-only through auxiliary ownership, while its
-  // non-generated position and source-form metadata continue to identify the
-  // external input that published the interface.
-  const bool exactExternalInputAuxiliaryRole =
-      procedure != nullptr && container != nullptr &&
-      sourceForm !=
-          SgProcedureHeaderStatement::e_fortran_procedure_source_form_unknown &&
-      sourceForm != SgProcedureHeaderStatement::
-                        e_fortran_procedure_source_form_semantic_only &&
-      declarationInfo != nullptr && !declarationInfo->isCompilerGenerated() &&
-      declarationInfo->isOutputInCodeGeneration() &&
-      !declarationPhysicalPath.empty() && declarationSource == nullptr &&
-      currentDeclarationInputOwnership.isExact() &&
-      currentDeclarationInputOwnership.externals == 1;
-  const bool exactFrontendInputRole =
-      exactDirectFrontendInputRole || exactInterfaceFrontendInputRole ||
-      exactCompilerModuleInputRole || exactExternalInputAuxiliaryRole;
-  const bool exactDeclarationUseSite =
-      declarationSite.statement == declaration ||
-      ((exactInterfaceFrontendInputRole || exactCompilerModuleInterfaceOwner) &&
-       declarationSite.statement == interfaceStatement);
-  const bool exactCanonicalDeclaration = canonical == declaration;
-  const bool exactDeclarationScope =
-      declarationSite.scope != nullptr &&
-      declarationSite.scope == declaration->get_scope();
-  const bool exactSymbolDeclaration =
-      symbol != nullptr && symbol->get_declaration() == canonical;
-  const auto sourceVisibleBindingKind =
-      reference->get_fortran_source_visible_binding_kind();
-  const bool sourceVisibleScopeOwnsUse =
-      sourceVisibleScope != nullptr &&
-      (sourceVisibleScope == currentScope ||
-       SageInterface::isAncestor(sourceVisibleScope, currentStatement));
-  const bool exactIntrinsicSourceShadow =
-      sourceVisibleBindingKind ==
-          SgFunctionRefExp::e_fortran_source_visible_binding_intrinsic_shadow &&
-      visible != sourceVisible && sourceVisibleScopeOwnsUse;
-  const bool exactTypedSourceBinding =
-      sourceVisibleBindingKind ==
-          SgFunctionRefExp::e_fortran_source_visible_binding_exact_typed &&
-      visible == sourceVisible;
-  const bool useRenameBinding =
-      sourceVisibleBindingKind ==
-      SgFunctionRefExp::e_fortran_source_visible_binding_use_rename;
-  const bool genericSourceBinding =
-      sourceVisibleBindingKind ==
-      SgFunctionRefExp::e_fortran_source_visible_binding_generic_overload;
-  SgRenameSymbol *renamedSourceVisible =
-      useRenameBinding || genericSourceBinding ? isSgRenameSymbol(sourceVisible)
-                                               : nullptr;
-  const bool exactUseRenameSourceBinding =
-      useRenameBinding && renamedSourceVisible != nullptr &&
-      renamedSourceVisible->get_original_symbol() == symbol &&
-      sourceVisibleScopeOwnsUse;
-  const bool exactGenericSourceBinding =
-      genericSourceBinding && renamedSourceVisible != nullptr &&
-      renamedSourceVisible->get_original_symbol() == symbol &&
-      sourceVisibleScopeOwnsUse;
-  const bool exactSemanticPublicationSourceBinding =
-      sourceVisibleBindingKind ==
-          SgFunctionRefExp::
-              e_fortran_source_visible_binding_semantic_publication &&
-      sourceVisible == symbol && exactSemanticAuxiliaryRole;
-  const bool exactSourceVisibleSymbol =
-      symbol != nullptr && sourceVisible != nullptr &&
-      sourceVisibleDeclaration != nullptr &&
-      (sourceVisible->get_name() == symbol->get_name() ||
-       exactUseRenameSourceBinding || exactGenericSourceBinding) &&
-      sourceVisible->get_parent() == sourceVisibleTable &&
-      sourceVisibleTable != nullptr &&
-      sourceVisibleTable->exists(sourceVisible) &&
-      (exactTypedSourceBinding || exactIntrinsicSourceShadow ||
-       exactUseRenameSourceBinding || exactGenericSourceBinding ||
-       exactSemanticPublicationSourceBinding);
-  const bool exactStatementOutput =
-      statementInfo != nullptr && statementInfo->isOutputInCodeGeneration();
-  const bool exactStatementFrontendInputRole =
-      statementInfo != nullptr &&
-      statementInfo->get_parent() == currentStatement &&
-      statementInfo->get_line() > 0 && statementInfo->get_col() > 0 &&
-      statementInfo->get_file_id() >= 0 &&
-      statementInfo->get_physical_file_id() >= 0 &&
-      !statementPhysicalPath.empty() && !statementInfo->isCompilerGenerated() &&
-      !statementInfo->isFrontendSpecific() &&
-      !statementInfo->isTransformation() &&
-      !statementInfo->isSourcePositionUnavailableInFrontend() &&
-      !statementInfo->isOutputInCodeGeneration() &&
-      currentStatementInputOwnership.isExact();
-  const bool exactStatementSurface =
-      exactStatementOutput || exactStatementFrontendInputRole;
-  const bool exactFortranSource =
-      is_fortran_source_file(source) && !is_c_family_source_file(source);
-
-  if (declarationSite.emitted || procedure == nullptr ||
-      (!exactSemanticAuxiliaryRole && !exactFrontendInputRole) ||
-      !exactCanonicalDeclaration || !exactDeclarationScope ||
-      !exactDeclarationUseSite || !exactSymbolDeclaration ||
-      !exactSourceVisibleSymbol || qualificationDepth != 0 ||
-      !exactStatementSurface || !exactFortranSource) {
-    fprintf(
-        stderr,
-        "REX_UNPARSE_INVARIANT[semantic-fortran-function-reference]: "
-        "reference=%p declaration=%p/%s auxiliary=%p canonical=%p "
-        "symbol=%p symbol-parent=%p visible=%p visible-by-name=%p "
-        "published-in-declaration-scope=%p scope=%p "
-        "declaration-scope=%p/%s declaration-scope-parent=%p "
-        "declaration-scope-next=%p declaration-table=%p "
-        "statement=%p/%s statement-parent=%p/%s qualification-depth=%d "
-        "source-form=%d declaration-info=%p compiler-generated=%d "
-        "output=%d declaration-path='%s' declaration-source=%p "
-        "frontend-input-owners=%zu current-external-owners=%zu "
-        "declaration-site=%p/%p emitted=%d "
-        "semantic-auxiliary-role=%d frontend-input-role=%d "
-        "canonical-declaration=%d declaration-scope=%d use-site=%d "
-        "symbol-declaration=%p/%d source-visible=%p source-visible-decl=%p "
-        "source-visible-scope=%p source-visible-kind=%d "
-        "source-visible-scope-owns-use=%d "
-        "source-visible-symbol=%d "
-        "statement-output=%d "
-        "statement-frontend-input=%d statement-path='%s' "
-        "statement-input-owners=%zu fortran-source=%d\n",
-        static_cast<void *>(reference), static_cast<void *>(declaration),
-        declaration->get_name().str(), static_cast<void *>(container),
-        static_cast<void *>(canonical), static_cast<void *>(symbol),
-        static_cast<void *>(symbol != nullptr ? symbol->get_parent() : nullptr),
-        static_cast<void *>(visible), static_cast<void *>(visibleByName),
-        static_cast<void *>(publishedInDeclarationScope),
-        static_cast<void *>(currentScope),
-        static_cast<void *>(declarationScope),
-        declarationScope != nullptr ? declarationScope->class_name().c_str()
-                                    : "<null>",
-        static_cast<void *>(declarationScope != nullptr
-                                ? declarationScope->get_parent()
-                                : nullptr),
-        static_cast<void *>(declarationScope != nullptr &&
-                                    declarationScope->get_parent() != nullptr &&
-                                    isSgGlobal(declarationScope) == nullptr
-                                ? declarationScope->get_scope()
-                                : nullptr),
-        static_cast<void *>(declarationTable),
-        static_cast<void *>(currentStatement),
-        currentStatement->class_name().c_str(),
-        static_cast<void *>(currentStatement->get_parent()),
-        currentStatement->get_parent() != nullptr
-            ? currentStatement->get_parent()->class_name().c_str()
-            : "<null>",
-        qualificationDepth, static_cast<int>(sourceForm),
-        static_cast<void *>(declarationInfo),
-        declarationInfo != nullptr && declarationInfo->isCompilerGenerated()
-            ? 1
-            : 0,
-        declarationInfo != nullptr &&
-                declarationInfo->isOutputInCodeGeneration()
-            ? 1
-            : 0,
-        declarationPhysicalPath.c_str(), static_cast<void *>(declarationSource),
-        declarationInputOwnership.total(),
-        currentDeclarationInputOwnership.externals,
-        static_cast<void *>(declarationSite.statement),
-        static_cast<void *>(declarationSite.scope),
-        declarationSite.emitted ? 1 : 0, exactSemanticAuxiliaryRole ? 1 : 0,
-        exactFrontendInputRole ? 1 : 0, exactCanonicalDeclaration ? 1 : 0,
-        exactDeclarationScope ? 1 : 0, exactDeclarationUseSite ? 1 : 0,
-        static_cast<void *>(symbol != nullptr ? symbol->get_declaration()
-                                              : nullptr),
-        exactSymbolDeclaration ? 1 : 0, static_cast<void *>(sourceVisible),
-        static_cast<void *>(sourceVisibleDeclaration),
-        static_cast<void *>(sourceVisibleScope),
-        static_cast<int>(sourceVisibleBindingKind),
-        sourceVisibleScopeOwnsUse ? 1 : 0, exactSourceVisibleSymbol ? 1 : 0,
-        exactStatementOutput ? 1 : 0, exactStatementFrontendInputRole ? 1 : 0,
-        statementPhysicalPath.c_str(), currentStatementInputOwnership.total(),
-        exactFortranSource ? 1 : 0);
-    ROSE_ABORT();
-  }
-}
-
 bool has_exact_semantic_location(SgLocatedNode *node) {
   if (node == nullptr) {
     return false;
@@ -4629,9 +4098,9 @@ bool validate_exact_c_implicit_function_binding(
       reference->get_explicit_name_qualification_length() == 0 &&
       !reference->get_explicit_global_qualification() &&
       reference->get_explicit_name_qualification_tokens().empty();
-  const bool exactLanguage =
-      is_c_source_file(source) && !is_fortran_source_file(source) &&
-      !source->get_Cxx_only() && !source->get_Cuda_only();
+  const bool exactLanguage = is_c_source_file(source) &&
+                             !source->get_Cxx_only() &&
+                             !source->get_Cuda_only();
 
   if (!exactOwner || !exactFamily || !exactSymbol || !exactReference ||
       !exactLanguage || qualificationDepth != 0 ||
@@ -4738,7 +4207,7 @@ void require_exact_semantic_c_family_external_function_reference(
       (qualificationDepth == 0 &&
        !function_symbol_belongs_to_visible_overload_set(symbol, visible)) ||
       statementInfo == nullptr || !statementInfo->isOutputInCodeGeneration() ||
-      !is_c_family_source_file(source) || is_fortran_source_file(source)) {
+      !is_c_family_source_file(source)) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[semantic-c-family-external-function-"
             "reference]: reference=%p declaration=%p/%s auxiliary=%p "
@@ -4758,7 +4227,7 @@ void require_exact_semantic_c_family_external_function_reference(
         "details]: emitted=%d auxiliary-parent=%d auxiliary-edge=%zu "
         "site-scope=%p site-statement=%p exact-chain=%d location=%d "
         "parameters=%d exact-symbol=%d visible-match=%d statement-info=%p "
-        "statement-output=%d c-family=%d fortran=%d\n",
+        "statement-output=%d c-family=%d\n",
         declarationSite.emitted ? 1 : 0,
         container != nullptr && container->get_parent() == semanticScope &&
                 semanticScope != nullptr &&
@@ -4780,8 +4249,7 @@ void require_exact_semantic_c_family_external_function_reference(
         statementInfo != nullptr && statementInfo->isOutputInCodeGeneration()
             ? 1
             : 0,
-        is_c_family_source_file(source) ? 1 : 0,
-        is_fortran_source_file(source) ? 1 : 0);
+        is_c_family_source_file(source) ? 1 : 0);
     for (Sg_File_Info *position :
          {declaration->get_file_info(), declaration->get_startOfConstruct(),
           declaration->get_endOfConstruct()}) {
@@ -5029,7 +4497,7 @@ require_exact_semantic_c_family_source_definition_reference(
       (qualificationDepth == 0 &&
        !function_symbol_belongs_to_visible_overload_set(symbol, visible)) ||
       statementInfo == nullptr || !statementInfo->isOutputInCodeGeneration() ||
-      !is_c_family_source_file(source) || is_fortran_source_file(source)) {
+      !is_c_family_source_file(source)) {
     fprintf(
         stderr,
         "REX_UNPARSE_INVARIANT[semantic-c-family-source-definition-"
@@ -5048,7 +4516,7 @@ require_exact_semantic_c_family_source_definition_reference(
         "declaration-site=%d/%d/%d "
         "defining-site=%d/%d scope-equivalent=%d semantic-location=%d "
         "symbol-contract=%d symbol-bits=%d/%d/%d/%d/%d/%d/%d/%d/%d/%d "
-        "statement-output=%d source-family=%d/%d\n",
+        "statement-output=%d source-family=%d\n",
         static_cast<void *>(reference), static_cast<void *>(declaration),
         declaration->get_name().str(), static_cast<void *>(container),
         static_cast<void *>(defining),
@@ -5113,8 +4581,7 @@ require_exact_semantic_c_family_source_definition_reference(
         statementInfo != nullptr && statementInfo->isOutputInCodeGeneration()
             ? 1
             : 0,
-        is_c_family_source_file(source) ? 1 : 0,
-        is_fortran_source_file(source) ? 1 : 0);
+        is_c_family_source_file(source) ? 1 : 0);
     for (Sg_File_Info *position :
          {body != nullptr ? body->get_file_info() : nullptr,
           body != nullptr ? body->get_startOfConstruct() : nullptr,
@@ -5162,9 +4629,7 @@ require_exact_semantic_c_family_source_definition_reference(
 }
 
 // C and C++ declarations imported from a system header are semantic inputs to
-// the current translation unit, not source surfaces to emit again.  They share
-// the typed auxiliary owner with Fortran's semantic-only procedures, so the
-// source language and declaration kind must be discriminated explicitly.
+// the current translation unit, not source surfaces to emit again.
 void require_exact_semantic_c_family_system_function_reference(
     SgExpression *reference, SgFunctionSymbol *referenceSymbol,
     SgFunctionDeclaration *declaration,
@@ -5214,16 +4679,15 @@ void require_exact_semantic_c_family_system_function_reference(
   const bool exactStatementInfo =
       statementInfo != nullptr && statementInfo->isOutputInCodeGeneration();
 
-  if (!exactDeclarationSite ||
-      isSgProcedureHeaderStatement(declaration) != nullptr ||
-      container == nullptr || canonical != declaration || symbol == nullptr ||
+  if (!exactDeclarationSite || container == nullptr ||
+      canonical != declaration || symbol == nullptr ||
       !exactSymbolDeclaration || symbolTable == nullptr ||
       !exactSymbolTableOwner || !exactSymbolScope || !symbolPublished ||
       qualificationDepth < 0 ||
       (qualificationDepth == 0 &&
        !function_symbol_belongs_to_visible_overload_set(symbol, visible)) ||
       !exactDeclarationInfo || !systemHeader || !exactStatementInfo ||
-      !is_c_family_source_file(source) || is_fortran_source_file(source)) {
+      !is_c_family_source_file(source)) {
     fprintf(
         stderr,
         "REX_UNPARSE_INVARIANT[semantic-c-family-system-function-"
@@ -5234,7 +4698,7 @@ void require_exact_semantic_c_family_system_function_reference(
         "exact-symbol-declaration=%d exact-symbol-table-owner=%d "
         "exact-symbol-scope=%d symbol-published=%d exact-declaration-site=%d "
         "exact-declaration-info=%d exact-statement-info=%d source=%p "
-        "c-family=%d fortran=%d\n",
+        "c-family=%d\n",
         static_cast<void *>(reference), static_cast<void *>(declaration),
         declaration->get_name().str(), static_cast<void *>(container),
         static_cast<void *>(canonical), static_cast<void *>(symbol),
@@ -5249,8 +4713,7 @@ void require_exact_semantic_c_family_system_function_reference(
         exactSymbolTableOwner ? 1 : 0, exactSymbolScope ? 1 : 0,
         symbolPublished ? 1 : 0, exactDeclarationSite ? 1 : 0,
         exactDeclarationInfo ? 1 : 0, exactStatementInfo ? 1 : 0,
-        static_cast<void *>(source), is_c_family_source_file(source) ? 1 : 0,
-        is_fortran_source_file(source) ? 1 : 0);
+        static_cast<void *>(source), is_c_family_source_file(source) ? 1 : 0);
     ROSE_ABORT();
   }
 }
@@ -6029,7 +5492,6 @@ void NameQualificationTraversal::requireSourcePublicationPrefix() {
     }
     if (isSgUsingDirectiveStatement(node) != nullptr ||
         isSgUsingDeclarationStatement(node) != nullptr ||
-        isSgUseStatement(node) != nullptr ||
         isSgScopeStatement(node) != nullptr)
       visibleAliasCausalNodes.insert(node);
     if (writtenUse && node == useSite)
@@ -6084,11 +5546,11 @@ void NameQualificationTraversal::setNodeSuccessors(
 
   // Semantic-only declaration subtrees are reachable through typed semantic
   // edges even though they own no source-emission surface.  Traversing those
-  // edges as syntax makes descendants such as template-argument casts and
-  // Fortran result variables request a qualification record with no possible
-  // statement key.  Source owners that intentionally reuse one of these nodes
-  // start an explicit nested traversal at that exact use site, so excluding
-  // only the default semantic edge preserves every emitted occurrence.
+  // edges as syntax makes descendants such as template-argument casts
+  // request a qualification record with no possible statement key.  Source
+  // owners that intentionally reuse one of these nodes start an explicit nested
+  // traversal at that exact use site, so excluding only the default semantic
+  // edge preserves every emitted occurrence.
   for (auto successor = successors.begin(); successor != successors.end();) {
     SgNode *candidate = *successor;
     // A nested traversal with an explicit statement is the typed source-use
@@ -6580,13 +6042,12 @@ NameQualificationTraversal::associatedDeclaration(SgScopeStatement *scope) {
   case V_SgRangeBasedForStatement:
 
     // Some scopes don't have an associated declaration (return NULL in these
-    // cases). Also missing some of the Fortran specific scopes.
+    // cases).
   case V_SgGlobal:
   case V_SgIfStmt:
   case V_SgWhileStmt:
   case V_SgDoWhileStmt:
   case V_SgForStatement:
-  case V_SgForAllStatement:
   case V_SgBasicBlock:
   case V_SgSwitchStatement:
   case V_SgCatchOptionStmt: {
@@ -7888,11 +7349,6 @@ int NameQualificationTraversal::nameQualificationDepth(
         // DQ (12/26/2011): Added support for template class declarations (part
         // of new design for template declarations).
       case V_SgTemplateClassDeclaration:
-      // Fortran derived types and modules are concrete SgClassDeclarations
-      // with exact SgClassSymbols.  Preserve that typed representation
-      // throughout the class-symbol qualification path.
-      case V_SgDerivedTypeStatement:
-      case V_SgModuleStatement:
       case V_SgClassDeclaration: {
         SgClassDeclaration *classDeclaration =
             isSgClassDeclaration(declaration);
@@ -8609,12 +8065,6 @@ int NameQualificationTraversal::nameQualificationDepth(
         }
 
         break;
-      }
-
-      case V_SgProgramHeaderStatement:
-      case V_SgProcedureHeaderStatement:
-      case V_SgEntryStatement: {
-        return 0;
       }
 
       default: {
@@ -9492,145 +8942,6 @@ int NameQualificationTraversal::nameQualificationDepthForType(
     } else {
       initializedNameType = baseType;
     }
-  }
-
-  // A Fortran derived-type spelling records the exact symbol selected by the
-  // frontend at that source occurrence.  In particular, a USE-associated
-  // alias can name a canonical declaration owned by a different module.  The
-  // lookup API intentionally resolves aliases before returning, so validate
-  // the source symbol, its canonical class identity, and its visibility at
-  // this exact use site, then keep the source spelling unqualified.
-  if (SgSymbol *sourceSymbol =
-          initializedName->get_fortran_source_derived_type_symbol()) {
-    SgSymbolTable *sourceTable = isSgSymbolTable(sourceSymbol->get_parent());
-    SgClassSymbol *sourceClass =
-        isSgClassSymbol(canonical_qualification_symbol(sourceSymbol));
-    SgClassDeclaration *sourceDeclaration =
-        sourceClass != nullptr ? sourceClass->get_declaration() : nullptr;
-    SgClassDeclaration *canonicalSourceDeclaration =
-        sourceDeclaration != nullptr
-            ? isSgClassDeclaration(
-                  canonical_type_declaration_identity(sourceDeclaration))
-            : nullptr;
-    SgDeclarationStatement *typeDeclaration =
-        getDeclarationAssociatedWithType(initializedNameType);
-    SgDeclarationStatement *canonicalTypeDeclaration =
-        canonical_type_declaration_identity(typeDeclaration);
-    SgSymbol *visible =
-        lookup_qualification_symbol(sourceSymbol->get_name(), currentScope,
-                                    V_SgClassSymbol, visibleAliasCausalNodes);
-    SgClassSymbol *visibleClass =
-        isSgClassSymbol(canonical_qualification_symbol(visible));
-    SgAliasSymbol *sourceAlias = isSgAliasSymbol(sourceSymbol);
-    SgUseStatement *causalUse = nullptr;
-    SgScopeStatement *aliasScope = nullptr;
-    SgStatement *lexicalUseSurface = nullptr;
-    std::size_t causalUseOccurrences = 0;
-    std::size_t lexicalSurfaceOccurrences = 0;
-    bool causalUseReached = false;
-    bool causalUsePrecedesSurface = false;
-    bool exactAliasVisibility = false;
-    if (sourceAlias != nullptr && sourceAlias->get_causal_nodes().size() == 1) {
-      causalUse = isSgUseStatement(sourceAlias->get_causal_nodes().front());
-      aliasScope = sourceAlias->get_scope();
-      lexicalUseSurface = positionStatement;
-      std::set<SgNode *> visitedOwners;
-      while (aliasScope != nullptr && lexicalUseSurface != nullptr &&
-             lexicalUseSurface->get_parent() != aliasScope) {
-        if (!visitedOwners.insert(lexicalUseSurface).second) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[fortran-derived-type-binding]: "
-                  "initialized-name=%p name=%s has a cyclic lexical owner "
-                  "path to its USE-associated type binding\n",
-                  static_cast<void *>(initializedName),
-                  initializedName->get_name().str());
-          ROSE_ABORT();
-        }
-        lexicalUseSurface = isSgStatement(lexicalUseSurface->get_parent());
-      }
-      const SgStatementPtrList lexicalStatements =
-          aliasScope != nullptr ? aliasScope->generateStatementList()
-                                : SgStatementPtrList{};
-      const auto usePosition = std::find(lexicalStatements.begin(),
-                                         lexicalStatements.end(), causalUse);
-      const auto declarationPosition =
-          std::find(lexicalStatements.begin(), lexicalStatements.end(),
-                    lexicalUseSurface);
-      causalUseOccurrences = std::count(lexicalStatements.begin(),
-                                        lexicalStatements.end(), causalUse);
-      lexicalSurfaceOccurrences =
-          std::count(lexicalStatements.begin(), lexicalStatements.end(),
-                     lexicalUseSurface);
-      causalUseReached =
-          causalUse != nullptr && visibleAliasCausalNodes.find(causalUse) !=
-                                      visibleAliasCausalNodes.end();
-      causalUsePrecedesSurface =
-          usePosition != lexicalStatements.end() &&
-          declarationPosition != lexicalStatements.end() &&
-          usePosition < declarationPosition;
-      exactAliasVisibility = causalUse != nullptr && aliasScope != nullptr &&
-                             sourceTable == aliasScope->get_symbol_table() &&
-                             sourceAlias->get_parent() == sourceTable &&
-                             sourceTable->exists(sourceAlias) &&
-                             sourceAlias->get_base() == sourceClass &&
-                             causalUse->get_parent() == aliasScope &&
-                             causalUse->get_scope() == aliasScope &&
-                             lexicalUseSurface != nullptr &&
-                             lexicalUseSurface->get_parent() == aliasScope &&
-                             causalUseReached && causalUseOccurrences == 1 &&
-                             lexicalSurfaceOccurrences == 1 &&
-                             causalUsePrecedesSurface;
-    }
-    const bool exactSourceVisibility = sourceAlias != nullptr
-                                           ? exactAliasVisibility
-                                           : visibleClass == sourceClass;
-    if (sourceTable == nullptr || !sourceTable->exists(sourceSymbol) ||
-        sourceClass == nullptr || sourceDeclaration == nullptr ||
-        canonicalSourceDeclaration == nullptr || typeDeclaration == nullptr ||
-        canonicalTypeDeclaration != canonicalSourceDeclaration ||
-        sourceClass->get_declaration() != canonicalSourceDeclaration ||
-        !type_graph_references_exact_declaration(initializedNameType,
-                                                 canonicalSourceDeclaration) ||
-        !exactSourceVisibility) {
-      fprintf(
-          stderr,
-          "REX_UNPARSE_INVARIANT[fortran-derived-type-binding]: "
-          "initialized-name=%p name=%s source-symbol=%p source-table=%p "
-          "source-class=%p source-declaration=%p canonical-source=%p "
-          "type-declaration=%p canonical-type=%p visible=%p "
-          "visible-class=%p source-alias=%p exact-alias-visibility=%d has no "
-          "exact visible source binding; alias-scope=%p alias-scope-table=%p "
-          "causal-use=%p causal-parent=%p causal-scope=%p reached=%d "
-          "use-occurrences=%zu lexical-surface=%p lexical-parent=%p "
-          "surface-occurrences=%zu precedes=%d\n",
-          static_cast<void *>(initializedName),
-          initializedName->get_name().str(), static_cast<void *>(sourceSymbol),
-          static_cast<void *>(sourceTable), static_cast<void *>(sourceClass),
-          static_cast<void *>(sourceDeclaration),
-          static_cast<void *>(canonicalSourceDeclaration),
-          static_cast<void *>(typeDeclaration),
-          static_cast<void *>(canonicalTypeDeclaration),
-          static_cast<void *>(visible), static_cast<void *>(visibleClass),
-          static_cast<void *>(sourceAlias), exactAliasVisibility ? 1 : 0,
-          static_cast<void *>(aliasScope),
-          aliasScope != nullptr
-              ? static_cast<void *>(aliasScope->get_symbol_table())
-              : nullptr,
-          static_cast<void *>(causalUse),
-          causalUse != nullptr ? static_cast<void *>(causalUse->get_parent())
-                               : nullptr,
-          causalUse != nullptr ? static_cast<void *>(causalUse->get_scope())
-                               : nullptr,
-          causalUseReached ? 1 : 0, causalUseOccurrences,
-          static_cast<void *>(lexicalUseSurface),
-          lexicalUseSurface != nullptr
-              ? static_cast<void *>(lexicalUseSurface->get_parent())
-              : nullptr,
-          lexicalSurfaceOccurrences, causalUsePrecedesSurface ? 1 : 0);
-      ROSE_ABORT();
-    }
-    referencedNameSet.insert(canonicalSourceDeclaration);
-    return 0;
   }
 
   return nameQualificationDepth(initializedNameType, currentScope,
@@ -11731,179 +11042,6 @@ void NameQualificationTraversal::
     return;
   }
 
-  if (SgDerivedTypeStatement *derivedType =
-          isSgDerivedTypeStatement(declaration)) {
-    SgDerivedTypeStatement *canonicalDerived =
-        isSgDerivedTypeStatement(canonical);
-    SgDerivedTypeStatement *definingDerived =
-        canonicalDerived != nullptr
-            ? isSgDerivedTypeStatement(
-                  canonicalDerived->get_definingDeclaration())
-            : nullptr;
-    SgClassDefinition *definition =
-        definingDerived != nullptr
-            ? isSgClassDefinition(definingDerived->get_definition())
-            : nullptr;
-    SgAuxiliaryDeclarationList *auxiliary =
-        canonicalDerived != nullptr
-            ? isSgAuxiliaryDeclarationList(canonicalDerived->get_parent())
-            : nullptr;
-    SgClassType *classType = canonicalDerived != nullptr
-                                 ? isSgClassType(canonicalDerived->get_type())
-                                 : nullptr;
-    SgClassSymbol *canonicalSymbol = isSgClassSymbol(
-        semanticScope != nullptr && canonicalDerived != nullptr
-            ? semanticScope->find_symbol_from_declaration(canonicalDerived)
-            : nullptr);
-    const ExactDeclarationUseSite definingUseSite =
-        definingDerived != nullptr
-            ? require_exact_declaration_use_site(definingDerived)
-            : ExactDeclarationUseSite{};
-
-    SgSymbol *sourceSymbol =
-        initializedName->get_fortran_source_derived_type_symbol();
-    SgAliasSymbol *sourceAlias = isSgAliasSymbol(sourceSymbol);
-    SgUseStatement *causalUse =
-        sourceAlias != nullptr && sourceAlias->get_causal_nodes().size() == 1
-            ? isSgUseStatement(sourceAlias->get_causal_nodes().front())
-            : nullptr;
-    SgSymbolTable *currentSymbols = currentScope->get_symbol_table();
-    SgSymbol *visible = sourceSymbol != nullptr
-                            ? lookup_qualification_symbol(
-                                  sourceSymbol->get_name(), currentScope,
-                                  V_SgClassSymbol, visibleAliasCausalNodes)
-                            : nullptr;
-    SgClassSymbol *resolvedSource = isSgClassSymbol(
-        sourceSymbol != nullptr ? canonical_qualification_symbol(sourceSymbol)
-                                : nullptr);
-    SgClassSymbol *resolvedVisible =
-        isSgClassSymbol(canonical_qualification_symbol(visible));
-
-    const bool exactOwner =
-        canonicalDerived == derivedType && auxiliary != nullptr &&
-        semanticScope != nullptr && auxiliary->get_parent() == semanticScope &&
-        semanticScope->get_auxiliary_declarations() == auxiliary &&
-        useSite.scope == semanticScope &&
-        useSite.statement == canonicalDerived && !useSite.emitted &&
-        std::count(auxiliary->get_declarations().begin(),
-                   auxiliary->get_declarations().end(),
-                   canonicalDerived) == 1 &&
-        count_direct_declaration_occurrences(semanticScope, canonicalDerived) ==
-            0;
-    const bool exactChain =
-        canonicalDerived != nullptr && definingDerived != nullptr &&
-        definingDerived != canonicalDerived &&
-        canonicalDerived->get_firstNondefiningDeclaration() ==
-            canonicalDerived &&
-        canonicalDerived->get_definingDeclaration() == definingDerived &&
-        canonicalDerived->get_definition() == nullptr &&
-        canonicalDerived->isForward() &&
-        definingDerived->get_firstNondefiningDeclaration() ==
-            canonicalDerived &&
-        definingDerived->get_definingDeclaration() == definingDerived &&
-        definingDerived->get_definition() == definition &&
-        !definingDerived->isForward() && definition != nullptr &&
-        definition->get_declaration() == definingDerived &&
-        definition->get_parent() == definingDerived &&
-        definingDerived->get_scope() == semanticScope &&
-        definingDerived->get_name() == canonicalDerived->get_name() &&
-        definingDerived->get_type() == classType;
-    const bool exactType =
-        classType != nullptr &&
-        classType->get_declaration() == canonicalDerived &&
-        type_graph_references_exact_declaration(type, canonicalDerived);
-    const bool exactProvenance =
-        has_exact_semantic_type_declaration_provenance(canonicalDerived) &&
-        has_exact_physical_source_location(definingDerived, false) &&
-        has_exact_physical_source_location(definition, false);
-    SgSymbolTable *semanticSymbols =
-        semanticScope != nullptr ? semanticScope->get_symbol_table() : nullptr;
-    const bool exactCanonicalSymbol =
-        canonicalSymbol != nullptr && definingDerived != nullptr &&
-        semanticSymbols != nullptr &&
-        canonicalSymbol->get_declaration() == canonicalDerived &&
-        canonicalSymbol->get_symbol_basis() == canonicalDerived &&
-        canonicalSymbol->get_parent() == semanticSymbols &&
-        semanticSymbols->exists(canonicalSymbol) &&
-        canonicalDerived->get_symbol_from_symbol_table() == canonicalSymbol &&
-        definingDerived->get_symbol_from_symbol_table() == canonicalSymbol &&
-        semanticScope->find_symbol_from_declaration(definingDerived) == nullptr;
-    const bool exactNonEmittedDefinition =
-        definingUseSite.scope == semanticScope &&
-        definingUseSite.statement == definingDerived &&
-        !definingUseSite.emitted &&
-        definingDerived->get_parent() == semanticScope &&
-        count_direct_declaration_occurrences(semanticScope, definingDerived) ==
-            1;
-    const bool exactEmittedForwardDefinition =
-        definingUseSite.scope == semanticScope &&
-        definingUseSite.statement == definingDerived &&
-        definingUseSite.emitted &&
-        definingDerived->get_parent() == semanticScope &&
-        count_direct_declaration_occurrences(semanticScope, definingDerived) ==
-            1;
-    const bool exactSourceUse =
-        sourceAlias != nullptr && causalUse != nullptr &&
-        sourceAlias->get_base() == canonicalSymbol &&
-        sourceAlias->get_parent() == currentSymbols &&
-        currentSymbols != nullptr && currentSymbols->exists(sourceAlias) &&
-        causalUse->get_parent() == currentScope &&
-        causalUse->get_scope() == currentScope &&
-        currentScope->statementExistsInScope(causalUse) &&
-        visibleAliasCausalNodes.find(causalUse) !=
-            visibleAliasCausalNodes.end() &&
-        visible == canonicalSymbol && resolvedSource == canonicalSymbol &&
-        resolvedVisible == canonicalSymbol && qualificationDepth == 0;
-    const bool exactSourceForward =
-        sourceAlias == nullptr && causalUse == nullptr &&
-        sourceSymbol == canonicalSymbol && semanticSymbols != nullptr &&
-        sourceSymbol != nullptr &&
-        sourceSymbol->get_parent() == semanticSymbols &&
-        semanticSymbols->exists(sourceSymbol) && visible == canonicalSymbol &&
-        resolvedSource == canonicalSymbol &&
-        resolvedVisible == canonicalSymbol && qualificationDepth == 0;
-    const bool exactSourceOwner =
-        initializedName->get_parent() == currentStatement &&
-        initializedName->get_scope() == currentScope &&
-        isSgVariableDeclaration(currentStatement) != nullptr &&
-        std::count(
-            isSgVariableDeclaration(currentStatement)->get_variables().begin(),
-            isSgVariableDeclaration(currentStatement)->get_variables().end(),
-            initializedName) == 1 &&
-        has_exact_physical_source_location(initializedName, false) &&
-        has_exact_physical_source_location(currentStatement, false);
-    if (!exactOwner || !exactChain || !exactType || !exactProvenance ||
-        !exactCanonicalSymbol ||
-        !((exactSourceUse && exactNonEmittedDefinition) ||
-          (exactSourceForward && exactEmittedForwardDefinition)) ||
-        !exactSourceOwner) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[fortran-derived-type-availability]: "
-              "declaration=%p name=%s defining=%p definition=%p auxiliary=%p "
-              "scope=%p canonical-symbol=%p source-symbol=%p visible=%p "
-              "causal-use=%p owner=%d chain=%d type=%d provenance=%d "
-              "canonical-symbol-contract=%d non-emitted-definition=%d "
-              "emitted-forward-definition=%d source-use=%d source-forward=%d "
-              "source-owner=%d qualification-depth=%d\n",
-              static_cast<void *>(canonicalDerived),
-              canonicalDerived != nullptr ? canonicalDerived->get_name().str()
-                                          : "<null>",
-              static_cast<void *>(definingDerived),
-              static_cast<void *>(definition), static_cast<void *>(auxiliary),
-              static_cast<void *>(semanticScope),
-              static_cast<void *>(canonicalSymbol),
-              static_cast<void *>(sourceSymbol), static_cast<void *>(visible),
-              static_cast<void *>(causalUse), exactOwner ? 1 : 0,
-              exactChain ? 1 : 0, exactType ? 1 : 0, exactProvenance ? 1 : 0,
-              exactCanonicalSymbol ? 1 : 0, exactNonEmittedDefinition ? 1 : 0,
-              exactEmittedForwardDefinition ? 1 : 0, exactSourceUse ? 1 : 0,
-              exactSourceForward ? 1 : 0, exactSourceOwner ? 1 : 0,
-              qualificationDepth);
-      ROSE_ABORT();
-    }
-    return;
-  }
-
   if (declaration->variantT() == V_SgClassDeclaration) {
     SgClassDeclaration *classDeclaration = isSgClassDeclaration(declaration);
     SgClassDeclaration *definingDeclaration =
@@ -13205,12 +12343,6 @@ void NameQualificationTraversal::nameQualificationTypeSupport(
       return;
     }
   }
-  if (require_nonemitting_fortran_parameter_type_use(
-          initializedName, initializedName->get_type(), currentScope,
-          currentStatement)) {
-    return;
-  }
-
   ASSERT_not_null(currentScope);
 
   if (pointerMemberType != NULL) {
@@ -14185,11 +13317,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       ASSERT_not_null(parameter);
       SgType *parameterType = parameter->get_type();
       ASSERT_not_null(parameterType);
-      if (require_nonemitting_fortran_parameter_type_use(
-              parameter, parameterType, parameterScope,
-              functionParameterList)) {
-        continue;
-      }
       traverseType(parameterType, parameter, parameterScope,
                    functionParameterList);
     }
@@ -15381,50 +14508,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           }
         }
 
-        int amountOfNameQualificationRequired = 0;
-        SgSourceFile *referenceSource =
-            SageInterface::getEnclosingSourceFile(currentStatement);
-        SgRenameSymbol *fortranRename =
-            is_fortran_source_file(referenceSource)
-                ? isSgRenameSymbol(functionRefExp->get_symbol())
-                : nullptr;
-        const bool fortranSemanticPublication =
-            is_fortran_source_file(referenceSource) &&
-            functionRefExp->get_fortran_source_visible_binding_kind() ==
-                SgFunctionRefExp::
-                    e_fortran_source_visible_binding_semantic_publication;
-        const bool fortranSourceVisibleBinding =
-            is_fortran_source_file(referenceSource) &&
-            functionRefExp->get_fortran_source_visible_binding_kind() !=
-                SgFunctionRefExp::
-                    e_fortran_source_visible_binding_not_applicable;
-        if (fortranRename != nullptr) {
-          SgFunctionSymbol *visibleRename =
-              functionDeclaration->get_type() != nullptr
-                  ? SageInterface::lookupFunctionSymbolInParentScopes(
-                        fortranRename->get_name(),
-                        functionDeclaration->get_type(), currentScope)
-                  : nullptr;
-          if (functionRefExp->get_symbol() != fortranRename ||
-              fortranRename->get_declaration() != functionDeclaration ||
-              visibleRename != fortranRename) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[fortran-procedure-rename]: "
-                    "reference=%p rename=%p declaration=%p visible=%p "
-                    "scope=%p has no exact USE-associated procedure "
-                    "binding\n",
-                    static_cast<void *>(functionRefExp),
-                    static_cast<void *>(fortranRename),
-                    static_cast<void *>(functionDeclaration),
-                    static_cast<void *>(visibleRename),
-                    static_cast<void *>(currentScope));
-            ROSE_ABORT();
-          }
-        } else if (!fortranSemanticPublication &&
-                   !fortranSourceVisibleBinding) {
-          amountOfNameQualificationRequired = nameQualificationDepth(
-              functionDeclaration, currentScope, currentStatement);
-        }
+        int amountOfNameQualificationRequired = nameQualificationDepth(
+            functionDeclaration, currentScope, currentStatement);
         ExactDeclarationUseSite declarationUseSite =
             require_exact_declaration_use_site(functionDeclaration,
                                                typeEmissionContext);
@@ -15434,60 +14519,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                 currentScope, currentStatement,
                 amountOfNameQualificationRequired);
         if (declarationUseSite.emitted) {
-          SgAttributeSpecificationStatement *externalStatement =
-              isSgAttributeSpecificationStatement(currentStatement);
-          if (externalStatement != nullptr &&
-              externalStatement->get_attribute_kind() ==
-                  SgAttributeSpecificationStatement::e_externalStatement) {
-            SgExprListExp *externalEntities =
-                externalStatement->get_parameter_list();
-            SgFunctionSymbol *symbol = functionRefExp->get_symbol();
-            SgDeclarationStatement *publishedDeclaration =
-                functionDeclaration->get_firstNondefiningDeclaration();
-            const SgStatementPtrList lexicalStatements =
-                currentScope->generateStatementList();
-            const auto externalPosition =
-                std::find(lexicalStatements.begin(), lexicalStatements.end(),
-                          externalStatement);
-            const auto declarationPosition =
-                std::find(lexicalStatements.begin(), lexicalStatements.end(),
-                          declarationUseSite.statement);
-            if (externalEntities == nullptr ||
-                externalEntities->get_parent() != externalStatement ||
-                functionRefExp->get_parent() != externalEntities ||
-                std::count(externalEntities->get_expressions().begin(),
-                           externalEntities->get_expressions().end(),
-                           functionRefExp) != 1 ||
-                externalStatement->get_parent() != currentScope ||
-                externalStatement->get_scope() != currentScope ||
-                declarationUseSite.scope != currentScope ||
-                declarationUseSite.statement != functionDeclaration ||
-                functionDeclaration->get_scope() != currentScope ||
-                symbol == nullptr ||
-                symbol->get_declaration() != functionDeclaration ||
-                currentScope->find_symbol_from_declaration(
-                    functionDeclaration) != symbol ||
-                publishedDeclaration == nullptr ||
-                publishedDeclaration->get_firstNondefiningDeclaration() !=
-                    publishedDeclaration ||
-                externalPosition == lexicalStatements.end() ||
-                declarationPosition == lexicalStatements.end() ||
-                externalPosition == declarationPosition) {
-              fprintf(stderr,
-                      "REX_UNPARSE_INVARIANT[fortran-external-"
-                      "publication]: reference=%p declaration=%p "
-                      "statement=%p scope=%p has no exact source-order "
-                      "EXTERNAL declaration frontier\n",
-                      static_cast<void *>(functionRefExp),
-                      static_cast<void *>(functionDeclaration),
-                      static_cast<void *>(externalStatement),
-                      static_cast<void *>(currentScope));
-              ROSE_ABORT();
-            }
-            if (externalPosition < declarationPosition) {
-              referencedNameSet.insert(publishedDeclaration);
-            }
-          }
           if (!cImplicitPrecedesLaterSource) {
             SgDeclarationStatement *publishedDeclaration =
                 functionDeclaration->get_firstNondefiningDeclaration();
@@ -15544,67 +14575,57 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         } else if (functionRefExp->get_c_implicit_declaration() == nullptr) {
           SgSourceFile *source =
               SageInterface::getEnclosingSourceFile(currentStatement);
-          const bool fortranSource = is_fortran_source_file(source);
           const bool cFamilySource = is_c_family_source_file(source);
-          if (fortranSource == cFamilySource) {
+          if (!cFamilySource) {
             fprintf(stderr,
                     "REX_UNPARSE_INVARIANT[semantic-function-reference-"
                     "language]: reference=%p declaration=%p/%s source=%p "
-                    "fortran=%d c-family=%d\n",
+                    "c-family=%d\n",
                     static_cast<void *>(functionRefExp),
                     static_cast<void *>(functionDeclaration),
                     functionDeclaration->get_name().str(),
-                    static_cast<void *>(source), fortranSource ? 1 : 0,
-                    cFamilySource ? 1 : 0);
+                    static_cast<void *>(source), cFamilySource ? 1 : 0);
             ROSE_ABORT();
           }
-          if (fortranSource) {
-            require_exact_semantic_fortran_function_reference(
-                functionRefExp, functionDeclaration, declarationUseSite,
-                currentScope, currentStatement,
-                amountOfNameQualificationRequired);
-          } else {
-            Sg_File_Info *declarationInfo =
-                functionDeclaration->get_file_info();
-            if (declarationInfo != nullptr &&
-                declarationInfo->isCompilerGenerated()) {
-              if (functionDeclaration->get_definingDeclaration() == nullptr) {
-                require_exact_semantic_c_family_external_function_reference(
-                    functionRefExp, functionRefExp->get_symbol(),
-                    functionDeclaration, declarationUseSite, currentScope,
-                    currentStatement, amountOfNameQualificationRequired);
-              } else {
-                ExactSemanticCFunctionDefinitionReference definitionReference =
-                    require_exact_semantic_c_family_source_definition_reference(
-                        functionRefExp, functionRefExp->get_symbol(),
-                        functionDeclaration, declarationUseSite, currentScope,
-                        currentStatement, amountOfNameQualificationRequired);
-                switch (definitionReference.surface) {
-                case ExactSemanticCFunctionDefinitionSurface::emitted_source:
-                case ExactSemanticCFunctionDefinitionSurface::emitted_generated:
-                  validateDeclarationPublishedBeforeQualification(
-                      definitionReference.defining);
-                  break;
-                case ExactSemanticCFunctionDefinitionSurface::
-                    emitted_declaration_semantic_body:
-                case ExactSemanticCFunctionDefinitionSurface::
-                    emitted_declaration_source_body:
-                  validateDeclarationPublishedBeforeQualification(
-                      functionDeclaration);
-                  break;
-                case ExactSemanticCFunctionDefinitionSurface::
-                    retained_semantic_body:
-                case ExactSemanticCFunctionDefinitionSurface::
-                    retained_source_body:
-                  break;
-                }
-              }
-            } else {
-              require_exact_semantic_c_family_system_function_reference(
+          Sg_File_Info *declarationInfo = functionDeclaration->get_file_info();
+          if (declarationInfo != nullptr &&
+              declarationInfo->isCompilerGenerated()) {
+            if (functionDeclaration->get_definingDeclaration() == nullptr) {
+              require_exact_semantic_c_family_external_function_reference(
                   functionRefExp, functionRefExp->get_symbol(),
                   functionDeclaration, declarationUseSite, currentScope,
                   currentStatement, amountOfNameQualificationRequired);
+            } else {
+              ExactSemanticCFunctionDefinitionReference definitionReference =
+                  require_exact_semantic_c_family_source_definition_reference(
+                      functionRefExp, functionRefExp->get_symbol(),
+                      functionDeclaration, declarationUseSite, currentScope,
+                      currentStatement, amountOfNameQualificationRequired);
+              switch (definitionReference.surface) {
+              case ExactSemanticCFunctionDefinitionSurface::emitted_source:
+              case ExactSemanticCFunctionDefinitionSurface::emitted_generated:
+                validateDeclarationPublishedBeforeQualification(
+                    definitionReference.defining);
+                break;
+              case ExactSemanticCFunctionDefinitionSurface::
+                  emitted_declaration_semantic_body:
+              case ExactSemanticCFunctionDefinitionSurface::
+                  emitted_declaration_source_body:
+                validateDeclarationPublishedBeforeQualification(
+                    functionDeclaration);
+                break;
+              case ExactSemanticCFunctionDefinitionSurface::
+                  retained_semantic_body:
+              case ExactSemanticCFunctionDefinitionSurface::
+                  retained_source_body:
+                break;
+              }
             }
+          } else {
+            require_exact_semantic_c_family_system_function_reference(
+                functionRefExp, functionRefExp->get_symbol(),
+                functionDeclaration, declarationUseSite, currentScope,
+                currentStatement, amountOfNameQualificationRequired);
           }
         }
         setNameQualification(functionRefExp, functionDeclaration,
@@ -15692,7 +14713,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     } else {
       SgSourceFile *source =
           SageInterface::getEnclosingSourceFile(currentStatement);
-      if (!is_c_family_source_file(source) || is_fortran_source_file(source)) {
+      if (!is_c_family_source_file(source)) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[template-function-reference-"
                 "language]: reference=%p declaration=%p source=%p is not an "
@@ -17223,12 +16244,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                     useSite.emitted ? 1 : 0);
             ROSE_ABORT();
           }
-          // A declaration parsed from a source-written INCLUDE is a real
-          // block-scope semantic publication even though its own file-info is
-          // deliberately non-output: the typed SgFortranIncludeLine owns the
-          // emitted source surface.  require_exact_declaration_use_site has
-          // already required the declaration's physical path to have exactly
-          // one frontend include owner before permitting that role.
           acceptableDeclarationScope = true;
         }
         break;
@@ -17276,24 +16291,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       // contained as the base type in a typedef declaration. In which
       // case the scope is just the scope of the enclosing typedef
       // declaration.
-      SgNode *parent = declaration->get_parent();
-
-      // A Fortran statement-function declaration is emitted by its exact
-      // SgStatementFunctionStatement wrapper rather than as a direct child of
-      // the enclosing scope.  Likewise, an INTERFACE-body procedure is
-      // emitted by its enclosing INTERFACE statement.  Publish these source
-      // declarations at their traversal position only after validating the
-      // typed wrapper edge, structural membership, semantic scope, and output
-      // provenance.  Semantic-only auxiliary declarations deliberately do not
-      // take this path.
-      if (isSgStatementFunctionStatement(parent) != nullptr ||
-          isSgInterfaceBody(parent) != nullptr) {
-        ExactDeclarationUseSite useSite = require_exact_declaration_use_site(
-            declaration, typeEmissionContext);
-        scopeOfDeclaration = useSite.scope;
-        acceptableDeclarationScope = useSite.emitted;
-      }
-
       if (scopeOfDeclaration == nullptr) {
         // Embedded declarations are emitted through a typed owner edge.  The
         // exact-use-site helper validates that edge, structural membership,
@@ -17333,8 +16330,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
   // Advance the invocation-owned alias visibility frontier when the traversal
   // reaches a node that can cause aliases to be injected.
   if (isSgUsingDirectiveStatement(n) != NULL ||
-      isSgUsingDeclarationStatement(n) != NULL || isSgUseStatement(n) != NULL ||
-      isSgBaseClass(n) != NULL || isSgScopeStatement(n) != NULL) {
+      isSgUsingDeclarationStatement(n) != NULL || isSgBaseClass(n) != NULL ||
+      isSgScopeStatement(n) != NULL) {
     visibleAliasCausalNodes.insert(n);
     // DQ (12/23/2015): This does not appear to have any effect (the SgBaseClass
     // is not traversed in the AST).
@@ -17388,7 +16385,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
   auto publishNameChannel = [&](SgNode *reference) {
     ASSERT_not_null(reference);
-    // Semantic-only template arguments and Fortran semantic objects can share
+    // Semantic-only template arguments can share
     // syntax-node kinds with emitted source nodes, but no unparser surface is
     // owned by this traversal path.  A source owner reaches such shared nodes
     // through an explicit nested traversal and therefore has an exact context

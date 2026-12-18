@@ -33,9 +33,6 @@ void post_construction_initialization() override;
  */
 virtual SgName get_mangled(void) const;
 
-virtual SgExpression *get_type_kind() const;
-virtual void set_type_kind(SgExpression *type_kind);
-
 uint64_t get_ast_json_type_identity() const { return p_ast_json_type_identity; }
 void set_ast_json_type_identity(uint64_t identity) {
   p_ast_json_type_identity = identity;
@@ -124,27 +121,6 @@ SgType *stripType(unsigned char bit_array =
 //! This only strips away typedefs and modifiers (specialized usage).
 SgType *stripTypedefsAndModifiers() const;
 
-enum fortran_attribute_specifiers_enum {
-  e_unknown_attribute_specifier = 0,
-  e_public_access,
-  e_private_access,
-  e_allocatable,
-  e_asynchronous,
-  e_bind,
-  e_data,
-  e_dimension,
-  e_intent,
-  e_optional,
-  e_parameter,
-  e_pointer,
-  e_protected,
-  e_save,
-  e_target,
-  e_value,
-  e_volatile,
-  e_last_attribute_specifier
-};
-
 SgDeclarationStatement *getAssociatedDeclaration() const;
 
 //! Type equivalence is the concept of equality between types independent of
@@ -154,15 +130,12 @@ bool isEquivalentType(const SgType *other_type) const;
 HEADER_END
 
 HEADER_COMMON_CREATE_TYPE_START
-//! Intern a semantic type and consume the detached KIND expression.
-/*! On a cache hit the candidate expression is deleted; callers must use
- *  the selector owned by the returned canonical type. */
-static $CLASSNAME *createType(SgExpression *optional_fortran_type_kind = NULL);
+//! Return the interned semantic type.
+static $CLASSNAME *createType();
 HEADER_COMMON_CREATE_TYPE_END
 
 HEADER_CREATE_TYPE_WITH_PARAMETER_START
-static $CLASSNAME *createType(CREATE_TYPE_PARAMETER,
-                              SgExpression *optional_fortran_type_kind = NULL);
+static $CLASSNAME *createType(CREATE_TYPE_PARAMETER);
 HEADER_CREATE_TYPE_WITH_PARAMETER_END
 
 HEADER_GET_MANGLED_START
@@ -379,8 +352,6 @@ static void forgetCanonicalSemanticType($CLASSNAME *type);
 public:
 static $CLASSNAME *createType(SgType *base_type);
 static $CLASSNAME *findCanonicalSemanticType(SgType *base_type);
-virtual SgExpression *get_type_kind() const override;
-virtual void set_type_kind(SgExpression *type_kind) override;
 HEADER_TYPE_COMPLEX_TYPE_END
 
 HEADER_POINTER_MEMBER_TYPE_START
@@ -402,14 +373,6 @@ static SgPointerMemberType *findCanonicalSemanticType(SgType *base_type,
 static std::vector<SgPointerMemberType *> canonicalSemanticTypes();
 
 HEADER_POINTER_MEMBER_TYPE_END
-
-HEADER_TYPE_STRING_TYPE_START
-//! Intern a semantic CHARACTER type and consume both detached selectors.
-/*! On a cache hit both candidate expressions are deleted; callers must
- *  use the selectors owned by the returned canonical type. */
-static $CLASSNAME *createType(SgExpression *,
-                              SgExpression *optional_fortran_type_kind = NULL);
-HEADER_TYPE_STRING_TYPE_END
 
 HEADER_TYPE_TARGET_BUILTIN_TYPE_START
 
@@ -462,8 +425,7 @@ HEADER_UNARY_TRANSFORM_TYPE_END
 
 HEADER_TYPE_LABEL_TYPE_START
 
-//! Label type creation to support intermediate types built during parsing
-//! (required for fortran only).
+//! Label type creation for GNU address-of-label expressions.
 static SgTypeLabel *createType(const SgName &nameOfType);
 
 HEADER_TYPE_LABEL_TYPE_END
@@ -477,8 +439,7 @@ HEADER_DECL_TYPE_END
 
 HEADER_TYPEOF_TYPE_START
 
-static $CLASSNAME *createType(SgType *base_type,
-                              SgExpression *optional_fortran_type_kind = NULL);
+static $CLASSNAME *createType(SgType *base_type);
 
 void post_construction_initialization() override;
 
@@ -488,16 +449,6 @@ SOURCE_GET_MANGLED_START
 SgName $CLASSNAME::get_mangled(void) const {
 
   SgName name = "MANGLED_ID_STRING";
-  if (SgExpression *kind = get_type_kind()) {
-    if (!SageInterface::Detail::isValidFortranKindSelector(kind)) {
-      fprintf(stderr, "REX_AST_INVARIANT[type-kind-identity]: KIND selector "
-                      "is not a positive integer constant\n");
-      ROSE_ABORT();
-    }
-    name += string("_kind") +
-            SageInterface::Detail::fortranIntegerSelectorValue(kind)->decimal();
-  }
-
   return name;
 }
 SOURCE_GET_MANGLED_END
@@ -546,83 +497,6 @@ SgName $CLASSNAME::get_mangled(void) const {
 }
 
 SOURCE_POINTER_MEMBER_GET_MANGLED_END
-
-SOURCE_GET_MANGLED_STRING_TYPE_START
-
-/*! Returns a mangled name representation of strings types with the size of the
- * string (e.g., literal, *, or integer expression).
- */
-SgName SgTypeString::get_mangled(void) const {
-
-  SgName mangled_name;
-  if (p_fortran_dynamic_length_pending) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[dynamic-character-object-type]: unresolved "
-            "dynamic object length reached type identity mangling\n");
-    ROSE_ABORT();
-  }
-  if (p_fortran_dynamic_result_length &&
-      (p_fortran_source_syntax || p_fortran_dynamic_length_pending ||
-       p_lengthExpression != NULL)) {
-    fprintf(
-        stderr,
-        "REX_AST_INVARIANT[dynamic-character-result-type]: "
-        "dynamic result length has contradictory source or selector state\n");
-    ROSE_ABORT();
-  }
-  SgName mangled_length_name;
-  if (p_fortran_dynamic_result_length) {
-    mangled_length_name = "dynamic_result";
-  } else if (p_lengthExpression == NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[string-type-length]: CHARACTER string type "
-            "has no exact length selector\n");
-    ROSE_ABORT();
-  } else if (!SageInterface::Detail::isValidFortranLengthSelector(
-                 p_lengthExpression)) {
-    fprintf(stderr, "REX_AST_INVARIANT[string-type-length]: CHARACTER LEN "
-                    "selector is not an integer or length shape\n");
-    ROSE_ABORT();
-  } else if (isSgAsteriskShapeExp(p_lengthExpression) != NULL) {
-    mangled_length_name = "assumed_length";
-  } else if (isSgColonShapeExp(p_lengthExpression) != NULL) {
-    mangled_length_name = "deferred_length";
-  } else if (const auto value =
-                 SageInterface::Detail::fortranIntegerSelectorValue(
-                     p_lengthExpression)) {
-    mangled_length_name = "value_" + value->decimal();
-  } else {
-    const std::string structural_name = mangleExpression(p_lengthExpression);
-    if (structural_name.empty()) {
-      fprintf(stderr, "REX_AST_INVARIANT[string-type-length]: CHARACTER length "
-                      "expression has no exact structural identity\n");
-      ROSE_ABORT();
-    }
-    mangled_length_name = "expression_" + structural_name;
-  }
-  if (p_type_kind) {
-    if (!SageInterface::Detail::isValidFortranKindSelector(p_type_kind)) {
-      fprintf(stderr, "REX_AST_INVARIANT[string-type-kind]: CHARACTER KIND "
-                      "selector is not a positive integer constant\n");
-      ROSE_ABORT();
-    }
-    const SgName mangled_kind_name =
-        "value_" + SageInterface::Detail::fortranIntegerSelectorValue(p_type_kind)
-                       ->decimal();
-    mangled_name << "__" << "MANGLED_ID_STRING" << "b__"  // start tag
-                 << mangled_length_name.str()             // length
-                 << "__" << mangled_kind_name.str()       // kind
-                 << "__" << "MANGLED_ID_STRING" << "e__"; // end tag
-  } else {
-    mangled_name << "__" << "MANGLED_ID_STRING" << "b__"  // start tag
-                 << mangled_length_name.str()             // length
-                 << "__" << "MANGLED_ID_STRING" << "e__"; // end tag
-  }
-
-  return mangled_name;
-}
-
-SOURCE_GET_MANGLED_STRING_TYPE_END
 
 // ########################################################
 // ########################################################
@@ -679,61 +553,9 @@ void SgType::post_construction_initialization() {
   base->set_parent(this);
 }
 
-#include "FortranIntegerSelector.h"
-
 namespace {
-bool equivalentFortranSelector(const SgExpression *left,
-                               const SgExpression *right) {
-  if (left == nullptr || right == nullptr)
-    return left == right;
-  if (isSgAsteriskShapeExp(left) || isSgColonShapeExp(left) ||
-      isSgAsteriskShapeExp(right) || isSgColonShapeExp(right))
-    return left->variantT() == right->variantT();
-  const auto left_value =
-      SageInterface::Detail::fortranIntegerSelectorValue(left);
-  const auto right_value =
-      SageInterface::Detail::fortranIntegerSelectorValue(right);
-  if (left_value || right_value)
-    return left_value && right_value &&
-           left_value->words() == right_value->words() &&
-           left_value->isNegative() == right_value->isNegative();
-  return SageInterface::constraintExpressionEquivalence(left, right);
-}
-
-template <class Primitive> Primitive *createPrimitiveType(SgExpression *kind) {
-  if (kind != nullptr && kind->get_parent() != nullptr) {
-    fprintf(stderr, "REX_AST_INVARIANT[primitive-type-kind-owner]: "
-                    "candidate KIND expression already has an owner\n");
-    ROSE_ABORT();
-  }
-  if (kind != nullptr &&
-      !SageInterface::Detail::isValidFortranKindSelector(kind)) {
-    fprintf(stderr, "REX_AST_INVARIANT[primitive-type-kind]: KIND selector "
-                    "is not a positive integer constant\n");
-    ROSE_ABORT();
-  }
-  auto restore_kind = [](Primitive *type) {
-    if (SgExpression *selector = type->get_type_kind()) {
-      ROSE_ASSERT(selector->get_parent() == type);
-      selector->set_parent(nullptr);
-      type->set_type_kind(nullptr);
-    }
-    delete type;
-  };
-  std::unique_ptr<Primitive, decltype(restore_kind)> candidate(new Primitive(),
-                                                               restore_kind);
-  if (kind != nullptr && isSgTypeBool(candidate.get()) == nullptr &&
-      isSgTypeInt(candidate.get()) == nullptr &&
-      isSgTypeUnsignedInt(candidate.get()) == nullptr &&
-      isSgTypeFloat(candidate.get()) == nullptr) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[primitive-type-kind-category]: "
-            "KIND selector was passed to an ineligible semantic type\n");
-    ROSE_ABORT();
-  }
-  candidate->set_type_kind(kind);
-  if (kind != nullptr)
-    kind->set_parent(candidate.get());
+template <class Primitive> Primitive *createPrimitiveType() {
+  std::unique_ptr<Primitive> candidate(new Primitive());
 
   const SgName name = candidate->get_mangled();
   auto *table = SgNode::get_globalTypeTable();
@@ -744,24 +566,11 @@ template <class Primitive> Primitive *createPrimitiveType(SgExpression *kind) {
     return candidate.release();
   }
   if (existing->variantT() != candidate->variantT() ||
-      existing == candidate.get() || existing->get_fortran_source_syntax() ||
-      existing->get_hasTypeKindStar() ||
-      existing->get_fortran_fixed_kind_value_is_available() ||
-      existing->get_fortran_fixed_kind_value() != 0 ||
-      (existing->get_type_kind() != nullptr) != (kind != nullptr) ||
-      (existing->get_type_kind() != nullptr &&
-       existing->get_type_kind()->get_parent() != existing)) {
+      existing == candidate.get()) {
     fprintf(stderr, "REX_AST_INVARIANT[primitive-type-interning]: "
                     "cached semantic primitive has contradictory "
-                    "identity or KIND ownership\n");
+                    "identity\n");
     ROSE_ABORT();
-  }
-  if (kind != nullptr) {
-    ROSE_ASSERT(kind->get_parent() == candidate.get());
-    kind->set_parent(nullptr);
-    candidate->set_type_kind(nullptr);
-    SageInterface::deleteAST(
-        kind, SageInterface::DeleteAstMode::kSkipExternalReferences);
   }
   return static_cast<Primitive *>(existing);
 }
@@ -769,44 +578,23 @@ template <class Primitive> Primitive *createPrimitiveType(SgExpression *kind) {
 
 SgType::SgType()
     : p_ref_to(NULL), p_ptr_to(NULL), p_modifiers(NULL), p_rvalue_ref_to(NULL),
-      p_type_kind(NULL), p_hasTypeKindStar(false),
-      p_fortran_fixed_kind_value_is_available(false),
-      p_fortran_fixed_kind_value(0), p_fortran_source_syntax(false),
-      p_ast_json_type_identity(0), p_attributeMechanism(NULL) {
+      p_ast_json_type_identity(0),
+      p_attributeMechanism(NULL) {
   ROSE_ASSERT(p_ref_to == NULL);
   ROSE_ASSERT(p_ptr_to == NULL);
   ROSE_ASSERT(p_modifiers == NULL);
 
   ROSE_ASSERT(p_rvalue_ref_to == NULL);
-
-  p_isCoArray = false;
 }
 
 SgType::SgType(const SgType &X)
-    : SgNode(), p_isCoArray(X.p_isCoArray),
-      p_ref_to(nullptr), p_ptr_to(nullptr), p_modifiers(nullptr),
-      p_rvalue_ref_to(nullptr), p_type_kind(nullptr),
-      p_hasTypeKindStar(X.p_hasTypeKindStar),
-      p_fortran_fixed_kind_value_is_available(
-          X.p_fortran_fixed_kind_value_is_available),
-      p_fortran_fixed_kind_value(X.p_fortran_fixed_kind_value),
-      p_fortran_source_syntax(X.p_fortran_source_syntax),
+    : SgNode(), p_ref_to(nullptr), p_ptr_to(nullptr), p_modifiers(nullptr),
+      p_rvalue_ref_to(nullptr),
       p_ast_json_type_identity(0), p_attributeMechanism(nullptr) {
-  // A distinct type has independent owned syntax and attributes, and no reverse
-  // cache or serialization identity inherited from its source.
-  std::unique_ptr<AstAttributeMechanism> attributes(
-      X.p_attributeMechanism != nullptr
-          ? new AstAttributeMechanism(*X.p_attributeMechanism)
-          : nullptr);
-  std::unique_ptr<SgExpression> kind;
-  if (X.p_type_kind != nullptr) {
-    SgTreeCopy copy;
-    kind.reset(isSgExpression(X.p_type_kind->copy(copy)));
-    ROSE_ASSERT(kind != nullptr);
-    kind->set_parent(this);
-  }
-  p_type_kind = kind.release();
-  p_attributeMechanism = attributes.release();
+  // A distinct type has independent attributes, and no reverse cache or
+  // serialization identity inherited from its source.
+  if (X.p_attributeMechanism != nullptr)
+    p_attributeMechanism = new AstAttributeMechanism(*X.p_attributeMechanism);
 }
 
 SgName SgType::get_mangled(void) const {
@@ -853,7 +641,6 @@ bool SgType::isPrimativeType() const {
     case T_LABEL:
     case T_NULLPTR:
     case T_DECLTYPE:
-    case T_STRING:
 
       return true; // 1
 
@@ -1150,10 +937,6 @@ Rose_STL_Container<SgType *> SgType::getInternalTypes() const {
   }
   return internalTypes;
 }
-
-SgExpression *SgType::get_type_kind() const { return p_type_kind; }
-
-void SgType::set_type_kind(SgExpression *type_kind) { p_type_kind = type_kind; }
 
 bool SgType::isEquivalentType(const SgType *other_type) const {
   return SageInterface::isEquivalentType(this, other_type);
@@ -1981,7 +1764,6 @@ void SgFunctionType::post_construction_initialization() {
     ROSE_ASSERT(p_semantic_signature != this);
     ROSE_ASSERT(p_semantic_signature->get_semantic_signature() == nullptr);
     ROSE_ASSERT(!p_semantic_signature->has_source_prototype());
-    ROSE_ASSERT(!p_semantic_signature->get_fortran_source_syntax());
     ROSE_ASSERT(!p_semantic_signature->get_source_trailing_return());
     ROSE_ASSERT(
         !p_semantic_signature->get_exception_specification_is_written());
@@ -2264,46 +2046,11 @@ SgName SgArrayType::get_mangled(void) const {
   }
 
   const SgExpression *index_exp = get_index();
-  const SgExprListExp *dimensions = get_dim_info();
   const std::string bound_kind =
       get_is_variable_length_array() ? "vla" : "fixed";
-  std::string shape_name;
-  if (dimensions != NULL) {
-    const SgExpressionPtrList &shape = dimensions->get_expressions();
-    if (index_exp != NULL || dimensions->get_parent() != this ||
-        get_rank() <= 0 || shape.size() != static_cast<size_t>(get_rank())) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[array-type-mangle]: array=%p has crossed or "
-              "malformed index/dimension ownership (index=%p dimensions=%p "
-              "parent=%p rank=%d size=%zu)\n",
-              static_cast<const void *>(this),
-              static_cast<const void *>(index_exp),
-              static_cast<const void *>(dimensions),
-              static_cast<const void *>(dimensions->get_parent()), get_rank(),
-              shape.size());
-      ROSE_ABORT();
-    }
-    const std::string dimensions_name = mangleExpression(dimensions);
-    if (dimensions_name.empty()) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[array-type-mangle]: structural dimension "
-              "mangling produced an empty name\n");
-      ROSE_ABORT();
-    }
-    shape_name = bound_kind + "_rank_" + std::to_string(get_rank()) +
-                 "_dimensions_" + dimensions_name;
-  } else {
-    if (get_rank() != 0) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[array-type-mangle]: array=%p has rank=%d "
-              "without an exact dimension-list owner\n",
-              static_cast<const void *>(this), get_rank());
-      ROSE_ABORT();
-    }
-    shape_name = index_exp == NULL
-                     ? bound_kind + "_unsized"
-                     : bound_kind + "_index_" + mangleExpression(index_exp);
-  }
+  const std::string shape_name =
+      index_exp == NULL ? bound_kind + "_unsized"
+                        : bound_kind + "_index_" + mangleExpression(index_exp);
   if (shape_name.empty()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[array-type-mangle]: structural shape mangling "
@@ -2313,8 +2060,7 @@ SgName SgArrayType::get_mangled(void) const {
 
   SgName mangled_name;
   mangled_name << "_Ab_" << base_name.str() << "_shape_" << shape_name
-               << (get_isCoArray() ? "_coarray_" : "_ordinary_array_")
-               << "_Ae_";
+               << "_ordinary_array_" << "_Ae_";
   return mangled_name;
 }
 
@@ -2322,18 +2068,15 @@ SOURCE_ARRAY_TYPE_END
 
 SOURCE_COMMON_CREATE_TYPE_START
 
-$CLASSNAME *$CLASSNAME::createType(SgExpression *optional_fortran_type_kind) {
-  return createPrimitiveType<$CLASSNAME>(optional_fortran_type_kind);
+$CLASSNAME *$CLASSNAME::createType() {
+  return createPrimitiveType<$CLASSNAME>();
 }
 
 SOURCE_COMMON_CREATE_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_TYPEDEF_TYPE_START
-SgTypedefType *
-SgTypedefType::createType(SgTypedefDeclaration *decl,
-                          SgExpression *optional_fortran_type_kind) {
+SgTypedefType *SgTypedefType::createType(SgTypedefDeclaration *decl) {
   ASSERT_not_null(decl);
-  ROSE_ASSERT(optional_fortran_type_kind == nullptr);
   ASSERT_not_null(decl->get_base_type());
   ASSERT_not_null(decl->get_scope());
   if (SgTypedefType *type = decl->get_type()) {
@@ -2397,13 +2140,11 @@ $CLASSNAME *$CLASSNAME::findCanonicalSemanticType(SgType *base_type,
   return found->second;
 }
 
-$CLASSNAME *$CLASSNAME::createType(SgType *base_type, SgType *class_type,
-                                   SgExpression *optional_fortran_type_kind) {
-  if (base_type == NULL || class_type == NULL ||
-      optional_fortran_type_kind != NULL) {
+$CLASSNAME *$CLASSNAME::createType(SgType *base_type, SgType *class_type) {
+  if (base_type == NULL || class_type == NULL) {
     fprintf(stderr, "REX_AST_INVARIANT[pointer-member-semantic-identity]: "
                     "semantic pointer-member construction requires exact "
-                    "base/class types and no Fortran kind\n");
+                    "base/class types\n");
     ROSE_ABORT();
   }
 
@@ -2472,17 +2213,14 @@ SOURCE_CREATE_TYPE_FOR_POINTER_MEMBER_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_TYPE_INT_TYPE_START
 const int SgTypeInt::maxBitLength = ROSE_INTEGER_TYPE_MAX_BIT_LENGTH;
-SgTypeInt *SgTypeInt::createType(int /*bitLength*/,
-                                 SgExpression *optional_fortran_type_kind) {
-  return createPrimitiveType<SgTypeInt>(optional_fortran_type_kind);
+SgTypeInt *SgTypeInt::createType(int /*bitLength*/) {
+  return createPrimitiveType<SgTypeInt>();
 }
 
 SOURCE_CREATE_TYPE_FOR_TYPE_INT_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_ENUM_TYPE_START
-SgEnumType *SgEnumType::createType(SgEnumDeclaration *cd,
-                                   SgExpression *optional_fortran_type_kind) {
-  ROSE_ASSERT(optional_fortran_type_kind == NULL);
+SgEnumType *SgEnumType::createType(SgEnumDeclaration *cd) {
   if (cd == NULL || cd->get_scope() == NULL) {
     fprintf(stderr,
             "REX_AST_INVARIANT[enum-type-canonical-owner]: createType "
@@ -2530,16 +2268,10 @@ SOURCE_CREATE_TYPE_FOR_ENUM_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_CLASS_TYPE_START
 
-SgClassType *SgClassType::createType(SgDeclarationStatement *cd,
-                                     SgExpression *optional_fortran_type_kind) {
+SgClassType *SgClassType::createType(SgDeclarationStatement *cd) {
   if (cd == NULL || isSgClassDeclaration(cd) == NULL) {
     fprintf(stderr, "REX_AST_INVARIANT[class-type-canonical-owner]: createType "
                     "requires a non-null SgClassDeclaration\n");
-    ROSE_ABORT();
-  }
-  if (optional_fortran_type_kind != NULL) {
-    fprintf(stderr, "REX_AST_INVARIANT[class-type-canonical-owner]: "
-                    "SgClassType cannot carry a Fortran kind expression\n");
     ROSE_ABORT();
   }
 
@@ -2667,13 +2399,9 @@ SgClassType *SgClassType::createType(SgDeclarationStatement *cd,
 SOURCE_CREATE_TYPE_FOR_CLASS_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_POINTER_TYPE_START
-SgPointerType *
-SgPointerType::createType(SgType *base_type,
-                          SgExpression *optional_fortran_type_kind) {
+SgPointerType *SgPointerType::createType(SgType *base_type) {
   ROSE_ASSERT(base_type != NULL && SgNode::isLiveNode(base_type));
   ROSE_ASSERT(!base_type->has_source_prototype());
-
-  ROSE_ASSERT(optional_fortran_type_kind == NULL);
 
   if (base_type->p_ptr_to != NULL) {
     ROSE_ASSERT(SgNode::isLiveNode(base_type->p_ptr_to));
@@ -2688,13 +2416,9 @@ SgPointerType::createType(SgType *base_type,
 SOURCE_CREATE_TYPE_FOR_POINTER_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_REFERENCE_TYPE_START
-SgReferenceType *
-SgReferenceType::createType(SgType *base_type,
-                            SgExpression *optional_fortran_type_kind) {
+SgReferenceType *SgReferenceType::createType(SgType *base_type) {
   ROSE_ASSERT(base_type != NULL && SgNode::isLiveNode(base_type));
   ROSE_ASSERT(!base_type->has_source_prototype());
-
-  ROSE_ASSERT(optional_fortran_type_kind == NULL);
 
   if (base_type->p_ref_to) {
     ROSE_ASSERT(SgNode::isLiveNode(base_type->p_ref_to));
@@ -2708,13 +2432,9 @@ SgReferenceType::createType(SgType *base_type,
 SOURCE_CREATE_TYPE_FOR_REFERENCE_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_RVALUE_REFERENCE_TYPE_START
-SgRvalueReferenceType *
-SgRvalueReferenceType::createType(SgType *base_type,
-                                  SgExpression *optional_fortran_type_kind) {
+SgRvalueReferenceType *SgRvalueReferenceType::createType(SgType *base_type) {
   ROSE_ASSERT(base_type != NULL && SgNode::isLiveNode(base_type));
   ROSE_ASSERT(!base_type->has_source_prototype());
-
-  ROSE_ASSERT(optional_fortran_type_kind == NULL);
 
   if (base_type->p_rvalue_ref_to) {
     ROSE_ASSERT(SgNode::isLiveNode(base_type->p_rvalue_ref_to));
@@ -2730,9 +2450,7 @@ SOURCE_CREATE_TYPE_FOR_RVALUE_REFERENCE_TYPE_END
 SOURCE_CREATE_TYPE_FOR_DECL_TYPE_START
 
 SgDeclType *SgDeclType::createType(SgExpression *base_expression,
-                                   SgType *base_type,
-                                   SgExpression *optional_fortran_type_kind) {
-  ROSE_ASSERT(optional_fortran_type_kind == nullptr);
+                                   SgType *base_type) {
   return SageBuilder::buildDeclType(base_expression, base_type);
 }
 
@@ -2740,126 +2458,14 @@ SOURCE_CREATE_TYPE_FOR_DECL_TYPE_END
 
 SOURCE_CREATE_TYPE_FOR_TYPEOF_TYPE_START
 
-SgTypeOfType *
-SgTypeOfType::createType(SgExpression *base_expression,
-                         SgExpression *optional_fortran_type_kind) {
-  ROSE_ASSERT(optional_fortran_type_kind == nullptr);
+SgTypeOfType *SgTypeOfType::createType(SgExpression *base_expression) {
   return SageBuilder::buildTypeOfType(base_expression, nullptr);
 }
 
-SgTypeOfType *
-SgTypeOfType::createType(SgType *base_type,
-                         SgExpression *optional_fortran_type_kind) {
-  ROSE_ASSERT(optional_fortran_type_kind == nullptr);
+SgTypeOfType *SgTypeOfType::createType(SgType *base_type) {
   return SageBuilder::buildTypeOfType(nullptr, base_type);
 }
 SOURCE_CREATE_TYPE_FOR_TYPEOF_TYPE_END
-
-SOURCE_CREATE_TYPE_FOR_STRING_TYPE_START
-
-SgTypeString *
-SgTypeString::createType(SgExpression *lengthExpression,
-                         SgExpression *optional_fortran_type_kind) {
-  if ((lengthExpression != NULL && lengthExpression->get_parent() != NULL) ||
-      (optional_fortran_type_kind != NULL &&
-       optional_fortran_type_kind->get_parent() != NULL) ||
-      (lengthExpression != NULL &&
-       lengthExpression == optional_fortran_type_kind)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[string-type-selector-owner]: "
-            "candidate CHARACTER selector is already owned or aliased\n");
-    ROSE_ABORT();
-  }
-  if (!SageInterface::Detail::isValidFortranLengthSelector(lengthExpression)) {
-    fprintf(stderr, "REX_AST_INVARIANT[string-type-length]: CHARACTER LEN "
-                    "selector is not an integer or length shape\n");
-    ROSE_ABORT();
-  }
-  if (optional_fortran_type_kind != nullptr &&
-      !SageInterface::Detail::isValidFortranKindSelector(
-          optional_fortran_type_kind)) {
-    fprintf(stderr, "REX_AST_INVARIANT[string-type-kind]: CHARACTER KIND "
-                    "selector is not a positive integer constant\n");
-    ROSE_ABORT();
-  }
-
-  auto restore_selectors = [](SgTypeString *type) {
-    for (SgExpression *selector :
-         {type->get_lengthExpression(), type->get_type_kind()}) {
-      if (selector != nullptr) {
-        ROSE_ASSERT(selector->get_parent() == type);
-        selector->set_parent(nullptr);
-      }
-    }
-    type->set_lengthExpression(nullptr);
-    type->set_type_kind(nullptr);
-    delete type;
-  };
-  std::unique_ptr<SgTypeString, decltype(restore_selectors)> candidate(
-      new SgTypeString(lengthExpression), restore_selectors);
-  SgTypeString *returnType = candidate.get();
-  if (lengthExpression != NULL) {
-    lengthExpression->set_parent(returnType);
-  }
-  if (optional_fortran_type_kind != NULL) {
-    returnType->set_type_kind(optional_fortran_type_kind);
-    optional_fortran_type_kind->set_parent(returnType);
-  }
-  ROSE_ASSERT(returnType != NULL);
-
-  auto *table = get_globalTypeTable();
-  std::vector<SgTypeString *> strings;
-  for (const auto &entry : *table->get_type_table()->get_table()) {
-    auto *symbol = isSgFunctionTypeSymbol(entry.second);
-    ROSE_ASSERT(symbol != nullptr && symbol->get_type() != nullptr);
-    if (auto *type = isSgTypeString(symbol->get_type()))
-      strings.push_back(type);
-  }
-  // Comparing expressions can query other canonical types. Keep those queries
-  // outside the symbol-table traversal so an insertion cannot invalidate it.
-  for (SgTypeString *canonical_type : strings) {
-    if (canonical_type == returnType ||
-        canonical_type->get_fortran_source_syntax() ||
-        canonical_type->get_hasTypeKindStar() ||
-        canonical_type->get_fortran_dynamic_length_pending() ||
-        canonical_type->get_fortran_dynamic_result_length() ||
-        canonical_type->get_fortran_fixed_kind_value_is_available() ||
-        canonical_type->get_fortran_fixed_kind_value() != 0 ||
-        canonical_type->get_lengthExpression() == nullptr ||
-        canonical_type->get_lengthExpression()->get_parent() != canonical_type ||
-        (canonical_type->get_type_kind() != NULL &&
-         canonical_type->get_type_kind()->get_parent() != canonical_type)) {
-      fprintf(stderr, "REX_AST_INVARIANT[string-type-interning]: "
-                      "cached semantic CHARACTER has contradictory "
-                      "identity or selector ownership\n");
-      ROSE_ABORT();
-    }
-    if (!equivalentFortranSelector(canonical_type->get_lengthExpression(),
-                                   lengthExpression) ||
-        !equivalentFortranSelector(canonical_type->get_type_kind(),
-                                   optional_fortran_type_kind))
-      continue;
-
-    SgExpression *discarded_length = returnType->get_lengthExpression();
-    SgExpression *discarded_kind = returnType->get_type_kind();
-    returnType->set_lengthExpression(NULL);
-    returnType->set_type_kind(NULL);
-    for (SgExpression *selector : {discarded_length, discarded_kind})
-      if (selector != nullptr) {
-        ROSE_ASSERT(selector->get_parent() == returnType);
-        selector->set_parent(nullptr);
-      }
-    SageInterface::deleteAST(
-        {discarded_length, discarded_kind},
-        SageInterface::DeleteAstMode::kSkipExternalReferences);
-    return canonical_type;
-  }
-
-  table->insert_type(returnType->get_mangled(), returnType);
-  return candidate.release();
-}
-
-SOURCE_CREATE_TYPE_FOR_STRING_TYPE_END
 
 SOURCE_MODIFIER_TYPE_INTERNING_START
 
@@ -2876,23 +2482,6 @@ SgModifierType::insertModifierTypeIntoTypeTable(SgModifierType *result) {
   ROSE_ASSERT(result->get_parent() == nullptr);
   ROSE_ASSERT(SgNode::isLiveNode(result->get_base_type()));
   ROSE_ASSERT(!result->get_base_type()->has_source_prototype());
-
-  // A KIND expression is an owned syntax/semantic child of this exact
-  // modifier type.  It cannot be shared with another type node, and the legacy
-  // mangled key did not encode it.  Preserve that unique ownership rather than
-  // silently aliasing two distinct expression trees.
-  if (result->get_type_kind() != NULL) {
-    if (result->get_type_kind()->get_parent() != result) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[modifier-type-canonical-owner]: modifier=%p "
-              "KIND expression=%p has owner=%p\n",
-              static_cast<void *>(result),
-              static_cast<void *>(result->get_type_kind()),
-              static_cast<void *>(result->get_type_kind()->get_parent()));
-      ROSE_ABORT();
-    }
-    return result;
-  }
 
   SgType *base_type = result->get_base_type();
   SgModifierNodes *bucket = base_type->get_modifiers();
@@ -2924,15 +2513,13 @@ SgModifierType::insertModifierTypeIntoTypeTable(SgModifierType *result) {
         continue;
       }
       ROSE_ASSERT(SgNode::isLiveNode(candidate));
-      if (candidate->get_base_type() != base_type ||
-          candidate->get_type_kind() != NULL) {
+      if (candidate->get_base_type() != base_type) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[modifier-type-canonical-owner]: base=%p/%s "
-                "cache contains incompatible modifier=%p base=%p kind=%p\n",
+                "cache contains incompatible modifier=%p base=%p\n",
                 static_cast<void *>(base_type), base_type->class_name().c_str(),
                 static_cast<void *>(candidate),
-                static_cast<void *>(candidate->get_base_type()),
-                static_cast<void *>(candidate->get_type_kind()));
+                static_cast<void *>(candidate->get_base_type()));
         ROSE_ABORT();
       }
       if (candidate->get_typeModifier() == result->get_typeModifier()) {
@@ -2991,11 +2578,9 @@ std::map<SgType *, $CLASSNAME *> &$CLASSNAME::canonicalSemanticTypeCache() {
 
 $CLASSNAME *$CLASSNAME::findCanonicalSemanticType(SgType *t) {
 
-  if (t == NULL || t->get_fortran_source_syntax() ||
-      (t->get_type_kind() != NULL && t->get_type_kind()->get_parent() != t)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[complex-type-interning]: "
-            "semantic component has contradictory source or KIND ownership\n");
+  if (t == NULL) {
+    fprintf(stderr, "REX_AST_INVARIANT[complex-type-interning]: "
+                    "semantic component type is missing\n");
     ROSE_ABORT();
   }
 
@@ -3005,11 +2590,7 @@ $CLASSNAME *$CLASSNAME::findCanonicalSemanticType(SgType *t) {
     return nullptr;
   $CLASSNAME *returnType = found->second;
   ROSE_ASSERT(SgNode::isLiveNode(returnType));
-  if (returnType == NULL || returnType->get_base_type() != t ||
-      returnType->get_fortran_source_syntax() ||
-      returnType->get_hasTypeKindStar() ||
-      returnType->get_fortran_fixed_kind_value_is_available() ||
-      returnType->get_fortran_fixed_kind_value() != 0) {
+  if (returnType == NULL || returnType->get_base_type() != t) {
     fprintf(stderr,
             "REX_AST_INVARIANT[complex-type-interning]: "
             "cached semantic COMPLEX/IMAGINARY has contradictory identity\n");
@@ -3034,14 +2615,6 @@ void $CLASSNAME::forgetCanonicalSemanticType($CLASSNAME *type) {
   const auto found = cache.find(type->get_base_type());
   if (found != cache.end() && found->second == type)
     cache.erase(found);
-}
-
-SgExpression *$CLASSNAME::get_type_kind() const {
-  return this->get_base_type()->get_type_kind();
-}
-
-void $CLASSNAME::set_type_kind(SgExpression *type_kind) {
-  this->get_base_type()->set_type_kind(type_kind);
 }
 
 SOURCE_CREATE_TYPE_FOR_COMPLEX_TYPE_END

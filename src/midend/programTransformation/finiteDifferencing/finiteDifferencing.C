@@ -255,10 +255,6 @@ doFiniteDifferencingOne(SgMultiplyOp *e, SgBasicBlock *root,
   SgType *domain = finiteUnsignedDomain(e->get_type());
   if (domain == nullptr)
     return;
-  auto *source = SageInterface::getEnclosingSourceFile(e);
-  ROSE_ASSERT(source != nullptr);
-  if (source->get_Fortran_only())
-    return;
   vector<SgVariableSymbol *> used_symbols =
       SageInterface::getSymbolsUsedInExpression(cachedValue);
   SgBasicBlock *context = nullptr;

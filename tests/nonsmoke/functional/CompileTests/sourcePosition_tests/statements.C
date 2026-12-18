@@ -28,8 +28,6 @@ directiveTypeColor ( const PreprocessingInfo::DirectiveType & directive )
         {
           case PreprocessingInfo::C_StyleComment:
           case PreprocessingInfo::CplusplusStyleComment:
-          case PreprocessingInfo::FortranStyleComment:
-          case PreprocessingInfo::F90StyleComment:
              returnString = "lightgreen";
              break;
           case PreprocessingInfo::CpreprocessorIncludeDeclaration:

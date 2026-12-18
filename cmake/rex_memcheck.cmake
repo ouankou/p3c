@@ -59,11 +59,6 @@ if(ROSE_VALGRIND_REQUESTED)
     ROSE_CTEST_MEMCHECK_C_COMPILER)
   _rose_resolve_memcheck_compiler("${CMAKE_CXX_COMPILER}"
     ROSE_CTEST_MEMCHECK_CXX_COMPILER)
-  set(ROSE_CTEST_MEMCHECK_FORTRAN_COMPILER "")
-  if(CMAKE_Fortran_COMPILER)
-    _rose_resolve_memcheck_compiler("${CMAKE_Fortran_COMPILER}"
-      ROSE_CTEST_MEMCHECK_FORTRAN_COMPILER)
-  endif()
   set(ROSE_CTEST_MEMCHECK_WRAPPER
       "${CMAKE_BINARY_DIR}/scripts/rex-ctest-valgrind-wrapper")
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/scripts")
@@ -82,7 +77,6 @@ if(ROSE_VALGRIND_REQUESTED)
   set(_rose_memcheck_trace_children_skip)
   foreach(_rose_compiler IN ITEMS
       "${CMAKE_C_COMPILER}" "${CMAKE_CXX_COMPILER}"
-      "${CMAKE_Fortran_COMPILER}"
       "${ROSE_LLVM_CLANG_C_DRIVER}" "${ROSE_LLVM_CLANG_CXX_DRIVER}")
     if(_rose_compiler)
       list(APPEND _rose_memcheck_trace_children_skip "${_rose_compiler}")
