@@ -255,15 +255,16 @@ void SgCastExp::validate_semantic_conversion() const {
                 static_cast<int>(get_semantic_conversion_kind()));
         ROSE_ABORT();
       }
-      if (constructed_type == nullptr ||
-          !SageInterface::isEquivalentType(constructed_type,
-                                           p_expression_type) ||
+      // The constructed type is spelled as written (`T{}` through an alias of
+      // a template-id); the cast's result is its canonical semantic type.
+      if (!SageInterface::cxxSourceTypeMatchesSemanticType(constructed_type,
+                                                           p_expression_type) ||
           arguments->get_parent() != operand) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[functional-cast-operand]: functional "
                 "cast construction has no exact compatible owned argument "
                 "list (cast=%p operand=%p/%s arguments=%p parent=%p "
-                "constructed-type=%p/%s result-type=%p/%s equivalent=%d)\n",
+                "constructed-type=%p/%s result-type=%p/%s matches=%d)\n",
                 static_cast<const void *>(this), static_cast<void *>(operand),
                 operand->class_name().c_str(), static_cast<void *>(arguments),
                 static_cast<void *>(arguments->get_parent()),
@@ -275,9 +276,8 @@ void SgCastExp::validate_semantic_conversion() const {
                 p_expression_type != nullptr
                     ? p_expression_type->class_name().c_str()
                     : "<null>",
-                constructed_type != nullptr && p_expression_type != nullptr &&
-                        SageInterface::isEquivalentType(constructed_type,
-                                                        p_expression_type)
+                SageInterface::cxxSourceTypeMatchesSemanticType(
+                    constructed_type, p_expression_type)
                     ? 1
                     : 0);
         ROSE_ABORT();

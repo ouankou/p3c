@@ -6,6 +6,7 @@ set(CXX11_TESTCODES
   test2012_05.C
   test2012_06.C
   test2012_09.C
+  rex_ast_alias_template_id_functional_cast.cpp
   rex_frontend_dependent_friend_type.C
   rex_frontend_function_type_pack_ownership.cpp
   rex_frontend_hidden_class_member_signature_population.cpp
