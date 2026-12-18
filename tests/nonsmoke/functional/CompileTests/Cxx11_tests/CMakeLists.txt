@@ -1188,6 +1188,33 @@ rex_lock_test_for_input(
 )
 
 add_executable(
+  rex_frontend_pattern_local_class_owner_translator
+  rex_frontend_pattern_local_class_owner_translator.cpp
+)
+target_link_libraries(
+  rex_frontend_pattern_local_class_owner_translator
+  ROSE_DLL
+  ${link_with_libraries}
+)
+add_test(
+  NAME Cxx11_tests_rex_frontend_pattern_local_class_owner_structure
+  COMMAND
+    $<TARGET_FILE:rex_frontend_pattern_local_class_owner_translator>
+    ${ROSE_FLAGS_CXX11}
+    -I${CMAKE_CURRENT_SOURCE_DIR}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_pattern_local_class_owner.cpp
+)
+set_tests_properties(
+  Cxx11_tests_rex_frontend_pattern_local_class_owner_structure
+  PROPERTIES LABELS "rex;CFE;Cxx11_tests"
+)
+rex_lock_test_for_input(
+  Cxx11_tests_rex_frontend_pattern_local_class_owner_structure
+  rex_frontend_pattern_local_class_owner.cpp
+)
+
+add_executable(
   rex_frontend_stmt_owned_semantic_nodes_translator
   rex_frontend_stmt_owned_semantic_nodes_translator.cpp
 )

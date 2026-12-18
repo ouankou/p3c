@@ -7754,6 +7754,16 @@ static bool declaration_is_within_function_template_instantiation(
   return false;
 }
 
+// A function's body is written source unless Clang instantiated it: the
+// function is an instantiation, a member of an instantiated class, or lies in
+// an instantiated function body, as a lambda or a local class member does.
+static bool function_body_is_instantiated(const clang::FunctionDecl *function) {
+  return is_template_instantiation_kind(
+             function->getTemplateSpecializationKind()) ||
+         is_semantic_template_instantiation_record_member(function) ||
+         declaration_is_within_function_template_instantiation(function);
+}
+
 static bool is_instantiated_static_data_member_from_template_pattern(
     const clang::VarDecl *var_decl) {
   var_decl = llvm::dyn_cast_or_null<clang::VarDecl>(var_decl);
@@ -11194,22 +11204,12 @@ SgScopeStatement *ClangToSageTranslator::resolveScopeFromDeclContext(
     // Resolving a FunctionDecl as a DeclContext asks for that function's own
     // body scope.  It must not fall through lexicalFunctionOwnerForDeclaration:
     // for a lambda call operator that would name the enclosing function and
-    // place init-captures in the outer body.  A retained primary-template
-    // context may still denote the active concrete body, so preserve the exact
-    // pattern match used by local-declaration ownership.
+    // place init-captures in the outer body.
     SgScopeStatement *active_body_owner = nullptr;
-    const clang::FunctionDecl *context_pattern =
-        functionInstantiationPattern(context_function);
-    const bool context_is_pattern =
-        sameFunctionDeclarationFamily(context_function, context_pattern);
     for (auto frame = p_function_body_translation_owner_stack.rbegin();
          frame != p_function_body_translation_owner_stack.rend(); ++frame) {
       if (sameFunctionDeclarationFamily(frame->clang_declaration,
-                                        context_function) ||
-          (context_is_pattern &&
-           sameFunctionDeclarationFamily(
-               functionInstantiationPattern(frame->clang_declaration),
-               context_pattern))) {
+                                        context_function)) {
         active_body_owner = frame->sage_owner;
         break;
       }
@@ -11229,11 +11229,8 @@ SgScopeStatement *ClangToSageTranslator::resolveScopeFromDeclContext(
       ROSE_ABORT();
     }
     if (active_definition != nullptr) {
-      // Clang can retain a primary-template FunctionDecl as the DeclContext of
-      // a local declaration while lowering a concrete semantic body.  The
-      // active body frame is the exact contextual owner; a global
-      // DeclContext cache cannot represent multiple concrete bodies for that
-      // shared Clang pattern.
+      // The function's body is being translated: its active body frame is the
+      // exact owner of its local declarations.
       return active_definition;
     }
   }
@@ -23792,25 +23789,13 @@ SgScopeStatement *ClangToSageTranslator::activeFunctionBodyOwnerForDeclaration(
     return nullptr;
   }
 
-  const clang::FunctionDecl *local_pattern =
-      functionInstantiationPattern(local_function);
-  const bool local_is_pattern =
-      sameFunctionDeclarationFamily(local_function, local_pattern);
+  // A declaration of a template pattern's body belongs to the pattern, not to
+  // an instantiation that is being translated: each instantiation has its own
+  // instantiated local declarations.
   for (auto frame = p_function_body_translation_owner_stack.rbegin();
        frame != p_function_body_translation_owner_stack.rend(); ++frame) {
     if (sameFunctionDeclarationFamily(frame->clang_declaration,
                                       local_function)) {
-      return frame->sage_owner;
-    }
-    // Clang can retain a declaration from the primary template in a shared
-    // local TypedefType or RecordType while rebuilding one concrete
-    // instantiation. A declaration owned by a different concrete
-    // instantiation is not part of this transaction merely because both
-    // functions have the same template pattern.
-    if (local_is_pattern &&
-        sameFunctionDeclarationFamily(
-            functionInstantiationPattern(frame->clang_declaration),
-            local_pattern)) {
       return frame->sage_owner;
     }
   }
@@ -41586,13 +41571,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
           ROSE_ABORT();
         }
         pending_body->begin_function_body_construction(function_outer_scope);
-        const clang::TemplateSpecializationKind pending_specialization =
-            local_class_function->getTemplateSpecializationKind();
         const bool semantic_pending_body =
-            is_template_instantiation_kind(pending_specialization) ||
-            p_semantic_function_body_traversal_depth != 0 ||
-            p_on_demand_declaration_from_semantic_function_body_traversal_depth !=
-                0;
+            function_body_is_instantiated(local_class_function);
         if (semantic_pending_body) {
           setSynthesizedFileInfo(pending_body);
           mark_compiler_generated_frontend_specific(pending_body);
@@ -42077,13 +42057,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
             ROSE_ABORT();
           }
           pending_body->begin_function_body_construction(function_outer_scope);
-          const clang::TemplateSpecializationKind pending_specialization =
-              pending_body_owner->getTemplateSpecializationKind();
           const bool semantic_pending_body =
-              is_template_instantiation_kind(pending_specialization) ||
-              p_semantic_function_body_traversal_depth != 0 ||
-              p_on_demand_declaration_from_semantic_function_body_traversal_depth !=
-                  0;
+              function_body_is_instantiated(pending_body_owner);
           if (semantic_pending_body) {
             setSynthesizedFileInfo(pending_body);
             mark_compiler_generated_frontend_specific(pending_body);
