@@ -57405,40 +57405,21 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     const bool parent_is_published =
         published_parent != p_decl_translation_map.end() &&
         published_parent->second != nullptr;
-    SgNode *published_parent_node =
-        parent_is_published ? published_parent->second : nullptr;
-    if (SgTemplateInstantiationDirectiveStatement *directive =
-            isSgTemplateInstantiationDirectiveStatement(
-                published_parent_node)) {
-      published_parent_node = directive->get_declaration();
-    }
-    SgClassDeclaration *published_parent_declaration =
-        isSgClassDeclaration(published_parent_node);
-    const bool parent_is_hidden_semantic_shell =
-        published_parent_declaration != nullptr &&
-        class_declaration_chain_is_hidden_for_unparse(
-            published_parent_declaration);
-    const bool parent_suppresses_nonemitted_system_members =
-        shouldSuppressNonemittedSystemHeaderRecordMembers(
-            parent_record, p_compiler_instance, p_sage_preprocessor_recorder);
     SgClassDefinition *published_parent_scope =
         parent_is_published ? isSgClassDefinition(extract_class_like_scope(
                                   published_parent->second))
                             : nullptr;
-    const bool parent_scope_is_published = published_parent_scope != nullptr;
     const bool parent_definition_is_populated =
-        parent_scope_is_published &&
+        published_parent_scope != nullptr &&
         p_record_definitions_populated.count(published_parent_scope) == 1;
     const bool parent_is_in_progress =
         p_decl_translation_in_progress.find(parent_record) !=
         p_decl_translation_in_progress.end();
-    const bool require_populated_parent =
-        phase_c_function_body_completion ||
-        (!parent_is_hidden_semantic_shell &&
-         !parent_suppresses_nonemitted_system_members);
-    if ((!parent_is_published || !parent_scope_is_published ||
-         (require_populated_parent && !parent_definition_is_populated)) &&
-        !parent_is_in_progress) {
+    // A method's own declaration can name its class's members, as in
+    // `noexcept(noexcept(T(other.member)))` or a trailing
+    // `decltype(member.f(x))`, so the class is populated first even when it is
+    // hidden from the output or its members come from a system header.
+    if (!parent_definition_is_populated && !parent_is_in_progress) {
       clang::Decl *owner_to_translate = parent_record;
       const bool publish_definition_shell_only = parent_is_published;
       if (publish_definition_shell_only) {
@@ -57492,8 +57473,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       if (translated_parent == nullptr ||
           exact_parent == p_decl_translation_map.end() ||
           exact_parent->second == nullptr || exact_parent_scope == nullptr ||
-          (require_populated_parent &&
-           p_record_definitions_populated.count(exact_parent_scope) != 1)) {
+          p_record_definitions_populated.count(exact_parent_scope) != 1) {
         std::cerr
             << "REX_FRONTEND_INVARIANT[method-owner-publication]: Clang "
             << function_decl->getQualifiedNameAsString()
