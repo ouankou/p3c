@@ -60856,7 +60856,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                     pending_outer_body, local_class_declaration));
             ROSE_ABORT();
           }
-          sage_owner_chain_start = outer_function_declaration;
+          // Count the outer function's own template level from its first
+          // declaration.  An out-of-line definition also carries the written
+          // header of its enclosing class, which is that class's level.
+          sage_owner_chain_start =
+              outer_function_declaration->get_firstNondefiningDeclaration();
+          ROSE_ASSERT(sage_owner_chain_start != nullptr);
         }
         std::vector<SgDeclarationStatement *> enclosing_sage_owners;
         for (SgNode *ancestor = sage_owner_chain_start; ancestor != nullptr;
