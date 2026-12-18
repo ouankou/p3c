@@ -39,6 +39,7 @@ set(CXX_TESTCODES
   rex_frontend_using_terminal_provenance.cpp
   rex_frontend_lazy_bounded_system_header_fields.cpp
   rex_frontend_lazy_system_header_fields.cpp
+  rex_frontend_system_member_signature_class_population.cpp
   rex_frontend_anonymous_union_default_member_initializer.cpp
   rex_frontend_initializer_list_bound_array_temporary.cpp
   rex_frontend_structured_binding_holding_categories.cpp
