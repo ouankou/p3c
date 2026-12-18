@@ -1,7 +1,7 @@
 [project]
 site_name = "REX Documentation"
 site_description = "Compiler source, build notes and API reference for REX."
-site_url = "https://rex.ouankou.com/docs/"
+site_url = "https://p3c.ouankou.com/docs/"
 docs_dir = "docs"
 site_dir = "_site"
 # Our main.html override retains the theme stylesheet explicitly.

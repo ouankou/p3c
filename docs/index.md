@@ -24,12 +24,12 @@ Build notes and a generated API reference for the REX compiler source tree.
 ## Compiler source map
 
 <div class="reference-source-map">
-  <a href="https://github.com/ouankou/rex/tree/main/src/frontend"><strong>Frontends</strong><code>src/frontend</code><span>Clang and SageIII</span></a>
-  <a href="https://github.com/ouankou/rex/tree/main/src/midend"><strong>Analysis &amp; transformation</strong><code>src/midend</code><span>AST processing, program analysis and loop processing</span></a>
-  <a href="https://github.com/ouankou/rex/tree/main/src/backend"><strong>Backend</strong><code>src/backend</code><span>Source unparsing</span></a>
+  <a href="https://github.com/ouankou/p3c/tree/main/src/frontend"><strong>Frontends</strong><code>src/frontend</code><span>Clang and SageIII</span></a>
+  <a href="https://github.com/ouankou/p3c/tree/main/src/midend"><strong>Analysis &amp; transformation</strong><code>src/midend</code><span>AST processing, program analysis and loop processing</span></a>
+  <a href="https://github.com/ouankou/p3c/tree/main/src/backend"><strong>Backend</strong><code>src/backend</code><span>Source unparsing</span></a>
 </div>
 
 The reference includes private implementation members; visibility is not an API stability guarantee.
 Use the header search for guides and the symbol lookup for API names.
 
-[Source repository](https://github.com/ouankou/rex) · [Build this documentation](documentation.md) · [Build provenance](docs-build-manifest.json)
+[Source repository](https://github.com/ouankou/p3c) · [Build this documentation](documentation.md) · [Build provenance](docs-build-manifest.json)

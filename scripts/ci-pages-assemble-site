@@ -8,7 +8,7 @@ repo_root="$(cd "$dir0/.." && pwd)"
 wasm_dir="${PAGES_WASM_DIR:?PAGES_WASM_DIR is required}"
 docs_dir="${PAGES_DOCS_DIR:?PAGES_DOCS_DIR is required}"
 site_dir="${PAGES_SITE_DIR:-$repo_root/pages-site}"
-pages_domain="${PAGES_DOMAIN:-rex.ouankou.com}"
+pages_domain="${PAGES_DOMAIN:-p3c.ouankou.com}"
 require_wasm="${PAGES_REQUIRE_WASM:-1}"
 require_docs="${PAGES_REQUIRE_DOCS:-0}"
 

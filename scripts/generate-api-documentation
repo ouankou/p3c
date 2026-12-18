@@ -540,7 +540,7 @@ if [ -n "${MRDOCS_OUTPUT_DIR-}" ]; then
 fi
 
 source_revision="$(git -C "$(rose-source)" rev-parse HEAD)"
-source_url="https://github.com/ouankou/rex/blob/$source_revision/"
+source_url="https://github.com/ouankou/p3c/blob/$source_revision/"
 
 "$MRDOCS_CMD" --config "$CONFIG" --compilation-database "$docs_db" \
     --concurrency "${MRDOCS_CONCURRENCY:-2}" \
