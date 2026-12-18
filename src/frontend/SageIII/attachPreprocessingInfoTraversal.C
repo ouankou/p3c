@@ -268,7 +268,13 @@ AttachPreprocessingInfoTreeTrav::buildCommentAndCppDirectiveList(
       ROSE_ABORT();
     }
 
-    const bool needs_token_mapping = sourceFile->get_unparse_tokens();
+    // A header that shares its translation unit's global scope does not own
+    // its declarations; its map is built from the translation unit, whose
+    // traversal reaches them.
+    const SgGlobal *global = sourceFile->get_globalScope();
+    const bool needs_token_mapping =
+        sourceFile->get_unparse_tokens() &&
+        (global == nullptr || global->get_parent() == sourceFile);
     if (needs_token_mapping) {
       rosePhaseTrace("buildCommentAndCppDirectiveList.tokenMappingSetup.begin");
       LexTokenStreamType *tokenStream =

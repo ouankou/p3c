@@ -840,10 +840,12 @@ synthesizeIncludeFile(SgProject *project, SgSourceFile *includingSourceFile,
   return includeFile;
 }
 
-static void ensureHeaderTokenMapping(SgSourceFile *headerFile,
-                                     SgSourceFile *traversalRoot) {
+// A header that shares its translation unit's global scope is mapped from that
+// scope, which holds the header's declarations wherever it is included.
+static void ensureHeaderTokenMapping(SgSourceFile *headerFile) {
   ROSE_ASSERT(headerFile != NULL);
-  ROSE_ASSERT(traversalRoot != NULL);
+  SgGlobal *global = headerFile->get_globalScope();
+  ROSE_ASSERT(global != NULL && global->get_parent() != headerFile);
 
   ROSEAttributesListContainerPtr filePreprocInfo =
       headerFile->get_preprocessorDirectivesAndCommentsList();
@@ -860,7 +862,7 @@ static void ensureHeaderTokenMapping(SgSourceFile *headerFile,
   }
 
   std::vector<stream_element *> tokenVector = getTokenStream(headerFile);
-  buildTokenStreamMappingForRoot(headerFile, traversalRoot, tokenVector);
+  buildTokenStreamMappingForRoot(headerFile, global, tokenVector);
 
   std::map<SgNode *, TokenStreamSequenceToNodeMapping *> &tokenMap =
       headerFile->get_tokenSubsequenceMap();
@@ -890,7 +892,7 @@ static void ensureHeaderTokenMapping(SgSourceFile *headerFile,
   };
 
   requireWholeFileMapping(headerFile);
-  requireWholeFileMapping(headerFile->get_globalScope());
+  requireWholeFileMapping(global);
 }
 
 std::string SgValueExp::get_constant_folded_value_as_string() const {
@@ -1968,7 +1970,7 @@ int SgProject::parse() {
               }
             }
 
-            ensureHeaderTokenMapping(headerFile, traversalRoot);
+            ensureHeaderTokenMapping(headerFile);
           }
         }
       }
