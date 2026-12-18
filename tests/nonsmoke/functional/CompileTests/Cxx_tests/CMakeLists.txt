@@ -4,6 +4,7 @@ set(CXX_TESTCODES
   rex_unparser_frontier_child_identity.cpp
   rex_frontend_static_assert_typed_message.cpp
   rex_frontend_scalar_value_init.cpp
+  rex_frontend_predefines_line_marker.cpp
   rex_frontend_aligned_attribute_semantics.cpp
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_typedef_tag_owner.cpp

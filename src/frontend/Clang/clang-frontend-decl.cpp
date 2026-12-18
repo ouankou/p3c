@@ -834,20 +834,14 @@ std::string normalizedDeclFilePath(const clang::Decl *decl,
   if (loc.isMacroID()) {
     loc = sm.getFileLoc(loc);
   }
-  if (!loc.isValid() || sm.isWrittenInBuiltinFile(loc) ||
-      sm.isWrittenInCommandLineFile(loc)) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[declaration-source-provenance]: "
-            "declaration=%p/%s has no physical header path\n",
-            static_cast<const void *>(decl), decl->getDeclKindName());
-    ROSE_ABORT();
-  }
-
-  const std::string filename = sm.getFilename(loc).str();
+  // Only a file with a FileEntry has a physical path; Clang's memory buffers
+  // (the predefines and scratch buffers) have none.
+  const std::string filename =
+      loc.isValid() ? sm.getFilename(loc).str() : std::string();
   if (filename.empty()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-source-provenance]: "
-            "declaration=%p/%s has an empty physical filename\n",
+            "declaration=%p/%s has no physical header path\n",
             static_cast<const void *>(decl), decl->getDeclKindName());
     ROSE_ABORT();
   }
@@ -861,19 +855,12 @@ std::string normalizedSourceLocationFilePath(clang::SourceLocation location,
   if (location.isMacroID()) {
     location = sm.getFileLoc(location);
   }
-  if (!location.isValid() || sm.isWrittenInBuiltinFile(location) ||
-      sm.isWrittenInCommandLineFile(location)) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[declaration-source-provenance]: "
-            "context=%s has no exact physical source location\n",
-            context != nullptr ? context : "<null>");
-    ROSE_ABORT();
-  }
-  const std::string filename = sm.getFilename(location).str();
+  const std::string filename =
+      location.isValid() ? sm.getFilename(location).str() : std::string();
   if (filename.empty()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-source-provenance]: "
-            "context=%s has an empty physical filename\n",
+            "context=%s has no exact physical source location\n",
             context != nullptr ? context : "<null>");
     ROSE_ABORT();
   }
@@ -951,8 +938,8 @@ ClangToSageTranslator::requireCanonicalTemplateParameterSourceIdentity(
       [&](clang::SourceLocation location,
           const char *component) -> std::pair<int, unsigned int> {
     if (!location.isValid() || !location.isFileID() ||
-        source_manager.isWrittenInBuiltinFile(location) ||
-        source_manager.isWrittenInCommandLineFile(location)) {
+        isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                             location)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[template-parameter-source-identity]: "
               "context=%s parameter=%p/%s name='%s' implicit=%d "
@@ -1042,8 +1029,8 @@ bool declIsFromApplicationHeader(clang::Decl *decl, clang::CompilerInstance *ci,
     if (imported_loc.isMacroID()) {
       imported_loc = sm.getFileLoc(imported_loc);
     }
-    if (imported_loc.isValid() && !sm.isWrittenInBuiltinFile(imported_loc) &&
-        !sm.isWrittenInCommandLineFile(imported_loc)) {
+    if (imported_loc.isValid() &&
+        !isInPredefinesBuffer(ci->getPreprocessor(), imported_loc)) {
       preprocessor_record->recordExternalOwnershipPath(
           normalizedDeclFilePath(decl, sm),
           "declIsFromApplicationHeader:imported-declaration-source");
@@ -1093,8 +1080,8 @@ bool declIsFromApplicationHeader(clang::Decl *decl, clang::CompilerInstance *ci,
             static_cast<void *>(decl), decl->getDeclKindName());
     ROSE_ABORT();
   }
-  if (sm.isWrittenInMainFile(loc) || sm.isWrittenInBuiltinFile(loc) ||
-      sm.isWrittenInCommandLineFile(loc)) {
+  if (sm.isWrittenInMainFile(loc) ||
+      isInPredefinesBuffer(ci->getPreprocessor(), loc)) {
     return false;
   }
   const SagePreprocessorRecord::IncludeOwnership ownership =
@@ -1174,8 +1161,7 @@ requireFunctionFrontendSourceOwnership(
             declaration->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  if (source_manager.isWrittenInBuiltinFile(location) ||
-      source_manager.isWrittenInCommandLineFile(location)) {
+  if (isInPredefinesBuffer(compiler->getPreprocessor(), location)) {
     return SgFunctionDeclaration::e_frontend_source_pseudo_file;
   }
   if (source_manager.isWrittenInMainFile(location)) {
@@ -7205,8 +7191,7 @@ static bool is_frontend_support_location(
             "location has no exact physical expansion location\n");
     ROSE_ABORT();
   }
-  if (source_manager.isWrittenInBuiltinFile(location) ||
-      source_manager.isWrittenInCommandLineFile(location)) {
+  if (isInPredefinesBuffer(compiler_instance->getPreprocessor(), location)) {
     return true;
   }
   if (source_manager.isWrittenInMainFile(location)) {
@@ -8118,7 +8103,8 @@ static std::string getDeclNameSafe(clang::NamedDecl *named_decl) {
 }
 
 static bool isSystemOrBuiltinLocation(clang::SourceLocation loc,
-                                      clang::SourceManager &sm) {
+                                      const clang::Preprocessor &preprocessor) {
+  const clang::SourceManager &sm = preprocessor.getSourceManager();
   if (!loc.isValid()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[source-location-provenance]: system or "
@@ -8133,7 +8119,7 @@ static bool isSystemOrBuiltinLocation(clang::SourceLocation loc,
                     "spelling did not resolve to a valid location\n");
     ROSE_ABORT();
   }
-  return sm.isInSystemHeader(loc) || sm.isWrittenInBuiltinFile(loc);
+  return sm.isInSystemHeader(loc) || isInPredefinesBuffer(preprocessor, loc);
 }
 
 static clang::SourceLocation
@@ -8145,8 +8131,7 @@ resolveLocationForMainFileEmission(clang::SourceLocation loc,
 
   if (loc.isMacroID()) {
     clang::SourceLocation expansion_loc = sm.getExpansionLoc(loc);
-    if (expansion_loc.isValid() && sm.isWrittenInMainFile(expansion_loc) &&
-        !sm.isWrittenInBuiltinFile(expansion_loc)) {
+    if (expansion_loc.isValid() && sm.isWrittenInMainFile(expansion_loc)) {
       return expansion_loc;
     }
     loc = sm.getSpellingLoc(loc);
@@ -8236,14 +8221,6 @@ static bool shouldSuppressDeclNotWrittenInMainFile(clang::SourceLocation loc,
     ROSE_ABORT();
   }
 
-  // Preprocessed "combined" inputs use line markers to preserve the original
-  // header provenance. Those declarations are still physically written in the
-  // main input file and must survive AST unparsing to keep dependent typedefs
-  // and prototypes valid.
-  if (sm.isWrittenInBuiltinFile(loc)) {
-    return true;
-  }
-
   return !sm.isWrittenInMainFile(loc);
 }
 
@@ -8316,7 +8293,8 @@ static bool shouldSuppressNonemittedSystemHeaderRecordMembers(
 
   return shouldSuppressDeclNotWrittenInMainFile(source_record,
                                                 source_manager) &&
-         isSystemOrBuiltinLocation(source_location, source_manager) &&
+         isSystemOrBuiltinLocation(source_location,
+                                   compiler_instance->getPreprocessor()) &&
          !declIsFromApplicationHeader(source_record, compiler_instance,
                                       preprocessor_record);
 }
@@ -8394,8 +8372,7 @@ static bool shouldKeepTextualHeaderDeclForUnparse(
     clang::SourceLocation location =
         resolveLocationForMainFileEmission(decl->getLocation(), source_manager);
     if (location.isValid() && !source_manager.isWrittenInMainFile(location) &&
-        !source_manager.isWrittenInBuiltinFile(location) &&
-        !source_manager.isWrittenInCommandLineFile(location)) {
+        !isInPredefinesBuffer(ci->getPreprocessor(), location)) {
       const std::string path = normalizedDeclFilePath(decl, source_manager);
       textual_header = preprocessor_record->includeOwnershipForPath(path) ==
                        SagePreprocessorRecord::IncludeOwnership::system_textual;
@@ -8495,8 +8472,7 @@ clangDeclHasNonBuiltinSourceLocation(const clang::CompilerInstance *ci,
     loc = sm.getExpansionLoc(loc);
   }
   loc = sm.getFileLoc(loc);
-  if (!loc.isValid() || sm.isWrittenInBuiltinFile(loc) ||
-      sm.isWrittenInCommandLineFile(loc) || sm.isWrittenInScratchSpace(loc)) {
+  if (!loc.isValid()) {
     return false;
   }
 
@@ -9331,8 +9307,9 @@ static bool shouldEagerlyTraverseApplicationHeaderLeafDecl(
          llvm::isa<clang::EnumDecl>(decl);
 }
 
-static bool isSystemOrBuiltinFunctionDecl(clang::FunctionDecl *decl,
-                                          clang::SourceManager &sm) {
+static bool
+isSystemOrBuiltinFunctionDecl(clang::FunctionDecl *decl,
+                              const clang::Preprocessor &preprocessor) {
   if (decl == nullptr) {
     return true;
   }
@@ -9368,7 +9345,7 @@ static bool isSystemOrBuiltinFunctionDecl(clang::FunctionDecl *decl,
       }
 
       found_source_occurrence = true;
-      if (isSystemOrBuiltinLocation(loc, sm)) {
+      if (isSystemOrBuiltinLocation(loc, preprocessor)) {
         return true;
       }
     }
@@ -9786,7 +9763,8 @@ bool ClangToSageTranslator::isHiddenSystemOrBuiltinDecl(
     if (!loc.isValid()) {
       loc = candidate->getBeginLoc();
     }
-    return isSystemOrBuiltinLocation(loc, sm);
+    return isSystemOrBuiltinLocation(loc,
+                                     p_compiler_instance->getPreprocessor());
   };
 
   if (location_is_hidden(decl)) {
@@ -20217,8 +20195,9 @@ void ClangToSageTranslator::populateClassDefinition(
               ? 1
               : 0,
           record_source_location.isValid() &&
-                  isSystemOrBuiltinLocation(record_source_location,
-                                            record_source_manager)
+                  isSystemOrBuiltinLocation(
+                      record_source_location,
+                      p_compiler_instance->getPreprocessor())
               ? 1
               : 0,
           declIsFromApplicationHeader(source_record, p_compiler_instance,
@@ -36280,7 +36259,8 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
       return false;
     }
 
-    return sm.isInSystemHeader(loc) || sm.isWrittenInBuiltinFile(loc);
+    return sm.isInSystemHeader(loc) ||
+           isInPredefinesBuffer(p_compiler_instance->getPreprocessor(), loc);
   };
   const bool translating_distinct_lexical_friend_template_decl =
       !is_definition && override_lexical_parent != nullptr &&
@@ -38654,7 +38634,8 @@ bool ClangToSageTranslator::VisitFunctionTemplateDecl(
         app_header_explicit_instantiation ||
         functionDeclHasExplicitInstantiationPointInMainFile(spec, sm);
     if ((!spec_loc.isValid() || sm.isInSystemHeader(spec_loc) ||
-         sm.isWrittenInBuiltinFile(spec_loc)) &&
+         isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                              spec_loc)) &&
         !has_explicit_instantiation_source) {
       return;
     }
@@ -38775,7 +38756,8 @@ bool ClangToSageTranslator::VisitFunctionTemplateDecl(
 
     clang::SourceLocation spec_loc = spec->getLocation();
     if (!spec_loc.isValid() || sm.isInSystemHeader(spec_loc) ||
-        sm.isWrittenInBuiltinFile(spec_loc)) {
+        isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                             spec_loc)) {
       continue;
     }
 
@@ -42528,7 +42510,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       return false;
     }
 
-    return sm.isInSystemHeader(loc) || sm.isWrittenInBuiltinFile(loc);
+    return sm.isInSystemHeader(loc) ||
+           isInPredefinesBuffer(p_compiler_instance->getPreprocessor(), loc);
   };
   const bool skip_on_demand_system_header_attachment =
       on_demand_translation &&
@@ -59030,8 +59013,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (loc.isMacroID()) {
       clang::SourceLocation expansion_loc = sm.getExpansionLoc(loc);
       if (expansion_loc.isValid() && sm.isWrittenInMainFile(expansion_loc) &&
-          !sm.isInSystemHeader(expansion_loc) &&
-          !sm.isWrittenInBuiltinFile(expansion_loc)) {
+          !sm.isInSystemHeader(expansion_loc)) {
         loc = expansion_loc;
       } else {
         loc = sm.getSpellingLoc(loc);
@@ -59041,10 +59023,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (!loc.isValid()) {
       return false;
     }
-    if (!sm.isWrittenInMainFile(loc)) {
-      return false;
-    }
-    return !sm.isInSystemHeader(loc) && !sm.isWrittenInBuiltinFile(loc);
+    return sm.isWrittenInMainFile(loc) && !sm.isInSystemHeader(loc);
   };
   const bool is_redeclaration = !current_matches_first_source_decl;
   // Traversing a FunctionTemplateDecl delegates to its templated FunctionDecl
@@ -60211,7 +60190,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool is_system_or_builtin =
       is_builtin_decl ||
       isSystemOrBuiltinFunctionDecl(function_decl,
-                                    p_compiler_instance->getSourceManager());
+                                    p_compiler_instance->getPreprocessor());
   auto has_source_backed_location = [&](clang::FunctionDecl *decl) -> bool {
     if (decl == nullptr || p_compiler_instance == nullptr) {
       return false;
@@ -60230,14 +60209,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (loc.isMacroID()) {
       clang::SourceLocation expansion_loc = sm.getExpansionLoc(loc);
       if (expansion_loc.isValid() &&
-          !sm.isWrittenInBuiltinFile(expansion_loc)) {
+          !isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                                expansion_loc)) {
         loc = expansion_loc;
       } else {
         loc = sm.getSpellingLoc(loc);
       }
     }
 
-    if (!loc.isValid() || sm.isWrittenInBuiltinFile(loc)) {
+    if (!loc.isValid() ||
+        isInPredefinesBuffer(p_compiler_instance->getPreprocessor(), loc)) {
       return false;
     }
 
@@ -79852,8 +79833,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         return false;
       }
       if (!sm.isWrittenInMainFile(candidate_loc) ||
-          sm.isInSystemHeader(candidate_loc) ||
-          sm.isWrittenInBuiltinFile(candidate_loc)) {
+          sm.isInSystemHeader(candidate_loc)) {
         return false;
       }
 

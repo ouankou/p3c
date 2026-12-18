@@ -6379,8 +6379,7 @@ SagePreprocessorRecord::includeOwnershipForLocation(
   if (p_source_manager->isWrittenInMainFile(resolved)) {
     return IncludeOwnership::main_file;
   }
-  if (p_source_manager->isWrittenInBuiltinFile(resolved) ||
-      p_source_manager->isWrittenInCommandLineFile(resolved)) {
+  if (isInPredefinesBuffer(*p_preprocessor, resolved)) {
     return IncludeOwnership::clang_pseudo_file;
   }
 
@@ -6659,8 +6658,7 @@ std::string SagePreprocessorRecord::getFilenameForLocation(
   if (resolved.isMacroID()) {
     resolved = p_source_manager->getSpellingLoc(resolved);
   }
-  if (p_source_manager->isWrittenInBuiltinFile(resolved) ||
-      p_source_manager->isWrittenInCommandLineFile(resolved))
+  if (isInPredefinesBuffer(*p_preprocessor, resolved))
     return p_source_manager->getBufferName(resolved).str();
   return getPhysicalFilename(p_source_manager->getFileID(resolved));
 }
@@ -7323,8 +7321,7 @@ void SagePreprocessorRecord::InclusionDirective(
       }
       bool application_parent = false;
       if (!resolved_hash.isValid() ||
-          p_source_manager->isWrittenInBuiltinFile(resolved_hash) ||
-          p_source_manager->isWrittenInCommandLineFile(resolved_hash)) {
+          isInPredefinesBuffer(*p_preprocessor, resolved_hash)) {
         // A user header injected by the driver is an application input.  It has
         // no textual parent include but is still an exact frontend-owned root.
         application_parent = true;
@@ -7384,8 +7381,7 @@ void SagePreprocessorRecord::FileChanged(
       ROSE_ABORT();
     }
     if (p_source_manager->isWrittenInMainFile(Loc) ||
-        p_source_manager->isWrittenInBuiltinFile(Loc) ||
-        p_source_manager->isWrittenInCommandLineFile(Loc)) {
+        isInPredefinesBuffer(*p_preprocessor, Loc)) {
       return;
     }
     const std::string path =
@@ -7410,8 +7406,7 @@ void SagePreprocessorRecord::FileChanged(
         clang::SourceLocation parent_start =
             p_source_manager->getLocForStartOfFile(PrevFID);
         if (!parent_start.isValid() ||
-            p_source_manager->isWrittenInBuiltinFile(parent_start) ||
-            p_source_manager->isWrittenInCommandLineFile(parent_start) ||
+            isInPredefinesBuffer(*p_preprocessor, parent_start) ||
             p_source_manager->isWrittenInMainFile(parent_start)) {
           application_parent = true;
         } else {
