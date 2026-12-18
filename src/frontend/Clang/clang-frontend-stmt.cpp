@@ -12644,10 +12644,24 @@ bool ClangToSageTranslator::VisitCXXUnresolvedConstructExpr(
             "delimiters\n");
     ROSE_ABORT();
   }
+  // In list form T{...}, Clang's only argument is the braced InitListExpr.
+  // Its braces are the constructor's delimiters and its elements are the
+  // constructor's arguments, as they are for a resolved T{...}.
+  llvm::ArrayRef<clang::Expr *> clang_args(
+      cxx_unresolved_construct_expr->arg_begin(),
+      cxx_unresolved_construct_expr->getNumArgs());
+  if (cxx_unresolved_construct_expr->isListInitialization()) {
+    auto *list = clang_args.size() == 1
+                     ? llvm::dyn_cast<clang::InitListExpr>(clang_args.front())
+                     : nullptr;
+    if (list == nullptr)
+      failExactExpressionTranslation("unresolved-constructor-braced-list",
+                                     cxx_unresolved_construct_expr);
+    clang_args = list->inits();
+  }
   SgExprListExp *args = SageBuilder::buildExprListExp_nfi();
   applySourceRange(args, clang::SourceRange(left_delimiter, right_delimiter));
-  for (unsigned i = 0; i < cxx_unresolved_construct_expr->getNumArgs(); i++) {
-    clang::Expr *clang_arg = cxx_unresolved_construct_expr->getArg(i);
+  for (clang::Expr *clang_arg : clang_args) {
     if (clang_arg == nullptr) {
       failExactExpressionTranslation("unresolved-constructor-argument-missing",
                                      cxx_unresolved_construct_expr);
