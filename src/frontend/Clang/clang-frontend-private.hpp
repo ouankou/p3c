@@ -4021,6 +4021,19 @@ protected:
   // nested push reallocates its storage.  A deque preserves references and
   // pointers to existing elements across pushes at either end.
   std::deque<DeclStatementConstruction> p_decl_statement_constructions;
+  // Removes the frame that beginDeclStatementConstruction published.
+  struct DeclStatementConstructionGuard {
+    std::deque<DeclStatementConstruction> &frames;
+    const clang::DeclStmt *statement;
+    ~DeclStatementConstructionGuard();
+  };
+  // Publishes the construction frame of a source DeclStmt, wherever it
+  // occurs (a block or a for-init), in the current lexical scope.  A
+  // declaration statement that a statement owns through a typed edge (a
+  // for-init) names that owner; its declarations stay detached for it.
+  [[nodiscard]] DeclStatementConstructionGuard
+  beginDeclStatementConstruction(clang::DeclStmt *decl_stmt,
+                                 SgStatement *typed_child_owner = nullptr);
   const DeclStatementConstruction *
   activeDeclStatementConstructionFor(const clang::Decl *declaration) const {
     if (declaration == nullptr) {
