@@ -5030,6 +5030,11 @@ public:
   virtual bool
   VisitImplicitCastExpr(clang::ImplicitCastExpr *implicit_cast_expr,
                         SgNode **node);
+  // A literal built inside a semantic construction has no token surface.
+  bool semanticLiteralConstruction() const;
+  // Publish a literal Clang built rather than parsed, such as a substituted
+  // template argument, as a canonical value without a token surface.
+  void publishCanonicalLiteral(SgValueExp *value, const clang::Expr *literal);
   virtual bool VisitCharacterLiteral(clang::CharacterLiteral *character_literal,
                                      SgNode **node);
   virtual bool VisitChooseExpr(clang::ChooseExpr *choose_expr, SgNode **node);

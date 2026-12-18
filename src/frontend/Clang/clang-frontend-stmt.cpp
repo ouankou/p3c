@@ -10039,6 +10039,9 @@ bool ClangToSageTranslator::VisitCharacterLiteral(
     clang::CharacterLiteral *character_literal, SgNode **node) {
   std::string spelling;
   bool udl_compiler_generated = false;
+  // Clang builds the literal of a substituted template argument at the
+  // parameter's use, so it has no token of its own.
+  const bool canonical_generated = p_canonical_generated_literal_depth != 0;
   auto exact_udl = p_exact_literal_operand_spellings.find(character_literal);
   if (exact_udl != p_exact_literal_operand_spellings.end()) {
     if (exact_udl->second.consumed || !exact_udl->second.compiler_generated ||
@@ -10050,12 +10053,12 @@ bool ClangToSageTranslator::VisitCharacterLiteral(
     }
     udl_compiler_generated = true;
     exact_udl->second.consumed = true;
-  } else {
+  } else if (!canonical_generated) {
     spelling = getLiteralTokenSpelling(character_literal,
                                        p_compiler_instance->getSourceManager(),
                                        p_compiler_instance->getLangOpts());
   }
-  if (spelling.empty() && !udl_compiler_generated) {
+  if (spelling.empty() && !udl_compiler_generated && !canonical_generated) {
     std::cerr << "REX_FRONTEND_INVARIANT[character-literal-spelling]: source "
                  "character literal has no exact token spelling"
               << std::endl;
@@ -10103,6 +10106,8 @@ bool ClangToSageTranslator::VisitCharacterLiteral(
     literal->set_literal_spelling_form(
         SgValueExp::e_literal_canonical_generated);
     setSynthesizedFileInfo(*node);
+  } else if (canonical_generated) {
+    publishCanonicalLiteral(literal, character_literal);
   } else {
     literal->set_literal_spelling_form(SgValueExp::e_literal_source_spelled);
     applySourceRange(*node, character_literal->getSourceRange());
@@ -14090,6 +14095,9 @@ bool ClangToSageTranslator::VisitFloatingLiteral(
     clang::FloatingLiteral *floating_literal, SgNode **node) {
   std::string spelling;
   bool udl_compiler_generated = false;
+  // Clang builds the literal of a substituted template argument at the
+  // parameter's use, so it has no token of its own.
+  const bool canonical_generated = p_canonical_generated_literal_depth != 0;
   auto exact_udl = p_exact_literal_operand_spellings.find(floating_literal);
   if (exact_udl != p_exact_literal_operand_spellings.end()) {
     if (exact_udl->second.consumed) {
@@ -14101,12 +14109,12 @@ bool ClangToSageTranslator::VisitFloatingLiteral(
     spelling = exact_udl->second.spelling;
     udl_compiler_generated = exact_udl->second.compiler_generated;
     exact_udl->second.consumed = true;
-  } else {
+  } else if (!canonical_generated) {
     spelling = getLiteralTokenSpelling(floating_literal,
                                        p_compiler_instance->getSourceManager(),
                                        p_compiler_instance->getLangOpts());
   }
-  if (spelling.empty() && !udl_compiler_generated) {
+  if (spelling.empty() && !udl_compiler_generated && !canonical_generated) {
     std::cerr << "REX_FRONTEND_INVARIANT[floating-literal-spelling]: source "
                  "floating literal has no exact token spelling"
               << std::endl;
@@ -14168,6 +14176,8 @@ bool ClangToSageTranslator::VisitFloatingLiteral(
     isSgValueExp(*node)->set_literal_spelling_form(
         SgValueExp::e_literal_canonical_generated);
     setSynthesizedFileInfo(*node);
+  } else if (canonical_generated) {
+    publishCanonicalLiteral(isSgValueExp(*node), floating_literal);
   } else {
     isSgValueExp(*node)->set_literal_spelling_form(
         SgValueExp::e_literal_source_spelled);
@@ -14470,6 +14480,34 @@ bool ClangToSageTranslator::VisitInitListExpr(
   return VisitExpr(init_list_expr, node);
 }
 
+bool ClangToSageTranslator::semanticLiteralConstruction() const {
+  return p_semantic_function_body_traversal_depth != 0 ||
+         p_semantic_template_argument_expression_depth != 0 ||
+         p_semantic_expression_subtree_depth != 0 ||
+         p_user_defined_literal_semantic_expression_depth != 0 ||
+         (!p_imported_external_semantic_traversal_stack.empty() &&
+          p_imported_external_semantic_traversal_stack.back());
+}
+
+void ClangToSageTranslator::publishCanonicalLiteral(
+    SgValueExp *value, const clang::Expr *literal) {
+  ROSE_ASSERT(value != nullptr && literal != nullptr);
+  value->set_literal_spelling_form(SgValueExp::e_literal_canonical_generated);
+  if (semanticLiteralConstruction()) {
+    // A literal reached through a canonical semantic QualType is an owned
+    // template-value component.  Clang may retain a range from the pattern or
+    // substitution that produced it, but that range is construction evidence,
+    // not a token surface.  Publish the semantic role while the exact
+    // type-construction transaction is active and validate the resulting
+    // frontend-specific provenance at this producer boundary.
+    applySourceRange(value, literal->getSourceRange());
+    return;
+  }
+  setSynthesizedFileInfo(value);
+  mark_compiler_generated_frontend_specific(value);
+  SageBuilder::initializeSemanticExpressionSourceProvenance(value);
+}
+
 bool ClangToSageTranslator::VisitIntegerLiteral(
     clang::IntegerLiteral *integer_literal, SgNode **node) {
   SgValueExp *value_exp = nullptr;
@@ -14478,13 +14516,7 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
       literal_type->getAs<clang::BuiltinType>();
   const llvm::APInt value = integer_literal->getValue();
   std::string spelling;
-  const bool semantic_expression_construction =
-      p_semantic_function_body_traversal_depth != 0 ||
-      p_semantic_template_argument_expression_depth != 0 ||
-      p_semantic_expression_subtree_depth != 0 ||
-      p_user_defined_literal_semantic_expression_depth != 0 ||
-      (!p_imported_external_semantic_traversal_stack.empty() &&
-       p_imported_external_semantic_traversal_stack.back());
+  const bool semantic_expression_construction = semanticLiteralConstruction();
   bool canonical_generated = semantic_expression_construction ||
                              p_canonical_generated_literal_depth != 0;
   auto exact_udl = p_exact_literal_operand_spellings.find(integer_literal);
@@ -14599,22 +14631,8 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
 
   *node = value_exp;
 
-  if (semantic_expression_construction) {
-    value_exp->set_literal_spelling_form(
-        SgValueExp::e_literal_canonical_generated);
-    // A literal reached through a canonical semantic QualType is an owned
-    // template-value component.  Clang may retain a range from the pattern or
-    // substitution that produced it, but that range is construction evidence,
-    // not an integer-token surface.  Publish the semantic role while the exact
-    // type-construction transaction is active and validate the resulting
-    // frontend-specific provenance at this producer boundary.
-    applySourceRange(*node, integer_literal->getSourceRange());
-  } else if (canonical_generated) {
-    value_exp->set_literal_spelling_form(
-        SgValueExp::e_literal_canonical_generated);
-    setSynthesizedFileInfo(*node);
-    mark_compiler_generated_frontend_specific(value_exp);
-    SageBuilder::initializeSemanticExpressionSourceProvenance(value_exp);
+  if (canonical_generated) {
+    publishCanonicalLiteral(value_exp, integer_literal);
   } else {
     value_exp->set_literal_spelling_form(SgValueExp::e_literal_source_spelled);
     applySourceRange(*node, integer_literal->getSourceRange());
