@@ -21842,11 +21842,14 @@ void ClangToSageTranslator::populateClassDefinition(
         // Preserve lexical declaration order from Clang's DeclContext walk.
         // On-demand translation can materialize a member early (before its
         // source location); when we later visit the real declaration, re-append
-        // it here so class members stay in source order.
+        // it here so class members stay in source order.  This includes a
+        // friend whose semantic scope is outside the class.
         const bool preserve_friend_member_semantic_scope =
             is_friend_member && child_decl->get_scope() != nullptr &&
             child_decl->get_scope() != class_def;
         if (use_non_class_scope || preserve_friend_member_semantic_scope) {
+          detach_decl_from_scope_child_list(p_decl_attachment_session,
+                                            child_decl, class_def);
           ensure_decl_in_scope_child_list_preserve_scope(
               p_decl_attachment_session, child_decl, class_def,
               use_non_class_scope
