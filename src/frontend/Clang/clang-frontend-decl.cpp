@@ -9831,11 +9831,16 @@ bool ClangToSageTranslator::shouldQueueImplicitClassTemplateSpecialization(
 
 void ClangToSageTranslator::queuePendingImplicitClassTemplateSpecialization(
     clang::ClassTemplateSpecializationDecl *spec, bool allow_hidden_system) {
-  if (!shouldQueueImplicitClassTemplateSpecialization(spec,
-                                                      allow_hidden_system)) {
-    return;
+  if (shouldQueueImplicitClassTemplateSpecialization(spec,
+                                                     allow_hidden_system)) {
+    queuePendingClassTemplateSpecializationPopulation(spec);
   }
+}
 
+void ClangToSageTranslator::queuePendingClassTemplateSpecializationPopulation(
+    clang::ClassTemplateSpecializationDecl *spec) {
+  ROSE_ASSERT(spec != nullptr &&
+              !llvm::isa<clang::ClassTemplatePartialSpecializationDecl>(spec));
   if (p_pending_implicit_class_template_specializations_set.insert(spec)
           .second) {
     p_pending_implicit_class_template_specializations.push_back(spec);
@@ -46589,26 +46594,17 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
   } else if (definingDecl != nullptr &&
              definingDecl->get_definition() != nullptr && has_definition &&
              p_defer_on_demand_cxx_record_population_depth > 0 &&
-             shouldQueueImplicitClassTemplateSpecialization(
-                 class_tpl_spec_decl, /*allow_hidden_system=*/true)) {
-    // Template-argument translation may discover a nested implicit
-    // specialization whose members refer back to the specialization whose
-    // arguments are still being translated.  Its declaration shell is now
-    // complete and published, but member population must wait until the
-    // outer shell exists.  Phase C is the typed completion transaction for
-    // precisely this state; leaving the shell unqueued would permanently
-    // publish an incomplete class definition.
-    queuePendingImplicitClassTemplateSpecialization(
-        class_tpl_spec_decl, /*allow_hidden_system=*/true);
-    if (p_pending_implicit_class_template_specializations_set.count(
-            class_tpl_spec_decl) != 1) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[class-instantiation-deferred-"
-              "population]: specialization=%s was not queued for exact "
-              "Phase C completion\n",
-              class_tpl_spec_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
+             !llvm::isa<clang::ClassTemplatePartialSpecializationDecl>(
+                 class_tpl_spec_decl)) {
+    // Template-argument translation may discover a nested specialization
+    // whose members refer back to the specialization whose arguments are
+    // still being translated.  Its declaration shell is now complete and
+    // published, but member population must wait until the outer shell
+    // exists.  Phase C is the typed completion transaction for precisely this
+    // state, whatever the specialization kind (an `extern template` class is
+    // a base of an implicit one); leaving the shell unqueued would
+    // permanently publish an incomplete class definition.
+    queuePendingClassTemplateSpecializationPopulation(class_tpl_spec_decl);
   }
 
   validate_class_template_instantiation_chain_ownership(
@@ -83551,9 +83547,27 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
         if (clang_has_definition &&
             (definition == nullptr ||
              p_record_definitions_populated.count(definition) == 0)) {
+          // A deferred specialization completes in the role it was published
+          // in.  An explicit instantiation published as its class rather than
+          // its directive was reached as a semantic dependency, such as the
+          // base of an implicit instantiation.
+          const clang::TemplateSpecializationKind kind =
+              pending->getTemplateSpecializationKind();
+          const bool semantic_explicit_instantiation =
+              (kind == clang::TSK_ExplicitInstantiationDeclaration ||
+               kind == clang::TSK_ExplicitInstantiationDefinition) &&
+              isSgTemplateInstantiationDirectiveStatement(existing->second) ==
+                  nullptr;
+          const bool marked_on_demand =
+              semantic_explicit_instantiation &&
+              p_decl_translation_on_demand.insert(pending).second;
+          ROSE_ASSERT(marked_on_demand == semantic_explicit_instantiation);
           SgNode *completed = nullptr;
-          if (!VisitClassTemplateSpecializationDecl(pending, &completed) ||
-              completed == nullptr) {
+          const bool completed_population =
+              VisitClassTemplateSpecializationDecl(pending, &completed);
+          if (marked_on_demand)
+            p_decl_translation_on_demand.erase(pending);
+          if (!completed_population || completed == nullptr) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[class-instantiation-phase-c]: "
                     "specialization=%s did not complete its deferred exact "

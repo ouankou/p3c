@@ -4601,6 +4601,9 @@ protected:
   void queuePendingImplicitClassTemplateSpecialization(
       clang::ClassTemplateSpecializationDecl *spec,
       bool allow_hidden_system = false);
+  // Queue a published specialization shell for Phase C member population.
+  void queuePendingClassTemplateSpecializationPopulation(
+      clang::ClassTemplateSpecializationDecl *spec);
 
   bool translateFunctionDeclCommon(clang::FunctionDecl *function_decl,
                                    clang::FunctionTemplateDecl *template_decl,
