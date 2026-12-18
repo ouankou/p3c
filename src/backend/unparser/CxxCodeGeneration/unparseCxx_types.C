@@ -1998,6 +1998,14 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     edecl = definition_context;
   }
 
+  // The body is spelled only where a declarator, typedef or type operand owns
+  // the inline definition, or for an unnamed enum, which has no other
+  // spelling.  Any other use, such as `const E` spelled on its own, names the
+  // enum, as for a class.
+  const bool emitDefinition =
+      !info.SkipEnumDefinition() &&
+      (edecl->get_isUnNamed() || definition_context != nullptr);
+
   // DQ (10/7/2004): We need to output just the name when isTypeFirstPart ==
   // false and isTypeSecondPart == false this allows us to handle: "doubleArray*
   // arrayPtr2 = new doubleArray();"
@@ -2014,7 +2022,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
 
     // GB (09/19/2007): If the enum definition is unparsed, also unparse its
     // attached preprocessing info.
-    if (info.isTypeFirstPart() == true && info.SkipEnumDefinition() == false) {
+    if (info.isTypeFirstPart() == true && emitDefinition) {
       unp->u_exprStmt->unparseAttachedPreprocessingInfo(
           edecl, info, PreprocessingInfo::before);
     }
@@ -2035,7 +2043,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
       curprint("enum ");
       // `enum class` is only valid on the definition itself. Elaborated enum
       // references still use the `enum` keyword, never `enum class`.
-      if (edecl->get_isScopedEnum() == true && !info.SkipEnumDefinition()) {
+      if (edecl->get_isScopedEnum() == true && emitDefinition) {
         curprint("class ");
       }
     }
@@ -2047,7 +2055,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
         info.get_language() == SgFile::e_C_language) {
       curprint("enum ");
 
-      if (edecl->get_isScopedEnum() == true && !info.SkipEnumDefinition()) {
+      if (edecl->get_isScopedEnum() == true && emitDefinition) {
         curprint("class ");
       }
     }
@@ -2112,7 +2120,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     if (source_definition == nullptr) {
       source_definition = edecl;
     }
-    if (!info.inArgList() && !info.SkipEnumDefinition() &&
+    if (!info.inArgList() && emitDefinition &&
         source_definition->get_underlying_type_source_spelled()) {
       if (source_definition->get_field_type() == nullptr) {
         fprintf(stderr,
@@ -2139,7 +2147,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     ninfo.unset_SkipSemiColon();
 
     ninfo.set_isUnsetAccess();
-    if (info.SkipEnumDefinition() == false) {
+    if (emitDefinition) {
       SgUnparse_Info ninfo(info);
       ninfo.set_inEnumDecl();
       SgInitializer *tmp_init = NULL;
