@@ -10066,15 +10066,13 @@ bool ClangToSageTranslator::VisitCharacterLiteral(
       buildTypeFromQualifiedType(character_literal->getType());
   ASSERT_not_null(literal_type);
   ROSE_ASSERT(!SageInterface::containsUnknownType(literal_type));
-  const clang::QualType type = character_literal->getType();
-  const uint64_t width = p_compiler_instance->getASTContext().getTypeSize(type);
-  ROSE_ASSERT(width > 0 && width <= 64);
-  ROSE_ASSERT(type->isSignedIntegerType() || type->isUnsignedIntegerType());
-  const llvm::APInt bits(static_cast<unsigned>(width),
-                         character_literal->getValue());
-  const int64_t value = type->isSignedIntegerType()
-                            ? bits.getSExtValue()
-                            : static_cast<int64_t>(bits.getZExtValue());
+  // A narrow literal such as '\xff' is stored sign-extended when plain char is
+  // signed.  Read it the way Clang's constant evaluator does: at the width and
+  // signedness of the literal's type.
+  const int64_t value = p_compiler_instance->getASTContext()
+                            .MakeIntValue(character_literal->getValue(),
+                                          character_literal->getType())
+                            .getExtValue();
   switch (character_literal->getKind()) {
   case clang::CharacterLiteralKind::Ascii:
   case clang::CharacterLiteralKind::UTF8:
