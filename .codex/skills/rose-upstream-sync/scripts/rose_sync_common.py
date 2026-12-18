@@ -55,6 +55,7 @@ DROPPED_PATH_PATTERNS = [
     "src/Sawyer/*",
     "src/util/Sawyer/*",
     "src/backend/unparser/AdaCodeGeneration/*",
+    "src/backend/unparser/FortranCodeGeneration/*",
     "src/backend/unparser/JovialCodeGeneration/*",
     "src/frontend/BinaryFormats/*",
     "src/frontend/Disassemblers/*",
@@ -65,6 +66,10 @@ DROPPED_PATH_PATTERNS = [
     "src/frontend/Experimental_Jovial_ROSE_Connection/*",
     "src/frontend/Experimental_Matlab_ROSE_Connection/*",
     "src/frontend/ECJ_ROSE_Connection/*",
+    "src/frontend/Flang/*",
+    "src/frontend/Experimental_Flang_ROSE_Connection/*",
+    "src/frontend/Experimental_OpenFortranParser_ROSE_Connection/*",
+    "src/frontend/OpenFortranParser_SAGE_Connection/*",
     "src/frontend/JavaFrontend/*",
     "src/frontend/PHPFrontend/*",
     "src/frontend/PythonFrontend/*",
@@ -72,6 +77,12 @@ DROPPED_PATH_PATTERNS = [
     "src/3rdPartyLibraries/*",
     "tools/BinaryAnalysis/*",
     "tools/CodeThorn/*",
+    "tools/checkFortranInterfaces/*",
+    "tests/nonsmoke/functional/CompileTests/Fortran_tests/*",
+    "tests/nonsmoke/functional/CompileTests/experimental_fortran_tests/*",
+    "tests/nonsmoke/functional/CompileTests/OpenMP_tests/fortran/*",
+    "tests/nonsmoke/functional/CompileTests/OpenACC_tests/fortran/*",
+    "tests/nonsmoke/functional/roseTests/ompLoweringTests/fortran/*",
 ]
 
 VERSION_TRACKER_PATHS = {"ROSE_VERSION", "config/SCM_DATE"}
