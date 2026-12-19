@@ -19693,15 +19693,17 @@ void SageInterface::fixFunctionDeclaration(SgFunctionDeclaration *stmt,
     return false;
   };
 
-  auto exactSemanticScope = [](SgFunctionDeclaration *declaration) {
+  // A group member's semantic scope is its own, not its group's lexical
+  // scope: a block-scope function declarator, as in `int later(void), n;`,
+  // belongs to the enclosing namespace scope.
+  auto exactSemanticScope =
+      [](SgFunctionDeclaration *declaration) -> SgScopeStatement * {
     ROSE_ASSERT(declaration != NULL);
-    if (SgDeclarationGroupStatement *group =
-            isSgDeclarationGroupStatement(declaration->get_parent())) {
+    if (isSgDeclarationGroupStatement(declaration->get_parent()) != NULL) {
       if (SgDeclarationScope *semanticScope =
               declaration->get_declarationScope()) {
-        return static_cast<SgScopeStatement *>(semanticScope);
+        return semanticScope;
       }
-      return group->get_scope();
     }
     return declaration->get_scope();
   };
