@@ -4995,7 +4995,7 @@ void generateNameQualificationSupport(
 
   if (explicitEmissionStatement != nullptr && isSgFile(node) == nullptr &&
       isSgProject(node) == nullptr) {
-    t.prepareSourcePublicationPrefix(explicitEmissionStatement);
+    t.prepareSourcePublicationPrefix(explicitEmissionStatement, node);
   }
 
   if (!useInputFileTraversalOptimization && isSgFile(node) == nullptr &&
@@ -5403,7 +5403,7 @@ NameQualificationFileAnalysis::NameQualificationFileAnalysis(SgSourceFile *file)
       !t.activeTemplateDeclarationEvaluations.empty() ||
       !t.namespaceAliasDeclarationMap.empty() ||
       t.sourcePublicationOwner != nullptr ||
-      t.sourcePublicationUseSite != nullptr ||
+      t.sourcePublicationUseSite != nullptr || t.sourcePublicationSemanticUse ||
       t.explictlySpecifiedCurrentScope != nullptr ||
       t.explictlySpecifiedCurrentStatement != nullptr ||
       t.explicitTypeEmissionScope != nullptr ||
@@ -5449,11 +5449,27 @@ void NameQualificationFileAnalysis::applyExplicitSemanticTypeUse(
 }
 
 void NameQualificationTraversal::prepareSourcePublicationPrefix(
-    SgStatement *useSite) {
+    SgStatement *useSite, SgNode *usedNode) {
   ASSERT_not_null(useSite);
+  ASSERT_not_null(usedNode);
   ROSE_ASSERT(sourcePublicationOwner == nullptr);
   sourcePublicationOwner = this;
   sourcePublicationUseSite = useSite;
+  // A node inside a semantic declaration, such as a template argument of an
+  // implicit class instantiation or of a nonreal template-id, is used at the
+  // scope that owns that declaration.  The scope is a written statement, but
+  // the use has no position in it: it must not see only the text before the
+  // scope begins.
+  std::unordered_set<SgNode *> visited;
+  for (SgNode *owner = usedNode; owner != nullptr;
+       owner = owner->get_parent()) {
+    ROSE_ASSERT(visited.insert(owner).second);
+    if (isSgAuxiliaryDeclarationList(owner) != nullptr ||
+        isSgDeclarationScope(owner) != nullptr) {
+      sourcePublicationSemanticUse = true;
+      break;
+    }
+  }
 }
 
 void NameQualificationTraversal::requireSourcePublicationPrefix() {
@@ -5480,8 +5496,9 @@ void NameQualificationTraversal::requireSourcePublicationPrefix() {
       sourceOwner = isSgDeclarationStatement(owner);
   }
   const bool writtenUse =
-      sourceOwner != nullptr &&
+      !sourcePublicationSemanticUse && sourceOwner != nullptr &&
       require_exact_declaration_use_site(sourceOwner).emitted;
+  sourcePublicationSemanticUse = false;
 
   std::vector<SgNode *> pending{source};
   std::unordered_set<SgNode *> visited;
