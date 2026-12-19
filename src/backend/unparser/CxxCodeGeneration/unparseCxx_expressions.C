@@ -3461,12 +3461,15 @@ void Unparse_ExprStmt::unparseTypeTraitBuiltinOperator(SgExpression *expr,
                                   operatorExp);
   }
   using Rose::BuiltinOperands::isTypeOperand;
+  using Rose::BuiltinOperands::isTypePackExpansionOperand;
   using Rose::BuiltinOperands::isValueOperand;
 
   switch (operatorExp->get_builtin_operator_kind()) {
   case SgTypeTraitBuiltinOperator::e_type_trait_builtin:
     if (!std::all_of(list.begin(), list.end(), [&](SgExpression *argument) {
-          return isTypeOperand(argument) || isValueOperand(argument);
+          return isTypeOperand(argument) ||
+                 isTypePackExpansionOperand(argument) ||
+                 isValueOperand(argument);
         })) {
       failBuiltinExpressionContract(
           "contains an argument without an exact source operand role",
@@ -3518,6 +3521,10 @@ void Unparse_ExprStmt::unparseTypeTraitBuiltinOperator(SgExpression *expr,
       // exact type emitter directly so generic expression precedence does not
       // invent an extra pair of parentheses around the source type-id.
       unparseTypeExpression(expression, info);
+    } else if (isTypePackExpansionOperand(expression)) {
+      unparseTypeExpression(
+          isSgPackExpansionExpr(expression)->get_pattern_expression(), info);
+      curprint("...");
     } else {
       unparseExpression(expression, info);
     }
