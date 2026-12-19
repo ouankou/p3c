@@ -50,6 +50,7 @@ set(CXX_TESTCODES
   rex_unparser_cv_qualified_enum_type.cpp
   rex_unparser_type_trait_pack_expansion.cpp
   rex_unparser_template_argument_declarator.cpp
+  rex_frontend_template_argument_template_id.cpp
   rex_frontend_anonymous_union_default_member_initializer.cpp
   rex_frontend_initializer_list_bound_array_temporary.cpp
   rex_frontend_structured_binding_holding_categories.cpp
