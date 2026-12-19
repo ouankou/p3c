@@ -550,6 +550,13 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
 
     curprint(build_decl_item_asm_register(decl_item));
 
+    // A bit-field's width follows its declarator, before any attribute and
+    // any default member initializer: `unsigned f : 3 __attribute__((packed))`
+    // and `int x : 3 = 1`.
+    if (SgVariableDefinition *definition = decl_item->get_definition()) {
+      unparseVarDefnStmt(definition, ninfo);
+    }
+
     unp->u_sage->printAttributes(decl_item, info);
     if (apply_vdecl_attr)
       unp->u_sage->printAttributes(decl_item_owner, info);
@@ -588,11 +595,6 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     }
     unparseAttachedPreprocessingInfo(decl_item, ninfo,
                                      PreprocessingInfo::after);
-  }
-
-  SgVariableDefinition *defn = vardecl_stmt->get_definition();
-  if (defn != NULL) {
-    unparseVarDefnStmt(defn, ninfo);
   }
 
   if (!ninfo.SkipSemiColon()) {

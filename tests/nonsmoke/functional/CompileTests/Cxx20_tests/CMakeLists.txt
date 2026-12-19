@@ -138,6 +138,7 @@ set(CXX20_TESTCODES
   rex_test2026_cxx20_paren_list_init_valgrind_defined_reads.cpp
   rex_test2026_concepts_requires.cpp
   rex_unparser_asm_clobber_identity.cpp
+  rex_unparser_bitfield_default_member_initializer.cpp
   rex_unparser_semantic_roundtrip.cpp
   rex_unparser_structural_qualified_template_uses.cpp
 )
