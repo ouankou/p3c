@@ -5152,6 +5152,76 @@ void ClangToSageTranslator::requireDetachedSourceExpressionProvenance(
   }
 }
 
+// In C, a tag declared in a parameter declaration has the function's prototype
+// scope, and Sema::ActOnFunctionDeclarator moves it from the enclosing context
+// into the function.  Sema finds those tags among the prototype scope's named
+// declarations, so it misses an anonymous struct or union: `void g(struct {
+// int y; } p);` leaves the struct in the enclosing context, between the
+// previous declaration and `g`.  (An anonymous enum moves with its named
+// enumerators.)  Complete that move, as Sema does it, before translation.
+static void moveAnonymousPrototypeTagsIntoFunctions(
+    clang::TranslationUnitDecl *translation_unit) {
+  // The tags defined in one parameter declaration, including in expressions
+  // such as a `sizeof` array bound.  A nested function declarator has its own
+  // prototype scope, which Sema does not move either.
+  struct PrototypeTagCollector
+      : clang::RecursiveASTVisitor<PrototypeTagCollector> {
+    std::vector<clang::TagDecl *> tags;
+
+    bool VisitTagTypeLoc(clang::TagTypeLoc tag_loc) {
+      if (tag_loc.isDefinition()) {
+        tags.push_back(tag_loc.getDecl());
+      }
+      return true;
+    }
+
+    bool TraverseFunctionProtoTypeLoc(clang::FunctionProtoTypeLoc loc,
+                                      bool = true) {
+      return TraverseTypeLoc(loc.getReturnLoc());
+    }
+  };
+  struct FunctionCollector : clang::RecursiveASTVisitor<FunctionCollector> {
+    std::vector<clang::FunctionDecl *> functions;
+
+    bool VisitFunctionDecl(clang::FunctionDecl *function) {
+      functions.push_back(function);
+      return true;
+    }
+  } function_collector;
+  function_collector.TraverseDecl(translation_unit);
+
+  for (clang::FunctionDecl *function : function_collector.functions) {
+    clang::DeclContext *prototype_tag_context =
+        function->getLexicalDeclContext();
+    while (!prototype_tag_context->isFileContext() &&
+           !prototype_tag_context->isFunctionOrMethod()) {
+      prototype_tag_context = prototype_tag_context->getParent();
+    }
+    for (clang::ParmVarDecl *parameter : function->parameters()) {
+      // An implicit parameter was not written in this declarator: a function
+      // declared through a typedef of a function type, or a declaration
+      // without a prototype after one with.  A tag its type defines belongs
+      // to the declaration that wrote it.
+      clang::TypeSourceInfo *type_info = parameter->getTypeSourceInfo();
+      if (parameter->isImplicit() || type_info == nullptr) {
+        continue;
+      }
+      PrototypeTagCollector tag_collector;
+      tag_collector.TraverseTypeLoc(type_info->getTypeLoc());
+      for (clang::TagDecl *tag : tag_collector.tags) {
+        clang::DeclContext *tag_context = tag->getLexicalDeclContext();
+        if (tag->getDeclName() || tag_context != prototype_tag_context ||
+            !tag_context->containsDecl(tag)) {
+          continue;
+        }
+        tag_context->removeDecl(tag);
+        tag->setDeclContext(function);
+        function->addDecl(tag);
+      }
+    }
+  }
+}
+
 /* Overload of ASTConsumer::HandleTranslationUnit, it is the "entry point" */
 
 void ClangToSageTranslator::HandleTranslationUnit(
@@ -5196,6 +5266,10 @@ void ClangToSageTranslator::HandleTranslationUnit(
     roseClangPhaseTrace("clang_main.HandleTranslationUnit.late_templates.end");
   }
 
+  if (!ast_context.getLangOpts().CPlusPlus) {
+    moveAnonymousPrototypeTagsIntoFunctions(
+        ast_context.getTranslationUnitDecl());
+  }
   prepareOpenMPAttributePragmas();
   planLexicalPragmas(ast_context.getTranslationUnitDecl());
   roseClangPhaseTrace("clang_main.HandleTranslationUnit.traverse.begin");
