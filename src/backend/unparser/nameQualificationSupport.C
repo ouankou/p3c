@@ -2853,6 +2853,17 @@ ExactDeclarationUseSite require_expression_owned_type_definition_use_site(
           ? (typeEmissionContext != nullptr ? typeEmissionContext->statement
                                             : nullptr)
           : SageInterface::getEnclosingStatement(owner);
+  // A function's parameter types are written in its prototype scope, which
+  // declares a tag defined there, as in `int a[sizeof(struct Q { int x; })]`.
+  if (ownedByType) {
+    if (auto *parameters = isSgFunctionParameterList(statement)) {
+      auto *function = isSgFunctionDeclaration(parameters->get_parent());
+      if (function != nullptr && semanticScope != nullptr &&
+          function->get_function_declarator_scope() == semanticScope) {
+        lexicalScope = semanticScope;
+      }
+    }
+  }
   Sg_File_Info *declarationInfo = declaration->get_file_info();
   Sg_File_Info *ownerInfo = owner->get_file_info();
   Sg_File_Info *statementInfo =
