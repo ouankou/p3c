@@ -40,9 +40,14 @@ fi
 : ${STL_CPP98_HEADERS_PASSING:="algorithm   deque exception functional limits list map memory new numeric queue set stack typeinfo utility valarray vector"}
 : ${STL_CPP98_HEADERS_FAILING:="bitset complex fstream iomanip ios iosfwd iostream istream iterator locale ostream sstream stdexcept streambuf string"}
 
-# C++11 TESTS are expected to pass for frontend (T0_FAIL+T1_FAIL==0 (but not for backend (T2_FAIL>0))
-: ${STL_CPP11_HEADERS_PASSING:="algorithm bitset complex deque exception fstream functional iomanip ios iosfwd iostream istream iterator limits list locale map memory new numeric ostream queue set sstream stack stdexcept streambuf string typeinfo utility valarray vector"}
-: ${STL_CPP11_HEADERS_FAILING:=""}
+# The backend compiler must accept the generated code of the passing C++11
+# headers.  The generated code of the failing ones is printed as user code, so
+# the backend compiler reports diagnostics it suppresses in system headers
+# (for example -Winvalid-constexpr on <cmath>'s constexpr wrappers of
+# non-constexpr builtins); only their frontend is checked.  An empty list
+# selects no headers.
+: ${STL_CPP11_HEADERS_PASSING="algorithm bitset deque exception fstream functional iomanip ios iosfwd iostream istream iterator limits list locale map memory new numeric ostream queue set sstream stack stdexcept streambuf string typeinfo utility vector"}
+: ${STL_CPP11_HEADERS_FAILING="complex valarray"}
 
 ###############################################################################
 
@@ -246,8 +251,18 @@ echo "STL C++11 FRONTEND+BACKEND CHECK         COMP FE   BE   : SUCCESS"
 echo "-----------------------------------------------------------------"
 
 if [ "$CPP11_STL_TESTS" == "yes" ]; then
-    check "$STL_CPP11_HEADERS_PASSING" "c++11" "" no
-    # code generation not correct for any C++11 header. We only check the front end.
+    check "$STL_CPP11_HEADERS_PASSING" "c++11" ""
+    if [ ${TOTAL_FAIL} -gt 0 ]; then
+        test_failed
+    else
+        echo "PASS (FRONTEND+BACKEND)."
+    fi
+
+    echo
+    echo "-----------------------------------------------------------------"
+    echo "STL C++11 FRONTEND CHECK                 COMP FE   BE   : SUCCESS"
+    echo "-----------------------------------------------------------------"
+    check "$STL_CPP11_HEADERS_FAILING" "c++11" "" no
     ((CPP11_FAIL=T0_FAIL+T1_FAIL))
     if [ ${CPP11_FAIL} -gt 0 ]; then
         test_failed
