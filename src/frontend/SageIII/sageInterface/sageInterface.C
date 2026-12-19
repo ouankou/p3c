@@ -11146,10 +11146,11 @@ void deleteStalePreparedClone(SgStatement *clone) {
 } // namespace
 
 SgProject::MutationState::~MutationState() {
-  for (std::unordered_map<const SgStatement *, SgStatement *>::iterator it =
-           external_clone_map.begin();
-       it != external_clone_map.end(); ++it) {
-    SgStatement *clone = it->second;
+  // Delete the detached clones together: one deletion scans the memory pool
+  // for external references once, whatever the number of its roots.
+  std::vector<SgNode *> detached_clones;
+  for (const auto &entry : external_clone_map) {
+    SgStatement *clone = entry.second;
     if (clone == NULL || !SgNode::isLiveNode(clone)) {
       continue;
     }
@@ -11159,7 +11160,11 @@ SgProject::MutationState::~MutationState() {
     }
 
     clone->set_parent(NULL);
-    SageInterface::deleteAST(clone);
+    detached_clones.push_back(clone);
+  }
+  if (!detached_clones.empty()) {
+    SageInterface::deleteAST(detached_clones,
+                             SageInterface::DeleteAstMode::kConservative);
   }
 }
 
