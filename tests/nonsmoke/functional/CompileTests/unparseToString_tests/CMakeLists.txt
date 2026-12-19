@@ -183,6 +183,24 @@ foreach(file_to_test ${CXX_TESTCODES_TO_UNPARSE})
   set_tests_properties(ua_${file_to_test} PROPERTIES DEPENDS ut_${file_to_test} LABELS UNPARSETOSTRING)
 endforeach()
 
+# C-only specimens: in C, a later declarator of a comma-separated declaration
+# can return a tag defined in the shared declaration specifiers.
+set(C_TESTCODE_DIR ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/C_tests)
+foreach(file_to_test rex_frontend_declaration_group_shared_specifier.c)
+  add_test(
+    NAME ut_${file_to_test}
+    COMMAND unparseToString ${ROSE_FLAGS} -c ${C_TESTCODE_DIR}/${file_to_test})
+  add_test(
+    NAME ua_${file_to_test}
+    COMMAND unparseToString --all ${ROSE_FLAGS}
+            -c ${C_TESTCODE_DIR}/${file_to_test})
+
+  rex_lock_test_for_input(ut_${file_to_test} ${file_to_test})
+  rex_lock_test_for_input(ua_${file_to_test} ${file_to_test})
+
+  set_tests_properties(ua_${file_to_test} PROPERTIES DEPENDS ut_${file_to_test} LABELS UNPARSETOSTRING)
+endforeach()
+
 # Unparse every name-qualification specimen fragment by fragment in a
 # qualification session, checking every reused result against the per-call
 # result.  testNameQalTypeElab_21.C is a frontend rejection specimen.

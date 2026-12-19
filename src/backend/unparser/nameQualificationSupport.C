@@ -6892,13 +6892,26 @@ int NameQualificationTraversal::nameQualificationDepth(
         function != nullptr ? function->get_parameterList() : nullptr;
     SgFunctionParameterList *syntaxParameters =
         function != nullptr ? function->get_parameterList_syntax() : nullptr;
+    // A member of a comma-separated declaration is emitted by its group; its
+    // own types are used at the member or, for the group's emission, at the
+    // group.
+    SgStatement *ownerStatement = declaratorOwner;
+    if (declaratorOwner != nullptr) {
+      if (SgDeclarationGroupStatement *group =
+              isSgDeclarationGroupStatement(declaratorOwner->get_parent())) {
+        ownerStatement = group;
+      }
+    }
+    const bool ownerPosition =
+        declaratorOwner != nullptr && (positionStatement == declaratorOwner ||
+                                       positionStatement == ownerStatement);
     const bool exactReturnUse =
-        function != nullptr && positionStatement == function &&
+        function != nullptr && ownerPosition &&
         type_graph_references_exact_declaration(
             function->get_orig_return_type(), declaration);
     auto parameterListHasExactUse = [&](SgFunctionParameterList *candidate) {
       if (candidate == nullptr ||
-          (positionStatement != candidate && positionStatement != function) ||
+          (positionStatement != candidate && !ownerPosition) ||
           candidate->get_parent() != function ||
           candidate->get_scope() != function->get_scope()) {
         return false;
@@ -6916,8 +6929,7 @@ int NameQualificationTraversal::nameQualificationDepth(
                                    (syntaxParameters != parameters &&
                                     parameterListHasExactUse(syntaxParameters));
     bool exactNonfunctionOwnerUse = false;
-    if (function == nullptr && declaratorOwner != nullptr &&
-        positionStatement == declaratorOwner) {
+    if (function == nullptr && ownerPosition) {
       if (SgVariableDeclaration *variable =
               isSgVariableDeclaration(declaratorOwner)) {
         for (SgInitializedName *name : variable->get_variables()) {
@@ -6939,7 +6951,7 @@ int NameQualificationTraversal::nameQualificationDepth(
             ? require_exact_declaration_use_site(declaratorOwner)
             : ExactDeclarationUseSite{};
     const bool exactLexicalOwnerContext =
-        ownerUseSite.emitted && ownerUseSite.statement == declaratorOwner &&
+        ownerUseSite.emitted && ownerUseSite.statement == ownerStatement &&
         ownerUseSite.scope == currentScope;
     const bool exactParameterContext =
         function != nullptr && exactParameterUse &&
