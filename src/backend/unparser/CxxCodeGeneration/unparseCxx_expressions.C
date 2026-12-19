@@ -1013,6 +1013,10 @@ void Unparse_ExprStmt::unparseLanguageSpecificExpression(SgExpression *expr,
     unparseDesignatedInitializer(expr, info);
     break;
   }
+  case DESIGNATOR: {
+    unparseDesignator(expr, info);
+    break;
+  }
   case PSEUDO_DESTRUCTOR_REF: {
     unparsePseudoDtorRef(expr, info);
     break;

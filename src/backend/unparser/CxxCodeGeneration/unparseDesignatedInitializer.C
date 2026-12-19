@@ -28,62 +28,83 @@ void Unparse_ExprStmt::unparseDesignatedInitializer(SgExpression *expr,
             "initializer has no exact owned typed member initializer\n");
     ROSE_ABORT();
   }
-  const SgExpressionPtrList &designators = designator_list->get_expressions();
+  unparseExprList(designator_list, info);
+
+  curprint(" = ");
+  unparseExpression(initializer, info);
+}
+
+void Unparse_ExprStmt::unparseExprList(SgExpression *expr,
+                                       SgUnparse_Info &info) {
+  SgExprListExp *list = isSgExprListExp(expr);
+  ASSERT_not_null(list);
+  SgDesignatedInitializer *owner =
+      isSgDesignatedInitializer(list->get_parent());
+  if (owner == nullptr || owner->get_designatorList() != list) {
+    UnparseLanguageIndependentConstructs::unparseExprList(expr, info);
+    return;
+  }
+  const SgExpressionPtrList &designators = list->get_expressions();
   for (size_t index = 0; index < designators.size(); ++index) {
     SgDesignator *designator = isSgDesignator(designators[index]);
-    if (designator == nullptr || designator->get_parent() != designator_list) {
+    if (designator == nullptr || designator->get_parent() != list) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[designator-element]: designator %zu is "
               "not an exactly owned SgDesignator\n",
               index);
       ROSE_ABORT();
     }
-    designator->validate_designator();
-    SgExpression *first = designator->get_first_expression();
-    switch (designator->get_kind()) {
-    case SgDesignator::e_designator_field: {
-      SgVarRefExp *field = isSgVarRefExp(first);
-      SgVariableSymbol *field_symbol =
-          field != nullptr ? field->get_symbol() : nullptr;
-      SgInitializedName *field_declaration =
-          field_symbol != nullptr ? field_symbol->get_declaration() : nullptr;
-      if (field_declaration == nullptr ||
-          field_declaration->get_name().is_null() ||
-          field_symbol->get_name() != field_declaration->get_name()) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[designator-field]: field designator "
-                "has no exact named variable-symbol identity\n");
-        ROSE_ABORT();
-      }
-      curprint(".");
-      // C and C++ field-designator grammar accepts an identifier, never a
-      // qualified-id.  The exact field symbol is the typed spelling source;
-      // ordinary variable-reference qualification is invalid in this role.
-      curprint(field_symbol->get_name().str());
-      break;
-    }
-    case SgDesignator::e_designator_array:
-      curprint("[");
-      unparseExpression(first, info);
-      curprint("]");
-      break;
-    case SgDesignator::e_designator_array_range:
-      curprint("[");
-      unparseExpression(first, info);
-      curprint(" ... ");
-      unparseExpression(designator->get_second_expression(), info);
-      curprint("]");
-      break;
-    case SgDesignator::e_designator_unclassified:
-    default:
+    unparseDesignator(designator, info);
+  }
+}
+
+void Unparse_ExprStmt::unparseDesignator(SgExpression *expr,
+                                         SgUnparse_Info &info) {
+  SgDesignator *designator = isSgDesignator(expr);
+  ASSERT_not_null(designator);
+  designator->validate_designator();
+  SgExpression *first = designator->get_first_expression();
+  switch (designator->get_kind()) {
+  case SgDesignator::e_designator_field: {
+    SgVarRefExp *field = isSgVarRefExp(first);
+    SgVariableSymbol *field_symbol =
+        field != nullptr ? field->get_symbol() : nullptr;
+    SgInitializedName *field_declaration =
+        field_symbol != nullptr ? field_symbol->get_declaration() : nullptr;
+    if (field_declaration == nullptr ||
+        field_declaration->get_name().is_null() ||
+        field_symbol->get_name() != field_declaration->get_name()) {
       fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[designator-kind]: designator %zu has "
-              "invalid kind=%d\n",
-              index, static_cast<int>(designator->get_kind()));
+              "REX_UNPARSE_INVARIANT[designator-field]: field designator "
+              "has no exact named variable-symbol identity\n");
       ROSE_ABORT();
     }
+    curprint(".");
+    // C and C++ field-designator grammar accepts an identifier, never a
+    // qualified-id.  The exact field symbol is the typed spelling source;
+    // ordinary variable-reference qualification is invalid in this role.
+    curprint(field_symbol->get_name().str());
+    break;
   }
-
-  curprint(" = ");
-  unparseExpression(initializer, info);
+  case SgDesignator::e_designator_array:
+    curprint("[");
+    unparseExpression(first, info);
+    curprint("]");
+    break;
+  case SgDesignator::e_designator_array_range:
+    curprint("[");
+    unparseExpression(first, info);
+    curprint(" ... ");
+    unparseExpression(designator->get_second_expression(), info);
+    curprint("]");
+    break;
+  case SgDesignator::e_designator_unclassified:
+  default:
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[designator-kind]: designator=%p has "
+            "invalid kind=%d\n",
+            static_cast<void *>(designator),
+            static_cast<int>(designator->get_kind()));
+    ROSE_ABORT();
+  }
 }

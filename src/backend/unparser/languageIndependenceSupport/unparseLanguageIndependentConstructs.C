@@ -13287,6 +13287,14 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
     }
   }
 
+  // A designator, such as `[i]` or `.field`, is initializer syntax and never
+  // an operand.  It brackets its own operands, which keep only their source
+  // parentheses (need_paren, above).
+  if (isSgDesignator(expr) != nullptr ||
+      isSgDesignator(parentExpr) != nullptr) {
+    return false;
+  }
+
   // Qualified names contain type/name components, not parenthesized operands.
   if (isSgScopeOp(parentExpr) != nullptr) {
     ROSE_ASSERT(!expr->get_need_paren());
