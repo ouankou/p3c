@@ -26895,12 +26895,26 @@ translate_decl:
           pending_declarator_owned_nondefining_tag = true;
         }
       }
+      // A type in a function's signature, such as a deduced return type, can
+      // name a local class before the function's body exists.  The class
+      // waits, detached in the pending body that the body producer adopts,
+      // for the body's DeclStmt to publish it.
+      bool pending_function_body_local_class = false;
+      if (auto *cxx_record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
+        auto pending =
+            p_pending_function_body_scopes.find(cxx_record->isLocalClass());
+        pending_function_body_local_class =
+            isSgClassDeclaration(ds) != nullptr &&
+            pending != p_pending_function_body_scopes.end() &&
+            ds->get_parent() == nullptr && ds->get_scope() == pending->second;
+      }
       if (!pending_declarator_owned_class_definition &&
           !pending_declarator_owned_enum_definition &&
           !pending_declarator_owned_nondefining_tag &&
           !pending_lambda_owned_class_definition &&
           !pending_typed_declaration &&
-          !pending_direct_declaration_body_owner) {
+          !pending_direct_declaration_body_owner &&
+          !pending_function_body_local_class) {
         require_parent_and_scope(ds, "Traverse:declaration-result");
       }
 
@@ -26964,6 +26978,9 @@ translate_decl:
       } else if (pending_lambda_owned_class_definition) {
         // Recursive signature dependencies retain the record producer's
         // private transaction until canonical auxiliary publication.
+      } else if (pending_function_body_local_class) {
+        // The pending body is the class's exact owner; the function's
+        // declarator scope, its only Sage scope so far, is not.
       } else if (pending_declarator_owned_class_definition ||
                  pending_declarator_owned_enum_definition ||
                  pending_declarator_owned_nondefining_tag) {
@@ -40378,6 +40395,28 @@ bool ClangToSageTranslator::VisitTagDecl(clang::TagDecl *tag_decl,
   return VisitTypeDecl(tag_decl, node);
 }
 
+const ClangToSageTranslator::FunctionParameterConstructionFrame *
+ClangToSageTranslator::activeSignatureFrameForBody(
+    const clang::FunctionDecl *body_owner) const {
+  if (body_owner == nullptr) {
+    return nullptr;
+  }
+  const clang::Stmt *body = body_owner->getBody();
+  auto owns_same_body = [&](const clang::FunctionDecl *candidate) {
+    return candidate != nullptr && body != nullptr &&
+           candidate->getBody() == body;
+  };
+  for (auto frame = p_function_parameter_construction_stack.rbegin();
+       frame != p_function_parameter_construction_stack.rend(); ++frame) {
+    if (frame->declaration == body_owner ||
+        frame->parameter_owner == body_owner ||
+        owns_same_body(frame->declaration) ||
+        owns_same_body(frame->parameter_owner)) {
+      return &*frame;
+    }
+  }
+  return nullptr;
+}
 bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                                             SgNode **node) {
   if (record_decl == nullptr) {
@@ -40678,6 +40717,17 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
         located_node_has_exact_source(existing_def_decl) &&
         located_node_has_exact_source(existing_def_decl->get_definition());
     if (existing_definition_is_complete_source_surface) {
+      // A local class reached from its function's signature waited, detached,
+      // in the function's body; the body's DeclStmt publishes it in order.
+      const DeclStatementConstruction *statement =
+          activeDeclStatementConstructionFor(record_decl);
+      if (statement != nullptr && existing_def_decl->get_parent() == nullptr &&
+          existing_def_decl->get_scope() == statement->lexical_scope) {
+        publish_fresh_decl_in_scope_child_list_preserve_scope(
+            p_decl_attachment_session, existing_def_decl,
+            statement->lexical_scope,
+            "VisitRecordDecl:signature-reached-local-class");
+      }
       p_decl_translation_map[record_decl] = existing_def_decl;
       *node = existing_def_decl;
       return true;
@@ -41533,15 +41583,19 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       const bool exact_body_is_queued =
           p_pending_function_body_completions_set.count(local_class_function) ==
           1;
+      // A deduced return type names the local class while the function's
+      // signature is still under construction; its body is translated next.
+      const bool exact_signature_is_active =
+          activeSignatureFrameForBody(local_class_function) != nullptr;
       clang::CompoundStmt *compound_body =
           llvm::dyn_cast_or_null<clang::CompoundStmt>(clang_function_body);
-      if (!exact_body_is_queued || compound_body == nullptr ||
-          sage_function_definition != nullptr ||
+      if ((!exact_body_is_queued && !exact_signature_is_active) ||
+          compound_body == nullptr || sage_function_definition != nullptr ||
           published_local_function_body_scope != nullptr ||
           published_body != p_function_body_map.end()) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-                "record=%p name=%s function=%p/%s queued=%d "
+                "record=%p name=%s function=%p/%s queued=%d signature=%d "
                 "published-scope=%p/%s definition=%p body=%p "
                 "published-clang-body=%p exact-clang-body=%p does not "
                 "identify one completed or queued exact function-body "
@@ -41550,7 +41604,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                 record_decl->getQualifiedNameAsString().c_str(),
                 static_cast<void *>(local_class_function),
                 local_class_function->getQualifiedNameAsString().c_str(),
-                exact_body_is_queued ? 1 : 0,
+                exact_body_is_queued ? 1 : 0, exact_signature_is_active ? 1 : 0,
                 static_cast<void *>(published_function_scope),
                 published_function_scope != nullptr
                     ? published_function_scope->class_name().c_str()
@@ -41961,25 +42015,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
           isSgFunctionDeclaration(lookupExactSgDeclarationForClangDecl(
               context_function, /*allow_on_demand=*/false));
       const FunctionParameterConstructionFrame *active_signature_frame =
-          nullptr;
-      for (auto frame = p_function_parameter_construction_stack.rbegin();
-           frame != p_function_parameter_construction_stack.rend(); ++frame) {
-        auto owns_same_body = [&](const clang::FunctionDecl *candidate) {
-          if (candidate == nullptr) {
-            return false;
-          }
-          clang::Stmt *candidate_body = candidate->getBody();
-          clang::Stmt *context_body = context_function->getBody();
-          return candidate_body != nullptr && candidate_body == context_body;
-        };
-        if (frame->declaration == context_function ||
-            frame->parameter_owner == context_function ||
-            owns_same_body(frame->declaration) ||
-            owns_same_body(frame->parameter_owner)) {
-          active_signature_frame = &*frame;
-          break;
-        }
-      }
+          activeSignatureFrameForBody(context_function);
       SgFunctionDeclaration *translated_context_definition_declaration =
           translated_context_function != nullptr
               ? isSgFunctionDeclaration(
@@ -42602,9 +42638,19 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
             static_cast<void *>(decl_statement_construction->lexical_scope));
     ROSE_ABORT();
   }
+  // A source local class reached from its function's signature, before the
+  // body exists, stays detached in the pending body until the body's DeclStmt
+  // publishes it in source order.
+  const bool awaits_pending_body_decl_stmt =
+      published_local_function_body_scope != nullptr &&
+      decl_statement_construction == nullptr &&
+      declaration_parent == published_local_function_body_scope &&
+      !semantic_record_without_current_tu_surface;
   const bool defer_stmt_scope_attachment =
-      decl_statement_construction != nullptr && declaration_parent != nullptr &&
-      scope_supports_statement_list(declaration_parent);
+      awaits_pending_body_decl_stmt ||
+      (decl_statement_construction != nullptr &&
+       declaration_parent != nullptr &&
+       scope_supports_statement_list(declaration_parent));
   auto is_system_or_builtin_decl = [&](const clang::Decl *decl) -> bool {
     if (decl == nullptr || p_compiler_instance == nullptr) {
       return false;
@@ -42894,7 +42940,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       SageBuilder::attachSourceDeclaratorTag(source_declarator_scope,
                                              sg_def_class_decl);
     } else if (!semantic_record_without_current_tu_surface &&
-               !is_lambda_record && !is_embedded_record) {
+               !is_lambda_record && !is_embedded_record &&
+               !awaits_pending_body_decl_stmt) {
       publish_fresh_decl_in_scope_child_list_preserve_scope(
           p_decl_attachment_session, sg_def_class_decl, declaration_parent,
           "VisitRecordDecl:defining-construction");
@@ -43990,7 +44037,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     SgClassDeclaration *surface_decl = sg_def_class_decl != nullptr
                                            ? sg_def_class_decl
                                            : isSgClassDeclaration(*node);
-    if (surface_decl != nullptr && declaration_has_real_source(surface_decl)) {
+    if (surface_decl != nullptr && declaration_has_real_source(surface_decl) &&
+        !awaits_pending_body_decl_stmt) {
       if (!declaration_has_exact_lexical_source_ownership(surface_decl)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[record-source-surface]: "

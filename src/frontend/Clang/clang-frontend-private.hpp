@@ -3869,6 +3869,12 @@ protected:
   };
   std::deque<FunctionParameterConstructionFrame>
       p_function_parameter_construction_stack;
+  // The innermost signature under construction for the function that owns
+  // `body_owner`'s body.  A type in that signature, such as a deduced return
+  // type, can reach a local class or closure of the body before the body is
+  // translated.
+  const FunctionParameterConstructionFrame *
+  activeSignatureFrameForBody(const clang::FunctionDecl *body_owner) const;
   SgType *
   constructFunctionParameterType(FunctionParameterConstructionFrame &frame);
   enum class ParameterCloneRole { semantic_lookup, lexical_lookup, written };
