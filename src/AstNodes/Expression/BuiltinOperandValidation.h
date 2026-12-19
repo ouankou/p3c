@@ -15,8 +15,17 @@ inline bool isTypeOperand(SgExpression *argument) {
          isSgTypeDefault(type) == nullptr;
 }
 
+// A type operand expanded over a parameter pack, such as `Args...` in
+// `__is_constructible(T, Args...)`.
+inline bool isTypePackExpansionOperand(SgExpression *argument) {
+  auto *expansion = isSgPackExpansionExpr(argument);
+  return expansion != nullptr &&
+         isTypeOperand(expansion->get_pattern_expression());
+}
+
 inline bool isValueOperand(SgExpression *argument) {
-  return argument != nullptr && isSgTypeExpression(argument) == nullptr;
+  return argument != nullptr && isSgTypeExpression(argument) == nullptr &&
+         !isTypePackExpansionOperand(argument);
 }
 
 inline bool
@@ -25,10 +34,11 @@ haveValidRoles(SgTypeTraitBuiltinOperator::builtin_operator_kind_enum kind,
   switch (kind) {
   case SgTypeTraitBuiltinOperator::e_type_trait_builtin:
     return !name.is_null() && !arguments.empty() &&
-           std::all_of(arguments.begin(), arguments.end(),
-                       [](SgExpression *arg) {
-                         return isTypeOperand(arg) || isValueOperand(arg);
-                       });
+           std::all_of(
+               arguments.begin(), arguments.end(), [](SgExpression *arg) {
+                 return isTypeOperand(arg) || isTypePackExpansionOperand(arg) ||
+                        isValueOperand(arg);
+               });
   case SgTypeTraitBuiltinOperator::e_offsetof_builtin:
     return name.getString() == "__builtin_offsetof" && arguments.size() == 2 &&
            isTypeOperand(arguments[0]) && isValueOperand(arguments[1]);

@@ -18285,6 +18285,19 @@ bool ClangToSageTranslator::VisitTypeTraitExpr(clang::TypeTraitExpr *type_trait,
     }
     SgTypeExpression *arg_operand =
         SageBuilder::buildTypeExpression_nfi(arg_type);
+    // `Args...` translates to its pattern type; the argument owns the
+    // expansion of that pattern.
+    if (clang::PackExpansionTypeLoc expansion_loc =
+            arg_type_loc.getAs<clang::PackExpansionTypeLoc>()) {
+      applySourceRange(arg_operand,
+                       expansion_loc.getPatternLoc().getSourceRange());
+      SgPackExpansionExpr *expansion =
+          SageBuilder::buildPackExpansionExpr_nfi(arg_operand, arg_type);
+      expansion->set_need_paren(false);
+      applySourceRange(expansion, arg_type_loc.getSourceRange());
+      args.push_back(expansion);
+      continue;
+    }
     applySourceRange(arg_operand, arg_type_loc.getSourceRange());
     args.push_back(arg_operand);
   }
