@@ -23837,6 +23837,14 @@ static SgScopeStatement *enclosingSageFunctionScope(SgNode *node) {
         cursor = outer;
         continue;
       }
+      // A tag declared in a function definition's parameter list has block
+      // scope that ends with the function body (C11 6.2.1p4).
+      auto *function = isSgFunctionDeclaration(scope->get_parent());
+      if (function != nullptr &&
+          function->get_function_declarator_scope() == scope &&
+          function->get_definition() != nullptr) {
+        return function->get_definition();
+      }
     }
     if (SgClassDefinition *definition = isSgClassDefinition(cursor)) {
       SgClassDeclaration *declaration = definition->get_declaration();

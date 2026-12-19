@@ -58,6 +58,7 @@ set(C_TESTCODES
   rex_frontend_tag_redeclaration_ownership.c
   rex_unparser_macro_expansion_surface.c
   rex_unparser_enum_include_boundary.c
+  rex_unparser_parameter_bound_tag_definition.c
   rex_unparser_string_literal_encoding.c
   rex_unparser_typeof_variable_qualification.c
   rex_unparser_output_atomicity.c
