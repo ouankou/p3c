@@ -4432,6 +4432,12 @@ protected:
   SgDeclarationGroupStatement *
   activeExactSourceDeclarationGroupOwner(clang::Decl *member) const;
   bool activeExactDeclarationGroupIsSemantic(clang::Decl *member) const;
+  // Every declarator of a comma-separated declaration repeats the common
+  // declaration-specifier TypeLoc, but only the first declarator writes it.
+  // True when `tag` is introduced there and that first declarator is already
+  // published: the declarator being translated only repeats the specifier.
+  bool
+  activeDeclarationGroupSpecifierIntroducesTag(const clang::TagDecl *tag) const;
   bool activeExactSourceDeclarationGroupOwnsPublishedMember(
       clang::Decl *clang_member, SgDeclarationStatement *sage_member) const;
   SgDeclarationGroupStatement *completeExactSourceDeclarationGroupMember(

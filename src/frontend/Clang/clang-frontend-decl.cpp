@@ -1540,8 +1540,8 @@ clang::TagDecl *typeLocSpellsDirectTagDecl(clang::TypeLoc type_loc) {
   return nullptr;
 }
 
-static clang::TagDecl *directlyWrittenTypedOwnerTag(clang::Decl *owner) {
-
+// The type that a declarator or typedef name writes, or a null TypeLoc.
+static clang::TypeLoc writtenDeclaratorTypeLoc(clang::Decl *owner) {
   if (clang::FunctionTemplateDecl *function_template =
           llvm::dyn_cast_or_null<clang::FunctionTemplateDecl>(owner)) {
     owner = function_template->getTemplatedDecl();
@@ -1558,12 +1558,17 @@ static clang::TagDecl *directlyWrittenTypedOwnerTag(clang::Decl *owner) {
                  llvm::dyn_cast_or_null<clang::TypedefNameDecl>(owner)) {
     type_info = typedef_name->getTypeSourceInfo();
   }
-  if (type_info == nullptr) {
+  return type_info != nullptr ? type_info->getTypeLoc() : clang::TypeLoc();
+}
+
+static clang::TagDecl *directlyWrittenTypedOwnerTag(clang::Decl *owner) {
+  clang::TypeLoc root = writtenDeclaratorTypeLoc(owner);
+  if (root.isNull()) {
     return nullptr;
   }
 
-  clang::TypeLoc root = type_info->getTypeLoc();
-  if (llvm::isa_and_nonnull<clang::FunctionDecl>(owner)) {
+  if (llvm::isa_and_nonnull<clang::FunctionDecl>(owner) ||
+      llvm::isa_and_nonnull<clang::FunctionTemplateDecl>(owner)) {
     for (clang::TypeLoc current = root; !current.isNull();
          current = current.getNextTypeLoc()) {
 
@@ -2359,7 +2364,7 @@ static void collectTagIntroductionsFromTypeLoc(
 }
 
 static bool typeLocIntroducesTag(clang::TypeLoc type_loc,
-                                 clang::TagDecl *declaration) {
+                                 const clang::TagDecl *declaration) {
   std::unordered_set<const clang::TagDecl *> declarations;
   collectTagIntroductionsFromTypeLoc(type_loc, declarations);
   return declarations.count(declaration) != 0;
@@ -27995,6 +28000,20 @@ bool ClangToSageTranslator::activeExactDeclarationGroupIsSemantic(
   return owner->role == DeclarationGroupRole::semantic_body;
 }
 
+bool ClangToSageTranslator::activeDeclarationGroupSpecifierIntroducesTag(
+    const clang::TagDecl *tag) const {
+  for (const SourceDeclarationGroupConstruction &construction :
+       p_source_declaration_group_constructions) {
+    if (!construction.group->get_declarations().empty() &&
+        typeLocIntroducesTag(
+            writtenDeclaratorTypeLoc(construction.clang_members.front()),
+            tag)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ClangToSageTranslator::
     activeExactSourceDeclarationGroupOwnsPublishedMember(
         clang::Decl *clang_member, SgDeclarationStatement *sage_member) const {
@@ -41352,7 +41371,10 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     if (owner_context == nullptr) {
       owner_context = record_decl->getDeclContext();
     }
+    clang::Decl *previous_decl = nullptr;
     for (clang::Decl *candidate : owner_context->decls()) {
+      clang::Decl *const previous_in_context =
+          std::exchange(previous_decl, candidate);
 
       clang::FunctionDecl *function_candidate =
           llvm::dyn_cast_or_null<clang::FunctionDecl>(candidate);
@@ -41369,6 +41391,14 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
         continue;
       }
       if (!typeLocIntroducesTag(type_info->getTypeLoc(), record_decl)) {
+        continue;
+      }
+      // A later declarator of a comma-separated declaration repeats the
+      // shared declaration specifiers.  A tag introduced there, which the
+      // previous declarator also introduces, belongs to the first declarator.
+      if (declarationsShareSourceDeclaration(previous_in_context, candidate) &&
+          typeLocIntroducesTag(writtenDeclaratorTypeLoc(previous_in_context),
+                               record_decl)) {
         continue;
       }
       if (exact_function_declarator_owner != nullptr &&
@@ -62986,12 +63016,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                       function_decl->getQualifiedNameAsString().c_str());
               ROSE_ABORT();
             }
-            signature_frame.source_declarator_tags.insert(tag_decl);
+            if (!activeDeclarationGroupSpecifierIntroducesTag(tag_decl)) {
+              signature_frame.source_declarator_tags.insert(tag_decl);
+            }
           }
           inline_return_tag_decl = definingTagFromDirectTypeLoc(return_loc);
           const bool inline_return_tag_definition =
               inline_return_tag_decl != nullptr;
           if (inline_return_tag_definition &&
+              !activeDeclarationGroupSpecifierIntroducesTag(
+                  inline_return_tag_decl) &&
               p_inline_tag_decls
                   .insert(inline_return_tag_decl->getCanonicalDecl())
                   .second) {
@@ -71124,11 +71158,33 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
          class_surface->get_definingDeclaration() == class_surface) ||
         (enum_surface != nullptr && !enum_surface->isForward() &&
          enum_surface->get_definingDeclaration() == enum_surface);
+    // A tag written in the shared declaration specifiers of a comma-separated
+    // declaration is owned by its first declarator: directly by a variable,
+    // through its declarator scope by a function.
+    SgDeclarationScope *surface_scope = declScope;
+    SgNode *surface_owner = declScope;
+    if (activeDeclarationGroupSpecifierIntroducesTag(tag_decl)) {
+      ROSE_ASSERT(source_group_owner != nullptr &&
+                  !source_group_owner->get_declarations().empty());
+      SgDeclarationStatement *specifier_owner =
+          source_group_owner->get_declarations().front();
+      SgFunctionDeclaration *function_owner =
+          isSgFunctionDeclaration(specifier_owner);
+      surface_scope = function_owner != nullptr
+                          ? function_owner->get_function_declarator_scope()
+                          : nullptr;
+      surface_owner = function_owner != nullptr
+                          ? static_cast<SgNode *>(surface_scope)
+                          : specifier_owner;
+    }
     if ((class_surface == nullptr && enum_surface == nullptr) ||
         source_has_definition != sage_surface_is_definition ||
-        source_surface->get_parent() != declScope ||
-        std::count(declScope->get_declarations().begin(),
-                   declScope->get_declarations().end(), source_surface) != 1 ||
+        surface_owner == nullptr ||
+        source_surface->get_parent() != surface_owner ||
+        (surface_scope != nullptr &&
+         std::count(surface_scope->get_declarations().begin(),
+                    surface_scope->get_declarations().end(),
+                    source_surface) != 1) ||
         (class_surface != nullptr &&
          class_surface->get_isAutonomousDeclaration()) ||
         (enum_surface != nullptr &&
