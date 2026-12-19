@@ -184,10 +184,12 @@ foreach(file_to_test ${CXX_TESTCODES_TO_UNPARSE})
 endforeach()
 
 # C-only specimens: in C, a later declarator of a comma-separated declaration
-# can return a tag defined in the shared declaration specifiers, and a
-# parameter declaration can define a tag in the function's prototype scope.
+# can return a tag defined in the shared declaration specifiers, a parameter
+# declaration can define a tag in the function's prototype scope, and a
+# declaration without a prototype can inherit an earlier one's parameters.
 set(C_TESTCODE_DIR ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/C_tests)
 foreach(file_to_test rex_frontend_declaration_group_shared_specifier.c
+                     rex_frontend_inherited_prototype_declaration.c
                      rex_frontend_prototype_anonymous_tag.c)
   add_test(
     NAME ut_${file_to_test}

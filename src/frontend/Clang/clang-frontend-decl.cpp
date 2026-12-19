@@ -60262,6 +60262,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   clang::TypeLoc written_declarator_type_loc;
   clang::FunctionTypeLoc written_function_type_loc;
   bool source_declarator_uses_wrapped_function_type = false;
+  bool source_declarator_inherits_prototype = false;
   SgDeclarationScope *declScope = nullptr;
   std::unique_ptr<SgTemplateParameterPtrList> templateParams;
   std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
@@ -62817,15 +62818,26 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       current_declaration_has_source_surface &&
       (written_declarator_is_typeof ||
        written_declarator_is_function_type_alias);
-  if (source_declarator_uses_wrapped_function_type) {
+  // In C before C23, `int f();` declares f without a prototype.  After a
+  // prototype of f, Clang merges the two (Sema::MergeFunctionDecl): the
+  // declaration inherits the prototype's type, with implicit parameters that
+  // no source writes.  Its declarator writes only the empty `()`.  A
+  // declarator through a typedef or typeof, as `F g;` for `typedef int F();`,
+  // writes no parentheses: it takes its parameters as a wrapped declarator.
+  source_declarator_inherits_prototype =
+      current_declaration_has_source_surface &&
+      function_decl->hasInheritedPrototype() &&
+      !source_declarator_uses_wrapped_function_type;
+  if (source_declarator_uses_wrapped_function_type ||
+      source_declarator_inherits_prototype) {
     const unsigned int function_num_params = function_decl->getNumParams();
     for (unsigned int index = 0; index < function_num_params; ++index) {
       clang::ParmVarDecl *parameter = function_decl->getParamDecl(index);
       if (!parameter->isImplicit()) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[function-declarator-source-form]: "
-                "typeof function=%s parameter=%u unexpectedly owns a written "
-                "declaration\n",
+                "function=%s without written parameters has parameter=%u "
+                "that owns a written declaration\n",
                 function_decl->getQualifiedNameAsString().c_str(), index);
         ROSE_ABORT();
       }
@@ -62836,7 +62848,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     const bool build_semantic_parameters =
         current_ownership_is_semantic_auxiliary() ||
         is_explicit_instantiation ||
-        source_declarator_uses_wrapped_function_type;
+        source_declarator_uses_wrapped_function_type ||
+        source_declarator_inherits_prototype;
     // Preserve source-level spelling for dependent types by translating the
     // function signature only after the enclosing lexical class scope is known.
     SgScopeStatement *signature_scope = semantic_function_body_local_declaration
@@ -62987,7 +63000,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             phase_c_exact_declaration_shell->get_type()->get_return_type();
         ret_type_syntax = nullptr;
       } else if (build_semantic_parameters &&
-                 !source_declarator_uses_wrapped_function_type) {
+                 !source_declarator_uses_wrapped_function_type &&
+                 !source_declarator_inherits_prototype) {
         ret_type = canonical_function_signature != nullptr
                        ? canonical_function_signature->get_return_type()
                        : build_semantic_return_type();
@@ -63131,12 +63145,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       mark_compiler_generated_frontend_specific(param_list);
       validate_exact_semantic_function_provenance(
           param_list, "translateFunctionDeclCommon:typeof-function-parameters");
-    } else if (build_semantic_parameters) {
+    } else if (build_semantic_parameters &&
+               !source_declarator_inherits_prototype) {
       // The semantic builder owns the one provenance transition for this list
       // and its parameter roots.  In particular, a real Clang range from a
       // suppressed header does not turn a semantic-only declaration into a
       // source surface.
     } else if (exact_parameter_source_range.isValid()) {
+      // A declarator that inherits a prototype writes the list's `()`, but
+      // none of the semantic parameters it holds.
       applySourceRange(param_list, exact_parameter_source_range);
     } else {
       fprintf(stderr,
@@ -63859,7 +63876,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         exact_parameter_owner,
         current_ownership_is_semantic_auxiliary() ||
             is_explicit_instantiation ||
-            source_declarator_uses_wrapped_function_type,
+            source_declarator_uses_wrapped_function_type ||
+            source_declarator_inherits_prototype,
         is_explicit_instantiation);
     if (phase_c_exact_declaration_shell != nullptr &&
         imported_definition_has_no_prior_declaration) {
@@ -63982,7 +64000,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           signature_frame.semantic !=
               (current_ownership_is_semantic_auxiliary() ||
                is_explicit_instantiation ||
-               source_declarator_uses_wrapped_function_type) ||
+               source_declarator_uses_wrapped_function_type ||
+               source_declarator_inherits_prototype) ||
           signature_frame.explicit_template_id_type_use !=
               is_explicit_instantiation) {
         fprintf(stderr,
@@ -67164,7 +67183,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             exact_parameter_owner,
             current_ownership_is_semantic_auxiliary() ||
                 is_explicit_instantiation ||
-                source_declarator_uses_wrapped_function_type,
+                source_declarator_uses_wrapped_function_type ||
+                source_declarator_inherits_prototype,
             is_explicit_instantiation);
         auto &parameters = p_function_parameter_construction_stack.back();
         parameters.declaration_scope = declScope;
@@ -67232,7 +67252,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         (current_ownership_is_semantic_auxiliary() &&
          !has_written_exception_source) ||
             is_explicit_instantiation ||
-            source_declarator_uses_wrapped_function_type,
+            source_declarator_uses_wrapped_function_type ||
+            source_declarator_inherits_prototype,
         !completes_imported_definition_in_place);
     if (!completes_imported_definition_in_place) {
       SgFunctionType *syntax = nullptr;
@@ -71962,6 +71983,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   ROSE_ASSERT(
       sg_function_decl->get_source_declarator_uses_wrapped_function_type() ==
       source_declarator_uses_wrapped_function_type);
+  if (source_declarator_inherits_prototype) {
+    sg_function_decl->set_prototypeIsWithoutParameters(true);
+  }
   if (current_declaration_has_source_surface) {
     if (source_declarator_uses_wrapped_function_type) {
       sg_function_decl->validate_source_declarator_form();
@@ -73933,9 +73957,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                   params,
                   "translateFunctionDeclCommon:visible-chain-parameter-list");
               for (SgInitializedName *param : params->get_args()) {
-                require_exact_source_provenance(
-                    param,
-                    "translateFunctionDeclCommon:visible-chain-parameter");
+                if (current->get_prototypeIsWithoutParameters()) {
+                  validate_exact_semantic_function_provenance(
+                      param, "translateFunctionDeclCommon:visible-chain-"
+                             "inherited-prototype-parameter");
+                } else {
+                  require_exact_source_provenance(
+                      param,
+                      "translateFunctionDeclCommon:visible-chain-parameter");
+                }
               }
             }
           }
