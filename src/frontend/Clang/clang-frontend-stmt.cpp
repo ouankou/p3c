@@ -13082,9 +13082,10 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
 
   // Clang's per-reference written-template metadata is authoritative.  Source
   // text immediately after this expression may begin a CUDA launch (`<<<`),
-  // which is not a template argument list.
+  // which is not a template argument list.  A semantic reference keeps its
+  // template-id too: `dv<int>()` cannot be re-expressed as `dv()`.
   const bool reference_has_explicit_template_id =
-      !semantic_expression && decl_ref_expr->hasExplicitTemplateArgs();
+      decl_ref_expr->hasExplicitTemplateArgs();
   size_t reference_explicit_argument_count = 0;
   if (reference_has_explicit_template_id) {
     clang::TemplateArgumentListInfo argument_info;
@@ -13167,7 +13168,12 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
         }
       } resolved_argument_context(*this, &argument_info,
                                   std::move(semantic_argument_kinds));
-      template_arguments = buildTemplateArguments(argument_info, true);
+      template_arguments =
+          semantic_expression
+              ? buildSemanticTemplateArguments(
+                    argument_info, true,
+                    "semantic-declaration-reference-template-id")
+              : buildTemplateArguments(argument_info, true);
     }
     if (template_arguments.size() != reference_explicit_argument_count) {
       std::cerr
@@ -13438,7 +13444,13 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
       ASSERT_not_null(reference->get_type());
     }
     attach_explicit_qualifier(reference);
-    applySourceRange(reference, decl_ref_expr->getSourceRange());
+    if (semantic_expression) {
+      publishSemanticExpressionSourceProvenance(reference,
+                                                decl_ref_expr->getSourceRange(),
+                                                "VisitDeclRefExpr:template-id");
+    } else {
+      applySourceRange(reference, decl_ref_expr->getSourceRange());
+    }
     *node = reference;
     return VisitExpr(decl_ref_expr, node);
   }
