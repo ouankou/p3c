@@ -1875,13 +1875,13 @@ void Unparse_ExprStmt::unparseTemplateArgumentList(
   }
   ninfo.set_template_argument_qualification_context(qualification_context);
 
-  if (ninfo.isTypeFirstPart() == true) {
-    ninfo.unset_isTypeFirstPart();
-  }
-
-  if (ninfo.isTypeSecondPart() == true) {
-    ninfo.unset_isTypeSecondPart();
-  }
+  // Each argument is a complete type-id, not part of the declarator that
+  // names the specialization: in `const box<U[]> &` the reference applies to
+  // `box<U[]>`, so `U[]` must not parenthesize as an array under a reference.
+  ninfo.unset_isTypeFirstPart();
+  ninfo.unset_isTypeSecondPart();
+  ninfo.unset_isReferenceToSomething();
+  ninfo.unset_isPointerToSomething();
 
   ROSE_ASSERT(ninfo.isTypeFirstPart() == false);
   ROSE_ASSERT(ninfo.isTypeSecondPart() == false);
