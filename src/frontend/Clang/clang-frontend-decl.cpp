@@ -57322,6 +57322,21 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool semantic_declaration_group =
       source_group_owner != nullptr &&
       activeExactDeclarationGroupIsSemantic(function_decl);
+  // An earlier declarator of the source declaration group being built, such
+  // as the first `g` of `int g(int), g(int);`.  It is a source declaration,
+  // though the group has no lexical owner until it is complete.
+  auto is_earlier_active_source_group_member =
+      [&](SgDeclarationStatement *decl) {
+        if (decl == nullptr || source_group_owner == nullptr ||
+            semantic_declaration_group ||
+            decl->get_parent() != source_group_owner ||
+            source_group_owner->get_parent() != nullptr) {
+          return false;
+        }
+        const SgDeclarationStatementPtrList &members =
+            source_group_owner->get_declarations();
+        return std::count(members.begin(), members.end(), decl) == 1;
+      };
   if (p_decl_translation_in_progress.find(function_decl) !=
       p_decl_translation_in_progress.end()) {
     SgNode *mapped = nullptr;
@@ -59401,6 +59416,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       };
   if (existing_decl != nullptr && !on_demand_translation &&
       current_decl_has_real_source_location &&
+      !is_earlier_active_source_group_member(existing_decl) &&
       (is_hidden_frontend_placeholder(existing_decl) ||
        (!exact_decl_mapped && function_decl_is_semantic_only(existing_decl)))) {
     begin_source_replacement_of_semantic_identity(
@@ -71388,7 +71404,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         if (declaration_has_exact_source_surface_ownership(decl)) {
           return true;
         }
-        return source_group_owner != nullptr && decl == sg_function_decl &&
+        if (decl != sg_function_decl) {
+          return is_earlier_active_source_group_member(decl);
+        }
+        return source_group_owner != nullptr &&
                activeExactSourceDeclarationGroupOwnsPublishedMember(
                    function_decl, decl);
       };

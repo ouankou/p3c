@@ -54,6 +54,7 @@ set(CXX_TESTCODES
   rex_frontend_partial_specialization_synthetic_parameters.cpp
   rex_unparser_semantic_template_argument_visibility.cpp
   rex_unparser_declaration_group_function_type_use_site.cpp
+  rex_frontend_declaration_group_function_redeclaration.cpp
   rex_unparser_template_argument_declarator.cpp
   rex_frontend_template_argument_template_id.cpp
   rex_frontend_unelaborated_friend_template_id.cpp
