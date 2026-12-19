@@ -49,6 +49,7 @@ set(CXX_TESTCODES
   rex_unparser_instantiated_anonymous_member_copy.cpp
   rex_unparser_cv_qualified_enum_type.cpp
   rex_unparser_type_trait_pack_expansion.cpp
+  rex_unparser_declaration_group_anonymous_class.cpp
   rex_unparser_template_argument_declarator.cpp
   rex_frontend_template_argument_template_id.cpp
   rex_frontend_unelaborated_friend_template_id.cpp
