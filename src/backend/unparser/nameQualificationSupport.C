@@ -13721,10 +13721,18 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
   ExactDeclarationUseSite functionUseSite;
   bool functionHasEmittedSurface = false;
+  // A member of a comma-separated declaration is emitted by its group, but
+  // the type unparser keys the records of the member's own types to the
+  // member, as it does for a variable declarator (qualificationUseSite).
+  SgStatement *functionTypeStatement = nullptr;
   if (functionDeclaration != nullptr) {
     functionUseSite = require_exact_declaration_use_site(functionDeclaration,
                                                          typeEmissionContext);
     functionHasEmittedSurface = functionUseSite.emitted;
+    functionTypeStatement = isSgDeclarationGroupStatement(
+                                functionDeclaration->get_parent()) != nullptr
+                                ? functionDeclaration
+                                : functionUseSite.statement;
     if (functionHasEmittedSurface) {
       if (auto *signature =
               functionDeclaration->get_declared_exception_signature()) {
@@ -13739,10 +13747,10 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                        functionUseSite.statement),
                 length, global, elaboration);
             recordTypeQualification(type, qualifier, length, global,
-                                    elaboration, functionUseSite.statement);
+                                    elaboration, functionTypeStatement);
           }
           traverseType(type, type, functionUseSite.scope,
-                       functionUseSite.statement);
+                       functionTypeStatement);
         }
       }
     }
@@ -13773,7 +13781,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         function_return_type_has_exact_nonreal_source_spelling(
             functionDeclaration, returnType)) {
       record_exact_nonreal_return_source_spelling(
-          functionDeclaration, returnType, functionStatement);
+          functionDeclaration, returnType, functionTypeStatement);
     } else {
       SgDeclarationStatement *declaration =
           getDeclarationAssociatedWithType(returnType);
@@ -13790,7 +13798,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     // DQ (6/3/2011): Traverse the type to set any possible template arguments
     // (or other subtypes?) that require name qualification.
     traverseType(returnType, functionDeclaration, currentScope,
-                 functionStatement);
+                 functionTypeStatement);
 
     // Handle the function name...
     // DQ (6/20/2011): Friend function can be qualified...sometimes...
@@ -13967,8 +13975,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
         function_return_type_has_exact_nonreal_source_spelling(
             memberFunctionDeclaration, returnType)) {
-      record_exact_nonreal_return_source_spelling(memberFunctionDeclaration,
-                                                  returnType, memberStatement);
+      record_exact_nonreal_return_source_spelling(
+          memberFunctionDeclaration, returnType, functionTypeStatement);
     } else {
       SgDeclarationStatement *declaration =
           getDeclarationAssociatedWithType(returnType);
@@ -13986,7 +13994,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     // DQ (6/3/2011): Traverse the type to set any possible template arguments
     // (or other subtypes?) that require name qualification.
     traverseType(returnType, memberFunctionDeclaration, currentScope,
-                 memberStatement);
+                 functionTypeStatement);
 
     if (currentScope != memberFunctionDeclaration->get_scope()) {
       // DQ (1/21/2013): Note that the concept of equivalent scope is fine
