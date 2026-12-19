@@ -1,4 +1,5 @@
 .git
+**/.git
 .cache
 .act
 **/.DS_Store
