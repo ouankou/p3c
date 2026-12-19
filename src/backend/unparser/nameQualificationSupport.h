@@ -226,6 +226,9 @@ private:
   NameQualificationContext &nameQualifications;
   NameQualificationTraversal *sourcePublicationOwner = nullptr;
   SgStatement *sourcePublicationUseSite = nullptr;
+  // The use is owned by a semantic (auxiliary) declaration, so it has no
+  // source-order position even when its use site is a written scope.
+  bool sourcePublicationSemanticUse = false;
   void requireSourcePublicationPrefix();
 
   SgStatement *
@@ -346,7 +349,7 @@ protected:
       AstSuccessorsSelectors::SuccessorsContainer &successors) override;
 
 public:
-  void prepareSourcePublicationPrefix(SgStatement *useSite);
+  void prepareSourcePublicationPrefix(SgStatement *useSite, SgNode *usedNode);
 
   // A standalone type is a semantic edge, not a structural successor of the
   // walked source, so it is analyzed after the walk with the walk's state.
