@@ -110,6 +110,7 @@ set(CTEST_MEMORYCHECK_COMMAND "${ROSE_CTEST_MEMCHECK_COMMAND}")
 set(CTEST_MEMORYCHECK_COMMAND_OPTIONS "${ROSE_CTEST_MEMCHECK_OPTIONS}")
 set(CTEST_MEMORYCHECK_SUPPRESSIONS_FILE "${ROSE_CTEST_MEMCHECK_SUPPRESSIONS}")
 set(ROSE_CTEST_CUSTOM_ENVIRONMENT "")
+set(_rose_dashboard_timeout 1500)
 if(ROSE_VALGRIND_REQUESTED)
   set(ROSE_CTEST_CUSTOM_ENVIRONMENT
       "set(CTEST_CUSTOM_ENVIRONMENT \"ROSE_TEST_TIMEOUT_SCALE=${ROSE_CTEST_RTH_TIMEOUT_SCALE}\")")
@@ -118,10 +119,12 @@ if(ROSE_VALGRIND_REQUESTED)
   if(REX_EXTENDED_TEST_TIMEOUTS)
     set(_rose_dashboard_timeout 22200)
   endif()
-  set(DART_TESTING_TIMEOUT ${_rose_dashboard_timeout} CACHE STRING
-      "Maximum time in seconds for CTest dashboard tests" FORCE)
-  unset(_rose_dashboard_timeout)
 endif()
+math(EXPR _rose_dashboard_timeout
+     "${_rose_dashboard_timeout} * ${REX_TEST_TIMEOUT_SCALE}")
+set(DART_TESTING_TIMEOUT ${_rose_dashboard_timeout} CACHE STRING
+    "Maximum time in seconds for CTest dashboard tests" FORCE)
+unset(_rose_dashboard_timeout)
 set(MEMORYCHECK_COMMAND "${ROSE_CTEST_MEMCHECK_COMMAND}" CACHE FILEPATH
     "Path to the memory checking command used by CTest" FORCE)
 set(MEMORYCHECK_TYPE "${ROSE_CTEST_MEMCHECK_TYPE}" CACHE STRING

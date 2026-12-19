@@ -18,11 +18,15 @@ ENV LD_LIBRARY_PATH=${P3C_INSTALL_DIR}/lib:/usr/lib/llvm-${LLVM_VERSION}/lib
 FROM p3c-base AS builder
 
 ARG P3C_BUILD_NUM_JOBS
+# Factor for every test time limit; the nightly sets it for the images whose
+# tests run under emulation.
+ARG P3C_TEST_TIMEOUT_SCALE=1
 
 WORKDIR ${P3C_SOURCE_DIR}
 COPY . ${P3C_SOURCE_DIR}
 
 RUN NUM_JOBS="${P3C_BUILD_NUM_JOBS}" \
+    REX_TEST_TIMEOUT_SCALE="${P3C_TEST_TIMEOUT_SCALE}" \
     ./build-rex.sh "${P3C_INSTALL_DIR}" Debug
 
 FROM builder AS test

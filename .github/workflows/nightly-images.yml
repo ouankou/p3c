@@ -14,6 +14,11 @@ env:
   LOCAL_IMAGE_REPO: p3c-local
   # Empty selects all available cores inside the build container.
   P3C_IMAGE_BUILD_JOBS: ""
+  # Tests of an image built for an emulated architecture run 20 to 40 times
+  # slower than natively.  The factor keeps CTest's default limit (1,500
+  # seconds) under GitHub's six-hour job limit, so a hang still fails as a
+  # timeout.
+  P3C_EMULATED_TEST_TIMEOUT_SCALE: "10"
 
 jobs:
   base:
@@ -121,6 +126,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ env.ACT && format('{0}:base-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:base-{1}', env.IMAGE_REPO, needs.base.outputs.definition) }}
             P3C_BUILD_NUM_JOBS=${{ env.P3C_IMAGE_BUILD_JOBS }}
+            P3C_TEST_TIMEOUT_SCALE=${{ (matrix.arch != 'amd64' && (matrix.arch != 'arm64' || env.ACT)) && env.P3C_EMULATED_TEST_TIMEOUT_SCALE || '1' }}
 
       - name: Build runtime image
         uses: docker/build-push-action@v7
@@ -139,6 +145,7 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ env.ACT && format('{0}:base-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:base-{1}', env.IMAGE_REPO, needs.base.outputs.definition) }}
             P3C_BUILD_NUM_JOBS=${{ env.P3C_IMAGE_BUILD_JOBS }}
+            P3C_TEST_TIMEOUT_SCALE=${{ (matrix.arch != 'amd64' && (matrix.arch != 'arm64' || env.ACT)) && env.P3C_EMULATED_TEST_TIMEOUT_SCALE || '1' }}
 
   publish:
     name: Publish multi-architecture manifests

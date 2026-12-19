@@ -28,6 +28,8 @@ The native amd64 and arm64 nightlies use the same large policy: a superset of
 main CI adding the full retained manifest, broad C/C++ and AST infrastructure
 suites, and OpenACC. The emulated LoongArch64 and RISC-V jobs instead run eight
 architecture-sensitive tests plus `rex_`, astInterface, and `OMPTEST_` tests.
+Emulation runs tests 20 to 40 times slower, so those images are configured
+with `REX_TEST_TIMEOUT_SCALE=10`, which multiplies every CTest time limit.
 
 The selection runner validates that every manifest entry is registered, adds
 CTest dependencies and fixtures, and then runs the exact resulting set:
