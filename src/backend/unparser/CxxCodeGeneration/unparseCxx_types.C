@@ -138,48 +138,12 @@ bool inlineDefinitionIsAutonomous(SgDeclarationStatement *declaration,
          enum_declaration->get_isAutonomousDeclaration();
 }
 
-SgDeclarationStatement *inlineDefinitionOwnedBy(const SgUnparse_Info &info,
-                                                SgNamedType *type,
-                                                InlineDefinitionKind kind,
-                                                bool definitionRequired) {
-  ASSERT_not_null(type);
-  SgDeclarationStatement *owner = info.get_declstatement_ptr();
-  if (owner == nullptr) {
-    SgNode *reference = info.get_reference_node_for_qualification();
-    if (SgInitializedName *declarator = isSgInitializedName(reference)) {
-      if (SgVariableDeclaration *variable =
-              isSgVariableDeclaration(declarator->get_parent())) {
-        if (declarator->get_declptr() != variable ||
-            std::count(variable->get_variables().begin(),
-                       variable->get_variables().end(), declarator) != 1) {
-          failInlineDefinitionContext(
-              kind, "reference declarator ownership is inconsistent", variable,
-              nullptr, type);
-        }
-        owner = variable;
-      } else if (SgFunctionParameterList *parameters =
-                     isSgFunctionParameterList(declarator->get_parent())) {
-        SgFunctionDeclaration *function =
-            isSgFunctionDeclaration(parameters->get_parent());
-        if (function == nullptr ||
-            (function->get_parameterList() != parameters &&
-             function->get_parameterList_syntax() != parameters) ||
-            std::count(parameters->get_args().begin(),
-                       parameters->get_args().end(), declarator) != 1) {
-          failInlineDefinitionContext(
-              kind, "reference parameter ownership is inconsistent", function,
-              nullptr, type);
-        }
-        owner = function;
-      }
-    } else {
-      owner = isSgDeclarationStatement(reference);
-    }
-  }
-  if (owner == nullptr) {
-    return nullptr;
-  }
-
+// The inline definition of `type` that `owner`'s own source surface writes,
+// or null when it writes none.
+static SgDeclarationStatement *
+inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
+                                   SgNamedType *type, InlineDefinitionKind kind,
+                                   bool definitionRequired) {
   SgDeclarationStatement *definition = nullptr;
   SgType *owner_type = nullptr;
   if (SgTypedefDeclaration *typedef_declaration =
@@ -386,6 +350,71 @@ SgDeclarationStatement *inlineDefinitionOwnedBy(const SgUnparse_Info &info,
     enum_definition->validate_enumerator_source_ownership();
   }
 
+  return definition;
+}
+
+SgDeclarationStatement *inlineDefinitionOwnedBy(const SgUnparse_Info &info,
+                                                SgNamedType *type,
+                                                InlineDefinitionKind kind,
+                                                bool definitionRequired) {
+  ASSERT_not_null(type);
+  SgDeclarationStatement *owner = info.get_declstatement_ptr();
+  if (owner == nullptr) {
+    SgNode *reference = info.get_reference_node_for_qualification();
+    if (SgInitializedName *declarator = isSgInitializedName(reference)) {
+      if (SgVariableDeclaration *variable =
+              isSgVariableDeclaration(declarator->get_parent())) {
+        if (declarator->get_declptr() != variable ||
+            std::count(variable->get_variables().begin(),
+                       variable->get_variables().end(), declarator) != 1) {
+          failInlineDefinitionContext(
+              kind, "reference declarator ownership is inconsistent", variable,
+              nullptr, type);
+        }
+        owner = variable;
+      } else if (SgFunctionParameterList *parameters =
+                     isSgFunctionParameterList(declarator->get_parent())) {
+        SgFunctionDeclaration *function =
+            isSgFunctionDeclaration(parameters->get_parent());
+        if (function == nullptr ||
+            (function->get_parameterList() != parameters &&
+             function->get_parameterList_syntax() != parameters) ||
+            std::count(parameters->get_args().begin(),
+                       parameters->get_args().end(), declarator) != 1) {
+          failInlineDefinitionContext(
+              kind, "reference parameter ownership is inconsistent", function,
+              nullptr, type);
+        }
+        owner = function;
+      }
+    } else {
+      owner = isSgDeclarationStatement(reference);
+    }
+  }
+  if (owner == nullptr) {
+    return nullptr;
+  }
+  SgDeclarationStatement *definition =
+      inlineDefinitionOwnedByDeclaration(owner, type, kind, definitionRequired);
+  // A comma-separated declaration writes its declaration specifiers once, in
+  // its first member, which owns an inline definition written there.  A later
+  // member, such as `b` in `struct { int x; } a[2], b;`, uses that
+  // definition's type; its own declarator, such as `g`'s parameters in
+  // `void f(void), g(struct { int x; } p);`, owns only what it writes itself.
+  // The shared definition answers only for its own type: another type the
+  // later member names is not required to be defined there.
+  if (definition == nullptr) {
+    if (SgDeclarationGroupStatement *group =
+            isSgDeclarationGroupStatement(owner->get_parent())) {
+      group->validate();
+      SgDeclarationStatement *specifier_owner =
+          group->get_declarations().front();
+      if (specifier_owner != owner) {
+        definition = inlineDefinitionOwnedByDeclaration(
+            specifier_owner, type, kind, /*definitionRequired=*/false);
+      }
+    }
+  }
   return definition;
 }
 
