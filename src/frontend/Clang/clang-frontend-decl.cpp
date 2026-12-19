@@ -3889,6 +3889,22 @@ stripQualifiedPointerArrayType(clang::QualType qual_type,
       }
       qual_type = qual_type.getCanonicalType();
 
+    } else if (const auto *paren = llvm::dyn_cast<clang::ParenType>(type)) {
+      // `(*pa)[2]`, `(p)`: the parentheses only group the declarator.
+      qual_type = paren->getInnerType();
+
+    } else if (const auto *attributed =
+                   llvm::dyn_cast<clang::AttributedType>(type)) {
+      qual_type = attributed->getModifiedType();
+
+    } else if (const auto *btf_tag_attributed =
+                   llvm::dyn_cast<clang::BTFTagAttributedType>(type)) {
+      qual_type = btf_tag_attributed->getWrappedType();
+
+    } else if (const auto *macro_qualified =
+                   llvm::dyn_cast<clang::MacroQualifiedType>(type)) {
+      qual_type = macro_qualified->getUnderlyingType();
+
     } else if (const auto *ptr = llvm::dyn_cast<clang::PointerType>(type)) {
       qual_type = ptr->getPointeeType();
 
