@@ -291,6 +291,11 @@ public:
                                            SgUnparse_Info &info);
 
   virtual void unparseBasicBlockStmt(SgStatement *stmt, SgUnparse_Info &info);
+  // Replays a token-replayed scope's text after its last token-backed child
+  // (or after its opening brace when it has none) through its closing brace.
+  void unparseScopeSuffixFromTokenStream(SgStatement *scope,
+                                         SgStatement *lastMappedChild,
+                                         SgUnparse_Info &info);
   virtual void unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info);
   virtual void unparseForInitStmt(SgStatement *stmt, SgUnparse_Info &info);
 

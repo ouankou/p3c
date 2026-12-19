@@ -66,7 +66,10 @@ protected:
   Unparser *unp;
   std::string currentOutputFileName;
   std::set<const SgStatement *> statementsWithTokenEmittedLeadingPreprocessing;
-  std::set<const SgStatement *> statementsWithTokenEmittedTrailingWhitespace;
+  // A scope's last statement whose trailing boundary, the text after it up to
+  // the scope's closing, was emitted from its tokens or its attached comments
+  // and directives; the scope's closing does not replay that boundary.
+  std::set<const SgStatement *> statementsWithEmittedTrailingBoundary;
   struct LineDirectiveLocation {
     std::string filename;
     unsigned int line;

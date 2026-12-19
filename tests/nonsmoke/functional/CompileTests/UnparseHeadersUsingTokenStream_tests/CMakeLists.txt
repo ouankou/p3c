@@ -65,3 +65,27 @@ add_test(
   NAME unparse_tokens_transformVariable2
   COMMAND transformVariable -rose:unparse_tokens -c ${CMAKE_CURRENT_SOURCE_DIR}/badInput2.c
 )
+
+# The text after a scope's last statement, up to the scope's end, is emitted
+# exactly once when the AST prints that statement, in the source file and in an
+# unparsed header, with and without header unparsing.
+set(_trailing_boundary_name rex_unparser_token_trailing_boundary)
+set(_trailing_boundary_dir ${CMAKE_CURRENT_BINARY_DIR}/${_trailing_boundary_name})
+add_test(
+  NAME ${_trailing_boundary_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_trailing_boundary_dir}; mkdir -p ${_trailing_boundary_dir}; cd ${_trailing_boundary_dir}; \
+     check() { test \"\$(grep -Fc \"\$2\" \"\$1\")\" -eq \"\$3\" || { echo \"\$1: expected \$3 of '\$2'\"; exit 1; }; }; \
+     \"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\" -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c ${CMAKE_CURRENT_SOURCE_DIR}/${_trailing_boundary_name}.C; \
+     \"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\" ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c ${CMAKE_CURRENT_SOURCE_DIR}/${_trailing_boundary_name}.C; \
+     for output in source_only.C with_headers.C; do \
+       check \$output _rename_me_renamed 3; \
+       for marker in 'namespace tail marker' 'empty namespace marker' 'block same-line marker' '#if 0' g_dead_marker '#endif' 'file tail marker'; do \
+         check \$output \"\$marker\" 1; \
+       done; \
+     done; \
+     check headers/${_trailing_boundary_name}.h _rename_me_renamed 1; \
+     check headers/${_trailing_boundary_name}.h 'header tail marker' 1"
+)
+set_tests_properties(${_trailing_boundary_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")
