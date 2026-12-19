@@ -47283,7 +47283,9 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   // A definition following a standalone forward declaration owns a distinct
   // source-spelled template header but shares the forward declaration's
   // semantic parameter identities.  Other cases construct the canonical
-  // parameter list directly on the new nondefining declaration.
+  // parameter list directly on the new nondefining declaration.  A synthetic
+  // nondefining declaration writes no header: its parameters are semantic,
+  // and the definition translates its own source header below.
   std::unique_ptr<SgTemplateParameterPtrList> template_params =
       reuse_standalone_forward_declaration
           ? translateDetachedTemplateParameterList(
@@ -47291,8 +47293,11 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
                 &nonDefiningDecl->get_templateParameters(),
                 "partial specialization definition")
       : partial_owns_lexical_source_surface
-          ? translateTemplateParameterList(partial_template_parameters,
-                                           nonDefiningDecl)
+          ? translateTemplateParameterList(
+                partial_template_parameters, nonDefiningDecl,
+                synthetic_nondefining_decl
+                    ? TemplateParameterOwnership::semantic_attached
+                    : TemplateParameterOwnership::attached)
           : translateDetachedTemplateParameterList(partial_template_parameters,
                                                    semantic_scope);
   if (!reuse_standalone_forward_declaration &&
@@ -47438,8 +47443,12 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
             : cloneTemplateArgumentSurfacePreservingIdentity(
                   nonDefiningDecl->get_templateSpecializationArguments());
     SgTemplateParameterPtrList defining_template_params =
-        reuse_standalone_forward_declaration
-            ? *template_params
+        reuse_standalone_forward_declaration ? *template_params
+        : partial_owns_lexical_source_surface
+            ? *translateDetachedTemplateParameterList(
+                  partial_template_parameters, semantic_scope,
+                  &nonDefiningDecl->get_templateParameters(),
+                  "partial specialization definition")
             : clone_template_parameter_list_surface(*template_params,
                                                     /*preserve_defaults=*/true);
 
