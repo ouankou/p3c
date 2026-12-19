@@ -428,6 +428,12 @@ if [ -n "$AUTO_LLVM_STRIP" ]; then
     CMAKE_ARGS+=(-DCMAKE_STRIP="$AUTO_LLVM_STRIP")
 fi
 
+# Tests that will run on a slower target, such as an emulated architecture,
+# need every time limit scaled (see cmake/rex_test_timeouts.cmake).
+if [ -n "${REX_TEST_TIMEOUT_SCALE:-}" ]; then
+    CMAKE_ARGS+=(-DREX_TEST_TIMEOUT_SCALE="$REX_TEST_TIMEOUT_SCALE")
+fi
+
 cmake "${CMAKE_GENERATOR_ARGS[@]}" .. "${CMAKE_ARGS[@]}"
 
 echo -e "${GREEN}CMake configuration successful.${NC}"

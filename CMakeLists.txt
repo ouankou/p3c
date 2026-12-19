@@ -1038,6 +1038,7 @@ elseif(ENABLE-C)
 endif()
 
 # Memory tracing consumes the final, package-validated driver paths.
+include(cmake/rex_test_timeouts.cmake)
 include(cmake/rex_memcheck.cmake)
 
 if(REX_ENABLE_WASM)
@@ -1458,6 +1459,9 @@ if(NOT REX_ENABLE_WASM AND ENABLE-TUTORIAL-DIRECTORY)
   add_subdirectory(tutorial)
 endif()
 rose_apply_public_pch_to_in_tree_targets()
+if(NOT REX_TEST_TIMEOUT_SCALE EQUAL 1)
+  rex_scale_test_timeouts("${CMAKE_SOURCE_DIR}")
+endif()
 
 # Install RMC configuration file if present
 # When ROSE dependencies are managed with "rmc", a file named ".spock" is created at the top of the build tree.
