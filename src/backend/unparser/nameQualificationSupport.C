@@ -14221,6 +14221,17 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     }
   }
 
+  // A friend type can be a written template-id, such as `friend it<!C, Q>;`,
+  // whose arguments are qualified at the friend declaration.
+  if (SgFriendTypeDeclaration *friendTypeDeclaration =
+          isSgFriendTypeDeclaration(n)) {
+    SgScopeStatement *currentScope =
+        isSgScopeStatement(friendTypeDeclaration->get_parent());
+    ASSERT_not_null(currentScope);
+    traverseType(friendTypeDeclaration->get_friend_type(),
+                 friendTypeDeclaration, currentScope, friendTypeDeclaration);
+  }
+
   // Handle references in SgUsingDirectiveStatement...
   SgUsingDirectiveStatement *usingDirective = isSgUsingDirectiveStatement(n);
   if (usingDirective != NULL) {

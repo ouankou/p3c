@@ -33165,7 +33165,11 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     }
     if (sg_decl == nullptr) {
       SgType *sg_type = nullptr;
-      if (!friend_spec_loc.isNull()) {
+      if (!friend_spec_loc.isNull() && !friend_type_has_elaborated_spelling) {
+        // `friend it<!C, Q>;` names its type through the written template-id
+        // alone, so the friend type owns the written arguments.
+        sg_type = buildTypeFromTypeLoc(type_info->getTypeLoc());
+      } else if (!friend_spec_loc.isNull()) {
         sg_type = build_written_template_specialization_type(friend_spec_loc);
       } else {
         sg_type = buildTypeFromQualifiedType(friendQualType);
