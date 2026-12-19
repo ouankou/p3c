@@ -71670,6 +71670,27 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
+  // A redeclaration in an earlier, completed declaration group, such as `f` in
+  // `int a, f(void);` for a later definition of `f`, is owned through that
+  // group's own scope edge.  Only the declaration being translated can belong
+  // to a group still under construction.
+  auto is_completed_source_group_member =
+      [&](SgFunctionDeclaration *decl, SgDeclarationGroupStatement *group,
+          const char *invariant) {
+        if (group->get_parent() == nullptr) {
+          return false;
+        }
+        if (decl == sg_function_decl ||
+            function_declaration_is_semantic_only(decl) ||
+            !declaration_has_exact_source_surface_ownership(decl)) {
+          fprintf(stderr,
+                  "REX_FRONTEND_INVARIANT[%s]: function=%p name=%s has "
+                  "malformed completed source-group ownership\n",
+                  invariant, static_cast<void *>(decl), decl->get_name().str());
+          ROSE_ABORT();
+        }
+        return true;
+      };
   auto publish_function_declaration_owner = [&](SgFunctionDeclaration *decl) {
     if (decl == nullptr) {
       return;
@@ -71699,11 +71720,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
     if (SgDeclarationGroupStatement *group_owner =
             isSgDeclarationGroupStatement(decl->get_parent())) {
+      if (is_completed_source_group_member(decl, group_owner,
+                                           "function-source-group-owner")) {
+        return;
+      }
       const SgDeclarationStatementPtrList &members =
           group_owner->get_declarations();
       SgScopeStatement *group_scope = group_owner->get_scope();
       if (group_owner != source_group_owner || group_scope == nullptr ||
-          group_owner->get_parent() != nullptr ||
           function_declaration_is_semantic_only(decl) ||
           std::count(members.begin(), members.end(), decl) != 1 ||
           exact_lexical_declaration_group_reference_count(group_scope,
@@ -73235,11 +73259,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     if (SgDeclarationGroupStatement *group_owner =
             isSgDeclarationGroupStatement(decl->get_parent())) {
+      if (is_completed_source_group_member(decl, group_owner,
+                                           "function-owner-validation")) {
+        return;
+      }
       SgScopeStatement *group_scope = group_owner->get_scope();
       const SgDeclarationStatementPtrList &members =
           group_owner->get_declarations();
       if (group_owner != source_group_owner || group_scope == nullptr ||
-          group_owner->get_parent() != nullptr ||
           std::count(members.begin(), members.end(), decl) != 1 ||
           exact_lexical_declaration_group_reference_count(group_scope,
                                                           group_owner) != 0 ||

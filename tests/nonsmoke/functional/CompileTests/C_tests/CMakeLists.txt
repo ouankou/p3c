@@ -47,6 +47,7 @@ endif()
 
 set(C_TESTCODES
   rex_frontend_aarch64_wide_literal_semantic_type.c
+  rex_frontend_declaration_group_later_definition.c
   rex_frontend_designated_initializer_chain.c
   rex_frontend_expression_tag_ownership.c
   rex_frontend_if_asm_source_provenance.c
