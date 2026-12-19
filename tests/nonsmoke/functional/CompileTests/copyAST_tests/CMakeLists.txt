@@ -294,6 +294,16 @@ set_tests_properties(
   copyAST_rex_external_explicit_scope_identity
   PROPERTIES LABELS "COPYASTTEST;rex")
 
+# A tuple-like structured binding's implicit get<i> template-id is spelled in
+# the binding's scope, which the copy reaches before its holding variables.
+add_test(
+  NAME copyAST_rex_frontend_structured_binding_template_get
+  COMMAND copyExample -rose:verbose 0 -std=c++17
+          -rose:output ${ROSE_TEST_OUTPUT_DIR}/rose_rex_frontend_structured_binding_template_get.C
+          -c ${CMAKE_CURRENT_SOURCE_DIR}/../Cxx17_tests/rex_frontend_structured_binding_template_get.cpp)
+set_tests_properties(copyAST_rex_frontend_structured_binding_template_get
+                     PROPERTIES LABELS "COPYASTTEST;rex")
+
 add_test(NAME copyAST_rex_type_cache_contract
          COMMAND rex_copy_type_cache_contract)
 set_tests_properties(copyAST_rex_type_cache_contract

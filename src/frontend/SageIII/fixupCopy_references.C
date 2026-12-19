@@ -894,7 +894,15 @@ void SgLocatedNode::fixupCopy_references(SgNode *copy, SgCopyHelp &help) const {
           ROSE_ABORT();
         }
 
-        SgNonrealSymbol *original_symbol = reference->get_symbol();
+        // The copy constructor already remaps the symbol when its spelling was
+        // copied first, as a structured binding's scope is before its holding
+        // variables; the original reference keeps the original symbol.
+        const auto &originals = helpSupport.get_originalNodesForCopy(reference);
+        ASSERT_require(originals.size() == 1);
+        auto *source =
+            isSgNonrealRefExp(const_cast<SgNode *>(*originals.begin()));
+        ASSERT_not_null(source);
+        SgNonrealSymbol *original_symbol = source->get_symbol();
         SgNonrealDecl *original_spelling =
             original_symbol != nullptr ? original_symbol->get_declaration()
                                        : nullptr;
