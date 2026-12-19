@@ -3196,6 +3196,71 @@ void Unparse_ExprStmt::unparseLanguageSpecificStatement(SgStatement *stmt,
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
 }
 
+// The last direct child of a token-replayed scope that owns a token
+// subsequence, or null when none does.
+template <typename StatementList>
+static SgStatement *lastTokenMappedChild(SgSourceFile *sourceFile,
+                                         const StatementList &children) {
+  const auto &tokenMap = sourceFile->get_tokenSubsequenceMap();
+  for (auto child = children.rbegin(); child != children.rend(); ++child) {
+    auto mapping = tokenMap.find(*child);
+    if (mapping == tokenMap.end()) {
+      continue;
+    }
+    if (mapping->second == NULL) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[scope-suffix]: file=%s child=%s@%d "
+              "has a null token mapping\n",
+              sourceFile->getFileName().c_str(), (*child)->sage_class_name(),
+              (*child)->get_file_info() != nullptr
+                  ? (*child)->get_file_info()->get_line()
+                  : 0);
+      ROSE_ABORT();
+    }
+    const TokenStreamHalfOpenInterval &core = mapping->second->halfOpenInterval(
+        TokenStreamIntervalKind::token_subsequence);
+    if (core.empty()) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[scope-suffix]: file=%s child=%s@%d "
+              "has an empty token subsequence\n",
+              sourceFile->getFileName().c_str(), (*child)->sage_class_name(),
+              (*child)->get_file_info() != nullptr
+                  ? (*child)->get_file_info()->get_line()
+                  : 0);
+      ROSE_ABORT();
+    }
+    return *child;
+  }
+  return NULL;
+}
+
+void Unparse_ExprStmt::unparseScopeSuffixFromTokenStream(
+    SgStatement *scope, SgStatement *lastMappedChild, SgUnparse_Info &info) {
+  if (lastMappedChild != NULL) {
+    // Replay the exact suffix after the final direct child through the
+    // scope's closing brace.  This interval owns comments, inactive
+    // preprocessor branches and closing directives that have no AST statement
+    // of their own.
+    const bool childTrailingIntervalAlreadyEmitted =
+        statementsWithEmittedTrailingBoundary.erase(lastMappedChild) > 0;
+    if (childTrailingIntervalAlreadyEmitted) {
+      unparseStatementFromTokenStream(
+          lastMappedChild, scope, e_trailing_whitespace_end,
+          e_token_subsequence_end, info, false, 1, 0);
+    } else {
+      unparseStatementFromTokenStream(lastMappedChild, scope,
+                                      e_trailing_whitespace_start,
+                                      e_token_subsequence_end, info);
+    }
+  } else {
+    // An originally empty scope has no child anchor.  Skip its already
+    // emitted opening brace and replay the remainder of the exact scope
+    // surface, including any interior comments/directives and the closer.
+    unparseStatementFromTokenStream(scope, scope, e_token_subsequence_start,
+                                    e_token_subsequence_end, info, false, 1, 0);
+  }
+}
+
 void Unparse_ExprStmt::unparseNamespaceDeclarationStatement(
     SgStatement *stmt, SgUnparse_Info &info) {
   SgNamespaceDeclarationStatement *namespaceDeclaration =
@@ -3271,9 +3336,18 @@ void Unparse_ExprStmt::unparseNamespaceDeclarationStatement(
           declaration, child_info, extern_brace_depth, extern_brace_active);
       restoreInheritedPartialTokenState(ninfo, inherited_partial_token_state);
     }
+    SgSourceFile *sourceFile = info.get_current_source_file();
+    ASSERT_not_null(sourceFile);
+    unparseScopeSuffixFromTokenStream(
+        namespaceDefinition,
+        lastTokenMappedChild(sourceFile,
+                             namespaceDefinition->get_declarations()),
+        info);
+    // The closing brace ends the definition; replay any rest of the
+    // declaration after it.
     unparseStatementFromTokenStream(namespaceDefinition, stmt,
                                     e_token_subsequence_end,
-                                    e_token_subsequence_end, info);
+                                    e_token_subsequence_end, info, false, 1, 0);
     return;
   }
 
@@ -4273,67 +4347,9 @@ void Unparse_ExprStmt::unparseBasicBlockStmt(SgStatement *stmt,
       ROSE_ABORT();
     }
 
-    SgStatement *lastMappedChild = NULL;
-    const auto &tokenMap = sourceFile->get_tokenSubsequenceMap();
-    for (auto child = basic_stmt->get_statements().rbegin();
-         child != basic_stmt->get_statements().rend(); ++child) {
-      auto mapping = tokenMap.find(*child);
-      if (mapping != tokenMap.end()) {
-        if (mapping->second == NULL) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[block-suffix]: file=%s child=%s@%d "
-                  "has a null token mapping\n",
-                  sourceFile->getFileName().c_str(),
-                  (*child)->sage_class_name(),
-                  (*child)->get_file_info() != nullptr
-                      ? (*child)->get_file_info()->get_line()
-                      : 0);
-          ROSE_ABORT();
-        }
-        const TokenStreamHalfOpenInterval &core =
-            mapping->second->halfOpenInterval(
-                TokenStreamIntervalKind::token_subsequence);
-        if (core.empty()) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[block-suffix]: file=%s child=%s@%d "
-                  "has an empty token subsequence\n",
-                  sourceFile->getFileName().c_str(),
-                  (*child)->sage_class_name(),
-                  (*child)->get_file_info() != nullptr
-                      ? (*child)->get_file_info()->get_line()
-                      : 0);
-          ROSE_ABORT();
-        }
-        lastMappedChild = *child;
-        break;
-      }
-    }
-
-    if (lastMappedChild != NULL) {
-      // Replay the exact suffix after the final direct child through the
-      // block-owned closing brace.  This interval owns inactive preprocessor
-      // branches and closing directives that have no AST statement of their
-      // own.
-      const bool childTrailingIntervalAlreadyEmitted =
-          statementsWithTokenEmittedTrailingWhitespace.erase(lastMappedChild) >
-          0;
-      if (childTrailingIntervalAlreadyEmitted) {
-        unparseStatementFromTokenStream(
-            lastMappedChild, basic_stmt, e_trailing_whitespace_end,
-            e_token_subsequence_end, info, false, 1, 0);
-      } else {
-        unparseStatementFromTokenStream(lastMappedChild, basic_stmt,
-                                        e_trailing_whitespace_start,
-                                        e_token_subsequence_end, info);
-      }
-    } else {
-      // An originally empty block has no child anchor.  Skip its already
-      // emitted opening brace and replay the remainder of the exact block
-      // surface, including any interior comments/directives and the closer.
-      unparseStatementFromTokenStream(
-          basic_stmt, basic_stmt, e_token_subsequence_start,
-          e_token_subsequence_end, info, false, 1, 0);
-    }
+    unparseScopeSuffixFromTokenStream(
+        basic_stmt,
+        lastTokenMappedChild(sourceFile, basic_stmt->get_statements()), info);
   }
 }
 

@@ -237,7 +237,9 @@ void emit_forced_newline(Unparser *unp) {
   }
 }
 
-bool located_node_has_before_preprocessing_info(const SgLocatedNode *node) {
+bool located_node_has_preprocessing_info(
+    const SgLocatedNode *node,
+    PreprocessingInfo::RelativePositionType position) {
   AttachedPreprocessingInfoType *attached =
       node != nullptr
           ? const_cast<SgLocatedNode *>(node)->getAttachedPreprocessingInfo()
@@ -249,7 +251,7 @@ bool located_node_has_before_preprocessing_info(const SgLocatedNode *node) {
   for (size_t index = 0; index < attached->size(); ++index) {
     PreprocessingInfo *info =
         requiredAttachedPreprocessingInfoEntry(*attached, index);
-    if (info->getRelativePosition() == PreprocessingInfo::before) {
+    if (info->getRelativePosition() == position) {
       return true;
     }
   }
@@ -3728,7 +3730,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       auto inherited_partial_token_replay_needs_ast_preprocessing_prefix =
           [&](SgStatement *candidate) -> bool {
         if (candidate == NULL ||
-            located_node_has_before_preprocessing_info(candidate) == false) {
+            located_node_has_preprocessing_info(
+                candidate, PreprocessingInfo::before) == false) {
           return false;
         }
 
@@ -3936,7 +3939,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
 
               if (!leading_preprocessing_emitted_from_file_prefix &&
                   unparseLeadingTokenStream == false &&
-                  located_node_has_before_preprocessing_info(stmt) == false &&
+                  located_node_has_preprocessing_info(
+                      stmt, PreprocessingInfo::before) == false &&
                   inherited_partial_token_replay_needs_leading_boundary_text(
                       stmt)) {
                 // Partial-token statements still need their original gap to
@@ -4132,7 +4136,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       const bool inherited_before_preprocessing_already_emitted =
           !atomic_region_owns_conditional_before &&
           skipOutputOfPreprocessingInfo == false &&
-          located_node_has_before_preprocessing_info(stmt) &&
+          located_node_has_preprocessing_info(stmt,
+                                              PreprocessingInfo::before) &&
           current_source_file != NULL &&
           (global_previous_unparsed_as == e_unparsed_as_token_stream ||
            global_previous_unparsed_as == e_unparsed_as_partial_token_sequence);
@@ -4163,7 +4168,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
             (skipOutputOfPreprocessingInfo == true &&
              (outputStatementAsTokens == true ||
               leading_preprocessing_emitted_from_file_prefix == true ||
-              located_node_has_before_preprocessing_info(stmt) == false ||
+              located_node_has_preprocessing_info(
+                  stmt, PreprocessingInfo::before) == false ||
               attached_preprocessing_has_conditional_boundary(
                   stmt->getAttachedPreprocessingInfo(),
                   PreprocessingInfo::before)))));
@@ -4541,7 +4547,7 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
                     e_trailing_whitespace_start,
                 UnparseLanguageIndependentConstructs::e_trailing_whitespace_end,
                 info);
-            statementsWithTokenEmittedTrailingWhitespace.insert(lastStatement);
+            statementsWithEmittedTrailingBoundary.insert(lastStatement);
           }
         } else {
           // DQ (6/4/2021): We at least sometimes, must output a CR before we
@@ -4558,6 +4564,13 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
 
           unparseAttachedPreprocessingInfo(lastStatement, info,
                                            PreprocessingInfo::after);
+          // The comments and directives after the scope's last statement lie
+          // in its trailing token interval, which the scope's closing must
+          // not replay again.
+          if (located_node_has_preprocessing_info(lastStatement,
+                                                  PreprocessingInfo::after)) {
+            statementsWithEmittedTrailingBoundary.insert(lastStatement);
+          }
         }
 
         skipOutputOfPreprocessingInfo = true;
@@ -5191,8 +5204,8 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
           statementFromFile(currentStatement, getFileName(), infoLocal);
       if (current_statement_will_be_emitted &&
           first_emitted_global_statement_seen == false &&
-          located_node_has_before_preprocessing_info(currentStatement) ==
-              false &&
+          located_node_has_preprocessing_info(
+              currentStatement, PreprocessingInfo::before) == false &&
           (currentStatement->isTransformation() ||
            currentStatement->get_containsTransformation() ||
            currentStatement
@@ -5243,7 +5256,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
       // newline directly, but then figure out how to test if the last token
       // output was a newline.
       if (last_emitted_token_backed_global_statement != NULL) {
-        if (statementsWithTokenEmittedTrailingWhitespace.erase(
+        if (statementsWithEmittedTrailingBoundary.erase(
                 last_emitted_token_backed_global_statement) == 0) {
           unparseStatementFromTokenStream(
               last_emitted_token_backed_global_statement,
