@@ -12,8 +12,11 @@ runs alone never remove a test from the retained campaign.
   on every push to `main` and every pull request targeting `main`; that x86
   policy also selects the two x86-only registrations `C_tests_test2015_141_c`
   and `C_tests_test2015_142_c`.
-- `unparser_hardening_full.txt` contains 618 portable retained and support
+- `unparser_hardening_full.txt` contains 615 portable retained and support
   tests. The native x86 policy also selects four x86-only registrations.
+  The nightly images it runs on are built without Valgrind, so it omits the
+  three `uninit_fields_cxx_Cxx20_*` tests: Valgrind-backed tests that only
+  the fast manifest lists, for the CI build that has Valgrind.
 
 Neither manifest lists a test that the main CI regex already selects (`rex`,
 `astInterface`, `testQuery`, the OpenMP sets and the lowering sets). Main CI
