@@ -50,6 +50,7 @@ set(CXX_TESTCODES
   rex_unparser_cv_qualified_enum_type.cpp
   rex_unparser_type_trait_pack_expansion.cpp
   rex_unparser_declaration_group_anonymous_class.cpp
+  rex_unparser_designator_standalone.cpp
   rex_unparser_template_argument_declarator.cpp
   rex_frontend_template_argument_template_id.cpp
   rex_frontend_unelaborated_friend_template_id.cpp
@@ -8939,3 +8940,25 @@ set_tests_properties(Cxx_tests_rex_frontend_undeclared_std_rejected
   PROPERTIES LABELS "Cxx_tests;rex;CFE;death")
 rex_lock_test_for_input(Cxx_tests_rex_frontend_undeclared_std_rejected
   rex_frontend_undeclared_std.cpp)
+
+# Designators keep their operands' spelling: no parentheses beyond the source's.
+set(_rex_designator_spelling_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_unparser_designator_standalone.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_unparser_designator_spelling
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "output=\"$1\"; shift; \"$@\" && grep -F '[N - 2] = 4' \"$output\" && grep -F '[0 ... N - 1] = 1' \"$output\" && grep -F '[(N) ... 7] = 2' \"$output\" && grep -F '.ends[N - 3].y = 5' \"$output\" && ! grep -F '[(N -' \"$output\" && '${CMAKE_CXX_COMPILER}' -fsyntax-only -w \"$output\""
+    dummy
+    "${_rex_designator_spelling_output}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep
+    -rose:output "${_rex_designator_spelling_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparser_designator_standalone.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_unparser_designator_spelling
+  PROPERTIES LABELS "Cxx_tests;rex;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_unparser_designator_spelling
+  rex_unparser_designator_standalone.cpp)

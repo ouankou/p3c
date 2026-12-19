@@ -265,6 +265,11 @@ public:
   virtual void unparseVarArgCopyOp(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseDesignatedInitializer(SgExpression *expr,
                                             SgUnparse_Info &info);
+  // A designator, such as `.field`, `[index]` or `[first ... last]`.
+  void unparseDesignator(SgExpression *expr, SgUnparse_Info &info);
+  // A designated initializer's designators are concatenated, as in `.a[2]`,
+  // never separated like the elements of other expression lists.
+  virtual void unparseExprList(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparsePseudoDtorRef(SgExpression *expr, SgUnparse_Info &info);
 
   // DQ (9/4/2013): Added support for compound literals.
