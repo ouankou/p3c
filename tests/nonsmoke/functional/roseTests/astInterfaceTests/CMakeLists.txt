@@ -77,6 +77,7 @@ set(noinst_programs
   rex_sagebuilder_generated_source
   rex_sageinterface_producer_contract
   rex_sagebuilder_typed_ownership_contract
+  rex_sagebuilder_member_specifier_written
   rex_function_prototype_chain
   rex_unparser_subtree_context
   rex_loop_core_contracts
@@ -211,6 +212,13 @@ add_test(
   COMMAND $<TARGET_FILE:rex_sagebuilder_typed_ownership_contract>)
 set_tests_properties(
   astInterface_rex_sagebuilder_typed_ownership_contract
+  PROPERTIES LABELS "astInterface;rex")
+
+add_test(
+  NAME astInterface_rex_sagebuilder_member_specifier_written
+  COMMAND $<TARGET_FILE:rex_sagebuilder_member_specifier_written>)
+set_tests_properties(
+  astInterface_rex_sagebuilder_member_specifier_written
   PROPERTIES LABELS "astInterface;rex")
 
 add_test(

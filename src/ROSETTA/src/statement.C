@@ -1076,6 +1076,32 @@ void Grammar::setUpStatements() {
       "bool", "source_explicit_specifier_written", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // Whether this declaration writes `virtual`, a pure-specifier `= 0`,
+  // `final` or `override`.  They are properties of the member function,
+  // shared by all of its declarations, but only the declaration in its own
+  // class definition writes them, and `virtual` only where the source does.
+  FunctionDeclaration.setDataPrototype(
+      "bool", "source_virtual_written", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  FunctionDeclaration.setDataPrototype("bool", "source_pure_specifier_written",
+                                       "= false", NO_CONSTRUCTOR_PARAMETER,
+                                       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+                                       NO_DELETE);
+  FunctionDeclaration.setDataPrototype(
+      "bool", "source_final_written", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  FunctionDeclaration.setDataPrototype(
+      "bool", "source_override_written", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // Whether this declaration's storage modifier says `static` without the
+  // declaration writing it.  A declaration writes the storage class its
+  // storage modifier records, except the first nondefining declaration of a
+  // static member function: analyses consult it, so it says `static` even
+  // where it cannot write it, as an out-of-class explicit specialization
+  // declaration.
+  FunctionDeclaration.setDataPrototype(
+      "bool", "source_static_unwritten", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   // A function declared within an OpenMP begin/end declare variant region has
   // one source-language name and one REX-internal semantic identity.  The
   // internal identity keeps the base-language frontend from merging distinct

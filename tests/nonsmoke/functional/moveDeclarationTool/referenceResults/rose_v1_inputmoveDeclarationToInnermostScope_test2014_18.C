@@ -5104,7 +5104,7 @@ template <typename _CharT> struct __numpunct_cache : public locale::facet  {
   _CharT _M_atoms_in[__num_base::_S_iend];
   bool _M_allocated;
   __numpunct_cache(size_t __refs = 0) : facet (__refs), _M_grouping(__null), _M_grouping_size(0), _M_use_grouping(false), _M_truename(__null), _M_truename_size(0), _M_falsename(__null), _M_falsename_size(0), _M_decimal_point((_CharT())), _M_thousands_sep((_CharT())), _M_allocated(false) {}
-  virtual ~__numpunct_cache();
+  ~__numpunct_cache();
   void _M_cache(const locale &__loc);
 
 private:

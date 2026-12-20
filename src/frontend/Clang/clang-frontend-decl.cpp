@@ -70841,29 +70841,60 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
   sg_function_decl->set_source_declarator_id_parenthesized(
       source_declarator_id_parenthesized);
-  // Clang keeps the explicit-specifier on the function's first declaration.
-  // The language lets only a constructor or conversion function declared in
-  // its own class definition, or a deduction guide, write it, so that is the
-  // one declaration that does: not an out-of-line definition, and not a
-  // friend declaration in another class.
-  const bool source_explicit_specifier_written =
+  // Clang keeps the explicit-specifier on the function's first declaration,
+  // and the frontend gives `virtual`, the pure-specifier, `final` and
+  // `override` to every declaration of a member function.  The language lets
+  // only the declaration in the function's own class definition write them:
+  // not an out-of-line definition, and not a friend declaration in another
+  // class.  A deduction guide writes its own explicit-specifier, and Clang
+  // tells exactly which declarations write `virtual`.
+  const bool declared_in_own_class =
+      function_decl->getFriendObjectKind() == clang::Decl::FOK_None &&
+      llvm::isa<clang::CXXRecordDecl>(function_decl->getDeclContext()) &&
+      function_decl->getLexicalDeclContext() == function_decl->getDeclContext();
+  const auto *written_method =
+      llvm::dyn_cast<clang::CXXMethodDecl>(function_decl);
+  const bool method_in_own_class =
+      written_method != nullptr && declared_in_own_class;
+  auto publish_written_specifier =
+      [&](const char *specifier, bool written, bool published,
+          void (SgFunctionDeclaration::*set)(bool)) {
+        if (published && !written) {
+          fprintf(stderr,
+                  "REX_FRONTEND_INVARIANT[function-specifier-source-form]: "
+                  "function=%s reuses a Sage declaration that writes %s\n",
+                  function_decl->getQualifiedNameAsString().c_str(), specifier);
+          ROSE_ABORT();
+        }
+        (sg_function_decl->*set)(written);
+      };
+  publish_written_specifier(
+      "an explicit-specifier",
       explicit_specifier.isSpecified() &&
-      (llvm::isa<clang::CXXDeductionGuideDecl>(function_decl) ||
-       (function_decl->getFriendObjectKind() == clang::Decl::FOK_None &&
-        llvm::isa<clang::CXXRecordDecl>(function_decl->getDeclContext()) &&
-        function_decl->getLexicalDeclContext() ==
-            function_decl->getDeclContext()));
-  if (sg_function_decl->get_source_explicit_specifier_written() &&
-      !source_explicit_specifier_written) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[function-explicit-source-form]: "
-            "function=%s reuses a Sage declaration that writes a different "
-            "explicit-specifier\n",
-            function_decl->getQualifiedNameAsString().c_str());
-    ROSE_ABORT();
-  }
-  sg_function_decl->set_source_explicit_specifier_written(
-      source_explicit_specifier_written);
+          (llvm::isa<clang::CXXDeductionGuideDecl>(function_decl) ||
+           declared_in_own_class),
+      sg_function_decl->get_source_explicit_specifier_written(),
+      &SgFunctionDeclaration::set_source_explicit_specifier_written);
+  publish_written_specifier("virtual",
+                            written_method != nullptr &&
+                                written_method->isVirtualAsWritten(),
+                            sg_function_decl->get_source_virtual_written(),
+                            &SgFunctionDeclaration::set_source_virtual_written);
+  publish_written_specifier(
+      "a pure-specifier",
+      method_in_own_class && written_method->isPureVirtual(),
+      sg_function_decl->get_source_pure_specifier_written(),
+      &SgFunctionDeclaration::set_source_pure_specifier_written);
+  publish_written_specifier("final",
+                            method_in_own_class &&
+                                written_method->hasAttr<clang::FinalAttr>(),
+                            sg_function_decl->get_source_final_written(),
+                            &SgFunctionDeclaration::set_source_final_written);
+  publish_written_specifier(
+      "override",
+      method_in_own_class && written_method->hasAttr<clang::OverrideAttr>(),
+      sg_function_decl->get_source_override_written(),
+      &SgFunctionDeclaration::set_source_override_written);
   if (variant_ordinal) {
     sg_function_decl->set_omp_declare_variant_source_name(SgName(func_name));
     sg_function_decl->set_omp_declare_variant_region_ordinal(*variant_ordinal);
@@ -71950,9 +71981,23 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
+  // An explicit instantiation directive, as `template int f(float);`, writes
+  // this declaration.
+  const bool written_by_explicit_instantiation_directive =
+      current_declaration_has_source_surface &&
+      handled_template_instantiation && is_explicit_instantiation &&
+      !explicit_member_instantiation_covered_by_enclosing_class_directive;
+
   SgDeclarationStatement *target_decl = sg_function_decl;
   publishExactEffectiveDeclarationAccess(function_decl, target_decl,
                                          "translateFunctionDeclCommon");
+  // The access follows the Clang declaration, which a friend declaration may
+  // have introduced, as `friend int g<>(int, B<T>);` introduces g<float> for
+  // B<float>.  The explicit instantiation directive naming it writes no
+  // `friend`.
+  if (written_by_explicit_instantiation_directive) {
+    target_decl->get_declarationModifier().unsetFriend();
+  }
 
   if (sg_function_decl->get_firstNondefiningDeclaration() == nullptr &&
       (sg_function_decl->get_definingDeclaration() != sg_function_decl ||
@@ -71976,34 +72021,38 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         .setExtern();
   }
 
-  if (function_decl->getStorageClass() == clang::SC_Static &&
-      llvm::isa<clang::CXXMethodDecl>(function_decl) == false) {
+  // The storage class the declaration writes, as getStorageClass() reports:
+  // a static member function writes `static` only on its declaration in its
+  // class definition.  Analyses consult the first nondefining declaration of
+  // a static member function, so it says `static` even where it cannot write
+  // it, as an out-of-class explicit specialization declaration, and records
+  // that it does not.
+  if (function_decl->getStorageClass() == clang::SC_Static) {
     sg_function_decl->get_declarationModifier()
         .get_storageModifier()
         .setStatic();
+    sg_function_decl->set_source_static_unwritten(false);
   }
-
-  // Only a declaration in the member's own class spells "static".
-  if (clang::CXXMethodDecl *method_decl =
-          llvm::dyn_cast<clang::CXXMethodDecl>(function_decl)) {
-    if (method_decl->isStatic()) {
-      if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
-              sg_function_decl->get_firstNondefiningDeclaration())) {
-        first_nondef->get_declarationModifier()
-            .get_storageModifier()
-            .setStatic();
-      }
-      SgNode *parent = sg_function_decl->get_parent();
-      if (parent == scope_for_symbol_table &&
-          isSgClassDefinition(parent) != nullptr) {
-        sg_function_decl->get_declarationModifier()
-            .get_storageModifier()
-            .setStatic();
+  const auto *static_method =
+      llvm::dyn_cast<clang::CXXMethodDecl>(function_decl);
+  if (static_method != nullptr && static_method->isStatic()) {
+    if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
+            sg_function_decl->get_firstNondefiningDeclaration())) {
+      SgStorageModifier &first_storage =
+          first_nondef->get_declarationModifier().get_storageModifier();
+      if (!first_storage.isStatic()) {
+        first_storage.setStatic();
+        first_nondef->set_source_static_unwritten(true);
       }
     }
   }
 
-  if (isFriendFunction) {
+  // isFriendFunction also covers later declarations of a function a friend
+  // declaration introduced.  Only a friend declaration writes `friend`, and
+  // an explicit instantiation directive does not, even for a specialization a
+  // friend declaration introduced.
+  if (function_decl->getFriendObjectKind() != clang::Decl::FOK_None &&
+      !written_by_explicit_instantiation_directive) {
     sg_function_decl->get_declarationModifier().setFriend();
   }
 
@@ -72719,9 +72768,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  if (current_declaration_has_source_surface &&
-      handled_template_instantiation && is_explicit_instantiation &&
-      !explicit_member_instantiation_covered_by_enclosing_class_directive) {
+  if (written_by_explicit_instantiation_directive) {
     if (SgDeclarationStatement *inst_decl =
             isSgDeclarationStatement(sg_function_decl)) {
       if (!explicit_instantiation_source_surface.has_value()) {

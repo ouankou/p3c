@@ -1177,44 +1177,12 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
       ROSE_ABORT();
     }
 
-    // DQ (2/4/2006): Template specialization declarations (forward declaration)
-    // can't have some modified output
-    bool isDeclarationOfTemplateSpecialization = false;
-    SgDeclarationStatement::template_specialization_enum
-        specializationEnumValue = functionDeclaration->get_specialization();
-    isDeclarationOfTemplateSpecialization =
-        (specializationEnumValue == SgDeclarationStatement::e_specialization) ||
-        (specializationEnumValue ==
-         SgDeclarationStatement::e_partial_specialization);
-
-    if ((decl_stmt->get_declarationModifier().isFriend() == true) &&
-        (isDeclarationOfTemplateSpecialization == false)) {
-      ASSERT_not_null(decl_stmt->get_parent());
-      // DQ (11/28/2015): We need to filter the cases where the function is not
-      // output in a class definition. curprint( "friend ");
-      if (isSgClassDefinition(decl_stmt->get_parent()) != NULL) {
-        curprint("friend ");
-      }
+    if (decl_stmt->get_declarationModifier().isFriend()) {
+      curprint("friend ");
     }
 
-    if (functionDeclaration->get_functionModifier().isVirtual()) {
-
-      // DQ (4/11/2019): Only output the "virtual" keyword for functions defined
-      // in a class definition. curprint("virtual ");
-      SgClassDefinition *classDefinition =
-          isSgClassDefinition(functionDeclaration->get_parent());
-      if (classDefinition != NULL) {
-        // DQ (2/15/2020): It is an error to output "friend virtual" as code.
-        // (error: "virtual functions cannot be friends"). See
-        // Cxx11_tests/test2020_66.C for an example of where this is currently
-        // generated (incorrectly). curprint("virtual ");
-        bool isFriend =
-            ((decl_stmt->get_declarationModifier().isFriend() == true) &&
-             (isDeclarationOfTemplateSpecialization == false));
-        if (isFriend == false) {
-          curprint("virtual ");
-        }
-      }
+    if (functionDeclaration->get_source_virtual_written()) {
+      curprint("virtual ");
     }
 
     if (functionDeclaration->get_functionModifier().isInline()) {
@@ -1319,28 +1287,10 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
                   .get_storageModifier()
                   .get_modifier() >= 0);
 
-  if (decl_stmt->get_declarationModifier().get_storageModifier().isStatic()) {
-    bool suppress_static_keyword = false;
-
-    // C++ static member functions must not repeat the "static" keyword in
-    // out-of-class declarations/definitions (e.g., "int A::f()", not
-    // "static int A::f()").
-    // NOTE: The Clang frontend preserves `static` only on the in-class
-    // declaration (and first nondefining declaration). Other frontends
-    // and/or transformations may propagate `static` onto out-of-class
-    // member function declarations/definitions; suppressing it here keeps
-    // the unparsed C++ correct regardless.
-    if (SgMemberFunctionDeclaration *memberFunctionDeclaration =
-            isSgMemberFunctionDeclaration(decl_stmt)) {
-      SgNode *parent = memberFunctionDeclaration->get_parent();
-      if (isSgClassDefinition(parent) == NULL) {
-        suppress_static_keyword = true;
-      }
-    }
-
-    if (suppress_static_keyword == false) {
-      curprint("static ");
-    }
+  if (decl_stmt->get_declarationModifier().get_storageModifier().isStatic() &&
+      (functionDeclaration == nullptr ||
+       !functionDeclaration->get_source_static_unwritten())) {
+    curprint("static ");
   }
 
   if (decl_stmt->get_declarationModifier().get_storageModifier().isExtern() &&
@@ -1350,45 +1300,7 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
                     .isDefault() == false);
 
     if (decl_stmt->get_declarationModifier().isFriend() == false) {
-      // DQ (9/18/2020): If this is a static variable then Clang does not allow
-      // the output of the extern keyword. Check if there is a previous
-      // declaration associated with this declaration (e.g. in a namespace as an
-      // extern declaration, or in a class as a static variable declaration.
-      bool supress_extern_keyword = false;
-      SgVariableDeclaration *variableDeclaration =
-          isSgVariableDeclaration(decl_stmt);
-      if (variableDeclaration != NULL) {
-        SgInitializedName *initializedName =
-            SageInterface::getFirstInitializedName(variableDeclaration);
-        ROSE_ASSERT(initializedName != NULL);
-        SgInitializedName *previous_initializedName =
-            initializedName->get_prev_decl_item();
-        if (previous_initializedName != NULL) {
-          // Only suppress `extern` for out-of-class references to static class
-          // members. Ordinary C file-scope redeclarations such as
-          // `static int x; extern int x;` must retain `extern`.
-          SgVariableDeclaration *previous_variableDeclaration =
-              isSgVariableDeclaration(previous_initializedName->get_parent());
-          SgScopeStatement *previous_scope =
-              previous_variableDeclaration != NULL
-                  ? previous_variableDeclaration->get_scope()
-                  : NULL;
-          const bool previous_decl_is_class_member =
-              isSgClassDefinition(previous_scope) != NULL ||
-              isSgTemplateClassDefinition(previous_scope) != NULL ||
-              isSgTemplateInstantiationDefn(previous_scope) != NULL;
-          if (previous_decl_is_class_member &&
-              previous_variableDeclaration->get_declarationModifier()
-                      .get_storageModifier()
-                      .isStatic() == true) {
-            supress_extern_keyword = true;
-          }
-        }
-      }
-
-      if (supress_extern_keyword == false) {
-        curprint("extern ");
-      }
+      curprint("extern ");
     }
   }
 
