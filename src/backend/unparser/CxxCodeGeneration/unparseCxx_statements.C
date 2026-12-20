@@ -5736,42 +5736,14 @@ void Unparse_ExprStmt::unparseMemberFunctionPostDeclaratorModifiers(
     unparseRequiresClauseExpression(this, requires_clause, rinfo);
   }
 
-  if (mfuncdecl_stmt->get_functionModifier().isPureVirtual()) {
-    // DQ (1/22/2013): Supress the output of the pure virtual syntax if this is
-    // the defining declaration (see test2013_26.C). curprint ( string(" = 0"));
-    if (mfuncdecl_stmt != mfuncdecl_stmt->get_definingDeclaration()) {
-      curprint(" = 0");
-    }
+  if (mfuncdecl_stmt->get_source_pure_specifier_written()) {
+    curprint(" = 0");
   }
-
-  // DQ (7/9/2022): This can only be output for member function declarations
-  // defined in the class. DQ (8/11/2014): Added support for final keyword
-  // unparsing.
-  if (mfuncdecl_stmt->get_declarationModifier().isFinal() == true) {
-    // DQ (7/10/2022): "final" is not a keyword, but it can only be used like a
-    // keyword with member function declarations inside of the associated class
-    // definition. curprint(" override");
-    SgClassDefinition *parentClassDefinition =
-        isSgClassDefinition(cxxLexicalDeclarationParent(mfuncdecl_stmt));
-    if (parentClassDefinition != NULL &&
-        mfuncdecl_stmt->get_scope() == parentClassDefinition) {
-      curprint(" final");
-    }
+  if (mfuncdecl_stmt->get_source_final_written()) {
+    curprint(" final");
   }
-
-  // DQ (7/9/2022): This can only be output for member function declarations
-  // defined in the class. DQ (8/11/2014): Added support for final keyword
-  // unparsing.
-  if (mfuncdecl_stmt->get_declarationModifier().isOverride() == true) {
-    // DQ (7/10/2022): "override" is not a keyword, but it can only be used like
-    // a keyword with member function declarations inside of the associated
-    // class definition. curprint(" override");
-    SgClassDefinition *parentClassDefinition =
-        isSgClassDefinition(cxxLexicalDeclarationParent(mfuncdecl_stmt));
-    if (parentClassDefinition != NULL &&
-        mfuncdecl_stmt->get_scope() == parentClassDefinition) {
-      curprint(" override");
-    }
+  if (mfuncdecl_stmt->get_source_override_written()) {
+    curprint(" override");
   }
 
   if (mfuncdecl_stmt->get_functionModifier().isMarkedDefault() == true) {

@@ -2145,6 +2145,12 @@ SgNode *createNodeFromRecordImpl(
         p.requiredBool("source_declarator_id_parenthesized");
     const bool explicit_specifier_written =
         p.requiredBool("source_explicit_specifier_written");
+    const bool virtual_written = p.requiredBool("source_virtual_written");
+    const bool pure_specifier_written =
+        p.requiredBool("source_pure_specifier_written");
+    const bool final_written = p.requiredBool("source_final_written");
+    const bool override_written = p.requiredBool("source_override_written");
+    const bool static_unwritten = p.requiredBool("source_static_unwritten");
     const bool wrapped_function_type =
         p.requiredBool("source_declarator_uses_wrapped_function_type");
     const std::string asm_name = p.requiredString("asm_name");
@@ -2210,6 +2216,11 @@ SgNode *createNodeFromRecordImpl(
     function->set_omp_declare_variant_region_ordinal(region_ordinal);
     function->set_source_declarator_id_parenthesized(name_parenthesized);
     function->set_source_explicit_specifier_written(explicit_specifier_written);
+    function->set_source_virtual_written(virtual_written);
+    function->set_source_pure_specifier_written(pure_specifier_written);
+    function->set_source_final_written(final_written);
+    function->set_source_override_written(override_written);
+    function->set_source_static_unwritten(static_unwritten);
     function->set_source_declarator_uses_wrapped_function_type(
         wrapped_function_type);
     function->set_asm_name(asm_name);
@@ -5206,6 +5217,12 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
       json.requiredBool("source_declarator_id_parenthesized");
   const bool explicit_specifier_written =
       json.requiredBool("source_explicit_specifier_written");
+  const bool virtual_written = json.requiredBool("source_virtual_written");
+  const bool pure_specifier_written =
+      json.requiredBool("source_pure_specifier_written");
+  const bool final_written = json.requiredBool("source_final_written");
+  const bool override_written = json.requiredBool("source_override_written");
+  const bool static_unwritten = json.requiredBool("source_static_unwritten");
   const bool wrapped_function_type =
       json.requiredBool("source_declarator_uses_wrapped_function_type");
   const bool is_explicit = json.requiredBool("is_explicit");
@@ -5439,6 +5456,11 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
         omp_declare_variant_region_ordinal);
     decl->set_source_declarator_id_parenthesized(name_parenthesized);
     decl->set_source_explicit_specifier_written(explicit_specifier_written);
+    decl->set_source_virtual_written(virtual_written);
+    decl->set_source_pure_specifier_written(pure_specifier_written);
+    decl->set_source_final_written(final_written);
+    decl->set_source_override_written(override_written);
+    decl->set_source_static_unwritten(static_unwritten);
     decl->set_source_declarator_uses_wrapped_function_type(
         wrapped_function_type);
     decl->set_type_syntax(function_type_syntax);

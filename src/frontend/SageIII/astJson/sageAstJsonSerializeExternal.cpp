@@ -518,6 +518,16 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
     fields.push_back(
         rawBoolField("source_explicit_specifier_written",
                      decl->get_source_explicit_specifier_written()));
+    fields.push_back(rawBoolField("source_virtual_written",
+                                  decl->get_source_virtual_written()));
+    fields.push_back(rawBoolField("source_pure_specifier_written",
+                                  decl->get_source_pure_specifier_written()));
+    fields.push_back(
+        rawBoolField("source_final_written", decl->get_source_final_written()));
+    fields.push_back(rawBoolField("source_override_written",
+                                  decl->get_source_override_written()));
+    fields.push_back(rawBoolField("source_static_unwritten",
+                                  decl->get_source_static_unwritten()));
     fields.push_back(
         rawBoolField("source_declarator_uses_wrapped_function_type",
                      decl->get_source_declarator_uses_wrapped_function_type()));
@@ -2038,6 +2048,16 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         rawBoolField("source_explicit_specifier_written",
                      decl->get_source_explicit_specifier_written()));
+    fields.push_back(rawBoolField("source_virtual_written",
+                                  decl->get_source_virtual_written()));
+    fields.push_back(rawBoolField("source_pure_specifier_written",
+                                  decl->get_source_pure_specifier_written()));
+    fields.push_back(
+        rawBoolField("source_final_written", decl->get_source_final_written()));
+    fields.push_back(rawBoolField("source_override_written",
+                                  decl->get_source_override_written()));
+    fields.push_back(rawBoolField("source_static_unwritten",
+                                  decl->get_source_static_unwritten()));
     fields.push_back(
         rawBoolField("source_declarator_uses_wrapped_function_type",
                      decl->get_source_declarator_uses_wrapped_function_type()));

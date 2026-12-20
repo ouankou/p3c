@@ -7163,11 +7163,28 @@ void applyFunctionDeclarationIdentity(
       modifier.unsetMarkedDelete();
     modifier.setDeleted(deletion->is_deleted);
   }
+  // The frontend passes a function's specifiers and then records which of
+  // its declarations write them.  Another producer gets them from the
+  // canonical declaration, and builds a declaration that writes them only
+  // where the canonical declaration exists solely among its class's
+  // auxiliary declarations: the declaration it builds in that class is then
+  // the one the member writes them on.  Any other declaration built against
+  // a canonical one redeclares a member outside its class.
+  SgScopeStatement *lexical_owner = ownership.getSourceLexicalOwner();
+  const bool writes_canonical_specifiers =
+      canonical != nullptr &&
+      isSgAuxiliaryDeclarationList(canonical->get_parent()) != nullptr &&
+      ownership.getKind() ==
+          SageBuilder::function_declaration_ownership::kind::source_lexical &&
+      (lexical_owner == nullptr ||
+       isSgClassDefinition(lexical_owner) != nullptr);
   const auto specified = ownership.getExplicitSpecifier();
   const bool is_explicit =
       specified ? specified->is_explicit
                 : canonical != nullptr &&
                       canonical->get_functionModifier().isExplicit();
+  if (!specified && writes_canonical_specifiers && is_explicit)
+    function->set_source_explicit_specifier_written(true);
   SgExpression *condition = specified ? specified->condition : nullptr;
   if (!specified && canonical != nullptr &&
       canonical->get_explicit_specifier_expression() != nullptr) {
@@ -7188,7 +7205,9 @@ void applyFunctionDeclarationIdentity(
     condition->set_parent(function);
   }
   auto method = ownership.getMethodProperties();
-  if (!method && isSgMemberFunctionDeclaration(canonical)) {
+  const bool method_from_canonical =
+      !method && isSgMemberFunctionDeclaration(canonical) != nullptr;
+  if (method_from_canonical) {
     const auto &function_modifier = canonical->get_functionModifier();
     const auto &declaration_modifier = canonical->get_declarationModifier();
     method = SageBuilder::function_declaration_ownership::method_properties{
@@ -7231,6 +7250,12 @@ void applyFunctionDeclarationIdentity(
       declaration_modifier.setOverride();
     else
       declaration_modifier.unsetOverride();
+    if (method_from_canonical && writes_canonical_specifiers) {
+      function->set_source_virtual_written(method->is_virtual);
+      function->set_source_pure_specifier_written(method->is_pure);
+      function->set_source_final_written(method->is_final);
+      function->set_source_override_written(method->is_override);
+    }
   }
   const auto kind = ownership.getSpecialMemberKind();
   if (kind == special_member_kind::none) {
