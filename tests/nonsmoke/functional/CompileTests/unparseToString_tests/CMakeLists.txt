@@ -1362,6 +1362,17 @@ set_tests_properties(
   PROPERTIES LABELS "rex;UNPARSER;death")
 
 add_test(
+  NAME rex_unparser_anonymous_class_type_without_owner_is_rejected
+  COMMAND
+    sh -c
+    "ulimit -c 0; set +e; \"$1\" anonymous-class-type-without-owner >rex_unparser_anonymous_class_type_without_owner.log 2>&1; status=$?; set -e; test $status -eq 134; test \"\$(grep -Ec '^REX_UNPARSE_INVARIANT\\[anonymous-class-type\\]: class type=0x[[:xdigit:]]+ is written outside the declaration that owns its definition$' rex_unparser_anonymous_class_type_without_owner.log)\" -eq 1"
+    dummy
+    $<TARGET_FILE:rex_unparser_backend_hard_contracts>)
+set_tests_properties(
+  rex_unparser_anonymous_class_type_without_owner_is_rejected
+  PROPERTIES LABELS "rex;UNPARSER;death")
+
+add_test(
   NAME rex_unparser_namespace_declaration_inside_preprocessing_is_rejected
   COMMAND
     sh -c

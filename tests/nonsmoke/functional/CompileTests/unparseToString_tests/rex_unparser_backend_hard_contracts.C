@@ -2461,6 +2461,42 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (mode == "anonymous-class-type-without-owner") {
+    // A transformation names an unnamed class where no declaration owns its
+    // definition, as a lowering that stripped the typedef naming it would.
+    const std::string filename = "anonymous-class-type-without-owner.cpp";
+    SgSourceFile *sourceFile = SageBuilder::buildGeneratedSourceFile(filename);
+    ROSE_ASSERT(sourceFile != nullptr);
+    sourceFile->set_Cxx_only(true);
+    sourceFile->set_outputLanguage(SgFile::e_Cxx_language);
+    SgGlobal *scope = sourceFile->get_globalScope();
+    ROSE_ASSERT(scope != nullptr);
+    SgClassDeclaration *declaration = SageBuilder::buildClassDeclaration(
+        SageBuilder::declaration_ownership::embeddedDeclaratorChild(),
+        SgName("RexUnownedAnonymous"), scope);
+    ROSE_ASSERT(declaration != nullptr);
+    SageBuilder::buildTypedefDeclarationWithEmbeddedTag(
+        SageBuilder::typedef_declaration_ownership::sourceLexical(),
+        SgTypedefDeclaration::e_typedef, "RexUnownedAnonymousAlias",
+        declaration->get_type(), scope, declaration);
+    SgClassDeclaration *canonical =
+        isSgClassDeclaration(declaration->get_firstNondefiningDeclaration());
+    ROSE_ASSERT(canonical != nullptr && canonical != declaration);
+    canonical->set_isUnNamed(true);
+    declaration->set_isUnNamed(true);
+
+    unparser.currentFile = sourceFile;
+    SgUnparse_Info info;
+    info.set_current_source_file(sourceFile);
+    info.set_language(SgFile::e_Cxx_language);
+    info.set_isTypeFirstPart();
+    info.set_forceQualifiedNames();
+    info.set_SkipClassDefinition();
+    info.set_SkipEnumDefinition();
+    unparser.u_type->unparseType(declaration->get_type(), info);
+    return 0;
+  }
+
   if (mode == "class-declaration-inside-preprocessing" ||
       mode == "namespace-declaration-inside-preprocessing") {
     SgDeclarationStatement *declaration = nullptr;

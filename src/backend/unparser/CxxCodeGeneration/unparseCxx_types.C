@@ -1886,10 +1886,17 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
         SgClassDeclaration *parentClassDeclaration =
             isSgClassDeclaration(class_type->get_declaration());
         ASSERT_not_null(parentClassDeclaration);
+        // A source-anonymous class has no spelling but its body, which only
+        // the declaration or expression owning its definition writes.
         if (parentClassDeclaration->get_class_type() !=
-            SgClassDeclaration::e_lambda_closure) {
-          info.unset_SkipClassDefinition();
-          info.unset_SkipEnumDefinition();
+                SgClassDeclaration::e_lambda_closure &&
+            definition_context == nullptr) {
+          fprintf(stderr,
+                  "REX_UNPARSE_INVARIANT[anonymous-class-type]: class "
+                  "type=%p is written outside the declaration that owns its "
+                  "definition\n",
+                  static_cast<void *>(class_type));
+          ROSE_ABORT();
         }
 
         ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
@@ -1915,22 +1922,32 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
   const bool declaration_owns_named_class_definition =
       class_definition_is_type_owned &&
       (definition_context != nullptr || expression_owns_named_class_definition);
+  // The declaration that owns a source-anonymous class's definition writes
+  // its body even where its caller skips definitions: it has no other
+  // spelling.
+  const bool skip_class_definition =
+      info.SkipClassDefinition() &&
+      !(decl->get_isUnNamed() && definition_context != nullptr);
   if (((info.isTypeFirstPart() == true) &&
        (decl->get_isUnNamed() == true ||
         declaration_owns_named_class_definition)) ||
       (info.isTypeSecondPart() == false && decl->get_isUnNamed() == true &&
        decl->get_isAutonomousDeclaration() == false &&
-       info.SkipClassDefinition() == false)) {
+       !skip_class_definition)) {
     // DQ (5/25/2019): Add this case to handle unnamed types used in variable
     // declarations with multiple variables.
-    if (!info.SkipClassDefinition()) {
+    if (!skip_class_definition) {
       // DQ (8/17/2006): Handle the case where the definition does not exist
       // (there may still be a pointer to the type).
       SgClassDefinition *classdefn_stmt = decl->get_definition();
 
       if (classdefn_stmt != NULL) {
+        // The body is written whole: its members write their own
+        // definitions.
         SgUnparse_Info ninfo(info);
         ninfo.unset_SkipSemiColon();
+        ninfo.unset_SkipClassDefinition();
+        ninfo.unset_SkipEnumDefinition();
 
         ninfo.set_current_scope(classdefn_stmt);
 
