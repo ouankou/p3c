@@ -42,6 +42,7 @@ set(CXX_TESTCODES
   rex_frontend_operator_semantic_path.cpp
   rex_frontend_operator_surface_contract.cpp
   rex_frontend_udl_structural_ownership.cpp
+  rex_frontend_variable_template_specialization_scope.cpp
   rex_frontend_using_terminal_provenance.cpp
   rex_frontend_lazy_bounded_system_header_fields.cpp
   rex_frontend_lazy_system_header_fields.cpp

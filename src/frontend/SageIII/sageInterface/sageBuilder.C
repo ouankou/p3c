@@ -1181,11 +1181,30 @@ SgInitializedName *SageInterface::requireResolvedVariableTemplateReference(
       resolved_directive->get_scope() == resolved_lexical_scope &&
       lexicallyEnclosesLogicalNamespaceScope(resolved_lexical_scope,
                                              resolved_semantic_scope);
+  // An explicit specialization can be declared in any scope where its primary
+  // template can be defined, as `template <> int N::v<int> = 4;` after N or
+  // `template <> const int C::s<int> = 7;` after class C.
+  SgScopeStatement *resolved_semantic_namespace = resolved_semantic_scope;
+  for (std::set<SgScopeStatement *> visited_classes;
+       isSgClassDefinition(resolved_semantic_namespace) != nullptr &&
+       visited_classes.insert(resolved_semantic_namespace).second;) {
+    SgClassDeclaration *class_declaration =
+        isSgClassDefinition(resolved_semantic_namespace)->get_declaration();
+    resolved_semantic_namespace =
+        class_declaration != nullptr ? class_declaration->get_scope() : nullptr;
+  }
+  const bool exact_explicit_specialization_scope_pair =
+      resolved->get_specialization() ==
+          SgDeclarationStatement::e_specialization &&
+      resolved->get_parent() == resolved_lexical_scope &&
+      lexicallyEnclosesLogicalNamespaceScope(resolved_lexical_scope,
+                                             resolved_semantic_namespace);
   if (resolved_name == nullptr || resolved_name->get_parent() != resolved ||
       resolved_name->get_type() == nullptr ||
       (!representOneLogicalNamespaceScope(resolved_lexical_scope,
                                           resolved_semantic_scope) &&
-       !exact_explicit_instantiation_scope_pair)) {
+       !exact_explicit_instantiation_scope_pair &&
+       !exact_explicit_specialization_scope_pair)) {
     fail("does not resolve to one exactly owned, typed initialized name and "
          "one exact lexical/semantic scope entity");
   }
