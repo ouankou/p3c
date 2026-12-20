@@ -2355,7 +2355,7 @@ exactEmbeddedDefinitionForDeclaratorType(SgType *declarator_type,
     ROSE_ABORT();
   }
 
-  SgType *base_type = declarator_type->findBaseType();
+  SgType *base_type = SageInterface::findDeclaratorBaseType(declarator_type);
   SgNamedType *named_type = isSgNamedType(base_type);
   SgDeclarationStatement *type_declaration =
       named_type != nullptr ? named_type->get_declaration() : nullptr;
@@ -4733,7 +4733,7 @@ SgVariableDeclaration *buildVariableDeclarationImpl(
       ROSE_ABORT();
     }
   } else {
-    SgType *baseType = type->findBaseType();
+    SgType *baseType = SageInterface::findDeclaratorBaseType(type);
     SgNamedType *namedType = isSgNamedType(baseType);
     SgDeclarationStatement *typeDeclaration =
         namedType != nullptr ? namedType->get_declaration() : nullptr;

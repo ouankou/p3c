@@ -34799,10 +34799,20 @@ bool SageInterface::isEquivalentFunctionType(const SgFunctionType *lhs,
   return equivalentFunctionType(lhs, rhs, nullptr);
 }
 
-bool SageInterface::isExactTagTypeIdentity(
-    SgType *declaratorType, SgDeclarationStatement *sourceOwnedTag) {
+SgType *SageInterface::findDeclaratorBaseType(SgType *declaratorType) {
   SgType *baseType =
       declaratorType != nullptr ? declaratorType->findBaseType() : nullptr;
+  while (SgFunctionType *functionType = isSgFunctionType(baseType)) {
+    SgType *returnType = functionType->get_return_type();
+    ROSE_ASSERT(returnType != nullptr);
+    baseType = returnType->findBaseType();
+  }
+  return baseType;
+}
+
+bool SageInterface::isExactTagTypeIdentity(
+    SgType *declaratorType, SgDeclarationStatement *sourceOwnedTag) {
+  SgType *baseType = findDeclaratorBaseType(declaratorType);
   SgNamedType *namedType = isSgNamedType(baseType);
   SgDeclarationStatement *typeDeclaration =
       namedType != nullptr ? namedType->get_declaration() : nullptr;

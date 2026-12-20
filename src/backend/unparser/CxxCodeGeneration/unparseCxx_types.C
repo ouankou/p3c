@@ -191,7 +191,7 @@ inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
         SgType *declarator_type =
             declarator != nullptr ? declarator->get_type() : nullptr;
         if (declarator_type == nullptr ||
-            declarator_type->findBaseType() != type) {
+            SageInterface::findDeclaratorBaseType(declarator_type) != type) {
           failInlineDefinitionContext(
               kind, "variable declarator does not use the owned type", owner,
               definition, type);
@@ -233,7 +233,8 @@ inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
     }
 
     auto exact_type_use = [&](SgType *candidate) {
-      return candidate != nullptr && candidate->findBaseType() == type;
+      return candidate != nullptr &&
+             SageInterface::findDeclaratorBaseType(candidate) == type;
     };
     if (exact_type_use(function_declaration->get_orig_return_type())) {
       owner_type = function_declaration->get_orig_return_type();
@@ -297,7 +298,8 @@ inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
   if (definition == nullptr) {
     return nullptr;
   }
-  if (owner_type == nullptr || owner_type->findBaseType() != type ||
+  if (owner_type == nullptr ||
+      SageInterface::findDeclaratorBaseType(owner_type) != type ||
       definition->get_definingDeclaration() != definition ||
       inlineDefinitionType(definition, kind) != type ||
       inlineDefinitionIsAutonomous(definition, kind)) {
@@ -997,10 +999,15 @@ Unparse_Type::inlineDefinitionForType(SgType *type,
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
   if (info.SkipClassDefinition())
     return nullptr;
-  auto *base = type->stripType(
+  const unsigned char declarator_layers =
       SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_POINTER_TYPE |
       SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE |
-      SgType::STRIP_ARRAY_TYPE);
+      SgType::STRIP_ARRAY_TYPE;
+  auto *base = type->stripType(declarator_layers);
+  // `struct S { int x; } (*fp)(void)`: the declaration specifiers write the
+  // return type of the declarator's function layer.
+  while (auto *function = isSgFunctionType(base))
+    base = function->get_return_type()->stripType(declarator_layers);
   auto *named = isSgNamedType(base);
   if (isSgClassType(base) == nullptr && isSgEnumType(base) == nullptr)
     return nullptr;
@@ -2511,9 +2518,14 @@ void Unparse_Type::unparseFunctionType(SgType *type, SgUnparse_Info &info) {
   ROSE_ASSERT(info.isReferenceToSomething() == ninfo.isReferenceToSomething());
   ROSE_ASSERT(info.isPointerToSomething() == ninfo.isPointerToSomething());
 
-  // Return and parameter types cannot contain inline definitions.
-  ninfo.set_SkipClassDefinition();
-  ninfo.set_SkipEnumDefinition();
+  // Return and parameter types cannot contain inline definitions, except the
+  // declaration specifiers of a declarator such as `struct S { int x; }
+  // (*fp)(void)`: they write the return type, and the declarator's owner owns
+  // the definition written there.
+  if (inlineDefinitionForType(func_type->get_return_type(), info) == nullptr) {
+    ninfo.set_SkipClassDefinition();
+    ninfo.set_SkipEnumDefinition();
+  }
 
   if (ninfo.isTypeFirstPart()) {
     if (needParen) {

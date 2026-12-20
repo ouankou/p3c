@@ -93,10 +93,7 @@ SgDeclarationStatement *typeDeclarationForInlineDefinition(SgType *type) {
   if (type == nullptr) {
     return nullptr;
   }
-  SgType *base = type->stripType(
-      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
-      SgType::STRIP_ARRAY_TYPE | SgType::STRIP_TYPEDEF_TYPE);
+  SgType *base = SageInterface::findDeclaratorBaseType(type);
   if (SgClassType *class_type = isSgClassType(base)) {
     return class_type->get_declaration();
   }
