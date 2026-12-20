@@ -6015,14 +6015,7 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
         }
       }
 
-      // DQ (2/12/2019): The "final" keyword can ounly be output on the defining
-      // declaration (at least for GNU g++ version 5.1). It is however
-      // consistant in ROSE that it be marked uniformally within the defining
-      // and nondefining declaration. DQ (8/11/2014): Added support for final
-      // keyword unparsing. if
-      // (classdecl_stmt->get_declarationModifier().isFinal() == true)
-      if ((classdecl_stmt->isForward() == false) &&
-          (classdecl_stmt->get_declarationModifier().isFinal() == true)) {
+      if (classdecl_stmt->get_declarationModifier().isFinal()) {
         curprint(" final");
       }
 

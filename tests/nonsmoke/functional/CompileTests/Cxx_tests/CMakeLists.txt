@@ -9073,3 +9073,38 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_unparser_linkage_block_spelling
   rex_unparser_linkage_block_spelling.cpp)
+
+# A class's `final` is written in its class-head, on its defining declaration
+# only: a forward declaration of a final class writes none.
+set(_rex_class_final_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_unparser_class_final_spelling.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_unparser_class_final_spelling
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    [=[output="$1"; compiler="$2"; shift 2
+"$@" || exit
+count() { grep -oF -- "$1" "$output" | wc -l; }
+test "$(count 'struct rex_final_plain final {')" -eq 1 &&
+  test "$(count 'struct rex_final_forward final {')" -eq 1 &&
+  test "$(count 'struct rex_final_forward;')" -eq 2 &&
+  test "$(count 'struct rex_final_template final {')" -eq 1 &&
+  test "$(count 'struct rex_final_template<int> final {')" -eq 1 &&
+  test "$(count 'struct rex_final_partial<T*> final {')" -eq 1 &&
+  test "$(count 'struct rex_final_member final {')" -eq 1 &&
+  test "$(count ' final')" -eq 6 &&
+  "$compiler" -fsyntax-only -w "$output"]=]
+    dummy
+    "${_rex_class_final_output}"
+    "${CMAKE_CXX_COMPILER}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep
+    -rose:output "${_rex_class_final_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparser_class_final_spelling.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_unparser_class_final_spelling
+  PROPERTIES LABELS "Cxx_tests;rex;CFE;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_unparser_class_final_spelling
+  rex_unparser_class_final_spelling.cpp)
