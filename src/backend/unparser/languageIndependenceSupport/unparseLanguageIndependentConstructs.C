@@ -5271,22 +5271,6 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
     }
   }
 
-  auto is_commented_openmp_or_openacc_pragma = [&](const std::string &comment) {
-    size_t pos = comment.find_first_not_of(" \t");
-    if (pos == std::string::npos) {
-      return false;
-    }
-
-    const std::string trimmed = comment.substr(pos);
-    std::string lowered = trimmed;
-    for (char &ch : lowered) {
-      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-
-    return ((trimmed.rfind("//", 0) == 0) || (trimmed.rfind("/*", 0) == 0)) &&
-           (lowered.find("#pragma omp") != std::string::npos ||
-            lowered.find("#pragma acc") != std::string::npos);
-  };
   auto emit_preprocessing_comment = [&](const std::string &comment) {
     unp->cur.require_noncompact_category("comment");
     curprint(comment);
@@ -5753,14 +5737,7 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
            preprocessing_infos_share_source_line(
                last_unparsed_preprocessing_info, *i));
 
-      const bool is_commented_pragma =
-          (((*i)->getTypeOfDirective() ==
-            PreprocessingInfo::CplusplusStyleComment) ||
-           ((*i)->getTypeOfDirective() == PreprocessingInfo::C_StyleComment)) &&
-          is_commented_openmp_or_openacc_pragma((*i)->getString());
-      if (is_commented_pragma) {
-        emit_forced_newline(unp);
-      } else if (keep_comment_on_current_line) {
+      if (keep_comment_on_current_line) {
         if (!unp->cur.line_is_empty()) {
           curprint(" ");
         }
