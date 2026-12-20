@@ -406,20 +406,6 @@ bool inter_statement_boundary_contains_non_whitespace_token(
   return false;
 }
 
-SgVariableSymbol *unparse_omp_var_ref(UnparseLanguageIndependentConstructs &unp,
-                                      SgVarRefExp *vref, SgUnparse_Info &info) {
-  ASSERT_not_null(vref);
-  SgVariableSymbol *sym = vref->get_symbol();
-  if (vref->get_originalExpressionTree() != NULL || sym == NULL ||
-      sym->get_declaration() == NULL) {
-    SgUnparse_Info ninfo(info);
-    unp.unparseExpression(vref, ninfo);
-  } else {
-    unp.curprint(sym->get_declaration()->get_name().str());
-  }
-  return sym;
-}
-
 bool value_exp_represents_negative_literal(const SgValueExp *value_exp) {
   if (value_exp == nullptr) {
     return false;
@@ -9919,12 +9905,8 @@ void UnparseLanguageIndependentConstructs::unparseOmpVariablesClause(
       ROSE_ABORT();
     }
 
-    if (SgVarRefExp *reference = isSgVarRefExp(expression)) {
-      unparse_omp_var_ref(*this, reference, info);
-    } else {
-      SgUnparse_Info item_info(info);
-      unparseExpression(expression, item_info);
-    }
+    SgUnparse_Info item_info(info);
+    unparseExpression(expression, item_info);
     if (policies != nullptr) {
       SgUnparse_Info policy_info(info);
       unparseMapDistDataPoliciesToString(*policies, policy_info);
@@ -10092,12 +10074,8 @@ void UnparseLanguageIndependentConstructs::unparseOmpVariablesComplexClause(
       ROSE_ABORT();
     }
 
-    if (SgVarRefExp *reference = isSgVarRefExp(expression)) {
-      unparse_omp_var_ref(*this, reference, info);
-    } else {
-      SgUnparse_Info item_info(info);
-      unparseExpression(expression, item_info);
-    }
+    SgUnparse_Info item_info(info);
+    unparseExpression(expression, item_info);
     if (policies != nullptr) {
       SgUnparse_Info policy_info(info);
       unparseMapDistDataPoliciesToString(*policies, policy_info);
