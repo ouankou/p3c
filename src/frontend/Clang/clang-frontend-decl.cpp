@@ -73233,12 +73233,18 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           }
         }
       }
-      // Keep the first non-defining declaration in the enclosing
-      // namespace/global scope so ordinary lookup can still find
-      // user-provided forward declarations for hidden-friend patterns.
+      // The definition belongs to this class only when the class writes it,
+      // as `friend int f(int) { ... }` before `friend int f(int);`.  One
+      // written elsewhere, as `int f(int x) { ... }` before the class, keeps
+      // its own lexical owner.
       SgDeclarationStatement *def_decl =
           isSgDeclarationStatement(sg_function_decl->get_definingDeclaration());
-      if (def_decl != nullptr && def_decl != sg_function_decl) {
+      const clang::FunctionDecl *clang_definition =
+          function_decl->getDefinition();
+      if (def_decl != nullptr && def_decl != sg_function_decl &&
+          clang_definition != nullptr &&
+          clang_definition->getLexicalDeclContext() ==
+              function_decl->getLexicalDeclContext()) {
         reattach_to_lexical_class(def_decl,
                                   "translateFunctionDeclCommon:friend:def");
       }

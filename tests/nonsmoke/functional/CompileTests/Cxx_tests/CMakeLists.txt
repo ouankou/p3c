@@ -22,6 +22,7 @@ set(CXX_TESTCODES
   rex_frontend_implicit_control_flow_scope.cpp
   rex_frontend_new_initializer_source_form.cpp
   rex_frontend_gnu_binary_conditional.cpp
+  rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
