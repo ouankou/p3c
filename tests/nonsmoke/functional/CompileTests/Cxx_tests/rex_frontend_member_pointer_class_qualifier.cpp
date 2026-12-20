@@ -28,6 +28,19 @@ template <class T> struct X {
   int r;
 };
 
+struct Value {
+  int v;
+};
+
+namespace M {
+struct E {
+  struct Value w;
+};
+} // namespace M
+
+// The class operand does not take the pointee's `struct`.
+typedef struct Value M::E::*ElaboratedMember;
+
 template <class T> struct Box {
   struct In {
     int v;
@@ -90,12 +103,15 @@ int main() {
   Box<int>::OwnIn own_in = global_in;
   Box<int>::GlobalBox global_box = &Box<int>::value;
 
+  M::E elaborated = {{11}};
+  ElaboratedMember elaborated_member = &M::E::w;
+
   int total =
-      box_in.*own_in + box.*global_box + global_d.*holder.global_nested() +
-      global_c.*holder.global_class() + namespace_d.*holder.global_namespace() +
-      own_d.*holder.own_nested() + own_x.*holder.own_template() +
-      global_x.*holder.global_template() +
+      (elaborated.*elaborated_member).v + box_in.*own_in + box.*global_box +
+      global_d.*holder.global_nested() + global_c.*holder.global_class() +
+      namespace_d.*holder.global_namespace() + own_d.*holder.own_nested() +
+      own_x.*holder.own_template() + global_x.*holder.global_template() +
       global_y.*holder.global_template_nested() + namespace_c.*holder.field +
       global_d.*outer_nested();
-  return total - 56;
+  return total - 67;
 }

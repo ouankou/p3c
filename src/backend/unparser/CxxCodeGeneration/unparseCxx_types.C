@@ -1452,6 +1452,9 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
     ASSERT_not_null(class_type);
 
     SgUnparse_Info owner_info(info);
+    // The class operand is a use site of its own: it does not take the
+    // elaboration recorded for the pointee, as in `struct Value N::C::*`.
+    owner_info.set_type_elaboration_required(false);
     owner_info.set_language(SgFile::e_Cxx_language);
     owner_info.set_SkipClassDefinition();
     owner_info.set_SkipEnumDefinition();
