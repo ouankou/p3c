@@ -25,6 +25,7 @@ set(CXX_TESTCODES
   rex_frontend_field_tag_introduction.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
+  rex_frontend_virtual_base_ctor_initializer_comment.cpp
   rex_frontend_explicit_instantiation_identity.cpp
   rex_frontend_function_explicit_instantiation_identity.cpp
   rex_frontend_initializer_destination_type.cpp
