@@ -14899,15 +14899,13 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
 
   SgFunctionDeclaration *extern_header = source_canonical;
   if (canonical_is_auxiliary_owned) {
-    SgFunctionParameterList *source_parameters =
-        SageBuilder::buildSemanticFunctionParameterList(
-            outlined_func->get_parameterList());
+    // The prototype is written in the host file, so it carries the outlined
+    // function's written parameter types along with its semantic ones.
     extern_header = SageBuilder::buildNondefiningFunctionDeclaration(
         SageBuilder::function_declaration_ownership::
             sourceLexicalCanonicalReplacementBefore(
                 original_scope, source_insertion_anchor, source_canonical),
-        outlined_func->get_name(), outlined_func->get_type()->get_return_type(),
-        source_parameters, original_scope);
+        outlined_func, original_scope);
   }
   if (extern_header == NULL ||
       (canonical_is_auxiliary_owned && extern_header == source_canonical) ||
