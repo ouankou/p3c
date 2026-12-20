@@ -530,9 +530,6 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
       }
       curprint(build_decl_item_name(decl_item, qualifier));
     }
-    if (parenthesized) {
-      curprint(")");
-    }
     if (SgTemplateVariableDeclaration *template_var_decl =
             isSgTemplateVariableDeclaration(decl_item_owner)) {
       const SgTemplateArgumentPtrList &spec_args =
@@ -548,6 +545,9 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
             spec_args, tinfo,
             TemplateArgumentEmission::complete_typed_identity);
       }
+    }
+    if (parenthesized) {
+      curprint(")");
     }
 
     SgUnparse_Info second_part_type_info(ninfo);
