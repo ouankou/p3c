@@ -4085,7 +4085,7 @@ void requireRecordConstructionOwnership() {
   function->get_functionModifier().setInline();
   function->set_asm_name("rex_function_asm");
   function->set_gnu_regparm_attribute(3);
-  function->set_source_name_parenthesized_for_macro(true);
+  function->set_source_declarator_id_parenthesized(true);
   {
     const JsonValue external =
         parseJson(rawExternalFunctionJson(function, {}, true));
@@ -4099,7 +4099,7 @@ void requireRecordConstructionOwnership() {
     const JsonValue external_parameter =
         parseJson(rawExternalFunctionJson(parameter_function, {}, true));
     for (const auto &[field, value, diagnostic, parameter_field] :
-         {std::tuple{"source_name_parenthesized_for_macro", "1", "not a bool",
+         {std::tuple{"source_declarator_id_parenthesized", "1", "not a bool",
                      false},
           std::tuple{"source_declarator_uses_wrapped_function_type", "1",
                      "not a bool", false},
@@ -4397,7 +4397,7 @@ void requireRecordConstructionOwnership() {
               SgFunctionDeclaration::e_constexpr);
   ROSE_ASSERT(restored->get_asm_name() == "rex_function_asm");
   ROSE_ASSERT(restored->get_gnu_regparm_attribute() == 3);
-  ROSE_ASSERT(restored->get_source_name_parenthesized_for_macro());
+  ROSE_ASSERT(restored->get_source_declarator_id_parenthesized());
   ROSE_ASSERT(restored->get_specialFunctionModifier().get_modifierVector() ==
               function->get_specialFunctionModifier().get_modifierVector());
   for (auto specifier : {SgFunctionDeclaration::e_constexpr_unspecified,

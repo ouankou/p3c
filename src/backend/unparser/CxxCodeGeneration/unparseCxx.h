@@ -103,10 +103,8 @@ public:
   void unparseOldStyleFunctionParameterDeclarations(
       SgFunctionDeclaration *funcdecl_stmt, SgUnparse_Info &info);
 
-  // `written_return_type` is the return type whose specifiers were just
-  // written before the declarator, or null.
   void unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
-                      SgUnparse_Info &info, SgType *written_return_type);
+                      SgUnparse_Info &info);
 
   // DQ (8/14/2007): This is where all the langauge specific statement unparing
   // is done
@@ -372,10 +370,9 @@ public:
                                                  SgUnparse_Info &info);
 
   // DQ (9/7/2014): Refactored this code so we could call it from the template
-  // member and non-member function declaration unparse function.  Returns the
-  // return type when it writes that type's specifiers before the declarator.
-  virtual SgType *unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
-                                    SgType *&rtype, SgUnparse_Info &info);
+  // member and non-member function declaration unparse function.
+  virtual void unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
+                                 SgType *&rtype, SgUnparse_Info &info);
 
   // DQ (9/9/2014): Refactoring support for member function modifiers (so that
   // they can be used to unparse template membr functions).
@@ -511,11 +508,5 @@ std::string unparse_asm_clobber_name(const std::string &register_name);
 std::string unparse_asm_label_name(const std::string &label_name);
 
 bool isNonFriendMemberFunctionDeclaration(const SgFunctionDeclaration *decl);
-
-// Whether a declarator-id that begins with `::` needs parentheses after the
-// specifiers of `type`: a type name followed by `::` continues as a
-// nested-name-specifier, so `INT ::f(int)` reads as `INT::f(int)`.  The
-// declarator writes `INT (::f)(int)` instead.
-bool cxxGlobalDeclaratorIdNeedsParentheses(SgType *type);
 
 #endif

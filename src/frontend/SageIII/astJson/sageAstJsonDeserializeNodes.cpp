@@ -2142,7 +2142,7 @@ SgNode *createNodeFromRecordImpl(
     const SgName variant_source_name =
         p.requiredName("omp_declare_variant_source_name");
     const bool name_parenthesized =
-        p.requiredBool("source_name_parenthesized_for_macro");
+        p.requiredBool("source_declarator_id_parenthesized");
     const bool explicit_specifier_written =
         p.requiredBool("source_explicit_specifier_written");
     const bool wrapped_function_type =
@@ -2208,7 +2208,7 @@ SgNode *createNodeFromRecordImpl(
     function->set_is_implicit_function(is_implicit_function);
     function->set_omp_declare_variant_source_name(variant_source_name);
     function->set_omp_declare_variant_region_ordinal(region_ordinal);
-    function->set_source_name_parenthesized_for_macro(name_parenthesized);
+    function->set_source_declarator_id_parenthesized(name_parenthesized);
     function->set_source_explicit_specifier_written(explicit_specifier_written);
     function->set_source_declarator_uses_wrapped_function_type(
         wrapped_function_type);
@@ -5203,7 +5203,7 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
       requiredOmpDeclareVariantRegionOrdinal(json, name,
                                              "external function " + name);
   const bool name_parenthesized =
-      json.requiredBool("source_name_parenthesized_for_macro");
+      json.requiredBool("source_declarator_id_parenthesized");
   const bool explicit_specifier_written =
       json.requiredBool("source_explicit_specifier_written");
   const bool wrapped_function_type =
@@ -5437,7 +5437,7 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
     decl->set_omp_declare_variant_source_name(omp_declare_variant_source_name);
     decl->set_omp_declare_variant_region_ordinal(
         omp_declare_variant_region_ordinal);
-    decl->set_source_name_parenthesized_for_macro(name_parenthesized);
+    decl->set_source_declarator_id_parenthesized(name_parenthesized);
     decl->set_source_explicit_specifier_written(explicit_specifier_written);
     decl->set_source_declarator_uses_wrapped_function_type(
         wrapped_function_type);

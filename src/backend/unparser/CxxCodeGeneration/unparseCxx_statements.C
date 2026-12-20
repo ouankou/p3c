@@ -2770,8 +2770,7 @@ void Unparse_ExprStmt::unparseOldStyleFunctionParameterDeclarations(
 //  call. For now, all parameters are printed on one line since there is no
 //!  file information for each parameter.
 void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
-                                      SgUnparse_Info &info,
-                                      SgType *written_return_type) {
+                                      SgUnparse_Info &info) {
   ASSERT_not_null(funcdecl_stmt);
   bool is_friend = funcdecl_stmt->get_declarationModifier().isFriend();
   bool is_1st_decl =
@@ -2786,12 +2785,9 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
   bool need_qualifier = has_exact_friend_source_qualifier
                             ? has_qualifier
                             : (!(is_friend && is_1st_decl) || has_qualifier);
-  // `INT (::f)(int)`: see cxxGlobalDeclaratorIdNeedsParentheses.
-  const bool parenthesize_qualified_name =
-      need_qualifier && functionNameQualification.global &&
-      written_return_type != nullptr &&
-      cxxGlobalDeclaratorIdNeedsParentheses(written_return_type);
-  if (parenthesize_qualified_name) {
+  const bool parenthesized =
+      funcdecl_stmt->get_source_declarator_id_parenthesized();
+  if (parenthesized) {
     curprint("(");
   }
   if (need_qualifier) {
@@ -2801,19 +2797,6 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
 
   SgTemplateInstantiationFunctionDecl *tpl_fdecl =
       isSgTemplateInstantiationFunctionDecl(funcdecl_stmt);
-  const bool parenthesize_function_name =
-      tpl_fdecl == NULL &&
-      funcdecl_stmt->get_source_name_parenthesized_for_macro();
-  if (parenthesize_function_name && has_qualifier) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[function-name-source-form]: qualified "
-            "function=%s cannot own an unqualified macro-guard name form\n",
-            funcdecl_stmt->get_name().str());
-    ROSE_ABORT();
-  }
-  if (parenthesize_function_name) {
-    curprint("(");
-  }
   const bool has_omp_declare_variant_source_name =
       !funcdecl_stmt->get_omp_declare_variant_source_name().getString().empty();
   if (has_omp_declare_variant_source_name !=
@@ -2840,7 +2823,7 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
                  ? funcdecl_stmt->get_omp_declare_variant_source_name().str()
                  : funcdecl_stmt->get_name().str());
   }
-  if (parenthesize_function_name || parenthesize_qualified_name) {
+  if (parenthesized) {
     curprint(")");
   }
 
@@ -5053,11 +5036,7 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
           firstNondefiningFunction, true));
     }
 
-    unparse_helper(funcdecl_stmt, ninfo,
-                   !is_deduction_guide && !use_trailing_return_type_syntax &&
-                           emit_return_declarator_type
-                       ? rtype
-                       : nullptr);
+    unparse_helper(funcdecl_stmt, ninfo);
     unparseExceptionSpecification(funcdecl_stmt, ninfo);
 
     ninfo.set_declstatement_ptr(NULL);
@@ -5308,9 +5287,9 @@ void Unparse_ExprStmt::unparseFuncDefnStmt(SgStatement *stmt,
                                    PreprocessingInfo::after);
 }
 
-SgType *
-Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
-                                    SgType *&rtype, SgUnparse_Info &ninfo) {
+void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
+                                         SgType *&rtype,
+                                         SgUnparse_Info &ninfo) {
   // DQ (9/7/2014): Refactored this code so we could call it from the template
   // member and non-member function declaration unparse function. Note that we
   // pass a reference to the return type so that we can call unparseType a
@@ -5374,7 +5353,6 @@ Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
       unp->u_type->unparseType(rtype, ninfo_for_type);
 
       ninfo.unset_SkipClassSpecifier();
-      return rtype;
     }
 
   } else {
@@ -5390,7 +5368,6 @@ Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
     ASSERT_not_null(funcdecl_stmt->get_orig_return_type());
     ASSERT_not_null(funcdecl_stmt->get_type()->get_return_type());
   }
-  return nullptr;
 }
 
 void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
@@ -5481,8 +5458,7 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
     }
 
     SgType *rtype = NULL;
-    SgType *written_return_type =
-        unparseReturnType(mfuncdecl_stmt, rtype, ninfo);
+    unparseReturnType(mfuncdecl_stmt, rtype, ninfo);
     ASSERT_not_null(mfuncdecl_stmt);
 
     const NameQualificationResult memberNameQualification =
@@ -5490,11 +5466,9 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
     ninfo.set_name_qualification_length(memberNameQualification.length);
     ninfo.set_global_qualification_required(memberNameQualification.global);
 
-    // `INT (::C::g)(int)`: see cxxGlobalDeclaratorIdNeedsParentheses.
-    const bool parenthesize_qualified_name =
-        memberNameQualification.global && written_return_type != nullptr &&
-        cxxGlobalDeclaratorIdNeedsParentheses(written_return_type);
-    if (parenthesize_qualified_name) {
+    const bool parenthesized =
+        mfuncdecl_stmt->get_source_declarator_id_parenthesized();
+    if (parenthesized) {
       curprint("(");
     }
     SgName nameQualifier(memberNameQualification.qualifier);
@@ -5511,7 +5485,7 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
     } else {
       curprint(mfuncdecl_stmt->get_name().str());
     }
-    if (parenthesize_qualified_name) {
+    if (parenthesized) {
       curprint(")");
     }
 
@@ -8935,17 +8909,15 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
           functionDeclaration->get_is_deduction_guide();
       SgType *rtype = functionDeclaration->get_orig_return_type();
       ASSERT_not_null(rtype);
-      SgType *written_return_type = nullptr;
       if (!is_deduction_guide) {
-        written_return_type =
-            unparseReturnType(functionDeclaration, rtype, ninfo);
+        unparseReturnType(functionDeclaration, rtype, ninfo);
       }
       unparseCudaLaunchBounds(functionDeclaration, ninfo);
 
       ninfo.unset_SkipSemiColon();
       ninfo.set_declstatement_ptr(functionDeclaration);
 
-      unparse_helper(functionDeclaration, ninfo, written_return_type);
+      unparse_helper(functionDeclaration, ninfo);
 
       ninfo.set_declstatement_ptr(NULL);
 

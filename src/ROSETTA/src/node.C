@@ -821,6 +821,12 @@ void Grammar::setUpNodes() {
       "SgStringList", "source_name_qualification_tokens", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // Whether a variable declaration writes this declarator-id, with any
+  // qualifier, in parentheses, as `INT (::C::s) = 1;`.
+  InitializedName.setDataPrototype("bool", "source_declarator_id_parenthesized",
+                                   "= false", NO_CONSTRUCTOR_PARAMETER,
+                                   BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+                                   NO_DELETE);
   InitializedName.setDataPrototype(
       "SgType *", "auto_decltype", "= NULL", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
