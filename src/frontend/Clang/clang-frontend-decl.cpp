@@ -62827,7 +62827,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   function_type_source_info = function_decl->getTypeSourceInfo();
   if (function_type_source_info != nullptr) {
-    written_declarator_type_loc = function_type_source_info->getTypeLoc();
+    // `F (h);` for `typedef int F(int);`: the parentheses only group the
+    // declarator-id, and the declarator still takes its type from F.
+    written_declarator_type_loc =
+        function_type_source_info->getTypeLoc().IgnoreParens();
   }
   const bool written_declarator_is_typeof =
       !written_declarator_type_loc.isNull() &&
