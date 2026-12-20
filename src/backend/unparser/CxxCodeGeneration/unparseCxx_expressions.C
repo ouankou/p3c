@@ -330,74 +330,6 @@ std::string exactFunctionBaseName(SgFunctionDeclaration *declaration) {
   return name.getString();
 }
 
-bool isMemberOperatorCall(SgFunctionCallExp *func_call,
-                          SgFunctionDeclaration *decl) {
-  SgExpression *function = func_call->get_function();
-  if (SgDotExp *dot = isSgDotExp(function)) {
-    return isSgMemberFunctionRefExp(dot->get_rhs_operand()) != nullptr;
-  }
-  if (SgArrowExp *arrow = isSgArrowExp(function)) {
-    return isSgMemberFunctionRefExp(arrow->get_rhs_operand()) != nullptr;
-  }
-  if (isSgDotStarOp(function) != nullptr ||
-      isSgArrowStarOp(function) != nullptr) {
-    return true;
-  }
-
-  if (decl == nullptr) {
-    return false;
-  }
-
-  if (!isNonFriendMemberFunctionDeclaration(decl)) {
-    return false;
-  }
-
-  return isSgMemberFunctionRefExp(function) == nullptr &&
-         isSgTemplateMemberFunctionRefExp(function) == nullptr;
-}
-
-SgExpression *directOperatorReference(SgExpression *expr) {
-  if (expr == nullptr) {
-    return nullptr;
-  }
-
-  if (SgDotExp *dot = isSgDotExp(expr)) {
-    return dot->get_rhs_operand();
-  }
-  if (SgArrowExp *arrow = isSgArrowExp(expr)) {
-    return arrow->get_rhs_operand();
-  }
-  if (SgDotStarOp *dot_star = isSgDotStarOp(expr)) {
-    return dot_star->get_rhs_operand();
-  }
-  if (SgArrowStarOp *arrow_star = isSgArrowStarOp(expr)) {
-    return arrow_star->get_rhs_operand();
-  }
-
-  return expr;
-}
-
-bool isOverloadedOperatorReference(SgExpression *expr) {
-  SgFunctionDeclaration *declaration = nullptr;
-  if (SgFunctionRefExp *ref = isSgFunctionRefExp(expr)) {
-    ASSERT_not_null(ref->get_symbol());
-    declaration = ref->get_symbol()->get_declaration();
-  } else if (SgTemplateFunctionRefExp *ref = isSgTemplateFunctionRefExp(expr)) {
-    ASSERT_not_null(ref->get_symbol());
-    declaration = ref->get_symbol()->get_declaration();
-  } else if (SgMemberFunctionRefExp *ref = isSgMemberFunctionRefExp(expr)) {
-    ASSERT_not_null(ref->get_symbol());
-    declaration = ref->get_symbol()->get_declaration();
-  } else if (SgTemplateMemberFunctionRefExp *ref =
-                 isSgTemplateMemberFunctionRefExp(expr)) {
-    ASSERT_not_null(ref->get_symbol());
-    declaration = ref->get_symbol()->get_declaration();
-  }
-
-  return declaration != nullptr &&
-         declaration->get_specialFunctionModifier().isOperator();
-}
-
 bool isUldOperatorCall(const SgUnparse_Info &info,
                        const SgFunctionDeclaration *decl) {
   const SgFunctionCallExp *call = info.get_current_function_call();
@@ -1316,21 +1248,6 @@ void Unparse_ExprStmt::unparseNonrealRefExpression(SgExpression *expr,
                                                             "C++ unparser");
   }
 
-  bool uses_operator_syntax = false;
-  if (SgFunctionCallExp *call_exp =
-          isSgFunctionCallExp(nr_refexp->get_parent())) {
-    uses_operator_syntax = call_exp->get_uses_operator_syntax();
-  } else if (SgBinaryOp *member_access =
-                 isSgBinaryOp(nr_refexp->get_parent())) {
-    if (isSgDotExp(member_access) != nullptr ||
-        isSgArrowExp(member_access) != nullptr) {
-      if (SgFunctionCallExp *call_exp =
-              isSgFunctionCallExp(member_access->get_parent())) {
-        uses_operator_syntax = call_exp->get_uses_operator_syntax();
-      }
-    }
-  }
-
   SgName nameQualifier(exactNameQualification(unp, nr_refexp, info).qualifier);
   curprint(nameQualifier.str());
 
@@ -1368,28 +1285,12 @@ void Unparse_ExprStmt::unparseNonrealRefExpression(SgExpression *expr,
   SgTemplateArgumentPtrList &expr_args = nr_refexp->get_templateArguments();
   SgTemplateArgumentPtrList &tpl_args = expr_args;
 
-  string func_name = nrsym->get_name().str();
-  if (!unp->opt.get_overload_opt() && uses_operator_syntax &&
-      func_name.compare(0, 8, "operator") == 0) {
-    const bool is_new_operator = func_name.compare(0, 12, "operator new") == 0;
-    const bool is_delete_operator =
-        func_name.compare(0, 15, "operator delete") == 0;
-    if (!is_new_operator && !is_delete_operator && func_name.size() > 8) {
-      string tail = func_name.substr(8);
-      size_t first_non_space = tail.find_first_not_of(' ');
-      if (first_non_space != string::npos) {
-        tail = tail.substr(first_non_space);
-      }
-      func_name = tail;
-    }
-  }
   if (nrdecl->get_has_template_keyword()) {
     curprint("template ");
   }
-  curprint(func_name);
+  curprint(nrsym->get_name().str());
 
-  if ((!tpl_args.empty() || nr_refexp->get_explicit_template_argument_list()) &&
-      !uses_operator_syntax) {
+  if (!tpl_args.empty() || nr_refexp->get_explicit_template_argument_list()) {
     SgStatement *use_site = info.get_template_argument_qualification_context();
     if (use_site == nullptr) {
       std::cerr << "REX_UNPARSE_INVARIANT[template-reference-use-site]: "
@@ -2715,25 +2616,6 @@ void Unparse_ExprStmt::unparseFuncRefSupport(SgExpression *expr,
   T *func_ref = dynamic_cast<T *>(expr);
   ASSERT_not_null(func_ref);
 
-  // DQ (4/14/2013): Added support for unparsing "operator+(x,y)" in place of
-  // "x+y".  This is required in places even though we have historically
-  // defaulted to the generation of the operator syntax (e.g. "x+y"), see
-  // test2013_100.C for an example of where this is required.
-  ASSERT_not_null(func_ref->get_parent());
-  SgNode *possibleFunctionCall = func_ref->get_parent();
-  ASSERT_not_null(possibleFunctionCall);
-  SgFunctionCallExp *functionCallExp =
-      isSgFunctionCallExp(possibleFunctionCall);
-
-  bool uses_operator_syntax = false;
-  if (functionCallExp != NULL) {
-    uses_operator_syntax =
-        functionCallExp->get_uses_operator_syntax() &&
-        !(functionCallExp->get_source_operator_surface() ==
-              SgFunctionCallExp::e_user_defined_literal_surface &&
-          functionCallExp->get_source_user_defined_literal_is_modified());
-  }
-
   ASSERT_not_null(func_ref->get_symbol());
   ASSERT_not_null(func_ref->get_symbol()->get_declaration());
   SgDeclarationStatement *declaration =
@@ -2742,7 +2624,6 @@ void Unparse_ExprStmt::unparseFuncRefSupport(SgExpression *expr,
       isSgFunctionDeclaration(declaration);
   ASSERT_not_null(functionDeclaration);
   std::string func_name = exactFunctionBaseName(functionDeclaration);
-  int diff = 0; // the length difference between "operator" and function
 
   const bool has_omp_declare_variant_source_name =
       !functionDeclaration->get_omp_declare_variant_source_name()
@@ -2762,138 +2643,27 @@ void Unparse_ExprStmt::unparseFuncRefSupport(SgExpression *expr,
         functionDeclaration->get_omp_declare_variant_source_name().str();
   }
 
-  const bool is_literal_operator =
-      functionDeclaration->get_specialFunctionModifier().isUldOperator();
-
-  if (uses_operator_syntax == true && is_literal_operator == true) {
-    return;
+  // A call written with operator syntax prints its operator from the call's
+  // typed operator surface; this reference prints the function's own name.
+  if (info.get_language() == SgFile::e_Cxx_language) {
+    SgName nameQualifier(exactNameQualification(unp, func_ref, info).qualifier);
+    curprint(nameQualifier.str());
   }
 
-  const std::string &operator_name = func_name;
-
-  // check that this an operator overloading function
-  if (!unp->opt.get_overload_opt() &&
-      !strncmp(operator_name.c_str(), "operator", 8)) {
-    // set the length difference between "operator" and function
-    diff = (uses_operator_syntax == true)
-               ? strlen(operator_name.c_str()) - strlen("operator")
-               : 0;
-
-    // DQ (1/6/2006): trap out cases of global new and delete functions called
-    // using ("::operator new" or "::operator delete" syntax).  In these cases
-    // the function are treated as normal function calls and not classified in
-    // the AST as SgNewExp and SgDeleteExp.  See test2006_04.C.
-    bool isNewOperator =
-        (strncmp(operator_name.c_str(), "operator new", 12) == 0) ? true
-                                                                  : false;
-    bool isDeleteOperator =
-        (strncmp(operator_name.c_str(), "operator delete", 15) == 0) ? true
-                                                                     : false;
-
-    if ((isNewOperator == false) && (isDeleteOperator == false) && (diff > 0)) {
-      if (uses_operator_syntax == true) {
-        func_name = operator_name;
-        func_name = strchr(func_name.c_str(), func_name[8]);
-        if (is_literal_operator == true) {
-          func_name = strchr(func_name.c_str(), func_name[4]);
-        }
-      }
-    }
-  }
-
-  // if func_name is not "()", print it. Otherwise, we don't print it because
-  // we want to print out, for example, A(0) = 5, not A()(0) = 5.
-
-  if ((strcmp(func_name.c_str(), "()") && (uses_operator_syntax == true)) ||
-      (strcmp(func_name.c_str(), "operator()") &&
-       (uses_operator_syntax == false))) {
-    if (info.get_language() == SgFile::e_Cxx_language && !uses_operator_syntax) {
-      SgName nameQualifier(
-          exactNameQualification(unp, func_ref, info).qualifier);
-      curprint(nameQualifier.str());
-    }
-
-    ASSERT_not_null(declaration);
-    SgTemplateInstantiationFunctionDecl *templateInstantiationFunctionDecl =
-        isSgTemplateInstantiationFunctionDecl(declaration);
-    if (templateInstantiationFunctionDecl != NULL) {
-      if ((declaration->get_declarationModifier().isFriend() == false) &&
-          (diff == 0)) {
-        unparseTemplateFunctionName(templateInstantiationFunctionDecl, info);
-      } else {
-        // This case supports test2004_77.C
-        curprint(func_name);
-      }
-    } else {
-      curprint(func_name);
-    }
+  SgTemplateInstantiationFunctionDecl *templateInstantiationFunctionDecl =
+      isSgTemplateInstantiationFunctionDecl(declaration);
+  if (templateInstantiationFunctionDecl != NULL &&
+      declaration->get_declarationModifier().isFriend() == false) {
+    unparseTemplateFunctionName(templateInstantiationFunctionDecl, info);
+  } else {
+    // This case supports test2004_77.C
+    curprint(func_name);
   }
 }
 
 void Unparse_ExprStmt::unparseMFuncRef(SgExpression *expr,
                                        SgUnparse_Info &info) {
   unparseMFuncRefSupport<SgMemberFunctionRefExp>(expr, info);
-}
-
-bool partOfArrowOperatorChain(SgExpression *expr) {
-
-  SgBinaryOp *binary_op = isSgBinaryOp(expr);
-
-  bool result = false;
-
-  // DQ (7/6/2014): We need this test to avoid more general cases where this
-  // function can be called.
-  if (binary_op != NULL) {
-
-    // DQ (4/9/2013): Added support for unparsing "operator+(x,y)" in place of
-    // "x+y".  This is required in places even though we have historically
-    // defaulted to the generation of the operator syntax (e.g. "x+y"), see
-    // test2013_100.C for an example of where this is required.
-    SgNode *possibleParentFunctionCall = binary_op->get_parent();
-
-    bool parent_function_is_overloaded_arrow_operator = false;
-    if (possibleParentFunctionCall != NULL) {
-      SgFunctionCallExp *functionCallExp =
-          isSgFunctionCallExp(possibleParentFunctionCall);
-      if (functionCallExp != NULL) {
-        // DQ (7/5/2014): Add code to detect use of overloaded "operator->" as a
-        // special case.
-        SgExpression *rhs = binary_op->get_rhs_operand();
-        SgMemberFunctionRefExp *memberFunctionRefExp =
-            isSgMemberFunctionRefExp(rhs);
-        if (memberFunctionRefExp != NULL) {
-          string functionName = memberFunctionRefExp->get_symbol()->get_name();
-          if (functionName == "operator->") {
-            parent_function_is_overloaded_arrow_operator = true;
-          }
-        }
-        if (parent_function_is_overloaded_arrow_operator == true) {
-          SgExpression *expression =
-              isSgExpression(functionCallExp->get_parent());
-          if (expression != NULL) {
-            SgCastExp *castExp = isSgCastExp(expression);
-            if (castExp != NULL) {
-              // Skip over an SgCastExp IR nodes (see test2014_72.C).
-              expression = isSgExpression(castExp->get_parent());
-            }
-
-            SgArrowExp *arrowExp = isSgArrowExp(expression);
-            if (arrowExp != NULL) {
-              result = true;
-            } else {
-              result = partOfArrowOperatorChain(expression);
-            }
-          } else {
-            result = false;
-          }
-        } else {
-          result = false;
-        }
-      }
-    }
-  }
-
-  return result;
 }
 
 template <class T>
@@ -2906,10 +2676,6 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
   SgMemberFunctionDeclaration *mfd = mfunc_ref->get_symbol()->get_declaration();
   ASSERT_not_null(mfd);
 
-  // DQ (4/8/2013): Added support for unparsing "operator+(x,y)" in place of
-  // "x+y".  This is required in places even though we have historically
-  // defaulted to the generation of the operator syntax (e.g. "x+y"), see
-  // test2013_100.C for an example of where this is required.
   ASSERT_not_null(mfunc_ref->get_parent());
   SgNode *possibleFunctionCall = mfunc_ref->get_parent();
   if (possibleFunctionCall != NULL &&
@@ -2926,26 +2692,6 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
     printf("  ---  parent = %p = %s \n", parent, parent->class_name().c_str());
     ROSE_ASSERT(parent->get_parent() == NULL);
   }
-
-  // DQ (10/16/2016): Fix for test2016_84.C and test2016_85.C (simpler code).
-  bool uses_operator_syntax = false;
-  if (possibleFunctionCall != NULL) {
-    SgFunctionCallExp *functionCallExp =
-        isSgFunctionCallExp(possibleFunctionCall);
-    if (functionCallExp != NULL) {
-      uses_operator_syntax =
-          functionCallExp->get_uses_operator_syntax() &&
-          !(functionCallExp->get_source_operator_surface() ==
-                SgFunctionCallExp::e_user_defined_literal_surface &&
-            functionCallExp->get_source_user_defined_literal_is_modified());
-    }
-  }
-
-  SgExpression *binary_op = isSgExpression(mfunc_ref->get_parent());
-  // TV (11/15/2018): It can happen inside some STL include (originating from
-  // <string>).
-  bool isPartOfArrowOperatorChain =
-      binary_op != NULL ? partOfArrowOperatorChain(binary_op) : false;
 
   SgDeclarationStatement *decl = mfd->get_associatedClassDeclaration();
   SgClassDeclaration *xdecl = isSgClassDeclaration(decl);
@@ -2966,16 +2712,10 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
                  : (nrdecl ? nrdecl->get_name().str() : ""),
            mfd->get_name().str());
   }
-  bool print_colons = false;
-
   if (mfunc_ref->get_need_qualifier() == true) {
-    if (unp->opt.get_overload_opt() || !uses_operator_syntax ||
-        !unp->u_sage->isOperator(mfunc_ref)) {
-      SgName nameQualifier(
-          exactNameQualification(unp, mfunc_ref, info).qualifier);
-      curprint(nameQualifier);
-      print_colons = true;
-    }
+    SgName nameQualifier(
+        exactNameQualification(unp, mfunc_ref, info).qualifier);
+    curprint(nameQualifier);
   } else {
     // See test2012_51.C for an example of this.
 
@@ -2987,7 +2727,6 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
       SgName nameQualifier(
           exactNameQualification(unp, mfunc_ref, info).qualifier);
       curprint(nameQualifier);
-      print_colons = true;
     }
   }
 
@@ -3005,171 +2744,33 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
 
   string func_name = exactFunctionBaseName(mfd);
 
-  string full_function_name = func_name;
-
-  if (!unp->opt.get_overload_opt() && (uses_operator_syntax == true) &&
-      func_name.size() >= 8 && func_name.substr(0, 8) == "operator" &&
-      !print_colons) {
-    func_name = func_name.substr(8);
+  // A call written with operator syntax prints its operator from the call's
+  // typed operator surface; this reference prints the member's own name.
+  SgDotExp *dotExpression = isSgDotExp(mfunc_ref->get_parent());
+  SgArrowExp *arrowExpression = isSgArrowExp(mfunc_ref->get_parent());
+  SgFunctionCallExp *functionCall = NULL;
+  if (dotExpression != NULL) {
+    functionCall = isSgFunctionCallExp(dotExpression->get_parent());
+  }
+  if (arrowExpression != NULL) {
+    functionCall = isSgFunctionCallExp(arrowExpression->get_parent());
+  }
+  if (functionCall != NULL &&
+      unp->u_sage->isOverloadedArrowOperatorChain(functionCall)) {
+    curprint("operator->");
+    return;
   }
 
-  if (func_name == "[]") {
-    //
-    // [DT] 3/30/2000 -- Don't unparse anything here.  The square brackets
-    // will
-    //      be handled from unparseFuncCall().
-    //
-    //      May want to handle overloaded operator() the same way.
-
-    // This is a special case, while the input code may be either expressed as
-    // "a[i]" or "a.operator[i]" (we can't tell which from the AST, I think).
-    // often we want to unparse the code as "a[i]" but there is a case were
-    // this is not possible
-    // ("a->operator[](i)" is valid as is "(*a)[i]", but only if the
-    // operator-> is not defined for the type of which "a" is a variable).  So
-    // here we check the lhs of the parent of the curprintrent expression so
-    // that we can detect this special case!
-
-    // DQ (12/11/2004): We need to unparse the keyword "operator" in this
-    // special cases (see test2004_159.C)
-    SgExpression *parentExpression = isSgExpression(expr->get_parent());
-    ASSERT_not_null(parentExpression);
-    SgDotExp *dotExpression = isSgDotExp(parentExpression);
-    if (dotExpression != NULL) {
-      SgExpression *lhs = dotExpression->get_lhs_operand();
-      ASSERT_not_null(lhs);
-    }
+  // The template arguments are printed apart from the member's name, so that
+  // their qualification is computed where the name is referenced.
+  SgTemplateInstantiationMemberFunctionDecl
+      *templateInstantiationMemberFunctionDecl =
+          isSgTemplateInstantiationMemberFunctionDecl(mfd);
+  if (templateInstantiationMemberFunctionDecl != NULL) {
+    unparseTemplateMemberFunctionName(templateInstantiationMemberFunctionDecl,
+                                      info);
   } else {
-    // Make sure that the member function name does not include "()" (this
-    // prevents "operator()()" from being output)
-    if (func_name != "()") {
-      // DQ (12/11/2004): Catch special case of "a.operator->();" and avoid
-      // unparsing it as "a->;" (illegal C++ code) Get the parent
-      // SgFunctionCall so that we can check if it's parent was a SgDotExp
-      // with a valid rhs_operand! if not then we have the case of
-      // "a.operator->();"
-
-      // It might be that this could be a "->" instead of a "."
-      ASSERT_not_null(mfunc_ref);
-      SgDotExp *dotExpression = isSgDotExp(mfunc_ref->get_parent());
-      SgArrowExp *arrowExpression = isSgArrowExp(mfunc_ref->get_parent());
-
-      // Note that not all references to a member function are a function
-      // call.
-      SgFunctionCallExp *functionCall = NULL;
-      if (dotExpression != NULL) {
-        functionCall = isSgFunctionCallExp(dotExpression->get_parent());
-      }
-      if (arrowExpression != NULL) {
-        functionCall = isSgFunctionCallExp(arrowExpression->get_parent());
-      }
-
-      if ((functionCall != NULL) && (uses_operator_syntax == false)) {
-        if (unp->u_sage->isOverloadedArrowOperatorChain(functionCall) == true) {
-          // DQ (Dec, 2004): special (rare) case of .operator->() or
-          // ->operator->() decided to handle these cases because they are
-          // amusing (C++ Trivia) :-).
-          if (dotExpression != NULL) {
-            curprint("operator->");
-          } else {
-            curprint("operator->");
-          }
-        } else {
-          // DQ (2/9/2010): Fix for test2010_03.C
-          // DQ (6/15/2013): The code for processing the function name when it
-          // contains template arguments that requires name qualification.
-
-          // DQ (5/25/2013): Added support to unparse the template arguments
-          // separately from the member function name (which should NOT
-          // include the template arguments when unparsing). Note the the
-          // template arguments in the name are important for the generation
-          // of mangled names for use in symbol tabls, but that we need to
-          // output the member function name and it's template arguments
-          // separately so that they name qulification can be computed and
-          // saved in the name qualification name maps.
-
-          // Note that this code below is a copy of that from the support for
-          // unpasing the SgTemplateInstantiationFunctionDecl (in function
-          // above).
-
-          SgDeclarationStatement *declaration = mfd;
-          ASSERT_not_null(declaration);
-
-          // If this is a template then the name will include template
-          // arguments which require name qualification and the name
-          // qualification will depend on where the name is referenced in the
-          // code.  So we have generate the non-canonical name with all
-          // possible qualifications and save it to be reused by the unparser
-          // when it unparses the tempated function name.
-          SgTemplateInstantiationMemberFunctionDecl
-              *templateInstantiationMemberFunctionDecl =
-                  isSgTemplateInstantiationMemberFunctionDecl(declaration);
-          if (templateInstantiationMemberFunctionDecl != NULL) {
-            unparseTemplateMemberFunctionName(
-                templateInstantiationMemberFunctionDecl, info);
-          } else {
-            // DQ (6/15/2013): I think this mod is required for test2010_03.C.
-            curprint(func_name);
-          }
-        }
-      } else {
-        // If uses_operator_syntax == true, then we want to have the
-        // unparseMFuncRefSupport() NOT output the operator name since it is
-        // best done by the binary operator handling (e.g.
-        // unparseBinaryExpr()).
-        if (uses_operator_syntax == false) {
-
-          // DQ (5/25/2013): Added support to unparse the template arguments
-          // separately from the member function name (which should NOT
-          // include the template arguments when unparsing). Note the the
-          // template arguments in the name are important for the generation
-          // of mangled names for use in symbol tabls, but that we need to
-          // output the member function name and it's template arguments
-          // separately so that they name qulification can be computed and
-          // saved in the name qualification name maps.
-
-          // Note that this code below is a copy of that from the support for
-          // unpasing the SgTemplateInstantiationFunctionDecl (in function
-          // above).
-          SgDeclarationStatement *declaration = mfd;
-
-          // DQ (6/21/2011): Support for new name qualification (output of
-          // generated function name).
-          ASSERT_not_null(declaration);
-          SgTemplateInstantiationMemberFunctionDecl
-              *templateInstantiationMemberFunctionDecl =
-                  isSgTemplateInstantiationMemberFunctionDecl(declaration);
-          if (templateInstantiationMemberFunctionDecl != NULL) {
-            unparseTemplateMemberFunctionName(
-                templateInstantiationMemberFunctionDecl, info);
-          } else {
-            curprint(func_name);
-          }
-        } else {
-          // DQ (11/17/2013): We need to distinguish between unary and binary
-          // overloaded operators (for member functions a unary operator has
-          // zero arguments, and a binary operator has a single argument).
-          bool is_unary_operator = (mfd->get_args().size() == 0);
-          // DQ (7/6/2014): If this is compiler generated then supress the
-          // output of the operator name.
-          if (isPartOfArrowOperatorChain == false) {
-            // DQ (7/5/2014): Adding operator-> as an additional special case.
-            // These operators require special handling since they are prefix
-            // operators when unparsed using operator syntax.
-            if ((is_unary_operator == false) ||
-                (is_unary_operator == true &&
-                 full_function_name != "operator*" &&
-                 full_function_name != "operator&")) {
-              curprint(func_name);
-            } else {
-              if (info.isPrefixOperator() == true) {
-                curprint(func_name);
-              }
-            }
-          }
-        }
-      }
-    }
+    curprint(func_name);
   }
 }
 
@@ -4176,256 +3777,21 @@ void Unparse_ExprStmt::unparseFuncCall(SgExpression *expr,
     }
     return;
   }
-  SgUnparse_Info newinfo(info);
-  bool needSquareBrackets = false;
-  SgExpression *operator_ref =
-      directOperatorReference(func_call->get_function());
-  const bool call_uses_unary_operator =
-      operator_ref != nullptr && unp->u_sage->isUnaryOperator(operator_ref);
-  const bool call_uses_unary_postfix_operator =
-      call_uses_unary_operator &&
-      unp->u_sage->isUnaryPostfixOperator(operator_ref);
+  // Operator syntax always has a typed operator surface, printed above.  Any
+  // other call writes its callee and its parenthesized arguments.
+  info.set_nested_expression();
+  SgUnparse_Info callee_info(info);
+  callee_info.set_current_function_call(func_call);
+  callee_info.set_reference_node_for_qualification(func_call->get_function());
+  unparseExpression(func_call->get_function(), callee_info);
+  info.unset_nested_expression();
 
-  // DQ (4/8/2013): Added support for unparsing "operator+(x,y)" in place of
-  // "x+y".  This is required in places even though we have historically
-  // defaulted to the generation of the operator syntax (e.g. "x+y"), see
-  // test2013_100.C for an example of where this is required.
-  bool uses_operator_syntax = func_call->get_uses_operator_syntax();
-  SgFunctionDeclaration *operator_declaration = nullptr;
-  if (uses_operator_syntax) {
-    if (operator_ref == nullptr) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[operator-call-declaration]: "
-              "operator-syntax call=%p has no exact operator reference\n",
-              static_cast<void *>(func_call));
-      ROSE_ABORT();
-    }
-    operator_declaration = func_call->getAssociatedFunctionDeclaration();
-    if (operator_declaration == nullptr ||
-        (!operator_declaration->get_specialFunctionModifier().isOperator() &&
-         !operator_declaration->get_specialFunctionModifier()
-              .isUldOperator())) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[operator-call-declaration]: "
-              "operator-syntax call=%p has no exact operator declaration\n",
-              static_cast<void *>(func_call));
-      ROSE_ABORT();
-    }
+  SgUnparse_Info argument_info(info);
+  curprint("(");
+  if (func_call->get_args() != NULL) {
+    unparseExpression(func_call->get_args(), argument_info);
   }
-
-  bool is_binary_operator =
-      uses_operator_syntax && unp->u_sage->isBinaryOperator(operator_ref);
-  if (is_binary_operator) {
-    SgFunctionDeclaration *decl = operator_declaration;
-    const string op_name = exactFunctionBaseName(decl);
-
-    if (op_name == "operator()") {
-      is_binary_operator = false;
-    } else {
-      const size_t arg_count =
-          func_call->get_args()
-              ? func_call->get_args()->get_expressions().size()
-              : 0;
-
-      bool is_member_operator = isMemberOperatorCall(func_call, decl);
-
-      // Member binary operators have one explicit argument; non-members have
-      // two.
-      const size_t expected_args = is_member_operator ? 1 : 2;
-      if (arg_count != expected_args) {
-        is_binary_operator = false;
-      }
-    }
-  }
-
-  // Dot and arrow expressions are handled by the member-call path below.
-  if (!unp->opt.get_overload_opt() && (uses_operator_syntax == true) &&
-      is_binary_operator && !(isSgDotExp(func_call->get_function())) &&
-      !(isSgArrowExp(func_call->get_function()))) {
-    unp->u_debug->printDebugInfo("in FIRST PART of unparseFuncCall", true);
-    ASSERT_not_null(func_call->get_args());
-    SgExpressionPtrList &list = func_call->get_args()->get_expressions();
-    SgExpressionPtrList::iterator arg = list.begin();
-    if (arg != list.end()) {
-      newinfo.set_nested_expression();
-
-      if (unp->u_sage->isBinaryBracketOperator(func_call->get_function()) ==
-          true) {
-        unparseExpression((*arg), newinfo);
-        curprint("[");
-        arg++;
-        ROSE_ASSERT(arg != list.end());
-        unparseExpression((*arg), newinfo);
-        curprint("]");
-        newinfo.unset_nested_expression();
-        return;
-      }
-
-      // unparse the lhs operand
-      unp->u_debug->printDebugInfo("left arg: ", false);
-      unparseExpression((*arg), newinfo);
-      // unparse the operator
-
-      // DQ (6/21/2011): Added support for name qualification.
-      info.set_reference_node_for_qualification(func_call->get_function());
-      ASSERT_not_null(info.get_reference_node_for_qualification());
-      unparseExpression(func_call->get_function(), info);
-      info.set_reference_node_for_qualification(NULL);
-
-      arg++;
-
-      // unparse the rhs operand
-      unp->u_debug->printDebugInfo("right arg: ", false);
-      // DQ (5/6/2007): Added assert, though this was only a problem when
-      // handling unary minus implemented as a non-member function
-      ROSE_ASSERT(arg != list.end());
-      unparseExpression((*arg), newinfo);
-      newinfo.unset_nested_expression();
-    }
-  } else {
-    // SECOND PART
-    // this means that we have an unary operator overloading function, a
-    // non-operator overloading function, or that the overloading option was
-    // turned on.
-    unp->u_debug->printDebugInfo("in SECOND PART of unparseFuncCall", true);
-    bool print_paren = true;
-
-    // DQ (2/20/2005): By default always output the function arguments (only in
-    // the case of the overloaded prefix/postfix increment/decrement operators
-    // do we supress their output).
-    bool printFunctionArguments = true;
-
-    if (unp->opt.get_overload_opt() || (uses_operator_syntax == false)) {
-      info.set_nested_expression();
-    }
-
-    {
-      //
-      // Unparse the function first.
-      //
-      SgUnparse_Info alt_info(info);
-      alt_info.set_current_function_call(func_call);
-
-      // DQ (6/21/2011): Added support for name qualification.
-      alt_info.set_reference_node_for_qualification(func_call->get_function());
-      ASSERT_not_null(alt_info.get_reference_node_for_qualification());
-
-      // Handle the case of a non-postfix operator.
-      if (!((uses_operator_syntax == true) &&
-            (call_uses_unary_postfix_operator == true))) {
-        unparseExpression(func_call->get_function(), alt_info);
-      }
-      alt_info.set_reference_node_for_qualification(NULL);
-
-      if (unp->opt.get_overload_opt() || (uses_operator_syntax == false))
-        info.unset_nested_expression();
-
-      SgUnparse_Info newinfo(info);
-
-      SgBinaryOp *binary_op = isSgBinaryOp(func_call->get_function());
-      if (!unp->opt.get_overload_opt() && uses_operator_syntax &&
-          binary_op != nullptr) {
-        SgExpression *rhs = binary_op->get_rhs_operand();
-        ASSERT_not_null(rhs);
-        SgFunctionRefExp *func_ref = isSgFunctionRefExp(rhs);
-        SgMemberFunctionRefExp *mfunc_ref = isSgMemberFunctionRefExp(rhs);
-
-        if ((func_ref != NULL) && isOverloadedOperatorReference(func_ref))
-          print_paren = false;
-
-        if ((mfunc_ref != NULL) && isOverloadedOperatorReference(mfunc_ref))
-          print_paren = false;
-
-        // DQ (2/20/2005) The operator()() is the parenthesis operator and for
-        // this case we do want to output "(" and ")"
-        if (unp->u_sage->isBinaryParenOperator(rhs) == true)
-          print_paren = true;
-
-        if (unp->u_sage->isBinaryBracketOperator(rhs) == true) {
-          needSquareBrackets = true;
-          // Turn off parens in order to output [i] instead of [(i)].
-          print_paren = false;
-        }
-
-        // DQ (2/20/2005): This operator is special in C++ in that it take an
-        // integer parameter when called using the explicit operator function
-        // form (e.g. "x.operator++()").  As decribed in C++:
-        //      "x.operator++(0)"  --> x++ (the postfix increment operator)
-        //      "x.operator++(1)"  --> ++x (the prefix increment operator)
-        // an analigious syntax controls the use of the prefix and postfix
-        // decrement operator.
-        if (unp->u_sage->isUnaryIncrementOperator(rhs) ||
-            unp->u_sage->isUnaryDecrementOperator(rhs)) {
-          printFunctionArguments = false;
-        }
-      }
-
-      if (needSquareBrackets) {
-        curprint("[");
-      }
-
-      if (print_paren) {
-        curprint("(");
-      }
-
-      // DQ (2/20/2005): Added case of (printFunctionArguments == true) to
-      // handle prefix/postfix increment/decrement overloaded operators (which
-      // take an argument to control prefix/postfix, but which should never be
-      // output unless we are trying to reproduce the operator function call
-      // syntax e.g. "x.operator++(0)" or "x.operator++(1)").
-      if ((printFunctionArguments == true) && (func_call->get_args() != NULL)) {
-        const bool requiresSpecialArgumentSelection =
-            ((uses_operator_syntax == true) &&
-             (call_uses_unary_postfix_operator == true));
-        if (!requiresSpecialArgumentSelection) {
-          unparseExpression(func_call->get_args(), newinfo);
-        } else {
-          SgExpressionPtrList &list = func_call->get_args()->get_expressions();
-          SgExpressionPtrList::iterator arg = list.begin();
-          while (arg != list.end()) {
-            if (*arg == nullptr || (*arg)->get_file_info() == nullptr) {
-              fprintf(stderr,
-                      "REX_UNPARSE_INVARIANT[function-call-argument]: call=%p "
-                      "has a null argument or missing source provenance\n",
-                      static_cast<void *>(func_call));
-              ROSE_ABORT();
-            }
-            if (arg != list.begin()) {
-              curprint(", ");
-            }
-
-            unparseExpression((*arg), newinfo);
-
-            arg++;
-
-            // DQ (1/2/2018): Supress the trailing function argument in the case
-            // of a postfix non-member function using operator syntax.
-            if ((uses_operator_syntax == true) &&
-                (call_uses_unary_postfix_operator == true)) {
-              if (arg != list.end()) {
-                arg++;
-              }
-            }
-          }
-        }
-      }
-
-      if (print_paren) {
-        curprint(")");
-      }
-
-      if (needSquareBrackets) {
-        curprint("]");
-      }
-    }
-
-    // DQ (2/2/2018): Handle the case of a postfix operator.
-    if ((uses_operator_syntax == true) &&
-        (call_uses_unary_postfix_operator == true)) {
-      SgUnparse_Info alt_info(info);
-      unparseExpression(func_call->get_function(), alt_info);
-    }
-  }
+  curprint(")");
 }
 
 void Unparse_ExprStmt::unparsePointStOp(SgExpression *expr,

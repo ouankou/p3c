@@ -35,34 +35,6 @@ public:
   void curprint(std::string str);
   void curprint_newline();
 
-  //! functions that test for overloaded operator function (modified_sage.C)
-  //! Pattern matching on a single IR node (usually the SgMemberFunctionRefExp)
-  bool isOperator(SgExpression *expr);
-  bool isBinaryParenOperator(SgExpression *expr);
-  bool isBinaryBracketOperator(SgExpression *expr);
-  bool isBinaryOperator(SgExpression *expr);
-
-  bool isUnaryOperatorPlus(SgExpression *expr);
-  bool isUnaryOperatorMinus(SgExpression *expr);
-  bool isUnaryAddressOperator(SgExpression *expr);
-  bool isUnaryDereferenceOperator(SgExpression *expr);
-  bool isUnaryComplementOperator(SgExpression *expr);
-
-  // DQ (2/1/2018): I don't think this operator can exist.
-  // bool isUnaryOrOperator(SgExpression* expr);
-
-  // DQ (2/1/2018): Added support for operator!
-  bool isUnaryNotOperator(SgExpression *expr);
-
-  // DQ (2/20/2005): The overloaded versions of these operators have to be
-  // recognized so that we can skip the output of their function arguments which
-  // control the interpritation as prefix/postfix operators when expressed using
-  // the function syntax.
-  bool isUnaryIncrementOperator(SgExpression *expr);
-  bool isUnaryDecrementOperator(SgExpression *expr);
-
-  bool isUnaryOperator(SgExpression *expr);
-  bool isUnaryPostfixOperator(SgExpression *expr);
   //! Subtree query operators (pattern recognition on subtree, more complex
   //! than the test for a function name on the SgMemberFunctionRefExp node).
   //! This function is used to get for the combination of
@@ -124,4 +96,3 @@ public:
 int GetOperatorVariant(SgExpression *expr);
 SgExpression *GetImplicitConversionObject(SgFunctionCallExp *call);
 SgExpression *GetFirstOperand(SgExpression *expr);
-bool getOperatorFunctionName(SgExpression *expr, std::string &func_name);

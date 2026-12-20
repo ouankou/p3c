@@ -33,10 +33,3 @@ std::string unparse_asm_clobber_name(const std::string &register_name) {
 std::string unparse_asm_label_name(const std::string &label_name) {
   return validate_asm_name(label_name, "asm-label");
 }
-
-bool isNonFriendMemberFunctionDeclaration(const SgFunctionDeclaration *decl) {
-  const SgMemberFunctionDeclaration *member_decl =
-      isSgMemberFunctionDeclaration(const_cast<SgFunctionDeclaration *>(decl));
-  return member_decl != nullptr &&
-         !member_decl->get_declarationModifier().isFriend();
-}

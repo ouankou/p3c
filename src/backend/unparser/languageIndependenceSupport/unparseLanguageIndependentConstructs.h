@@ -460,9 +460,6 @@ public:
   virtual PrecedenceSpecifier getPrecedence(SgExpression *exp);
   virtual AssociativitySpecifier getAssociativity(SgExpression *exp);
 
-  bool isRequiredOperator(SgBinaryOp *binary_op,
-                          bool parent_function_call_uses_operator_syntax);
-
   int unparseStatementFromTokenStream(
       SgSourceFile *sourceFile, SgStatement *stmt, SgUnparse_Info &info,
       bool &lastStatementOfGlobalScopeUnparsedUsingTokenStream);

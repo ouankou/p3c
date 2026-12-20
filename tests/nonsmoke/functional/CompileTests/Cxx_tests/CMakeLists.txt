@@ -101,6 +101,7 @@ set(CXX_TESTCODES
   rex_unparser_enum_initializer_parent.cpp
   rex_unparser_enum_initializer_reference.cpp
   rex_unparser_instantiation_class_key.cpp
+  rex_unparser_operator_callee.cpp
   rex_unparser_if_body_parenting.cpp
   rex_unparser_lambda_capture_parent.cpp
   rex_unparser_structured_binding_parent.cpp
@@ -4733,6 +4734,16 @@ target_link_libraries(
 )
 
 add_executable(
+  rex_unparser_operator_callee_translator
+  rex_unparser_operator_callee_translator.cpp
+)
+target_link_libraries(
+  rex_unparser_operator_callee_translator
+  ROSE_DLL
+  ${link_with_libraries}
+)
+
+add_executable(
   rex_frontend_typeof_function_declarator_translator
   rex_frontend_typeof_function_declarator_translator.cpp
 )
@@ -4918,6 +4929,21 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_unparser_instantiation_class_key_text
   rex_unparser_instantiation_class_key.cpp)
+
+add_test(
+  NAME Cxx_tests_rex_unparser_operator_callee_text
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND
+    $<TARGET_FILE:rex_unparser_operator_callee_translator>
+    ${ROSE_FLAGS} ${ROSE_INCLUDE_FLAGS}
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparser_operator_callee.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_unparser_operator_callee_text
+  PROPERTIES LABELS "Cxx_tests;rex;CFE;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_unparser_operator_callee_text
+  rex_unparser_operator_callee.cpp)
 
 add_test(
   NAME Cxx_tests_rex_frontend_typeof_function_declarator_structure
