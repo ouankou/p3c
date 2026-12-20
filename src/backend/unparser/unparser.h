@@ -147,9 +147,6 @@ public:
   void requireExactStatementChild(SgNode *parent, SgStatement *statement,
                                   const char *contract);
 
-  //! true if SgLocatedNode is part of a transformation on the AST
-  bool isPartOfTransformation(SgLocatedNode *n);
-
   //! true if SgLocatedNode is part of a compiler generated part of the AST (e.g
   //! template instatiation)
   bool isCompilerGenerated(SgLocatedNode *n);

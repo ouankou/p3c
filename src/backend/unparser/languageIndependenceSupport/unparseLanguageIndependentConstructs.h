@@ -147,7 +147,6 @@ public:
     e_unparsed_as_last
   };
 
-  std::string unparsed_as_kind(unparsed_as_enum_type x);
 
   UnparseLanguageIndependentConstructs(Unparser *unp, std::string fname)
       : unp(unp) {
@@ -185,9 +184,6 @@ public:
 
   //! Generate a CPP directive
   void outputDirective(PreprocessingInfo *directive);
-
-  //! counts the number of statements in a basic block
-  int num_stmt_in_block(SgBasicBlock *);
 
   std::string resBool(bool val) const;
   // DQ (7/1/2013): This needs to be defined in the header file, else the
@@ -264,13 +260,11 @@ public:
                                                   const char *consumer) const;
   void curprint(const std::string &str) const;
   void curprintLiteral(const std::string &text) const;
-  void printOutComments(SgLocatedNode *locatedNode) const;
 
   //! This function unparses any attached comments or CPP directives.
   virtual void unparseAttachedPreprocessingInfo(
       SgLocatedNode *stmt, SgUnparse_Info &info,
       PreprocessingInfo::RelativePositionType whereToUnparse);
-  bool RemoveArgs(SgExpression *expr);
 
   virtual std::string languageName() const = 0;
 

@@ -2129,13 +2129,6 @@ const TokenUnparseFrontierContext &Unparser::tokenUnparseContext() const {
   return *tokenUnparseFrontiers;
 }
 
-bool Unparser::isPartOfTransformation(SgLocatedNode *n) {
-  ASSERT_not_null(n);
-  ASSERT_not_null(n->get_file_info());
-
-  return n->get_file_info()->isTransformation();
-}
-
 bool Unparser::isCompilerGenerated(SgLocatedNode *n) {
   ASSERT_not_null(n);
   ASSERT_not_null(n->get_file_info());
