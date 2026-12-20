@@ -462,11 +462,14 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     }
 
     SgUnparse_Info first_part_type_info(ninfo);
+    bool writes_specifiers = false;
     if (setup_decl_item_type_unparse_infos(unp, first_part_type_info,
                                            decl_item_owner, decl_item,
                                            decl_type, is_list_continuation)) {
+      writes_specifiers = !first_part_type_info.SkipBaseType();
       unp->u_type->unparseType(decl_type, first_part_type_info);
     }
+    bool parenthesize_qualified_name = false;
 
     if (apply_vdecl_attr)
       unp->u_sage->printAttributesForType(decl_item_owner, info);
@@ -519,8 +522,16 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
                   static_cast<void *>(decl_item));
           ROSE_ABORT();
         }
-        qualifier = unp->u_name->lookup_name_qualification(decl_item, useSite)
-                        .qualifier;
+        const NameQualificationResult nameQualification =
+            unp->u_name->lookup_name_qualification(decl_item, useSite);
+        qualifier = nameQualification.qualifier;
+        // `INT (::C::s) = 1;`: see cxxGlobalDeclaratorIdNeedsParentheses.
+        parenthesize_qualified_name =
+            nameQualification.global && writes_specifiers &&
+            cxxGlobalDeclaratorIdNeedsParentheses(decl_type);
+      }
+      if (parenthesize_qualified_name) {
+        curprint("(");
       }
       curprint(build_decl_item_name(decl_item, qualifier));
     }
@@ -539,6 +550,9 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
             spec_args, tinfo,
             TemplateArgumentEmission::complete_typed_identity);
       }
+    }
+    if (parenthesize_qualified_name) {
+      curprint(")");
     }
 
     SgUnparse_Info second_part_type_info(ninfo);

@@ -48,6 +48,7 @@ set(CXX_TESTCODES
   rex_frontend_out_of_line_member_local_class_owner.cpp
   rex_unparser_instantiated_anonymous_member_copy.cpp
   rex_unparser_cv_qualified_enum_type.cpp
+  rex_unparser_global_declarator_parentheses.cpp
   rex_unparser_type_trait_pack_expansion.cpp
   rex_unparser_declaration_group_anonymous_class.cpp
   rex_unparser_designator_standalone.cpp
