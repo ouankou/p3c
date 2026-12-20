@@ -81826,11 +81826,21 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       ROSE_ABORT();
     }
   } else if (source_written_specialization) {
+    // `template <> int N::v<int> = 4;` written outside N belongs to N, but its
+    // declaration stays where the source writes it, as for a partial
+    // specialization or an out-of-line variable definition.
+    clang::DeclContext *lexical_context =
+        var_template_specialization_decl->getLexicalDeclContext();
+    ASSERT_not_null(lexical_context);
+    SgScopeStatement *lexical_scope =
+        resolveScopeFromDeclContext(lexical_context);
+    ASSERT_not_null(lexical_scope);
     publish_fresh_decl_in_scope_child_list(
-        p_decl_attachment_session, var_decl, scope,
+        p_decl_attachment_session, var_decl, lexical_scope,
         "VisitVarTemplateSpecializationDecl:construction");
-    ensureDeclInScopeChildList(var_decl, scope,
+    ensureDeclInScopeChildList(var_decl, lexical_scope,
                                "VisitVarTemplateSpecializationDecl:ordering");
+    ASSERT_require(specialization_name->get_scope() == scope);
   } else {
     SageBuilder::attachAuxiliaryDeclaration(scope, var_decl);
     SgAuxiliaryDeclarationList *container =
