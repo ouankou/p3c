@@ -553,17 +553,12 @@ void Unparse_MOD_SAGE::outputExternLinkageSpecifier(
     SgDeclarationStatement *decl_stmt, SgUnparse_Info &) {
   ASSERT_not_null(decl_stmt);
 
-  if (!decl_stmt->get_declarationModifier().get_storageModifier().isExtern() ||
-      decl_stmt->get_linkage().empty()) {
-    return;
-  }
-
-  // A declaration inside a linkage block writes only its own `extern`; the
-  // block's markers spell the language.  Any other declaration with a linkage
-  // writes the whole `extern "lang"` prefix.
-  if (decl_stmt->isExternBrace()) {
-    curprint("extern ");
-  } else {
+  // A declaration with a linkage of its own, outside a linkage block, writes
+  // the `extern "lang"` prefix, which implies its `extern` storage.  Inside a
+  // block the markers spell the language, and any `extern` the declaration
+  // writes is an ordinary storage-class specifier.
+  if (decl_stmt->get_declarationModifier().get_storageModifier().isExtern() &&
+      !decl_stmt->get_linkage().empty() && !decl_stmt->isExternBrace()) {
     curprint("extern \"" + decl_stmt->get_linkage() + "\" ");
   }
 }
@@ -896,7 +891,7 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
   }
 
   if (decl_stmt->get_declarationModifier().get_storageModifier().isExtern() &&
-      decl_stmt->get_linkage().empty() == true) {
+      (decl_stmt->get_linkage().empty() || decl_stmt->isExternBrace())) {
     ROSE_ASSERT(decl_stmt->get_declarationModifier()
                     .get_storageModifier()
                     .isDefault() == false);
