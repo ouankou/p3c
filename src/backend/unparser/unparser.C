@@ -3772,9 +3772,17 @@ string globalUnparseToString_OpenMPSafe(
             qualification.typeElaboration);
       }
     }
+    // A type printed on its own writes the definition of the class or enum
+    // it names only where its reference node owns that definition.
+    SgUnparse_Info type_info(inheritedAttributeInfo);
+    if (!type_info.SkipClassDefinition() &&
+        Unparse_Type::inlineDefinitionForType(const_cast<SgType *>(type),
+                                              type_info) == nullptr) {
+      type_info.set_SkipClassDefinition();
+      type_info.set_SkipEnumDefinition();
+    }
     ASSERT_not_null(roseUnparser.u_type);
-    roseUnparser.u_type->unparseType(const_cast<SgType *>(type),
-                                     inheritedAttributeInfo);
+    roseUnparser.u_type->unparseType(const_cast<SgType *>(type), type_info);
     break;
   }
 

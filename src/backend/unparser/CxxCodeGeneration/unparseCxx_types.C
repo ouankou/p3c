@@ -1748,19 +1748,6 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
     decl = definition_context;
   }
 
-  if (!info.SkipClassDefinition() && decl->get_definition() == NULL) {
-    // The shared type often points at the first nondefining declaration. When
-    // a defining declaration exists, use that AST node so inline/attached
-    // record definitions are emitted from the real declaration site.
-    ASSERT_not_null(class_type->get_declaration());
-    if (decl->get_definingDeclaration() != NULL) {
-      ASSERT_not_null(decl->get_definingDeclaration());
-      decl = isSgClassDeclaration(decl->get_definingDeclaration());
-      ASSERT_not_null(decl);
-      ASSERT_not_null(decl->get_definition());
-    }
-  }
-
   ROSE_ASSERT(info.SkipClassDefinition() ||
               decl == decl->get_definingDeclaration() ||
               decl->get_definingDeclaration() == NULL);
