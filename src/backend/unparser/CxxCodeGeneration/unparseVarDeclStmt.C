@@ -44,9 +44,6 @@ static bool setup_decl_item_type_unparse_infos(Unparser *unparser,
   if (namedType != nullptr) {
     declStmt = namedType->get_declaration();
     ASSERT_not_null(declStmt);
-    if (declStmt->get_definingDeclaration()) {
-      declStmt = declStmt->get_definingDeclaration();
-    }
     if (vdecl->get_baseTypeDefiningDeclaration() != nullptr) {
       ninfo_for_type.set_SkipQualifiedNames();
     } else {

@@ -2433,11 +2433,19 @@ int main(int argc, char **argv) {
     sourceFile->set_outputLanguage(SgFile::e_Cxx_language);
     SgGlobal *scope = sourceFile->get_globalScope();
     ROSE_ASSERT(scope != nullptr);
+    // The class definition is embedded in a typedef, which owns it: the
+    // typedef's declaration specifiers write its body.
     SgClassDeclaration *declaration = SageBuilder::buildClassDeclaration(
-        SageBuilder::declaration_ownership::sourceLexical(),
+        SageBuilder::declaration_ownership::embeddedDeclaratorChild(),
         SgName("RexEmbeddedPreprocessingOwner"), scope);
     ROSE_ASSERT(declaration != nullptr);
-    declaration->set_isAutonomousDeclaration(false);
+    SgTypedefDeclaration *owner =
+        SageBuilder::buildTypedefDeclarationWithEmbeddedTag(
+            SageBuilder::typedef_declaration_ownership::sourceLexical(),
+            SgTypedefDeclaration::e_typedef, "RexEmbeddedPreprocessingAlias",
+            declaration->get_type(), scope, declaration);
+    ROSE_ASSERT(owner != nullptr &&
+                owner->get_baseTypeDefiningDeclaration() == declaration);
     declaration->set_isUnNamed(true);
     declaration->addToAttachedPreprocessingInfo(
         buildInsideComment(filename, "/*misowned embedded inside syntax*/\n"),
@@ -2448,7 +2456,7 @@ int main(int argc, char **argv) {
     info.set_current_source_file(sourceFile);
     info.set_language(SgFile::e_Cxx_language);
     info.set_isTypeFirstPart();
-    info.set_declstatement_ptr(declaration);
+    info.set_declstatement_ptr(owner);
     unparser.u_type->unparseType(declaration->get_type(), info);
     return 0;
   }

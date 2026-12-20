@@ -695,67 +695,6 @@ SgType *stripFunctionReturnTypeForInlineDefinitionCheck(SgType *type) {
                          SgType::STRIP_POINTER_TYPE | SgType::STRIP_ARRAY_TYPE);
 }
 
-bool declarationNeedsInlineFunctionReturnTypeDefinition(
-    SgDeclarationStatement *decl) {
-  if (decl == nullptr) {
-    return false;
-  }
-
-  auto is_function_signature_owned_decl =
-      [](SgDeclarationStatement *candidate) -> bool {
-    if (candidate == nullptr) {
-      return false;
-    }
-
-    SgNode *parent = candidate->get_parent();
-    return isSgFunctionDeclaration(parent) != nullptr ||
-           isSgMemberFunctionDeclaration(parent) != nullptr ||
-           isSgFunctionParameterScope(parent) != nullptr ||
-           isSgDeclarationScope(parent) != nullptr;
-  };
-
-  if (SgClassDeclaration *class_decl = isSgClassDeclaration(decl)) {
-    if (SgClassDeclaration *first_nondef = isSgClassDeclaration(
-            class_decl->get_firstNondefiningDeclaration())) {
-      class_decl = first_nondef;
-    }
-    if (SgClassDeclaration *def_decl =
-            isSgClassDeclaration(class_decl->get_definingDeclaration())) {
-      if (def_decl->get_definition() == nullptr) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[inline-return-type]: class defining "
-                "declaration=%p has no definition\n",
-                static_cast<void *>(def_decl));
-        ROSE_ABORT();
-      }
-      if (is_function_signature_owned_decl(def_decl) &&
-          (!def_decl->get_isAutonomousDeclaration() ||
-           def_decl->get_isUnNamed())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  if (SgEnumDeclaration *enum_decl = isSgEnumDeclaration(decl)) {
-    if (SgEnumDeclaration *first_nondef =
-            isSgEnumDeclaration(enum_decl->get_firstNondefiningDeclaration())) {
-      enum_decl = first_nondef;
-    }
-    if (SgEnumDeclaration *def_decl =
-            isSgEnumDeclaration(enum_decl->get_definingDeclaration())) {
-      if (is_function_signature_owned_decl(def_decl) &&
-          (!def_decl->get_isAutonomousDeclaration() ||
-           def_decl->get_isUnNamed())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  return false;
-}
-
 bool nodeHasTransformation(SgNode *node) {
   SgLocatedNode *located = isSgLocatedNode(node);
   return located != nullptr &&
@@ -836,29 +775,6 @@ void validateAttachedPreprocessingInfoList(
   for (size_t index = 0; index < attached->size(); ++index) {
     (void)requiredAttachedPreprocessingInfoEntry(*attached, index);
   }
-}
-
-bool functionReturnTypeNeedsInlineDefinition(SgType *type) {
-  SgType *stripped_type = stripFunctionReturnTypeForInlineDefinitionCheck(type);
-  if (stripped_type == nullptr) {
-    return false;
-  }
-
-  if (SgClassType *class_type = isSgClassType(stripped_type)) {
-    return declarationNeedsInlineFunctionReturnTypeDefinition(
-        class_type->get_declaration());
-  }
-
-  if (SgEnumType *enum_type = isSgEnumType(stripped_type)) {
-    return declarationNeedsInlineFunctionReturnTypeDefinition(
-        enum_type->get_declaration());
-  }
-
-  return false;
-}
-
-bool parameterTypeNeedsInlineDefinition(SgType *type) {
-  return functionReturnTypeNeedsInlineDefinition(type);
 }
 
 bool hasConcreteFileLocation(const Sg_File_Info *file_info) {
@@ -1931,15 +1847,23 @@ void restoreInheritedPartialTokenState(SgUnparse_Info &info,
   }
 }
 
-void enableInlineDefinitionForFunctionReturnTypeIfNeeded(SgUnparse_Info &info,
-                                                         SgType *type) {
-  if (!functionReturnTypeNeedsInlineDefinition(type)) {
-    return;
+// A declarator writes the definition of the class or enum its type names
+// only where it owns that definition: the type printer looks the definition
+// up from `reference`, and `info` permits it exactly where one is found.
+void permitOnlyOwnedInlineDefinition(SgUnparse_Info &info, SgType *type,
+                                     SgNode *reference) {
+  SgUnparse_Info lookup_info(info);
+  lookup_info.unset_SkipClassDefinition();
+  lookup_info.unset_SkipEnumDefinition();
+  lookup_info.set_reference_node_for_qualification(reference);
+  if (Unparse_Type::inlineDefinitionForType(type, lookup_info) != nullptr) {
+    info.unset_SkipClassDefinition();
+    info.unset_SkipEnumDefinition();
+    info.unset_SkipClassSpecifier();
+  } else {
+    info.set_SkipClassDefinition();
+    info.set_SkipEnumDefinition();
   }
-
-  info.unset_SkipClassDefinition();
-  info.unset_SkipEnumDefinition();
-  info.unset_SkipClassSpecifier();
 }
 
 void requireExactCxxMacroDirectiveList(SgSourceFile *source_file) {
@@ -2571,29 +2495,14 @@ void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
       if (pointerToMemberType != NULL) {
         ninfo.set_inArgList();
       }
-      // Decide inline parameter-type definitions from the final named-type
-      // declaration rather than trusting SgInitializedName::needs_definitions
-      // for class/enum types. That flag can be copied through declaration
-      // cloning long after the type declaration has been canonicalized, which
-      // leads to ordinary namespace-scope enums/classes being emitted inline in
-      // parameter lists.
       SgType *inline_check_type =
           stripFunctionReturnTypeForInlineDefinitionCheck(tmp_type);
-      bool needs_inline_type_definition = false;
       if (isSgClassType(inline_check_type) != nullptr ||
           isSgEnumType(inline_check_type) != nullptr) {
-        needs_inline_type_definition =
-            parameterTypeNeedsInlineDefinition(tmp_type);
-      } else {
-        needs_inline_type_definition = initializedName->get_needs_definitions();
-      }
-      if (needs_inline_type_definition) {
-        if (ninfo.SkipClassDefinition()) {
-          ninfo.unset_SkipClassDefinition();
-        }
-        if (ninfo.SkipEnumDefinition()) {
-          ninfo.unset_SkipEnumDefinition();
-        }
+        permitOnlyOwnedInlineDefinition(ninfo, tmp_type, initializedName);
+      } else if (initializedName->get_needs_definitions()) {
+        ninfo.unset_SkipClassDefinition();
+        ninfo.unset_SkipEnumDefinition();
       }
       // DQ (5/5/2013): Refactored code used here and in the
       // unparseTemplateArgument().
@@ -5006,8 +4915,8 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
         !ninfo.SkipBaseType() || cxxSourceGroupTypeUsesDeclaratorSyntax(rtype);
 
     SgUnparse_Info ninfo_for_type(ninfo);
-    enableInlineDefinitionForFunctionReturnTypeIfNeeded(ninfo_for_type, rtype);
     configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
+    permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
 
     if (!is_deduction_guide) {
       if (use_trailing_return_type_syntax) {
@@ -5346,9 +5255,8 @@ void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
 
       SgUnparse_Info ninfo_for_type(ninfo);
       ninfo_for_type.unset_SkipQualifiedNames();
-      enableInlineDefinitionForFunctionReturnTypeIfNeeded(ninfo_for_type,
-                                                          rtype);
       configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
+      permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
 
       unp->u_type->unparseType(rtype, ninfo_for_type);
 
@@ -8303,7 +8211,12 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
     // the declaration. Example: struct { int a; } X;
     curprint(typedef_stmt->get_name().str());
 
+    // The part of the declarator after the name, such as array bounds or a
+    // parameter list, writes no definition: a definition the typedef owns is
+    // written in its declaration specifiers, with the first part.
     ninfo.set_isTypeSecondPart();
+    ninfo.set_SkipClassDefinition();
+    ninfo.set_SkipEnumDefinition();
 
     // DQ (1/2/2020): This is required since it is used in unparsing the first
     // part of the type and causes the "(" to be unparsed, and we require this
