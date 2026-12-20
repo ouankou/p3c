@@ -20,7 +20,6 @@ add_library (unparser OBJECT
   IncludedFilesUnparser.C
   formatSupport/unparseFormatHelp.C
   formatSupport/unparse_format.C
-  languageIndependenceSupport/modified_sage_isUnaryOp.C
   languageIndependenceSupport/unparser_opt.C
   languageIndependenceSupport/modified_sage.C
   languageIndependenceSupport/name_qualification_support.C

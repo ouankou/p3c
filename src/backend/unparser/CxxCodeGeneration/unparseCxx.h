@@ -507,6 +507,4 @@ private:
 std::string unparse_asm_clobber_name(const std::string &register_name);
 std::string unparse_asm_label_name(const std::string &label_name);
 
-bool isNonFriendMemberFunctionDeclaration(const SgFunctionDeclaration *decl);
-
 #endif

@@ -6035,35 +6035,6 @@ void UnparseLanguageIndependentConstructs::unparseBinaryExpr(
 
   bool suppressOutputOfImplicitArrowExp = suppressImplicitObjectAccess(expr);
 
-  // DQ (4/9/2013): Added support for unparsing "operator+(x,y)" in place of
-  // "x+y".  This is required in places even though we have historically
-  // defaulted to the generation of the operator syntax (e.g. "x+y"), see
-  // test2013_100.C for an example of where this is required.
-  SgNode *possibleParentFunctionCall = binary_op->get_parent();
-
-  SgFunctionCallExp *parent_function_call =
-      isSgFunctionCallExp(possibleParentFunctionCall);
-  bool parent_function_call_uses_operator_syntax =
-      parent_function_call != nullptr &&
-      parent_function_call->get_uses_operator_syntax();
-  const bool parent_call_is_prefix_operator =
-      parent_function_call_uses_operator_syntax &&
-      SageInterface::isPrefixOperator(parent_function_call);
-
-  SgNode *possibleFunctionCall = binary_op->get_lhs_operand();
-  ASSERT_not_null(possibleFunctionCall);
-  SgFunctionCallExp *current_function_call =
-      isSgFunctionCallExp(possibleFunctionCall);
-  bool current_function_call_uses_operator_syntax =
-      current_function_call != nullptr &&
-      current_function_call->get_uses_operator_syntax();
-
-  // If unp->opt.get_overload_opt() == true then use the overloaded operator
-  // names uniformally (Note that this is not well tested).
-  current_function_call_uses_operator_syntax =
-      ((current_function_call_uses_operator_syntax == true) &&
-       !(unp->opt.get_overload_opt()));
-
   info.set_nested_expression();
 
   if (info.get_operator_name() == "[]" || isSgPntrArrRefExp(expr) != NULL) {
@@ -6078,52 +6049,22 @@ void UnparseLanguageIndependentConstructs::unparseBinaryExpr(
     unparseExpression(binary_op->get_rhs_operand(), info);
     curprint("]");
   } else {
-    if (current_function_call_uses_operator_syntax == true) {
-      if (unp->u_sage->isUnaryOperator(binary_op->get_rhs_operand()) &&
-          !unp->u_sage->isUnaryPostfixOperator(binary_op->get_rhs_operand())) {
-        if (!info.isPrefixOperator()) {
-          info.set_prefixOperator();
-        }
-        unparseExpression(binary_op->get_rhs_operand(), info);
-      }
-    } else {
-      ROSE_ASSERT(current_function_call_uses_operator_syntax == false);
-
-      // DQ (4/13/2013): Adding support for prefix operators.
-      if (parent_call_is_prefix_operator) {
-        // Mark this as a prefix operator so that unparseMFuncRefSupport()
-        // will know to unparse the operator name.
-        SgUnparse_Info newinfo(info);
-        newinfo.set_prefixOperator();
-
-        unparseExpression(binary_op->get_rhs_operand(), newinfo);
-      }
-    }
     // A typed implicit-object edge owns no source tokens; its member operand
     // is the complete emitted surface.
     if (suppressOutputOfImplicitArrowExp == false) {
       unparseExpression(binary_op->get_lhs_operand(), info);
-    }
-    if (parent_call_is_prefix_operator) {
-      info.unset_nested_expression();
-      return;
     }
 
     // Before checking to insert a newline to prevent linewrapping, check that
     // this expression is a primitive operator and not dot or arrow
     // expressions.
     if (suppressOutputOfImplicitArrowExp == false) {
-      if (((current_function_call_uses_operator_syntax == false) &&
-           (parent_function_call_uses_operator_syntax == false)) ||
-          isRequiredOperator(binary_op,
-                             parent_function_call_uses_operator_syntax)) {
-        const std::string &op_name = info.get_operator_name();
-        if (op_name == "." || op_name == "->" || op_name == ".*" ||
-            op_name == "->*") {
-          curprint(op_name);
-        } else {
-          curprint(string(" ") + op_name + " ");
-        }
+      const std::string &op_name = info.get_operator_name();
+      if (op_name == "." || op_name == "->" || op_name == ".*" ||
+          op_name == "->*") {
+        curprint(op_name);
+      } else {
+        curprint(string(" ") + op_name + " ");
       }
     } else {
       curprint(" ");
@@ -6141,24 +6082,6 @@ void UnparseLanguageIndependentConstructs::unparseBinaryExpr(
   }
 
   info.unset_nested_expression();
-}
-
-bool UnparseLanguageIndependentConstructs::isRequiredOperator(
-    SgBinaryOp *binary_op, bool parent_function_call_uses_operator_syntax) {
-  ASSERT_not_null(binary_op);
-  if (isSgArrowExp(binary_op) != nullptr) {
-    return true;
-  }
-  SgExpression *lhs = binary_op->get_lhs_operand();
-  ASSERT_not_null(lhs);
-  SgType *lhs_type = lhs->get_type();
-  ASSERT_not_null(lhs_type);
-  SgType *stripped_lhs_type = lhs_type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                                  SgType::STRIP_ARRAY_TYPE |
-                                                  SgType::STRIP_TYPEDEF_TYPE);
-  ASSERT_not_null(stripped_lhs_type);
-  return isSgPointerType(stripped_lhs_type) != nullptr ||
-         !parent_function_call_uses_operator_syntax;
 }
 
 void UnparseLanguageIndependentConstructs::unparseValue(SgExpression *expr,
