@@ -2108,7 +2108,10 @@ void requireExactPointerMemberSemanticIdentity(
       type->get_source_class_type_is_unqualified_injected_name() ||
       type->get_source_base_type_qualification_present() ||
       type->get_source_base_type_global_qualification() ||
-      !type->get_source_base_type_qualification_tokens().empty()) {
+      !type->get_source_base_type_qualification_tokens().empty() ||
+      type->get_source_class_type_qualification_present() ||
+      type->get_source_class_type_global_qualification() ||
+      !type->get_source_class_type_qualification_tokens().empty()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[pointer-member-semantic-identity]: "
             "context=%s type=%p does not represent exactly base=%p "

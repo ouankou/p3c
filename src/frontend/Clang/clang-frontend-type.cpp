@@ -4269,6 +4269,10 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
         member_pointer_loc.getTypePtr();
     SgType *class_type = nullptr;
     bool source_class_type_is_unqualified_injected_name = false;
+    // The qualifier the source writes before the class operand, recorded
+    // when the class is built from its written nested-name-specifier.
+    bool source_class_type_qualification_present = false;
+    SourceQualification source_class_type_qualification;
     if (clang::NestedNameSpecifierLoc qualifier_loc =
             member_pointer_loc.getQualifierLoc()) {
       auto build_source_spelled_member_pointer_class_type =
@@ -4390,6 +4394,34 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
                .getAs<clang::TemplateSpecializationTypeLoc>())) {
         class_type =
             build_class_type_from_member_pointer_qualifier_loc(qualifier_loc);
+        if (class_type != nullptr) {
+          if (clang::NestedNameSpecifierLoc class_qualifier_loc =
+                  nested_name_specifier_loc_prefix(qualifier_loc)) {
+            source_class_type_qualification =
+                sourceQualificationFromNestedNameSpecifierLoc(
+                    class_qualifier_loc, p_compiler_instance,
+                    "pointer-member-class-type");
+            const clang::NestedNameSpecifier class_qualifier =
+                class_qualifier_loc.getNestedNameSpecifier();
+            if (!sourceQualificationMatchesSemanticIdentity(
+                    source_class_type_qualification, class_qualifier,
+                    nestedNameSpecifierLocHasExplicitGlobal(
+                        class_qualifier_loc),
+                    static_cast<std::size_t>(
+                        nestedNameSpecifierComponentCount(class_qualifier)))) {
+              fprintf(stderr, "REX_FRONTEND_INVARIANT[source-class-type-"
+                              "qualification]: member-pointer class qualifier "
+                              "disagrees with Clang identity\n");
+              ROSE_ABORT();
+            }
+            source_class_type_qualification_present =
+                !sourceQualificationIsSemanticMacroFragment(
+                    source_class_type_qualification);
+          } else {
+            // `X<int>::*`: the class is written without a qualifier.
+            source_class_type_qualification_present = true;
+          }
+        }
       }
       if (clang::TypeLoc qualifier_type_loc = qualifier_loc.getAsTypeLoc();
           class_type == nullptr && !qualifier_type_loc.isNull()) {
@@ -4434,6 +4466,14 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     raw_member_pointer_sg_type
         ->set_source_class_type_is_unqualified_injected_name(
             source_class_type_is_unqualified_injected_name);
+    if (source_class_type_qualification_present) {
+      raw_member_pointer_sg_type->set_source_class_type_global_qualification(
+          source_class_type_qualification.global);
+      raw_member_pointer_sg_type->get_source_class_type_qualification_tokens() =
+          source_class_type_qualification.tokens;
+      raw_member_pointer_sg_type->set_source_class_type_qualification_present(
+          true);
+    }
     if (SgPointerMemberType::isCanonicalSemanticType(
             raw_member_pointer_sg_type)) {
       fprintf(stderr,
