@@ -895,10 +895,7 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
     ROSE_ASSERT(decl_stmt->get_declarationModifier()
                     .get_storageModifier()
                     .isDefault() == false);
-
-    if (decl_stmt->get_declarationModifier().isFriend() == false) {
-      curprint("extern ");
-    }
+    curprint("extern ");
   }
 
   if (decl_stmt->get_declarationModifier()
