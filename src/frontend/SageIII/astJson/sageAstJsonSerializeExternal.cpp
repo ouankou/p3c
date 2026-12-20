@@ -516,6 +516,9 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
         rawBoolField("source_name_parenthesized_for_macro",
                      decl->get_source_name_parenthesized_for_macro()));
     fields.push_back(
+        rawBoolField("source_explicit_specifier_written",
+                     decl->get_source_explicit_specifier_written()));
+    fields.push_back(
         rawBoolField("source_declarator_uses_wrapped_function_type",
                      decl->get_source_declarator_uses_wrapped_function_type()));
     fields.push_back(
@@ -2026,6 +2029,9 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         rawBoolField("source_name_parenthesized_for_macro",
                      decl->get_source_name_parenthesized_for_macro()));
+    fields.push_back(
+        rawBoolField("source_explicit_specifier_written",
+                     decl->get_source_explicit_specifier_written()));
     fields.push_back(
         rawBoolField("source_declarator_uses_wrapped_function_type",
                      decl->get_source_declarator_uses_wrapped_function_type()));

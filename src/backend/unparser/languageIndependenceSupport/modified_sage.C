@@ -1310,26 +1310,15 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
     }
 
     functionDeclaration->validate_explicit_specifier();
-    SgExpression *explicit_condition =
-        functionDeclaration->get_explicit_specifier_expression();
-    if ((explicit_condition != nullptr ||
-         functionDeclaration->get_functionModifier().isExplicit()) &&
-        !isDeclarationOfTemplateSpecialization) {
-      // An explicit-specifier belongs only to a declaration in the function's
-      // own class definition: not to an out-of-line definition, and not to a
-      // friend declaration in another class, as `friend A::A(int);`.
-      SgClassDefinition *classDefinition =
-          isSgClassDefinition(functionDeclaration->get_parent());
-      if ((classDefinition != NULL &&
-           classDefinition == functionDeclaration->get_scope()) ||
-          functionDeclaration->get_is_deduction_guide()) {
-        if (explicit_condition != nullptr) {
-          curprint("explicit(");
-          unp->u_exprStmt->unparseExpression(explicit_condition, info);
-          curprint(") ");
-        } else {
-          curprint("explicit ");
-        }
+    if (functionDeclaration->get_source_explicit_specifier_written()) {
+      SgExpression *explicit_condition =
+          functionDeclaration->get_explicit_specifier_expression();
+      if (explicit_condition != nullptr) {
+        curprint("explicit(");
+        unp->u_exprStmt->unparseExpression(explicit_condition, info);
+        curprint(") ");
+      } else {
+        curprint("explicit ");
       }
     }
 
