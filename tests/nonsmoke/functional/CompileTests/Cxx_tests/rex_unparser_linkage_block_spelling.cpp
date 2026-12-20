@@ -17,6 +17,8 @@ void rex_linkage_block_function();
 extern "C" int rex_linkage_block_own_linkage;
 extern "C++" {
 extern int rex_linkage_nested_variable;
+template <class T> extern void rex_linkage_nested_function_template(T);
+template <class T> extern T rex_linkage_nested_variable_template;
 }
 }
 

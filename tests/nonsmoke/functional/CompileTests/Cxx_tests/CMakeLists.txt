@@ -9053,6 +9053,9 @@ test "$(count 'extern "C" void rex_linkage_plain_function();')" -eq 1 &&
   test "$(count 'extern int rex_linkage_block_first, rex_linkage_block_second;')" -eq 1 &&
   test "$(count 'extern "C" int rex_linkage_block_own_linkage;')" -eq 1 &&
   test "$(count 'extern int rex_linkage_nested_variable;')" -eq 1 &&
+  test "$(count 'template <class T> extern void rex_linkage_nested_function_template(')" -eq 1 &&
+  test "$(count 'template <class T> extern T rex_linkage_nested_variable_template;')" -eq 1 &&
+  test "$(count 'extern template')" -eq 0 &&
   test "$(count 'extern int rex_linkage_namespace_variable;')" -eq 1 &&
   test "$(count 'extern "C" extern')" -eq 0 &&
   "$compiler" -fsyntax-only -w "$output"]=]
