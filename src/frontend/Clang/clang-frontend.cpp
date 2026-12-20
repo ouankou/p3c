@@ -2994,17 +2994,32 @@ void finishSageAST(ClangToSageTranslator &translator) {
 
             SgInitializedName *prior_initializer = nullptr;
             SgInitializedName *following_initializer = nullptr;
-            const SgInitializedNamePtrList &initializers =
+            const SgInitializedNamePtrList &all_initializers =
                 ctor_initializer_list->get_ctors();
+            // Only a written initializer has a source position.  Clang also
+            // gives a constructor initializers that no source writes, such as
+            // the one for a virtual base of its class's base.
+            SgInitializedNamePtrList initializers;
+            for (SgInitializedName *initializer : all_initializers) {
+              if (initializer != nullptr &&
+                  initializer->get_ctor_initializer_source_order()
+                      .has_value()) {
+                initializers.push_back(initializer);
+              }
+            }
+            std::sort(initializers.begin(), initializers.end(),
+                      [](SgInitializedName *left, SgInitializedName *right) {
+                        return *left->get_ctor_initializer_source_order() <
+                               *right->get_ctor_initializer_source_order();
+                      });
             for (SgInitializedName *initializer : initializers) {
               Sg_File_Info *initializer_start = node_start(initializer);
               Sg_File_Info *initializer_end = node_end(initializer);
-              if (initializer == nullptr ||
-                  initializer->get_parent() != ctor_initializer_list ||
+              if (initializer->get_parent() != ctor_initializer_list ||
                   !hasExactPhysicalSourceInterval(initializer) ||
                   !is_same_file(initializer_start, cursor) ||
                   !is_same_file(initializer_end, cursor) ||
-                  std::count(initializers.begin(), initializers.end(),
+                  std::count(all_initializers.begin(), all_initializers.end(),
                              initializer) != 1) {
                 std::cerr
                     << "REX_FRONTEND_INVARIANT[preprocessing-ctor-"
