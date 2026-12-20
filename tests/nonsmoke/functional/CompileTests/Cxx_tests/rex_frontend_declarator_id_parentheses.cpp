@@ -43,6 +43,11 @@ INT(::C::twice(int a)) { return 2 * a; }
 auto(rex_trailing)(int a) -> int { return a - 1; }
 template <class T> T(::C::rex_pick)(T a) { return a + 1; }
 
+// The parentheses enclose a specialization's template arguments.
+template <class T> int(rex_var) = 1;
+template <> int(rex_var<int>) = 2;
+template <class T> int(rex_var<T *>) = 3;
+
 int(counts)[3] = {1, 2, 3};
 static int(single) = 7;
 
@@ -52,6 +57,7 @@ int main() {
   int total = (Picker::rex_pick)(4, 9) + (picker.rex_scale)(5) +
               (rex_pick)(8, 2) + (rex_pick)(1, 2, 3) + C::s + C::values[1] +
               (C::rex_pick)(9) + counts[2] + single + local + rex_free(1) +
-              C::grid[1] + C::twice(2) + rex_trailing(3);
-  return total - 78;
+              C::grid[1] + C::twice(2) + rex_trailing(3) + rex_var<char> +
+              rex_var<int> + rex_var<int *>;
+  return total - 84;
 }
