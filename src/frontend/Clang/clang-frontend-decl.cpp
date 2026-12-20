@@ -24559,6 +24559,18 @@ ClangToSageTranslator::exactClassDefinitionOwnerForFunctionTranslation(
     } else if (candidate->get_parent() == candidate_owner) {
       exact_owner = exact_direct_structural_successor_count(candidate_owner,
                                                             candidate) == 1;
+    } else if (SgClassDefinition *befriending_class =
+                   isSgClassDefinition(candidate->get_parent())) {
+      // `friend A::A(int);` in B: a friend declaration of a member function
+      // is written in the befriending class and belongs to its own class.
+      exact_owner =
+          candidate == sage_function &&
+          candidate->get_declarationModifier().isFriend() &&
+          function_decl->getFriendObjectKind() != clang::Decl::FOK_None &&
+          resolveScopeFromDeclContext(function_decl->getLexicalDeclContext()) ==
+              befriending_class &&
+          exact_direct_structural_successor_count(befriending_class,
+                                                  candidate) == 1;
     } else if (SgTemplateInstantiationDirectiveStatement *directive =
                    isSgTemplateInstantiationDirectiveStatement(
                        candidate->get_parent())) {
