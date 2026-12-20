@@ -1067,6 +1067,14 @@ void Grammar::setUpStatements() {
       "bool", "source_name_parenthesized_for_macro", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // Whether this declaration writes `explicit` or `explicit(...)`.  The
+  // explicit-specifier is a property of the function, shared by all of its
+  // declarations, but only a constructor or conversion function declared in
+  // its own class definition, or a deduction guide, writes it.
+  FunctionDeclaration.setDataPrototype(
+      "bool", "source_explicit_specifier_written", "= false",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
   // A function declared within an OpenMP begin/end declare variant region has
   // one source-language name and one REX-internal semantic identity.  The
   // internal identity keeps the base-language frontend from merging distinct

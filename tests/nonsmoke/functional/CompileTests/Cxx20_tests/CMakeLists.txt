@@ -127,6 +127,7 @@ set(CXX20_TESTCODES
   rex_cxx20_char8_type_identity.cpp
   rex_frontend_dependent_builtin_bit_cast.cpp
   rex_frontend_constrained_overload_identity.cpp
+  rex_frontend_explicit_specifier_written.cpp
   rex_frontend_range_init_declarator_identity.cpp
   rex_frontend_paren_list_array_unknown_bound.cpp
   rex_frontend_defaulted_comparison_owner.cpp

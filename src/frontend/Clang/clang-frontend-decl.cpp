@@ -70845,6 +70845,29 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
   sg_function_decl->set_source_name_parenthesized_for_macro(
       source_name_parenthesized_for_macro);
+  // Clang keeps the explicit-specifier on the function's first declaration.
+  // The language lets only a constructor or conversion function declared in
+  // its own class definition, or a deduction guide, write it, so that is the
+  // one declaration that does: not an out-of-line definition, and not a
+  // friend declaration in another class.
+  const bool source_explicit_specifier_written =
+      explicit_specifier.isSpecified() &&
+      (llvm::isa<clang::CXXDeductionGuideDecl>(function_decl) ||
+       (function_decl->getFriendObjectKind() == clang::Decl::FOK_None &&
+        llvm::isa<clang::CXXRecordDecl>(function_decl->getDeclContext()) &&
+        function_decl->getLexicalDeclContext() ==
+            function_decl->getDeclContext()));
+  if (sg_function_decl->get_source_explicit_specifier_written() &&
+      !source_explicit_specifier_written) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[function-explicit-source-form]: "
+            "function=%s reuses a Sage declaration that writes a different "
+            "explicit-specifier\n",
+            function_decl->getQualifiedNameAsString().c_str());
+    ROSE_ABORT();
+  }
+  sg_function_decl->set_source_explicit_specifier_written(
+      source_explicit_specifier_written);
   if (variant_ordinal) {
     sg_function_decl->set_omp_declare_variant_source_name(SgName(func_name));
     sg_function_decl->set_omp_declare_variant_region_ordinal(*variant_ordinal);
