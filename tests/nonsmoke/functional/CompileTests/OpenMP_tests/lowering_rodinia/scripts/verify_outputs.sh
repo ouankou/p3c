@@ -124,6 +124,8 @@ case "${case_name}" in
     expect_count "${cu_file}" 'getLoopIndexFromCUDAVariables[[:space:]]*\(' 0 "unexpected helper-based CUDA thread id in nn-like device code"
     expect_count "${rose_file}" 'sizeof\(LatLong\)[[:space:]]*\*[[:space:]]*32' 1 "mapped typedef element size count"
     expect_count "${rose_file}" 'sizeof\(struct' 0 "anonymous mapped element size count"
+    expect_count "${rose_file}" 'extern void OUT__.*LatLong[[:space:]]*\*[[:space:]]*_dev_locations' 1 "mapped typedef host prototype parameter count"
+    expect_count "${rose_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped host prototype parameter count"
     time0_line="$(first_line "${rose_file}" 'long long[[:space:]]+time0[[:space:]]*=[[:space:]]*clock[[:space:]]*\(')"
     init_line="$(first_line "${rose_file}" 'rex_offload_init[[:space:]]*\(')"
     [[ -n "${time0_line}" ]] || die "missing timer declaration marker"
@@ -199,6 +201,8 @@ case "${case_name}" in
     expect_count "${cu_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_knodes' 0 "anonymous mapped kernel parameter count"
     expect_count "${rose_file}" 'sizeof\(knode\)[[:space:]]*\*[[:space:]]*count' 1 "mapped typedef element size count"
     expect_count "${rose_file}" 'sizeof\(struct' 0 "anonymous mapped element size count"
+    expect_count "${rose_file}" 'extern void OUT__.*knode[[:space:]]*\*[[:space:]]*_dev_knodes' 1 "mapped typedef host prototype parameter count"
+    expect_count "${rose_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped host prototype parameter count"
     expect_count "${cu_file}" 'const[[:space:]]+knode[[:space:]]*\*[[:space:]]*____rex_ref__dev_knodes' 1 "mapped typedef cached-reference count"
     expect_count "${rose_file}" '//[[:space:]]*main' 1 "host trailing main comment count"
     ;;
