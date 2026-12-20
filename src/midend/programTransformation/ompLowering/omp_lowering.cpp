@@ -2900,9 +2900,22 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
                      getRuntimeInt64Type(scope));
   } else if (treat_as_array) {
     result.mapping_base_expression = copyExpression(base_expression);
-    SgType *element_type = getOmpArraySectionElementType(
+    SgType *semantic_element_type = getOmpArraySectionElementType(
         base_expression->get_type(), dimensions.size(),
         "resolved-map-item-section");
+    // The offset cast and the size are written into the program, so they
+    // spell the element type as the mapped variable's declaration writes it:
+    // an unnamed struct reached only through its typedef has no other
+    // spelling.
+    SgType *source_base_type = base_expression->get_type();
+    if (SgVarRefExp *reference = isSgVarRefExp(base_expression)) {
+      source_base_type =
+          getExactCxxSourceType(reference->get_symbol()->get_declaration(),
+                                "resolved-map-item-source-type");
+    }
+    SgType *element_type = getOmpArraySectionSourceElementType(
+        source_base_type, semantic_element_type, dimensions.size(),
+        "resolved-map-item-source-section");
 
     SgExpression *extent_expression =
         buildOmpArraySectionExtentExpression(dimensions);
