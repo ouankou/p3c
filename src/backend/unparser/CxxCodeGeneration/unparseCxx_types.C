@@ -2826,6 +2826,19 @@ void Unparse_Type::unparseNonrealType(SgType *type, SgUnparse_Info &info,
           base_class->get_source_type_qualification_owns_terminal_name();
       source_qualification_owns_template_arguments =
           base_class->get_source_type_qualification_owns_template_arguments();
+    } else if (const SgPointerMemberType *member_pointer =
+                   isSgPointerMemberType(
+                       info.get_reference_node_for_qualification())) {
+      select_source_qualification(
+          member_pointer->get_source_class_type_qualification_present(),
+          member_pointer->get_source_class_type_global_qualification(),
+          member_pointer->get_source_class_type_qualification_tokens());
+      // The class of a pointer to member is a nested-name-specifier, which
+      // has no elaborated keyword.
+      if (source_qualification_present) {
+        source_elaboration_kind = SgNonrealDecl::e_source_elaboration_none;
+        source_elaboration_owned_by_use_site = true;
+      }
     } else if (const SgInitializedName *initialized_name = isSgInitializedName(
                    info.get_reference_node_for_qualification())) {
       select_source_qualification(

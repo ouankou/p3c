@@ -889,6 +889,9 @@ struct PointerMemberSourceFields {
   bool global;
   SgStringList tokens;
   bool canonical;
+  bool class_present;
+  bool class_global;
+  SgStringList class_tokens;
 };
 
 PointerMemberSourceFields
@@ -911,11 +914,25 @@ pointerMemberSourceFieldsFromJson(const JsonValue &json) {
   if (canonical && source_class_type_is_unqualified_injected_name)
     throw std::runtime_error("AST JSON canonical semantic pointer-member type "
                              "has source-injected class spelling");
-  if (canonical && present)
+  const bool class_present =
+      json.requiredBool("source_class_type_qualification_present");
+  const bool class_global =
+      json.requiredBool("source_class_type_global_qualification");
+  const SgStringList class_tokens =
+      stringListFromJson(json.at("source_class_type_qualification_tokens"),
+                         "source_class_type_qualification_tokens");
+  if (!class_present && (class_global || !class_tokens.empty())) {
+    throw std::runtime_error(
+        "AST JSON pointer-member source class qualifier payload is present "
+        "without its presence bit");
+  }
+  if (canonical && (present || class_present))
     throw std::runtime_error("AST JSON pointer-member source qualifiers "
                              "changed its serialized semantic/source identity");
-  return {present, source_class_type_is_unqualified_injected_name, global,
-          tokens, canonical};
+  return {present,      source_class_type_is_unqualified_injected_name,
+          global,       tokens,
+          canonical,    class_present,
+          class_global, class_tokens};
 }
 
 uint64_t requiredPointerMemberTypeSerializationIdentity(const JsonValue &json) {
@@ -962,7 +979,13 @@ restoredPointerMemberTypeIdentity(const JsonValue &json,
       member_pointer->get_source_base_type_qualification_tokens() !=
           fields.tokens ||
       member_pointer->get_source_class_type_is_unqualified_injected_name() !=
-          fields.injected) {
+          fields.injected ||
+      member_pointer->get_source_class_type_qualification_present() !=
+          fields.class_present ||
+      member_pointer->get_source_class_type_global_qualification() !=
+          fields.class_global ||
+      member_pointer->get_source_class_type_qualification_tokens() !=
+          fields.class_tokens) {
     throw std::runtime_error(
         "AST JSON pointer-member identity no longer names its exact restored "
         "type graph");
@@ -2816,6 +2839,12 @@ restorePointerMemberTypeIdentity(SgType *base, SgType *class_type,
     member_pointer->set_source_base_type_qualification_present(fields.present);
     member_pointer->set_source_class_type_is_unqualified_injected_name(
         fields.injected);
+    member_pointer->set_source_class_type_global_qualification(
+        fields.class_global);
+    member_pointer->get_source_class_type_qualification_tokens() =
+        fields.class_tokens;
+    member_pointer->set_source_class_type_qualification_present(
+        fields.class_present);
   }
   if (SgPointerMemberType::isCanonicalSemanticType(member_pointer) !=
       semantic_canonical) {

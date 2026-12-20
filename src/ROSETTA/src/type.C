@@ -410,6 +410,20 @@ void Grammar::setUpTypes() {
       "SgStringList", "source_base_type_qualification_tokens", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // The qualifier written before the class operand, as in `::B` of
+  // `int ::B::*` or `C::` of `int C::D::*`, for one source use site.
+  PointerMemberType.setDataPrototype(
+      "bool", "source_class_type_qualification_present", "= false",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
+  PointerMemberType.setDataPrototype(
+      "bool", "source_class_type_global_qualification", "= false",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
+  PointerMemberType.setDataPrototype(
+      "SgStringList", "source_class_type_qualification_tokens", "",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
 
   NamedType.setFunctionPrototype("HEADER_VIRTUAL_GET_NAME",
                                  "../Grammar/Type.code");

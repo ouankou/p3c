@@ -1,6 +1,7 @@
 set(CXX_TESTCODES
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_friend_member_constructor.cpp
+  rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
   rex_frontend_parenthesized_typedef_function_declarator.cpp
   rex_unparser_frontier_child_identity.cpp

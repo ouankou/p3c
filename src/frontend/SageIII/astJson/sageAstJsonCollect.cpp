@@ -434,6 +434,16 @@ rawTypeJson(SgType *type,
           jsonString("source_base_type_qualification_tokens") + ": " +
           rawStringListJson(
               member_pointer->get_source_base_type_qualification_tokens()));
+      fields.push_back(rawBoolField(
+          "source_class_type_qualification_present",
+          member_pointer->get_source_class_type_qualification_present()));
+      fields.push_back(rawBoolField(
+          "source_class_type_global_qualification",
+          member_pointer->get_source_class_type_global_qualification()));
+      fields.push_back(
+          jsonString("source_class_type_qualification_tokens") + ": " +
+          rawStringListJson(
+              member_pointer->get_source_class_type_qualification_tokens()));
     } else if (SgPointerType *pointer = isSgPointerType(type)) {
       fields.push_back(jsonString("base") + ": " +
                        rawTypeJson(pointer->get_base_type(), ids));
