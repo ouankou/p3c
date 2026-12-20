@@ -447,6 +447,11 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
       if (definition != nullptr && definition->get_has_no_unique_address()) {
         curprint("[[no_unique_address]] ");
       }
+      // A template variable's linkage precedes its template header, which
+      // the template declaration printer writes before this declaration.
+      if (isSgTemplateVariableDeclaration(vardecl_stmt) == nullptr) {
+        unp->u_sage->outputExternLinkageSpecifier(vardecl_stmt, saved_ninfo);
+      }
       unp->u_sage->printSpecifier2(vardecl_stmt, saved_ninfo);
       if (vardecl_stmt->get_is_thread_local()) {
         SgSourceFile *file =

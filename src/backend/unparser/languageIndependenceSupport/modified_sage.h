@@ -25,7 +25,6 @@ class Unparser;
 class Unparse_MOD_SAGE {
 private:
   Unparser *unp;
-  std::vector<std::string> activeExternLinkageBraceStack;
   std::vector<bool> activeColorCodeStates;
 
 public:
@@ -66,15 +65,6 @@ public:
   // types in variable declarations).
   void printAttributesForType(SgDeclarationStatement *decl_stmt,
                               SgUnparse_Info &info);
-
-  // DQ (8/15/2020): Add state to the SgUnparse_Info class to record when we are
-  // using extern "C". DQ (8/29/2005): Added to support differences in the order
-  // of "extern C" and "template<>" with g++ version 3.3.x and 3.4.x void
-  // outputExternLinkageSpecifier ( SgDeclarationStatement* decl_stmt );
-  void resetActiveExternLinkageBraceStack();
-  void pushActiveExternLinkageBraceLanguage(const std::string &language);
-  void popActiveExternLinkageBraceLanguage();
-  std::string getActiveExternLinkageBraceLanguage() const;
 
   void outputExternLinkageSpecifier(SgDeclarationStatement *decl_stmt,
                                     SgUnparse_Info &info);

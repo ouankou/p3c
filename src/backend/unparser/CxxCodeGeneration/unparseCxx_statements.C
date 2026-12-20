@@ -3226,15 +3226,12 @@ void Unparse_ExprStmt::unparseNamespaceDeclarationStatement(
                                     e_token_subsequence_start, info);
 
     SgUnparse_Info ninfo(info);
-    size_t extern_brace_depth = 0;
-    bool extern_brace_active = ninfo.get_extern_C_with_braces();
     for (SgDeclarationStatement *declaration :
          namespaceDefinition->get_declarations()) {
       SgUnparse_Info child_info(ninfo);
       const bool inherited_partial_token_state =
           child_info.unparsedPartiallyUsingTokenStream();
-      unparseStatementWithExternBraceTracking(
-          declaration, child_info, extern_brace_depth, extern_brace_active);
+      unparseStatement(declaration, child_info);
       restoreInheritedPartialTokenState(ninfo, inherited_partial_token_state);
     }
     SgSourceFile *sourceFile = info.get_current_source_file();
@@ -3324,8 +3321,6 @@ void Unparse_ExprStmt::unparseNamespaceDefinitionStatement(
       namespaceDefinition->get_declarations();
   SgDeclarationStatementPtrList::iterator statementIterator =
       statementList.begin();
-  size_t extern_brace_depth = 0;
-  bool extern_brace_active = ninfo.get_extern_C_with_braces();
   while (statementIterator != statementList.end()) {
     SgStatement *currentStatement = *statementIterator;
     ASSERT_not_null(currentStatement);
@@ -3340,8 +3335,7 @@ void Unparse_ExprStmt::unparseNamespaceDefinitionStatement(
     SgUnparse_Info child_info(ninfo);
     const bool inherited_partial_token_state =
         child_info.unparsedPartiallyUsingTokenStream();
-    unparseStatementWithExternBraceTracking(
-        currentStatement, child_info, extern_brace_depth, extern_brace_active);
+    unparseStatement(currentStatement, child_info);
     restoreInheritedPartialTokenState(ninfo, inherited_partial_token_state);
 
     // DQ (12/18/2014): Save the last statement so that we can use the
@@ -5361,6 +5355,8 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
   } else {
     ASSERT_not_null(cxxLexicalDeclarationParent(mfuncdecl_stmt));
     if (!ninfo.SkipBaseType()) {
+      // A linkage specification precedes every template header.
+      unp->u_sage->outputExternLinkageSpecifier(mfuncdecl_stmt, info);
       unparse_enclosing_template_headers();
       unp->u_sage->printSpecifier2(mfuncdecl_stmt, info);
     }
@@ -8657,6 +8653,9 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
   };
 
   if (unparse_template_from_ast) {
+    // A linkage specification precedes every template header.
+    unp->u_sage->outputExternLinkageSpecifier(template_stmt, info);
+
     SgDeclarationStatement *associated_decl = nullptr;
     if (templateMemberFunctionDeclaration) {
       associated_decl =

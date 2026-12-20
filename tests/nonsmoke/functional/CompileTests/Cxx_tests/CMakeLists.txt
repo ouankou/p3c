@@ -9027,3 +9027,46 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_unparser_designator_spelling
   rex_unparser_designator_standalone.cpp)
+
+# Language linkage is written where the source writes it: once by a linkage
+# block's braces, with each declaration inside keeping only its own `extern`,
+# or in full by a declaration that spells `extern "C"` itself, ahead of any
+# template header.
+set(_rex_linkage_block_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_unparser_linkage_block_spelling.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_unparser_linkage_block_spelling
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    [=[output="$1"; compiler="$2"; shift 2
+"$@" || exit
+count() { grep -oF -- "$1" "$output" | wc -l; }
+test "$(count 'extern "C" void rex_linkage_plain_function();')" -eq 1 &&
+  test "$(count 'extern "C" int rex_linkage_plain_variable;')" -eq 1 &&
+  test "$(count 'extern "C" int rex_linkage_plain_first, rex_linkage_plain_second;')" -eq 1 &&
+  test "$(count 'extern "C++" template <class T> void rex_linkage_function_template(')" -eq 1 &&
+  test "$(count 'extern "C++" template <class T> struct rex_linkage_class_template;')" -eq 1 &&
+  test "$(count 'extern "C++" template <class T> T rex_linkage_variable_template;')" -eq 1 &&
+  test "$(count 'extern "C" {')" -eq 2 &&
+  test "$(count 'extern "C++" {')" -eq 1 &&
+  test "$(count 'extern int rex_linkage_block_variable;')" -eq 1 &&
+  test "$(count 'extern int rex_linkage_block_first, rex_linkage_block_second;')" -eq 1 &&
+  test "$(count 'extern "C" int rex_linkage_block_own_linkage;')" -eq 1 &&
+  test "$(count 'extern int rex_linkage_nested_variable;')" -eq 1 &&
+  test "$(count 'extern int rex_linkage_namespace_variable;')" -eq 1 &&
+  test "$(count 'extern "C" extern')" -eq 0 &&
+  "$compiler" -fsyntax-only -w "$output"]=]
+    dummy
+    "${_rex_linkage_block_output}"
+    "${CMAKE_CXX_COMPILER}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep
+    -rose:output "${_rex_linkage_block_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparser_linkage_block_spelling.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_unparser_linkage_block_spelling
+  PROPERTIES LABELS "Cxx_tests;rex;CFE;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_unparser_linkage_block_spelling
+  rex_unparser_linkage_block_spelling.cpp)

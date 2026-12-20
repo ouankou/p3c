@@ -4887,53 +4887,6 @@ bool UnparseLanguageIndependentConstructs::isTransformed(SgStatement *stmt) {
   return stmt->isTransformation();
 }
 
-void UnparseLanguageIndependentConstructs::
-    unparseStatementWithExternBraceTracking(SgStatement *stmt,
-                                            SgUnparse_Info &info,
-                                            size_t &extern_brace_depth,
-                                            bool &extern_brace_active) {
-  ASSERT_not_null(stmt);
-
-  info.set_extern_C_with_braces(extern_brace_active || extern_brace_depth > 0);
-
-  SgClinkageStartStatement *clinkage_start = isSgClinkageStartStatement(stmt);
-  SgClinkageEndStatement *clinkage_end = isSgClinkageEndStatement(stmt);
-  bool track_extern_marker = false;
-  std::string linkage_language;
-  if (clinkage_start != NULL || clinkage_end != NULL) {
-    track_extern_marker = statementFromFile(stmt, getFileName(), info);
-    if (track_extern_marker) {
-      linkage_language = clinkage_start != NULL
-                             ? clinkage_start->get_languageSpecifier()
-                             : clinkage_end->get_languageSpecifier();
-    }
-  }
-
-  unparseStatement(stmt, info);
-
-  if (track_extern_marker) {
-    if (clinkage_start != NULL) {
-      ASSERT_not_null(unp);
-      ASSERT_not_null(unp->u_sage);
-      unp->u_sage->pushActiveExternLinkageBraceLanguage(linkage_language);
-    } else {
-      ASSERT_not_null(unp);
-      ASSERT_not_null(unp->u_sage);
-      unp->u_sage->popActiveExternLinkageBraceLanguage();
-    }
-
-    if (linkage_language == "C" && clinkage_start != NULL) {
-      ++extern_brace_depth;
-    } else if (linkage_language == "C" && clinkage_end != NULL) {
-      if (extern_brace_depth > 0) {
-        --extern_brace_depth;
-      }
-    }
-  } else if (extern_brace_depth == 0) {
-    extern_brace_active = info.get_extern_C_with_braces();
-  }
-}
-
 void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
     SgStatement *stmt, SgUnparse_Info &info) {
   SgGlobal *globalScope = isSgGlobal(stmt);
@@ -4941,9 +4894,6 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
   requireExactOwnedDeclarationList(globalScope,
                                    globalScope->get_declarations());
 
-  ASSERT_not_null(unp);
-  ASSERT_not_null(unp->u_sage);
-  unp->u_sage->resetActiveExternLinkageBraceStack();
 
   // DQ (12/22/2014): We need to make sure that the last_statement is the last
   // statement that had a token mapping. SgSourceFile* sourceFile =
@@ -5105,8 +5055,6 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
         globalScope->get_declarations();
     SgDeclarationStatementPtrList::iterator statementIterator =
         globalStatementList.begin();
-    size_t extern_brace_depth = 0;
-    bool extern_brace_active = info.get_extern_C_with_braces();
     bool first_emitted_global_statement_seen = false;
     SgStatement *last_emitted_token_backed_global_statement = NULL;
     while (statementIterator != globalStatementList.end()) {
@@ -5154,8 +5102,7 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
             false, 1, -1);
         statementsWithTokenEmittedLeadingPreprocessing.insert(currentStatement);
       }
-      unparseStatementWithExternBraceTracking(
-          currentStatement, infoLocal, extern_brace_depth, extern_brace_active);
+      unparseStatement(currentStatement, infoLocal);
       if (current_statement_will_be_emitted) {
         first_emitted_global_statement_seen = true;
         if (lookup_statement_token_subsequence_mapping(
@@ -6936,9 +6883,6 @@ void UnparseLanguageIndependentConstructs::unparseClinkageStartStatement(
   ROSE_ASSERT(!language.empty());
 
   curprint("extern \"" + language + "\" {");
-  if (language == "C") {
-    info.set_extern_C_with_braces(true);
-  }
 }
 
 void UnparseLanguageIndependentConstructs::unparseClinkageEndStatement(
@@ -6947,9 +6891,6 @@ void UnparseLanguageIndependentConstructs::unparseClinkageEndStatement(
   ASSERT_not_null(linkage_stmt);
 
   curprint("}");
-  if (linkage_stmt->get_languageSpecifier() == "C") {
-    info.set_extern_C_with_braces(false);
-  }
 }
 
 void UnparseLanguageIndependentConstructs::unparseOmpDefaultClause(

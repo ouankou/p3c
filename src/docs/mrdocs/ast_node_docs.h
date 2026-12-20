@@ -962,21 +962,12 @@ class SgDeclarationModifier;
  *
  * #### `SgDeclarationStatement::p_externBrace`
  *
- * This marks that the declaration appeared with "extern".
- * Note that I think this is also set even if it appears between "extern {" and
- * "}". It might be that this is a way to specify the first "extern {", but I
- * don't think it is used interanlly and it is not clear if attaching the
- * "extern {" to a declaration is a great way to handle this problem generally
- * (appears to be overlly sensative to transformations that would add, remove,
- * or move declarations (e.g in inlining and outlining transformations).
- * Currently the lex pass saves all "extern \"C\" {" declarations and treats
- * them as CPP directive (along with comments), they are then woven back into
- * the AST as a separate pass.
- * - Deprecated: This is now redundant with the seperate preprocessing phase.
- * - Internal: Not sure that we need or want this mechanism (or this
- * implementation of it). Not that the mechanism that we have is better and
- * based on the scanning for extern "X" in the source code directly (where "X"
- * is either "C" or "C++".
+ * This marks a declaration whose language linkage (p_linkage) comes from an
+ * enclosing linkage block, `extern "C" { ... }`.  The block's
+ * SgClinkageStartStatement and SgClinkageEndStatement spell the language and
+ * the braces; the declaration spells only the storage class it writes, such
+ * as `extern int x;`.  A declaration with a linkage and no externBrace writes
+ * the whole `extern "C"` prefix itself.
  *
  * #### `SgDeclarationStatement::p_skipElaborateType`
  *
