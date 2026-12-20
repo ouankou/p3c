@@ -334,27 +334,6 @@ SgExpression *GetImplicitConversionObject(SgFunctionCallExp *call) {
 
 Unparse_MOD_SAGE::Unparse_MOD_SAGE(Unparser *unp) : unp(unp) {}
 
-void Unparse_MOD_SAGE::resetActiveExternLinkageBraceStack() {
-  activeExternLinkageBraceStack.clear();
-}
-
-void Unparse_MOD_SAGE::pushActiveExternLinkageBraceLanguage(
-    const std::string &language) {
-  ROSE_ASSERT(!language.empty());
-  activeExternLinkageBraceStack.push_back(language);
-}
-
-void Unparse_MOD_SAGE::popActiveExternLinkageBraceLanguage() {
-  ROSE_ASSERT(!activeExternLinkageBraceStack.empty());
-  activeExternLinkageBraceStack.pop_back();
-}
-
-std::string Unparse_MOD_SAGE::getActiveExternLinkageBraceLanguage() const {
-  return activeExternLinkageBraceStack.empty()
-             ? std::string()
-             : activeExternLinkageBraceStack.back();
-}
-
 // DQ (8/13/2007): Added by Thomas to refactor unparser.
 void Unparse_MOD_SAGE::curprint(std::string str) { unp->cur << str; }
 
@@ -574,47 +553,18 @@ void Unparse_MOD_SAGE::outputExternLinkageSpecifier(
     SgDeclarationStatement *decl_stmt, SgUnparse_Info &) {
   ASSERT_not_null(decl_stmt);
 
-  if (decl_stmt->get_declarationModifier().get_storageModifier().isExtern() &&
-      decl_stmt->get_linkage().empty() == false) {
-    const std::string active_linkage = getActiveExternLinkageBraceLanguage();
-    const bool inside_matching_linkage_braces =
-        !active_linkage.empty() && active_linkage == decl_stmt->get_linkage();
-    auto declaration_is_in_local_scope =
-        [](SgDeclarationStatement *decl) -> bool {
-      SgScopeStatement *lexical_scope = isSgScopeStatement(decl->get_parent());
-      if (lexical_scope == NULL)
-        return false;
+  if (!decl_stmt->get_declarationModifier().get_storageModifier().isExtern() ||
+      decl_stmt->get_linkage().empty()) {
+    return;
+  }
 
-      return isSgGlobal(lexical_scope) == NULL &&
-             isSgNamespaceDefinitionStatement(lexical_scope) == NULL &&
-             isSgClassDefinition(lexical_scope) == NULL;
-    };
-    const bool local_scope_declaration =
-        declaration_is_in_local_scope(decl_stmt);
-
-    if (inside_matching_linkage_braces == false) {
-      if (local_scope_declaration == true) {
-        if (decl_stmt->get_declarationModifier().isFriend() == false) {
-          curprint("extern ");
-        }
-      } else if (decl_stmt->isExternBrace() == true) {
-        ROSE_ASSERT(inside_matching_linkage_braces == false);
-
-        if (decl_stmt->get_declarationModifier().isFriend() == false) {
-          if (isSgBasicBlock(decl_stmt->get_parent()) != NULL) {
-            curprint("extern ");
-          } else {
-            curprint("extern \"" + decl_stmt->get_linkage() + "\" ");
-          }
-        }
-      } else {
-        curprint("extern \"" + decl_stmt->get_linkage() + "\" ");
-      }
-    } else {
-      if (decl_stmt->get_declarationModifier().isFriend() == false) {
-        curprint("extern ");
-      }
-    }
+  // A declaration inside a linkage block writes only its own `extern`; the
+  // block's markers spell the language.  Any other declaration with a linkage
+  // writes the whole `extern "lang"` prefix.
+  if (decl_stmt->isExternBrace()) {
+    curprint("extern ");
+  } else {
+    curprint("extern \"" + decl_stmt->get_linkage() + "\" ");
   }
 }
 
@@ -795,15 +745,6 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
 void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
                                        SgUnparse_Info &info) {
   ASSERT_not_null(decl_stmt);
-  // Modern C++ requires linkage before a template specialization specifier.
-  // Instantiated functions/member functions and template variables own their
-  // linkage spelling in their specialized declaration paths.
-  if (isSgTemplateInstantiationFunctionDecl(decl_stmt) == NULL &&
-      isSgTemplateInstantiationMemberFunctionDecl(decl_stmt) == NULL &&
-      isSgTemplateVariableDeclaration(decl_stmt) == NULL) {
-    outputExternLinkageSpecifier(decl_stmt, info);
-  }
-
   outputTemplateSpecializationSpecifier(decl_stmt, info);
 
   if (isSgClassDeclaration(decl_stmt) == nullptr &&
@@ -1025,6 +966,9 @@ void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
 
 void Unparse_MOD_SAGE::printSpecifier(SgDeclarationStatement *decl_stmt,
                                       SgUnparse_Info &info) {
+  // These declarations write no template header before their specifiers, so
+  // their linkage comes first here.
+  outputExternLinkageSpecifier(decl_stmt, info);
   printSpecifier2(decl_stmt, info);
 }
 

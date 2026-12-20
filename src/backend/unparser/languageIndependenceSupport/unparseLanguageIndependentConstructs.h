@@ -176,12 +176,6 @@ public:
                          SgUnparse_Info &info);
   // bool statementFromFile ( SgStatement* stmt, std::string sourceFilename );
 
-  //! Unparse a statement while tracking extern "C" brace state.
-  void unparseStatementWithExternBraceTracking(SgStatement *stmt,
-                                               SgUnparse_Info &info,
-                                               size_t &extern_brace_depth,
-                                               bool &extern_brace_active);
-
   //! Generate a CPP directive
   void outputDirective(PreprocessingInfo *directive);
 

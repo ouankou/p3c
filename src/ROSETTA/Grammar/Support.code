@@ -5183,7 +5183,6 @@ HEADER_UNPARSE_INFO_START
 
 private:
 struct UnparseSessionState {
-  bool extern_C_with_braces = false;
   bool previousStatementUnparsedFromTokenStream = false;
 };
 
@@ -5708,11 +5707,6 @@ void unset_usedInUparseToStringFunction();
 bool useRestrictKeywordInsideArrayBrackets() const;
 void set_useRestrictKeywordInsideArrayBrackets();
 void unset_useRestrictKeywordInsideArrayBrackets();
-
-// Record when this unparser session is in an extern "C" block so that
-// nested inherited attributes do not emit a second block.
-bool get_extern_C_with_braces() const;
-void set_extern_C_with_braces(bool extern_C_with_braces);
 
 // Track AST/token transitions within this unparser session.
 bool get_previousStatementUnparsedFromTokenStream() const;
@@ -12012,21 +12006,6 @@ bool SgProject::get_unparse_tokens(void) const {
 SOURCE_APPLICATION_PROJECT_END
 
 SOURCE_UNPARSE_INFO_START
-
-/*! \brief Extern C support when using braces.
-
-     When using braced extern C we need to avoid nesting of these structures in
-   the generated code.
- */
-bool SgUnparse_Info::get_extern_C_with_braces() const {
-  ROSE_ASSERT(p_unparse_session_state != nullptr);
-  return p_unparse_session_state->extern_C_with_braces;
-}
-
-void SgUnparse_Info::set_extern_C_with_braces(bool extern_C_with_braces) {
-  ROSE_ASSERT(p_unparse_session_state != nullptr);
-  p_unparse_session_state->extern_C_with_braces = extern_C_with_braces;
-}
 
 // Default constructor for the root inherited attribute of an unparser session.
 SgUnparse_Info::SgUnparse_Info() : SgSupport() {

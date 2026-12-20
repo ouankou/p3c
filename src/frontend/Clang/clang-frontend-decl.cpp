@@ -35238,7 +35238,12 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
     // `extern` spelling on declarations that did not own it.
     decl_stmt->set_linkage(linkage);
 
-    if (!has_braces) {
+    // Inside a block, the block's markers spell `extern "lang" {`; the
+    // declaration spells only the storage class it writes.  Without braces
+    // the declaration itself spells the whole `extern "lang"` prefix.
+    if (has_braces) {
+      decl_stmt->setExternBrace();
+    } else {
       SageInterface::setExtern(decl_stmt);
     }
   };
