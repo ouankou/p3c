@@ -1619,36 +1619,6 @@ bool isConstruct = false;
 UnparseLanguageIndependentConstructs::unparsed_as_enum_type global_unparsed_as =
     UnparseLanguageIndependentConstructs::e_unparsed_as_error;
 
-std::string UnparseLanguageIndependentConstructs::unparsed_as_kind(
-    unparsed_as_enum_type x) {
-  std::string s;
-
-  switch (x) {
-  case e_unparsed_as_error:
-    s = "e_unparsed_as_error";
-    break;
-  case e_unparsed_as_AST:
-    s = "e_unparsed_as_AST";
-    break;
-  case e_unparsed_as_partial_token_sequence:
-    s = "e_unparsed_as_partial_token_sequence";
-    break;
-  case e_unparsed_as_token_stream:
-    s = "e_unparsed_as_token_stream";
-    break;
-  case e_unparsed_as_last:
-    s = "e_unparsed_as_last";
-    break;
-
-  default: {
-    printf("Error: default reached in switch: x = %d \n", x);
-    ROSE_ABORT();
-  }
-  }
-
-  return s;
-}
-
 std::string UnparseLanguageIndependentConstructs::resBool(bool val) const {
   return val ? "True" : "False";
 }
@@ -2140,35 +2110,6 @@ bool UnparseLanguageIndependentConstructs::statementFromFile(
 
 string UnparseLanguageIndependentConstructs::getFileName() {
   return currentOutputFileName;
-}
-
-void UnparseLanguageIndependentConstructs::printOutComments(
-    SgLocatedNode *locatedNode) const {
-  // Debugging function to print out comments in the statements (added by DQ)
-
-  ASSERT_not_null(locatedNode);
-
-  AttachedPreprocessingInfoType *comments =
-      locatedNode->getAttachedPreprocessingInfo();
-
-  if (comments != NULL) {
-
-    AttachedPreprocessingInfoType::iterator i;
-    for (i = comments->begin(); i != comments->end(); i++) {
-      ASSERT_not_null((*i));
-      printf("          Attached Comment (relativePosition=%s): %s\n",
-             ((*i)->getRelativePosition() == PreprocessingInfo::before)
-                 ? "before"
-                 : "after",
-             (*i)->getString().c_str());
-      printf("Comment/Directive getNumberOfLines = %d "
-             "getColumnNumberOfEndOfString = %d \n",
-             (*i)->getNumberOfLines(), (*i)->getColumnNumberOfEndOfString());
-    }
-  } else {
-    printf("No attached comments (at %p of type: %s): \n", locatedNode,
-           locatedNode->sage_class_name());
-  }
 }
 
 void UnparseLanguageIndependentConstructs::unparseLineDirectives(
@@ -5294,26 +5235,6 @@ void UnparseLanguageIndependentConstructs::unparseFuncTblStmt(
   stringstream out;
   functbl_stmt->print_functypetable(out);
   curprint(out.str());
-}
-
-// DQ (8/13/2007): Who wrote this?  Why is not
-// "basic_stmt->get_statements().size();" enough!
-//--------------------------------------------------------------------------------
-//  void Unparse_ExprStmt::num_stmt_in_block
-//
-//  returns the number of statements in the basic block
-//--------------------------------------------------------------------------------
-int UnparseLanguageIndependentConstructs::num_stmt_in_block(
-    SgBasicBlock *basic_stmt) {
-  // counter to keep number of statements in the block
-  int num_stmt = 0;
-  SgStatementPtrList::iterator p = basic_stmt->get_statements().begin();
-  while (p != basic_stmt->get_statements().end()) {
-    num_stmt++;
-    p++;
-  }
-
-  return num_stmt;
 }
 
 void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(

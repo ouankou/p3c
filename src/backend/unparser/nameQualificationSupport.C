@@ -5886,31 +5886,6 @@ void NameQualificationTraversal::setExplicitTraversalContext(
   explicitTraversalRoot = traversalRoot;
 }
 
-int numberOfSymbolsWithName(
-    const SgName &name, SgScopeStatement *scope,
-    const SgUnorderedNodeSet &visible_alias_causal_nodes) {
-  // DQ (6/20/2011): This function counts the number of symbols associated with
-  // the same name. This function should be put into the SgScopeStatement for
-  // more general use.
-
-  // We might have to have separate functions specific to functions, variables,
-  // etc. This function addresses a requirement associated with a bug
-  // demonstrated by test2011_84.C.
-
-  ASSERT_not_null(scope);
-  SgSymbol *symbol = scope->lookup_symbol_for_name_qualification(
-      name, V_SgFunctionSymbol, NULL, NULL, NULL, visible_alias_causal_nodes);
-
-  int count = 0;
-
-  while (symbol != NULL) {
-    count++;
-    symbol = scope->next_any_symbol();
-  }
-
-  return count;
-}
-
 SgDeclarationStatement *
 NameQualificationTraversal::associatedDeclaration(SgScopeStatement *scope) {
   SgDeclarationStatement *return_declaration = NULL;

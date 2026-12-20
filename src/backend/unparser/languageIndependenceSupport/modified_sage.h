@@ -38,10 +38,6 @@ public:
   //! functions that test for overloaded operator function (modified_sage.C)
   //! Pattern matching on a single IR node (usually the SgMemberFunctionRefExp)
   bool isOperator(SgExpression *expr);
-  bool isBinaryEqualsOperator(SgExpression *expr);
-  bool isBinaryEqualityOperator(SgExpression *expr);
-  bool isBinaryInequalityOperator(SgExpression *expr);
-  bool isBinaryArithmeticOperator(SgExpression *expr);
   bool isBinaryParenOperator(SgExpression *expr);
   bool isBinaryBracketOperator(SgExpression *expr);
   bool isBinaryOperator(SgExpression *expr);
