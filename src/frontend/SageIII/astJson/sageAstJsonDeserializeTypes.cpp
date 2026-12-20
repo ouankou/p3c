@@ -4691,6 +4691,8 @@ void InitializedNameMetadata::initialize(SgInitializedName *name) const {
   name->set_source_name_global_qualification(source_name_global);
   name->get_source_name_qualification_tokens() = source_name_tokens;
   name->set_source_name_qualification_present(source_name_present);
+  name->set_source_declarator_id_parenthesized(
+      source_declarator_id_parenthesized);
 }
 
 SgInitializedName *externalInitializedNameFromJson(

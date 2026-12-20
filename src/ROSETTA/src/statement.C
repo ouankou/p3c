@@ -1060,11 +1060,12 @@ void Grammar::setUpStatements() {
   // An implicit PROGRAM or unnamed BLOCK DATA has no public source name, but
   // still requires one stable semantic symbol-table identity. Preserve the
   // producer-published key instead of reconstructing it late from a range.
-  // Exact lexical C/C++ declarators may spell a simple function name as
-  // `(name)` to prevent invocation of a same-named function-like macro.
-  // Backends consume this typed source fact instead of scanning directives.
+  // Whether this declaration writes its declarator-id, with any qualifier,
+  // in parentheses: `int (f)(int)` keeps a same-named function-like macro
+  // from expanding, and in `INT (::C::g)(int)` the parentheses keep `::`
+  // from continuing the type name as a nested-name-specifier.
   FunctionDeclaration.setDataPrototype(
-      "bool", "source_name_parenthesized_for_macro", "= false",
+      "bool", "source_declarator_id_parenthesized", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
   // Whether this declaration writes `explicit` or `explicit(...)`.  The

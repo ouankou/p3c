@@ -3696,6 +3696,40 @@ static void preserveExplicitBaseClassTypeQualifier(
       qualification_owns_template_arguments);
 }
 
+// Clang keeps the parentheses written directly around a declarator-id, as in
+// `int (f)(int)` or `INT (::C::s)`, as the outermost sugar of the declarator's
+// written type.  Function and array declarators follow the declarator-id and
+// bind more tightly than anything before it, so parentheses around the
+// declarator-id together with them, as in `INT (::f(int))` or
+// `INT (::C::v[2])`, group the same declarator as `INT (::f)(int)` or
+// `INT (::C::v)[2]`; Clang keeps those around the function's return type or
+// the array's element type.  Parentheses around a pointer, reference or
+// member pointer declarator, as in `int (*p)`, do not enclose the
+// declarator-id alone.
+static bool
+declaratorIdWrittenInParentheses(const clang::DeclaratorDecl *declarator) {
+  const clang::TypeSourceInfo *written = declarator->getTypeSourceInfo();
+  if (written == nullptr) {
+    return false;
+  }
+  clang::TypeLoc declarator_loc = written->getTypeLoc();
+  for (;;) {
+    if (auto function = declarator_loc.getAs<clang::FunctionTypeLoc>()) {
+      // A trailing return type is written after the declarator.
+      const auto *prototype =
+          llvm::dyn_cast<clang::FunctionProtoType>(function.getTypePtr());
+      if (prototype != nullptr && prototype->hasTrailingReturn()) {
+        return false;
+      }
+      declarator_loc = function.getReturnLoc();
+    } else if (auto array = declarator_loc.getAs<clang::ArrayTypeLoc>()) {
+      declarator_loc = array.getElementLoc();
+    } else {
+      return !declarator_loc.getAs<clang::ParenTypeLoc>().isNull();
+    }
+  }
+}
+
 static void preserveExplicitInitializedNameQualifier(
     SgInitializedName *init_name, clang::NestedNameSpecifierLoc qualifier_loc,
     clang::CompilerInstance *compiler_instance, const char *context) {
@@ -52998,6 +53032,8 @@ bool ClangToSageTranslator::VisitDeclaratorDecl(
     }
     for (SgInitializedName *init_name : variable_decl->get_variables()) {
       publish_initialized_name(init_name);
+      init_name->set_source_declarator_id_parenthesized(
+          declaratorIdWrittenInParentheses(declarator_decl));
     }
   }
 
@@ -70788,54 +70824,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         "translateFunctionDeclCommon:semantic-function-auxiliary");
   }
 
-  // Preserve the lexical `(name)` declarator form used to guard a function
-  // declaration from a same-named function-like macro. Both defining and
-  // nondefining source declarations own this syntax fact; publishing it only
-  // in the nondefining construction branch silently discarded it on function
-  // definitions. Clang owns the exact adjacent token relation, so publish it
-  // once on the declaration produced by either construction path.
-  bool source_name_parenthesized_for_macro = false;
-  if (current_decl_has_real_source_location && !function_decl->isImplicit()) {
-    if (p_compiler_instance == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-name-source-form]: "
-              "source function=%s has no compiler token context\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    clang::SourceLocation name_location = function_decl->getLocation();
-    if (name_location.isValid() && name_location.isFileID() &&
-        function_decl->getIdentifier() != nullptr) {
-      clang::SourceManager &source_manager =
-          p_compiler_instance->getSourceManager();
-      const clang::LangOptions &language_options =
-          p_compiler_instance->getLangOpts();
-      const std::optional<clang::Token> previous =
-          clang::Lexer::findPreviousToken(name_location, source_manager,
-                                          language_options,
-                                          /*IncludeComments=*/false);
-      // A function name at the beginning of a file legitimately has no
-      // previous token, and therefore cannot use the guarded `(name)` form.
-      // Only inspect the following token after an exact preceding `(` proves
-      // that the guarded spelling is possible.
-      if (previous.has_value() && previous->is(clang::tok::l_paren)) {
-        const std::optional<clang::Token> next = clang::Lexer::findNextToken(
-            name_location, source_manager, language_options,
-            /*IncludeComments=*/false);
-        if (!next.has_value()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-name-source-form]: "
-                  "source function=%s has an opening name guard but no "
-                  "following token\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        source_name_parenthesized_for_macro = next->is(clang::tok::r_paren);
-      }
-    }
-  }
-  if (sg_function_decl->get_source_name_parenthesized_for_macro() &&
-      !source_name_parenthesized_for_macro) {
+  // Preserve a declarator-id written in parentheses.  Both defining and
+  // nondefining source declarations own this syntax fact, so publish it once
+  // on the declaration produced by either construction path.
+  const bool source_declarator_id_parenthesized =
+      current_decl_has_real_source_location &&
+      declaratorIdWrittenInParentheses(function_decl);
+  if (sg_function_decl->get_source_declarator_id_parenthesized() &&
+      !source_declarator_id_parenthesized) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[function-name-source-form]: "
             "function=%s reuses a Sage declaration with conflicting lexical "
@@ -70843,8 +70839,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             function_decl->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  sg_function_decl->set_source_name_parenthesized_for_macro(
-      source_name_parenthesized_for_macro);
+  sg_function_decl->set_source_declarator_id_parenthesized(
+      source_declarator_id_parenthesized);
   // Clang keeps the explicit-specifier on the function's first declaration.
   // The language lets only a constructor or conversion function declared in
   // its own class definition, or a deduction guide, write it, so that is the

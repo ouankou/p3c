@@ -513,8 +513,8 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
         "omp_declare_variant_region_ordinal",
         ompDeclareVariantRegionOrdinalForJson(decl)));
     fields.push_back(
-        rawBoolField("source_name_parenthesized_for_macro",
-                     decl->get_source_name_parenthesized_for_macro()));
+        rawBoolField("source_declarator_id_parenthesized",
+                     decl->get_source_declarator_id_parenthesized()));
     fields.push_back(
         rawBoolField("source_explicit_specifier_written",
                      decl->get_source_explicit_specifier_written()));
@@ -920,6 +920,9 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(
       jsonString("source_name_qualification_tokens") + ": " +
       rawStringListJson(name->get_source_name_qualification_tokens()));
+  fields.push_back(
+      rawBoolField("source_declarator_id_parenthesized",
+                   name->get_source_declarator_id_parenthesized()));
   std::ostringstream out;
   writeRawObject(out, 0, fields, false);
   std::string result = out.str();
@@ -1994,6 +1997,9 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         jsonString("source_name_qualification_tokens") + ": " +
         rawStringListJson(name->get_source_name_qualification_tokens()));
+    fields.push_back(
+        rawBoolField("source_declarator_id_parenthesized",
+                     name->get_source_declarator_id_parenthesized()));
   } else if (SgFunctionDeclaration *decl = isSgFunctionDeclaration(node)) {
     if (decl->get_source_declarator_uses_wrapped_function_type()) {
       decl->validate_source_declarator_form();
@@ -2027,8 +2033,8 @@ rawNodeProperties(SgNode *node,
         "omp_declare_variant_region_ordinal",
         ompDeclareVariantRegionOrdinalForJson(decl)));
     fields.push_back(
-        rawBoolField("source_name_parenthesized_for_macro",
-                     decl->get_source_name_parenthesized_for_macro()));
+        rawBoolField("source_declarator_id_parenthesized",
+                     decl->get_source_declarator_id_parenthesized()));
     fields.push_back(
         rawBoolField("source_explicit_specifier_written",
                      decl->get_source_explicit_specifier_written()));
