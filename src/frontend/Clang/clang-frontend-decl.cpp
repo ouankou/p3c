@@ -595,6 +595,18 @@ static ClangDeclAttrSnapshot clangDeclAttrs(const clang::Decl *decl) {
   return result;
 }
 
+// A class-virt-specifier belongs to a class-head, so a class's defining
+// declaration is the one that writes `final`.  Its other declarations write
+// none, even where Clang hands them the attribute as an inherited copy.
+static void publishClassVirtSpecifier(const clang::RecordDecl *definition,
+                                      SgClassDeclaration *defining_decl) {
+  ROSE_ASSERT(definition != nullptr &&
+              definition->isThisDeclarationADefinition());
+  ROSE_ASSERT(defining_decl != nullptr);
+  if (definition->hasAttr<clang::FinalAttr>())
+    defining_decl->get_declarationModifier().setFinal();
+}
+
 static clang::SourceRange clangVarDeclSourceRange(const clang::VarDecl *decl) {
   if (decl == nullptr) {
     fprintf(stderr,
@@ -37928,6 +37940,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
         builder_nondefining_decl,
         &builder_nondefining_decl->get_templateParameters(), &defining_params,
         &empty_args, &template_name);
+    publishClassVirtSpecifier(templated_decl, template_decl);
     register_template_parameter_mappings(
         decl_template_params, template_decl->get_templateParameters());
     first_nondefining_decl = isSgTemplateClassDeclaration(
@@ -42995,6 +43008,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   if (isDefined) {
     sg_def_class_decl =
         new SgClassDeclaration(name, type_of_class, type, nullptr);
+    publishClassVirtSpecifier(record_decl, sg_def_class_decl);
     if (explicit_member_specialization)
       sg_def_class_decl->set_specialization(
           SgDeclarationStatement::e_specialization);
@@ -45859,6 +45873,7 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
       definingDecl->set_forward(false);
       definingDecl->set_templateName(name);
       publish_exact_specialization_kind(definingDecl);
+      publishClassVirtSpecifier(definition_decl, definingDecl);
 
       definingDecl->set_scope(scope);
       definingDecl->set_parent(nullptr);
@@ -47531,6 +47546,7 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
         &defining_template_params, &specialization_args_for_def,
         &specialization_display_name);
     ROSE_ASSERT(definingDecl != nullptr);
+    publishClassVirtSpecifier(class_tpl_part_spec_decl, definingDecl);
 
     definingDecl->set_unparse_template_ast(
         nonDefiningDecl->get_unparse_template_ast());
