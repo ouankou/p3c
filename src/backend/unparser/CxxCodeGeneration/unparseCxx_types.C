@@ -1788,14 +1788,7 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
         bool useElaboratedType = generateElaboratedType(decl, info);
         if (useElaboratedType == true) {
           emitted_elaborated_keyword = true;
-          SgClassDeclaration::class_types elaborated_type_kind =
-              decl->get_class_type();
-          if (isSgTemplateInstantiationDecl(decl) != nullptr &&
-              elaborated_type_kind != SgClassDeclaration::e_union) {
-            elaborated_type_kind = SgClassDeclaration::e_class;
-          }
-
-          switch (elaborated_type_kind) {
+          switch (decl->get_class_type()) {
           case SgClassDeclaration::e_class: {
             curprint("class ");
             break;
