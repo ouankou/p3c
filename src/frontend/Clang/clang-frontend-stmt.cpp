@@ -726,7 +726,8 @@ adopt_typed_owner_tag_definition_core(SgNode *owner,
     ROSE_ABORT();
   }
 
-  SgNamedType *named_type = isSgNamedType(type->findBaseType());
+  SgNamedType *named_type =
+      isSgNamedType(SageInterface::findDeclaratorBaseType(type));
   SgDeclarationStatement *type_decl =
       named_type != nullptr ? named_type->get_declaration() : nullptr;
   const bool exact_class_definition =
@@ -5322,7 +5323,8 @@ bool ClangToSageTranslator::VisitForStmt(clang::ForStmt *for_stmt,
                         << std::endl;
               ROSE_ABORT();
             }
-            SgType *base_type = variable_name->get_type()->findBaseType();
+            SgType *base_type = SageInterface::findDeclaratorBaseType(
+                variable_name->get_type());
             if (base_type == nullptr) {
               std::cerr << "REX_FRONTEND_INVARIANT[for-init-inline-tag]: "
                            "variable-declarator type has no base type"

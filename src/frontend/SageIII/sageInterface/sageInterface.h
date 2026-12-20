@@ -1075,6 +1075,11 @@ ROSE_DLL_API SgType *
 requireNamedTypeInParentScopes(const std::string &type_name,
                                SgScopeStatement *scope);
 
+//! The type that a declarator's declaration specifiers write: findBaseType()
+//! that also follows a function layer to its return type, as for `S` in
+//! `struct S { int x; } (*fp)(void);`.
+ROSE_DLL_API SgType *findDeclaratorBaseType(SgType *declaratorType);
+
 //! Returns true when a declarator type names the supplied exact source-owned
 //! class or enum declaration. Externally named tag types are shared across a
 //! project, so the type's canonical declaration family may belong to another

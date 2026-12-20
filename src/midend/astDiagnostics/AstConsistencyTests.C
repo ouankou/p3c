@@ -159,7 +159,8 @@ void validateExpressionTypeDefinitionOwner(
     ROSE_ABORT();
   }
 
-  SgNamedType *namedType = isSgNamedType(operandType->findBaseType());
+  SgNamedType *namedType =
+      isSgNamedType(SageInterface::findDeclaratorBaseType(operandType));
   SgDeclarationStatement *typeDeclaration =
       namedType != nullptr ? namedType->get_declaration() : nullptr;
   bool exactDefinition = false;
@@ -285,8 +286,7 @@ void validateVariableBaseTypeDefinitionOwner(
     SgType *declaredType =
         initializedName != nullptr ? initializedName->get_type() : nullptr;
     SgNamedType *namedBaseType =
-        declaredType != nullptr ? isSgNamedType(declaredType->findBaseType())
-                                : nullptr;
+        isSgNamedType(SageInterface::findDeclaratorBaseType(declaredType));
     SgDeclarationStatement *typeDeclaration =
         namedBaseType != nullptr ? namedBaseType->get_declaration() : nullptr;
     if (!SageInterface::isExactTagTypeIdentity(declaredType, ownedTag)) {

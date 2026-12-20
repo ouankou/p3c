@@ -2660,7 +2660,7 @@ SgDeclarationStatement *exact_declarator_tag_source_surface_for_identity(
        !definingEnum->isForward());
   auto typeReferencesIdentity = [&](SgType *type) {
     SgNamedType *namedType =
-        type != nullptr ? isSgNamedType(type->findBaseType()) : nullptr;
+        isSgNamedType(SageInterface::findDeclaratorBaseType(type));
     SgDeclarationStatement *namedDeclaration =
         namedType != nullptr ? namedType->get_declaration() : nullptr;
     SgDeclarationStatement *namedCanonical =
@@ -2821,7 +2821,7 @@ ExactDeclarationUseSite require_expression_owned_type_definition_use_site(
   ASSERT_not_null(ownerKind);
 
   SgNamedType *namedType =
-      type != nullptr ? isSgNamedType(type->findBaseType()) : nullptr;
+      isSgNamedType(SageInterface::findDeclaratorBaseType(type));
   SgDeclarationStatement *typeDeclaration =
       namedType != nullptr ? namedType->get_declaration() : nullptr;
   auto canonicalDeclaration = [](SgDeclarationStatement *candidate) {
@@ -3360,9 +3360,8 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
         classDeclaration != nullptr || enumDeclaration != nullptr;
     const bool exactWrittenType = type_graph_references_exact_declaration(
         owner->get_base_type(), declaration);
-    SgType *writtenBaseType = owner->get_base_type() != nullptr
-                                  ? owner->get_base_type()->findBaseType()
-                                  : nullptr;
+    SgType *writtenBaseType =
+        SageInterface::findDeclaratorBaseType(owner->get_base_type());
     SgNamedType *writtenNamedType = isSgNamedType(writtenBaseType);
     SgDeclarationStatement *typeDeclaration =
         writtenNamedType != nullptr ? writtenNamedType->get_declaration()

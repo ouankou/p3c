@@ -52,6 +52,7 @@ set(C_TESTCODES
   rex_frontend_declaration_group_shared_specifier.c
   rex_frontend_designated_initializer_chain.c
   rex_frontend_expression_tag_ownership.c
+  rex_frontend_function_layer_declarator_tag_owner.c
   rex_frontend_if_asm_source_provenance.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c

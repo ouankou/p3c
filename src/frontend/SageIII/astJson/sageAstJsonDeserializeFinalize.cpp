@@ -5249,9 +5249,7 @@ static void validateVariableInlineTypeOwnership(const AstFileRecord &ast,
           nodeByIdAs<SgInitializedName>(nodes, edge.target);
       SgType *restored_type = declarator->get_type();
       SgNamedType *named_type =
-          restored_type != nullptr
-              ? isSgNamedType(restored_type->findBaseType())
-              : nullptr;
+          isSgNamedType(SageInterface::findDeclaratorBaseType(restored_type));
       SgDeclarationStatement *type_declaration =
           named_type != nullptr ? named_type->get_declaration() : nullptr;
       SgDeclarationStatement *type_identity = nullptr;

@@ -3167,14 +3167,14 @@ void materializeExactCopiedNamedTypes(SgCopyHelp &help) {
                                                 copiedTag)) {
         continue;
       }
-      SgNamedType *sourceBase =
-          isSgNamedType(sourceName->get_type() != NULL
-                            ? sourceName->get_type()->findBaseType()
-                            : NULL);
-      SgNamedType *copiedBase =
-          isSgNamedType(copiedName->get_type() != NULL
-                            ? copiedName->get_type()->findBaseType()
-                            : NULL);
+      SgNamedType *sourceBase = isSgNamedType(
+          sourceName->get_type() != NULL
+              ? SageInterface::findDeclaratorBaseType(sourceName->get_type())
+              : NULL);
+      SgNamedType *copiedBase = isSgNamedType(
+          copiedName->get_type() != NULL
+              ? SageInterface::findDeclaratorBaseType(copiedName->get_type())
+              : NULL);
       fprintf(
           stderr,
           "REX_COPY_INVARIANT[copied-variable-owned-tag-type]: "

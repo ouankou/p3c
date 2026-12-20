@@ -187,6 +187,7 @@ endforeach()
 set(C_TESTCODE_DIR ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/C_tests)
 foreach(file_to_test rex_frontend_declaration_group_function_redeclaration.c
                      rex_frontend_declaration_group_shared_specifier.c
+                     rex_frontend_function_layer_declarator_tag_owner.c
                      rex_frontend_inherited_prototype_declaration.c
                      rex_frontend_parenthesized_declarator_tag_owner.c
                      rex_frontend_prototype_anonymous_tag.c)

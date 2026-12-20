@@ -39,7 +39,8 @@ static bool setup_decl_item_type_unparse_infos(Unparser *unparser,
   ASSERT_not_null(decl_type);
   bool need_unparse = false;
   SgDeclarationStatement *declStmt = nullptr;
-  SgNamedType *namedType = isSgNamedType(decl_type->findBaseType());
+  SgNamedType *namedType =
+      isSgNamedType(SageInterface::findDeclaratorBaseType(decl_type));
   if (namedType != nullptr) {
     declStmt = namedType->get_declaration();
     ASSERT_not_null(declStmt);

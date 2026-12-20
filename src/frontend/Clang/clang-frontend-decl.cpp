@@ -345,60 +345,6 @@ publishDeclarationFamilyAccessFromExactSource(SgDeclarationStatement *source,
   requireExactDeclarationAccess(candidate, producer);
 }
 
-static SgType *stripSageDeclaratorBaseType(SgType *type) {
-  ROSE_ASSERT(type != nullptr);
-
-  std::unordered_set<SgType *> seen;
-  SgType *current = type;
-  while (current != nullptr) {
-    if (!seen.insert(current).second) {
-      std::cerr << "Runtime error: cyclic Sage type chain while resolving "
-                   "declarator base type at "
-                << current << " (" << current->class_name() << ")" << std::endl;
-      ROSE_ABORT();
-    }
-
-    if (SgModifierType *modifier_type = isSgModifierType(current)) {
-      current = modifier_type->get_base_type();
-      continue;
-    }
-    if (SgReferenceType *reference_type = isSgReferenceType(current)) {
-      current = reference_type->get_base_type();
-      continue;
-    }
-    if (SgRvalueReferenceType *reference_type =
-            isSgRvalueReferenceType(current)) {
-      current = reference_type->get_base_type();
-      continue;
-    }
-    if (SgPointerType *pointer_type = isSgPointerType(current)) {
-      if (isSgPointerMemberType(current) == nullptr) {
-        current = pointer_type->get_base_type();
-        continue;
-      }
-    }
-    if (SgPointerMemberType *pointer_type = isSgPointerMemberType(current)) {
-      current = pointer_type->get_base_type();
-      continue;
-    }
-    if (SgArrayType *array_type = isSgArrayType(current)) {
-      current = array_type->get_base_type();
-      continue;
-    }
-    if (SgTypedefType *typedef_type = isSgTypedefType(current)) {
-      current = typedef_type->get_base_type();
-      continue;
-    }
-
-    return current;
-  }
-
-  std::cerr << "Runtime error: null Sage type reached while resolving "
-               "declarator base type"
-            << std::endl;
-  ROSE_ABORT();
-}
-
 void roseClangPhaseTrace(const char *phase) {
   if (getenv("ROSE_PHASE_TRACE") != nullptr) {
     fprintf(stderr, "ROSE_PHASE %s\n", phase);
@@ -1446,8 +1392,16 @@ clang::TypeLoc peelDirectInlineTagTypeLoc(clang::TypeLoc type_loc) {
   return clang::TypeLoc();
 }
 
+// The tag that a declarator's declaration specifiers define, also through a
+// function layer: in `struct S { int x; } (*fp)(void)` they write the return
+// type, and the declarator owns the definition.  A tag they only introduce
+// there belongs to the declarator's source scope instead.
 static clang::TagDecl *definingTagFromDirectTypeLoc(clang::TypeLoc type_loc) {
   clang::TypeLoc direct_loc = peelDirectInlineTagTypeLoc(type_loc);
+  while (clang::FunctionTypeLoc function_loc =
+             direct_loc.getAs<clang::FunctionTypeLoc>()) {
+    direct_loc = peelDirectInlineTagTypeLoc(function_loc.getReturnLoc());
+  }
   if (direct_loc.isNull())
     return nullptr;
   auto tag_loc = direct_loc.getAs<clang::TagTypeLoc>();
@@ -1525,6 +1479,9 @@ bool typeLocSpellsSourceDeclaratorBaseElaboratedKeyword(
 
 clang::TagDecl *typeLocSpellsDirectTagDecl(clang::TypeLoc type_loc) {
   clang::TypeLoc peeled_loc = peelDirectInlineTagTypeLoc(type_loc);
+  if (peeled_loc.getAs<clang::FunctionTypeLoc>()) {
+    return definingTagFromDirectTypeLoc(peeled_loc);
+  }
   if (peeled_loc.isNull() || peeled_loc.getAs<clang::TypedefTypeLoc>() ||
       peeled_loc.getAs<clang::UsingTypeLoc>() ||
       peeled_loc.getAs<clang::UnresolvedUsingTypeLoc>()) {
@@ -3878,13 +3835,18 @@ stripQualifiedPointerArrayType(clang::QualType qual_type,
     *owned_tag_decl = nullptr;
   }
 
+  // Past a function layer the walk only finds the base type: a tag that the
+  // declaration specifiers write as the return type, as in
+  // `struct S (*fp)(void)`, is not the declarator's direct tag.
+  bool through_function_layer = false;
   const clang::Type *type = qual_type.getTypePtrOrNull();
   while (type != nullptr) {
     if (typeHasElaboratedSpelling(type)) {
-      if (had_elaboration != nullptr) {
+      if (had_elaboration != nullptr && !through_function_layer) {
         *had_elaboration = true;
       }
-      if (owned_tag_decl != nullptr && *owned_tag_decl == nullptr) {
+      if (owned_tag_decl != nullptr && *owned_tag_decl == nullptr &&
+          !through_function_layer) {
         *owned_tag_decl = typeTagDeclForElaboration(type);
       }
       qual_type = qual_type.getCanonicalType();
@@ -3910,6 +3872,13 @@ stripQualifiedPointerArrayType(clang::QualType qual_type,
 
     } else if (const auto *array = llvm::dyn_cast<clang::ArrayType>(type)) {
       qual_type = array->getElementType();
+
+    } else if (const auto *function =
+                   llvm::dyn_cast<clang::FunctionType>(type)) {
+      // `struct S { int x; } (*fp)(void)`: the declaration specifiers write
+      // the return type of the declarator's function layer.
+      qual_type = function->getReturnType();
+      through_function_layer = true;
 
     } else {
       break;
@@ -14981,7 +14950,8 @@ static void attach_exact_base_type_defining_declaration(
     ROSE_ABORT();
   }
 
-  SgType *actual_base_type = stripSageDeclaratorBaseType(declarator_base_type);
+  SgType *actual_base_type =
+      SageInterface::findDeclaratorBaseType(declarator_base_type);
   SgNamedType *named_type = isSgNamedType(actual_base_type);
   SgDeclarationStatement *type_declaration =
       named_type != nullptr ? named_type->get_declaration() : nullptr;
@@ -15054,7 +15024,7 @@ static void attach_exact_base_type_defining_declaration(
   for (SgInitializedName *initialized_name : variable->get_variables()) {
     if (initialized_name == nullptr ||
         initialized_name->get_type() == nullptr ||
-        stripSageDeclaratorBaseType(initialized_name->get_type()) !=
+        SageInterface::findDeclaratorBaseType(initialized_name->get_type()) !=
             actual_base_type) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[embedded-base-owner]: context=%s "
@@ -15140,7 +15110,8 @@ static void attach_exact_base_type_nondefining_declaration(
   require_exact_unpublished_source_provenance(
       declaration, "attach-base-type-nondefining-declaration:detached-source");
 
-  SgType *actual_base_type = stripSageDeclaratorBaseType(declarator_base_type);
+  SgType *actual_base_type =
+      SageInterface::findDeclaratorBaseType(declarator_base_type);
   SgNamedType *named_type = isSgNamedType(actual_base_type);
   SgDeclarationStatement *type_declaration =
       named_type != nullptr ? named_type->get_declaration() : nullptr;
@@ -49647,7 +49618,7 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
         buildTypeFromQualifiedType(exact_embedded_underlying_type);
     SgType *exact_embedded_base =
         exact_embedded_type != nullptr
-            ? stripSageDeclaratorBaseType(exact_embedded_type)
+            ? SageInterface::findDeclaratorBaseType(exact_embedded_type)
             : nullptr;
     SgType *definition_type = nullptr;
     if (SgClassDeclaration *class_definition =
@@ -49708,7 +49679,7 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
           lookupSgDeclarationForClangDecl(owned_definition,
                                           /*allow_on_demand=*/false));
       SgNamedType *translated_base =
-          isSgNamedType(stripSageDeclaratorBaseType(type));
+          isSgNamedType(SageInterface::findDeclaratorBaseType(type));
       SgDeclarationStatement *type_declaration =
           translated_base != nullptr ? translated_base->get_declaration()
                                      : nullptr;
@@ -49948,7 +49919,7 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
         typedef_base = sg_typedef_decl->get_type();
       }
       SgType *canonical_base =
-          typedef_base != nullptr ? typedef_base->findBaseType() : nullptr;
+          SageInterface::findDeclaratorBaseType(typedef_base);
       SgScopeStatement *owned_semantic_scope =
           owned_surface != nullptr ? owned_surface->get_scope() : nullptr;
       SgDeclarationStatement *owned_canonical =
@@ -54839,7 +54810,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
   publishExactEffectiveDeclarationAccess(field_decl, var_decl,
                                          "VisitFieldDecl");
 
-  type = stripSageDeclaratorBaseType(type);
+  type = SageInterface::findDeclaratorBaseType(type);
 
   auto require_embedded_tag_semantic_scope =
       [&](SgDeclarationStatement *defining_decl, clang::TagDecl *tag_decl,
@@ -79483,7 +79454,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     }
   }
 
-  type = stripSageDeclaratorBaseType(type);
+  type = SageInterface::findDeclaratorBaseType(type);
 
   if (isSgClassType(type) && isembedded) {
     SgClassDeclaration *class_definition =
