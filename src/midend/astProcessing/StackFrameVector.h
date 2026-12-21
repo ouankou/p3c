@@ -85,10 +85,9 @@ public:
   size_type debugSize() const;
 
   // Clear the stack; deliberately not named clear. This should only be
-  // called by the traversal code at the beginning of a traversal, and in
-  // fact it is only needed to support tutorial/traversalShortCircuit.C
-  // which calls a traversal, exits from it by throwing an exception,
-  // leaving junk on the stack, then uses that traversal object again.
+  // called by the traversal code at the beginning of a traversal.  It is
+  // needed when a traversal exits by throwing an exception, leaving junk on
+  // the stack, and the same traversal object is then used again.
   void resetStack();
 
   // Pops the top element off the stack, returns it, and adjusts the

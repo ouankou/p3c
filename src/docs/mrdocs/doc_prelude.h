@@ -35,8 +35,6 @@
 
 #include "docs/mrdocs/sage/sage_groups.h"
 
-#include "docs/mrdocs/rose/ast_construction.h"
-
 #include "docs/mrdocs/rose/default_constructor_destructor.h"
 
 #include "docs/mrdocs/rose/developers.h"

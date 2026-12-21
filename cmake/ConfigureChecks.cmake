@@ -2,7 +2,7 @@ include(CheckIncludeFile)
 include(CheckFunctionExists)
 include(CheckTypeSize)
 
-# These checks have active AST, path-resolution, tutorial, and test consumers.
+# These checks have active AST, path-resolution, and test consumers.
 check_include_file(pthread.h HAVE_PTHREAD_H)
 check_include_file(sys/time.h HAVE_SYS_TIME_H)
 function(rex_check_dladdr)

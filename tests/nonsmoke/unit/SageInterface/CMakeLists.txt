@@ -212,37 +212,6 @@ if(ENABLE-C)
     PROPERTIES LABELS "rex;backend;sanitizer")
 endif()
 
-if(ENABLE-TUTORIAL-DIRECTORY)
-  add_test(NAME rex_tutorial_change_function
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_tutorial_change_function.py
-      $<TARGET_FILE:changeFunctionTutorial> ${_rex_backend_runtime_flags})
-  set_tests_properties(rex_tutorial_change_function
-    PROPERTIES LABELS "rex;AST;tutorial;runtime;sanitizer")
-  add_test(NAME rex_tutorial_inline_runtime
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_tutorial_inline_runtime.py
-      $<TARGET_FILE:inlineTransformationsTutorial> ${CMAKE_CXX_COMPILER})
-  set_tests_properties(rex_tutorial_inline_runtime
-    PROPERTIES LABELS "rex;AST;tutorial;runtime")
-  add_test(NAME rex_tutorial_access_runtime
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_tutorial_access_runtime.py
-      $<TARGET_FILE:interveneAtVariablesTutorial>
-      ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
-  set_tests_properties(rex_tutorial_access_runtime
-    PROPERTIES LABELS "rex;AST;tutorial;runtime")
-  add_test(NAME rex_tutorial_function_construction
-    COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_tutorial_function_construction.py
-      ${CMAKE_CXX_COMPILER}
-      $<TARGET_FILE:addFunctionDeclarationTutorial>
-      $<TARGET_FILE:addFunctionDeclaration2Tutorial>
-      $<TARGET_FILE:addFunctionDeclaration3Tutorial>)
-  set_tests_properties(rex_tutorial_function_construction
-    PROPERTIES LABELS "rex;AST;tutorial;runtime")
-endif()
-
 add_executable(rex_type_interning_lifetime rex_type_interning_lifetime.cpp)
 target_link_libraries(rex_type_interning_lifetime ROSE_DLL)
 add_test(NAME rex_type_interning_lifetime
