@@ -8,6 +8,7 @@ set(CXX_TESTCODES
   rex_frontend_unneeded_exception_specification.cpp
   rex_frontend_renamed_template_parameter_member.cpp
   rex_frontend_parenthesized_typedef_function_declarator.cpp
+  rex_frontend_default_argument_later_member.cpp
   rex_unparser_frontier_child_identity.cpp
   rex_frontend_static_assert_typed_message.cpp
   rex_frontend_scalar_value_init.cpp

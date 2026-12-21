@@ -541,21 +541,10 @@ void seed_source_qualification(SgNode *node,
   }
 }
 
-bool isInDefaultInitializerUse(const SgNode *node) {
-  for (const SgNode *owner = node; isSgExpression(owner);
-       owner = owner->get_parent()) {
-    if (isSgCxxDefaultInitExp(owner))
-      return true;
-  }
-  return false;
-}
-
 bool getExplicitQualifierTokens(const SgNode *node, SgStringList &tokens,
                                 bool &explicit_global) {
   tokens.clear();
   explicit_global = false;
-  if (isInDefaultInitializerUse(node))
-    return false;
 
   if (const SgTemplateMemberFunctionRefExp *tmpl_member =
           isSgTemplateMemberFunctionRefExp(node)) {
@@ -974,8 +963,6 @@ bool applyExplicitQualifier(const SgNode *node, std::string &qualifier,
 }
 
 bool getExplicitQualifierLength(const SgNode *node, int &length) {
-  if (isInDefaultInitializerUse(node))
-    return false;
   int explicit_length = -1;
   bool explicit_global = false;
   SgStringList explicit_tokens;
@@ -14456,7 +14443,13 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgFunctionDeclaration *functionDeclaration =
         functionRefExp->getAssociatedFunctionDeclaration();
     ASSERT_not_null(functionDeclaration);
-    {
+    int writtenQualifierLength = -1;
+    if (getExplicitQualifierLength(functionRefExp, writtenQualifierLength)) {
+      // The frontend recorded the qualifier the source writes, and it is
+      // printed as written: there is nothing to compute or to prove visible.
+      setNameQualification(functionRefExp, functionDeclaration,
+                           writtenQualifierLength);
+    } else {
       SgStatement *currentStatement =
           SageInterface::getEnclosingStatement(functionRefExp);
       if (currentStatement == NULL) {

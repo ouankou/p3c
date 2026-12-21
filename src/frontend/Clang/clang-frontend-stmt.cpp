@@ -12954,6 +12954,27 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
     if (expr == nullptr || decl_ref_expr == nullptr) {
       return;
     }
+    // A function named without a qualifier is written without one, whether
+    // it is a free function or a static member, and wherever the expression
+    // that names it is used: `void h(int = g());` in a class may name a
+    // member `g` the class declares later, and a call that relies on that
+    // default argument uses the same expression.
+    if (!decl_ref_qualifier) {
+      if (clang::FunctionDecl *clang_func =
+              llvm::dyn_cast<clang::FunctionDecl>(decl_ref_decl)) {
+        if (is_adl_only_friend_function(clang_func)) {
+          expr->set_name_qualification_length(0);
+          expr->set_global_qualification_required(false);
+        }
+        if (SgFunctionRefExp *function_ref = isSgFunctionRefExp(expr)) {
+          setExplicitQualifierOnRef(function_ref, SourceQualification{});
+        } else if (SgTemplateFunctionRefExp *template_ref =
+                       isSgTemplateFunctionRefExp(expr)) {
+          setExplicitQualifierOnRef(template_ref, SourceQualification{});
+        }
+      }
+      return;
+    }
     if (semantic_expression) {
       // A semantic expression retains declaration identity through its exact
       // symbol edge.  Preserve a qualifier only when its outermost source
@@ -12963,7 +12984,7 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
       // has no delimiter and therefore has no qualifier source surface.  An
       // instantiated reference originating in `std::forward_as_tuple`, by
       // contrast, retains the exact `std` token followed by `::`.
-      if (!decl_ref_qualifier || decl_ref_qualifier_loc_ptr == nullptr) {
+      if (decl_ref_qualifier_loc_ptr == nullptr) {
         return;
       }
       clang::SourceManager &source_manager =
@@ -13015,31 +13036,6 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
       if (!owns_delimiter) {
         return;
       }
-    }
-    auto set_explicit_unqualified_free_function = [](SgExpression *expr) {
-      if (SgFunctionRefExp *function_ref = isSgFunctionRefExp(expr)) {
-        function_ref->set_explicit_name_qualification_length(0);
-        function_ref->set_explicit_global_qualification(false);
-        function_ref->set_explicit_name_qualification_tokens(SgStringList());
-      } else if (SgTemplateFunctionRefExp *template_ref =
-                     isSgTemplateFunctionRefExp(expr)) {
-        template_ref->set_explicit_name_qualification_length(0);
-        template_ref->set_explicit_global_qualification(false);
-        template_ref->set_explicit_name_qualification_tokens(SgStringList());
-      }
-    };
-    if (!decl_ref_qualifier) {
-      if (clang::FunctionDecl *clang_func =
-              llvm::dyn_cast<clang::FunctionDecl>(decl_ref_decl)) {
-        if (is_adl_only_friend_function(clang_func)) {
-          expr->set_name_qualification_length(0);
-          expr->set_global_qualification_required(false);
-        }
-        if (!llvm::isa<clang::CXXMethodDecl>(clang_func)) {
-          set_explicit_unqualified_free_function(expr);
-        }
-      }
-      return;
     }
     if (decl_ref_qualifier_loc_ptr == nullptr) {
       fprintf(stderr,
