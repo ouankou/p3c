@@ -3,6 +3,7 @@ set(CXX_TESTCODES
   rex_frontend_declarator_id_parentheses.cpp
   rex_frontend_block_scope_function_in_template.C
   rex_frontend_block_scope_function_redeclaration.cpp
+  rex_frontend_switch_init_function_declaration.cpp
   rex_frontend_friend_member_constructor.cpp
   rex_frontend_friend_specialization_member_qualifier.cpp
   rex_frontend_specialization_named_before_written.cpp
