@@ -111,34 +111,44 @@ isUnresolvedTemplateInstantiationCallable(SgFunctionDeclaration *fdecl) {
          callGraphTypeContainsDependentTemplateType(fdecl->get_type());
 }
 
-static bool isNestedInUninstantiatedTemplateClassContext(SgNode *node) {
-  for (SgNode *cursor = node; cursor != NULL; cursor = cursor->get_parent()) {
+enum class CallGraphTemplateClassContext { none, pattern, instantiation };
+
+// The innermost class template or class template instantiation a node
+// belongs to.  A member class can be defined outside its class template, as
+// `template <class T> class A<T>::B { ... };` is, so the walk follows semantic
+// scopes, not structural parents.
+static CallGraphTemplateClassContext
+enclosingTemplateClassContext(SgNode *node) {
+  for (SgNode *cursor = node; cursor != NULL;) {
     if (isSgTemplateInstantiationDefn(cursor) != NULL ||
         isSgTemplateInstantiationDecl(cursor) != NULL) {
-      return false;
+      return CallGraphTemplateClassContext::instantiation;
     }
     if (isSgTemplateClassDefinition(cursor) != NULL ||
         isSgTemplateClassDeclaration(cursor) != NULL) {
-      return true;
+      return CallGraphTemplateClassContext::pattern;
+    }
+    if (SgClassDefinition *definition = isSgClassDefinition(cursor)) {
+      cursor = definition->get_declaration();
+    } else if (SgDeclarationStatement *declaration =
+                   isSgDeclarationStatement(cursor)) {
+      cursor = declaration->get_scope();
+    } else {
+      cursor = cursor->get_parent();
     }
   }
 
-  return false;
+  return CallGraphTemplateClassContext::none;
+}
+
+static bool isNestedInUninstantiatedTemplateClassContext(SgNode *node) {
+  return enclosingTemplateClassContext(node) ==
+         CallGraphTemplateClassContext::pattern;
 }
 
 static bool isNestedInTemplateInstantiationContext(SgNode *node) {
-  for (SgNode *cursor = node; cursor != NULL; cursor = cursor->get_parent()) {
-    if (isSgTemplateInstantiationDefn(cursor) != NULL ||
-        isSgTemplateInstantiationDecl(cursor) != NULL) {
-      return true;
-    }
-    if (isSgTemplateClassDefinition(cursor) != NULL ||
-        isSgTemplateClassDeclaration(cursor) != NULL) {
-      return false;
-    }
-  }
-
-  return false;
+  return enclosingTemplateClassContext(node) ==
+         CallGraphTemplateClassContext::instantiation;
 }
 
 static bool
