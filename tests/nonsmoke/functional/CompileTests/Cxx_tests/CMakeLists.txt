@@ -9139,3 +9139,32 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_unparser_class_final_spelling
   rex_unparser_class_final_spelling.cpp)
+
+# A `#line` directive and a line marker are written where the source writes
+# them; the marker's system-header flag is what lets the output compile.
+set(_rex_line_directive_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_frontend_line_directive_spelling.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_frontend_line_directive_spelling
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    [=[output="$1"; compiler="$2"; shift 2
+"$@" || exit
+count() { grep -cxF -- "$1" "$output"; }
+test "$(count '#line 40 "rex_line_directive_renamed.cpp"')" -eq 1 &&
+  test "$(count '# 7 "/usr/include/rex_line_marker_header.h" 3')" -eq 1 &&
+  "$compiler" -fsyntax-only "$output"]=]
+    dummy
+    "${_rex_line_directive_output}"
+    "${CMAKE_CXX_COMPILER}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep
+    -rose:output "${_rex_line_directive_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_line_directive_spelling.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_line_directive_spelling
+  PROPERTIES LABELS "Cxx_tests;rex;CFE")
+rex_lock_test_for_input(
+  Cxx_tests_rex_frontend_line_directive_spelling
+  rex_frontend_line_directive_spelling.cpp)
