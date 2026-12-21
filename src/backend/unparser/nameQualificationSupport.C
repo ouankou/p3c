@@ -729,6 +729,12 @@ bool function_source_has_exact_scope_contract(SgFunctionDeclaration *function,
     return false;
   }
 
+  // In C++ a declaration with a different type declares a different
+  // overload.  C has no overloading: a function is its name in its scope, and
+  // its declarations need only have compatible types, as `int g(), g(int);`
+  // declares one function twice.
+  const bool typeIdentifiesFunction =
+      !is_c_source_file(SageInterface::getEnclosingSourceFile(function));
   SgFunctionDeclaration *canonical =
       isSgFunctionDeclaration(function->get_firstNondefiningDeclaration());
   if (canonical == nullptr ||
@@ -737,7 +743,8 @@ bool function_source_has_exact_scope_contract(SgFunctionDeclaration *function,
       !scopes_are_equivalent_for_name_qualification(canonical->get_scope(),
                                                     semanticScope) ||
       canonical->get_name() != function->get_name() ||
-      canonical->get_type() != function->get_type()) {
+      (typeIdentifiesFunction &&
+       canonical->get_type() != function->get_type())) {
     return false;
   }
 
@@ -751,7 +758,8 @@ bool function_source_has_exact_scope_contract(SgFunctionDeclaration *function,
   const bool exactCanonicalSymbol =
       canonicalSymbol != nullptr && symbolTable != nullptr &&
       canonicalSymbol->get_symbol_basis() == canonical &&
-      canonicalSymbol->get_type() == function->get_type() &&
+      (!typeIdentifiesFunction ||
+       canonicalSymbol->get_type() == function->get_type()) &&
       scopes_are_equivalent_for_name_qualification(canonicalSymbol->get_scope(),
                                                    semanticScope) &&
       symbol_table_is_owned_by_equivalent_scope(symbolTable, semanticScope) &&

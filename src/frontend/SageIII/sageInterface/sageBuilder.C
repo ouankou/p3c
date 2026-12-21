@@ -8537,21 +8537,25 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     requireFunctionDeclarationSpecialMemberKind(
         functionDeclaration, ownership.getSpecialMemberKind(),
         "buildNondefiningFunctionDeclaration_T:canonical");
-    // A C prototype can refine an earlier unprototyped declaration of the same
-    // function (C11 6.2.7p3), as a defining declaration can; that declaration
-    // carries its refined type.
+    // The declarations of a C function need only have compatible types (C11
+    // 6.2.7p3).  A prototype can refine an earlier unprototyped declaration,
+    // as a defining declaration can, and an unprototyped declaration can
+    // follow a prototype.  Each declaration carries the type it is written
+    // with.
     SgFunctionType *requested_type = ownership.getFunctionType();
-    const bool prototype_refinement =
+    const bool compatible_redeclaration =
         requested_type != nullptr &&
         requested_type != functionDeclaration->get_type() &&
         !isMemberFunction &&
-        SageInterface::isFunctionPrototypeRefinement(
-            functionDeclaration->get_type(), requested_type);
+        (SageInterface::isFunctionPrototypeRefinement(
+             functionDeclaration->get_type(), requested_type) ||
+         SageInterface::isFunctionPrototypeRefinement(
+             requested_type, functionDeclaration->get_type()));
     ROSE_ASSERT(requested_type == nullptr ||
                 requested_type == functionDeclaration->get_type() ||
-                prototype_refinement);
-    func_type =
-        prototype_refinement ? requested_type : functionDeclaration->get_type();
+                compatible_redeclaration);
+    func_type = compatible_redeclaration ? requested_type
+                                         : functionDeclaration->get_type();
     ROSE_ASSERT(func_type != NULL);
 
     const auto constexpr_specifier = functionConstexprSpecifierForConstruction(
