@@ -29946,12 +29946,19 @@ void SageInterface::deleteAST(
       }
 
       if (owned_source_syntax_nodes.count(node) != 0) {
+        // A destructor-owned child is released by this node's destructor, but
+        // one the traversal visits, as a parameter scope's auxiliary
+        // declaration scopes, owns its list entries only by traversal.
+        const AstSuccessorsSelectors::SuccessorsContainer traversed =
+            succContainer;
         succContainer.clear();
         for (const auto &edge : node->returnDataMemberPointers()) {
           SgNode *child = edge.first;
           if (child != nullptr && child != node->get_parent() &&
               child->get_parent() == node &&
-              (isSgExpression(child) != nullptr ||
+              (std::find(traversed.begin(), traversed.end(), child) !=
+                   traversed.end() ||
+               isSgExpression(child) != nullptr ||
                isSgInitializedName(child) != nullptr ||
                isSgType(child) != nullptr ||
                isSgFunctionParameterTypeList(child) != nullptr ||
