@@ -62058,6 +62058,34 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
+  // Clang does not encode the statement scope a block-scope function
+  // declaration is written in: its lexical DeclContext is the enclosing
+  // function, which names the SgFunctionDefinition.  The declaration is
+  // translated while that scope, a block or a statement's init-statement
+  // owner, is the active scope inside the definition, and that scope is its
+  // lexical owner.
+  if (function_decl->isLocalExternDecl() &&
+      !semantic_only_cross_context_function_redeclaration) {
+    const std::list<SgScopeStatement *> &scopes = SageBuilder::ScopeStack;
+    SgScopeStatement *active_scope = scopes.empty() ? nullptr : scopes.back();
+    if (active_scope == nullptr || active_scope == lexical_scope ||
+        std::find(scopes.begin(), scopes.end(), lexical_scope) ==
+            scopes.end()) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[local-function-lexical-owner]: "
+              "function=%s active=%p/%s is not a scope inside its lexical "
+              "function definition=%p/%s\n",
+              getDeclNameSafe(function_decl).c_str(),
+              static_cast<void *>(active_scope),
+              active_scope != nullptr ? active_scope->class_name().c_str()
+                                      : "<null>",
+              static_cast<void *>(lexical_scope),
+              lexical_scope->class_name().c_str());
+      ROSE_ABORT();
+    }
+    lexical_scope = active_scope;
+  }
+
   if (isFriendFreeFunction && decl_context_is_namespace_or_tu &&
       lexical_context_is_record && !lexical_friend_written_inside_class) {
     SgScopeStatement *namespace_lexical_scope =
@@ -64229,10 +64257,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   };
   refresh_member_function_builder_ownership();
   auto refresh_free_function_builder_ownership = [&]() {
+    // A block-scope function declaration redeclares the namespace function as
+    // any namespace-scope declaration does.
     const bool is_namespace_or_tu_free_function =
         !isMethodDecl && !isFriendFreeFunction &&
         specialization_kind_early == clang::TSK_Undeclared &&
-        decl_context_is_namespace_or_tu && lexical_context_is_namespace_or_tu;
+        decl_context_is_namespace_or_tu &&
+        (lexical_context_is_namespace_or_tu ||
+         function_decl->isLocalExternDecl());
     if (!is_namespace_or_tu_free_function) {
       return;
     }
