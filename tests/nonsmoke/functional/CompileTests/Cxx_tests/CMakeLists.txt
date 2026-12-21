@@ -24,6 +24,7 @@ set(CXX_TESTCODES
   rex_cfg_range_based_for_jumps.cpp
   rex_analysis_out_of_line_member_class_pattern.cpp
   rex_analysis_conditional_callee.cpp
+  rex_analysis_template_pattern_functions.cpp
   rex_unparser_deleted_free_function.cpp
   rex_frontend_extern_template_base_population.cpp
   rex_frontend_canonical_template_template_parameter.cpp

@@ -111,22 +111,26 @@ isUnresolvedTemplateInstantiationCallable(SgFunctionDeclaration *fdecl) {
          callGraphTypeContainsDependentTemplateType(fdecl->get_type());
 }
 
-enum class CallGraphTemplateClassContext { none, pattern, instantiation };
+enum class CallGraphTemplateContext { none, pattern, instantiation };
 
-// The innermost class template or class template instantiation a node
-// belongs to.  A member class can be defined outside its class template, as
-// `template <class T> class A<T>::B { ... };` is, so the walk follows semantic
-// scopes, not structural parents.
-static CallGraphTemplateClassContext
-enclosingTemplateClassContext(SgNode *node) {
+// The innermost template pattern or class template instantiation a node
+// belongs to.  A pattern is a class template or a function template: a
+// lambda's closure class or a local class written in a function template is
+// part of its pattern.  A member class can be defined outside its class
+// template, as `template <class T> class A<T>::B { ... };` is, so the walk
+// follows semantic scopes, not structural parents.
+static CallGraphTemplateContext enclosingTemplateContext(SgNode *node) {
   for (SgNode *cursor = node; cursor != NULL;) {
     if (isSgTemplateInstantiationDefn(cursor) != NULL ||
         isSgTemplateInstantiationDecl(cursor) != NULL) {
-      return CallGraphTemplateClassContext::instantiation;
+      return CallGraphTemplateContext::instantiation;
     }
     if (isSgTemplateClassDefinition(cursor) != NULL ||
-        isSgTemplateClassDeclaration(cursor) != NULL) {
-      return CallGraphTemplateClassContext::pattern;
+        isSgTemplateClassDeclaration(cursor) != NULL ||
+        isSgTemplateFunctionDefinition(cursor) != NULL ||
+        isUninstantiatedTemplateFunctionPattern(
+            isSgFunctionDeclaration(cursor))) {
+      return CallGraphTemplateContext::pattern;
     }
     if (SgClassDefinition *definition = isSgClassDefinition(cursor)) {
       cursor = definition->get_declaration();
@@ -138,21 +142,20 @@ enclosingTemplateClassContext(SgNode *node) {
     }
   }
 
-  return CallGraphTemplateClassContext::none;
+  return CallGraphTemplateContext::none;
 }
 
-static bool isNestedInUninstantiatedTemplateClassContext(SgNode *node) {
-  return enclosingTemplateClassContext(node) ==
-         CallGraphTemplateClassContext::pattern;
+static bool isNestedInUninstantiatedTemplateContext(SgNode *node) {
+  return enclosingTemplateContext(node) == CallGraphTemplateContext::pattern;
 }
 
 static bool isNestedInTemplateInstantiationContext(SgNode *node) {
-  return enclosingTemplateClassContext(node) ==
-         CallGraphTemplateClassContext::instantiation;
+  return enclosingTemplateContext(node) ==
+         CallGraphTemplateContext::instantiation;
 }
 
 static bool
-isUninstantiatedTemplateClassMemberPattern(SgFunctionDeclaration *fdecl) {
+isUninstantiatedTemplateMemberPattern(SgFunctionDeclaration *fdecl) {
   SgMemberFunctionDeclaration *member = isSgMemberFunctionDeclaration(fdecl);
   if (member == NULL) {
     return false;
@@ -160,12 +163,29 @@ isUninstantiatedTemplateClassMemberPattern(SgFunctionDeclaration *fdecl) {
 
   if (SgClassDeclaration *associatedClass =
           isSgClassDeclaration(member->get_associatedClassDeclaration())) {
-    if (isNestedInUninstantiatedTemplateClassContext(associatedClass)) {
+    if (isNestedInUninstantiatedTemplateContext(associatedClass)) {
       return true;
     }
   }
 
-  return isNestedInUninstantiatedTemplateClassContext(member);
+  return isNestedInUninstantiatedTemplateContext(member);
+}
+
+// A friend function whose type depends on template parameters is defined in
+// a class template: each specialization of the class declares and
+// instantiates its own function, and only those are callable.  The type
+// decides it wherever the frontend stores the definition; a header class
+// template's friend definition, for one, is stored in the enclosing
+// namespace.  A friend whose type does not depend on them declares the same
+// function in every specialization, and its written definition is that
+// function's.
+static bool
+isUninstantiatedTemplateClassFriendPattern(SgFunctionDeclaration *fdecl) {
+  SgFunctionDeclaration *definition =
+      isSgFunctionDeclaration(fdecl->get_definingDeclaration());
+  return definition != NULL &&
+         definition->get_declarationModifier().isFriend() &&
+         callGraphTypeContainsDependentTemplateType(definition->get_type());
 }
 
 static SgFunctionDeclaration *
@@ -176,7 +196,8 @@ canonicalCallableFunctionDecl(SgFunctionDeclaration *fdecl) {
 
   fdecl = canonicalFunctionDeclForCallGraph(fdecl);
   if (isUninstantiatedTemplateFunctionPattern(fdecl) ||
-      isUninstantiatedTemplateClassMemberPattern(fdecl) ||
+      isUninstantiatedTemplateMemberPattern(fdecl) ||
+      isUninstantiatedTemplateClassFriendPattern(fdecl) ||
       isUnresolvedTemplateInstantiationCallable(fdecl)) {
     return NULL;
   }
