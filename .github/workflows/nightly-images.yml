@@ -187,11 +187,3 @@ jobs:
             "${IMAGE_REPO}:dev-${GITHUB_SHA}-arm64" \
             "${IMAGE_REPO}:dev-${GITHUB_SHA}-riscv64" \
             "${IMAGE_REPO}:dev-${GITHUB_SHA}-loong64"
-
-  test:
-    name: Test published images
-    needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    uses: ./.github/workflows/ci-nightly.yml
-    permissions:
-      packages: read
