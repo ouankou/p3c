@@ -11773,6 +11773,11 @@ bool ClangToSageTranslator::VisitCXXNewExpr(clang::CXXNewExpr *cxx_new_expr,
   newExp->set_explicit_name_qualification_present(true);
   newExp->set_explicit_global_qualification(global_qualification);
   newExp->set_explicit_name_qualification_tokens(qualifier_tokens);
+  const SgNonrealDecl::source_elaboration_kind_enum source_elaboration_kind =
+      exactTypeLocSourceElaborationKind(allocated_type_loc);
+  newExp->set_source_type_elaboration_kind(source_elaboration_kind);
+  newExp->set_type_elaboration_required(
+      source_elaboration_kind != SgNonrealDecl::e_source_elaboration_none);
   applySourceRange(newExp, source_range);
   *node = newExp;
 

@@ -80,6 +80,10 @@ exactSourceTypeElaboration(const SgNode *constReferenceNode) {
     sourceKind = alignofOperation->get_source_type_elaboration_kind();
     payload = alignofOperation->get_type_elaboration_required();
     ownsSourceKind = true;
+  } else if (SgNewExp *newExpression = isSgNewExp(referenceNode)) {
+    sourceKind = newExpression->get_source_type_elaboration_kind();
+    payload = newExpression->get_type_elaboration_required();
+    ownsSourceKind = true;
   }
   if (!ownsSourceKind ||
       sourceKind == SgNonrealDecl::e_source_elaboration_unspecified) {

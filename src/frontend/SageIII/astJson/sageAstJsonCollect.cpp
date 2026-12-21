@@ -985,6 +985,9 @@ void addExpressionQualificationFields(std::vector<std::string> &fields,
         jsonString("explicit_name_qualification_tokens") + ": " +
         rawStringListJson(
             newExpression->get_explicit_name_qualification_tokens()));
+    fields.push_back(
+        rawIntegerField("source_type_elaboration_kind",
+                        newExpression->get_source_type_elaboration_kind()));
   } else if (SgVarRefExp *ref = isSgVarRefExp(expr)) {
     validateAnonymousDataMemberReferenceQualification(ref);
     addReferenceQualificationFields(fields, ref);
@@ -1025,9 +1028,20 @@ expressionQualificationFieldsFromJson(const std::string &kind,
     fields.explicit_length =
         properties.requiredIntInRange("explicit_name_qualification_length", -1,
                                       std::numeric_limits<int>::max());
-  if (new_expression)
+  if (new_expression) {
     fields.explicit_present =
         properties.requiredBool("explicit_name_qualification_present");
+    fields.source_elaboration_kind =
+        requiredEnum<SgNonrealDecl::source_elaboration_kind_enum>(
+            properties, "source_type_elaboration_kind", "SgNewExp",
+            {SgNonrealDecl::e_source_elaboration_unspecified,
+             SgNonrealDecl::e_source_elaboration_none,
+             SgNonrealDecl::e_source_elaboration_typename,
+             SgNonrealDecl::e_source_elaboration_class,
+             SgNonrealDecl::e_source_elaboration_struct,
+             SgNonrealDecl::e_source_elaboration_union,
+             SgNonrealDecl::e_source_elaboration_enum});
+  }
   if (reference || new_expression) {
     fields.explicit_global =
         properties.requiredBool("explicit_global_qualification");
@@ -1068,6 +1082,7 @@ void ExpressionQualificationFields::initialize(SgExpression *expr) const {
     newExpression->set_explicit_name_qualification_present(explicit_present);
     newExpression->set_explicit_global_qualification(explicit_global);
     newExpression->set_explicit_name_qualification_tokens(explicit_tokens);
+    newExpression->set_source_type_elaboration_kind(source_elaboration_kind);
   } else if (SgVarRefExp *ref = isSgVarRefExp(expr)) {
     restoreReferenceQualificationFields(ref, *this);
   } else if (SgFunctionRefExp *ref = isSgFunctionRefExp(expr)) {
