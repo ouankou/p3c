@@ -131,7 +131,6 @@ target_sources(ROSE_DLL PRIVATE
   docs/mrdocs/modules/program_transformation.h
   docs/mrdocs/modules/query_lib.h
   docs/mrdocs/modules/query_lib_details.h
-  docs/mrdocs/rose/ast_construction.h
   docs/mrdocs/rose/default_constructor_destructor.h
   docs/mrdocs/rose/developers.h
   docs/mrdocs/rose/heap_object_ownership.h

@@ -66,7 +66,6 @@ Default status for all entries is pending. Update individual lines as each direc
 ```text
 pending .claude
 pending .claude/commands
-pending .gemini
 pending .github
 pending .github/workflows
 pending LicenseInformation
@@ -406,9 +405,6 @@ pending tools
 pending tools/classMemberVariablesInLambdas
 pending tools/featureVector
 pending tools/globalVariablesInLambdas
-pending tutorial
-pending tutorial/outliner
-pending tutorial/spawn-frontend
 ```
 
 ## Local/generated directories (not tracked, skip)
@@ -497,11 +493,10 @@ Docs/scripts/tools/tutorial/tests dropped from upstream:
 - scripts/nmiBuildAndTestFarm/
 - scripts/spack/
 - scripts/tup/
-- tutorial/TAU_INCLUDE_DIR/
-- tutorial/binaryAnalysis/
-- tutorial/blockingTutorial/
-- tutorial/intelPin/
-- tutorial/roseHPCT/
+- tutorial/ (the whole directory; earlier, tutorial/TAU_INCLUDE_DIR/,
+  tutorial/binaryAnalysis/, tutorial/blockingTutorial/, tutorial/intelPin/ and
+  tutorial/roseHPCT/)
+- .gemini/ (Gemini Code Assist review configuration)
 - tools/BinaryAnalysis/
 - tools/CodeThorn/
 - tools/PortabilityTesting/

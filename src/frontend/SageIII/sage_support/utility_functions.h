@@ -33,8 +33,7 @@ ROSE_DLL_API int frontendExitStatus(const SgProject *project);
 
 // This builds a shell of a frontend SgProject with associated SgFile objects
 // (but with empty SgGlobal objects) supporting only commandline processing and
-// requiring the frontend to be called explicitly for each SgFile object.  See
-// tutorial/selectedFileTranslation.C for example.
+// requiring the frontend to be called explicitly for each SgFile object.
 SgProject *frontendShell(int argc, char **argv);
 ROSE_DLL_API SgProject *frontendShell(const std::vector<std::string> &argv);
 

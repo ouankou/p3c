@@ -93,7 +93,6 @@ if [ ! -f "$BUILD_DIR/compile_commands.json" ]; then
     -DROSE_ENABLE_PCH=OFF \
     -DENABLE-C=ON \
     -DENABLE-TESTS-DIRECTORY=OFF \
-    -DENABLE-TUTORIAL-DIRECTORY=OFF \
     "${cmake_args[@]}"
 fi
 
