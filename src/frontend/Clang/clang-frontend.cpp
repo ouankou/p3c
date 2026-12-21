@@ -7466,6 +7466,25 @@ void SagePreprocessorRecord::InclusionDirective(
 void SagePreprocessorRecord::FileChanged(
     clang::SourceLocation Loc, FileChangeReason Reason,
     clang::SrcMgr::CharacteristicKind FileType, clang::FileID PrevFID) {
+  // A `#line` directive or a line marker renames the presumed file without
+  // changing the file being lexed.  Clang reports it with no previous file,
+  // at the location after the directive; only the main file's own entry is
+  // reported the same way, at the start of that file.  A directive written in
+  // the main file is recorded as written: a line marker's flags decide, for
+  // one, whether the lines after it belong to a system header.
+  if (Reason != SystemHeaderPragma && !PrevFID.isValid() &&
+      p_source_manager != nullptr && Loc.isValid() &&
+      p_source_manager->isWrittenInMainFile(Loc) &&
+      Loc != p_source_manager->getLocForStartOfFile(
+                 p_source_manager->getMainFileID())) {
+    const std::optional<clang::Token> directive_end =
+        clang::Lexer::findPreviousToken(Loc, *p_source_manager,
+                                        p_preprocessor->getLangOpts(), false);
+    ROSE_ASSERT(directive_end.has_value());
+    recordSourceDirective(directive_end->getLocation(),
+                          PreprocessingInfo::CpreprocessorLineDeclaration);
+  }
+
   if (Reason == EnterFile) {
     if (p_source_manager == nullptr || !Loc.isValid()) {
       fprintf(stderr,
