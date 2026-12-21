@@ -1736,6 +1736,15 @@ bool VariableRenaming::insertExpandedDefsForUse(cfgNode curNode, VarName name,
           SageInterface::getEnclosingFunctionDefinition(node);
       ROSE_ASSERT(func);
       firstDefList[rootName] = func;
+    } else if (SageInterface::getEnclosingFunctionDefinition(rootName[0]) !=
+                   NULL &&
+               SageInterface::getEnclosingFunctionDefinition(rootName[0]) ==
+                   SageInterface::getEnclosingFunctionDefinition(node)) {
+      // A local whose declaration control flow never reaches, as one a
+      // switch body declares before its first case label, is defined on no
+      // path: its value is indeterminate from the function's entry.
+      firstDefList[rootName] =
+          SageInterface::getEnclosingFunctionDefinition(node);
     } else {
       cout << "Error: Found variable with no firstDef point that is not a "
               "class or namespace member."
