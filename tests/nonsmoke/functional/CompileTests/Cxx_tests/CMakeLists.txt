@@ -34,6 +34,7 @@ set(CXX_TESTCODES
   rex_frontend_base_specifier_identity.cpp
   rex_frontend_access_label_lexical_ownership.cpp
   rex_frontend_declaration_scope_contract.cpp
+  rex_ast_deletion_function_type_qualified_parameter.cpp
   rex_frontend_implicit_control_flow_scope.cpp
   rex_frontend_new_initializer_source_form.cpp
   rex_frontend_gnu_binary_conditional.cpp
