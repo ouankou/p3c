@@ -48,6 +48,7 @@ set(CXX_TESTCODES
   rex_frontend_constructor_target_source_type.cpp
   rex_frontend_header_member_initializer_ownership.cpp
   rex_frontend_hidden_variable_semantic_scope.cpp
+  rex_analysis_switch_declaration_before_label.cpp
   rex_frontend_header_typedef_template_argument.cpp
   rex_frontend_dependent_member_typedef_identity.cpp
   rex_frontend_dependent_nested_friend_header.cpp
