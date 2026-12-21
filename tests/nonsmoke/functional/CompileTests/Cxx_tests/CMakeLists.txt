@@ -2,6 +2,7 @@ set(CXX_TESTCODES
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_declarator_id_parentheses.cpp
   rex_frontend_friend_member_constructor.cpp
+  rex_frontend_specialization_named_before_written.cpp
   rex_frontend_member_specifier_written.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
