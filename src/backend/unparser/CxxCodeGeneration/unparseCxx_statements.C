@@ -165,6 +165,9 @@ void configureExactFunctionReturnTypeInfo(Unparser *unparser,
   ASSERT_not_null(function);
   return_type_info.set_reference_node_for_qualification(function);
   return_type_info.set_declstatement_ptr(function);
+  // A member function is named unqualified in its class.  Its return type
+  // carries its own qualification records, in every part of its declarator.
+  return_type_info.unset_SkipQualifiedNames();
   if (function->get_requiresNameQualificationOnReturnType()) {
     return_type_info.set_requiresGlobalNameQualification();
   }
@@ -5248,7 +5251,6 @@ void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
       ninfo.set_SkipClassSpecifier();
 
       SgUnparse_Info ninfo_for_type(ninfo);
-      ninfo_for_type.unset_SkipQualifiedNames();
       configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
       permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
 

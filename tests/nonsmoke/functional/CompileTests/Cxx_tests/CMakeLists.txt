@@ -14,6 +14,7 @@ set(CXX_TESTCODES
   rex_unparser_frontier_child_identity.cpp
   rex_frontend_static_assert_typed_message.cpp
   rex_frontend_scalar_value_init.cpp
+  rex_unparser_member_return_type_qualification.cpp
   rex_frontend_narrow_character_literal_value.cpp
   rex_frontend_predefines_line_marker.cpp
   rex_frontend_for_init_class_definition.cpp
