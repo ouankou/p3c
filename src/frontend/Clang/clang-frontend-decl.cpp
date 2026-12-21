@@ -57343,6 +57343,19 @@ void ClangToSageTranslator::pruneSymbolsForConstraints(
   }
 }
 
+// A block-scope function declaration declares a function of its innermost
+// enclosing namespace ([basic.link]).  Clang gives it that namespace as its
+// DeclContext, except in a template, where the declaration keeps the
+// enclosing function until it is instantiated.
+static clang::DeclContext *
+functionSemanticDeclContext(clang::FunctionDecl *function) {
+  clang::DeclContext *context = function->getDeclContext();
+  if (function->isLocalExternDecl()) {
+    context = context->getEnclosingNamespaceContext();
+  }
+  return context;
+}
+
 bool ClangToSageTranslator::translateFunctionDeclCommon(
     clang::FunctionDecl *function_decl,
     clang::FunctionTemplateDecl *template_decl, SgNode **node) {
@@ -58078,6 +58091,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (lhs == nullptr || rhs == nullptr || p_compiler_instance == nullptr) {
       return false;
     }
+    // A block-scope declaration is a statement of the body it is written in.
+    // Instantiating a function template repeats it, at the same location, in
+    // the instantiated body, where it is another declaration.
+    if ((lhs->isLocalExternDecl() || rhs->isLocalExternDecl()) &&
+        lhs->getLexicalDeclContext() != rhs->getLexicalDeclContext()) {
+      return false;
+    }
 
     clang::SourceManager &sm = p_compiler_instance->getSourceManager();
     clang::SourceLocation lhs_loc = sm.getSpellingLoc(lhs->getLocation());
@@ -58582,7 +58602,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
 
     clang::DeclContext *current_context =
-        skipLinkageDeclContexts(function_decl->getDeclContext());
+        skipLinkageDeclContexts(functionSemanticDeclContext(function_decl));
     if (current_context == nullptr ||
         !context_is_namespace_or_tu(current_context)) {
       fprintf(stderr,
@@ -61558,7 +61578,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       decl_spells_its_own_body && !defer_function_body_completion;
 
   // Friends remain lexically in the class but bind in its enclosing namespace.
-  clang::DeclContext *decl_context = function_decl->getDeclContext();
+  clang::DeclContext *decl_context = functionSemanticDeclContext(function_decl);
   clang::DeclContext *semantic_context = decl_context;
   while (semantic_context != nullptr &&
          (llvm::isa<clang::LinkageSpecDecl>(semantic_context) ||
@@ -61952,52 +61972,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
            !semantic_context->isTranslationUnit()) {
     clang::Decl *context_decl = llvm::dyn_cast<clang::Decl>(semantic_context);
     if (context_decl) {
-      if (clang::FunctionDecl *context_function =
-              llvm::dyn_cast<clang::FunctionDecl>(context_decl)) {
-        SgScopeStatement *active_scope = SageBuilder::topScopeStack();
-        SgFunctionDeclaration *active_function =
-            active_scope != nullptr
-                ? SageInterface::getEnclosingFunctionDeclaration(active_scope,
-                                                                 true)
-                : nullptr;
-        SgFunctionDeclaration *mapped_function = nullptr;
-        auto context_it = p_decl_translation_map.find(context_function);
-        if (context_it != p_decl_translation_map.end()) {
-          mapped_function = isSgFunctionDeclaration(context_it->second);
-          if (mapped_function == nullptr) {
-            if (SgFunctionDefinition *definition =
-                    isSgFunctionDefinition(context_it->second)) {
-              mapped_function = definition->get_declaration();
-            }
-          }
-        }
-
-        auto chain_root = [](SgFunctionDeclaration *decl) {
-          if (decl == nullptr) {
-            return static_cast<SgFunctionDeclaration *>(nullptr);
-          }
-          SgFunctionDeclaration *first =
-              isSgFunctionDeclaration(decl->get_firstNondefiningDeclaration());
-          return first != nullptr ? first : decl;
-        };
-        if (active_scope == nullptr || active_function == nullptr ||
-            mapped_function == nullptr ||
-            chain_root(active_function) != chain_root(mapped_function)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[local-function-scope]: function=%s "
-                  "decl=%p context-function=%p active-scope=%p "
-                  "active-function=%p mapped-function=%p\n",
-                  getDeclNameSafe(function_decl).c_str(),
-                  static_cast<void *>(function_decl),
-                  static_cast<void *>(context_function),
-                  static_cast<void *>(active_scope),
-                  static_cast<void *>(active_function),
-                  static_cast<void *>(mapped_function));
-          ROSE_ABORT();
-        }
-        proper_scope = active_scope;
-      }
-
       if (llvm::isa<clang::NamespaceDecl>(context_decl)) {
         proper_scope = resolveScopeFromDeclContext(semantic_context);
       } else if (auto it = p_decl_translation_map.find(context_decl);
@@ -62084,34 +62058,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  // Clang gives a block-scope function declaration the enclosing FunctionDecl
-  // as both DeclContexts; it does not encode the CompoundStmt in that API.
-  // The active Sage scope validated above is therefore the only exact lexical
-  // and symbol owner.  resolveScopeFromDeclContext(function) names the outer
-  // SgFunctionDefinition and would misparent the declaration outside its
-  // written basic block.
-  if (!isMethodDecl && semantic_context == lexical_context &&
-      llvm::isa<clang::FunctionDecl>(semantic_context)) {
-    SgScopeStatement *active_scope = SageBuilder::topScopeStack();
-    if (proper_scope == nullptr || active_scope == nullptr ||
-        proper_scope != active_scope ||
-        isSgBasicBlock(proper_scope) == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[local-function-lexical-owner]: "
-              "function=%s proper=%p/%s active=%p/%s does not identify one "
-              "exact basic-block owner\n",
-              getDeclNameSafe(function_decl).c_str(),
-              static_cast<void *>(proper_scope),
-              proper_scope != nullptr ? proper_scope->class_name().c_str()
-                                      : "<null>",
-              static_cast<void *>(active_scope),
-              active_scope != nullptr ? active_scope->class_name().c_str()
-                                      : "<null>");
-      ROSE_ABORT();
-    }
-    lexical_scope = proper_scope;
-  }
-
   if (isFriendFreeFunction && decl_context_is_namespace_or_tu &&
       lexical_context_is_record && !lexical_friend_written_inside_class) {
     SgScopeStatement *namespace_lexical_scope =
@@ -62185,12 +62131,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
   const bool semantic_function_body_declaration =
       p_semantic_function_body_traversal_depth != 0;
-  const bool semantic_function_body_local_declaration =
-      semantic_function_body_declaration && !isMethodDecl &&
-      lexical_context != nullptr && lexical_context->isFunctionOrMethod();
-  SgScopeStatement *scope_for_symbol_table =
-      semantic_function_body_local_declaration ? SageBuilder::topScopeStack()
-                                               : proper_scope;
+  SgScopeStatement *scope_for_symbol_table = proper_scope;
   scope_for_symbol_table = normalizeNamespaceScope(scope_for_symbol_table);
   if (scope_for_symbol_table == nullptr) {
     fprintf(stderr,
@@ -62932,9 +62873,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         source_declarator_inherits_prototype;
     // Preserve source-level spelling for dependent types by translating the
     // function signature only after the enclosing lexical class scope is known.
-    SgScopeStatement *signature_scope = semantic_function_body_local_declaration
-                                            ? scope_for_symbol_table
-                                            : proper_scope;
+    SgScopeStatement *signature_scope = proper_scope;
     if (isFriendFreeFunction && lexical_friend_class_def != nullptr) {
       signature_scope = lexical_friend_class_def;
     }
@@ -70485,7 +70424,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     // specializations with different function types.  Preserve and validate
     // the builder's exact chain instead of repairing it here.
     if (!handled_template_instantiation &&
-        !semantic_function_body_local_declaration &&
         function_decl->getFirstDecl() != nullptr &&
         !current_matches_first_source_decl) {
       clang::FunctionDecl *clang_first_decl =

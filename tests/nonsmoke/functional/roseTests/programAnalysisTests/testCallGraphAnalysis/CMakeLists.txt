@@ -126,7 +126,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${_test04_answer_manifest}")
 set(_test04_spec_dir
   ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Cxx_tests)
-set(_test04_expected_answer_count 436)
+set(_test04_expected_answer_count 437)
 # This checked-in inventory is the registration authority. Directory globs
 # silently produced an empty test04 registry during a full ARM configuration;
 # the runtime contract below independently rejects inventory/directory drift.

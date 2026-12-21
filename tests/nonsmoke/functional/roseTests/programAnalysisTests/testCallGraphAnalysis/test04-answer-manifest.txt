@@ -3,6 +3,7 @@ inputBug317.C.cg.dmp
 inputBug327.C.cg.dmp
 inputForLoopLocator.C.cg.dmp
 lexPhase2003_01.C.cg.dmp
+rex_frontend_block_scope_function_in_template.C.cg.dmp
 test2001_01.C.cg.dmp
 test2001_02.C.cg.dmp
 test2001_03.C.cg.dmp
