@@ -6,6 +6,7 @@ set(CXX_TESTCODES
   rex_frontend_member_specifier_written.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
+  rex_frontend_renamed_template_parameter_member.cpp
   rex_frontend_parenthesized_typedef_function_declarator.cpp
   rex_unparser_frontier_child_identity.cpp
   rex_frontend_static_assert_typed_message.cpp

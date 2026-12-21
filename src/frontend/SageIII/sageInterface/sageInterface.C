@@ -35178,6 +35178,24 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
                 semantic->get_template_parameter_position())))
         return false;
     }
+    // A template parameter is identified by its depth and position, not by
+    // the name a declaration gives it: `template <class S> int A<S>::f(
+    // typename S::t)` defines the `int f(typename T::t)` that `template
+    // <class T> struct A` declares.
+    if (!exactArguments && source != nullptr && semantic != nullptr &&
+        source->get_is_template_param() && semantic->get_is_template_param()) {
+      ROSE_ASSERT(source->get_template_parameter_depth() >= 0 &&
+                  source->get_template_parameter_position() >= 0);
+      ROSE_ASSERT(semantic->get_template_parameter_depth() >= 0 &&
+                  semantic->get_template_parameter_position() >= 0);
+      return source->get_nonreal_template_role() ==
+                 semantic->get_nonreal_template_role() &&
+             source->get_template_parameter_depth() ==
+                 semantic->get_template_parameter_depth() &&
+             source->get_template_parameter_position() ==
+                 semantic->get_template_parameter_position() &&
+             argumentsMatch(source->get_tpl_args(), semantic->get_tpl_args());
+    }
     if (source == nullptr || semantic == nullptr ||
         source->get_name().is_null() || semantic->get_name().is_null() ||
         (!(exactArguments && source->get_is_template_param()) &&
