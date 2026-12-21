@@ -54,8 +54,10 @@ jobs:
         export CXX="clang++-${{ env.LLVM_VERSION }}"
         ./build-rex.sh "$GITHUB_WORKSPACE/rex_install" Debug
 
+    # The documentation build runs beside the shorter fragile selection, so
+    # the two suites take about the same time.
     - name: Validate Markdown documentation
-      if: matrix.suite == 'core'
+      if: matrix.suite == 'fragile'
       run: |
         source scripts/ci-llvm-env "${{ env.LLVM_VERSION }}"
         export DOCS_JOBS=2
@@ -77,7 +79,7 @@ jobs:
           "${selector[@]}"
 
     - name: Upload docs site
-      if: matrix.suite == 'core'
+      if: matrix.suite == 'fragile'
       uses: actions/upload-artifact@v7
       with:
         name: ${{ env.DOCS_SITE_ARTIFACT }}

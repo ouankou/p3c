@@ -268,7 +268,9 @@ class MarkdownContract(unittest.TestCase):
         steps = jobs["build"]["steps"]
         docs = next(step for step in steps if "scripts/ci-docs-build" in step.get("run", ""))
         upload = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
-        self.assertEqual(docs["if"], "matrix.suite == 'core'")
+        # The site is built and uploaded once, by one suite of the build matrix.
+        suites = jobs["build"]["strategy"]["matrix"]["suite"]
+        self.assertIn(docs["if"], {f"matrix.suite == '{suite}'" for suite in suites})
         self.assertEqual(upload["if"], docs["if"])
         self.assertEqual(upload["with"]["name"], "${{ env.DOCS_SITE_ARTIFACT }}")
         self.assertIs(upload["with"]["overwrite"], True)
