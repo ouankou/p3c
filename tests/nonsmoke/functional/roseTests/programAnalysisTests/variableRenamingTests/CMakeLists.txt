@@ -23,9 +23,11 @@ list(REMOVE_ITEM _variable_renaming_specimens ${_excluded_specimens})
 list(APPEND _variable_renaming_specimens test2003_24.C test2004_82.C)
 list(REMOVE_DUPLICATES _variable_renaming_specimens)
 
+# Some specimens include ROSE's own headers, as the Cxx_tests driver lets them.
 set(_variable_renaming_flags
-  -w -rose:verbose
+  -w -rose:verbose 0
   -I${_specimen_dir}
+  ${_functional_include_flags}
 )
 string(JOIN " " _variable_renaming_flags_str ${_variable_renaming_flags})
 

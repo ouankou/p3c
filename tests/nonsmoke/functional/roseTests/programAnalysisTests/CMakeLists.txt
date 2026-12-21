@@ -93,8 +93,10 @@ set(_vf_cmd_05 "${_vfa_exec} -I${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURC
 set(_vfa_specimen_dir
   ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Cxx_tests)
 set(_vfa_switches "-w -rose:verbose 0")
+# Some specimens include ROSE's own headers, as the Cxx_tests driver lets them.
+string(JOIN " " _vfa_rose_includes ${_functional_include_flags})
 set(_vfa_includes
-  "-I${_vfa_specimen_dir}")
+  "-I${_vfa_specimen_dir} ${_vfa_rose_includes}")
 
 foreach(specimen IN LISTS CXX_TESTCODES)
   string(REPLACE "." "_" _vfa_name ${specimen})
