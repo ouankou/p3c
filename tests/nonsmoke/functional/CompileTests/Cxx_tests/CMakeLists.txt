@@ -9076,6 +9076,36 @@ rex_lock_test_for_input(
   Cxx_tests_rex_unparser_linkage_block_spelling
   rex_unparser_linkage_block_spelling.cpp)
 
+# A `#line` directive changes the logical line of the pragma after it, not
+# its place: the comments above the pragma stay above the code they precede.
+set(_rex_directive_order_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_frontend_directive_order_across_line_directive.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_frontend_directive_order_across_line_directive
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    [=[output="$1"; compiler="$2"; shift 2
+"$@" || exit
+first() { grep -n -m1 -F -- "$1" "$output" | cut -d: -f1; }
+test "$(first 'A `#line` directive gives')" -eq 1 &&
+  test "$(first 'where they are written.')" -lt "$(first 'namespace rex_directive_order')" &&
+  test "$(first 'rex_directive_order_before_namespace')" -lt "$(first 'namespace rex_directive_order')" &&
+  "$compiler" -fsyntax-only -w "$output"]=]
+    dummy
+    "${_rex_directive_order_output}"
+    "${CMAKE_CXX_COMPILER}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep
+    -rose:output "${_rex_directive_order_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_directive_order_across_line_directive.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_directive_order_across_line_directive
+  PROPERTIES LABELS "Cxx_tests;rex;CFE")
+rex_lock_test_for_input(
+  Cxx_tests_rex_frontend_directive_order_across_line_directive
+  rex_frontend_directive_order_across_line_directive.cpp)
+
 # A class's `final` is written in its class-head, on its defining declaration
 # only: a forward declaration of a final class writes none.
 set(_rex_class_final_output
