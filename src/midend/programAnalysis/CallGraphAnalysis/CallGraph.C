@@ -1586,6 +1586,12 @@ void getPropertiesForSgFunctionCallExp(
                                           functionList);
     break;
 
+  case V_SgConditionalExp:
+    // `(c ? f : g)()` calls the function its condition selects at run time.
+    appendFunctionPointerSignatureTargets(functionExp, "conditional expression",
+                                          functionList);
+    break;
+
   case V_SgCastExp: {
     SgCastExp *cast = isSgCastExp(functionExp);
     if (cast->get_cast_type() == SgCastExp::e_implicit_cast ||
