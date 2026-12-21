@@ -1,8 +1,20 @@
 name: Nightly CI
 
+# Nightly Images builds and publishes the images; this workflow then tests
+# the images of the commit that run built.  It runs as a workflow of its own,
+# not as a job called by Nightly Images, so each nightly test run is listed
+# under Nightly CI.
 on:
+  workflow_run:
+    workflows: [Nightly Images]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
-  workflow_call:
+    inputs:
+      sha:
+        description: "Commit whose published dev image to test (default: the selected branch's head)"
+        required: false
+        type: string
 
 concurrency:
   group: nightly-ci-${{ github.ref }}
@@ -15,6 +27,8 @@ env:
 jobs:
   test:
     name: Test ${{ matrix.arch }} image
+    # Test only images that a successful Nightly Images run published.
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
       packages: read
@@ -43,7 +57,7 @@ jobs:
       - name: Run tests
         env:
           ARCH: ${{ matrix.arch }}
-          IMAGE: ${{ env.ACT && format('{0}:dev-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:dev-{1}', env.IMAGE_REPO, github.sha) }}
+          IMAGE: ${{ env.ACT && format('{0}:dev-{1}-local', env.LOCAL_IMAGE_REPO, matrix.arch) || format('{0}:dev-{1}', env.IMAGE_REPO, github.event.workflow_run.head_sha || inputs.sha || github.sha) }}
         run: |
           main_tests='rex|astInterface|testQuery|OMPTEST_|OMPACCTEST_|OMPANALYZE_|OMPVV_5_0_|OMPVV_4_5_|OMPVV_5_1_|OMPVV_5_2_|OMPVV_6_0_|omp_lowering_|OMPLOWERING_CPU_|OMPLOWERING_RODINIA_'
           run_tests() {
