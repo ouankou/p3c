@@ -33735,9 +33735,28 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
               static_cast<void *>(friend_function));
       ROSE_ABORT();
     }
-    preserveExplicitFunctionQualifier(
-        friend_function, writtenFunctionQualifierLoc(source_function),
-        p_compiler_instance);
+    // The qualifier the friend wrote, as parsing recorded it: a member
+    // definition instantiated into this declaration since then replaces its
+    // qualifier with the pattern's.
+    clang::NestedNameSpecifierLoc written_qualifier =
+        writtenFunctionQualifierLoc(source_function);
+    auto recorded = p_written_friend_function_qualifiers.find(source_function);
+    if (recorded != p_written_friend_function_qualifiers.end()) {
+      if (!written_qualifier ||
+          recorded->second.getNestedNameSpecifier().getCanonical() !=
+              written_qualifier.getNestedNameSpecifier().getCanonical()) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[friend-source-qualification]: "
+                "FriendDecl=%p function=%p recorded a qualifier with a "
+                "different meaning from its current one\n",
+                static_cast<void *>(friend_decl),
+                static_cast<void *>(source_function));
+        ROSE_ABORT();
+      }
+      written_qualifier = recorded->second;
+    }
+    preserveExplicitFunctionQualifier(friend_function, written_qualifier,
+                                      p_compiler_instance);
   }
 
   publishExactFriendModifier(sg_decl);

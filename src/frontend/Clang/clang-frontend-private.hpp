@@ -3257,6 +3257,14 @@ public:
   void
   synchronizeOpenMPCVariantScope(clang::Parser &parser,
                                  clang::DeclGroupRef previous_declarations);
+
+  // Record the qualifier each friend function declaration in a parsed
+  // top-level declaration group writes.  At the end of the translation unit,
+  // Clang instantiates a member's definition into its most recent
+  // redeclaration, which can be a friend, and replaces that declaration's
+  // qualifier with the pattern's: `friend void A<int>::g();` then spells
+  // `A<T>::`, though it still means `A<int>::`.
+  void recordFriendFunctionQualifiers(clang::DeclGroupRef declarations);
   std::optional<unsigned>
   openMPVariantOrdinal(const clang::FunctionDecl *function) const;
   clang::FunctionDecl *openMPVariantBase(clang::FunctionDecl *function) const;
@@ -3300,6 +3308,10 @@ protected:
   };
   std::unordered_map<clang::RecordDecl *, RecordMemberAccessIndex>
       p_record_member_access_indices;
+  // The qualifier each friend function declaration wrote, recorded before
+  // the end of the translation unit can replace it.
+  std::unordered_map<const clang::FunctionDecl *, clang::NestedNameSpecifierLoc>
+      p_written_friend_function_qualifiers;
   void publishExactEffectiveDeclarationAccess(clang::Decl *clang_decl,
                                               SgDeclarationStatement *sage_decl,
                                               const char *producer);

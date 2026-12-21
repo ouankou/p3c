@@ -1846,6 +1846,9 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
               ? parser.ParseFirstTopLevelDecl(top_level_decl, import_state)
               : parser.ParseTopLevelDecl(top_level_decl, import_state);
       first_declaration = false;
+      if (top_level_decl) {
+        translator->recordFriendFunctionQualifiers(top_level_decl.get());
+      }
       if (reached_eof)
         break;
     }
@@ -3305,6 +3308,50 @@ ClangToSageTranslator::openMPVariantBase(clang::FunctionDecl *function) const {
     ROSE_ASSERT(remaining > 0);
     --remaining;
     function = found->second;
+  }
+}
+
+void ClangToSageTranslator::recordFriendFunctionQualifiers(
+    clang::DeclGroupRef declarations) {
+  std::function<void(clang::Decl *)> record = [&](clang::Decl *decl) {
+    if (decl == nullptr) {
+      return;
+    }
+    if (clang::FriendDecl *friend_decl =
+            llvm::dyn_cast<clang::FriendDecl>(decl)) {
+      clang::NamedDecl *target = friend_decl->getFriendDecl();
+      clang::FunctionDecl *function =
+          llvm::dyn_cast_or_null<clang::FunctionDecl>(target);
+      if (clang::FunctionTemplateDecl *function_template =
+              llvm::dyn_cast_or_null<clang::FunctionTemplateDecl>(target)) {
+        function = function_template->getTemplatedDecl();
+      }
+      if (function != nullptr && function->getQualifierLoc()) {
+        p_written_friend_function_qualifiers.emplace(
+            function, function->getQualifierLoc());
+      }
+      return;
+    }
+    if (clang::TemplateDecl *template_decl =
+            llvm::dyn_cast<clang::TemplateDecl>(decl)) {
+      record(template_decl->getTemplatedDecl());
+      return;
+    }
+    // Friends are members of classes; reach every class the group writes,
+    // through namespaces and linkage specifications.  A function body's
+    // local classes are not reached.
+    if (llvm::isa<clang::FunctionDecl>(decl)) {
+      return;
+    }
+    if (clang::DeclContext *context =
+            llvm::dyn_cast<clang::DeclContext>(decl)) {
+      for (clang::Decl *member : context->decls()) {
+        record(member);
+      }
+    }
+  };
+  for (clang::Decl *decl : declarations) {
+    record(decl);
   }
 }
 
