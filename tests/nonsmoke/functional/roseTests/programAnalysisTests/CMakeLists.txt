@@ -239,6 +239,10 @@ add_test(NAME program_analysis_rex_vfa_pointer_conversion
   COMMAND VirtualFunctionAnalysisTest -std=c++17
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_vfa_pointer_conversion.cpp)
 
+add_test(NAME program_analysis_rex_vfa_structured_binding_unbraced_body
+  COMMAND VirtualFunctionAnalysisTest -std=c++17
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_vfa_structured_binding_unbraced_body.cpp)
+
 # Virtual function analysis tests
 add_test(
   NAME program_analysis_vf_01

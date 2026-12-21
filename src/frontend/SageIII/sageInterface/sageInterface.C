@@ -18981,9 +18981,21 @@ void SageInterface::fixVariableDeclaration(SgVariableDeclaration *varDecl,
 void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
   ROSE_ASSERT(root);
 
-  auto findScopeForNode = [](SgNode *node) -> SgScopeStatement * {
+  // A structured binding's value names the binding's holding variable, which
+  // the binding's scope does not declare: as in getScope, the value lies in
+  // the holding variable's scope.
+  auto lexicalParent = [](SgNode *node) -> SgNode * {
+    SgNode *parent = node->get_parent();
+    if (auto *binding = isSgInitializedName(parent))
+      if (binding->get_structured_binding_value() == node)
+        if (SgInitializedName *holding =
+                binding->get_structured_binding_holding_variable())
+          return holding->get_scope();
+    return parent;
+  };
+  auto findScopeForNode = [&](SgNode *node) -> SgScopeStatement * {
     for (SgNode *parent = node; parent != nullptr;
-         parent = parent->get_parent()) {
+         parent = lexicalParent(parent)) {
       if (SgScopeStatement *scope = isSgScopeStatement(parent)) {
         return scope;
       }
@@ -18996,7 +19008,7 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
     }
     return nullptr;
   };
-  auto isNodeWithinScope = [](SgNode *node, SgScopeStatement *scope) -> bool {
+  auto isNodeWithinScope = [&](SgNode *node, SgScopeStatement *scope) -> bool {
     if (scope == nullptr)
       return false;
     if (auto *owner = isSgInitializedName(scope->get_parent())) {
@@ -19005,7 +19017,7 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
       ASSERT_not_null(scope);
     }
     for (SgNode *parent = node; parent != nullptr;
-         parent = parent->get_parent()) {
+         parent = lexicalParent(parent)) {
       if (parent == scope)
         return true;
       if (auto *owner = isSgDeclarationStatement(parent))
