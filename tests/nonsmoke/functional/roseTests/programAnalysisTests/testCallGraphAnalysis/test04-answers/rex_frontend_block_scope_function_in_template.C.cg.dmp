@@ -1,0 +1,4 @@
+main -> rex_block_owner < int > ::call rex_block_value < int >
+rex_block_owner < int > ::call -> rex_block_target
+rex_block_target ->
+rex_block_value < int >  -> rex_block_target
