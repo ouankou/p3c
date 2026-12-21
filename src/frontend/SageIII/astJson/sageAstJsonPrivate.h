@@ -2009,6 +2009,8 @@ struct ExpressionQualificationFields {
   bool explicit_present = false;
   bool explicit_global = false;
   std::vector<std::string> explicit_tokens;
+  SgNonrealDecl::source_elaboration_kind_enum source_elaboration_kind =
+      SgNonrealDecl::e_source_elaboration_unspecified;
   void initialize(SgExpression *expression) const;
 };
 std::optional<ExpressionQualificationFields>

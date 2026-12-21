@@ -1376,6 +1376,12 @@ void Grammar::setUpExpressions() {
   NewExp.setDataPrototype("SgStringList", "explicit_name_qualification_tokens",
                           "", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                           NO_TRAVERSAL, NO_DELETE);
+  // The elaboration written on the allocated TypeLoc, as for a cast.
+  NewExp.setDataPrototype("SgNonrealDecl::source_elaboration_kind_enum",
+                          "source_type_elaboration_kind",
+                          "= SgNonrealDecl::e_source_elaboration_unspecified",
+                          NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                          NO_TRAVERSAL, NO_DELETE);
 
   NewExp.setDataPrototype(
       "int", "name_qualification_for_pointer_to_member_class_length", "= 0",

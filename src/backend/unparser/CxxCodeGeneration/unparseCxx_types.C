@@ -2976,6 +2976,9 @@ void Unparse_Type::unparseNonrealType(SgType *type, SgUnparse_Info &info,
           new_expression->get_explicit_name_qualification_present(),
           new_expression->get_explicit_global_qualification(),
           source_qualification_storage);
+      source_elaboration_kind =
+          new_expression->get_source_type_elaboration_kind();
+      source_elaboration_owned_by_use_site = true;
     }
     if (!source_qualification_present) {
       select_source_qualification(
