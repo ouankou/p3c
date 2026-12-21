@@ -1936,12 +1936,15 @@ void finishSageAST(ClangToSageTranslator &translator) {
       return a->isSameFile(*b) && a->get_physical_file_occurrence_id() ==
                                       b->get_physical_file_occurrence_id();
     };
+    // Positions are compared where they are written, in the physical file
+    // is_same_file matches: a line directive changes a node's logical line,
+    // as it does a pragma's, not its place in that file.
     auto location_leq = [](Sg_File_Info *lhs, Sg_File_Info *rhs) -> bool {
       if (lhs == nullptr || rhs == nullptr) {
         return false;
       }
-      if (lhs->get_line() != rhs->get_line()) {
-        return lhs->get_line() < rhs->get_line();
+      if (lhs->get_physical_line() != rhs->get_physical_line()) {
+        return lhs->get_physical_line() < rhs->get_physical_line();
       }
       return lhs->get_col() <= rhs->get_col();
     };
@@ -1976,10 +1979,11 @@ void finishSageAST(ClangToSageTranslator &translator) {
       return location_leq(start, cursor) && location_leq(cursor, end);
     };
     auto source_coordinate = [](Sg_File_Info *info) -> uint64_t {
-      if (info == nullptr || info->get_line() <= 0 || info->get_col() <= 0) {
+      if (info == nullptr || info->get_physical_line() <= 0 ||
+          info->get_col() <= 0) {
         return 0;
       }
-      const uint64_t line = static_cast<uint64_t>(info->get_line());
+      const uint64_t line = static_cast<uint64_t>(info->get_physical_line());
       const uint64_t column = static_cast<uint64_t>(info->get_col());
       return (line << 32) | column;
     };
