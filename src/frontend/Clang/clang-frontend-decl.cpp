@@ -46009,7 +46009,12 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
       ROSE_ABORT();
     }
     SgClassDefinition *class_definition = definingDecl->get_definition();
-    if (semantic_only_class_specialization) {
+    // The defining pair is the definition's, whichever declaration of the
+    // specialization reaches it first: `typedef A<int> T;` names a
+    // specialization that a later `template <> struct A<int> { ... };`
+    // writes.
+    if (semantic_only_class_specialization &&
+        !definition_is_source_explicit_specialization) {
       // An implicit specialization can reuse a source-backed defining
       // declaration that was published earlier (for example while translating
       // the template's lexical declaration).  The specialization identity is
