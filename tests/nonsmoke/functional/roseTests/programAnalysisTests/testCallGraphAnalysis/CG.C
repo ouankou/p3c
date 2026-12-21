@@ -542,8 +542,13 @@ static std::string qualifiedDumpName(SgFunctionDeclaration *funcDecl) {
     }
     std::string member_name = base_name.getString();
     if (functionInstantiationHasExplicitSourceIdentity(inst_member)) {
-      member_name +=
-          templateArgumentListForDump(inst_member->get_templateArguments());
+      // As for a function template instantiation below, the arguments are
+      // in the deduced list unless the declaration spells them.  A call's
+      // written arguments, as in `a.g<int>(x, y)`, are not the declaration's.
+      member_name += templateArgumentListForDump(
+          inst_member->get_template_argument_list_is_explicit()
+              ? inst_member->get_templateArguments()
+              : inst_member->get_deducedTemplateArguments());
       while (!member_name.empty() && member_name.back() == ' ') {
         member_name.pop_back();
       }
