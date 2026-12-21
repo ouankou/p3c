@@ -9034,6 +9034,32 @@ rex_lock_test_for_input(
   Cxx_tests_rex_unparser_designator_spelling
   rex_unparser_designator_standalone.cpp)
 
+# An implicit conversion writes no type, so a type that names a header
+# declarator tag needs no visible declaration at the conversion.  The
+# specimen stays out of the unparseToString drivers: `--all` unparses the
+# header's semantic class, whose declarator tag has no use site (#9,
+# test2006_82).
+set(_rex_implicit_conversion_declarator_tag_output
+  "${CMAKE_CURRENT_BINARY_DIR}/rex_unparser_implicit_conversion_declarator_tag_standalone.output.cpp")
+add_test(
+  NAME Cxx_tests_rex_unparser_implicit_conversion_declarator_tag
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "output=\"$1\"; shift; \"$@\" && '${CMAKE_CXX_COMPILER}' -fsyntax-only -w -I'${CMAKE_CURRENT_SOURCE_DIR}' \"$output\""
+    dummy
+    "${_rex_implicit_conversion_declarator_tag_output}"
+    $<TARGET_FILE:testTranslator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep -I${CMAKE_CURRENT_SOURCE_DIR}
+    -rose:output "${_rex_implicit_conversion_declarator_tag_output}"
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparser_implicit_conversion_declarator_tag_standalone.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_unparser_implicit_conversion_declarator_tag
+  PROPERTIES LABELS "Cxx_tests;rex;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_unparser_implicit_conversion_declarator_tag
+  rex_unparser_implicit_conversion_declarator_tag_standalone.cpp)
+
 # Language linkage is written where the source writes it: once by a linkage
 # block's braces, with each declaration inside keeping only its own `extern`,
 # or in full by a declaration that spells `extern "C"` itself, ahead of any

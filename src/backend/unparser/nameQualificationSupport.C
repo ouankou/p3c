@@ -15906,14 +15906,17 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     }
 
     case V_SgCastExp: {
-      qualifiedType = castExp->get_cast_type() == SgCastExp::e_implicit_cast
-                          ? castExp->get_type()
-                          : castExp->get_source_type();
+      // An implicit conversion is not written: the unparser prints only its
+      // operand, so its type has no use site to qualify.
+      if (castExp->get_cast_type() == SgCastExp::e_implicit_cast) {
+        skipQualification = true;
+        break;
+      }
+      qualifiedType = castExp->get_source_type();
       if (qualifiedType == nullptr ||
-          (castExp->get_cast_type() != SgCastExp::e_implicit_cast &&
-           (isSgTypeUnknown(qualifiedType) != nullptr ||
-            isSgTypeDefault(qualifiedType) != nullptr ||
-            SageInterface::containsUnknownType(qualifiedType)))) {
+          isSgTypeUnknown(qualifiedType) != nullptr ||
+          isSgTypeDefault(qualifiedType) != nullptr ||
+          SageInterface::containsUnknownType(qualifiedType)) {
         fprintf(stderr,
                 "REX_NAME_QUALIFICATION_INVARIANT[cast-source-type]: "
                 "explicit cast=%p has no exact written target type\n",
