@@ -6187,7 +6187,13 @@ bool ClangToSageTranslator::VisitSwitchStmt(clang::SwitchStmt *switch_stmt,
 
   auto require_decl_scope = [](SgStatement *stmt, SgScopeStatement *scope) {
     if (SgDeclarationStatement *decl = isSgDeclarationStatement(stmt)) {
-      if (scope == nullptr || decl->get_scope() != scope) {
+      // A function declared in a block declares a function of the enclosing
+      // namespace, which is its scope.
+      if (scope == nullptr || (isSgFunctionDeclaration(decl) != nullptr
+                                   ? isSgGlobal(decl->get_scope()) == nullptr &&
+                                         isSgNamespaceDefinitionStatement(
+                                             decl->get_scope()) == nullptr
+                                   : decl->get_scope() != scope)) {
         std::cerr << "REX_FRONTEND_INVARIANT[switch-init-owner]: declaration "
                      "does not have the exact switch-init wrapper scope"
                   << std::endl;
