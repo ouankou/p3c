@@ -120,8 +120,8 @@ When configured with Valgrind, CTest uses the build’s memcheck settings:
 - Options include leak checking, all leak kinds, `--error-exitcode=1`, and `--trace-children=yes`.
 - Children that launch no REX process are not traced: the backend compilers,
   a nested Valgrind launcher, and the leaf utilities test scripts run (grep,
-  awk, mktemp and git). Each is skipped by its exact configured path, never by
-  name alone.
+  awk, mktemp, git, tr and sort). Each is skipped by its exact configured path,
+  never by name alone.
 - Valgrind suppressions live in `scripts/rex-suppressions-for-valgrind`.
 - Reviewed Bash exceptions require package-matched debug symbols for exact
   allocation frames. The external register records tested package versions,
