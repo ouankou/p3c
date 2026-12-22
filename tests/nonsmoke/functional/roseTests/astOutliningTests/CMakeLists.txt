@@ -292,6 +292,7 @@ set(OUTLINE_CXX_TESTS
   rex_outliner_access_chain_contract.cpp
   rex_outliner_copied_preprocessing_ownership.cpp
   rex_outliner_functional_scalar_cast_contract.cpp
+  rex_outliner_copied_preprocessor_branch.cpp
   rex_outliner_implicit_receiver_contract.cpp
   template_function1.cpp
   test_26_v2_2020.cpp
