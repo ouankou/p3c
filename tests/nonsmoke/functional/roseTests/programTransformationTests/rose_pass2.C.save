@@ -7,8 +7,8 @@
 int unknown() { return 0; }
 
 void foo() {
-  // Partial redundancy elimination: cachevar__1 is a cache of a + b
-  int cachevar__1;
+  // Partial redundancy elimination: __pre_cache0__ is a cache of a + b
+  int __pre_cache0__;
   int a, b, c, x, y, z, w;
   if (unknown()) {
     y = a + b;
@@ -16,32 +16,32 @@ void foo() {
     // Added by Jeremiah Willcock to test local PRE
     w = a + b;
     a = b;
-    cachevar__1 = a + b;
-    x = cachevar__1;
-    w = cachevar__1;
+    __pre_cache0__ = a + b;
+    x = __pre_cache0__;
+    w = __pre_cache0__;
     a = c;
     // End of added part
     x = a + b;
   } else {
   }
   if (unknown()) {
-    cachevar__1 = a + b;
+    __pre_cache0__ = a + b;
     while (unknown()){
-      y = cachevar__1;
+      y = __pre_cache0__;
     }
   } else if (unknown()) {
     while (unknown()){
     }
     if (unknown()) {
-      cachevar__1 = a + b;
-      y = cachevar__1;
+      __pre_cache0__ = a + b;
+      y = __pre_cache0__;
     } else {
       goto L9;
     }
   } else {
     goto L10;
   }
-  z = cachevar__1;
+  z = __pre_cache0__;
   a = c;
   L9:
   x = a + b;

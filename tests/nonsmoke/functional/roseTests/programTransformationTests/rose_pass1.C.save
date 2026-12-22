@@ -6,8 +6,8 @@ void bar(int &w)
 
 int main(int , char **)
 {
-  // Partial redundancy elimination: cachevar__1 is a cache of b % 10
-  int cachevar__1;
+  // Partial redundancy elimination: __pre_cache0__ is a cache of b % 10
+  int __pre_cache0__;
   int z = 3;
   int a = 5 + z + 9;
   int b = (6 - z) * (a + 2) - 3;
@@ -19,7 +19,7 @@ int main(int , char **)
   while (true){
     --b;
     LLL:
-    if (b <= -999)
+    if (b <= (-998 - 1))
       return 0;
     if (!(b > 2))
       break;
@@ -29,10 +29,14 @@ int main(int , char **)
   for (b = 0; b < 10; ++b) {
     ++z;
   }
-  for (int z2 = 7 + z * 5, cachevar__1 = b % 10; z2 + 9 < cachevar__1; ++*(&z2 + 5 - 5)) {
-    (a += 7) += 7;
-    ++(++a);
+  {
+    int z2 = 7 + z * 5;
+    __pre_cache0__ = b % 10;
+    for (; z2 + 9 < __pre_cache0__; ++*(&z2 + 5 - 5)) {
+      (a += 7) += 7;
+      ++(++a);
+    }
   }
-  b = -999;
+  b = (-998 - 1);
   goto LLL;
 }
