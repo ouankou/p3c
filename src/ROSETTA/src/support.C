@@ -1564,6 +1564,17 @@ void Grammar::setUpSupport() {
   SymbolTable.setPredeclarationString("HEADER_SYMBOL_TABLE_PREDECLARATION",
                                       "../Grammar/Support.code");
   SymbolTable.setAutomaticGenerationOfConstructor(false);
+  // Each symbol names its table as parent.  A destroyed table must not leave
+  // a live symbol pointing at it.
+  SymbolTable.setDestructorPrologue(R"(
+    if (p_table != nullptr) {
+      for (auto &entry : *p_table) {
+        SgSymbol *symbol = entry.second;
+        if (SgNode::isLiveNode(symbol) && symbol->get_parent() == this)
+          symbol->set_parent(nullptr);
+      }
+    }
+)");
 
   FuncDecl_attr.setAutomaticGenerationOfConstructor(false);
   ClassDecl_attr.setAutomaticGenerationOfConstructor(false);
