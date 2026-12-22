@@ -2,4 +2,4 @@ A::A ->
 A::A ->
 A::operator bool ->
 A::~A ->
-main -> A::A
+main -> A::A A::operator bool

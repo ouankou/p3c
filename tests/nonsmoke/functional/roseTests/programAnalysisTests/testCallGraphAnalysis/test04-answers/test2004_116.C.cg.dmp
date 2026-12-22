@@ -18,7 +18,7 @@ Internal_Index::getMode ->
 Internal_Index::getModeString ->
 Internal_Index::getPointerToLocalPart ->
 Internal_Index::getStride ->
-Internal_Index::grow -> Internal_Index::shrink
+Internal_Index::grow -> Internal_Index::Internal_Index Internal_Index::shrink
 Internal_Index::length ->
 Internal_Index::list ->
 Internal_Index::operator!= -> Internal_Index::operator==
@@ -32,16 +32,16 @@ Internal_Index::operator/= ->
 Internal_Index::operator= ->
 Internal_Index::operator== ->
 Internal_Index::setBoundsCheck ->
-Internal_Index::shrink -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+Internal_Index::shrink -> Internal_Index::Internal_Index Internal_Index::Internal_Index Internal_Index::Internal_Index
 Internal_Index::~Internal_Index ->
 OptionDeclaration::OptionDeclaration ->
 OptionDeclaration::OptionDeclaration ->
 OptionDeclaration::OptionDeclaration ->
-operator* -> Internal_Index::Internal_Index
-operator* -> Internal_Index::Internal_Index
-operator+ -> Internal_Index::Internal_Index
-operator+ -> Internal_Index::Internal_Index
-operator- -> Internal_Index::Internal_Index
-operator- -> Internal_Index::Internal_Index
-operator/ -> Internal_Index::Internal_Index
-operator/ -> Internal_Index::Internal_Index
+operator* -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator* -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator+ -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator+ -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator- -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator- -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator/ -> Internal_Index::Internal_Index Internal_Index::Internal_Index
+operator/ -> Internal_Index::Internal_Index Internal_Index::Internal_Index

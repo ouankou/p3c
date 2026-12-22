@@ -1,4 +1,4 @@
-foo -> myVector::myVector myVector::norm myVector::operator/
+foo -> myVector::myVector myVector::myVector myVector::norm myVector::operator/
 min ->
 myVector::myVector ->
 myVector::myVector ->
