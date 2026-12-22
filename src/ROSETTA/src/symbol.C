@@ -106,6 +106,13 @@ void Grammar::setUpSymbols() {
   FunctionTypeSymbol.setDataPrototype(
       "SgType*", "type", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // A type indexed in a type table names its index symbol as parent.  The
+  // type outlives a deleted index.
+  FunctionTypeSymbol.setDestructorPrologue(R"(
+    if (p_type != nullptr && SgNode::isLiveNode(p_type) &&
+        p_type->get_parent() == this)
+      p_type->set_parent(nullptr);
+)");
 
   ClassSymbol.setDataPrototype("SgClassDeclaration*", "declaration", "= NULL",
                                CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,

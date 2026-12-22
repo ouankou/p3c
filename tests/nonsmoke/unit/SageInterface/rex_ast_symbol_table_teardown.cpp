@@ -1,28 +1,45 @@
 #include "rose.h"
 
-// Each symbol in a symbol table names the table as its parent.  Deleting the
-// table must not leave a symbol that outlives it pointing at freed memory.
+// A symbol table owns the symbols that name it as parent: deleting the table
+// deletes them.  A symbol removed from the table is no longer owned by it.
 int main() {
   auto *table = new SgSymbolTable();
-  auto *symbol =
-      new SgFunctionTypeSymbol(SgName("rex_entry"), new SgTypeDefault());
-  table->insert(SgName("rex_entry"), symbol);
-  ROSE_ASSERT(symbol->get_parent() == table);
-  delete table;
-  ROSE_ASSERT(SgNode::isLiveNode(symbol) && symbol->get_parent() == nullptr);
-  delete symbol;
-
-  // A type indexed in a type table owns its index symbol, and deleting the
-  // type deletes the index.  The type can outlive the table.
-  auto *types = new SgTypeTable();
   auto *type = new SgTypeDefault();
-  types->insert_type(SgName("rex_default"), type);
-  auto *index = isSgFunctionTypeSymbol(type->get_parent());
-  ROSE_ASSERT(index != nullptr && index->get_type() == type &&
+  auto *owned = new SgFunctionTypeSymbol(SgName("rex_owned"), type);
+  auto *removed = new SgFunctionTypeSymbol(SgName("rex_removed"), type);
+  table->insert(SgName("rex_owned"), owned);
+  table->insert(SgName("rex_removed"), removed);
+  ROSE_ASSERT(owned->get_parent() == table && removed->get_parent() == table);
+  table->remove(removed);
+  ROSE_ASSERT(removed->get_parent() == nullptr);
+  delete table;
+  ROSE_ASSERT(!SgNode::isLiveNode(owned));
+  ROSE_ASSERT(SgNode::isLiveNode(removed) && SgNode::isLiveNode(type));
+  delete removed;
+  delete type;
+
+  // A type indexed in a type table names its index symbol as parent.  Deleting
+  // the table deletes the index, and the type outlives it with no parent.
+  auto *types = new SgTypeTable();
+  auto *indexed = new SgTypeDefault();
+  types->insert_type(SgName("rex_default"), indexed);
+  auto *index = isSgFunctionTypeSymbol(indexed->get_parent());
+  ROSE_ASSERT(index != nullptr && index->get_type() == indexed &&
               index->get_parent() == types->get_type_table());
   delete types;
-  ROSE_ASSERT(SgNode::isLiveNode(index) && index->get_parent() == nullptr);
-  delete type;
   ROSE_ASSERT(!SgNode::isLiveNode(index));
+  ROSE_ASSERT(SgNode::isLiveNode(indexed) && indexed->get_parent() == nullptr);
+  delete indexed;
+
+  // Deleting an indexed type deletes its index and removes it from the table.
+  types = new SgTypeTable();
+  indexed = new SgTypeDefault();
+  types->insert_type(SgName("rex_default"), indexed);
+  index = isSgFunctionTypeSymbol(indexed->get_parent());
+  ROSE_ASSERT(index != nullptr);
+  delete indexed;
+  ROSE_ASSERT(!SgNode::isLiveNode(index) &&
+              types->lookup_type(SgName("rex_default")) == nullptr);
+  delete types;
   return 0;
 }
