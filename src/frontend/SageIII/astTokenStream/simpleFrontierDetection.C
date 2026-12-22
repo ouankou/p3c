@@ -334,6 +334,20 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
               static_cast<void *>(n), static_cast<void *>(statement));
       ROSE_ABORT();
     }
+    // A function's parameter scope is a structural wrapper with no source of
+    // its own: a change to it is a change to its function declaration.
+    if (auto *parameterScope = isSgFunctionParameterScope(statement)) {
+      auto *owner = isSgFunctionDeclaration(parameterScope->get_parent());
+      if (owner == nullptr ||
+          owner->get_functionParameterScope() != parameterScope) {
+        fprintf(stderr,
+                "REX_UNPARSE_INVARIANT[token-frontier]: modified parameter "
+                "scope=%p has no exact function declaration owner\n",
+                static_cast<void *>(parameterScope));
+        ROSE_ABORT();
+      }
+      statement = owner;
+    }
 
     Sg_File_Info *statementInfo = statement->get_file_info();
     if (statementInfo == nullptr) {

@@ -1330,6 +1330,14 @@ add_test(
 )
 
 add_test(
+  NAME rex_token_unparse_built_function
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND testUnparsingUsingTokenStream -std=gnu89 -rose:unparse_tokens
+    -rose:verbose 0
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_token_unparse_built_function.c
+)
+
+add_test(
   NAME test_unparsingEmptyFileUsingTokens
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMAND testUnparsingUsingTokenStream -std=gnu89 -rose:unparse_tokens
