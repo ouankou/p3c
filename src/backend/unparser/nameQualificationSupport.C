@@ -3519,9 +3519,12 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
   if (SgForInitStatement *forInit =
           isSgForInitStatement(declaration->get_parent())) {
     SgForStatement *forStatement = isSgForStatement(forInit->get_parent());
+    SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration);
     if (forStatement == nullptr ||
         forStatement->get_for_init_stmt() != forInit ||
-        declaration->get_scope() != forStatement ||
+        (function != nullptr
+             ? !function_source_has_exact_scope_contract(function, forStatement)
+             : declaration->get_scope() != forStatement) ||
         std::count(forInit->get_init_stmt().begin(),
                    forInit->get_init_stmt().end(), declaration) != 1) {
       fprintf(stderr,
@@ -13848,37 +13851,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       } else {
         ASSERT_not_null(functionDeclaration->get_scope());
 
-        // A block-scope function declarator is written in its exact lexical
-        // scope while its lookup declaration belongs to the nearest
-        // namespace/global semantic scope. The source declarator itself is
-        // necessarily unqualified; it is the publication event, not a use
-        // that must have appeared in the visibility frontier earlier. A
-        // multi-declarator statement publishes the group as that surface;
-        // otherwise the function declaration is the direct source surface.
-        SgDeclarationGroupStatement *sourceGroup =
-            isSgDeclarationGroupStatement(functionDeclaration->get_parent());
-        const bool blockScopedGroupFunction =
-            sourceGroup != nullptr && functionStatement == sourceGroup &&
-            sourceGroup->get_scope() == currentScope &&
-            currentScope != functionDeclaration->get_scope() &&
-            source_group_member_has_exact_scope_contract(functionDeclaration,
-                                                         currentScope);
-        const ExactDeclarationUseSite directSourceSite =
-            sourceGroup == nullptr
-                ? require_exact_declaration_use_site(functionDeclaration,
-                                                     typeEmissionContext)
-                : ExactDeclarationUseSite{};
-        const bool blockScopedDirectFunction =
-            sourceGroup == nullptr &&
-            functionStatement == functionDeclaration &&
-            directSourceSite.scope == currentScope &&
-            directSourceSite.statement == functionDeclaration &&
-            directSourceSite.emitted &&
-            is_block_function_source_lexical_scope(currentScope) &&
-            currentScope != functionDeclaration->get_scope() &&
-            function_source_has_exact_scope_contract(functionDeclaration,
-                                                     currentScope);
-        if (blockScopedGroupFunction || blockScopedDirectFunction) {
+        // A declarator that records the qualifier its source writes prints
+        // that qualifier, as a function declared in a function body does.
+        if (functionDeclaration->get_source_name_qualification_present()) {
           setNameQualification(functionDeclaration, 0);
         } else if (currentScope != functionDeclaration->get_scope()) {
           bool isSameNamespace = SgScopeStatement::isEquivalentScope(

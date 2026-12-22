@@ -6622,6 +6622,25 @@ static void publishFunctionDeclarationOwnership(
       ROSE_ABORT();
     }
     requireUnclassifiedLocatedNodeSourceProvenance(declaration);
+    if (SgForStatement *forOwner = isSgForStatement(sourceLexicalOwner)) {
+      // A for statement owns a declaration only through its for-init
+      // statement.  The for statement's producer appends the declaration
+      // there once the init-statement is complete, so it stays detached.
+      SgForInitStatement *forInit = forOwner->get_for_init_stmt();
+      if (forOwner->get_loop_body() != nullptr || forInit == nullptr ||
+          forInit->get_parent() != forOwner ||
+          !forInit->get_init_stmt().empty()) {
+        fprintf(stderr,
+                "REX_AST_INVARIANT[function-builder-pending-source-owner]: "
+                "source redeclaration=%p type=%s has for statement=%p as its "
+                "lexical owner outside its init-statement construction\n",
+                static_cast<void *>(declaration),
+                declaration->class_name().c_str(),
+                static_cast<void *>(forOwner));
+        ROSE_ABORT();
+      }
+      break;
+    }
     declaration->set_parent(sourceLexicalOwner);
     if (sourceLexicalOwner->statementExistsInScope(declaration)) {
       fprintf(stderr,
