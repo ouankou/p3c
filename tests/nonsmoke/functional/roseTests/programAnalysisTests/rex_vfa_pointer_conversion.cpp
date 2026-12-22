@@ -166,6 +166,22 @@ void rex_vfa_published_dispatch() {
   (*rex_vfa_global_cell)->rex_vfa_pointer_dispatch();
 }
 
+// A caller still reaches an object through its own saved alias after the
+// callee disconnects the global that led to it and writes to it.
+RexVfaBase **rex_vfa_shared_cell;
+RexVfaBase **rex_vfa_cell_factory() { return new RexVfaBase *; }
+void rex_vfa_detach_and_fill() {
+  RexVfaBase **old = rex_vfa_shared_cell;
+  rex_vfa_shared_cell = nullptr;
+  *old = new RexVfaExpected;
+}
+void rex_vfa_retained_dispatch() {
+  rex_vfa_shared_cell = rex_vfa_cell_factory();
+  RexVfaBase **saved = rex_vfa_shared_cell;
+  rex_vfa_detach_and_fill();
+  (*saved)->rex_vfa_pointer_dispatch();
+}
+
 int main(int argc, char **) {
   RexVfaBase *implicit = rex_vfa_pointer_factory();
   implicit->rex_vfa_pointer_dispatch();
@@ -231,6 +247,7 @@ int main(int argc, char **) {
   rex_vfa_boolean_integer_sink(present);
   rex_vfa_captured_dispatch();
   rex_vfa_published_dispatch();
+  rex_vfa_retained_dispatch();
   if (argc < 0)
     rex_vfa_null_single_dispatch();
   if (argc == 0)
