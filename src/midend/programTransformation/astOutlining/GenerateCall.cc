@@ -143,19 +143,6 @@ enum class ExplicitTemplateArgumentSurface {
   generated_reference
 };
 
-static SgFunctionDeclaration *
-canonicalFunctionFamilyDeclaration(SgFunctionDeclaration *declaration) {
-  if (declaration == NULL)
-    return NULL;
-  if (SgFunctionDeclaration *first = isSgFunctionDeclaration(
-          declaration->get_firstNondefiningDeclaration()))
-    return first;
-  if (SgFunctionDeclaration *defining =
-          isSgFunctionDeclaration(declaration->get_definingDeclaration()))
-    return defining;
-  return declaration;
-}
-
 static const Outliner::OutlinedLocalTypeTemplateEntry *
 findLocalTypeTemplateArgument(
     const Outliner::OutlinedLocalTypeTemplatePlan &plan,
@@ -201,9 +188,8 @@ static void appendExplicitTemplateArguments(
         if (local_type_entry->source_type == NULL ||
             local_type_entry->defining_parameter_type == NULL ||
             local_type_entry->owning_function == NULL ||
-            canonicalFunctionFamilyDeclaration(call_function) !=
-                canonicalFunctionFamilyDeclaration(
-                    local_type_entry->owning_function) ||
+            !ASTtools::isLexicallyWithinFunction(
+                call_function, local_type_entry->owning_function) ||
             isSgTemplateType(arg_type) == NULL) {
           fprintf(
               stderr,
