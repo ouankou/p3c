@@ -232,10 +232,21 @@ public:
     }
   }
 
-  void visit(SgScopeOp *) {
-    // Documentation says this is no longer used, so explicitly fail if we see
-    // it
-    ROSE_ABORT();
+  // A written scope operator, such as the T:: of p.T::~T(), denotes its right
+  // operand; the scope on its left contributes no value.
+  void visit(SgScopeOp *sgn) {
+    LatticeType *member = getLattice(sgn->get_rhs_operand());
+    LatticeType *result = getLattice(sgn);
+    if (result) {
+      if (member == nullptr) {
+        fprintf(stderr,
+                "REX_DATAFLOW_INVARIANT[scope-operator-lattice]: a live scope "
+                "operator result has no member lattice\n");
+        ROSE_ABORT();
+      }
+      result->copy(member);
+      modified = true;
+    }
   }
 
   void visit(SgBitComplementOp *sgn) {
