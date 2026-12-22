@@ -49,8 +49,13 @@ foreach(_rex_outliner_signature_mode IN ITEMS direct wrapper)
   else()
     list(APPEND _rex_outliner_signature_flags -rose:outline:parameter_wrapper)
   endif()
+  # Each test writes its unparsed output into its own directory; tests that
+  # share an input must not overwrite one another's files when run in parallel.
+  set(_rex_outliner_test_directory ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_signature_${_rex_outliner_signature_mode}_contract)
+  file(MAKE_DIRECTORY ${_rex_outliner_test_directory})
   add_test(
     NAME rex_outliner_signature_${_rex_outliner_signature_mode}_contract
+    WORKING_DIRECTORY ${_rex_outliner_test_directory}
     COMMAND $<TARGET_FILE:rex_outliner_signature_contract_driver>
       --rex-signature-mode=${_rex_outliner_signature_mode}
       ${_rex_outliner_signature_flags}
@@ -83,9 +88,12 @@ foreach(_rex_outliner_class_conversion_mode
       -rose:outline:output_path
       ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_class_conversion_copied_output)
   endif()
+  set(_rex_outliner_test_directory ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_class_conversion_${_rex_outliner_class_conversion_mode}_contract)
+  file(MAKE_DIRECTORY ${_rex_outliner_test_directory})
   add_test(
     NAME
       rex_outliner_class_conversion_${_rex_outliner_class_conversion_mode}_contract
+    WORKING_DIRECTORY ${_rex_outliner_test_directory}
     COMMAND $<TARGET_FILE:rex_outliner_class_conversion_contract_driver>
       --rex-class-conversion-mode=${_rex_outliner_class_conversion_mode}
       ${_rex_outliner_class_conversion_flags}
@@ -98,8 +106,11 @@ endforeach()
 unset(_rex_outliner_class_conversion_mode)
 unset(_rex_outliner_class_conversion_flags)
 
+set(_rex_outliner_test_directory ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_class_conversion_json_contract)
+file(MAKE_DIRECTORY ${_rex_outliner_test_directory})
 add_test(
   NAME rex_outliner_class_conversion_json_contract
+  WORKING_DIRECTORY ${_rex_outliner_test_directory}
   COMMAND $<TARGET_FILE:rex_outliner_class_conversion_contract_driver>
     --rex-class-conversion-mode=direct
     -rose:outline:enable_classic
@@ -117,14 +128,16 @@ foreach(_rex_static_member_mode IN ITEMS direct new_file)
   endif()
   set(_rex_static_member_executable
     rex_outliner_static_member_${_rex_static_member_mode})
+  set(_rex_outliner_test_directory ${CMAKE_CURRENT_BINARY_DIR}/${_rex_static_member_executable}_compile)
+  file(MAKE_DIRECTORY ${_rex_outliner_test_directory})
   add_test(NAME ${_rex_static_member_executable}_compile
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    WORKING_DIRECTORY ${_rex_outliner_test_directory}
     COMMAND $<TARGET_FILE:outline> ${_rex_static_member_flag}
       -o ${_rex_static_member_executable}
       ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_class_conversion_contract.cpp)
   add_test(NAME ${_rex_static_member_executable}_runtime
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND ${CMAKE_CURRENT_BINARY_DIR}/${_rex_static_member_executable})
+    WORKING_DIRECTORY ${_rex_outliner_test_directory}
+    COMMAND ${_rex_outliner_test_directory}/${_rex_static_member_executable})
   set_tests_properties(${_rex_static_member_executable}_compile
     ${_rex_static_member_executable}_runtime
     PROPERTIES LABELS "rex;OUTLINER;RUNTIME")
@@ -136,6 +149,7 @@ endforeach()
 unset(_rex_static_member_mode)
 unset(_rex_static_member_flag)
 unset(_rex_static_member_executable)
+unset(_rex_outliner_test_directory)
 
 set(_rex_friend_library_directory
   ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_friend_library)
