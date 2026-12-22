@@ -18,6 +18,25 @@ add_test(
     -rose:output rose_rex_inliner_primary_header.cpp
 )
 
+set(_rex_inliner_reference_directory
+  ${CMAKE_CURRENT_BINARY_DIR}/rex_inliner_reference_result)
+file(MAKE_DIRECTORY ${_rex_inliner_reference_directory})
+add_test(NAME rex_inliner_reference_result_compile
+  WORKING_DIRECTORY ${_rex_inliner_reference_directory}
+  COMMAND inlineEverything -main-only -expect-inlined-count 3
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_inliner_reference_result.cpp
+    -o rex_inliner_reference_result)
+add_test(NAME rex_inliner_reference_result_runtime
+  WORKING_DIRECTORY ${_rex_inliner_reference_directory}
+  COMMAND ${_rex_inliner_reference_directory}/rex_inliner_reference_result)
+set_tests_properties(rex_inliner_reference_result_compile
+  rex_inliner_reference_result_runtime PROPERTIES LABELS "rex;CFE")
+set_tests_properties(rex_inliner_reference_result_compile
+  PROPERTIES FIXTURES_SETUP rex_inliner_reference_result)
+set_tests_properties(rex_inliner_reference_result_runtime
+  PROPERTIES FIXTURES_REQUIRED rex_inliner_reference_result)
+unset(_rex_inliner_reference_directory)
+
 set(INLINE_EVERYTHING_SPECIMENS
   specimen01_1.C
   specimen02_1.C
