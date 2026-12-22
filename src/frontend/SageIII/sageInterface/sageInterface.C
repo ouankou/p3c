@@ -31461,15 +31461,25 @@ static ScopeSymbolMove requireCompatibleScopeSymbolTables(
   }
   move.declarations.insert(auxiliary.movedDeclarations.begin(),
                            auxiliary.movedDeclarations.end());
+  // A declaration's canonical and defining declarations move with it when
+  // they are declared in this scope.  Only a function family reaches beyond
+  // it: a block-scope function declaration redeclares a namespace function,
+  // whose other declarations stay where they are.
+  const auto requireMovedFamilyMember = [&](SgDeclarationStatement *declaration,
+                                            SgDeclarationStatement *member) {
+    ROSE_ASSERT(member != nullptr &&
+                member->variantT() == declaration->variantT());
+    if (member->get_scope() == source)
+      ROSE_ASSERT(move.declarations.count(member) == 1);
+    else
+      ROSE_ASSERT(isSgFunctionDeclaration(declaration) != nullptr &&
+                  isSgFunctionDeclaration(member) != nullptr);
+  };
   for (auto *declaration : move.declarations) {
-    auto *canonical = declaration->get_firstNondefiningDeclaration();
-    auto *definition = declaration->get_definingDeclaration();
-    ROSE_ASSERT(canonical != nullptr &&
-                canonical->variantT() == declaration->variantT() &&
-                move.declarations.count(canonical) == 1 &&
-                (definition == nullptr ||
-                 (definition->variantT() == declaration->variantT() &&
-                  move.declarations.count(definition) == 1)));
+    requireMovedFamilyMember(declaration,
+                             declaration->get_firstNondefiningDeclaration());
+    if (auto *definition = declaration->get_definingDeclaration())
+      requireMovedFamilyMember(declaration, definition);
     requireExactPublishedDeclarationSymbol(declaration, source);
     if (auto *enumeration = isSgEnumDeclaration(declaration)) {
       enumeration->validate_enumerator_source_ownership();

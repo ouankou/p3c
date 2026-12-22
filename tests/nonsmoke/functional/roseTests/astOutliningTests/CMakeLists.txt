@@ -921,6 +921,41 @@ set(_outline_dlopen_header_include
 string(JOIN " " _outline_includes_str ${_outline_includes})
 string(JOIN " " _outline_flags_str ${_outline_flags})
 
+# An outlined block declaring a function at block scope.  Only the
+# single-file modes: a new file cannot yet tell that declaration from a
+# dependency of the moved code (issue #104).
+foreach(_rex_block_scope_mode IN ITEMS c_default c_classic c_inplace cpp_default)
+  string(REPLACE "_" ";" _rex_block_scope_parts ${_rex_block_scope_mode})
+  list(GET _rex_block_scope_parts 0 _rex_block_scope_ext)
+  list(GET _rex_block_scope_parts 1 _rex_block_scope_flavor)
+  set(_rex_block_scope_specimen
+    rex_outliner_block_scope_function.${_rex_block_scope_ext})
+  set(_rex_block_scope_flags ${_outline_flags_str})
+  if(_rex_block_scope_flavor STREQUAL classic)
+    set(_rex_block_scope_flags -rose:outline:enable_classic)
+  elseif(_rex_block_scope_flavor STREQUAL inplace)
+    set(_rex_block_scope_flags -rose:outline:temp_variable)
+  endif()
+  set(_target ${_rex_block_scope_flavor}_${_rex_block_scope_specimen}.passed)
+  add_test(
+    NAME rex_outliner_block_scope_function_${_rex_block_scope_mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline ${_rex_block_scope_flavor} ${_rex_block_scope_specimen} [${_target}]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_rex_block_scope_flags} -c ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_block_scope_specimen}"
+      ${_exit_status}
+      ${_target}
+  )
+  set_tests_properties(rex_outliner_block_scope_function_${_rex_block_scope_mode}
+    PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_rex_block_scope_parts)
+unset(_rex_block_scope_ext)
+unset(_rex_block_scope_flavor)
+unset(_rex_block_scope_specimen)
+unset(_rex_block_scope_flags)
+
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)
   string(REPLACE "." "_" _name ${specimen})
