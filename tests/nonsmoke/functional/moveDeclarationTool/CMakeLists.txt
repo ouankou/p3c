@@ -506,6 +506,15 @@ add_test(NAME moveDecl_rex_subscripted_array
 set_tests_properties(moveDecl_rex_subscripted_array
   PROPERTIES LABELS "rex;AST;runtime")
 
+add_test(NAME moveDecl_rex_variable_length_bound
+  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_move_declaration_variable_length_bound.py
+    $<TARGET_FILE:${_move_decl_tool_target}>
+    ${CMAKE_C_COMPILER}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_move_declaration_variable_length_bound.c)
+set_tests_properties(moveDecl_rex_variable_length_bound
+  PROPERTIES LABELS "rex;AST;runtime")
+
 get_property(_move_decl_registered_tests DIRECTORY PROPERTY TESTS)
 if(_move_decl_registered_tests)
   set_property(TEST ${_move_decl_registered_tests} APPEND PROPERTY ENVIRONMENT

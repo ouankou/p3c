@@ -729,6 +729,29 @@ static bool exposesStorage(SgVarRefExp *reference) {
 static int collectUpArrayTypeIndexVariables(
     SgScopeStatement *scope, Rose_STL_Container<SgNode *> &currentVarRefList);
 
+// Whether a declarator's own type has a variable-length array bound. Such a
+// declaration evaluates its bounds where control reaches it. A typedef name
+// evaluated its bounds at the typedef, so it is not followed.
+static bool hasVariableLengthBound(SgType *type) {
+  while (true) {
+    ROSE_ASSERT(type != nullptr);
+    if (auto *array = isSgArrayType(type)) {
+      if (array->get_is_variable_length_array()) {
+        return true;
+      }
+      type = array->get_base_type();
+    } else if (auto *pointer = isSgPointerType(type)) {
+      type = pointer->get_base_type();
+    } else if (auto *reference = isSgReferenceType(type)) {
+      type = reference->get_base_type();
+    } else if (auto *modifier = isSgModifierType(type)) {
+      type = modifier->get_base_type();
+    } else {
+      return false;
+    }
+  }
+}
+
 static bool requiresOriginalStorage(SgVariableDeclaration *declaration) {
   if (!isSgBasicBlock(declaration->get_scope())) {
     return true;
@@ -736,6 +759,10 @@ static bool requiresOriginalStorage(SgVariableDeclaration *declaration) {
   std::set<SgVariableSymbol *> symbols;
   for (SgInitializedName *name : declaration->get_variables()) {
     ROSE_ASSERT(name != nullptr);
+    // Moving the declaration would move or skip its bound evaluation.
+    if (hasVariableLengthBound(name->get_type())) {
+      return true;
+    }
     auto *symbol = isSgVariableSymbol(name->get_symbol_from_symbol_table());
     ROSE_ASSERT(symbol != nullptr);
     symbols.insert(symbol);
