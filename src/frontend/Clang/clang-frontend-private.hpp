@@ -4646,6 +4646,15 @@ protected:
   void populateClassDefinition(clang::RecordDecl *record_decl,
                                SgClassDefinition *class_def);
   bool collectPragmas(clang::Stmt *stmt, std::vector<CapturedPragma> &pragmas);
+  // Collects the unconsumed pragmas between the token before `token` and
+  // `token`, except those a statement's pragma attributes own.
+  bool
+  collectPragmasBeforeToken(clang::SourceLocation token, clang::FileID file_id,
+                            const std::set<std::pair<clang::FileID, unsigned>>
+                                &semantically_owned_loop_pragma_lines,
+                            std::vector<CapturedPragma> &pragmas);
+  void attachBodyHeadPragmas(clang::SourceLocation opening_brace,
+                             SgStatement *body, const char *boundary);
   bool pragmaFileHasLexicalOwner(clang::FileID file_id) const;
   void planLexicalPragmas(clang::TranslationUnitDecl *translation_unit);
   void constructExpressionPragmas(const clang::Expr *source,

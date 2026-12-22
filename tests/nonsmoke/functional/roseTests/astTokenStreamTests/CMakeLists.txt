@@ -325,12 +325,14 @@ set(TOKEN_C_TESTCODES_REQUIRED
 list(REMOVE_ITEM TOKEN_C_TESTCODES_REQUIRED test2013_06.c)
 
 set(TOKEN_C_ADDITIONAL_TESTCODES
+  rex_frontend_body_head_preprocessing.c
   rex_frontend_inline_tag_ownership.c
   test2012_17.c
   test2012_163.c
 )
 
 set(TOKEN_CXX_TESTCODES_REQUIRED
+  rex_frontend_body_head_preprocessing.cpp
   rex_unparser_frontier_child_identity.cpp
   test_CplusplusMacro_Cpp.C
   test2001_01.C

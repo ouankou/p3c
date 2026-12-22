@@ -2740,12 +2740,24 @@ bool ClangToSageTranslator::collectPragmas(
     current = attributed->getSubStmt();
   }
 
+  return collectPragmasBeforeToken(token_owner->getBeginLoc(), file_id,
+                                   semantically_owned_loop_pragma_lines,
+                                   pragmas);
+}
+
+bool ClangToSageTranslator::collectPragmasBeforeToken(
+    clang::SourceLocation token, clang::FileID file_id,
+    const std::set<std::pair<clang::FileID, unsigned>>
+        &semantically_owned_loop_pragma_lines,
+    std::vector<CapturedPragma> &pragmas) {
   if (!pragmaFileHasLexicalOwner(file_id)) {
     return false;
   }
+  clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const auto &pragma_map = p_openmp_pragma_callback->getPragmaMap();
   const unsigned statement_order = requireExpandedTokenSourceOrder(
-      token_owner->getBeginLoc(), "leading pragma statement",
-      ExpandedTokenBoundary::first);
+      token, "leading pragma statement", ExpandedTokenBoundary::first);
   ROSE_ASSERT(statement_order > 0 &&
               statement_order <= p_expanded_tokens.size());
   const clang::SourceLocation statement_token =
@@ -2813,6 +2825,45 @@ bool ClangToSageTranslator::collectPragmas(
                                  semantically_owned_loop_pragma_lines.end());
 
   return !pragmas.empty();
+}
+
+void ClangToSageTranslator::attachBodyHeadPragmas(
+    clang::SourceLocation opening_brace, SgStatement *body,
+    const char *boundary) {
+  // A directive between a class or namespace head and its opening brace
+  // precedes the body, as one between a function declarator and its body
+  // precedes that body.
+  ROSE_ASSERT(body != nullptr && boundary != nullptr);
+  if (p_semantic_function_body_traversal_depth != 0 ||
+      p_semantic_expression_subtree_depth != 0 ||
+      p_openmp_pragma_callback == nullptr ||
+      p_openmp_pragma_callback->getPragmaMap().empty() ||
+      !opening_brace.isValid()) {
+    return;
+  }
+  clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const clang::SourceLocation file_loc =
+      source_manager.getFileLoc(opening_brace);
+  ROSE_ASSERT(file_loc.isValid());
+  if (source_manager.isInSystemHeader(file_loc)) {
+    return;
+  }
+  std::vector<CapturedPragma> pragmas;
+  if (!collectPragmasBeforeToken(
+          opening_brace, source_manager.getFileID(file_loc), {}, pragmas)) {
+    return;
+  }
+  for (const CapturedPragma &pragma : pragmas) {
+    if (pragma.is_structured_directive) {
+      std::cerr << "REX_CFE_PRAGMA_INVARIANT[" << boundary
+                << "]: structured directive cannot appear between a "
+                   "declaration head and its body"
+                << std::endl;
+      ROSE_ABORT();
+    }
+  }
+  attachCapturedPragmas(body, pragmas, PreprocessingInfo::before, boundary);
 }
 
 bool ClangToSageTranslator::pragmaFileHasLexicalOwner(
@@ -3174,8 +3225,16 @@ void ClangToSageTranslator::attachCapturedPragmas(
         pragma.filename, pragma.line, pragma.column,
         pragma.end_line - pragma.line, position);
     ASSERT_not_null(record);
-    ASSERT_not_null(record->get_file_info());
-    record->get_file_info()->set_physical_file_occurrence_id(
+    Sg_File_Info *record_file_info = record->get_file_info();
+    ASSERT_not_null(record_file_info);
+    // The record names its logical (presumed) file and line; its physical
+    // source is the file the unparser emits it into, as for a pragma
+    // declaration.
+    record_file_info->set_physical_filename(
+        p_sage_preprocessor_recorder->getPhysicalFilename(
+            pragma.physical_file_id));
+    record_file_info->set_physical_line(static_cast<int>(pragma.physical_line));
+    record_file_info->set_physical_file_occurrence_id(
         p_sage_preprocessor_recorder->requirePhysicalFileOccurrence(
             pragma.physical_file_id, context));
     owner->attachPreprocessingInfo(record, position);
@@ -3984,20 +4043,20 @@ bool ClangToSageTranslator::VisitCompoundStmt(
   }
   SageBuilder::pushScopeStack(block);
 
-  // A directive between a control header (including a function declarator)
-  // and its opening brace belongs to the controlled compound statement's
-  // leading preprocessing surface.  It must be consumed here: appending it to
-  // the enclosing declaration scope later gives it a false structural owner
-  // and can reverse its order with the containing declaration.
+  // A directive between a function declarator and its opening brace precedes
+  // the function definition, the position that owns every other record in
+  // that gap.  It must be consumed here: appending it to the enclosing
+  // declaration scope later gives it a false structural owner and can reverse
+  // its order with the containing declaration.
   //
   // Generic pragmas remain preprocessing surfaces.  A structured OpenMP
   // directive cannot legally occupy the gap between a function declarator and
   // its body, so reject that malformed input instead of moving the directive
   // into the body and changing its meaning.
   std::vector<CapturedPragma> block_pragmas;
-  const bool is_function_body =
-      isSgFunctionDefinition(block->get_parent()) != nullptr;
-  if (is_function_body && collectPragmas(compound_stmt, block_pragmas)) {
+  SgFunctionDefinition *body_owner =
+      isSgFunctionDefinition(block->get_parent());
+  if (body_owner != nullptr && collectPragmas(compound_stmt, block_pragmas)) {
     for (const CapturedPragma &pragma : block_pragmas) {
       if (pragma.is_structured_directive) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[function-body-boundary]: "
@@ -4007,7 +4066,7 @@ bool ClangToSageTranslator::VisitCompoundStmt(
         ROSE_ABORT();
       }
     }
-    attachCapturedPragmas(block, block_pragmas, PreprocessingInfo::before,
+    attachCapturedPragmas(body_owner, block_pragmas, PreprocessingInfo::before,
                           "block-attachment");
   }
 

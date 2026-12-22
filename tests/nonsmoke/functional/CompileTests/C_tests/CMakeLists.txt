@@ -47,6 +47,7 @@ endif()
 
 set(C_TESTCODES
   rex_frontend_aarch64_wide_literal_semantic_type.c
+  rex_frontend_body_head_preprocessing.c
   rex_frontend_compatible_function_redeclaration.c
   rex_frontend_declaration_group_function_redeclaration.c
   rex_frontend_declaration_group_later_definition.c
@@ -1372,6 +1373,21 @@ set_tests_properties(
     LABELS "C_tests;rex;CFE"
     RESOURCE_LOCK rex_frontend_multi_tu_tag_identity
 )
+
+# Text between a declaration head and its body stays there: the unparsed
+# output keeps the specimen's markers and lone opening braces in source order.
+add_test(
+  NAME C_tests_rex_unparser_body_head_preprocessing_order
+  WORKING_DIRECTORY ${_c_tests_special_dir}
+  COMMAND sh -c "out=\"$1\"; src=\"$2\"; shift 2; rm -f \"$out\"; \"$@\" -rose:output \"$out\" -o \"$out.o\" -c \"$src\" || exit 1; order() { grep -oE 'rex_bh_[A-Za-z0-9_]*|^[[:space:]]*[{][[:space:]]*$' \"$1\" | tr -d ' \\t'; }; order \"$src\" > \"$out.expected\"; order \"$out\" > \"$out.actual\"; diff -u \"$out.expected\" \"$out.actual\""
+    dummy
+    ${_c_tests_special_dir}/rex_unparser_body_head_preprocessing_order.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_body_head_preprocessing.c
+    ${C_TEST_TRANSLATOR}
+    ${C_TEST_ROSE_FLAGS}
+)
+set_tests_properties(C_tests_rex_unparser_body_head_preprocessing_order PROPERTIES LABELS "C_tests;rex;UNPARSER")
+rex_lock_test_for_input(C_tests_rex_unparser_body_head_preprocessing_order "${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_body_head_preprocessing.c")
 
 set(rex_frontend_generated_typedef_dependency_header_dir
     ${CMAKE_CURRENT_SOURCE_DIR}/../../input_codes/system_header_like)

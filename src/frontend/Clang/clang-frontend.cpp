@@ -2471,8 +2471,24 @@ void finishSageAST(ClangToSageTranslator &translator) {
       return type == PreprocessingInfo::C_StyleComment ||
              type == PreprocessingInfo::CplusplusStyleComment;
     };
-    auto has_direct_lexical_children = [](SgLocatedNode *node) {
+    // A class or namespace head and its braced body are the declaration's two
+    // lexical parts, as a function declarator and its body are: text between
+    // them precedes the body.
+    auto lexical_body = [](SgLocatedNode *node) -> SgStatement * {
+      SgStatement *body = nullptr;
+      if (SgClassDeclaration *declaration = isSgClassDeclaration(node)) {
+        body = declaration->get_definition();
+      } else if (SgNamespaceDeclarationStatement *declaration =
+                     isSgNamespaceDeclarationStatement(node)) {
+        body = declaration->has_source_fragments()
+                   ? declaration->get_definition()
+                   : nullptr;
+      }
+      return body != nullptr && body->get_parent() == node ? body : nullptr;
+    };
+    auto has_direct_lexical_children = [&](SgLocatedNode *node) {
       return isSgScopeStatement(node) != nullptr ||
+             lexical_body(node) != nullptr ||
              isSgFunctionDeclaration(node) != nullptr ||
              isSgFunctionDefinition(node) != nullptr ||
              isSgForStatement(node) != nullptr ||
@@ -2544,6 +2560,8 @@ void finishSageAST(ClangToSageTranslator &translator) {
         if (SgFunctionDeclaration *declaration =
                 isSgFunctionDeclaration(owner)) {
           consider(isSgLocatedNode(declaration->get_definition()), best);
+        } else if (SgStatement *body = lexical_body(isSgLocatedNode(owner))) {
+          consider(body, best);
         } else if (SgFunctionDefinition *definition =
                        isSgFunctionDefinition(owner)) {
           consider(isSgLocatedNode(definition->get_body()), best);
@@ -2776,7 +2794,38 @@ void finishSageAST(ClangToSageTranslator &translator) {
             ROSE_ABORT();
           }
           translator.preprocessor_mark_attached(info);
-          target->addToAttachedPreprocessingInfo(info);
+          // Residual records arrive in source order, but construction may
+          // already have attached a directive at the same position of the
+          // same owner; keep each position's records in source order.  The
+          // records already attached at one position are in that order, so
+          // the new record goes before the trailing ones it precedes: scan
+          // from the end and stop at the first one it follows.
+          PreprocessingInfo *following_record = nullptr;
+          if (AttachedPreprocessingInfoType *attached =
+                  target->getAttachedPreprocessingInfo()) {
+            const uint64_t coordinate =
+                source_coordinate(info->get_file_info());
+            for (auto existing = attached->rbegin();
+                 existing != attached->rend(); ++existing) {
+              if ((*existing)->getRelativePosition() !=
+                      info->getRelativePosition() ||
+                  !is_same_file((*existing)->get_file_info(),
+                                info->get_file_info())) {
+                continue;
+              }
+              if (source_coordinate((*existing)->get_file_info()) <=
+                  coordinate) {
+                break;
+              }
+              following_record = *existing;
+            }
+          }
+          if (following_record != nullptr) {
+            target->insertToAttachedPreprocessingInfo(info, following_record,
+                                                      /*insertAfter=*/false);
+          } else {
+            target->addToAttachedPreprocessingInfo(info);
+          }
         };
 
         if (!has_forced_anchor) {

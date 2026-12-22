@@ -30,24 +30,29 @@ void requireExactPhysicalRange(const SgLocatedNode *node,
   ROSE_ASSERT(startLine < endLine || start->get_col() <= end->get_col());
 }
 
-void requireMatchingRange(const SgLocatedNode *lhs, const SgLocatedNode *rhs) {
-  ROSE_ASSERT(lhs != nullptr);
-  ROSE_ASSERT(rhs != nullptr);
-  const Sg_File_Info *lhsStart = lhs->get_startOfConstruct();
-  const Sg_File_Info *lhsEnd = lhs->get_endOfConstruct();
-  const Sg_File_Info *rhsStart = rhs->get_startOfConstruct();
-  const Sg_File_Info *rhsEnd = rhs->get_endOfConstruct();
-  ROSE_ASSERT(lhsStart != nullptr);
-  ROSE_ASSERT(lhsEnd != nullptr);
-  ROSE_ASSERT(rhsStart != nullptr);
-  ROSE_ASSERT(rhsEnd != nullptr);
-  ROSE_ASSERT(lhsStart->get_physical_file_id() ==
-              rhsStart->get_physical_file_id());
-  ROSE_ASSERT(lhsEnd->get_physical_file_id() == rhsEnd->get_physical_file_id());
-  ROSE_ASSERT(lhsStart->get_line() == rhsStart->get_line());
-  ROSE_ASSERT(lhsStart->get_col() == rhsStart->get_col());
-  ROSE_ASSERT(lhsEnd->get_line() == rhsEnd->get_line());
-  ROSE_ASSERT(lhsEnd->get_col() == rhsEnd->get_col());
+// A class definition is the declaration's braced body: it begins at the
+// opening brace, inside the declaration, and ends with the declaration.
+void requireClassBodyRange(const SgClassDeclaration *declaration, int braceLine,
+                           int braceColumn) {
+  ROSE_ASSERT(declaration != nullptr);
+  const SgClassDefinition *definition = declaration->get_definition();
+  ROSE_ASSERT(definition != nullptr);
+  const Sg_File_Info *declarationStart = declaration->get_startOfConstruct();
+  const Sg_File_Info *declarationEnd = declaration->get_endOfConstruct();
+  const Sg_File_Info *bodyStart = definition->get_startOfConstruct();
+  const Sg_File_Info *bodyEnd = definition->get_endOfConstruct();
+  ROSE_ASSERT(declarationStart != nullptr);
+  ROSE_ASSERT(declarationEnd != nullptr);
+  ROSE_ASSERT(bodyStart != nullptr);
+  ROSE_ASSERT(bodyEnd != nullptr);
+  ROSE_ASSERT(bodyStart->get_physical_file_id() ==
+              declarationStart->get_physical_file_id());
+  ROSE_ASSERT(bodyStart->get_line() == braceLine);
+  ROSE_ASSERT(bodyStart->get_col() == braceColumn);
+  ROSE_ASSERT(bodyEnd->get_physical_file_id() ==
+              declarationEnd->get_physical_file_id());
+  ROSE_ASSERT(bodyEnd->get_line() == declarationEnd->get_line());
+  ROSE_ASSERT(bodyEnd->get_col() == declarationEnd->get_col());
 }
 
 void requireStartColumn(const SgLocatedNode *node, int column) {
@@ -110,13 +115,13 @@ int main(int argc, char **argv) {
                             6);
   requireStartColumn(header, 1);
   requireEndColumn(header, 1);
-  requireMatchingRange(header, header->get_definition());
+  requireClassBodyRange(header, 4, 25);
 
   SgClassDeclaration *headerForward =
       findDefiningClass(project, "rex_range_header_forward");
   requireExactPhysicalRange(headerForward,
                             "rex_frontend_class_source_range.hpp", 11, 13);
-  requireMatchingRange(headerForward, headerForward->get_definition());
+  requireClassBodyRange(headerForward, 11, 33);
   SgClassDeclaration *headerForwardFirst =
       isSgClassDeclaration(headerForward->get_firstNondefiningDeclaration());
   ROSE_ASSERT(headerForwardFirst != nullptr);
@@ -135,7 +140,7 @@ int main(int argc, char **argv) {
                             6);
   requireStartColumn(forward, 1);
   requireEndColumn(forward, 1);
-  requireMatchingRange(forward, forward->get_definition());
+  requireClassBodyRange(forward, 4, 26);
   SgClassDeclaration *first =
       isSgClassDeclaration(forward->get_firstNondefiningDeclaration());
   ROSE_ASSERT(first != nullptr);
@@ -148,7 +153,7 @@ int main(int argc, char **argv) {
   requireExactPhysicalRange(macro, "rex_frontend_class_source_range.cpp", 12,
                             12);
   requireStartColumn(macro, 1);
-  requireMatchingRange(macro, macro->get_definition());
+  requireClassBodyRange(macro, 12, 1);
 
   SgTemplateClassDeclaration *primary =
       findDefiningTemplate(project, "rex_range_template");
@@ -157,7 +162,7 @@ int main(int argc, char **argv) {
   requireStartColumn(primary, 1);
   requireExactPhysicalRange(primary->get_definition(),
                             "rex_frontend_class_source_range.cpp", 14, 16);
-  requireStartColumn(primary->get_definition(), 23);
+  requireStartColumn(primary->get_definition(), 49);
 
   SgTemplateClassDeclaration *macroTemplate =
       findDefiningTemplate(project, "rex_range_macro_template");

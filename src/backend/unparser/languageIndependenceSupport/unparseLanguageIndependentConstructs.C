@@ -4079,15 +4079,17 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       const bool hasTransformedBeforePreprocessingInfo =
           attached_preprocessing_has_transformation(
               stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::before);
-      // Function definitions own an interstitial source position between the
-      // declarator and body.  Their language-specific unparser is the sole
-      // emitter for attached preprocessing at that position; the generic
-      // statement prefix would emit it before the function header and then
-      // claim the same exact record a second time.
-      const bool function_definition_owns_preprocessing =
-          isSgFunctionDefinition(stmt) != NULL;
+      // Function and class definitions own an interstitial source position
+      // between their head (a declarator, or a class head) and their body.
+      // Their language-specific unparser is the sole emitter for attached
+      // preprocessing at that position; the generic statement prefix would
+      // emit it before the head and then claim the same exact record a second
+      // time.
+      const bool definition_owns_preprocessing =
+          isSgFunctionDefinition(stmt) != NULL ||
+          isSgClassDefinition(stmt) != NULL;
       const bool skipBeforePreprocessingInfo =
-          function_definition_owns_preprocessing ||
+          definition_owns_preprocessing ||
           leading_preprocessing_emitted_in_partial_branch ||
           (!hasTransformedBeforePreprocessingInfo &&
            !atomic_region_owns_conditional_before &&

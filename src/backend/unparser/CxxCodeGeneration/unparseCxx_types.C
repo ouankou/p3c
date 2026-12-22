@@ -1959,6 +1959,10 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
 
         ninfo.set_isUnsetAccess();
         const bool empty_definition = classdefn_stmt->get_members().empty();
+        // The definition is the class body; what precedes it follows the
+        // head.
+        unp->u_exprStmt->unparseAttachedPreprocessingInfo(
+            classdefn_stmt, info, PreprocessingInfo::before);
         curprint("{");
         if (!empty_definition) {
           unp->cur.format(classdefn_stmt, info, FORMAT_AFTER_BASIC_BLOCK1);

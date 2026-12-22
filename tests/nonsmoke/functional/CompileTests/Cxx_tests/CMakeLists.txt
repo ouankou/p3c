@@ -1,4 +1,5 @@
 set(CXX_TESTCODES
+  rex_frontend_body_head_preprocessing.cpp
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_declarator_id_parentheses.cpp
   rex_frontend_block_scope_function_in_template.C
@@ -3520,6 +3521,21 @@ foreach(file_to_test ${_unfolded_negative_tests})
 endforeach()
 
 # Additional custom command-line coverage.
+# Text between a declaration head and its body stays there: the unparsed
+# output keeps the specimen's markers and lone opening braces in source order.
+add_test(
+  NAME Cxx_tests_rex_unparser_body_head_preprocessing_order
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND sh -c "out=\"$1\"; src=\"$2\"; shift 2; rm -f \"$out\"; \"$@\" -rose:output \"$out\" -o \"$out.o\" -c \"$src\" || exit 1; order() { grep -oE 'rex_bh_[A-Za-z0-9_]*|^[[:space:]]*[{][[:space:]]*$' \"$1\" | tr -d ' \\t'; }; order \"$src\" > \"$out.expected\"; order \"$out\" > \"$out.actual\"; diff -u \"$out.expected\" \"$out.actual\""
+    dummy
+    ${ROSE_TEST_OUTPUT_DIR}/rex_unparser_body_head_preprocessing_order.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_body_head_preprocessing.cpp
+    $<TARGET_FILE:${translator}>
+    ${ROSE_FLAGS} ${ROSE_INCLUDE_FLAGS}
+)
+set_tests_properties(Cxx_tests_rex_unparser_body_head_preprocessing_order PROPERTIES LABELS "Cxx_tests;rex;UNPARSER")
+rex_lock_test_for_input(Cxx_tests_rex_unparser_body_head_preprocessing_order rex_frontend_body_head_preprocessing.cpp)
+
 add_test(
   NAME Cxx_tests_method_defn_in_tpldecl_0_passed
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
