@@ -1130,7 +1130,6 @@ set(REX_CXX_TRANSFORMATION_TEST_SOURCES
   test2013_68.C
   test2013_69.C
   test2013_70.C
-  test2013_71.C
   test2013_72.C
   test2013_73.C
   test2013_74.C

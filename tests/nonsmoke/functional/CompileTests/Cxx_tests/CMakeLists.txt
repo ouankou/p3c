@@ -3313,6 +3313,16 @@ function(cxx_exact_negative_diagnostic input_file output_variable)
 endfunction()
 
 assert_cxx_specimens_exist(CXX_TESTCODES_NEGATIVE)
+# The frontend must reject these specimens, so no transformation test can use
+# one as its input.
+include(${CMAKE_CURRENT_SOURCE_DIR}/Cxx_transformation_specimens.cmake)
+foreach(_negative_specimen IN LISTS CXX_TESTCODES_NEGATIVE)
+  if(_negative_specimen IN_LIST REX_CXX_TRANSFORMATION_TEST_SOURCES)
+    message(FATAL_ERROR "Frontend-negative specimen ${_negative_specimen} "
+      "is listed in Cxx_transformation_specimens.cmake")
+  endif()
+endforeach()
+unset(_negative_specimen)
 list(REMOVE_ITEM CXX_TESTCODES ${CXX_TESTCODES_NEGATIVE})
 list(REMOVE_ITEM CXX_TESTCODES_GNUXX03 ${CXX_TESTCODES_NEGATIVE})
 list(REMOVE_ITEM CXX_TESTCODES_GNUXX17 ${CXX_TESTCODES_NEGATIVE})
