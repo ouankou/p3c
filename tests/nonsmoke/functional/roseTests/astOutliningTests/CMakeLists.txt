@@ -987,6 +987,23 @@ foreach(specimen IN LISTS _outline_c_and_cxx_tests)
   )
 endforeach()
 
+# A pointer to member passed as a template argument names the member, not an
+# implicit object.  Only the single-file mode: moving such a call into a new
+# file is issue #104.
+set(_target rex_outliner_member_pointer_template_argument.cpp.passed)
+add_test(
+  NAME rex_outliner_member_pointer_template_argument
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${_rth}
+    TITLE="outline default rex_outliner_member_pointer_template_argument.cpp [${_target}]"
+    USE_SUBDIR=yes
+    CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_outline_flags_str} -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_member_pointer_template_argument.cpp"
+    ${_exit_status}
+    ${_target}
+)
+set_tests_properties(rex_outliner_member_pointer_template_argument
+  PROPERTIES LABELS "rex;OUTLINER;AST")
+
 # outlineSelection: seq7 tests on external C++ specimens
 foreach(specimen IN LISTS OUTLINE_EXTERNAL_CXX_TESTS)
   string(REPLACE "." "_" _name ${specimen})

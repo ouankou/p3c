@@ -531,6 +531,16 @@ static bool isImplicitMemberVarRef(const SgVarRefExp *var_ref) {
     return false;
   }
 
+  // Forming a pointer to member, &C::field, names the member itself.  A
+  // semantic template argument built from Clang's resolved value records that
+  // on the address-of operator rather than as written qualification.
+  SgAddressOfOp *address = isSgAddressOfOp(parent);
+  if (address != NULL && address->get_operand() == var_ref &&
+      address->get_address_operand_form() ==
+          SgAddressOfOp::e_address_operand_qualified_id) {
+    return false;
+  }
+
   return true;
 }
 
