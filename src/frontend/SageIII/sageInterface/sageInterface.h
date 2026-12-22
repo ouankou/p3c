@@ -574,7 +574,9 @@ std::vector<SgInitializedName *>
 getOutParameters(const SgInitializedNamePtrList &params);
 
 //! Interface for creating a statement whose computation writes its answer into
-//! a given variable.
+//! a given variable.  When the answer is a reference, the variable is a pointer
+//! to the referenced type and the statement writes the referenced object's
+//! address.
 class StatementGenerator {
 public:
   virtual ~StatementGenerator() {};

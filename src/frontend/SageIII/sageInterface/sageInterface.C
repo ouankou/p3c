@@ -21392,8 +21392,17 @@ void SageInterface::replaceSubexpressionWithStatement(SgExpression *from,
       SageInterface::deepDelete(stmt);
       return;
     } else {
-      if (isSgAssignOp(top) && isSgAssignOp(top)->get_rhs_operand() == from) {
-        SgAssignOp *t = isSgAssignOp(top);
+      // The answer is assigned directly, or, for a reference, its address is
+      // assigned to a pointer (splitExpression stores a reference-typed
+      // expression as "T *tmp = &from").
+      SgAssignOp *t = isSgAssignOp(top);
+      SgExpression *value = t != nullptr ? t->get_rhs_operand() : nullptr;
+      SgAddressOfOp *address = isSgAddressOfOp(value);
+      const bool referenceAddress =
+          address != nullptr && address->get_operand() == from &&
+          isReferenceType(from->get_type()) &&
+          isPointerType(t->get_lhs_operand()->get_type());
+      if (value == from || referenceAddress) {
         SgExpression *destination = t->get_lhs_operand();
         if (destination == nullptr || destination->get_parent() != t) {
           fprintf(stderr,
