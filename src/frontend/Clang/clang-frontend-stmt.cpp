@@ -5598,7 +5598,13 @@ bool ClangToSageTranslator::VisitForStmt(clang::ForStmt *for_stmt,
         ROSE_ABORT();
       }
       if (SgDeclarationStatement *decl = isSgDeclarationStatement(init_stmt)) {
-        if (decl->get_scope() != sg_for_stmt) {
+        // A function declared in a statement declares a function of the
+        // enclosing namespace, which is its scope.
+        if (isSgFunctionDeclaration(decl) != nullptr
+                ? isSgGlobal(decl->get_scope()) == nullptr &&
+                      isSgNamespaceDefinitionStatement(decl->get_scope()) ==
+                          nullptr
+                : decl->get_scope() != sg_for_stmt) {
           std::cerr << "REX_FRONTEND_INVARIANT[for-init-owner]: declaration "
                     << decl->class_name()
                     << " is not owned by the exact for-statement scope"

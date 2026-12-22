@@ -65839,6 +65839,47 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           static_cast<int>(ownership), static_cast<int>(origin));
     }
   };
+  // A declaration statement that a statement owns through a typed edge (a
+  // for-init statement) leaves its declarations detached, and that statement
+  // adopts them once the declaration statement is complete.  A function it
+  // declares is lexically in that statement but owned by it only through the
+  // typed edge.
+  auto current_pending_typed_child_owner = [&]() -> SgStatement * {
+    const DeclStatementConstruction *construction =
+        activeDeclStatementConstructionFor(function_decl);
+    if (!current_declaration_has_source_surface || construction == nullptr ||
+        construction->typed_child_owner == nullptr) {
+      return nullptr;
+    }
+    using ownership_kind = SageBuilder::function_declaration_ownership::kind;
+    const ownership_kind kind = current_declaration_ownership.getKind();
+    if (kind == ownership_kind::source_group_member ||
+        kind == ownership_kind::source_group_redeclaration) {
+      // The declaration group is the detached child; the function is its
+      // member.
+      return nullptr;
+    }
+    if ((kind != ownership_kind::source_lexical_pending_exact_source &&
+         kind != ownership_kind::
+                     source_lexical_pending_exact_source_redeclaration &&
+         kind != ownership_kind::source_lexical_canonical_replacement) ||
+        current_declaration_ownership.getSourceLexicalOwner() !=
+            construction->typed_child_owner->get_parent()) {
+      fprintf(
+          stderr,
+          "REX_FRONTEND_INVARIANT[function-typed-child-owner]: "
+          "function=%s ownership kind=%d lexical owner=%p is not the "
+          "statement=%p that owns its declaration statement\n",
+          function_decl->getQualifiedNameAsString().c_str(),
+          static_cast<int>(kind),
+          static_cast<void *>(
+              current_declaration_ownership.getSourceLexicalOwner()),
+          static_cast<void *>(construction->typed_child_owner->get_parent()));
+      ROSE_ABORT();
+    }
+    return construction->typed_child_owner;
+  };
+
   auto publish_current_function_source_once =
       [&](SgFunctionDeclaration *declaration, clang::SourceRange exact_range,
           const char *context) {
@@ -65922,10 +65963,29 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         require_exact_declaration_source_order(declaration, exact_range,
                                                context);
         const auto ownership_kind = current_declaration_ownership.getKind();
-        if (ownership_kind == SageBuilder::function_declaration_ownership::
-                                  kind::source_lexical_pending_exact_source ||
-            ownership_kind == SageBuilder::function_declaration_ownership::
-                                  kind::source_lexical_canonical_replacement) {
+        SgStatement *const pending_typed_child_owner =
+            current_pending_typed_child_owner();
+        if (pending_typed_child_owner != nullptr) {
+          // The statement that owns this declaration through a typed edge
+          // adopts it once its declaration statement is complete.
+          if (declaration->get_parent() != nullptr) {
+            fprintf(stderr,
+                    "REX_FRONTEND_INVARIANT[function-source-publication]: "
+                    "context=%s declaration=%p/%s is not detached for its "
+                    "typed statement owner=%p/%s\n",
+                    context != nullptr ? context : "<null>",
+                    static_cast<void *>(declaration),
+                    declaration->class_name().c_str(),
+                    static_cast<void *>(pending_typed_child_owner),
+                    pending_typed_child_owner->class_name().c_str());
+            ROSE_ABORT();
+          }
+        } else if (ownership_kind ==
+                       SageBuilder::function_declaration_ownership::kind::
+                           source_lexical_pending_exact_source ||
+                   ownership_kind ==
+                       SageBuilder::function_declaration_ownership::kind::
+                           source_lexical_canonical_replacement) {
           SgScopeStatement *lexical_owner =
               current_declaration_ownership.getSourceLexicalOwner();
           if (lexical_owner == nullptr ||
@@ -71312,7 +71372,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (decl == nullptr) {
       return;
     }
-    if (decl->get_scope() == nullptr || decl->get_parent() == nullptr) {
+    // A declaration a statement owns through a typed edge stays detached
+    // until that statement adopts it.
+    const bool pending_typed_child =
+        decl == sg_function_decl &&
+        current_pending_typed_child_owner() != nullptr;
+    if (decl->get_scope() == nullptr ||
+        (decl->get_parent() == nullptr) != pending_typed_child) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-declaration-ownership]: "
               "function=%s clang-decl=%p chain-role=%s sage-decl=%p type=%s "
@@ -71473,6 +71539,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         }
         if (decl != sg_function_decl) {
           return is_earlier_active_source_group_member(decl);
+        }
+        // Until its typed statement owner adopts it, the declaration is
+        // detached in its semantic scope.
+        if (current_pending_typed_child_owner() != nullptr) {
+          return decl->get_parent() == nullptr && decl->get_scope() != nullptr;
         }
         return source_group_owner != nullptr &&
                activeExactSourceDeclarationGroupOwnsPublishedMember(
@@ -71831,6 +71902,22 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       mark_explicit_global_qualifier(
           isSgFunctionDeclaration(sg_function_decl->get_definingDeclaration()));
     }
+  }
+
+  // A function declared in a function body is written unqualified: a
+  // block-scope declarator has no nested-name-specifier.
+  if (current_declaration_has_source_surface && sg_function_decl != nullptr &&
+      lexical_context != nullptr && lexical_context->isFunctionOrMethod()) {
+    if (explicit_source_qualifier || explicit_global_qualifier) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[block-scope-function-qualifier]: "
+              "function=%s declared in a function body has a written "
+              "qualifier\n",
+              function_decl->getQualifiedNameAsString().c_str());
+      ROSE_ABORT();
+    }
+    preserveSourceNameQualification(sg_function_decl, SourceQualification(),
+                                    "block-scope-function-declarator");
   }
 
   // A redeclaration in an earlier, completed declaration group, such as `f` in
@@ -73443,6 +73530,23 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
   auto validate_published_function_owner = [&](SgFunctionDeclaration *decl) {
     if (decl == nullptr || function_declaration_is_semantic_only(decl)) {
+      return;
+    }
+    if (decl == sg_function_decl &&
+        current_pending_typed_child_owner() != nullptr) {
+      // Its typed statement owner adopts it later.  Like any function
+      // declared in a statement, it declares a namespace function.
+      SgScopeStatement *semantic_scope = decl->get_scope();
+      if (decl->get_parent() != nullptr ||
+          (isSgGlobal(semantic_scope) == nullptr &&
+           isSgNamespaceDefinitionStatement(semantic_scope) == nullptr)) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[function-owner-validation]: "
+                "function=%p name=%s is not one detached namespace function "
+                "for its typed statement owner\n",
+                static_cast<void *>(decl), decl->get_name().str());
+        ROSE_ABORT();
+      }
       return;
     }
     if (SgDeclarationGroupStatement *group_owner =
