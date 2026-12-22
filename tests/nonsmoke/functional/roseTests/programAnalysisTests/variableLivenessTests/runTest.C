@@ -689,7 +689,7 @@ int main(int argc, char *argv[]) {
       argvList[1] = srcdir + "tests/test21.C";
       results.clear();
       outputResults.clear();
-      testOneFunction("::func", argvList, debug, 13, results, outputResults);
+      testOneFunction("::func", argvList, debug, 16, results, outputResults);
     }
 
     if (startNr <= 22 && 22 <= stopNr) {
@@ -698,7 +698,7 @@ int main(int argc, char *argv[]) {
       argvList[1] = srcdir + "tests/test22.C";
       results.clear();
       outputResults.clear();
-      testOneFunction("::func", argvList, debug, 19, results, outputResults);
+      testOneFunction("::func", argvList, debug, 22, results, outputResults);
     }
 
     if (startNr <= 23 && 23 <= stopNr) {

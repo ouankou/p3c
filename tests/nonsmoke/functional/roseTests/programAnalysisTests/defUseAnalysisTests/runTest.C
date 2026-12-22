@@ -595,7 +595,8 @@ int main(int argc, char *argv[]) {
       results.clear();
       useresults.clear();
       results.insert(pair<string, int>("b", 9));
-      testOneFunction("::func", argvList, debug, 13, results, useresults);
+      useresults.insert(pair<string, int>("b", 11));
+      testOneFunction("::func", argvList, debug, 14, results, useresults);
     }
 
     if (startNr <= 22 && 22 <= stopNr) {
@@ -605,7 +606,8 @@ int main(int argc, char *argv[]) {
       results.clear();
       useresults.clear();
       results.insert(pair<string, int>("b", 9));
-      testOneFunction("::func", argvList, debug, 18, results, useresults);
+      useresults.insert(pair<string, int>("b", 11));
+      testOneFunction("::func", argvList, debug, 19, results, useresults);
     }
 
     if (startNr <= 23 && 23 <= stopNr) {
