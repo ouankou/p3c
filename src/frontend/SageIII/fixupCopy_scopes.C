@@ -4982,9 +4982,37 @@ SemanticCopyRoots constructCopiedSignatureDependencies(SgCopyHelp &help) {
       return isSgTemplateInstantiationDecl(node) != nullptr;
     });
     for (const auto *candidate : pending) {
-      if (lookupCopiedNode(help, candidate) != nullptr ||
-          (isSgFunctionDeclaration(candidate) == nullptr &&
-           isSgTemplateInstantiationDecl(candidate) == nullptr))
+      if (lookupCopiedNode(help, candidate) != nullptr)
+        continue;
+      // A function template-id spelling is built for the one reference that
+      // writes it and names that reference's resolved specialization.  Once
+      // this copy gives the specialization a copy, the copied reference needs
+      // its own spelling bound to it.
+      if (const auto *spelling = isSgNonrealDecl(candidate)) {
+        SgDeclarationStatement *specialization =
+            spelling->get_templateDeclaration();
+        SgNode *copiedSpecialization = lookupCopiedNode(help, specialization);
+        if (spelling->get_nonreal_template_role() !=
+                SgNonrealDecl::e_nonreal_template_id ||
+            isSgFunctionDeclaration(specialization) == nullptr ||
+            copiedSpecialization == nullptr ||
+            copiedSpecialization == specialization)
+          continue;
+        SgCopyHelp::ConstructionScope ownership(help, spelling);
+        auto *copy = isSgNonrealDecl(copyNodeIntoCurrentRoot(help, spelling));
+        ASSERT_not_null(copy);
+        ROSE_ASSERT(copy != spelling && copy->get_parent() == nullptr);
+        roots.emplace_back(spelling, copy);
+        auto *symbol = spelling->get_symbol_from_symbol_table();
+        ASSERT_not_null(symbol);
+        ROSE_ASSERT(symbol->get_symbol_basis() == spelling);
+        auto *copiedSymbol = isSgSymbol(copyNodeIntoCurrentRoot(help, symbol));
+        ASSERT_not_null(copiedSymbol);
+        ROSE_ASSERT(copiedSymbol != symbol);
+        continue;
+      }
+      if (isSgFunctionDeclaration(candidate) == nullptr &&
+          isSgTemplateInstantiationDecl(candidate) == nullptr)
         continue;
       CopiedSignatureDependencies dependencies(help);
       dependencies.visit(const_cast<SgDeclarationStatement *>(candidate));
@@ -5040,8 +5068,15 @@ void publishCopiedSignatureDependencies(const SemanticCopyRoots &roots,
       delete pending;
     }
     ASSERT_not_null(copy->get_scope());
-    if (copy->get_parent() == nullptr ||
-        copy->get_parent() == copy->get_scope()->get_auxiliary_declarations()) {
+    if (auto *spelling = isSgNonrealDecl(copy)) {
+      auto *scope = isSgDeclarationScope(spelling->get_scope());
+      ROSE_ASSERT(scope != nullptr && spelling->get_parent() == nullptr &&
+                  root.first->get_parent() == scope);
+      spelling->set_parent(scope);
+      scope->getDeclarationList().push_back(spelling);
+    } else if (copy->get_parent() == nullptr ||
+               copy->get_parent() ==
+                   copy->get_scope()->get_auxiliary_declarations()) {
       SageBuilder::attachAuxiliaryDeclaration(copy->get_scope(), copy);
     } else {
       ROSE_ASSERT(copy->get_parent() ==
