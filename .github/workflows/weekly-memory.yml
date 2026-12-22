@@ -226,7 +226,10 @@ jobs:
 
     - name: Run sanitizer on CI selection
       env:
-        ASAN_OPTIONS: halt_on_error=1
+        # LLVM's header-inline allocator poisons slabs only in instrumented
+        # code; the packaged libclang allocates from them without unpoisoning.
+        # See docs/REX_MEMORY_TOOLING.md.
+        ASAN_OPTIONS: halt_on_error=1:allow_user_poisoning=0
         LSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/rex-suppressions-for-lsan:halt_on_error=1
         ROSE_TEST_TIMEOUT_SCALE: "4"
         UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
