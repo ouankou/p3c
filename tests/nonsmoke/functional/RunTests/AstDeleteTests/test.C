@@ -50,7 +50,10 @@ int main(int argc, char** argv) {
   for (;it!=vec.end();++it) {
     SgNode* node = *it;
     ROSE_ASSERT(node);
-    delete node;
+    // Deleting a node also deletes the nodes it owns, such as a type's index
+    // symbol in the type table, so a later entry may already be gone.
+    if (SgNode::isLiveNode(node))
+      delete node;
   }
 
   std::cout << "Number of nodes after deleting in Memory pool: " <<
