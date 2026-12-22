@@ -94,6 +94,21 @@ if(ROSE_VALGRIND_REQUESTED)
   list(APPEND _rose_memcheck_trace_children_skip
     "${ROSE_REAL_VALGRIND}" "${_rose_memcheck_valgrind_real}")
   unset(_rose_memcheck_valgrind_real)
+  # Test scripts also run grep, awk, mktemp and git through PATH. These leaf
+  # utilities launch no REX process, so like the compilers they lie outside
+  # what Memcheck checks. Skip the exact path that PATH lookup executes; a
+  # program of the same name elsewhere, such as a test's own build, stays
+  # traced.
+  foreach(_rose_utility IN ITEMS grep awk mktemp git)
+    string(TOUPPER "${_rose_utility}" _rose_utility_variable)
+    set(_rose_utility_variable "REX_MEMCHECK_${_rose_utility_variable}_EXECUTABLE")
+    find_program(${_rose_utility_variable} NAMES ${_rose_utility})
+    if(${_rose_utility_variable})
+      list(APPEND _rose_memcheck_trace_children_skip "${${_rose_utility_variable}}")
+    endif()
+  endforeach()
+  unset(_rose_utility)
+  unset(_rose_utility_variable)
   list(REMOVE_DUPLICATES _rose_memcheck_trace_children_skip)
   list(JOIN _rose_memcheck_trace_children_skip "," _rose_memcheck_trace_children_skip_arg)
   set(ROSE_CTEST_MEMCHECK_OPTIONS "--leak-check=full --show-leak-kinds=definite,indirect,possible --errors-for-leak-kinds=definite,indirect,possible --error-exitcode=1 --max-stackframe=2047456 --num-callers=32 --trace-children=yes --trace-children-skip=${_rose_memcheck_trace_children_skip_arg} --trace-children-skip-by-arg=*gtest_internal_run_death_test*")
