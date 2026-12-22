@@ -146,6 +146,26 @@ void rex_vfa_unreachable_single_dispatch() {
   receiver->rex_vfa_single_dispatch();
 }
 
+// A lambda names its enclosing function's locals, wherever it is called from.
+template <class Function> void rex_vfa_invoke(Function function) { function(); }
+void rex_vfa_captured_dispatch() {
+  RexVfaBase *captured = rex_vfa_pointer_factory();
+  rex_vfa_invoke([&] { captured->rex_vfa_pointer_dispatch(); });
+}
+
+// Objects a callee creates outlive it when a global reaches them: here a
+// global points to a new cell, which points to a new object.
+RexVfaBase **rex_vfa_global_cell;
+void rex_vfa_publish() {
+  RexVfaBase **cell = new RexVfaBase *;
+  *cell = new RexVfaExpected;
+  rex_vfa_global_cell = cell;
+}
+void rex_vfa_published_dispatch() {
+  rex_vfa_publish();
+  (*rex_vfa_global_cell)->rex_vfa_pointer_dispatch();
+}
+
 int main(int argc, char **) {
   RexVfaBase *implicit = rex_vfa_pointer_factory();
   implicit->rex_vfa_pointer_dispatch();
@@ -209,6 +229,8 @@ int main(int argc, char **) {
   rex_vfa_narrow_integer_sink(narrow_address);
   bool present = static_cast<bool>(rex_vfa_base_factory());
   rex_vfa_boolean_integer_sink(present);
+  rex_vfa_captured_dispatch();
+  rex_vfa_published_dispatch();
   if (argc < 0)
     rex_vfa_null_single_dispatch();
   if (argc == 0)
