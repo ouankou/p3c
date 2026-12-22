@@ -47,16 +47,7 @@ map<string, StringUtility::FileWithLineNumbers> Grammar::fileCache;
 // #                   Grammar Member Functions                   #
 // ################################################################
 
-Grammar::~Grammar() {
-  for (AstNodeClass *node : terminalList) {
-    delete node;
-  }
-  terminalList.clear();
-  astVariantToTerminalMap.clear();
-  astNodeToVariantMap.clear();
-  astVariantToNodeMap.clear();
-  fileCache.clear();
-}
+Grammar::~Grammar() = default;
 
 Grammar::Grammar(const string &inputGrammarName, const string &inputPrefixName,
                  const string &t_directory, const string &smallHeadersDir)
@@ -156,9 +147,11 @@ AstNodeClass &Grammar::terminalConstructor(const string &lexeme, Grammar &X,
   // envelop/letter interface mechanism so
   //    that the letter will have a scope longer than the envelope
 
-  AstNodeClass *t = new AstNodeClass(lexeme, X, stringVar, tagString, true);
-  ROSE_ASSERT(t);
-  return *(t);
+  auto node =
+      std::make_unique<AstNodeClass>(lexeme, X, stringVar, tagString, true);
+  AstNodeClass &terminal = *node;
+  X.ownedNodes.push_back(std::move(node));
+  return terminal;
 }
 
 AstNodeClass &Grammar::nonTerminalConstructor(
@@ -172,10 +165,11 @@ AstNodeClass &Grammar::nonTerminalConstructor(
   // envelop/letter interface mechanism so
   //    that the letter will have a scope longer than the envelope
 
-  AstNodeClass *nt = new AstNodeClass(lexeme, X, stringVar, tagString,
-                                      canHaveInstances, builder);
-  ROSE_ASSERT(nt);
-  return *(nt);
+  auto node = std::make_unique<AstNodeClass>(lexeme, X, stringVar, tagString,
+                                             canHaveInstances, builder);
+  AstNodeClass &nonterminal = *node;
+  X.ownedNodes.push_back(std::move(node));
+  return nonterminal;
 }
 
 StringUtility::FileWithLineNumbers
