@@ -7599,7 +7599,8 @@ buildFunctionSourceSignature(SgFunctionParameterList *sourceParameters,
                              SgFunctionType *declaredExceptionSignature) {
   auto arguments = std::make_unique<SgFunctionParameterTypeList>();
   for (SgInitializedName *parameter : sourceParameters->get_args())
-    arguments->append_argument(parameter->get_type());
+    arguments->append_argument(
+        SageInterface::typeForNewOwner(parameter->get_type()));
   SgMemberFunctionType *member = isSgMemberFunctionType(semanticType);
   if (declaredExceptionSignature == nullptr)
     ROSE_ASSERT(semanticType->get_exception_specification_kind() ==
@@ -9266,11 +9267,23 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
       ROSE_ABORT();
     }
 
+    // The copied signature owns a copy of each written type the source
+    // signature owns, such as a parameter's own function prototype.
+    const auto copyOwned = [](SgType *type, const SgNode *owner) {
+      if (type->get_parent() != owner)
+        return type;
+      SgType *copy = SageInterface::deepCopy(type);
+      ROSE_ASSERT(copy != NULL && copy != type && copy->get_parent() == NULL);
+      return copy;
+    };
+    targetSyntaxReturn = copyOwned(targetSyntaxReturn, sourceSyntaxType);
     auto arguments = std::make_unique<SgFunctionParameterTypeList>();
     for (const SgFunctionTypeArgument *sourceArgument :
          sourceSyntaxType->get_argument_list()
              ->get_argument_qualification_use_sites()) {
-      arguments->append_argument(sourceArgument->get_type(), *sourceArgument);
+      arguments->append_argument(
+          copyOwned(sourceArgument->get_type(), sourceArgument),
+          *sourceArgument);
     }
     SgFunctionParameterTypeList *argumentList = arguments.get();
     auto targetSyntaxOwner =
@@ -11603,8 +11616,15 @@ SgPointerType *SageBuilder::buildAddressOfResultType(SgType *operand_type) {
     ROSE_ABORT();
   }
 
-  SgPointerType *result = SgPointerType::createType(pointee_type);
-  if (result == NULL || result->get_base_type() != pointee_type) {
+  // A pointer to a type that spells a function prototype in source owns its
+  // base, which is a copy when the operand's declaration owns the pointee.
+  SgPointerType *result = buildPointerType(pointee_type);
+  SgType *base = result != NULL ? result->get_base_type() : NULL;
+  const bool exact = base == pointee_type ||
+                     (base != NULL && pointee_type->has_source_prototype() &&
+                      base->get_parent() == result &&
+                      SageInterface::isEquivalentType(base, pointee_type));
+  if (!exact) {
     fprintf(stderr,
             "REX_BUILDER_INVARIANT[address-of-result-type]: operand type=%p "
             "did not produce one exact pointer result type\n",
@@ -14430,6 +14450,20 @@ SageBuilder::buildFriendTypeDeclaration(SgType *friend_type) {
   return result;
 }
 
+namespace {
+// A pointer or reference layer over a type that spells a function prototype in
+// source is source syntax: it is not interned, and it owns its base.
+template <class Layer> Layer *buildTypeLayer(SgType *base_type) {
+  ROSE_ASSERT(base_type != NULL);
+  if (!base_type->has_source_prototype())
+    return Layer::createType(base_type);
+  base_type = SageInterface::typeForNewOwner(base_type);
+  Layer *result = new Layer(base_type);
+  ROSE_ASSERT(base_type->get_parent() == result);
+  return result;
+}
+} // namespace
+
 SgPointerType *SageBuilder::buildPointerType(SgType *base_type /*= NULL*/) {
   if (isSgReferenceType(base_type)) {
     cerr << "Error in SageBuilder::buildPointerType(): trying to build a "
@@ -14437,27 +14471,16 @@ SgPointerType *SageBuilder::buildPointerType(SgType *base_type /*= NULL*/) {
          << endl;
     ROSE_ABORT();
   }
-
-  SgPointerType *result = SgPointerType::createType(base_type);
-  ROSE_ASSERT(result != NULL);
-
-  return result;
+  return buildTypeLayer<SgPointerType>(base_type);
 }
 
 SgReferenceType *SageBuilder::buildReferenceType(SgType *base_type /*= NULL*/) {
-  SgReferenceType *result = SgReferenceType::createType(base_type);
-  ROSE_ASSERT(result != NULL);
-
-  return result;
+  return buildTypeLayer<SgReferenceType>(base_type);
 }
 
 SgRvalueReferenceType *
 SageBuilder::buildRvalueReferenceType(SgType *base_type /*= NULL*/) {
-  ROSE_ASSERT(base_type != NULL);
-  SgRvalueReferenceType *result = SgRvalueReferenceType::createType(base_type);
-  ROSE_ASSERT(result != NULL);
-
-  return result;
+  return buildTypeLayer<SgRvalueReferenceType>(base_type);
 }
 
 SgDeclType *SageBuilder::buildDeclType(SgExpression *base_expression,

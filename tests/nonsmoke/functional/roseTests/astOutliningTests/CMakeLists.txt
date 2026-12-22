@@ -267,6 +267,7 @@ set(OUTLINE_C_TESTS
   moreTest1.c
   moreTest8.c
   print.c
+  rex_outliner_source_prototype_capture.c
   variableCloning.c
   variables_in_header.c
   zeroParameter.c
@@ -293,6 +294,7 @@ set(OUTLINE_CXX_TESTS
   rex_outliner_copied_preprocessing_ownership.cpp
   rex_outliner_functional_scalar_cast_contract.cpp
   rex_outliner_implicit_receiver_contract.cpp
+  rex_outliner_source_prototype_capture.cpp
   template_function1.cpp
   test_26_v2_2020.cpp
   test_66_2020.cpp

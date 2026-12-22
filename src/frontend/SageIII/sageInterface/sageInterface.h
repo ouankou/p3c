@@ -1129,6 +1129,11 @@ ROSE_DLL_API bool cxxSourceTypeMatchesSemanticType(const SgType *source,
 ROSE_DLL_API bool cxxSourceTypeMatchesObjectType(const SgType *source,
                                                  const SgType *semantic);
 
+//! A type that spells a function prototype in source is syntax with exactly
+//! one owner.  Return \p type for a new owner to take, or a copy of it when
+//! another node already owns it.
+ROSE_DLL_API SgType *typeForNewOwner(SgType *type);
+
 //! Match a compound literal's initializer value and object types, whose
 //! top-level cv qualifications may differ.
 ROSE_DLL_API bool

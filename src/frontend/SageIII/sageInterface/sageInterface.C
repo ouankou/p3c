@@ -35540,6 +35540,15 @@ bool SageInterface::cxxParameterTypeMatchesSemanticType(
   return false;
 }
 
+SgType *SageInterface::typeForNewOwner(SgType *type) {
+  ASSERT_not_null(type);
+  if (!type->has_source_prototype() || type->get_parent() == nullptr)
+    return type;
+  SgType *copy = deepCopy(type);
+  ROSE_ASSERT(copy != nullptr && copy != type && copy->get_parent() == nullptr);
+  return copy;
+}
+
 bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
                                                      const SgType *semantic) {
   if (source == nullptr || semantic == nullptr) {
