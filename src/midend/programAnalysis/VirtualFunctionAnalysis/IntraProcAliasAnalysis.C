@@ -1367,19 +1367,24 @@ void IntraProcAliasAnalysis::applyCFGTransferFunction(SgGraphNode *s) {
     for (SgNode *storage : effects.must)
       clearAliases(*repr.get(), storage);
     repr.get()->writes.may.insert(effects.may.begin(), effects.may.end());
+    // After the call, the caller observes what it can name, what its own
+    // state already reaches (an alias it saved may lead to storage the callee
+    // wrote), the value the callee returns, and what those point to.  The
+    // callee's other locals are dead.
+    std::set<SgNode *> retained;
+    for (SgGraphNode *node : in.get()->getGraph()->computeNodeSet())
+      retained.insert(node->get_SgNode());
     std::unordered_map<SgFunctionDeclaration *, bool> owners;
     for (const auto &[decl, ipa] : returning) {
       CompReprPtr thatExit = ipa->getFunctionExit();
-      // After the call, the caller observes only what it can name, the value
-      // the callee returns, and what those point to.  The callee's other
-      // locals are dead.
       std::set<SgNode *> returned;
       for (const auto &value : ipa->getReturnStmts())
         returned.insert(value.var);
       std::set<SgGraphNode *> observed;
       std::vector<SgGraphNode *> pending;
       for (SgGraphNode *output : thatExit.get()->getGraph()->computeNodeSet())
-        if (returned.count(output->get_SgNode()) != 0 ||
+        if (retained.count(output->get_SgNode()) != 0 ||
+            returned.count(output->get_SgNode()) != 0 ||
             canName(output->get_SgNode(), owners)) {
           observed.insert(output);
           pending.push_back(output);

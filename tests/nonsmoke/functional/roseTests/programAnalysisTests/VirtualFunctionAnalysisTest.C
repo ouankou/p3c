@@ -374,7 +374,7 @@ int main(int argc, char *argv[]) {
                       source, destination));
     }
   }
-  ROSE_ASSERT(!checkConversions || conversionChecks == 35);
+  ROSE_ASSERT(!checkConversions || conversionChecks == 36);
 
   printf("Calling VirtualFunctionAnalysis(): writeIncidenceGraphToDOTFile \n");
 
