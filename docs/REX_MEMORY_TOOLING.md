@@ -87,6 +87,19 @@ cannot attribute cleanly. To keep sanitizer runs actionable, p3c ships
 `LSAN_OPTIONS`. If you run tests manually, set:
 `LSAN_OPTIONS=suppressions=<path-to>/scripts/rex-suppressions-for-lsan`.
 
+## ASan and the packaged LLVM libraries
+
+`llvm/Support/Allocator.h` poisons and unpoisons `BumpPtrAllocator` slabs only
+when the code that includes it is ASan-instrumented. A sanitizer build of p3c
+instruments its own copies of that inline code, while the packaged
+`libclang-cpp` uses uninstrumented ones. A slab that p3c's copy starts is
+poisoned whole, and libclang then allocates from it without unpoisoning, so
+ASan reports a use-after-poison inside Clang, such as a `memset` under
+`ASTContext::CreateTypeSourceInfo`. Weekly sanitizer CI therefore sets
+`ASAN_OPTIONS=allow_user_poisoning=0`, which disables this manual poisoning;
+ASan's own instrumentation of heap, stack and global memory is unaffected.
+Set it when running sanitizer tests manually as well.
+
 Weekly sanitizer CI scales both timeout layers by four. The
 `ROSE_TEST_TIMEOUT_SCALE` environment variable controls p3c's shell and Perl
 test harnesses, while CTest's explicit 6,000-second limit covers direct test

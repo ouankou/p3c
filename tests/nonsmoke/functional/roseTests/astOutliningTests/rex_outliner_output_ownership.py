@@ -42,7 +42,9 @@ with tempfile.TemporaryDirectory(
     else:
         flags += ["-o", "primary.exe"]
         if args.mode == "link":
+            # An instrumented runtime archive needs its sanitizer runtime.
             flags += [args.runtime, "-ldl"]
+            flags += os.environ.get("ROSE_TEST_SANITIZER_FLAGS", "").split()
     run([args.outline, "-I" + args.include] + flags + [str(source)])
     obj = work / ("primary.o" if args.mode == "explicit" else "rex_outliner_object.o")
     symbols = subprocess.check_output([args.nm, "--defined-only", str(obj)], text=True)

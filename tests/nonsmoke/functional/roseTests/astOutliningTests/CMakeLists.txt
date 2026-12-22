@@ -1198,6 +1198,15 @@ if(REX_EXTENDED_TEST_TIMEOUTS AND _outline_registered_tests)
 endif()
 
 find_program(REX_OUTLINER_TEST_PYTHON NAMES python3 REQUIRED)
+# A sanitizer build instruments the outlining runtime archive, so a program
+# linked against it links the same sanitizer runtime.
+set(_rex_outliner_sanitizer_environment)
+if(ROSE_USE_SANITIZER AND ROSE_SANITIZERS)
+  string(REPLACE ";" "," _rex_outliner_sanitizers "${ROSE_SANITIZERS}")
+  set(_rex_outliner_sanitizer_environment
+      "ROSE_TEST_SANITIZER_FLAGS=-fsanitize=${_rex_outliner_sanitizers}")
+  unset(_rex_outliner_sanitizers)
+endif()
 foreach(language IN ITEMS c cpp)
   if(language STREQUAL c)
     set(_rex_output_compiler ${CMAKE_C_COMPILER})
@@ -1218,7 +1227,8 @@ foreach(language IN ITEMS c cpp)
           --include ${CMAKE_SOURCE_DIR}/src/midend/programTransformation/astOutlining
           --language ${language} --mode ${mode} ${_rex_copy_source})
       set_tests_properties(rex_outliner_output_${language}_${construction}_${mode}
-        PROPERTIES LABELS "rex;outliner;backend")
+        PROPERTIES LABELS "rex;outliner;backend"
+                   ENVIRONMENT "${_rex_outliner_sanitizer_environment}")
     endforeach()
   endforeach()
   add_test(NAME rex_outliner_output_${language}_static
@@ -1233,3 +1243,4 @@ foreach(language IN ITEMS c cpp)
 endforeach()
 unset(_rex_output_compiler)
 unset(_rex_copy_source)
+unset(_rex_outliner_sanitizer_environment)
