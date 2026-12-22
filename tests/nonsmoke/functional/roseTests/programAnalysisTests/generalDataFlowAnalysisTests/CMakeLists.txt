@@ -111,6 +111,7 @@ set(TAINT_ANALYSIS_SPECIMENS
 set(CXX_CONSTPROP_LOCAL_SPECIMENS
   cp_test1.C
   rex_gdf_macro_expansion_assignment.cpp
+  rex_gdf_pseudo_destructor_scope.cpp
 )
 
 set(CXX_LIVENESS_SPECIMENS
