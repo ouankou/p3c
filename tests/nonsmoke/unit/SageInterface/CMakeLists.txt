@@ -235,6 +235,12 @@ add_test(NAME rex_ast_deletion_ownership
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_deletion_ownership_input.c)
 set_tests_properties(rex_ast_deletion_ownership
   PROPERTIES LABELS "rex;AST;lifetime;sanitizer")
+add_executable(rex_ast_symbol_table_teardown rex_ast_symbol_table_teardown.cpp)
+target_link_libraries(rex_ast_symbol_table_teardown ROSE_DLL)
+add_test(NAME rex_ast_symbol_table_teardown
+  COMMAND rex_ast_symbol_table_teardown)
+set_tests_properties(rex_ast_symbol_table_teardown
+  PROPERTIES LABELS "rex;AST;lifetime;sanitizer")
 add_test(NAME rex_ast_deletion_orphan
   COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_deletion_orphan.py
