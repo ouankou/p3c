@@ -4430,10 +4430,18 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
         if (!shouldEmitElseOnSameLine(if_stmt)) {
           unp->cur.format(if_stmt, info, FORMAT_BEFORE_STMT);
         }
+        // A braced body opens with its own separating space.
+        auto *false_block = isSgBasicBlock(tmp_stmt);
+        const char *separator =
+            false_block != nullptr &&
+                    !false_block->get_is_implicit_control_flow_scope()
+                ? ""
+                : " ";
         if (SgProject::get_verbose() > 0) {
-          curprint("/* syntax from AST (part 1) */ else ");
+          curprint(std::string("/* syntax from AST (part 1) */ else") +
+                   separator);
         } else {
-          curprint(" else ");
+          curprint(std::string(" else") + separator);
         }
       } else {
         SgStatement *true_body = if_stmt->get_true_body();

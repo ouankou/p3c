@@ -190,6 +190,13 @@ add_test(NAME rex_clang_graph_headers
 set_tests_properties(rex_clang_graph_headers
   PROPERTIES LABELS "rex;AST;sanitizer")
 
+add_test(NAME rex_unparse_single_space_separators
+  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_unparse_single_space_separators.py
+    $<TARGET_FILE:identityTranslator>)
+set_tests_properties(rex_unparse_single_space_separators
+  PROPERTIES LABELS "rex;backend;sanitizer")
+
 if(ENABLE-C)
   set(_rex_backend_runtime_flags)
   if(ENABLE-SANITIZER)

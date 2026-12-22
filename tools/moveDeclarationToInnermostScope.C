@@ -664,6 +664,13 @@ static bool exposesStorage(SgVarRefExp *reference) {
       }
       if (cast->get_semantic_conversion_kind() ==
           SgCastExp::e_semantic_conversion_ArrayToPointerDecay) {
+        // A subscript of the decayed array designates one of its own
+        // elements; continue from that element. Any other use of the pointer
+        // exposes the array's storage.
+        if (auto *element = isSgPntrArrRefExp(cast->get_parent())) {
+          object = element;
+          continue;
+        }
         return true;
       }
       if (cast->get_value_category() == SgCastExp::e_value_category_prvalue) {
