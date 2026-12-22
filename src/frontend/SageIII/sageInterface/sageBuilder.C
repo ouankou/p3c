@@ -18225,7 +18225,9 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
                   recordInfo->get_physical_file_occurrence_id();
               recordInfo->set_file_id(newFileId);
               recordInfo->set_physical_file_id(newPhysicalFileId);
-              if (recordInfo->get_file_id() != newFileId ||
+              // get_file_id() reports TRANSFORMATION_FILE_ID for a record a
+              // transformation wrote; the stored logical id is the one renamed.
+              if (recordInfo->get_raw_file_id() != newFileId ||
                   recordInfo->get_physical_file_id() != newPhysicalFileId ||
                   recordInfo->get_classificationBitField() != classification ||
                   recordInfo->get_raw_filename() != newFileName ||
