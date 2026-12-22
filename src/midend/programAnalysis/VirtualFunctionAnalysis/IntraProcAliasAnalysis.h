@@ -180,9 +180,37 @@ public:
   //! Merge two CompactRepresentations
   void merge(const CompReprBase &that);
 
+  //! Merge the part of that's graph reachable from the identities isRoot
+  //! accepts: those nodes and everything they point to, transitively.
+  template <class Predicate>
+  void mergeReachable(const CompReprBase &that, Predicate isRoot);
+
   //! Compare alias identities, edges and write effects.
   bool operator==(const CompactRepresentation &that) const;
 };
+
+template <class Predicate>
+void CompactRepresentation::mergeReachable(const CompReprBase &that,
+                                           Predicate isRoot) {
+  SgIncidenceDirectedGraph *thatGraph = that.getGraph();
+  std::vector<SgGraphNode *> pending;
+  std::set<SgGraphNode *> reached;
+  for (SgGraphNode *node : thatGraph->computeNodeSet())
+    if (isRoot(node->get_SgNode())) {
+      reached.insert(node);
+      pending.push_back(node);
+    }
+  while (!pending.empty()) {
+    SgGraphNode *node = pending.back();
+    pending.pop_back();
+    SgGraphNode *from = getGraphNode(node->get_SgNode());
+    for (SgDirectedGraphEdge *edge : thatGraph->computeEdgeSetOut(node)) {
+      addEdge(from, getGraphNode(edge->get_to()->get_SgNode()));
+      if (reached.insert(edge->get_to()).second)
+        pending.push_back(edge->get_to());
+    }
+  }
+}
 
 //! Null means unreachable/pending; an allocated empty graph is reachable
 //! with no alias facts.
@@ -342,6 +370,21 @@ protected:
 
   //! Union a state into the entry, which then has no writes of its own.
   void mergeIntoEntry(CompReprPtr &n);
+
+  //! Whether the function has a function nested in it: a lambda or a member
+  //! function of a local class, which names the function's locals directly.
+  bool enclosesFunction = false;
+
+  //! Whether this function, or a function it calls, can name the locals of
+  //! owner: owner is this function, or has a function nested in it.
+  bool namesLocalsOf(SgFunctionDeclaration *owner);
+
+  //! Whether this function, or a function it calls, can name identity: it is
+  //! not local to a function, a data member, a local with static, thread or
+  //! extern storage, or a local of a function whose locals namesLocalsOf
+  //! accepts.  owners caches namesLocalsOf.
+  bool canName(SgNode *identity,
+               std::unordered_map<SgFunctionDeclaration *, bool> &owners);
 
   //! Constructs the CFG
   virtual void buildCFG();

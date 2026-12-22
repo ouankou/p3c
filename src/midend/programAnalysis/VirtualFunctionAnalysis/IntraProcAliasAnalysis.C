@@ -531,6 +531,10 @@ IntraProcAliasAnalysis::IntraProcAliasAnalysis(
   ROSE_ASSERT(isSgFunctionDeclaration(head));
 
   buildCFG();
+  auto *definition = isSgFunctionDefinition(cfg->getEntry()->get_SgNode());
+  ASSERT_not_null(definition);
+  enclosesFunction =
+      SageInterface::querySubTree<SgFunctionDefinition>(definition).size() > 1;
   gen = new AliasInfoGenerator;
   CollectAliasRelations car(cfg, gen);
   car.run();
@@ -861,19 +865,78 @@ bool IntraProcAliasAnalysis::mergeCallEntry(
     CompReprPtr &incoming,
     const std::vector<std::pair<AliasRelationNode, AliasRelationNode>>
         &arguments) {
+  ASSERT_not_null(incoming.get());
   CompReprPtr previous;
-  if (getFunctionEntry().get() != nullptr) {
+  CompReprPtr entry = getFunctionEntry();
+  if (entry.get() != nullptr) {
     previous = CompReprPtr(new CompactRepresentation);
-    previous += getFunctionEntry();
+    previous += entry;
+  } else {
+    entry = CompReprPtr(new CompactRepresentation);
+    gen->setEntryData(cfg->getEntry(), entry);
   }
-  mergeIntoEntry(incoming);
-  auto entry = getFunctionEntry();
+  // The callee, and what it calls, reach only the storage they can name and
+  // what that points to.  The rest of the caller's state cannot change during
+  // the call, and the call site keeps it: it would pass through the callee
+  // unchanged, and the call site ignores entry facts the callee did not write.
+  std::set<SgNode *> actuals;
+  for (const auto &argument : arguments)
+    actuals.insert(argument.second.var);
+  std::unordered_map<SgFunctionDeclaration *, bool> owners;
+  static_cast<CompactRepresentation *>(entry.get())
+      ->mergeReachable(*incoming.get(), [&](SgNode *identity) {
+        return actuals.count(identity) != 0 || canName(identity, owners);
+      });
+  entry.get()->writes = {};
   for (const auto &argument : arguments)
     entry.get()->addMayAliasRelation(argument.first, argument.second);
   if (previous == entry)
     return false;
   ++entryChanges;
   return true;
+}
+
+bool IntraProcAliasAnalysis::canName(
+    SgNode *identity,
+    std::unordered_map<SgFunctionDeclaration *, bool> &owners) {
+  if (auto *name = isSgInitializedName(identity)) {
+    // A data member is one identity for every object of its class.
+    if (isSgClassDefinition(name->get_scope()))
+      return true;
+    const SgStorageModifier &storage = name->get_storageModifier();
+    if (storage.isStatic() || storage.isExtern() ||
+        storage.get_thread_local_storage())
+      return true;
+    if (auto *declaration = isSgVariableDeclaration(name->get_declaration())) {
+      const SgStorageModifier &declared =
+          declaration->get_declarationModifier().get_storageModifier();
+      if (declared.isStatic() || declared.isExtern() ||
+          declared.get_thread_local_storage() ||
+          declaration->get_is_thread_local())
+        return true;
+    }
+  }
+  auto *owner = SageInterface::getEnclosingFunctionDeclaration(identity);
+  if (owner == nullptr)
+    return true;
+  owner = canonicalFunctionDeclForCallGraph(owner);
+  const auto known = owners.find(owner);
+  if (known != owners.end())
+    return known->second;
+  return owners.emplace(owner, namesLocalsOf(owner)).first->second;
+}
+
+bool IntraProcAliasAnalysis::namesLocalsOf(SgFunctionDeclaration *owner) {
+  if (owner == head)
+    return true;
+  const auto analysis = mapping.find(owner);
+  if (analysis != mapping.end())
+    return analysis->second->enclosesFunction;
+  auto *defining = isSgFunctionDeclaration(owner->get_definingDeclaration());
+  return defining == nullptr || defining->get_definition() == nullptr ||
+         SageInterface::querySubTree<SgFunctionDefinition>(
+             defining->get_definition())
+                 .size() > 1;
 }
 
 void IntraProcAliasAnalysis::setFunctionEntry(CompReprPtr &n) {
@@ -1304,13 +1367,36 @@ void IntraProcAliasAnalysis::applyCFGTransferFunction(SgGraphNode *s) {
     for (SgNode *storage : effects.must)
       clearAliases(*repr.get(), storage);
     repr.get()->writes.may.insert(effects.may.begin(), effects.may.end());
+    std::unordered_map<SgFunctionDeclaration *, bool> owners;
     for (const auto &[decl, ipa] : returning) {
       CompReprPtr thatExit = ipa->getFunctionExit();
+      // After the call, the caller observes only what it can name, the value
+      // the callee returns, and what those point to.  The callee's other
+      // locals are dead.
+      std::set<SgNode *> returned;
+      for (const auto &value : ipa->getReturnStmts())
+        returned.insert(value.var);
+      std::set<SgGraphNode *> observed;
+      std::vector<SgGraphNode *> pending;
+      for (SgGraphNode *output : thatExit.get()->getGraph()->computeNodeSet())
+        if (returned.count(output->get_SgNode()) != 0 ||
+            canName(output->get_SgNode(), owners)) {
+          observed.insert(output);
+          pending.push_back(output);
+        }
+      while (!pending.empty()) {
+        SgGraphNode *output = pending.back();
+        pending.pop_back();
+        for (SgDirectedGraphEdge *edge :
+             thatExit.get()->getGraph()->computeEdgeSetOut(output))
+          if (observed.insert(edge->get_to()).second)
+            pending.push_back(edge->get_to());
+      }
       std::set<SgNode *> entryIdentities;
       for (SgGraphNode *entry :
            ipa->getFunctionEntry().get()->getGraph()->computeNodeSet())
         entryIdentities.insert(entry->get_SgNode());
-      for (SgGraphNode *output : thatExit.get()->getGraph()->computeNodeSet()) {
+      for (SgGraphNode *output : observed) {
         SgNode *identity = output->get_SgNode();
         auto *owner = SageInterface::getEnclosingFunctionDeclaration(identity);
         const bool calleeOwned =
