@@ -167,13 +167,12 @@ ROSE_DLL_API SgTypeUnknown *buildUnknownType();
 
 ROSE_DLL_API SgAutoType *buildAutoType();
 
-//! Build a pointer type
+//! Build a pointer, reference or rvalue reference type.  Types are interned,
+//! except a layer over a type that spells a function prototype in source:
+//! that layer is source syntax, so each call builds a new one that owns its
+//! base, or a copy of the base when another node already owns it.
 ROSE_DLL_API SgPointerType *buildPointerType(SgType *base_type = nullptr);
-
-//! Build a reference type
 ROSE_DLL_API SgReferenceType *buildReferenceType(SgType *base_type = nullptr);
-
-//! Build a rvalue reference type
 ROSE_DLL_API SgRvalueReferenceType *buildRvalueReferenceType(SgType *base_type);
 
 //! Build a decltype reference type

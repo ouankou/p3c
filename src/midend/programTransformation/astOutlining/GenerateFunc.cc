@@ -1115,6 +1115,19 @@ exactCapturedVariableSourceType(const SgInitializedName *initializedName) {
   return syntaxType;
 }
 
+// The object a pointer to a variable of this type addresses: a reference
+// designates its referred-to object.
+static SgType *addressedObjectType(SgType *type) {
+  ROSE_ASSERT(type != NULL);
+  SgType *probe =
+      type->stripType(SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE);
+  if (SgReferenceType *reference = isSgReferenceType(probe))
+    return reference->get_base_type();
+  if (SgRvalueReferenceType *reference = isSgRvalueReferenceType(probe))
+    return reference->get_base_type();
+  return type;
+}
+
 static OutlinedFuncParam_t
 createParam(const SgInitializedName
                 *i_name, // the variable to be passed into the outlined function
@@ -1144,8 +1157,7 @@ createParam(const SgInitializedName
 
     // For C++ reference type, we use its base type since pointer to a reference
     // type is not allowed Liao, 8/14/2009
-    param_base_type =
-        SageBuilder::buildAddressOfResultType(param_base_type)->get_base_type();
+    param_base_type = addressedObjectType(param_base_type);
 
     if (source_init_type != NULL) {
       source_param_base_type = source_init_type;
@@ -1160,9 +1172,7 @@ createParam(const SgInitializedName
               SageBuilder::buildPointerType(source_adjustment);
         }
       }
-      source_param_base_type =
-          SageBuilder::buildAddressOfResultType(source_param_base_type)
-              ->get_base_type();
+      source_param_base_type = addressedObjectType(source_param_base_type);
     }
 
     ROSE_ASSERT(param_base_type);
@@ -1188,19 +1198,20 @@ createParam(const SgInitializedName
       new_source_param_type = source_param_base_type;
     } else {
       new_param_name += "p__";
-      new_param_type = SgPointerType::createType(param_base_type);
+      new_param_type = SageBuilder::buildPointerType(param_base_type);
       if (source_param_base_type != NULL)
         new_source_param_type =
-            SgPointerType::createType(source_param_base_type);
+            SageBuilder::buildPointerType(source_param_base_type);
     }
   } else {
     ROSE_ASSERT(Outliner::useParameterWrapper == false &&
                 Outliner::useStructureWrapper == false);
-    new_param_type = SgPointerType::createType(param_base_type);
+    new_param_type = SageBuilder::buildPointerType(param_base_type);
     ROSE_ASSERT(new_param_type);
     new_param_name += "p__";
     if (source_param_base_type != NULL)
-      new_source_param_type = SgPointerType::createType(source_param_base_type);
+      new_source_param_type =
+          SageBuilder::buildPointerType(source_param_base_type);
   }
 
   // C parameter adjustment and the outliner pass-by-reference layer can
@@ -1213,8 +1224,13 @@ createParam(const SgInitializedName
 
   OutlinedFuncParam_t result;
   result.name = new_param_name;
-  result.semantic_type = new_param_type;
-  result.source_type = new_source_param_type;
+  result.semantic_type = new_param_type != NULL
+                             ? SageInterface::typeForNewOwner(new_param_type)
+                             : NULL;
+  result.source_type =
+      new_source_param_type != NULL
+          ? SageInterface::typeForNewOwner(new_source_param_type)
+          : NULL;
   if (result.semantic_type == NULL ||
       (result.source_type != NULL &&
        (result.source_type == result.semantic_type ||
@@ -1562,7 +1578,7 @@ static SgVariableDeclaration *createUnpackDecl(
     auto *reference = isSgReferenceType(type);
     if (reference != nullptr && reference->has_source_prototype())
       return reference;
-    return SgReferenceType::createType(
+    return SageBuilder::buildReferenceType(
         reference != nullptr ? reference->get_base_type() : type);
   };
   if (Outliner::temp_variable || Outliner::useStructureWrapper)
@@ -1788,15 +1804,15 @@ static SgVariableDeclaration *createUnpackDecl(
     SgType *local_var_type_ptr =
         global_array_type != NULL
             ? local_type
-            : SgPointerType::createType(ref ? ref->get_base_type()
-                                            : orig_var_type);
+            : SageBuilder::buildPointerType(ref ? ref->get_base_type()
+                                                : orig_var_type);
     ROSE_ASSERT(local_var_type_ptr);
     SgType *source_cast_type = local_var_type_ptr;
     if (orig_var_source_type != NULL) {
       SgReferenceType *source_ref = isSgReferenceType(orig_var_source_type);
       source_cast_type = global_array_type != NULL
                              ? local_source_type
-                             : SgPointerType::createType(
+                             : SageBuilder::buildPointerType(
                                    source_ref ? source_ref->get_base_type()
                                               : orig_var_source_type);
       if (source_cast_type == NULL ||
@@ -1865,6 +1881,11 @@ static SgVariableDeclaration *createUnpackDecl(
     }
   }
 
+  // The declaration owns its types; the captured types it was derived from
+  // may already belong to the unpacking cast or the original declaration.
+  local_type = SageInterface::typeForNewOwner(local_type);
+  if (local_source_type != NULL)
+    local_source_type = SageInterface::typeForNewOwner(local_source_type);
   SgVariableDeclaration *decl;
   if (unpack_array) {
     // We need to copy every element of the array
@@ -2020,6 +2041,16 @@ struct CheckedCastSnapshot {
   SgTypePtrList base_path;
 };
 
+// A type that spells a function prototype in source has exactly one owner, so
+// an outlined declaration holds an equivalent copy of such a captured type
+// rather than the captured type itself.
+static bool isCapturedType(SgType *captured, SgType *type) {
+  return captured != NULL && type != NULL &&
+         (captured == type ||
+          (captured->has_source_prototype() && type->has_source_prototype() &&
+           SageInterface::isEquivalentType(captured, type)));
+}
+
 static SgType *removeExactReferenceLayer(SgType *type) {
   if (SgReferenceType *reference = isSgReferenceType(type))
     return reference->get_base_type();
@@ -2127,8 +2158,8 @@ static void requireExactVarRefRetargetTypes(
       original_reference_type != original_declared_type ||
       replacement->get_type() != replacement_declared_type ||
       (!exact_c_array_parameter_decay && !exact_local_type_template_retarget &&
-       removeExactReferenceLayer(original_reference_type) !=
-           removeExactReferenceLayer(replacement_declared_type) &&
+       !isCapturedType(removeExactReferenceLayer(original_reference_type),
+                       removeExactReferenceLayer(replacement_declared_type)) &&
        removeExactReferenceLayer(SageInterface::materializeTypeWithCopyMap(
            original_reference_type, type_bindings)) !=
            removeExactReferenceLayer(replacement_declared_type))) {
@@ -2872,8 +2903,7 @@ static void remapVarSyms(
       // cannot override either typed relationship.
       if (exact_local_type_template_retarget) {
         retargetVarRefToSymbol(ref_orig, sym_new);
-      } else if (original_value_type != NULL &&
-                 replacement_value_type == original_value_type) {
+      } else if (isCapturedType(original_value_type, replacement_value_type)) {
         retargetVarRefToSymbol(ref_orig, sym_new);
       } else if (exact_c_array_parameter_decay) {
         // C and C++ adjust an array parameter to a pointer to its element type.
@@ -2881,8 +2911,9 @@ static void remapVarSyms(
         // body reference must bind directly to the parameter; adding another
         // dereference would change the original array expression semantics.
         retargetVarRefToSymbol(ref_orig, sym_new);
-      } else if (original_value_type != NULL && replacement_pointer != NULL &&
-                 replacement_pointer->get_base_type() == original_value_type) {
+      } else if (replacement_pointer != NULL &&
+                 isCapturedType(original_value_type,
+                                replacement_pointer->get_base_type())) {
         remapToPointerDeref(ref_orig, sym_new);
       } else {
         fprintf(stderr,
@@ -3023,13 +3054,14 @@ static void variableHandling(
           planned_syntax_parameter->second->get_parent() !=
               parameter_plan.syntax_parameters ||
           p_init_name->get_name() != SgName(expected_parameter.name) ||
-          p_init_name->get_type() != expected_parameter.semantic_type ||
+          !isCapturedType(expected_parameter.semantic_type,
+                          p_init_name->get_type()) ||
           planned_syntax_parameter->second->get_name() !=
               SgName(expected_parameter.name) ||
-          planned_syntax_parameter->second->get_type() !=
-              (expected_parameter.source_type != NULL
-                   ? expected_parameter.source_type
-                   : expected_parameter.semantic_type)) {
+          !isCapturedType(expected_parameter.source_type != NULL
+                              ? expected_parameter.source_type
+                              : expected_parameter.semantic_type,
+                          planned_syntax_parameter->second->get_type())) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[function-signature-use]: captured "
                 "symbol does not match its published exact parameter\n");
