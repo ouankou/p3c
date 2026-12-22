@@ -330,152 +330,61 @@ static std::string getTemplateParameterName(const SgTemplateParameter *param) {
   return "";
 }
 
-static const SgTemplateParameterPtrList *
-getDirectTemplateParametersFromDecl(const SgFunctionDeclaration *decl) {
-  if (decl == NULL)
-    return NULL;
-
-  if (const SgTemplateFunctionDeclaration *tmpl_decl =
-          isSgTemplateFunctionDeclaration(decl)) {
-    return &(tmpl_decl->get_templateParameters());
+// The template parameters a declaration's body can name are the ones its
+// lexical template headers declare, outermost first.  A member defined inside
+// its class sees the class's headers.  An out-of-line definition spells every
+// enclosing header itself, the outer levels in sourceSpelledTemplateHeaders
+// and the immediate one in its own parameter list; those are distinct
+// parameters from the class's and may have different names.
+static void
+appendLexicalTemplateParameters(SgDeclarationStatement *declaration,
+                                SgTemplateParameterPtrList &parameters) {
+  ROSE_ASSERT(declaration != NULL);
+  const SgTemplateParameterListPtrList *outer = NULL;
+  const SgTemplateParameterPtrList *own = NULL;
+  if (SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration)) {
+    outer = &function->get_sourceSpelledTemplateHeaders();
+    if (SgTemplateFunctionDeclaration *function_template =
+            isSgTemplateFunctionDeclaration(function))
+      own = &function_template->get_templateParameters();
+    else if (SgTemplateMemberFunctionDeclaration *member_template =
+                 isSgTemplateMemberFunctionDeclaration(function))
+      own = &member_template->get_templateParameters();
+  } else if (SgClassDeclaration *class_decl =
+                 isSgClassDeclaration(declaration)) {
+    outer = &class_decl->get_sourceSpelledTemplateHeaders();
+    if (SgTemplateClassDeclaration *class_template =
+            isSgTemplateClassDeclaration(class_decl))
+      own = &class_template->get_templateParameters();
+  } else {
+    fprintf(stderr,
+            "REX_OUTLINER_INVARIANT[template-header-owner]: declaration=%p "
+            "kind=%s is neither a function nor a class\n",
+            static_cast<void *>(declaration),
+            declaration->class_name().c_str());
+    ROSE_ABORT();
   }
-  if (const SgTemplateMemberFunctionDeclaration *tmpl_decl =
-          isSgTemplateMemberFunctionDeclaration(decl)) {
-    return &(tmpl_decl->get_templateParameters());
-  }
 
-  if (const SgTemplateInstantiationFunctionDecl *tmpl_inst =
-          isSgTemplateInstantiationFunctionDecl(decl)) {
-    if (const SgTemplateFunctionDeclaration *tmpl_decl =
-            tmpl_inst->get_templateDeclaration()) {
-      return &(tmpl_decl->get_templateParameters());
+  if (SgClassDefinition *enclosing =
+          isSgClassDefinition(declaration->get_parent())) {
+    if (!outer->empty()) {
+      fprintf(stderr,
+              "REX_OUTLINER_INVARIANT[template-header-owner]: declaration=%p "
+              "inside its class spells outer template headers\n",
+              static_cast<void *>(declaration));
+      ROSE_ABORT();
+    }
+    appendLexicalTemplateParameters(enclosing->get_declaration(), parameters);
+  } else {
+    for (SgTemplateParameterList *header : *outer) {
+      ROSE_ASSERT(header != NULL);
+      const SgTemplateParameterPtrList header_parameters = header->get_args();
+      parameters.insert(parameters.end(), header_parameters.begin(),
+                        header_parameters.end());
     }
   }
-  if (const SgTemplateInstantiationMemberFunctionDecl *tmpl_inst =
-          isSgTemplateInstantiationMemberFunctionDecl(decl)) {
-    if (const SgTemplateMemberFunctionDeclaration *tmpl_decl =
-            tmpl_inst->get_templateDeclaration()) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-
-  if (const SgFunctionDeclaration *first =
-          isSgFunctionDeclaration(decl->get_firstNondefiningDeclaration())) {
-    if (const SgTemplateFunctionDeclaration *tmpl_decl =
-            isSgTemplateFunctionDeclaration(first)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-    if (const SgTemplateMemberFunctionDeclaration *tmpl_decl =
-            isSgTemplateMemberFunctionDeclaration(first)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-  if (const SgFunctionDeclaration *def =
-          isSgFunctionDeclaration(decl->get_definingDeclaration())) {
-    if (const SgTemplateFunctionDeclaration *tmpl_decl =
-            isSgTemplateFunctionDeclaration(def)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-    if (const SgTemplateMemberFunctionDeclaration *tmpl_decl =
-            isSgTemplateMemberFunctionDeclaration(def)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-
-  return NULL;
-}
-
-static const SgTemplateParameterPtrList *
-getTemplateParametersFromClassDecl(const SgClassDeclaration *class_decl) {
-  if (class_decl == NULL)
-    return NULL;
-
-  if (const SgTemplateClassDeclaration *tmpl_decl =
-          isSgTemplateClassDeclaration(class_decl)) {
-    return &(tmpl_decl->get_templateParameters());
-  }
-
-  if (const SgTemplateInstantiationDecl *tmpl_inst =
-          isSgTemplateInstantiationDecl(class_decl)) {
-    if (const SgTemplateClassDeclaration *tmpl_decl =
-            tmpl_inst->get_templateDeclaration()) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-
-  if (const SgClassDeclaration *first =
-          isSgClassDeclaration(class_decl->get_firstNondefiningDeclaration())) {
-    if (const SgTemplateClassDeclaration *tmpl_decl =
-            isSgTemplateClassDeclaration(first)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-
-  if (const SgClassDeclaration *def =
-          isSgClassDeclaration(class_decl->get_definingDeclaration())) {
-    if (const SgTemplateClassDeclaration *tmpl_decl =
-            isSgTemplateClassDeclaration(def)) {
-      return &(tmpl_decl->get_templateParameters());
-    }
-  }
-
-  return NULL;
-}
-
-static const SgTemplateParameterPtrList *
-getTemplateParametersFromMemberClass(const SgFunctionDeclaration *decl) {
-  if (decl == NULL)
-    return NULL;
-
-  if (const SgTemplateMemberFunctionDeclaration *template_member_decl =
-          isSgTemplateMemberFunctionDeclaration(decl)) {
-    if (const SgClassDeclaration *class_decl = isSgClassDeclaration(
-            template_member_decl->get_associatedClassDeclaration())) {
-      return getTemplateParametersFromClassDecl(class_decl);
-    }
-  }
-
-  const SgMemberFunctionDeclaration *member_decl =
-      isSgMemberFunctionDeclaration(decl);
-  if (member_decl == NULL)
-    return NULL;
-
-  if (const SgClassDeclaration *class_decl =
-          isSgClassDeclaration(member_decl->get_associatedClassDeclaration())) {
-    return getTemplateParametersFromClassDecl(class_decl);
-  }
-
-  if (const SgClassDefinition *class_def =
-          isSgClassDefinition(member_decl->get_class_scope())) {
-    return getTemplateParametersFromClassDecl(class_def->get_declaration());
-  }
-
-  return NULL;
-}
-
-static void appendTemplateParameters(const SgTemplateParameterPtrList *source,
-                                     SgTemplateParameterPtrList &destination) {
-  if (source == NULL)
-    return;
-
-  for (SgTemplateParameter *param : *source) {
-    ROSE_ASSERT(param != NULL);
-    if (std::find(destination.begin(), destination.end(), param) ==
-        destination.end())
-      destination.push_back(param);
-  }
-}
-
-static void collectTemplateParametersForOutlinedFunction(
-    const SgFunctionDeclaration *decl,
-    SgTemplateParameterPtrList &template_params) {
-  if (decl == NULL)
-    return;
-
-  appendTemplateParameters(getTemplateParametersFromMemberClass(decl),
-                           template_params);
-  appendTemplateParameters(getDirectTemplateParametersFromDecl(decl),
-                           template_params);
+  if (own != NULL)
+    parameters.insert(parameters.end(), own->begin(), own->end());
 }
 
 static Outliner::OutlinedLocalTypeTemplateEntry *
@@ -3433,7 +3342,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(enclosing_func != NULL);
 
   SgTemplateParameterPtrList template_params;
-  collectTemplateParametersForOutlinedFunction(enclosing_func, template_params);
+  appendLexicalTemplateParameters(enclosing_func, template_params);
   collectLocalTypeTemplateParameters(syms, enclosing_func, template_params,
                                      local_type_template_plan);
   if (!local_type_template_plan.entries.empty() &&

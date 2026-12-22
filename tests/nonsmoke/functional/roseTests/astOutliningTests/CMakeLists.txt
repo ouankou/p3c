@@ -1263,3 +1263,20 @@ endforeach()
 unset(_rex_output_compiler)
 unset(_rex_copy_source)
 unset(_rex_outliner_sanitizer_environment)
+
+# Out-of-line member definitions spell their own template headers.  Only the
+# single-file mode: a new file cannot yet copy an out-of-line member template's
+# written outer header (issue #104).
+set(_target rex_outliner_out_of_line_template_headers.cpp.passed)
+add_test(
+  NAME rex_outliner_out_of_line_template_headers
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${_rth}
+    TITLE="outline default rex_outliner_out_of_line_template_headers.cpp [${_target}]"
+    USE_SUBDIR=yes
+    CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_outline_flags_str} -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_out_of_line_template_headers.cpp"
+    ${_exit_status}
+    ${_target}
+)
+set_tests_properties(rex_outliner_out_of_line_template_headers
+  PROPERTIES LABELS "rex;OUTLINER;AST")
