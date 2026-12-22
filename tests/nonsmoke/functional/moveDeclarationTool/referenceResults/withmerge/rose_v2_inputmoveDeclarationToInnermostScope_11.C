@@ -25,8 +25,8 @@ void bar() {
 // with or without initializer, we cannot move it.
 
 void bar2() {
+  int i;
   for (int j = 10; j > 0; --j) {
-    int i;
     printf("%d, %d\n", i, j);
     ++i;
   }

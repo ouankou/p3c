@@ -1,7 +1,8 @@
 
 void foobar() {
+  int ii;
+  int *array;
   for (int i = 0; i < 42; i++) {
-    int ii;
     int k;
     /**********************************************/
 #define MACRO(n) (array[(n)])
@@ -9,7 +10,6 @@ void foobar() {
     k = ii;
     if (k >= 42) {
       int m;
-      int *array;
       m = MACRO(k);
     }
   }

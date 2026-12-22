@@ -24,6 +24,8 @@ void fallbackSimpleSort(UInt32 *fmap, UInt32 *eclass, Int32 lo, Int32 hi);
 
 static void fallbackQSort3(UInt32 *fmap, UInt32 *eclass, Int32 loSt, Int32 hiSt) {
   Int32 sp;
+  Int32 lo;
+  Int32 hi;
   UInt32 r;
   Int32 stackLo[FALLBACK_QSORT_STACK_SIZE];
   Int32 stackHi[FALLBACK_QSORT_STACK_SIZE];
@@ -33,8 +35,6 @@ static void fallbackQSort3(UInt32 *fmap, UInt32 *eclass, Int32 loSt, Int32 hiSt)
     Int32 ltLo;
     Int32 gtHi;
     Int32 n;
-    Int32 lo;
-    Int32 hi;
     UInt32 med;
     if (hi - lo < FALLBACK_QSORT_SMALL_THRESH) {
       fallbackSimpleSort(fmap, eclass, lo, hi);

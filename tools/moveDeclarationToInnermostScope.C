@@ -2450,15 +2450,58 @@ static bool isLiveIn(SgVariableSymbol *var_sym, SgScopeStatement *scope) {
   return false;
 }
 
+// Whether control can leave `scope` and enter it again while the object
+// declared in `declaration_scope` is alive, as around a loop or through a
+// backward goto. Leaving the declaration's scope ends that object's lifetime.
+static bool canReenterWithinScope(SgScopeStatement *scope,
+                                  SgScopeStatement *declaration_scope) {
+  ROSE_ASSERT(scope != nullptr);
+  ROSE_ASSERT(declaration_scope != nullptr);
+  const auto within = [](SgNode *ancestor, SgNode *node) {
+    ROSE_ASSERT(node != nullptr);
+    return node == ancestor || SageInterface::isAncestor(ancestor, node);
+  };
+  std::vector<VirtualCFG::CFGNode> pending{scope->cfgForBeginning()};
+  std::set<VirtualCFG::CFGNode> visited;
+  while (!pending.empty()) {
+    const VirtualCFG::CFGNode current = pending.back();
+    pending.pop_back();
+    if (!visited.insert(current).second) {
+      continue;
+    }
+    const bool inside = within(scope, current.getNode());
+    for (const VirtualCFG::CFGEdge &edge : current.outEdges()) {
+      SgNode *target = edge.target().getNode();
+      if (!within(declaration_scope, target)) {
+        continue;
+      }
+      if (!inside && within(scope, target)) {
+        return true;
+      }
+      pending.push_back(edge.target());
+    }
+  }
+  return false;
+}
+
 // Intermediate scopes can be searched further; final destinations must
 // support declaration insertion without changing condition or loop semantics.
 static bool isUnsupportedScope(SgScopeStatement *current_scope,
                                SgVariableDeclaration *decl) {
   ROSE_ASSERT(current_scope != NULL);
   ROSE_ASSERT(decl != NULL);
-  // The check only matters if the target scope is the bottom scope
   // Only scopes in the scope tree can be candidate scope to be considered
   ROSE_ASSERT(ScopeTreeMap[current_scope] != NULL);
+  // A declaration moved into a scope declares a new object on each entry.
+  // When control can enter the scope again during the original object's
+  // lifetime, a value one execution leaves for the next must not be lost.
+  SgVariableSymbol *symbol = getFirstVarSym(decl);
+  ROSE_ASSERT(symbol != NULL);
+  if (canReenterWithinScope(current_scope, decl->get_scope()) &&
+      isLiveIn(symbol, current_scope)) {
+    return true;
+  }
+  // The remaining checks only matter if the target scope is the bottom scope
   if (ScopeTreeMap[current_scope]->s_type == s_use) {
     if (SgForStatement *for_loop = isSgForStatement(current_scope)) {
       SgInitializedName *i_name = getFirstInitializedName(decl);
