@@ -176,6 +176,10 @@ public:
         }
         if (exposesReceiver)
           result |= containsNonConst(member->get_lhs_operand(), expr);
+      } else if (functionType == nullptr) {
+        // Calling an object of dependent type runs its call operator, which
+        // may modify the object itself.
+        result |= containsNonConst(call->get_function(), expr);
       }
       result |= referenceArgumentsExpose(call->get_args(), functionType, expr);
       break;
