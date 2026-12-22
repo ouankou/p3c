@@ -350,6 +350,7 @@ set(OUTLINE_CXX2_TESTS
   rex_outliner_repeated_macro_include_owner.cpp
   rex_outliner_system_header_dependency.cpp
   rex_outliner_generated_output_ownership.cpp
+  rex_outliner_private_typedef_alias.cpp
   test_42_2020.cpp
   test_20_2019.cpp
   test_26_v1_2020.cpp
