@@ -37,6 +37,8 @@ def main():
              "loop-carried array was moved into the loop"),
             (r"rex_carried_scalar\(int n\) \{\s*int rex_count;",
              "loop-carried scalar was moved into the loop"),
+            (r"rex_carried_handler\(int n\) \{\s*int rex_caught\[1\];",
+             "array carried through a handler was moved into the loop"),
             (r"\{\s*int rex_fresh;\s*rex_fresh = i \* 2;",
              "per-iteration scalar was not moved into the loop"),
         )

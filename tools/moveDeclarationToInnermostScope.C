@@ -2469,16 +2469,38 @@ static bool canReenterWithinScope(SgScopeStatement *scope,
     if (!visited.insert(current).second) {
       continue;
     }
-    const bool inside = within(scope, current.getNode());
+    SgNode *node = current.getNode();
+    std::vector<VirtualCFG::CFGNode> successors;
     for (const VirtualCFG::CFGEdge &edge : current.outEdges()) {
-      SgNode *target = edge.target().getNode();
+      successors.push_back(edge.target());
+    }
+    // VirtualCFG has no exception edges. Anything in a try block can throw
+    // to each of its handlers.
+    for (SgNode *child = node, *parent = node->get_parent();
+         child != declaration_scope && parent != nullptr;
+         child = parent, parent = parent->get_parent()) {
+      auto *attempt = isSgTryStmt(parent);
+      if (attempt == nullptr || attempt->get_body() != child) {
+        continue;
+      }
+      SgCatchStatementSeq *handlers = attempt->get_catch_statement_seq_root();
+      ROSE_ASSERT(handlers != nullptr);
+      for (SgStatement *statement : handlers->get_catch_statement_seq()) {
+        auto *handler = isSgCatchOptionStmt(statement);
+        ROSE_ASSERT(handler != nullptr && handler->get_body() != nullptr);
+        successors.push_back(handler->get_body()->cfgForBeginning());
+      }
+    }
+    const bool inside = within(scope, node);
+    for (const VirtualCFG::CFGNode &successor : successors) {
+      SgNode *target = successor.getNode();
       if (!within(declaration_scope, target)) {
         continue;
       }
       if (!inside && within(scope, target)) {
         return true;
       }
-      pending.push_back(edge.target());
+      pending.push_back(successor);
     }
   }
   return false;
