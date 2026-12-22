@@ -15,6 +15,7 @@
 #include "ROSETTA_macros.h"
 
 #include <map>
+#include <memory>
 
 #include <set>
 
@@ -150,7 +151,8 @@ public:
   typedef std::string (
       GrammarString::*StringGeneratorFunctionPointerType)() const;
 
-  Grammar(const Grammar &X);
+  Grammar(const Grammar &) = delete;
+  Grammar &operator=(const Grammar &) = delete;
 
   /**! The constructor builds a grammar.  The inputs are strings:
        inputGrammarName          -- The name of the grammar (used in the
@@ -163,6 +165,11 @@ public:
           const std::string &inputPrefixName, const std::string &t_directory,
           const std::string &smallHeadersDir);
   ~Grammar();
+
+private:
+  // Owns every node this grammar builds, also when construction throws
+  // before the destructor could run.
+  std::vector<std::unique_ptr<AstNodeClass>> ownedNodes;
 
 public:
   std::vector<AstNodeClass *> terminalList;
