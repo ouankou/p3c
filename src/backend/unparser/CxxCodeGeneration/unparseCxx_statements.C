@@ -3309,7 +3309,11 @@ void Unparse_ExprStmt::unparseNamespaceDefinitionStatement(
   if (saved_unparsedPartiallyUsingTokenStream == false) {
     if (fragment_state == e_namespace_source_fragment_complete ||
         fragment_state == e_namespace_source_fragment_open_only) {
-      curprint(" {");
+      // The definition is the namespace body; what precedes it follows the
+      // head, and a brace that begins its own line needs no separator.
+      unparseAttachedPreprocessingInfo(namespaceDefinition, info,
+                                       PreprocessingInfo::before);
+      curprint(unp->cur.line_is_empty() ? "{" : " {");
       unp->cur.format(namespaceDefinition, info, FORMAT_AFTER_BASIC_BLOCK2);
     }
   } else {
@@ -6272,13 +6276,18 @@ void Unparse_ExprStmt::unparseClassDefnStmt(SgStatement *stmt,
   if (info.SkipBasicBlock() == false) {
     const bool render_empty_inline = shouldRenderClassDefinitionInline(
         classdefn_stmt, saved_unparsedPartiallyUsingTokenStream);
+    // The definition is the class body; what precedes it follows the head.
+    unparseAttachedPreprocessingInfo(classdefn_stmt, info,
+                                     PreprocessingInfo::before);
+    // A brace that begins its own line needs no separator from the head.
+    const bool brace_follows_head = !unp->cur.line_is_empty();
     const bool inline_body_needs_leading_space =
-        body_needs_leading_space && classdefn_stmt->get_inheritances().empty();
-
+        brace_follows_head && body_needs_leading_space &&
+        classdefn_stmt->get_inheritances().empty();
     if (render_empty_inline) {
       curprint(inline_body_needs_leading_space ? " {}" : "{}");
     } else {
-      curprint(body_needs_leading_space ? " {" : "{");
+      curprint(brace_follows_head && body_needs_leading_space ? " {" : "{");
       unp->cur.format(classdefn_stmt, info, FORMAT_AFTER_BASIC_BLOCK1);
     }
 

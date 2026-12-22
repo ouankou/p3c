@@ -9099,6 +9099,50 @@ requirePublishedExactLocatedSourceRange(const SgLocatedNode *node,
   }
 }
 
+// A class definition is the class body: it begins at the `{` that follows
+// the class head, as a function body begins at its `{`, and ends where the
+// class declaration ends.  Text between the head and the `{` therefore
+// precedes the definition.
+static clang::SourceRange
+requireExactClassBodySourceRange(clang::CompilerInstance *compiler,
+                                 const clang::RecordDecl *record,
+                                 const char *context) {
+  const clang::SourceRange record_range =
+      requireExactRecordSourceRange(compiler, record, context);
+  if (!record_range.getBegin().isValid()) {
+    return record_range;
+  }
+  // The range stays in Clang's location space, as the record's range is;
+  // only the containment check compares physical endpoints.
+  const clang::SourceLocation brace = record->getBraceRange().getBegin();
+  clang::SourceManager &source_manager = compiler->getSourceManager();
+  auto physical_endpoint = [&](clang::SourceLocation location, bool is_end) {
+    if (location.isMacroID()) {
+      return is_end ? source_manager.getExpansionRange(location).getEnd()
+                    : source_manager.getExpansionLoc(location);
+    }
+    return source_manager.getFileLoc(location);
+  };
+  const clang::SourceLocation physical_brace =
+      brace.isValid() ? physical_endpoint(brace, false)
+                      : clang::SourceLocation();
+  if (!physical_brace.isValid() ||
+      source_manager.isBeforeInTranslationUnit(
+          physical_brace, physical_endpoint(record_range.getBegin(), false)) ||
+      source_manager.isBeforeInTranslationUnit(
+          physical_endpoint(record_range.getEnd(), true), physical_brace)) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[class-body-source-range]: context=%s "
+            "record=%p name=%s has no opening brace within its source "
+            "range\n",
+            context != nullptr ? context : "<unknown>",
+            static_cast<const void *>(record),
+            record->getQualifiedNameAsString().c_str());
+    ROSE_ABORT();
+  }
+  return clang::SourceRange(brace, record_range.getEnd());
+}
+
 static void requirePublishedExactClassSourceRange(
     const SgClassDeclaration *declaration, const SgClassDefinition *definition,
     bool expects_physical_source, const char *context) {
@@ -9175,13 +9219,16 @@ static void requirePublishedExactClassSourceRange(
       definition_start->get_physical_file_id() !=
           definition_end->get_physical_file_id() ||
       !declaration_is_ordered ||
-      !fileInfosMatchExactPhysicalLocation(declaration_start,
-                                           definition_start) ||
+      definition_start->get_physical_file_id() !=
+          declaration_start->get_physical_file_id() ||
+      definition_start->get_line() < declaration_start->get_line() ||
+      (definition_start->get_line() == declaration_start->get_line() &&
+       definition_start->get_col() < declaration_start->get_col()) ||
       !fileInfosMatchExactPhysicalLocation(declaration_end, definition_end)) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[class-source-range-publication]: "
-            "context=%s declaration=%p name=%s did not publish the defining "
-            "declaration and definition with one exact physical range\n",
+            "context=%s declaration=%p name=%s did not publish a definition "
+            "that begins within the defining declaration and ends with it\n",
             context != nullptr ? context : "<unknown>",
             static_cast<const void *>(declaration),
             declaration->get_name().getString().c_str());
@@ -35183,6 +35230,12 @@ bool ClangToSageTranslator::VisitNamespaceDecl(
             static_cast<void *>(namespace_decl));
     ROSE_ABORT();
   }
+  attachBodyHeadPragmas(
+      p_expanded_tokens
+          .at(namespaceSourceRanges(namespace_decl).opening_brace_source_order -
+              1)
+          .location,
+      sg_namespace_def, "namespace-body-boundary");
   SageBuilder::pushScopeStack(sg_namespace_def);
   const bool res = TraverseForDeclContext(namespace_decl);
   constructLexicalPragmas(namespace_decl, sg_namespace_def);
@@ -36729,7 +36782,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
           requireExactClassTemplateSourceRange(
               p_compiler_instance, class_template_decl,
               "translateClassTemplateDecl:reuse:declaration-source");
-      clang::SourceRange definition_range = requireExactRecordSourceRange(
+      clang::SourceRange definition_range = requireExactClassBodySourceRange(
           p_compiler_instance, templated_decl,
           "translateClassTemplateDecl:reuse:defining-source");
       if (p_lexical_source_nodes.count(defining_decl) != 1 ||
@@ -38490,7 +38543,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
       ROSE_ABORT();
     }
     if (semantic_template_has_physical_source_provenance) {
-      exact_template_definition_range = requireExactRecordSourceRange(
+      exact_template_definition_range = requireExactClassBodySourceRange(
           p_compiler_instance, templated_decl,
           "translateClassTemplateDecl:semantic-defining-source");
       applySemanticAuxiliarySourceRange(exact_template_definition,
@@ -38503,11 +38556,13 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
           exact_template_definition, /*expects_physical_source=*/false,
           "translateClassTemplateDecl:semantic-definition");
     } else {
-      exact_template_definition_range = requireExactRecordSourceRange(
+      exact_template_definition_range = requireExactClassBodySourceRange(
           p_compiler_instance, templated_decl,
           "translateClassTemplateDecl:defining-source");
       applySourceRange(exact_template_definition,
                        exact_template_definition_range);
+      attachBodyHeadPragmas(templated_decl->getBraceRange().getBegin(),
+                            exact_template_definition, "class-body-boundary");
       requirePublishedExactLocatedSourceRange(
           exact_template_definition,
           sourceRangeOwnsPhysicalSource(exact_template_definition_range),
@@ -43150,7 +43205,11 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       setSynthesizedFileInfo(sg_class_def);
       mark_compiler_generated_frontend_specific(sg_class_def);
     } else if (retains_physical_record_source_surface) {
-      applySourceRange(sg_class_def, record_source_range);
+      applySourceRange(sg_class_def, requireExactClassBodySourceRange(
+                                         p_compiler_instance, record_decl,
+                                         "VisitRecordDecl:body-source"));
+      attachBodyHeadPragmas(record_decl->getBraceRange().getBegin(),
+                            sg_class_def, "class-body-boundary");
     } else {
       setSynthesizedFileInfo(sg_class_def);
       mark_compiler_generated_frontend_specific(sg_class_def);
@@ -46083,8 +46142,16 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
             sourceRangeOwnsPhysicalSource(defining_source_range),
             "VisitClassTemplateSpecializationDecl:reused-defining-source");
       } else {
+        const clang::CXXRecordDecl *defining_record =
+            definition_decl != nullptr ? definition_decl : class_tpl_spec_decl;
         applySourceRange(definingDecl, defining_source_range);
-        applySourceRange(class_definition, defining_source_range);
+        applySourceRange(
+            class_definition,
+            requireExactClassBodySourceRange(
+                p_compiler_instance, defining_record,
+                "VisitClassTemplateSpecializationDecl:body-source"));
+        attachBodyHeadPragmas(defining_record->getBraceRange().getBegin(),
+                              class_definition, "class-body-boundary");
       }
       requirePublishedExactClassSourceRange(
           definingDecl, class_definition,
@@ -47599,7 +47666,14 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
     }
     if (partial_owns_lexical_source_surface) {
       applySourceRange(definingDecl, partial_specialization_source_range);
-      applySourceRange(definition, partial_specialization_source_range);
+      applySourceRange(
+          definition,
+          requireExactClassBodySourceRange(
+              p_compiler_instance, class_tpl_part_spec_decl,
+              "VisitClassTemplatePartialSpecializationDecl:body-source"));
+      attachBodyHeadPragmas(
+          class_tpl_part_spec_decl->getBraceRange().getBegin(), definition,
+          "class-body-boundary");
       requirePublishedExactClassSourceRange(
           definingDecl, definition,
           sourceRangeOwnsPhysicalSource(partial_specialization_source_range),
