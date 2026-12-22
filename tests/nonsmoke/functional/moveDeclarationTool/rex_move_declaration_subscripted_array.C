@@ -58,6 +58,28 @@ int rex_carried_scalar(int n) {
   return rex_sum;
 }
 
+static void rex_throw(int i) {
+  if (i >= 0) {
+    throw i;
+  }
+}
+
+// Only a handler uses the element, and a throw from the try block enters that
+// handler again on the next iteration, so the array stays outside the loop.
+int rex_carried_handler(int n) {
+  int rex_caught[1];
+  int rex_sum = 0;
+  for (int i = 0; i < n; ++i) {
+    try {
+      rex_throw(i);
+    } catch (int) {
+      rex_caught[0] = i == 0 ? 7 : rex_caught[0] + 1;
+      rex_sum += rex_caught[0];
+    }
+  }
+  return rex_sum;
+}
+
 // Each iteration writes the scalar before reading it, so it moves into the
 // loop body.
 int rex_fresh_scalar(int n) {
@@ -72,7 +94,7 @@ int rex_fresh_scalar(int n) {
 
 int main() {
   std::printf("%d %d %d\n", rex_subscripted(5), rex_decayed(7), rex_element(9));
-  std::printf("%d %d %d\n", rex_carried_element(3), rex_carried_scalar(3),
-              rex_fresh_scalar(3));
+  std::printf("%d %d %d %d\n", rex_carried_element(3), rex_carried_scalar(3),
+              rex_carried_handler(3), rex_fresh_scalar(3));
   return 0;
 }
