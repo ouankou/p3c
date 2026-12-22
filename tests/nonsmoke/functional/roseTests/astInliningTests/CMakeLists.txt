@@ -131,6 +131,30 @@ foreach(specimen IN LISTS INLINE_EVERYTHING_CPP11_SPECIMENS)
   )
 endforeach()
 
+# Inline into main, then compile and run the result.
+foreach(_rex_inliner_specimen IN ITEMS
+        rex_inliner_dependent_function_object)
+  set(_rex_inliner_directory
+    ${CMAKE_CURRENT_BINARY_DIR}/${_rex_inliner_specimen})
+  file(MAKE_DIRECTORY ${_rex_inliner_directory})
+  add_test(NAME ${_rex_inliner_specimen}_compile
+    WORKING_DIRECTORY ${_rex_inliner_directory}
+    COMMAND inlineEverything -main-only -std=c++11
+      ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_inliner_specimen}.cpp
+      -o ${_rex_inliner_specimen})
+  add_test(NAME ${_rex_inliner_specimen}_runtime
+    WORKING_DIRECTORY ${_rex_inliner_directory}
+    COMMAND ${_rex_inliner_directory}/${_rex_inliner_specimen})
+  set_tests_properties(${_rex_inliner_specimen}_compile
+    ${_rex_inliner_specimen}_runtime PROPERTIES LABELS "rex;CFE")
+  set_tests_properties(${_rex_inliner_specimen}_compile
+    PROPERTIES FIXTURES_SETUP ${_rex_inliner_specimen})
+  set_tests_properties(${_rex_inliner_specimen}_runtime
+    PROPERTIES FIXTURES_REQUIRED ${_rex_inliner_specimen})
+endforeach()
+unset(_rex_inliner_specimen)
+unset(_rex_inliner_directory)
+
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 set(_test1_conf ${CMAKE_CURRENT_SOURCE_DIR}/test1.conf)
 add_test(

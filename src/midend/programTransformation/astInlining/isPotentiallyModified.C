@@ -110,6 +110,10 @@ SgFunctionType *referenceCallType(SgFunctionCallExp *call) {
   auto *type = call->get_function()->get_type()->stripType(strip);
   if (auto *pointer = isSgPointerType(type))
     type = pointer->get_base_type()->stripType(strip);
+  // A call through an object of dependent type, such as a function object
+  // whose type is a template parameter, has no signature until instantiation.
+  if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr)
+    return nullptr;
   auto *functionType = isSgFunctionType(type);
   ROSE_ASSERT(functionType != nullptr);
   return functionType;
