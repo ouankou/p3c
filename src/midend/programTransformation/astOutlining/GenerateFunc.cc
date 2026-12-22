@@ -2810,9 +2810,21 @@ static void remapVarSyms(
       // layer) is retargeted directly.  A pointer parameter whose pointee is
       // the original value is dereferenced.  Language and command-line modes
       // cannot override either typed relationship.
+      // The outlined body names a typedef it cannot otherwise reach, such as
+      // a private member typedef, through a local alias
+      // (prepareLocalTypedefAliases).  The replacement then has the original
+      // type as bound to those aliases.
+      SgType *bound_value_type =
+          original_value_type != NULL
+              ? removeExactReferenceLayer(
+                    SageInterface::materializeTypeWithCopyMap(
+                        ref_orig->get_type(), type_bindings, false))
+              : NULL;
       if (exact_local_type_template_retarget) {
         retargetVarRefToSymbol(ref_orig, sym_new);
-      } else if (isCapturedType(original_value_type, replacement_value_type)) {
+      } else if (isCapturedType(original_value_type, replacement_value_type) ||
+                 (bound_value_type != NULL &&
+                  bound_value_type == replacement_value_type)) {
         retargetVarRefToSymbol(ref_orig, sym_new);
       } else if (exact_c_array_parameter_decay) {
         // C and C++ adjust an array parameter to a pointer to its element type.
