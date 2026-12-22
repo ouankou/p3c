@@ -16,6 +16,8 @@
 
 #include <unordered_map>
 
+#include <vector>
+
 namespace AliasAnalysisDetail {
 ROSE_DLL_API void deleteOwnedGraph(SgIncidenceDirectedGraph *graph);
 ROSE_DLL_API SgMemberFunctionRefExp *
@@ -308,6 +310,38 @@ protected:
 
   //! Exit CompactRepresentation of the function
   CompReprPtr exit;
+
+  //! How many times the entry and exit summaries have changed.
+  unsigned entryChanges = 0;
+  unsigned exitChanges = 0;
+
+  //! A summary a run reads, with its change counts when the run read it.
+  struct SummaryRead {
+    SgFunctionDeclaration *function;
+    unsigned entryChanges;
+    unsigned exitChanges;
+    bool operator==(const SummaryRead &that) const {
+      return function == that.function && entryChanges == that.entryChanges &&
+             exitChanges == that.exitChanges;
+    }
+  };
+
+  //! The function's own entry, then each target resolved at a call site in
+  //! its CFG, in CFG order.
+  std::vector<SummaryRead> summariesRead();
+
+  //! What the last run read; empty before the first run.
+  std::vector<SummaryRead> lastRunRead;
+
+  //! Merge the state at a call site, and the call's argument bindings, into
+  //! this function's entry.  Returns whether the entry changed.
+  bool mergeCallEntry(
+      CompReprPtr &incoming,
+      const std::vector<std::pair<AliasRelationNode, AliasRelationNode>>
+          &arguments);
+
+  //! Union a state into the entry, which then has no writes of its own.
+  void mergeIntoEntry(CompReprPtr &n);
 
   //! Constructs the CFG
   virtual void buildCFG();

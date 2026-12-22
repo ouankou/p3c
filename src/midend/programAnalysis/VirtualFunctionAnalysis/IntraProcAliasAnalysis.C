@@ -255,21 +255,6 @@ void bindArguments(
   }
 }
 
-bool mergeCallEntry(
-    IntraProcAliasAnalysis &callee, CompReprPtr &incoming,
-    const std::vector<std::pair<AliasRelationNode, AliasRelationNode>>
-        &arguments) {
-  CompReprPtr previous;
-  if (callee.getFunctionEntry().get() != nullptr) {
-    previous = CompReprPtr(new CompactRepresentation);
-    previous += callee.getFunctionEntry();
-  }
-  callee.setFunctionEntry(incoming);
-  auto entry = callee.getFunctionEntry();
-  for (const auto &argument : arguments)
-    entry.get()->addMayAliasRelation(argument.first, argument.second);
-  return previous != entry;
-}
 } // namespace
 
 void CompactRepresentation::computeAliases(SgGraphNode *node, int derefLevel,
@@ -556,7 +541,39 @@ void IntraProcAliasAnalysis::run() {
   IntraProcDataFlowAnalysis<SgGraphNode, CompReprPtr>::run();
 }
 
+std::vector<IntraProcAliasAnalysis::SummaryRead>
+IntraProcAliasAnalysis::summariesRead() {
+  std::vector<SummaryRead> read{
+      {isSgFunctionDeclaration(head), entryChanges, 0}};
+  for (SgGraphNode *node : cfgNodes) {
+    auto *call = isSgExpression(node->get_SgNode());
+    if (!isSgFunctionCallExp(call) && !isSgConstructorInitializer(call))
+      continue;
+    const auto targets = resolver.find(call);
+    if (targets == resolver.end())
+      continue;
+    for (SgFunctionDeclaration *target : targets->second) {
+      const auto analysis = mapping.find(target);
+      if (analysis == mapping.end())
+        read.push_back({target, 0, 0});
+      else
+        read.push_back({target, analysis->second->entryChanges,
+                        analysis->second->exitChanges});
+    }
+  }
+  return read;
+}
+
 bool IntraProcAliasAnalysis::runCheck() {
+  // A run reads only the function's own entry, the targets resolved at its
+  // call sites, and those targets' entries and exits; the rest is fixed for
+  // the whole analysis.  Each run reaches a fixed point for what it read, so
+  // when nothing it reads has changed since, running again would change
+  // nothing: no state, no exit, no callee entry and no call target.
+  std::vector<SummaryRead> read = summariesRead();
+  if (read == lastRunRead)
+    return false;
+  lastRunRead = std::move(read);
 
   run();
   auto *definition = isSgFunctionDefinition(cfg->getEntry()->get_SgNode());
@@ -610,7 +627,7 @@ bool IntraProcAliasAnalysis::runCheck() {
       getFunctionParametersAliasRelations(funcCall, resolver.at(funcCall)[j],
                                           arg_relations);
       change |=
-          mergeCallEntry(*mapping.at(declaration), callSiteIN, arg_relations);
+          mapping.at(declaration)->mergeCallEntry(callSiteIN, arg_relations);
     }
   }
 
@@ -649,7 +666,7 @@ bool IntraProcAliasAnalysis::runCheck() {
                                              arg_relations);
 
       change |=
-          mergeCallEntry(*mapping.at(declaration), callSiteIN, arg_relations);
+          mapping.at(declaration)->mergeCallEntry(callSiteIN, arg_relations);
     }
   }
 
@@ -839,7 +856,32 @@ void IntraProcAliasAnalysis::getAliases(CompReprPtr &ptr,
     }
   }
 }
+
+bool IntraProcAliasAnalysis::mergeCallEntry(
+    CompReprPtr &incoming,
+    const std::vector<std::pair<AliasRelationNode, AliasRelationNode>>
+        &arguments) {
+  CompReprPtr previous;
+  if (getFunctionEntry().get() != nullptr) {
+    previous = CompReprPtr(new CompactRepresentation);
+    previous += getFunctionEntry();
+  }
+  mergeIntoEntry(incoming);
+  auto entry = getFunctionEntry();
+  for (const auto &argument : arguments)
+    entry.get()->addMayAliasRelation(argument.first, argument.second);
+  if (previous == entry)
+    return false;
+  ++entryChanges;
+  return true;
+}
+
 void IntraProcAliasAnalysis::setFunctionEntry(CompReprPtr &n) {
+  mergeIntoEntry(n);
+  ++entryChanges;
+}
+
+void IntraProcAliasAnalysis::mergeIntoEntry(CompReprPtr &n) {
   ASSERT_not_null(n.get());
   CompReprPtr entry = getFunctionEntry();
   if (entry.get() == nullptr) {
@@ -850,7 +892,11 @@ void IntraProcAliasAnalysis::setFunctionEntry(CompReprPtr &n) {
   entry.get()->writes = {};
 }
 
-void IntraProcAliasAnalysis::setFunctionExit(CompReprPtr &n) { exit = n; }
+void IntraProcAliasAnalysis::setFunctionExit(CompReprPtr &n) {
+  if (exit != n)
+    ++exitChanges;
+  exit = n;
+}
 
 CompReprPtr IntraProcAliasAnalysis::meet_data(const CompReprPtr &d1,
                                               const CompReprPtr &d2) {
