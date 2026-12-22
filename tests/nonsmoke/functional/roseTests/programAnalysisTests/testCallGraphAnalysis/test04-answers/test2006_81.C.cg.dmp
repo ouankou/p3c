@@ -1,3 +1,4 @@
+X::X ->
 X::copy ->
-Xprime::Xprime ->
+Xprime::Xprime -> X::X
 Xprime::copy ->

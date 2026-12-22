@@ -1,3 +1,5 @@
 Geometry::Dim2::numberOfDimensions ->
-Geometry::Field < Geometry::MeshBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::ZoneBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::Dim2 > ::Field ->
+Geometry::Field < Geometry::MeshBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::ZoneBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::Dim2 > ::Field -> Geometry::ReferenceField < Geometry::MeshBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::ZoneBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::Dim2 > ::ReferenceField
+Geometry::FieldBase::FieldBase ->
 Geometry::FieldBase::~FieldBase ->
+Geometry::ReferenceField < Geometry::MeshBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::ZoneBase < Geometry::PolygonalMeshTypeInfo >  , Geometry::Dim2 > ::ReferenceField -> Geometry::FieldBase::FieldBase
