@@ -1564,14 +1564,19 @@ void Grammar::setUpSupport() {
   SymbolTable.setPredeclarationString("HEADER_SYMBOL_TABLE_PREDECLARATION",
                                       "../Grammar/Support.code");
   SymbolTable.setAutomaticGenerationOfConstructor(false);
-  // Each symbol names its table as parent.  A destroyed table must not leave
-  // a live symbol pointing at it.
+  // A table owns the symbols that name it as parent and deletes them with
+  // itself.  A symbol removed from the table has no parent and is not owned.
   SymbolTable.setDestructorPrologue(R"(
     if (p_table != nullptr) {
+      std::vector<SgSymbol *> owned;
       for (auto &entry : *p_table) {
         SgSymbol *symbol = entry.second;
         if (SgNode::isLiveNode(symbol) && symbol->get_parent() == this)
-          symbol->set_parent(nullptr);
+          owned.push_back(symbol);
+      }
+      for (SgSymbol *symbol : owned) {
+        symbol->set_parent(nullptr);
+        delete symbol;
       }
     }
 )");
