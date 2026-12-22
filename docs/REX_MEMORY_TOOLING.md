@@ -105,12 +105,16 @@ single-digit percentage timing margin.
 When configured with Valgrind, CTest uses the build’s memcheck settings:
 - `CTEST_MEMORYCHECK_COMMAND` uses the configured wrapper to launch Valgrind.
 - Options include leak checking, all leak kinds, `--error-exitcode=1`, and `--trace-children=yes`.
+- Children that launch no REX process are not traced: the backend compilers,
+  a nested Valgrind launcher, and the leaf utilities test scripts run (grep,
+  awk, mktemp and git). Each is skipped by its exact configured path, never by
+  name alone.
 - Valgrind suppressions live in `scripts/rex-suppressions-for-valgrind`.
-- Reviewed utility exceptions require package-matched debug symbols for exact
+- Reviewed Bash exceptions require package-matched debug symbols for exact
   allocation frames. The external register records tested package versions,
   build IDs and source ownership. Missing symbols leave reports visible; do not
-  broaden the patterns to compensate. Weekly CI installs exact-version packages
-  from Ubuntu's signed debug archive and verifies each ELF build ID with
+  broaden the patterns to compensate. Weekly CI installs the exact-version
+  package from Ubuntu's signed debug archive and verifies its ELF build ID with
   `scripts/ci-verify-memcheck-symbols` before tests. This uses Ubuntu's documented
   [debug-package installation](https://ubuntu.com/server/docs/how-to/debugging/debug-symbol-packages/)
   and fails on missing or mismatched companions. Interpreter teardown uses

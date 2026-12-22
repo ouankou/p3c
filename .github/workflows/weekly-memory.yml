@@ -110,14 +110,11 @@ jobs:
           ubuntu-dbgsym-keyring
         /usr/bin/env --version
 
-    - name: Install exact utility debug symbols
-      # EXT-GREP-PATTERN-ARRAY / EXT-MAWK-BUILTIN-ARENA /
-      # EXT-COREUTILS-MKTEMP-FILENAMES / EXT-BASH-TERMINAL-COMMAND /
-      # EXT-GIT-INIT-CHDIR-LIST:
-      # https://github.com/ouankou/rex/issues/885.
+    - name: Install exact Bash debug symbols
+      # EXT-BASH-TERMINAL-COMMAND: https://github.com/ouankou/rex/issues/885.
       run: |
         # Ubuntu's signed debug archive provides persistent package companions.
-        # Pin them to installed utility versions; a mismatch is a setup failure.
+        # Pin them to the installed Bash version; a mismatch is a setup failure.
         sudo tee /etc/apt/sources.list.d/rex-ddebs.sources > /dev/null <<'SOURCES'
         Types: deb
         URIs: http://ddebs.ubuntu.com/
@@ -126,14 +123,9 @@ jobs:
         Signed-By: /usr/share/keyrings/ubuntu-dbgsym-keyring.gpg
         SOURCES
         sudo apt-get update
-        packages=()
-        for package in grep gnu-coreutils mawk bash git; do
-          version=$(dpkg-query --show --showformat='${Version}' "${package}")
-          packages+=("${package}-dbgsym=${version}")
-        done
-        sudo apt-get install -y "${packages[@]}"
-        python3 scripts/ci-verify-memcheck-symbols \
-          /usr/bin/grep /usr/bin/mktemp /usr/bin/awk /usr/bin/bash /usr/bin/git > memcheck-symbols.json
+        version=$(dpkg-query --show --showformat='${Version}' bash)
+        sudo apt-get install -y "bash-dbgsym=${version}"
+        python3 scripts/ci-verify-memcheck-symbols /usr/bin/bash > memcheck-symbols.json
 
     - name: Configure (Debug + Valgrind)
       run: |
