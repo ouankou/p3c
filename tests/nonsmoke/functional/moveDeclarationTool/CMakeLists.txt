@@ -497,6 +497,15 @@ add_test(NAME moveDecl_rex_macro_merge_runtime
 set_tests_properties(moveDecl_rex_macro_merge_runtime
   PROPERTIES LABELS "rex;AST;CFE;UNPARSER")
 
+add_test(NAME moveDecl_rex_subscripted_array
+  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_move_declaration_subscripted_array.py
+    $<TARGET_FILE:${_move_decl_tool_target}>
+    ${CMAKE_CXX_COMPILER}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_move_declaration_subscripted_array.C)
+set_tests_properties(moveDecl_rex_subscripted_array
+  PROPERTIES LABELS "rex;AST;runtime")
+
 get_property(_move_decl_registered_tests DIRECTORY PROPERTY TESTS)
 if(_move_decl_registered_tests)
   set_property(TEST ${_move_decl_registered_tests} APPEND PROPERTY ENVIRONMENT

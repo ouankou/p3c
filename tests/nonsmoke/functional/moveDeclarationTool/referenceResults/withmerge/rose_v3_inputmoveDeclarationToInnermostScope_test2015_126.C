@@ -4,7 +4,7 @@ void foo() {
   foo();
   int x = 2;
   switch (x){
-    int array[10];
+    int array[size];
     case 1:
     {
       for (int i = 0; i < size; i++) {

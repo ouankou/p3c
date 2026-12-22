@@ -5976,8 +5976,6 @@ void UnparseLanguageIndependentConstructs::unparseBinaryExpr(
       } else {
         curprint(string(" ") + op_name + " ");
       }
-    } else {
-      curprint(" ");
     }
 
     ROSE_ASSERT(info.get_nested_expression() != 0);

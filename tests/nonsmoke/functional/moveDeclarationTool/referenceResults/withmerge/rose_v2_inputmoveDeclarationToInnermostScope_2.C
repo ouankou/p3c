@@ -1,7 +1,7 @@
 #define MSIZE 500
 int n, m, mits;
 double tol, relax = 1.0, alpha = 0.0543;
-double u[500][500], f[500][500], uold[500][500];
+double u[MSIZE][MSIZE], f[MSIZE][MSIZE], uold[MSIZE][MSIZE];
 double dx, dy;
 
 void initialize() {

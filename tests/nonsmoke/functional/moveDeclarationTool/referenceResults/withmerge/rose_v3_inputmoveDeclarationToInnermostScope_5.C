@@ -25,8 +25,8 @@ void fallbackSimpleSort(UInt32 *fmap, UInt32 *eclass, Int32 lo, Int32 hi);
 static void fallbackQSort3(UInt32 *fmap, UInt32 *eclass, Int32 loSt, Int32 hiSt) {
   Int32 sp;
   UInt32 r;
-  Int32 stackLo[100];
-  Int32 stackHi[100];
+  Int32 stackLo[FALLBACK_QSORT_STACK_SIZE];
+  Int32 stackHi[FALLBACK_QSORT_STACK_SIZE];
   r = 0;
   sp = 0;
   while (sp > 0){
@@ -166,10 +166,10 @@ void uInt64_toAscii(char *outbuf, UInt64 *n) {
   Int32 nBuf = 0;
   UInt64 n_copy = *n;
   do  {
-    Int32 q = uInt64_qrm10((&n_copy));
+    Int32 q = uInt64_qrm10(&n_copy);
     buf[nBuf] = q + '0';
     nBuf++;
-  }while (!uInt64_isZero((&n_copy)));
+  }while (!uInt64_isZero(&n_copy));
   outbuf[nBuf] = 0;
   for (Int32 i = 0; i < nBuf; i++)
     outbuf[i] = buf[nBuf - i - 1];
