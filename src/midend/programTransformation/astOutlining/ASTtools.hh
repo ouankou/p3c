@@ -39,6 +39,12 @@ canonicalFunctionFamilyDeclaration(SgFunctionDeclaration *declaration);
 ROSE_DLL_API bool sameFunctionFamily(SgFunctionDeclaration *lhs,
                                      SgFunctionDeclaration *rhs);
 
+//! Return true when \a function is \a owner or is lexically nested in it,
+//! such as a member of one of its local classes, so that the owner's local
+//! types are visible there.
+ROSE_DLL_API bool isLexicallyWithinFunction(SgFunctionDeclaration *function,
+                                            SgFunctionDeclaration *owner);
+
 //! Return the function that lexically owns a function-local named type.
 ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
 

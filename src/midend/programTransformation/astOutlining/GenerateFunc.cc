@@ -521,10 +521,10 @@ static void collectLocalTypeTemplateParameters(
     if (owner == NULL)
       continue;
     if (declaration == NULL || source_type == NULL ||
-        !ASTtools::sameFunctionFamily(owner, enclosing_function)) {
+        !ASTtools::isLexicallyWithinFunction(enclosing_function, owner)) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[local-type-owner]: captured "
-              "symbol=%p declaration=%p type=%p owner=%p does not belong to "
+              "symbol=%p declaration=%p type=%p owner=%p is not visible in "
               "the outlined source function=%p\n",
               static_cast<const void *>(symbol),
               static_cast<void *>(declaration),

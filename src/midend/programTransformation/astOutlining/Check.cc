@@ -83,7 +83,7 @@ isSupportedFunctionLocalType(const SgType *type,
   SgFunctionDeclaration *owner =
       ASTtools::functionOwningHiddenNamedType(const_cast<SgType *>(type));
   return owner != NULL &&
-         ASTtools::sameFunctionFamily(owner, enclosingFunction);
+         ASTtools::isLexicallyWithinFunction(enclosingFunction, owner);
 }
 
 /*!
@@ -214,19 +214,21 @@ bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
     return false;
   }
 
-  const SgTemplateInstantiationFunctionDecl *inst_func =
-      isSgTemplateInstantiationFunctionDecl(decl);
-  const SgTemplateInstantiationMemberFunctionDecl *inst_mem =
-      isSgTemplateInstantiationMemberFunctionDecl(decl);
-  if (inst_func != NULL || inst_mem != NULL) {
-    // Template instantiations are compiler-generated semantic materializations
-    // of a source template pattern.  Clang preserves source locations on their
-    // bodies, but transforming them emits a second class member beside the
-    // transformed pattern.  The source template declaration is the stable
-    // transformation target.
-    if (verbose)
-      cerr << "*** Can't outline template instantiations yet. ***" << endl;
-    return false;
+  // Template instantiations are compiler-generated semantic materializations
+  // of a source template pattern.  Clang preserves source locations on their
+  // bodies, but transforming them emits a second class member beside the
+  // transformed pattern.  The source template declaration is the stable
+  // transformation target.  The body includes the members of its local
+  // classes, so check every enclosing function, not only the innermost.
+  for (const SgFunctionDeclaration *function = decl; function != NULL;
+       function = SageInterface::getEnclosingFunctionDeclaration(
+           const_cast<SgFunctionDeclaration *>(function))) {
+    if (isSgTemplateInstantiationFunctionDecl(function) != NULL ||
+        isSgTemplateInstantiationMemberFunctionDecl(function) != NULL) {
+      if (verbose)
+        cerr << "*** Can't outline template instantiations yet. ***" << endl;
+      return false;
+    }
   }
 
   if (isSgDeclarationStatement(s)) {

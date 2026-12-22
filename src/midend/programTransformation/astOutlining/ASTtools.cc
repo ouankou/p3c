@@ -48,6 +48,16 @@ bool ASTtools::sameFunctionFamily(SgFunctionDeclaration *lhs,
              canonicalFunctionFamilyDeclaration(rhs);
 }
 
+bool ASTtools::isLexicallyWithinFunction(SgFunctionDeclaration *function,
+                                         SgFunctionDeclaration *owner) {
+  for (; function != NULL;
+       function = SageInterface::getEnclosingFunctionDeclaration(function)) {
+    if (sameFunctionFamily(function, owner))
+      return true;
+  }
+  return false;
+}
+
 SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
   SgType *base = type != NULL ? type->findBaseType() : NULL;
   SgNamedType *named = isSgNamedType(base);
