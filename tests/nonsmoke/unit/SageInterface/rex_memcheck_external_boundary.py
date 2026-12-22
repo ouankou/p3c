@@ -56,7 +56,7 @@ def main():
     # byte-identical callers used to disappear under wildcard utility masks.
     for name in ("rex_memcheck_boundary_leak", "bash", "dash", "grep", "cmp",
                  "mktemp", "gnumktemp", "awk", "mawk", "gawk", "find", "git",
-                 "clang", "clang++"):
+                 "tr", "gnutr", "sort", "gnusort", "clang", "clang++"):
         program = work / name
         if program != leak_driver:
             shutil.copy2(leak_driver, program)
