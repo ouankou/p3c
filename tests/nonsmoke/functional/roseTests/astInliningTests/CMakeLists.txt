@@ -114,7 +114,8 @@ endforeach()
 
 # Inline into main, then compile and run the result.
 foreach(_rex_inliner_specimen IN ITEMS
-        rex_inliner_dependent_function_object)
+        rex_inliner_dependent_function_object
+        rex_inliner_template_id_lambda_call)
   set(_rex_inliner_directory
     ${CMAKE_CURRENT_BINARY_DIR}/${_rex_inliner_specimen})
   file(MAKE_DIRECTORY ${_rex_inliner_directory})
