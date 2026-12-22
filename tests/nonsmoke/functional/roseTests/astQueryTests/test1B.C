@@ -7,6 +7,11 @@ union RexQueryUnion {
   double rex_union_second;
 };
 
+class Bar {
+public:
+  Bar(int x, char y) {}
+};
+
 extern int x;
 
 class LocalB {
