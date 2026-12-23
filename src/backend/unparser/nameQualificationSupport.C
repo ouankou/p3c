@@ -1695,13 +1695,37 @@ bool type_graph_references_exact_declaration(
   }
 
   std::set<SgType *> visited;
-  std::function<bool(SgType *)> visit = [&](SgType *type) -> bool {
+  std::function<bool(SgType *)> visit;
+  // `B<struct T>` references T through its template argument.
+  auto visitArguments = [&](const SgTemplateArgumentPtrList &arguments) {
+    return std::any_of(arguments.begin(), arguments.end(),
+                       [&](SgTemplateArgument *argument) {
+                         ASSERT_not_null(argument);
+                         return argument->get_argumentType() ==
+                                    SgTemplateArgument::type_argument &&
+                                (visit(argument->get_sourceSpelledType()) ||
+                                 visit(argument->get_type()));
+                       });
+  };
+  visit = [&](SgType *type) -> bool {
     if (type == nullptr || !visited.insert(type).second) {
       return false;
     }
 
     if (SgNamedType *namedType = isSgNamedType(type)) {
       SgDeclarationStatement *namedDeclaration = namedType->get_declaration();
+      if (auto *instantiation = isSgTemplateInstantiationDecl(namedDeclaration);
+          instantiation != nullptr &&
+          (visitArguments(instantiation->get_templateArguments()) ||
+           visitArguments(instantiation->get_semanticTemplateArguments()))) {
+        return true;
+      }
+      if (auto *instantiation =
+              isSgTemplateInstantiationTypedefDeclaration(namedDeclaration);
+          instantiation != nullptr &&
+          visitArguments(instantiation->get_templateArguments())) {
+        return true;
+      }
       if (namedDeclaration != nullptr &&
           (canonical_type_declaration_identity(namedDeclaration) ==
                expectedCanonical ||
@@ -1721,6 +1745,15 @@ bool type_graph_references_exact_declaration(
               expectedCanonical) {
         return true;
       }
+      if (nonrealDeclaration != nullptr &&
+          visitArguments(nonrealDeclaration->get_tpl_args())) {
+        return true;
+      }
+    }
+    if (SgTemplateType *templateType = isSgTemplateType(type);
+        templateType != nullptr &&
+        visitArguments(templateType->get_tpl_args())) {
+      return true;
     }
     if (SgFunctionType *functionType = isSgFunctionType(type)) {
       SgFunctionParameterTypeList *parameters =
@@ -6864,14 +6897,15 @@ int NameQualificationTraversal::nameQualificationDepth(
         function != nullptr ? function->get_parameterList() : nullptr;
     SgFunctionParameterList *syntaxParameters =
         function != nullptr ? function->get_parameterList_syntax() : nullptr;
-    // A member of a comma-separated declaration is emitted by its group; its
-    // own types are used at the member or, for the group's emission, at the
-    // group.
+    // A member of a comma-separated declaration is emitted by its group, and
+    // a lone declaration in a for statement's init-statement by that
+    // statement; its own types are used at the member or at that emitter.
     SgStatement *ownerStatement = declaratorOwner;
     if (declaratorOwner != nullptr) {
-      if (SgDeclarationGroupStatement *group =
-              isSgDeclarationGroupStatement(declaratorOwner->get_parent())) {
-        ownerStatement = group;
+      SgNode *emitter = declaratorOwner->get_parent();
+      if (isSgDeclarationGroupStatement(emitter) != nullptr ||
+          isSgForInitStatement(emitter) != nullptr) {
+        ownerStatement = isSgStatement(emitter);
       }
     }
     const bool ownerPosition =

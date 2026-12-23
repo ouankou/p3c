@@ -46,6 +46,7 @@ if(NOT BASH_EXECUTABLE)
 endif()
 
 set(C_TESTCODES
+  rex_frontend_declarator_tag_owner.c
   rex_frontend_aarch64_wide_literal_semantic_type.c
   rex_frontend_body_head_preprocessing.c
   rex_frontend_compatible_function_redeclaration.c

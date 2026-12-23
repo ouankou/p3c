@@ -5597,43 +5597,6 @@ declSourceRangeHasTrailingSemicolon(const clang::Decl *decl,
   return tok.is(clang::tok::semi);
 }
 
-static bool
-tagForwardDeclHasStandaloneSemicolon(const clang::TagDecl *tag_decl,
-                                     clang::SourceManager &sm,
-                                     const clang::LangOptions &lang_opts) {
-  if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
-    return false;
-  }
-
-  return declSourceRangeHasTrailingSemicolon(tag_decl, sm, lang_opts);
-}
-
-static bool nondefiningTagDeclHasStandaloneSourceSurface(
-    const clang::TagDecl *tag_decl,
-    clang::CompilerInstance *compiler_instance) {
-  if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
-    return false;
-  }
-
-  if (tag_decl->getFriendObjectKind() != clang::Decl::FOK_None) {
-    return false;
-  }
-  if (const auto *record_decl =
-          llvm::dyn_cast<clang::CXXRecordDecl>(tag_decl)) {
-    if (const auto *template_decl = record_decl->getDescribedClassTemplate()) {
-      if (template_decl->getFriendObjectKind() != clang::Decl::FOK_None) {
-        return false;
-      }
-    }
-  }
-
-  ASSERT_not_null(compiler_instance);
-  ASSERT_require(compiler_instance->hasSourceManager());
-  return tagForwardDeclHasStandaloneSemicolon(
-      tag_decl, compiler_instance->getSourceManager(),
-      compiler_instance->getLangOpts());
-}
-
 static std::string sourceLocationFilename(clang::SourceLocation loc,
                                           clang::SourceManager &sm) {
   if (!loc.isValid()) {
@@ -19651,12 +19614,14 @@ Rose::ClangFrontend::canonical_function_identity(SgFunctionDeclaration *decl) {
   return first_decl;
 }
 
-bool ClangToSageTranslator::tagDefinitionWrittenInTypedDeclContextOwner(
-    clang::TagDecl *tag_decl) {
-  if (tag_decl == nullptr || !tag_decl->isThisDeclarationADefinition())
-    return false;
-
-  clang::DeclContext *context = tag_decl->getLexicalDeclContext();
+// The declaration in the tag's lexical context whose written type introduces
+// the tag, or null for a tag that stands alone.  The declarators of a
+// comma-separated declaration repeat its specifiers: a tag introduced there
+// belongs to the first one.
+clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
+    const clang::TagDecl *tag_decl) {
+  ROSE_ASSERT(tag_decl != nullptr);
+  const clang::DeclContext *context = tag_decl->getLexicalDeclContext();
   ROSE_ASSERT(context != nullptr);
   auto [owners, inserted] = p_decl_context_tag_owners.try_emplace(context);
   if (inserted) {
@@ -19668,18 +19633,56 @@ bool ClangToSageTranslator::tagDefinitionWrittenInTypedDeclContextOwner(
       if (candidate->isImplicit())
         continue;
 
-      clang::TypeSourceInfo *type_info = nullptr;
-      if (auto *declarator = llvm::dyn_cast<clang::DeclaratorDecl>(candidate))
-        type_info = declarator->getTypeSourceInfo();
-      else if (auto *typedef_decl =
-                   llvm::dyn_cast<clang::TypedefNameDecl>(candidate))
-        type_info = typedef_decl->getTypeSourceInfo();
-      if (type_info != nullptr)
-        collectTagIntroductionsFromTypeLoc(type_info->getTypeLoc(),
-                                           owners->second);
+      clang::TypeLoc type_loc = writtenDeclaratorTypeLoc(candidate);
+      if (type_loc.isNull())
+        continue;
+      std::unordered_set<const clang::TagDecl *> tags;
+      collectTagIntroductionsFromTypeLoc(type_loc, tags);
+      for (const clang::TagDecl *tag : tags)
+        owners->second.emplace(tag, llvm::cast<clang::NamedDecl>(candidate));
     }
   }
-  return owners->second.count(tag_decl) != 0;
+  const auto owner = owners->second.find(tag_decl);
+  return owner != owners->second.end() ? owner->second : nullptr;
+}
+
+// Whether the tag declaration is a statement of its own, `struct T;`.  In
+// `using A = struct T;` the semicolon ends the alias.
+bool ClangToSageTranslator::isStandaloneTagForwardDecl(
+    const clang::TagDecl *tag_decl) {
+  ROSE_ASSERT(p_compiler_instance != nullptr);
+  return tag_decl != nullptr && !tag_decl->isThisDeclarationADefinition() &&
+         declSourceRangeHasTrailingSemicolon(
+             tag_decl, p_compiler_instance->getSourceManager(),
+             p_compiler_instance->getLangOpts()) &&
+         declarationIntroducingTag(tag_decl) == nullptr;
+}
+
+bool ClangToSageTranslator::nondefiningTagDeclHasStandaloneSourceSurface(
+    const clang::TagDecl *tag_decl) {
+  if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
+    return false;
+  }
+
+  if (tag_decl->getFriendObjectKind() != clang::Decl::FOK_None) {
+    return false;
+  }
+  if (const auto *record_decl =
+          llvm::dyn_cast<clang::CXXRecordDecl>(tag_decl)) {
+    if (const auto *template_decl = record_decl->getDescribedClassTemplate()) {
+      if (template_decl->getFriendObjectKind() != clang::Decl::FOK_None) {
+        return false;
+      }
+    }
+  }
+
+  return isStandaloneTagForwardDecl(tag_decl);
+}
+
+bool ClangToSageTranslator::tagDefinitionWrittenInTypedDeclContextOwner(
+    clang::TagDecl *tag_decl) {
+  return tag_decl != nullptr && tag_decl->isThisDeclarationADefinition() &&
+         declarationIntroducingTag(tag_decl) != nullptr;
 }
 
 bool ClangToSageTranslator::isTagEmbeddedInField(
@@ -19698,46 +19701,119 @@ bool ClangToSageTranslator::isTagEmbeddedInField(
   return owners->second.count(tag_decl) != 0;
 }
 
-// A tag first declared inside a field's declarator, other than as the
-// field's own type, belongs to that declarator only when the field is
-// emitted.  The written fields of a class with no emitted surface are
-// semantic (VisitFieldDecl) and claim no such tag: like a tag first declared
-// in a suppressed function's declarator, it is a semantic declaration of its
-// scope.
-bool ClangToSageTranslator::isSemanticFieldDeclaratorTag(
-    clang::TagDecl *tag_decl) {
+// A typedef or alias that no output file writes.
+bool ClangToSageTranslator::typedefNameIsSuppressed(
+    clang::TypedefNameDecl *typedef_name) {
+  ROSE_ASSERT(typedef_name != nullptr && p_compiler_instance != nullptr);
+  return typedef_name->isImplicit() ||
+         (!shouldKeepTextualHeaderDeclForUnparse(
+              typedef_name, p_compiler_instance, p_sage_source_file,
+              p_sage_preprocessor_recorder) &&
+          shouldSuppressDeclNotWrittenInMainFile(
+              typedef_name->getLocation(),
+              p_compiler_instance->getSourceManager()));
+}
+
+bool ClangToSageTranslator::variablePreservesEagerNonMainLeafSurface(
+    clang::VarDecl *var_decl) {
+  ROSE_ASSERT(var_decl != nullptr && p_compiler_instance != nullptr);
+  return shouldSuppressDeclNotWrittenInMainFile(
+             var_decl, p_compiler_instance->getSourceManager()) &&
+         ((shouldEagerlyTraverseApplicationHeaderLeafDecl(
+               var_decl, p_compiler_instance, p_sage_preprocessor_recorder) &&
+           applicationHeaderHasIndependentPhysicalOutputOwner(
+               var_decl, p_compiler_instance)) ||
+          shouldEagerlyTraverseNonMainFileLeafDecl(var_decl,
+                                                   p_sage_source_file));
+}
+
+// Whether an output file writes this variable's declaration.  The body that
+// is being translated decides for a local variable of a source function.
+bool ClangToSageTranslator::variableOwnsLexicalSourceSurface(
+    clang::VarDecl *var_decl) {
+  ROSE_ASSERT(var_decl != nullptr && p_compiler_instance != nullptr);
+  const auto *record_type =
+      llvm::dyn_cast<clang::RecordType>(var_decl->getType().getTypePtr());
+  const bool implicit_anonymous_aggregate_source_owner =
+      var_decl->isImplicit() && var_decl->getIdentifier() == nullptr &&
+      record_type != nullptr &&
+      record_type->getDecl()->isAnonymousStructOrUnion();
+  if (var_decl->isImplicit() && !implicit_anonymous_aggregate_source_owner) {
+    return false;
+  }
+  if (declaration_is_within_function_template_instantiation(var_decl) ||
+      is_semantic_template_instantiation_record_member(var_decl) ||
+      is_instantiated_static_data_member_from_template_pattern(var_decl)) {
+    return false;
+  }
+  // A defaulted function has no written body: Clang synthesizes it when the
+  // function is used, for example the `cmp` result variable of a defaulted
+  // operator<=>.
+  const auto *variable_function =
+      llvm::dyn_cast<clang::FunctionDecl>(var_decl->getDeclContext());
+  if (variable_function != nullptr && variable_function->isDefaulted()) {
+    return false;
+  }
+  return !shouldSuppressDeclNotWrittenInMainFile(
+             var_decl, p_compiler_instance->getSourceManager()) ||
+         shouldKeepTextualHeaderDeclForUnparse(var_decl, p_compiler_instance,
+                                               p_sage_source_file,
+                                               p_sage_preprocessor_recorder) ||
+         variablePreservesEagerNonMainLeafSurface(var_decl);
+}
+
+// A tag first declared inside a field's, variable's or typedef's declarator
+// belongs to that declarator only when the declarator is source.  A semantic
+// one, such as a declaration in a header that is not unparsed, claims no such
+// tag: like a tag first declared in a suppressed function's declarator, it is a
+// semantic declaration of its scope.
+bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
   if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
     return false;
   }
-  clang::RecordDecl *owner =
-      llvm::dyn_cast_or_null<clang::RecordDecl>(tag_decl->getDeclContext());
-  if (owner == nullptr) {
-    owner = llvm::dyn_cast_or_null<clang::RecordDecl>(
-        tag_decl->getLexicalDeclContext());
-  }
-  if (!isTagEmbeddedInField(tag_decl, owner) ||
-      recordHasLexicalSourceSurface(owner, p_compiler_instance,
-                                    p_sage_source_file,
-                                    p_sage_preprocessor_recorder)) {
+  clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
+  if (owner == nullptr || llvm::isa<clang::FunctionDecl>(owner)) {
     return false;
   }
-  for (clang::FieldDecl *field : owner->fields()) {
-    clang::TypeSourceInfo *type_info = field->getTypeSourceInfo();
-    if (type_info == nullptr ||
-        !typeLocIntroducesTag(type_info->getTypeLoc(), tag_decl)) {
-      continue;
-    }
-    clang::TagDecl *direct_tag =
-        typeLocSpellsDirectTagDecl(type_info->getTypeLoc());
-    return direct_tag == nullptr ||
-           direct_tag->getCanonicalDecl() != tag_decl->getCanonicalDecl();
+  // A field, variable or typedef owns the declaration of its own type as its
+  // base type, semantic or not.  An alias or variable template claims it like
+  // any other tag it introduces.
+  auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
+  const bool variable_template =
+      variable != nullptr && variable->getDescribedVarTemplate() != nullptr;
+  const clang::TagDecl *base_tag =
+      !variable_template && !llvm::isa<clang::TypeAliasDecl>(owner)
+          ? typeLocSpellsDirectTagDecl(writtenDeclaratorTypeLoc(owner))
+          : nullptr;
+  if (base_tag != nullptr &&
+      base_tag->getCanonicalDecl() == tag_decl->getCanonicalDecl()) {
+    return false;
   }
-  fprintf(stderr,
-          "REX_FRONTEND_INVARIANT[field-declarator-tag-owner]: tag=%p/%s is "
-          "embedded in a field of record=%p/%s that no field introduces\n",
-          static_cast<void *>(tag_decl), tag_decl->getNameAsString().c_str(),
-          static_cast<void *>(owner), owner->getNameAsString().c_str());
-  ROSE_ABORT();
+  if (auto *field = llvm::dyn_cast<clang::FieldDecl>(owner)) {
+    return !recordHasLexicalSourceSurface(
+        field->getParent(), p_compiler_instance, p_sage_source_file,
+        p_sage_preprocessor_recorder);
+  }
+  // A local declaration's tag is translated only with the declaration, whose
+  // source transaction claims it.
+  if (owner->getDeclContext()->isFunctionOrMethod()) {
+    return activeSourceDeclaratorTagScope(tag_decl) == nullptr;
+  }
+  if (auto *typedef_name = llvm::dyn_cast<clang::TypedefNameDecl>(owner)) {
+    return typedefNameIsSuppressed(typedef_name);
+  }
+  ROSE_ASSERT(variable != nullptr);
+  if (variable_template) {
+    // VisitVarTemplateDecl writes every variable template from its source
+    // type, unless its class is semantic.
+    auto *record =
+        llvm::dyn_cast<clang::RecordDecl>(variable->getLexicalDeclContext());
+    return record != nullptr &&
+           !recordHasLexicalSourceSurface(record, p_compiler_instance,
+                                          p_sage_source_file,
+                                          p_sage_preprocessor_recorder);
+  }
+  return !variableOwnsLexicalSourceSurface(variable);
 }
 
 namespace {
@@ -27002,9 +27078,7 @@ translate_decl:
                    ds->get_parent() == nullptr &&
                    !tag_decl->isThisDeclarationADefinition() &&
                    tag_decl->getPreviousDecl() == nullptr &&
-                   !tagForwardDeclHasStandaloneSemicolon(
-                       tag_decl, p_compiler_instance->getSourceManager(),
-                       p_compiler_instance->getLangOpts())) {
+                   !isStandaloneTagForwardDecl(tag_decl)) {
           const bool exact_class_introduction =
               class_decl != nullptr &&
               class_decl->get_definition() == nullptr &&
@@ -39204,16 +39278,7 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
   SgScopeStatement *parent_scope = resolve_alias_scope(lexical_context);
   ASSERT_not_null(parent_scope);
 
-  bool suppress_alias_template = type_alias_template_decl->isImplicit();
-  if (!suppress_alias_template &&
-      !shouldKeepTextualHeaderDeclForUnparse(
-          type_alias_template_decl, p_compiler_instance, p_sage_source_file,
-          p_sage_preprocessor_recorder)) {
-    clang::SourceManager &source_manager =
-        p_compiler_instance->getSourceManager();
-    suppress_alias_template = shouldSuppressDeclNotWrittenInMainFile(
-        type_alias_template_decl->getLocation(), source_manager);
-  }
+  const bool suppress_alias_template = typedefNameIsSuppressed(type_alias_decl);
   const bool hidden_class_template_owner =
       (isSgTemplateClassDefinition(parent_scope) != nullptr ||
        isSgTemplateInstantiationDefn(parent_scope) != nullptr) &&
@@ -39314,6 +39379,15 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
     return result;
   };
 
+  std::vector<clang::TagDecl *> nested_source_declarator_tags;
+  if (!semantic_alias_template) {
+    nested_source_declarator_tags =
+        nestedDeclaratorTags(written_type_loc, nullptr);
+  }
+  SgDeclarationScope *nested_source_declarator_scope =
+      beginNestedDeclaratorTagConstruction(
+          type_alias_decl, nested_source_declarator_tags,
+          "VisitTypeAliasTemplateDecl:nested-source-declarator-tags");
   clang::NestedNameSpecifierLoc base_qualifier_loc;
   SgType *base_type = nullptr;
   if (semantic_alias_template) {
@@ -39329,6 +39403,9 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
     ROSE_ASSERT(p_force_written_template_specialization_depth > 0);
     --p_force_written_template_specialization_depth;
   }
+  finishNestedDeclaratorTagConstruction(type_alias_decl,
+                                        nested_source_declarator_scope,
+                                        nested_source_declarator_tags);
   if (SageInterface::containsUnknownType(base_type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[type-alias-template-base]: alias "
               << name << " has no exact translated base type" << std::endl;
@@ -39343,6 +39420,10 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
           ownership, SgTypedefDeclaration::e_using, name, base_type,
           parent_scope);
   ASSERT_not_null(template_typedef);
+  if (nested_source_declarator_scope != nullptr) {
+    SageBuilder::adoptSourceDeclaratorScope(template_typedef,
+                                            nested_source_declarator_scope);
+  }
   if (semantic_alias_template) {
     validate_exact_semantic_auxiliary_builder_result(
         template_typedef, "VisitTypeAliasTemplateDecl:semantic-construction");
@@ -39742,6 +39823,14 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
       ROSE_ABORT();
     }
   }
+  std::vector<clang::TagDecl *> nested_source_declarator_tags;
+  if (!semantic_var_template) {
+    nested_source_declarator_tags = nestedDeclaratorTags(type_loc, nullptr);
+  }
+  SgDeclarationScope *nested_source_declarator_scope =
+      beginNestedDeclaratorTagConstruction(
+          templated_decl, nested_source_declarator_tags,
+          "VisitVarTemplateDecl:nested-source-declarator-tags");
   SageBuilder::pushScopeStack(parameter_scope);
   SgType *type =
       semantic_var_template
@@ -39755,6 +39844,9 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
     ROSE_ABORT();
   }
   SageBuilder::popScopeStack();
+  finishNestedDeclaratorTagConstruction(templated_decl,
+                                        nested_source_declarator_scope,
+                                        nested_source_declarator_tags);
   if (SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[variable-template-type]: variable "
                  "template has no exact translated type"
@@ -39771,6 +39863,10 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
       SageBuilder::buildTemplateVariableDeclaration_nfi(
           name, type, nullptr, scope, nullptr, {}, previous_template_name);
   ASSERT_not_null(var_decl);
+  if (nested_source_declarator_scope != nullptr) {
+    SageBuilder::adoptSourceDeclaratorScope(var_decl,
+                                            nested_source_declarator_scope);
+  }
   if (semantic_var_template)
     SageBuilder::initializeSemanticVariableDeclarationSourceProvenance(
         var_decl);
@@ -40130,6 +40226,88 @@ bool ClangToSageTranslator::VisitTypeDecl(clang::TypeDecl *type_decl,
                                           SgNode **node) {
 
   return VisitNamedDecl(type_decl, node);
+}
+
+// The tags first declared in a written type, in source order, such as the
+// struct in `int (*fp)(struct T *)`.  `base_tag` is the tag, if any, that the
+// declaration owns as its base type instead.
+std::vector<clang::TagDecl *>
+ClangToSageTranslator::nestedDeclaratorTags(clang::TypeLoc type_loc,
+                                            const clang::TagDecl *base_tag) {
+  std::vector<clang::TagDecl *> tags;
+  std::set<const clang::TagDecl *> seen_tags;
+  collectTagDeclarationsFromTypeLoc(type_loc, tags, seen_tags);
+  clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  tags.erase(std::remove_if(
+                 tags.begin(), tags.end(),
+                 [&](clang::TagDecl *tag) {
+                   return (base_tag != nullptr &&
+                           tag->getCanonicalDecl() ==
+                               base_tag->getCanonicalDecl()) ||
+                          tag->isThisDeclarationADefinition() ||
+                          tag->getPreviousDecl() != nullptr ||
+                          !typeLocIntroducesTag(type_loc, tag) ||
+                          activeDeclarationGroupSpecifierIntroducesTag(tag) ||
+                          isStandaloneTagForwardDecl(tag);
+                 }),
+             tags.end());
+  std::sort(tags.begin(), tags.end(),
+            [&](clang::TagDecl *lhs, clang::TagDecl *rhs) {
+              return source_manager.isBeforeInTranslationUnit(
+                  lhs->getBeginLoc(), rhs->getBeginLoc());
+            });
+  return tags;
+}
+
+// Builds a source declarator's nested tags in a declaration scope that the
+// declarator's Sage declaration adopts once it exists.  Until the matching
+// finish call, translating the declarator's type finds the tags there.
+SgDeclarationScope *ClangToSageTranslator::beginNestedDeclaratorTagConstruction(
+    const clang::Decl *owner, const std::vector<clang::TagDecl *> &tags,
+    const char *context) {
+  if (tags.empty()) {
+    return nullptr;
+  }
+  SgDeclarationScope *declaration_scope = SageBuilder::buildDeclarationScope();
+  ASSERT_not_null(declaration_scope);
+  SourceDeclaratorTagConstructionFrame frame;
+  frame.owner = owner;
+  frame.declaration_scope = declaration_scope;
+  frame.context = context;
+  frame.source_declarator_tags.insert(tags.begin(), tags.end());
+  p_source_declarator_tag_construction_stack.push_back(std::move(frame));
+  for (clang::TagDecl *tag : tags) {
+    ROSE_ASSERT(activeSourceDeclaratorTagScope(tag) == declaration_scope);
+    SgDeclarationStatement *translated =
+        lookupExactSgDeclarationForClangDecl(tag, /*allow_on_demand=*/true);
+    ASSERT_not_null(translated);
+    ROSE_ASSERT(translated->get_firstNondefiningDeclaration() == translated);
+    ROSE_ASSERT(translated->get_definingDeclaration() != translated);
+    require_exact_unpublished_source_provenance(translated, context);
+    if (translated->get_parent() == nullptr) {
+      SageBuilder::attachSourceDeclaratorTag(declaration_scope, translated);
+    } else {
+      ROSE_ASSERT(translated->get_parent() == declaration_scope);
+    }
+  }
+  return declaration_scope;
+}
+
+void ClangToSageTranslator::finishNestedDeclaratorTagConstruction(
+    const clang::Decl *owner, SgDeclarationScope *declaration_scope,
+    const std::vector<clang::TagDecl *> &tags) {
+  if (declaration_scope == nullptr) {
+    return;
+  }
+  ROSE_ASSERT(!p_source_declarator_tag_construction_stack.empty());
+  const SourceDeclaratorTagConstructionFrame &frame =
+      p_source_declarator_tag_construction_stack.back();
+  ROSE_ASSERT(frame.owner == owner &&
+              frame.declaration_scope == declaration_scope);
+  ROSE_ASSERT(declaration_scope->get_parent() == nullptr);
+  ROSE_ASSERT(declaration_scope->get_declarations().size() == tags.size());
+  p_source_declarator_tag_construction_stack.pop_back();
 }
 
 SgDeclarationScope *ClangToSageTranslator::activeSourceDeclaratorTagScope(
@@ -40799,8 +40977,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   if (!exact_record_decl_mapped && existing_node != nullptr &&
       !record_decl->isThisDeclarationADefinition() &&
       record_decl->getPreviousDecl() != nullptr &&
-      nondefiningTagDeclHasStandaloneSourceSurface(record_decl,
-                                                   p_compiler_instance)) {
+      nondefiningTagDeclHasStandaloneSourceSurface(record_decl)) {
     existing_node = nullptr;
   }
   if (!record_guard.inserted) {
@@ -41042,8 +41219,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                 record_decl->getPreviousDecl();
             const bool prior_forward_has_standalone_surface =
                 prior_record_decl != nullptr &&
-                nondefiningTagDeclHasStandaloneSourceSurface(
-                    prior_record_decl, p_compiler_instance);
+                nondefiningTagDeclHasStandaloneSourceSurface(prior_record_decl);
             if (!hidden_typedef_owned_first_nondef &&
                 prior_forward_has_standalone_surface) {
               require_exact_source_provenance(
@@ -41174,9 +41350,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       is_explicit_specialization_of_member_record(record_decl);
   const bool standalone_explicit_member_forward =
       explicit_member_specialization && !isDefined &&
-      tagForwardDeclHasStandaloneSemicolon(
-          record_decl, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts());
+      isStandaloneTagForwardDecl(record_decl);
   // An out-of-line explicit specialization has a real defining TagDecl and
   // may also have a nondefining semantic shell whose range begins at the
   // template pattern and ends at the specialization name.  Only a source
@@ -41206,10 +41380,15 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   // semantic state before the record constructor publishes that surface.
   const bool semantic_container_record_without_source =
       exact_semantic_container_child && !record_has_lexical_source_surface;
+  // A semantic declarator writes no source, so neither does a tag first
+  // declared in it, even where the tag's file otherwise has a source surface.
+  const bool semantic_only_declarator_tag =
+      isSemanticDeclaratorTag(record_decl);
   const bool record_owns_lexical_source_surface =
       record_has_physical_source && !imported_external_record &&
       !is_lambda_record && !semantic_instantiated_member_record &&
       !semantic_container_record_without_source && !undeclared_friend_record &&
+      !semantic_only_declarator_tag &&
       (record_has_lexical_source_surface || active_source_function_body_record);
   const bool semantic_record_without_current_tu_surface =
       !record_owns_lexical_source_surface;
@@ -41536,9 +41715,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       is_inline_tag_decl && isDefined;
   bool non_standalone_forward_tag_decl = false;
   if (!isDefined) {
-    non_standalone_forward_tag_decl = !tagForwardDeclHasStandaloneSemicolon(
-        record_decl, *record_source_manager,
-        p_compiler_instance->getLangOpts());
+    non_standalone_forward_tag_decl = !isStandaloneTagForwardDecl(record_decl);
   }
   clang::FunctionDecl *exact_function_declarator_owner = nullptr;
   if (non_standalone_forward_tag_decl) {
@@ -41605,8 +41782,6 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                exact_function_declarator_owner, p_compiler_instance,
                p_sage_preprocessor_recorder, p_openmp_pragma_callback);
   }();
-  const bool semantic_only_field_declarator_tag =
-      isSemanticFieldDeclaratorTag(record_decl);
   // Lambda closures have canonical auxiliary ownership, independently of
   // written inline tags owned by declarators.
   // Declarator ownership is a source-grammar property, not an output-file
@@ -41620,8 +41795,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       !exact_semantic_container_child && record_has_physical_source &&
       !imported_external_record && !is_lambda_record &&
       !semantic_instantiated_member_record &&
-      !semantic_only_function_declarator_tag &&
-      !semantic_only_field_declarator_tag &&
+      !semantic_only_function_declarator_tag && !semantic_only_declarator_tag &&
       (source_declarator_scope != nullptr || embedded_field_forward_decl ||
        non_standalone_forward_tag_decl ||
        (declarator_surface_is_typed_owned &&
@@ -41641,6 +41815,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       imported_external_record || is_implicit_builtin_record ||
       is_lambda_record || semantic_instantiated_member_record ||
       semantic_container_record_without_source || undeclared_friend_record ||
+      semantic_only_declarator_tag ||
       !(record_has_lexical_source_surface ||
         active_source_function_body_record);
   if ((!imported_external_record &&
@@ -43832,8 +44007,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
 
     const bool prior_forward_has_standalone_surface =
         prev_record_decl != nullptr &&
-        nondefiningTagDeclHasStandaloneSourceSurface(prev_record_decl,
-                                                     p_compiler_instance);
+        nondefiningTagDeclHasStandaloneSourceSurface(prev_record_decl);
     const bool preserve_prior_forward_decl =
         prior_forward_has_standalone_surface &&
         sg_first_class_decl != nullptr &&
@@ -44098,8 +44272,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   }
 
   if (visit_result && prev_record_decl != nullptr &&
-      nondefiningTagDeclHasStandaloneSourceSurface(prev_record_decl,
-                                                   p_compiler_instance) &&
+      nondefiningTagDeclHasStandaloneSourceSurface(prev_record_decl) &&
       sg_prev_class_decl != nullptr && sg_prev_class_decl != sg_class_decl &&
       sg_prev_class_decl != sg_def_class_decl) {
     const bool prior_forward_has_lexical_source_surface =
@@ -47365,7 +47538,7 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
           llvm::dyn_cast<clang::ClassTemplatePartialSpecializationDecl>(prev);
       if (partial_prev != nullptr &&
           prior_forward_has_distinct_source(partial_prev) &&
-          tagForwardDeclHasStandaloneSemicolon(partial_prev, sm, lang_opts)) {
+          isStandaloneTagForwardDecl(partial_prev)) {
         return partial_prev;
       }
     }
@@ -48982,8 +49155,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
     clang::EnumDecl *prior_enum_decl = enum_decl->getPreviousDecl();
     const bool prior_has_standalone_source =
         !semantic_tag_owner && is_definition && prior_enum_decl != nullptr &&
-        nondefiningTagDeclHasStandaloneSourceSurface(prior_enum_decl,
-                                                     p_compiler_instance);
+        nondefiningTagDeclHasStandaloneSourceSurface(prior_enum_decl);
     SgEnumDeclaration *mapped_prior_enum = nullptr;
     if (prior_has_standalone_source) {
       auto prior_mapping = p_decl_translation_map.find(prior_enum_decl);
@@ -49043,9 +49215,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
           !is_definition && decl == sg_enum_decl &&
           enum_decl->getPreviousDecl() == nullptr &&
           p_compiler_instance != nullptr &&
-          !tagForwardDeclHasStandaloneSemicolon(
-              enum_decl, p_compiler_instance->getSourceManager(),
-              p_compiler_instance->getLangOpts());
+          !isStandaloneTagForwardDecl(enum_decl);
       if (pending_nondefining_declarator_source) {
         if (decl->get_parent() != nullptr ||
             is_decl_attached_to_scope_child_list(p_decl_attachment_session,
@@ -49238,17 +49408,9 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
   const bool active_source_function_body_typedef =
       activeSourceFunctionBodyDeclStmtOwnsDeclaration(typedef_decl,
                                                       structural_scope);
-  bool suppress_typedef = typedef_decl->isImplicit();
-  if (!suppress_typedef && !active_source_function_body_typedef &&
-      p_compiler_instance != nullptr &&
-      !shouldKeepTextualHeaderDeclForUnparse(typedef_decl, p_compiler_instance,
-                                             p_sage_source_file,
-                                             p_sage_preprocessor_recorder)) {
-    clang::SourceManager &source_manager =
-        p_compiler_instance->getSourceManager();
-    suppress_typedef = shouldSuppressDeclNotWrittenInMainFile(
-        typedef_decl->getLocation(), source_manager);
-  }
+  const bool suppress_typedef =
+      typedef_decl->isImplicit() || (!active_source_function_body_typedef &&
+                                     typedefNameIsSuppressed(typedef_decl));
   SgDeclarationGroupStatement *source_group =
       activeExactSourceDeclarationGroupOwner(typedef_decl);
   const bool semantic_declaration_group =
@@ -49477,60 +49639,18 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
   }
 
   std::vector<clang::TagDecl *> nested_source_declarator_tags;
-  if (!semantic_typedef && written_underlying_type_info != nullptr) {
-    std::set<const clang::TagDecl *> seen_tags;
-    collectTagDeclarationsFromTypeLoc(
-        written_underlying_type_info->getTypeLoc(),
-        nested_source_declarator_tags, seen_tags);
-    clang::TagDecl *direct_tag =
-        typeLocSpellsDirectTagDecl(written_underlying_type_info->getTypeLoc());
-    nested_source_declarator_tags.erase(
-        std::remove_if(nested_source_declarator_tags.begin(),
-                       nested_source_declarator_tags.end(),
-                       [&](clang::TagDecl *tag) {
-                         return (direct_tag != nullptr &&
-                                 tag->getCanonicalDecl() ==
-                                     direct_tag->getCanonicalDecl()) ||
-                                tag->isThisDeclarationADefinition() ||
-                                !isEmbeddedInThisTypedef(tag) ||
-                                tagForwardDeclHasStandaloneSemicolon(
-                                    tag,
-                                    p_compiler_instance->getSourceManager(),
-                                    p_compiler_instance->getLangOpts());
-                       }),
-        nested_source_declarator_tags.end());
+  if (!semantic_typedef && typedef_owns_physical_source_grammar &&
+      written_underlying_type_info != nullptr) {
+    const clang::TypeLoc type_loc = written_underlying_type_info->getTypeLoc();
+    nested_source_declarator_tags =
+        nestedDeclaratorTags(type_loc, typeLocSpellsDirectTagDecl(type_loc));
   }
-  SgDeclarationScope *nested_source_declarator_scope = nullptr;
-  if (pending_source_typedef_identity == nullptr &&
-      !nested_source_declarator_tags.empty()) {
-    nested_source_declarator_scope = SageBuilder::buildDeclarationScope();
-    ASSERT_not_null(nested_source_declarator_scope);
-    SourceDeclaratorTagConstructionFrame frame;
-    frame.owner = typedef_decl;
-    frame.declaration_scope = nested_source_declarator_scope;
-    frame.context = "VisitTypedefDecl:nested-source-declarator-tags";
-    for (clang::TagDecl *tag : nested_source_declarator_tags) {
-      frame.source_declarator_tags.insert(tag);
-    }
-    p_source_declarator_tag_construction_stack.push_back(std::move(frame));
-    for (clang::TagDecl *tag : nested_source_declarator_tags) {
-      ROSE_ASSERT(activeSourceDeclaratorTagScope(tag) ==
-                  nested_source_declarator_scope);
-      SgDeclarationStatement *translated =
-          lookupExactSgDeclarationForClangDecl(tag, /*allow_on_demand=*/true);
-      ASSERT_not_null(translated);
-      ROSE_ASSERT(translated->get_firstNondefiningDeclaration() == translated);
-      ROSE_ASSERT(translated->get_definingDeclaration() != translated);
-      require_exact_unpublished_source_provenance(
-          translated, "VisitTypedefDecl:nested-tag-construction");
-      if (translated->get_parent() == nullptr) {
-        SageBuilder::attachSourceDeclaratorTag(nested_source_declarator_scope,
-                                               translated);
-      } else {
-        ROSE_ASSERT(translated->get_parent() == nested_source_declarator_scope);
-      }
-    }
-  }
+  SgDeclarationScope *nested_source_declarator_scope =
+      pending_source_typedef_identity == nullptr
+          ? beginNestedDeclaratorTagConstruction(
+                typedef_decl, nested_source_declarator_tags,
+                "VisitTypedefDecl:nested-source-declarator-tags")
+          : nullptr;
 
   if (pending_source_typedef_identity != nullptr) {
     SgDeclarationScope *existing_scope =
@@ -49775,17 +49895,9 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
         typedef_decl->getUnderlyingType(),
         "VisitTypedefDecl:semantic-exact-underlying-type");
   }
-  if (nested_source_declarator_scope != nullptr) {
-    ROSE_ASSERT(!p_source_declarator_tag_construction_stack.empty());
-    const SourceDeclaratorTagConstructionFrame &frame =
-        p_source_declarator_tag_construction_stack.back();
-    ROSE_ASSERT(frame.owner == typedef_decl &&
-                frame.declaration_scope == nested_source_declarator_scope);
-    ROSE_ASSERT(nested_source_declarator_scope->get_parent() == nullptr);
-    ROSE_ASSERT(nested_source_declarator_scope->get_declarations().size() ==
-                nested_source_declarator_tags.size());
-    p_source_declarator_tag_construction_stack.pop_back();
-  }
+  finishNestedDeclaratorTagConstruction(typedef_decl,
+                                        nested_source_declarator_scope,
+                                        nested_source_declarator_tags);
   if (SageInterface::containsUnknownType(sg_underlyingType) ||
       SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[typedef-underlying-type]: "
@@ -50371,17 +50483,9 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
   const bool active_source_function_body_alias =
       activeSourceFunctionBodyDeclStmtOwnsDeclaration(type_alias_decl,
                                                       structural_scope);
-  bool suppress_alias = type_alias_decl->isImplicit();
-  if (!suppress_alias && !active_source_function_body_alias &&
-      p_compiler_instance != nullptr &&
-      !shouldKeepTextualHeaderDeclForUnparse(
-          type_alias_decl, p_compiler_instance, p_sage_source_file,
-          p_sage_preprocessor_recorder)) {
-    clang::SourceManager &source_manager =
-        p_compiler_instance->getSourceManager();
-    suppress_alias = shouldSuppressDeclNotWrittenInMainFile(
-        type_alias_decl->getLocation(), source_manager);
-  }
+  const bool suppress_alias = type_alias_decl->isImplicit() ||
+                              (!active_source_function_body_alias &&
+                               typedefNameIsSuppressed(type_alias_decl));
   const bool hidden_class_template_owner =
       (isSgTemplateClassDefinition(scope) != nullptr ||
        isSgTemplateInstantiationDefn(scope) != nullptr) &&
@@ -50600,6 +50704,16 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
     alias_embedded_definition = finishTypedOwnerTagConstruction(
         alias_owned_tag_definition, "VisitTypeAliasDecl:inline-tag-definition");
   }
+  std::vector<clang::TagDecl *> nested_source_declarator_tags;
+  if (!semantic_alias && !type_alias_decl->isFromASTFile() &&
+      underlying_type_info != nullptr) {
+    nested_source_declarator_tags =
+        nestedDeclaratorTags(underlying_type_info->getTypeLoc(), nullptr);
+  }
+  SgDeclarationScope *nested_source_declarator_scope =
+      beginNestedDeclaratorTagConstruction(
+          type_alias_decl, nested_source_declarator_tags,
+          "VisitTypeAliasDecl:nested-source-declarator-tags");
   const bool semantic_underlying_type =
       semantic_alias ||
       typedef_requires_semantic_underlying_type(type_alias_decl);
@@ -50675,6 +50789,9 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
     type = buildSemanticTypeFromQualifiedType(
         underlyingQualType, "VisitTypeAliasDecl:semantic-underlying-type");
   }
+  finishNestedDeclaratorTagConstruction(type_alias_decl,
+                                        nested_source_declarator_scope,
+                                        nested_source_declarator_tags);
   if (SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[type-alias-underlying-type]: "
                  "alias has no exact translated underlying type"
@@ -50682,7 +50799,7 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
     ROSE_ABORT();
   }
 
-  const SageBuilder::typedef_declaration_ownership alias_ownership =
+  SageBuilder::typedef_declaration_ownership alias_ownership =
       semantic_body_alias
           ? SageBuilder::typedef_declaration_ownership::semanticLexical()
       : pending_exact_source_alias
@@ -50713,6 +50830,16 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
       ROSE_ABORT();
     }
   }
+  // As in VisitTypedefDecl, the alias joins its scope only after its own
+  // source surface is published around the tags it introduces.
+  const bool pending_tag_lexical_publication =
+      nested_source_declarator_scope != nullptr &&
+      alias_ownership.getKind() ==
+          SageBuilder::typedef_declaration_ownership::kind::source_lexical;
+  if (pending_tag_lexical_publication) {
+    alias_ownership = SageBuilder::typedef_declaration_ownership::
+        sourceLexicalPendingPublication();
+  }
   SgTypedefDeclaration *sg_typedef_decl =
       alias_embedded_definition != nullptr
           ? SageBuilder::buildTypedefDeclarationWithEmbeddedTag_nfi(
@@ -50721,6 +50848,10 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
           : SageBuilder::buildTypedefDeclaration_nfi(
                 alias_ownership, SgTypedefDeclaration::e_using, name, type,
                 scope);
+  if (nested_source_declarator_scope != nullptr) {
+    SageBuilder::adoptSourceDeclaratorScope(sg_typedef_decl,
+                                            nested_source_declarator_scope);
+  }
 
   if (!semantic_alias && underlying_type_info != nullptr) {
     clang::TypeLoc written_type_loc = underlying_type_info->getTypeLoc();
@@ -50835,6 +50966,13 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
     result = VisitTypedefNameDecl(type_alias_decl, node);
   } else {
     result = VisitTypedefNameDecl(type_alias_decl, node);
+  }
+  if (result && pending_tag_lexical_publication) {
+    require_exact_source_provenance(
+        sg_typedef_decl, "VisitTypeAliasDecl:tag-introduction-alias-source");
+    publish_fresh_decl_in_scope_child_list(
+        p_decl_attachment_session, sg_typedef_decl, scope,
+        "VisitTypeAliasDecl:tag-introduction-alias-publication");
   }
   if (result) {
     sg_typedef_decl->set_type_elaboration_required_for_base_type(
@@ -53935,9 +54073,8 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
               name.getString().c_str());
       ROSE_ABORT();
     }
-    field_owns_written_tag_introduction = !tagForwardDeclHasStandaloneSemicolon(
-        ownedTagDecl, p_compiler_instance->getSourceManager(),
-        p_compiler_instance->getLangOpts());
+    field_owns_written_tag_introduction =
+        !isStandaloneTagForwardDecl(ownedTagDecl);
     if (!field_owns_written_tag_introduction) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[field-tag-introduction]: field=%s "
@@ -53949,44 +54086,13 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
     }
   }
   // A semantic field's declarator claims no tag first declared in it, other
-  // than its own type: isSemanticFieldDeclaratorTag makes such a tag a
-  // semantic declaration of its scope.
+  // than its own type: isSemanticDeclaratorTag makes such a tag a semantic
+  // declaration of its scope.
   std::vector<clang::TagDecl *> nested_source_declarator_tags;
-  if (field_has_exact_source_spelling && !semantic_auxiliary_field &&
-      p_compiler_instance != nullptr) {
+  if (field_has_exact_source_spelling && !semantic_auxiliary_field) {
     if (clang::TypeSourceInfo *type_info = field_decl->getTypeSourceInfo()) {
-      std::set<const clang::TagDecl *> seen_tags;
-      collectTagDeclarationsFromTypeLoc(
-          type_info->getTypeLoc(), nested_source_declarator_tags, seen_tags);
-      clang::SourceManager &source_manager =
-          p_compiler_instance->getSourceManager();
-      const clang::LangOptions &lang_options =
-          p_compiler_instance->getLangOpts();
-      const clang::TagDecl *direct_tag =
-          directly_written_field_tag != nullptr
-              ? directly_written_field_tag->getCanonicalDecl()
-              : nullptr;
-      nested_source_declarator_tags.erase(
-          std::remove_if(
-              nested_source_declarator_tags.begin(),
-              nested_source_declarator_tags.end(),
-              [&](clang::TagDecl *tag) {
-                if (tag == nullptr || tag->getCanonicalDecl() == direct_tag ||
-                    tag->isThisDeclarationADefinition() ||
-                    tag->getPreviousDecl() != nullptr ||
-                    !typeLocIntroducesTag(type_info->getTypeLoc(), tag)) {
-                  return true;
-                }
-                return tagForwardDeclHasStandaloneSemicolon(tag, source_manager,
-                                                            lang_options);
-              }),
-          nested_source_declarator_tags.end());
-      std::sort(nested_source_declarator_tags.begin(),
-                nested_source_declarator_tags.end(),
-                [&](clang::TagDecl *lhs, clang::TagDecl *rhs) {
-                  return source_manager.isBeforeInTranslationUnit(
-                      lhs->getBeginLoc(), rhs->getBeginLoc());
-                });
+      nested_source_declarator_tags = nestedDeclaratorTags(
+          type_info->getTypeLoc(), directly_written_field_tag);
     }
   }
   if (ownedTagDecl != nullptr && ownedTagDecl->isEmbeddedInDeclarator() &&
@@ -54011,11 +54117,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
             ownedTagDecl->isThisDeclarationADefinition() ? 1 : 0,
             static_cast<void *>(ownedTagDecl->getPreviousDecl()),
             field_writes_tag_decl(ownedTagDecl) ? 1 : 0,
-            tagForwardDeclHasStandaloneSemicolon(
-                ownedTagDecl, p_compiler_instance->getSourceManager(),
-                p_compiler_instance->getLangOpts())
-                ? 1
-                : 0,
+            isStandaloneTagForwardDecl(ownedTagDecl) ? 1 : 0,
             nested_source_declarator_tags.size());
     ROSE_ABORT();
   }
@@ -56743,8 +56845,7 @@ SgClassDeclaration *ClangToSageTranslator::buildRecordTypePlaceholderDecl(
           record_decl->getCanonicalDecl());
   const bool source_identity_has_standalone_surface =
       source_identity != nullptr &&
-      nondefiningTagDeclHasStandaloneSourceSurface(source_identity,
-                                                   p_compiler_instance) &&
+      nondefiningTagDeclHasStandaloneSourceSurface(source_identity) &&
       recordHasLexicalSourceSurface(source_identity, p_compiler_instance,
                                     p_sage_source_file,
                                     p_sage_preprocessor_recorder);
@@ -77040,14 +77141,6 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   clang::QualType varQualType = var_decl->getType();
   const clang::QualType original_var_type = varQualType;
   const clang::Type *varType = varQualType.getTypePtr();
-  const clang::RecordType *initial_record_type =
-      llvm::dyn_cast_or_null<clang::RecordType>(varType);
-  const clang::RecordDecl *initial_record_decl =
-      initial_record_type != nullptr ? initial_record_type->getDecl() : nullptr;
-  const bool implicit_anonymous_aggregate_source_owner =
-      var_decl->isImplicit() && var_decl->getIdentifier() == nullptr &&
-      initial_record_decl != nullptr &&
-      initial_record_decl->isAnonymousStructOrUnion();
 
   if (p_compiler_instance == nullptr) {
     fprintf(stderr,
@@ -77058,38 +77151,15 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     ROSE_ABORT();
   }
   const bool variable_preserves_eager_non_main_leaf_surface =
-      shouldSuppressDeclNotWrittenInMainFile(
-          var_decl, p_compiler_instance->getSourceManager()) &&
-      ((shouldEagerlyTraverseApplicationHeaderLeafDecl(
-            var_decl, p_compiler_instance, p_sage_preprocessor_recorder) &&
-        applicationHeaderHasIndependentPhysicalOutputOwner(
-            var_decl, p_compiler_instance)) ||
-       shouldEagerlyTraverseNonMainFileLeafDecl(var_decl, p_sage_source_file));
+      variablePreservesEagerNonMainLeafSurface(var_decl);
   const bool semantic_template_instantiation_variable =
       declaration_is_within_function_template_instantiation(var_decl) ||
       is_semantic_template_instantiation_record_member(var_decl) ||
       is_instantiated_static_data_member_from_template_pattern(var_decl);
-  // A defaulted function has no written body: Clang synthesizes it when the
-  // function is used, for example the `cmp` result variable of a defaulted
-  // operator<=>.
-  const auto *variable_function =
-      llvm::dyn_cast<clang::FunctionDecl>(var_decl->getDeclContext());
-  const bool defaulted_function_body_variable =
-      variable_function != nullptr && variable_function->isDefaulted();
-  const bool active_source_function_body_variable =
-      activeSourceFunctionBodyDeclStmtOwnsDeclaration(
-          var_decl, SageBuilder::topScopeStack());
   const bool variable_owns_lexical_source_surface =
-      active_source_function_body_variable ||
-      ((!var_decl->isImplicit() || implicit_anonymous_aggregate_source_owner) &&
-       !semantic_template_instantiation_variable &&
-       !defaulted_function_body_variable &&
-       (!shouldSuppressDeclNotWrittenInMainFile(
-            var_decl, p_compiler_instance->getSourceManager()) ||
-        shouldKeepTextualHeaderDeclForUnparse(var_decl, p_compiler_instance,
-                                              p_sage_source_file,
-                                              p_sage_preprocessor_recorder) ||
-        variable_preserves_eager_non_main_leaf_surface));
+      activeSourceFunctionBodyDeclStmtOwnsDeclaration(
+          var_decl, SageBuilder::topScopeStack()) ||
+      variableOwnsLexicalSourceSurface(var_decl);
 
   bool isembedded = false;
   // Definitions embedded in a declarator are not autonomous.
@@ -77594,6 +77664,17 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       written_variable_type_contains_auto = typeLocContainsAutoType(type_loc);
     }
   }
+  std::vector<clang::TagDecl *> nested_source_declarator_tags;
+  if (variable_owns_lexical_source_surface &&
+      var_decl->getTypeSourceInfo() != nullptr) {
+    const clang::TypeLoc type_loc = var_decl->getTypeSourceInfo()->getTypeLoc();
+    nested_source_declarator_tags =
+        nestedDeclaratorTags(type_loc, typeLocSpellsDirectTagDecl(type_loc));
+  }
+  SgDeclarationScope *nested_source_declarator_scope =
+      beginNestedDeclaratorTagConstruction(
+          var_decl, nested_source_declarator_tags,
+          "VisitVarDecl:nested-source-declarator-tags");
   SgType *sg_varType = written_variable_type_contains_auto
                            ? nullptr
                            : buildTypeFromQualifiedType(varQualType);
@@ -78118,6 +78199,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   if (constexpr_top_level_const_is_implicit) {
     type = removeImplicitConstexprTopLevelConst(type, var_decl);
   }
+  finishNestedDeclaratorTagConstruction(
+      var_decl, nested_source_declarator_scope, nested_source_declarator_tags);
   // Adopt the exact detached source or semantic tag construction result.
   SgDeclarationStatement *embedded_variable_definition = nullptr;
   if (isembedded) {
@@ -78454,6 +78537,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                       embedded_variable_definition)
             : new SgVariableDeclaration(name, type, nullptr);
     ROSE_ASSERT(declaration != nullptr);
+    if (nested_source_declarator_scope != nullptr) {
+      SageBuilder::adoptSourceDeclaratorScope(declaration,
+                                              nested_source_declarator_scope);
+    }
     declaration->set_inline_kind(variableInlineKind(*var_decl));
     declaration->set_is_constexpr(var_is_constexpr);
     auto &storage =

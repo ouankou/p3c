@@ -3315,8 +3315,11 @@ protected:
   void publishExactEffectiveDeclarationAccess(clang::Decl *clang_decl,
                                               SgDeclarationStatement *sage_decl,
                                               const char *producer);
-  std::unordered_map<clang::DeclContext *,
-                     std::unordered_set<const clang::TagDecl *>>
+  // The declaration whose written type introduces each tag, by the lexical
+  // context of both.
+  std::unordered_map<
+      const clang::DeclContext *,
+      std::unordered_map<const clang::TagDecl *, clang::NamedDecl *>>
       p_decl_context_tag_owners;
   std::unordered_map<clang::RecordDecl *,
                      std::unordered_set<const clang::TagDecl *>>
@@ -3326,10 +3329,17 @@ protected:
     SgInitializedName *initialized_name;
   };
   std::vector<FieldInitializerConstruction> p_field_initializer_constructions;
+  clang::NamedDecl *declarationIntroducingTag(const clang::TagDecl *tag_decl);
+  bool isStandaloneTagForwardDecl(const clang::TagDecl *tag_decl);
+  bool
+  nondefiningTagDeclHasStandaloneSourceSurface(const clang::TagDecl *tag_decl);
   bool tagDefinitionWrittenInTypedDeclContextOwner(clang::TagDecl *tag_decl);
   bool isTagEmbeddedInField(clang::TagDecl *tag_decl,
                             clang::RecordDecl *parent_decl);
-  bool isSemanticFieldDeclaratorTag(clang::TagDecl *tag_decl);
+  bool typedefNameIsSuppressed(clang::TypedefNameDecl *typedef_name);
+  bool variablePreservesEagerNonMainLeafSurface(clang::VarDecl *var_decl);
+  bool variableOwnsLexicalSourceSurface(clang::VarDecl *var_decl);
+  bool isSemanticDeclaratorTag(clang::TagDecl *tag_decl);
 
   // Scope-child membership is performance-sensitive for large header scopes.
   // Keep the index owned by this translation invocation so AST/list addresses
@@ -4412,6 +4422,14 @@ protected:
   exactTypeLocSourceElaborationKind(const clang::TypeLoc &type_loc) const;
   SgDeclarationScope *
   activeSourceDeclaratorTagScope(const clang::TagDecl *tag_decl) const;
+  std::vector<clang::TagDecl *>
+  nestedDeclaratorTags(clang::TypeLoc type_loc, const clang::TagDecl *base_tag);
+  SgDeclarationScope *beginNestedDeclaratorTagConstruction(
+      const clang::Decl *owner, const std::vector<clang::TagDecl *> &tags,
+      const char *context);
+  void finishNestedDeclaratorTagConstruction(
+      const clang::Decl *owner, SgDeclarationScope *declaration_scope,
+      const std::vector<clang::TagDecl *> &tags);
   SgScopeStatement *activeDeclaratorOwnedTagIntroductionScope(
       const clang::TagDecl *tag_decl) const;
   void beginTypedOwnerTagConstruction(clang::TagDecl *tag_decl,
