@@ -41423,6 +41423,14 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
 
   if (is_lambda_record)
     type_of_class = SgClassDeclaration::e_lambda_closure;
+  // A closure type has no C++ spelling.  Record the one Clang gives it, such
+  // as "(lambda at t.cpp:3:12)", for a semantic node that names the type.
+  const std::string closure_type_spelling =
+      is_lambda_record
+          ? clang::QualType(
+                record_decl->getASTContext().getCanonicalTagType(record_decl))
+                .getAsString(record_decl->getASTContext().getPrintingPolicy())
+          : std::string();
 
   // Out-of-line records belong semantically to their class but lexically to
   // the enclosing namespace. The active scope stack cannot distinguish them.
@@ -42921,6 +42929,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     if (isUnNamed) {
       sg_first_class_decl->set_isUnNamed(true);
     }
+    sg_first_class_decl->set_closure_type_spelling(closure_type_spelling);
     const clang::SourceRange previous_source_range =
         requireExactRecordSourceRange(
             p_compiler_instance, prev_record_decl,
@@ -42997,6 +43006,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   if (isUnNamed) {
     sg_class_decl->set_isUnNamed(true);
   }
+  sg_class_decl->set_closure_type_spelling(closure_type_spelling);
 
   SgClassType *type = nullptr;
   if (sg_first_class_decl != nullptr) {
@@ -43137,6 +43147,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     sg_def_class_decl->set_scope(correct_scope);
     if (isUnNamed)
       sg_def_class_decl->set_isUnNamed(true);
+    sg_def_class_decl->set_closure_type_spelling(closure_type_spelling);
     if (source_declarator_scope != nullptr) {
       SageBuilder::attachSourceDeclaratorTag(source_declarator_scope,
                                              sg_def_class_decl);

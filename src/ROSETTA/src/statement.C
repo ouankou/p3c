@@ -1638,6 +1638,14 @@ void Grammar::setUpStatements() {
       "bool", "isUnNamed", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
+  // A lambda's closure type has no C++ spelling.  The frontend records the
+  // one Clang gives it, such as "(lambda at t.cpp:3:12)", and the type is
+  // written that way where a semantic node names it.
+  ClassDeclaration.setDataPrototype("std::string", "closure_type_spelling",
+                                    "= \"\"", NO_CONSTRUCTOR_PARAMETER,
+                                    BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+                                    NO_DELETE);
+
   // Qualification setters must not mark the declaration as modified.
   ClassDeclaration.setDataPrototype(
       "int", "name_qualification_length", "= 0", NO_CONSTRUCTOR_PARAMETER,

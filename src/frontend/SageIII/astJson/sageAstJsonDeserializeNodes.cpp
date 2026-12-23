@@ -1860,10 +1860,13 @@ static Node *constructRecordNodeWithAllocator(const NodeRecord &record,
   };
   if constexpr (std::is_base_of_v<SgDeclarationStatement, Node>) {
     std::optional<std::pair<bool, bool>> class_fields;
+    std::string closure_type_spelling;
     if constexpr (std::is_base_of_v<SgClassDeclaration, Node>) {
       class_fields.emplace(
           record.properties.requiredBool("is_unnamed"),
           record.properties.requiredBool("is_autonomous_declaration"));
+      closure_type_spelling =
+          record.properties.requiredString("closure_type_spelling");
     }
     const auto statement_fields = statementFieldsFromJson(
         record, static_cast<VariantT>(Node::static_variant));
@@ -1873,6 +1876,7 @@ static Node *constructRecordNodeWithAllocator(const NodeRecord &record,
     auto *declaration = allocate();
     if constexpr (std::is_base_of_v<SgClassDeclaration, Node>) {
       declaration->set_isUnNamed(class_fields->first);
+      declaration->set_closure_type_spelling(closure_type_spelling);
       declaration->set_isAutonomousDeclaration(class_fields->second);
     }
     statement_fields.initialize(declaration);

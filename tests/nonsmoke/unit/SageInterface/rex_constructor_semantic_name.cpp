@@ -368,6 +368,16 @@ SgCastExp *anonymousArraySourceCast(SgExpression *source) {
   return cast;
 }
 
+bool isClosureType(SgType *type) {
+  auto *class_type = isSgClassType(type->stripType(
+      SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE));
+  auto *declaration = class_type != nullptr
+                          ? isSgClassDeclaration(class_type->get_declaration())
+                          : nullptr;
+  ROSE_ASSERT(declaration != nullptr);
+  return declaration->get_class_type() == SgClassDeclaration::e_lambda_closure;
+}
+
 SgVarRefExp *unnamedArraySourceParameter(SgExpression *source) {
   auto *access = isSgDotExp(source);
   auto *reference =
@@ -566,7 +576,9 @@ int main(int argc, char **argv) {
       auto *source = loop->get_binding()->get_common_source();
       SgExpression *rejected = nullptr;
       if (reject_anonymous_array_source) {
-        if (anonymousArraySourceCast(source) != nullptr)
+        // A closure type is unnamed too, but it has a recorded spelling.
+        auto *cast = anonymousArraySourceCast(source);
+        if (cast != nullptr && !isClosureType(cast->get_type()))
           rejected = source;
       } else if (auto *reference = unnamedArraySourceParameter(source)) {
         rejected = reject_unnamed_array_reference ? reference

@@ -2238,6 +2238,8 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawStringField("name", decl->get_name().getString()));
     fields.push_back(rawIntegerField("class_type", decl->get_class_type()));
     fields.push_back(rawBoolField("is_unnamed", decl->get_isUnNamed()));
+    fields.push_back(rawStringField("closure_type_spelling",
+                                    decl->get_closure_type_spelling()));
     fields.push_back(rawBoolField("is_autonomous_declaration",
                                   decl->get_isAutonomousDeclaration()));
     if (SgTemplateClassDeclaration *tmpl = isSgTemplateClassDeclaration(decl)) {
