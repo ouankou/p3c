@@ -19698,6 +19698,48 @@ bool ClangToSageTranslator::isTagEmbeddedInField(
   return owners->second.count(tag_decl) != 0;
 }
 
+// A tag first declared inside a field's declarator, other than as the
+// field's own type, belongs to that declarator only when the field is
+// emitted.  The written fields of a class with no emitted surface are
+// semantic (VisitFieldDecl) and claim no such tag: like a tag first declared
+// in a suppressed function's declarator, it is a semantic declaration of its
+// scope.
+bool ClangToSageTranslator::isSemanticFieldDeclaratorTag(
+    clang::TagDecl *tag_decl) {
+  if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
+    return false;
+  }
+  clang::RecordDecl *owner =
+      llvm::dyn_cast_or_null<clang::RecordDecl>(tag_decl->getDeclContext());
+  if (owner == nullptr) {
+    owner = llvm::dyn_cast_or_null<clang::RecordDecl>(
+        tag_decl->getLexicalDeclContext());
+  }
+  if (!isTagEmbeddedInField(tag_decl, owner) ||
+      recordHasLexicalSourceSurface(owner, p_compiler_instance,
+                                    p_sage_source_file,
+                                    p_sage_preprocessor_recorder)) {
+    return false;
+  }
+  for (clang::FieldDecl *field : owner->fields()) {
+    clang::TypeSourceInfo *type_info = field->getTypeSourceInfo();
+    if (type_info == nullptr ||
+        !typeLocIntroducesTag(type_info->getTypeLoc(), tag_decl)) {
+      continue;
+    }
+    clang::TagDecl *direct_tag =
+        typeLocSpellsDirectTagDecl(type_info->getTypeLoc());
+    return direct_tag == nullptr ||
+           direct_tag->getCanonicalDecl() != tag_decl->getCanonicalDecl();
+  }
+  fprintf(stderr,
+          "REX_FRONTEND_INVARIANT[field-declarator-tag-owner]: tag=%p/%s is "
+          "embedded in a field of record=%p/%s that no field introduces\n",
+          static_cast<void *>(tag_decl), tag_decl->getNameAsString().c_str(),
+          static_cast<void *>(owner), owner->getNameAsString().c_str());
+  ROSE_ABORT();
+}
+
 namespace {
 
 clang::SourceLocation
@@ -41555,6 +41597,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                exact_function_declarator_owner, p_compiler_instance,
                p_sage_preprocessor_recorder, p_openmp_pragma_callback);
   }();
+  const bool semantic_only_field_declarator_tag =
+      isSemanticFieldDeclaratorTag(record_decl);
   // Lambda closures have canonical auxiliary ownership, independently of
   // written inline tags owned by declarators.
   // Declarator ownership is a source-grammar property, not an output-file
@@ -41569,6 +41613,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       !imported_external_record && !is_lambda_record &&
       !semantic_instantiated_member_record &&
       !semantic_only_function_declarator_tag &&
+      !semantic_only_field_declarator_tag &&
       (source_declarator_scope != nullptr || embedded_field_forward_decl ||
        non_standalone_forward_tag_decl ||
        (declarator_surface_is_typed_owned &&
@@ -53892,8 +53937,12 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
       ROSE_ABORT();
     }
   }
+  // A semantic field's declarator claims no tag first declared in it, other
+  // than its own type: isSemanticFieldDeclaratorTag makes such a tag a
+  // semantic declaration of its scope.
   std::vector<clang::TagDecl *> nested_source_declarator_tags;
-  if (field_has_exact_source_spelling && p_compiler_instance != nullptr) {
+  if (field_has_exact_source_spelling && !semantic_auxiliary_field &&
+      p_compiler_instance != nullptr) {
     if (clang::TypeSourceInfo *type_info = field_decl->getTypeSourceInfo()) {
       std::set<const clang::TagDecl *> seen_tags;
       collectTagDeclarationsFromTypeLoc(

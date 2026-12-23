@@ -3156,7 +3156,10 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
       return false;
     }
 
-    if (!tag_decl->isEmbeddedInDeclarator()) {
+    // A semantic field's declarator owns no tag first declared in it, other
+    // than its own type: that tag is a semantic declaration of its scope.
+    if (!tag_decl->isEmbeddedInDeclarator() ||
+        isSemanticFieldDeclaratorTag(tag_decl)) {
       return false;
     }
 

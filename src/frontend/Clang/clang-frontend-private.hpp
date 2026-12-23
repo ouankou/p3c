@@ -3329,6 +3329,7 @@ protected:
   bool tagDefinitionWrittenInTypedDeclContextOwner(clang::TagDecl *tag_decl);
   bool isTagEmbeddedInField(clang::TagDecl *tag_decl,
                             clang::RecordDecl *parent_decl);
+  bool isSemanticFieldDeclaratorTag(clang::TagDecl *tag_decl);
 
   // Scope-child membership is performance-sensitive for large header scopes.
   // Keep the index owned by this translation invocation so AST/list addresses
