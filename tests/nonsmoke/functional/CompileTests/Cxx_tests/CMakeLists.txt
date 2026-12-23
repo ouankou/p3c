@@ -1,4 +1,5 @@
 set(CXX_TESTCODES
+  rex_frontend_declarator_tag_owner.cpp
   rex_frontend_semantic_field_declarator_tag.cpp
   rex_frontend_body_head_preprocessing.cpp
   rex_frontend_template_operator_selected_symbol.cpp
@@ -9235,3 +9236,31 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_frontend_line_directive_spelling
   rex_frontend_line_directive_spelling.cpp)
+
+# Each tag first declared in a declarator has that declarator as its owner, or
+# its scope when the declarator is semantic.
+add_executable(rex_frontend_declarator_tag_owner_translator
+  rex_frontend_declarator_tag_owner_translator.cpp)
+target_link_libraries(rex_frontend_declarator_tag_owner_translator
+  ROSE_DLL ${link_with_libraries})
+foreach(_rex_declarator_tag_mode structure token_structure)
+  set(_rex_declarator_tag_flags)
+  if(_rex_declarator_tag_mode STREQUAL "token_structure")
+    # An application header's class then has a source surface, but its typedefs,
+    # aliases and static members are still semantic.
+    set(_rex_declarator_tag_flags -rose:unparse_tokens)
+  endif()
+  set(_rex_declarator_tag_test
+    Cxx_tests_rex_frontend_declarator_tag_owner_${_rex_declarator_tag_mode})
+  add_test(
+    NAME ${_rex_declarator_tag_test}
+    COMMAND $<TARGET_FILE:rex_frontend_declarator_tag_owner_translator>
+      ${_rose_flags_default} ${_rex_declarator_tag_flags}
+      -I${CMAKE_CURRENT_SOURCE_DIR}
+      -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_declarator_tag_owner.cpp
+  )
+  set_tests_properties(${_rex_declarator_tag_test}
+    PROPERTIES LABELS "Cxx_tests;rex;CFE")
+  rex_lock_test_for_input(${_rex_declarator_tag_test}
+    rex_frontend_declarator_tag_owner.cpp)
+endforeach()
