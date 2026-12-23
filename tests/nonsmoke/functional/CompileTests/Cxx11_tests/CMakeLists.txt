@@ -13,6 +13,7 @@ set(CXX11_TESTCODES
   rex_frontend_early_friend_member_order.cpp
   rex_frontend_alias_template_template_parameter_qualifier.cpp
   rex_frontend_lambda_typedef_signature.cpp
+  rex_frontend_pattern_local_class_owner.cpp
   rex_frontend_source_less_implicit_parameters.cpp
   rex_frontend_stmt_owned_semantic_nodes.cpp
   rex_frontend_using_exact_target_and_qualifier.cpp

@@ -83947,6 +83947,19 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     const bool trace_phase_c_functions =
         getenv("ROSE_PHASE_C_FUNCTION_TRACE") != nullptr;
     std::size_t phase_c_function_ordinal = 0;
+    // The queued body of the pattern a function is instantiated from, if
+    // that body is still to be completed.
+    auto queued_pattern_body =
+        [&](const clang::FunctionDecl *function) -> clang::FunctionDecl * {
+      clang::FunctionDecl *pattern =
+          exactFunctionInstantiationPattern(function);
+      if (pattern == nullptr ||
+          p_pending_function_body_completions_set.count(pattern) == 0 ||
+          p_active_function_body_completions.count(pattern) != 0) {
+        return nullptr;
+      }
+      return pattern;
+    };
     while (!p_pending_function_body_completions.empty() ||
            !p_pending_implicit_class_template_specializations.empty()) {
       if (!p_pending_implicit_class_template_specializations.empty())
@@ -83957,6 +83970,22 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
       ASSERT_not_null(pending);
       ROSE_ASSERT(p_pending_function_body_completions_set.count(pending) == 1);
       p_pending_function_body_completions.pop_back();
+      // An instantiated body repeats its pattern's written body, which is the
+      // one producer of what is declared there, such as a local class.  The
+      // instantiated body reaches those declarations: the members of an
+      // instantiated local class name their pattern members.  Complete the
+      // pattern body first, as source order completes a template before its
+      // instantiations.
+      if (clang::FunctionDecl *pattern = queued_pattern_body(pending)) {
+        auto queued =
+            std::find(p_pending_function_body_completions.begin(),
+                      p_pending_function_body_completions.end(), pattern);
+        ROSE_ASSERT(queued != p_pending_function_body_completions.end());
+        p_pending_function_body_completions.erase(queued);
+        p_pending_function_body_completions.push_back(pending);
+        p_pending_function_body_completions.push_back(pattern);
+        continue;
+      }
 
       ++phase_c_function_ordinal;
       const auto phase_c_function_start =

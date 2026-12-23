@@ -206,6 +206,25 @@ foreach(file_to_test rex_frontend_compatible_function_redeclaration.c
   set_tests_properties(ua_${file_to_test} PROPERTIES DEPENDS ut_${file_to_test} LABELS UNPARSETOSTRING)
 endforeach()
 
+# C++11 specimens, one per line in sorted order.
+set(CXX11_TESTCODE_DIR
+    ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Cxx11_tests)
+foreach(file_to_test rex_frontend_pattern_local_class_owner.cpp)
+  add_test(
+    NAME ut_${file_to_test}
+    COMMAND unparseToString ${ROSE_FLAGS} -std=c++11 -I${CXX11_TESTCODE_DIR}
+            -c ${CXX11_TESTCODE_DIR}/${file_to_test})
+  add_test(
+    NAME ua_${file_to_test}
+    COMMAND unparseToString --all ${ROSE_FLAGS} -std=c++11
+            -I${CXX11_TESTCODE_DIR} -c ${CXX11_TESTCODE_DIR}/${file_to_test})
+
+  rex_lock_test_for_input(ut_${file_to_test} ${file_to_test})
+  rex_lock_test_for_input(ua_${file_to_test} ${file_to_test})
+
+  set_tests_properties(ua_${file_to_test} PROPERTIES DEPENDS ut_${file_to_test} LABELS UNPARSETOSTRING)
+endforeach()
+
 # Unparse every name-qualification specimen fragment by fragment in a
 # qualification session, checking every reused result against the per-call
 # result.  testNameQalTypeElab_21.C is a frontend rejection specimen.
