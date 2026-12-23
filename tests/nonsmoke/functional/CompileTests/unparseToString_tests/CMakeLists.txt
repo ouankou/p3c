@@ -209,7 +209,8 @@ endforeach()
 # C++11 specimens, one per line in sorted order.
 set(CXX11_TESTCODE_DIR
     ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/Cxx11_tests)
-foreach(file_to_test rex_frontend_pattern_local_class_owner.cpp)
+foreach(file_to_test rex_frontend_closure_type_spelling.cpp
+                     rex_frontend_pattern_local_class_owner.cpp)
   add_test(
     NAME ut_${file_to_test}
     COMMAND unparseToString ${ROSE_FLAGS} -std=c++11 -I${CXX11_TESTCODE_DIR}

@@ -2167,7 +2167,10 @@ bool Unparse_ExprStmt::isAnonymousClass(SgType *templateArgumentType) {
             "no exact class declaration\n");
     ROSE_ABORT();
   }
-  return classDeclaration->get_isUnNamed();
+  // A closure type is unnamed but is written as its recorded spelling.
+  return classDeclaration->get_isUnNamed() &&
+         classDeclaration->get_class_type() !=
+             SgClassDeclaration::e_lambda_closure;
 }
 
 void Unparse_ExprStmt::unparseTemplateArgument(

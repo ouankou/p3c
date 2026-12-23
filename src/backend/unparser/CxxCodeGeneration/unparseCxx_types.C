@@ -1805,8 +1805,20 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
   if (info.isTypeSecondPart() == false) {
     SgName nm;
 
-    if (decl->get_isUnNamed() && info.usedInUparseToStringFunction() &&
-        definition_context == nullptr) {
+    // A closure type has no C++ spelling.  It is written as the spelling the
+    // frontend recorded from Clang.
+    const bool closure_type =
+        type_decl->get_class_type() == SgClassDeclaration::e_lambda_closure;
+    if (closure_type && type_decl->get_closure_type_spelling().empty()) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[closure-type-spelling]: closure class "
+              "type=%p has no recorded spelling\n",
+              static_cast<void *>(class_type));
+      ROSE_ABORT();
+    }
+
+    if (decl->get_isUnNamed() && !closure_type &&
+        info.usedInUparseToStringFunction() && definition_context == nullptr) {
       std::cerr
           << "REX_UNPARSE_INVARIANT[anonymous-class-type]: source-anonymous "
              "class type has no standalone source spelling"
@@ -1879,18 +1891,15 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
         }
       }
     } else {
-      if (info.get_use_generated_name_for_template_arguments() == true) {
+      if (closure_type) {
+        printTypeToken(this, type_decl->get_closure_type_spelling(), info);
+      } else if (info.get_use_generated_name_for_template_arguments() == true) {
         SgName nm = class_type->get_name();
         printTypeToken(this, nm.str(), info);
       } else {
-        SgClassDeclaration *parentClassDeclaration =
-            isSgClassDeclaration(class_type->get_declaration());
-        ASSERT_not_null(parentClassDeclaration);
         // A source-anonymous class has no spelling but its body, which only
         // the declaration or expression owning its definition writes.
-        if (parentClassDeclaration->get_class_type() !=
-                SgClassDeclaration::e_lambda_closure &&
-            definition_context == nullptr) {
+        if (definition_context == nullptr) {
           fprintf(stderr,
                   "REX_UNPARSE_INVARIANT[anonymous-class-type]: class "
                   "type=%p is written outside the declaration that owns its "

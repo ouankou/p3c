@@ -7,6 +7,7 @@ set(CXX11_TESTCODES
   test2012_06.C
   test2012_09.C
   rex_ast_alias_template_id_functional_cast.cpp
+  rex_frontend_closure_type_spelling.cpp
   rex_frontend_dependent_friend_type.C
   rex_frontend_function_type_pack_ownership.cpp
   rex_frontend_hidden_class_member_signature_population.cpp
@@ -1186,6 +1187,33 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx11_tests_rex_frontend_on_demand_base_nonreal_owner_structure
   rex_frontend_on_demand_base_nonreal_owner.cpp
+)
+
+add_executable(
+  rex_frontend_closure_type_spelling_translator
+  rex_frontend_closure_type_spelling_translator.cpp
+)
+target_link_libraries(
+  rex_frontend_closure_type_spelling_translator
+  ROSE_DLL
+  ${link_with_libraries}
+)
+add_test(
+  NAME Cxx11_tests_rex_frontend_closure_type_spelling_structure
+  COMMAND
+    $<TARGET_FILE:rex_frontend_closure_type_spelling_translator>
+    ${ROSE_FLAGS_CXX11}
+    -I${CMAKE_CURRENT_SOURCE_DIR}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_closure_type_spelling.cpp
+)
+set_tests_properties(
+  Cxx11_tests_rex_frontend_closure_type_spelling_structure
+  PROPERTIES LABELS "rex;CFE;Cxx11_tests"
+)
+rex_lock_test_for_input(
+  Cxx11_tests_rex_frontend_closure_type_spelling_structure
+  rex_frontend_closure_type_spelling.cpp
 )
 
 add_executable(

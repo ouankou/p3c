@@ -306,6 +306,11 @@ int main() {
                 "trivial closure assignment");
   static_assert(!__is_assignable(decltype(lambda) &, const decltype(lambda) &),
                 "deleted closure assignment");
+  struct {
+    RexOwner<int> values[2];
+  } unnamed;
+  unnamed.values[1].value = 43;
+  auto moved_unnamed = static_cast<decltype(unnamed) &&>(unnamed);
   RexOwner<int> ordinary;
   if (ordinary.make_value(61) != 61 || ordinary.make_class(67) != 67)
     return 1;
@@ -317,5 +322,6 @@ int main() {
   return copied_lambda(3) != 10 || ordinary.value != 11 ||
          converted.value != 13 || nested.value != 17 || partial.value != 19 ||
          specialized.value != 23 || anonymous.member.value != 29 ||
-         anonymous.integer != 31;
+         anonymous.integer != 31 || moved_unnamed.values[0].value != 11 ||
+         moved_unnamed.values[1].value != 43;
 }
