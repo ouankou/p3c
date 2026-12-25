@@ -9,6 +9,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     parallelfor2.c
     rex_omp_collapse_constant_expression.c
     rex_omp_lowering_nested_clauses.c
+    rex_omp_lowering_section_directives.c
     rex_omp_lowering_task_captures.c
     single.c
     omp_version.c)
