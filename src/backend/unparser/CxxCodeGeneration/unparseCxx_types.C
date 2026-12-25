@@ -18,13 +18,9 @@ Unparse_Type::~Unparse_Type() {
 
 void Unparse_Type::curprint(std::string str) { unp->u_sage->curprint(str); }
 
-bool Unparse_Type::generateElaboratedType(
-    SgDeclarationStatement * /*declarationStatement*/,
-    const SgUnparse_Info &info) {
-  // Elaborated type syntax is owned by the language grammar, an exact typed
-  // use-site payload, or an inline definition.  Declaration-global
-  // skipElaborateType flags cannot represent differently spelled uses of one
-  // shared type and must never repair an occurrence during unparsing.
+bool Unparse_Type::generateElaboratedType(const SgUnparse_Info &info) {
+  // The keyword of `struct S` belongs to one use of the type.  C always needs
+  // it, a definition starts with it, and in C++ the use site records it.
   return info.get_language() == SgFile::e_C_language ||
          info.get_type_elaboration_required() || !info.SkipClassDefinition();
 }
@@ -708,7 +704,6 @@ void unparseNonrealDeclChainByName(Unparse_Type *unparse_type,
   SgUnparse_Info ninfo(info);
   ninfo.set_SkipClassDefinition();
   ninfo.set_SkipEnumDefinition();
-  ninfo.set_SkipClassSpecifier();
   unparser->u_exprStmt->unparseTemplateArgumentList(
       tpl_args, ninfo, TemplateArgumentEmission::explicit_source_prefix);
 }
@@ -1406,48 +1401,6 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
                                             SgUnparse_Info &info) {
   SgPointerMemberType *mpointer_type = isSgPointerMemberType(type);
   ASSERT_not_null(mpointer_type);
-  auto lookup_base_qualification = [&]() -> SgName {
-    if (info.get_reference_node_for_qualification() == nullptr) {
-      if (!info.forceQualifiedNames()) {
-        fprintf(stderr,
-                "REX_UNPARSER_INVARIANT[pointer-member-base-context]: "
-                "type=%p has neither an exact use site nor canonical "
-                "qualification mode\n",
-                static_cast<void *>(mpointer_type));
-        ROSE_ABORT();
-      }
-      return {};
-    }
-    SgStatement *qualificationContext =
-        info.get_template_argument_qualification_context();
-    ASSERT_not_null(qualificationContext);
-    return SgName(unp->u_name
-                      ->lookup_pointer_member_base_qualification(
-                          mpointer_type, qualificationContext)
-                      .qualifier);
-  };
-  auto type_spells_its_own_qualification = [](SgType *candidate) {
-    SgType *stripped =
-        candidate != nullptr
-            ? candidate->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                   SgType::STRIP_REFERENCE_TYPE |
-                                   SgType::STRIP_RVALUE_REFERENCE_TYPE)
-            : nullptr;
-    SgNonrealType *nrtype = isSgNonrealType(stripped);
-    SgNonrealDecl *nrdecl = isSgNonrealDecl(
-        nrtype != nullptr ? nrtype->get_declaration() : nullptr);
-    if (nrdecl == nullptr) {
-      return false;
-    }
-
-    if (nrdecl->get_has_global_qualifier()) {
-      return true;
-    }
-
-    SgDeclarationScope *nrscope = isSgDeclarationScope(nrdecl->get_parent());
-    return nrscope != nullptr &&
-           isSgNonrealDecl(nrscope->get_parent()) != nullptr;
-  };
   auto unparse_member_pointer_owner_type_from_ast = [&](SgType *class_type) {
     ASSERT_not_null(class_type);
 
@@ -1458,7 +1411,6 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
     owner_info.set_language(SgFile::e_Cxx_language);
     owner_info.set_SkipClassDefinition();
     owner_info.set_SkipEnumDefinition();
-    owner_info.set_SkipClassSpecifier();
     if (info.get_reference_node_for_qualification() != nullptr) {
       ASSERT_not_null(info.get_template_argument_qualification_context());
       owner_info.set_reference_node_for_qualification(mpointer_type);
@@ -1499,30 +1451,8 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
   if (mfnType != NULL) {
     // pointer to member function data
     if (info.isTypeFirstPart()) {
-
-      SgName nameQualifierForBaseType = lookup_base_qualification();
-
-      // AST-preserved written qualified types already carry their own prefix.
-      const bool emit_explicit_base_qualification =
-          !info.SkipBaseType() && !nameQualifierForBaseType.is_null() &&
-          !type_spells_its_own_qualification(mfnType->get_return_type());
-      if (emit_explicit_base_qualification) {
-        curprint(nameQualifierForBaseType);
-      }
-
       SgUnparse_Info ninfo(info);
       ninfo.set_SkipDefinition();
-      if (emit_explicit_base_qualification) {
-        ninfo.set_SkipQualifiedNames();
-      }
-
-      // DQ (5/19/2019): If there was name qualification, then we didn't need
-      // the class specifier (and it would be put in the wrong place anyway).
-      if (nameQualifierForBaseType.is_null() == false) {
-        // DQ (5/18/2019): when in the SgAggregateInitializer, don't output the
-        // class specifier.
-        ninfo.set_SkipClassSpecifier();
-      }
 
       if (shouldUnparseDeclaratorBase(mfnType->get_return_type(), ninfo)) {
         unparseType(mfnType->get_return_type(), ninfo); // first part
@@ -1582,32 +1512,10 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
   } else {
     /* pointer to member data */
     if (info.isTypeFirstPart()) {
-      SgName nameQualifierForBaseType = lookup_base_qualification();
-
-      // AST-preserved written qualified types already carry their own prefix.
-      const bool emit_explicit_base_qualification =
-          !info.SkipBaseType() && !nameQualifierForBaseType.is_null() &&
-          !type_spells_its_own_qualification(btype);
-      if (emit_explicit_base_qualification) {
-        curprint(nameQualifierForBaseType);
-      }
-
-      // DQ (5/19/2019): If there was name qualification, then we didn't need
-      // the class specifier (and it would be put in the wrong place anyway).
       SgUnparse_Info ninfo(info);
-      if (emit_explicit_base_qualification) {
-        ninfo.set_SkipQualifiedNames();
-      }
       if (member_pointer_array_base != NULL) {
         ninfo.set_isPointerToSomething();
       }
-      // I don't like that we are checking the name qualificaiton string here.
-      if (nameQualifierForBaseType.is_null() == false) {
-        // DQ (5/18/2019): when in the SgAggregateInitializer, don't output the
-        // class specifier.
-        ninfo.set_SkipClassSpecifier();
-      }
-
       if (shouldUnparseDeclaratorBase(btype, ninfo)) {
         unparseType(btype, ninfo);
       }
@@ -1728,8 +1636,6 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
   SgClassDeclaration *decl = type_decl;
   ASSERT_not_null(decl);
 
-  SgTemplateClassDeclaration *tpldecl = isSgTemplateClassDeclaration(decl);
-
   ROSE_ASSERT(decl == decl->get_firstNondefiningDeclaration());
 
   // Inline definitions are selected through the exact typedef/variable AST
@@ -1757,43 +1663,32 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
 
   bool emitted_elaborated_keyword = false;
   if ((info.isTypeFirstPart() == true) || (info.isTypeSecondPart() == false)) {
-    /* print the class specifiers */
-    bool suppressClassSpecifier = info.SkipClassSpecifier();
+    // If the class definition is unparsed, also unparse its attached
+    // preprocessing info.
+    if (cDefiningDecl != NULL && !info.SkipClassDefinition()) {
+      unp->u_exprStmt->unparseAttachedPreprocessingInfo(
+          cDefiningDecl, info, PreprocessingInfo::before);
+    }
 
-    if (!suppressClassSpecifier) {
-      // GB (09/18/2007): If the class definition is unparsed, also unparse its
-      // attached preprocessing info.
-      if (cDefiningDecl != NULL && !info.SkipClassDefinition()) {
-        unp->u_exprStmt->unparseAttachedPreprocessingInfo(
-            cDefiningDecl, info, PreprocessingInfo::before);
+    if (generateElaboratedType(info)) {
+      emitted_elaborated_keyword = true;
+      switch (decl->get_class_type()) {
+      case SgClassDeclaration::e_class: {
+        curprint("class ");
+        break;
       }
-
-      if (tpldecl != NULL) {
-        curprint("template ");
-      } else {
-        // DQ (6/6/2007): Type elaboration goes here.
-        bool useElaboratedType = generateElaboratedType(decl, info);
-        if (useElaboratedType == true) {
-          emitted_elaborated_keyword = true;
-          switch (decl->get_class_type()) {
-          case SgClassDeclaration::e_class: {
-            curprint("class ");
-            break;
-          }
-          case SgClassDeclaration::e_struct: {
-            curprint("struct ");
-            break;
-          }
-          case SgClassDeclaration::e_union: {
-            curprint("union ");
-            break;
-          }
-          default: {
-            printf("Error: default reached in selection of elaborated type \n");
-            ROSE_ABORT();
-          }
-          }
-        }
+      case SgClassDeclaration::e_struct: {
+        curprint("struct ");
+        break;
+      }
+      case SgClassDeclaration::e_union: {
+        curprint("union ");
+        break;
+      }
+      default: {
+        printf("Error: default reached in selection of elaborated type \n");
+        ROSE_ABORT();
+      }
       }
     }
   }
@@ -2080,13 +1975,13 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     // specified also) (see test2013_92.C). DQ (7/24/2011): Restrict where enum
     // is used (to avoid output in template arguments after the name
     // qualification). if ( (info.isTypeFirstPart() == true) )
-    const bool emitElaboratedEnumType = generateElaboratedType(edecl, info);
+    const bool emitElaboratedEnumType = generateElaboratedType(info);
 
     const bool exactSourceElaboration =
         info.get_type_elaboration_required() && !info.isTypeSecondPart();
     const bool emitElaboratedEnumKeyword =
         (info.isTypeFirstPart() || exactSourceElaboration) &&
-        !info.SkipClassSpecifier() && emitElaboratedEnumType;
+        emitElaboratedEnumType;
     if (emitElaboratedEnumKeyword) {
       // DQ (5/22/2003) Added output of "enum" string
       curprint("enum ");
@@ -2099,8 +1994,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
 
     // DQ (9/14/2013): For C language we need to output the "enum" keyword (see
     // test2013_71.c).
-    if ((info.isTypeFirstPart() == false) &&
-        (info.SkipClassSpecifier() == false) && !emitElaboratedEnumKeyword &&
+    if ((info.isTypeFirstPart() == false) && !emitElaboratedEnumKeyword &&
         info.get_language() == SgFile::e_C_language) {
       curprint("enum ");
 
@@ -3256,7 +3150,6 @@ void Unparse_Type::unparseNonrealType(SgType *type, SgUnparse_Info &info,
       SgUnparse_Info ninfo(info);
       ninfo.set_SkipClassDefinition();
       ninfo.set_SkipEnumDefinition();
-      ninfo.set_SkipClassSpecifier();
       unp->u_exprStmt->unparseTemplateArgumentList(
           tpl_args, ninfo, TemplateArgumentEmission::explicit_source_prefix);
     }

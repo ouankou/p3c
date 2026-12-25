@@ -2273,20 +2273,6 @@ void Unparse_ExprStmt::unparseTemplateArgument(
     }
 
     newInfo.set_SkipClassDefinition();
-    SgType *stripped_template_argument_type =
-        templateArgumentType != nullptr
-            ? templateArgumentType->stripType(
-                  SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-                  SgType::STRIP_RVALUE_REFERENCE_TYPE)
-            : nullptr;
-    const bool qualified_class_template_argument =
-        isSgClassType(stripped_template_argument_type) != nullptr &&
-        (qualification.length > 0 || qualification.global);
-    if (!qualification.typeElaboration && !qualified_class_template_argument) {
-      newInfo.set_SkipClassSpecifier();
-    } else {
-      newInfo.unset_SkipClassSpecifier();
-    }
 
     // DQ (7/24/2011): Added to prevent output of enum declarations with enum
     // fields in template argument.
@@ -2411,7 +2397,6 @@ void Unparse_ExprStmt::unparseTemplateArgument(
     ASSERT_not_null(assoc_type);
 
     newInfo.set_SkipClassDefinition();
-    newInfo.set_SkipClassSpecifier();
     newInfo.set_SkipEnumDefinition();
     unp->u_type->outputType<SgTemplateArgument>(templateArgument, assoc_type,
                                                 newInfo);
@@ -4042,8 +4027,6 @@ void Unparse_ExprStmt::unparseSizeOfOp(SgExpression *expr,
     SgUnparse_Info info2(info);
     info2.unset_SkipBaseType();
 
-    info2.unset_SkipClassSpecifier();
-
     info2.unset_isTypeFirstPart();
     info2.unset_isTypeSecondPart();
 
@@ -4366,7 +4349,6 @@ void Unparse_ExprStmt::unparseCastOp(SgExpression *expr, SgUnparse_Info &info) {
 
   auto unparse_cast_type = [&]() {
     newinfo.unset_SkipSemiColon();
-    newinfo.unset_SkipClassSpecifier();
     newinfo.set_reference_node_for_qualification(cast_op);
     newinfo.set_isTypeFirstPart();
     unp->u_type->unparseType(emitted_type, newinfo);

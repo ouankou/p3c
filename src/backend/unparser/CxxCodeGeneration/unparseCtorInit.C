@@ -108,7 +108,6 @@ void Unparse_ExprStmt::unparseCtorInit(SgExpression *expr,
         constructor_qualification.global);
     type_info.set_type_elaboration_required(
         con_init->get_type_elaboration_required());
-    type_info.set_SkipClassSpecifier();
     type_info.set_SkipClassDefinition();
     type_info.set_SkipEnumDefinition();
     SgUnparse_Info type_first(type_info);

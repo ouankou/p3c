@@ -249,7 +249,6 @@ void Unparse_ExprStmt::unparseAggrInit(SgExpression *expr,
               "typed braced initializer has no exact semantic type\n");
       ROSE_ABORT();
     }
-    newinfo2.set_SkipClassSpecifier();
     unp->u_type->outputType<SgAggregateInitializer>(aggr_init, source_type,
                                                     newinfo2);
   }

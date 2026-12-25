@@ -33,7 +33,6 @@ void Unparse_ExprStmt::unparseNewOp(SgExpression *expr, SgUnparse_Info &info) {
   newinfo.unset_PrintName();
   newinfo.unset_isTypeFirstPart();
   newinfo.unset_isTypeSecondPart();
-  newinfo.set_SkipClassSpecifier();
   newinfo.unset_SkipBaseType();
   newinfo.set_reference_node_for_qualification(new_op);
   ASSERT_not_null(newinfo.get_reference_node_for_qualification());

@@ -6160,22 +6160,15 @@ NameQualificationTraversal::associatedDeclaration(SgType *type) {
     break;
   }
 
-    // DQ (4/18/2019): This case is required because we need to process chains
-    // of SgPointerMemberType IR nodes (see test2019_373.C).
   case V_SgPointerMemberType: {
-    SgPointerMemberType *pointerMemberType =
-        isSgPointerMemberType(strippedType);
-    SgType *ownerType = pointerMemberType->get_class_type();
-    ASSERT_not_null(ownerType);
-    if (SgTemplateType *parameterType =
-            isSgTemplateType(ownerType->stripTypedefsAndModifiers())) {
-      ASSERT_not_null(parameterType->get_template_parameter());
-      // A template parameter has no SgDeclarationStatement to qualify.
-      return_declaration = nullptr;
-    } else {
-      return_declaration = associatedDeclaration(ownerType);
-      ASSERT_not_null(return_declaration);
+    // The use site names the type pointed to, or returned by the function
+    // pointed to.  The class has a use site of its own.
+    SgType *pointee = isSgPointerMemberType(strippedType)->get_base_type();
+    ASSERT_not_null(pointee);
+    if (SgMemberFunctionType *function = isSgMemberFunctionType(pointee)) {
+      pointee = function->get_return_type();
     }
+    return_declaration = associatedDeclaration(pointee);
     break;
   }
     // Catch anything that might have been missed (and exit so it can be
@@ -9459,7 +9452,8 @@ void NameQualificationTraversal::traverseType(SgType *type,
     }
   };
 
-  auto qualifyFunctionReturnUse = [&](SgType *returnType) {
+  // Qualify the type that a function returns or a member pointer points to.
+  auto qualifyDeclaratorBaseUse = [&](SgType *returnType) {
     ASSERT_not_null(returnType);
     SgType *declaratorBase = functionArgumentDeclaratorBase(returnType);
     SgDeclarationStatement *returnDeclaration =
@@ -9496,20 +9490,23 @@ void NameQualificationTraversal::traverseType(SgType *type,
 
   // A pointer-to-member is intentionally not removed by the generic strip
   // mask above: its owner and pointee have independent spelling contexts.
-  // The nested pointer-member traversal records those two edges, but a member
-  // function type also owns its parameter-position identities outside the
-  // normal AST successor graph.  Analyze those exact positions here under the
-  // statement that emits the pointer-member declarator.  Leaving them to a
+  // The nested pointer-member traversal records the owner; the use site of the
+  // whole type names the pointee, or what the member function returns.  A
+  // member function type also owns its parameter-position identities outside
+  // the normal AST successor graph.  Analyze those exact positions here under
+  // the statement that emits the pointer-member declarator.  Leaving them to a
   // canonical function-type traversal loses the typedef/variable use site and
   // makes the unparser request an unrecorded SgFunctionTypeArgument.
   if (pointerMemberType != nullptr) {
-    if (SgMemberFunctionType *memberFunctionType =
-            isSgMemberFunctionType(pointerMemberType->get_base_type())) {
-      SgType *returnType = memberFunctionType->get_return_type();
-      ASSERT_not_null(returnType);
-      qualifyFunctionReturnUse(returnType);
-      traverseType(returnType, nodeReferenceToType, currentScope,
-                   positionStatement);
+    SgType *pointee = pointerMemberType->get_base_type();
+    SgMemberFunctionType *memberFunctionType = isSgMemberFunctionType(pointee);
+    if (memberFunctionType != nullptr) {
+      pointee = memberFunctionType->get_return_type();
+    }
+    ASSERT_not_null(pointee);
+    qualifyDeclaratorBaseUse(pointee);
+    traverseType(pointee, nodeReferenceToType, currentScope, positionStatement);
+    if (memberFunctionType != nullptr) {
       traverseFunctionArgumentTypes(memberFunctionType);
       traverseExceptionSpecificationTypes(memberFunctionType);
     }
@@ -9520,7 +9517,7 @@ void NameQualificationTraversal::traverseType(SgType *type,
           isSgMemberFunctionType(strippedType)) {
     SgType *returnType = memberFunctionType->get_return_type();
     ASSERT_not_null(returnType);
-    qualifyFunctionReturnUse(returnType);
+    qualifyDeclaratorBaseUse(returnType);
     traverseType(returnType, nodeReferenceToType, currentScope,
                  positionStatement);
     traverseFunctionArgumentTypes(memberFunctionType);
@@ -9530,7 +9527,7 @@ void NameQualificationTraversal::traverseType(SgType *type,
   if (SgFunctionType *functionType = isSgFunctionType(strippedType)) {
     SgType *returnType = functionType->get_return_type();
     ASSERT_not_null(returnType);
-    qualifyFunctionReturnUse(returnType);
+    qualifyDeclaratorBaseUse(returnType);
     traverseType(returnType, nodeReferenceToType, currentScope,
                  positionStatement);
     traverseFunctionArgumentTypes(functionType);
@@ -13413,62 +13410,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                     positionStatement);
     }
 
-    // DQ (4/20/2019): Now look at the base type, if it is not a
-    // SgPointerMemberType, then compute the associated name qualification. We
-    // will of course traverse this type, but at the time of the traversal, we
-    // would not compute the name qualification since it would be done from the
-    // context of the IR node that references the type.
-    SgType *baseType = pointerMemberType->get_base_type();
-    ASSERT_not_null(baseType);
-
-    // A member-function pointer's syntactic base is its return type; the
-    // SgMemberFunctionType is only the declarator carrier and has no
-    // associated declaration to qualify.
-    if (SgMemberFunctionType *memberFunctionType =
-            isSgMemberFunctionType(baseType)) {
-      baseType = memberFunctionType->get_return_type();
-      ASSERT_not_null(baseType);
-    }
-
-    // DQ (4/21/2019): Reset the type so that we don't miss the
-    // SgPointerMemberType, but ignore other modifiers.
-    unsigned char bit_array =
-        SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-        SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
-        SgType::STRIP_ARRAY_TYPE;
-    baseType = baseType->stripType(bit_array);
-    ASSERT_not_null(baseType);
-
-    SgPointerMemberType *pointerMemberBaseType =
-        isSgPointerMemberType(baseType);
-    if (pointerMemberBaseType == NULL) {
-      // Need to handle name qualification of this type (if there is an
-      // associated declaration).
-
-      SgDeclarationStatement *declaration =
-          getDeclarationAssociatedWithType(baseType);
-
-      if (declaration != NULL) {
-        // DQ (4/21/2019): Handle the base type of the SgPointerMemberType, if
-        // it is not another nested SgPointerMemberType IR node.
-        ASSERT_not_null(currentScope);
-        ASSERT_not_null(positionStatement);
-        int amountOfNameQualificationRequiredForType = nameQualificationDepth(
-            declaration, currentScope, positionStatement);
-
-        setNameQualificationOnBaseType(pointerMemberType, declaration,
-                                       amountOfNameQualificationRequiredForType,
-                                       positionStatement);
-      } else {
-        nameQualifications.recordPointerMemberBase(
-            pointerMemberType, positionStatement, {"", 0, false, false});
-      }
-    } else {
-      nameQualifications.recordPointerMemberBase(
-          pointerMemberType, positionStatement, {"", 0, false, false});
-      // This is a nested SgPointerMemberType in a SgPointerMemberType, it will
-      // be processed as part of the type traversal.
-    }
+    // The use site of the whole type qualifies the type it points to.
   }
 
   // Handle SgType name qualification where SgInitializedName's appear outside
@@ -15329,44 +15271,39 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                              aggregateInitializer);
   }
 
-  SgAggregateInitializer *aggregateInitializer = isSgAggregateInitializer(n);
-  if (aggregateInitializer != NULL) {
-    SgType *aggregateInitializerType = aggregateInitializer->get_type();
-    ASSERT_not_null(aggregateInitializerType);
-    SgClassType *aggregateInitializerClassType =
-        isSgClassType(aggregateInitializerType);
-    SgClassDeclaration *aggregateInitializerClassDeclaration = NULL;
-    if (aggregateInitializerClassType != NULL) {
-      aggregateInitializerClassDeclaration = isSgClassDeclaration(
-          aggregateInitializerClassType->get_declaration());
-      ASSERT_not_null(aggregateInitializerClassDeclaration);
+  if (SgAggregateInitializer *aggregateInitializer =
+          isSgAggregateInitializer(n)) {
+    // A compound literal writes the type between its parentheses; any other
+    // initializer can only write the name of its class.
+    SgType *writtenType = aggregateInitializer->get_type();
+    ASSERT_not_null(writtenType);
+    if (aggregateInitializer->get_source_form() ==
+        SgAggregateInitializer::
+            e_aggregate_initializer_source_compound_literal) {
+      SgInitializedName *literal =
+          isSgInitializedName(aggregateInitializer->get_parent());
+      ASSERT_not_null(literal);
+      writtenType = literal->get_cxx_source_type();
+      ASSERT_not_null(writtenType);
+    } else if (isSgClassType(writtenType) == nullptr) {
+      writtenType = nullptr;
     }
 
-    SgStatement *currentStatement = qualificationUseSite(aggregateInitializer);
-    ASSERT_not_null(currentStatement);
-
-    SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
-    ASSERT_not_null(currentScope);
-
-    if (aggregateInitializerClassDeclaration != NULL) {
-      int amountOfNameQualificationRequired = nameQualificationDepth(
-          aggregateInitializerClassDeclaration, currentScope, currentStatement);
-
-      setNameQualification(aggregateInitializer,
-                           aggregateInitializerClassDeclaration,
-                           amountOfNameQualificationRequired);
-
-      // After processing the name qualification for the class declaration, we
-      // need to also process the reference to the type for any name
-      // qualification on possible template arguments.
-      ASSERT_not_null(aggregateInitializer->get_type());
-
-      // DQ (8/19/2013): Added the call to associate the name qualified class
-      // name with the constructorInitializer. DQ (8/19/2013): Traverse the type
-      // to set any possible template arguments (or other subtypes?) that
-      // require name qualification.
-      traverseType(aggregateInitializer->get_type(), aggregateInitializer,
-                   currentScope, currentStatement);
+    if (writtenType != nullptr) {
+      SgStatement *currentStatement =
+          qualificationUseSite(aggregateInitializer);
+      ASSERT_not_null(currentStatement);
+      SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
+      ASSERT_not_null(currentScope);
+      if (SgDeclarationStatement *declaration =
+              associatedDeclaration(writtenType)) {
+        setNameQualification(aggregateInitializer, declaration,
+                             nameQualificationDepth(declaration, currentScope,
+                                                    currentStatement));
+      }
+      // The type can contain further names, such as template arguments.
+      traverseType(writtenType, aggregateInitializer, currentScope,
+                   currentStatement);
     }
   }
 
@@ -16758,36 +16695,6 @@ void NameQualificationTraversal::setNameQualificationOnClassOf(
       outputTypeEvaluation};
   nameQualifications.record(pointerMemberType, useSiteStatement, result);
   nameQualifications.recordType(pointerMemberType, useSiteStatement, result);
-}
-
-void NameQualificationTraversal::setNameQualificationOnBaseType(
-    SgPointerMemberType *pointerMemberType, SgDeclarationStatement *declaration,
-    int amountOfNameQualificationRequired, SgStatement *useSiteStatement) {
-  int outputNameQualificationLength = 0;
-  bool outputGlobalQualification = false;
-  bool outputTypeEvaluation = false;
-
-  SgScopeStatement *scope = scopeForPointerMemberTypeQualification(declaration);
-  string qualifier = setNameQualificationSupport(
-      useSiteStatement, scope, amountOfNameQualificationRequired,
-      outputNameQualificationLength, outputGlobalQualification,
-      outputTypeEvaluation);
-
-  apply_source_qualification_payload(
-      pointerMemberType, "pointer-member-source-base-type",
-      pointerMemberType->get_source_base_type_qualification_present(),
-      pointerMemberType->get_source_base_type_global_qualification(),
-      pointerMemberType->get_source_base_type_qualification_tokens(), qualifier,
-      outputNameQualificationLength, outputGlobalQualification,
-      outputTypeEvaluation);
-
-  ROSE_ASSERT(outputTypeEvaluation == false);
-
-  ASSERT_not_null(useSiteStatement);
-  nameQualifications.recordPointerMemberBase(
-      pointerMemberType, useSiteStatement,
-      {qualifier, outputNameQualificationLength, outputGlobalQualification,
-       outputTypeEvaluation});
 }
 
 void NameQualificationTraversal::setNameQualification(
@@ -18342,6 +18249,7 @@ void NameQualificationTraversal::setNameQualification(
       exp, scope, amountOfNameQualificationRequired,
       outputNameQualificationLength, outputGlobalQualification,
       outputTypeEvaluation);
+  outputTypeEvaluation = exp->get_type_elaboration_required_for_type();
 
   auto [type_entry, type_inserted] =
       qualifiedNameMapForTypes.emplace(exp, qualifier);
@@ -18635,7 +18543,6 @@ string NameQualificationTraversal::setNameQualificationSupport(
             info.set_template_argument_qualification_context(useSite);
             info.set_SkipClassDefinition();
             info.set_SkipEnumDefinition();
-            info.set_SkipClassSpecifier();
             scope_name += globalUnparseToString(&nrdecl->get_tpl_args(), &info,
                                                 &nameQualifications);
           }

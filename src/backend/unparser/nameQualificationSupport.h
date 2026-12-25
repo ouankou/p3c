@@ -525,10 +525,6 @@ public:
                                      SgDeclarationStatement *declaration,
                                      int amountOfNameQualificationRequired,
                                      SgStatement *useSiteStatement);
-  void setNameQualificationOnBaseType(SgPointerMemberType *pointerMemberType,
-                                      SgDeclarationStatement *declaration,
-                                      int amountOfNameQualificationRequired,
-                                      SgStatement *useSiteStatement);
 
   SgDeclarationStatement *getDeclarationAssociatedWithType(SgType *type);
 

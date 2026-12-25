@@ -2995,7 +2995,6 @@ int main(int argc, char **argv) {
     info.set_name_qualification_length(1);
     info.set_SkipClassDefinition();
     info.set_SkipEnumDefinition();
-    info.set_SkipClassSpecifier();
     vector_unparser.u_type->unparseType(vector_type, info);
 
     const std::string vector_text = vector_output.str();

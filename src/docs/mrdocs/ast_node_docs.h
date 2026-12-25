@@ -969,18 +969,6 @@ class SgDeclarationModifier;
  * as `extern int x;`.  A declaration with a linkage and no externBrace writes
  * the whole `extern "C"` prefix itself.
  *
- * #### `SgDeclarationStatement::p_skipElaborateType`
- *
- * This marks "type elaboration" which is the use of the keyword "class" before
- * variables of type class.
- * This is not often required, but is routinely output by the unparser to be
- * conservative.  The support for hidden lists allows the unparser to more
- * precisely output the type elaboration, and so this variable is redundant.
- * - Deprecated: This is now redundant with the hidden list analysis done to
- * support more accurate code generation.
- * - Internal: This field is used in a default mode and could be set to be more
- * accurate.
- *
  * #### `SgDeclarationStatement::p_need_name_qualifier`
  *
  * This marks a declaration are requiring qualification in its output in the

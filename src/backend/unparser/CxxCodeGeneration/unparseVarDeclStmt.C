@@ -38,22 +38,14 @@ static bool setup_decl_item_type_unparse_infos(Unparser *unparser,
   ASSERT_not_null(decl_item);
   ASSERT_not_null(decl_type);
   bool need_unparse = false;
-  SgDeclarationStatement *declStmt = nullptr;
   SgNamedType *namedType =
       isSgNamedType(SageInterface::findDeclaratorBaseType(decl_type));
   if (namedType != nullptr) {
-    declStmt = namedType->get_declaration();
-    ASSERT_not_null(declStmt);
     if (vdecl->get_baseTypeDefiningDeclaration() != nullptr) {
       ninfo_for_type.set_SkipQualifiedNames();
     } else {
       ninfo_for_type.set_SkipDefinition();
     }
-  }
-
-  if (vdecl->skipElaborateType() && declStmt &&
-      !isSgTypedefDeclaration(declStmt)) {
-    ninfo_for_type.set_SkipClassSpecifier();
   }
 
   if (vdecl->get_baseTypeDefiningDeclaration() != nullptr) {
@@ -66,9 +58,9 @@ static bool setup_decl_item_type_unparse_infos(Unparser *unparser,
                                                base_type_defn_decl)) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[variable-base-type-definition]: "
-              "variable=%p type-declaration=%p owned-definition=%p parent=%p "
-              "has no exact typed ownership\n",
-              static_cast<void *>(vdecl), static_cast<void *>(declStmt),
+              "variable=%p owned-definition=%p parent=%p has no exact typed "
+              "ownership\n",
+              static_cast<void *>(vdecl),
               static_cast<void *>(base_type_defn_decl),
               base_type_defn_decl != nullptr
                   ? static_cast<void *>(base_type_defn_decl->get_parent())

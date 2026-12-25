@@ -7358,6 +7358,9 @@ bool ClangToSageTranslator::VisitArrayTypeTraitExpr(
   }
   SgTypeExpression *queried_type_operand =
       SageBuilder::buildTypeExpression_nfi(queried_type);
+  queried_type_operand->set_type_elaboration_required(
+      exactTypeLocSourceElaborationKind(queried_type_loc) !=
+      SgNonrealDecl::e_source_elaboration_none);
   applySourceRange(queried_type_operand, queried_type_loc.getSourceRange());
   args.push_back(queried_type_operand);
 
@@ -10352,6 +10355,10 @@ bool ClangToSageTranslator::VisitCompoundLiteralExpr(
     ROSE_ABORT();
   }
   initialized_name->set_cxx_source_type(source_type);
+  // The initializer writes the parenthesized type in front of its braces.
+  initializer->set_type_elaboration_required_for_type(
+      exactTypeLocSourceElaborationKind(type_loc) !=
+      SgNonrealDecl::e_source_elaboration_none);
   initialized_name->set_scope(scope);
   setSynthesizedFileInfo(initialized_name);
   mark_compiler_generated_frontend_specific(initialized_name);
@@ -10550,6 +10557,9 @@ bool ClangToSageTranslator::VisitConvertVectorExpr(
   }
   SgTypeExpression *target_type_operand =
       SageBuilder::buildTypeExpression_nfi(target_type);
+  target_type_operand->set_type_elaboration_required(
+      exactTypeLocSourceElaborationKind(target_type_loc) !=
+      SgNonrealDecl::e_source_elaboration_none);
   applySourceRange(target_type_operand, target_type_loc.getSourceRange());
 
   SgExpressionPtrList args;
@@ -11206,6 +11216,9 @@ void ClangToSageTranslator::buildConversionFunctionId(
   ROSE_ASSERT(!SageInterface::containsUnknownType(target));
   SgTypeExpression *type_id = SageBuilder::buildTypeExpression_nfi(target);
   if (source_written) {
+    type_id->set_type_elaboration_required(
+        exactTypeLocSourceElaborationKind(type_info->getTypeLoc()) !=
+        SgNonrealDecl::e_source_elaboration_none);
     applySourceRange(type_id, type_info->getTypeLoc().getSourceRange());
   } else {
     SageBuilder::initializeSemanticExpressionSourceProvenance(type_id);
@@ -12651,6 +12664,7 @@ bool ClangToSageTranslator::VisitCXXTypeidExpr(
 
   SgType *operand_type = nullptr;
   SgExpression *operand = nullptr;
+  bool operand_type_elaborated = false;
   if (cxx_typeid_expr->isTypeOperand()) {
     clang::TypeSourceInfo *type_info =
         cxx_typeid_expr->getTypeOperandSourceInfo();
@@ -12661,6 +12675,9 @@ bool ClangToSageTranslator::VisitCXXTypeidExpr(
         SageInterface::containsUnknownType(operand_type)) {
       failExactExpressionTranslation("typeid-type-operand", cxx_typeid_expr);
     }
+    operand_type_elaborated =
+        exactTypeLocSourceElaborationKind(type_info->getTypeLoc()) !=
+        SgNonrealDecl::e_source_elaboration_none;
   } else {
     clang::Expr *expr_operand = cxx_typeid_expr->getExprOperand();
     operand = isSgExpression(Traverse(expr_operand));
@@ -12668,9 +12685,11 @@ bool ClangToSageTranslator::VisitCXXTypeidExpr(
       failExactExpressionTranslation("typeid-operand", expr_operand);
     }
   }
-  *node =
+  SgTypeIdOp *typeid_op =
       SageBuilder::buildTypeIdOp_nfi(operand, operand_type, expression_type,
                                      cxx_typeid_expr->isPotentiallyEvaluated());
+  typeid_op->set_type_elaboration_required(operand_type_elaborated);
+  *node = typeid_op;
 
   return VisitExpr(cxx_typeid_expr, node);
 }
@@ -16775,6 +16794,9 @@ bool ClangToSageTranslator::VisitOffsetOfExpr(
   }
 
   SgTypeExpression *type_operand = SageBuilder::buildTypeExpression_nfi(type);
+  type_operand->set_type_elaboration_required(
+      exactTypeLocSourceElaborationKind(type_loc) !=
+      SgNonrealDecl::e_source_elaboration_none);
   applySourceRange(type_operand, type_loc.getSourceRange());
   nodePtrList.push_back(type_operand);
 
@@ -18371,6 +18393,9 @@ bool ClangToSageTranslator::VisitTypeTraitExpr(clang::TypeTraitExpr *type_trait,
     }
     SgTypeExpression *arg_operand =
         SageBuilder::buildTypeExpression_nfi(arg_type);
+    arg_operand->set_type_elaboration_required(
+        exactTypeLocSourceElaborationKind(arg_type_loc) !=
+        SgNonrealDecl::e_source_elaboration_none);
     // `Args...` translates to its pattern type; the argument owns the
     // expansion of that pattern.
     if (clang::PackExpansionTypeLoc expansion_loc =
@@ -18668,7 +18693,11 @@ bool ClangToSageTranslator::VisitVAArgExpr(clang::VAArgExpr *va_arg_expr,
   SgExpression *expr = isSgExpression(tmp_expr);
   ROSE_ASSERT(expr != nullptr);
 
-  *node = SageBuilder::buildVarArgOp_nfi(expr, type);
+  SgVarArgOp *var_arg = SageBuilder::buildVarArgOp_nfi(expr, type);
+  var_arg->set_type_elaboration_required(
+      exactTypeLocSourceElaborationKind(type_loc) !=
+      SgNonrealDecl::e_source_elaboration_none);
+  *node = var_arg;
 
   return VisitExpr(va_arg_expr, node);
 }

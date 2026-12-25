@@ -3857,6 +3857,29 @@ static void publishUnqualifiedElaboratedTagQualification(
   init_name->set_global_qualification_required_for_type(false);
 }
 
+// Record how a declared name's source writes its type: the qualifier and the
+// elaborated keyword, as in `struct N::S *p`.
+static void
+preserveInitializedNameTypeSpelling(SgInitializedName *init_name,
+                                    clang::TypeLoc type_loc,
+                                    clang::CompilerInstance *compiler_instance,
+                                    const char *context) {
+  ASSERT_not_null(init_name);
+  const bool elaborated =
+      typeLocSpellsSourceDeclaratorBaseElaboratedKeyword(type_loc);
+  init_name->set_type_elaboration_required(elaborated &&
+                                           !init_name->get_name().is_null());
+  init_name->set_type_elaboration_required_for_type(elaborated);
+  const clang::NestedNameSpecifierLoc qualifier_loc =
+      typeLocQualifierLoc(type_loc);
+  preserveExplicitInitializedNameTypeQualifier(
+      init_name, qualifier_loc, compiler_instance,
+      /*preserve_unqualified_source_spelling=*/true);
+  publishUnqualifiedElaboratedTagQualification(
+      init_name, typeLocSpellsDirectElaboratedTagKeyword(type_loc),
+      qualifier_loc, typeLocSpellsDirectTagDecl(type_loc), context);
+}
+
 clang::TagDecl *typeTagDeclForElaboration(const clang::Type *type) {
 
   if (const auto *tag_type = llvm::dyn_cast_or_null<clang::TagType>(type)) {
@@ -7452,6 +7475,29 @@ static void requireSpecializationOwnedSurfaceContract(const clang::Decl *decl) {
   }
 }
 
+// The type that the explicit instantiation at the specialization's point of
+// instantiation writes.
+static const clang::TypeSourceInfo *requireExplicitInstantiationTypeAsWritten(
+    const clang::VarTemplateSpecializationDecl *specialization) {
+  const clang::SourceLocation point =
+      specialization->getPointOfInstantiation();
+  for (const clang::ExplicitInstantiationDecl *instantiation :
+       specialization->getASTContext().getExplicitInstantiationDecls(
+           specialization)) {
+    if (instantiation->getNameLoc() == point &&
+        instantiation->getTypeAsWritten() != nullptr) {
+      return instantiation->getTypeAsWritten();
+    }
+  }
+  std::cerr << "REX_FRONTEND_INVARIANT[explicit-instantiation-record]: "
+               "variable specialization '"
+            << specialization->getQualifiedNameAsString()
+            << "' has no explicit instantiation record with a written type at "
+               "its point of instantiation"
+            << std::endl;
+  ROSE_ABORT();
+}
+
 [[noreturn]] static void
 rejectUnsupportedSourceDeclaration(const clang::Decl *decl) {
   const char *kind = decl != nullptr ? decl->getDeclKindName() : "<null>";
@@ -9509,6 +9555,11 @@ removeImplicitConstexprTopLevelConst(SgType *type, const clang::VarDecl *decl) {
 
   SgTypeModifier written_modifier = modifier_type->get_typeModifier();
   written_modifier.get_constVolatileModifier().unsetConst();
+  if (modifier_type->has_source_prototype()) {
+    // The modifier of a written prototype belongs to this declaration alone.
+    modifier_type->get_typeModifier() = written_modifier;
+    return modifier_type;
+  }
   return SageBuilder::buildModifierType(modifier_type->get_base_type(),
                                         written_modifier);
 }
@@ -19790,7 +19841,9 @@ bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
   // it like any other tag it introduces.
   auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
   const bool variable_template =
-      variable != nullptr && variable->getDescribedVarTemplate() != nullptr;
+      variable != nullptr &&
+      (variable->getDescribedVarTemplate() != nullptr ||
+       llvm::isa<clang::VarTemplateSpecializationDecl>(variable));
   const clang::TagDecl *base_tag =
       !variable_template &&
               !llvm::isa<clang::TypeAliasDecl, clang::FunctionDecl>(owner)
@@ -22974,6 +23027,13 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
       }
       ASSERT_not_null(parameter_scope);
       init_name->set_scope(parameter_scope);
+    }
+    if (const clang::TypeSourceInfo *type_info =
+            non_type_param->getTypeSourceInfo();
+        type_info != nullptr && !semantic_attached) {
+      preserveInitializedNameTypeSpelling(
+          init_name, type_info->getTypeLoc(), p_compiler_instance,
+          "translateTemplateParameter:non-type-parameter");
     }
     // Detached declaration-construction parameters receive their exact scope
     // when the pending declaration adopts them, before publication.
@@ -39546,6 +39606,10 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
   registerDeclarationSymbol(template_typedef);
   p_decl_translation_map[type_alias_template_decl] = template_typedef;
 
+  if (!semantic_alias_template) {
+    template_typedef->set_type_elaboration_required_for_base_type(
+        typeLocSpellsSourceDeclaratorBaseElaboratedKeyword(written_type_loc));
+  }
   if (base_qualifier_loc) {
     preserveExplicitTypedefBaseQualifier(
         template_typedef, base_type, base_qualifier_loc, p_compiler_instance);
@@ -40056,6 +40120,9 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
         initialized_name->get_source_name_qualification_tokens();
     preserveSourceNameQualification(var_decl, declaration_qualification,
                                     "VisitVarTemplateDecl:name");
+    preserveInitializedNameTypeSpelling(initialized_name, type_loc,
+                                        p_compiler_instance,
+                                        "VisitVarTemplateDecl:type");
   }
 
   var_decl->set_unparse_template_ast(shouldForceTemplateAstUnparse(
@@ -40408,6 +40475,76 @@ void ClangToSageTranslator::finishNestedDeclaratorTagConstruction(
   ROSE_ASSERT(declaration_scope->get_parent() == nullptr);
   ROSE_ASSERT(declaration_scope->get_declarations().size() == tags.size());
   p_source_declarator_tag_construction_stack.pop_back();
+}
+
+ClangToSageTranslator::WrittenSpecializationType
+ClangToSageTranslator::buildWrittenSpecializationType(
+    clang::VarTemplateSpecializationDecl *specialization,
+    const clang::TypeSourceInfo *type_source_info,
+    SgDeclarationScope *parameter_scope, const char *context) {
+  ROSE_ASSERT(specialization != nullptr && type_source_info != nullptr);
+  WrittenSpecializationType written;
+  written.type_loc = type_source_info->getTypeLoc();
+  const std::vector<clang::TagDecl *> tags =
+      nestedDeclaratorTags(specialization, written.type_loc, nullptr);
+  written.tag_scope =
+      beginNestedDeclaratorTagConstruction(specialization, tags, context);
+  if (parameter_scope != nullptr) {
+    SageBuilder::pushScopeStack(parameter_scope);
+  }
+  written.type = buildTypeFromTypeLoc(written.type_loc);
+  if (parameter_scope != nullptr) {
+    ROSE_ASSERT(SageBuilder::topScopeStack() == parameter_scope);
+    SageBuilder::popScopeStack();
+  }
+  finishNestedDeclaratorTagConstruction(specialization, written.tag_scope,
+                                        tags);
+  ROSE_ASSERT(written.type != nullptr &&
+              !SageInterface::containsUnknownType(written.type));
+  // An explicit instantiation has no `constexpr` of its own.
+  const clang::TemplateSpecializationKind kind =
+      specialization->getTemplateSpecializationKind();
+  if (specialization->isConstexpr() &&
+      kind != clang::TSK_ExplicitInstantiationDeclaration &&
+      kind != clang::TSK_ExplicitInstantiationDefinition &&
+      written.type_loc.getType().isLocalConstQualified() &&
+      !sourceSpellsTopLevelConstQualifier(specialization, written.type_loc)) {
+    written.omits_implied_const = true;
+    written.type =
+        removeImplicitConstexprTopLevelConst(written.type, specialization);
+  }
+  return written;
+}
+
+void ClangToSageTranslator::recordWrittenSpecializationType(
+    SgTemplateVariableDeclaration *declaration,
+    const clang::VarTemplateSpecializationDecl *specialization,
+    const WrittenSpecializationType &written, const char *context) {
+  ROSE_ASSERT(declaration != nullptr &&
+              declaration->get_variables().size() == 1);
+  if (written.tag_scope != nullptr) {
+    SageBuilder::adoptSourceDeclaratorScope(declaration, written.tag_scope);
+  }
+  SgInitializedName *name = declaration->get_variables().front();
+  if (written.type_loc.getType()->getContainedAutoType() != nullptr) {
+    name->set_auto_decltype(written.type);
+  } else if (written.type != name->get_type()) {
+    if (!SageInterface::cxxSourceTypeMatchesSemanticType(written.type,
+                                                         name->get_type())) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[variable-specialization-source-type]: "
+              "specialization=%s source=%p/%s does not match semantic=%p/%s\n",
+              specialization->getQualifiedNameAsString().c_str(),
+              static_cast<void *>(written.type),
+              written.type->class_name().c_str(),
+              static_cast<void *>(name->get_type()),
+              name->get_type()->class_name().c_str());
+      ROSE_ABORT();
+    }
+    name->set_cxx_source_type(written.type);
+  }
+  preserveInitializedNameTypeSpelling(name, written.type_loc,
+                                      p_compiler_instance, context);
 }
 
 SgDeclarationScope *ClangToSageTranslator::activeSourceDeclaratorTagScope(
@@ -60643,6 +60780,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   clang::TypeSourceInfo *function_type_source_info = nullptr;
   clang::TypeLoc written_declarator_type_loc;
   clang::FunctionTypeLoc written_function_type_loc;
+  // The return type that an explicit instantiation writes.
+  clang::TypeLoc explicit_instantiation_return_type_loc;
   bool source_declarator_uses_wrapped_function_type = false;
   bool source_declarator_inherits_prototype = false;
   SgDeclarationScope *declScope = nullptr;
@@ -63551,19 +63690,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             preserveClonedSourceNameQualification(
                 syntax, parameter,
                 "translateFunctionDeclCommon:phase-c-parameter-syntax");
-            const bool elaborated =
-                typeLocSpellsSourceDeclaratorBaseElaboratedKeyword(type_loc);
-            syntax->set_type_elaboration_required(
-                elaborated && !syntax->get_name().is_null());
-            syntax->set_type_elaboration_required_for_type(elaborated);
-            clang::NestedNameSpecifierLoc qualifier_loc =
-                typeLocQualifierLoc(type_loc);
-            preserveExplicitInitializedNameTypeQualifier(
-                syntax, qualifier_loc, p_compiler_instance,
-                /*preserve_unqualified_source_spelling=*/true);
-            publishUnqualifiedElaboratedTagQualification(
-                syntax, typeLocSpellsDirectElaboratedTagKeyword(type_loc),
-                qualifier_loc, typeLocSpellsDirectTagDecl(type_loc),
+            preserveInitializedNameTypeSpelling(
+                syntax, type_loc, p_compiler_instance,
                 "translateFunctionDeclCommon:phase-c-parameter-syntax");
             applySourceRange(syntax, clangVarDeclSourceRange(param_decl));
             written_parameters[i] = syntax;
@@ -68211,8 +68339,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       };
 
       auto build_explicit_instantiation_written_token_type =
-          [&](const char *role, size_t index,
-              SgName *written_name) -> SgType * {
+          [&](const char *role, size_t index, SgName *written_name,
+              clang::TypeLoc &parsed_type_loc) -> SgType * {
         const bool parses_parameter = written_name != nullptr;
         if (role == nullptr) {
           fprintf(stderr,
@@ -68276,7 +68404,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                   index);
           ROSE_ABORT();
         }
-        clang::TypeLoc parsed_type_loc = type_info->getTypeLoc();
+        parsed_type_loc = type_info->getTypeLoc();
         return build_explicit_instantiation_written_type(parsed_type_loc, role,
                                                          index);
       };
@@ -68326,9 +68454,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           if (index < function_decl->getNumParams()) {
             clang_parameter =
                 function_decl->getParamDecl(static_cast<unsigned int>(index));
-            clang::TypeSourceInfo *type_info =
-                clang_parameter->getTypeSourceInfo();
-            if (type_info == nullptr) {
+            if (clang_parameter->getTypeSourceInfo() == nullptr) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[function-instantiation-type-"
                       "syntax]: function=%s parameter=%zu has no exact "
@@ -68336,9 +68462,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                       function_decl->getQualifiedNameAsString().c_str(), index);
               ROSE_ABORT();
             }
-            parameter_type_loc = type_info->getTypeLoc();
             written_type = build_explicit_instantiation_written_token_type(
-                "parameter", index, &written_name);
+                "parameter", index, &written_name, parameter_type_loc);
           } else if (isSgTypeEllipse(written_type) == nullptr) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[function-instantiation-type-"
@@ -68363,23 +68488,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           syntax_parameter->set_needs_definitions(
               semantic_parameter->get_needs_definitions());
           if (clang_parameter != nullptr) {
-            const bool elaborated =
-                typeLocSpellsSourceDeclaratorBaseElaboratedKeyword(
-                    parameter_type_loc);
-            const bool elaborated_tag =
-                typeLocSpellsDirectElaboratedTagKeyword(parameter_type_loc);
-            if (elaborated) {
-              syntax_parameter->set_type_elaboration_required(true);
-              syntax_parameter->set_type_elaboration_required_for_type(true);
-            }
-            clang::NestedNameSpecifierLoc qualifier_loc =
-                typeLocQualifierLoc(parameter_type_loc);
-            preserveExplicitInitializedNameTypeQualifier(
-                syntax_parameter, qualifier_loc, p_compiler_instance,
-                /*preserve_unqualified_source_spelling=*/true);
-            publishUnqualifiedElaboratedTagQualification(
-                syntax_parameter, elaborated_tag, qualifier_loc,
-                typeLocSpellsDirectTagDecl(parameter_type_loc),
+            preserveInitializedNameTypeSpelling(
+                syntax_parameter, parameter_type_loc, p_compiler_instance,
                 "translateFunctionDeclCommon:explicit-instantiation-"
                 "parameter-syntax");
           }
@@ -68496,8 +68606,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             !llvm::isa<clang::CXXConversionDecl>(function_decl);
         SgType *source_return_type =
             source_spells_return_type
-                ? build_explicit_instantiation_written_token_type("return", 0,
-                                                                  nullptr)
+                ? build_explicit_instantiation_written_token_type(
+                      "return", 0, nullptr,
+                      explicit_instantiation_return_type_loc)
                 : ret_type;
         SgScopeStatement *source_decl_scope = scope_for_symbol_table;
         unsigned int source_inst_method_cv_flags =
@@ -72519,9 +72630,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
               function_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
-    clang::TypeLoc return_type_loc = written_function_type_loc.getReturnLoc();
-    preserveExplicitFunctionReturnTypeQualifier(sg_function_decl,
-                                                return_type_loc);
+    preserveExplicitFunctionReturnTypeQualifier(
+        sg_function_decl, explicit_instantiation_return_type_loc.isNull()
+                              ? written_function_type_loc.getReturnLoc()
+                              : explicit_instantiation_return_type_loc);
   }
 
   auto *written_parameters = sg_function_decl->get_parameterList_syntax();
@@ -77866,6 +77978,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       // wrapper must not escape into the semantic initialized-name edge.
       // Explicit spelling is carried by the declaration use site's typed
       // qualification fields and by the source declaration group.
+      cxx_source_type = type;
       type = semantic_declarator_type;
     }
     const bool preserve_semantic_elaborated_tag_type =
@@ -78228,6 +78341,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   }
   if (constexpr_top_level_const_is_implicit) {
     type = removeImplicitConstexprTopLevelConst(type, var_decl);
+    if (cxx_source_type != nullptr) {
+      cxx_source_type =
+          removeImplicitConstexprTopLevelConst(cxx_source_type, var_decl);
+    }
   }
   finishNestedDeclaratorTagConstruction(
       var_decl, nested_source_declarator_scope, nested_source_declarator_tags);
@@ -79245,10 +79362,6 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       previous_variable_decl != nullptr && !isStaticDataMember;
   sg_var_decl->set_isAssociatedWithDeclarationList(
       !implicit_anonymous_aggregate_var && !ordinary_variable_redeclaration);
-  if (p_compiler_instance->getLangOpts().CPlusPlus &&
-      !written_type_spells_elaborated_keyword) {
-    sg_var_decl->setSkipElaborateType();
-  }
 
   if (var_specialization_kind == clang::TSK_ExplicitSpecialization &&
       !instantiated_static_member_pattern) {
@@ -81854,6 +81967,25 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
           var_template_specialization_decl);
   const bool explicit_instantiation =
       explicit_instantiation_kind && source_written_specialization;
+  WrittenSpecializationType written_type;
+  if (explicit_instantiation) {
+    // The specialization has the type of its pattern.  Clang keeps the written
+    // type in the record of the directive.
+    written_type = buildWrittenSpecializationType(
+        var_template_specialization_decl,
+        requireExplicitInstantiationTypeAsWritten(
+            var_template_specialization_decl),
+        nullptr, "VisitVarTemplateSpecializationDecl:instantiation-type");
+  } else if (specialization_kind == clang::TSK_ExplicitSpecialization) {
+    written_type = buildWrittenSpecializationType(
+        var_template_specialization_decl,
+        var_template_specialization_decl->getTypeSourceInfo(), nullptr,
+        "VisitVarTemplateSpecializationDecl:written-type");
+    if (written_type.omits_implied_const) {
+      type = removeImplicitConstexprTopLevelConst(
+          type, var_template_specialization_decl);
+    }
+  }
   const bool source_written_initializer =
       variableTemplateSpecializationHasSourceWrittenInitializer(
           var_template_specialization_decl);
@@ -81905,6 +82037,11 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
             "name\n",
             name.getString().c_str());
     ROSE_ABORT();
+  }
+  if (written_type.type != nullptr) {
+    recordWrittenSpecializationType(
+        var_decl, var_template_specialization_decl, written_type,
+        "VisitVarTemplateSpecializationDecl:written-type");
   }
   var_decl->set_inline_kind(variableInlineKind(
       *var_template_specialization_decl, source_written_specialization));
@@ -82070,7 +82207,21 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         p_expanded_tokens[directive_begin_index].location;
     const clang::SourceLocation declaration_begin =
         p_expanded_tokens[declaration_begin_index].location;
-    if (!source_begin.isValid() || !declaration_begin.isValid()) {
+    // The declarator can go on after the template-id, as in
+    // `template int (*f<char>)(int);`.  An explicit instantiation has no
+    // initializer, so its first semicolon ends it.
+    size_t terminator_index = right_order;
+    while (terminator_index < p_expanded_tokens.size() &&
+           p_expanded_tokens[terminator_index].kind != clang::tok::semi) {
+      ++terminator_index;
+    }
+    ROSE_ASSERT(terminator_index < p_expanded_tokens.size());
+    const clang::SourceLocation declaration_end =
+        terminator_index == right_order
+            ? right_angle
+            : p_expanded_tokens[terminator_index - 1].location;
+    if (!source_begin.isValid() || !declaration_begin.isValid() ||
+        !declaration_end.isValid()) {
       std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
                    "instantiation-source]: explicit instantiation '"
                 << var_template_specialization_decl->getQualifiedNameAsString()
@@ -82080,10 +82231,10 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       ROSE_ABORT();
     }
     var_template_specialization_range =
-        clang::SourceRange(declaration_begin, right_angle);
+        clang::SourceRange(declaration_begin, declaration_end);
     explicit_instantiation_directive_range =
         extendDeclSourceRangeWithTrailingSemicolon(
-            clang::SourceRange(source_begin, right_angle),
+            clang::SourceRange(source_begin, declaration_end),
             p_compiler_instance->getSourceManager(),
             p_compiler_instance->getLangOpts(),
             p_compiler_instance->getPreprocessor(),
@@ -82586,6 +82737,18 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
               << std::endl;
     ROSE_ABORT();
   }
+  WrittenSpecializationType written_type;
+  if (!semantic_partial) {
+    written_type = buildWrittenSpecializationType(
+        var_template_partial_specialization_decl,
+        var_template_partial_specialization_decl->getTypeSourceInfo(),
+        parameter_scope,
+        "VisitVarTemplatePartialSpecializationDecl:written-type");
+    if (written_type.omits_implied_const) {
+      type = removeImplicitConstexprTopLevelConst(
+          type, var_template_partial_specialization_decl);
+    }
+  }
   auto *primary_template =
       isSgTemplateVariableDeclaration(lookupSgDeclarationForClangDecl(
           var_template_partial_specialization_decl->getSpecializedTemplate()
@@ -82611,6 +82774,10 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
   if (semantic_partial)
     SageBuilder::initializeSemanticVariableDeclarationSourceProvenance(
         var_decl);
+  else
+    recordWrittenSpecializationType(
+        var_decl, var_template_partial_specialization_decl, written_type,
+        "VisitVarTemplatePartialSpecializationDecl:written-type");
   var_decl->set_inline_kind(variableInlineKind(
       *var_template_partial_specialization_decl, !semantic_partial));
   initializeVariableThreadStorage(*var_template_partial_specialization_decl,

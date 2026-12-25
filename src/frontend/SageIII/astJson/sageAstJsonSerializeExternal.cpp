@@ -1041,8 +1041,6 @@ void appendRawExternalDeclarationStatementFields(
   fields.push_back(rawBoolField("forward", decl->get_forward()));
   fields.push_back(rawBoolField("extern_brace", decl->get_externBrace()));
   fields.push_back(
-      rawBoolField("skip_elaborate_type", decl->get_skipElaborateType()));
-  fields.push_back(
       rawBoolField("unparse_template_ast", decl->get_unparse_template_ast()));
   fields.push_back(rawBoolField("source_name_qualification_present",
                                 decl->get_source_name_qualification_present()));
@@ -2525,8 +2523,6 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawBoolField("name_only", decl->get_nameOnly()));
     fields.push_back(rawBoolField("forward", decl->get_forward()));
     fields.push_back(rawBoolField("extern_brace", decl->get_externBrace()));
-    fields.push_back(
-        rawBoolField("skip_elaborate_type", decl->get_skipElaborateType()));
     fields.push_back(
         rawBoolField("unparse_template_ast", decl->get_unparse_template_ast()));
     fields.push_back(

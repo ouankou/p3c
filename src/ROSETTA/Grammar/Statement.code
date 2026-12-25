@@ -564,14 +564,6 @@ bool isExternBrace() const;
 void setExternBrace();
 void unsetExternBrace();
 
-// this is to distinguish cases like this
-// class P var;
-// P var;
-
-bool skipElaborateType() const;
-void setSkipElaborateType();
-void unsetSkipElaborateType();
-
 virtual SgName get_mangled_name(void) const;
 
 //! True only for declarations that denote an independently mangled semantic
@@ -5313,18 +5305,6 @@ bool SgDeclarationStatement::isExternBrace() const { return get_externBrace(); }
 void SgDeclarationStatement::setExternBrace() { set_externBrace(true); }
 
 void SgDeclarationStatement::unsetExternBrace() { set_externBrace(false); }
-
-bool SgDeclarationStatement::skipElaborateType() const {
-  return get_skipElaborateType();
-}
-
-void SgDeclarationStatement::setSkipElaborateType() {
-  set_skipElaborateType(true);
-}
-
-void SgDeclarationStatement::unsetSkipElaborateType() {
-  set_skipElaborateType(false);
-}
 
 bool SgDeclarationStatement::has_semantic_mangled_name() const {
   return isSgDeclarationGroupStatement(this) == nullptr;
