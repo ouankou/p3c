@@ -3452,6 +3452,9 @@ void Unparse_ExprStmt::unparseUsingDeclarationStatement(SgStatement *stmt,
   if (usingDeclaration->get_source_has_typename()) {
     curprint("typename ");
   }
+  if (usingDeclaration->get_source_has_enum()) {
+    curprint("enum ");
+  }
 
   // DQ (7/21/2005): Either one or the other of these are valid. A using
   // declaration can have either a reference to a declaration

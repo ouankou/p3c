@@ -3067,6 +3067,9 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
     } else if (record.kind == "SgUsingDeclarationStatement") {
       (void)record.properties.requiredString("source_terminal_name");
       (void)record.properties.requiredBool("is_inheriting_constructor");
+      for (const char *field : {"source_has_typename", "source_has_enum",
+                                "source_has_pack_expansion"})
+        (void)record.properties.requiredBool(field);
       const uint64_t declaration_id =
           exactSerializedPointerTarget(record, "declaration", "declaration");
       const uint64_t name_id = exactSerializedPointerTarget(
@@ -5831,6 +5834,9 @@ void validateDelayedDeclarationRecord(const NodeRecord &record) {
   if (record.kind == "SgUsingDeclarationStatement") {
     (void)record.properties.requiredName("source_terminal_name");
     (void)record.properties.requiredBool("is_inheriting_constructor");
+    for (const char *field : {"source_has_typename", "source_has_enum",
+                              "source_has_pack_expansion"})
+      (void)record.properties.requiredBool(field);
     const uint64_t declaration =
         exactSerializedPointerTarget(record, "declaration", "declaration");
     const uint64_t name = exactSerializedPointerTarget(

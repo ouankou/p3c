@@ -14253,8 +14253,13 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     if (declaration_has_exact_emitted_surface(usingDeclaration)) {
       const std::string *exact =
           qualifiedNameMapForNames.find(usingDeclaration);
-      if (exact == nullptr || exact->size() < 2 ||
-          exact->compare(exact->size() - 2, 2, "::") != 0) {
+      // Only a using-enum declaration can name its target unqualified.
+      const bool unqualified_enum = exact != nullptr && exact->empty() &&
+                                    usingDeclaration->get_source_has_enum();
+      if (exact == nullptr ||
+          (!unqualified_enum &&
+           (exact->size() < 2 ||
+            exact->compare(exact->size() - 2, 2, "::") != 0))) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[using-declaration-qualifier]: "
                 "source using-declaration=%p has no exact producer-owned "

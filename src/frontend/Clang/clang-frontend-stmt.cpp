@@ -13071,6 +13071,11 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
                        isSgTemplateFunctionRefExp(expr)) {
           setExplicitQualifierOnRef(template_ref, SourceQualification{});
         }
+      } else if (SgEnumVal *enumerator = isSgEnumVal(expr)) {
+        // A using declaration makes the enumerator visible here.
+        if (decl_ref_expr->getFoundDecl() != decl_ref_decl) {
+          setExplicitQualifierOnRef(enumerator, SourceQualification{});
+        }
       }
       return;
     }
