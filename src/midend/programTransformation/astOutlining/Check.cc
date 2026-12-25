@@ -218,13 +218,18 @@ bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
   // of a source template pattern.  Clang preserves source locations on their
   // bodies, but transforming them emits a second class member beside the
   // transformed pattern.  The source template declaration is the stable
-  // transformation target.  The body includes the members of its local
-  // classes, so check every enclosing function, not only the innermost.
-  for (const SgFunctionDeclaration *function = decl; function != NULL;
-       function = SageInterface::getEnclosingFunctionDeclaration(
-           const_cast<SgFunctionDeclaration *>(function))) {
-    if (isSgTemplateInstantiationFunctionDecl(function) != NULL ||
-        isSgTemplateInstantiationMemberFunctionDecl(function) != NULL) {
+  // transformation target.  An instantiated body includes the members of its
+  // local classes, and an instantiated class those of its nested classes, so
+  // check every enclosing declaration.  The members of an explicit class
+  // specialization are source.
+  for (const SgNode *node = decl; node != NULL; node = node->get_parent()) {
+    const SgTemplateInstantiationDecl *classInstantiation =
+        isSgTemplateInstantiationDecl(node);
+    if (isSgTemplateInstantiationFunctionDecl(node) != NULL ||
+        isSgTemplateInstantiationMemberFunctionDecl(node) != NULL ||
+        (classInstantiation != NULL &&
+         classInstantiation->get_specialization() !=
+             SgDeclarationStatement::e_specialization)) {
       if (verbose)
         cerr << "*** Can't outline template instantiations yet. ***" << endl;
       return false;
