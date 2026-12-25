@@ -54,6 +54,7 @@ set(CXX_TESTCODES
   rex_analysis_spelled_pointer_types.cpp
   rex_frontend_expression_tags.cpp
   rex_frontend_header_member_tags.cpp
+  rex_frontend_deduced_local_types.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
@@ -9276,7 +9277,8 @@ endforeach()
 # The output, headers included, defines the same types as the input and computes
 # the same values.
 find_program(BASH_EXECUTABLE bash REQUIRED)
-foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags)
+foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
+                   rex_frontend_deduced_local_types)
   add_test(
     NAME Cxx_tests_${_roundtrip}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
