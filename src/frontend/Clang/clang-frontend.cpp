@@ -6292,6 +6292,39 @@ bool SagePreprocessorRecord::sourceRangeContainsSkippedTokens(
   return false;
 }
 
+std::optional<clang::Token> SagePreprocessorRecord::findNextParsedToken(
+    clang::SourceLocation location) const {
+  ROSE_ASSERT(location.isFileID());
+  const clang::LangOptions &lang_opts = p_preprocessor->getLangOpts();
+  const auto [file_id, offset] =
+      p_source_manager->getDecomposedLoc(clang::Lexer::getLocForEndOfToken(
+          location, 0, *p_source_manager, lang_opts));
+  const auto buffer = p_source_manager->getBufferDataOrNone(file_id);
+  if (!buffer)
+    return std::nullopt;
+  const auto skipped = p_skipped_ranges.find(file_id.getHashValue());
+
+  clang::Lexer lexer(p_source_manager->getLocForStartOfFile(file_id), lang_opts,
+                     buffer->begin(), buffer->begin() + offset, buffer->end());
+  clang::Token token;
+  while (true) {
+    lexer.LexFromRawLexer(token);
+    if (token.is(clang::tok::eof))
+      return std::nullopt;
+    if (token.isNot(clang::tok::hash) || !token.isAtStartOfLine())
+      return token;
+    unsigned directive = p_source_manager->getFileOffset(token.getLocation());
+    if (skipped != p_skipped_ranges.end()) {
+      if (const auto branch = skipped->second.find(directive);
+          branch != skipped->second.end())
+        directive = branch->second.closing_directive_offset;
+    }
+    lexer.seek(
+        lineDirectiveEndOffset(p_source_manager, file_id, directive, lang_opts),
+        /*IsAtStartOfLine=*/true);
+  }
+}
+
 bool SagePreprocessorRecord::containsConditionalDirective(
     clang::FileID file_id, unsigned begin_offset, unsigned end_offset) const {
   ROSE_ASSERT(file_id.isValid() && begin_offset < end_offset);
@@ -7283,23 +7316,17 @@ PreprocessingInfo *SagePreprocessorRecord::recordDirective(
                     "directive has no exact line and column\n";
     ROSE_ABORT();
   }
-  bool inside_skipped_range = false;
-
   // If we already recorded a whole skipped inactive range (CSkippedToken) for a
   // section of the file, suppress any other directive/comment records that land
   // inside that preserved text to avoid duplicates during unparsing.
-  if (directive_type != PreprocessingInfo::CSkippedToken &&
-      !p_skipped_ranges.empty()) {
-    for (const SkippedFileRange &range : p_skipped_ranges) {
-      if (range.file_id != file_id) {
-        continue;
-      }
-      if (range.begin_offset <= directive_offset &&
-          directive_offset < range.end_offset) {
-        inside_skipped_range = true;
-        break;
-      }
-    }
+  bool inside_skipped_range = false;
+  if (const auto skipped = p_skipped_ranges.find(file_id.getHashValue());
+      skipped != p_skipped_ranges.end() &&
+      directive_type != PreprocessingInfo::CSkippedToken) {
+    const auto next = skipped->second.upper_bound(directive_offset);
+    inside_skipped_range =
+        next != skipped->second.begin() &&
+        directive_offset < std::prev(next)->second.end_offset;
     if (inside_skipped_range &&
         !isStructuralConditionalDirective(directive_type)) {
       return nullptr;
@@ -7784,7 +7811,6 @@ void SagePreprocessorRecord::MacroUndefined(
 
 void SagePreprocessorRecord::SourceRangeSkipped(
     clang::SourceRange Range, clang::SourceLocation EndifLoc) {
-  (void)EndifLoc;
   ROSE_ASSERT(p_source_manager != nullptr && p_preprocessor != nullptr);
   ROSE_ASSERT(Range.isValid());
 
@@ -7798,9 +7824,6 @@ void SagePreprocessorRecord::SourceRangeSkipped(
     end = p_source_manager->getSpellingLoc(end);
   }
   ROSE_ASSERT(begin.isValid() && end.isValid());
-  if (!shouldRecordDirective(begin)) {
-    return;
-  }
 
   clang::CharSourceRange char_range =
       clang::CharSourceRange::getCharRange(begin, end);
@@ -7820,7 +7843,14 @@ void SagePreprocessorRecord::SourceRangeSkipped(
   const unsigned end_offset = p_source_manager->getFileOffset(file_end);
   ROSE_ASSERT(begin_offset < end_offset && end_offset <= buffer->size());
 
-  p_skipped_ranges.push_back({file_id, begin_offset, end_offset});
+  const auto [closing_file, closing_offset] =
+      p_source_manager->getDecomposedLoc(EndifLoc);
+  ROSE_ASSERT(closing_file == file_id && begin_offset < closing_offset);
+  p_skipped_ranges[file_id.getHashValue()][begin_offset] = {end_offset,
+                                                            closing_offset};
+  if (!shouldRecordDirective(begin)) {
+    return;
+  }
 
   // Prune entries owned by the inactive body, but keep structural
   // conditionals as separate attachments so token ordering preserves

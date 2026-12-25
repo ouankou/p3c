@@ -3245,7 +3245,8 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
             std::count(source_declarator_scope->get_declarations().begin(),
                        source_declarator_scope->get_declarations().end(),
                        decl) != 1 ||
-            countLexicalDeclarationEdges(decl->get_scope(), decl) != 0) {
+            (decl->get_scope() != source_declarator_scope &&
+             countLexicalDeclarationEdges(decl->get_scope(), decl) != 0)) {
           std::cerr
               << "REX_FRONTEND_INVARIANT[embedded-tag-owner]: declaration="
               << decl

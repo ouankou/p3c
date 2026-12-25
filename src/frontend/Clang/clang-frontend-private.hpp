@@ -3324,6 +3324,8 @@ protected:
   // The functions among them that follow another declarator of the same
   // declaration.
   std::unordered_set<const clang::Decl *> p_later_declarator_tag_owners;
+  // The tags among them that are introduced in a parameter of the written type.
+  std::unordered_set<const clang::TagDecl *> p_parameter_type_tags;
   std::unordered_map<clang::RecordDecl *,
                      std::unordered_set<const clang::TagDecl *>>
       p_record_field_tag_owners;
@@ -3343,6 +3345,10 @@ protected:
   bool variablePreservesEagerNonMainLeafSurface(clang::VarDecl *var_decl);
   bool variableOwnsLexicalSourceSurface(clang::VarDecl *var_decl);
   bool isSemanticDeclaratorTag(clang::TagDecl *tag_decl);
+  bool tagIsFirstDeclaredInExpression(const clang::TagDecl *tag_decl);
+  bool tagHasPrototypeScope(const clang::TagDecl *tag_decl);
+  SgScopeStatement *prototypeScopeForTag(const clang::TagDecl *tag_decl,
+                                         SgScopeStatement *enclosing_scope);
 
   // Scope-child membership is performance-sensitive for large header scopes.
   // Keep the index owned by this translation invocation so AST/list addresses
@@ -3356,7 +3362,6 @@ protected:
     SgScopeStatement *lexical_scope = nullptr;
     SgDeclarationGroupStatement *group = nullptr;
     DeclarationGroupRole role = DeclarationGroupRole::source_lexical;
-    bool owns_inactive_declarator_tail = false;
     std::vector<clang::Decl *> clang_members;
   };
   std::vector<SourceDeclarationGroupConstruction>
@@ -5563,12 +5568,14 @@ protected:
   std::unordered_map<unsigned, unsigned>
       p_physical_occurrences_by_clang_file_id;
   std::map<std::string, size_t> p_pending_module_import_names;
+  // A branch that is not compiled, up to the directive that ends it.
   struct SkippedFileRange {
-    clang::FileID file_id;
-    unsigned begin_offset;
     unsigned end_offset;
+    unsigned closing_directive_offset;
   };
-  std::vector<SkippedFileRange> p_skipped_ranges;
+  // By file and by the offset of the directive that starts the branch.
+  std::unordered_map<unsigned, std::map<unsigned, SkippedFileRange>>
+      p_skipped_ranges;
 
   bool shouldRecordDirective(clang::SourceLocation loc) const;
   std::string getFilenameForLocation(clang::SourceLocation loc) const;
@@ -5649,6 +5656,11 @@ public:
       SgDeclarationGroupStatement *declaration_group,
       SgDeclarationStatement *final_member);
   bool sourceRangeContainsSkippedTokens(clang::SourceRange source_range) const;
+  // The next token after the one at `location` that Clang parsed: directives
+  // and the branches that they exclude are passed over.
+  std::optional<clang::Token>
+  findNextParsedToken(clang::SourceLocation location) const;
+  clang::Preprocessor &getPreprocessor() const { return *p_preprocessor; }
   bool containsConditionalDirective(clang::FileID file_id,
                                     unsigned begin_offset,
                                     unsigned end_offset) const;

@@ -566,7 +566,9 @@ bool isExactlyImplicitControlFlowStructuralNode(SgStatement *statement) {
 }
 
 bool isTypedNonSurfaceStatement(SgStatement *statement) {
-  if (isSgFunctionParameterList(statement) != nullptr ||
+  // An SgVariableDefinition holds the state of a declarator.
+  if (isSgVariableDefinition(statement) != nullptr ||
+      isSgFunctionParameterList(statement) != nullptr ||
       isSgFunctionParameterScope(statement) != nullptr ||
       isSgCtorInitializerList(statement) != nullptr ||
       isSgDeclarationScope(statement) != nullptr) {
