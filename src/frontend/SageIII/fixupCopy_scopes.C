@@ -2141,6 +2141,11 @@ public:
     }
     if (sourcePrototype) {
       auto *existingCopy = isSgType(lookupCopiedNode(help_, source));
+      if (existingCopy == nullptr) {
+        // Its owner is an expression of a type that is about to be copied.
+        CopyDepthScope depth(help_);
+        existingCopy = isSgType(source->copy(help_));
+      }
       ROSE_ASSERT(existingCopy != nullptr && existingCopy != source);
       ROSE_ASSERT(existingCopy->has_source_prototype());
       ROSE_ASSERT(existingCopy->variantT() == source->variantT());
@@ -6055,17 +6060,9 @@ SgType *SageInterface::materializeTypeWithCopyMap(SgType *type,
                                                   bool copyOwnedSyntax) {
   ASSERT_not_null(type);
   SgCopyHelp::ConstructionScope construction(help);
-  const auto mapping = help.get_copiedNodeMap().find(type);
   if (copyOwnedSyntax && type->has_source_prototype() &&
-      (mapping == help.get_copiedNodeMap().end() || mapping->second == type)) {
-    if (mapping != help.get_copiedNodeMap().end())
-      help.eraseCopiedNodePair(type);
-    CopyDepthScope depth(help);
-    auto *copy = isSgType(type->copy(help));
-    ROSE_ASSERT(copy != nullptr && copy != type &&
-                copy->variantT() == type->variantT() &&
-                copy->has_source_prototype());
-  }
+      lookupCopiedNode(help, type) == type)
+    help.eraseCopiedNodePair(type);
   // Pairs published while the materializer runs are reconciled through the
   // copied-node map, not through its start-of-call snapshot.
   std::unordered_map<const SgNode *, SgNode *> established;

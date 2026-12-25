@@ -615,8 +615,9 @@ static bool requireAuxiliaryFrontierTraversalRole(
   return false;
 }
 
-[[noreturn]] static void rejectFunctionStructuralFrontierOwnership(
-    SgNode *node, SgFunctionDeclaration *owner, const char *reason) {
+[[noreturn]] static void
+rejectFunctionStructuralFrontierOwnership(SgNode *node, SgNode *owner,
+                                          const char *reason) {
   fprintf(stderr,
           "REX_UNPARSE_INVARIANT[frontier-function-structural-owner]: "
           "node=%p/%s owner=%p/%s reason=%s\n",
@@ -627,8 +628,7 @@ static bool requireAuxiliaryFrontierTraversalRole(
   ROSE_ABORT();
 }
 
-static SgFunctionDeclaration *
-requireExactFunctionStructuralFrontierOwner(SgNode *node) {
+static SgNode *requireExactFunctionStructuralFrontierOwner(SgNode *node) {
   SgFunctionParameterList *parameters = isSgFunctionParameterList(node);
   SgFunctionParameterScope *parameterScope = isSgFunctionParameterScope(node);
   SgCtorInitializerList *initializers = isSgCtorInitializerList(node);
@@ -640,6 +640,15 @@ requireExactFunctionStructuralFrontierOwner(SgNode *node) {
   if (structuralRoleCount != 1) {
     rejectFunctionStructuralFrontierOwnership(
         node, nullptr, "node is not one typed function structural wrapper");
+  }
+
+  // A requires-expression has parameters, too.
+  if (auto *expression = isSgRequiresExpr(node->get_parent())) {
+    if (node != expression->get_local_parameter_list() &&
+        node != expression->get_local_parameter_scope())
+      rejectFunctionStructuralFrontierOwnership(
+          node, expression, "requires-expression does not own the wrapper");
+    return expression;
   }
 
   SgFunctionDeclaration *owner =
@@ -808,8 +817,7 @@ static bool requireFunctionStructuralFrontierTraversalRole(
         &inheritedAttribute) {
   if (inheritedAttribute.isFunctionDeclarationStructuralWrapper) {
     SgNode *wrapper = inheritedAttribute.node;
-    SgFunctionDeclaration *owner =
-        requireExactFunctionStructuralFrontierOwner(wrapper);
+    SgNode *owner = requireExactFunctionStructuralFrontierOwner(wrapper);
     const SgNodePtrList wrapperSuccessors =
         wrapper->get_traversalSuccessorContainer();
     if (node == nullptr || node->get_parent() != wrapper ||
@@ -1958,8 +1966,7 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
     returnAttribute.unparseUsingTokenStream = false;
     returnAttribute.unparseFromTheAST = false;
   } else if (returnAttribute.isFunctionDeclarationStructuralWrapper) {
-    SgFunctionDeclaration *owner =
-        requireExactFunctionStructuralFrontierOwner(n);
+    SgNode *owner = requireExactFunctionStructuralFrontierOwner(n);
     if (statement == nullptr ||
         frontierContext.isStatementMarkedForAstUnparse(statement)) {
       rejectFunctionStructuralFrontierOwnership(
@@ -2293,8 +2300,7 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
   }
 
   if (inheritedAttribute.isFunctionDeclarationStructuralWrapper) {
-    SgFunctionDeclaration *owner =
-        requireExactFunctionStructuralFrontierOwner(n);
+    SgNode *owner = requireExactFunctionStructuralFrontierOwner(n);
     SgStatement *wrapper = isSgStatement(n);
     if (wrapper == nullptr || inheritedAttribute.isFrontier ||
         frontierContext.isStatementMarkedForAstUnparse(wrapper) ||
