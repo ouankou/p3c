@@ -3321,6 +3321,9 @@ protected:
       const clang::DeclContext *,
       std::unordered_map<const clang::TagDecl *, clang::NamedDecl *>>
       p_decl_context_tag_owners;
+  // The functions among them that follow another declarator of the same
+  // declaration.
+  std::unordered_set<const clang::Decl *> p_later_declarator_tag_owners;
   std::unordered_map<clang::RecordDecl *,
                      std::unordered_set<const clang::TagDecl *>>
       p_record_field_tag_owners;
@@ -4423,7 +4426,8 @@ protected:
   SgDeclarationScope *
   activeSourceDeclaratorTagScope(const clang::TagDecl *tag_decl) const;
   std::vector<clang::TagDecl *>
-  nestedDeclaratorTags(clang::TypeLoc type_loc, const clang::TagDecl *base_tag);
+  nestedDeclaratorTags(const clang::NamedDecl *owner, clang::TypeLoc type_loc,
+                       const clang::TagDecl *base_tag);
   SgDeclarationScope *beginNestedDeclaratorTagConstruction(
       const clang::Decl *owner, const std::vector<clang::TagDecl *> &tags,
       const char *context);
@@ -4455,6 +4459,10 @@ protected:
   SgExpression *prepareExpressionForAttachment(SgExpression *expr);
   void requireDetachedSourceExpressionProvenance(SgExpression *expression,
                                                  const char *context) const;
+  clang::Decl *nextDeclarationPastDeclaratorTags(clang::Decl *declaration);
+  bool tagOwnerIsInDeclarationGroup(clang::FunctionDecl *function);
+  bool declarationTextIsWritten(clang::Decl *declaration);
+  bool declarationOwnsTrailingSemicolon(clang::Decl *declaration);
   bool declarationsShareSourceDeclaration(clang::Decl *previous,
                                           clang::Decl *current) const;
   SgDeclarationGroupStatement *
@@ -4463,12 +4471,7 @@ protected:
   SgDeclarationGroupStatement *
   activeExactSourceDeclarationGroupOwner(clang::Decl *member) const;
   bool activeExactDeclarationGroupIsSemantic(clang::Decl *member) const;
-  // Every declarator of a comma-separated declaration repeats the common
-  // declaration-specifier TypeLoc, but only the first declarator writes it.
-  // True when `tag` is introduced there and that first declarator is already
-  // published: the declarator being translated only repeats the specifier.
-  bool
-  activeDeclarationGroupSpecifierIntroducesTag(const clang::TagDecl *tag) const;
+  bool earlierDeclaratorIntroducesTag(const clang::TagDecl *tag);
   bool activeExactSourceDeclarationGroupOwnsPublishedMember(
       clang::Decl *clang_member, SgDeclarationStatement *sage_member) const;
   SgDeclarationGroupStatement *completeExactSourceDeclarationGroupMember(
