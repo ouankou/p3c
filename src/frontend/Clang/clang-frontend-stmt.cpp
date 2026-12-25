@@ -5842,7 +5842,9 @@ bool ClangToSageTranslator::VisitIfStmt(clang::IfStmt *if_stmt, SgNode **node) {
 
     SgStatement *sg_init_stmt =
         translateStatement(clang_if_init_stmt, "if initializer", false);
-    if (llvm::isa<clang::Expr>(clang_if_init_stmt)) {
+    if (llvm::isa<clang::Expr>(clang_if_init_stmt) ||
+        isSgDeclarationGroupStatement(sg_init_stmt) != nullptr) {
+      ROSE_ASSERT(sg_init_stmt->get_parent() == nullptr);
       if_init_wrapper->append_statement(sg_init_stmt);
     } else if (sg_init_stmt->get_parent() != if_init_wrapper ||
                std::count(if_init_wrapper->get_statements().begin(),
@@ -6280,7 +6282,9 @@ bool ClangToSageTranslator::VisitSwitchStmt(clang::SwitchStmt *switch_stmt,
 
   auto translate_wrapper_stmt = [&](clang::Stmt *clang_stmt) {
     SgStatement *sg_stmt = translateStatement(clang_stmt, "switch initializer");
-    if (llvm::isa<clang::Expr>(clang_stmt)) {
+    if (llvm::isa<clang::Expr>(clang_stmt) ||
+        isSgDeclarationGroupStatement(sg_stmt) != nullptr) {
+      ROSE_ASSERT(sg_stmt->get_parent() == nullptr);
       switch_init_wrapper->append_statement(sg_stmt);
     } else {
       require_decl_scope(sg_stmt, switch_init_wrapper);
@@ -14853,10 +14857,17 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
     auto *outer = canonical_scope != nullptr
                       ? canonical_scope->get_semantic_outer_scope()
                       : nullptr;
-    if (outer == nullptr ||
-        (outer != lambda_closure_semantic_owner &&
-         (default_argument_function != nullptr ||
-          !SageInterface::isAncestor(outer, lambda_expression_parent)))) {
+    // The body of a statement expression has no parent while it is built, but
+    // it has a scope.
+    auto encloses_expression = [&](SgScopeStatement *candidate) {
+      SgScopeStatement *scope = lambda_expression_parent;
+      while (scope != nullptr && scope != candidate && !isSgGlobal(scope))
+        scope = scope->get_scope();
+      return scope == candidate;
+    };
+    if (outer == nullptr || (outer != lambda_closure_semantic_owner &&
+                             (default_argument_function != nullptr ||
+                              !encloses_expression(outer)))) {
       std::cerr << "REX_FRONTEND_INVARIANT[lambda-closure-owner]: canonical "
                    "closure does not own the exact expression scope"
                 << std::endl;
