@@ -214,7 +214,8 @@ SgNode *cxxLexicalDeclarationParent(SgDeclarationStatement *declaration) {
 bool cxxSourceGroupMemberIsSupported(SgDeclarationStatement *declaration) {
   return isSgVariableDeclaration(declaration) != nullptr ||
          isSgFunctionDeclaration(declaration) != nullptr ||
-         isSgTypedefDeclaration(declaration) != nullptr;
+         isSgTypedefDeclaration(declaration) != nullptr ||
+         isSgUsingDeclarationStatement(declaration) != nullptr;
 }
 
 struct CxxSourceDeclarationGroup {
@@ -384,8 +385,11 @@ void validateCxxSourceDeclarationGroupContract(
   ROSE_ASSERT(!group.members.empty());
   SgDeclarationStatement *first = group.members.front();
   ASSERT_not_null(first);
-  SgType *firstBase = cxxSourceGroupDeclarationSpecifierType(first);
-  ASSERT_not_null(firstBase);
+  // A using-declaration names declarations and has no type of its own.
+  const bool usingGroup = isSgUsingDeclarationStatement(first) != nullptr;
+  SgType *firstBase =
+      usingGroup ? nullptr : cxxSourceGroupDeclarationSpecifierType(first);
+  ROSE_ASSERT(usingGroup || firstBase != nullptr);
   const SgDeclarationModifier &firstModifier = first->get_declarationModifier();
   if (!cxxSourceGroupDeclarationModifiersMatch(
           group.owner->get_declarationModifier(), firstModifier) ||
@@ -420,7 +424,15 @@ void validateCxxSourceDeclarationGroupContract(
   for (size_t index = 1; index < group.members.size(); ++index) {
     SgDeclarationStatement *member = group.members[index];
     ASSERT_not_null(member);
-    SgType *memberBase = cxxSourceGroupDeclarationSpecifierType(member);
+    if ((isSgUsingDeclarationStatement(member) != nullptr) != usingGroup) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[source-declaration-group]: group=%p "
+              "mixes using-declarations and other declarations\n",
+              static_cast<void *>(group.owner));
+      ROSE_ABORT();
+    }
+    SgType *memberBase =
+        usingGroup ? nullptr : cxxSourceGroupDeclarationSpecifierType(member);
     SgFunctionDeclaration *memberFunction = isSgFunctionDeclaration(member);
     const auto memberConstexpr =
         memberFunction != nullptr
@@ -430,8 +442,8 @@ void validateCxxSourceDeclarationGroupContract(
                    ? SgFunctionDeclaration::e_constexpr
                    : SgFunctionDeclaration::e_constexpr_unspecified);
     const bool commonContractMatches =
-        memberBase != nullptr &&
-        cxxSourceGroupDeclarationSpecifierTypesMatch(firstBase, memberBase) &&
+        (usingGroup ||
+         cxxSourceGroupDeclarationSpecifierTypesMatch(firstBase, memberBase)) &&
         cxxSourceGroupDeclarationModifiersMatch(
             firstModifier, member->get_declarationModifier()) &&
         first->get_linkage() == member->get_linkage() &&
@@ -448,7 +460,8 @@ void validateCxxSourceDeclarationGroupContract(
           "REX_UNPARSE_DETAIL[source-declaration-group]: first-base=%p/%s "
           "member-base=%p/%s equivalent=%d modifiers=%d linkage=%d "
           "extern-brace=%d constexpr=%d\n",
-          static_cast<void *>(firstBase), firstBase->class_name().c_str(),
+          static_cast<void *>(firstBase),
+          firstBase != nullptr ? firstBase->class_name().c_str() : "<null>",
           static_cast<void *>(memberBase),
           memberBase != nullptr ? memberBase->class_name().c_str() : "<null>",
           memberBase != nullptr && cxxSourceGroupDeclarationSpecifierTypesMatch(
@@ -2848,6 +2861,8 @@ void Unparse_ExprStmt::unparseLanguageSpecificStatement(SgStatement *stmt,
         unparseFuncDeclStmt(member, groupInfo);
       } else if (isSgTypedefDeclaration(member) != nullptr) {
         unparseTypeDefStmt(member, groupInfo);
+      } else if (isSgUsingDeclarationStatement(member) != nullptr) {
+        unparseUsingDeclarationStatement(member, groupInfo);
       } else {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[source-declaration-group]: group=%p "
@@ -3454,9 +3469,11 @@ void Unparse_ExprStmt::unparseUsingDeclarationStatement(SgStatement *stmt,
       isSgUsingDeclarationStatement(stmt);
   ASSERT_not_null(usingDeclaration);
 
-  unp->u_sage->printSpecifier(usingDeclaration, info);
-
-  curprint(string("\nusing "));
+  // The later members of a declaration group share the first one's keyword.
+  if (!info.SkipBaseType()) {
+    unp->u_sage->printSpecifier(usingDeclaration, info);
+    curprint(string("\nusing "));
+  }
   if (usingDeclaration->get_source_has_typename()) {
     curprint("typename ");
   }
@@ -3488,7 +3505,9 @@ void Unparse_ExprStmt::unparseUsingDeclarationStatement(SgStatement *stmt,
   if (usingDeclaration->get_source_has_pack_expansion()) {
     curprint("...");
   }
-  curprint(string(";\n"));
+  if (!info.SkipSemiColon()) {
+    curprint(string(";\n"));
+  }
 }
 
 void Unparse_ExprStmt::unparseTemplateInstantiationDirectiveStmt(
