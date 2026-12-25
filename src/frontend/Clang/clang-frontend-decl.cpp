@@ -28137,42 +28137,42 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   clang::Decl *next_member = nextSourceDeclaration(first_member);
   const bool shares_visible_source_declaration =
       declarationsShareSourceDeclaration(first_member, next_member);
-  const clang::SourceLocation first_member_end = first_member->getEndLoc();
-  bool owns_inactive_declarator_tail = false;
-  if (!shares_visible_source_declaration &&
-      requested_role == DeclarationGroupRole::source_lexical &&
-      supported_member(first_member) && first_member_end.isValid() &&
-      !first_member_end.isMacroID()) {
-    clang::FunctionDecl *function =
-        llvm::dyn_cast<clang::FunctionDecl>(declaratorOf(first_member));
-    const bool plain_declarator =
-        function == nullptr || !function->doesThisDeclarationHaveABody();
-    if (plain_declarator) {
-      clang::SourceManager &source_manager =
-          p_compiler_instance->getSourceManager();
-      const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
-      clang::SourceLocation after_member = clang::Lexer::getLocForEndOfToken(
-          first_member_end, 0, source_manager, lang_opts);
-      after_member = source_manager.getFileLoc(after_member);
-      clang::Token next_token;
-      if (after_member.isValid() &&
-          !clang::Lexer::getRawToken(after_member, next_token, source_manager,
-                                     lang_opts, /*IgnoreWhiteSpace=*/true) &&
-          next_token.is(clang::tok::hash)) {
-        clang::SourceLocation begin =
-            source_manager.getFileLoc(first_member->getBeginLoc());
-        clang::SourceLocation end = source_manager.getFileLoc(first_member_end);
-        clang::SourceRange provisional_group =
-            requireDeclarationGroupTrailingSemicolon(
-                clang::SourceRange(begin, end), source_manager, lang_opts,
-                first_member, /*allow_inactive_top_level_comma=*/true);
-        owns_inactive_declarator_tail =
-            p_sage_preprocessor_recorder->sourceRangeContainsSkippedTokens(
-                clang::SourceRange(end, provisional_group.getEnd()));
-      }
+  // Whether a preprocessor branch that is not compiled declares more after the
+  // declarator.
+  auto owns_inactive_declarator_tail = [&](clang::Decl *member) {
+    const clang::SourceLocation member_end = member->getEndLoc();
+    auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaratorOf(member));
+    if (requested_role != DeclarationGroupRole::source_lexical ||
+        !supported_member(member) || !member_end.isValid() ||
+        member_end.isMacroID() ||
+        (function != nullptr && function->doesThisDeclarationHaveABody())) {
+      return false;
     }
-  }
-  if (!shares_visible_source_declaration && !owns_inactive_declarator_tail) {
+    clang::SourceManager &source_manager =
+        p_compiler_instance->getSourceManager();
+    const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
+    const clang::SourceLocation after_member =
+        source_manager.getFileLoc(clang::Lexer::getLocForEndOfToken(
+            member_end, 0, source_manager, lang_opts));
+    clang::Token next_token;
+    if (!after_member.isValid() ||
+        clang::Lexer::getRawToken(after_member, next_token, source_manager,
+                                  lang_opts, /*IgnoreWhiteSpace=*/true) ||
+        next_token.isNot(clang::tok::hash)) {
+      return false;
+    }
+    const clang::SourceLocation end = source_manager.getFileLoc(member_end);
+    const clang::SourceRange provisional_group =
+        requireDeclarationGroupTrailingSemicolon(
+            clang::SourceRange(source_manager.getFileLoc(member->getBeginLoc()),
+                               end),
+            source_manager, lang_opts, member,
+            /*allow_inactive_top_level_comma=*/true);
+    return p_sage_preprocessor_recorder->sourceRangeContainsSkippedTokens(
+        clang::SourceRange(end, provisional_group.getEnd()));
+  };
+  if (!shares_visible_source_declaration &&
+      !owns_inactive_declarator_tail(first_member)) {
     return nullptr;
   }
   if (!supported_member(first_member)) {
@@ -28210,7 +28210,6 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   construction.lexical_scope = lexical_scope;
   construction.group = new SgDeclarationGroupStatement();
   construction.role = requested_role;
-  construction.owns_inactive_declarator_tail = owns_inactive_declarator_tail;
   construction.group->set_scope(lexical_scope);
   if (requested_role == DeclarationGroupRole::semantic_body) {
     setSynthesizedFileInfo(construction.group);
@@ -28259,10 +28258,10 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     previous_member = next_member;
     next_member = nextSourceDeclaration(next_member);
   }
-  if (construction.clang_members.size() <
-          (owns_inactive_declarator_tail ? 1u : 2u) ||
-      (owns_inactive_declarator_tail &&
-       construction.clang_members.size() != 1) ||
+  construction.owns_inactive_declarator_tail =
+      owns_inactive_declarator_tail(previous_member);
+  if ((construction.clang_members.size() < 2 &&
+       !construction.owns_inactive_declarator_tail) ||
       construction.group->get_parent() != nullptr ||
       exact_lexical_declaration_group_reference_count(
           lexical_scope, construction.group) != 0) {

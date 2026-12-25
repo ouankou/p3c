@@ -81,6 +81,7 @@ set(CXX17_TESTCODES
   rex_frontend_declarators_after_nested_declarations.cpp
   rex_frontend_defaulted_functions.cpp
   rex_frontend_friend_declaration_groups.cpp
+  rex_frontend_skipped_declarators.cpp
   test2018_03.C
   test2018_12.C
 )
@@ -164,7 +165,8 @@ rex_lock_test_for_input(
 # computes the same values, and repeats these keywords and directives.
 foreach(_declarations rex_frontend_declarators_after_nested_declarations
                       rex_frontend_defaulted_functions
-                      rex_frontend_friend_declaration_groups)
+                      rex_frontend_friend_declaration_groups
+                      rex_frontend_skipped_declarators)
   add_test(
     NAME Cxx17_tests_${_declarations}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
