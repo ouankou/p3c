@@ -131,6 +131,7 @@ set(CXX20_TESTCODES
   rex_frontend_range_init_declarator_identity.cpp
   rex_frontend_paren_list_array_unknown_bound.cpp
   rex_frontend_defaulted_comparison_owner.cpp
+  rex_frontend_requires_expression_syntax.cpp
   rex_frontend_using_enum.cpp
   rex_frontend_interned_decltype_parameter.cpp
   rex_frontend_substituted_literal_template_argument.cpp
@@ -660,36 +661,41 @@ rex_lock_test_for_input(
   rex_test2026_concepts_requires.cpp
 )
 
-# The output has the using declarations of the input and computes the same
-# values.
-string(CONCAT _rex_using_enum_command
-  "set -e; translator=$1; input=$2; "
-  "rm -rf rex_frontend_using_enum; mkdir rex_frontend_using_enum; "
-  "cd rex_frontend_using_enum; "
+# In every mode the output keeps the lines of the input that match a pattern
+# and computes the same values.
+string(CONCAT _rex_cxx20_roundtrip_command
+  "set -e; translator=$1; input=$2; pattern=$3; name=$(basename $input .cpp); "
+  "rm -rf $name; mkdir $name; cd $name; "
+  "grep -Eo \"$pattern\" $input > expected; "
   "for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do "
   "$translator -w -rose:verbose 0 -std=c++20 $mode $input -o program; "
   "./program; "
-  "grep -Eo 'using (enum|typename) [^;]*;' $input > expected; "
-  "grep -Eo 'using (enum|typename) [^;]*;' rose_rex_frontend_using_enum.cpp "
-  "> actual; "
+  "grep -Eo \"$pattern\" rose_$name.cpp > actual; "
   "diff expected actual; "
   "rm program; "
   "done"
 )
-add_test(
-  NAME Cxx20_tests_rex_frontend_using_enum_roundtrip
-  COMMAND
-    sh -c
-    "${_rex_using_enum_command}"
-    dummy
-    $<TARGET_FILE:testTranslator>
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_using_enum.cpp
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-set_tests_properties(
-  Cxx20_tests_rex_frontend_using_enum_roundtrip
-  PROPERTIES LABELS "Cxx20_tests;rex;CFE;UNPARSER"
-)
+function(rex_add_cxx20_roundtrip_test name pattern)
+  add_test(
+    NAME Cxx20_tests_${name}_roundtrip
+    COMMAND
+      sh -c
+      "${_rex_cxx20_roundtrip_command}"
+      dummy
+      $<TARGET_FILE:testTranslator>
+      ${CMAKE_CURRENT_SOURCE_DIR}/${name}.cpp
+      "${pattern}"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(
+    Cxx20_tests_${name}_roundtrip
+    PROPERTIES LABELS "Cxx20_tests;rex;CFE;UNPARSER"
+  )
+endfunction()
+rex_add_cxx20_roundtrip_test(
+  rex_frontend_using_enum "using (enum|typename) [^;]*;")
+rex_add_cxx20_roundtrip_test(
+  rex_frontend_requires_expression_syntax "typename common<T, U>")
 
 set(_rex_cxx20_char8_source
     "${CMAKE_CURRENT_SOURCE_DIR}/rex_cxx20_char8_type_identity.cpp")
