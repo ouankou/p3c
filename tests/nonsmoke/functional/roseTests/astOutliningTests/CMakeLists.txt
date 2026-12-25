@@ -201,34 +201,37 @@ set_tests_properties(
   rex_outliner_local_type_template_contract
   PROPERTIES LABELS "rex;OUTLINER;AST;TEMPLATE")
 
-# Outlining from a member of a local class, by pragma and by selecting every
-# statement; the selection also reaches the local class copied into an
-# instantiation, which is not a transformation target.  Only the single-file
-# mode: a new file cannot yet carry a captured local type (issue #104).
-foreach(_rex_local_class_driver IN ITEMS outline outlineSelection)
-  set(_rex_local_class_dir
-    ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_local_class_member_${_rex_local_class_driver})
-  file(MAKE_DIRECTORY ${_rex_local_class_dir})
-  set(_rex_local_class_selection)
-  if(_rex_local_class_driver STREQUAL outlineSelection)
-    set(_rex_local_class_selection -rose:outline:seq 1)
-  endif()
-  add_test(
-    NAME rex_outliner_local_class_member_${_rex_local_class_driver}
-    WORKING_DIRECTORY ${_rex_local_class_dir}
-    COMMAND $<TARGET_FILE:${_rex_local_class_driver}>
-      ${_rex_local_class_selection}
-      -rose:outline:parameter_wrapper
-      -rose:detect_dangling_pointers
-      1
-      -c
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_local_class_member.cpp)
-  set_tests_properties(
-    rex_outliner_local_class_member_${_rex_local_class_driver}
-    PROPERTIES LABELS "rex;OUTLINER;AST;TEMPLATE")
+# Outlining from a member of a local or nested class, by pragma and by
+# selecting the first eligible statement.  The traversal reaches the class
+# copied into an instantiation first, which is not a transformation target.
+# Only the single-file mode: a new file cannot yet carry a captured local type
+# (issue #104).
+foreach(_rex_class_member IN ITEMS local_class_member instantiated_nested_class)
+  foreach(_rex_class_driver IN ITEMS outline outlineSelection)
+    set(_rex_class_dir
+      ${CMAKE_CURRENT_BINARY_DIR}/rex_outliner_${_rex_class_member}_${_rex_class_driver})
+    file(MAKE_DIRECTORY ${_rex_class_dir})
+    set(_rex_class_selection)
+    if(_rex_class_driver STREQUAL outlineSelection)
+      set(_rex_class_selection -rose:outline:seq 1)
+    endif()
+    add_test(
+      NAME rex_outliner_${_rex_class_member}_${_rex_class_driver}
+      WORKING_DIRECTORY ${_rex_class_dir}
+      COMMAND $<TARGET_FILE:${_rex_class_driver}>
+        ${_rex_class_selection}
+        -rose:outline:parameter_wrapper
+        -rose:detect_dangling_pointers
+        1
+        -c
+        ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_rex_class_member}.cpp)
+    set_tests_properties(
+      rex_outliner_${_rex_class_member}_${_rex_class_driver}
+      PROPERTIES LABELS "rex;OUTLINER;AST;TEMPLATE")
+  endforeach()
 endforeach()
-unset(_rex_local_class_dir)
-unset(_rex_local_class_selection)
+unset(_rex_class_dir)
+unset(_rex_class_selection)
 
 add_test(
   NAME rex_outliner_dependent_namespace_target_table_contract
