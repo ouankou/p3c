@@ -52,6 +52,13 @@ using OutlinedFunctionParameterBindings =
 //! variable that it stands for in an outlined function; 0 for other variables.
 ROSE_DLL_API std::size_t capturedValueDepth(const SgInitializedName *variable);
 
+//! Whether the outliner made a variable to reach a captured object, or the
+//! object of a member function.  Such a pointer never changes.
+bool isCapturePointer(const SgInitializedName *variable);
+
+//! Note the variable that replaces the this pointer in outlined functions.
+void addThisPointer(const SgInitializedName *variable);
+
 //! Keep the depths for the copy of an outlined function that replaces it.
 void moveCapturedValueDepths(SgFunctionDeclaration *function,
                              const SgCopyHelp::copiedNodeMapType &copies);

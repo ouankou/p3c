@@ -5750,6 +5750,12 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
                  std::inserter(pdSyms2, pdSyms2.begin()),
                  ASTtools::VarSymLess());
   pdSyms3 = pdSyms2;
+  // A task can run after the end of the function that made these pointers, so
+  // it takes the pointers and not their addresses.
+  if (target1 != nullptr)
+    for (const SgVariableSymbol *symbol : syms)
+      if (Outliner::isCapturePointer(symbol->get_declaration()))
+        pdSyms3.erase(symbol);
 
   // lastprivate and reduction variables cannot be excluded  since write access
   // to their shared copies
