@@ -39,7 +39,8 @@ Rose::AstJson::JsonValue functionArgumentJson(Rose::AstJson::JsonValue type) {
     "source_type_qualification_present":false,
     "source_type_global_qualification":false,
     "source_type_qualification_tokens":[],
-    "source_type_elaboration_required":false
+    "source_type_elaboration_required":false,
+    "needs_definitions":false
   })");
   argument.object.emplace("type", std::move(type));
   return argument;
@@ -11415,7 +11416,8 @@ void requireRejectedInlineListOwnership() {
     "source_type_qualification_present":false,
     "source_type_global_qualification":false,
     "source_type_qualification_tokens":[],
-    "source_type_elaboration_required":false
+    "source_type_elaboration_required":false,
+    "needs_definitions":false
   })");
   argument.object["type"] = parseJson(rawTypeJson(source_types[2].get(), {}));
   argument.object.at("type").object.at("base_expression") =
@@ -16059,7 +16061,7 @@ void requireFunctionFactoryOwnership() {
            {"type", "is_pack_expansion", "source_type_qualification_present",
             "source_type_global_qualification",
             "source_type_qualification_tokens",
-            "source_type_elaboration_required"}) {
+            "source_type_elaboration_required", "needs_definitions"}) {
         for (bool missing : {false, true}) {
           malformed = valid;
           auto &argument = malformed.object.at("arguments").array.front();
@@ -16986,6 +16988,7 @@ void requireExternalDeclarationProvenance() {
           std::pair{"using_assignment_copy_constructor_syntax", "not a bool"},
           std::pair{"is_parameter_pack", "not a bool"},
           std::pair{"is_pack_element", "not a bool"},
+          std::pair{"needs_definitions", "not a bool"},
           std::pair{"deduction_guide_default_available", "not a bool"},
           std::pair{"storage_modifier", "storage_modifier"},
           std::pair{"storage_size_bytes", "storage size is negative"},
@@ -17024,6 +17027,7 @@ void requireExternalDeclarationProvenance() {
           std::tuple{"is_predefined_identifier", "true"},
           std::tuple{"is_parameter_pack", "true"},
           std::tuple{"is_pack_element", "true"},
+          std::tuple{"needs_definitions", "true"},
           std::tuple{"storage_modifier", "3"},
           std::tuple{"storage_size_bytes", "1"},
           std::tuple{"generated_variable_role", "1"},
