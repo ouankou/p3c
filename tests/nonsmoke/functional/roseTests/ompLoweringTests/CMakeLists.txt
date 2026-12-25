@@ -352,6 +352,7 @@ set(OMP_C_COMPILE_BASE_CASES
   ompfor8.c
   parallel_pragma.c
   private-duplicate.c
+  rex_omp_lowering_host_file.c
   rex_omp_lowering_loop_transform_ownership.c
   rex_openmp_ordered_map_sections.c
   single2.c
@@ -844,25 +845,28 @@ if(ENABLE-C)
     endif()
   endforeach()
 
-  set(_full_verify_dir
-      ${_omp_lowering_test_output_dir}/legacy_compile_only/c/full_verify_c)
-  set_tests_properties(omp_lowering_c_compile_only_full_verify_c
-    PROPERTIES FIXTURES_SETUP rex_omp_full_verify_sources)
-  add_test(NAME rex_omp_full_verify_host_compile
-    COMMAND ${ROSE_LLVM_CLANG_C_DRIVER} -std=c11 -fopenmp
-      -I${_omp_lowering_inc}
-      -c ${_full_verify_dir}/rose_full_verify.c
-      -o ${_full_verify_dir}/native_host.o)
-  add_test(NAME rex_omp_full_verify_outlined_compile
-    COMMAND ${ROSE_LLVM_CLANG_C_DRIVER} -std=c11 -fopenmp
-      -I${_omp_lowering_inc}
-      -c ${_full_verify_dir}/rex_lib_full_verify.c
-      -o ${_full_verify_dir}/native_outlined.o)
-  set_tests_properties(rex_omp_full_verify_host_compile
-    rex_omp_full_verify_outlined_compile
-    PROPERTIES FIXTURES_REQUIRED rex_omp_full_verify_sources
-      TIMEOUT 120 LABELS "rex;OMPLOWERING;OMPLOWERING_GENERATED_COMPILE")
-  unset(_full_verify_dir)
+  # The host functions of these files and the outlined ones both compile.
+  foreach(_case full_verify rex_omp_lowering_host_file)
+    set(_case_dir
+        ${_omp_lowering_test_output_dir}/legacy_compile_only/c/${_case}_c)
+    string(REGEX REPLACE "^rex_omp_" "" _name ${_case})
+    set_tests_properties(omp_lowering_c_compile_only_${_case}_c
+      PROPERTIES FIXTURES_SETUP rex_omp_${_name}_sources)
+    add_test(NAME rex_omp_${_name}_host_compile
+      COMMAND ${ROSE_LLVM_CLANG_C_DRIVER} -std=c11 -fopenmp
+        -I${_omp_lowering_inc}
+        -c ${_case_dir}/rose_${_case}.c
+        -o ${_case_dir}/native_host.o)
+    add_test(NAME rex_omp_${_name}_outlined_compile
+      COMMAND ${ROSE_LLVM_CLANG_C_DRIVER} -std=c11 -fopenmp
+        -I${_omp_lowering_inc}
+        -c ${_case_dir}/rex_lib_${_case}.c
+        -o ${_case_dir}/native_outlined.o)
+    set_tests_properties(rex_omp_${_name}_host_compile
+      rex_omp_${_name}_outlined_compile
+      PROPERTIES FIXTURES_REQUIRED rex_omp_${_name}_sources
+        TIMEOUT 120 LABELS "rex;OMPLOWERING;OMPLOWERING_GENERATED_COMPILE")
+  endforeach()
 
   set(_loop_transform_ownership_name
       rex_omp_lowering_loop_transform_ownership_c)
