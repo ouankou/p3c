@@ -4973,7 +4973,7 @@ public:
   virtual bool VisitUnresolvedUsingTypenameDecl(
       clang::UnresolvedUsingTypenameDecl *unresolved_using_type_name_decl,
       SgNode **node);
-  virtual bool VisitUsingDecl(clang::UsingDecl *using_decl, SgNode **node);
+  virtual bool VisitUsingDecl(clang::BaseUsingDecl *using_decl, SgNode **node);
   virtual bool
   VisitUsingDirectiveDecl(clang::UsingDirectiveDecl *using_directive_decl,
                           SgNode **node);

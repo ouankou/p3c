@@ -2363,6 +2363,12 @@ rawNodeProperties(SgNode *node,
         "source_terminal_name", stmt->get_source_terminal_name().getString()));
     fields.push_back(rawBoolField("is_inheriting_constructor",
                                   stmt->get_is_inheriting_constructor()));
+    fields.push_back(
+        rawBoolField("source_has_typename", stmt->get_source_has_typename()));
+    fields.push_back(
+        rawBoolField("source_has_enum", stmt->get_source_has_enum()));
+    fields.push_back(rawBoolField("source_has_pack_expansion",
+                                  stmt->get_source_has_pack_expansion()));
   } else if (SgImportStatement *stmt = isSgImportStatement(node)) {
     stmt->validate_import_state();
     fields.push_back(

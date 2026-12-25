@@ -23,3 +23,18 @@ struct RexJsonUsingConcrete : RexJsonUsingTemplateBase<long> {
   using RexJsonUsingTemplateBase<long>::RexJsonUsingTemplateBase;
   using RexJsonUsingTemplateBase<long>::rex_call;
 };
+
+struct RexJsonUsingScope {
+  enum class color { red, green };
+  typedef int type;
+};
+
+struct RexJsonUsingEnum : RexJsonUsingScope {
+  using enum RexJsonUsingScope::color;
+  using typename RexJsonUsingScope::type;
+};
+
+template <class... T> struct RexJsonUsingPack : T... {
+  using T::rex_call...;
+  using typename T::type...;
+};

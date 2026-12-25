@@ -2597,6 +2597,9 @@ SgNode *createNodeFromRecordImpl(
     const SgName terminal_name = p.requiredName("source_terminal_name");
     const bool inheriting_constructor =
         p.requiredBool("is_inheriting_constructor");
+    const bool has_typename = p.requiredBool("source_has_typename");
+    const bool has_enum = p.requiredBool("source_has_enum");
+    const bool has_pack_expansion = p.requiredBool("source_has_pack_expansion");
     if ((declaration_target == nullptr) == (using_name == nullptr))
       throw std::runtime_error(
           "AST JSON using declaration has no exact typed target");
@@ -2607,6 +2610,9 @@ SgNode *createNodeFromRecordImpl(
             record, ownership, dependencies, declaration_target, using_name);
     statement->set_source_terminal_name(terminal_name);
     statement->set_is_inheriting_constructor(inheriting_constructor);
+    statement->set_source_has_typename(has_typename);
+    statement->set_source_has_enum(has_enum);
+    statement->set_source_has_pack_expansion(has_pack_expansion);
     return statement;
   }
   if (kind == "SgImportStatement") {
@@ -4832,6 +4838,9 @@ static SgNode *createNodeFromRecordWithMappedDependencies(
   } else if (record.kind == "SgUsingDeclarationStatement") {
     (void)record.properties.requiredName("source_terminal_name");
     (void)record.properties.requiredBool("is_inheriting_constructor");
+    for (const char *field : {"source_has_typename", "source_has_enum",
+                              "source_has_pack_expansion"})
+      (void)record.properties.requiredBool(field);
     if (uint64_t declaration =
             exactSerializedPointerTarget(record, "declaration", "declaration"))
       target = nodeByIdAs<SgDeclarationStatement>(dependencies, declaration);

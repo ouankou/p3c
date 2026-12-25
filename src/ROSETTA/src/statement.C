@@ -2673,6 +2673,10 @@ void Grammar::setUpStatements() {
   UsingDeclarationStatement.setDataPrototype(
       "bool", "source_has_typename", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // `using enum E;`, whose target is the enum.
+  UsingDeclarationStatement.setDataPrototype(
+      "bool", "source_has_enum", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   UsingDeclarationStatement.setDataPrototype(
       "bool", "source_has_pack_expansion", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);

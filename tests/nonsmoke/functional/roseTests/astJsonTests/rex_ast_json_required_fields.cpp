@@ -18810,6 +18810,21 @@ int main() {
   requireNodeEnumFailure("SgUsingDeclarationStatement",
                          "{\"source_terminal_name\":\"\"}",
                          "missing key: is_inheriting_constructor");
+  requireNodeEnumFailure("SgUsingDeclarationStatement",
+                         "{\"source_terminal_name\":\"\","
+                         "\"is_inheriting_constructor\":false}",
+                         "missing key: source_has_typename");
+  requireNodeEnumFailure("SgUsingDeclarationStatement",
+                         "{\"source_terminal_name\":\"\","
+                         "\"is_inheriting_constructor\":false,"
+                         "\"source_has_typename\":false}",
+                         "missing key: source_has_enum");
+  requireNodeEnumFailure("SgUsingDeclarationStatement",
+                         "{\"source_terminal_name\":\"\","
+                         "\"is_inheriting_constructor\":false,"
+                         "\"source_has_typename\":false,"
+                         "\"source_has_enum\":false}",
+                         "missing key: source_has_pack_expansion");
   requireNodeEnumFailure("SgNamespaceSourceFragment",
                          "{\"namespace_source_fragment_kind\":1}",
                          "missing key: namespace_source_fragment_form");

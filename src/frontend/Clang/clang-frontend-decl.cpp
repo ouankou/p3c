@@ -3336,6 +3336,55 @@ static void preserveExplicitUsingDeclarationQualifier(
                                   "using-declaration");
 }
 
+// What a using declaration spells before and after the name it introduces.
+struct UsingDeclarationSpelling {
+  clang::NestedNameSpecifierLoc qualifier;
+  clang::SourceRange name;
+  bool has_typename = false;
+  bool has_enum = false;
+  bool has_pack_expansion = false;
+};
+
+static UsingDeclarationSpelling
+usingDeclarationSpelling(const clang::NamedDecl *declaration) {
+  if (auto *source = llvm::dyn_cast_or_null<clang::UsingDecl>(declaration))
+    return {source->getQualifierLoc(), source->getNameInfo().getSourceRange(),
+            source->hasTypename()};
+  if (auto *source = llvm::dyn_cast_or_null<clang::UsingEnumDecl>(declaration))
+    return {source->getQualifierLoc(), source->getLocation(), false, true};
+  if (auto *source =
+          llvm::dyn_cast_or_null<clang::UnresolvedUsingValueDecl>(declaration))
+    return {source->getQualifierLoc(), source->getNameInfo().getSourceRange(),
+            false, false, source->isPackExpansion()};
+  if (auto *source = llvm::dyn_cast_or_null<clang::UnresolvedUsingTypenameDecl>(
+          declaration))
+    return {source->getQualifierLoc(), source->getNameInfo().getSourceRange(),
+            true, false, source->isPackExpansion()};
+  fprintf(stderr,
+          "REX_FRONTEND_INVARIANT[using-declaration-spelling]: "
+          "declaration=%p/%s is not a using declaration\n",
+          static_cast<const void *>(declaration),
+          declaration != nullptr ? declaration->getDeclKindName() : "<null>");
+  ROSE_ABORT();
+}
+
+static void
+recordUsingDeclarationSpelling(SgUsingDeclarationStatement *statement,
+                               const UsingDeclarationSpelling &spelling,
+                               const std::string &terminal_name,
+                               clang::CompilerInstance *compiler_instance) {
+  statement->set_source_terminal_name(SgName(terminal_name));
+  statement->set_source_has_typename(spelling.has_typename);
+  statement->set_source_has_enum(spelling.has_enum);
+  statement->set_source_has_pack_expansion(spelling.has_pack_expansion);
+  if (spelling.has_enum && !spelling.qualifier) {
+    statement->set_source_name_qualification_present(true);
+    return;
+  }
+  preserveExplicitUsingDeclarationQualifier(statement, spelling.qualifier,
+                                            compiler_instance);
+}
+
 static void preserveExplicitInitializedNameTypeQualifier(
     SgInitializedName *init_name, clang::NestedNameSpecifierLoc qualifier_loc,
     clang::CompilerInstance *compiler_instance,
@@ -7889,8 +7938,16 @@ is_semantic_template_instantiation_field(const clang::FieldDecl *field_decl) {
   return is_semantic_template_instantiation_record_member(field_decl);
 }
 
-static bool
-is_semantic_template_instantiation_using_decl(clang::UsingDecl *using_decl) {
+static clang::NamedDecl *
+usingDeclarationPattern(clang::BaseUsingDecl *using_decl) {
+  clang::ASTContext &context = using_decl->getASTContext();
+  if (auto *using_enum = llvm::dyn_cast<clang::UsingEnumDecl>(using_decl))
+    return context.getInstantiatedFromUsingEnumDecl(using_enum);
+  return context.getInstantiatedFromUsingDecl(using_decl);
+}
+
+static bool is_semantic_template_instantiation_using_decl(
+    clang::BaseUsingDecl *using_decl) {
 
   if (using_decl == nullptr) {
     return false;
@@ -7916,8 +7973,7 @@ is_semantic_template_instantiation_using_decl(clang::UsingDecl *using_decl) {
   const bool context_is_semantic_instantiation =
       record_is_semantic_instantiation || function_is_semantic_instantiation;
 
-  clang::NamedDecl *source_pattern =
-      using_decl->getASTContext().getInstantiatedFromUsingDecl(using_decl);
+  clang::NamedDecl *source_pattern = usingDeclarationPattern(using_decl);
   if (!context_is_semantic_instantiation) {
     if (source_pattern != nullptr) {
       fprintf(stderr,
@@ -7933,7 +7989,7 @@ is_semantic_template_instantiation_using_decl(clang::UsingDecl *using_decl) {
   }
 
   if (source_pattern == nullptr || source_pattern == using_decl ||
-      (!llvm::isa<clang::UsingDecl>(source_pattern) &&
+      (!llvm::isa<clang::BaseUsingDecl>(source_pattern) &&
        !llvm::isa<clang::UnresolvedUsingValueDecl>(source_pattern) &&
        !llvm::isa<clang::UnresolvedUsingTypenameDecl>(source_pattern))) {
     fprintf(stderr,
@@ -26808,7 +26864,9 @@ translate_decl:
     ROSE_ASSERT(ret_status == false || result != nullptr);
     break;
   case clang::Decl::Using:
-    ret_status = VisitUsingDecl((clang::UsingDecl *)decl, &result);
+  case clang::Decl::UsingEnum:
+    ret_status =
+        VisitUsingDecl(llvm::cast<clang::BaseUsingDecl>(decl), &result);
     ROSE_ASSERT(ret_status == false || result != nullptr);
     break;
   case clang::Decl::UsingDirective:
@@ -51425,17 +51483,14 @@ bool ClangToSageTranslator::VisitUnresolvedUsingTypenameDecl(
         target_name, true,
         "VisitUnresolvedUsingTypenameDecl:semantic-target-provenance");
   } else {
-    using_statement->set_source_terminal_name(SgName(source_terminal_name));
-    using_statement->set_source_has_typename(true);
-    using_statement->set_source_has_pack_expansion(
-        unresolved_using_type_name_decl->isPackExpansion());
     applySourceRange(target_name,
                      unresolved_using_type_name_decl->getSourceRange());
     applySourceRange(using_statement,
                      unresolved_using_type_name_decl->getSourceRange());
-    preserveExplicitUsingDeclarationQualifier(
-        using_statement, unresolved_using_type_name_decl->getQualifierLoc(),
-        p_compiler_instance);
+    recordUsingDeclarationSpelling(
+        using_statement,
+        usingDeclarationSpelling(unresolved_using_type_name_decl),
+        source_terminal_name, p_compiler_instance);
     publishFreshUsingDeclarationSurface(
         p_decl_attachment_session, using_statement, current_scope,
         "VisitUnresolvedUsingTypenameDecl:source-owner",
@@ -51701,6 +51756,7 @@ static void requireExactSemanticUsingDeclarationOwner(
       using_statement != nullptr &&
       using_statement->get_source_terminal_name().getString().empty() &&
       !using_statement->get_source_has_typename() &&
+      !using_statement->get_source_has_enum() &&
       !using_statement->get_source_has_pack_expansion() &&
       !using_statement->get_source_name_qualification_present() &&
       !using_statement->get_source_name_global_qualification() &&
@@ -51798,7 +51854,7 @@ static void publishFreshUsingDeclarationSurface(
                                            lexical_owner, context);
 }
 
-bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
+bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
                                            SgNode **node) {
   if (using_decl == nullptr || node == nullptr) {
     fprintf(stderr, "REX_FRONTEND_INVARIANT[using-terminal-name]: UsingDecl "
@@ -51842,62 +51898,13 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
   clang::NamedDecl *exact_surface_using = using_decl;
   if (semantic_generated_statement_using &&
       semantic_template_instantiation_using) {
-    exact_surface_using =
-        using_decl->getASTContext().getInstantiatedFromUsingDecl(using_decl);
+    exact_surface_using = usingDeclarationPattern(using_decl);
   }
-  auto exact_using_name_info =
-      [](clang::NamedDecl *declaration) -> clang::DeclarationNameInfo {
-    if (clang::UsingDecl *source =
-            llvm::dyn_cast_or_null<clang::UsingDecl>(declaration)) {
-      return source->getNameInfo();
-    }
-    if (clang::UnresolvedUsingValueDecl *value =
-            llvm::dyn_cast_or_null<clang::UnresolvedUsingValueDecl>(
-                declaration)) {
-      return value->getNameInfo();
-    }
-    if (clang::UnresolvedUsingTypenameDecl *type =
-            llvm::dyn_cast_or_null<clang::UnresolvedUsingTypenameDecl>(
-                declaration)) {
-      return type->getNameInfo();
-    }
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[using-instantiation-surface]: exact "
-            "producer=%p/%s has no using name surface\n",
-            static_cast<void *>(declaration),
-            declaration != nullptr ? declaration->getDeclKindName() : "<null>");
-    ROSE_ABORT();
-  };
-  auto exact_using_qualifier_loc =
-      [](clang::NamedDecl *declaration) -> clang::NestedNameSpecifierLoc {
-    if (clang::UsingDecl *source =
-            llvm::dyn_cast_or_null<clang::UsingDecl>(declaration)) {
-      return source->getQualifierLoc();
-    }
-    if (clang::UnresolvedUsingValueDecl *value =
-            llvm::dyn_cast_or_null<clang::UnresolvedUsingValueDecl>(
-                declaration)) {
-      return value->getQualifierLoc();
-    }
-    if (clang::UnresolvedUsingTypenameDecl *type =
-            llvm::dyn_cast_or_null<clang::UnresolvedUsingTypenameDecl>(
-                declaration)) {
-      return type->getQualifierLoc();
-    }
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[using-instantiation-surface]: exact "
-            "producer=%p/%s has no using qualifier surface\n",
-            static_cast<void *>(declaration),
-            declaration != nullptr ? declaration->getDeclKindName() : "<null>");
-    ROSE_ABORT();
-  };
+  const UsingDeclarationSpelling spelling =
+      usingDeclarationSpelling(exact_surface_using);
   std::string source_terminal_name;
   if (!semantic_only_using || semantic_generated_statement_using) {
-    const clang::DeclarationNameInfo source_name_info =
-        exact_using_name_info(exact_surface_using);
-    const clang::SourceRange source_name_range =
-        source_name_info.getSourceRange();
-    source_terminal_name = trimWhitespace(getSourceText(source_name_range));
+    source_terminal_name = trimWhitespace(getSourceText(spelling.name));
     if (source_terminal_name.empty()) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[using-terminal-name]: UsingDecl=%p "
@@ -51958,9 +51965,6 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
       requireExactUsingDeclarationSurfaceOwner(
           p_decl_attachment_session, existing, existing->get_scope(),
           "VisitUsingDecl:cached-source-owner");
-      preserveExplicitUsingDeclarationQualifier(
-          existing, exact_using_qualifier_loc(exact_surface_using),
-          p_compiler_instance);
       require_exact_source_terminal(existing);
     }
     *node = existing;
@@ -52255,10 +52259,8 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
       setSynthesizedFileInfo(using_stmt);
       mark_compiler_generated_frontend_specific(using_stmt);
       if (semantic_generated_typed_child_using) {
-        using_stmt->set_source_terminal_name(SgName(source_terminal_name));
-        preserveExplicitUsingDeclarationQualifier(
-            using_stmt, exact_using_qualifier_loc(exact_surface_using),
-            p_compiler_instance);
+        recordUsingDeclarationSpelling(
+            using_stmt, spelling, source_terminal_name, p_compiler_instance);
       }
       SageBuilder::attachAuxiliaryDeclaration(current_scope, using_stmt);
       publishExactEffectiveDeclarationAccess(
@@ -52275,24 +52277,20 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
           sg_ctor_name, true,
           "VisitUsingDecl:inheriting-semantic-instantiation-target");
     } else if (semantic_generated_statement_using) {
-      using_stmt->set_source_terminal_name(SgName(source_terminal_name));
       setSynthesizedFileInfo(sg_ctor_name);
       mark_compiler_generated_frontend_specific(sg_ctor_name);
       setSynthesizedFileInfo(using_stmt);
       mark_compiler_generated_frontend_specific(using_stmt);
-      preserveExplicitUsingDeclarationQualifier(
-          using_stmt, exact_using_qualifier_loc(exact_surface_using),
-          p_compiler_instance);
+      recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                     p_compiler_instance);
       publishFreshUsingDeclarationSurface(
           p_decl_attachment_session, using_stmt, current_scope,
           "VisitUsingDecl:inheriting-generated-statement-owner");
     } else {
-      using_stmt->set_source_terminal_name(SgName(source_terminal_name));
       applySourceRange(sg_ctor_name, using_decl->getSourceRange());
       applySourceRange(using_stmt, using_decl->getSourceRange());
-      preserveExplicitUsingDeclarationQualifier(
-          using_stmt, exact_using_qualifier_loc(exact_surface_using),
-          p_compiler_instance);
+      recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                     p_compiler_instance);
       if (using_statement_construction != nullptr &&
           using_statement_construction->typed_child_owner != nullptr) {
         publish_typed_using_child(
@@ -52378,9 +52376,6 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
           }
           p_decl_translation_map[s] = existing;
         }
-        preserveExplicitUsingDeclarationQualifier(
-            existing, exact_using_qualifier_loc(exact_surface_using),
-            p_compiler_instance);
         require_exact_source_terminal(existing);
         diagnose_null_scope(existing, "UsingDecl");
         *node = existing;
@@ -52469,10 +52464,10 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
           resolveScopeFromDeclContext(decl_context));
     }
     if (target_scope == nullptr && using_decl != nullptr &&
-        using_decl->getQualifier()) {
+        spelling.qualifier) {
       target_scope =
           normalize_using_target_scope(buildNonrealScopeFromNestedNameSpecifier(
-              using_decl->getQualifier(), current_scope));
+              spelling.qualifier.getNestedNameSpecifier(), current_scope));
     }
     if (target_scope == nullptr) {
       fprintf(stderr,
@@ -52526,7 +52521,12 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
     return false;
   };
 
+  // The enum itself is the target of a using-enum declaration.
+  if (auto *using_enum = llvm::dyn_cast<clang::UsingEnumDecl>(using_decl))
+    try_using_target(using_enum->getEnumDecl());
   for (clang::UsingShadowDecl *shadow : using_decl->shadows()) {
+    if (resolved)
+      break;
     if (shadow == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[using-declaration-shadow]: "
@@ -52536,10 +52536,7 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
       ROSE_ABORT();
     }
 
-    clang::NamedDecl *target = shadow->getTargetDecl();
-    if (try_using_target(target)) {
-      break;
-    }
+    try_using_target(shadow->getTargetDecl());
   }
 
   // Clang drops every UsingShadowDecl when declarations in the derived class
@@ -52547,7 +52544,8 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
   // UsingDecl still has an exact target: look it up in the explicitly written
   // qualifier instead of inventing a target from the derived scope.
   if (!resolved && using_decl->shadow_size() == 0) {
-    clang::NestedNameSpecifier qualifier = using_decl->getQualifier();
+    clang::NestedNameSpecifier qualifier =
+        spelling.qualifier.getNestedNameSpecifier();
     clang::DeclContext *nominated_context = nullptr;
     if (clang::CXXRecordDecl *record = qualifier.getAsRecordDecl()) {
       if (clang::CXXRecordDecl *definition = record->getDefinition()) {
@@ -52625,10 +52623,8 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
     setSynthesizedFileInfo(using_stmt);
     mark_compiler_generated_frontend_specific(using_stmt);
     if (semantic_generated_typed_child_using) {
-      using_stmt->set_source_terminal_name(SgName(source_terminal_name));
-      preserveExplicitUsingDeclarationQualifier(
-          using_stmt, exact_using_qualifier_loc(exact_surface_using),
-          p_compiler_instance);
+      recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                     p_compiler_instance);
     }
     SageBuilder::attachAuxiliaryDeclaration(current_scope, using_stmt);
     publishExactEffectiveDeclarationAccess(
@@ -52644,21 +52640,18 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
           sg_init_name, true, "VisitUsingDecl:semantic-instantiation-target");
     }
   } else if (semantic_generated_statement_using) {
-    using_stmt->set_source_terminal_name(SgName(source_terminal_name));
     if (owns_initialized_name) {
       setSynthesizedFileInfo(sg_init_name);
       mark_compiler_generated_frontend_specific(sg_init_name);
     }
     setSynthesizedFileInfo(using_stmt);
     mark_compiler_generated_frontend_specific(using_stmt);
-    preserveExplicitUsingDeclarationQualifier(
-        using_stmt, exact_using_qualifier_loc(exact_surface_using),
-        p_compiler_instance);
+    recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                   p_compiler_instance);
     publishFreshUsingDeclarationSurface(
         p_decl_attachment_session, using_stmt, current_scope,
         "VisitUsingDecl:generated-statement-owner");
   } else {
-    using_stmt->set_source_terminal_name(SgName(source_terminal_name));
     if (owns_initialized_name) {
       if (resolved_target_decl == nullptr) {
         fprintf(stderr,
@@ -52672,9 +52665,8 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::UsingDecl *using_decl,
       applySourceRange(sg_init_name, resolved_target_decl->getSourceRange());
     }
     applySourceRange(using_stmt, using_decl->getSourceRange());
-    preserveExplicitUsingDeclarationQualifier(
-        using_stmt, exact_using_qualifier_loc(exact_surface_using),
-        p_compiler_instance);
+    recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                   p_compiler_instance);
     if (using_statement_construction != nullptr &&
         using_statement_construction->typed_child_owner != nullptr) {
       publish_typed_using_child(using_stmt,
@@ -53207,9 +53199,7 @@ bool ClangToSageTranslator::VisitUsingShadowDecl(
   if (is_inheriting_ctor_shadow) {
     using_stmt->set_is_inheriting_constructor(true);
   }
-  clang::BaseUsingDecl *introducer = using_shadow_decl->getIntroducer();
-  clang::UsingDecl *source_using =
-      llvm::dyn_cast_or_null<clang::UsingDecl>(introducer);
+  clang::BaseUsingDecl *source_using = using_shadow_decl->getIntroducer();
   if (source_using == nullptr) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[using-shadow-introducer]: shadow=%p "
@@ -53218,12 +53208,10 @@ bool ClangToSageTranslator::VisitUsingShadowDecl(
             target->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  const clang::DeclarationNameInfo source_name_info =
-      source_using->getNameInfo();
-  const clang::SourceRange source_name_range =
-      source_name_info.getSourceRange();
+  const UsingDeclarationSpelling spelling =
+      usingDeclarationSpelling(source_using);
   const std::string source_terminal_name =
-      trimWhitespace(getSourceText(source_name_range));
+      trimWhitespace(getSourceText(spelling.name));
   if (source_terminal_name.empty()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[using-terminal-name]: shadow=%p "
@@ -53232,10 +53220,9 @@ bool ClangToSageTranslator::VisitUsingShadowDecl(
             static_cast<void *>(source_using));
     ROSE_ABORT();
   }
-  using_stmt->set_source_terminal_name(SgName(source_terminal_name));
   applySourceRange(using_stmt, source_using->getSourceRange());
-  preserveExplicitUsingDeclarationQualifier(
-      using_stmt, source_using->getQualifierLoc(), p_compiler_instance);
+  recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
+                                 p_compiler_instance);
   publishFreshUsingDeclarationSurface(
       p_decl_attachment_session, using_stmt, current_scope,
       "VisitUsingShadowDecl:source-owner",
@@ -83681,13 +83668,10 @@ bool ClangToSageTranslator::VisitUnresolvedUsingValueDecl(
         init_name, true,
         "VisitUnresolvedUsingValueDecl:semantic-target-provenance");
   } else {
-    using_stmt->set_source_terminal_name(SgName(source_terminal_name));
-    using_stmt->set_source_has_pack_expansion(
-        unresolved_using_value_decl->isPackExpansion());
     applySourceRange(using_stmt, unresolved_using_value_decl->getSourceRange());
-    preserveExplicitUsingDeclarationQualifier(
-        using_stmt, unresolved_using_value_decl->getQualifierLoc(),
-        p_compiler_instance);
+    recordUsingDeclarationSpelling(
+        using_stmt, usingDeclarationSpelling(unresolved_using_value_decl),
+        source_terminal_name, p_compiler_instance);
     publishFreshUsingDeclarationSurface(
         p_decl_attachment_session, using_stmt, current_scope,
         "VisitUnresolvedUsingValueDecl:source-owner",

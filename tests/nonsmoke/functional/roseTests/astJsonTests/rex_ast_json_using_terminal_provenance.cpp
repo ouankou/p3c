@@ -16,6 +16,9 @@ struct ExpectedUsing {
   std::string owner;
   std::string terminal;
   bool inheriting_constructor = false;
+  bool has_typename = false;
+  bool has_enum = false;
+  bool has_pack_expansion = false;
 };
 
 const std::vector<ExpectedUsing> expectedUsingDeclarations = {
@@ -25,6 +28,10 @@ const std::vector<ExpectedUsing> expectedUsingDeclarations = {
     {"RexJsonUsingDependent", "rex_call", false},
     {"RexJsonUsingConcrete", "RexJsonUsingTemplateBase", true},
     {"RexJsonUsingConcrete", "rex_call", false},
+    {"RexJsonUsingEnum", "color", false, false, true},
+    {"RexJsonUsingEnum", "type", false, true},
+    {"RexJsonUsingPack", "rex_call", false, false, false, true},
+    {"RexJsonUsingPack", "type", false, true, false, true},
 };
 
 SgSourceFile *sourceFile(SgProject *project) {
@@ -78,6 +85,10 @@ void requireUsingDeclarations(SgProject *project) {
     SgUsingDeclarationStatement *statement = range.first->second;
     ROSE_ASSERT(statement->get_is_inheriting_constructor() ==
                 expected.inheriting_constructor);
+    ROSE_ASSERT(statement->get_source_has_typename() == expected.has_typename);
+    ROSE_ASSERT(statement->get_source_has_enum() == expected.has_enum);
+    ROSE_ASSERT(statement->get_source_has_pack_expansion() ==
+                expected.has_pack_expansion);
     ROSE_ASSERT(statement->get_source_name_qualification_present());
     ROSE_ASSERT(!statement->get_source_name_qualification_tokens().empty());
     ROSE_ASSERT((statement->get_declaration() != nullptr) !=
@@ -159,11 +170,14 @@ void roundTrip(SgProject *project) {
   for (const ExpectedUsing &expected : expectedUsingDeclarations) {
     const auto range = records.equal_range(
         std::make_pair(expected.terminal, expected.inheriting_constructor));
-    const std::size_t expected_count =
-        expected.terminal == "rex_call" && !expected.inheriting_constructor ? 3
-                                                                            : 1;
-    ROSE_ASSERT(static_cast<std::size_t>(std::distance(
-                    range.first, range.second)) == expected_count);
+    const auto expected_count = std::count_if(
+        expectedUsingDeclarations.begin(), expectedUsingDeclarations.end(),
+        [&](const ExpectedUsing &other) {
+          return other.terminal == expected.terminal &&
+                 other.inheriting_constructor ==
+                     expected.inheriting_constructor;
+        });
+    ROSE_ASSERT(std::distance(range.first, range.second) == expected_count);
   }
 
   SgSourceFile *copy = reconstructSourceFile(ast, source);
