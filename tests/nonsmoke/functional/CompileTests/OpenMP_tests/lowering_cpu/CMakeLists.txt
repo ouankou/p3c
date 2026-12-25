@@ -19,6 +19,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lastprivate.cpp
     rex_omp_lowering_linear.c
     rex_omp_lowering_nested_clauses.c
+    rex_omp_lowering_reduction_limits.c
+    rex_omp_lowering_reduction_operators.c
     rex_omp_lowering_section_directives.c
     rex_omp_lowering_task_captures.c
     rex_omp_lowering_task_dependences.c

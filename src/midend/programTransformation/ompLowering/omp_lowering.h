@@ -239,9 +239,11 @@ ROSE_DLL_API SgOmpClause::omp_reduction_identifier_enum
 getReductionOperationType(SgInitializedName *init_name,
                           SgOmpClauseBodyStatement *clause_stmt);
 
-//! Create an initial value according to reduction operator type
+//! The value of a type that a reduction operator starts from: it changes no
+//! other value.
 ROSE_DLL_API SgExpression *
-createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator);
+createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
+                      SgType *type, SgNode *context);
 
 //! Convert a schedule kind enum value to a small case string
 ROSE_DLL_API std::string toString(SgOmpClause::omp_schedule_kind_enum s_kind);

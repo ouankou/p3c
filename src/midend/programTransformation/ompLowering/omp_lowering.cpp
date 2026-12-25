@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <climits>
 #include <cstdint>
 #include <filesystem>
@@ -11103,38 +11104,60 @@ getReductionOperationType(SgInitializedName *init_name,
   ROSE_ABORT();
 }
 
-//! Create an initial value according to reduction operator type
+// The largest or the lowest value of an arithmetic type
+static SgExpression *buildTypeLimit(SgType *type, bool largest,
+                                    SgNode *context) {
+  type = Rose::AST::unspelledType(Rose::AST::referencedType(type));
+  SgExpression *limit = isSgTypeFloat(type)    ? buildFloatVal(FLT_MAX)
+                        : isSgTypeDouble(type) ? buildDoubleVal(DBL_MAX)
+                        : isSgTypeLongDouble(type)
+                            ? buildLongDoubleVal(LDBL_MAX)
+                            : static_cast<SgExpression *>(nullptr);
+  if (limit != nullptr)
+    return largest ? limit : buildMinusOp(limit, type);
+
+  bool is_unsigned = false;
+  unsigned width = 0;
+  requireTargetIntegerDomain(type, context, is_unsigned, width);
+  ROSE_ASSERT(width > 1 && width <= 64);
+  if (is_unsigned)
+    return largest ? buildUnsignedLongLongIntVal(~0ULL >> (64 - width))
+                   : static_cast<SgExpression *>(buildIntVal(0));
+  const auto maximum = static_cast<long long>(~0ULL >> (65 - width));
+  limit = width > 32 ? buildLongLongIntVal(maximum)
+                     : static_cast<SgExpression *>(buildIntVal(maximum));
+  if (largest)
+    return limit;
+  SgType *limit_type = limit->get_type();
+  return buildSubtractOp(buildMinusOp(limit, limit_type), buildIntVal(1),
+                         limit_type);
+}
+
+//! The value that a reduction operator starts from: it changes no other value.
 SgExpression *
-createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator) {
-  SgExpression *result = NULL;
+createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
+                      SgType *type, SgNode *context) {
   switch (r_operator) {
-  // 0: + - ! ^
   case SgOmpClause::e_omp_reduction_plus:
   case SgOmpClause::e_omp_reduction_minus:
   case SgOmpClause::e_omp_reduction_bitor:
   case SgOmpClause::e_omp_reduction_bitxor:
-    result = buildIntVal(0);
-    break;
-  // 1: * &&
-  case SgOmpClause::e_omp_reduction_mul:
-  case SgOmpClause::e_omp_reduction_bitand:
-    result = buildIntVal(1);
-    break;
-    // TODO
-  case SgOmpClause::e_omp_reduction_logand:
   case SgOmpClause::e_omp_reduction_logor:
+    return buildIntVal(0);
+  case SgOmpClause::e_omp_reduction_mul:
+  case SgOmpClause::e_omp_reduction_logand:
+    return buildIntVal(1);
+  case SgOmpClause::e_omp_reduction_bitand:
+    return buildBitComplementOp(buildIntVal(0), buildIntType());
   case SgOmpClause::e_omp_reduction_max:
+    return buildTypeLimit(type, false, context);
   case SgOmpClause::e_omp_reduction_min:
-
-  case SgOmpClause::e_omp_reduction_unknown:
-  case SgOmpClause::e_omp_reduction_last:
+    return buildTypeLimit(type, true, context);
   default:
     cerr << "Illegal or unhandled reduction operator kind: " << r_operator
          << endl;
     ROSE_ABORT();
   }
-
-  return result;
 }
 
 //! Check if a variable is in a variable list of a given clause type
@@ -11168,16 +11191,14 @@ static void insertOmpReductionCopyBackStmts(
   ROSE_ASSERT(reduction_result_type != nullptr);
 
   switch (r_operator) {
+  // The private copy for a subtraction already holds the negative sum.
   case SgOmpClause::e_omp_reduction_plus:
+  case SgOmpClause::e_omp_reduction_minus:
     r_exp = buildAddOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
                        reduction_result_type);
     break;
   case SgOmpClause::e_omp_reduction_mul:
     r_exp = buildMultiplyOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                            reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_minus:
-    r_exp = buildSubtractOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
                             reduction_result_type);
     break;
   case SgOmpClause::e_omp_reduction_bitand:
@@ -11194,16 +11215,26 @@ static void insertOmpReductionCopyBackStmts(
     break;
   case SgOmpClause::e_omp_reduction_logand:
     r_exp = buildAndOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                       reduction_result_type);
+                       exactLogicalResultType());
     break;
   case SgOmpClause::e_omp_reduction_logor:
     r_exp = buildOrOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                      reduction_result_type);
+                      exactLogicalResultType());
     break;
   case SgOmpClause::e_omp_reduction_max:
-  case SgOmpClause::e_omp_reduction_min:
-  case SgOmpClause::e_omp_reduction_unknown:
-  case SgOmpClause::e_omp_reduction_last:
+  case SgOmpClause::e_omp_reduction_min: {
+    SgExpression *value = copyExpression(orig_var_rhs_exp);
+    SgExpression *local = buildVarRefExp(local_decl);
+    SgType *logical_type = exactLogicalResultType();
+    SgExpression *test = r_operator == SgOmpClause::e_omp_reduction_max
+                             ? static_cast<SgExpression *>(buildGreaterThanOp(
+                                   value, local, logical_type))
+                             : buildLessThanOp(value, local, logical_type);
+    r_exp =
+        buildConditionalExp(test, orig_var_rhs_exp, buildVarRefExp(local_decl),
+                            reduction_result_type);
+    break;
+  }
   default:
     cerr << "Illegal or unhandled reduction operator type:" << r_operator
          << endl;
@@ -11800,8 +11831,9 @@ static void transOmpVariablesWithContext(
                         // reduction variable
     {
       r_operator = getReductionOperationType(orig_var, clause_stmt);
+      SgVarRefExp *local = buildVarRefExp(local_decl);
       SgExprStatement *init_stmt = buildAssignStatement(
-          buildVarRefExp(local_decl), createInitialValueExp(r_operator));
+          local, createInitialValueExp(r_operator, local->get_type(), bb1));
       front_stmt_list.push_back(init_stmt);
     }
 
