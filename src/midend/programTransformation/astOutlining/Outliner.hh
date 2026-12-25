@@ -48,6 +48,20 @@ namespace Outliner {
 using OutlinedFunctionParameterBindings =
     std::map<const SgVariableSymbol *, SgInitializedName *>;
 
+//! How many dereferences lead from a variable to the value of the captured
+//! variable that it stands for in an outlined function; 0 for other variables.
+ROSE_DLL_API std::size_t capturedValueDepth(const SgInitializedName *variable);
+
+//! Keep the depths for the copy of an outlined function that replaces it.
+void moveCapturedValueDepths(SgFunctionDeclaration *function,
+                             const SgCopyHelp::copiedNodeMapType &copies);
+
+void clearCapturedValueDepths();
+
+//! Whether a reference is an item of a clause that lists variables.  Such a
+//! reference names a variable and never becomes a dereference.
+bool isClauseVariableName(const SgVarRefExp *reference);
+
 struct OutlinedLocalTypeTemplateEntry {
   SgType *source_type = nullptr;
   SgType *defining_parameter_type = nullptr;

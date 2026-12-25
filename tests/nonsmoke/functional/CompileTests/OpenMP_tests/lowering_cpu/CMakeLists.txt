@@ -8,6 +8,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     parallel-reduction2.c
     parallelfor2.c
     rex_omp_collapse_constant_expression.c
+    rex_omp_lowering_nested_clauses.c
+    rex_omp_lowering_task_captures.c
     single.c
     omp_version.c)
 
@@ -29,9 +31,11 @@ if(NOT BASH_EXECUTABLE)
 endif()
 
 set(_omp_cpu_compiler "${ROSE_LLVM_CLANG_C_DRIVER}")
+set(_omp_cpu_cxx_compiler "${ROSE_LLVM_CLANG_CXX_DRIVER}")
 set(_llvm_omp_header "${ROSE_LLVM_OPENMP_INCLUDE_DIR}/omp.h")
 set(_iomp_dir "${ROSE_LLVM_OPENMP_RUNTIME_DIR}")
 if(NOT _omp_cpu_compiler OR NOT EXISTS "${_omp_cpu_compiler}" OR
+   NOT _omp_cpu_cxx_compiler OR NOT EXISTS "${_omp_cpu_cxx_compiler}" OR
    NOT ROSE_LLVM_OPENMP_INCLUDE_DIR OR NOT EXISTS "${_llvm_omp_header}" OR
    NOT _iomp_dir OR NOT IS_DIRECTORY "${_iomp_dir}" OR
    NOT ROSE_LLVM_OPENMP_RUNTIME_LIBRARY OR
@@ -59,13 +63,18 @@ endif()
 function(add_omp_lowering_cpu_compare_test input_file mode)
   string(REPLACE "." "_" _name "${input_file}")
   string(REPLACE "-" "_" _name "${_name}")
+  if(input_file MATCHES "\\.cpp$")
+    set(_compiler "${_omp_cpu_cxx_compiler}")
+  else()
+    set(_compiler "${_omp_cpu_compiler}")
+  endif()
 
   add_test(
     NAME OMPLOWERING_CPU_${_name}
     WORKING_DIRECTORY "${_omp_cpu_test_output_dir}"
     COMMAND "${BASH_EXECUTABLE}" "${_cpu_compare_script}"
             "$<TARGET_FILE:parseOmp>"
-            "${_omp_cpu_compiler}"
+            "${_compiler}"
             "${CMAKE_CURRENT_SOURCE_DIR}/../${input_file}"
             "${_omp_cpu_test_output_dir}/${_name}"
             "${mode}"
@@ -73,7 +82,8 @@ function(add_omp_lowering_cpu_compare_test input_file mode)
             "${ROSE_LLVM_OPENMP_RUNTIME_LIBRARY}"
             "${CMAKE_SOURCE_DIR}/src/midend/programTransformation/ompLowering"
             "${input_file}"
-            "${ROSE_OPENMP_VERSION}")
+            "${ROSE_OPENMP_VERSION}"
+            "$<TARGET_FILE:xomp>")
 
   set_tests_properties(
     OMPLOWERING_CPU_${_name}

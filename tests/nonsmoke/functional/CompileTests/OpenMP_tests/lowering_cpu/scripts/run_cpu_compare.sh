@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 10 ]]; then
-  echo "usage: $0 <parseOmp> <compiler> <input.c> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version>" >&2
+if [[ $# -ne 11 ]]; then
+  echo "usage: $0 <parseOmp> <compiler> <input> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version> <lowering_runtime_library>" >&2
   exit 2
 fi
 
@@ -17,6 +17,7 @@ omp_runtime_dir="$(dirname "$omp_runtime_library")"
 lowering_inc="$8"
 case_name="$9"
 openmp_version="${10}"
+lowering_runtime_library="${11}"
 
 if [[ "$mode" != "exact" && "$mode" != "sort" ]]; then
   echo "ERROR(${case_name}): invalid mode '$mode'" >&2
@@ -25,11 +26,11 @@ fi
 
 mkdir -p "$workdir"
 rm -f "$workdir"/orig.exe "$workdir"/lowered.exe
-rm -f "$workdir"/rose_*.c "$workdir"/rex_lib_*.c
 
 source_name="$(basename "$input_file")"
 rose_file="$workdir/rose_${source_name}"
 rex_lib_file="$workdir/rex_lib_${source_name}"
+rm -f "$rose_file" "$rex_lib_file"
 
 compile_flags=(
   -fopenmp=libomp
@@ -106,7 +107,8 @@ for source in "${lowered_sources[@]}"; do
   "$compiler" "${compile_flags[@]}" -I"$lowering_inc" -c "$source" -o "$object"
   lowered_objects+=("$object")
 done
-"$compiler" "${lowered_objects[@]}" "${link_flags[@]}" -o "$workdir/lowered.exe"
+"$compiler" "${lowered_objects[@]}" "$lowering_runtime_library" \
+  "${link_flags[@]}" -o "$workdir/lowered.exe"
 
 # Repeat execution to reduce chance of false positives from schedule luck.
 export LD_LIBRARY_PATH="${omp_runtime_dir}:${LD_LIBRARY_PATH:-}"

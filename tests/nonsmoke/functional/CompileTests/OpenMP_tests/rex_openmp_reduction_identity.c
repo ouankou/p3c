@@ -13,3 +13,14 @@ int reduce(int *input) {
     result += input[i];
   return result;
 }
+
+// Lowering the inner region leaves no reference to its variable behind.
+int nested(void) {
+  int result = 0;
+#pragma omp parallel reduction(+ : result)
+  {
+#pragma omp parallel reduction(+ : result)
+    result += 1;
+  }
+  return result;
+}
