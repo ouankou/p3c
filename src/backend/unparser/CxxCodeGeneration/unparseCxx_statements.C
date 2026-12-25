@@ -1534,9 +1534,11 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
           const_cast<SgDeclarationStatement *>(member));
   const SgFriendTypeDeclaration *friend_type_surface =
       isSgFriendTypeDeclaration(member);
+  const bool friend_group = member->get_declarationModifier().isFriend() &&
+                            isSgDeclarationGroupStatement(member) != nullptr;
   const bool lexical_friend_declaration =
       member->get_declarationModifier().isFriend() &&
-      (friend_type_surface != nullptr ||
+      (friend_group || friend_type_surface != nullptr ||
        isSgClassDeclaration(member) != nullptr ||
        isSgTemplateFunctionDeclaration(member) != nullptr ||
        (isSgFunctionDeclaration(member) != nullptr &&
@@ -1753,9 +1755,11 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
           friend_type_surface &&
       friend_type_surface->get_definingDeclaration() == nullptr;
   const bool lexical_free_function_friend =
-      lexical_friend_declaration && friend_type_surface == nullptr &&
-      friend_class == nullptr && friend_member_function == nullptr;
+      lexical_friend_declaration && !friend_group &&
+      friend_type_surface == nullptr && friend_class == nullptr &&
+      friend_member_function == nullptr;
   const bool exact_semantic_scope =
+      (friend_group && semantic_scope == class_defn) ||
       exact_type_only_friend || exact_class_friend_family ||
       exact_dependent_self_canonical_class_friend ||
       exact_independent_self_canonical_class_friend ||

@@ -18029,6 +18029,10 @@ void ClangToSageTranslator::publishExactEffectiveDeclarationAccess(
             producer != nullptr ? producer : "<null>");
     ROSE_ABORT();
   }
+  if (llvm::isa<clang::FriendDecl>(clang_decl)) {
+    publishExactFriendModifier(sage_decl);
+    return;
+  }
 
   clang::DeclContext *decl_context = clang_decl->getDeclContext();
   clang::RecordDecl *record_context =
@@ -19389,6 +19393,13 @@ bool function_symbol_can_bind_to_declaration(SgSymbol *symbol,
   return sym_first == decl_first;
 }
 
+// The scope that holds the declaration, directly or in a declaration group.
+static SgScopeStatement *lexicalScopeOf(SgDeclarationStatement *declaration) {
+  SgNode *owner = declaration->get_parent();
+  SgDeclarationGroupStatement *group = isSgDeclarationGroupStatement(owner);
+  return group != nullptr ? group->get_scope() : isSgScopeStatement(owner);
+}
+
 bool is_symbol_less_friend_template_specialization_surface(
     SgDeclarationStatement *declaration) {
   SgTemplateInstantiationFunctionDecl *specialization =
@@ -19398,9 +19409,7 @@ bool is_symbol_less_friend_template_specialization_surface(
                                       specialization->get_templateDeclaration())
                                 : nullptr;
   SgScopeStatement *lexical_scope =
-      specialization != nullptr
-          ? isSgScopeStatement(specialization->get_parent())
-          : nullptr;
+      specialization != nullptr ? lexicalScopeOf(specialization) : nullptr;
   SgScopeStatement *semantic_scope =
       specialization != nullptr ? specialization->get_scope() : nullptr;
   const SgDeclarationStatementPtrList *dependent_candidates =
@@ -19514,7 +19523,7 @@ void validate_friend_function_symbol(SgFunctionDeclaration *func_decl,
         symbol_decl->get_declarationModifier().isFriend() &&
         symbol_decl->get_firstNondefiningDeclaration() == symbol_decl &&
         symbol_decl->get_definingDeclaration() == nullptr &&
-        symbol_decl->get_parent() == lexical_scope &&
+        lexicalScopeOf(symbol_decl) == lexical_scope &&
         symbol_decl->get_scope() == semantic_scope &&
         find_function_symbols_in_scope(semantic_scope, symbol_decl).empty() &&
         find_function_symbols_in_scope(lexical_scope, symbol_decl).empty() &&
@@ -21078,7 +21087,8 @@ void ClangToSageTranslator::populateClassDefinition(
           previous_member != nullptr &&
           declarationsShareSourceDeclaration(previous_member, candidate);
       previous_member = candidate;
-      if (continues_previous_group) {
+      // A friend is no member, and can redeclare one the class wrote before.
+      if (continues_previous_group || llvm::isa<clang::FriendDecl>(candidate)) {
         continue;
       }
 
@@ -27306,6 +27316,10 @@ translate_decl:
         // the typed directive ownership here; the validation below requires
         // its wrapped declaration, semantic scope, and lexical list edge to be
         // exact before symbol publication.
+      } else if (activeExactSourceDeclarationGroupOwnsPublishedMember(decl,
+                                                                      ds)) {
+        // The declaration group being built owns its declarator, and the
+        // group's producer attaches the group.
       } else if (on_demand) {
         const clang::DeclContext *lexical_ctx = decl->getLexicalDeclContext();
         const clang::DeclContext *semantic_ctx = decl->getDeclContext();
@@ -27674,7 +27688,7 @@ translate_decl:
                 symbol_declaration)) {
           validate_friend_function_symbol(
               isSgFunctionDeclaration(symbol_declaration),
-              isSgScopeStatement(symbol_declaration->get_parent()),
+              lexicalScopeOf(symbol_declaration),
               symbol_declaration->get_scope());
         } else {
           registerDeclarationSymbol(symbol_declaration);
@@ -27880,6 +27894,21 @@ translate_decl:
   return ret_status ? result : nullptr;
 }
 
+// The declarator of a declaration.  Clang wraps each declarator of
+// `friend int f(int), g(int);` in a FriendDecl.  A friend that names a
+// specialization, as `friend int f<int>(int);`, declares nothing else.
+static clang::Decl *declaratorOf(clang::Decl *declaration) {
+  auto *friend_decl = llvm::dyn_cast_or_null<clang::FriendDecl>(declaration);
+  auto *function = friend_decl != nullptr
+                       ? llvm::dyn_cast_or_null<clang::FunctionDecl>(
+                             friend_decl->getFriendDecl())
+                       : nullptr;
+  return function != nullptr && function->getTemplateSpecializationKind() ==
+                                    clang::TSK_Undeclared
+             ? function
+             : declaration;
+}
+
 bool ClangToSageTranslator::declarationsShareSourceDeclaration(
     clang::Decl *previous, clang::Decl *current) const {
   if (previous == nullptr || current == nullptr ||
@@ -27892,7 +27921,8 @@ bool ClangToSageTranslator::declarationsShareSourceDeclaration(
   // declaration that it comes from, and a tag can begin a declaration without
   // being one of its declarators.
   auto is_declarator = [](clang::Decl *declaration) {
-    if (declaration->isImplicit() || llvm::isa<clang::TagDecl>(declaration))
+    if (declaratorOf(declaration)->isImplicit() ||
+        llvm::isa<clang::TagDecl>(declaration))
       return false;
     if (auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration))
       return !clang::isTemplateInstantiation(
@@ -27905,6 +27935,38 @@ bool ClangToSageTranslator::declarationsShareSourceDeclaration(
          previous->getBeginLoc() == current->getBeginLoc();
 }
 
+// The declaration that the context lists for this one: a class lists the
+// FriendDecl, not its function.
+static clang::Decl *listedDeclaration(clang::Decl *declaration) {
+  auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+  auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(
+      declaration->getLexicalDeclContext());
+  if (function != nullptr && record != nullptr &&
+      function->getFriendObjectKind() != clang::Decl::FOK_None) {
+    for (clang::FriendDecl *friend_decl : record->friends()) {
+      if (declaratorOf(friend_decl) == function)
+        return friend_decl;
+    }
+  }
+  return declaration;
+}
+
+// Whether the source declares the friend function together with other friends.
+bool ClangToSageTranslator::friendStandsInDeclarationGroup(
+    clang::FunctionDecl *function) const {
+  auto *listed = llvm::dyn_cast<clang::FriendDecl>(listedDeclaration(function));
+  if (listed == nullptr)
+    return false;
+  const auto friends =
+      llvm::cast<clang::CXXRecordDecl>(listed->getLexicalDeclContext())
+          ->friends();
+  return std::any_of(friends.begin(), friends.end(),
+                     [&](clang::FriendDecl *other) {
+                       return other != listed &&
+                              declarationsShareSourceDeclaration(listed, other);
+                     });
+}
+
 // The declaration that the source writes after this one.  Clang's list of a
 // context also holds what is written inside a declarator:
 // - a tag that it introduces stands ahead of it, so that in
@@ -27914,6 +27976,7 @@ bool ClangToSageTranslator::declarationsShareSourceDeclaration(
 clang::Decl *
 ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   ROSE_ASSERT(declaration != nullptr);
+  declaration = listedDeclaration(declaration);
   const clang::SourceManager &source_manager =
       p_compiler_instance->getSourceManager();
   const clang::SourceRange written = declaration->getSourceRange();
@@ -27957,18 +28020,33 @@ bool ClangToSageTranslator::declarationTextIsWritten(clang::Decl *declaration) {
 }
 
 // Whether the semicolon after the declaration belongs to it.  A declaration
-// group owns the semicolon that its declarators share.  Declarators that are not
-// written can share one without a group, and only the last is followed by it.
+// group owns the semicolon that its declarators share.  Declarators that are
+// not written can share one without a group, and only the last is followed by
+// it. A specialization that a friend names has the friend's text, not its own.
 bool ClangToSageTranslator::declarationOwnsTrailingSemicolon(
     clang::Decl *declaration) {
   ROSE_ASSERT(declaration != nullptr && p_compiler_instance != nullptr);
-  if (!decl_range_should_consume_trailing_semicolon(
+  auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+  const bool is_named_by_friend =
+      function != nullptr &&
+      function->getFriendObjectKind() != clang::Decl::FOK_None &&
+      function->getTemplateSpecializationKind() != clang::TSK_Undeclared;
+  if (is_named_by_friend ||
+      !decl_range_should_consume_trailing_semicolon(
           declaration, p_compiler_instance->getASTContext())) {
     return false;
   }
-  return declarationTextIsWritten(declaration) ||
-         !declarationsShareSourceDeclaration(
-             declaration, nextSourceDeclaration(declaration));
+  return !declarationsShareSourceDeclaration(
+      listedDeclaration(declaration), nextSourceDeclaration(declaration));
+}
+
+// A member of a declaration group, given by its declaration or its declarator.
+static std::vector<clang::Decl *>::const_iterator
+findDeclarationGroupMember(const std::vector<clang::Decl *> &members,
+                           clang::Decl *declaration) {
+  return std::find_if(members.begin(), members.end(), [&](clang::Decl *member) {
+    return declaratorOf(member) == declaratorOf(declaration);
+  });
 }
 
 SgDeclarationGroupStatement *
@@ -28010,6 +28088,8 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   }
 
   auto supported_member = [](clang::Decl *member) {
+    if (auto *friend_decl = llvm::dyn_cast_or_null<clang::FriendDecl>(member))
+      member = friend_decl->getFriendDecl();
     return member != nullptr &&
            !is_semantic_template_instantiation_record_member(member) &&
            (llvm::isa<clang::VarDecl>(member) ||
@@ -28021,9 +28101,8 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   SourceDeclarationGroupConstruction *existing = nullptr;
   for (SourceDeclarationGroupConstruction &construction :
        p_source_declaration_group_constructions) {
-    if (std::find(construction.clang_members.begin(),
-                  construction.clang_members.end(),
-                  first_member) == construction.clang_members.end()) {
+    if (findDeclarationGroupMember(construction.clang_members, first_member) ==
+        construction.clang_members.end()) {
       continue;
     }
     if (existing != nullptr) {
@@ -28065,7 +28144,7 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
       supported_member(first_member) && first_member_end.isValid() &&
       !first_member_end.isMacroID()) {
     clang::FunctionDecl *function =
-        llvm::dyn_cast<clang::FunctionDecl>(first_member);
+        llvm::dyn_cast<clang::FunctionDecl>(declaratorOf(first_member));
     const bool plain_declarator =
         function == nullptr || !function->doesThisDeclarationHaveABody();
     if (plain_declarator) {
@@ -28165,8 +28244,8 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     }
     for (const SourceDeclarationGroupConstruction &active :
          p_source_declaration_group_constructions) {
-      if (std::find(active.clang_members.begin(), active.clang_members.end(),
-                    next_member) != active.clang_members.end()) {
+      if (findDeclarationGroupMember(active.clang_members, next_member) !=
+          active.clang_members.end()) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[source-declaration-group-member]: "
                 "member=%p/%s is already owned by active group=%p\n",
@@ -28208,9 +28287,8 @@ ClangToSageTranslator::activeExactSourceDeclarationGroupOwner(
   const SourceDeclarationGroupConstruction *owner = nullptr;
   for (const SourceDeclarationGroupConstruction &construction :
        p_source_declaration_group_constructions) {
-    if (std::find(construction.clang_members.begin(),
-                  construction.clang_members.end(),
-                  member) == construction.clang_members.end()) {
+    if (findDeclarationGroupMember(construction.clang_members, member) ==
+        construction.clang_members.end()) {
       continue;
     }
     if (owner != nullptr) {
@@ -28228,7 +28306,7 @@ ClangToSageTranslator::activeExactSourceDeclarationGroupOwner(
 
   const size_t next_index = owner->group->get_declarations().size();
   if (next_index >= owner->clang_members.size() ||
-      owner->clang_members[next_index] != member ||
+      declaratorOf(owner->clang_members[next_index]) != declaratorOf(member) ||
       owner->group->get_parent() != nullptr ||
       owner->group->get_scope() != owner->lexical_scope ||
       exact_lexical_declaration_group_reference_count(owner->lexical_scope,
@@ -28312,8 +28390,8 @@ bool ClangToSageTranslator::
   size_t clang_member_index = 0;
   for (const SourceDeclarationGroupConstruction &construction :
        p_source_declaration_group_constructions) {
-    auto position = std::find(construction.clang_members.begin(),
-                              construction.clang_members.end(), clang_member);
+    auto position =
+        findDeclarationGroupMember(construction.clang_members, clang_member);
     if (position == construction.clang_members.end()) {
       continue;
     }
@@ -28450,8 +28528,7 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
   size_t member_index = 0;
   for (auto it = p_source_declaration_group_constructions.begin();
        it != p_source_declaration_group_constructions.end(); ++it) {
-    auto position = std::find(it->clang_members.begin(),
-                              it->clang_members.end(), clang_member);
+    auto position = findDeclarationGroupMember(it->clang_members, clang_member);
     if (position == it->clang_members.end()) {
       continue;
     }
@@ -28464,8 +28541,8 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
       ROSE_ABORT();
     }
     construction_it = it;
-    member_index =
-        static_cast<size_t>(std::distance(it->clang_members.begin(), position));
+    member_index = static_cast<size_t>(
+        std::distance(it->clang_members.cbegin(), position));
   }
   if (construction_it == p_source_declaration_group_constructions.end()) {
     return nullptr;
@@ -31123,10 +31200,15 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
   }
   clang::Decl *friend_target = friend_decl->getFriendDecl();
   clang::SourceRange exact_friend_source_range = friend_decl->getSourceRange();
+  SgDeclarationGroupStatement *const friend_group =
+      activeExactSourceDeclarationGroupOwner(friend_decl);
   const bool friend_owns_trailing_semicolon =
-      friend_target == nullptr ||
-      decl_range_should_consume_trailing_semicolon(
-          friend_target, p_compiler_instance->getASTContext());
+      friend_group == nullptr &&
+      (friend_target == nullptr ||
+       decl_range_should_consume_trailing_semicolon(
+           friend_target, p_compiler_instance->getASTContext())) &&
+      !declarationsShareSourceDeclaration(friend_decl,
+                                          nextSourceDeclaration(friend_decl));
   if (friend_owns_trailing_semicolon &&
       !exact_friend_source_range.getEnd().isMacroID()) {
     exact_friend_source_range = extendDeclSourceRangeWithTrailingSemicolon(
@@ -31327,19 +31409,6 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     return lhs_fi->get_line() == rhs_fi->get_line() &&
            lhs_fi->get_col() == rhs_fi->get_col() &&
            lhs_fi->get_filenameString() == rhs_fi->get_filenameString();
-  };
-
-  auto lookup_hidden_friend_decl =
-      [&](const clang::FunctionDecl *key) -> SgFunctionDeclaration * {
-    key = llvm::dyn_cast_or_null<clang::FunctionDecl>(key);
-    if (key == nullptr) {
-      return nullptr;
-    }
-    auto it = p_hidden_friend_function_decl_map.find(key);
-    if (it == p_hidden_friend_function_decl_map.end()) {
-      return nullptr;
-    }
-    return it->second;
   };
 
   auto resolve_friend_scope =
@@ -31614,6 +31683,18 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     return exact_method;
   };
 
+  // Whether the class, or its declaration group being built, owns the friend.
+  auto friend_has_lexical_owner = [&](SgFunctionDeclaration *declaration) {
+    return friend_group != nullptr
+               ? activeExactSourceDeclarationGroupOwnsPublishedMember(
+                     friend_decl, declaration)
+               : declaration->get_parent() == current_scope &&
+                     declaration_has_exact_source_surface_ownership(
+                         declaration) &&
+                     is_decl_attached_to_scope_child_list(
+                         p_decl_attachment_session, current_scope, declaration);
+  };
+
   auto build_lexical_friend_member_function_redeclaration =
       [&](clang::CXXMethodDecl *method_decl,
           SgMemberFunctionDeclaration *translated_decl)
@@ -31627,9 +31708,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
 
     if (method_decl->getTemplateSpecializationKind() == clang::TSK_Undeclared &&
         !friend_member_is_unsupported_dependent_qualified_decl(method_decl)) {
-      ROSE_ASSERT(translated_decl->get_parent() == current_scope);
-      ROSE_ASSERT(
-          declaration_has_exact_source_surface_ownership(translated_decl));
+      ROSE_ASSERT(friend_has_lexical_owner(translated_decl));
       ROSE_ASSERT(translated_decl->get_declarationModifier().isFriend());
       ROSE_ASSERT(
           translated_decl->get_translation_unit_source_order() ==
@@ -31640,8 +31719,6 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
       ROSE_ASSERT(
           translated_decl->get_firstNondefiningDeclaration()->get_scope() ==
           translated_decl->get_scope());
-      ROSE_ASSERT(is_decl_attached_to_scope_child_list(
-          p_decl_attachment_session, current_scope, translated_decl));
       return translated_decl;
     }
 
@@ -31828,9 +31905,13 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     SgMemberFunctionDeclaration *lexical_decl = nullptr;
     const auto ownership = prepareFunctionDeclarationExceptionOwnership(
         withSpecialMemberIdentity(
-            method_decl, SageBuilder::function_declaration_ownership::
-                             sourceLexicalPendingExactSourceRedeclarationIn(
-                                 current_scope, owner_first)),
+            method_decl,
+            friend_group != nullptr
+                ? SageBuilder::function_declaration_ownership::
+                      sourceGroupRedeclaration(friend_group, owner_first)
+                : SageBuilder::function_declaration_ownership::
+                      sourceLexicalPendingExactSourceRedeclarationIn(
+                          current_scope, owner_first)),
         method_decl, translated_decl->get_type(),
         functionExceptionSpecificationIsWritten(method_decl));
     if (owner_template != nullptr) {
@@ -32010,9 +32091,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         translated_decl->get_definingDeclaration()));
 
     if (lexical_decl->get_scope() != owner_scope ||
-        lexical_decl->get_parent() != current_scope ||
-        !is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                              current_scope, lexical_decl)) {
+        !friend_has_lexical_owner(lexical_decl)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[friend-member-lexical-producer]: "
               "qualified friend=%s was not born in its exact lexical owner "
@@ -32233,6 +32312,9 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         dependent_friend_specialization
             ? SageBuilder::function_declaration_ownership::
                   sourceLexicalPendingFriendSpecializationIn(current_scope)
+        : friend_group != nullptr
+            ? SageBuilder::function_declaration_ownership::
+                  sourceGroupRedeclaration(friend_group, translated_decl)
             : SageBuilder::function_declaration_ownership::
                   sourceLexicalRedeclarationIn(current_scope, translated_decl);
     SgFunctionType *canonical_type = nullptr;
@@ -32294,8 +32376,11 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         dependent_friend_specialization
             ? nullptr
             : translated_decl->get_definingDeclaration();
+    SgNode *lexical_owner = friend_group != nullptr
+                                ? static_cast<SgNode *>(friend_group)
+                                : current_scope;
     SgNode *expected_parent =
-        dependent_friend_specialization ? nullptr : current_scope;
+        dependent_friend_specialization ? nullptr : lexical_owner;
     if (expected_first == nullptr ||
         lexical_decl->get_firstNondefiningDeclaration() != expected_first ||
         lexical_decl->get_definingDeclaration() != expected_defining ||
@@ -32429,9 +32514,13 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     // the FriendDecl.  Its semantic function scope can be global even when the
     // source spelling is unqualified; semantic lookup must not manufacture a
     // leading `::` on the class-owned source surface.
-    ensure_decl_in_scope_child_list_preserve_scope(p_decl_attachment_session,
-                                                   lexical_decl, current_scope,
-                                                   "FriendDeclSpecialization");
+    if (friend_group == nullptr) {
+      ensure_decl_in_scope_child_list_preserve_scope(
+          p_decl_attachment_session, lexical_decl, current_scope,
+          "FriendDeclSpecialization");
+    } else if (lexical_decl->get_parent() == nullptr) {
+      friend_group->append_declaration(lexical_decl);
+    }
     return lexical_decl;
   };
 
@@ -32449,16 +32538,13 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         friend_decl->getBeginLoc(), "FriendDeclFunction:source-owner");
     if (translated_decl == nullptr ||
         translated_decl->variantT() != expected_variant ||
-        !declaration_has_exact_source_surface_ownership(translated_decl) ||
-        translated_decl->get_parent() != current_scope ||
+        !friend_has_lexical_owner(translated_decl) ||
         translated_decl->get_scope() != friend_scope ||
         !translated_decl->get_declarationModifier().isFriend() ||
         translated_decl->get_translation_unit_source_order() != source_order ||
         translated_decl->get_startOfConstruct() == nullptr ||
         translated_decl->get_startOfConstruct()->get_source_sequence_number() !=
-            source_order ||
-        !is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                              current_scope, translated_decl)) {
+            source_order) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[friend-function-source-owner]: "
               "function=%s common producer did not publish one exact "
@@ -32828,21 +32914,13 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
           }
           return candidate;
         };
+        // An earlier member can have requested this friend already.
+        const auto translated = p_decl_translation_map.find(func_decl);
         if (SgFunctionDeclaration *hidden_friend_decl =
-                exact_hidden_friend_source_surface(
-                    lookup_hidden_friend_decl(func_decl))) {
-          sg_decl = hidden_friend_decl;
-          skip_friend_propagation = true;
-        } else if (SgFunctionDeclaration *hidden_friend_decl =
-                       exact_hidden_friend_source_surface(
-                           lookup_hidden_friend_decl(
-                               func_decl->getCanonicalDecl()))) {
-          sg_decl = hidden_friend_decl;
-          skip_friend_propagation = true;
-        } else if (SgFunctionDeclaration *hidden_friend_decl =
-                       exact_hidden_friend_source_surface(
-                           lookup_hidden_friend_decl(
-                               func_decl->getFirstDecl()))) {
+                translated != p_decl_translation_map.end()
+                    ? exact_hidden_friend_source_surface(
+                          isSgFunctionDeclaration(translated->second))
+                    : nullptr) {
           sg_decl = hidden_friend_decl;
           skip_friend_propagation = true;
         }
@@ -34123,7 +34201,10 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
             static_cast<void *>(friend_decl));
     ROSE_ABORT();
   }
-  if (sg_decl->get_parent() == nullptr) {
+  if (friend_group != nullptr) {
+    // The class adopts the whole declaration group.
+    ROSE_ASSERT(sg_decl->get_parent() == friend_group);
+  } else if (sg_decl->get_parent() == nullptr) {
     if (structurally_scoped_friend_type) {
       publish_fresh_decl_in_scope_child_list(
           p_decl_attachment_session, sg_decl, current_scope,
@@ -34406,8 +34487,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
           }
           if (publication->second != OnDemandSourcePublicationState::
                                          e_semantic_publication_complete ||
-              !declaration_has_exact_source_surface_ownership(
-                  lexical_friend_decl)) {
+              !friend_has_lexical_owner(lexical_friend_decl)) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[friend-source-publication]: "
                     "function=%s key=%p/%s cannot complete its exact "
@@ -55639,7 +55719,9 @@ SgFunctionDeclaration *ClangToSageTranslator::publishHiddenFriendCallable(
       lexical_context != nullptr ? resolveScopeFromDeclContext(lexical_context)
                                  : nullptr;
   const bool surface_has_source_ownership =
-      declaration_has_exact_source_surface_ownership(surface_decl);
+      declaration_has_exact_source_surface_ownership(surface_decl) ||
+      activeExactSourceDeclarationGroupOwnsPublishedMember(clang_decl,
+                                                           surface_decl);
   if (is_class_like_scope(lexical_scope) && surface_has_source_ownership) {
     if (!surface_decl->get_declarationModifier().isFriend()) {
       fprintf(stderr,
@@ -55842,7 +55924,24 @@ SgFunctionDeclaration *ClangToSageTranslator::publishHiddenFriendCallable(
               lexical_scope->class_name().c_str());
       ROSE_ABORT();
     }
-    for (SgDeclarationStatement *declaration : *lexical_declarations) {
+    // A declaration group holds the friends that the source declares together.
+    // The group being built is not in the class yet.
+    SgDeclarationStatementPtrList surfaces;
+    auto add_surfaces = [&](SgDeclarationStatement *declaration) {
+      if (auto *group = isSgDeclarationGroupStatement(declaration)) {
+        surfaces.insert(surfaces.end(), group->get_declarations().begin(),
+                        group->get_declarations().end());
+      } else {
+        surfaces.push_back(declaration);
+      }
+    };
+    for (SgDeclarationStatement *declaration : *lexical_declarations)
+      add_surfaces(declaration);
+    SgNode *surface_owner = surface_decl->get_parent();
+    if (surface_owner != lexical_scope &&
+        surface_owner->get_parent() == nullptr)
+      add_surfaces(isSgDeclarationGroupStatement(surface_owner));
+    for (SgDeclarationStatement *declaration : surfaces) {
       SgFunctionDeclaration *candidate = isSgFunctionDeclaration(declaration);
       if (candidate != nullptr &&
           candidate->get_firstNondefiningDeclaration() == canonical &&
@@ -55853,8 +55952,8 @@ SgFunctionDeclaration *ClangToSageTranslator::publishHiddenFriendCallable(
         }
         const std::optional<unsigned int> candidate_source_order =
             candidate->get_translation_unit_source_order();
-        if (!declaration_has_exact_source_surface_ownership(candidate) ||
-            candidate->get_parent() != lexical_scope ||
+        if ((candidate != surface_decl &&
+             !declaration_has_exact_source_surface_ownership(candidate)) ||
             !candidate_source_order.has_value() ||
             candidate->get_startOfConstruct() == nullptr ||
             candidate->get_startOfConstruct()->get_source_sequence_number() !=
@@ -55873,8 +55972,7 @@ SgFunctionDeclaration *ClangToSageTranslator::publishHiddenFriendCallable(
         }
       }
     }
-    if (lexical_surface_count == 0 || exact_surface_count != 1 ||
-        surface_decl->get_parent() != lexical_scope) {
+    if (lexical_surface_count == 0 || exact_surface_count != 1) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[hidden-friend-lexical-surface]: "
               "function=%s canonical=%p lexical=%p has %zu distinct friend "
@@ -62642,9 +62740,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       (member_structural_scope_has_exact_source_owner ||
        member_has_exact_typed_declarator_tag_source_owner ||
        member_has_exact_variable_declarator_tag_source_owner);
-  const bool on_demand_hidden_friend_has_exact_source_owner =
-      on_demand_translation && isFriendFreeFunction &&
-      friend_lexically_inside_class &&
+  // The class builds a declaration group where it stands.  A request before
+  // that creates only the function's semantic declaration.
+  const bool friend_has_exact_source_owner =
+      isFriendFreeFunction && friend_lexically_inside_class &&
+      (!on_demand_translation ||
+       !friendStandsInDeclarationGroup(function_decl)) &&
       specialization_kind == clang::TSK_Undeclared &&
       current_decl_has_real_source_location &&
       class_like_scope_is_visible_for_unparse(lexical_scope);
@@ -62669,20 +62770,30 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       (member_structural_scope_has_exact_source_owner ||
        member_has_exact_typed_declarator_tag_source_owner ||
        member_has_exact_variable_declarator_tag_source_owner);
+  // The text of a friend in an instantiated class belongs to the template's
+  // friend.
+  const clang::ClassTemplateSpecializationDecl *hidden_friend_record =
+      llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
+          lexical_context);
+  const bool suppress_instantiated_hidden_friend =
+      isFriendFreeFunction && !is_explicit_instantiation &&
+      hidden_friend_record != nullptr &&
+      is_template_instantiation_kind(
+          hidden_friend_record->getTemplateSpecializationKind());
   const bool current_declaration_has_source_surface =
       (source_group_owner != nullptr
            ? current_decl_has_real_source_location
            : lexical_member_has_exact_source_owner ||
+                 friend_has_exact_source_owner ||
                  direct_source_function_body_local_declaration ||
                  (source_location_is_emission_surface &&
                   (!on_demand_translation ||
                    on_demand_member_has_exact_source_owner ||
-                   on_demand_hidden_friend_has_exact_source_owner ||
                    on_demand_local_function_has_exact_source_owner)) ||
                  explicit_instantiation_point_is_emission_surface) &&
       !imported_external_semantic_function && !function_decl->isImplicit() &&
       !builtin_support_is_semantic_only && !is_semantic_support_function &&
-      !is_implicit_c_function &&
+      !is_implicit_c_function && !suppress_instantiated_hidden_friend &&
       specialization_kind != clang::TSK_ImplicitInstantiation &&
       !hidden_semantic_member_owner && !semantic_function_body_declaration &&
       !explicit_member_instantiation_covered_by_enclosing_class_directive;
@@ -62693,14 +62804,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       (is_template_instantiation_kind(specialization_kind) ||
        is_template_instantiation_kind(
            method_parent_record->getTemplateSpecializationKind()));
-  const clang::ClassTemplateSpecializationDecl *hidden_friend_record =
-      llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-          lexical_context);
-  const bool suppress_instantiated_hidden_friend =
-      isFriendFreeFunction && !is_explicit_instantiation &&
-      hidden_friend_record != nullptr &&
-      is_template_instantiation_kind(
-          hidden_friend_record->getTemplateSpecializationKind());
   SageBuilder::function_declaration_ownership current_declaration_ownership =
       [&]() {
         if (semantic_declaration_group) {
@@ -62930,6 +63033,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             SageBuilder::function_declaration_ownership::
                 semanticAuxiliaryRedeclarationOf(replacement_target);
         break;
+      case ownership_kind::source_group_member:
+        current_declaration_ownership = SageBuilder::
+            function_declaration_ownership::sourceGroupRedeclaration(
+                source_group_owner, replacement_target);
+        break;
+      case ownership_kind::source_group_redeclaration:
       case ownership_kind::source_lexical_pending_exact_source_redeclaration:
       case ownership_kind::semantic_auxiliary_redeclaration:
       case ownership_kind::source_lexical_canonical_replacement:
@@ -64978,6 +65087,20 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       };
 
   SgFunctionDeclaration *sg_function_decl;
+  // A friend can redeclare a function that has only a semantic declaration: a
+  // member of its class, or, in a declaration group, one that an earlier member
+  // of the befriending class requested.
+  auto friend_redeclares_semantic_function = [&](SgFunctionDeclaration *first) {
+    return (source_group_owner != nullptr
+                ? isFriendFunction &&
+                      sg_function_decl->get_parent() == source_group_owner
+                : isFriendMemberFunction &&
+                      isSgMemberFunctionDeclaration(first) != nullptr &&
+                      sg_function_decl->get_parent() == lexical_scope) &&
+           declaration_has_exact_auxiliary_ownership(first) &&
+           first->get_scope() == scope_for_symbol_table &&
+           sg_function_decl->get_scope() == scope_for_symbol_table;
+  };
 
   auto exact_written_function_template_arguments =
       [&](const clang::ASTTemplateArgumentListInfo *arguments,
@@ -70994,15 +71117,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           !is_hidden_frontend_placeholder(first_nondef)) {
         return;
       }
-      if (isFriendMemberFunction &&
-          isSgMemberFunctionDeclaration(first_nondef) != nullptr &&
-          declaration_has_exact_auxiliary_ownership(first_nondef) &&
-          first_nondef->get_scope() == scope_for_symbol_table &&
-          sg_function_decl->get_scope() == scope_for_symbol_table &&
-          sg_function_decl->get_parent() == lexical_scope) {
+      if (friend_redeclares_semantic_function(first_nondef)) {
         require_semantic_function_identity(
-            first_nondef,
-            "translateFunctionDeclCommon:friend-member-canonical");
+            first_nondef, "translateFunctionDeclCommon:friend-canonical");
         return;
       }
       fprintf(stderr,
@@ -73135,14 +73252,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return;
     }
 
-    if (isFriendMemberFunction &&
-        isSgMemberFunctionDeclaration(first_nondef) != nullptr &&
-        declaration_has_exact_auxiliary_ownership(first_nondef) &&
-        first_nondef->get_scope() == scope_for_symbol_table &&
-        sg_function_decl->get_scope() == scope_for_symbol_table &&
-        sg_function_decl->get_parent() == lexical_scope) {
+    if (friend_redeclares_semantic_function(first_nondef)) {
       require_semantic_function_identity(first_nondef,
-                                         "friend-member-first-nondefining");
+                                         "friend-first-nondefining");
       return;
     }
 
@@ -73638,8 +73750,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // symbol lives in the enclosing namespace/global scope.  Semantic identities
   // reached on demand or synthesized for an instantiated class have no such
   // source surface and must remain in the namespace/global auxiliary owner.
+  // A declaration group owns the friends that the source declares together.
   if (isFriendFreeFunction && explicit_instantiation_directive == nullptr &&
-      lexical_scope != nullptr && lexical_scope != scope_for_symbol_table &&
+      source_group_owner == nullptr && lexical_scope != nullptr &&
+      lexical_scope != scope_for_symbol_table &&
       isSgClassDefinition(lexical_scope) != nullptr) {
     auto reattach_to_lexical_class = [&](SgDeclarationStatement *decl,
                                          const char *ctx) {
@@ -75458,7 +75572,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                      e_lexical_publication_in_progress)) {
     SgFunctionDeclaration *source_identity = isSgFunctionDeclaration(*node);
     if (source_identity == nullptr ||
-        !declaration_has_exact_source_surface_ownership(source_identity)) {
+        !current_function_has_exact_source_surface_ownership(source_identity)) {
       fprintf(
           stderr,
           "REX_FRONTEND_INVARIANT[on-demand-source-publication]: "

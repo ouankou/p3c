@@ -4476,6 +4476,7 @@ protected:
   SgExpression *prepareExpressionForAttachment(SgExpression *expr);
   void requireDetachedSourceExpressionProvenance(SgExpression *expression,
                                                  const char *context) const;
+  bool friendStandsInDeclarationGroup(clang::FunctionDecl *function) const;
   clang::Decl *nextSourceDeclaration(clang::Decl *declaration);
   bool tagOwnerIsInDeclarationGroup(clang::FunctionDecl *function);
   bool declarationTextIsWritten(clang::Decl *declaration);

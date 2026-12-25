@@ -749,6 +749,15 @@ bool function_source_has_exact_scope_contract(SgFunctionDeclaration *function,
   }
 
   SgSymbol *canonicalSymbol = canonical->get_symbol_from_symbol_table();
+  if (canonicalSymbol == nullptr && function == canonical &&
+      function->get_declarationModifier().isFriend() &&
+      isSgTemplateInstantiationFunctionDecl(function) != nullptr) {
+    // Only an instantiation of the befriending class determines which
+    // specialization `friend int f<T>(T);` names, so it has no symbol.
+    return isSgClassDefinition(lexicalScope) != nullptr &&
+           (isSgGlobal(semanticScope) != nullptr ||
+            isSgNamespaceDefinitionStatement(semanticScope) != nullptr);
+  }
   SgSymbol *directSymbol =
       semanticScope->find_symbol_from_declaration(function);
   SgSymbolTable *symbolTable =
@@ -823,9 +832,11 @@ bool function_source_has_exact_scope_contract(SgFunctionDeclaration *function,
       sourceQualifier.empty() && sourceGlobal
           ? 1
           : static_cast<int>(sourceQualifier.size());
+  const SgNode *owner = function->get_parent();
+  if (isSgDeclarationGroupStatement(owner) != nullptr)
+    owner = owner->get_parent();
   const bool exactWrittenSemanticScope =
-      lexicalNamespaceOwner != nullptr &&
-      function->get_parent() == lexicalScope &&
+      lexicalNamespaceOwner != nullptr && owner == lexicalScope &&
       function->get_source_name_qualification_present() &&
       (!sourceQualifier.empty() || sourceGlobal) &&
       function->get_name_qualification_length() == sourceQualificationLength &&
