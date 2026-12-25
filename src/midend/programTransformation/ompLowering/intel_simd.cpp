@@ -1493,10 +1493,11 @@ intel_write_math(const IntelSimdEmissionTransaction &transaction,
 
 // =======================================================================================================================================
 // Write the Intel intrinsics
-void omp_simd_write_intel(SgOmpSimdStatement *target, SgForStatement *for_loop,
-                          Rose_STL_Container<SgNode *> *ir_block,
-                          unsigned int simd_length,
-                          const OmpSimdCompiler &compiler) {
+unsigned int omp_simd_write_intel(SgOmpSimdStatement *target,
+                                  SgForStatement *for_loop,
+                                  Rose_STL_Container<SgNode *> *ir_block,
+                                  unsigned int simd_length,
+                                  const OmpSimdCompiler &compiler) {
   if (target == nullptr || for_loop == nullptr || ir_block == nullptr ||
       ir_block->empty() || target->get_body() == nullptr ||
       target->get_body()->get_parent() != target ||
@@ -1675,4 +1676,5 @@ void omp_simd_write_intel(SgOmpSimdStatement *target, SgForStatement *for_loop,
                       buildIntVal(transaction.loopIncrement()), increment_type);
   inc->set_rhs_operand(mul);
   mul->set_parent(inc);
+  return transaction.loopIncrement();
 }

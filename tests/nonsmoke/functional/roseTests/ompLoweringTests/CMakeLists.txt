@@ -702,7 +702,9 @@ if(ENABLE-C AND
     "absent|rex_omp_simd_length_absent.c|_mm512_loadu_ps"
     "simdlen|rex_omp_simd_length_simdlen.c|_mm256_loadu_ps"
     "safelen|rex_omp_simd_length_safelen.c|_mm_loadu_ps"
-    "both|rex_omp_simd_length_both.c|_mm_loadu_ps")
+    "both|rex_omp_simd_length_both.c|_mm_loadu_ps"
+    "remainder|rex_omp_simd_length_remainder.c|index < 18 && (unsigned int)18 - (unsigned int)index > 15"
+    "range|rex_omp_simd_length_range.c|index < end && (unsigned int)end - (unsigned int)index > 15")
   foreach(_case IN LISTS _omp_simd_length_cases)
     string(REPLACE "|" ";" _fields "${_case}")
     list(GET _fields 0 _name)
@@ -742,6 +744,8 @@ if(ENABLE-C AND
 
   set(_omp_simd_death_cases
     "strided|rex_omp_simd_strided_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-address\\]: node=0x[[:xdigit:]]+ kind=SgMultiplyOp uses a non-affine index operation$"
+    "step|rex_omp_simd_step_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-loop\\]: node=0x[[:xdigit:]]+ kind=SgForStatement does not count up by one$"
+    "decreasing|rex_omp_simd_decreasing_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-loop\\]: node=0x[[:xdigit:]]+ kind=SgForStatement does not count up by one$"
     "runtime_index|rex_omp_simd_runtime_index_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-address\\]: expression=0x[[:xdigit:]]+ kind=SgCastExp is not one exact target-ABI integral constant expression$"
     "mixed_type|rex_omp_simd_mixed_type_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-type\\]: node=0x[[:xdigit:]]+ kind=SgCastExp is not an exact no-op scalar cast$"
     "mixed_lane_width|rex_omp_simd_mixed_lane_width_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[intel-simd-width\\]: region mixes 32-bit and 64-bit lane widths before emission$"

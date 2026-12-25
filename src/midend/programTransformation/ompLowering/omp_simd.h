@@ -92,10 +92,12 @@ private:
 
 extern SimdType simd_arch;
 
-void omp_simd_write_intel(SgOmpSimdStatement *target, SgForStatement *for_loop,
-                          Rose_STL_Container<SgNode *> *ir_block,
-                          unsigned int simd_length,
-                          const OmpSimdCompiler &compiler);
+// Returns how many iterations of the source loop one vector iteration runs.
+unsigned int omp_simd_write_intel(SgOmpSimdStatement *target,
+                                  SgForStatement *for_loop,
+                                  Rose_STL_Container<SgNode *> *ir_block,
+                                  unsigned int simd_length,
+                                  const OmpSimdCompiler &compiler);
 void omp_simd_write_arm(SgOmpSimdStatement *target, SgForStatement *for_loop,
                         Rose_STL_Container<SgNode *> *ir_block,
                         const OmpSimdCompiler &compiler);
