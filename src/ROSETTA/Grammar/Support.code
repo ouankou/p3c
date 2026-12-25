@@ -5237,8 +5237,6 @@ enum unparse_type_num {
   b_SkipDefinition =
       12, /*!< skip output of definitions (sets b_SkipEnumDefinition,
              b_SkipFunctionDefinition, and b_SkipClassDefinition */
-          //! need to put in either class/struct/union keyword
-  b_SkipClassSpecifier = 13, /*!< skip the class specifier (modifier) */
   //! printing something within a variable declaration
   b_inEmbeddedDecl =
       14,            /*!< printing something within a variable declaration */
@@ -5483,10 +5481,6 @@ void unset_inConditional();
 bool SkipDefinition() const;
 void set_SkipDefinition();
 void unset_SkipDefinition();
-
-bool SkipClassSpecifier() const;
-void set_SkipClassSpecifier();
-void unset_SkipClassSpecifier();
 
 bool inEmbeddedDecl() const;
 void set_inEmbeddedDecl();
@@ -12274,16 +12268,6 @@ void SgUnparse_Info::unset_SkipDefinition() {
   unsetBit(b_SkipEnumDefinition);
   unsetBit(b_SkipFunctionDefinition);
   unsetBit(b_SkipClassDefinition);
-}
-
-bool SgUnparse_Info::SkipClassSpecifier() const {
-  return checkBit(b_SkipClassSpecifier);
-}
-
-void SgUnparse_Info::set_SkipClassSpecifier() { setBit(b_SkipClassSpecifier); }
-
-void SgUnparse_Info::unset_SkipClassSpecifier() {
-  unsetBit(b_SkipClassSpecifier);
 }
 
 bool SgUnparse_Info::inEmbeddedDecl() const {

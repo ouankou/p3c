@@ -267,7 +267,6 @@ void NameQualificationContext::clear() {
   qualifications.clear();
   nameChannelQualifications.clear();
   typeChannelQualifications.clear();
-  pointerMemberBaseQualifications.clear();
 }
 
 const NameQualificationResult *
@@ -353,8 +352,6 @@ void NameQualificationContext::requireSameRecords(
                      "name", expected);
   requireSameChannel(&NameQualificationContext::typeChannelQualifications,
                      "type", expected);
-  requireSameChannel(&NameQualificationContext::pointerMemberBaseQualifications,
-                     "pointer-member-base", expected);
 }
 
 void NameQualificationContext::recordChannel(
@@ -551,14 +548,6 @@ bool NameQualificationContext::containsType(
   ASSERT_not_null(node);
   ASSERT_not_null(useSiteStatement);
   return find(&NameQualificationContext::typeChannelQualifications,
-              Key(node, useSiteStatement)) != nullptr;
-}
-
-bool NameQualificationContext::containsPointerMemberBase(
-    const SgNode *node, const SgStatement *useSiteStatement) const {
-  ASSERT_not_null(node);
-  ASSERT_not_null(useSiteStatement);
-  return find(&NameQualificationContext::pointerMemberBaseQualifications,
               Key(node, useSiteStatement)) != nullptr;
 }
 
@@ -767,72 +756,6 @@ NameQualificationContext::lookup(const SgNode *node,
   return *result;
 }
 
-void NameQualificationContext::recordPointerMemberBase(
-    const SgNode *node, const SgStatement *useSiteStatement,
-    const NameQualificationResult &result) {
-  ASSERT_not_null(node);
-  ASSERT_not_null(isSgPointerMemberType(const_cast<SgNode *>(node)));
-  ASSERT_not_null(useSiteStatement);
-  const Key key(node, useSiteStatement);
-  const NameQualificationResult *existing =
-      find(&NameQualificationContext::pointerMemberBaseQualifications, key);
-  if (existing == nullptr) {
-    pointerMemberBaseQualifications.emplace(key, result);
-    return;
-  }
-
-  if (!sameQualification(*existing, result)) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[contextual-pointer-member-base-"
-            "qualification]: node=%p(%s) use=%p(%s) has conflicting "
-            "records old={qualifier='%s',length=%d,global=%d,elaboration=%d} "
-            "new={qualifier='%s',length=%d,global=%d,elaboration=%d}\n",
-            static_cast<const void *>(node), node->class_name().c_str(),
-            static_cast<const void *>(useSiteStatement),
-            useSiteStatement->class_name().c_str(), existing->qualifier.c_str(),
-            existing->length, existing->global ? 1 : 0,
-            existing->typeElaboration ? 1 : 0, result.qualifier.c_str(),
-            result.length, result.global ? 1 : 0,
-            result.typeElaboration ? 1 : 0);
-    ROSE_ABORT();
-  }
-}
-
-NameQualificationResult NameQualificationContext::lookupPointerMemberBase(
-    const SgNode *node, const SgStatement *useSiteStatement) const {
-  ASSERT_not_null(node);
-  ASSERT_not_null(isSgPointerMemberType(const_cast<SgNode *>(node)));
-  ASSERT_not_null(useSiteStatement);
-  const Key key(node, useSiteStatement);
-  const NameQualificationResult *result =
-      find(&NameQualificationContext::pointerMemberBaseQualifications, key);
-  if (result == nullptr) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[contextual-pointer-member-base-"
-            "qualification]: node=%p(%s) parent=%p parent-type=%s "
-            "requested-use=%p requested-use-type=%s has no exact contextual "
-            "base-type qualification; recorded-use-sites:",
-            static_cast<const void *>(node), node->class_name().c_str(),
-            static_cast<const void *>(node->get_parent()),
-            node->get_parent() != nullptr
-                ? node->get_parent()->class_name().c_str()
-                : "<null>",
-            static_cast<const void *>(useSiteStatement),
-            useSiteStatement->class_name().c_str());
-    forEachRecord(&NameQualificationContext::pointerMemberBaseQualifications,
-                  [&](const Key &key, const NameQualificationResult &) {
-                    if (key.first == node) {
-                      fprintf(stderr, " %p(%s)",
-                              static_cast<const void *>(key.second),
-                              key.second->class_name().c_str());
-                    }
-                  });
-    fprintf(stderr, "\n");
-    ROSE_ABORT();
-  }
-  return *result;
-}
-
 NameQualificationResult Unparser_Nameq::lookup_qualification(
     const SgNode *node, const SgStatement *useSiteStatement) const {
   return nameQualifications.lookup(node, useSiteStatement);
@@ -886,10 +809,4 @@ NameQualificationResult Unparser_Nameq::lookup_type_qualification_for_output(
     }
   }
   return result;
-}
-
-NameQualificationResult
-Unparser_Nameq::lookup_pointer_member_base_qualification(
-    const SgNode *node, const SgStatement *useSiteStatement) const {
-  return nameQualifications.lookupPointerMemberBase(node, useSiteStatement);
 }

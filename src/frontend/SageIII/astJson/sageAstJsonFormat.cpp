@@ -547,7 +547,6 @@ declarationFieldsFromJson(const JsonValue &properties, VariantT kind,
           properties.requiredBool("name_only"),
           properties.requiredBool("forward"),
           properties.requiredBool("extern_brace"),
-          properties.requiredBool("skip_elaborate_type"),
           properties.requiredBool("unparse_template_ast"),
           requiredGnuDeclarationVisibility(
               properties, "declaration_gnu_attribute_visibility", context),
@@ -604,7 +603,6 @@ void DeclarationFields::initialize(SgDeclarationStatement *declaration) {
   declaration->set_nameOnly(name_only);
   declaration->set_forward(forward);
   declaration->set_externBrace(extern_brace);
-  declaration->set_skipElaborateType(skip_elaborate_type);
   declaration->set_unparse_template_ast(unparse_template_ast);
 }
 

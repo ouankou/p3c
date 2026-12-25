@@ -696,9 +696,6 @@ void Grammar::setUpStatements() {
   DeclarationStatement.setDataPrototype(
       "bool", "externBrace", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  DeclarationStatement.setDataPrototype(
-      "bool", "skipElaborateType", "= false", NO_CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   // Preserve a source-written nested-name-specifier structurally on the exact
   // declaration use site.  The presence bit distinguishes an explicitly empty

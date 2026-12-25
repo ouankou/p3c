@@ -49,7 +49,6 @@ private:
   Channel qualifications;
   Channel nameChannelQualifications;
   Channel typeChannelQualifications;
-  Channel pointerMemberBaseQualifications;
 
   const NameQualificationResult *find(ChannelMember channel,
                                       const Key &key) const;
@@ -81,8 +80,6 @@ public:
                     const SgStatement *useSiteStatement) const;
   bool containsType(const SgNode *node,
                     const SgStatement *useSiteStatement) const;
-  bool containsPointerMemberBase(const SgNode *node,
-                                 const SgStatement *useSiteStatement) const;
   void record(const SgNode *node, const SgStatement *useSiteStatement,
               const NameQualificationResult &result);
   NameQualificationResult lookup(const SgNode *node,
@@ -95,12 +92,6 @@ public:
                   const NameQualificationResult &result);
   NameQualificationResult lookupType(const SgNode *node,
                                      const SgStatement *useSiteStatement) const;
-  void recordPointerMemberBase(const SgNode *node,
-                               const SgStatement *useSiteStatement,
-                               const NameQualificationResult &result);
-  NameQualificationResult
-  lookupPointerMemberBase(const SgNode *node,
-                          const SgStatement *useSiteStatement) const;
 };
 
 class Unparser;
@@ -127,8 +118,6 @@ public:
   lookup_type_qualification_for_output(const SgNode *node,
                                        const SgStatement *useSiteStatement,
                                        bool skipGeneratedQualification) const;
-  NameQualificationResult lookup_pointer_member_base_qualification(
-      const SgNode *node, const SgStatement *useSiteStatement) const;
 };
 
 #endif

@@ -32,7 +32,6 @@ void unparseTemplateClassName(Unparse_ExprStmt *unparser,
     SgUnparse_Info argument_info(info);
     argument_info.set_SkipClassDefinition();
     argument_info.set_SkipEnumDefinition();
-    argument_info.set_SkipClassSpecifier();
     argument_info.set_declstatement_ptr(nullptr);
     unparser->unparseTemplateArgumentList(
         declaration->get_templateSpecializationArguments(), argument_info,
@@ -1862,7 +1861,6 @@ void permitOnlyOwnedInlineDefinition(SgUnparse_Info &info, SgType *type,
   if (Unparse_Type::inlineDefinitionForType(type, lookup_info) != nullptr) {
     info.unset_SkipClassDefinition();
     info.unset_SkipEnumDefinition();
-    info.unset_SkipClassSpecifier();
   } else {
     info.set_SkipClassDefinition();
     info.set_SkipEnumDefinition();
@@ -2055,7 +2053,6 @@ void unparseCtorPreinitializerDesignator(Unparse_ExprStmt *expr_unparser,
     // source spelling and was the reason name qualification had a late +1
     // workaround for all same-owner member functions.
     designator_info.set_reference_node_for_qualification(ctor_init);
-    designator_info.set_SkipClassSpecifier();
     backend_unparser->u_type->unparseCtorPreinitializerDesignatorType(
         target_type, designator_info);
     return;
@@ -4596,7 +4593,6 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
 
     // A declaration in the test uses conditional syntax rather than a
     // constructor-style initializer.
-    testinfo.set_SkipClassSpecifier();
     testinfo.set_inConditional();
     testinfo.set_template_argument_qualification_context(test_stmt);
 
@@ -5260,15 +5256,12 @@ void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
     } else if (!ninfo.SkipBaseType() ||
                cxxSourceGroupTypeUsesDeclaratorSyntax(rtype)) {
       ninfo.set_isTypeFirstPart();
-      ninfo.set_SkipClassSpecifier();
 
       SgUnparse_Info ninfo_for_type(ninfo);
       configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
       permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
 
       unp->u_type->unparseType(rtype, ninfo_for_type);
-
-      ninfo.unset_SkipClassSpecifier();
     }
 
   } else {
@@ -5917,55 +5910,53 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
       }
 
       info.unset_inEmbeddedDecl();
-      if (!info.SkipClassSpecifier()) {
-        switch (classdecl_stmt->get_class_type()) {
-        case SgClassDeclaration::e_class: {
-          curprint("class ");
-          break;
-        }
-        case SgClassDeclaration::e_struct: {
-          curprint("struct ");
-          break;
-        }
-        case SgClassDeclaration::e_union: {
-          curprint("union ");
-          break;
-        }
+      switch (classdecl_stmt->get_class_type()) {
+      case SgClassDeclaration::e_class: {
+        curprint("class ");
+        break;
+      }
+      case SgClassDeclaration::e_struct: {
+        curprint("struct ");
+        break;
+      }
+      case SgClassDeclaration::e_union: {
+        curprint("union ");
+        break;
+      }
 
-          // DQ (4/17/2007): Added this enum value to the switch cases.
-        case SgClassDeclaration::e_template_parameter: {
-          // skip type elaboration here.
-          curprint(" ");
-          break;
-        }
+        // DQ (4/17/2007): Added this enum value to the switch cases.
+      case SgClassDeclaration::e_template_parameter: {
+        // skip type elaboration here.
+        curprint(" ");
+        break;
+      }
 
-          // DQ (4/17/2007): Added this enum value to the switch cases.
-        default: {
-          printf("Error: default reached in unparseClassDeclStmt() \n");
-          ROSE_ABORT();
-        }
-        }
-        // GNU visibility/type_visibility attributes on a class belong in the
-        // decl-specifier sequence.  The typed modifier is declaration-local;
-        // emit it here before the class name rather than through the generic
-        // post-declarator attribute path.
-        unp->u_sage->printGnuVisibilityAttributes(classdecl_stmt,
-                                                  /*leading_space=*/false);
-        // GNU class alignment is a decl-specifier attribute.  This position is
-        // valid for both forward declarations and definitions and is the one
-        // source-emission owner for SgClassDeclaration alignment; the generic
-        // post-name and post-body paths deliberately exclude class alignment.
-        const int alignmentValue = classdecl_stmt->get_declarationModifier()
-                                       .get_typeModifier()
-                                       .get_gnu_attribute_alignment();
-        unp->u_sage->printAlignmentSpecifiers(
-            classdecl_stmt, info, Unparse_MOD_SAGE::AlignmentPosition::TagHead);
-        if (alignmentValue >= 0 &&
-            classdecl_stmt->get_alignment_specifiers().empty()) {
-          curprint("__attribute__((aligned(");
-          curprint(StringUtility::numberToString(alignmentValue));
-          curprint("))) ");
-        }
+        // DQ (4/17/2007): Added this enum value to the switch cases.
+      default: {
+        printf("Error: default reached in unparseClassDeclStmt() \n");
+        ROSE_ABORT();
+      }
+      }
+      // GNU visibility/type_visibility attributes on a class belong in the
+      // decl-specifier sequence.  The typed modifier is declaration-local;
+      // emit it here before the class name rather than through the generic
+      // post-declarator attribute path.
+      unp->u_sage->printGnuVisibilityAttributes(classdecl_stmt,
+                                                /*leading_space=*/false);
+      // GNU class alignment is a decl-specifier attribute.  This position is
+      // valid for both forward declarations and definitions and is the one
+      // source-emission owner for SgClassDeclaration alignment; the generic
+      // post-name and post-body paths deliberately exclude class alignment.
+      const int alignmentValue = classdecl_stmt->get_declarationModifier()
+                                     .get_typeModifier()
+                                     .get_gnu_attribute_alignment();
+      unp->u_sage->printAlignmentSpecifiers(
+          classdecl_stmt, info, Unparse_MOD_SAGE::AlignmentPosition::TagHead);
+      if (alignmentValue >= 0 &&
+          classdecl_stmt->get_alignment_specifiers().empty()) {
+        curprint("__attribute__((aligned(");
+        curprint(StringUtility::numberToString(alignmentValue));
+        curprint("))) ");
       }
 
       /* have to make sure if it needs qualifier or not */
@@ -6099,7 +6090,6 @@ void Unparse_ExprStmt::unparseClassInheritanceList(
           classdefn_stmt->get_declaration());
       tmp_ninfo.set_SkipClassDefinition();
       tmp_ninfo.set_SkipEnumDefinition();
-      tmp_ninfo.set_SkipClassSpecifier();
       tmp_ninfo.unset_isTypeFirstPart();
       tmp_ninfo.unset_isTypeSecondPart();
       unp->u_type->unparseType(source_type, tmp_ninfo);
@@ -7254,7 +7244,6 @@ void Unparse_ExprStmt::unparseCatchStmt(SgStatement *stmt,
       ninfo.set_inVarDecl();
       // DQ (5/6/2004): this does not unparse correctly if the ";" is included
       ninfo.set_SkipSemiColon();
-      ninfo.set_SkipClassSpecifier();
       unparseStatement(catch_statement->get_condition(), ninfo);
     } else {
       curprint("...");
@@ -7617,14 +7606,12 @@ void Unparse_ExprStmt::unparseTemplateTypedefDeclaration(SgStatement *stmt,
   SgUnparse_Info ninfo(info);
 
   ninfo.set_reference_node_for_qualification(templateTypedef_stmt);
+  ninfo.set_type_elaboration_required(
+      templateTypedef_stmt->get_type_elaboration_required_for_base_type());
 
-  // DQ (2/19/2019): Cxx_tests/test2019_153.C demonstrates that a class
-  // declaration can be define in the C++11 SgTemplateTypedefDeclaration.
-
-  if (templateTypedef_stmt->get_declaration() == NULL) {
-    ninfo.set_SkipClassDefinition();
-    ninfo.set_SkipEnumDefinition();
-  }
+  // An alias template cannot define the type it names.
+  ninfo.set_SkipClassDefinition();
+  ninfo.set_SkipEnumDefinition();
 
   unp->u_type->unparseType(base_type, ninfo);
 
@@ -7832,9 +7819,6 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
         baseTypeQualification.global);
     ninfo_for_type.set_type_elaboration_required(
         baseTypeQualification.typeElaboration);
-    if (!outputTypeDefinition && !baseTypeQualification.typeElaboration) {
-      ninfo_for_type.set_SkipClassSpecifier();
-    }
 
     unp->u_type->unparseType(btype, ninfo_for_type);
 

@@ -4434,6 +4434,23 @@ protected:
   void finishNestedDeclaratorTagConstruction(
       const clang::Decl *owner, SgDeclarationScope *declaration_scope,
       const std::vector<clang::TagDecl *> &tags);
+  // The type that a written specialization or explicit instantiation of a
+  // variable template spells, and the scope of the tags that it introduces.
+  struct WrittenSpecializationType {
+    clang::TypeLoc type_loc;
+    SgType *type = nullptr;
+    SgDeclarationScope *tag_scope = nullptr;
+    // `constexpr` adds a top-level const that the source does not write.
+    bool omits_implied_const = false;
+  };
+  WrittenSpecializationType buildWrittenSpecializationType(
+      clang::VarTemplateSpecializationDecl *specialization,
+      const clang::TypeSourceInfo *type_source_info,
+      SgDeclarationScope *parameter_scope, const char *context);
+  void recordWrittenSpecializationType(
+      SgTemplateVariableDeclaration *declaration,
+      const clang::VarTemplateSpecializationDecl *specialization,
+      const WrittenSpecializationType &written, const char *context);
   SgScopeStatement *activeDeclaratorOwnedTagIntroductionScope(
       const clang::TagDecl *tag_decl) const;
   void beginTypedOwnerTagConstruction(clang::TagDecl *tag_decl,

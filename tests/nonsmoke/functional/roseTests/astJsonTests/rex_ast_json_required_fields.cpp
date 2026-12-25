@@ -12414,7 +12414,6 @@ void requireDeclarationModifierShape() {
              {"name_only", "0"},
              {"forward", "0"},
              {"extern_brace", "0"},
-             {"skip_elaborate_type", "0"},
              {"unparse_template_ast", "0"},
              {"declaration_gnu_attribute_visibility", "1000"},
              {"declaration_gnu_type_visibility", "1000"}}) {

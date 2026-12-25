@@ -2278,7 +2278,6 @@ struct DeclarationFields {
   bool name_only;
   bool forward;
   bool extern_brace;
-  bool skip_elaborate_type;
   bool unparse_template_ast;
   SgDeclarationModifier::gnu_declaration_visibility_enum attribute_visibility;
   SgDeclarationModifier::gnu_declaration_visibility_enum type_visibility;
