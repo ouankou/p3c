@@ -4705,6 +4705,8 @@ void InitializedNameMetadata::initialize(SgInitializedName *name) const {
   name->get_storageModifier().set_modifier(storage_modifier);
   if (!section.empty())
     name->set_gnu_attribute_section_name(section);
+  name->set_gnu_attribute_modifierVector(gnu_attributes);
+  name->set_gnu_attribute_alignment(gnu_alignment);
   name->set_name_qualification_length(name_qualification_length);
   name->set_type_elaboration_required(type_elaboration_required);
   name->set_global_qualification_required(global_qualification_required);

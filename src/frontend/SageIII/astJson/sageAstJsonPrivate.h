@@ -870,6 +870,8 @@ structuredBindingKindFromJson(const JsonValue &properties) {
 
 SgStringList stringListFromJson(const JsonValue &value,
                                 const std::string &context);
+SgBitVector bitVectorFromJson(const JsonValue &json, const std::string &context,
+                              std::size_t expected_size);
 
 inline std::optional<long long> storageSizeFromJson(const JsonValue &properties,
                                                     const std::string &field) {
@@ -912,6 +914,8 @@ struct InitializedNameMetadata {
   bool source_declarator_id_parenthesized;
   SgStorageModifier::storage_modifier_enum storage_modifier;
   std::string section;
+  SgBitVector gnu_attributes;
+  int gnu_alignment;
 
   void initialize(SgInitializedName *name) const;
 };
@@ -970,7 +974,12 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       properties.requiredBool("source_declarator_id_parenthesized"),
       requiredStorageModifier(properties, "storage_modifier",
                               "SgInitializedName"),
-      properties.requiredString("gnu_attribute_section_name")};
+      properties.requiredString("gnu_attribute_section_name"),
+      bitVectorFromJson(properties.at("gnu_attribute_modifier_vector"),
+                        "SgInitializedName gnu_attribute_modifier_vector",
+                        SgInitializedName::e_last_gnu_variable_attribute),
+      properties.requiredIntInRange("gnu_attribute_alignment", -1,
+                                    std::numeric_limits<int>::max())};
 }
 
 inline void validateTypedefBaseShape(const JsonValue &properties) {
@@ -2533,8 +2542,6 @@ struct FunctionModifierFields {
   SgBitVector special;
 };
 FunctionModifierFields functionModifierFieldsFromJson(const NodeRecord &record);
-SgBitVector bitVectorFromJson(const JsonValue &json, const std::string &context,
-                              std::size_t expected_size);
 struct ReturnStatementFields {
   SgReturnStmt::return_keyword_kind_enum keyword;
   uint64_t nrvo_candidate;

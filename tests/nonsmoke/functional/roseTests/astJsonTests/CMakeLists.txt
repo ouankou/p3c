@@ -285,6 +285,16 @@ add_test(NAME ASTJSON_rex_typeof_emitted_runtime
   COMMAND ${_rex_typeof_dir}/emitted)
 set_tests_properties(ASTJSON_rex_typeof_emitted_runtime PROPERTIES
   LABELS "ASTJSON;rex;runtime" FIXTURES_REQUIRED rex_typeof_emitted)
+set(_rex_attributes_dir ${CMAKE_CURRENT_BINARY_DIR}/variable-attributes)
+file(MAKE_DIRECTORY ${_rex_attributes_dir})
+add_test(NAME ASTJSON_rex_variable_attributes
+  WORKING_DIRECTORY ${_rex_attributes_dir}
+  COMMAND ${CMAKE_COMMAND} -E env
+    REX_AST_JSON_CHECKPOINT=all REX_AST_JSON_DIR=${_rex_attributes_dir}/json
+    $<TARGET_FILE:rose-compiler> -std=gnu11 ${_rex_ast_json_codegen_flags}
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_json_variable_attributes_input.c)
+set_tests_properties(ASTJSON_rex_variable_attributes PROPERTIES
+  LABELS "ASTJSON;rex;CFE")
 set(_rex_decltype_dir ${CMAKE_CURRENT_BINARY_DIR}/decltype-ownership)
 file(MAKE_DIRECTORY ${_rex_decltype_dir})
 add_test(NAME ASTJSON_rex_decltype_original_compile
