@@ -21,6 +21,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_nested_clauses.c
     rex_omp_lowering_section_directives.c
     rex_omp_lowering_task_captures.c
+    rex_omp_lowering_task_dependences.c
+    rex_omp_lowering_task_dependences.cpp
     rex_omp_lowering_task_lifetimes.c
     rex_omp_lowering_task_lifetimes.cpp
     single.c
