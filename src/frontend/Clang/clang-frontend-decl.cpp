@@ -5903,6 +5903,34 @@ preferredDeclSourceRange(clang::Decl *decl, SgNode *node,
   return clang::SourceRange(range.getBegin(), projected_end);
 }
 
+// The members that a record's source declares, in order.  In C, Clang moves a
+// tag that such a member declares into the function whose parameter's type
+// defines the record.
+static std::vector<clang::Decl *>
+declsWrittenInRecord(const clang::RecordDecl *record) {
+  std::vector<clang::Decl *> members(record->decls_begin(),
+                                     record->decls_end());
+  const auto *function =
+      llvm::dyn_cast<clang::FunctionDecl>(record->getDeclContext());
+  if (function == nullptr || llvm::isa<clang::CXXRecordDecl>(record))
+    return members;
+  const clang::SourceManager &source_manager =
+      record->getASTContext().getSourceManager();
+  for (clang::Decl *tag : function->decls()) {
+    if (!llvm::isa<clang::TagDecl>(tag) ||
+        tag->getLexicalDeclContext() != record)
+      continue;
+    members.insert(
+        std::find_if(members.begin(), members.end(),
+                     [&](const clang::Decl *member) {
+                       return source_manager.isBeforeInTranslationUnit(
+                           tag->getEndLoc(), member->getEndLoc());
+                     }),
+        tag);
+  }
+  return members;
+}
+
 static bool clangDeclIsDirectLexicalContextChild(const clang::Decl *decl) {
   clang::Decl *mutable_decl = const_cast<clang::Decl *>(decl);
   if (mutable_decl == nullptr) {
@@ -18110,7 +18138,7 @@ void ClangToSageTranslator::publishExactEffectiveDeclarationAccess(
       clang::AccessSpecifier effective_access =
           lexical_record_context->isClass() ? clang::AS_private
                                             : clang::AS_public;
-      for (clang::Decl *member : lexical_record_context->decls()) {
+      for (clang::Decl *member : declsWrittenInRecord(lexical_record_context)) {
 
         if (member == nullptr) {
           fprintf(stderr,
@@ -21323,7 +21351,7 @@ void ClangToSageTranslator::populateClassDefinition(
   const size_t initial_source_group_depth =
       p_source_declaration_group_constructions.size();
   size_t inner_decl_index = 0;
-  for (clang::Decl *inner_decl : record_decl->decls()) {
+  for (clang::Decl *inner_decl : declsWrittenInRecord(record_decl)) {
 
     if (inner_decl == nullptr) {
       continue;
@@ -42955,7 +42983,9 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   }
   SgScopeStatement *correct_scope = semantic_scope;
 
-  if (isSgDeclarationScope(correct_scope) != nullptr &&
+  // A record is a scope for the tags in it only in C++.
+  if (cxx_record_decl != nullptr &&
+      isSgDeclarationScope(correct_scope) != nullptr &&
       active_lambda_construction_scope == nullptr) {
     if (SgScopeStatement *record_scope =
             resolve_enclosing_record_scope(semantic_context)) {
@@ -43255,7 +43285,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   // is structurally attached to a class definition, keep the semantic scope on
   // the class definition. Leaving record declarations in SgDeclarationScope
   // breaks symbol insertion and later name qualification.
-  if (!is_lambda_record && !has_prototype_scope &&
+  if (cxx_record_decl != nullptr && !is_lambda_record && !has_prototype_scope &&
       isSgDeclarationScope(correct_scope) != nullptr &&
       isSgClassDefinition(declaration_parent) != nullptr) {
     correct_scope = declaration_parent;
