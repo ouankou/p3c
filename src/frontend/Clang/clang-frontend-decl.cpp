@@ -6766,7 +6766,14 @@ static void validate_exact_function_source_subtree(SgNode *source_root,
                     cast->get_operand()->get_parent() == cast);
         cast->validate_semantic_conversion();
       }
-      if (exact_source) {
+      const bool hidden_member_typedef =
+          exact_source && isSgTypedefDeclaration(current) != nullptr &&
+          isSgAuxiliaryDeclarationList(current->get_parent()) != nullptr &&
+          visited.count(current->get_parent()) != 0;
+      if (hidden_member_typedef) {
+        // A member typedef of a hidden local class keeps its source range.
+        // Its declaration list was checked above.
+      } else if (exact_source) {
         require_exact_source_provenance(
             located, "validate_exact_function_source_subtree:source",
             /*allow_init_capture_auxiliary=*/true,
@@ -23474,7 +23481,12 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
 
   if (auto *tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
     clang::TypedefNameDecl *owner = tag->getTypedefNameForAnonDecl();
-    if (owner != nullptr && !tag->isFromASTFile() &&
+    // A typedef in an instantiated class does not adopt its tag, which is a
+    // semantic declaration of that class.
+    const bool owner_adopts_tag =
+        !llvm::isa_and_nonnull<clang::TypedefDecl>(owner) ||
+        !tagIsSemanticTemplateInstantiation(tag);
+    if (owner != nullptr && owner_adopts_tag && !tag->isFromASTFile() &&
         activeTypedOwnerTagConstructionScope(tag) == nullptr &&
         p_decl_translation_in_progress.count(owner) == 0 &&
         p_decl_translation_on_demand.count(owner) == 0) {
@@ -48944,7 +48956,9 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
   clang::TypeSourceInfo *source_underlying_type_info = nullptr;
   if (enum_decl->isFixed()) {
     source_underlying_type_info = enum_decl->getIntegerTypeSourceInfo();
-    if (source_underlying_type_info != nullptr) {
+    // The written type of an instantiation names the template's parameters.
+    if (source_underlying_type_info != nullptr &&
+        !tagIsSemanticTemplateInstantiation(enum_decl)) {
       enum_field_type =
           buildTypeFromTypeLoc(source_underlying_type_info->getTypeLoc());
     }
@@ -49764,7 +49778,8 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
   const bool imported_external_typedef = typedef_decl->isFromASTFile();
   const bool typedef_owns_physical_source_grammar =
       !imported_external_typedef && !typedef_decl->isImplicit() &&
-      !deduction_guide_materialized_typedef && !hidden_class_owner &&
+      !deduction_guide_materialized_typedef &&
+      !is_semantic_template_instantiation_record_member(typedef_decl) &&
       !semantic_body_typedef &&
       (!semantic_function_signature_dependency ||
        pending_exact_source_typedef || suppress_typedef);
@@ -50440,7 +50455,10 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
     return true;
   }
 
-  if (semantic_typedef && typedef_owns_physical_source_grammar) {
+  // A member typedef of a hidden class has its source range only if it also
+  // defines a type, which has one.
+  if (semantic_typedef && typedef_owns_physical_source_grammar &&
+      (!hidden_class_owner || embedded_tag != nullptr)) {
     applySemanticAuxiliarySourceRange(sg_typedef_decl,
                                       typedef_decl->getSourceRange());
   }
@@ -51199,6 +51217,16 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
     }
     validate_typedef_declaration_reference(sg_typedef_decl);
     return true;
+  }
+
+  // A hidden alias has its source range only if it also defines a type.
+  if (alias_owned_tag_definition != nullptr && suppress_alias &&
+      !type_alias_decl->isImplicit() && !type_alias_decl->isFromASTFile() &&
+      !deduction_guide_materialized_alias &&
+      !is_semantic_template_instantiation_record_member(type_alias_decl) &&
+      !semantic_body_alias) {
+    applySemanticAuxiliarySourceRange(sg_typedef_decl,
+                                      type_alias_decl->getSourceRange());
   }
 
   auto validate_semantic_body_alias = [&](const char *context) {

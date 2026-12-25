@@ -1922,9 +1922,12 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
       }
     }
 
-    if (info.get_language() == SgFile::e_C_language) {
+    // As for a class, a name that was made up for an unnamed enum is never
+    // printed.
+    if (!edecl->get_isUnNamed() &&
+        info.get_language() == SgFile::e_C_language) {
       printTypeToken(this, enum_type->get_name().getString(), info);
-    } else {
+    } else if (!edecl->get_isUnNamed()) {
       // DQ (6/25/2011): Fixing name qualifiction to work with
       // unparseToString().  In this case we don't have an associated node to
       // reference as a way to lookup the strored name qualification.  In this
@@ -1939,37 +1942,12 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
           curprint(nameQualifierAndType.str());
         }
       } else {
-        SgName nameQualifier;
         if (!info.SkipQualifiedNames()) {
-          nameQualifier = lookupContextualTypeQualifier(
+          SgName nameQualifier = lookupContextualTypeQualifier(
               unp, info.get_reference_node_for_qualification(), info);
+          curprint(nameQualifier.str());
         }
-        curprint(nameQualifier.str());
-
-        SgName nm;
-        if (edecl->get_isUnNamed() == false) {
-          nm = edecl->get_name();
-        } else {
-          // Else if this is a declaration in a variable declaration, then we do
-          // want to output a generated name. We could also mark the declaration
-          // for the cases where this is required. See test2012_141.C for this
-          // case.
-          ASSERT_not_null(edecl->get_parent());
-          SgTypedefDeclaration *typedefDeclaration =
-              isSgTypedefDeclaration(edecl->get_parent());
-          if (typedefDeclaration != NULL) {
-            nm = edecl->get_name();
-          }
-          SgVariableDeclaration *variableDeclaration =
-              isSgVariableDeclaration(edecl->get_parent());
-          if (variableDeclaration != NULL) {
-            nm = edecl->get_name();
-          }
-        }
-
-        if (nm.getString() != "") {
-          printTypeToken(this, nm.getString(), info);
-        }
+        printTypeToken(this, edecl->get_name().getString(), info);
       }
     }
 

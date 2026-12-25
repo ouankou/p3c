@@ -72,3 +72,12 @@ add_test(
 )
 set_tests_properties(rex_frontend_header_scope_ownership PROPERTIES
   LABELS "rex;CFE")
+
+# The tags that the signatures in a header define have an owner in the project.
+add_test(
+  NAME rex_frontend_header_signature_tag_ownership
+  COMMAND testVariableRenaming -w -rose:verbose 0
+    -c ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/C_tests/rex_frontend_signature_tags.c
+)
+set_tests_properties(rex_frontend_header_signature_tag_ownership PROPERTIES
+  LABELS "rex;CFE")

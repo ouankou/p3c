@@ -2283,22 +2283,23 @@ set_tests_properties(
   PROPERTIES LABELS "C_tests;rex"
 )
 
-# The output defines the same tags as the input and has the same conditional
-# directives, and it computes the same values.
+# The output, headers included, defines the same tags as the input and has the
+# same conditional directives, and it computes the same values.
 foreach(_roundtrip rex_frontend_signature_tags
                    rex_frontend_directives_before_semicolon)
   add_test(
     NAME C_tests_${_roundtrip}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
       "set -e; rm -rf ${_roundtrip}; mkdir ${_roundtrip}; cd ${_roundtrip}; \
-       input=${CMAKE_CURRENT_SOURCE_DIR}/${_roundtrip}.c; \
+       input=${CMAKE_CURRENT_SOURCE_DIR}/${_roundtrip}; \
        words() { sed 's,//.*,,' \"\$1\" | grep -Eo '(struct|union|enum)( [a-z_]+)? \\{|^#(ifn?def|elif|else|endif)' | sort; }; \
        for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
-         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$input -o program; \
+         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$input.c -o program; \
          ./program; \
-         test \"\$(words rose_${_roundtrip}.c)\" = \"\$(words \$input)\"; \
+         test \"\$(words rose_${_roundtrip}.c)\" = \"\$(words \$input.c)\"; \
          rm program; \
-       done"
+       done; \
+       test \"\$(words _rose_unparsed_headers_/${_roundtrip}.h)\" = \"\$(words \$input.h)\""
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
   set_tests_properties(C_tests_${_roundtrip}_roundtrip PROPERTIES
