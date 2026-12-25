@@ -2173,6 +2173,15 @@ moveStatementsBetweenBlocks(SgNamespaceDefinitionStatement *sourceBlock,
 //!  Check if a function declaration is a C++11 lambda function
 ROSE_DLL_API bool isLambdaFunction(SgFunctionDeclaration *func);
 
+//! The statement whose text holds the node because the node is written in a
+//! lambda expression, or null.
+//!
+//! A lambda's parameters and body belong to the call operator of its closure
+//! class, which is no source text itself.  For nested lambdas the result is the
+//! statement that holds the outermost one.  It is null for a node that has no
+//! text, such as the closure class or a declaration in an auxiliary list.
+ROSE_DLL_API SgStatement *getStatementHoldingLambda(SgNode *node);
+
 //! check if a variable reference is this->a[i] inside of a lambda function
 ROSE_DLL_API bool isLambdaCapturedVariable(SgVarRefExp *varRef);
 

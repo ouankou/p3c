@@ -310,16 +310,27 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
   if (isSgCatchStatementSeq(n) != nullptr) {
     return returnAttribute;
   }
+  // A lambda is part of the text of one statement.  The tokens around the
+  // lambda cannot be combined with a changed body, so that statement is
+  // unparsed from the AST as a whole.
+  const bool isChanged =
+      n->get_isModified() || contributesVisibleTransformation(isSgStatement(n));
+  SgStatement *const lambdaHolder =
+      isChanged ? SageInterface::getStatementHoldingLambda(n) : nullptr;
   // Auxiliary declarations are semantic lookup/type infrastructure.  They are
   // traversable typed children of a scope, but they are never token-stream or
   // AST output frontiers.  Suppress only the complete reciprocal ownership and
   // semantic-provenance contract; reject malformed ownership and provenance.
-  if (isExactSemanticAuxiliaryStatement(n, semanticAuxiliaryClassification,
+  if (lambdaHolder == nullptr &&
+      isExactSemanticAuxiliaryStatement(n, semanticAuxiliaryClassification,
                                         structuralChildCounts)) {
     return returnAttribute;
   }
-  if (n->get_isModified() && !isStructuralFileContainer) {
-    SgStatement *statement = SageInterface::getEnclosingStatement(n);
+  if ((n->get_isModified() || lambdaHolder != nullptr) &&
+      !isStructuralFileContainer) {
+    SgStatement *statement = lambdaHolder != nullptr
+                                 ? lambdaHolder
+                                 : SageInterface::getEnclosingStatement(n);
     if (statement == nullptr) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[token-frontier]: modified node=%p type=%s "
@@ -327,7 +338,8 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
               static_cast<void *>(n), n->class_name().c_str());
       ROSE_ABORT();
     }
-    if (isSgStatement(n) != nullptr && statement != n) {
+    if (isSgStatement(n) != nullptr && statement != n &&
+        lambdaHolder == nullptr) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[token-frontier]: modified statement=%p "
               "resolved to a different enclosing statement=%p\n",

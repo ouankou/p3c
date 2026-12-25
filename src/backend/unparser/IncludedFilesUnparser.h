@@ -4,6 +4,12 @@
 #include <string>
 #include <utility>
 
+// Whether the node is, or belongs to, the declaration that an explicit
+// instantiation instantiates.  The directive has text, the declaration has
+// none.
+bool isExactlyTemplateInstantiationDirectivePayload(SgNode *node,
+                                                    const char *contract);
+
 class IncludedFilesUnparser : public AstSimpleProcessing {
 private:
   SgProject *projectNode;

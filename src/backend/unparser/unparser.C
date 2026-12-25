@@ -91,6 +91,11 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
       return true;
     }
 
+    if (SgLambdaExp *lambda = isSgLambdaExp(owner)) {
+      ROSE_ASSERT(lambda->get_closure_scope() == declarationScope);
+      return true;
+    }
+
     SgDeclarationStatement *declarationOwner = isSgDeclarationStatement(owner);
     SgFunctionDeclaration *functionOwner =
         isSgFunctionDeclaration(declarationOwner);
@@ -235,6 +240,8 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
   return false;
 }
 
+} // namespace
+
 bool isExactlyTemplateInstantiationDirectivePayload(SgNode *node,
                                                     const char *contract) {
   ASSERT_not_null(node);
@@ -279,6 +286,7 @@ bool isExactlyTemplateInstantiationDirectivePayload(SgNode *node,
   return false;
 }
 
+namespace {
 bool hasExactSemanticStructuralProvenance(SgLocatedNode *node) {
   Sg_File_Info *positions[] = {
       node != nullptr ? node->get_file_info() : nullptr,
@@ -1312,6 +1320,45 @@ void copyOriginalHeaderToOutputLocation(SgProject *project,
   commitAtomicOutput(*staging, outputFileName);
 }
 
+std::string getAssociatedFileNameForOutput(SgLocatedNode *node) {
+  if (node == NULL) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[modification-ownership]: null located "
+            "node\n");
+    ROSE_ABORT();
+  }
+
+  // An implicit node, such as the member access in the call of a function
+  // object, has no text.  A change to it changes the construct that implies it.
+  while (SageInterface::hasSemanticOnlyFrontendSourcePosition(node)) {
+    node = isSgLocatedNode(node->get_parent());
+    ASSERT_not_null(node);
+  }
+
+  Sg_File_Info *fileInfo = node->get_file_info();
+  if (fileInfo == NULL) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p type=%s "
+            "has no file information\n",
+            static_cast<void *>(node), node->class_name().c_str());
+    ROSE_ABORT();
+  }
+
+  const int physicalFileId =
+      requireStructuralPhysicalFileId(node, "modification-ownership");
+  const std::string normalizedFilename =
+      fileInfo->getFilenameFromID(physicalFileId);
+  if (normalizedFilename.empty()) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p type=%s "
+            "physical file id=%d has no filename\n",
+            static_cast<void *>(node), node->class_name().c_str(),
+            physicalFileId);
+    ROSE_ABORT();
+  }
+  return normalizedFilename;
+}
+
 bool fileHasRelevantModifications(SgSourceFile *file) {
   if (file == NULL) {
     fprintf(stderr,
@@ -1322,44 +1369,9 @@ bool fileHasRelevantModifications(SgSourceFile *file) {
 
   std::set<SgStatement *> transformedStatements =
       SageInterface::collectTransformedStatements(file);
+  ROSE_ASSERT(!file->getFileName().empty());
   auto affects_current_file = [&](SgLocatedNode *node) -> bool {
-    if (node == NULL) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[modification-ownership]: null modified "
-              "node\n");
-      ROSE_ABORT();
-    }
-
-    Sg_File_Info *node_info = node->get_file_info();
-    if (node_info == NULL) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p "
-              "type=%s has no file information\n",
-              static_cast<void *>(node), node->class_name().c_str());
-      ROSE_ABORT();
-    }
-
-    const int physicalFileId = node_info->get_physical_file_id();
-    if (physicalFileId < 0 ||
-        physicalFileId == Sg_File_Info::TRANSFORMATION_FILE_ID) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p "
-              "type=%s still has transformation-only file ownership\n",
-              static_cast<void *>(node), node->class_name().c_str());
-      ROSE_ABORT();
-    }
-    const std::string nodeFileName =
-        node_info->getFilenameFromID(physicalFileId);
-    const std::string sourceFileName = file->getFileName();
-    if (nodeFileName.empty() || sourceFileName.empty()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p "
-              "type=%s or source=%p has no normalized physical filename\n",
-              static_cast<void *>(node), node->class_name().c_str(),
-              static_cast<void *>(file));
-      ROSE_ABORT();
-    }
-    return nodeFileName == sourceFileName;
+    return getAssociatedFileNameForOutput(node) == file->getFileName();
   };
 
   for (SgStatement *stmt : transformedStatements) {
@@ -1427,38 +1439,6 @@ bool fileHasRelevantModifications(SgSourceFile *file) {
   }
 
   return false;
-}
-
-std::string getAssociatedFileNameForOutput(SgLocatedNode *node) {
-  if (node == NULL) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[modification-ownership]: null located "
-            "node\n");
-    ROSE_ABORT();
-  }
-
-  Sg_File_Info *fileInfo = node->get_file_info();
-  if (fileInfo == NULL) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p type=%s "
-            "has no file information\n",
-            static_cast<void *>(node), node->class_name().c_str());
-    ROSE_ABORT();
-  }
-
-  const int physicalFileId =
-      requireStructuralPhysicalFileId(node, "modification-ownership");
-  const std::string normalizedFilename =
-      fileInfo->getFilenameFromID(physicalFileId);
-  if (normalizedFilename.empty()) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[modification-ownership]: node=%p type=%s "
-            "physical file id=%d has no filename\n",
-            static_cast<void *>(node), node->class_name().c_str(),
-            physicalFileId);
-    ROSE_ABORT();
-  }
-  return normalizedFilename;
 }
 
 std::set<std::string>
