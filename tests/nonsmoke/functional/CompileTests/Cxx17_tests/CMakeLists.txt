@@ -80,6 +80,7 @@ set(CXX17_TESTCODES
   rex_frontend_structured_binding_template_get.cpp
   rex_frontend_declarators_after_nested_declarations.cpp
   rex_frontend_defaulted_functions.cpp
+  rex_frontend_friend_declaration_groups.cpp
   test2018_03.C
   test2018_12.C
 )
@@ -162,7 +163,8 @@ rex_lock_test_for_input(
 # The output has everything that the input declares, in as many declarations: it
 # computes the same values, and repeats these keywords and directives.
 foreach(_declarations rex_frontend_declarators_after_nested_declarations
-                      rex_frontend_defaulted_functions)
+                      rex_frontend_defaulted_functions
+                      rex_frontend_friend_declaration_groups)
   add_test(
     NAME Cxx17_tests_${_declarations}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
