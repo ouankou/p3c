@@ -182,6 +182,10 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
       ROSE_ABORT();
     }
 
+    if (SageInterface::isDefinitionOfDefaultedFunction(child)) {
+      return true;
+    }
+
     if (SgDeclarationScope *declarationScope = isSgDeclarationScope(parent)) {
       SgNode *scopeParent = declarationScope->get_parent();
       const SgNodePtrList scopeSuccessors =

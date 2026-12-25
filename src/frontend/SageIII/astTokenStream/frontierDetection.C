@@ -506,6 +506,10 @@ static bool requireAuxiliaryFrontierTraversalRole(
     return true;
   }
 
+  if (SageInterface::isDefinitionOfDefaultedFunction(node)) {
+    return true;
+  }
+
   // A declarator scope can contain both real source-written tag surfaces and
   // semantic-only lookup declarations.  Classify only the latter as an
   // auxiliary subtree, using their complete provenance rather than their node

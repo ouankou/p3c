@@ -32114,6 +32114,15 @@ SgStatement *SageInterface::getStatementHoldingLambda(SgNode *node) {
   return holder;
 }
 
+bool SageInterface::isDefinitionOfDefaultedFunction(const SgNode *node) {
+  const SgFunctionDefinition *definition = isSgFunctionDefinition(node);
+  return definition != nullptr && definition->get_declaration() != nullptr &&
+         definition->get_declaration()
+             ->get_functionModifier()
+             .isMarkedDefault() &&
+         hasSemanticOnlyFrontendSourcePosition(definition);
+}
+
 // check if a variable reference is this->a[i] inside of a lambda function
 // SgArrowExp <SgThisExp,  SgVarRefExp>, both are compiler generated nodes
 bool SageInterface::isLambdaCapturedVariable(SgVarRefExp *varRef) {

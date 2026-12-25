@@ -78,6 +78,7 @@ set(CXX17_TESTCODES
   rex_frontend_closure_base_identity.cpp
   rex_frontend_dependent_range_for_structured_binding.cpp
   rex_frontend_structured_binding_template_get.cpp
+  rex_frontend_defaulted_functions.cpp
   test2018_03.C
   test2018_12.C
 )
@@ -156,3 +157,24 @@ rex_lock_test_for_input(
   Cxx17_tests_rex_frontend_recursive_default_argument_publication_structure
   rex_frontend_recursive_default_argument_publication.cpp
 )
+
+# The output has everything that the input declares, in as many declarations: it
+# computes the same values, and repeats these keywords and directives.
+foreach(_declarations rex_frontend_defaulted_functions)
+  add_test(
+    NAME Cxx17_tests_${_declarations}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_declarations}; mkdir ${_declarations}; cd ${_declarations}; \
+       input=${CMAKE_CURRENT_SOURCE_DIR}/${_declarations}.cpp; \
+       words() { sed 's,//.*,,' \"\$1\" | grep -Eow 'friend|using|default|ifdef|REX_MORE_DECLARATORS' | sort; }; \
+       for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+         $<TARGET_FILE:testTranslator> -rose:verbose 0 -std=c++17 \$mode \$input -o program; \
+         ./program; \
+         test \"\$(words rose_${_declarations}.cpp)\" = \"\$(words \$input)\"; \
+         rm program; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(Cxx17_tests_${_declarations}_roundtrip PROPERTIES
+    LABELS "Cxx17_tests;rex;CFE")
+endforeach()
