@@ -27882,119 +27882,54 @@ translate_decl:
 
 bool ClangToSageTranslator::declarationsShareSourceDeclaration(
     clang::Decl *previous, clang::Decl *current) const {
-  if (previous == nullptr || current == nullptr) {
+  if (previous == nullptr || current == nullptr ||
+      previous->getLexicalDeclContext() != current->getLexicalDeclContext()) {
     return false;
   }
 
-  // Implicit declarations can inherit a source range from the declaration
-  // that caused Clang to synthesize them.  Constructor-derived deduction
-  // guides are a common example: multiple implicit FunctionTemplateDecls can
-  // point at one constructor whose initializer contains commas.  They have no
-  // independent lexical grammar surface and therefore cannot participate in a
-  // source declaration group.
-  if (previous->isImplicit() || current->isImplicit()) {
-    return false;
-  }
-
-  // A source declaration is a lexical grammar surface.  Its declarators do
-  // not necessarily share a semantic DeclContext: a block-scope function
-  // declarator has namespace/TU linkage while a variable beside it belongs to
-  // the enclosing function.  Clang nevertheless gives both declarators the
-  // same lexical DeclContext and the same declaration begin location.  Using
-  // semantic context here split valid groups such as `int value, helper();`
-  // and left their token ranges and common declaration specifier unowned.
-  clang::DeclContext *previous_lexical = previous->getLexicalDeclContext();
-  clang::DeclContext *current_lexical = current->getLexicalDeclContext();
-  if (previous_lexical == nullptr || current_lexical == nullptr ||
-      previous_lexical != current_lexical) {
-    return false;
-  }
-
-  clang::SourceManager &sm = p_compiler_instance->getSourceManager();
-  const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
-  auto expansion_file_location = [&](clang::SourceLocation location) {
-    if (location.isMacroID()) {
-      location = sm.getExpansionLoc(location);
-    }
-    return sm.getFileLoc(location);
-  };
-
-  const clang::SourceLocation previous_raw_begin = previous->getBeginLoc();
-  const clang::SourceLocation current_raw_begin = current->getBeginLoc();
-  const bool macro_surface =
-      previous_raw_begin.isMacroID() || current_raw_begin.isMacroID();
-  if (macro_surface &&
-      (!previous_raw_begin.isMacroID() || !current_raw_begin.isMacroID())) {
-    return false;
-  }
-
-  clang::SourceLocation previous_begin =
-      macro_surface ? sm.getFileLoc(sm.getSpellingLoc(previous_raw_begin))
-                    : expansion_file_location(previous_raw_begin);
-  clang::SourceLocation current_begin =
-      macro_surface ? sm.getFileLoc(sm.getSpellingLoc(current_raw_begin))
-                    : expansion_file_location(current_raw_begin);
-  if (!previous_begin.isValid() || !current_begin.isValid() ||
-      previous_begin != current_begin) {
-    return false;
-  }
-
-  if (macro_surface) {
-    const clang::SourceLocation previous_expansion =
-        sm.getFileLoc(sm.getExpansionLoc(previous_raw_begin));
-    const clang::SourceLocation current_expansion =
-        sm.getFileLoc(sm.getExpansionLoc(current_raw_begin));
-    if (!previous_expansion.isValid() || !current_expansion.isValid() ||
-        previous_expansion != current_expansion) {
+  // The declarators of one declaration begin at the same token, its first.  An
+  // implicit declaration or an instantiation repeats the location of the
+  // declaration that it comes from, and a tag can begin a declaration without
+  // being one of its declarators.
+  auto is_declarator = [](clang::Decl *declaration) {
+    if (declaration->isImplicit() || llvm::isa<clang::TagDecl>(declaration))
       return false;
-    }
-  }
-
-  const clang::SourceLocation previous_raw_end = previous->getEndLoc();
-  const clang::SourceLocation current_raw_name = current->getLocation();
-  clang::SourceLocation previous_end =
-      macro_surface ? sm.getFileLoc(sm.getSpellingLoc(previous_raw_end))
-                    : expansion_file_location(previous_raw_end);
-  clang::SourceLocation current_name =
-      macro_surface ? sm.getFileLoc(sm.getSpellingLoc(current_raw_name))
-                    : expansion_file_location(current_raw_name);
-  if (!previous_end.isValid() || !current_name.isValid() ||
-      !sm.isWrittenInSameFile(previous_end, current_name) ||
-      !sm.isBeforeInTranslationUnit(previous_end, current_name)) {
-    return false;
-  }
-
-  previous_end =
-      clang::Lexer::getLocForEndOfToken(previous_end, 0, sm, lang_opts);
-  if (!previous_end.isValid() ||
-      sm.isBeforeInTranslationUnit(current_name, previous_end)) {
-    return false;
-  }
-  bool source_text_invalid = false;
-  llvm::StringRef separator = clang::Lexer::getSourceText(
-      clang::CharSourceRange::getCharRange(previous_end, current_name), sm,
-      lang_opts, &source_text_invalid);
-  if (source_text_invalid) {
-    return false;
-  }
-
-  // Exact declarator groups have a comma and no intervening semicolon.
-  // Requiring both conditions avoids merging independent declarations that
-  // happen to originate at the same macro expansion location.
-  return separator.contains(',') && !separator.contains(';');
+    if (auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration))
+      return !clang::isTemplateInstantiation(
+          variable->getTemplateSpecializationKind());
+    auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
+    return function == nullptr || !function->isTemplateInstantiation();
+  };
+  return is_declarator(previous) && is_declarator(current) &&
+         previous->getBeginLoc().isValid() &&
+         previous->getBeginLoc() == current->getBeginLoc();
 }
 
-// The declaration that follows this one in its context.  Clang lists a tag that
-// a declarator introduces ahead of the declarator, so that in
-// `int f(struct A *), g(struct B *);` struct B stands between f and g.
-clang::Decl *ClangToSageTranslator::nextDeclarationPastDeclaratorTags(
-    clang::Decl *declaration) {
+// The declaration that the source writes after this one.  Clang's list of a
+// context also holds what is written inside a declarator:
+// - a tag that it introduces stands ahead of it, so that in
+//   `int f(struct A *), g(struct B *);` struct B stands between f and g;
+// - the closure class of a lambda and the variables of a statement expression
+//   in its initializer follow it, as in `int a = [] { return 1; }(), b;`.
+clang::Decl *
+ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   ROSE_ASSERT(declaration != nullptr);
-  clang::TagDecl *tag = nullptr;
+  const clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const clang::SourceRange written = declaration->getSourceRange();
+  auto is_inside_declarator = [&](clang::Decl *candidate) {
+    const clang::SourceLocation begin = candidate->getBeginLoc();
+    if (written.isValid() && begin.isValid() &&
+        source_manager.isBeforeInTranslationUnit(written.getBegin(), begin) &&
+        !source_manager.isBeforeInTranslationUnit(written.getEnd(), begin)) {
+      return true;
+    }
+    auto *tag = llvm::dyn_cast<clang::TagDecl>(candidate);
+    return tag != nullptr && declarationIntroducingTag(tag) != nullptr;
+  };
   do {
     declaration = declaration->getNextDeclInContext();
-    tag = llvm::dyn_cast_or_null<clang::TagDecl>(declaration);
-  } while (tag != nullptr && declarationIntroducingTag(tag) != nullptr);
+  } while (declaration != nullptr && is_inside_declarator(declaration));
   return declaration;
 }
 
@@ -28007,8 +27942,8 @@ bool ClangToSageTranslator::tagOwnerIsInDeclarationGroup(
   return !llvm::isa<clang::LinkageSpecDecl>(
              function->getLexicalDeclContext()) &&
          (p_later_declarator_tag_owners.count(function) != 0 ||
-          declarationsShareSourceDeclaration(
-              function, nextDeclarationPastDeclaratorTags(function)));
+          declarationsShareSourceDeclaration(function,
+                                             nextSourceDeclaration(function)));
 }
 
 // Whether an output file writes the text where the declaration stands.
@@ -28033,7 +27968,7 @@ bool ClangToSageTranslator::declarationOwnsTrailingSemicolon(
   }
   return declarationTextIsWritten(declaration) ||
          !declarationsShareSourceDeclaration(
-             declaration, nextDeclarationPastDeclaratorTags(declaration));
+             declaration, nextSourceDeclaration(declaration));
 }
 
 SgDeclarationGroupStatement *
@@ -28120,7 +28055,7 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     return existing->group;
   }
 
-  clang::Decl *next_member = nextDeclarationPastDeclaratorTags(first_member);
+  clang::Decl *next_member = nextSourceDeclaration(first_member);
   const bool shares_visible_source_declaration =
       declarationsShareSourceDeclaration(first_member, next_member);
   const clang::SourceLocation first_member_end = first_member->getEndLoc();
@@ -28243,7 +28178,7 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     }
     construction.clang_members.push_back(next_member);
     previous_member = next_member;
-    next_member = nextDeclarationPastDeclaratorTags(next_member);
+    next_member = nextSourceDeclaration(next_member);
   }
   if (construction.clang_members.size() <
           (owns_inactive_declarator_tail ? 1u : 2u) ||

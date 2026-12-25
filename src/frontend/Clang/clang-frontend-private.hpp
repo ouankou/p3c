@@ -4476,7 +4476,7 @@ protected:
   SgExpression *prepareExpressionForAttachment(SgExpression *expr);
   void requireDetachedSourceExpressionProvenance(SgExpression *expression,
                                                  const char *context) const;
-  clang::Decl *nextDeclarationPastDeclaratorTags(clang::Decl *declaration);
+  clang::Decl *nextSourceDeclaration(clang::Decl *declaration);
   bool tagOwnerIsInDeclarationGroup(clang::FunctionDecl *function);
   bool declarationTextIsWritten(clang::Decl *declaration);
   bool declarationOwnsTrailingSemicolon(clang::Decl *declaration);
