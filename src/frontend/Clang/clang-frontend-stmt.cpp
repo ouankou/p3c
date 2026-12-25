@@ -17712,9 +17712,21 @@ bool ClangToSageTranslator::VisitPredefinedExpr(
 
   SgVariableSymbol *symbol = func_def->lookup_variable_symbol(name);
   if (symbol == nullptr) {
+    // The name depends on the arguments in a template.
+    SgInitializer *value = nullptr;
+    if (clang::StringLiteral *function_name =
+            predefined_expr->getFunctionName()) {
+      ++p_semantic_expression_subtree_depth;
+      ++p_canonical_generated_literal_depth;
+      SgExpression *literal = isSgExpression(Traverse(function_name));
+      --p_canonical_generated_literal_depth;
+      --p_semantic_expression_subtree_depth;
+      ROSE_ASSERT(literal != nullptr);
+      value = SageBuilder::buildAssignInitializer_nfi(literal, identifier_type);
+    }
     SgVariableDeclaration *implicit_declaration =
         SageBuilder::buildSemanticAuxiliaryVariableDeclaration(
-            name, identifier_type, nullptr, func_def);
+            name, identifier_type, value, func_def);
     if (implicit_declaration == nullptr ||
         implicit_declaration->get_variables().size() != 1) {
       std::cerr << "REX_FRONTEND_INVARIANT[predefined-identifier-owner]: "

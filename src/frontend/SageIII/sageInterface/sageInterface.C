@@ -16744,7 +16744,9 @@ SageInterface::splitVariableDeclaration(SgScopeStatement *scope,
     SgVariableDeclaration *decl = isSgVariableDeclaration(*i);
     if (topLevelOnly) {
       ROSE_ASSERT(decl != NULL);
-      if (decl->get_scope() == scope) {
+      // An implicit declaration, such as that of __func__, is not a statement.
+      if (decl->get_scope() == scope &&
+          !isSgAuxiliaryDeclarationList(decl->get_parent())) {
         splitVariableDeclaration(decl);
         count++;
       }
