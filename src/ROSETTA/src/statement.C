@@ -1259,6 +1259,13 @@ void Grammar::setUpStatements() {
       "bool", "type_elaboration_required_for_return_type", "= false",
       NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
+  // Whether the written return type defines the class or enum it names, as in
+  // the C declaration `struct S { int x; } f(void);`.
+  FunctionDeclaration.setDataPrototype(
+      "bool", "needs_definitions_for_return_type", "= false",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
+
   FunctionDeclaration.setDataPrototype(
       "bool", "global_qualification_required_for_return_type", "= false",
       NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);

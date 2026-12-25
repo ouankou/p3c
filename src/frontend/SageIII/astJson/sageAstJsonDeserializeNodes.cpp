@@ -491,6 +491,7 @@ functionReturnTypeSourceFieldsFromJson(const JsonValue &properties) {
            SgFunctionDeclaration::e_source_return_type_elaboration_union,
            SgFunctionDeclaration::e_source_return_type_elaboration_enum}),
       properties.requiredBool("type_elaboration_required_for_return_type"),
+      properties.requiredBool("needs_definitions_for_return_type"),
       properties.requiredNonnegativeInt(
           "name_qualification_length_for_return_type"),
       properties.requiredBool("requires_name_qualification_on_return_type"),
@@ -2209,6 +2210,8 @@ SgNode *createNodeFromRecordImpl(
         return_fields.elaboration);
     function->set_type_elaboration_required_for_return_type(
         return_fields.elaboration_required);
+    function->set_needs_definitions_for_return_type(
+        return_fields.needs_definitions);
     function->set_name_qualification_length_for_return_type(
         return_fields.name_qualification_length);
     function->set_requiresNameQualificationOnReturnType(

@@ -4109,6 +4109,8 @@ void ClangToSageTranslator::preserveExplicitFunctionReturnTypeQualifier(
   function->set_type_elaboration_required_for_return_type(
       return_elaboration !=
       SgFunctionDeclaration::e_source_return_type_elaboration_none);
+  function->set_needs_definitions_for_return_type(
+      definingTagFromDirectTypeLoc(return_type_loc) != nullptr);
   preserveExplicitFunctionReturnTypeQualifierImpl(function, return_type_loc,
                                                   p_compiler_instance);
 }
@@ -19668,6 +19670,17 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
   ROSE_ASSERT(context != nullptr);
   auto [owners, inserted] = p_decl_context_tag_owners.try_emplace(context);
   if (inserted) {
+    // C declares the tags of a function's parameters in the function.
+    if (auto *function = const_cast<clang::FunctionDecl *>(
+            llvm::dyn_cast<clang::FunctionDecl>(context));
+        function != nullptr && !writtenDeclaratorTypeLoc(function).isNull()) {
+      std::unordered_set<const clang::TagDecl *> tags;
+      collectTagIntroductionsFromTypeLoc(writtenDeclaratorTypeLoc(function),
+                                         tags, nullptr);
+      for (const clang::TagDecl *tag : tags)
+        if (tag->getLexicalDeclContext() == context)
+          owners->second.emplace(tag, function);
+    }
     clang::Decl *previous = nullptr;
     for (clang::Decl *candidate : context->decls()) {
       ROSE_ASSERT(candidate != nullptr);
@@ -19699,6 +19712,13 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
   }
   const auto owner = owners->second.find(tag_decl);
   return owner != owners->second.end() ? owner->second : nullptr;
+}
+
+// Whether a declarator's written type defines the class or enum it names.
+bool ClangToSageTranslator::writtenTypeDefinesTag(
+    const clang::TypeSourceInfo *written) {
+  return written != nullptr &&
+         definingTagFromDirectTypeLoc(written->getTypeLoc()) != nullptr;
 }
 
 // Whether the tag is local to the parameters of a function type, as C makes one
@@ -19862,19 +19882,11 @@ bool ClangToSageTranslator::variableOwnsLexicalSourceSurface(
 bool ClangToSageTranslator::tagIsFirstDeclaredInExpression(
     const clang::TagDecl *tag_decl) {
   ROSE_ASSERT(tag_decl != nullptr);
-  if (tag_decl->isThisDeclarationADefinition() ||
-      !tag_decl->isEmbeddedInDeclarator() ||
-      tag_decl->getPreviousDecl() != nullptr ||
-      isStandaloneTagForwardDecl(tag_decl) ||
-      declarationIntroducingTag(tag_decl) != nullptr) {
-    return false;
-  }
-  // C declares a tag of a function's parameters in that function.
-  const auto *function =
-      llvm::dyn_cast<clang::FunctionDecl>(tag_decl->getLexicalDeclContext());
-  return function == nullptr || function->getTypeSourceInfo() == nullptr ||
-         !typeLocIntroducesTag(function->getTypeSourceInfo()->getTypeLoc(),
-                               tag_decl);
+  return !tag_decl->isThisDeclarationADefinition() &&
+         tag_decl->isEmbeddedInDeclarator() &&
+         tag_decl->getPreviousDecl() == nullptr &&
+         !isStandaloneTagForwardDecl(tag_decl) &&
+         declarationIntroducingTag(tag_decl) == nullptr;
 }
 
 // A tag first declared inside a declarator belongs to that declarator only
@@ -19882,7 +19894,7 @@ bool ClangToSageTranslator::tagIsFirstDeclaredInExpression(
 // header that is not unparsed, claims no such tag: it is a semantic declaration
 // of its scope.  So is a tag that an expression declares.
 bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
-  if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
+  if (tag_decl == nullptr) {
     return false;
   }
   clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
@@ -19890,16 +19902,17 @@ bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
     return tagIsFirstDeclaredInExpression(tag_decl);
   }
   // A field, variable or typedef owns the declaration of its own type as its
-  // base type, semantic or not.  An alias, function or variable template claims
-  // it like any other tag it introduces.
+  // base type, semantic or not, and an alias owns its definition.  An alias,
+  // function or variable template claims any other tag that it introduces.
   auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
   const bool variable_template =
       variable != nullptr &&
       (variable->getDescribedVarTemplate() != nullptr ||
        llvm::isa<clang::VarTemplateSpecializationDecl>(variable));
   const clang::TagDecl *base_tag =
-      !variable_template &&
-              !llvm::isa<clang::TypeAliasDecl, clang::FunctionDecl>(owner)
+      !variable_template && !llvm::isa<clang::FunctionDecl>(owner) &&
+              (!llvm::isa<clang::TypeAliasDecl>(owner) ||
+               tag_decl->isThisDeclarationADefinition())
           ? typeLocSpellsDirectTagDecl(writtenDeclaratorTypeLoc(owner))
           : nullptr;
   if (base_tag != nullptr &&
@@ -48371,8 +48384,9 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
   const bool instantiated_member_enum =
       (typed_owner_tag_scope == nullptr || semantic_tag_owner) &&
       is_instantiated_member_enum_from_template_pattern(enum_decl);
+  const bool semantic_only_declarator_tag = isSemanticDeclaratorTag(enum_decl);
   bool semantic_only_enum =
-      instantiated_member_enum ||
+      instantiated_member_enum || semantic_only_declarator_tag ||
       (typed_owner_tag_scope == nullptr &&
        !activeSourceFunctionBodyDeclStmtOwnsDeclaration(
            enum_decl, SageBuilder::topScopeStack()) &&
@@ -48760,9 +48774,10 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
   }
 
   const bool is_embedded_enum =
-      typed_owner_tag_scope != nullptr || source_declarator_scope != nullptr ||
-      enum_decl->isEmbeddedInDeclarator() ||
-      enum_decl->getTypedefNameForAnonDecl() != nullptr;
+      !semantic_only_declarator_tag &&
+      (typed_owner_tag_scope != nullptr || source_declarator_scope != nullptr ||
+       enum_decl->isEmbeddedInDeclarator() ||
+       enum_decl->getTypedefNameForAnonDecl() != nullptr);
   if (semantic_only_enum && is_embedded_enum && is_definition &&
       !instantiated_member_enum) {
     // Header-output policy does not erase source grammar ownership. A tag
@@ -50969,7 +50984,8 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
   if (!semantic_alias && !type_alias_decl->isFromASTFile() &&
       underlying_type_info != nullptr) {
     nested_source_declarator_tags = nestedDeclaratorTags(
-        type_alias_decl, underlying_type_info->getTypeLoc(), nullptr);
+        type_alias_decl, underlying_type_info->getTypeLoc(),
+        alias_owned_tag_definition);
   }
   SgDeclarationScope *nested_source_declarator_scope =
       beginNestedDeclaratorTagConstruction(
@@ -63746,44 +63762,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         requires_distinct_parameter_syntax = true;
       }
 
-      // Mark parameter types for inline definition only when the referenced
-      // enum/class declaration is actually owned by a function-signature
-      // scope. Matching the current top scope alone is too broad and causes
-      // ordinary namespace/class-scope declarations to be emitted inline in
-      // function parameter lists.
-      auto *declarator =
-          written_parameters[i] != nullptr ? written_parameters[i] : init_name;
-      if (declarator == init_name || declarator->get_parent() == nullptr) {
-        declarator->set_needs_definitions(false);
-        if (isSgEnumType(declarator->get_type()) ||
-            isSgClassType(declarator->get_type())) {
-          SgNamedType *namedType = isSgNamedType(declarator->get_type());
-          SgDeclarationStatement *namedTypeDecl =
-              isSgDeclarationStatement(namedType->get_declaration());
-          SgDeclarationStatement *definingNamedTypeDecl =
-              namedTypeDecl->get_definingDeclaration();
-          if (definingNamedTypeDecl != nullptr) {
-            SgScopeStatement *definitionEnclosingScope =
-                definingNamedTypeDecl->get_scope();
-            const bool definition_owned_by_signature_scope =
-                definitionEnclosingScope == SageBuilder::topScopeStack() &&
-                (isSgFunctionParameterScope(definitionEnclosingScope) !=
-                     nullptr ||
-                 isSgDeclarationScope(definitionEnclosingScope) != nullptr);
-            if (definition_owned_by_signature_scope) {
-              declarator->set_needs_definitions(true);
-            } else if (SgDeclarationStatementPtrList *declList =
-                           get_scope_declaration_list(
-                               definitionEnclosingScope)) {
-              if (std::find(declList->begin(), declList->end(),
-                            definingNamedTypeDecl) == declList->end()) {
-                declarator->set_needs_definitions(true);
-              }
-            }
-          }
-        }
-      }
-
       param_list->append_arg(init_name);
       signature_frame.semantic_parameter_type = {};
       signature_frame.semantic_parameter_qual_type = {};
@@ -64886,6 +64864,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           parameter->get_source_type_qualification_tokens();
       position->set_source_type_elaboration_required(
           parameter->get_type_elaboration_required_for_type());
+      position->set_needs_definitions(parameter->get_needs_definitions());
       ++parameter_index;
     }
     FunctionExceptionSpecification exception_specification;
@@ -81731,6 +81710,8 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
         }
         parameter->set_type_elaboration_required_for_type(true);
       }
+      parameter->set_needs_definitions(
+          writtenTypeDefinesTag(parameter_type_info));
       preserveExplicitInitializedNameTypeQualifier(
           parameter, written_parameter_type_qualifier_loc, p_compiler_instance,
           /*preserve_unqualified_source_spelling=*/

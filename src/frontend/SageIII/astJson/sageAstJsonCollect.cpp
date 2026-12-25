@@ -820,7 +820,9 @@ rawTypeJson(SgType *type,
                    rawStringListJson(
                        position->get_source_type_qualification_tokens()),
                rawBoolField("source_type_elaboration_required",
-                            position->get_source_type_elaboration_required())},
+                            position->get_source_type_elaboration_required()),
+               rawBoolField("needs_definitions",
+                            position->get_needs_definitions())},
               i + 1 != positions.size());
         }
         indent(args, 6);

@@ -153,6 +153,7 @@ struct FunctionArgumentMetadata {
   bool global;
   SgStringList tokens;
   bool elaborated;
+  bool needs_definitions;
 };
 
 struct FunctionExceptionFields {
@@ -283,7 +284,8 @@ FunctionTypeFields functionTypeFieldsFromJson(const JsonValue &json,
         argument.requiredBool("source_type_global_qualification"),
         stringListFromJson(argument.at("source_type_qualification_tokens"),
                            "function argument qualification"),
-        argument.requiredBool("source_type_elaboration_required")};
+        argument.requiredBool("source_type_elaboration_required"),
+        argument.requiredBool("needs_definitions")};
     if ((ellipsis && metadata.pack) ||
         (!metadata.qualification_present &&
          (metadata.global || !metadata.tokens.empty())))
@@ -318,6 +320,7 @@ void installFunctionArguments(
     position->set_source_type_global_qualification(metadata.global);
     position->get_source_type_qualification_tokens() = metadata.tokens;
     position->set_source_type_elaboration_required(metadata.elaborated);
+    position->set_needs_definitions(metadata.needs_definitions);
   }
 }
 
@@ -4701,6 +4704,7 @@ void InitializedNameMetadata::initialize(SgInitializedName *name) const {
   name->set_is_pack_element(pack_element);
   name->set_deduction_guide_default_available(
       deduction_guide_default_available);
+  name->set_needs_definitions(needs_definitions);
   name->set_generated_variable_role(generated_role);
   name->get_storageModifier().set_modifier(storage_modifier);
   if (!section.empty())

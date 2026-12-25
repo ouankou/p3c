@@ -64,6 +64,8 @@ set(C_TESTCODES
   rex_frontend_parenthesized_typedef_function_declarator.c
   rex_frontend_promoted_anonymous_member_provenance.c
   rex_frontend_prototype_anonymous_tag.c
+  rex_frontend_signature_tags.c
+  rex_frontend_directives_before_semicolon.c
   rex_frontend_source_written_builtin_spelling.c
   rex_frontend_statement_expression_scope.c
   rex_frontend_tag_redeclaration_ownership.c
@@ -2280,6 +2282,28 @@ set_tests_properties(
   C_tests_rex_frontend_designated_initializer_ordered_surface
   PROPERTIES LABELS "C_tests;rex"
 )
+
+# The output defines the same tags as the input and has the same conditional
+# directives, and it computes the same values.
+foreach(_roundtrip rex_frontend_signature_tags
+                   rex_frontend_directives_before_semicolon)
+  add_test(
+    NAME C_tests_${_roundtrip}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_roundtrip}; mkdir ${_roundtrip}; cd ${_roundtrip}; \
+       input=${CMAKE_CURRENT_SOURCE_DIR}/${_roundtrip}.c; \
+       words() { sed 's,//.*,,' \"\$1\" | grep -Eo '(struct|union|enum)( [a-z_]+)? \\{|^#(ifn?def|elif|else|endif)' | sort; }; \
+       for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$input -o program; \
+         ./program; \
+         test \"\$(words rose_${_roundtrip}.c)\" = \"\$(words \$input)\"; \
+         rm program; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(C_tests_${_roundtrip}_roundtrip PROPERTIES
+    LABELS "C_tests;rex;CFE")
+endforeach()
 
 rex_verify_compile_test_source_coverage(
   DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

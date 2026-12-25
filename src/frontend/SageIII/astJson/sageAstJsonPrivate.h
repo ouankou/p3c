@@ -898,6 +898,7 @@ struct InitializedNameMetadata {
   bool parameter_pack;
   bool pack_element;
   bool deduction_guide_default_available;
+  bool needs_definitions;
   SgInitializedName::generated_variable_role_enum generated_role;
   int name_qualification_length;
   bool type_elaboration_required;
@@ -954,6 +955,7 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       properties.requiredBool("is_parameter_pack"),
       properties.requiredBool("is_pack_element"),
       properties.requiredBool("deduction_guide_default_available"),
+      properties.requiredBool("needs_definitions"),
       requiredEnum<SgInitializedName::generated_variable_role_enum>(
           properties, "generated_variable_role", "SgInitializedName",
           {SgInitializedName::e_generated_variable_none,
@@ -2734,6 +2736,7 @@ struct FunctionReturnTypeSourceFields {
   SgStringList qualification_tokens;
   SgFunctionDeclaration::source_return_type_elaboration_kind_enum elaboration;
   bool elaboration_required;
+  bool needs_definitions;
   int name_qualification_length;
   bool requires_name_qualification;
   bool global_qualification_required;
