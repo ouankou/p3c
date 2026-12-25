@@ -21,7 +21,7 @@ extern "C" {
 extern void xomp_acc_init(void);
 
 extern void XOMP_task(void (*)(void *), void *, void (*)(void *, void *), long,
-                      long, bool, unsigned);
+                      long, bool, unsigned, bool, void *);
 extern void XOMP_taskwait(void);
 
 // Scheduler helper entry points.

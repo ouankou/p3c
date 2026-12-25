@@ -110,7 +110,10 @@ typedef void (*kmpc_micro_t)(int *, int *, ...);
 /* Transfer capture ownership; destroy runs once after the task body. */
 void rex_omp_task_owned(void (*fn)(void *), void *capture,
                         void (*destroy)(void *), bool if_clause,
-                        unsigned untied);
+                        unsigned untied, bool final_clause, void *dependences);
+/* Add a dependence on the storage at address to a list that starts as a null
+   pointer. The task that gets the list releases it. */
+void rex_omp_add_dependence(void **dependences, const void *address, int kind);
 void __kmpc_fork_call(ident_t *, int, kmpc_micro_t, ...);
 void __kmpc_atomic_start(void);
 void __kmpc_atomic_end(void);
@@ -131,6 +134,8 @@ int __kmpc_serialized_parallel(ident_t *, int);
 void __kmpc_end_serialized_parallel(ident_t *, int);
 void *__kmpc_omp_task_alloc(ident_t *, int, int, size_t, size_t, void *);
 int __kmpc_omp_task(ident_t *, int, void *);
+int __kmpc_omp_task_with_deps(ident_t *, int, void *, int, void *, int, void *);
+void __kmpc_omp_wait_deps(ident_t *, int, int, void *, int, void *);
 void __kmpc_omp_task_begin_if0(ident_t *, int, void *);
 void __kmpc_omp_task_complete_if0(ident_t *, int, void *);
 int __kmpc_omp_taskwait(ident_t *, int);

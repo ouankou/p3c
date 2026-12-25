@@ -56,6 +56,40 @@ typedef struct rex_task_payload {
   void *cleanup_data;
 } rex_task_payload_t;
 
+// What the runtime reads about a dependence.  It compares addresses only.
+typedef struct rex_kmp_depend_info {
+  intptr_t address;
+  size_t length;
+  unsigned char kind;
+} rex_kmp_depend_info_t;
+
+typedef struct rex_dependences {
+  int count;
+  int capacity;
+  rex_kmp_depend_info_t items[];
+} rex_dependences_t;
+
+void rex_omp_add_dependence(void **dependences, const void *address, int kind) {
+  rex_dependences_t *list = (rex_dependences_t *)*dependences;
+  if (list == NULL || list->count == list->capacity) {
+    const int count = list == NULL ? 0 : list->count;
+    const int capacity = count == 0 ? 4 : 2 * count;
+    list = (rex_dependences_t *)realloc(
+        list, sizeof(*list) + (size_t)capacity * sizeof(list->items[0]));
+    if (list == NULL) {
+      fprintf(stderr, "REX OpenMP lowering: dependence allocation failed\n");
+      ROSE_ABORT();
+    }
+    list->count = count;
+    list->capacity = capacity;
+    *dependences = list;
+  }
+  rex_kmp_depend_info_t *item = &list->items[list->count++];
+  item->address = (intptr_t)address;
+  item->length = 0;
+  item->kind = (unsigned char)kind;
+}
+
 static int rex_task_entry(int gtid, void *task_ptr) {
   (void)gtid;
   rex_kmp_task_t *task = (rex_kmp_task_t *)task_ptr;
@@ -77,14 +111,15 @@ static int rex_task_entry(int gtid, void *task_ptr) {
 
 static void rex_submit_task(void (*runner)(void *), void *runner_data,
                             void (*cleanup)(void *), void *cleanup_data,
-                            bool if_clause, unsigned untied) {
+                            bool if_clause, unsigned untied, bool final_clause,
+                            rex_dependences_t *dependences) {
   if (runner == NULL || cleanup == NULL || untied > 1) {
     fprintf(stderr, "REX OpenMP lowering: invalid task submission\n");
     ROSE_ABORT();
   }
 
   const int gtid = __kmpc_global_thread_num(NULL);
-  const int flags = untied ? 0 : 1;
+  const int flags = (untied ? 0 : 1) | (final_clause ? 2 : 0);
   rex_kmp_task_t *task = (rex_kmp_task_t *)__kmpc_omp_task_alloc(
       NULL, gtid, flags, sizeof(rex_kmp_task_t), sizeof(rex_task_payload_t),
       (void *)rex_task_entry);
@@ -99,17 +134,25 @@ static void rex_submit_task(void (*runner)(void *), void *runner_data,
   payload->cleanup = cleanup;
   payload->cleanup_data = cleanup_data;
 
-  if (if_clause) {
+  if (if_clause && dependences != NULL) {
+    (void)__kmpc_omp_task_with_deps(NULL, gtid, task, dependences->count,
+                                    dependences->items, 0, NULL);
+  } else if (if_clause) {
     (void)__kmpc_omp_task(NULL, gtid, task);
   } else {
+    if (dependences != NULL)
+      __kmpc_omp_wait_deps(NULL, gtid, dependences->count, dependences->items,
+                           0, NULL);
     __kmpc_omp_task_begin_if0(NULL, gtid, task);
     rex_task_entry(gtid, task);
     __kmpc_omp_task_complete_if0(NULL, gtid, task);
   }
+  free(dependences);
 }
 
 void XOMP_task(void (*fn)(void *), void *data, void (*cpyfn)(void *, void *),
-               long arg_size, long arg_align, bool if_clause, unsigned untied) {
+               long arg_size, long arg_align, bool if_clause, unsigned untied,
+               bool final_clause, void *dependences) {
   if (fn == NULL || arg_size < 0 || arg_align < 0 || untied > 1 ||
       (arg_size > 0 && (data == NULL || arg_align == 0))) {
     fprintf(stderr, "REX OpenMP lowering: invalid task capture arguments\n");
@@ -138,13 +181,15 @@ void XOMP_task(void (*fn)(void *), void *data, void (*cpyfn)(void *, void *),
     else
       memcpy(capture, data, size);
   }
-  rex_submit_task(fn, capture, free, capture, if_clause, untied);
+  rex_submit_task(fn, capture, free, capture, if_clause, untied, final_clause,
+                  (rex_dependences_t *)dependences);
 }
 
 void rex_omp_task_owned(void (*fn)(void *), void *capture,
                         void (*destroy)(void *), bool if_clause,
-                        unsigned untied) {
-  rex_submit_task(fn, capture, destroy, capture, if_clause, untied);
+                        unsigned untied, bool final_clause, void *dependences) {
+  rex_submit_task(fn, capture, destroy, capture, if_clause, untied,
+                  final_clause, (rex_dependences_t *)dependences);
 }
 
 void XOMP_taskwait(void) {
