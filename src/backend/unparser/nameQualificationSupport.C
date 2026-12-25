@@ -2440,6 +2440,13 @@ bool is_exact_out_of_line_qualified_function_source_surface(
          source->isOutputInCodeGeneration();
 }
 
+SgScopeStatement *scope_around_c_record(SgClassDefinition *record) {
+  SgScopeStatement *scope = record;
+  while (auto *definition = isSgClassDefinition(scope))
+    scope = definition->get_declaration()->get_scope();
+  return scope;
+}
+
 bool is_exact_c_lexical_record_tag_source_surface(
     SgDeclarationStatement *declaration, SgScopeStatement *structuralScope) {
   ASSERT_not_null(declaration);
@@ -2456,11 +2463,10 @@ bool is_exact_c_lexical_record_tag_source_surface(
   if (!cLanguage) {
     return false;
   }
-  const bool semanticOuterScope =
-      isSgGlobal(semanticScope) != nullptr ||
-      isSgNamespaceDefinitionStatement(semanticScope) != nullptr;
+  // The tag belongs to the scope around the record that declares it.
   if ((classDeclaration == nullptr && enumDeclaration == nullptr) ||
-      lexicalRecord == nullptr || !semanticOuterScope ||
+      lexicalRecord == nullptr || semanticScope == nullptr ||
+      scope_around_c_record(lexicalRecord) != semanticScope ||
       declaration->get_parent() != structuralScope) {
     return false;
   }
@@ -2491,16 +2497,19 @@ bool is_exact_c_lexical_record_tag_source_surface(
       typeDeclaration != nullptr
           ? typeDeclaration->get_firstNondefiningDeclaration()
           : nullptr;
+  const bool forwardDeclaration = classDeclaration != nullptr &&
+                                  classDeclaration->isForward() &&
+                                  classDeclaration->get_definition() == nullptr;
   const bool exactDefinition =
-      defining == declaration &&
+      defining == declaration && canonical != declaration &&
       ((classDeclaration != nullptr &&
         classDeclaration->get_definition() != nullptr) ||
        (enumDeclaration != nullptr && !enumDeclaration->isForward()));
   const bool exactFamily =
-      canonical != nullptr && canonical != declaration &&
+      canonical != nullptr &&
       canonical->variantT() == declaration->variantT() &&
       canonical->get_firstNondefiningDeclaration() == canonical &&
-      canonical->get_definingDeclaration() == declaration &&
+      canonical->get_definingDeclaration() == defining &&
       canonical->get_scope() == semanticScope &&
       declaration->get_scope() == semanticScope && typeCanonical == canonical &&
       declarationType == canonicalType;
@@ -2511,10 +2520,29 @@ bool is_exact_c_lexical_record_tag_source_surface(
       canonical != nullptr
           ? isSgAuxiliaryDeclarationList(canonical->get_parent())
           : nullptr;
+  // A record can declare the tag before the definition that follows it, and so
+  // can a declarator.
+  SgClassDefinition *canonicalRecord =
+      isSgClassDefinition(canonicalSourceOwner);
+  const auto *canonicalVariable =
+      canonical != nullptr ? isSgVariableDeclaration(canonical->get_parent())
+                           : nullptr;
+  const auto *canonicalTypedef =
+      canonical != nullptr ? isSgTypedefDeclaration(canonical->get_parent())
+                           : nullptr;
   const bool exactCanonicalOwner =
+      (canonicalVariable != nullptr &&
+       canonicalVariable->get_baseTypeNondefiningDeclaration() == canonical) ||
+      (canonicalTypedef != nullptr &&
+       canonicalTypedef->get_baseTypeNondefiningDeclaration() == canonical) ||
+      (isSgDeclarationScope(canonicalSourceOwner) != nullptr &&
+       is_exact_declarator_tag_source_surface(canonical,
+                                              canonicalSourceOwner)) ||
       (canonicalSourceOwner != nullptr &&
-       scopes_are_equivalent_for_name_qualification(canonicalSourceOwner,
-                                                    semanticScope) &&
+       (scopes_are_equivalent_for_name_qualification(canonicalSourceOwner,
+                                                     semanticScope) ||
+        (canonicalRecord != nullptr &&
+         scope_around_c_record(canonicalRecord) == semanticScope)) &&
        std::count(canonicalSourceOwner->getDeclarationList().begin(),
                   canonicalSourceOwner->getDeclarationList().end(),
                   canonical) == 1) ||
@@ -2549,16 +2577,18 @@ bool is_exact_c_lexical_record_tag_source_surface(
                  !classDeclaration->get_global_qualification_required()
            : enumDeclaration->get_name_qualification_length() == 0 &&
                  !enumDeclaration->get_global_qualification_required()) &&
-      exactDefinition && exactFamily && exactCanonicalOwner &&
-      canonicalSymbol != nullptr && exactLexicalOwner && autonomous &&
-      access.isPublic() && !access.get_is_explicit() && exactSource;
+      (exactDefinition || forwardDeclaration) && exactFamily &&
+      exactCanonicalOwner && canonicalSymbol != nullptr && exactLexicalOwner &&
+      autonomous && access.isPublic() && !access.get_is_explicit() &&
+      exactSource;
   if (!exactContract) {
     fprintf(
         stderr,
         "REX_UNPARSE_INVARIANT[c-lexical-record-tag-owner]: "
         "declaration=%p/%s canonical=%p defining=%p type=%p "
         "type-declaration=%p type-canonical=%p semantic=%p lexical=%p "
-        "canonical-parent=%p symbol=%p c-language=%d definition=%d family=%d "
+        "canonical-parent=%p symbol=%p c-language=%d definition=%d forward=%d "
+        "family=%d "
         "canonical-owner=%d lexical-owner=%d autonomous=%d access=%d "
         "explicit=%d source=%d\n",
         static_cast<void *>(declaration), declaration->class_name().c_str(),
@@ -2570,9 +2600,10 @@ bool is_exact_c_lexical_record_tag_source_surface(
         static_cast<void *>(canonical != nullptr ? canonical->get_parent()
                                                  : nullptr),
         static_cast<void *>(canonicalSymbol), cLanguage ? 1 : 0,
-        exactDefinition ? 1 : 0, exactFamily ? 1 : 0,
-        exactCanonicalOwner ? 1 : 0, exactLexicalOwner ? 1 : 0,
-        autonomous ? 1 : 0, static_cast<int>(access.get_modifier()),
+        exactDefinition ? 1 : 0, forwardDeclaration ? 1 : 0,
+        exactFamily ? 1 : 0, exactCanonicalOwner ? 1 : 0,
+        exactLexicalOwner ? 1 : 0, autonomous ? 1 : 0,
+        static_cast<int>(access.get_modifier()),
         access.get_is_explicit() ? 1 : 0, exactSource ? 1 : 0);
     ROSE_ABORT();
   }

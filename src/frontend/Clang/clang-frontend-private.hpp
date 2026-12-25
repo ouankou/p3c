@@ -4468,6 +4468,9 @@ protected:
   // (sizeof, alignof, a cast or a compound literal) at the current point.
   SgScopeStatement *
   expressionTypeOperandTagScope(const clang::TagDecl *tag_decl) const;
+  SgScopeStatement *
+  cRecordMemberTagScope(const clang::TagDecl *member_tag) const;
+  SgScopeStatement *memberTagScope(clang::TagDecl *member_tag);
   SgDeclarationStatement *
   activeTypedOwnerTagDefinition(const clang::TagDecl *tag_decl) const;
   SgBasicBlock *pendingFunctionBody(clang::FunctionDecl *function);
