@@ -10098,7 +10098,8 @@ void SgDeclarationGroupStatement::validate() const {
         isSgTypedefDeclaration(declaration);
 
     const bool supported =
-        variable != NULL || function != NULL || typedef_declaration != NULL;
+        variable != NULL || function != NULL || typedef_declaration != NULL ||
+        isSgUsingDeclarationStatement(declaration) != NULL;
     const bool valid_variable =
         variable == NULL ||
         (variable->get_variables().size() == 1 &&
