@@ -7634,9 +7634,26 @@ clangPrimaryDeclContext(clang::DeclContext *context) {
   return primary;
 }
 
+// A C record is not a scope: a tag declared in it belongs to the scope around
+// it.
+static bool isWrittenInCRecord(const clang::Decl *decl) {
+  const clang::DeclContext *written_in = decl->getLexicalDeclContext();
+  return written_in->isRecord() && !llvm::isa<clang::CXXRecordDecl>(written_in);
+}
+
+static SgScopeStatement *scopeAroundCRecord(SgClassDefinition *record) {
+  SgScopeStatement *scope = record;
+  while (auto *definition = isSgClassDefinition(scope))
+    scope = definition->get_declaration()->get_scope();
+  return scope;
+}
+
 static bool clangDeclContextsAreOutOfLine(const clang::Decl *decl) {
 
   if (decl == nullptr) {
+    return false;
+  }
+  if (isWrittenInCRecord(decl)) {
     return false;
   }
 
@@ -21179,16 +21196,7 @@ void ClangToSageTranslator::populateClassDefinition(
         tag_decl->getTypedefNameForAnonDecl() != nullptr ||
         tagDefinitionWrittenInTypedDeclContextOwner(tag_decl) ||
         isTagEmbeddedInField(tag_decl, record_decl);
-    if (!embedded_in_declarator) {
-      return false;
-    }
-
-    clang::DeclContext *tag_semantic_context = tag_decl->getDeclContext();
-    clang::DeclContext *tag_lexical_context = tag_decl->getLexicalDeclContext();
-    const bool semantic_outer_tag = tag_semantic_context != nullptr &&
-                                    tag_semantic_context != record_decl &&
-                                    tag_lexical_context == record_decl;
-    return !semantic_outer_tag;
+    return embedded_in_declarator;
   };
 
   // Class member bodies have complete-class lookup and may request a later
@@ -22207,35 +22215,20 @@ void ClangToSageTranslator::populateClassDefinition(
         friend_scope = exact_friend_scope;
       }
 
-      bool is_semantic_outer_tag = false;
-      if (clang::TagDecl *inner_tag =
-              llvm::dyn_cast<clang::TagDecl>(inner_decl)) {
-        clang::DeclContext *inner_semantic = inner_tag->getDeclContext();
-        clang::DeclContext *inner_lexical = inner_tag->getLexicalDeclContext();
-        bool lexical_semantic_outer = inner_semantic != nullptr &&
-                                      inner_semantic != record_decl &&
-                                      inner_lexical == record_decl;
-        bool embedded_field_semantic_outer =
-            inner_semantic != nullptr && inner_semantic != record_decl &&
-            isTagEmbeddedInField(inner_tag, record_decl);
-        is_semantic_outer_tag =
-            lexical_semantic_outer || embedded_field_semantic_outer;
-      }
-
-      SgScopeStatement *semantic_outer_scope = nullptr;
-      if (is_semantic_outer_tag) {
-        semantic_outer_scope =
-            resolveScopeFromDeclContext(inner_decl->getDeclContext());
-        semantic_outer_scope = normalizeNamespaceScope(semantic_outer_scope);
-      }
+      auto *inner_tag = llvm::dyn_cast<clang::TagDecl>(inner_decl);
+      SgScopeStatement *scope_around_c_record =
+          inner_tag != nullptr ? cRecordMemberTagScope(inner_tag) : nullptr;
+      if (scope_around_c_record == class_def)
+        scope_around_c_record = nullptr;
 
       const bool is_structurally_scoped_friend_type =
           isSgFriendTypeDeclaration(child_decl) != nullptr;
-      bool force_class_scope = is_structurally_scoped_friend_type ||
-                               (!is_friend_decl && !is_semantic_outer_tag);
-      const bool use_non_class_scope =
-          !is_structurally_scoped_friend_type &&
-          (is_semantic_outer_tag || (is_friend_decl && !is_friend_member));
+      bool force_class_scope =
+          is_structurally_scoped_friend_type ||
+          (!is_friend_decl && scope_around_c_record == nullptr);
+      const bool use_non_class_scope = !is_structurally_scoped_friend_type &&
+                                       (scope_around_c_record != nullptr ||
+                                        (is_friend_decl && !is_friend_member));
       if (SgFunctionDeclaration *func_decl =
               isSgFunctionDeclaration(child_decl)) {
         bool is_member = isSgMemberFunctionDeclaration(func_decl) != nullptr;
@@ -22245,11 +22238,11 @@ void ClangToSageTranslator::populateClassDefinition(
           force_class_scope = false;
         }
       }
-      const bool append_as_member = !is_semantic_outer_tag;
       SgScopeStatement *expected_child_scope =
           force_class_scope
               ? static_cast<SgScopeStatement *>(class_def)
-              : (is_semantic_outer_tag ? semantic_outer_scope : friend_scope);
+              : (scope_around_c_record != nullptr ? scope_around_c_record
+                                                  : friend_scope);
       if (expected_child_scope == nullptr ||
           child_decl->get_scope() != expected_child_scope) {
         fprintf(stderr,
@@ -22261,7 +22254,7 @@ void ClangToSageTranslator::populateClassDefinition(
                 static_cast<void *>(expected_child_scope));
         ROSE_ABORT();
       }
-      if (append_as_member && child_decl->get_parent() != class_def) {
+      if (child_decl->get_parent() != class_def) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[class-member-lexical-owner]: "
                 "member=%p type=%s parent=%p expected=%p\n",
@@ -22317,40 +22310,26 @@ void ClangToSageTranslator::populateClassDefinition(
           isSgDeclarationStatement(child_decl->get_definingDeclaration()),
           "defining");
       diagnose_null_scope(child_decl, "populateClassDefinition");
-      if (append_as_member) {
-        // Preserve lexical declaration order from Clang's DeclContext walk.
-        // On-demand translation can materialize a member early (before its
-        // source location); when we later visit the real declaration, re-append
-        // it here so class members stay in source order.  This includes a
-        // friend whose semantic scope is outside the class.
-        const bool preserve_friend_member_semantic_scope =
-            is_friend_member && child_decl->get_scope() != nullptr &&
-            child_decl->get_scope() != class_def;
-        if (use_non_class_scope || preserve_friend_member_semantic_scope) {
-          detach_decl_from_scope_child_list(p_decl_attachment_session,
-                                            child_decl, class_def);
-          ensure_decl_in_scope_child_list_preserve_scope(
-              p_decl_attachment_session, child_decl, class_def,
-              use_non_class_scope
-                  ? "populateClassDefinition:append-friend-free"
-                  : "populateClassDefinition:append-semantic-member");
-        } else {
-          append_decl_to_scope_child_list_after_detach(
-              p_decl_attachment_session, child_decl, class_def,
-              "populateClassDefinition:append-member");
-        }
-      } else {
-        ASSERT_not_null(semantic_outer_scope);
-        ROSE_ASSERT(child_decl->get_scope() == semantic_outer_scope);
-        if (is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                                 class_def, child_decl)) {
-          detach_decl_from_scope_child_list(p_decl_attachment_session,
-                                            child_decl, class_def);
-        }
+      // Preserve lexical declaration order from Clang's DeclContext walk.
+      // On-demand translation can materialize a member early (before its
+      // source location); when we later visit the real declaration, re-append
+      // it here so class members stay in source order.  This includes a
+      // friend whose semantic scope is outside the class.
+      const bool preserve_friend_member_semantic_scope =
+          is_friend_member && child_decl->get_scope() != nullptr &&
+          child_decl->get_scope() != class_def;
+      if (use_non_class_scope || preserve_friend_member_semantic_scope) {
+        detach_decl_from_scope_child_list(p_decl_attachment_session, child_decl,
+                                          class_def);
         ensure_decl_in_scope_child_list_preserve_scope(
-            p_decl_attachment_session, child_decl, semantic_outer_scope,
-            "populateClassDefinitionSemanticOuterTag");
-        continue;
+            p_decl_attachment_session, child_decl, class_def,
+            use_non_class_scope
+                ? "populateClassDefinition:append-outer-scope-member"
+                : "populateClassDefinition:append-semantic-member");
+      } else {
+        append_decl_to_scope_child_list_after_detach(
+            p_decl_attachment_session, child_decl, class_def,
+            "populateClassDefinition:append-member");
       }
 
       if (is_friend_function_like && !is_friend_member) {
@@ -40860,6 +40839,30 @@ SgScopeStatement *ClangToSageTranslator::expressionTypeOperandTagScope(
   return scope;
 }
 
+// The scope of a tag declared in a C record under construction.  Such a record
+// is a scope for its unnamed tags only; a named one belongs to the scope around
+// the record.
+SgScopeStatement *ClangToSageTranslator::cRecordMemberTagScope(
+    const clang::TagDecl *member_tag) const {
+  if (!isWrittenInCRecord(member_tag))
+    return nullptr;
+  auto *record = llvm::cast<clang::RecordDecl>(
+      const_cast<clang::DeclContext *>(member_tag->getLexicalDeclContext()));
+  SgClassDefinition *definition =
+      activeClassDefinitionOwnerForRecord(record, "cRecordMemberTagScope");
+  if (definition == nullptr || member_tag->getIdentifier() == nullptr)
+    return definition;
+  return scopeAroundCRecord(definition);
+}
+
+SgScopeStatement *
+ClangToSageTranslator::memberTagScope(clang::TagDecl *member_tag) {
+  if (SgScopeStatement *scope = cRecordMemberTagScope(member_tag))
+    return scope;
+  return normalizeNamespaceScope(resolveScopeFromDeclContext(
+      skipLinkageDeclContexts(member_tag->getDeclContext())));
+}
+
 void ClangToSageTranslator::beginTypedOwnerTagConstruction(
     clang::TagDecl *tag_decl, SgScopeStatement *semantic_scope,
     const char *context) {
@@ -42899,8 +42902,10 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   };
   SgScopeStatement *presource_lambda_dependency_scope =
       resolve_presource_lambda_dependency_scope();
+  SgScopeStatement *c_record_member_scope = cRecordMemberTagScope(record_decl);
   SgScopeStatement *semantic_scope =
-      typed_owner_tag_scope != nullptr ? typed_owner_tag_scope
+      typed_owner_tag_scope != nullptr   ? typed_owner_tag_scope
+      : c_record_member_scope != nullptr ? c_record_member_scope
       : decl_statement_construction != nullptr &&
               !semantic_outer_named_definition
           ? decl_statement_construction->lexical_scope
@@ -42935,13 +42940,11 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
             record_decl->getASTContext().getTranslationUnitDecl());
       }
     } else {
-      // C tags introduced by a member declarator do not spell a C++
-      // nested-name-specifier because a C record is not itself a tag scope.
-      // Clang represents their exact contract with distinct lexical and
-      // semantic DeclContexts (for example, a tag lexically written inside a
-      // union but semantically owned by the enclosing file scope).  The
-      // semantic DeclContext is the authoritative owner in this source form.
-      outer_scope = resolveScopeFromDeclContext(semantic_context);
+      // A C record is not itself a tag scope, so Clang gives the tag of a
+      // member distinct lexical and semantic DeclContexts.
+      outer_scope = c_record_member_scope != nullptr
+                        ? c_record_member_scope
+                        : resolveScopeFromDeclContext(semantic_context);
     }
     if (outer_scope == nullptr) {
       fprintf(stderr,
@@ -43276,6 +43279,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   if (isSgClassDefinition(correct_scope) != nullptr) {
     declaration_parent = correct_scope;
   } else if (isSgClassDefinition(lexical_parent) != nullptr &&
+             (cxx_record_decl != nullptr || embedded_in_field ||
+              embedded_by_declarator) &&
              (isSgGlobal(correct_scope) != nullptr ||
               isSgNamespaceDefinitionStatement(correct_scope) != nullptr)) {
     declaration_parent = correct_scope;
@@ -44621,13 +44626,20 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
           isSgNamespaceDefinitionStatement(first_semantic_scope) != nullptr &&
           normalizeNamespaceScope(first_parent_scope) == first_semantic_scope &&
           normalizeNamespaceScope(first_semantic_scope) == first_semantic_scope;
+      SgClassDefinition *first_c_record =
+          isWrittenInCRecord(prev_record_decl)
+              ? isSgClassDefinition(first_parent_scope)
+              : nullptr;
+      const bool exact_c_record_owner_relation =
+          first_c_record != nullptr &&
+          scopeAroundCRecord(first_c_record) == first_semantic_scope;
       Sg_File_Info *first_start = sg_prev_class_decl->get_startOfConstruct();
       Sg_File_Info *first_end = sg_prev_class_decl->get_endOfConstruct();
       if (!has_real_source_file_info(first_start) ||
           !has_real_source_file_info(first_end) ||
           first_semantic_scope == nullptr || first_parent_scope == nullptr ||
           (first_parent_scope != first_semantic_scope &&
-           !exact_namespace_owner_relation) ||
+           !exact_namespace_owner_relation && !exact_c_record_owner_relation) ||
           !is_decl_attached_to_scope_child_list(p_decl_attachment_session,
                                                 first_parent_scope,
                                                 sg_prev_class_decl) ||
@@ -44713,7 +44725,16 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
               isSgClassDefinition(current->get_parent())) {
         SgClassDeclaration *parent_declaration = parent->get_declaration();
         ASSERT_not_null(parent_declaration);
+        // A definition that a declarator owns has no parent until the
+        // declarator is complete.
+        auto *written_in = llvm::dyn_cast<clang::RecordDecl>(lexical_context);
+        const bool parent_awaits_declarator =
+            written_in != nullptr &&
+            activeTypedOwnerTagConstructionScope(written_in) != nullptr &&
+            activeClassDefinitionOwnerForRecord(written_in,
+                                                "VisitRecordDecl") == parent;
         ROSE_ASSERT(
+            parent_awaits_declarator ||
             !class_declaration_chain_is_hidden_for_unparse(parent_declaration));
       }
     }
@@ -48515,7 +48536,9 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
 
   ASSERT_not_null(scope_context);
   if (typed_owner_tag_scope == nullptr) {
-    if (scope_context->isTranslationUnit()) {
+    if (SgScopeStatement *around_record = cRecordMemberTagScope(enum_decl)) {
+      enum_scope = around_record;
+    } else if (scope_context->isTranslationUnit()) {
       enum_scope = getGlobalScope();
     } else if (current_scope_is_local_statement &&
                scope_context->isFunctionOrMethod()) {
@@ -54076,13 +54099,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
               name.getString().c_str());
       ROSE_ABORT();
     }
-    clang::DeclContext *tag_semantic_context = tag_decl->getDeclContext();
-    while (tag_semantic_context != nullptr &&
-           llvm::isa<clang::LinkageSpecDecl>(tag_semantic_context)) {
-      tag_semantic_context = tag_semantic_context->getParent();
-    }
-    SgScopeStatement *semantic_scope = normalizeNamespaceScope(
-        resolveScopeFromDeclContext(tag_semantic_context));
+    SgScopeStatement *semantic_scope = memberTagScope(tag_decl);
     if (semantic_scope == nullptr ||
         semantic_scope->get_symbol_table() == nullptr ||
         isSgFunctionDefinition(semantic_scope) != nullptr) {
@@ -54226,7 +54243,8 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
       clang::DeclContext *field_parent_context = field_decl->getParent();
       if (tag_semantic_ctx != nullptr &&
           tag_semantic_ctx != field_parent_context &&
-          tag_semantic_ctx->isFileContext()) {
+          tag_semantic_ctx->isFileContext() &&
+          !isWrittenInCRecord(tag_to_translate)) {
         if (p_decl_translation_map.find(tag_to_translate) ==
                 p_decl_translation_map.end() &&
             p_decl_translation_in_progress.find(tag_to_translate) ==
@@ -55120,13 +55138,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
       ROSE_ABORT();
     }
 
-    clang::DeclContext *tag_semantic_context = ownedTagDecl->getDeclContext();
-    while (tag_semantic_context != nullptr &&
-           llvm::isa<clang::LinkageSpecDecl>(tag_semantic_context)) {
-      tag_semantic_context = tag_semantic_context->getParent();
-    }
-    SgScopeStatement *expected_semantic_scope = normalizeNamespaceScope(
-        resolveScopeFromDeclContext(tag_semantic_context));
+    SgScopeStatement *expected_semantic_scope = memberTagScope(ownedTagDecl);
     SgScopeStatement *actual_semantic_scope =
         normalizeNamespaceScope(declarator_owned_nondefining_tag->get_scope());
     const bool exact_detached_owner =
@@ -55241,13 +55253,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
           ROSE_ABORT();
         }
 
-        clang::DeclContext *semantic_context = tag_decl->getDeclContext();
-        while (semantic_context != nullptr &&
-               llvm::isa<clang::LinkageSpecDecl>(semantic_context)) {
-          semantic_context = semantic_context->getParent();
-        }
-        SgScopeStatement *expected_scope = normalizeNamespaceScope(
-            resolveScopeFromDeclContext(semantic_context));
+        SgScopeStatement *expected_scope = memberTagScope(tag_decl);
         if (expected_scope == nullptr) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[field-tag-semantic-scope]: "

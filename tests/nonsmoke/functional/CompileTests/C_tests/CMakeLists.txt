@@ -65,6 +65,7 @@ set(C_TESTCODES
   rex_frontend_promoted_anonymous_member_provenance.c
   rex_frontend_prototype_anonymous_tag.c
   rex_frontend_signature_tags.c
+  rex_frontend_c_record_member_tags.c
   rex_frontend_directives_before_semicolon.c
   rex_frontend_source_written_builtin_spelling.c
   rex_frontend_statement_expression_scope.c
@@ -1774,6 +1775,36 @@ set_tests_properties(
 rex_lock_test_for_input(
   C_tests_rex_frontend_preprocessing_parameter_boundary_roundtrip
   rex_frontend_preprocessing_parameter_boundary.c)
+
+# Each tag stays where it is written, whether something uses it or not.
+string(CONCAT _rex_c_record_member_tags_command
+  "set -e; translator=$1; input=$2; "
+  "rm -rf rex_frontend_c_record_member_tags; "
+  "mkdir rex_frontend_c_record_member_tags; "
+  "cd rex_frontend_c_record_member_tags; "
+  "tags='(struct|union|enum) [a-z_]+( [{]|;)'; "
+  "for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do "
+  "$translator -w -rose:verbose 0 $mode $input -o program; "
+  "./program; "
+  "grep -Eo \"$tags\" $input > expected; "
+  "grep -Eo \"$tags\" rose_rex_frontend_c_record_member_tags.c > actual; "
+  "diff expected actual; "
+  "rm program; "
+  "done"
+)
+add_test(
+  NAME C_tests_rex_frontend_c_record_member_tags_roundtrip
+  COMMAND
+    sh -c
+    "${_rex_c_record_member_tags_command}"
+    dummy
+    ${C_TEST_TRANSLATOR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_c_record_member_tags.c
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  C_tests_rex_frontend_c_record_member_tags_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
 add_test(
   NAME C_tests_rex_frontend_preprocessing_conditional_declarator_roundtrip

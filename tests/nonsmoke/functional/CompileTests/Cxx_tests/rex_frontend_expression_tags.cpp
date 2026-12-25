@@ -40,6 +40,18 @@ struct by_function {
 } defined_too = {9};
 int function(by_function *p) { return p->a; }
 
+// A variable defines a class with a member class.
+struct outer {
+  struct unused {
+    int a;
+  };
+  struct inner {
+    int a;
+  };
+  enum kind { none, some };
+  inner i;
+} with_member_class = {{outer::some}};
+
 int main() {
   auto lambda = [](void *p) { return (struct from_lambda *)p == nullptr; };
   if (!lambda(nullptr) || !is_null<int>(nullptr) || !holder().is_null(nullptr))
@@ -51,5 +63,7 @@ int main() {
     return 3;
   if (pointer->a != 7 || bound(nullptr) || inner::cast(&object)->a != 7)
     return 4;
+  if (outer::inner{with_member_class.i}.a != 1)
+    return 6;
   return defined.a + function(&defined_too) == 17 ? 0 : 5;
 }
