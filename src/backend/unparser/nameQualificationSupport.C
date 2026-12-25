@@ -18614,6 +18614,15 @@ string NameQualificationTraversal::setNameQualificationSupport(
           ASSERT_not_null(next_scope);
           scope_name.clear();
           skip_over_scope = true;
+        } else if (auto *declarator =
+                       isSgDeclarationStatement(declaration_scope_owner);
+                   declarator != nullptr &&
+                   declarator->get_source_declarator_scope() == decl_scope) {
+          // The tags of a declarator's prototypes have C prototype scope.
+          next_scope = decl_scope->get_scope();
+          ASSERT_not_null(next_scope);
+          scope_name.clear();
+          skip_over_scope = true;
         } else if (SgFunctionDeclaration *function_owner =
                        isSgFunctionDeclaration(declaration_scope_owner)) {
           // Function signature declaration scopes own parameters and inline

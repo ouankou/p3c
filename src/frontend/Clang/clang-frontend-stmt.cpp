@@ -14072,6 +14072,10 @@ bool ClangToSageTranslator::VisitDesignatedInitExpr(
                   << std::endl;
         ROSE_ABORT();
       }
+      // Clang adds the unnamed members that enclose the member written here.
+      if (field_decl->isAnonymousStructOrUnion() &&
+          D->getFieldLoc().isInvalid() && index + 1 < designator_count)
+        continue;
       SgSymbol *symbol = GetSymbolFromSymbolTable(field_decl);
       SgVariableSymbol *var_sym = isSgVariableSymbol(symbol);
       if (var_sym == nullptr) {
@@ -14152,8 +14156,11 @@ bool ClangToSageTranslator::VisitDesignatedInitExpr(
     designator_list->append_expression(designator);
   }
 
-  applySourceRange(designator_list,
-                   designated_init_expr->getDesignatorsSourceRange());
+  applySourceRange(
+      designator_list,
+      clang::SourceRange(
+          designated_init_expr->getBeginLoc(),
+          designated_init_expr->getDesignatorsSourceRange().getEnd()));
   SgDesignatedInitializer *designated_init =
       new SgDesignatedInitializer(designator_list, member_init);
   if (designated_init->get_designatorList() != designator_list ||

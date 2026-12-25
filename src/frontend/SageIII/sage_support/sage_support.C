@@ -316,20 +316,30 @@ static void inventoryMaterializedIncludeSources(
   }
 }
 
-static SgGlobal *findHeaderEmissionGlobalScope(SgSourceFile *translationUnit,
-                                               const std::string &headerPath) {
-  ASSERT_not_null(translationUnit);
-  const std::string normalizedHeaderPath =
-      FileHelper::normalizePathIfPossible(headerPath);
-  if (normalizedHeaderPath.empty()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[header-scope]: header=%s has no "
-            "normalized path\n",
-            headerPath.c_str());
-    ROSE_ABORT();
+// The files that hold the statements of a translation unit.
+static std::set<std::string>
+physicalFilesOfStatements(SgSourceFile *translationUnit) {
+  std::set<int> fileIds;
+  for (SgNode *node : NodeQuery::querySubTree(translationUnit, V_SgStatement)) {
+    if (Sg_File_Info *info = isSgStatement(node)->get_file_info())
+      fileIds.insert(info->get_physical_file_id());
   }
+  std::set<std::string> paths;
+  for (const int fileId : fileIds) {
+    paths.insert(FileHelper::normalizePathIfPossible(
+        Sg_File_Info::getFilenameFromID(fileId)));
+  }
+  return paths;
+}
 
-  SgGlobal *emissionGlobal = nullptr;
+// The global scope of the translation unit when it holds statements or
+// directives of the header.
+static SgGlobal *
+findHeaderEmissionGlobalScope(SgSourceFile *translationUnit,
+                              const std::set<std::string> &statementFiles,
+                              const std::string &normalizedHeaderPath) {
+  ASSERT_not_null(translationUnit);
+  ROSE_ASSERT(!normalizedHeaderPath.empty());
   SgGlobal *translationUnitGlobal = translationUnit->get_globalScope();
   if (translationUnitGlobal == nullptr) {
     fprintf(stderr,
@@ -338,6 +348,8 @@ static SgGlobal *findHeaderEmissionGlobalScope(SgSourceFile *translationUnit,
             translationUnit->getFileName().c_str());
     ROSE_ABORT();
   }
+  if (statementFiles.count(normalizedHeaderPath) != 0)
+    return translationUnitGlobal;
 
   if (AttachedPreprocessingInfoType *records =
           translationUnitGlobal->getAttachedPreprocessingInfo()) {
@@ -351,57 +363,11 @@ static SgGlobal *findHeaderEmissionGlobalScope(SgSourceFile *translationUnit,
       }
       if (FileHelper::normalizePathIfPossible(
               record->get_file_info()->get_filenameString()) ==
-          normalizedHeaderPath) {
-        emissionGlobal = translationUnitGlobal;
-        break;
-      }
+          normalizedHeaderPath)
+        return translationUnitGlobal;
     }
   }
-
-  for (SgNode *node : NodeQuery::querySubTree(translationUnit, V_SgStatement)) {
-    SgStatement *statement = isSgStatement(node);
-    if (statement == nullptr || statement->get_file_info() == nullptr) {
-      continue;
-    }
-    const std::string statementPath =
-        FileHelper::normalizePathIfPossible(Sg_File_Info::getFilenameFromID(
-            statement->get_file_info()->get_physical_file_id()));
-    if (statementPath != normalizedHeaderPath) {
-      continue;
-    }
-
-    SgNode *ancestor = statement;
-    std::set<SgNode *> visited;
-    while (ancestor != nullptr && isSgGlobal(ancestor) == nullptr) {
-      if (!visited.insert(ancestor).second) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[header-scope]: header=%s "
-                "statement=%p has a parent cycle at %p\n",
-                normalizedHeaderPath.c_str(), static_cast<void *>(statement),
-                static_cast<void *>(ancestor));
-        ROSE_ABORT();
-      }
-      ancestor = ancestor->get_parent();
-    }
-    SgGlobal *candidate = isSgGlobal(ancestor);
-    if (candidate == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[header-scope]: header=%s statement=%p "
-              "has no translation-unit global emission scope\n",
-              normalizedHeaderPath.c_str(), static_cast<void *>(statement));
-      ROSE_ABORT();
-    }
-    if (emissionGlobal != nullptr && emissionGlobal != candidate) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[header-context]: header=%s has "
-              "distinct emission globals %p and %p\n",
-              normalizedHeaderPath.c_str(), static_cast<void *>(emissionGlobal),
-              static_cast<void *>(candidate));
-      ROSE_ABORT();
-    }
-    emissionGlobal = candidate;
-  }
-  return emissionGlobal;
+  return nullptr;
 }
 
 static PreprocessingInfo *findIncludingPreprocessingInfo(
@@ -1773,6 +1739,7 @@ int SgProject::parse() {
       }
     }
 
+    std::map<SgSourceFile *, std::set<std::string>> statementFilesByUnit;
     std::set<std::string> processedIncludingFiles;
     bool discoveredNewSourceFile = false;
     do {
@@ -1924,13 +1891,22 @@ int SgProject::parse() {
             ROSE_ABORT();
           }
 
-          SgGlobal *emissionGlobal =
-              findHeaderEmissionGlobalScope(traversalRoot, includedPath);
+          SgSourceFile *translationUnit =
+              includeFile->get_source_file_of_translation_unit();
+          auto statementFiles = statementFilesByUnit.find(translationUnit);
+          if (statementFiles == statementFilesByUnit.end()) {
+            statementFiles =
+                statementFilesByUnit
+                    .emplace(translationUnit,
+                             physicalFilesOfStatements(translationUnit))
+                    .first;
+          }
+          SgGlobal *emissionGlobal = findHeaderEmissionGlobalScope(
+              translationUnit, statementFiles->second, includedPath);
           if (emissionGlobal != nullptr) {
             SgGlobal *materializedGlobal = headerFile->get_globalScope();
             if (materializedGlobal != nullptr &&
-                materializedGlobal != emissionGlobal &&
-                !materializedGlobal->get_declarations().empty()) {
+                materializedGlobal != emissionGlobal) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[header-context]: header=%s has "
                       "both a materialized global %p and emission global %p\n",

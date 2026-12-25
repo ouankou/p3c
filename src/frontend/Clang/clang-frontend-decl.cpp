@@ -2307,28 +2307,44 @@ void collectTagDeclarationsFromTypeLoc(
   ROSE_ASSERT(collector.TraverseTypeLoc(type_loc));
 }
 
+// Collects the tags that the written type introduces, and separately those of
+// them that a parameter of a function type in it introduces.
 static void collectTagIntroductionsFromTypeLoc(
     clang::TypeLoc type_loc,
-    std::unordered_set<const clang::TagDecl *> &declarations) {
+    std::unordered_set<const clang::TagDecl *> &declarations,
+    std::unordered_set<const clang::TagDecl *> *parameter_tags = nullptr) {
   struct TagOwner : clang::RecursiveASTVisitor<TagOwner> {
     std::unordered_set<const clang::TagDecl *> &declarations;
+    std::unordered_set<const clang::TagDecl *> *parameter_tags;
+    unsigned parameter_depth = 0;
 
-    explicit TagOwner(std::unordered_set<const clang::TagDecl *> &declarations)
-        : declarations(declarations) {}
+    TagOwner(std::unordered_set<const clang::TagDecl *> &declarations,
+             std::unordered_set<const clang::TagDecl *> *parameter_tags)
+        : declarations(declarations), parameter_tags(parameter_tags) {}
 
     bool VisitTagTypeLoc(clang::TagTypeLoc tag_loc) {
       for (clang::TagDecl *declaration : tag_loc.getDecl()->redecls()) {
         if (tag_loc.getNameLoc().isValid() &&
-            tag_loc.getNameLoc() == declaration->getLocation())
+            tag_loc.getNameLoc() == declaration->getLocation()) {
           declarations.insert(declaration);
+          if (parameter_tags != nullptr && parameter_depth != 0)
+            parameter_tags->insert(declaration);
+        }
       }
       return true;
+    }
+
+    bool TraverseParmVarDecl(clang::ParmVarDecl *parameter) {
+      ++parameter_depth;
+      const bool result = RecursiveASTVisitor::TraverseParmVarDecl(parameter);
+      --parameter_depth;
+      return result;
     }
 
     bool TraverseStmt(clang::Stmt *, DataRecursionQueue * = nullptr) {
       return true;
     }
-  } owner(declarations);
+  } owner(declarations, parameter_tags);
   ROSE_ASSERT(owner.TraverseTypeLoc(type_loc));
 }
 
@@ -4575,7 +4591,7 @@ static bool macroDeclarationSpellingOwnsTrailingSemicolon(
 
 static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     clang::SourceRange range, clang::SourceManager &sm,
-    const clang::LangOptions &lang_opts, clang::Preprocessor &preprocessor,
+    const clang::LangOptions &lang_opts, const SagePreprocessorRecord &record,
     const clang::Decl *decl) {
 
   if (!range.isValid() || !range.getBegin().isValid() ||
@@ -4774,8 +4790,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
       if (!invalid_spelling &&
           (spelling == "__attribute__" || spelling == "__attribute")) {
         std::optional<clang::Token> argument_token =
-            clang::Lexer::findNextToken(token->getLocation(), sm, lang_opts,
-                                        /*IncludeComments=*/false);
+            record.findNextParsedToken(token->getLocation());
         if (!argument_token.has_value() ||
             !argument_token->is(clang::tok::l_paren)) {
           break;
@@ -4797,9 +4812,8 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
               return sm.getFileLoc(argument_token->getLocation());
             }
           }
-          argument_token = clang::Lexer::findNextToken(
-              argument_token->getLocation(), sm, lang_opts,
-              /*IncludeComments=*/false);
+          argument_token =
+              record.findNextParsedToken(argument_token->getLocation());
         }
         break;
       }
@@ -4938,8 +4952,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
           return closing;
         }
       }
-      token = clang::Lexer::findNextToken(token->getLocation(), sm, lang_opts,
-                                          /*IncludeComments=*/false);
+      token = record.findNextParsedToken(token->getLocation());
     }
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
@@ -5024,8 +5037,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
   // from the begin would also visit inactive preprocessor branches inside a
   // declaration and could select a semicolon that is not in Clang's parsed
   // token stream.
-  std::optional<clang::Token> following = clang::Lexer::findNextToken(
-      end, sm, lang_opts, /*IncludeComments=*/false);
+  std::optional<clang::Token> following = record.findNextParsedToken(end);
   if (following.has_value() && following->is(clang::tok::semi)) {
     const clang::SourceLocation semicolon =
         sm.getFileLoc(following->getLocation());
@@ -5107,8 +5119,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
       ROSE_ABORT();
     }
     end = direct_initializer_end;
-    following = clang::Lexer::findNextToken(end, sm, lang_opts,
-                                            /*IncludeComments=*/false);
+    following = record.findNextParsedToken(end);
   }
 
   // Clang intentionally drops unknown standard attributes from Decl::attrs()
@@ -5122,8 +5133,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     const clang::SourceLocation left_opening =
         sm.getFileLoc(following->getLocation());
     std::optional<clang::Token> token =
-        clang::Lexer::findNextToken(following->getLocation(), sm, lang_opts,
-                                    /*IncludeComments=*/false);
+        record.findNextParsedToken(following->getLocation());
     if (!left_opening.isValid() || !token.has_value() ||
         !token->is(clang::tok::l_square) ||
         !sm.isWrittenInSameFile(left_opening,
@@ -5141,8 +5151,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     unsigned brace_depth = 0;
     bool found_closing = false;
     clang::SourceLocation right_closing;
-    token = clang::Lexer::findNextToken(token->getLocation(), sm, lang_opts,
-                                        /*IncludeComments=*/false);
+    token = record.findNextParsedToken(token->getLocation());
     for (size_t count = 0;
          token.has_value() && count < kMaximumDroppedStandardAttributeTokens;
          ++count) {
@@ -5161,8 +5170,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
           --square_depth;
         } else if (paren_depth == 0 && brace_depth == 0) {
           std::optional<clang::Token> final_closing =
-              clang::Lexer::findNextToken(token->getLocation(), sm, lang_opts,
-                                          /*IncludeComments=*/false);
+              record.findNextParsedToken(token->getLocation());
           const clang::SourceLocation final_location =
               final_closing.has_value()
                   ? sm.getFileLoc(final_closing->getLocation())
@@ -5216,8 +5224,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
         --brace_depth;
       }
 
-      token = clang::Lexer::findNextToken(token->getLocation(), sm, lang_opts,
-                                          /*IncludeComments=*/false);
+      token = record.findNextParsedToken(token->getLocation());
     }
     if (!found_closing || square_depth != 0 || paren_depth != 0 ||
         brace_depth != 0 || !right_closing.isValid()) {
@@ -5228,10 +5235,10 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
       ROSE_ABORT();
     }
     end = right_closing;
-    following = clang::Lexer::findNextToken(end, sm, lang_opts,
-                                            /*IncludeComments=*/false);
+    following = record.findNextParsedToken(end);
   }
 
+  clang::Preprocessor &preprocessor = record.getPreprocessor();
   constexpr size_t kMaximumTrailingEmptyMacros = 256;
   size_t empty_macro_count = 0;
   while (following.has_value() && following->getLocation().isValid() &&
@@ -5266,8 +5273,8 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     }
     clang::SourceLocation macro_end = following->getLocation();
     if (explicit_gnu_attribute || macro->isFunctionLike()) {
-      std::optional<clang::Token> argument_token = clang::Lexer::findNextToken(
-          macro_end, sm, lang_opts, /*IncludeComments=*/false);
+      std::optional<clang::Token> argument_token =
+          record.findNextParsedToken(macro_end);
       if (!argument_token.has_value() ||
           !argument_token->is(clang::tok::l_paren)) {
         // A function-like macro identifier without an argument list is not a
@@ -5296,9 +5303,8 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
             break;
           }
         }
-        argument_token = clang::Lexer::findNextToken(
-            argument_token->getLocation(), sm, lang_opts,
-            /*IncludeComments=*/false);
+        argument_token =
+            record.findNextParsedToken(argument_token->getLocation());
         if (!argument_token.has_value()) {
           break;
         }
@@ -5312,8 +5318,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
         ROSE_ABORT();
       }
     }
-    following = clang::Lexer::findNextToken(macro_end, sm, lang_opts,
-                                            /*IncludeComments=*/false);
+    following = record.findNextParsedToken(macro_end);
   }
 
   if (const clang::TypeAliasDecl *type_alias =
@@ -5341,9 +5346,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
       consumed_const = consumed_const || exact_const;
       consumed_volatile = consumed_volatile || exact_volatile;
       consumed_restrict = consumed_restrict || exact_restrict;
-      following =
-          clang::Lexer::findNextToken(following->getLocation(), sm, lang_opts,
-                                      /*IncludeComments=*/false);
+      following = record.findNextParsedToken(following->getLocation());
     }
   }
 
@@ -5354,8 +5357,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     if ((deleted || defaulted) && following.has_value() &&
         following->is(clang::tok::equal)) {
       std::optional<clang::Token> special_member_keyword =
-          clang::Lexer::findNextToken(following->getLocation(), sm, lang_opts,
-                                      /*IncludeComments=*/false);
+          record.findNextParsedToken(following->getLocation());
       bool invalid_keyword_spelling = false;
       const std::string keyword_spelling =
           special_member_keyword.has_value()
@@ -5375,9 +5377,8 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
                 deleted ? "delete" : "default");
         ROSE_ABORT();
       }
-      following = clang::Lexer::findNextToken(
-          special_member_keyword->getLocation(), sm, lang_opts,
-          /*IncludeComments=*/false);
+      following =
+          record.findNextParsedToken(special_member_keyword->getLocation());
     }
   }
   if (following.has_value() && following->getLocation().isValid()) {
@@ -5460,8 +5461,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
 
 static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
     clang::SourceRange range, clang::SourceManager &sm,
-    const clang::LangOptions &lang_opts, const clang::Decl *last_member,
-    bool allow_inactive_top_level_comma = false) {
+    const SagePreprocessorRecord &record, const clang::Decl *last_member) {
   if (!range.isValid() || !range.getEnd().isValid() ||
       range.getEnd().isMacroID() || last_member == nullptr) {
     fprintf(stderr, "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
@@ -5469,38 +5469,13 @@ static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
     ROSE_ABORT();
   }
 
-  clang::SourceLocation cursor =
-      clang::Lexer::getLocForEndOfToken(range.getEnd(), 0, sm, lang_opts);
-  cursor = sm.getFileLoc(cursor);
-  if (!cursor.isValid()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
-            "final Clang member=%p/%s has no exact location after its final "
-            "owned token\n",
-            static_cast<const void *>(last_member),
-            last_member->getDeclKindName());
-    ROSE_ABORT();
-  }
-
-  const clang::FileID owner_file = sm.getFileID(cursor);
-  if (owner_file.isInvalid()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
-            "final Clang member=%p/%s has no exact physical source file\n",
-            static_cast<const void *>(last_member),
-            last_member->getDeclKindName());
-    ROSE_ABORT();
-  }
-
+  clang::SourceLocation cursor = sm.getFileLoc(range.getEnd());
   unsigned paren_depth = 0;
   unsigned bracket_depth = 0;
   unsigned brace_depth = 0;
   while (true) {
-    clang::Token token;
-    if (clang::Lexer::getRawToken(cursor, token, sm, lang_opts,
-                                  /*IgnoreWhiteSpace=*/true) ||
-        token.is(clang::tok::eof) ||
-        sm.getFileID(sm.getFileLoc(token.getLocation())) != owner_file) {
+    const std::optional<clang::Token> next = record.findNextParsedToken(cursor);
+    if (!next) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
               "final Clang member=%p/%s reaches the end of its physical "
@@ -5510,13 +5485,15 @@ static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
       ROSE_ABORT();
     }
 
+    const clang::Token &token = *next;
+    cursor = token.getLocation();
     if (token.is(clang::tok::semi) && paren_depth == 0 && bracket_depth == 0 &&
         brace_depth == 0) {
-      range.setEnd(token.getLocation());
+      range.setEnd(cursor);
       return range;
     }
-    if (!allow_inactive_top_level_comma && token.is(clang::tok::comma) &&
-        paren_depth == 0 && bracket_depth == 0 && brace_depth == 0) {
+    if (token.is(clang::tok::comma) && paren_depth == 0 && bracket_depth == 0 &&
+        brace_depth == 0) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
               "final Clang member=%p/%s is followed by an unowned top-level "
@@ -5564,20 +5541,6 @@ static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
       }
       --brace_depth;
     }
-
-    clang::SourceLocation next = clang::Lexer::getLocForEndOfToken(
-        token.getLocation(), 0, sm, lang_opts);
-    next = sm.getFileLoc(next);
-    if (!next.isValid() || sm.getFileID(next) != owner_file || next == cursor) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
-              "final Clang member=%p/%s cannot advance through its exact "
-              "trailing source tokens\n",
-              static_cast<const void *>(last_member),
-              last_member->getDeclKindName());
-      ROSE_ABORT();
-    }
-    cursor = next;
   }
 }
 
@@ -14181,7 +14144,10 @@ static SgScopeStatement *extract_class_like_scope(SgNode *node) {
     if (is_class_like_scope(scope)) {
       return scope;
     }
-    if (SgDeclarationScope *decl_scope = isSgDeclarationScope(scope)) {
+    // The scope of a declarator's tags has no owner until its declaration is
+    // built, and that declaration is not a class.
+    if (SgDeclarationScope *decl_scope = isSgDeclarationScope(scope);
+        decl_scope != nullptr && decl_scope->get_parent() != nullptr) {
       if (SgScopeStatement *parent_scope = isSgScopeStatement(
               SageBuilder::getDeclarationScopeOwner(decl_scope))) {
         if (is_class_like_scope(parent_scope)) {
@@ -19721,7 +19687,8 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
       if (type_loc.isNull())
         continue;
       std::unordered_set<const clang::TagDecl *> tags;
-      collectTagIntroductionsFromTypeLoc(type_loc, tags);
+      collectTagIntroductionsFromTypeLoc(type_loc, tags,
+                                         &p_parameter_type_tags);
       for (const clang::TagDecl *tag : tags)
         owners->second.emplace(tag, llvm::cast<clang::NamedDecl>(candidate));
       if (!tags.empty() && llvm::isa<clang::FunctionDecl>(candidate) &&
@@ -19732,6 +19699,46 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
   }
   const auto owner = owners->second.find(tag_decl);
   return owner != owners->second.end() ? owner->second : nullptr;
+}
+
+// Whether the tag is local to the parameters of a function type, as C makes one
+// first declared there: the `struct T` in `int (*f)(struct T *);` is not the
+// one that the file declares next.  Clang declares it in the scope around the
+// declarator.  A tag in a function's own parameters belongs to that function.
+bool ClangToSageTranslator::tagHasPrototypeScope(
+    const clang::TagDecl *tag_decl) {
+  ROSE_ASSERT(tag_decl != nullptr && p_compiler_instance != nullptr);
+  if (p_compiler_instance->getLangOpts().CPlusPlus) {
+    return false;
+  }
+  const clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
+  return owner != nullptr && p_parameter_type_tags.count(tag_decl) != 0 &&
+         clang::Decl::castFromDeclContext(tag_decl->getDeclContext()) != owner;
+}
+
+// The scope of a tag that has prototype scope: that of its translated
+// declaration, or of the source declarator that introduces it.  A declarator
+// that is not source has none, so the tag gets one in the scope around it.
+SgScopeStatement *
+ClangToSageTranslator::prototypeScopeForTag(const clang::TagDecl *tag_decl,
+                                            SgScopeStatement *enclosing_scope) {
+  for (clang::TagDecl *declaration : tag_decl->redecls()) {
+    const auto translated = p_decl_translation_map.find(declaration);
+    if (translated != p_decl_translation_map.end()) {
+      SgDeclarationStatement *statement =
+          isSgDeclarationStatement(translated->second);
+      ROSE_ASSERT(statement != nullptr && statement->get_scope() != nullptr);
+      return statement->get_scope();
+    }
+  }
+  if (SgDeclarationScope *declarator_scope =
+          activeSourceDeclaratorTagScope(tag_decl)) {
+    return declarator_scope;
+  }
+  SgDeclarationScope *scope =
+      SageBuilder::buildDeclarationScope(enclosing_scope);
+  SageBuilder::attachSemanticDeclarationScope(enclosing_scope, scope);
+  return scope;
 }
 
 // Whether the tag declaration is a statement of its own, `struct T;`.  In
@@ -19850,17 +19857,37 @@ bool ClangToSageTranslator::variableOwnsLexicalSourceSurface(
          variablePreservesEagerNonMainLeafSurface(var_decl);
 }
 
+// Whether an expression or `decltype` declares the tag, as in
+// `sizeof(struct T *)`.  No declarator can own that declaration.
+bool ClangToSageTranslator::tagIsFirstDeclaredInExpression(
+    const clang::TagDecl *tag_decl) {
+  ROSE_ASSERT(tag_decl != nullptr);
+  if (tag_decl->isThisDeclarationADefinition() ||
+      !tag_decl->isEmbeddedInDeclarator() ||
+      tag_decl->getPreviousDecl() != nullptr ||
+      isStandaloneTagForwardDecl(tag_decl) ||
+      declarationIntroducingTag(tag_decl) != nullptr) {
+    return false;
+  }
+  // C declares a tag of a function's parameters in that function.
+  const auto *function =
+      llvm::dyn_cast<clang::FunctionDecl>(tag_decl->getLexicalDeclContext());
+  return function == nullptr || function->getTypeSourceInfo() == nullptr ||
+         !typeLocIntroducesTag(function->getTypeSourceInfo()->getTypeLoc(),
+                               tag_decl);
+}
+
 // A tag first declared inside a declarator belongs to that declarator only
 // when the declarator is source.  A semantic one, such as a declaration in a
 // header that is not unparsed, claims no such tag: it is a semantic declaration
-// of its scope.
+// of its scope.  So is a tag that an expression declares.
 bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
   if (tag_decl == nullptr || tag_decl->isThisDeclarationADefinition()) {
     return false;
   }
   clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
   if (owner == nullptr) {
-    return false;
+    return tagIsFirstDeclaredInExpression(tag_decl);
   }
   // A field, variable or typedef owns the declaration of its own type as its
   // base type, semantic or not.  An alias, function or variable template claims
@@ -28192,8 +28219,7 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
         requireDeclarationGroupTrailingSemicolon(
             clang::SourceRange(source_manager.getFileLoc(member->getBeginLoc()),
                                end),
-            source_manager, lang_opts, member,
-            /*allow_inactive_top_level_comma=*/true);
+            source_manager, *p_sage_preprocessor_recorder, member);
     return p_sage_preprocessor_recorder->sourceRangeContainsSkippedTokens(
         clang::SourceRange(end, provisional_group.getEnd()));
   };
@@ -28284,10 +28310,8 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     previous_member = next_member;
     next_member = nextSourceDeclaration(next_member);
   }
-  construction.owns_inactive_declarator_tail =
-      owns_inactive_declarator_tail(previous_member);
   if ((construction.clang_members.size() < 2 &&
-       !construction.owns_inactive_declarator_tail) ||
+       !owns_inactive_declarator_tail(previous_member)) ||
       construction.group->get_parent() != nullptr ||
       exact_lexical_declaration_group_reference_count(
           lexical_scope, construction.group) != 0) {
@@ -28817,10 +28841,7 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
   }
   if (!macro_owns_terminator) {
     group_range = requireDeclarationGroupTrailingSemicolon(
-        group_range, source_manager, p_compiler_instance->getLangOpts(),
-        last_clang,
-        /*allow_inactive_top_level_comma=*/
-        construction.owns_inactive_declarator_tail);
+        group_range, source_manager, *p_sage_preprocessor_recorder, last_clang);
   } else {
     group->set_source_terminator(
         SgDeclarationGroupStatement::e_source_terminator_macro_semicolon);
@@ -30507,8 +30528,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
         // two independent source ranges.
         range = extendDeclSourceRangeWithTrailingSemicolon(
             range, p_compiler_instance->getSourceManager(),
-            p_compiler_instance->getLangOpts(),
-            p_compiler_instance->getPreprocessor(), decl);
+            p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+            decl);
       }
       if (range.isValid()) {
         if (p_lexical_source_nodes.count(*node) == 0) {
@@ -31230,8 +31251,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
       !exact_friend_source_range.getEnd().isMacroID()) {
     exact_friend_source_range = extendDeclSourceRangeWithTrailingSemicolon(
         exact_friend_source_range, p_compiler_instance->getSourceManager(),
-        p_compiler_instance->getLangOpts(),
-        p_compiler_instance->getPreprocessor(),
+        p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
         friend_target != nullptr ? friend_target : friend_decl);
   }
   bool explicit_global_friend_decl = false;
@@ -38645,8 +38665,8 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
       } else {
         template_source_range = extendDeclSourceRangeWithTrailingSemicolon(
             template_source_range, p_compiler_instance->getSourceManager(),
-            p_compiler_instance->getLangOpts(),
-            p_compiler_instance->getPreprocessor(), class_template_decl);
+            p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+            class_template_decl);
       }
     }
   }
@@ -40214,8 +40234,8 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
     } else {
       template_var_range = extendDeclSourceRangeWithTrailingSemicolon(
           template_var_range, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts(),
-          p_compiler_instance->getPreprocessor(), templated_decl);
+          p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+          templated_decl);
     }
     applySourceRange(var_decl, template_var_range);
   }
@@ -40446,7 +40466,6 @@ ClangToSageTranslator::nestedDeclaratorTags(const clang::NamedDecl *owner,
                               return (base_tag != nullptr &&
                                       tag->getCanonicalDecl() ==
                                           base_tag->getCanonicalDecl()) ||
-                                     tag->isThisDeclarationADefinition() ||
                                      tag->getPreviousDecl() != nullptr ||
                                      declarationIntroducingTag(tag) != owner;
                             }),
@@ -40459,6 +40478,19 @@ ClangToSageTranslator::nestedDeclaratorTags(const clang::NamedDecl *owner,
   return tags;
 }
 
+// Whether the Sage declaration is the one that the source writes for the tag:
+// its definition, or the first declaration of a tag that is only declared.
+static bool isWrittenTagDeclaration(const clang::TagDecl *tag,
+                                    SgDeclarationStatement *declaration) {
+  const bool is_definition =
+      declaration->get_definingDeclaration() == declaration;
+  return tag->isThisDeclarationADefinition()
+             ? is_definition
+             : !is_definition &&
+                   declaration->get_firstNondefiningDeclaration() ==
+                       declaration;
+}
+
 // Builds a source declarator's nested tags in a declaration scope that the
 // declarator's Sage declaration adopts once it exists.  Until the matching
 // finish call, translating the declarator's type finds the tags there.
@@ -40468,7 +40500,8 @@ SgDeclarationScope *ClangToSageTranslator::beginNestedDeclaratorTagConstruction(
   if (tags.empty()) {
     return nullptr;
   }
-  SgDeclarationScope *declaration_scope = SageBuilder::buildDeclarationScope();
+  SgDeclarationScope *declaration_scope =
+      SageBuilder::buildDeclarationScope(SageBuilder::topScopeStack());
   ASSERT_not_null(declaration_scope);
   SourceDeclaratorTagConstructionFrame frame;
   frame.owner = owner;
@@ -40481,8 +40514,7 @@ SgDeclarationScope *ClangToSageTranslator::beginNestedDeclaratorTagConstruction(
     SgDeclarationStatement *translated =
         lookupExactSgDeclarationForClangDecl(tag, /*allow_on_demand=*/true);
     ASSERT_not_null(translated);
-    ROSE_ASSERT(translated->get_firstNondefiningDeclaration() == translated);
-    ROSE_ASSERT(translated->get_definingDeclaration() != translated);
+    ROSE_ASSERT(isWrittenTagDeclaration(tag, translated));
     require_exact_unpublished_source_provenance(translated, context);
     if (translated->get_parent() == nullptr) {
       SageBuilder::attachSourceDeclaratorTag(declaration_scope, translated);
@@ -42938,6 +42970,15 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                 context->get_semantic_outer_scope() != nullptr);
     semantic_scope = correct_scope;
   }
+  const bool has_prototype_scope = tagHasPrototypeScope(record_decl);
+  if (has_prototype_scope) {
+    correct_scope = prototypeScopeForTag(record_decl, correct_scope);
+    semantic_scope = correct_scope;
+  } else if (record_decl->getDeclContext()->isFunctionOrMethod() &&
+             tagIsFirstDeclaredInExpression(record_decl)) {
+    correct_scope = expressionTypeOperandTagScope(record_decl);
+    semantic_scope = correct_scope;
+  }
   SgScopeStatement *structural_decl_scope =
       typed_owner_tag_scope != nullptr ? typed_owner_tag_scope : correct_scope;
   if (semantic_outer_named_definition) {
@@ -42965,7 +43006,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
         }
         if (declaration == nullptr || declaration->get_scope() == nullptr ||
             declaration->get_parent() != nullptr ||
-            declaration->get_scope()->statementExistsInScope(declaration)) {
+            exact_lexical_declaration_group_reference_count(
+                declaration->get_scope(), declaration) != 0) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[source-less-record-owner]: "
                   "context=%s record=%p name=%s is not one exact detached "
@@ -43186,7 +43228,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   // is structurally attached to a class definition, keep the semantic scope on
   // the class definition. Leaving record declarations in SgDeclarationScope
   // breaks symbol insertion and later name qualification.
-  if (!is_lambda_record && isSgDeclarationScope(correct_scope) != nullptr &&
+  if (!is_lambda_record && !has_prototype_scope &&
+      isSgDeclarationScope(correct_scope) != nullptr &&
       isSgClassDefinition(declaration_parent) != nullptr) {
     correct_scope = declaration_parent;
   }
@@ -44359,6 +44402,18 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
         return;
       }
       if (decl->get_isAutonomousDeclaration()) {
+        return;
+      }
+      // Another declarator introduced the tag before this one defines it, as in
+      // `int (*f)(struct T *); struct T { int x; } t;`.
+      if (auto *declarator_scope = isSgDeclarationScope(decl->get_parent());
+          declarator_scope != nullptr && decl == sg_first_class_decl &&
+          decl != exact_record_source_surface) {
+        ROSE_ASSERT(
+            isSgDeclarationStatement(SageBuilder::getDeclarationScopeOwner(
+                declarator_scope)) != nullptr &&
+            std::count(declarator_scope->get_declarations().begin(),
+                       declarator_scope->get_declarations().end(), decl) == 1);
         return;
       }
       SgScopeStatement *semantic_scope = decl->get_scope();
@@ -48467,6 +48522,11 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
   if (is_record_scope(enum_scope) && !out_of_line_enum_definition) {
     lexical_scope = enum_scope;
   }
+  if (tagHasPrototypeScope(enum_decl)) {
+    symbol_scope = prototypeScopeForTag(enum_decl, symbol_scope);
+    enum_scope = symbol_scope;
+    lexical_scope = symbol_scope;
+  }
 
   SgScopeStatement *expected_owner_scope =
       extract_class_like_scope(symbol_scope);
@@ -48807,8 +48867,8 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
         isSgDeclarationGroupStatement(sg_enum_decl->get_parent()) == nullptr) {
       enum_source_range = extendDeclSourceRangeWithTrailingSemicolon(
           enum_source_range, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts(),
-          p_compiler_instance->getPreprocessor(), enum_decl);
+          p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+          enum_decl);
     }
     applySourceRange(sg_enum_decl, enum_source_range);
     if (source_declarator_scope != nullptr &&
@@ -49905,8 +49965,8 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
         !exact_source_range.getEnd().isMacroID() && source_group == nullptr) {
       exact_source_range = extendDeclSourceRangeWithTrailingSemicolon(
           exact_source_range, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts(),
-          p_compiler_instance->getPreprocessor(), typedef_decl);
+          p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+          typedef_decl);
     }
     applySourceRange(pending_source_typedef_identity, exact_source_range);
     transfer_pending_source_typedef_to_lexical_owner(
@@ -50798,8 +50858,8 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
         !exact_source_range.getEnd().isMacroID()) {
       exact_source_range = extendDeclSourceRangeWithTrailingSemicolon(
           exact_source_range, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts(),
-          p_compiler_instance->getPreprocessor(), type_alias_decl);
+          p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+          type_alias_decl);
     }
     applySourceRange(pending_source_alias_identity, exact_source_range);
     transfer_pending_source_typedef_to_lexical_owner(
@@ -54606,13 +54666,12 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
           lookupExactSgDeclarationForClangDecl(tag,
                                                /*allow_on_demand=*/true);
       if (translated == nullptr || translated->get_scope() == nullptr ||
-          translated->get_firstNondefiningDeclaration() != translated ||
-          translated->get_definingDeclaration() == translated ||
+          !isWrittenTagDeclaration(tag, translated) ||
           !declaration_has_real_source(translated)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[field-source-declarator-handoff]: "
                 "field=%s tag=%s translated=%p/%s is not the exact "
-                "nondefining source surface\n",
+                "source surface\n",
                 name.getString().c_str(), tag->getNameAsString().c_str(),
                 static_cast<void *>(translated),
                 translated != nullptr ? translated->class_name().c_str()
@@ -58650,8 +58709,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       !declaration_source_range.getEnd().isMacroID()) {
     declaration_source_range = extendDeclSourceRangeWithTrailingSemicolon(
         declaration_source_range, p_compiler_instance->getSourceManager(),
-        p_compiler_instance->getLangOpts(),
-        p_compiler_instance->getPreprocessor(), function_decl);
+        p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
+        function_decl);
   }
   const bool isMethodDecl = llvm::isa<clang::CXXMethodDecl>(function_decl);
   clang::CXXRecordDecl *method_parent_record = nullptr;
@@ -69928,7 +69987,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
               first_source_range = extendDeclSourceRangeWithTrailingSemicolon(
                   first_source_range, p_compiler_instance->getSourceManager(),
                   p_compiler_instance->getLangOpts(),
-                  p_compiler_instance->getPreprocessor(), clang_first);
+                  *p_sage_preprocessor_recorder, clang_first);
             }
             applySourceRange(first_nondef, first_source_range);
             require_exact_declaration_source_order(
@@ -78720,7 +78779,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
             variable_source_range = extendDeclSourceRangeWithTrailingSemicolon(
                 variable_source_range, p_compiler_instance->getSourceManager(),
                 p_compiler_instance->getLangOpts(),
-                p_compiler_instance->getPreprocessor(), var_decl);
+                *p_sage_preprocessor_recorder, var_decl);
           }
           applySourceRange(declaration, variable_source_range);
           if (!declaration->get_translation_unit_source_order().has_value()) {
@@ -82113,8 +82172,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         extendDeclSourceRangeWithTrailingSemicolon(
             clang::SourceRange(source_begin, declaration_end),
             p_compiler_instance->getSourceManager(),
-            p_compiler_instance->getLangOpts(),
-            p_compiler_instance->getPreprocessor(),
+            p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
             var_template_specialization_decl);
   } else {
     var_template_specialization_range =
