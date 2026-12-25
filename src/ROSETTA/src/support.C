@@ -1872,6 +1872,10 @@ void Grammar::setUpSupport() {
       "bool", "source_type_elaboration_required", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // Whether the argument's written type defines the class or enum it names.
+  FunctionTypeArgument.setDataPrototype(
+      "bool", "needs_definitions", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   // One OpenMP iterator-specifier.  The named fields encode the five grammar
   // roles directly; clauses own lists of these nodes structurally instead of
   // hiding expressions in nested raw containers.

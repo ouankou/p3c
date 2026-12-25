@@ -13237,6 +13237,7 @@ void $CLASSNAME::append_argument(SgType *what,
       std::move(qualification_tokens);
   position->set_source_type_elaboration_required(
       source.get_source_type_elaboration_required());
+  position->set_needs_definitions(source.get_needs_definitions());
 }
 
 void $CLASSNAME::replace_argument(size_t index, SgType *what) {

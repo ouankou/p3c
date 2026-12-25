@@ -17034,6 +17034,7 @@ void requireExternalDeclarationProvenance() {
           std::tuple{"global_qualification_required", "true"},
           std::tuple{"name_qualification_length_for_type", "1"},
           std::tuple{"type_elaboration_required_for_type", "true"},
+          std::tuple{"needs_definitions", "true"},
           std::tuple{"global_qualification_required_for_type", "true"},
           std::tuple{"source_type_qualification_present", "true"},
           std::tuple{"source_name_qualification_present", "true"}}) {

@@ -5,6 +5,7 @@
 #include "rose_config.h"
 
 #include <cctype>
+#include <optional>
 
 using namespace std;
 
@@ -195,100 +196,6 @@ inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
       }
       owner_type = variable_declaration->get_variables().front()->get_type();
     }
-  } else if (SgFunctionDeclaration *function_declaration =
-                 isSgFunctionDeclaration(owner)) {
-    SgDeclarationScope *declarator_scope =
-        function_declaration->get_function_declarator_scope();
-    // The scope is optional: ordinary function signatures do not need one.
-    // Its presence is the typed evidence that the declaration structurally
-    // owns source-written tags in its declarator.  A missing scope therefore
-    // proves that this type use cannot own an inline definition; a present but
-    // misowned scope is malformed AST.
-    if (declarator_scope == nullptr) {
-      return nullptr;
-    }
-    if (declarator_scope->get_parent() != function_declaration) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[function-declarator-scope-owner]: "
-              "function=%p/%s name=%s scope=%p parent=%p/%s does not own its "
-              "exact source declarator scope\n",
-              static_cast<void *>(function_declaration),
-              function_declaration->class_name().c_str(),
-              function_declaration->get_name().str(),
-              static_cast<void *>(declarator_scope),
-              static_cast<void *>(declarator_scope != nullptr
-                                      ? declarator_scope->get_parent()
-                                      : nullptr),
-              declarator_scope != nullptr &&
-                      declarator_scope->get_parent() != nullptr
-                  ? declarator_scope->get_parent()->class_name().c_str()
-                  : "none");
-      failInlineDefinitionContext(kind,
-                                  "function declarator scope is inconsistent",
-                                  owner, definition, type);
-    }
-
-    auto exact_type_use = [&](SgType *candidate) {
-      return candidate != nullptr &&
-             SageInterface::findDeclaratorBaseType(candidate) == type;
-    };
-    if (exact_type_use(function_declaration->get_orig_return_type())) {
-      owner_type = function_declaration->get_orig_return_type();
-    }
-    auto find_parameter_type = [&](SgFunctionParameterList *parameters) {
-      if (parameters == nullptr) {
-        return;
-      }
-      if (parameters->get_parent() != function_declaration) {
-        failInlineDefinitionContext(kind,
-                                    "function parameter list is inconsistent",
-                                    owner, definition, type);
-      }
-      for (SgInitializedName *parameter : parameters->get_args()) {
-        if (parameter == nullptr || parameter->get_parent() != parameters) {
-          failInlineDefinitionContext(kind,
-                                      "function parameter is inconsistent",
-                                      owner, definition, type);
-        }
-        if (exact_type_use(parameter->get_type())) {
-          owner_type = parameter->get_type();
-        }
-      }
-    };
-    find_parameter_type(function_declaration->get_parameterList());
-    SgFunctionParameterList *syntax_parameters =
-        function_declaration->get_parameterList_syntax();
-    if (syntax_parameters != function_declaration->get_parameterList()) {
-      find_parameter_type(syntax_parameters);
-    }
-    if (owner_type == nullptr) {
-      return nullptr;
-    }
-
-    std::vector<SgDeclarationStatement *> exact_definitions;
-    for (SgDeclarationStatement *candidate :
-         declarator_scope->get_declarations()) {
-      if (candidate != nullptr &&
-          inlineDefinitionType(candidate, kind) == type &&
-          candidate->get_definingDeclaration() == candidate &&
-          !inlineDefinitionIsAutonomous(candidate, kind)) {
-        exact_definitions.push_back(candidate);
-      }
-    }
-    if (exact_definitions.empty()) {
-      return nullptr;
-    }
-    if (exact_definitions.size() != 1) {
-      failInlineDefinitionContext(
-          kind, "function declarator scope has multiple owned definitions",
-          owner, definition, type);
-    }
-    definition = exact_definitions.front();
-    if (definition->get_parent() != declarator_scope) {
-      failInlineDefinitionContext(
-          kind, "function-owned definition has an inconsistent parent", owner,
-          definition, type);
-    }
   }
 
   if (definition == nullptr) {
@@ -351,14 +258,33 @@ inlineDefinitionOwnedByDeclaration(SgDeclarationStatement *owner,
   return definition;
 }
 
+// Whether the reference is a parameter, a function type's argument or a
+// function's return type that writes the definition of its class or enum.
+// Unset for any other reference.
+static std::optional<bool> signatureUseWritesDefinition(SgNode *reference) {
+  if (auto *argument = isSgFunctionTypeArgument(reference))
+    return argument->get_needs_definitions();
+  if (auto *function = isSgFunctionDeclaration(reference))
+    return function->get_needs_definitions_for_return_type();
+  if (auto *name = isSgInitializedName(reference);
+      name != nullptr && isSgFunctionParameterList(name->get_parent()))
+    return name->get_needs_definitions();
+  return std::nullopt;
+}
+
 SgDeclarationStatement *inlineDefinitionOwnedBy(const SgUnparse_Info &info,
                                                 SgNamedType *type,
                                                 InlineDefinitionKind kind,
                                                 bool definitionRequired) {
   ASSERT_not_null(type);
+  SgNode *reference = info.get_reference_node_for_qualification();
+  if (const auto writes_definition = signatureUseWritesDefinition(reference)) {
+    return *writes_definition
+               ? type->get_declaration()->get_definingDeclaration()
+               : nullptr;
+  }
   SgDeclarationStatement *owner = info.get_declstatement_ptr();
   if (owner == nullptr) {
-    SgNode *reference = info.get_reference_node_for_qualification();
     if (SgInitializedName *declarator = isSgInitializedName(reference)) {
       if (SgVariableDeclaration *variable =
               isSgVariableDeclaration(declarator->get_parent())) {
@@ -370,20 +296,6 @@ SgDeclarationStatement *inlineDefinitionOwnedBy(const SgUnparse_Info &info,
               nullptr, type);
         }
         owner = variable;
-      } else if (SgFunctionParameterList *parameters =
-                     isSgFunctionParameterList(declarator->get_parent())) {
-        SgFunctionDeclaration *function =
-            isSgFunctionDeclaration(parameters->get_parent());
-        if (function == nullptr ||
-            (function->get_parameterList() != parameters &&
-             function->get_parameterList_syntax() != parameters) ||
-            std::count(parameters->get_args().begin(),
-                       parameters->get_args().end(), declarator) != 1) {
-          failInlineDefinitionContext(
-              kind, "reference parameter ownership is inconsistent", function,
-              nullptr, type);
-        }
-        owner = function;
       }
     } else {
       owner = isSgDeclarationStatement(reference);
@@ -881,6 +793,13 @@ void applyFunctionArgumentQualification(
   info.set_type_elaboration_required(qualification.typeElaboration);
   info.set_reference_node_for_qualification(qualification_use_site);
   info.unset_forceQualifiedNames();
+  if (qualification_use_site->get_needs_definitions()) {
+    info.unset_SkipClassDefinition();
+    info.unset_SkipEnumDefinition();
+  } else {
+    info.set_SkipClassDefinition();
+    info.set_SkipEnumDefinition();
+  }
 }
 
 void printTrailingTypeSeparator(Unparse_Type *unp_type,

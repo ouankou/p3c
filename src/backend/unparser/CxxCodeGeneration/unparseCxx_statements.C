@@ -699,17 +699,6 @@ void requireExactSwitchLabelTokenBoundary(SgSourceFile *source_file,
   }
 }
 
-SgType *stripFunctionReturnTypeForInlineDefinitionCheck(SgType *type) {
-  if (type == nullptr) {
-    return nullptr;
-  }
-
-  return type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                         SgType::STRIP_REFERENCE_TYPE |
-                         SgType::STRIP_RVALUE_REFERENCE_TYPE |
-                         SgType::STRIP_POINTER_TYPE | SgType::STRIP_ARRAY_TYPE);
-}
-
 bool nodeHasTransformation(SgNode *node) {
   SgLocatedNode *located = isSgLocatedNode(node);
   return located != nullptr &&
@@ -1866,16 +1855,10 @@ void restoreInheritedPartialTokenState(SgUnparse_Info &info,
   }
 }
 
-// A declarator writes the definition of the class or enum its type names
-// only where it owns that definition: the type printer looks the definition
-// up from `reference`, and `info` permits it exactly where one is found.
-void permitOnlyOwnedInlineDefinition(SgUnparse_Info &info, SgType *type,
-                                     SgNode *reference) {
-  SgUnparse_Info lookup_info(info);
-  lookup_info.unset_SkipClassDefinition();
-  lookup_info.unset_SkipEnumDefinition();
-  lookup_info.set_reference_node_for_qualification(reference);
-  if (Unparse_Type::inlineDefinitionForType(type, lookup_info) != nullptr) {
+// Whether a parameter or return type writes the definition of the class or enum
+// it names, as the frontend recorded.
+void permitWrittenDefinition(SgUnparse_Info &info, bool writes_definition) {
+  if (writes_definition) {
     info.unset_SkipClassDefinition();
     info.unset_SkipEnumDefinition();
   } else {
@@ -2512,15 +2495,7 @@ void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
       if (pointerToMemberType != NULL) {
         ninfo.set_inArgList();
       }
-      SgType *inline_check_type =
-          stripFunctionReturnTypeForInlineDefinitionCheck(tmp_type);
-      if (isSgClassType(inline_check_type) != nullptr ||
-          isSgEnumType(inline_check_type) != nullptr) {
-        permitOnlyOwnedInlineDefinition(ninfo, tmp_type, initializedName);
-      } else if (initializedName->get_needs_definitions()) {
-        ninfo.unset_SkipClassDefinition();
-        ninfo.unset_SkipEnumDefinition();
-      }
+      permitWrittenDefinition(ninfo, initializedName->get_needs_definitions());
       // DQ (5/5/2013): Refactored code used here and in the
       // unparseTemplateArgument().
       unp->u_type->outputType<SgInitializedName>(initializedName, tmp_type,
@@ -4944,7 +4919,8 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
 
     SgUnparse_Info ninfo_for_type(ninfo);
     configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
-    permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
+    permitWrittenDefinition(
+        ninfo_for_type, funcdecl_stmt->get_needs_definitions_for_return_type());
 
     if (!is_deduction_guide) {
       if (use_trailing_return_type_syntax) {
@@ -5282,7 +5258,9 @@ void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
 
       SgUnparse_Info ninfo_for_type(ninfo);
       configureExactFunctionReturnTypeInfo(unp, funcdecl_stmt, ninfo_for_type);
-      permitOnlyOwnedInlineDefinition(ninfo_for_type, rtype, funcdecl_stmt);
+      permitWrittenDefinition(
+          ninfo_for_type,
+          funcdecl_stmt->get_needs_definitions_for_return_type());
 
       unp->u_type->unparseType(rtype, ninfo_for_type);
     }

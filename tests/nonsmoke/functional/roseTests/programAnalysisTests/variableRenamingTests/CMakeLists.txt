@@ -62,3 +62,13 @@ foreach(specimen IN LISTS _variable_renaming_specimens)
   string(REPLACE "." "_" _name ${specimen})
   list(APPEND _variable_renaming_tests "variable_renaming_${_name}")
 endforeach()
+
+# The project owns the scope of every header, also of one that several headers
+# include and that has no declarations.
+add_test(
+  NAME rex_frontend_header_scope_ownership
+  COMMAND testVariableRenaming -w -rose:verbose 0 -rose:unparseHeaderFiles
+    -c ${CMAKE_SOURCE_DIR}/tests/nonsmoke/functional/CompileTests/C_tests/rex_frontend_directives_before_semicolon.c
+)
+set_tests_properties(rex_frontend_header_scope_ownership PROPERTIES
+  LABELS "rex;CFE")

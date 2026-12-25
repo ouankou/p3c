@@ -867,6 +867,8 @@ void Grammar::setUpNodes() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
 
+  // Whether a parameter's written type defines the class or enum it names, as
+  // in the C declaration `int f(struct S { int x; } *p);`.
   InitializedName.setDataPrototype(
       "bool", "needs_definitions", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);

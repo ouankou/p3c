@@ -3715,6 +3715,8 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
           std::move(source_qualification_tokens);
       argument_position->set_source_type_elaboration_required(
           source_elaboration_required);
+      argument_position->set_needs_definitions(
+          writtenTypeDefinesTag(parameter->getTypeSourceInfo()));
       if (!source_qualification_present &&
           !SageInterface::typeCarriesWrittenNonrealQualification(param_type)) {
         fprintf(stderr,

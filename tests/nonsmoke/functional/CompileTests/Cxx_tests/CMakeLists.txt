@@ -52,6 +52,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
   rex_analysis_spelled_pointer_types.cpp
+  rex_frontend_expression_tags.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
@@ -9270,3 +9271,23 @@ foreach(_rex_declarator_tag_mode structure token_structure)
   rex_lock_test_for_input(${_rex_declarator_tag_test}
     rex_frontend_declarator_tag_owner.cpp)
 endforeach()
+
+# The output defines the same classes as the input and computes the same values.
+find_program(BASH_EXECUTABLE bash REQUIRED)
+set(_roundtrip rex_frontend_expression_tags)
+add_test(
+  NAME Cxx_tests_${_roundtrip}_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_roundtrip}; mkdir ${_roundtrip}; cd ${_roundtrip}; \
+     input=${CMAKE_CURRENT_SOURCE_DIR}/${_roundtrip}.cpp; \
+     words() { sed 's,//.*,,' \"\$1\" | grep -Eo '(struct|union|enum)( [a-z_]+)? \\{' | sort; }; \
+     for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+       $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$input -o program; \
+       ./program; \
+       test \"\$(words rose_${_roundtrip}.cpp)\" = \"\$(words \$input)\"; \
+       rm program; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(Cxx_tests_${_roundtrip}_roundtrip PROPERTIES
+  LABELS "Cxx_tests;rex;CFE")

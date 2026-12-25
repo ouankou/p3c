@@ -918,6 +918,8 @@ std::string rawExternalInitializedNameJson(
       rawBoolField("type_elaboration_required_for_type",
                    name->get_type_elaboration_required_for_type()));
   fields.push_back(
+      rawBoolField("needs_definitions", name->get_needs_definitions()));
+  fields.push_back(
       rawBoolField("global_qualification_required_for_type",
                    name->get_global_qualification_required_for_type()));
   fields.push_back(rawBoolField("source_type_qualification_present",
@@ -1994,6 +1996,8 @@ rawNodeProperties(SgNode *node,
         rawBoolField("type_elaboration_required_for_type",
                      name->get_type_elaboration_required_for_type()));
     fields.push_back(
+        rawBoolField("needs_definitions", name->get_needs_definitions()));
+    fields.push_back(
         rawBoolField("global_qualification_required_for_type",
                      name->get_global_qualification_required_for_type()));
     fields.push_back(
@@ -2113,6 +2117,9 @@ rawNodeProperties(SgNode *node,
     fields.push_back(
         rawBoolField("type_elaboration_required_for_return_type",
                      decl->get_type_elaboration_required_for_return_type()));
+    fields.push_back(
+        rawBoolField("needs_definitions_for_return_type",
+                     decl->get_needs_definitions_for_return_type()));
     fields.push_back(rawBoolField(
         "global_qualification_required_for_return_type",
         decl->get_global_qualification_required_for_return_type()));
