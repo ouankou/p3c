@@ -118,6 +118,7 @@ void __kmpc_push_num_threads(ident_t *, int, int);
 int __kmpc_global_thread_num(ident_t *);
 int __kmpc_single(ident_t *, int);
 void __kmpc_end_single(ident_t *, int);
+void *__kmpc_copyprivate_light(ident_t *, int, void *);
 int __kmpc_master(ident_t *, int);
 void __kmpc_end_master(ident_t *, int);
 void __kmpc_barrier(ident_t *, int);

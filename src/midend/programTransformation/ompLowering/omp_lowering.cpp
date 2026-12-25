@@ -11978,6 +11978,95 @@ void transOmpMaster(SgNode *node) {
   }
 }
 
+// The thread that ran the single region leaves the addresses of its copyprivate
+// variables for the others:
+//   void *list[2];
+//   void **source = 0;
+//   if (__kmpc_single(0, tid)) {
+//     ...
+//     __kmpc_end_single(0, tid);
+//     list[0] = (void *)&a;
+//     list[1] = (void *)&b;
+//     source = (void **)list;
+//   }
+//   source = (void **)__kmpc_copyprivate_light(0, tid, source);
+//   if (source != (void **)list) {
+//     a = *((int *)source[0]);
+//     b = *((int *)source[1]);
+//   }
+static void transOmpCopyprivate(SgOmpSingleStatement *target, SgIfStmt *if_stmt,
+                                SgBasicBlock *true_body,
+                                SgVariableDeclaration *global_tid) {
+  const SgInitializedNamePtrList variables =
+      collectClauseVariables(target, V_SgOmpCopyprivateClause);
+  if (variables.empty())
+    return;
+
+  SgScopeStatement *scope = if_stmt->get_scope();
+  SgType *address_type = buildPointerType(buildVoidType());
+  SgType *list_type = buildPointerType(address_type);
+  const std::string name =
+      "copyprivate_" + StringUtility::numberToString(++gensym_counter);
+  SgVariableDeclaration *list = buildVariableDeclaration(
+      name, buildArrayType(address_type, buildIntVal(variables.size())),
+      nullptr, scope);
+  SgVariableDeclaration *source = buildVariableDeclaration(
+      name + "_source", list_type,
+      buildAssignInitializer(buildIntVal(0), list_type), scope);
+  insertStatementBefore(if_stmt, list);
+  insertStatementBefore(if_stmt, source);
+  auto build_item = [&](SgVariableDeclaration *owner, size_t index) {
+    return buildPntrArrRefExp(buildVarRefExp(owner), buildIntVal(index),
+                              address_type);
+  };
+  auto build_list = [&]() {
+    return buildCastExp(buildVarRefExp(list), list_type);
+  };
+
+  SgBasicBlock *copies = buildBasicBlock();
+  SgStatement *publish = buildAssignStatement(
+      buildVarRefExp(source),
+      buildCastExp(
+          buildFunctionCallExp(
+              getKmpcRuntimeFunctionName("__kmpc_copyprivate_light"),
+              address_type,
+              buildExprListExp(buildIntVal(0), buildVarRefExp(global_tid),
+                               buildVarRefExp(source)),
+              scope),
+          list_type));
+  insertStatementAfter(if_stmt, publish);
+  insertStatementAfter(
+      publish, buildIfStmt(buildNotEqualOp(buildVarRefExp(source), build_list(),
+                                           exactLogicalResultType()),
+                           copies, nullptr));
+
+  for (size_t index = 0; index < variables.size(); ++index) {
+    auto *symbol =
+        isSgVariableSymbol(variables[index]->get_symbol_from_symbol_table());
+    SgExpression *value = buildClauseVariableValue(symbol);
+    SgExpression *address = buildExactAddressOfOp(copyExpression(value));
+    auto *pointer_type = isSgPointerType(address->get_type());
+    ROSE_ASSERT(pointer_type != nullptr);
+    SgType *type = pointer_type->get_base_type();
+    SgExpression *original = buildPointerDerefExp(
+        buildCastExp(build_item(source, index), pointer_type), type);
+    appendStatement(buildAssignStatement(build_item(list, index),
+                                         buildCastExp(address, address_type)),
+                    true_body);
+    if (isSgArrayType(stripTypeAliases(type))) {
+      const std::string variable = symbol->get_name().getString();
+      appendStatement(generateArrayAssignmentStatements(variable, value,
+                                                        variable + "_source",
+                                                        original, copies),
+                      copies);
+    } else {
+      appendStatement(buildAssignStatement(value, original), copies);
+    }
+  }
+  appendStatement(buildAssignStatement(buildVarRefExp(source), build_list()),
+                  true_body);
+}
+
 void transOmpSingle(SgNode *node) {
   ROSE_ASSERT(node != NULL);
   SgOmpSingleStatement *target = isSgOmpSingleStatement(node);
@@ -12033,6 +12122,7 @@ void transOmpSingle(SgNode *node) {
                               buildVoidType(), barrier_parameters, scope);
     insertStatementAfter(if_stmt, barrier_call);
   }
+  transOmpCopyprivate(target, if_stmt, true_body, kmpc_global_tid_declaration);
   retireConsumedOmpDirective(target);
 }
 
