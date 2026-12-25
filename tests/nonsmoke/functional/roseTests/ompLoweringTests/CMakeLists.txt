@@ -230,6 +230,20 @@ foreach(_case IN LISTS _omp_associated_loop_death_cases)
     PROPERTIES LABELS "rex;death;OMPLOWERING;OMPLOWERING_CONTRACT")
 endforeach()
 
+add_test(
+  NAME omp_lowering_rex_device_clause
+  WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; output=rose_rex_omp_lowering_device_clause.c; rm -f $output; \"$@\"; for device in first 'first + 1' 'first + 2' 'first + 3' 'first + 4'; do grep -Fq \"__device_id = $device;\" $output; done"
+    dummy
+    $<TARGET_FILE:roseomp>
+    -rose:openmp:lowering
+    -rose:skipfinalCompileStep
+    -rose:verbose 0
+    -c ${_omp_test_dir}/rex_omp_lowering_device_clause.c)
+set_tests_properties(omp_lowering_rex_device_clause
+                     PROPERTIES LABELS "rex;OMPLOWERING")
+
 # Lowering stops at clauses that it does not implement and that change what the
 # program computes.
 set(_omp_unsupported_clause_cases
