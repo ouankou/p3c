@@ -901,6 +901,10 @@ std::string rawExternalInitializedNameJson(
       static_cast<int>(name->get_storageModifier().get_modifier())));
   fields.push_back(rawStringField("gnu_attribute_section_name",
                                   name->get_gnu_attribute_section_name()));
+  fields.push_back("\"gnu_attribute_modifier_vector\": " +
+                   rawBitVectorJson(name->get_gnu_attribute_modifierVector()));
+  fields.push_back(rawIntegerField("gnu_attribute_alignment",
+                                   name->get_gnu_attribute_alignment()));
   fields.push_back(rawIntegerField("name_qualification_length",
                                    name->get_name_qualification_length()));
   fields.push_back(rawBoolField("type_elaboration_required",
@@ -1972,6 +1976,11 @@ rawNodeProperties(SgNode *node,
         static_cast<int>(name->get_storageModifier().get_modifier())));
     fields.push_back(rawStringField("gnu_attribute_section_name",
                                     name->get_gnu_attribute_section_name()));
+    fields.push_back(
+        "\"gnu_attribute_modifier_vector\": " +
+        rawBitVectorJson(name->get_gnu_attribute_modifierVector()));
+    fields.push_back(rawIntegerField("gnu_attribute_alignment",
+                                     name->get_gnu_attribute_alignment()));
     fields.push_back(rawIntegerField("name_qualification_length",
                                      name->get_name_qualification_length()));
     fields.push_back(rawBoolField("type_elaboration_required",

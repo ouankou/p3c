@@ -16990,6 +16990,7 @@ void requireExternalDeclarationProvenance() {
           std::pair{"storage_modifier", "storage_modifier"},
           std::pair{"storage_size_bytes", "storage size is negative"},
           std::pair{"gnu_attribute_section_name", "not a string"},
+          std::pair{"gnu_attribute_modifier_vector", "not a bool array"},
           std::pair{"source_type_qualification_tokens",
                     "source_type_qualification_tokens"}}) {
       JsonValue malformed = serialized;
@@ -17027,6 +17028,7 @@ void requireExternalDeclarationProvenance() {
           std::tuple{"storage_size_bytes", "1"},
           std::tuple{"generated_variable_role", "1"},
           std::tuple{"gnu_attribute_section_name", "\".rex_conflicting\""},
+          std::tuple{"gnu_attribute_alignment", "16"},
           std::tuple{"name_qualification_length", "1"},
           std::tuple{"type_elaboration_required", "true"},
           std::tuple{"global_qualification_required", "true"},
