@@ -23473,6 +23473,18 @@ ClangToSageTranslator::TraverseMemberIdentityOwner(clang::RecordDecl *owner) {
   return TraverseOnDemand(owner);
 }
 
+// The C++ function whose body declares this class or enum.
+static clang::FunctionDecl *functionOfLocalTag(clang::Decl *decl) {
+  if (auto *record = llvm::dyn_cast_or_null<clang::CXXRecordDecl>(decl))
+    return record->isLocalClass();
+  auto *enumeration = llvm::dyn_cast_or_null<clang::EnumDecl>(decl);
+  return enumeration != nullptr &&
+                 enumeration->getASTContext().getLangOpts().CPlusPlus
+             ? llvm::dyn_cast<clang::FunctionDecl>(
+                   enumeration->getDeclContext())
+             : nullptr;
+}
+
 SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
 
   if (decl == nullptr) {
@@ -23482,10 +23494,13 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
   if (auto *tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
     clang::TypedefNameDecl *owner = tag->getTypedefNameForAnonDecl();
     // A typedef in an instantiated class does not adopt its tag, which is a
-    // semantic declaration of that class.
+    // semantic declaration of that class.  One in a function's body adopts it
+    // when the body is translated.
     const bool owner_adopts_tag =
-        !llvm::isa_and_nonnull<clang::TypedefDecl>(owner) ||
-        !tagIsSemanticTemplateInstantiation(tag);
+        (!llvm::isa_and_nonnull<clang::TypedefDecl>(owner) ||
+         !tagIsSemanticTemplateInstantiation(tag)) &&
+        (functionOfLocalTag(tag) == nullptr ||
+         activeFunctionBodyOwnerForDeclaration(tag) != nullptr);
     if (owner != nullptr && owner_adopts_tag && !tag->isFromASTFile() &&
         activeTypedOwnerTagConstructionScope(tag) == nullptr &&
         p_decl_translation_in_progress.count(owner) == 0 &&
@@ -24129,6 +24144,13 @@ static bool sameFunctionDeclarationFamily(const clang::FunctionDecl *lhs,
     return false;
   }
   return lhs == rhs || lhs->getCanonicalDecl() == rhs->getCanonicalDecl();
+}
+
+bool ClangToSageTranslator::awaitsPendingBodyDeclStmt(
+    clang::Decl *decl, SgDeclarationStatement *tag) const {
+  auto pending = p_pending_function_body_scopes.find(functionOfLocalTag(decl));
+  return pending != p_pending_function_body_scopes.end() &&
+         tag->get_parent() == nullptr && tag->get_scope() == pending->second;
 }
 
 SgScopeStatement *ClangToSageTranslator::activeFunctionBodyOwnerForDeclaration(
@@ -27269,25 +27291,18 @@ translate_decl:
         }
       }
       // A type in a function's signature, such as a deduced return type, can
-      // name a local class before the function's body exists.  The class
+      // name a local tag before the function's body exists.  The tag
       // waits, detached in the pending body that the body producer adopts,
       // for the body's DeclStmt to publish it.
-      bool pending_function_body_local_class = false;
-      if (auto *cxx_record = llvm::dyn_cast<clang::CXXRecordDecl>(decl)) {
-        auto pending =
-            p_pending_function_body_scopes.find(cxx_record->isLocalClass());
-        pending_function_body_local_class =
-            isSgClassDeclaration(ds) != nullptr &&
-            pending != p_pending_function_body_scopes.end() &&
-            ds->get_parent() == nullptr && ds->get_scope() == pending->second;
-      }
+      const bool pending_function_body_local_tag =
+          awaitsPendingBodyDeclStmt(decl, ds);
       if (!pending_declarator_owned_class_definition &&
           !pending_declarator_owned_enum_definition &&
           !pending_declarator_owned_nondefining_tag &&
           !pending_lambda_owned_class_definition &&
           !pending_typed_declaration &&
           !pending_direct_declaration_body_owner &&
-          !pending_function_body_local_class) {
+          !pending_function_body_local_tag) {
         require_parent_and_scope(ds, "Traverse:declaration-result");
       }
 
@@ -27351,7 +27366,7 @@ translate_decl:
       } else if (pending_lambda_owned_class_definition) {
         // Recursive signature dependencies retain the record producer's
         // private transaction until canonical auxiliary publication.
-      } else if (pending_function_body_local_class) {
+      } else if (pending_function_body_local_tag) {
         // The pending body is the class's exact owner; the function's
         // declarator scope, its only Sage scope so far, is not.
       } else if (pending_declarator_owned_class_definition ||
@@ -41107,6 +41122,172 @@ ClangToSageTranslator::activeSignatureFrameForBody(
   }
   return nullptr;
 }
+// The DeclStmt of the body publishes a tag that waited, detached, in the
+// pending body.
+void ClangToSageTranslator::publishPendingLocalTag(
+    clang::TagDecl *tag_decl, SgDeclarationStatement *declaration) {
+  const DeclStatementConstruction *statement =
+      activeDeclStatementConstructionFor(tag_decl);
+  if (statement != nullptr && declaration->get_parent() == nullptr &&
+      declaration->get_scope() == statement->lexical_scope) {
+    publish_fresh_decl_in_scope_child_list_preserve_scope(
+        p_decl_attachment_session, declaration, statement->lexical_scope,
+        "publishPendingLocalTag");
+  }
+}
+
+// The body of a function that a declaration needs as its scope before the
+// translation of that body, which then takes it over.
+SgBasicBlock *
+ClangToSageTranslator::pendingFunctionBody(clang::FunctionDecl *function) {
+  auto pending_body_scope = p_pending_function_body_scopes.find(function);
+  if (pending_body_scope == p_pending_function_body_scopes.end()) {
+    SgScopeStatement *function_outer_scope =
+        resolveScopeFromDeclContext(function->getDeclContext());
+    SgBasicBlock *pending_body = SageBuilder::buildBasicBlock_nfi();
+    if (function_outer_scope == nullptr || pending_body == nullptr ||
+        pending_body->get_parent() != nullptr ||
+        !pending_body->get_statements().empty() ||
+        pending_body->get_auxiliary_declarations() != nullptr) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[pending-function-body]: "
+              "function=%p/%s pending body was not constructed as one "
+              "fresh detached scope with an exact outer owner\n",
+              static_cast<void *>(function),
+              function->getQualifiedNameAsString().c_str());
+      ROSE_ABORT();
+    }
+    pending_body->begin_function_body_construction(function_outer_scope);
+    const bool semantic_pending_body = function_body_is_instantiated(function);
+    if (semantic_pending_body) {
+      setSynthesizedFileInfo(pending_body);
+      mark_compiler_generated_frontend_specific(pending_body);
+      validate_semantic_provenance(
+          pending_body, false, "pendingFunctionBody-semantic-function-body");
+    } else {
+      applySourceRange(pending_body, function->getBody()->getSourceRange());
+      require_exact_source_provenance(pending_body,
+                                      "pendingFunctionBody-function-body");
+    }
+    if ((semantic_pending_body &&
+         (p_synthesized_source_nodes.count(pending_body) != 1 ||
+          p_lexical_source_nodes.count(pending_body) != 0)) ||
+        (!semantic_pending_body &&
+         (p_synthesized_source_nodes.count(pending_body) != 0 ||
+          p_lexical_source_nodes.count(pending_body) != 1))) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[pending-function-body]: "
+              "function=%p/%s pending body did not publish exactly one "
+              "source or semantic provenance role\n",
+              static_cast<void *>(function),
+              function->getQualifiedNameAsString().c_str());
+      ROSE_ABORT();
+    }
+    pending_body_scope =
+        p_pending_function_body_scopes.emplace(function, pending_body).first;
+  }
+  SgBasicBlock *body_scope = pending_body_scope->second;
+  if (body_scope == nullptr || body_scope->get_parent() != nullptr ||
+      body_scope->get_function_body_construction_scope() == nullptr ||
+      body_scope->get_scope() !=
+          body_scope->get_function_body_construction_scope()) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[pending-function-body]: "
+            "function=%p/%s pending body transaction is missing, "
+            "malformed, or already consumed\n",
+            static_cast<void *>(function),
+            function->getQualifiedNameAsString().c_str());
+    ROSE_ABORT();
+  }
+  return body_scope;
+}
+
+// The body of `function` as the scope of a tag that it declares.  A type can
+// name the tag before the body is translated, as a deduced return type does:
+// the tag then belongs to a pending body, which the translation of the body
+// takes over.
+SgBasicBlock *
+ClangToSageTranslator::localTagBodyScope(clang::TagDecl *tag_decl,
+                                         clang::FunctionDecl *function) {
+  if (function == nullptr || !function->doesThisDeclarationHaveABody()) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[function-local-tag-owner]: "
+            "tag=%p name=%s has no exact Clang function definition\n",
+            static_cast<void *>(tag_decl),
+            tag_decl->getQualifiedNameAsString().c_str());
+    ROSE_ABORT();
+  }
+  clang::Stmt *clang_function_body = function->getBody();
+  SgScopeStatement *published_function_scope =
+      resolveScopeFromDeclContext(function);
+  SgFunctionDefinition *sage_function_definition =
+      isSgFunctionDefinition(published_function_scope);
+  SgBasicBlock *body_scope = sage_function_definition != nullptr
+                                 ? sage_function_definition->get_body()
+                                 : nullptr;
+  auto published_body = sage_function_definition != nullptr
+                            ? p_function_body_map.find(sage_function_definition)
+                            : p_function_body_map.end();
+  const bool completed_exact_body =
+      clang_function_body != nullptr && sage_function_definition != nullptr &&
+      body_scope != nullptr &&
+      body_scope->get_parent() == sage_function_definition &&
+      published_body != p_function_body_map.end() &&
+      published_body->second == clang_function_body;
+  if (!completed_exact_body) {
+    const bool exact_body_is_queued =
+        p_pending_function_body_completions_set.count(function) == 1;
+    // A deduced return type names the local class while the function's
+    // signature is still under construction; its body is translated next.
+    const bool exact_signature_is_active =
+        activeSignatureFrameForBody(function) != nullptr;
+    clang::CompoundStmt *compound_body =
+        llvm::dyn_cast_or_null<clang::CompoundStmt>(clang_function_body);
+    if ((!exact_body_is_queued && !exact_signature_is_active) ||
+        compound_body == nullptr || sage_function_definition != nullptr ||
+        body_scope != nullptr || published_body != p_function_body_map.end()) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[function-local-tag-owner]: "
+              "tag=%p name=%s function=%p/%s queued=%d signature=%d "
+              "published-scope=%p/%s definition=%p body=%p "
+              "published-clang-body=%p exact-clang-body=%p does not "
+              "identify one completed or queued exact function-body "
+              "producer\n",
+              static_cast<void *>(tag_decl),
+              tag_decl->getQualifiedNameAsString().c_str(),
+              static_cast<void *>(function),
+              function->getQualifiedNameAsString().c_str(),
+              exact_body_is_queued ? 1 : 0, exact_signature_is_active ? 1 : 0,
+              static_cast<void *>(published_function_scope),
+              published_function_scope != nullptr
+                  ? published_function_scope->class_name().c_str()
+                  : "<null>",
+              static_cast<void *>(sage_function_definition),
+              static_cast<void *>(body_scope),
+              published_body != p_function_body_map.end()
+                  ? static_cast<const void *>(published_body->second)
+                  : nullptr,
+              static_cast<void *>(clang_function_body));
+      ROSE_ABORT();
+    }
+
+    body_scope = pendingFunctionBody(function);
+  } else if (published_function_scope != sage_function_definition) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[function-local-tag-owner]: "
+            "tag=%p name=%s function=%p/%s resolved scope=%p is not its "
+            "exact completed definition=%p\n",
+            static_cast<void *>(tag_decl),
+            tag_decl->getQualifiedNameAsString().c_str(),
+            static_cast<void *>(function),
+            function->getQualifiedNameAsString().c_str(),
+            static_cast<void *>(published_function_scope),
+            static_cast<void *>(sage_function_definition));
+    ROSE_ABORT();
+  }
+  return body_scope;
+}
+
 bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                                             SgNode **node) {
   if (record_decl == nullptr) {
@@ -41405,18 +41586,10 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
             p_record_definitions_populated.end() &&
         located_node_has_exact_source(existing_def_decl) &&
         located_node_has_exact_source(existing_def_decl->get_definition());
+    if (existing_def_decl != nullptr &&
+        located_node_has_exact_source(existing_def_decl))
+      publishPendingLocalTag(record_decl, existing_def_decl);
     if (existing_definition_is_complete_source_surface) {
-      // A local class reached from its function's signature waited, detached,
-      // in the function's body; the body's DeclStmt publishes it in order.
-      const DeclStatementConstruction *statement =
-          activeDeclStatementConstructionFor(record_decl);
-      if (statement != nullptr && existing_def_decl->get_parent() == nullptr &&
-          existing_def_decl->get_scope() == statement->lexical_scope) {
-        publish_fresh_decl_in_scope_child_list_preserve_scope(
-            p_decl_attachment_session, existing_def_decl,
-            statement->lexical_scope,
-            "VisitRecordDecl:signature-reached-local-class");
-      }
       p_decl_translation_map[record_decl] = existing_def_decl;
       *node = existing_def_decl;
       return true;
@@ -42181,165 +42354,12 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   }
 
   // An on-demand type dependency can reach a local class outside its exact
-  // function-body traversal.  The ambient Sage scope stack is unrelated in
-  // that case (and is commonly the global scope).  Resolve the local class
-  // through Clang's typed isLocalClass() owner.  A completed body must publish
-  // the exact Sage definition/body pair; a body intentionally queued for
-  // Phase C must publish the exact pending basic-block transaction that the
-  // function-body producer will consume.  Neither path infers ownership from
-  // a name or from ambient traversal state.
-  SgBasicBlock *published_local_function_body_scope = nullptr;
-  if (is_local_class && !is_lambda_record &&
-      active_function_body_scope == nullptr) {
-    if (local_class_function == nullptr ||
-        !local_class_function->doesThisDeclarationHaveABody()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-              "record=%p name=%s has no exact Clang function definition\n",
-              static_cast<void *>(record_decl),
-              record_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    clang::Stmt *clang_function_body = local_class_function->getBody();
-    SgScopeStatement *published_function_scope =
-        resolveScopeFromDeclContext(local_class_function);
-    SgFunctionDefinition *sage_function_definition =
-        isSgFunctionDefinition(published_function_scope);
-    published_local_function_body_scope =
-        sage_function_definition != nullptr
-            ? sage_function_definition->get_body()
-            : nullptr;
-    auto published_body =
-        sage_function_definition != nullptr
-            ? p_function_body_map.find(sage_function_definition)
-            : p_function_body_map.end();
-    const bool completed_exact_body =
-        clang_function_body != nullptr && sage_function_definition != nullptr &&
-        published_local_function_body_scope != nullptr &&
-        published_local_function_body_scope->get_parent() ==
-            sage_function_definition &&
-        published_body != p_function_body_map.end() &&
-        published_body->second == clang_function_body;
-    if (!completed_exact_body) {
-      const bool exact_body_is_queued =
-          p_pending_function_body_completions_set.count(local_class_function) ==
-          1;
-      // A deduced return type names the local class while the function's
-      // signature is still under construction; its body is translated next.
-      const bool exact_signature_is_active =
-          activeSignatureFrameForBody(local_class_function) != nullptr;
-      clang::CompoundStmt *compound_body =
-          llvm::dyn_cast_or_null<clang::CompoundStmt>(clang_function_body);
-      if ((!exact_body_is_queued && !exact_signature_is_active) ||
-          compound_body == nullptr || sage_function_definition != nullptr ||
-          published_local_function_body_scope != nullptr ||
-          published_body != p_function_body_map.end()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-                "record=%p name=%s function=%p/%s queued=%d signature=%d "
-                "published-scope=%p/%s definition=%p body=%p "
-                "published-clang-body=%p exact-clang-body=%p does not "
-                "identify one completed or queued exact function-body "
-                "producer\n",
-                static_cast<void *>(record_decl),
-                record_decl->getQualifiedNameAsString().c_str(),
-                static_cast<void *>(local_class_function),
-                local_class_function->getQualifiedNameAsString().c_str(),
-                exact_body_is_queued ? 1 : 0, exact_signature_is_active ? 1 : 0,
-                static_cast<void *>(published_function_scope),
-                published_function_scope != nullptr
-                    ? published_function_scope->class_name().c_str()
-                    : "<null>",
-                static_cast<void *>(sage_function_definition),
-                static_cast<void *>(published_local_function_body_scope),
-                published_body != p_function_body_map.end()
-                    ? static_cast<const void *>(published_body->second)
-                    : nullptr,
-                static_cast<void *>(clang_function_body));
-        ROSE_ABORT();
-      }
-
-      auto pending_body_scope =
-          p_pending_function_body_scopes.find(local_class_function);
-      if (pending_body_scope == p_pending_function_body_scopes.end()) {
-        SgScopeStatement *function_outer_scope =
-            resolveScopeFromDeclContext(local_class_function->getDeclContext());
-        SgBasicBlock *pending_body = SageBuilder::buildBasicBlock_nfi();
-        if (function_outer_scope == nullptr || pending_body == nullptr ||
-            pending_body->get_parent() != nullptr ||
-            !pending_body->get_statements().empty() ||
-            pending_body->get_auxiliary_declarations() != nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-                  "function=%p/%s pending body was not constructed as one "
-                  "fresh detached scope with an exact outer owner\n",
-                  static_cast<void *>(local_class_function),
-                  local_class_function->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        pending_body->begin_function_body_construction(function_outer_scope);
-        const bool semantic_pending_body =
-            function_body_is_instantiated(local_class_function);
-        if (semantic_pending_body) {
-          setSynthesizedFileInfo(pending_body);
-          mark_compiler_generated_frontend_specific(pending_body);
-          validate_semantic_provenance(
-              pending_body, false,
-              "VisitRecordDecl:queued-local-record-semantic-function-body");
-        } else {
-          applySourceRange(pending_body, compound_body->getSourceRange());
-          require_exact_source_provenance(
-              pending_body,
-              "VisitRecordDecl:queued-local-record-function-body");
-        }
-        if ((semantic_pending_body &&
-             (p_synthesized_source_nodes.count(pending_body) != 1 ||
-              p_lexical_source_nodes.count(pending_body) != 0)) ||
-            (!semantic_pending_body &&
-             (p_synthesized_source_nodes.count(pending_body) != 0 ||
-              p_lexical_source_nodes.count(pending_body) != 1))) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-                  "function=%p/%s pending body did not publish exactly one "
-                  "source or semantic provenance role\n",
-                  static_cast<void *>(local_class_function),
-                  local_class_function->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        pending_body_scope = p_pending_function_body_scopes
-                                 .emplace(local_class_function, pending_body)
-                                 .first;
-      }
-      published_local_function_body_scope = pending_body_scope->second;
-      if (published_local_function_body_scope == nullptr ||
-          published_local_function_body_scope->get_parent() != nullptr ||
-          published_local_function_body_scope
-                  ->get_function_body_construction_scope() == nullptr ||
-          published_local_function_body_scope->get_scope() !=
-              published_local_function_body_scope
-                  ->get_function_body_construction_scope()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-                "function=%p/%s pending body transaction is missing, "
-                "malformed, or already consumed\n",
-                static_cast<void *>(local_class_function),
-                local_class_function->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-    } else if (published_function_scope != sage_function_definition) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
-              "record=%p name=%s function=%p/%s resolved scope=%p is not its "
-              "exact completed definition=%p\n",
-              static_cast<void *>(record_decl),
-              record_decl->getQualifiedNameAsString().c_str(),
-              static_cast<void *>(local_class_function),
-              local_class_function->getQualifiedNameAsString().c_str(),
-              static_cast<void *>(published_function_scope),
-              static_cast<void *>(sage_function_definition));
-      ROSE_ABORT();
-    }
-  }
+  // function-body traversal.  The ambient Sage scope stack is unrelated then.
+  SgBasicBlock *published_local_function_body_scope =
+      is_local_class && !is_lambda_record &&
+              active_function_body_scope == nullptr
+          ? localTagBodyScope(record_decl, local_class_function)
+          : nullptr;
 
   // Scope resolution can complete a re-entrant closure construction. Reuse
   // only the declaration belonging to this exact function-body context.
@@ -42728,84 +42748,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
               pending_body_owner->getQualifiedNameAsString().c_str());
           ROSE_ABORT();
         }
-        auto pending = p_pending_function_body_scopes.find(pending_body_owner);
-        if (pending == p_pending_function_body_scopes.end()) {
-          SgBasicBlock *pending_body = SageBuilder::buildBasicBlock_nfi();
-          SgScopeStatement *function_outer_scope =
-              resolveScopeFromDeclContext(const_cast<clang::DeclContext *>(
-                  pending_body_owner->getDeclContext()));
-          if (pending_body == nullptr || function_outer_scope == nullptr ||
-              pending_body->get_parent() != nullptr ||
-              !pending_body->get_statements().empty() ||
-              pending_body->get_auxiliary_declarations() != nullptr) {
-            std::cerr
-                << "REX_FRONTEND_INVARIANT[lambda-closure-preconstruction]: "
-                   "pending function body was not constructed as one fresh "
-                   "detached scope"
-                << std::endl;
-            ROSE_ABORT();
-          }
-          pending_body->begin_function_body_construction(function_outer_scope);
-          const bool semantic_pending_body =
-              function_body_is_instantiated(pending_body_owner);
-          if (semantic_pending_body) {
-            setSynthesizedFileInfo(pending_body);
-            mark_compiler_generated_frontend_specific(pending_body);
-          } else {
-            applySourceRange(pending_body, compound_body->getSourceRange());
-          }
-          for (Sg_File_Info *file_info : {pending_body->get_file_info(),
-                                          pending_body->get_startOfConstruct(),
-                                          pending_body->get_endOfConstruct()}) {
-            if (file_info == nullptr ||
-                file_info->get_parent() != pending_body ||
-                file_info->isTransformation() ||
-                !file_info->isOutputInCodeGeneration() ||
-                (semantic_pending_body
-                     ? (!file_info->isCompilerGenerated() ||
-                        !file_info->isFrontendSpecific() ||
-                        file_info->isSourcePositionUnavailableInFrontend() ||
-                        file_info->get_file_id() !=
-                            Sg_File_Info::COMPILER_GENERATED_FILE_ID ||
-                        file_info->get_physical_file_id() !=
-                            Sg_File_Info::COMPILER_GENERATED_FILE_ID)
-                     : (file_info->isCompilerGenerated() ||
-                        file_info->isFrontendSpecific() ||
-                        file_info->get_physical_file_id() < 0))) {
-              std::cerr << "REX_FRONTEND_INVARIANT[lambda-closure-"
-                           "preconstruction]: pending function body lacks its "
-                           "exact source/semantic provenance"
-                        << std::endl;
-              ROSE_ABORT();
-            }
-          }
-          if ((semantic_pending_body &&
-               (p_synthesized_source_nodes.count(pending_body) != 1 ||
-                p_lexical_source_nodes.count(pending_body) != 0)) ||
-              (!semantic_pending_body &&
-               (p_synthesized_source_nodes.count(pending_body) != 0 ||
-                p_lexical_source_nodes.count(pending_body) != 1))) {
-            std::cerr << "REX_FRONTEND_INVARIANT[lambda-closure-"
-                         "preconstruction]: pending function body did not "
-                         "publish exactly one provenance role"
-                      << std::endl;
-            ROSE_ABORT();
-          }
-          pending = p_pending_function_body_scopes
-                        .emplace(pending_body_owner, pending_body)
-                        .first;
-        }
-        if (pending->second == nullptr ||
-            pending->second->get_parent() != nullptr ||
-            pending->second->get_function_body_construction_scope() ==
-                nullptr) {
-          std::cerr
-              << "REX_FRONTEND_INVARIANT[lambda-closure-preconstruction]: "
-                 "pending function body transaction was already consumed"
-              << std::endl;
-          ROSE_ABORT();
-        }
-        return pending->second;
+        return pendingFunctionBody(
+            const_cast<clang::FunctionDecl *>(pending_body_owner));
       }
       if (translated_context_function == nullptr) {
         translate_decl_context_on_demand(context_function);
@@ -48459,9 +48403,18 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
 
   SgName name(enumDeclName);
 
-  SgScopeStatement *enum_scope = typed_owner_tag_scope != nullptr
-                                     ? typed_owner_tag_scope
-                                     : SageBuilder::topScopeStack();
+  // A type can name the enum before its function's body is translated.
+  clang::FunctionDecl *local_function = functionOfLocalTag(enum_decl);
+  SgBasicBlock *pending_body_scope =
+      local_function != nullptr && mapped_existing_decl == nullptr &&
+              typed_owner_tag_scope == nullptr &&
+              activeFunctionBodyOwnerForDeclaration(enum_decl) == nullptr
+          ? localTagBodyScope(enum_decl, local_function)
+          : nullptr;
+  SgScopeStatement *enum_scope =
+      typed_owner_tag_scope != nullptr ? typed_owner_tag_scope
+      : pending_body_scope != nullptr  ? pending_body_scope
+                                       : SageBuilder::topScopeStack();
   const bool current_scope_is_local_statement =
       scope_supports_statement_list(enum_scope) &&
       isSgFunctionDefinition(enum_scope) == nullptr;
@@ -48720,6 +48673,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
               result_decl, "VisitEnumDecl:transferred-source-declarator-tag");
         }
       }
+      publishPendingLocalTag(enum_decl, result_decl);
       cache_enum_translation(result_decl);
       *node = result_decl;
       validate_semantic_only_enum_chain(result_decl,
@@ -48833,6 +48787,11 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
       isSgBasicBlock(symbol_scope) != nullptr &&
       statement_construction->lexical_scope == symbol_scope &&
       lexical_scope == symbol_scope;
+  // The enum stays detached in the pending body until the DeclStmt of the body
+  // publishes it in source order.
+  const bool awaits_pending_body_decl_stmt =
+      pending_body_scope != nullptr && !semantic_only_enum &&
+      !is_embedded_enum && lexical_scope == pending_body_scope;
   const SageBuilder::declaration_ownership enum_ownership =
       semantic_tag_owner && is_definition
           ? SageBuilder::declaration_ownership::
@@ -48848,7 +48807,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
                 source_declarator_scope)
       : is_embedded_enum && is_definition
           ? SageBuilder::declaration_ownership::embeddedDeclaratorChild()
-      : is_embedded_enum
+      : is_embedded_enum || awaits_pending_body_decl_stmt
           ? SageBuilder::declaration_ownership::
                 sourceLexicalPendingExactSource()
           : SageBuilder::declaration_ownership::sourceLexicalIn(lexical_scope);
@@ -49108,6 +49067,8 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
               enum_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
+  } else if (awaits_pending_body_decl_stmt) {
+    ROSE_ASSERT(sg_enum_decl->get_parent() == nullptr);
   } else if (is_embedded_enum) {
     // A tag in a for-init declaration is translated while the
     // SgForStatement intentionally has no test, increment, or body yet.
@@ -83037,9 +82998,10 @@ bool ClangToSageTranslator::VisitEnumConstantDecl(
   SgScopeStatement *enum_construction_scope =
       activeTypedOwnerTagConstructionScope(enum_context);
   const bool exact_detached_enum_construction =
-      enum_construction_scope != nullptr &&
-      owner_enum_decl->get_scope() == enum_construction_scope &&
-      owner_enum_decl->get_parent() == nullptr &&
+      ((enum_construction_scope != nullptr &&
+        owner_enum_decl->get_scope() == enum_construction_scope &&
+        owner_enum_decl->get_parent() == nullptr) ||
+       awaitsPendingBodyDeclStmt(enum_context, owner_enum_decl)) &&
       owner_enum_decl->get_definingDeclaration() == owner_enum_decl;
   const bool source_enum_constant_owner =
       !semantic_instantiated_enum &&

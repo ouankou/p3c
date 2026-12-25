@@ -4470,6 +4470,14 @@ protected:
   expressionTypeOperandTagScope(const clang::TagDecl *tag_decl) const;
   SgDeclarationStatement *
   activeTypedOwnerTagDefinition(const clang::TagDecl *tag_decl) const;
+  SgBasicBlock *pendingFunctionBody(clang::FunctionDecl *function);
+  SgBasicBlock *localTagBodyScope(clang::TagDecl *tag_decl,
+                                  clang::FunctionDecl *function);
+  void publishPendingLocalTag(clang::TagDecl *tag_decl,
+                              SgDeclarationStatement *declaration);
+  // Whether the tag is detached in the pending body of its function.
+  bool awaitsPendingBodyDeclStmt(clang::Decl *decl,
+                                 SgDeclarationStatement *tag) const;
   void
   publishTypedOwnerTagDefinition(clang::TagDecl *tag_decl,
                                  SgDeclarationStatement *defining_declaration);
