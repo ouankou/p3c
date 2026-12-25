@@ -1,5 +1,6 @@
 set(CXX_TESTCODES
   rex_frontend_declarator_tag_owner.cpp
+  rex_frontend_variable_template_braced_initializer.cpp
   rex_frontend_semantic_field_declarator_tag.cpp
   rex_frontend_body_head_preprocessing.cpp
   rex_frontend_template_operator_selected_symbol.cpp
