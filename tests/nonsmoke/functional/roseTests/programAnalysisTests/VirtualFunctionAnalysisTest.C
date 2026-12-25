@@ -41,9 +41,9 @@ void checkAliasUpdates() {
   aliases.addMustAliasRelation({p.get(), 0}, {a.get(), -1});
   aliases.addMayAliasRelation({p.get(), 0}, {b.get(), -1});
   aliases.addMustAliasRelation({p.get(), 0}, {c.get(), -1});
-  std::vector<SgGraphNode *> targets;
+  std::vector<SgNode *> targets;
   aliases.computeAliases(p.get(), 1, targets);
-  ROSE_ASSERT(targets.size() == 1 && targets.front()->get_SgNode() == c.get());
+  ROSE_ASSERT(targets.size() == 1 && targets.front() == c.get());
 
   aliases.addMustAliasRelation({p.get(), 0}, {a.get(), -1});
   aliases.addMustAliasRelation({q.get(), 0}, {b.get(), -1});
@@ -54,9 +54,7 @@ void checkAliasUpdates() {
        {std::make_pair(p.get(), a.get()), std::make_pair(q.get(), b.get())}) {
     targets.clear();
     aliases.computeAliases(binding.first, 1, targets);
-    std::set<SgNode *> identities;
-    for (auto *target : targets)
-      identities.insert(target->get_SgNode());
+    const std::set<SgNode *> identities(targets.begin(), targets.end());
     ROSE_ASSERT(identities == (std::set<SgNode *>{binding.second, c.get()}));
   }
   std::unique_ptr<SgNullptrValExp> nullValue(
@@ -70,9 +68,24 @@ void checkAliasUpdates() {
 }
 
 class CallSiteAliasAnalysis : public IntraProcAliasAnalysis {
+  size_t visits = 0;
+
+  static bool hasLoop(SgFunctionDefinition *definition) {
+    for (VariantT kind : {V_SgForStatement, V_SgRangeBasedForStatement,
+                          V_SgWhileStmt, V_SgDoWhileStmt, V_SgGotoStatement})
+      if (!NodeQuery::querySubTree(definition, kind).empty())
+        return true;
+    return false;
+  }
+
 public:
   using IntraProcAliasAnalysis::addVirtualFunction;
   using IntraProcAliasAnalysis::IntraProcAliasAnalysis;
+
+  void applyCFGTransferFunction(SgGraphNode *node) override {
+    ++visits;
+    IntraProcAliasAnalysis::applyCFGTransferFunction(node);
+  }
 
   void checkExitSummary() {
     CompReprPtr boundary(new CompactRepresentation);
@@ -83,8 +96,11 @@ public:
     ROSE_ASSERT((functionExit != nullptr) == (full.getExit() != nullptr));
     if (functionExit != nullptr)
       ROSE_ASSERT(cfg->toCFGNode(functionExit) == definition->cfgForEnd());
+    // The solver orders the nodes itself: however they are listed, it reaches
+    // the same summary, and without loops it visits each node once.
     std::reverse(cfgNodes.begin(), cfgNodes.end());
     runCheck();
+    ROSE_ASSERT(hasLoop(definition) || visits == cfgNodes.size());
     CompReprPtr expected =
         functionExit != nullptr ? getCFGOutData(functionExit) : CompReprPtr();
     ROSE_ASSERT(getFunctionExit() == expected);
@@ -106,11 +122,11 @@ public:
       ROSE_ASSERT(definition != nullptr && definition->get_args().size() == 1);
       auto entry = analysis->getFunctionEntry();
       ASSERT_not_null(entry.get());
-      std::vector<SgGraphNode *> values;
+      std::vector<SgNode *> values;
       entry.get()->computeValues(definition->get_args().front(), 1, values);
       ROSE_ASSERT(!values.empty());
       for (auto *value : values) {
-        auto *expression = isSgExpression(value->get_SgNode());
+        auto *expression = isSgExpression(value);
         ROSE_ASSERT(expression != nullptr && !isSgNewExp(expression));
         ROSE_ASSERT(isSgIntegralType(
             expression->get_type()->stripTypedefsAndModifiers()));

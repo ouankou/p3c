@@ -91,83 +91,27 @@ struct AliasCfgFilter {
     return value == AliasRelationNode{expression, 0};
   }
 };
-// Base class for CompactRepresentation
-class CompReprBase {
-
+/// The alias state at a program point: what each identity may hold the address
+/// of.  An identity is a variable, or an expression standing for its own value.
+/// Every CFG node keeps a state, so a state is plain data that is cheap to
+/// copy and compare.
+class CompactRepresentation {
 public:
+  //! Every identity the state knows, with the identities it points to, which
+  //! are themselves known.
+  using AliasMap = std::unordered_map<SgNode *, std::set<SgNode *>>;
+
   AliasWriteEffects writes;
 
-  CompReprBase() {}
-  virtual void computeAliases(SgNode *var, int derefLevel,
-                              std::vector<SgGraphNode *> &) = 0;
-  virtual void computeValues(SgNode *var, int derefLevel,
-                             std::vector<SgGraphNode *> &) = 0;
+  const AliasMap &getAliases() const { return aliases; }
 
-  //! Given a GraphNode and Dereference level compute the Aliases
-  virtual void computeAliases(SgGraphNode *node, int derefLevel,
-                              std::vector<SgGraphNode *> &) = 0;
-
-  //! Add a must alias relation
-  virtual void addMustAliasRelation(const AliasRelationNode &left,
-                                    const AliasRelationNode &right) = 0;
-
-  //! Add a may alias relation eg. conditionals
-  virtual void addMayAliasRelation(const AliasRelationNode &left,
-                                   const AliasRelationNode &right) = 0;
-
-  //! Get the Graph
-  virtual SgIncidenceDirectedGraph *getGraph() const = 0;
-
-  //! Merge two CompRepr
-  virtual void merge(const CompReprBase &) = 0;
-
-protected:
-  SgIncidenceDirectedGraph *graph = nullptr;
-  /**
-   * Protected Destructor to make sure the client code can't delete it
-   */
-  virtual ~CompReprBase() { AliasAnalysisDetail::deleteOwnedGraph(graph); }
-};
-
-// The actual Compact Representation. It's implemented
-// as a graph(SgIncidenceDirectedGraph).
-class CompactRepresentation : public CompReprBase {
-
-  //! A Map to hold the SgNode to SgGraphNode mapping
-  std::unordered_map<SgNode *, SgGraphNode *> all_nodes;
-
-  //! Get Graph Node from SgNode
-  SgGraphNode *getGraphNode(SgNode *node);
-
-  //! Merge a graph with this compact representation
-  void merge(SgIncidenceDirectedGraph *thatGraph);
-
-  //! Initialize CompactRepresentation
-  void init();
-
-  //! add a Graph Edge
-  void addEdge(SgGraphNode *g_from, SgGraphNode *g_to);
-
-public:
-  CompactRepresentation() { init(); }
-
-  //! Get the Graph
-  SgIncidenceDirectedGraph *getGraph() const { return graph; }
-
-  //! Copy constructor for CompactRepresentation
-  CompactRepresentation(const CompactRepresentation &copy);
-
-  //! Assignment operator overload for Compactrepresentation
-  CompactRepresentation &operator=(const CompactRepresentation &p);
-
+  //! What var may hold after derefLevel dereferences, without null pointers
   void computeAliases(SgNode *var, int derefLevel,
-                      std::vector<SgGraphNode *> &nodes);
-  void computeValues(SgNode *var, int derefLevel,
-                     std::vector<SgGraphNode *> &nodes);
+                      std::vector<SgNode *> &nodes) const;
 
-  //! Given a graph node and Dereference level return list of aliases
-  void computeAliases(SgGraphNode *node, int derefLevel,
-                      std::vector<SgGraphNode *> &);
+  //! What var may hold after derefLevel dereferences
+  void computeValues(SgNode *var, int derefLevel,
+                     std::vector<SgNode *> &nodes) const;
 
   //! Add a Must Relation to CompactRepresntation
   void addMustAliasRelation(const AliasRelationNode &left,
@@ -177,67 +121,63 @@ public:
   void addMayAliasRelation(const AliasRelationNode &left,
                            const AliasRelationNode &right);
 
+  //! Forget what storage points to; for a variable, that is a write.
+  void clearAliases(SgNode *storage);
+
   //! Merge two CompactRepresentations
-  void merge(const CompReprBase &that);
+  void merge(const CompactRepresentation &that);
 
-  //! Merge the part of that's graph reachable from the identities isRoot
-  //! accepts: those nodes and everything they point to, transitively.
+  //! Merge the part of that's aliases reachable from the identities isRoot
+  //! accepts: those identities and everything they point to, transitively.
   template <class Predicate>
-  void mergeReachable(const CompReprBase &that, Predicate isRoot);
+  void mergeReachable(const CompactRepresentation &that, Predicate isRoot);
 
-  //! Compare alias identities, edges and write effects.
+  //! Compare alias identities, targets and write effects.
   bool operator==(const CompactRepresentation &that) const;
+
+private:
+  AliasMap aliases;
+
+  //! The targets of an identity, which becomes known if it is not yet
+  std::set<SgNode *> &targetsOf(SgNode *identity);
 };
 
 template <class Predicate>
-void CompactRepresentation::mergeReachable(const CompReprBase &that,
+void CompactRepresentation::mergeReachable(const CompactRepresentation &that,
                                            Predicate isRoot) {
-  SgIncidenceDirectedGraph *thatGraph = that.getGraph();
-  std::vector<SgGraphNode *> pending;
-  std::set<SgGraphNode *> reached;
-  for (SgGraphNode *node : thatGraph->computeNodeSet())
-    if (isRoot(node->get_SgNode())) {
-      reached.insert(node);
-      pending.push_back(node);
+  std::vector<SgNode *> pending;
+  std::set<SgNode *> reached;
+  for (const auto &entry : that.aliases)
+    if (isRoot(entry.first)) {
+      reached.insert(entry.first);
+      pending.push_back(entry.first);
     }
   while (!pending.empty()) {
-    SgGraphNode *node = pending.back();
+    SgNode *identity = pending.back();
     pending.pop_back();
-    SgGraphNode *from = getGraphNode(node->get_SgNode());
-    for (SgDirectedGraphEdge *edge : thatGraph->computeEdgeSetOut(node)) {
-      addEdge(from, getGraphNode(edge->get_to()->get_SgNode()));
-      if (reached.insert(edge->get_to()).second)
-        pending.push_back(edge->get_to());
-    }
+    const std::set<SgNode *> &targets = that.aliases.at(identity);
+    targetsOf(identity).insert(targets.begin(), targets.end());
+    for (SgNode *target : targets)
+      if (reached.insert(target).second)
+        pending.push_back(target);
   }
 }
 
-//! Null means unreachable/pending; an allocated empty graph is reachable
-//! with no alias facts.
+//! Null means unreachable/pending; an allocated empty state is reachable
+//! with no alias facts.  CFG nodes share a state that several of them have.
 class CompReprPtr {
-  //! The shared pointer holding th CompactRepresentation
-  std::shared_ptr<CompReprBase> ptr;
+  std::shared_ptr<CompactRepresentation> ptr;
 
 public:
-  //! Constructor
-  CompReprPtr() { ptr = std::shared_ptr<CompReprBase>(); }
+  CompReprPtr() = default;
 
-  //! Constructor
-  CompReprPtr(CompactRepresentation *repr) {
-    ptr = std::shared_ptr<CompReprBase>(repr);
-  }
+  explicit CompReprPtr(CompactRepresentation *repr) : ptr(repr) {}
 
-  //! get the actual pointer to compact representation
-  CompReprBase *get() const { return ptr.get(); }
+  CompactRepresentation *get() const { return ptr.get(); }
 
-  // Equality operator overload. Compares two CompactRepresentations
+  //! Compares the two states, not the pointers.
   bool operator==(const CompReprPtr &that) const;
-
-  // Not Equality operator overload. Compares two CompactRepresentations
   bool operator!=(const CompReprPtr &that) const { return !(*this == that); }
-
-  // += operator overload
-  void operator+=(const CompReprPtr &that) const;
 };
 
 //! Helper class to hold Alias Information
@@ -333,7 +273,7 @@ protected:
   //! The Call Graph Builder for interation computatoin
   CallGraphBuilder *cgBuilder;
 
-  //! List of all the CFGNodes in topological order
+  //! List of all the CFGNodes the entry reaches, the entry first
   std::vector<SgGraphNode *> cfgNodes;
 
   //! Exit CompactRepresentation of the function

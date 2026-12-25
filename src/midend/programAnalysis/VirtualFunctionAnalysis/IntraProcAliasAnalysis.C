@@ -3,8 +3,9 @@
 #include "abiStuff.h"
 #include "sage3basic.h"
 
+#include <algorithm>
 #include <iterator>
-#include <queue>
+#include <unordered_set>
 
 using std::set;
 using std::vector;
@@ -29,22 +30,6 @@ std::set<SgNode *> intersectWrites(const std::set<SgNode *> &left,
   std::set_intersection(left.begin(), left.end(), right.begin(), right.end(),
                         std::inserter(result, result.end()), left.key_comp());
   return result;
-}
-
-void clearAliases(CompReprBase &state, SgNode *storage) {
-  ASSERT_not_null(storage);
-  std::vector<SgGraphNode *> targets;
-  state.computeValues(storage, 0, targets);
-  for (SgGraphNode *target : targets)
-    for (SgDirectedGraphEdge *edge :
-         state.getGraph()->computeEdgeSetOut(target)) {
-      const bool removed = state.getGraph()->removeDirectedEdge(edge);
-      ROSE_ASSERT(removed);
-    }
-  if (isSgInitializedName(storage)) {
-    state.writes.may.insert(storage);
-    state.writes.must.insert(storage);
-  }
 }
 
 SgNode *pointerDereferenceOperand(SgNode *node, int &depth) {
@@ -158,7 +143,7 @@ bool isStorageProjection(const SgCastExp *cast) {
   }
 }
 
-void applyCast(SgCastExp *cast, CompReprBase &state,
+void applyCast(SgCastExp *cast, CompactRepresentation &state,
                const ClassHierarchyWrapper &hierarchy) {
   cast->validate_semantic_conversion();
   if (isStorageProjection(cast))
@@ -179,10 +164,7 @@ void applyCast(SgCastExp *cast, CompReprBase &state,
   if (operand.derefLevel == -1) {
     origins.push_back(operand.var);
   } else {
-    std::vector<SgGraphNode *> values;
-    state.computeValues(operand.var, operand.derefLevel + 1, values);
-    for (auto *value : values)
-      origins.push_back(value->get_SgNode());
+    state.computeValues(operand.var, operand.derefLevel + 1, origins);
   }
   if (origins.empty()) {
     // A missing value in reachable flow is unknown. Null has an explicit
@@ -194,7 +176,7 @@ void applyCast(SgCastExp *cast, CompReprBase &state,
     state.addMustAliasRelation({cast, 0}, operand);
     return;
   }
-  clearAliases(state, cast);
+  state.clearAliases(cast);
   for (auto *origin : origins) {
     bool concrete = isSgNewExp(origin) ||
                     (isSgInitializedName(origin) &&
@@ -257,206 +239,119 @@ void bindArguments(
 
 } // namespace
 
-void CompactRepresentation::computeAliases(SgGraphNode *node, int derefLevel,
-                                           vector<SgGraphNode *> &sol) {
-  ASSERT_require(derefLevel >= 0);
+std::set<SgNode *> &CompactRepresentation::targetsOf(SgNode *identity) {
+  ASSERT_require(isSgInitializedName(identity) != nullptr ||
+                 isSgExpression(identity) != nullptr);
+  return aliases[identity];
+}
 
-  if (node == NULL)
-    return;
-
-  if (derefLevel == 0) {
-    sol.push_back(node);
-  } else {
-
-    std::set<SgDirectedGraphEdge *> edges = graph->computeEdgeSetOut(node);
-    for (SgDirectedGraphEdge *ed : edges) {
-      computeAliases(ed->get_to(), derefLevel - 1, sol);
-    }
+void CompactRepresentation::clearAliases(SgNode *storage) {
+  ASSERT_not_null(storage);
+  const auto found = aliases.find(storage);
+  if (found != aliases.end())
+    found->second.clear();
+  if (isSgInitializedName(storage)) {
+    writes.may.insert(storage);
+    writes.must.insert(storage);
   }
 }
 
-SgGraphNode *CompactRepresentation::getGraphNode(SgNode *node) {
-  ASSERT_require(isSgInitializedName(node) != nullptr ||
-                 isSgExpression(node) != nullptr);
-
-  SgGraphNode *g_node;
-
-  if (all_nodes.count(node) == 0) {
-    g_node = new SgGraphNode;
-    g_node->set_SgNode(node);
-    graph->addNode(g_node);
-    all_nodes[node] = g_node;
-  } else
-    g_node = all_nodes.at(node);
-  return g_node;
-}
-
-void CompactRepresentation::merge(SgIncidenceDirectedGraph *thatGraph) {
-  set<SgGraphNode *> nodes = thatGraph->computeNodeSet();
-
-  for (SgGraphNode *node : nodes) {
-    std::set<SgDirectedGraphEdge *> edges = thatGraph->computeEdgeSetOut(node);
-    SgGraphNode *g_from = getGraphNode(node->get_SgNode());
-    for (SgDirectedGraphEdge *ed : edges) {
-      addEdge(g_from, getGraphNode(ed->get_to()->get_SgNode()));
-    }
-  }
-}
-
-void CompactRepresentation::merge(const CompReprBase &that) {
-  merge(that.getGraph());
+void CompactRepresentation::merge(const CompactRepresentation &that) {
+  for (const auto &[identity, targets] : that.aliases)
+    aliases[identity].insert(targets.begin(), targets.end());
   writes.may.insert(that.writes.may.begin(), that.writes.may.end());
   writes.must.insert(that.writes.must.begin(), that.writes.must.end());
 }
 
-void CompactRepresentation::addEdge(SgGraphNode *g_from, SgGraphNode *g_to) {
-
-  if (graph->checkIfDirectedGraphEdgeExists(g_from, g_to) == false) {
-    graph->addDirectedEdge(new SgDirectedGraphEdge(g_from, g_to));
-  }
-}
-
-void CompactRepresentation::init() {
-  graph = new SgIncidenceDirectedGraph;
-  this->all_nodes.clear();
-  writes = {};
-}
-
-CompactRepresentation::CompactRepresentation(
-    const CompactRepresentation &copy) {
-  init();
-  this->merge(copy);
-}
-
-CompactRepresentation &
-CompactRepresentation::operator=(const CompactRepresentation &p) {
-  if (this != &p) {
-    AliasAnalysisDetail::deleteOwnedGraph(graph);
-    graph = NULL;
-    init();
-    this->merge(p);
-  }
-  return *this;
-}
 void CompactRepresentation::computeAliases(SgNode *var, int derefLevel,
-                                           vector<SgGraphNode *> &nodes) {
-  std::vector<SgGraphNode *> values;
+                                           vector<SgNode *> &nodes) const {
+  std::vector<SgNode *> values;
   computeValues(var, derefLevel, values);
-  for (auto *value : values)
-    if (!isNullPointerValue(value->get_SgNode()))
+  for (SgNode *value : values)
+    if (!isNullPointerValue(value))
       nodes.push_back(value);
 }
 
 void CompactRepresentation::computeValues(SgNode *var, int derefLevel,
-                                          vector<SgGraphNode *> &nodes) {
+                                          vector<SgNode *> &nodes) const {
   ASSERT_require(var == nullptr || isSgInitializedName(var) != nullptr ||
                  isSgExpression(var) != nullptr);
   ASSERT_require(derefLevel >= 0);
-  const auto found = all_nodes.find(var);
-  if (found != all_nodes.end())
-    computeAliases(found->second, derefLevel, nodes);
+  if (aliases.count(var) == 0)
+    return;
+  std::set<SgNode *> values{var};
+  for (; derefLevel > 0; --derefLevel) {
+    std::set<SgNode *> targets;
+    for (SgNode *value : values) {
+      const std::set<SgNode *> &held = aliases.at(value);
+      targets.insert(held.begin(), held.end());
+    }
+    values = std::move(targets);
+  }
+  nodes.insert(nodes.end(), values.begin(), values.end());
 }
 
 void CompactRepresentation::addMustAliasRelation(
     const AliasRelationNode &left, const AliasRelationNode &right) {
-
-  std::vector<SgGraphNode *> leftNodes;
-  std::vector<SgGraphNode *> rightNodes;
-
   if (left.var == NULL)
     return; // function call as parameter not resolved yet
 
   if (left == right)
     return;
 
-  SgGraphNode *g_from = getGraphNode(left.var);
-  computeAliases(getGraphNode(right.var), right.derefLevel + 1, rightNodes);
-  computeAliases(g_from, left.derefLevel, leftNodes);
+  targetsOf(left.var);
+  targetsOf(right.var);
+  std::vector<SgNode *> leftNodes;
+  std::vector<SgNode *> rightNodes;
+  computeValues(right.var, right.derefLevel + 1, rightNodes);
+  computeValues(left.var, left.derefLevel, leftNodes);
 
-  const std::set<SgGraphNode *> leftTargets(leftNodes.begin(), leftNodes.end());
-  for (SgGraphNode *target : leftTargets)
-    if (isSgInitializedName(target->get_SgNode()) ||
-        isSgNewExp(target->get_SgNode()))
-      writes.may.insert(target->get_SgNode());
-  auto *storage =
-      leftTargets.size() == 1
-          ? isSgInitializedName((*leftTargets.begin())->get_SgNode())
-          : nullptr;
+  for (SgNode *target : leftNodes)
+    if (isSgInitializedName(target) || isSgNewExp(target))
+      writes.may.insert(target);
   // Allocation sites and instance fields summarize multiple objects.
-  if (leftTargets.size() == 1 &&
-      isSgCastExp((*leftTargets.begin())->get_SgNode())) {
-    clearAliases(*this, (*leftTargets.begin())->get_SgNode());
-  } else if (storage != nullptr &&
-             (isSgClassDefinition(storage->get_scope()) == nullptr ||
-              storage->get_storageModifier().isStatic())) {
-    clearAliases(*this, storage);
+  if (leftNodes.size() == 1) {
+    auto *storage = isSgInitializedName(leftNodes.front());
+    if (isSgCastExp(leftNodes.front()) ||
+        (storage != nullptr &&
+         (isSgClassDefinition(storage->get_scope()) == nullptr ||
+          storage->get_storageModifier().isStatic())))
+      clearAliases(leftNodes.front());
   }
 
-  for (SgGraphNode *leftNode : leftTargets)
-    for (SgGraphNode *rightNode : rightNodes)
-      addEdge(leftNode, rightNode);
+  for (SgNode *leftNode : leftNodes)
+    targetsOf(leftNode).insert(rightNodes.begin(), rightNodes.end());
 }
 
 void CompactRepresentation::addMayAliasRelation(
     const AliasRelationNode &left, const AliasRelationNode &right) {
-
-  std::vector<SgGraphNode *> leftNodes;
-  std::vector<SgGraphNode *> rightNodes;
   if (left.var == NULL)
     return;
 
   if (left == right)
     return;
 
-  SgGraphNode *g_from = getGraphNode(left.var);
-  SgGraphNode *g_to = getGraphNode(right.var);
+  targetsOf(left.var);
+  targetsOf(right.var);
+  std::vector<SgNode *> leftNodes;
+  std::vector<SgNode *> rightNodes;
+  computeValues(right.var, right.derefLevel + 1, rightNodes);
+  computeValues(left.var, left.derefLevel, leftNodes);
 
-  computeAliases(g_to, right.derefLevel + 1, rightNodes);
-  computeAliases(g_from, left.derefLevel, leftNodes);
-
-  for (SgGraphNode *leftNode : leftNodes)
-    for (SgGraphNode *rightNode : rightNodes)
-      addEdge(leftNode, rightNode);
+  for (SgNode *leftNode : leftNodes)
+    targetsOf(leftNode).insert(rightNodes.begin(), rightNodes.end());
 }
 
 bool CompactRepresentation::operator==(
     const CompactRepresentation &that) const {
-  if (writes.may != that.writes.may || writes.must != that.writes.must ||
-      all_nodes.size() != that.all_nodes.size())
-    return false;
-  for (const auto &[node, graphNode] : all_nodes) {
-    const auto counterpart = that.all_nodes.find(node);
-    if (counterpart == that.all_nodes.end())
-      return false;
-    const auto outgoing = graph->computeEdgeSetOut(graphNode);
-    if (outgoing.size() !=
-        that.graph->computeEdgeSetOut(counterpart->second).size())
-      return false;
-    for (SgDirectedGraphEdge *edge : outgoing) {
-      const auto target = that.all_nodes.find(edge->get_to()->get_SgNode());
-      if (target == that.all_nodes.end() ||
-          !that.graph->checkIfDirectedGraphEdgeExists(counterpart->second,
-                                                      target->second))
-        return false;
-    }
-  }
-  return true;
+  return writes.may == that.writes.may && writes.must == that.writes.must &&
+         aliases == that.aliases;
 }
 
 bool CompReprPtr::operator==(const CompReprPtr &that) const {
-  CompactRepresentation *a = (static_cast<CompactRepresentation *>(ptr.get()));
-  CompactRepresentation *b = (static_cast<CompactRepresentation *>(that.get()));
-  if (a == NULL && b == NULL)
+  if (ptr == that.ptr)
     return true;
-  if (a == NULL || b == NULL)
-    return false;
-  return *a == *b;
-}
-
-void CompReprPtr::operator+=(const CompReprPtr &that) const {
-  if (that.get() != NULL) {
-    this->get()->merge(*(that.get()));
-  }
+  return ptr != nullptr && that.ptr != nullptr && *ptr == *that.ptr;
 }
 
 void AliasInfoGenerator::init(SgGraphNode *n) {
@@ -496,25 +391,13 @@ void IntraProcAliasAnalysis::buildCFG() {
 
   ASSERT_not_null(defn);
   cfg = new StaticCFG::CustomFilteredCFG<AliasCfgFilter>(defn);
-  // run a bfs and list the nodes
-  cfgNodes.clear();
-  std::queue<SgGraphNode *> workQ;
-  vector<SgGraphNode *> visited;
-  workQ.push(cfg->getEntry());
-  visited.push_back(cfg->getEntry());
-  while (!workQ.empty()) {
-    SgGraphNode *node = workQ.front();
-    workQ.pop();
-    cfgNodes.push_back(node);
-
-    std::vector<SgDirectedGraphEdge *> outs = cfg->getOutEdges(node);
-    for (unsigned int i = 0; i < outs.size(); i++)
-      if (find(visited.begin(), visited.end(), outs[i]->get_to()) ==
-          visited.end()) {
-        workQ.push(outs[i]->get_to());
-        visited.push_back(outs[i]->get_to());
-      }
-  }
+  // List the nodes the entry reaches.
+  cfgNodes = {cfg->getEntry()};
+  std::unordered_set<SgGraphNode *> listed{cfg->getEntry()};
+  for (size_t index = 0; index < cfgNodes.size(); ++index)
+    for (SgDirectedGraphEdge *edge : cfg->getOutEdges(cfgNodes[index]))
+      if (listed.insert(edge->get_to()).second)
+        cfgNodes.push_back(edge->get_to());
 }
 
 IntraProcAliasAnalysis::IntraProcAliasAnalysis(
@@ -816,11 +699,10 @@ void IntraProcAliasAnalysis::getAliases(CompReprPtr &ptr,
   if (isNullPointerValue(node.var))
     return;
 
-  std::vector<SgGraphNode *> graph_aliases;
-  ptr.get()->computeAliases(node.var, node.derefLevel, graph_aliases);
+  std::vector<SgNode *> identities;
+  ptr.get()->computeAliases(node.var, node.derefLevel, identities);
 
-  for (unsigned int i = 0; i < graph_aliases.size(); i++) {
-    SgNode *identity = graph_aliases[i]->get_SgNode();
+  for (SgNode *identity : identities) {
     if (auto *variable = isSgInitializedName(identity)) {
       aliases.push_back(variable->get_type());
     } else if (auto *allocation = isSgNewExp(identity)) {
@@ -869,8 +751,7 @@ bool IntraProcAliasAnalysis::mergeCallEntry(
   CompReprPtr previous;
   CompReprPtr entry = getFunctionEntry();
   if (entry.get() != nullptr) {
-    previous = CompReprPtr(new CompactRepresentation);
-    previous += entry;
+    previous = CompReprPtr(new CompactRepresentation(*entry.get()));
   } else {
     entry = CompReprPtr(new CompactRepresentation);
     gen->setEntryData(cfg->getEntry(), entry);
@@ -883,10 +764,9 @@ bool IntraProcAliasAnalysis::mergeCallEntry(
   for (const auto &argument : arguments)
     actuals.insert(argument.second.var);
   std::unordered_map<SgFunctionDeclaration *, bool> owners;
-  static_cast<CompactRepresentation *>(entry.get())
-      ->mergeReachable(*incoming.get(), [&](SgNode *identity) {
-        return actuals.count(identity) != 0 || canName(identity, owners);
-      });
+  entry.get()->mergeReachable(*incoming.get(), [&](SgNode *identity) {
+    return actuals.count(identity) != 0 || canName(identity, owners);
+  });
   entry.get()->writes = {};
   for (const auto &argument : arguments)
     entry.get()->addMayAliasRelation(argument.first, argument.second);
@@ -951,7 +831,7 @@ void IntraProcAliasAnalysis::mergeIntoEntry(CompReprPtr &n) {
     entry = CompReprPtr(new CompactRepresentation);
     gen->setEntryData(cfg->getEntry(), entry);
   }
-  entry += n;
+  entry.get()->merge(*n.get());
   entry.get()->writes = {};
 }
 
@@ -964,17 +844,16 @@ void IntraProcAliasAnalysis::setFunctionExit(CompReprPtr &n) {
 CompReprPtr IntraProcAliasAnalysis::meet_data(const CompReprPtr &d1,
                                               const CompReprPtr &d2) {
 
-  if (d1.get() == nullptr && d2.get() == nullptr)
-    return CompReprPtr();
-  CompReprPtr result = CompReprPtr(new CompactRepresentation);
-  result += d1;
-  result += d2;
-  if (d1.get() != nullptr && d2.get() != nullptr)
-    result.get()->writes.must =
-        intersectWrites(d1.get()->writes.must, d2.get()->writes.must);
-
+  if (d1.get() == nullptr)
+    return d2;
+  if (d2.get() == nullptr)
+    return d1;
+  CompReprPtr result(new CompactRepresentation(*d1.get()));
+  result.get()->merge(*d2.get());
+  result.get()->writes.must =
+      intersectWrites(d1.get()->writes.must, d2.get()->writes.must);
   return result;
-};
+}
 
 std::vector<SgGraphNode *>
 IntraProcAliasAnalysis::getPredecessors(SgGraphNode *n) {
@@ -1309,17 +1188,13 @@ void IntraProcAliasAnalysis::applyCFGTransferFunction(SgGraphNode *s) {
    */
   std::vector<std::pair<AliasRelationNode, AliasRelationNode>> relations =
       gen->getAliasRelations(s);
-  CompReprPtr repr(new CompactRepresentation);
-
-  CompReprPtr in = gen->getEntryData(s); // out =in
+  CompReprPtr in = gen->getEntryData(s);
 
   if (in.get() == nullptr) {
     gen->setExitData(s, CompReprPtr());
     return;
   }
-  ASSERT_not_null(in.get());
-
-  repr += in;
+  CompReprPtr repr(new CompactRepresentation(*in.get())); // out =in
 
   if (auto *cast = isSgCastExp(s->get_SgNode())) {
     applyCast(cast, *repr.get(), *classHierarchy);
@@ -1365,55 +1240,37 @@ void IntraProcAliasAnalysis::applyCFGTransferFunction(SgGraphNode *s) {
       repr.get()->addMayAliasRelation({exp, 0}, {exp, -1});
 
     for (SgNode *storage : effects.must)
-      clearAliases(*repr.get(), storage);
+      repr.get()->clearAliases(storage);
     repr.get()->writes.may.insert(effects.may.begin(), effects.may.end());
     // After the call, the caller observes what it can name, what its own
     // state already reaches (an alias it saved may lead to storage the callee
     // wrote), the value the callee returns, and what those point to.  The
     // callee's other locals are dead.
     std::set<SgNode *> retained;
-    for (SgGraphNode *node : in.get()->getGraph()->computeNodeSet())
-      retained.insert(node->get_SgNode());
+    for (const auto &entry : in.get()->getAliases())
+      retained.insert(entry.first);
     std::unordered_map<SgFunctionDeclaration *, bool> owners;
     for (const auto &[decl, ipa] : returning) {
-      CompReprPtr thatExit = ipa->getFunctionExit();
+      const CompReprPtr thatExit = ipa->getFunctionExit();
       std::set<SgNode *> returned;
       for (const auto &value : ipa->getReturnStmts())
         returned.insert(value.var);
-      std::set<SgGraphNode *> observed;
-      std::vector<SgGraphNode *> pending;
-      for (SgGraphNode *output : thatExit.get()->getGraph()->computeNodeSet())
-        if (retained.count(output->get_SgNode()) != 0 ||
-            returned.count(output->get_SgNode()) != 0 ||
-            canName(output->get_SgNode(), owners)) {
-          observed.insert(output);
-          pending.push_back(output);
-        }
-      while (!pending.empty()) {
-        SgGraphNode *output = pending.back();
-        pending.pop_back();
-        for (SgDirectedGraphEdge *edge :
-             thatExit.get()->getGraph()->computeEdgeSetOut(output))
-          if (observed.insert(edge->get_to()).second)
-            pending.push_back(edge->get_to());
-      }
-      std::set<SgNode *> entryIdentities;
-      for (SgGraphNode *entry :
-           ipa->getFunctionEntry().get()->getGraph()->computeNodeSet())
-        entryIdentities.insert(entry->get_SgNode());
-      for (SgGraphNode *output : observed) {
-        SgNode *identity = output->get_SgNode();
+      CompactRepresentation observed;
+      observed.mergeReachable(*thatExit.get(), [&](SgNode *identity) {
+        return retained.count(identity) != 0 || returned.count(identity) != 0 ||
+               canName(identity, owners);
+      });
+      const CompReprPtr thatEntry = ipa->getFunctionEntry();
+      for (const auto &[identity, targets] : observed.getAliases()) {
         auto *owner = SageInterface::getEnclosingFunctionDeclaration(identity);
         const bool calleeOwned =
             owner != nullptr &&
             canonicalFunctionDeclForCallGraph(owner) == decl;
-        if (entryIdentities.count(identity) != 0 && !calleeOwned &&
-            thatExit.get()->writes.may.count(identity) == 0)
+        if (thatEntry.get()->getAliases().count(identity) != 0 &&
+            !calleeOwned && thatExit.get()->writes.may.count(identity) == 0)
           continue;
-        for (SgDirectedGraphEdge *edge :
-             thatExit.get()->getGraph()->computeEdgeSetOut(output))
-          repr.get()->addMayAliasRelation({identity, 0},
-                                          {edge->get_to()->get_SgNode(), -1});
+        for (SgNode *target : targets)
+          repr.get()->addMayAliasRelation({identity, 0}, {target, -1});
       }
       if (isSgFunctionCallExp(exp))
         for (const auto &returned : ipa->getReturnStmts())

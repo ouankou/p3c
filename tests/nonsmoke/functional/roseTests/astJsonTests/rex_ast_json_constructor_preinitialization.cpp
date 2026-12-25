@@ -408,15 +408,14 @@ void validateConstructorPreinitializers(SgProject *project,
     } while (changed);
     auto output = callerAnalysis.getFunctionExit();
     ASSERT_not_null(output.get());
-    std::vector<SgGraphNode *> values;
+    std::vector<SgNode *> values;
     output.get()->computeValues(destination, 1, values);
     auto *address =
         isSgAddressOfOp(call->get_args()->get_expressions().front());
     ROSE_ASSERT(address != nullptr);
     auto *actual = isSgVarRefExp(address->get_operand());
     ROSE_ASSERT(actual != nullptr && values.size() == 1 &&
-                values.front()->get_SgNode() ==
-                    actual->get_symbol()->get_declaration());
+                values.front() == actual->get_symbol()->get_declaration());
     AstInterfaceImpl implementation(caller);
     AstInterface interface(&implementation);
     ConstructorArgumentReads reads;
