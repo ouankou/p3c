@@ -5625,6 +5625,35 @@ bool hasClause(SgStatement *clause_stmt, const VariantT &vt) {
   return !getClause(clause_stmt, vt).empty();
 }
 
+static std::string sanitize_identifier_component(const std::string &name) {
+  std::string result;
+  result.reserve(name.size());
+  for (char c : name) {
+    unsigned char uc = static_cast<unsigned char>(c);
+    if (std::isalnum(uc) || c == '_')
+      result.push_back(c);
+    else
+      result.push_back('_');
+  }
+
+  if (result.empty())
+    return result;
+
+  if (std::isdigit(static_cast<unsigned char>(result[0])))
+    result.insert(result.begin(), '_');
+
+  return result;
+}
+
+// OUT__<number>__<file>__<enclosing function>__<line of the directive>__
+static std::string outlinedFunctionName(const SgStatement *directive,
+                                        const SgFunctionDeclaration *function) {
+  return Outliner::generateFuncName(directive) +
+         sanitize_identifier_component(function->get_name().getString()) +
+         "__" + std::to_string(directive->get_startOfConstruct()->get_line()) +
+         "__";
+}
+
 //! A helper function to generate implicit or explicit task for either omp
 //! parallel or omp task
 //  Parameters:  SgNode* node: the OMP Parallel or OMP Parallel
@@ -5706,20 +5735,9 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   // dereferencing (pd)
   ASTtools::VarSymSet_t pSyms, fpSyms, reductionSyms, pdSyms;
 
-  string func_name = Outliner::generateFuncName(target);
-
-  // add a meaningful suffix to the generated unique outlined function name
-  // the suffix is "<enclosing function name>__<line number of the original
-  // statement>__"
-  const Sg_File_Info *info = target->get_startOfConstruct();
   SgFunctionDeclaration *enclosing_function =
       getEnclosingFunctionDeclaration(target);
-  std::string enclosing_function_name =
-      enclosing_function->get_name().getString();
-  std::stringstream statement_line_number;
-  statement_line_number << info->get_line();
-  func_name +=
-      enclosing_function_name + "__" + statement_line_number.str() + "__";
+  const string func_name = outlinedFunctionName(target, enclosing_function);
 
   SgGlobal *g_scope = SageInterface::getGlobalScope(body_block);
   ROSE_ASSERT(g_scope != NULL);
@@ -7132,19 +7150,9 @@ void transOmpTargetSpmd(SgNode *node, SgExpression *omp_num_teams,
     all_syms.insert(buffer);
   }
 
-  string func_name = Outliner::generateFuncName(target);
-  // add a meaningful suffix to the generated unique outlined function name
-  // the suffix is "<enclosing function name>__<line number of the original
-  // statement>__"
-  const Sg_File_Info *info = target->get_startOfConstruct();
   SgFunctionDeclaration *enclosing_function =
       getEnclosingFunctionDeclaration(target);
-  std::string enclosing_function_name =
-      enclosing_function->get_name().getString();
-  std::stringstream statement_line_number;
-  statement_line_number << info->get_line();
-  func_name +=
-      enclosing_function_name + "__" + statement_line_number.str() + "__";
+  const string func_name = outlinedFunctionName(target, enclosing_function);
 
   SgGlobal *g_scope = SageInterface::getGlobalScope(body_block);
   ROSE_ASSERT(g_scope != NULL);
@@ -8402,19 +8410,9 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
     all_syms.insert(buffer);
   }
 
-  string func_name = Outliner::generateFuncName(target);
-  // add a meaningful suffix to the generated unique outlined function name
-  // the suffix is "<enclosing function name>__<line number of the original
-  // statement>__"
-  const Sg_File_Info *info = target->get_startOfConstruct();
   SgFunctionDeclaration *enclosing_function =
       getEnclosingFunctionDeclaration(target);
-  std::string enclosing_function_name =
-      enclosing_function->get_name().getString();
-  std::stringstream statement_line_number;
-  statement_line_number << info->get_line();
-  func_name +=
-      enclosing_function_name + "__" + statement_line_number.str() + "__";
+  const string func_name = outlinedFunctionName(target, enclosing_function);
 
   SgGlobal *g_scope = SageInterface::getGlobalScope(body_block);
   ROSE_ASSERT(g_scope != NULL);
@@ -12926,26 +12924,6 @@ void lower_omp(SgSourceFile *file) {
 // each OpenMP statement has such an id with unique name
 // "__global_tid_<enclosing function name>_<original statement line number>_<tid
 // index>"
-static std::string sanitize_identifier_component(const std::string &name) {
-  std::string result;
-  result.reserve(name.size());
-  for (char c : name) {
-    unsigned char uc = static_cast<unsigned char>(c);
-    if (std::isalnum(uc) || c == '_')
-      result.push_back(c);
-    else
-      result.push_back('_');
-  }
-
-  if (result.empty())
-    return result;
-
-  if (std::isdigit(static_cast<unsigned char>(result[0])))
-    result.insert(result.begin(), '_');
-
-  return result;
-}
-
 static KmpcGlobalTidSourceContext
 require_kmpc_global_tid_source_context(SgNode *target) {
   if (target == nullptr || target->get_parent() == nullptr) {

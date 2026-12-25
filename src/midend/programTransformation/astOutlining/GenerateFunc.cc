@@ -81,6 +81,9 @@ void Outliner::clearCapturedValueDepths() {
 }
 
 bool Outliner::isClauseVariableName(const SgVarRefExp *reference) {
+  if (auto *flush =
+          isSgOmpFlushStatement(reference->get_parent()->get_parent()))
+    return reference->get_parent() == flush->get_variable_list();
   auto *clause = getEnclosingNode<SgOmpVariablesClause>(reference);
   return clause != nullptr &&
          (isSgOmpMapItem(reference->get_parent()) != nullptr ||
@@ -2124,10 +2127,6 @@ static void remapVarSyms(
     SgCopyHelp &type_bindings) {
   validateCheckedCasts(b, "before variable remapping");
 
-  // Check if variable remapping is even needed.
-  if (vsym_remap.empty() && private_remap.empty())
-    return;
-
   std::map<const SgInitializedName *, SgVariableSymbol *> remap_by_decl;
   for (VarSymRemap_t::const_iterator i = vsym_remap.begin();
        i != vsym_remap.end(); ++i) {
@@ -2460,6 +2459,31 @@ static void remapVarSyms(
     validateEnclosingCheckedCasts(enclosing_casts);
   };
 
+  auto replaceReference = [&](SgVarRefExp *ref_orig,
+                              SgExpression *replacement) {
+    const std::vector<CheckedCastSnapshot> enclosing_casts =
+        captureEnclosingCheckedCasts(ref_orig);
+    SgNode *exact_owner = ref_orig->get_parent();
+    // Replacing a reference inside a macro-expanded expression invalidates
+    // both legacy original-expression trees and the typed macro invocation
+    // surface.  Publish the expanded semantic expression before inserting the
+    // dereference so unparsing cannot replay the pre-remap invocation spelling.
+    dropOriginalExpressionTreesInAncestors(ref_orig);
+    retireEnclosingMacroSurfaces(ref_orig);
+    if (SgStatement *statement =
+            SageInterface::getEnclosingStatement(ref_orig)) {
+      markLocatedRewrite(statement);
+      statement->set_containsTransformationToSurroundingWhitespace(true);
+      propagateTransformationToStatementAncestors(statement);
+    }
+
+    // Keep the old node detached (instead of deep-deleting) while iterating
+    // over a pre-collected reference list to avoid stale pointer reuse.
+    SageInterface::replaceExpression(ref_orig, replacement, true);
+    detachReplacedReference(ref_orig, replacement, exact_owner);
+    validateEnclosingCheckedCasts(enclosing_casts);
+  };
+
   auto remapToPointerDeref = [&](SgVarRefExp *ref_orig,
                                  SgVariableSymbol *sym_new) {
     ROSE_ASSERT(ref_orig != NULL);
@@ -2472,9 +2496,6 @@ static void remapVarSyms(
       ROSE_ABORT();
     }
 
-    const std::vector<CheckedCastSnapshot> enclosing_casts =
-        captureEnclosingCheckedCasts(ref_orig);
-    SgNode *exact_owner = ref_orig->get_parent();
     SgType *replacement_declared_type = sym_new->get_declaration()->get_type();
     SgPointerType *replacement_pointer_type =
         isSgPointerType(replacement_declared_type);
@@ -2517,41 +2538,7 @@ static void remapVarSyms(
     }
     deref_exp->set_need_paren(true);
 
-    // flush lists are lowered to runtime calls and should not be rewritten as
-    // dereference expressions in-place.
-    if (getEnclosingNode<SgOmpFlushStatement>(ref_orig, true) != NULL) {
-      SageInterface::deleteAST(deref_exp,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (SgNode::isLiveNode(deref_exp)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[flush-reference-remap]: detached "
-                "dereference=%p remained live after exact retirement\n",
-                static_cast<void *>(deref_exp));
-        ROSE_ABORT();
-      }
-      validateEnclosingCheckedCasts(enclosing_casts);
-      return;
-    }
-
-    // Replacing a reference inside a macro-expanded expression invalidates
-    // both legacy original-expression trees and the typed macro invocation
-    // surface.  Publish the expanded semantic expression before inserting the
-    // dereference so unparsing cannot replay the pre-remap invocation spelling.
-    dropOriginalExpressionTreesInAncestors(ref_orig);
-    retireEnclosingMacroSurfaces(ref_orig);
-    if (SgStatement *statement =
-            SageInterface::getEnclosingStatement(ref_orig)) {
-      markLocatedRewrite(statement);
-      statement->set_containsTransformationToSurroundingWhitespace(true);
-      propagateTransformationToStatementAncestors(statement);
-    }
-
-    // Keep the old node detached (instead of deep-deleting) while iterating
-    // over a pre-collected reference list to avoid stale pointer reuse.
-    SageInterface::replaceExpression(isSgExpression(ref_orig),
-                                     isSgExpression(deref_exp), true);
-    detachReplacedReference(ref_orig, deref_exp, exact_owner);
-    validateEnclosingCheckedCasts(enclosing_casts);
+    replaceReference(ref_orig, deref_exp);
   };
 
   // Find all variable references
@@ -2578,6 +2565,16 @@ static void remapVarSyms(
               "reference=%p became detached during variable remapping\n",
               static_cast<void *>(ref_orig));
       ROSE_ABORT();
+    }
+    // The outlined function has a name of its own.  The region keeps the name
+    // of the function that it was written in.
+    SgInitializedName *name = ref_orig->get_symbol()->get_declaration();
+    if (name->get_is_predefined_identifier() &&
+        !SageInterface::isAncestor(b, name)) {
+      if (auto *value = isSgAssignInitializer(name->get_initptr()))
+        replaceReference(ref_orig,
+                         SageInterface::copyExpression(value->get_operand()));
+      continue;
     }
     if (!ASTtools::requiresVariableCapture(ref_orig))
       continue;
