@@ -27,14 +27,6 @@ add_executable(rex_omp_copy_semantic_edges
 target_link_libraries(rex_omp_copy_semantic_edges
                       ROSE_DLL ${link_with_libraries})
 
-add_executable(rex_omp_clause_copy_identity
-               rex_omp_clause_copy_identity.cpp)
-target_include_directories(
-  rex_omp_clause_copy_identity
-  PRIVATE ${CMAKE_SOURCE_DIR}/src/midend/programTransformation/ompLowering)
-target_link_libraries(rex_omp_clause_copy_identity
-                      ROSE_DLL ${link_with_libraries})
-
 add_executable(rex_omp_runtime_int64_contract
                rex_omp_runtime_int64_contract.cpp)
 target_include_directories(
@@ -80,8 +72,6 @@ set(_omp_runtime_int64_contract_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_omp_runtime_int64_contract_input.c)
 set(_omp_intel_simd_identity_contract_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_omp_intel_simd_identity_contract_input.c)
-set(_omp_clause_copy_identity_input
-  ${CMAKE_CURRENT_SOURCE_DIR}/rex_omp_clause_copy_identity_input.c)
 
 foreach(_abi IN ITEMS lp64 ilp32 llp64)
   add_test(
@@ -117,27 +107,6 @@ add_test(
 set_tests_properties(
   omp_lowering_rex_intel_simd_missing_output_identity_is_rejected
   PROPERTIES LABELS "rex;death;OMPLOWERING;OMPLOWERING_SIMD;OMPLOWERING_CONTRACT")
-
-add_test(
-  NAME omp_lowering_rex_clause_copy_identity_shadowed_repeated
-  WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
-  COMMAND $<TARGET_FILE:rex_omp_clause_copy_identity>
-          --accept-shadowed-repeated
-          ${_omp_clause_copy_identity_input})
-set_tests_properties(
-  omp_lowering_rex_clause_copy_identity_shadowed_repeated
-  PROPERTIES LABELS "rex;OpenMP;OMPLOWERING;OMPLOWERING_CONTRACT")
-
-add_test(
-  NAME omp_lowering_rex_clause_copy_identity_missing_map_is_rejected
-  WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; log=rex_omp_clause_copy_identity_missing_map.log; rm -f \"$log\"; set +e; \"$@\" --reject-missing-directive-map \"${_omp_clause_copy_identity_input}\" >\"$log\" 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Ec '^REX_OMP_LOWERING_INVARIANT\\[outlined-clause-copy-identity\\]: role=directive original=0x[[:xdigit:]]+ type=SgOmpParallelStatement mapped=\\(nil\\) type=<null> has no exact nonidentity typed copy$' \"$log\")\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_omp_clause_copy_identity>)
-set_tests_properties(
-  omp_lowering_rex_clause_copy_identity_missing_map_is_rejected
-  PROPERTIES LABELS "rex;death;OpenMP;OMPLOWERING;OMPLOWERING_CONTRACT")
 
 add_test(
   NAME omp_lowering_rex_openmp_copy_semantic_edges

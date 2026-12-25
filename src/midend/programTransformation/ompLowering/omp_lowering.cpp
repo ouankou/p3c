@@ -568,38 +568,6 @@ bool extractPointerDerefChain(SgExpression *expr, SgVarRefExp *&base_ref,
   return base_ref != nullptr && deref_depth > 0;
 }
 
-void normalizeScalarLocalDerefUses(
-    SgBasicBlock *bb,
-    const std::set<SgVariableSymbol *> &scalar_locals_from_pointer_symbols) {
-  if (bb == nullptr || scalar_locals_from_pointer_symbols.empty()) {
-    return;
-  }
-
-  bool changed = true;
-  while (changed) {
-    changed = false;
-    typedef Rose_STL_Container<SgNode *> NodeList_t;
-    NodeList_t derefs = NodeQuery::querySubTree(bb, V_SgPointerDerefExp);
-    for (NodeList_t::iterator i = derefs.begin(); i != derefs.end(); ++i) {
-      SgPointerDerefExp *deref = isSgPointerDerefExp(*i);
-      if (deref == nullptr || deref->get_parent() == nullptr) {
-        continue;
-      }
-      SgExpression *operand = stripNoopCastsAndParens(deref->get_operand());
-      SgVarRefExp *var_ref = isSgVarRefExp(operand);
-      if (var_ref == nullptr || var_ref->get_symbol() == nullptr) {
-        continue;
-      }
-      if (scalar_locals_from_pointer_symbols.count(var_ref->get_symbol()) ==
-          0) {
-        continue;
-      }
-      replaceExpression(deref, buildVarRefExp(var_ref->get_symbol()));
-      changed = true;
-    }
-  }
-}
-
 SgType *stripTypeAliases(SgType *type) {
   if (type == nullptr) {
     return nullptr;
@@ -1610,40 +1578,6 @@ SgType *resolvePointerBaseType(SgType *pointer_type, size_t deref_depth) {
     result = ptr->get_base_type();
   }
   return stripTypeAliases(result);
-}
-
-bool buildExpressionMatchingTypeFromActiveSymbol(
-    SgVariableSymbol *active_symbol, SgType *expected_type,
-    SgExpression *&value_expr) {
-  ROSE_ASSERT(active_symbol != nullptr);
-  ROSE_ASSERT(expected_type != nullptr);
-
-  SgType *expected = stripTypeAliases(expected_type);
-  ROSE_ASSERT(expected != nullptr);
-
-  SgExpression *candidate = buildVarRefExp(active_symbol);
-  SgType *current = stripTypeAliases(active_symbol->get_type());
-
-  while (current != nullptr) {
-    if (current == expected) {
-      value_expr = candidate;
-      return true;
-    }
-
-    if (SgReferenceType *ref_type = isSgReferenceType(current)) {
-      current = stripTypeAliases(ref_type->get_base_type());
-      continue;
-    }
-
-    SgPointerType *ptr_type = isSgPointerType(current);
-    if (ptr_type == nullptr)
-      break;
-
-    candidate = buildPointerDerefExp(candidate, ptr_type->get_base_type());
-    current = stripTypeAliases(ptr_type->get_base_type());
-  }
-
-  return false;
 }
 
 struct ResolvedMapperInfo {
@@ -4100,41 +4034,7 @@ static int computeMaxNestedForDepth(SgNode *node) {
   return best_depth;
 }
 
-std::map<SgOmpExecStatement *, std::map<SgInitializedName *, SgExpression *> *>
-    clause_variable_renaming_record;
-
 namespace {
-
-[[noreturn]] void failOutlinedClauseCopyIdentity(const char *role,
-                                                 const SgNode *original,
-                                                 const SgNode *mapped) {
-  fprintf(stderr,
-          "REX_OMP_LOWERING_INVARIANT[outlined-clause-copy-identity]: "
-          "role=%s original=%p type=%s mapped=%p type=%s has no exact "
-          "nonidentity typed copy\n",
-          role, static_cast<const void *>(original),
-          original != nullptr ? original->sage_class_name() : "<null>",
-          static_cast<const void *>(mapped),
-          mapped != nullptr ? mapped->sage_class_name() : "<null>");
-  ROSE_ABORT();
-}
-
-SgNode *
-requireExactMappedClauseNode(const SgCopyHelp::copiedNodeMapType &identityMap,
-                             const SgNode *original, const char *role) {
-  if (original == nullptr) {
-    failOutlinedClauseCopyIdentity(role, nullptr, nullptr);
-  }
-  SgCopyHelp::copiedNodeMapType::const_iterator mapped =
-      identityMap.find(original);
-  if (mapped == identityMap.end() || mapped->second == nullptr ||
-      mapped->second == original ||
-      mapped->second->variantT() != original->variantT()) {
-    failOutlinedClauseCopyIdentity(
-        role, original, mapped != identityMap.end() ? mapped->second : nullptr);
-  }
-  return mapped->second;
-}
 
 [[noreturn]] void failOutlinedClauseRecord(const char *detail,
                                            const SgNode *directive,
@@ -4149,511 +4049,20 @@ requireExactMappedClauseNode(const SgCopyHelp::copiedNodeMapType &identityMap,
   ROSE_ABORT();
 }
 
-SgOmpClausePtrList exactDirectiveClauses(SgOmpExecStatement *directive) {
-  if (SgOmpClauseBodyStatement *body = isSgOmpClauseBodyStatement(directive)) {
-    return body->get_clauses();
-  }
-  if (SgOmpClauseStatement *statement = isSgOmpClauseStatement(directive)) {
-    return statement->get_clauses();
-  }
-  failOutlinedClauseRecord("cannot own OpenMP clauses", directive, nullptr);
-}
-
-std::vector<SgExpression *>
-exactClauseVariableExpressions(SgOmpExecStatement *directive,
-                               SgInitializedName *name) {
-  if (directive == nullptr || name == nullptr) {
-    failOutlinedClauseRecord("has a null directive or clause variable",
-                             directive, name);
-  }
-
-  std::vector<SgExpression *> expressions;
-  for (SgOmpClause *clause : exactDirectiveClauses(directive)) {
-    SgOmpVariablesClause *variablesClause = isSgOmpVariablesClause(clause);
-    if (variablesClause == nullptr) {
-      continue;
-    }
-    SgExprListExp *variables = variablesClause->get_variables();
-    if (variables == nullptr) {
-      failOutlinedClauseRecord("owns a variable clause without an exact list",
-                               directive, clause);
-    }
-    for (SgExpression *variable : variables->get_expressions()) {
-      SgVariableSymbol *symbol = extractClauseVariableSymbol(variable);
-      if (symbol == nullptr || symbol->get_declaration() == nullptr) {
-        failOutlinedClauseRecord(
-            "owns an unresolved clause-variable expression", directive,
-            variable);
-      }
-      if (symbol->get_declaration() == name) {
-        expressions.push_back(variable);
-      }
-    }
-  }
-  return expressions;
-}
-
-size_t countExactClauseVariableOccurrences(SgOmpExecStatement *directive,
-                                           SgInitializedName *name) {
-  return exactClauseVariableExpressions(directive, name).size();
-}
-
-bool isWithinExactParentChain(const SgNode *node, const SgNode *root) {
-  std::set<const SgNode *> visited;
-  for (const SgNode *current = node; current != nullptr;
-       current = current->get_parent()) {
-    if (!visited.insert(current).second) {
-      failOutlinedClauseRecord("has a cyclic parent chain", node, current);
-    }
-    if (current == root) {
-      return true;
-    }
-  }
-  return false;
-}
-
-SgVariableSymbol *
-exactDetachedBackingSymbol(SgOmpExecStatement *directive,
-                           SgExpression *expression,
-                           size_t *dereferenceDepth = nullptr) {
-  if (expression == nullptr || expression->get_parent() != nullptr) {
-    failOutlinedClauseRecord("has no exact detached clause-renaming expression",
-                             directive, expression);
-  }
-  SgPointerDerefExp *deref = isSgPointerDerefExp(expression);
-  SgVarRefExp *reference = nullptr;
-  size_t depth = 0;
-  while (deref != nullptr) {
-    SgExpression *operand = deref->get_operand();
-    SgPointerType *pointer =
-        operand != nullptr ? isSgPointerType(operand->get_type()) : nullptr;
-    if (operand == nullptr || operand->get_parent() != deref ||
-        pointer == nullptr || pointer->get_base_type() != deref->get_type()) {
-      failOutlinedClauseRecord(
-          "has a malformed exact pointer-dereference chain", directive,
-          expression);
-    }
-    ++depth;
-    if (SgPointerDerefExp *nested = isSgPointerDerefExp(operand)) {
-      deref = nested;
-      continue;
-    }
-    reference = isSgVarRefExp(operand);
-    break;
-  }
-  SgVariableSymbol *symbol = reference != nullptr
-                                 ? isSgVariableSymbol(reference->get_symbol())
-                                 : nullptr;
-  if (symbol == nullptr || symbol->get_declaration() == nullptr || depth == 0) {
-    failOutlinedClauseRecord(
-        "has no exact pointer-dereference backing-symbol identity", directive,
-        expression);
-  }
-  if (dereferenceDepth != nullptr) {
-    *dereferenceDepth = depth;
-  }
-  return symbol;
-}
-
-using ClauseVariableRenamingMap = std::map<SgInitializedName *, SgExpression *>;
-
-struct ExactCopiedClauseVariable {
-  SgInitializedName *name = nullptr;
-  SgVariableSymbol *symbol = nullptr;
-  std::vector<SgExpression *> expressions;
-};
-
-ExactCopiedClauseVariable requireExactCopiedClauseVariable(
-    const SgCopyHelp::copiedNodeMapType &identityMap,
-    SgOmpExecStatement *originalDirective, SgOmpExecStatement *copiedDirective,
-    SgInitializedName *originalName) {
-  const std::vector<SgExpression *> originalExpressions =
-      exactClauseVariableExpressions(originalDirective, originalName);
-  if (originalExpressions.empty()) {
-    failOutlinedClauseCopyIdentity("clause-variable-expression", originalName,
-                                   nullptr);
-  }
-
-  ExactCopiedClauseVariable result;
-  std::set<SgExpression *> copiedExpressionSet;
-  for (SgExpression *originalExpression : originalExpressions) {
-    SgExpression *copiedExpression =
-        isSgExpression(requireExactMappedClauseNode(
-            identityMap, originalExpression, "clause-variable-expression"));
-    SgVariableSymbol *copiedSymbol =
-        copiedExpression != nullptr
-            ? extractClauseVariableSymbol(copiedExpression)
-            : nullptr;
-    SgInitializedName *copiedName =
-        copiedSymbol != nullptr ? copiedSymbol->get_declaration() : nullptr;
-    if (copiedExpression == nullptr || copiedSymbol == nullptr ||
-        copiedName == nullptr ||
-        !isWithinExactParentChain(copiedExpression, copiedDirective) ||
-        !copiedExpressionSet.insert(copiedExpression).second) {
-      failOutlinedClauseCopyIdentity("clause-variable-expression",
-                                     originalExpression, copiedExpression);
-    }
-    if (result.name == nullptr) {
-      result.name = copiedName;
-      result.symbol = copiedSymbol;
-    } else if (result.name != copiedName || result.symbol != copiedSymbol) {
-      failOutlinedClauseCopyIdentity("clause-variable-declaration",
-                                     originalName, copiedName);
-    }
-    result.expressions.push_back(copiedExpression);
-  }
-
-  const std::vector<SgExpression *> copiedExpressions =
-      exactClauseVariableExpressions(copiedDirective, result.name);
-  if (copiedExpressions.size() != copiedExpressionSet.size() ||
-      !std::all_of(copiedExpressions.begin(), copiedExpressions.end(),
-                   [&copiedExpressionSet](SgExpression *expression) {
-                     return copiedExpressionSet.count(expression) == 1;
-                   })) {
-    failOutlinedClauseCopyIdentity("clause-variable-membership", originalName,
-                                   result.name);
-  }
-
-  const auto directlyMappedName = identityMap.find(originalName);
-  if (directlyMappedName != identityMap.end()) {
-    SgNode *mappedName = requireExactMappedClauseNode(
-        identityMap, originalName, "clause-variable-declaration");
-    if (mappedName != result.name) {
-      failOutlinedClauseCopyIdentity("clause-variable-declaration",
-                                     originalName, mappedName);
-    }
-  }
-  return result;
-}
-
-struct PreparedClauseVariableEntry {
-  SgInitializedName *originalName = nullptr;
-  SgVariableSymbol *originalBackingSymbol = nullptr;
-  SgExpression *originalExpression = nullptr;
-  SgInitializedName *copiedNameBeforeRebind = nullptr;
-  SgVariableSymbol *copiedSymbolBeforeRebind = nullptr;
-  SgVariableSymbol *copiedBackingSymbol = nullptr;
-  SgExpression *copiedExpression = nullptr;
-  std::vector<SgExpression *> copiedClauseExpressions;
-};
-
-struct PreparedClauseVariableRenaming {
-  SgOmpExecStatement *originalDirective = nullptr;
-  SgOmpExecStatement *copiedDirective = nullptr;
-  SgFunctionDeclaration *originalFunction = nullptr;
-  SgFunctionDeclaration *copiedFunction = nullptr;
-  ClauseVariableRenamingMap *originalMapping = nullptr;
-  std::unique_ptr<ClauseVariableRenamingMap> copiedMapping;
-  std::vector<PreparedClauseVariableEntry> entries;
-};
-
-std::vector<PreparedClauseVariableRenaming>
-prepareClauseVariableRenamingRecords(
-    SgFunctionDeclaration *originalFunction,
-    SgFunctionDeclaration *copiedFunction,
-    const SgCopyHelp::copiedNodeMapType &identityMap) {
-  if (originalFunction == nullptr || copiedFunction == nullptr) {
-    failOutlinedClauseRecord("requires two exact function identities",
-                             originalFunction, copiedFunction);
-  }
-
-  std::vector<PreparedClauseVariableRenaming> prepared;
-  std::set<SgOmpExecStatement *> copiedDirectives;
-  for (const auto &record : clause_variable_renaming_record) {
-    SgOmpExecStatement *originalDirective = record.first;
-    if (originalDirective == nullptr || record.second == nullptr) {
-      failOutlinedClauseRecord("has a null directive or variable mapping",
-                               originalDirective, nullptr);
-    }
-    if (!isWithinExactParentChain(originalDirective, originalFunction)) {
-      continue;
-    }
-
-    PreparedClauseVariableRenaming next;
-    next.originalDirective = originalDirective;
-    next.originalFunction = originalFunction;
-    next.copiedFunction = copiedFunction;
-    next.originalMapping = record.second;
-    next.copiedMapping = std::make_unique<ClauseVariableRenamingMap>();
-    std::set<SgInitializedName *> copiedNamesBeforeRebind;
-
-    for (const auto &entry : *record.second) {
-      SgInitializedName *originalName = entry.first;
-      size_t dereferenceDepth = 0;
-      SgVariableSymbol *originalBacking = exactDetachedBackingSymbol(
-          originalDirective, entry.second, &dereferenceDepth);
-      OmpSupport::ClauseVariableCopyIdentity copied =
-          OmpSupport::requireExactClauseVariableCopyIdentity(
-              identityMap, originalDirective, originalName, originalBacking);
-      ExactCopiedClauseVariable copiedClause = requireExactCopiedClauseVariable(
-          identityMap, originalDirective, copied.directive, originalName);
-      if (copiedClause.name != copied.clauseVariable ||
-          !copiedNamesBeforeRebind.insert(copiedClause.name).second) {
-        failOutlinedClauseRecord(
-            "maps multiple original variables onto one copied identity",
-            copied.directive, copiedClause.name);
-      }
-      if (!isWithinExactParentChain(originalBacking, originalFunction) ||
-          !isWithinExactParentChain(originalBacking->get_declaration(),
-                                    originalFunction) ||
-          !isWithinExactParentChain(copied.backingSymbol, copiedFunction) ||
-          !isWithinExactParentChain(copied.backingSymbol->get_declaration(),
-                                    copiedFunction)) {
-        failOutlinedClauseRecord(
-            "maps a backing symbol outside the outlined function copy",
-            originalDirective, originalBacking);
-      }
-      if (next.copiedDirective == nullptr) {
-        next.copiedDirective = copied.directive;
-      } else if (next.copiedDirective != copied.directive) {
-        failOutlinedClauseRecord(
-            "maps one directive record onto multiple copied directives",
-            originalDirective, copied.directive);
-      }
-
-      const size_t originalOccurrences =
-          countExactClauseVariableOccurrences(originalDirective, originalName);
-      const size_t copiedOccurrences = countExactClauseVariableOccurrences(
-          copied.directive, copied.clauseVariable);
-      if (originalOccurrences == 0 ||
-          originalOccurrences != copiedOccurrences) {
-        failOutlinedClauseRecord(
-            "does not preserve exact clause-variable membership",
-            originalDirective, originalName);
-      }
-
-      SgExpression *copiedExpression = buildVarRefExp(copied.backingSymbol);
-      for (size_t depth = 0; depth < dereferenceDepth; ++depth) {
-        SgPointerType *pointerType =
-            isSgPointerType(copiedExpression->get_type());
-        if (pointerType == nullptr || pointerType->get_base_type() == nullptr) {
-          failOutlinedClauseRecord(
-              "cannot reproduce its exact pointer-dereference depth",
-              copied.directive, copied.backingSymbol);
-        }
-        copiedExpression = buildPointerDerefExp(copiedExpression,
-                                                pointerType->get_base_type());
-        isSgPointerDerefExp(copiedExpression)->set_need_paren(true);
-      }
-      if (copiedExpression == nullptr ||
-          !SageInterface::isEquivalentType(copiedExpression->get_type(),
-                                           entry.second->get_type())) {
-        failOutlinedClauseRecord(
-            "did not preserve the mapped clause value type", copied.directive,
-            copiedExpression);
-      }
-      next.entries.push_back({originalName, originalBacking, entry.second,
-                              copiedClause.name, copiedClause.symbol,
-                              copied.backingSymbol, copiedExpression,
-                              std::move(copiedClause.expressions)});
-    }
-
-    if (next.copiedDirective == nullptr || next.entries.empty() ||
-        !isWithinExactParentChain(next.copiedDirective, copiedFunction) ||
-        !copiedDirectives.insert(next.copiedDirective).second ||
-        clause_variable_renaming_record.count(next.copiedDirective) != 0) {
-      failOutlinedClauseRecord(
-          "has no unique copied directive record in the copied function",
-          originalDirective, next.copiedDirective);
-    }
-    prepared.push_back(std::move(next));
-  }
-  return prepared;
-}
-
-void commitClauseVariableRenamingRecords(
-    std::vector<PreparedClauseVariableRenaming> &prepared) {
-  for (const PreparedClauseVariableRenaming &record : prepared) {
-    const auto current =
-        clause_variable_renaming_record.find(record.originalDirective);
-    if (current == clause_variable_renaming_record.end() ||
-        current->second != record.originalMapping ||
-        clause_variable_renaming_record.count(record.copiedDirective) != 0) {
-      failOutlinedClauseRecord(
-          "changed after exact copy planning and before commit",
-          record.originalDirective, record.copiedDirective);
-    }
-    if (record.originalFunction == nullptr || record.copiedMapping == nullptr ||
-        !record.copiedMapping->empty() || record.entries.empty() ||
-        record.originalMapping == nullptr ||
-        record.originalMapping->size() != record.entries.size()) {
-      failOutlinedClauseRecord(
-          "lost a prepared backing-symbol identity before commit",
-          record.originalDirective, record.copiedDirective);
-    }
-    for (const PreparedClauseVariableEntry &entry : record.entries) {
-      const auto originalEntry =
-          record.originalMapping->find(entry.originalName);
-      SgVariableSymbol *currentOriginalBacking = exactDetachedBackingSymbol(
-          record.originalDirective, entry.originalExpression);
-      SgVariableSymbol *actualBacking = exactDetachedBackingSymbol(
-          record.copiedDirective, entry.copiedExpression);
-      SgVariableSymbol *currentClauseSymbol = nullptr;
-      SgInitializedName *currentClauseName = nullptr;
-      std::set<SgExpression *> exactExpressions;
-      for (SgExpression *copiedClauseExpression :
-           entry.copiedClauseExpressions) {
-        SgVariableSymbol *symbol =
-            copiedClauseExpression != nullptr
-                ? extractClauseVariableSymbol(copiedClauseExpression)
-                : nullptr;
-        SgInitializedName *name =
-            symbol != nullptr ? symbol->get_declaration() : nullptr;
-        if (copiedClauseExpression == nullptr || symbol == nullptr ||
-            name == nullptr ||
-            !isWithinExactParentChain(copiedClauseExpression,
-                                      record.copiedDirective) ||
-            !exactExpressions.insert(copiedClauseExpression).second ||
-            (currentClauseSymbol != nullptr &&
-             (currentClauseSymbol != symbol || currentClauseName != name))) {
-          failOutlinedClauseRecord(
-              "changed an exact copied clause-variable identity during "
-              "rebinding",
-              record.copiedDirective, copiedClauseExpression);
-        }
-        currentClauseSymbol = symbol;
-        currentClauseName = name;
-      }
-      const std::vector<SgExpression *> currentExpressions =
-          exactClauseVariableExpressions(record.copiedDirective,
-                                         currentClauseName);
-      if (originalEntry == record.originalMapping->end() ||
-          originalEntry->second != entry.originalExpression ||
-          currentOriginalBacking != entry.originalBackingSymbol ||
-          entry.copiedNameBeforeRebind == nullptr ||
-          entry.copiedSymbolBeforeRebind == nullptr ||
-          !isWithinExactParentChain(currentOriginalBacking,
-                                    record.originalFunction) ||
-          !isWithinExactParentChain(currentOriginalBacking->get_declaration(),
-                                    record.originalFunction) ||
-          actualBacking != entry.copiedBackingSymbol ||
-          currentClauseSymbol != entry.copiedBackingSymbol ||
-          currentExpressions.size() != exactExpressions.size() ||
-          !std::all_of(currentExpressions.begin(), currentExpressions.end(),
-                       [&exactExpressions](SgExpression *expression) {
-                         return exactExpressions.count(expression) == 1;
-                       }) ||
-          !isWithinExactParentChain(actualBacking, record.copiedFunction) ||
-          !isWithinExactParentChain(actualBacking->get_declaration(),
-                                    record.copiedFunction) ||
-          !record.copiedMapping
-               ->emplace(currentClauseName, entry.copiedExpression)
-               .second) {
-        failOutlinedClauseRecord(
-            "changed its exact copied backing symbol before commit",
-            record.copiedDirective, entry.copiedExpression);
-      }
-    }
-  }
-
-  for (PreparedClauseVariableRenaming &record : prepared) {
-    for (const auto &entry : *record.originalMapping) {
-      SgExpression *expression = entry.second;
-      if (expression == nullptr || expression->get_parent() != nullptr) {
-        failOutlinedClauseRecord(
-            "cannot retire a non-detached original mapping expression",
-            record.originalDirective, expression);
-      }
-      SageInterface::deleteAST(expression,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (SgNode::isLiveNode(expression)) {
-        failOutlinedClauseRecord(
-            "left an original mapping expression live after exact commit",
-            record.originalDirective, expression);
-      }
-    }
-    delete record.originalMapping;
-    clause_variable_renaming_record.erase(record.originalDirective);
-    clause_variable_renaming_record.emplace(record.copiedDirective,
-                                            record.copiedMapping.release());
-  }
-}
-
 } // namespace
 
-OmpSupport::ClauseVariableCopyIdentity
-OmpSupport::requireExactClauseVariableCopyIdentity(
-    const SgCopyHelp::copiedNodeMapType &identityMap,
-    SgOmpExecStatement *originalDirective,
-    SgInitializedName *originalClauseVariable,
-    SgVariableSymbol *originalBackingSymbol) {
-  ClauseVariableCopyIdentity result{
-      isSgOmpExecStatement(requireExactMappedClauseNode(
-          identityMap, originalDirective, "directive")),
-      nullptr,
-      isSgVariableSymbol(requireExactMappedClauseNode(
-          identityMap, originalBackingSymbol, "backing-symbol"))};
-  if (result.directive == nullptr) {
-    failOutlinedClauseCopyIdentity(
-        "directive", originalDirective,
-        requireExactMappedClauseNode(identityMap, originalDirective,
-                                     "directive"));
+// The value of a variable that a clause names.  An outlined function may reach
+// it through a pointer.
+static SgExpression *buildClauseVariableValue(SgVariableSymbol *symbol) {
+  SgExpression *value = buildVarRefExp(symbol);
+  for (size_t depth = Outliner::capturedValueDepth(symbol->get_declaration());
+       depth > 0; --depth) {
+    auto *pointer = isSgPointerType(value->get_type());
+    ROSE_ASSERT(pointer != nullptr);
+    value = buildPointerDerefExp(value, pointer->get_base_type());
+    value->set_need_paren(true);
   }
-  ExactCopiedClauseVariable copiedClause = requireExactCopiedClauseVariable(
-      identityMap, originalDirective, result.directive, originalClauseVariable);
-  result.clauseVariable = copiedClause.name;
-  if (result.backingSymbol == nullptr) {
-    failOutlinedClauseCopyIdentity(
-        "backing-symbol", originalBackingSymbol,
-        requireExactMappedClauseNode(identityMap, originalBackingSymbol,
-                                     "backing-symbol"));
-  }
-
-  SgInitializedName *originalBackingName =
-      originalBackingSymbol != nullptr
-          ? originalBackingSymbol->get_declaration()
-          : nullptr;
-  SgInitializedName *copiedBackingName =
-      isSgInitializedName(requireExactMappedClauseNode(
-          identityMap, originalBackingName, "backing-declaration"));
-  if (copiedBackingName == nullptr ||
-      result.backingSymbol->get_declaration() != copiedBackingName) {
-    failOutlinedClauseCopyIdentity("backing-declaration", originalBackingName,
-                                   copiedBackingName);
-  }
-  return result;
-}
-
-static void clearClauseVariableRenamingRecord() {
-  // Validate the complete ownership graph before deleting any detached
-  // expression, so malformed state cannot leave a partially-cleared record.
-  for (const auto &record : clause_variable_renaming_record) {
-    if (record.first == nullptr || record.second == nullptr) {
-      failOutlinedClauseRecord("has a null directive or mapping during clear",
-                               record.first, nullptr);
-    }
-    for (const auto &entry : *record.second) {
-      if (entry.first == nullptr || entry.second == nullptr ||
-          entry.second->get_parent() != nullptr) {
-        failOutlinedClauseRecord(
-            "has a null identity or non-detached expression during clear",
-            record.first,
-            entry.second != nullptr ? static_cast<SgNode *>(entry.second)
-                                    : static_cast<SgNode *>(entry.first));
-      }
-    }
-  }
-
-  for (std::map<SgOmpExecStatement *,
-                std::map<SgInitializedName *, SgExpression *> *>::iterator it =
-           clause_variable_renaming_record.begin();
-       it != clause_variable_renaming_record.end(); ++it) {
-    std::map<SgInitializedName *, SgExpression *> *name_mapping = it->second;
-    for (std::map<SgInitializedName *, SgExpression *>::iterator expr_it =
-             name_mapping->begin();
-         expr_it != name_mapping->end(); ++expr_it) {
-      SgExpression *expr = expr_it->second;
-      SageInterface::deleteAST(expr,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (SgNode::isLiveNode(expr)) {
-        failOutlinedClauseRecord(
-            "left a mapping expression live after exact clear", it->first,
-            expr);
-      }
-    }
-    delete name_mapping;
-  }
-  clause_variable_renaming_record.clear();
+  return value;
 }
 
 struct KmpcGlobalTidSourceContext {
@@ -4881,29 +4290,6 @@ void retireConsumedOmpDirective(SgStatement *directive) {
     }
     exec->get_omp_children().clear();
     exec->set_omp_parent(NULL);
-
-    const auto mapping = clause_variable_renaming_record.find(exec);
-    if (mapping != clause_variable_renaming_record.end()) {
-      ClauseVariableRenamingMap *entries = mapping->second;
-      if (entries == NULL || entries->empty()) {
-        failOutlinedClauseRecord(
-            "consumed directive has a null or empty variable mapping", exec,
-            entries != NULL ? static_cast<SgNode *>(exec) : NULL);
-      }
-      for (const auto &entry : *entries) {
-        SgExpression *expression = entry.second;
-        (void)exactDetachedBackingSymbol(exec, expression);
-        SageInterface::deleteAST(
-            expression, SageInterface::DeleteAstMode::kRequireIsolated);
-        if (SgNode::isLiveNode(expression)) {
-          failOutlinedClauseRecord(
-              "consumed directive left a detached mapping expression live",
-              exec, expression);
-        }
-      }
-      delete entries;
-      clause_variable_renaming_record.erase(mapping);
-    }
   }
   if (SgOmpClauseBodyStatement *target =
           isSgOmpClauseBodyStatement(directive)) {
@@ -5399,61 +4785,6 @@ static bool shouldSkipOpenMPClauseVarRefRewrite(const SgVarRefExp *ref_orig) {
                                  const_cast<SgVarRefExp *>(ref_orig)) != NULL;
 }
 
-static SgOmpClause *
-requirePreservedOpenMPClauseVarRefRole(SgVarRefExp *reference) {
-  if (reference == NULL || reference->get_symbol() == NULL) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[clause-reference-role]: reference=%p "
-            "has no exact source symbol\n",
-            static_cast<void *>(reference));
-    ROSE_ABORT();
-  }
-  SgOmpClause *clause = getEnclosingNode<SgOmpClause>(reference);
-  SgVariableSymbol *symbol = isSgVariableSymbol(reference->get_symbol());
-  SgInitializedName *declaration =
-      symbol != NULL ? symbol->get_declaration() : NULL;
-  SgScopeStatement *scope =
-      declaration != NULL ? declaration->get_scope() : NULL;
-  SgSymbolTable *table = scope != NULL ? scope->get_symbol_table() : NULL;
-  if (clause == NULL || symbol == NULL || declaration == NULL ||
-      symbol->get_symbol_basis() != declaration || table == NULL ||
-      symbol->get_parent() != table || !table->exists(symbol) ||
-      scope->find_symbol_from_declaration(declaration) != symbol) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[clause-reference-role]: reference=%p "
-            "symbol=%p declaration=%p scope=%p clause=%p has no exact "
-            "preserved source identity\n",
-            static_cast<void *>(reference), static_cast<void *>(symbol),
-            static_cast<void *>(declaration), static_cast<void *>(scope),
-            static_cast<void *>(clause));
-    ROSE_ABORT();
-  }
-
-  std::unordered_set<SgNode *> visited;
-  for (SgNode *child = reference; child != clause;) {
-    SgNode *owner = child->get_parent();
-    if (owner == NULL || !visited.insert(child).second) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[clause-reference-role]: "
-              "reference=%p has no acyclic exact clause owner chain\n",
-              static_cast<void *>(reference));
-      ROSE_ABORT();
-    }
-    const std::vector<SgNode *> successors =
-        owner->get_traversalSuccessorContainer();
-    if (std::count(successors.begin(), successors.end(), child) != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[clause-reference-role]: child=%p/"
-              "%s owner=%p/%s is not one exact structural clause edge\n",
-              static_cast<void *>(child), child->class_name().c_str(),
-              static_cast<void *>(owner), owner->class_name().c_str());
-      ROSE_ABORT();
-    }
-    child = owner;
-  }
-  return clause;
-}
-
 static void clearOpenMPClauseOriginalExpressionTrees(SgNode *root) {
   if (root == NULL) {
     return;
@@ -5512,17 +4843,23 @@ int replaceVariableReferences(SgNode *root, VariableSymbolMap_t varRemap) {
   for (NodeList_t::iterator i = refs.begin(); i != refs.end(); ++i) {
     SgVarRefExp *ref_orig = isSgVarRefExp(*i);
     ROSE_ASSERT(ref_orig);
-    if (shouldSkipOpenMPClauseVarRefRewrite(ref_orig)) {
-      (void)requirePreservedOpenMPClauseVarRefRole(ref_orig);
-      continue;
-    }
     VariableSymbolMap_t::const_iterator iter =
         varRemap.find(ref_orig->get_symbol());
     if (iter != varRemap.end()) {
       SgVariableSymbol *newSym = iter->second;
-      rebindTransformedVariableReference(
-          ref_orig, ref_orig->get_symbol(), newSym,
-          "openmp-private-variable-substitution");
+      SgExpression *value = ref_orig;
+      if (!Outliner::isClauseVariableName(ref_orig))
+        for (size_t depth = Outliner::capturedValueDepth(
+                 ref_orig->get_symbol()->get_declaration());
+             depth > 0; --depth)
+          value = isSgPointerDerefExp(value->get_parent());
+      ROSE_ASSERT(value != nullptr);
+      if (value != ref_orig)
+        replaceExpression(value, buildVarRefExp(newSym));
+      else
+        rebindTransformedVariableReference(
+            ref_orig, ref_orig->get_symbol(), newSym,
+            "openmp-private-variable-substitution");
       result++;
     }
   }
@@ -6322,6 +5659,20 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   SgOmpTaskStatement *target1 = isSgOmpTaskStatement(node);
   SgOmpParallelStatement *target2 = isSgOmpParallelStatement(node);
   ROSE_ASSERT(target1 != NULL || target2 != NULL);
+
+  if (target1 != nullptr) {
+    const SgInitializedNamePtrList captured =
+        collectClauseVariables(target, V_SgOmpFirstprivateClause);
+    if (std::any_of(captured.begin(), captured.end(),
+                    [](SgInitializedName *variable) {
+                      return Outliner::capturedValueDepth(variable) > 0;
+                    })) {
+      SgBasicBlock *block = buildBasicBlock();
+      replaceStatement(target, block, true);
+      appendStatement(target, block);
+      transOmpVariables(target, block);
+    }
+  }
 
   SgStatement *body = target->get_body();
   ROSE_ASSERT(body != NULL);
@@ -11663,26 +11014,8 @@ static void insertOmpLastprivateCopyBackStmts(
     SgBasicBlock *bb1, SgInitializedName *orig_var,
     SgVariableDeclaration *local_decl, SgExpression *orig_loop_upper) {
   SgStatement *save_stmt = NULL;
-  SgExpression *orig_var_exp = NULL;
-  if (SgOmpExecStatement *target = isSgOmpExecStatement(ompStmt)) {
-    std::map<SgOmpExecStatement *, std::map<SgInitializedName *, SgExpression *>
-                                       *>::const_iterator map_iter =
-        clause_variable_renaming_record.find(target);
-    if (map_iter != clause_variable_renaming_record.end()) {
-      if (map_iter->second == nullptr) {
-        failOutlinedClauseRecord("has a null mapping during lastprivate use",
-                                 target, orig_var);
-      }
-      std::map<SgInitializedName *, SgExpression *>::const_iterator var_iter =
-          map_iter->second->find(orig_var);
-      if (var_iter != map_iter->second->end()) {
-        (void)exactDetachedBackingSymbol(target, var_iter->second);
-        orig_var_exp = copyExpression(var_iter->second);
-      }
-    }
-  }
-  if (orig_var_exp == NULL)
-    orig_var_exp = buildVarRefExp(orig_var, bb1);
+  SgExpression *orig_var_exp = buildClauseVariableValue(
+      isSgVariableSymbol(orig_var->get_symbol_from_symbol_table()));
   if (isSgOmpForStatement(ompStmt)) {
     ROSE_ASSERT(orig_loop_upper != NULL);
     SgInitializedName *loop_index = NULL;
@@ -11784,8 +11117,8 @@ static void insertOmpLastprivateCopyBackStmts(
         buildNotEqualOp(buildVarRefExp(loop_index, bb1),
                         copyExpression(loop_lower), logical_result_type),
         if_cond, logical_result_type));
-    SgStatement *true_body = buildAssignStatement(copyExpression(orig_var_exp),
-                                                  buildVarRefExp(local_decl));
+    SgStatement *true_body =
+        buildAssignStatement(orig_var_exp, buildVarRefExp(local_decl));
     save_stmt = buildIfStmt(if_cond_stmt, true_body, NULL);
   } else if (isSgOmpSectionsStatement(ompStmt)) {
     ROSE_ASSERT(orig_loop_upper != NULL);
@@ -11811,8 +11144,8 @@ static void insertOmpLastprivateCopyBackStmts(
         buildVarRefExp((switch_index_name + "_save"), bb1), orig_loop_upper,
         exactLogicalResultType()); // no need copy here
     if_cond_stmt = buildExprStatement(if_cond);
-    SgStatement *true_body = buildAssignStatement(copyExpression(orig_var_exp),
-                                                  buildVarRefExp(local_decl));
+    SgStatement *true_body =
+        buildAssignStatement(orig_var_exp, buildVarRefExp(local_decl));
     save_stmt = buildIfStmt(if_cond_stmt, true_body, NULL);
   } else {
     cerr << "Illegal SgOmpxx for lastprivate variable: \nOmpStatement is:"
@@ -11839,30 +11172,10 @@ static void insertOmpReductionCopyBackStmts(
                             buildVoidType(), NULL, bb1);
   end_stmt_list.push_back(atomic_start_stmt);
   SgExpression *r_exp = NULL;
-  SgExpression *orig_var_exp_template = NULL;
-  SgOmpExecStatement *target = isSgOmpExecStatement(node);
-  const auto directiveMapping = clause_variable_renaming_record.find(target);
-  if (directiveMapping != clause_variable_renaming_record.end()) {
-    std::map<SgInitializedName *, SgExpression *> *name_mapping =
-        directiveMapping->second;
-    if (name_mapping == nullptr) {
-      failOutlinedClauseRecord("has a null mapping during reduction use",
-                               target, orig_var);
-    }
-    std::map<SgInitializedName *, SgExpression *>::const_iterator map_iter =
-        name_mapping->find(orig_var);
-    if (map_iter != name_mapping->end()) {
-      (void)exactDetachedBackingSymbol(target, map_iter->second);
-      orig_var_exp_template = map_iter->second;
-    }
-  }
-  if (orig_var_exp_template == NULL)
-    orig_var_exp_template = buildVarRefExp(orig_var, bb1);
-
-  // Build distinct trees for assignment lhs and rhs to avoid reusing the same
-  // expression node in two places.
-  SgExpression *orig_var_lhs_exp = copyExpression(orig_var_exp_template);
-  SgExpression *orig_var_rhs_exp = copyExpression(orig_var_exp_template);
+  auto *orig_var_symbol =
+      isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
+  SgExpression *orig_var_lhs_exp = buildClauseVariableValue(orig_var_symbol);
+  SgExpression *orig_var_rhs_exp = buildClauseVariableValue(orig_var_symbol);
   SgType *reduction_result_type = orig_var_rhs_exp->get_type();
   ROSE_ASSERT(reduction_result_type != nullptr);
 
@@ -12000,16 +11313,16 @@ static void insertInnerThreadBlockReduction(
   end_stmt_list.push_back(func_call_stmt);
 }
 // Generate element-by-element assignment between fixed-bound arrays.
-static SgBasicBlock *
-generateArrayAssignmentStatements(SgInitializedName *left_operand,
-                                  SgInitializedName *right_operand,
-                                  SgScopeStatement *scope) {
+static SgBasicBlock *generateArrayAssignmentStatements(
+    const std::string &left_name, SgExpression *left_operand,
+    const std::string &right_name, SgExpression *right_operand,
+    SgScopeStatement *scope) {
   ROSE_ASSERT(scope != NULL);
   ROSE_ASSERT(left_operand != NULL);
   ROSE_ASSERT(right_operand != NULL);
 
-  SgType *left_type = left_operand->get_type();
-  SgType *right_type = right_operand->get_type();
+  SgType *left_type = stripTypeAliasesAndReferences(left_operand->get_type());
+  SgType *right_type = stripTypeAliasesAndReferences(right_operand->get_type());
   SgArrayType *left_array_type = isSgArrayType(left_type);
   SgArrayType *right_array_type = isSgArrayType(right_type);
 
@@ -12031,21 +11344,17 @@ generateArrayAssignmentStatements(SgInitializedName *left_operand,
 
   SgBasicBlock *bb = buildBasicBlock();
 
-  string right_name = right_operand->get_name().getString();
   string right_name_p = right_name + "_ap"; // array pointer (ap)
   SgType *elementPointerType = buildPointerType(storage_element_type);
   SgAssignInitializer *initor = buildAssignInitializer(
-      buildCastExp(buildVarRefExp(right_operand, scope), elementPointerType),
-      elementPointerType);
+      buildCastExp(right_operand, elementPointerType), elementPointerType);
   SgVariableDeclaration *decl_right =
       buildVariableDeclaration(right_name_p, elementPointerType, initor, bb);
   bb->append_statement(decl_right);
 
-  string left_name = left_operand->get_name().getString();
   string left_name_p = left_name + "_ap";
   SgAssignInitializer *initor2 = buildAssignInitializer(
-      buildCastExp(buildVarRefExp(left_operand, scope), elementPointerType),
-      elementPointerType);
+      buildCastExp(left_operand, elementPointerType), elementPointerType);
   SgVariableDeclaration *decl_left =
       buildVariableDeclaration(left_name_p, elementPointerType, initor2, bb);
   bb->append_statement(decl_left);
@@ -12296,7 +11605,6 @@ static void transOmpVariablesWithContext(
   var_list.erase(new_end, var_list.end());
   VariableSymbolMap_t var_map;
   ASTtools::VarSymSet_t var_set;
-  std::set<SgVariableSymbol *> scalar_locals_from_pointer_symbols;
   std::set<SgVariableSymbol *> generated_private_symbols;
   ExactOmpPrivateNameReservations private_name_reservations;
 
@@ -12305,11 +11613,16 @@ static void transOmpVariablesWithContext(
   for (size_t i = 0; i < var_list.size(); i++) {
     SgInitializedName *orig_var = var_list[i];
     ROSE_ASSERT(orig_var != NULL);
-    // Task capture storage owns firstprivate copies.
-    if (isSgOmpTaskStatement(clause_stmt) &&
-        isInClauseVariableList(orig_var, clause_stmt,
-                               V_SgOmpFirstprivateClause))
-      continue;
+    // A task copies its firstprivate variables when it captures them.  Only a
+    // value behind a pointer needs its own variable ahead of the task.
+    if (isSgOmpTaskStatement(clause_stmt)) {
+      const bool is_captured = isInClauseVariableList(
+          orig_var, clause_stmt, V_SgOmpFirstprivateClause);
+      const bool is_ahead = isAncestor(bb1, clause_stmt);
+      if (is_ahead ? !is_captured || Outliner::capturedValueDepth(orig_var) == 0
+                   : is_captured)
+        continue;
+    }
     string orig_name = orig_var->get_name().getString();
     SgVariableSymbol *active_symbol =
         isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
@@ -12319,27 +11632,7 @@ static void transOmpVariablesWithContext(
     SgType *base_type = stripTypeAliases(orig_type);
     ROSE_ASSERT(base_type != nullptr && isSgTypeUnknown(base_type) == nullptr &&
                 isSgTypeDefault(base_type) == nullptr);
-    SgExpression *orig_var_exp = NULL;
-    if (SgOmpExecStatement *target = isSgOmpExecStatement(clause_stmt)) {
-      std::map<SgOmpExecStatement *,
-               std::map<SgInitializedName *, SgExpression *> *>::const_iterator
-          map_iter = clause_variable_renaming_record.find(target);
-      if (map_iter != clause_variable_renaming_record.end()) {
-        if (map_iter->second == nullptr) {
-          failOutlinedClauseRecord(
-              "has a null mapping during clause-variable translation", target,
-              orig_var);
-        }
-        std::map<SgInitializedName *, SgExpression *>::const_iterator var_iter =
-            map_iter->second->find(orig_var);
-        if (var_iter != map_iter->second->end()) {
-          (void)exactDetachedBackingSymbol(target, var_iter->second);
-          orig_var_exp = copyExpression(var_iter->second);
-        }
-      }
-    }
-    if (orig_var_exp == NULL)
-      orig_var_exp = buildVarRefExp(active_symbol);
+    SgExpression *orig_var_exp = buildClauseVariableValue(active_symbol);
 
     VariantVector vvt(V_SgOmpPrivateClause);
     vvt.push_back(V_SgOmpReductionClause);
@@ -12419,27 +11712,8 @@ static void transOmpVariablesWithContext(
         // be initialized element-by-element
         // Liao, 4/12/2010
         if (is_firstprivate && !isSgArrayType(effective_type)) {
-          SgExpression *init_value = NULL;
-          // Nested task outlining can leave firstprivate clause variables bound
-          // to stale declaration types while body references use the visible
-          // in-scope symbol. Keep the local firstprivate declaration type and
-          // initializer consistent with the active symbol in this specific
-          // situation.
-          if (isSgOmpTaskStatement(clause_stmt) != NULL &&
-              stripTypeAliases(active_symbol->get_type()) !=
-                  stripTypeAliases(effective_type)) {
-            SgExpression *active_value = NULL;
-            if (buildExpressionMatchingTypeFromActiveSymbol(
-                    active_symbol, effective_type, active_value)) {
-              init_value = active_value;
-            } else {
-              init_value = copyExpression(orig_var_exp);
-            }
-          } else {
-            init_value = copyExpression(orig_var_exp);
-          }
-
-          init = buildAssignInitializer(init_value, effective_type);
+          init = buildAssignInitializer(copyExpression(orig_var_exp),
+                                        effective_type);
         }
 
         string private_name = allocateExactOmpPrivateName(
@@ -12467,11 +11741,6 @@ static void transOmpVariablesWithContext(
         recordExactOmpPrivateSymbolMapping(var_map, active_symbol, local_symbol,
                                            local_symbol_scope,
                                            generated_private_symbols, true);
-        if (isPointerBackedType(active_symbol->get_type()) &&
-            isSgPointerType(stripTypeAliases(local_symbol->get_type())) ==
-                NULL) {
-          scalar_locals_from_pointer_symbols.insert(local_symbol);
-        }
       } else if (is_firstprivate) {
         // C/C++ function parameters declared as arrays decay to pointers. For
         // firstprivate, create a local pointer copy instead of rewriting uses
@@ -12494,24 +11763,20 @@ static void transOmpVariablesWithContext(
         recordExactOmpPrivateSymbolMapping(var_map, active_symbol, local_symbol,
                                            bb1, generated_private_symbols,
                                            true);
-        if (isPointerBackedType(active_symbol->get_type()) &&
-            isSgPointerType(stripTypeAliases(local_symbol->get_type())) ==
-                NULL) {
-          scalar_locals_from_pointer_symbols.insert(local_symbol);
-        }
       } else {
         var_set.insert(active_symbol);
       }
     }
     // step 2. Initialize the local copy for array-type firstprivate variables
-    // TODO copyin, copyprivate
     if (isInClauseVariableList(orig_var, clause_stmt,
                                V_SgOmpFirstprivateClause) &&
-        isSgArrayType(orig_type) &&
+        isSgArrayType(
+            stripTypeAliasesAndReferences(orig_var_exp->get_type())) &&
         !isSgFunctionDefinition(orig_var->get_scope())) {
       SgInitializedName *leftArray = getFirstInitializedName(local_decl);
-      SgBasicBlock *arrayAssign =
-          generateArrayAssignmentStatements(leftArray, orig_var, bb1);
+      SgBasicBlock *arrayAssign = generateArrayAssignmentStatements(
+          leftArray->get_name().getString(), buildVarRefExp(leftArray),
+          orig_name, copyExpression(orig_var_exp), bb1);
       front_stmt_list.push_back(arrayAssign);
     }
     if (isReductionVar) // create initial value assignment for the local
@@ -12584,10 +11849,6 @@ static void transOmpVariablesWithContext(
   for (SgNode *node : NodeQuery::querySubTree(bb1, V_SgVarRefExp)) {
     SgVarRefExp *reference = isSgVarRefExp(node);
     ROSE_ASSERT(reference != NULL);
-    if (shouldSkipOpenMPClauseVarRefRewrite(reference)) {
-      (void)requirePreservedOpenMPClauseVarRefRole(reference);
-      continue;
-    }
     VariableSymbolMap_t::const_iterator stale =
         var_map.find(isSgVariableSymbol(reference->get_symbol()));
     if (stale != var_map.end()) {
@@ -12604,7 +11865,6 @@ static void transOmpVariablesWithContext(
   replaceVariablesWithPointerDereference(
       bb1,
       var_set); // Variables that must be replaced by a pointer to the variable
-  normalizeScalarLocalDerefUses(bb1, scalar_locals_from_pointer_symbols);
 
   // We delay the insertion of declaration, initialization , and save-back
   // statements until variable replacement is done in order to avoid replacing
@@ -13554,7 +12814,7 @@ void lower_omp(SgSourceFile *file) {
 
   // post processing
   post_processing(file);
-  clearClauseVariableRenamingRecord();
+  Outliner::clearCapturedValueDepths();
   delete target_outlined_function_list;
   target_outlined_function_list = nullptr;
 }
@@ -13774,9 +13034,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
         "deep copy has no exact replaceable detached canonical prototype",
         new_outlined_function, obsolete_copied_canonical);
   }
-  std::vector<PreparedClauseVariableRenaming> preparedClauseMappings =
-      prepareClauseVariableRenamingRecords(outlined_func, new_outlined_function,
-                                           identityMap);
+  Outliner::moveCapturedValueDepths(outlined_func, identityMap);
 
   auto translateCrossOutputType =
       [new_file,
@@ -14942,7 +14200,6 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
 
   // remove the outlined function in the original file and perform post
   // processing later once the outlined-file transformations are complete
-  commitClauseVariableRenamingRecords(preparedClauseMappings);
   removeStatement(outlined_func);
   extern_header->set_definingDeclaration(NULL);
   SgSourceFile *original_file = isSgSourceFile(original_scope->get_parent());

@@ -12738,7 +12738,8 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
     } else {
       ROSE_ABORT();
     }
-  } else if (isSgStatement(parent) || isSgExpression(parent)) {
+  } else if (isSgStatement(parent) || isSgExpression(parent) ||
+             isSgOmpClause(parent)) {
     DirectExpressionEdgeReplacer replacer(oldExp, newExp);
     parent->processDataMemberReferenceToPointers(&replacer);
     if (replacer.replacements() != 1) {

@@ -43,13 +43,37 @@
 //! Stores a variable symbol remapping.
 typedef std::map<const SgVariableSymbol *, SgVariableSymbol *> VarSymRemap_t;
 
-extern std::map<SgOmpExecStatement *,
-                std::map<SgInitializedName *, SgExpression *> *>
-    clause_variable_renaming_record;
-
 using namespace std;
 using namespace SageInterface;
 using namespace SageBuilder;
+
+static std::map<const SgInitializedName *, size_t> captured_value_depths;
+
+size_t Outliner::capturedValueDepth(const SgInitializedName *variable) {
+  const auto depth = captured_value_depths.find(variable);
+  return depth == captured_value_depths.end() ? 0 : depth->second;
+}
+
+void Outliner::moveCapturedValueDepths(
+    SgFunctionDeclaration *function,
+    const SgCopyHelp::copiedNodeMapType &copies) {
+  for (SgNode *node : NodeQuery::querySubTree(function, V_SgInitializedName)) {
+    const auto depth = captured_value_depths.find(isSgInitializedName(node));
+    if (depth == captured_value_depths.end())
+      continue;
+    captured_value_depths[isSgInitializedName(copies.at(node))] = depth->second;
+    captured_value_depths.erase(depth);
+  }
+}
+
+void Outliner::clearCapturedValueDepths() { captured_value_depths.clear(); }
+
+bool Outliner::isClauseVariableName(const SgVarRefExp *reference) {
+  auto *clause = getEnclosingNode<SgOmpVariablesClause>(reference);
+  return clause != nullptr &&
+         (isSgOmpMapItem(reference->get_parent()) != nullptr ||
+          reference->get_parent() == clause->get_variables());
+}
 
 namespace {
 
@@ -2355,12 +2379,15 @@ static void remapVarSyms(
     markVarRefRewrite(ref);
   };
 
-  auto retargetVarRefToSymbol = [&](SgVarRefExp *ref,
-                                    SgVariableSymbol *symbol) {
-    ROSE_ASSERT(ref != NULL);
-    ROSE_ASSERT(symbol != NULL);
-    requireExactVarRefRetargetTypes(ref, symbol, local_type_plan, type_bindings);
+  // The variable of a reference stands for the captured one from here on, also
+  // in the data environments of the tasks around the reference.
+  auto replaceCapturedVariable = [&](SgVarRefExp *ref, SgVariableSymbol *symbol,
+                                     size_t dereferences) {
     SgInitializedName *original = ref->get_symbol()->get_declaration();
+    SgInitializedName *replacement = symbol->get_declaration();
+    dereferences += Outliner::capturedValueDepth(original);
+    if (dereferences > 0)
+      captured_value_depths[replacement] = dereferences;
     for (SgNode *owner = ref->get_parent(); owner != NULL;
          owner = owner->get_parent()) {
       if (auto *task = isSgOmpTaskStatement(owner)) {
@@ -2368,12 +2395,21 @@ static void remapVarSyms(
         for (auto *variables : {&task->get_semantic_firstprivate_variables(),
                                 &task->get_semantic_private_variables()})
           std::replace(variables->begin(), variables->end(), original,
-                       symbol->get_declaration());
+                       replacement);
         task->validate_semantic_data_environment();
       }
       if (owner == b)
         break;
     }
+  };
+
+  auto retargetVarRefToSymbol = [&](SgVarRefExp *ref,
+                                    SgVariableSymbol *symbol) {
+    ROSE_ASSERT(ref != NULL);
+    ROSE_ASSERT(symbol != NULL);
+    requireExactVarRefRetargetTypes(ref, symbol, local_type_plan,
+                                    type_bindings);
+    replaceCapturedVariable(ref, symbol, 0);
     const std::vector<CheckedCastSnapshot> enclosing_casts =
         captureEnclosingCheckedCasts(ref);
 
@@ -2450,6 +2486,12 @@ static void remapVarSyms(
               static_cast<void *>(ref_orig), static_cast<void *>(sym_new));
       ROSE_ABORT();
     }
+    replaceCapturedVariable(ref_orig, sym_new, 1);
+    if (Outliner::isClauseVariableName(ref_orig)) {
+      ref_orig->set_symbol(sym_new);
+      clearQualification(ref_orig);
+      return;
+    }
     SgVarRefExp *replacement_reference = buildVarRefExp(sym_new);
     if (replacement_reference == NULL ||
         replacement_reference->get_type() != replacement_declared_type) {
@@ -2467,241 +2509,6 @@ static void remapVarSyms(
       ROSE_ABORT();
     }
     deref_exp->set_need_paren(true);
-
-    if (SgOmpClause *omp_clause =
-            getEnclosingNode<SgOmpClause>(ref_orig, true)) {
-      SgOmpClauseList *clause_list =
-          isSgOmpClauseList(omp_clause->get_parent());
-      if (clause_list == NULL) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[openmp-clause-list]: outlining found a "
-                "clause without exact clause-list ownership\n");
-        ROSE_ABORT();
-      }
-      const SgOmpClausePtrList &clauses = clause_list->get_clauses();
-      if (std::find(clauses.begin(), clauses.end(), omp_clause) ==
-          clauses.end()) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[openmp-clause-list]: outlining found a "
-                "clause missing from its owning clause list\n");
-        ROSE_ABORT();
-      }
-      SgOmpExecStatement *directive =
-          isSgOmpExecStatement(clause_list->get_parent());
-      SgOmpClauseBodyStatement *body_directive =
-          isSgOmpClauseBodyStatement(directive);
-      SgOmpClauseStatement *clause_directive =
-          isSgOmpClauseStatement(directive);
-      if (directive == NULL ||
-          (body_directive == NULL && clause_directive == NULL) ||
-          (body_directive != NULL &&
-           body_directive->get_clause_list() != clause_list) ||
-          (clause_directive != NULL &&
-           clause_directive->get_clause_list() != clause_list)) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[openmp-clause-list]: outlining found a "
-                "clause list without an executable directive owner\n");
-        ROSE_ABORT();
-      }
-      SgInitializedName *original_name =
-          ref_orig->get_symbol()->get_declaration();
-      if (original_name == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-                "directive=%p reference=%p has no exact initialized-name "
-                "identity\n",
-                static_cast<void *>(directive), static_cast<void *>(ref_orig));
-        ROSE_ABORT();
-      }
-
-      auto directive_mapping = clause_variable_renaming_record.find(directive);
-      if (directive_mapping == clause_variable_renaming_record.end()) {
-        directive_mapping =
-            clause_variable_renaming_record
-                .emplace(directive,
-                         new std::map<SgInitializedName *, SgExpression *>())
-                .first;
-      }
-      std::map<SgInitializedName *, SgExpression *> *name_mapping =
-          directive_mapping->second;
-      if (name_mapping == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-                "directive=%p has a null exact identity map\n",
-                static_cast<void *>(directive));
-        ROSE_ABORT();
-      }
-      const auto inserted = name_mapping->emplace(original_name, deref_exp);
-      if (!inserted.second) {
-        SgExpression *existing_expression = inserted.first->second;
-        SgPointerDerefExp *existing_deref =
-            isSgPointerDerefExp(existing_expression);
-        SgPointerDerefExp *existing_leaf_owner = existing_deref;
-        SgVarRefExp *existing_reference = NULL;
-        bool exact_existing_chain = existing_deref != NULL;
-        while (exact_existing_chain && existing_leaf_owner != NULL) {
-          SgExpression *operand = existing_leaf_owner->get_operand();
-          SgPointerType *operand_pointer =
-              operand != NULL ? isSgPointerType(operand->get_type()) : NULL;
-          if (operand == NULL || operand->get_parent() != existing_leaf_owner ||
-              operand_pointer == NULL ||
-              operand_pointer->get_base_type() !=
-                  existing_leaf_owner->get_type()) {
-            exact_existing_chain = false;
-            break;
-          }
-          if (SgPointerDerefExp *nested = isSgPointerDerefExp(operand)) {
-            existing_leaf_owner = nested;
-            continue;
-          }
-          existing_reference = isSgVarRefExp(operand);
-          exact_existing_chain = existing_reference != NULL;
-          break;
-        }
-        SgVarRefExp *new_reference = isSgVarRefExp(deref_exp->get_operand());
-        SgVariableSymbol *existing_symbol =
-            existing_reference != NULL
-                ? isSgVariableSymbol(existing_reference->get_symbol())
-                : NULL;
-        SgInitializedName *existing_backing =
-            existing_symbol != NULL ? existing_symbol->get_declaration() : NULL;
-        SgPointerType *existing_pointer =
-            existing_reference != NULL
-                ? isSgPointerType(existing_reference->get_type())
-                : NULL;
-        SgPointerType *new_pointer =
-            new_reference != NULL ? isSgPointerType(new_reference->get_type())
-                                  : NULL;
-        const bool exact_current_backing =
-            exact_existing_chain && existing_reference != NULL &&
-            new_reference != NULL &&
-            existing_reference->get_symbol() == sym_new &&
-            new_reference->get_symbol() == sym_new &&
-            existing_reference->get_type() == sym_new->get_type() &&
-            new_reference->get_type() == sym_new->get_type() &&
-            existing_deref != NULL &&
-            existing_deref->get_type() == deref_exp->get_type();
-        const bool exact_nested_backing =
-            exact_existing_chain && existing_symbol != NULL &&
-            existing_backing != NULL && existing_symbol != sym_new &&
-            existing_reference->get_type() == existing_symbol->get_type() &&
-            new_reference->get_symbol() == sym_new &&
-            new_reference->get_type() == sym_new->get_type() &&
-            new_pointer != NULL &&
-            new_pointer->get_base_type() == deref_exp->get_type() &&
-            deref_exp->get_type() == existing_reference->get_type();
-        const bool exact_superseded_backing =
-            exact_existing_chain && existing_symbol != NULL &&
-            existing_backing != NULL && existing_symbol != sym_new &&
-            existing_backing != original_name &&
-            existing_reference->get_type() == existing_symbol->get_type() &&
-            new_reference->get_symbol() == sym_new &&
-            new_reference->get_type() == sym_new->get_type() &&
-            existing_pointer != NULL && new_pointer != NULL &&
-            existing_deref != NULL &&
-            existing_pointer->get_base_type() == existing_deref->get_type() &&
-            new_pointer->get_base_type() == deref_exp->get_type() &&
-            SageInterface::isEquivalentType(existing_deref->get_type(),
-                                            deref_exp->get_type());
-        if (existing_expression == NULL ||
-            existing_expression->get_parent() != NULL ||
-            deref_exp->get_parent() != NULL || existing_deref == NULL ||
-            existing_reference == NULL || new_reference == NULL ||
-            existing_leaf_owner == NULL ||
-            existing_reference->get_parent() != existing_leaf_owner ||
-            new_reference->get_parent() != deref_exp ||
-            (!exact_current_backing && !exact_nested_backing &&
-             !exact_superseded_backing)) {
-          fprintf(
-              stderr,
-              "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-              "directive=%p initialized-name=%p existing-expression=%p "
-              "existing-symbol=%p new-expression=%p new-symbol=%p "
-              "expected-symbol=%p existing-type=%p new-type=%p "
-              "expected-type=%p existing-backing=%p original-name=%p "
-              "existing-pointer=%p existing-base=%p existing-result=%p "
-              "new-pointer=%p new-base=%p new-result=%p equivalent=%d "
-              "has conflicting exact backing symbol or type identities\n",
-              static_cast<void *>(directive),
-              static_cast<void *>(original_name),
-              static_cast<void *>(existing_expression),
-              static_cast<void *>(existing_reference != NULL
-                                      ? existing_reference->get_symbol()
-                                      : NULL),
-              static_cast<void *>(deref_exp),
-              static_cast<void *>(
-                  new_reference != NULL ? new_reference->get_symbol() : NULL),
-              static_cast<void *>(sym_new),
-              static_cast<void *>(existing_reference != NULL
-                                      ? existing_reference->get_type()
-                                      : NULL),
-              static_cast<void *>(
-                  new_reference != NULL ? new_reference->get_type() : NULL),
-              static_cast<void *>(sym_new->get_type()),
-              static_cast<void *>(existing_backing),
-              static_cast<void *>(original_name),
-              static_cast<void *>(existing_pointer),
-              static_cast<void *>(existing_pointer != NULL
-                                      ? existing_pointer->get_base_type()
-                                      : NULL),
-              static_cast<void *>(
-                  existing_deref != NULL ? existing_deref->get_type() : NULL),
-              static_cast<void *>(new_pointer),
-              static_cast<void *>(
-                  new_pointer != NULL ? new_pointer->get_base_type() : NULL),
-              static_cast<void *>(deref_exp->get_type()),
-              existing_deref != NULL &&
-                      SageInterface::isEquivalentType(
-                          existing_deref->get_type(), deref_exp->get_type())
-                  ? 1
-                  : 0);
-          ROSE_ABORT();
-        }
-        if (exact_nested_backing) {
-          existing_leaf_owner->set_operand_i(deref_exp);
-          deref_exp->set_parent(existing_leaf_owner);
-          existing_reference->set_parent(NULL);
-          if (existing_leaf_owner->get_operand() != deref_exp ||
-              deref_exp->get_parent() != existing_leaf_owner ||
-              existing_reference->get_parent() != NULL) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-                    "directive=%p failed exact nested pointer composition\n",
-                    static_cast<void *>(directive));
-            ROSE_ABORT();
-          }
-          SageInterface::deleteAST(
-              existing_reference,
-              SageInterface::DeleteAstMode::kRequireIsolated);
-          if (SgNode::isLiveNode(existing_reference)) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-                    "directive=%p did not retire the superseded pointer "
-                    "leaf\n",
-                    static_cast<void *>(directive));
-            ROSE_ABORT();
-          }
-        } else if (exact_superseded_backing) {
-          inserted.first->second = deref_exp;
-          SageInterface::deleteAST(
-              existing_expression,
-              SageInterface::DeleteAstMode::kRequireIsolated);
-          if (SgNode::isLiveNode(existing_expression)) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[clause-variable-renaming-record]: "
-                    "directive=%p did not retire the superseded exact "
-                    "backing expression\n",
-                    static_cast<void *>(directive));
-            ROSE_ABORT();
-          }
-        } else {
-          SageInterface::deleteAST(
-              deref_exp, SageInterface::DeleteAstMode::kRequireIsolated);
-        }
-      }
-      validateEnclosingCheckedCasts(enclosing_casts);
-      return;
-    }
 
     // flush lists are lowered to runtime calls and should not be rewritten as
     // dereference expressions in-place.

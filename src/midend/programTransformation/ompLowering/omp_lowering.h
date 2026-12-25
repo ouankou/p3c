@@ -88,25 +88,6 @@ unsigned long long requireExactPositiveIntegralConstant(
 void requireExactIntegralConstantExpression(SgExpression *expression,
                                             const char *contract);
 
-//! Exact identities produced when an outlined OpenMP clause-variable record is
-//! transferred through one deep-copy transaction.
-struct ClauseVariableCopyIdentity {
-  SgOmpExecStatement *directive;
-  SgInitializedName *clauseVariable;
-  SgVariableSymbol *backingSymbol;
-};
-
-//! Resolve one original directive, all of the clause variable's exact
-//! expression identities, and its pointer-backing symbol through the deep-copy
-//! identity map.  The copied clause expressions must agree on exactly one
-//! symbol/declaration.  Missing, identity, ambiguous, or wrongly typed mappings
-//! are hard errors; spelling and scope lookup are never used.
-ROSE_DLL_API ClauseVariableCopyIdentity requireExactClauseVariableCopyIdentity(
-    const SgCopyHelp::copiedNodeMapType &identityMap,
-    SgOmpExecStatement *originalDirective,
-    SgInitializedName *originalClauseVariable,
-    SgVariableSymbol *originalBackingSymbol);
-
 //! Translate "omp target"
 void transOmpTarget(SgNode *node);
 
