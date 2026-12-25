@@ -598,6 +598,37 @@ int patchUpImplicitMappingVariables(SgFile *file) {
   return result;
 } // end patchUpImplicitMappingVariables()
 
+// The clause for a variable that a parallel or teams region uses without naming
+// it in a clause
+static VariantT implicitDataSharingClause(SgOmpClauseBodyStatement *target,
+                                          SgInitializedName *variable) {
+  const auto defaults = getClause(target, V_SgOmpDefaultClause);
+  if (defaults.empty())
+    return V_SgOmpSharedClause;
+  VariantT clause = V_SgOmpSharedClause;
+  switch (isSgOmpDefaultClause(defaults.front())->get_data_sharing()) {
+  case SgOmpClause::e_omp_default_firstprivate:
+    clause = V_SgOmpFirstprivateClause;
+    break;
+  case SgOmpClause::e_omp_default_private:
+    clause = V_SgOmpPrivateClause;
+    break;
+  default:
+    return clause;
+  }
+  // The construct with one of these clauses updates the variable of the region.
+  VariantVector updates(V_SgOmpLastprivateClause);
+  updates.push_back(V_SgOmpReductionClause);
+  updates.push_back(V_SgOmpLinearClause);
+  for (SgNode *node : NodeQuery::querySubTree(target->get_body(),
+                                              V_SgOmpClauseBodyStatement)) {
+    if (isInClauseVariableList(variable, isSgOmpClauseBodyStatement(node),
+                               updates))
+      return V_SgOmpSharedClause;
+  }
+  return clause;
+}
+
 int patchUpImplicitSharedVariables(SgFile *file) {
   int result = 0;
   ROSE_ASSERT(file != NULL);
@@ -645,6 +676,7 @@ int patchUpImplicitSharedVariables(SgFile *file) {
       vv.push_back(V_SgOmpSharedClause);
       vv.push_back(V_SgOmpFirstprivateClause);
       vv.push_back(V_SgOmpCopyinClause);
+      vv.push_back(V_SgOmpReductionClause);
       if (isInClauseVariableList(init_var, target, vv))
         continue;
       if (isThreadprivate(var_ref->get_symbol()))
@@ -653,13 +685,13 @@ int patchUpImplicitSharedVariables(SgFile *file) {
       // variable
       if (isSgClassDefinition(init_var->get_scope()))
         continue;
+      const VariantT clause = implicitDataSharingClause(target, init_var);
       // Skip variables which are shared in enclosing constructs
-      if (!isSgGlobal(var_scope) &&
+      if (clause == V_SgOmpSharedClause && !isSgGlobal(var_scope) &&
           isSharedInEnclosingConstructs(init_var, target))
         continue;
 
-      // Now it should be in a shared variable
-      addClauseVariable(init_var, target, V_SgOmpSharedClause);
+      addClauseVariable(init_var, target, clause);
       result++;
     } // end for each variable reference
   }

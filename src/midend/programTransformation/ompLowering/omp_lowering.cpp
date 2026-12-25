@@ -1,6 +1,7 @@
 // tps (01/14/2010) : Switching from rose.h to sage3.
 #include "omp_lowering.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "Outliner.hh"
 
 #include "RoseAst.h"
@@ -4051,9 +4052,7 @@ namespace {
 
 } // namespace
 
-// The value of a variable that a clause names.  An outlined function may reach
-// it through a pointer.
-static SgExpression *buildClauseVariableValue(SgVariableSymbol *symbol) {
+SgExpression *OmpSupport::buildClauseVariableValue(SgVariableSymbol *symbol) {
   SgExpression *value = buildVarRefExp(symbol);
   for (size_t depth = Outliner::capturedValueDepth(symbol->get_declaration());
        depth > 0; --depth) {
@@ -4370,7 +4369,7 @@ recordTargetOutlinedFunction(SgFunctionDeclaration *outlined_function,
 
 static void
 transOmpVariablesWithContext(SgStatement *ompStmt, SgBasicBlock *bb1,
-                             SgExpression *orig_loop_upper = NULL,
+                             SgVariableDeclaration *last_iter = NULL,
                              bool isAcceleratorModel = false,
                              GpuOffloadLoweringContext *offload_ctx = NULL);
 
@@ -5084,6 +5083,136 @@ static void detachNormalizedWorksharingLoop(SgOmpClauseBodyStatement *target,
   loop->set_parent(nullptr);
 }
 
+static SgStatement *buildBarrierCall(SgVariableDeclaration *global_tid,
+                                     SgScopeStatement *scope) {
+  return buildFunctionCallStmt(
+      getKmpcRuntimeFunctionName("__kmpc_barrier"), buildVoidType(),
+      buildExprListExp(buildIntVal(0), buildVarRefExp(global_tid)), scope);
+}
+
+// Add a statement to the end of every iteration, also before each continue.
+static void
+appendToIterations(SgForStatement *loop,
+                   const std::function<SgStatement *(SgBasicBlock *)> &build) {
+  SgBasicBlock *body = ensureBasicBlockAsBodyOfFor(loop);
+  ROSE_ASSERT(body != nullptr);
+  for (SgNode *node : NodeQuery::querySubTree(body, V_SgContinueStmt)) {
+    SgContinueStmt *next_iteration = isSgContinueStmt(node);
+    if (findEnclosingLoop(next_iteration) == loop)
+      insertStatementBefore(next_iteration, build(body));
+  }
+  appendStatement(build(body), body);
+}
+
+// A linear variable of a loop, and the value that it has ahead of the loop
+struct LinearVariable {
+  SgVariableSymbol *symbol = nullptr;
+  SgVariableDeclaration *start = nullptr;
+  SgExpression *step = nullptr;
+};
+
+// The linear variables of a loop, and the head of the loop that counts the
+// iterations
+struct LinearVariables {
+  std::vector<LinearVariable> variables;
+  SgExpression *lower = nullptr;
+  SgExpression *stride = nullptr;
+  bool is_incremental = true;
+};
+
+static LinearVariables appendLinearStarts(SgOmpClauseBodyStatement *target,
+                                          SgExpression *lower,
+                                          SgExpression *stride,
+                                          bool is_incremental,
+                                          SgBasicBlock *bb1) {
+  LinearVariables result;
+  result.lower = lower;
+  result.stride = stride;
+  result.is_incremental = is_incremental;
+  for (SgOmpClause *node : getClause(target, V_SgOmpLinearClause)) {
+    auto *clause = isSgOmpLinearClause(node);
+    for (SgExpression *item : clause->get_variables()->get_expressions()) {
+      LinearVariable linear;
+      ROSE_ASSERT(isSgVarRefExp(item) != nullptr);
+      linear.symbol = isSgVarRefExp(item)->get_symbol();
+      linear.step = clause->get_step();
+      SgExpression *value = buildClauseVariableValue(linear.symbol);
+      SgType *type = Rose::AST::referencedType(value->get_type());
+      linear.start = buildVariableDeclaration(
+          "__" + linear.symbol->get_name().getString() + "_start_" +
+              std::to_string(++gensym_counter),
+          type, buildAssignInitializer(value, type), bb1);
+      appendStatement(linear.start, bb1);
+      result.variables.push_back(linear);
+    }
+  }
+  return result;
+}
+
+// Set the linear variables at the start of an iteration, and at its end to the
+// value for the next one:
+//   for (...) {
+//     k = start + (index - lower) / stride * step;
+//     ...
+//     k = start + ((index - lower) / stride + 1) * step;
+//   }
+// A loop that counts down uses lower - index. The distance is unsigned, so that
+// it is exact for every type of the index and its bound.
+static void appendLinearValues(const LinearVariables &linear_variables,
+                               SgForStatement *loop,
+                               SgVariableDeclaration *index_decl) {
+  SgType *count_type = buildLongLongType();
+  SgType *distance_type = buildUnsignedLongLongType();
+  auto build_value = [&](const LinearVariable &linear, bool next) {
+    SgExpression *index =
+        buildCastExp(buildVarRefExp(index_decl), distance_type);
+    SgExpression *lower =
+        buildCastExp(buildCastExp(copyExpression(linear_variables.lower),
+                                  getFirstVariable(*index_decl).get_type()),
+                     distance_type);
+    if (!linear_variables.is_incremental)
+      std::swap(index, lower);
+    SgExpression *count = buildCastExp(
+        buildDivideOp(buildSubtractOp(index, lower, distance_type),
+                      buildCastExp(copyExpression(linear_variables.stride),
+                                   distance_type),
+                      distance_type),
+        count_type);
+    if (next)
+      count = buildAddOp(count, buildIntVal(1), count_type);
+    if (linear.step != nullptr)
+      count = buildMultiplyOp(
+          count, buildCastExp(copyExpression(linear.step), count_type),
+          count_type);
+    SgExpression *start = buildVarRefExp(linear.start);
+    SgType *type = start->get_type();
+    return buildAssignStatement(buildClauseVariableValue(linear.symbol),
+                                buildAddOp(start, count, type));
+  };
+  SgStatementPtrList values;
+  for (const LinearVariable &linear : linear_variables.variables) {
+    values.push_back(build_value(linear, false));
+    appendToIterations(
+        loop, [&](SgBasicBlock *) { return build_value(linear, true); });
+  }
+  if (!values.empty())
+    prependStatementList(values, ensureBasicBlockAsBodyOfFor(loop));
+}
+
+// A thread can reach the last iteration and assign the original variable while
+// another one still copies its value, unless all copies exist first.
+static void appendCopyBarrier(SgOmpClauseBodyStatement *target,
+                              SgVariableDeclaration *global_tid,
+                              SgBasicBlock *bb1) {
+  const SgInitializedNamePtrList copied =
+      collectClauseVariables(target, V_SgOmpFirstprivateClause);
+  if (hasClause(target, V_SgOmpLinearClause) ||
+      std::any_of(copied.begin(), copied.end(), [&](SgInitializedName *name) {
+        return isInClauseVariableList(name, target, V_SgOmpLastprivateClause);
+      }))
+    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
+}
+
 static void transOmpLoop_others(
     SgOmpClauseBodyStatement *target, SgStatement *associated_loop,
     SgVariableDeclaration *index_decl, SgVariableDeclaration *lower_decl,
@@ -5091,7 +5220,8 @@ static void transOmpLoop_others(
     SgVariableDeclaration *last_iter_decl, SgBasicBlock *bb1,
     const KmpcGlobalTidSourceContext &tid_context,
     SgExpression *runtime_upper_bound, bool isIncremental,
-    SgInitializedName *orig_index, SgExpression *orig_stride) {
+    SgInitializedName *orig_index, SgExpression *orig_stride,
+    const LinearVariables &linear_variables) {
   ROSE_ASSERT(target != NULL);
   ROSE_ASSERT(index_decl != NULL);
   ROSE_ASSERT(lower_decl != NULL);
@@ -5114,6 +5244,7 @@ static void transOmpLoop_others(
   appendStatement(kmpc_global_tid_declaration, bb1);
   if (kmpc_global_tid_init != NULL)
     appendStatement(kmpc_global_tid_init, bb1);
+  appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
 
   SgType *loop_control_type = getFirstVariable(*lower_decl).get_type();
   ROSE_ASSERT(loop_control_type != nullptr);
@@ -5313,10 +5444,9 @@ static void transOmpLoop_others(
     SageInterface::setCanonicalForLoopInclusiveComparison(for_loop,
                                                           isIncremental);
   SageInterface::setLoopUpperBound(loop, buildVarRefExp(upper_decl));
+  appendLinearValues(linear_variables, for_loop, index_decl);
   if (hasOrder) {
-    SgBasicBlock *iteration_body = ensureBasicBlockAsBodyOfFor(for_loop);
-    ROSE_ASSERT(iteration_body != nullptr);
-    auto build_iteration_end = [&]() {
+    appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
       return buildFunctionCallStmt(
           getKmpcRuntimeFunctionName(use_64_runtime ? "__kmpc_dispatch_fini_8"
                                                     : "__kmpc_dispatch_fini_4"),
@@ -5324,27 +5454,12 @@ static void transOmpLoop_others(
           buildExprListExp(buildIntVal(0),
                            buildVarRefExp(kmpc_global_tid_declaration)),
           iteration_body);
-    };
-    for (SgNode *node :
-         NodeQuery::querySubTree(iteration_body, V_SgContinueStmt)) {
-      SgContinueStmt *next_iteration = isSgContinueStmt(node);
-      if (findEnclosingLoop(next_iteration) == loop) {
-        insertStatementBefore(next_iteration, build_iteration_end());
-      }
-    }
-    appendStatement(build_iteration_end(), iteration_body);
+    });
   }
-  transOmpVariables(target, bb1,
-                    runtime_upper_bound); // This should happen before the
-                                          // barrier is inserted.
-  if (!hasClause(target, V_SgOmpNowaitClause)) {
-    parameters = buildExprListExp(buildIntVal(0),
-                                  buildVarRefExp(kmpc_global_tid_declaration));
-    appendStatement(
-        buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_barrier"),
-                              buildVoidType(), parameters, bb1),
-        bb1);
-  }
+  // This should happen before the barrier is inserted.
+  transOmpVariables(target, bb1, last_iter_decl);
+  if (!hasClause(target, V_SgOmpNowaitClause))
+    appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
 }
 
 void transOmpLoop(SgNode *node) {
@@ -5473,6 +5588,9 @@ void transOmpLoop(SgNode *node) {
   appendStatement(upper_decl, bb1);
   appendStatement(stride_decl, bb1);
   appendStatement(last_iter_decl, bb1);
+  const LinearVariables linear_variables =
+      appendLinearStarts(target, copyExpression(orig_lower),
+                         copyExpression(orig_stride), isIncremental, bb1);
 
   bool hasOrder = false;
   if (hasClause(target, V_SgOmpOrderedClause))
@@ -5499,7 +5617,7 @@ void transOmpLoop(SgNode *node) {
     transOmpLoop_others(target, loop, index_decl, lower_decl, upper_decl,
                         stride_decl, last_iter_decl, bb1, tid_context,
                         runtime_upper_bound, isIncremental, orig_index,
-                        orig_stride);
+                        orig_stride, linear_variables);
   } else {
     SgStatement *kmpc_global_tid_init = NULL;
     SgVariableDeclaration *kmpc_global_tid_declaration =
@@ -5509,6 +5627,7 @@ void transOmpLoop(SgNode *node) {
     appendStatement(kmpc_global_tid_declaration, bb1);
     if (kmpc_global_tid_init != NULL)
       appendStatement(kmpc_global_tid_init, bb1);
+    appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
 
     SgExpression *e4 = NULL;
     SgExpression *e5 = NULL;
@@ -5563,8 +5682,10 @@ void transOmpLoop(SgNode *node) {
       SageInterface::setCanonicalForLoopInclusiveComparison(new_for_loop,
                                                             isIncremental);
     SageInterface::setLoopUpperBound(new_loop, buildVarRefExp(upper_decl));
+    appendLinearValues(linear_variables, isSgForStatement(new_loop),
+                       index_decl);
 
-    transOmpVariables(target, bb1, runtime_upper_bound);
+    transOmpVariables(target, bb1, last_iter_decl);
     SgExprListExp *fini_parameters =
         buildExprListExp(buildIntVal(0), copyExpression(thread_global_tid));
     appendStatement(buildFunctionCallStmt(
@@ -5572,16 +5693,13 @@ void transOmpLoop(SgNode *node) {
                         buildVoidType(), fini_parameters, bb1),
                     bb1);
     // insert barrier if there is no nowait clause
-    if (!hasClause(target, V_SgOmpNowaitClause)) {
-      SgExprListExp *barrier_parameters =
-          buildExprListExp(buildIntVal(0), copyExpression(thread_global_tid));
-      appendStatement(
-          buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_barrier"),
-                                buildVoidType(), barrier_parameters, bb1),
-          bb1);
-    }
+    if (!hasClause(target, V_SgOmpNowaitClause))
+      appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
   }
 
+  for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
+    SageInterface::deleteAST(head,
+                             SageInterface::DeleteAstMode::kRequireIsolated);
   SageInterface::deleteAST(runtime_upper_bound,
                            SageInterface::DeleteAstMode::kRequireIsolated);
   if (SgNode::isLiveNode(runtime_upper_bound)) {
@@ -5847,6 +5965,69 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   return result;
 }
 
+static SgBasicBlock *generateArrayAssignmentStatements(
+    const std::string &left_name, SgExpression *left_operand,
+    const std::string &right_name, SgExpression *right_operand,
+    SgScopeStatement *scope);
+
+// Every thread of the region starts with the values that the threadprivate
+// variables of a copyin clause have in the primary thread:
+//   {
+//     T *primary = &t;
+//     #pragma omp parallel
+//     {
+//       if (primary != &t)
+//         t = *primary;
+//       __kmpc_barrier(0, __kmpc_global_thread_num(0));
+//       ...
+//     }
+//   }
+static void transOmpCopyin(SgOmpParallelStatement *target) {
+  const SgInitializedNamePtrList variables =
+      collectClauseVariables(target, V_SgOmpCopyinClause);
+  if (variables.empty())
+    return;
+  SgBasicBlock *block = buildBasicBlock();
+  replaceStatement(target, block, true);
+  appendStatement(target, block);
+  SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
+  SgStatementPtrList copies;
+  for (SgInitializedName *variable : variables) {
+    auto *symbol = isSgVariableSymbol(variable->get_symbol_from_symbol_table());
+    const std::string name = "__" + variable->get_name().getString() +
+                             "_primary_" + std::to_string(++gensym_counter);
+    SgExpression *address = buildExactAddressOfOp(buildVarRefExp(symbol));
+    auto *address_type = isSgPointerType(address->get_type());
+    ROSE_ASSERT(address_type != nullptr);
+    SgVariableDeclaration *primary = buildVariableDeclaration(
+        name, address_type, buildAssignInitializer(address, address_type),
+        block);
+    insertStatementBefore(target, primary);
+    SgExpression *value = buildVarRefExp(symbol);
+    SgExpression *primary_value = buildPointerDerefExp(
+        buildVarRefExp(primary), address_type->get_base_type());
+    SgStatement *copy = nullptr;
+    if (isSgArrayType(stripTypeAliasesAndReferences(value->get_type())))
+      copy = generateArrayAssignmentStatements(name, value, name + "_value",
+                                               primary_value, body);
+    else
+      copy = buildAssignStatement(value, primary_value);
+    copies.push_back(buildIfStmt(buildNotEqualOp(buildVarRefExp(primary),
+                                                 copyExpression(address),
+                                                 exactLogicalResultType()),
+                                 copy, nullptr));
+  }
+  copies.push_back(buildFunctionCallStmt(
+      getKmpcRuntimeFunctionName("__kmpc_barrier"), buildVoidType(),
+      buildExprListExp(
+          buildIntVal(0),
+          buildFunctionCallExp(
+              getKmpcRuntimeFunctionName("__kmpc_global_thread_num"),
+              buildIntType(), buildExprListExp(buildIntVal(0)), body)),
+      body));
+  prependStatementList(copies, body);
+}
+
 void transOmpParallel(SgNode *node) {
   ROSE_ASSERT(node != NULL);
   SgOmpParallelStatement *target = isSgOmpParallelStatement(node);
@@ -5882,6 +6063,8 @@ void transOmpParallel(SgNode *node) {
   AttachedPreprocessingInfoType save_buf1, save_buf2;
   cutPreprocessingInfo(target, PreprocessingInfo::before, save_buf1);
   cutPreprocessingInfo(target, PreprocessingInfo::after, save_buf2);
+
+  transOmpCopyin(target);
 
   //-----------------------------------------------------------------
   // step 1: generated an outlined function as the task
@@ -9074,14 +9257,6 @@ void transOmpSections(SgNode *node) {
   // Only used to support lastprivate
   SgScopeStatement *section_declaration_scope = bb1;
   SgType *section_index_type = buildIntType();
-  SgVariableDeclaration *sec_var_decl_save = NULL;
-  if (hasClause(target, V_SgOmpLastprivateClause)) {
-    sec_var_decl_save =
-        buildVariableDeclaration(sec_var_name + "_save", section_index_type,
-                                 NULL, section_declaration_scope);
-    appendStatement(sec_var_decl_save, bb1);
-  }
-
   SgVariableDeclaration *sec_var_decl = buildVariableDeclaration(
       sec_var_name, section_index_type, NULL, section_declaration_scope);
   SgVariableDeclaration *sec_lower_decl = buildVariableDeclaration(
@@ -9112,6 +9287,8 @@ void transOmpSections(SgNode *node) {
   appendStatement(
       buildAssignStatement(buildVarRefExp(sec_last_iter_decl), buildIntVal(0)),
       bb1);
+
+  appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
 
   SgExpression *e_last_iter = NULL;
   SgExpression *e_lower = NULL;
@@ -9174,14 +9351,6 @@ void transOmpSections(SgNode *node) {
       buildFunctionCallStmt("abort", buildVoidType(), NULL, scope)));
   appendStatement(default_stmt, isSgBasicBlock(switch_stmt->get_body()));
 
-  // save the current section id before checking for next available one
-  // This is only useful to support lastprivate clause
-  if (hasClause(target, V_SgOmpLastprivateClause)) {
-    SgStatement *save_stmt = buildAssignStatement(
-        buildVarRefExp(sec_var_decl_save), buildVarRefExp(sec_var_decl));
-    appendStatement(save_stmt, isSgBasicBlock(while_stmt->get_body()));
-  }
-
   SgBasicBlock *while_body = isSgBasicBlock(while_stmt->get_body());
   appendStatement(
       buildAssignStatement(buildVarRefExp(sec_var_decl),
@@ -9219,10 +9388,8 @@ void transOmpSections(SgNode *node) {
                               advance_block, NULL),
                   while_body);
 
-  transOmpVariables(
-      target, bb1,
-      buildIntVal(section_count -
-                  1)); // This should happen before the barrier is inserted.
+  // This should happen before the barrier is inserted.
+  transOmpVariables(target, bb1, sec_last_iter_decl);
 
   SgExprListExp *fini_parameters = buildExprListExp(
       buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
@@ -9231,14 +9398,8 @@ void transOmpSections(SgNode *node) {
                       buildVoidType(), fini_parameters, scope),
                   bb1);
 
-  if (!hasClause(target, V_SgOmpNowaitClause)) {
-    SgExprListExp *barrier_parameters = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-    appendStatement(
-        buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_barrier"),
-                              buildVoidType(), barrier_parameters, scope),
-        bb1);
-  }
+  if (!hasClause(target, V_SgOmpNowaitClause))
+    appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
   sections_block->get_statements().clear();
   for (SgStatement *section : section_list) {
     section->set_parent(nullptr);
@@ -10901,6 +11062,7 @@ SgInitializedNamePtrList collectAllClauseVariables(SgStatement *clause_stmt) {
   vvt.push_back(V_SgOmpCopyprivateClause);
   vvt.push_back(V_SgOmpFirstprivateClause);
   vvt.push_back(V_SgOmpLastprivateClause);
+  vvt.push_back(V_SgOmpLinearClause);
   vvt.push_back(V_SgOmpPrivateClause);
   vvt.push_back(V_SgOmpReductionClause);
 
@@ -10983,188 +11145,6 @@ bool isInClauseVariableList(SgInitializedName *var,
 }
 
 // lastprivate can be used with loop constructs or sections.
-/* if (i is the last iteration)
- *   *shared_i_p = local_i
- *
- * The judge of last iteration is based on the iteration space increment
- * direction and loop stop conditions Incremental loops < upper:   last
- * iteration ==> i >= upper
- *      <=     :                      i> upper
- * Decremental loops
- *      > upper:   last iteration ==> i <= upper
- *      >=     :                      i < upper
- * AST: Orphaned worksharing OmpStatement is SgOmpForStatement->get_body() is
- * SgForStatement
- *
- *  We use bottom up traversal, the inner omp for loop has already been
- * translated, so we have to get the original upper bound via parameter
- *
- *  Another tricky case is that when some threads don't get any iterations to
- * work on, the initial _p_index may still trigger the lastprivate 's if
- * (_p_index>orig_bound) statement We add a condition to test if the thread
- * really worked on at least on iteration before compare the _p_index and the
- * original boundary if (_p_index != p_lower_ && _p_index>orig_bound) statement
- *
- *  Parameters:
- *    ompStmt: the OpenMP statement node with a lastprivate clause
- *    end_stmt_list: a list of statement which will be append to the end of bb1.
- * The generated if-stmt will be added to the end of this list bb1: the basic
- * block affected by the lastprivate clause orig_var: the initialized name for
- * the original lastprivate variable. Necessary since transOmpLoop will replace
- * loop index with changed one local_decl: the variable declaration for the
- * local copy of the lastprivate variable orig_loop_upper: the worksharing
- * construct's upper limit: for-loop: the loop upper value, sections: the
- * section count - 1
- *
- * */
-static void insertOmpLastprivateCopyBackStmts(
-    SgStatement *ompStmt, vector<SgStatement *> &end_stmt_list,
-    SgBasicBlock *bb1, SgInitializedName *orig_var,
-    SgVariableDeclaration *local_decl, SgExpression *orig_loop_upper) {
-  SgStatement *save_stmt = NULL;
-  SgExpression *orig_var_exp = buildClauseVariableValue(
-      isSgVariableSymbol(orig_var->get_symbol_from_symbol_table()));
-  if (isSgOmpForStatement(ompStmt)) {
-    ROSE_ASSERT(orig_loop_upper != NULL);
-    SgInitializedName *loop_index = NULL;
-    SgExpression *loop_lower = NULL;
-    SgExpression *loop_upper = NULL;
-    SgExpression *loop_step = NULL;
-    SgStatement *loop_body = NULL;
-    bool isIncremental = true;
-    bool isInclusiveBound = false;
-    bool isCanonical = false;
-
-    SgStatement *selected_loop = NULL;
-    size_t selected_loop_depth = 0;
-    bool has_selected_loop = false;
-    auto consider_loop_candidate = [&](SgStatement *candidate) {
-      if (candidate == NULL)
-        return;
-      size_t depth = 0;
-      SgNode *cursor = candidate;
-      while (cursor != NULL && cursor != bb1) {
-        cursor = cursor->get_parent();
-        ++depth;
-      }
-      if (cursor != bb1)
-        return;
-      if (!has_selected_loop || depth < selected_loop_depth) {
-        selected_loop = candidate;
-        selected_loop_depth = depth;
-        has_selected_loop = true;
-      }
-    };
-
-    Rose_STL_Container<SgNode *> c_loops =
-        NodeQuery::querySubTree(bb1, V_SgForStatement);
-    for (Rose_STL_Container<SgNode *>::const_iterator it = c_loops.begin();
-         it != c_loops.end(); ++it)
-      consider_loop_candidate(isSgStatement(*it));
-
-    if (selected_loop == NULL) {
-      MLOG_ERROR_CXX("ompLowering") << "Failed to find a lowered loop under "
-                                    << ompStmt->sage_class_name()
-                                    << " while inserting lastprivate copy-back";
-      ROSE_ABORT();
-      return;
-    }
-
-    if (SgForStatement *top_loop = isSgForStatement(selected_loop)) {
-      isCanonical = SageInterface::isCanonicalForLoop(
-          top_loop, &loop_index, &loop_lower, &loop_upper, &loop_step,
-          &loop_body, &isIncremental, &isInclusiveBound);
-    } else {
-      MLOG_ERROR_CXX("ompLowering")
-          << "Selected non-loop node " << selected_loop->sage_class_name()
-          << " while inserting lastprivate copy-back";
-      ROSE_ABORT();
-      return;
-    }
-    if (!isCanonical) {
-      MLOG_ERROR_CXX("ompLowering")
-          << "Non-canonical lowered loop under " << ompStmt->sage_class_name()
-          << " while inserting lastprivate copy-back";
-      ROSE_ABORT();
-      return;
-    }
-    SgExpression *if_cond = NULL;
-    SgStatement *if_cond_stmt = NULL;
-    SgType *logical_result_type = exactLogicalResultType();
-    // we need the original upper bound!!
-    if (isIncremental) {
-      if (isInclusiveBound) // <= --> >
-      {
-        if_cond = buildGreaterThanOp(buildVarRefExp(loop_index, bb1),
-                                     copyExpression(orig_loop_upper),
-                                     logical_result_type);
-      } else // < --> >=
-      {
-        if_cond = buildGreaterOrEqualOp(buildVarRefExp(loop_index, bb1),
-                                        copyExpression(orig_loop_upper),
-                                        logical_result_type);
-      }
-    } else {                // decremental loop
-      if (isInclusiveBound) // >= --> <
-      {
-        if_cond = buildLessThanOp(buildVarRefExp(loop_index, bb1),
-                                  copyExpression(orig_loop_upper),
-                                  logical_result_type);
-      } else // > --> <=
-      {
-        if_cond = buildLessOrEqualOp(buildVarRefExp(loop_index, bb1),
-                                     copyExpression(orig_loop_upper),
-                                     logical_result_type);
-      }
-    }
-    // Add (_p_index != _p_lower) as another condition, making sure the current
-    // thread really worked on at least one iteration Otherwise some thread
-    // which does not run any iteration may have a big initial _p_index and
-    // trigger the if statement's condition
-    if_cond_stmt = buildExprStatement(buildAndOp(
-        buildNotEqualOp(buildVarRefExp(loop_index, bb1),
-                        copyExpression(loop_lower), logical_result_type),
-        if_cond, logical_result_type));
-    SgStatement *true_body =
-        buildAssignStatement(orig_var_exp, buildVarRefExp(local_decl));
-    save_stmt = buildIfStmt(if_cond_stmt, true_body, NULL);
-  } else if (isSgOmpSectionsStatement(ompStmt)) {
-    ROSE_ASSERT(orig_loop_upper != NULL);
-    Rose_STL_Container<SgNode *> while_stmts =
-        NodeQuery::querySubTree(bb1, V_SgWhileStmt);
-    ROSE_ASSERT(while_stmts.size() != 0);
-    SgWhileStmt *top_while_stmt = isSgWhileStmt(while_stmts[0]);
-    ROSE_ASSERT(top_while_stmt != NULL);
-    // Get the section id variable from while-stmt  while(section_id >= 0) {}
-    //  SgWhileStmt -> SgExprStatement -> SgGreaterOrEqualOp-> SgVarRefExp
-    SgExprStatement *exp_stmt =
-        isSgExprStatement(top_while_stmt->get_condition());
-    ROSE_ASSERT(exp_stmt != NULL);
-    SgGreaterOrEqualOp *ge_op =
-        isSgGreaterOrEqualOp(exp_stmt->get_expression());
-    ROSE_ASSERT(ge_op != NULL);
-    SgVarRefExp *var_ref = isSgVarRefExp(ge_op->get_lhs_operand());
-    ROSE_ASSERT(var_ref != NULL);
-    string switch_index_name = (var_ref->get_symbol()->get_name()).getString();
-    SgExpression *if_cond = NULL;
-    SgStatement *if_cond_stmt = NULL;
-    if_cond = buildEqualityOp(
-        buildVarRefExp((switch_index_name + "_save"), bb1), orig_loop_upper,
-        exactLogicalResultType()); // no need copy here
-    if_cond_stmt = buildExprStatement(if_cond);
-    SgStatement *true_body =
-        buildAssignStatement(orig_var_exp, buildVarRefExp(local_decl));
-    save_stmt = buildIfStmt(if_cond_stmt, true_body, NULL);
-  } else {
-    cerr << "Illegal SgOmpxx for lastprivate variable: \nOmpStatement is:"
-         << ompStmt->class_name() << endl;
-    cerr << "lastprivate variable is:" << orig_var->get_name().getString()
-         << endl;
-    ROSE_ABORT();
-  }
-  end_stmt_list.push_back(save_stmt);
-}
-
 //! Generate copy-back statements for reduction variables
 // end_stmt_list: the statement lists to be appended
 // bb1: the affected code block by the reduction clause
@@ -11400,6 +11380,29 @@ static SgBasicBlock *generateArrayAssignmentStatements(
   return bb;
 }
 
+// The thread that ran the last iteration or section assigns its copy of a
+// lastprivate variable to the original variable.  The runtime sets last_iter in
+// that thread.
+static SgStatement *buildOmpLastprivateCopyBack(
+    SgInitializedName *orig_var, SgVariableDeclaration *local_decl,
+    SgVariableDeclaration *last_iter, SgBasicBlock *bb1) {
+  ROSE_ASSERT(local_decl != nullptr && last_iter != nullptr);
+  SgExpression *original = buildClauseVariableValue(
+      isSgVariableSymbol(orig_var->get_symbol_from_symbol_table()));
+  SgExpression *copy = buildVarRefExp(local_decl);
+  SgStatement *assignment = nullptr;
+  if (isSgArrayType(stripTypeAliasesAndReferences(original->get_type()))) {
+    const std::string name = orig_var->get_name().getString();
+    assignment = generateArrayAssignmentStatements(name, original,
+                                                   name + "_last", copy, bb1);
+  } else {
+    assignment = buildAssignStatement(original, copy);
+  }
+  return buildIfStmt(buildNotEqualOp(buildVarRefExp(last_iter), buildIntVal(0),
+                                     exactLogicalResultType()),
+                     assignment, nullptr);
+}
+
 struct ExactOmpPrivateNameReservations {
   SgScopeStatement *targetScope = nullptr;
   std::map<SgVariableSymbol *, std::string> namesBySource;
@@ -11587,16 +11590,16 @@ static void recordExactOmpPrivateSymbolMapping(
 //  Parameters:
 //      ompStmt: the OpenMP statement node with variable clauses
 //      bb1: the translation-generated basic block to implement ompStmt
-//      orig_loop_upper:
-//        if ompStmt is loop construct, pass the original loop upper bound
-//        if ompStmt is omp sections, pass the section count - 1
+//      last_iter:
+//        for a loop or a sections construct, the variable that the runtime sets
+//        in the thread that runs the last iteration or section
 //  This function is later extended to support OpenMP accelerator model. In this
 //  model,
 //     We have no concept of firstprivate or lastprivate
 //     reduction is implemented using a two-level reduction algorithm
 static void transOmpVariablesWithContext(
     SgStatement *ompStmt, SgBasicBlock *bb1,
-    SgExpression *orig_loop_upper /*= NULL*/,
+    SgVariableDeclaration *last_iter /*= NULL*/,
     bool isAcceleratorModel /*= false*/,
     GpuOffloadLoweringContext *offload_ctx /*= NULL*/) {
   ROSE_ASSERT(ompStmt != NULL);
@@ -11606,11 +11609,13 @@ static void transOmpVariablesWithContext(
 
   // collect variables
   SgInitializedNamePtrList var_list = collectAllClauseVariables(clause_stmt);
-  // Only keep the unique ones
-  sort(var_list.begin(), var_list.end());
-  SgInitializedNamePtrList::iterator new_end =
-      unique(var_list.begin(), var_list.end());
-  var_list.erase(new_end, var_list.end());
+  // Each variable once, in the order of the clauses
+  std::unordered_set<SgInitializedName *> seen;
+  var_list.erase(std::remove_if(var_list.begin(), var_list.end(),
+                                [&seen](SgInitializedName *variable) {
+                                  return !seen.insert(variable).second;
+                                }),
+                 var_list.end());
   VariableSymbolMap_t var_map;
   ASTtools::VarSymSet_t var_set;
   std::set<SgVariableSymbol *> generated_private_symbols;
@@ -11653,6 +11658,8 @@ static void transOmpVariablesWithContext(
                              // translation
     {
       vvt.push_back(V_SgOmpLastprivateClause);
+      if (isSgOmpForStatement(clause_stmt))
+        vvt.push_back(V_SgOmpLinearClause);
     }
 
     // a local private copy
@@ -11695,8 +11702,10 @@ static void transOmpVariablesWithContext(
       if (SgReferenceType *ref_type = isSgReferenceType(effective_type))
         effective_type = ref_type->get_base_type();
 
-      const bool is_firstprivate = isInClauseVariableList(
-          orig_var, clause_stmt, V_SgOmpFirstprivateClause);
+      const bool is_firstprivate =
+          isInClauseVariableList(orig_var, clause_stmt,
+                                 V_SgOmpFirstprivateClause) ||
+          isInClauseVariableList(orig_var, clause_stmt, V_SgOmpLinearClause);
       const bool is_copyin =
           isInClauseVariableList(orig_var, clause_stmt, V_SgOmpCopyinClause);
       const bool is_function_scope_array =
@@ -11824,9 +11833,11 @@ static void transOmpVariablesWithContext(
 
     // step 3. Save the value back for lastprivate and reduction
     if (isInClauseVariableList(orig_var, clause_stmt,
-                               V_SgOmpLastprivateClause)) {
-      insertOmpLastprivateCopyBackStmts(ompStmt, end_stmt_list, bb1, orig_var,
-                                        local_decl, orig_loop_upper);
+                               V_SgOmpLastprivateClause) ||
+        (isSgOmpForStatement(clause_stmt) &&
+         isInClauseVariableList(orig_var, clause_stmt, V_SgOmpLinearClause))) {
+      end_stmt_list.push_back(
+          buildOmpLastprivateCopyBack(orig_var, local_decl, last_iter, bb1));
     } else if (isReductionVar) {
       // two-level reduction is used for accelerator model
       if (isAcceleratorModel)
@@ -11915,10 +11926,10 @@ static void transOmpVariablesWithContext(
 } // end void transOmpVariablesWithContext()
 
 void transOmpVariables(SgStatement *ompStmt, SgBasicBlock *bb1,
-                       SgExpression *orig_loop_upper /*= NULL*/,
+                       SgVariableDeclaration *last_iter /*= NULL*/,
                        bool isAcceleratorModel /*= false*/) {
-  transOmpVariablesWithContext(ompStmt, bb1, orig_loop_upper,
-                               isAcceleratorModel, NULL);
+  transOmpVariablesWithContext(ompStmt, bb1, last_iter, isAcceleratorModel,
+                               NULL);
 }
 
 //  if (omp_get_thread_num () == 0)
@@ -12112,14 +12123,9 @@ void transOmpSingle(SgNode *node) {
   insertStatementAfter(body, end_single_call);
 
   // handle nowait
-  if (!hasClause(target, V_SgOmpNowaitClause)) {
-    SgExprListExp *barrier_parameters = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-    SgExprStatement *barrier_call =
-        buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_barrier"),
-                              buildVoidType(), barrier_parameters, scope);
-    insertStatementAfter(if_stmt, barrier_call);
-  }
+  if (!hasClause(target, V_SgOmpNowaitClause))
+    insertStatementAfter(if_stmt,
+                         buildBarrierCall(kmpc_global_tid_declaration, scope));
   transOmpCopyprivate(target, if_stmt, true_body, kmpc_global_tid_declaration);
   retireConsumedOmpDirective(target);
 }
@@ -12228,6 +12234,62 @@ void addClauseVariable(SgInitializedName *var,
   }
 }
 
+// A lastprivate clause for the index of a loop asks for the value that the
+// index has after the loop.  The loop gets an index of its own, and each
+// iteration computes that value:
+//   for (int index = 0; index < n; index++) {
+//     ...
+//     i = index;
+//     i++;
+//   }
+static void separateLastprivateIndices(SgOmpForStatement *directive) {
+  const SgInitializedNamePtrList variables =
+      collectClauseVariables(directive, V_SgOmpLastprivateClause);
+  if (variables.empty())
+    return;
+  std::vector<SgForStatement *> loops{isSgForStatement(
+      requireExactAssociatedLoop(directive, directive->get_body(),
+                                 AssociatedLoopPathContract::Worksharing,
+                                 "lastprivate-associated-loop"))};
+  ROSE_ASSERT(loops.front() != nullptr);
+  if (hasClause(directive, V_SgOmpCollapseClause)) {
+    const std::vector<size_t> tiles(requireExactCollapseFactor(directive), 1);
+    const auto plan = SageInterface::requireCheckedLoopTilingPlan(
+        loops.front(), tiles, "omp-lastprivate-index");
+    loops.clear();
+    for (const auto &nested : plan.loops())
+      loops.push_back(&nested.loop());
+  }
+  for (SgForStatement *loop : loops) {
+    SgInitializedName *variable = getLoopIndexVariable(loop);
+    if (std::find(variables.begin(), variables.end(), variable) ==
+        variables.end())
+      continue;
+    SgStatement *head = loop->get_init_stmt().front();
+    ROSE_ASSERT(isSgExprStatement(head) != nullptr);
+    auto *assignment = isSgAssignOp(isSgExprStatement(head)->get_expression());
+    ROSE_ASSERT(assignment != nullptr);
+    auto *symbol = isSgVariableSymbol(variable->get_symbol_from_symbol_table());
+    SgType *type = Rose::AST::referencedType(variable->get_type());
+    SgExpression *increment = copyExpression(loop->get_increment());
+    SgVariableDeclaration *index = buildVariableDeclaration(
+        "__" + variable->get_name().getString() + "_index_" +
+            std::to_string(++gensym_counter),
+        type,
+        buildAssignInitializer(copyExpression(assignment->get_rhs_operand()),
+                               type),
+        loop);
+    replaceStatement(head, index);
+    replaceVariableReferences(loop, symbol, getFirstVarSym(index));
+    appendToIterations(loops.back(), [&](SgBasicBlock *) {
+      return buildBasicBlock(
+          buildAssignStatement(buildVarRefExp(symbol), buildVarRefExp(index)),
+          buildExprStatement(copyExpression(increment)));
+    });
+    SageInterface::deleteAST(increment);
+  }
+}
+
 // Patch up private variables for a single OpenMP For loop
 // return the number of private variables added.
 int patchUpPrivateVariables(SgStatement *omp_loop) {
@@ -12250,6 +12312,8 @@ int patchUpPrivateVariables(SgStatement *omp_loop) {
   }
 
   omp_loop = for_node;
+  if (SgOmpForStatement *worksharing = isSgOmpForStatement(omp_loop))
+    separateLastprivateIndices(worksharing);
 
   SgScopeStatement *directive_scope = omp_loop->get_scope();
   ROSE_ASSERT(directive_scope != NULL);
@@ -12527,6 +12591,52 @@ static bool hasAuxiliaryOwner(const SgNode *directive) {
   return directive != nullptr;
 }
 
+// What a clause asks for, if it changes what the program computes and lowering
+// does not implement it.
+static const char *unsupportedClause(SgOmpClause *clause) {
+  if (isSgOmpDetachClause(clause))
+    return "a detach clause";
+  if (isSgOmpInReductionClause(clause))
+    return "an in_reduction clause";
+  if (auto *lastprivate = isSgOmpLastprivateClause(clause)) {
+    if (lastprivate->get_modifier() ==
+        SgOmpClause::e_omp_lastprivate_conditional)
+      return "a conditional lastprivate clause";
+  } else if (auto *reduction = isSgOmpReductionClause(clause)) {
+    if (reduction->get_modifier() == SgOmpClause::e_omp_reduction_inscan)
+      return "a reduction clause for scans";
+    if (reduction->get_modifier() == SgOmpClause::e_omp_reduction_task)
+      return "a reduction clause for tasks";
+  } else if (auto *depend = isSgOmpDependClause(clause)) {
+    if (!depend->get_iterator_definitions().empty())
+      return "a depend clause with an iterator";
+    if (depend->get_dependence_type() == SgOmpClause::e_omp_depend_depobj)
+      return "a depend clause with a depend object";
+  }
+  return nullptr;
+}
+
+// Checked before anything is lowered, while the directives still have their
+// source positions.
+static void requireLowerableClauses(SgSourceFile *file) {
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
+    const char *unsupported = unsupportedClause(isSgOmpClause(node));
+    if (unsupported == nullptr)
+      continue;
+    // The inner parts of a combined directive have no position of their own.
+    SgStatement *directive = getEnclosingStatement(node);
+    if (!directive->isOutputInCodeGeneration())
+      continue;
+    int line = 0;
+    for (; directive != nullptr && line <= 0;
+         directive = isSgStatement(directive->get_parent()))
+      line = directive->get_startOfConstruct()->get_line();
+    std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
+              << unsupported << " cannot be lowered yet" << std::endl;
+    ROSE_ABORT();
+  }
+}
+
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
 
@@ -12544,6 +12654,7 @@ void lower_omp(SgSourceFile *file) {
       ROSE_ABORT();
     }
   }
+  requireLowerableClauses(file);
 
   const bool has_target_offload = hasTargetOffloadConstructs(file);
 
