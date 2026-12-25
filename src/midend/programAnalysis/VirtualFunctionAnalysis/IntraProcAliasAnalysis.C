@@ -1,5 +1,6 @@
 #include "IntraProcAliasAnalysis.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "abiStuff.h"
 #include "sage3basic.h"
 
@@ -53,19 +54,19 @@ bool isNullPointerValue(SgNode *node) {
 }
 
 bool isReferenceBinding(SgType *type) {
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   return isSgReferenceType(type) || isSgRvalueReferenceType(type);
 }
 
 bool isAliasValueType(SgType *type) {
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   return isReferenceBinding(type) || isSgPointerType(type) ||
          isSgIntegralType(type) || isSgEnumType(type);
 }
 
 unsigned addressBits(const SgCastExp *cast) {
   for (SgType *type : {cast->get_operand()->get_type(), cast->get_type()}) {
-    auto *pointer = isSgPointerType(type->stripTypedefsAndModifiers());
+    auto *pointer = isSgPointerType(Rose::AST::unspelledType(type));
     if (pointer == nullptr)
       continue;
     type = pointer->get_base_type();
@@ -89,7 +90,7 @@ unsigned addressBits(const SgCastExp *cast) {
 }
 
 bool retainsAddressBits(SgType *type, const SgCastExp *cast) {
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   if (!isSgIntegralType(type) && !isSgEnumType(type))
     return false;
   bool isUnsigned;
@@ -110,9 +111,9 @@ bool preservesAddressProvenance(const SgCastExp *cast) {
   case SgCastExp::e_semantic_conversion_UserDefinedConversion:
     return true;
   case SgCastExp::e_semantic_conversion_LValueToRValueBitCast: {
-    auto *type = cast->get_operand()->get_type()->stripTypedefsAndModifiers();
+    auto *type = Rose::AST::unspelledType(cast->get_operand()->get_type());
     if (auto *reference = isSgReferenceType(type))
-      type = reference->get_base_type()->stripTypedefsAndModifiers();
+      type = Rose::AST::unspelledType(reference->get_base_type());
     return isSgIntegralType(type) || isSgEnumType(type) ||
            isSgFloatingPointType(type);
   }
@@ -178,18 +179,17 @@ void applyCast(SgCastExp *cast, CompactRepresentation &state,
   }
   state.clearAliases(cast);
   for (auto *origin : origins) {
-    bool concrete = isSgNewExp(origin) ||
-                    (isSgInitializedName(origin) &&
-                     isSgClassType(isSgInitializedName(origin)
-                                       ->get_type()
-                                       ->stripTypedefsAndModifiers()));
+    bool concrete =
+        isSgNewExp(origin) || (isSgInitializedName(origin) &&
+                               isSgClassType(Rose::AST::unspelledType(
+                                   isSgInitializedName(origin)->get_type())));
     if (concrete && kind == SgCastExp::e_semantic_conversion_Dynamic) {
       SgType *actualType = isSgNewExp(origin)
                                ? isSgNewExp(origin)->get_type()->dereference()
                                : isSgInitializedName(origin)->get_type();
-      auto *actual = isSgClassType(actualType->stripTypedefsAndModifiers());
+      auto *actual = isSgClassType(Rose::AST::unspelledType(actualType));
       auto *targetType =
-          cast->get_type()->dereference()->stripTypedefsAndModifiers();
+          Rose::AST::unspelledType(cast->get_type()->dereference());
       if (auto *target = isSgClassType(targetType)) {
         ASSERT_not_null(actual);
         auto *actualOwner = isSgClassDeclaration(
@@ -716,7 +716,7 @@ void IntraProcAliasAnalysis::getAliases(CompReprPtr &ptr,
         indirect |=
             cast->get_value_category() != SgCastExp::e_value_category_prvalue;
       while (true) {
-        type = type->stripTypedefsAndModifiers();
+        type = Rose::AST::unspelledType(type);
         if (auto *pointer = isSgPointerType(type))
           type = pointer->get_base_type();
         else if (auto *reference = isSgReferenceType(type))
@@ -1236,7 +1236,7 @@ void IntraProcAliasAnalysis::applyCFGTransferFunction(SgGraphNode *s) {
       return;
     }
     if (isSgConstructorInitializer(exp) ||
-        isSgClassType(exp->get_type()->stripTypedefsAndModifiers()))
+        isSgClassType(Rose::AST::unspelledType(exp->get_type())))
       repr.get()->addMayAliasRelation({exp, 0}, {exp, -1});
 
     for (SgNode *storage : effects.must)

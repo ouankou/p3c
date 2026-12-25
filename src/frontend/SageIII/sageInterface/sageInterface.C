@@ -12402,9 +12402,7 @@ SageInterface::createTempVariableForExpression(SgExpression *expression,
   // the temporary variable. Else, re-assigning the variable is not possible
   bool isReferenceType = SageInterface::isReferenceType(expressionType);
   if (isReferenceType) {
-    SgType *expressionBaseType = expressionType->stripType(
-        SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_REFERENCE_TYPE |
-        SgType::STRIP_RVALUE_REFERENCE_TYPE);
+    SgType *expressionBaseType = Rose::AST::referencedType(expressionType);
     variableType = SageBuilder::buildPointerType(expressionBaseType);
   }
 
@@ -17219,9 +17217,7 @@ SgAssignInitializer *SageInterface::splitExpression(SgExpression *from,
     // reference followed by assignment. Use a pointer temp and dereference it
     // at the original expression site instead so later statement rewriting can
     // assign the alias target explicitly.
-    SgType *pointee_type = vartype->stripType(
-        SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_REFERENCE_TYPE |
-        SgType::STRIP_RVALUE_REFERENCE_TYPE);
+    SgType *pointee_type = Rose::AST::referencedType(vartype);
     vartype = SageBuilder::buildPointerType(pointee_type);
   }
   SgVariableDeclaration *vardecl =

@@ -45,6 +45,7 @@ int main(int argc, char **argv) {
   unsigned incompleteMemberCalls = 0;
   unsigned inheritedMemberCalls = 0;
   unsigned blockCalls = 0;
+  unsigned spelledReceiverCalls = 0;
   for (SgNode *node : NodeQuery::querySubTree(project, V_SgFunctionCallExp)) {
     auto *call = isSgFunctionCallExp(node);
     auto *declaration = call->getAssociatedFunctionDeclaration();
@@ -95,6 +96,13 @@ int main(int argc, char **argv) {
                   "RexCallGraphCovariantDerived");
       ++covariantCalls;
     }
+    if (declaration != nullptr &&
+        declaration->get_name() == "rex_callgraph_spelled_target") {
+      Rose_STL_Container<SgFunctionDeclaration *> targets;
+      CallTargetSet::getDeclarationsForExpression(call, &hierarchy, targets);
+      ROSE_ASSERT(targets.size() == 2);
+      ++spelledReceiverCalls;
+    }
     if (declaration == nullptr ||
         declaration->get_name() != "rex_callgraph_block_target")
       continue;
@@ -106,6 +114,7 @@ int main(int argc, char **argv) {
     ++blockCalls;
   }
   ROSE_ASSERT(blockCalls == 1);
+  ROSE_ASSERT(spelledReceiverCalls == 4);
   ROSE_ASSERT(covariantCalls == 5);
   ROSE_ASSERT(incompleteMemberCalls == 1);
   ROSE_ASSERT(inheritedMemberCalls == 1);

@@ -51,6 +51,7 @@ set(CXX_TESTCODES
   rex_frontend_gnu_binary_conditional.cpp
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
+  rex_analysis_spelled_pointer_types.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp

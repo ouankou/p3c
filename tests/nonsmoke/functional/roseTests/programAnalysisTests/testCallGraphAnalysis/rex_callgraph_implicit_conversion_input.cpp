@@ -436,3 +436,23 @@ int rex_callgraph_qualified_member(RexCallGraphQualifiedDerived &object, T) {
 int rex_callgraph_qualified_caller(RexCallGraphQualifiedDerived &object) {
   return rex_callgraph_qualified_member(object, 0);
 }
+
+struct RexCallGraphSpelledBase {
+  virtual int rex_callgraph_spelled_target() { return 1; }
+};
+
+struct RexCallGraphSpelledDerived : RexCallGraphSpelledBase {
+  int rex_callgraph_spelled_target() override { return 2; }
+};
+
+// A pointer or reference is one however its type is written.
+int rex_callgraph_spelled_receivers(RexCallGraphSpelledBase *base) {
+  decltype(base) by_decltype = base;
+  decltype((*base)) by_reference = *base;
+  __typeof__(base) by_typeof = base;
+  __typeof__(*base) *by_pointer = base;
+  return by_decltype->rex_callgraph_spelled_target() +
+         by_reference.rex_callgraph_spelled_target() +
+         by_typeof->rex_callgraph_spelled_target() +
+         by_pointer->rex_callgraph_spelled_target();
+}

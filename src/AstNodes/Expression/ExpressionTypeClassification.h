@@ -9,32 +9,86 @@
 namespace Rose {
 namespace AST {
 
-inline SgClassType *resolvedClassType(SgType *type,
-                                      bool strip_indirection = false) {
+// The type that a typedef, decltype, typeof or other name spells.  Null if the
+// type is not such a spelling.
+inline SgType *spelledType(SgType *type) {
+  if (auto *alias = isSgTypedefType(type))
+    return alias->get_base_type();
+  if (auto *expression = isSgDeclType(type))
+    return expression->get_base_type();
+  if (auto *expression = isSgTypeOfType(type))
+    return expression->get_base_type();
+  auto *use = isSgNonrealType(type);
+  if (use == nullptr)
+    return nullptr;
+  if (SgType *alias = use->get_aliased_type())
+    return alias;
+  auto *declaration = isSgNonrealDecl(use->get_declaration());
+  ASSERT_not_null(declaration);
+  auto *target = declaration->get_templateDeclaration();
+  if (auto *usingDeclaration = isSgUsingDeclarationStatement(target)) {
+    target = usingDeclaration->get_declaration();
+    ASSERT_not_null(target);
+  }
+  if (auto *alias = isSgTypedefDeclaration(target))
+    return alias->get_base_type();
+  if (auto *record = isSgClassDeclaration(target))
+    return record->get_type();
+  if (auto *enumeration = isSgEnumDeclaration(target))
+    return enumeration->get_type();
+  return nullptr;
+}
+
+// The type itself, without qualifiers and without the names that spell it.
+inline SgType *unspelledType(SgType *type) {
   std::unordered_set<SgType *> visited;
   while (true) {
     ASSERT_not_null(type);
-    type = strip_indirection ? type->findBaseType()
-                             : type->stripTypedefsAndModifiers();
+    SgType *next = isSgModifierType(type)
+                       ? isSgModifierType(type)->get_base_type()
+                       : spelledType(type);
+    if (next == nullptr)
+      return type;
     ROSE_ASSERT(visited.insert(type).second);
+    type = next;
+  }
+}
+
+// Whether the type itself, or a name that spells it, has such a modifier.
+template <typename Predicate>
+bool hasTypeModifier(SgType *type, Predicate matches) {
+  while (type != nullptr) {
+    auto *modified = isSgModifierType(type);
+    if (modified != nullptr && matches(modified->get_typeModifier()))
+      return true;
+    type = modified != nullptr ? modified->get_base_type() : spelledType(type);
+  }
+  return false;
+}
+
+// What a reference type refers to.  Any other type is returned as it is.
+inline SgType *referencedType(SgType *type) {
+  while (true) {
+    SgType *reference = unspelledType(type);
+    if (auto *lvalue = isSgReferenceType(reference))
+      type = lvalue->get_base_type();
+    else if (auto *rvalue = isSgRvalueReferenceType(reference))
+      type = rvalue->get_base_type();
+    else
+      return type;
+  }
+}
+
+inline SgClassType *resolvedClassType(SgType *type,
+                                      bool strip_indirection = false) {
+  while (true) {
+    type = unspelledType(type);
     if (auto *record = isSgClassType(type))
       return record;
-    auto *use = isSgNonrealType(type);
-    if (use == nullptr)
+    SgType *base = strip_indirection ? type->findBaseType() : type;
+    if (base == type)
       return nullptr;
-    auto *declaration = isSgNonrealDecl(use->get_declaration());
-    ASSERT_not_null(declaration);
-    auto *target = declaration->get_templateDeclaration();
-    if (auto *usingDeclaration = isSgUsingDeclarationStatement(target)) {
-      target = usingDeclaration->get_declaration();
-      ASSERT_not_null(target);
-    }
-    if (auto *alias = isSgTypedefDeclaration(target))
-      type = alias->get_base_type();
-    else if (auto *record = isSgClassDeclaration(target))
-      type = record->get_type();
-    else
-      return nullptr;
+    type = base;
   }
 }
 
