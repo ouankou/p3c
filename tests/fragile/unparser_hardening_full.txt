@@ -156,6 +156,7 @@ ELSATEST_GNU_c0001_c
 ELSATEST_d0056_cc
 ELSATEST_d0058_cc
 ELSATEST_d0061_cc
+ELSATEST_GNU_g0017_cc
 ELSATEST_t0438_cc
 ELSATEST_t0441_cc
 ELSATEST_t0442_cc
@@ -164,6 +165,10 @@ ELSATEST_t0497_cc
 ELSATEST_t0508_cc
 ELSATEST_t0548_cc
 NAMEQUALIFICATIONTEST_testNameQalTypeElab_10.C
+outline_dlopen2_moreTest3_cpp
+outline_dlopen3_test_120_2020_cpp
+outline_dlopensimple_test_120_2020_cpp
+outline_seq7a_test2003_16_C
 SOURCEPOSITIONTEST_test2003_27.C
 SOURCEPOSITIONTEST_test2004_25.C
 SOURCEPOSITIONTEST_test2004_38.C
@@ -176,6 +181,10 @@ SOURCEPOSITIONTEST_test2006_158.C
 SOURCEPOSITIONTEST_test2006_33.C
 SOURCEPOSITIONTEST_test2006_36.C
 SOURCEPOSITIONTEST_test2006_82.C
+tokenLinearization_testLin2_c
+tokenStream_C_test2012_172_c
+tokenStream_CXX_test2004_15_C
+tokenStreamMapping_test2012_172_c
 Translator_testTranslator2012_01
 astQuery_test3_cxx_grammar
 callgraph_test01
@@ -589,7 +598,12 @@ type_trait_with_ret_test7_C
 type_trait_with_ret_test8_C
 type_trait_with_ret_test9_C
 type_trait_without_ret_roseHeader
+ua_test2004_105.C
 ua_test2004_25.C
+ua_test2006_78.C
+ua_test2006_82.C
+ua_test2014_76.C
+ua_test2016_11.C
 unparse_headers_prepare_test15
 unparse_headers_prepare_test24
 unparse_headers_test15
@@ -612,4 +626,6 @@ unparse_tokens_test6
 unparse_tokens_test7
 unparse_tokens_test8
 unparse_tokens_test9
+ut_test2004_105.C
 ut_test2004_25.C
+ut_test2006_82.C

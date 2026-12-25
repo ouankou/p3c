@@ -72,7 +72,7 @@ jobs:
           if [[ "$ARCH" == amd64 || ( "$ARCH" == arm64 && -z "${ACT:-}" ) ]]; then
             run_tests \
               --manifest /opt/p3c/src/tests/fragile/unparser_hardening_full.txt \
-              --include-regex "$main_tests|OpenACC|openacc|^tokenStreamMapping_test2012_173_c$|^(C|copyAST|MERGEASTTEST|SOURCEPOSITIONTEST|test(Static|Virtual|Interprocedural)CFG|ASTJSON|NAMEQUALIFICATIONTEST|HIDDENTYPETEST|rosetta|unparse)"
+              --include-regex "$main_tests|OpenACC|openacc|^tokenStreamMapping_test2012_173_c$|^(C|copyAST|MERGEASTTEST|SOURCEPOSITIONTEST|test(Static|Virtual|Interprocedural)CFG|ASTJSON|NAMEQUALIFICATIONTEST|HIDDENTYPETEST|rosetta|unparse)|^u[at]_"
           else
             run_tests \
               --manifest /opt/p3c/src/tests/fragile/rex_nightly_cross_architecture.txt \
