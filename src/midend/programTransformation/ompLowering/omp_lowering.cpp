@@ -12518,6 +12518,15 @@ bool isInOmpTargetOffloadingFunc(SgNode *node) {
 //               \          #
 //                \         #
 //                SgOmpParallelStatement
+// Whether the directive belongs to a declaration that the file does not
+// contain. The file for the outlined functions keeps the definition of a
+// function this way when it only declares the function.
+static bool hasAuxiliaryOwner(const SgNode *directive) {
+  while (directive != nullptr && !isSgAuxiliaryDeclarationList(directive))
+    directive = directive->get_parent();
+  return directive != nullptr;
+}
+
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
 
@@ -12607,6 +12616,9 @@ void lower_omp(SgSourceFile *file) {
       }
       SgLocatedNode *located = isSgLocatedNode(*iter);
       if (located != NULL && !located->isOutputInCodeGeneration()) {
+        continue;
+      }
+      if (hasAuxiliaryOwner(*iter)) {
         continue;
       }
       if (!seenVisibleNodes.insert(*iter).second) {
@@ -14308,6 +14320,33 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   return new_outlined_function;
 }
 
+// The file for the host starts as a copy of the source.  The functions that
+// wait for their move to the file for the device have no place in it.
+static void removeDeviceFunctions(SgGlobal *host_scope) {
+  std::vector<SgNode *> copies;
+  for (SgFunctionDeclaration *function : *target_outlined_function_list) {
+    SgFunctionSymbol *symbol =
+        host_scope->lookup_function_symbol(function->get_name());
+    ROSE_ASSERT(symbol != nullptr);
+    SgDeclarationStatement *family =
+        symbol->get_declaration()->get_firstNondefiningDeclaration();
+    for (SgNode *node :
+         NodeQuery::querySubTree(host_scope, V_SgFunctionDeclaration)) {
+      auto *declaration = isSgFunctionDeclaration(node);
+      if (declaration->get_firstNondefiningDeclaration() != family)
+        continue;
+      if (!SageBuilder::detachAuxiliaryDeclaration(host_scope, declaration))
+        SageInterface::removeStatement(declaration, false);
+      ROSE_ASSERT(declaration->get_parent() == nullptr);
+      copies.push_back(declaration);
+    }
+    host_scope->remove_symbol(symbol);
+    copies.push_back(symbol);
+  }
+  SageInterface::deleteAST(copies,
+                           SageInterface::DeleteAstMode::kRequireIsolated);
+}
+
 static SgSourceFile *
 generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
                                 std::string file_extension) {
@@ -14331,6 +14370,8 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
   new_file = Outliner::getLibSourceFile(function_block,
                                         *target_outlined_function_list);
   ROSE_ASSERT(new_file != NULL);
+  if (file_extension != "cu")
+    removeDeviceFunctions(new_file->get_globalScope());
   // reset the name of new outlined function file
   std::string new_file_name =
       "rex_lib_" + original_file_name + "." + file_extension;
