@@ -1,3 +1,4 @@
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "sage3basic.h"
 
 #include "integerWidth.h"
@@ -426,23 +427,15 @@ SgType *getBaseFromType(SgType *t) {
 
 // Is this a const type?
 bool isConstType(SgType *t) {
-  if (isSgTypedefType(t))
-    return isConstType(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    SgTypeModifier &modifier = isSgModifierType(t)->get_typeModifier();
-    SgConstVolatileModifier &cv = modifier.get_constVolatileModifier();
-    if (cv.isConst())
-      return true;
-    else
-      return isConstType(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  return Rose::AST::hasTypeModifier(t, [](SgTypeModifier &modifier) {
+    return modifier.get_constVolatileModifier().isConst();
+  });
 }
 
 // Remove a top-level const from the type, if present
 SgType *removeConst(SgType *t) {
-  if (isSgTypedefType(t))
-    return removeConst(isSgTypedefType(t)->get_base_type());
+  if (SgType *spelled = Rose::AST::spelledType(t))
+    return removeConst(spelled);
   if (isSgModifierType(t)) {
     SgModifierType *newT = deepCopy(isSgModifierType(t));
     ROSE_ASSERT(newT);
@@ -456,83 +449,39 @@ SgType *removeConst(SgType *t) {
 
 // Is this a volatile type?
 bool isVolatileType(SgType *t) {
-  if (isSgTypedefType(t))
-    return isVolatileType(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    SgTypeModifier &modifier = isSgModifierType(t)->get_typeModifier();
-    SgConstVolatileModifier &cv = modifier.get_constVolatileModifier();
-    if (cv.isVolatile())
-      return true;
-    else
-      return isVolatileType(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  return Rose::AST::hasTypeModifier(t, [](SgTypeModifier &modifier) {
+    return modifier.get_constVolatileModifier().isVolatile();
+  });
 }
 
 // Is this a restrict type?
 bool isRestrictType(SgType *t) {
-  if (isSgTypedefType(t))
-    return isRestrictType(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    SgTypeModifier &modifier = isSgModifierType(t)->get_typeModifier();
-    if (modifier.isRestrict())
-      return true;
-    else
-      return isRestrictType(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  return Rose::AST::hasTypeModifier(
+      t, [](SgTypeModifier &modifier) { return modifier.isRestrict(); });
 }
 
 // Is this type a non-constant reference type?
 bool isNonconstReference(SgType *t) {
-  if (isSgReferenceType(t))
-    return !isConstType(isSgReferenceType(t)->get_base_type());
-  if (isSgTypedefType(t))
-    return isNonconstReference(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    SgTypeModifier &modifier = isSgModifierType(t)->get_typeModifier();
-    SgConstVolatileModifier &cv = modifier.get_constVolatileModifier();
-    if (cv.isConst())
-      return false;
-    else
-      return isNonconstReference(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  auto *reference =
+      t != nullptr ? isSgReferenceType(Rose::AST::unspelledType(t)) : nullptr;
+  return reference != nullptr && !isConstType(reference->get_base_type());
 }
 
 // Is this type a constant or non-constant reference type?
 bool isReferenceType(SgType *t) {
-  if (isSgReferenceType(t))
-    return true;
-  if (isSgTypedefType(t))
-    return isReferenceType(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    return isReferenceType(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  return t != nullptr && isSgReferenceType(Rose::AST::unspelledType(t));
 }
 
 // Is this type a pointer type?
 bool isPointerType(SgType *t) {
-  if (isSgPointerType(t))
-    return true;
-  if (isSgTypedefType(t))
-    return isPointerType(isSgTypedefType(t)->get_base_type());
-  if (isSgModifierType(t)) {
-    return isPointerType(isSgModifierType(t)->get_base_type());
-  }
-  return false;
+  return t != nullptr && isSgPointerType(Rose::AST::unspelledType(t));
 }
 
 bool isPointerToNonConstType(SgType *type) {
-  if (SgTypedefType *typeDef = isSgTypedefType(type))
-    return isPointerToNonConstType(typeDef->get_base_type());
-  else if (SgPointerType *pointerType = isSgPointerType(type))
-    return !SageInterface::isConstType(pointerType->get_base_type());
-  else if (SgModifierType *modifierType = isSgModifierType(type))
-    return isPointerToNonConstType(modifierType->get_base_type());
-  else
-    return false;
+  auto *pointer = type != nullptr
+                      ? isSgPointerType(Rose::AST::unspelledType(type))
+                      : nullptr;
+  return pointer != nullptr && !isConstType(pointer->get_base_type());
 }
 
 //! Check if an expression is an array access (SgPntrArrRefExp) . If so, return
@@ -611,8 +560,7 @@ SgType *getArrayElementType(SgType *t) {
 
 SgType *getElementType(SgType *t) {
   ROSE_ASSERT(t);
-  t = t->stripType(SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-                   SgType::STRIP_REFERENCE_TYPE);
+  t = Rose::AST::unspelledType(Rose::AST::referencedType(t));
   VariantT vt = t->variantT();
   if (vt == V_SgPointerType)
     return static_cast<SgPointerType *>(t)->get_base_type();

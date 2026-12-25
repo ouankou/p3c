@@ -742,6 +742,9 @@ SgType *SgType::stripType(unsigned char bit_array) const {
     } else if ((bit_array & STRIP_DECLTYPE_TYPE) &&
                (declType = isSgDeclType(currentType))) {
       currentType = declType->get_base_type();
+    } else if ((bit_array & STRIP_DECLTYPE_TYPE) &&
+               isSgTypeOfType(currentType) != nullptr) {
+      currentType = isSgTypeOfType(currentType)->get_base_type();
     } else {
       // Exit the while(true){} loop!
       ROSE_ASSERT(currentType != NULL);

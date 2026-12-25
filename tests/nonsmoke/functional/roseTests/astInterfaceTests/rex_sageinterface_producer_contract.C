@@ -406,6 +406,39 @@ int exercisePositiveContracts() {
               unit.global->get_declarations().end());
   ROSE_ASSERT(*std::next(temporaryPosition) == temporaryAnchor);
 
+  // A reference is held in a pointer, however its type is written.
+  SgVariableDeclaration *referenced =
+      makeVariable("rex_temporary_referenced", unit.global);
+  SageInterface::insertStatementBefore(temporaryAnchor, referenced);
+  SgType *intType = SageBuilder::buildIntType();
+  SgType *intReference = SageBuilder::buildReferenceType(intType);
+  SgDeclType *writtenReference = SageBuilder::buildDeclType(
+      SageBuilder::buildVarRefExp(referenced), intReference);
+  ROSE_ASSERT(SageInterface::isReferenceType(writtenReference));
+  ROSE_ASSERT(SageInterface::isNonconstReference(writtenReference));
+  SgVariableDeclaration *reference = SageBuilder::buildVariableDeclaration(
+      "rex_temporary_reference", writtenReference,
+      SageBuilder::buildAssignInitializer(
+          SageBuilder::buildVarRefExp(referenced), intReference),
+      unit.global);
+  SageInterface::insertStatementBefore(temporaryAnchor, reference);
+  auto pointerTemporary = SageInterface::createTempVariableForExpression(
+      SageBuilder::buildVarRefExp(reference), temporaryAnchor, true);
+  SgPointerType *temporaryPointer = isSgPointerType(
+      pointerTemporary.first->get_variables().front()->get_type());
+  ROSE_ASSERT(temporaryPointer != nullptr);
+  ROSE_ASSERT(temporaryPointer->get_base_type() == intType);
+  ROSE_ASSERT(isSgPointerDerefExp(pointerTemporary.second) != nullptr);
+  SgDeclType *writtenConst =
+      SageBuilder::buildDeclType(SageBuilder::buildVarRefExp(referenced),
+                                 SageBuilder::buildConstType(intType));
+  ROSE_ASSERT(SageInterface::isConstType(writtenConst));
+  ROSE_ASSERT(!SageInterface::isVolatileType(writtenConst));
+  ROSE_ASSERT(!SageInterface::isNonconstReference(
+      SageBuilder::buildReferenceType(writtenConst)));
+  ROSE_ASSERT(!SageInterface::isPointerToNonConstType(
+      SageBuilder::buildPointerType(writtenConst)));
+
   SgNonrealType *dependentType = SageBuilder::buildSemanticNonrealType(
       SgName("rex_explicit_nonreal_scope"), unit.global, nullptr);
   SgNonrealDecl *dependentDeclaration =

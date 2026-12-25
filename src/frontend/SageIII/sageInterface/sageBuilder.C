@@ -1,4 +1,5 @@
 #include "AstNodes/Expression/BuiltinOperandValidation.h"
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "fixupCopy.h"
 #include "integerWidth.h"
 #include "sage3basic.h"
@@ -11776,12 +11777,9 @@ transformationCastValueCategory(SgType *result_type) {
 }
 
 SgType *stripCastClassificationType(SgType *type) {
-  if (type == nullptr) {
-    return nullptr;
-  }
-  return type->stripType(
-      SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
-      SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
+  return type != nullptr
+             ? Rose::AST::unspelledType(Rose::AST::referencedType(type))
+             : nullptr;
 }
 
 SgCastExp::semantic_conversion_kind_enum

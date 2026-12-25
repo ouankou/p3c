@@ -569,13 +569,12 @@ CallTargetSet::solveMemberFunctionPointerCall(
   ASSERT_not_null(access->get_rhs_operand());
   ASSERT_not_null(access->get_rhs_operand()->get_type());
   auto *pointer = isSgPointerMemberType(
-      access->get_rhs_operand()->get_type()->stripTypedefsAndModifiers());
+      AST::unspelledType(access->get_rhs_operand()->get_type()));
   ASSERT_not_null(pointer);
-  auto *signature = isSgMemberFunctionType(
-      pointer->get_base_type()->stripTypedefsAndModifiers());
+  auto *signature =
+      isSgMemberFunctionType(AST::unspelledType(pointer->get_base_type()));
   ASSERT_not_null(signature);
-  auto *owner =
-      isSgClassType(pointer->get_class_type()->stripTypedefsAndModifiers());
+  auto *owner = isSgClassType(AST::unspelledType(pointer->get_class_type()));
   ASSERT_not_null(owner);
   ASSERT_not_null(owner->get_declaration());
   auto *defining =
@@ -1186,15 +1185,14 @@ CallTargetSet::unwrapExactImplicitCalleeConversions(SgExpression *functionExp) {
     switch (conversion_kind) {
     case SgCastExp::e_semantic_conversion_FunctionToPointerDecay: {
       SgPointerType *target_pointer =
-          isSgPointerType(cast->get_type()->stripTypedefsAndModifiers());
+          isSgPointerType(AST::unspelledType(cast->get_type()));
       SgType *operand_type = cast->get_operand()->get_type();
       SgType *target_callable_type =
           target_pointer != NULL && target_pointer->get_base_type() != NULL
-              ? target_pointer->get_base_type()->stripTypedefsAndModifiers()
+              ? AST::unspelledType(target_pointer->get_base_type())
               : NULL;
       SgType *operand_callable_type =
-          operand_type != NULL ? operand_type->stripTypedefsAndModifiers()
-                               : NULL;
+          operand_type != NULL ? AST::unspelledType(operand_type) : NULL;
       SgFunctionType *target_function = isSgFunctionType(target_callable_type);
       SgFunctionType *operand_function =
           isSgFunctionType(operand_callable_type);
@@ -1262,15 +1260,14 @@ CallTargetSet::unwrapExactImplicitCalleeConversions(SgExpression *functionExp) {
       break;
 
     case SgCastExp::e_semantic_conversion_BuiltinFnToFnPtr: {
-      SgType *source_type =
-          cast->get_operand()->get_type()->stripTypedefsAndModifiers();
-      SgType *result_type = cast->get_type()->stripTypedefsAndModifiers();
+      SgType *source_type = AST::unspelledType(cast->get_operand()->get_type());
+      SgType *result_type = AST::unspelledType(cast->get_type());
       SgPointerType *result_pointer = isSgPointerType(result_type);
       SgFunctionType *source_function = isSgFunctionType(source_type);
       SgFunctionType *result_function =
           result_pointer != NULL && result_pointer->get_base_type() != NULL
-              ? isSgFunctionType(result_pointer->get_base_type()
-                                     ->stripTypedefsAndModifiers())
+              ? isSgFunctionType(
+                    AST::unspelledType(result_pointer->get_base_type()))
               : isSgFunctionType(result_type);
       if (source_function == NULL || result_function == NULL ||
           !is_callable_signatures_equal(result_function, source_function,
@@ -1414,7 +1411,7 @@ void getPropertiesForSgFunctionCallExp(
     SgClassType *receiverClass = receiverClassType(receiverType);
     ASSERT_not_null(receiverClass);
 
-    SgType *receiverBaseType = receiverType->stripTypedefsAndModifiers();
+    SgType *receiverBaseType = AST::unspelledType(receiverType);
     auto *receiverCast = isSgCastExp(access->get_lhs_operand());
     const bool referenceCast =
         receiverCast != nullptr && (receiverCast->get_value_category() ==
