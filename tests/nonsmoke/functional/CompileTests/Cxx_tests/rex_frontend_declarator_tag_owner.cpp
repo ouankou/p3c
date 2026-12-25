@@ -1,5 +1,5 @@
 // A tag first declared inside a written declarator belongs to the variable,
-// variable template, alias or alias template that writes it.
+// function, variable template, alias or alias template that writes it.
 // rex_dto_parameter is defined later, and rex_dto_scoped is named by a later
 // use.
 #include "rex_frontend_declarator_tag_owner.hpp"
@@ -32,11 +32,38 @@ struct rex_dto_class {
 };
 int (*rex_dto_class::rex_dto_member)(struct rex_dto_argument *) = 0;
 
+// The declarators of one declaration each own the tags first declared in them.
+// Clang lists the tags between the declarators.
+extern int rex_dto_group_f(struct rex_dto_gf *),
+    rex_dto_group_g(int, struct rex_dto_gg *),
+    (*rex_dto_group_v)(struct rex_dto_gv *);
+extern struct rex_dto_gs *rex_dto_group_h(int), *rex_dto_group_i(int);
+typedef int (*rex_dto_group_t)(struct rex_dto_gt *),
+    (*rex_dto_group_u)(struct rex_dto_gu *);
+struct rex_dto_group_class {
+  int (*rex_dto_group_field)(struct rex_dto_gd *),
+      (*rex_dto_group_other)(struct rex_dto_go *),
+      rex_dto_group_method(struct rex_dto_gm *);
+};
+
+// A linkage block's declarators are no different.
+extern "C" {
+using rex_dto_c_alias = struct rex_dto_ca *;
+extern int rex_dto_c_function(struct rex_dto_cf *),
+    (*rex_dto_c_variable)(struct rex_dto_cv *);
+typedef int (*rex_dto_c_typedef)(struct rex_dto_ct *);
+struct rex_dto_c_class {
+  int (*rex_dto_c_field)(struct rex_dto_cd *);
+};
+}
+
 struct rex_dto_parameter {
   int value;
 };
 
 int main() {
+  extern int rex_dto_local_f(struct rex_dto_lf *),
+      rex_dto_local_g(struct rex_dto_lg *);
   rex_dto_parameter parameter;
   parameter.value = rex_dto_header_function();
   rex_dto_space::rex_dto_scoped *scoped = 0;

@@ -3173,7 +3173,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     // A later declarator of a comma-separated declaration, such as `fp` in
     // `struct S { int x; } a, (*fp)(void);`, repeats the shared declaration
     // specifiers: the first declarator owns the tag introduced there.
-    if (activeDeclarationGroupSpecifierIntroducesTag(tag_decl)) {
+    if (earlierDeclaratorIntroducesTag(tag_decl)) {
       return false;
     }
 
