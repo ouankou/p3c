@@ -15,6 +15,8 @@
 
 #include <unordered_set>
 
+#include "abiStuff.h"
+
 #include "omp_lowering.h"
 
 #include "omp_simd.h"
@@ -422,6 +424,11 @@ SimdRegionPlan preflightSimdRegion(SgOmpSimdStatement *target,
                      "is not one scoped exact canonical SIMD loop");
   const SageInterface::CheckedCanonicalLoopPlan canonical_loop =
       SageInterface::requireCheckedCanonicalLoopPlan(loop, "omp-simd-loop");
+  // The lanes of a vector are consecutive elements.
+  if ((simd_arch == Intel_AVX512 || simd_arch == Arm_SVE2) &&
+      (!canonical_loop.isIncreasing() ||
+       canonical_loop.stride().positiveValue() != 1))
+    failSimdContract("omp-simd-loop", loop, "does not count up by one");
 
   SgOmpClauseList *clause_list = OmpSupport::getOmpClauseList(target);
   if (clause_list == nullptr || clause_list->get_parent() != target)
@@ -882,6 +889,45 @@ void validateCommittedSimdGraph(SgBasicBlock *region, SgSourceFile *file) {
   }
 }
 
+// A vector loop runs only the iterations that fill a vector, and the remainder,
+// a copy of the loop, the ones that are left:
+//   for (i = 0; i < n && (unsigned)n - (unsigned)i > 15; i += 16) ...
+//   for (; i < n; i++) ...
+// The iterations that are left are counted without a sign, since neither
+// `i + 15` nor `n - i` has to fit into the type of the comparison.
+void appendSimdRemainder(SgForStatement *vector_loop, unsigned int width,
+                         SgForStatement *remainder) {
+  SgBinaryOp *test = isSgBinaryOp(vector_loop->get_test_expr());
+  const bool inclusive = isSgLessOrEqualOp(test) != nullptr;
+  ROSE_ASSERT(inclusive || isSgLessThanOp(test) != nullptr);
+  SgType *count_type = buildUnsignedIntType();
+  for (SgExpression *operand :
+       {test->get_lhs_operand(), test->get_rhs_operand()}) {
+    bool is_unsigned = false;
+    unsigned int bits = 0;
+    SageInterface::requireTargetIntegerDomain(operand->get_type(), vector_loop,
+                                              is_unsigned, bits);
+    if (bits > 32)
+      count_type = buildUnsignedLongLongType();
+  }
+  SgExpression *left = buildSubtractOp(
+      buildCastExp(copyExpression(test->get_rhs_operand()), count_type),
+      buildCastExp(copyExpression(test->get_lhs_operand()), count_type),
+      count_type);
+  SgExpression *last_lane = buildIntVal(width - 1);
+  SgExpression *fills_vector =
+      inclusive ? static_cast<SgExpression *>(
+                      buildGreaterOrEqualOp(left, last_lane, test->get_type()))
+                : buildGreaterThanOp(left, last_lane, test->get_type());
+  SageInterface::replaceExpression(
+      test, buildAndOp(copyExpression(test), fills_vector, test->get_type()));
+
+  insertStatementAfter(vector_loop, remainder);
+  SgStatement *head = remainder->get_init_stmt().front();
+  replaceStatement(head, buildNullStatement());
+  SageInterface::deleteAST(head);
+}
+
 std::unique_ptr<DetachedSimdBackendPlan>
 buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
   if (source_target == nullptr)
@@ -1099,13 +1145,17 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
                      "did not publish one distinct normalized induction "
                      "identity");
   compiler->setInductionSymbol(&normalized_loop.inductionSymbol());
+  SgForStatement *remainder =
+      simd_arch == Intel_AVX512 ? deepCopy(loop) : nullptr;
   compiler->omp_simd_pass1();
   compiler->omp_simd_pass2();
   if (simd_arch == Addr3 || simd_arch == ArmAddr3) {
     compiler->finishScalarLowering();
   } else if (simd_arch == Intel_AVX512) {
-    omp_simd_write_intel(target, loop, compiler->getIR(),
-                         compiler->omp_simd_get_length(), *compiler);
+    const unsigned int width =
+        omp_simd_write_intel(target, loop, compiler->getIR(),
+                             compiler->omp_simd_get_length(), *compiler);
+    appendSimdRemainder(loop, width, remainder);
   } else if (simd_arch == Arm_SVE2) {
     omp_simd_write_arm(target, loop, compiler->getIR(), *compiler);
   } else {
