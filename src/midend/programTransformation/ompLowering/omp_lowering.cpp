@@ -9235,6 +9235,11 @@ void transOmpSections(SgNode *node) {
                               buildVoidType(), barrier_parameters, scope),
         bb1);
   }
+  sections_block->get_statements().clear();
+  for (SgStatement *section : section_list) {
+    section->set_parent(nullptr);
+    retireConsumedOmpDirective(section);
+  }
   retireConsumedOmpDirective(target);
 }
 
@@ -9453,13 +9458,11 @@ void transOmpTaskgroup(SgNode *node) {
   AttachedPreprocessingInfoType before, after;
   cutPreprocessingInfo(target, PreprocessingInfo::before, before);
   cutPreprocessingInfo(target, PreprocessingInfo::after, after);
-  target->set_body(nullptr);
-  body->set_parent(nullptr);
   SgBasicBlock *block = isSgBasicBlock(body);
-  if (block == nullptr) {
-    block = buildBasicBlock();
-    appendStatement(body, block);
-  }
+  if (block == nullptr)
+    block = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
+  target->set_body(nullptr);
+  block->set_parent(nullptr);
   replaceStatement(target, block, true);
   prependStatement(begin_call, block);
   appendStatement(end_call, block);
@@ -10615,6 +10618,7 @@ void transOmpThreadprivate(SgNode *node) {
   }
 
   removeStatement(target, false);
+  retireConsumedOmpDirective(target);
 }
 
 //! Lowers the OMP unroll statement
