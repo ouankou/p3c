@@ -32096,6 +32096,24 @@ bool SageInterface::isLambdaFunction(SgFunctionDeclaration *func) {
          call_operator->get_firstNondefiningDeclaration();
 }
 
+SgStatement *SageInterface::getStatementHoldingLambda(SgNode *node) {
+  SgStatement *holder = nullptr;
+  for (SgNode *current = node; current != nullptr;
+       current = current->get_parent()) {
+    if (isSgAuxiliaryDeclarationList(current) != nullptr)
+      return nullptr;
+    auto *function = isSgFunctionDeclaration(current);
+    if (function == nullptr || !isLambdaFunction(function))
+      continue;
+    current = isSgClassDefinition(function->get_scope())
+                  ->get_declaration()
+                  ->get_lambda_expression();
+    holder = getEnclosingStatement(current);
+    ASSERT_not_null(holder);
+  }
+  return holder;
+}
+
 // check if a variable reference is this->a[i] inside of a lambda function
 // SgArrowExp <SgThisExp,  SgVarRefExp>, both are compiler generated nodes
 bool SageInterface::isLambdaCapturedVariable(SgVarRefExp *varRef) {

@@ -89,3 +89,54 @@ add_test(
 )
 set_tests_properties(${_trailing_boundary_name} PROPERTIES
   LABELS "rex;UNPARSER;TOKEN_STREAM")
+
+# A change inside a lambda is printed from the AST, in the main file and in a
+# header, and the statements around it keep their tokens.
+set(_lambda_name rex_unparser_lambda_token_frontier)
+set(_lambda_dir ${CMAKE_CURRENT_BINARY_DIR}/${_lambda_name})
+add_test(
+  NAME ${_lambda_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_lambda_dir}; mkdir -p ${_lambda_dir}; cd ${_lambda_dir}; \
+     check() { test \"\$(grep -Fc \"\$2\" \"\$1\")\" -eq \"\$3\" || { echo \"\$1: expected \$3 of '\$2'\"; exit 1; }; }; \
+     tool=\"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\"; input=${CMAKE_CURRENT_SOURCE_DIR}/${_lambda_name}.C; \
+     \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input; \
+     \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input; \
+     \$tool -w -rose:verbose 0 -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ast_headers -rose:output ast_only.C -c \$input; \
+     for output in source_only.C with_headers.C ast_only.C; do \
+       for name in b n i g; do check \$output \"int \${name}_rename_me_renamed\" 1; done; \
+     done; \
+     for output in source_only.C with_headers.C; do \
+       check \$output 'int   k' 1; check \$output 'int   g' 1; check \$output 'int   before' 1; check \$output 'return   change' 2; \
+       for marker in unchanged before global; do check \$output \"// \$marker marker\" 1; done; \
+     done; \
+     for header in headers ast_headers; do check \$header/${_lambda_name}.h 'int h_rename_me_renamed' 1; done; \
+     for text in 'int   h_kept' 'int   h_before' 'return   change' 'header unchanged marker' 'header before marker'; do \
+       check headers/${_lambda_name}.h \"\$text\" 1; \
+     done"
+)
+set_tests_properties(${_lambda_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")
+
+# A changed header with implicit nodes and explicit instantiations.
+set(_implicit_name rex_unparser_implicit_header_nodes)
+set(_implicit_dir ${CMAKE_CURRENT_BINARY_DIR}/${_implicit_name})
+add_test(
+  NAME ${_implicit_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_implicit_dir}; mkdir -p ${_implicit_dir}; cd ${_implicit_dir}; \
+     check() { test \"\$(grep -Fc \"\$2\" \"\$1\")\" -eq \"\$3\" || { echo \"\$1: expected \$3 of '\$2'\"; exit 1; }; }; \
+     tool=\"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\"; input=${CMAKE_CURRENT_SOURCE_DIR}/${_implicit_name}.C; \
+     \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input; \
+     \$tool -w -rose:verbose 0 -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ast_headers -rose:output ast_only.C -c \$input; \
+     for header in headers ast_headers; do \
+       for text in 'int h_rename_me_renamed' 'template int g(int' 'template int v<char>;' 'header marker'; do \
+         check \$header/${_implicit_name}.h \"\$text\" 1; \
+       done; \
+     done; \
+     for text in 'extern template struct S<int>;' 'template struct S<long>;' 'int   operator()()' 'int   before'; do \
+       check headers/${_implicit_name}.h \"\$text\" 1; \
+     done"
+)
+set_tests_properties(${_implicit_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")

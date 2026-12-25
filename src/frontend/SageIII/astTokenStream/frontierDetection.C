@@ -564,6 +564,12 @@ static bool requireAuxiliaryFrontierTraversalRole(
       (void)requireExactDirectNonrealScopeFrontierOwner(node, scope);
       return true;
     }
+    // The statement that holds a lambda owns its text.  The closure class is
+    // semantic, and the lambda's body is no frontier of its own.
+    if (SgLambdaExp *lambda = isSgLambdaExp(scope->get_parent())) {
+      ROSE_ASSERT(lambda->get_closure_scope() == scope);
+      return true;
+    }
   }
 
   if (SgAuxiliaryDeclarationList *container =
@@ -2203,7 +2209,9 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
         inheritedAttribute.unparseUsingTokenStream ||
         inheritedAttribute.unparseFromTheAST ||
         (auxiliaryStatement != nullptr &&
-         frontierContext.statementRequiresAstUnparse(auxiliaryStatement))) {
+         frontierContext.statementRequiresAstUnparse(auxiliaryStatement) &&
+         SageInterface::getStatementHoldingLambda(auxiliaryStatement) ==
+             nullptr)) {
       Sg_File_Info *position = auxiliaryStatement != nullptr
                                    ? auxiliaryStatement->get_file_info()
                                    : nullptr;

@@ -137,6 +137,11 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
       return true;
     }
 
+    if (SgLambdaExp *lambda = isSgLambdaExp(owner)) {
+      ROSE_ASSERT(lambda->get_closure_scope() == declarationScope);
+      return true;
+    }
+
     SgDeclarationStatement *declarationOwner = isSgDeclarationStatement(owner);
     SgFunctionDeclaration *functionOwner =
         isSgFunctionDeclaration(declarationOwner);
@@ -564,6 +569,10 @@ bool isTypedNonSurfaceStatement(SgStatement *statement) {
     return true;
   }
 
+  if (isExactlyTemplateInstantiationDirectivePayload(statement,
+                                                     "header-plan")) {
+    return true;
+  }
   if (isExactlyRangeForSemanticDeclarationPayload(statement)) {
     return true;
   }
@@ -2938,6 +2947,16 @@ void IncludedFilesUnparser::visit(SgNode *node) {
     SgLocatedNode *locatedNode = isSgLocatedNode(node);
     if (locatedNode != nullptr &&
         isExactlyAuxiliaryOwned(locatedNode, "header-plan")) {
+      // A change inside a lambda is a change of the file that holds the lambda.
+      SgStatement *lambdaHolder =
+          isModified || isTransformation
+              ? SageInterface::getStatementHoldingLambda(locatedNode)
+              : nullptr;
+      if (lambdaHolder != nullptr &&
+          lambdaHolder->get_file_info()->get_physical_file_id() >= 0) {
+        filesWithMarkedTransformations.insert(
+            lambdaHolder->get_file_info()->get_physical_filename());
+      }
       return;
     }
     const bool hasPreprocessing =

@@ -2986,6 +2986,12 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
     info.unset_forceAstStatementEmission();
   }
 
+  // A statement in a lambda is part of the text of the statement that holds the
+  // lambda, which is written from the tokens or from the AST as a whole.
+  const bool hasTokenFrontier =
+      !usingUnparseToString && !forceAstStatementEmission &&
+      SageInterface::getStatementHoldingLambda(stmt) == nullptr;
+
   bool statementUnparsedUsingTokenStream = false;
 
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
@@ -3080,9 +3086,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
     // Get the file and check if -rose:unparse_tokens was used then we want to
     // try to access the token stream and output this statement directly as
     // tokens.
-    SgFile *cur_file = usingUnparseToString || forceAstStatementEmission
-                           ? NULL
-                           : info.get_current_source_file();
+    SgFile *cur_file =
+        hasTokenFrontier ? info.get_current_source_file() : nullptr;
     SgSourceFile *current_source_file =
         cur_file != NULL ? isSgSourceFile(cur_file) : NULL;
 
@@ -4383,9 +4388,8 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       }
     }
 
-    SgSourceFile *sourceFile = usingUnparseToString || forceAstStatementEmission
-                                   ? NULL
-                                   : info.get_current_source_file();
+    SgSourceFile *sourceFile =
+        hasTokenFrontier ? info.get_current_source_file() : nullptr;
 
     SgStatement *firstStatement = NULL;
     SgStatement *lastStatement = NULL;
