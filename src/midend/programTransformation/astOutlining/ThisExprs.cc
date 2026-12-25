@@ -733,6 +733,7 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
       string("this__ptr__"), sym, const_cast<SgFunctionDefinition *>(func_def),
       this_pointer_type);
   ROSE_ASSERT(decl);
+  Outliner::addThisPointer(decl->get_variables().front());
 
   // Replace instances of SgThisExp with the shadow variable.
   replaceThisExprs(this_exprs, decl);

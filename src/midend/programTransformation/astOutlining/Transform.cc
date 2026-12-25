@@ -1021,8 +1021,10 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
     ROSE_ASSERT(i_symbol != NULL);
     string member_name = i_name->get_name().str();
     SgType *member_type = i_name->get_type();
+    // The structure can come before the class that a capture pointer leads to.
     if (symsUsingAddress.find(i_symbol) == symsUsingAddress.end())
-      member_type = captureValueType(member_type);
+      member_type = isCapturePointer(i_name) ? buildPointerType(buildVoidType())
+                                             : captureValueType(member_type);
     // use pointer type or its original type?
     SgType *non_typef_type = member_type->stripType(SgType::STRIP_TYPEDEF_TYPE);
     if (symsUsingAddress.find(i_symbol) != symsUsingAddress.end()) {
@@ -1721,6 +1723,8 @@ std::string Outliner::generatePackingStatements(
       }
       auto *member = definition->lookup_variable_symbol(field);
       ROSE_ASSERT(member != nullptr);
+      if (isCapturePointer(symbol->get_declaration()))
+        value = buildCastExp(value, member->get_type());
       appendExpression(initializers,
                        captureInitializer(value, member->get_type()));
     }
@@ -1780,8 +1784,8 @@ std::string Outliner::generatePackingStatements(
                         member_ref->get_type());
 
       SgType *lhs_type = lhs->get_type()->stripType(SgType::STRIP_TYPEDEF_TYPE);
-      if (pdsyms.find(i_symbol) !=
-          pdsyms.end()) // only pointer members with type void* need cast
+      if (pdsyms.find(i_symbol) != pdsyms.end() ||
+          isCapturePointer(i_name)) // only members with type void* need cast
       {
         if (isSgPointerType(lhs_type) != NULL)
           if (isSgTypeVoid(isSgPointerType(lhs_type)->get_base_type()) != NULL)

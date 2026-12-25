@@ -48,10 +48,19 @@ using namespace SageInterface;
 using namespace SageBuilder;
 
 static std::map<const SgInitializedName *, size_t> captured_value_depths;
+static std::set<const SgInitializedName *> this_pointers;
 
 size_t Outliner::capturedValueDepth(const SgInitializedName *variable) {
   const auto depth = captured_value_depths.find(variable);
   return depth == captured_value_depths.end() ? 0 : depth->second;
+}
+
+bool Outliner::isCapturePointer(const SgInitializedName *variable) {
+  return capturedValueDepth(variable) > 0 || this_pointers.count(variable) != 0;
+}
+
+void Outliner::addThisPointer(const SgInitializedName *variable) {
+  this_pointers.insert(variable);
 }
 
 void Outliner::moveCapturedValueDepths(
@@ -66,7 +75,10 @@ void Outliner::moveCapturedValueDepths(
   }
 }
 
-void Outliner::clearCapturedValueDepths() { captured_value_depths.clear(); }
+void Outliner::clearCapturedValueDepths() {
+  captured_value_depths.clear();
+  this_pointers.clear();
+}
 
 bool Outliner::isClauseVariableName(const SgVarRefExp *reference) {
   auto *clause = getEnclosingNode<SgOmpVariablesClause>(reference);
@@ -1501,9 +1513,9 @@ static SgVariableDeclaration *createUnpackDecl(
       SageInterface::is_Cxx_language() && Outliner::temp_variable &&
       !Outliner::useStructureWrapper && isPointerDeref &&
       global_array_type == NULL;
-  const bool use_cxx_capture_reference = SageInterface::is_Cxx_language() &&
-                                         Outliner::useStructureWrapper &&
-                                         !isPointerDeref;
+  const bool use_cxx_capture_reference =
+      SageInterface::is_Cxx_language() && Outliner::useStructureWrapper &&
+      !isPointerDeref && !Outliner::isCapturePointer(i_name);
 
   SgType *local_type = NULL;
   SgType *local_source_type = NULL;
@@ -1575,6 +1587,8 @@ static SgVariableDeclaration *createUnpackDecl(
         if (orig_var_source_type != NULL)
           local_source_type = buildPointerType(orig_var_source_type);
       }
+    } else if (Outliner::isCapturePointer(i_name)) {
+      local_type = Outliner::captureValueType(orig_var_type);
     } else { // use variable clone instead for others
       local_type = orig_var_type;
       local_source_type = orig_var_source_type;
@@ -1685,17 +1699,8 @@ static SgVariableDeclaration *createUnpackDecl(
             buildCastExp(buildVarRefExp(param, scope),
                          buildPointerType(struct_decl->get_type())),
             field_ref, field_ref->get_type());
-        if (!use_cxx_capture_reference && !isSgArrayType(local_type)) {
-          // When necessary, we must catch the address before we do the casting
-          if (!isPointerDeref && is_array_parameter) {
-            param_ref = buildAddressOfOp(
-                param_ref,
-                SageBuilder::buildAddressOfResultType(param_ref->get_type()),
-                SgAddressOfOp::e_address_operand_object);
-          }
-
+        if (!use_cxx_capture_reference && !isSgArrayType(local_type))
           param_ref = buildCastExp(param_ref, local_type);
-        }
       } else {
         cerr << "Outliner::createUnpackDecl(): no need to unpack anything "
                 "since struct_decl is NULL."
@@ -2388,6 +2393,8 @@ static void remapVarSyms(
     dereferences += Outliner::capturedValueDepth(original);
     if (dereferences > 0)
       captured_value_depths[replacement] = dereferences;
+    if (this_pointers.count(original) != 0)
+      this_pointers.insert(replacement);
     for (SgNode *owner = ref->get_parent(); owner != NULL;
          owner = owner->get_parent()) {
       if (auto *task = isSgOmpTaskStatement(owner)) {
