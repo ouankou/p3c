@@ -230,6 +230,33 @@ foreach(_case IN LISTS _omp_associated_loop_death_cases)
     PROPERTIES LABELS "rex;death;OMPLOWERING;OMPLOWERING_CONTRACT")
 endforeach()
 
+# Lowering stops at clauses that it does not implement and that change what the
+# program computes.
+set(_omp_unsupported_clause_cases
+  "lastprivate_conditional|line 3: a conditional lastprivate clause"
+  "reduction_inscan|line 3: a reduction clause for scans"
+  "task_detach|line 5: a detach clause")
+foreach(_case IN LISTS _omp_unsupported_clause_cases)
+  string(REPLACE "|" ";" _fields "${_case}")
+  list(GET _fields 0 _name)
+  list(GET _fields 1 _reason)
+  add_test(
+    NAME omp_lowering_rex_${_name}_is_rejected
+    WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "ulimit -c 0; log=rex_${_name}.log; set +e; \"$@\" >\"$log\" 2>&1; status=$?; set -e; test $status -eq 134; grep -Fxq 'REX_OMP_LOWERING_UNSUPPORTED[clause]: ${_reason} cannot be lowered yet' \"$log\""
+      dummy
+      $<TARGET_FILE:roseomp>
+      -rose:openmp:lowering
+      -rose:skipfinalCompileStep
+      -rose:verbose 0
+      -I${ROSE_LLVM_OPENMP_INCLUDE_DIR}
+      -c ${_omp_test_dir}/rex_omp_lowering_${_name}_invalid.c)
+  set_tests_properties(
+    omp_lowering_rex_${_name}_is_rejected
+    PROPERTIES LABELS "rex;death;OMPLOWERING")
+endforeach()
+
 set(_omp_legacy_labels
   OMPLOWERING
   OMPLOWERING_LEGACY)

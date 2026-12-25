@@ -152,12 +152,17 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
 //! Translate OpenMP variables associated with an OpenMP pragma, such as
 //! private, firstprivate, lastprivate, reduction, etc. bb1 is the translation
 //! generated code block in which the variable handling statements will be
-//! inserted. Original loop upper bound is needed for implementing lastprivate
-//! (check if it is the last iteration). withinAcceleratorModel means if we only
-//! translate private() variables, used to support accelerator model
+//! inserted. last_iter is the variable that the runtime sets in the thread that
+//! runs the last iteration, needed for lastprivate. withinAcceleratorModel
+//! means if we only translate private() variables, used to support accelerator
+//! model
 ROSE_DLL_API void transOmpVariables(SgStatement *ompStmt, SgBasicBlock *bb1,
-                                    SgExpression *orig_loop_upper = NULL,
+                                    SgVariableDeclaration *last_iter = NULL,
                                     bool withinAcceleratorModel = false);
+
+//! The value of a variable that a clause names. An outlined function may reach
+//! it through a pointer.
+SgExpression *buildClauseVariableValue(SgVariableSymbol *symbol);
 
 //! Collect all variables from OpenMP clauses associated with an omp statement:
 //! private, reduction, etc
