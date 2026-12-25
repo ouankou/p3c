@@ -75751,6 +75751,13 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
   } else {
     exact_constructor_surface = isSgMemberFunctionDeclaration(
         canonical_function_identity(cxxConstructorDecl));
+    // The class can have source text that a definition outside of it, in a
+    // header that is not unparsed, does not have.
+    if (exact_constructor_surface != nullptr &&
+        declaration_has_exact_source_surface_ownership(
+            exact_constructor_surface)) {
+      exact_constructor_surface = cxxConstructorDecl;
+    }
     if (exact_constructor_surface != nullptr) {
       SgScopeStatement *auxiliary_owner = validate_exact_auxiliary_owner(
           exact_constructor_surface,

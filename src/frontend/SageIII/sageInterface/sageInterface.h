@@ -2182,6 +2182,10 @@ ROSE_DLL_API bool isLambdaFunction(SgFunctionDeclaration *func);
 //! text, such as the closure class or a declaration in an auxiliary list.
 ROSE_DLL_API SgStatement *getStatementHoldingLambda(SgNode *node);
 
+//! Whether the node is the definition that the frontend made for a function
+//! declared `= default`.  The source has no text for it.
+ROSE_DLL_API bool isDefinitionOfDefaultedFunction(const SgNode *node);
+
 //! check if a variable reference is this->a[i] inside of a lambda function
 ROSE_DLL_API bool isLambdaCapturedVariable(SgVarRefExp *varRef);
 
