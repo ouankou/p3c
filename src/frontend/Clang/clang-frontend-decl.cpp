@@ -57376,31 +57376,36 @@ SgExpression *ClangToSageTranslator::translateSemanticExpressionSubtree(
   return translated;
 }
 
+static ConstraintSatisfactionResult
+constraintSatisfactionResult(clang::ConstraintSatisfaction &satisfaction,
+                             bool error) {
+  ConstraintSatisfactionResult result;
+  result.evaluated = true;
+  result.contains_errors = error || satisfaction.ContainsErrors;
+  result.substitution_failure = satisfaction.HasSubstitutionFailure();
+  result.satisfied = !result.contains_errors && satisfaction.IsSatisfied;
+  return result;
+}
+
 ConstraintSatisfactionResult
 ClangToSageTranslator::evaluateConstraintSatisfaction(
     const clang::NamedDecl *constraint_owner,
     llvm::ArrayRef<clang::AssociatedConstraint> constraints,
     const clang::NamedDecl *instantiation,
     clang::SourceRange template_id_range) {
-  ConstraintSatisfactionResult result;
   ASSERT_not_null(constraint_owner);
   ASSERT_not_null(instantiation);
-  if (constraints.empty()) {
-    return result;
-  }
+  if (constraints.empty())
+    return {};
   ASSERT_not_null(p_compiler_instance);
   ROSE_ASSERT(p_compiler_instance->hasSema());
 
   clang::Sema &sema = p_compiler_instance->getSema();
-  const auto *function = llvm::dyn_cast<clang::FunctionDecl>(instantiation);
-  const clang::FunctionDecl *pattern =
-      function != nullptr ? clangFunctionTemplateInstantiationPattern(function)
-                          : nullptr;
   const clang::MultiLevelTemplateArgumentList template_args =
       sema.getTemplateInstantiationArgs(
           instantiation, /*DC=*/nullptr, /*Final=*/true,
-          /*Innermost=*/std::nullopt, /*RelativeToPrimary=*/false, pattern,
-          /*ForConstraintInstantiation=*/true,
+          /*Innermost=*/std::nullopt, /*RelativeToPrimary=*/false,
+          /*Pattern=*/nullptr, /*ForConstraintInstantiation=*/true,
           /*SkipForSpecialization=*/false,
           /*ForDefaultArgumentSubstitution=*/false);
   llvm::ArrayRef<clang::TemplateArgument> summary_args;
@@ -57416,11 +57421,46 @@ ClangToSageTranslator::evaluateConstraintSatisfaction(
   bool error = sema.CheckConstraintSatisfaction(
       constraint_owner, constraints, template_args, template_id_range,
       satisfaction);
-  result.evaluated = true;
-  result.contains_errors = error || satisfaction.ContainsErrors;
-  result.substitution_failure = satisfaction.HasSubstitutionFailure();
-  result.satisfied = !result.contains_errors && satisfaction.IsSatisfied;
-  return result;
+  return constraintSatisfactionResult(satisfaction, error);
+}
+
+ConstraintSatisfactionResult
+ClangToSageTranslator::evaluateConstraintSatisfaction(
+    clang::FunctionDecl *function) {
+  ASSERT_not_null(function);
+  const clang::FunctionTemplateDecl *primary = function->getPrimaryTemplate();
+  llvm::SmallVector<clang::AssociatedConstraint, 4> constraints;
+  if (primary != nullptr)
+    primary->getAssociatedConstraints(constraints);
+  else
+    function->getAssociatedConstraints(constraints);
+  if (constraints.empty())
+    return {};
+  ASSERT_not_null(p_compiler_instance);
+  ROSE_ASSERT(p_compiler_instance->hasSema());
+
+  // A constraint of a function can use its parameters.  Clang gives them the
+  // names in the template's first declaration for that, but the body uses the
+  // names in the definition.
+  std::vector<std::pair<clang::DeclarationName, clang::QualType>> parameters;
+  for (const clang::ParmVarDecl *parameter : function->parameters())
+    parameters.emplace_back(parameter->getDeclName(), parameter->getType());
+  clang::Sema &sema = p_compiler_instance->getSema();
+  clang::ConstraintSatisfaction satisfaction;
+  const bool error =
+      primary != nullptr
+          ? sema.CheckFunctionTemplateConstraints(
+                function->getLocation(), function,
+                function->getTemplateSpecializationArgs()->asArray(),
+                satisfaction)
+          : sema.CheckFunctionConstraints(function, satisfaction,
+                                          function->getLocation());
+  for (size_t i = 0; i < parameters.size(); ++i) {
+    clang::ParmVarDecl *parameter = function->getParamDecl(i);
+    parameter->setDeclName(parameters[i].first);
+    parameter->setType(parameters[i].second);
+  }
+  return constraintSatisfactionResult(satisfaction, error);
 }
 
 namespace {
@@ -67810,31 +67850,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       if (specialization_kind == clang::TSK_ImplicitInstantiation ||
           specialization_kind == clang::TSK_ExplicitInstantiationDefinition ||
           specialization_kind == clang::TSK_ExplicitInstantiationDeclaration) {
-        llvm::SmallVector<clang::AssociatedConstraint, 4> constraints;
-        const clang::NamedDecl *constraint_owner = nullptr;
-        clang::FunctionTemplateDecl *primary =
-            findOwningFunctionTemplateDecl(function_decl);
-        if (primary != nullptr) {
-          if (clang::TemplateParameterList *params =
-                  primary->getTemplateParameters()) {
-            params->getAssociatedConstraints(constraints);
-          }
-          constraint_owner = primary;
-        }
-
-        llvm::SmallVector<clang::AssociatedConstraint, 4> trailing_constraints;
-        function_decl->getAssociatedConstraints(trailing_constraints);
-        constraints.append(trailing_constraints.begin(),
-                           trailing_constraints.end());
-        if (constraint_owner == nullptr) {
-          constraint_owner = function_decl;
-        }
-
-        if (constraint_owner != nullptr && !constraints.empty()) {
-          constraint_result = evaluateConstraintSatisfaction(
-              constraint_owner, constraints, function_decl,
-              function_decl->getSourceRange());
-        }
+        constraint_result = evaluateConstraintSatisfaction(function_decl);
       }
 
       sfinae_result = evaluateSFINAEFailure(function_decl);

@@ -4944,6 +4944,8 @@ protected:
       llvm::ArrayRef<clang::AssociatedConstraint> constraints,
       const clang::NamedDecl *instantiation,
       clang::SourceRange template_id_range);
+  ConstraintSatisfactionResult
+  evaluateConstraintSatisfaction(clang::FunctionDecl *function);
   // Evaluate non-constraint SFINAE for a template instantiation.
   SFINAEFailureResult
   evaluateSFINAEFailure(const clang::FunctionDecl *function_decl);
