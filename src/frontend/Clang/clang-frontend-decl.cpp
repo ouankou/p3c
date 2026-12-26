@@ -72578,6 +72578,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                                       "instantiation-parameter-syntax");
     }
   }
+  if (current_declaration_has_source_surface && !is_explicit_instantiation) {
+    const auto &parameters =
+        (written_parameters != nullptr ? written_parameters
+                                       : sg_function_decl->get_parameterList())
+            ->get_args();
+    ROSE_ASSERT(parameters.size() >= function_decl->getNumParams());
+    for (unsigned i = 0; i < function_decl->getNumParams(); ++i)
+      constructAttachedPragmas(function_decl->getParamDecl(i), parameters[i]);
+  }
 
   auto build_parameter_default_initializer =
       [&](clang::ParmVarDecl *clang_param, const clang::Expr *default_arg_expr,
@@ -83242,6 +83251,7 @@ bool ClangToSageTranslator::VisitEnumConstantDecl(
     visit_res = VisitValueDecl(enum_constant_decl, node);
   } else {
     visit_res = VisitValueDecl(enum_constant_decl, node);
+    constructAttachedPragmas(enum_constant_decl, init_name);
   }
   if (visit_res &&
       (init_name->get_scope() != scope ||

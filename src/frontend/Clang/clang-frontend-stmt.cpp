@@ -2839,15 +2839,6 @@ void ClangToSageTranslator::attachBodyHeadPragmas(
       !collectPragmasBeforeToken(opening_brace, {}, pragmas)) {
     return;
   }
-  for (const CapturedPragma &pragma : pragmas) {
-    if (pragma.is_structured_directive) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[" << boundary
-                << "]: structured directive cannot appear between a "
-                   "declaration head and its body"
-                << std::endl;
-      ROSE_ABORT();
-    }
-  }
   attachCapturedPragmas(body, pragmas, PreprocessingInfo::before, boundary);
 }
 
@@ -2915,6 +2906,8 @@ void ClangToSageTranslator::planLexicalPragmas(
     std::function<void(clang::SourceRange, LexicalPragmaOwner)> add;
     std::function<void(const clang::Expr *, const clang::Stmt *)>
         add_expression;
+    std::function<void(clang::SourceRange, const std::vector<clang::Decl *> &)>
+        add_list;
     std::function<clang::SourceRange(const clang::NamespaceDecl *)>
         namespace_braces;
     bool dataTraverseStmtPre(clang::Stmt *statement) {
@@ -2970,6 +2963,24 @@ void ClangToSageTranslator::planLexicalPragmas(
       }
       return true;
     }
+    bool VisitEnumDecl(clang::EnumDecl *declaration) {
+      if (!declaration->isImplicit() && !declaration->isFromASTFile() &&
+          declaration->isThisDeclarationADefinition()) {
+        std::vector<clang::Decl *> constants;
+        for (clang::EnumConstantDecl *constant : declaration->enumerators())
+          constants.push_back(constant);
+        add_list(declaration->getBraceRange(), constants);
+      }
+      return true;
+    }
+    bool VisitFunctionDecl(clang::FunctionDecl *function) {
+      const auto type = function->getFunctionTypeLoc();
+      if (!function->isImplicit() && !function->isFromASTFile() && type &&
+          type.getAs<clang::FunctionProtoTypeLoc>())
+        add_list(type.getParensRange(),
+                 {function->param_begin(), function->param_end()});
+      return true;
+    }
     bool VisitNamespaceDecl(clang::NamespaceDecl *ns) {
       if (!ns->isImplicit() && !ns->isFromASTFile() &&
           ns->getBeginLoc().isValid() && ns->getRBraceLoc().isValid()) {
@@ -2999,14 +3010,27 @@ void ClangToSageTranslator::planLexicalPragmas(
       const auto previous = p_expanded_tokens.at(first - 2).location;
       if (!sm.isBeforeInTranslationUnit(previous, parent_range.getBegin()))
         add_scope({previous, p_expanded_tokens.at(first - 1).location},
-                  ExpressionPragmaOwner{source, PreprocessingInfo::before});
+                  AttachedPragmaOwner{source, PreprocessingInfo::before});
     }
     if (last < p_expanded_tokens.size()) {
       const auto next = p_expanded_tokens.at(last).location;
       if (!sm.isBeforeInTranslationUnit(parent_range.getEnd(), next))
         add_scope({p_expanded_tokens.at(last - 1).location, next},
-                  ExpressionPragmaOwner{source, PreprocessingInfo::after});
+                  AttachedPragmaOwner{source, PreprocessingInfo::after});
     }
+  };
+  collector.add_list = [&](clang::SourceRange brackets,
+                           const std::vector<clang::Decl *> &members) {
+    if (members.empty() || brackets.isInvalid() || !has_pragma(brackets))
+      return;
+    clang::SourceLocation previous = brackets.getBegin();
+    for (const clang::Decl *member : members) {
+      add_scope({previous, member->getBeginLoc()},
+                AttachedPragmaOwner{member, PreprocessingInfo::before});
+      previous = member->getEndLoc();
+    }
+    add_scope({previous, brackets.getEnd()},
+              AttachedPragmaOwner{members.back(), PreprocessingInfo::after});
   };
   collector.namespace_braces = [&](const clang::NamespaceDecl *ns) {
     const NamespaceSourceRanges ranges = namespaceSourceRanges(ns);
@@ -3074,15 +3098,6 @@ void ClangToSageTranslator::planLexicalPragmas(
             ? owner->owner
             : LexicalPragmaOwner(
                   static_cast<const clang::DeclContext *>(translation_unit));
-    if (std::holds_alternative<ExpressionPragmaOwner>(lexical_owner)) {
-      const auto &capture = captures[index];
-      if (capture.is_structured_openmp || capture.is_structured_openacc ||
-          capture.is_rose_semantic) {
-        std::cerr << "REX_CFE_PRAGMA_INVARIANT[expression-owner]: structured "
-                     "directive cannot appear inside an expression\n";
-        ROSE_ABORT();
-      }
-    }
     p_lexical_pragmas[lexical_owner].push_back(index);
   }
 }
@@ -3100,6 +3115,23 @@ void ClangToSageTranslator::constructLexicalPragmas(LexicalPragmaOwner owner,
       continue;
     }
     const CapturedPragma capture = describePragma(index);
+    const clang::SourceLocation location = capture.lexical_range.getBegin();
+    const std::vector<SgStatement *> children = scope->generateStatementList();
+    const auto enclosing = std::find_if(
+        children.rbegin(), children.rend(), [&](SgStatement *child) {
+          const auto source = p_lexical_source_nodes.find(child);
+          return source != p_lexical_source_nodes.end() &&
+                 sm.isBeforeInTranslationUnit(source->second.getBegin(),
+                                              location) &&
+                 sm.isBeforeInTranslationUnit(location,
+                                              source->second.getEnd());
+        });
+    if (enclosing != children.rend()) {
+      attachCapturedPragmas(*enclosing, {capture}, PreprocessingInfo::before,
+                            "enclosing-declaration");
+      ROSE_ASSERT(p_consumed_pragmas.insert(index).second);
+      continue;
+    }
     SgPragmaDeclaration *pragma = buildCapturedPragmaDeclaration(
         capture, scope,
         isSgGlobal(scope) != nullptr &&
@@ -3146,11 +3178,11 @@ void ClangToSageTranslator::constructLexicalPragmas(LexicalPragmaOwner owner,
   }
 }
 
-void ClangToSageTranslator::constructExpressionPragmas(
-    const clang::Expr *source, SgExpression *expression) {
+void ClangToSageTranslator::constructAttachedPragmas(PragmaNeighbor source,
+                                                     SgLocatedNode *node) {
   for (auto position : {PreprocessingInfo::before, PreprocessingInfo::after}) {
     const auto planned =
-        p_lexical_pragmas.find(ExpressionPragmaOwner{source, position});
+        p_lexical_pragmas.find(AttachedPragmaOwner{source, position});
     if (planned == p_lexical_pragmas.end())
       continue;
     std::vector<CapturedPragma> pragmas;
@@ -3158,8 +3190,7 @@ void ClangToSageTranslator::constructExpressionPragmas(
       if (p_consumed_pragmas.insert(index).second)
         pragmas.push_back(describePragma(index));
     }
-    attachCapturedPragmas(expression, pragmas, position,
-                          "expression-attachment");
+    attachCapturedPragmas(node, pragmas, position, "attachment");
   }
 }
 
@@ -3168,6 +3199,13 @@ void ClangToSageTranslator::attachCapturedPragmas(
     PreprocessingInfo::RelativePositionType position, const char *context) {
   ASSERT_not_null(owner);
   for (const CapturedPragma &pragma : pragmas) {
+    if (pragma.is_structured_directive || pragma.is_rose_semantic) {
+      std::cerr << "REX_CFE_PRAGMA_INVARIANT[" << context
+                << "]: directive cannot appear inside of a declaration or an "
+                   "expression"
+                << std::endl;
+      ROSE_ABORT();
+    }
     if (pragma.filename.empty() || pragma.line == 0 || pragma.column == 0 ||
         pragma.end_line < pragma.line || pragma.end_column == 0) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[" << context
@@ -7088,7 +7126,7 @@ bool ClangToSageTranslator::VisitExpr(clang::Expr *expr, SgNode **node) {
 
   const bool translated = VisitValueStmt(expr, node);
   if (translated && p_lexical_source_nodes.count(*node) == 1)
-    constructExpressionPragmas(expr, isSgExpression(*node));
+    constructAttachedPragmas(expr, isSgExpression(*node));
   return translated;
 }
 
