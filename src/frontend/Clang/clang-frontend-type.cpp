@@ -1444,7 +1444,7 @@ ClangToSageTranslator::resolveNonrealTemplateDeclarationTarget(
     if (surface == nullptr || identity == nullptr || type == nullptr ||
         type->get_template_parameter() != surface ||
         type->get_template_parameter_depth() !=
-            static_cast<int>(parameter->getDepth()) ||
+            templateParameterDepth(parameter) ||
         type->get_template_parameter_position() !=
             static_cast<int>(parameter->getIndex())) {
       fprintf(stderr,
@@ -2949,7 +2949,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     // mutating the declaration's SgTemplateType.
     SgTemplateType *source_type = new SgTemplateType(SgName(name));
     source_type->set_template_parameter_depth(
-        static_cast<int>(parameter_type->getDepth()));
+        sage_parameter_type->get_template_parameter_depth());
     source_type->set_template_parameter_position(
         static_cast<int>(parameter_type->getIndex()));
     source_type->initialize_canonical_source_identity(
@@ -3010,7 +3010,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     ASSERT_not_null(sage_parameter);
     SgTemplateType *source_type = new SgTemplateType(SgName(name));
     source_type->set_template_parameter_depth(
-        static_cast<int>(parameter_decl->getDepth()));
+        templateParameterDepth(parameter_decl));
     source_type->set_template_parameter_position(
         static_cast<int>(parameter_decl->getIndex()));
     publishCanonicalTemplateParameterSourceIdentity(
@@ -3058,7 +3058,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     ASSERT_not_null(sage_parameter);
     SgTemplateType *source_type = new SgTemplateType(SgName(name));
     source_type->set_template_parameter_depth(
-        static_cast<int>(parameter_decl->getDepth()));
+        templateParameterDepth(parameter_decl));
     source_type->set_template_parameter_position(
         static_cast<int>(parameter_decl->getIndex()));
     publishCanonicalTemplateParameterSourceIdentity(
@@ -6718,7 +6718,7 @@ bool ClangToSageTranslator::VisitSubstTemplateTypeParmPackType(
   SgTemplateType *pack_type = SageBuilder::buildTemplateType(
       SgName(clangTemplateParameterSpelling(parameter)));
   ASSERT_not_null(pack_type);
-  pack_type->set_template_parameter_depth(parameter->getDepth());
+  pack_type->set_template_parameter_depth(templateParameterDepth(parameter));
   pack_type->set_template_parameter_position(parameter->getIndex());
   publishCanonicalTemplateParameterSourceIdentity(
       pack_type, const_cast<clang::TemplateTypeParmDecl *>(parameter),
@@ -9373,9 +9373,8 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
     }
     if (template_parameter_surface != nullptr) {
       nrdecl->set_is_template_param(true);
-      nrdecl->set_template_parameter_depth(static_cast<int>(
-          llvm::cast<clang::TemplateTemplateParmDecl>(template_decl)
-              ->getDepth()));
+      nrdecl->set_template_parameter_depth(templateParameterDepth(
+          llvm::cast<clang::TemplateTemplateParmDecl>(template_decl)));
       nrdecl->set_template_parameter_position(static_cast<int>(
           llvm::cast<clang::TemplateTemplateParmDecl>(template_decl)
               ->getIndex()));
@@ -9678,8 +9677,7 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
     if (SgNonrealDecl *nrdecl =
             isSgNonrealDecl(nrtype ? nrtype->get_declaration() : nullptr)) {
       nrdecl->set_is_template_param(true);
-      nrdecl->set_template_parameter_depth(
-          static_cast<int>(parameter->getDepth()));
+      nrdecl->set_template_parameter_depth(templateParameterDepth(parameter));
       nrdecl->set_template_parameter_position(
           static_cast<int>(parameter->getIndex()));
       nrdecl->set_suppress_typename(true);
@@ -11111,9 +11109,10 @@ bool ClangToSageTranslator::VisitTemplateTypeParmType(
   // the consuming declaration and omit getDecl().  The SAGE template type is
   // the declared parameter identity, so its stored coordinate is owned by the
   // exact resolved TemplateTypeParmDecl, not by that canonical use-site view.
-  const unsigned identity_depth = identity_param_decl != nullptr
-                                      ? identity_param_decl->getDepth()
-                                      : template_type_parm_type->getDepth();
+  const unsigned identity_depth =
+      identity_param_decl != nullptr
+          ? templateParameterDepth(identity_param_decl)
+          : template_type_parm_type->getDepth();
   const unsigned identity_index = identity_param_decl != nullptr
                                       ? identity_param_decl->getIndex()
                                       : template_type_parm_type->getIndex();

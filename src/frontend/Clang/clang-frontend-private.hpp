@@ -594,6 +594,25 @@ constructorInitializerAssociatedClassUnknown(SgType *expression_type) {
   return true;
 }
 
+// The number of templates around the template that a parameter belongs to.
+// Clang counts the templates around a friend declaration of a class template,
+// but the template that it names is declared in a scope of its own.
+template <typename Parameter>
+int templateParameterDepth(const Parameter *parameter) {
+  const int depth = static_cast<int>(parameter->getDepth());
+  const auto *record =
+      llvm::dyn_cast<clang::CXXRecordDecl>(parameter->getDeclContext());
+  const clang::ClassTemplateDecl *declaration =
+      record != nullptr ? record->getDescribedClassTemplate() : nullptr;
+  if (declaration == nullptr ||
+      declaration->getFriendObjectKind() == clang::Decl::FOK_None)
+    return depth;
+  const auto *scope = llvm::cast<clang::Decl>(declaration->getDeclContext());
+  return depth -
+         static_cast<int>(declaration->getTemplateParameters()->getDepth()) +
+         static_cast<int>(scope->getTemplateDepth());
+}
+
 inline std::string
 clangTemplateParameterSpelling(const clang::NamedDecl *parameter) {
   ASSERT_not_null(parameter);
