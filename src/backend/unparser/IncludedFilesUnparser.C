@@ -313,6 +313,11 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
 
 bool isExactlyRangeForSemanticDeclarationPayload(SgStatement *statement) {
   ASSERT_not_null(statement);
+  // The checks below copy the list of children of every ancestor.
+  if (SageInterface::getEnclosingNode<SgRangeBasedForStatement>(statement) ==
+      nullptr) {
+    return false;
+  }
 
   set<SgNode *> visited;
   for (SgNode *cursor = statement; cursor != nullptr;) {
