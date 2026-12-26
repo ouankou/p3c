@@ -1,5 +1,6 @@
 set(CXX_TESTCODES
   rex_frontend_declarator_tag_owner.cpp
+  rex_frontend_library_function_declarations.cpp
   rex_frontend_hidden_tag_keyword.cpp
   rex_frontend_variable_template_braced_initializer.cpp
   rex_frontend_compound_literal_type_names.cpp

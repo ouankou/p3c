@@ -1432,6 +1432,7 @@ public:
     source_replacement,
     source_group_member,
     source_group_redeclaration,
+    source_group_canonical_replacement,
     semantic_group_member,
     source_instantiation_directive_member
   };
@@ -1520,6 +1521,11 @@ public:
   static function_declaration_ownership
   sourceGroupRedeclaration(SgDeclarationGroupStatement *owner,
                            SgFunctionDeclaration *target);
+  //! Publish a source declaration-group member as the canonical declaration of
+  //! the function family whose canonical declaration was the semantic target.
+  static function_declaration_ownership
+  sourceGroupCanonicalReplacement(SgDeclarationGroupStatement *owner,
+                                  SgFunctionDeclaration *target);
   static function_declaration_ownership
   semanticGroupMember(SgDeclarationGroupStatement *owner);
   static function_declaration_ownership sourceInstantiationDirectiveMember(

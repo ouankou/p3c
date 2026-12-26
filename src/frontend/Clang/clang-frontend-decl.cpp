@@ -28121,6 +28121,8 @@ bool ClangToSageTranslator::friendStandsInDeclarationGroup(
 //   `int f(struct A *), g(struct B *);` struct B stands between f and g;
 // - the closure class of a lambda and the variables of a statement expression
 //   in its initializer follow it, as in `int a = [] { return 1; }(), b;`.
+// The implicit declaration of a library function stands ahead of the first one
+// that the source writes, as for fabs in `double sqrt(double), fabs(double);`.
 clang::Decl *
 ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   ROSE_ASSERT(declaration != nullptr);
@@ -28128,7 +28130,9 @@ ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   const clang::SourceManager &source_manager =
       p_compiler_instance->getSourceManager();
   const clang::SourceRange written = declaration->getSourceRange();
-  auto is_inside_declarator = [&](clang::Decl *candidate) {
+  auto is_other_declaration = [&](clang::Decl *candidate) {
+    if (candidate->isImplicit())
+      return true;
     const clang::SourceLocation begin = candidate->getBeginLoc();
     if (written.isValid() && begin.isValid() &&
         source_manager.isBeforeInTranslationUnit(written.getBegin(), begin) &&
@@ -28140,7 +28144,7 @@ ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   };
   do {
     declaration = declaration->getNextDeclInContext();
-  } while (declaration != nullptr && is_inside_declarator(declaration));
+  } while (declaration != nullptr && is_other_declaration(declaration));
   return declaration;
 }
 
@@ -58084,14 +58088,18 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       function_decl->hasAttr<clang::ConstructorAttr>();
   const bool has_destructor_attr =
       function_decl->hasAttr<clang::DestructorAttr>();
-  const bool has_pure_attr = function_decl->hasAttr<clang::PureAttr>();
+  // Clang gives library functions attributes that the source does not have.
+  auto is_written = [](const clang::Attr *attr) { return !attr->isImplicit(); };
+  const bool has_pure_attr = llvm::any_of(
+      function_decl->specific_attrs<clang::PureAttr>(), is_written);
   const clang::FunctionProtoType *function_proto_for_attributes =
       funcQualType->getAs<clang::FunctionProtoType>();
   const bool has_nothrow_attr =
       function_proto_for_attributes != nullptr &&
       function_proto_for_attributes->getExceptionSpecType() ==
           clang::EST_NoThrow;
-  const bool has_const_attr = function_decl->hasAttr<clang::ConstAttr>();
+  const bool has_const_attr = llvm::any_of(
+      function_decl->specific_attrs<clang::ConstAttr>(), is_written);
   const bool has_weak_attr = function_decl->hasAttr<clang::WeakAttr>();
   const bool has_unused_attr = function_decl->hasAttr<clang::UnusedAttr>();
   const bool has_used_attr = function_decl->hasAttr<clang::UsedAttr>();
@@ -64134,7 +64142,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     const bool is_namespace_or_tu_free_function =
         !isMethodDecl && !isFriendFreeFunction &&
         specialization_kind_early == clang::TSK_Undeclared &&
-        decl_context_is_namespace_or_tu && lexical_context_is_namespace_or_tu;
+        decl_context_is_namespace_or_tu &&
+        (lexical_context_is_namespace_or_tu ||
+         function_decl->isLocalExternDecl());
     if (!is_namespace_or_tu_free_function) {
       return;
     }
@@ -64679,26 +64689,29 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return;
     }
 
+    // A source declaration replaces a semantic first declaration.
+    SgAuxiliaryDeclarationList *auxiliary_owner =
+        isSgAuxiliaryDeclarationList(canonical_target->get_parent());
+    if (auxiliary_owner != nullptr &&
+        (auxiliary_owner->get_parent() != scope_for_symbol_table ||
+         scope_for_symbol_table->get_auxiliary_declarations() !=
+             auxiliary_owner ||
+         std::count(auxiliary_owner->get_declarations().begin(),
+                    auxiliary_owner->get_declarations().end(),
+                    canonical_target) != 1)) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[ordinary-function-builder-family]: "
+              "function=%s canonical semantic target=%p has malformed "
+              "auxiliary ownership\n",
+              function_decl->getQualifiedNameAsString().c_str(),
+              static_cast<void *>(canonical_target));
+      ROSE_ABORT();
+    }
+
     using ownership_kind = SageBuilder::function_declaration_ownership::kind;
     switch (current_declaration_ownership.getKind()) {
     case ownership_kind::source_lexical_pending_exact_source: {
-      SgAuxiliaryDeclarationList *auxiliary_owner =
-          isSgAuxiliaryDeclarationList(canonical_target->get_parent());
       if (auxiliary_owner != nullptr) {
-        if (auxiliary_owner->get_parent() != scope_for_symbol_table ||
-            scope_for_symbol_table->get_auxiliary_declarations() !=
-                auxiliary_owner ||
-            std::count(auxiliary_owner->get_declarations().begin(),
-                       auxiliary_owner->get_declarations().end(),
-                       canonical_target) != 1) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[ordinary-function-builder-family]: "
-                  "function=%s canonical semantic target=%p has malformed "
-                  "auxiliary ownership\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<void *>(canonical_target));
-          ROSE_ABORT();
-        }
         current_declaration_ownership = SageBuilder::
             function_declaration_ownership::sourceLexicalCanonicalReplacementIn(
                 lexical_scope, canonical_target);
@@ -64734,14 +64747,20 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         ROSE_ABORT();
       }
       current_declaration_ownership =
-          SageBuilder::function_declaration_ownership::sourceGroupRedeclaration(
-              source_group_owner, canonical_target);
+          auxiliary_owner != nullptr
+              ? SageBuilder::function_declaration_ownership::
+                    sourceGroupCanonicalReplacement(source_group_owner,
+                                                    canonical_target)
+              : SageBuilder::function_declaration_ownership::
+                    sourceGroupRedeclaration(source_group_owner,
+                                             canonical_target);
       break;
     case ownership_kind::source_lexical_pending_exact_source_redeclaration:
     case ownership_kind::source_lexical_canonical_replacement:
     case ownership_kind::semantic_auxiliary_redeclaration:
     case ownership_kind::semantic_auxiliary_canonical_replacement:
     case ownership_kind::source_group_redeclaration:
+    case ownership_kind::source_group_canonical_replacement:
       if (canonical_function_identity(
               current_declaration_ownership.getSourceReplacementTarget()) !=
           canonical_target) {
@@ -66176,7 +66195,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     using ownership_kind = SageBuilder::function_declaration_ownership::kind;
     const ownership_kind kind = current_declaration_ownership.getKind();
     if (kind == ownership_kind::source_group_member ||
-        kind == ownership_kind::source_group_redeclaration) {
+        kind == ownership_kind::source_group_redeclaration ||
+        kind == ownership_kind::source_group_canonical_replacement) {
       // The declaration group is the detached child; the function is its
       // member.
       return nullptr;
@@ -71281,6 +71301,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         kind == ownership_kind::source_lexical_canonical_replacement ||
         kind ==
             ownership_kind::source_lexical_generated_canonical_replacement ||
+        kind == ownership_kind::source_group_canonical_replacement ||
         kind == ownership_kind::semantic_auxiliary_canonical_replacement;
     if (!replaces_canonical) {
       return;
