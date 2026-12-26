@@ -875,6 +875,15 @@ inline bool isInPredefinesBuffer(const clang::Preprocessor &preprocessor,
          sm.getFileID(sm.getFileLoc(loc)) == preprocessor.getPredefinesFileID();
 }
 
+// Where a directive ends: its last token or comment, and its line. A block
+// comment or a raw string can contain line breaks.
+struct DirectiveEnd {
+  unsigned text = 0;
+  unsigned line = 0;
+};
+DirectiveEnd findDirectiveEnd(llvm::StringRef contents, unsigned offset,
+                              const clang::LangOptions &language);
+
 // Capture directives as REX-owned pragma text before ordinary C/C++ parsing.
 // REX owns directive parsing and AST construction.
 class RoseOpenMPPragmaCallback : public clang::PPCallbacks {
@@ -1059,7 +1068,7 @@ private:
       if (!result.empty() &&
           !std::isspace(static_cast<unsigned char>(result.back())))
         result.push_back(' ');
-      copied_end = token_end;
+      copied_end = skipWhitespace(text, token_end);
     }
     result.append(text, copied_end, std::string::npos);
 
@@ -2819,37 +2828,24 @@ private:
     std::size_t end_offset = 0;
   };
 
+  // The directive without its line continuations
   LogicalDirectiveSource
   captureLogicalDirectiveSource(llvm::StringRef contents,
                                 std::size_t offset) const {
-    ROSE_ASSERT(offset < contents.size());
     LogicalDirectiveSource result;
-    result.end_offset = offset;
+    result.end_offset =
+        findDirectiveEnd(contents, offset, p_preprocessor.getLangOpts()).text;
     std::size_t current = offset;
-    while (true) {
-      std::size_t line_end = contents.find_first_of("\r\n", current);
-      if (line_end == llvm::StringRef::npos)
-        line_end = contents.size();
-      std::size_t content_end = line_end;
-      while (content_end > current && isWhitespace(contents[content_end - 1]))
-        --content_end;
-      if (content_end > current)
-        result.end_offset = content_end;
+    while (current < result.end_offset) {
+      const char character = contents[current++];
       const unsigned escaped_newline_size =
-          content_end > current && contents[content_end - 1] == '\\'
-              ? clang::Lexer::getEscapedNewLineSize(contents.data() +
-                                                    content_end)
+          character == '\\'
+              ? clang::Lexer::getEscapedNewLineSize(contents.data() + current)
               : 0;
-      const bool continued = escaped_newline_size != 0;
-      const std::size_t copy_end = continued ? content_end - 1 : line_end;
-      result.text.append(contents.data() + current, copy_end - current);
-      if (!continued)
-        break;
-      current = content_end + escaped_newline_size;
-      ROSE_ASSERT(current <= contents.size());
+      if (escaped_newline_size == 0)
+        result.text.push_back(character);
+      current += escaped_newline_size;
     }
-    while (!result.text.empty() && isWhitespace(result.text.back()))
-      result.text.pop_back();
     return result;
   }
 
@@ -2999,6 +2995,8 @@ public:
                         last_token, 0, p_source_manager, language));
     } else {
       source = captureLogicalDirectiveSource(buffer->getBuffer(), start_offset);
+      // The comments are recorded on their own.
+      source.text = stripCommentsForPragmaParser(source.text);
     }
     std::string original_text = std::move(source.text);
     if (source.end_offset <= start_offset) {
@@ -5531,28 +5529,6 @@ public:
   };
 
 protected:
-  struct RecordedDirectiveLineKey {
-    std::string filename;
-    unsigned line = 0;
-    unsigned file_occurrence = 0;
-
-    bool operator==(const RecordedDirectiveLineKey &other) const {
-      return filename == other.filename && line == other.line &&
-             file_occurrence == other.file_occurrence;
-    }
-  };
-
-  struct RecordedDirectiveLineKeyHash {
-    size_t operator()(const RecordedDirectiveLineKey &key) const {
-      size_t hash = std::hash<std::string>{}(key.filename);
-      hash ^= static_cast<size_t>(key.line) + 0x9e3779b9 + (hash << 6) +
-              (hash >> 2);
-      hash ^= static_cast<size_t>(key.file_occurrence) + 0x9e3779b9 +
-              (hash << 6) + (hash >> 2);
-      return hash;
-    }
-  };
-
   struct RecordedDirectiveLocationKey {
     std::string filename;
     unsigned line = 0;
@@ -5587,11 +5563,6 @@ protected:
     PreprocessingInfo *preprocessing_info = nullptr;
   };
 
-  struct RecordedDirectiveLineState {
-    std::vector<RecordedDirectiveRef> comment_records;
-    size_t non_comment_count = 0;
-  };
-
   struct RecordedDirectiveSourcePosition {
     clang::FileID file_id;
     clang::SourceLocation file_location;
@@ -5607,9 +5578,6 @@ protected:
                      std::vector<RecordedDirectiveRef>,
                      RecordedDirectiveLocationKeyHash>
       p_preprocessor_records_by_location;
-  std::unordered_map<RecordedDirectiveLineKey, RecordedDirectiveLineState,
-                     RecordedDirectiveLineKeyHash>
-      p_preprocessor_records_by_line;
   std::unordered_map<PreprocessingInfo *, RecordedDirectiveSourcePosition>
       p_preprocessor_record_positions;
   std::unordered_map<unsigned,

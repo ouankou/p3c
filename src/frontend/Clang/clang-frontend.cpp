@@ -3272,6 +3272,13 @@ void finishSageAST(ClangToSageTranslator &translator) {
             }
           } else if (start != nullptr && location_leq(entry.first, start)) {
             entry.second->setRelativePosition(PreprocessingInfo::before);
+          } else if (isSgPragmaDeclaration(anchor) != nullptr &&
+                     cursor_inside_node(anchor, entry.first)) {
+            // The comments in a directive are written ahead of it, because its
+            // body follows it.
+            entry.second->setRelativePosition(PreprocessingInfo::before);
+            entry.second->setOutputPlacement(
+                PreprocessingInfo::attached_output_boundary);
           } else {
             entry.second->setRelativePosition(PreprocessingInfo::after);
           }
@@ -5521,50 +5528,40 @@ bool isStructuralConditionalDirective(
   }
 }
 
-bool lineEndsWithPhysicalDirectiveContinuation(const char *line_begin,
-                                               const char *line_end,
-                                               bool trigraphs);
-
 unsigned lineDirectiveEndOffset(clang::SourceManager *source_manager,
                                 clang::FileID file_id, unsigned begin_offset,
                                 const clang::LangOptions &lang_opts) {
   ROSE_ASSERT(source_manager != nullptr && file_id.isValid());
-  auto buffer = source_manager->getBufferDataOrNone(file_id);
-  ROSE_ASSERT(buffer && begin_offset < buffer->size());
-
-  unsigned end_offset = begin_offset;
-  while (end_offset < buffer->size()) {
-    const unsigned line_begin = end_offset;
-    while (end_offset < buffer->size() && (*buffer)[end_offset] != '\n' &&
-           (*buffer)[end_offset] != '\r') {
-      ++end_offset;
-    }
-    if (end_offset == buffer->size())
-      break;
-    const bool continued = lineEndsWithPhysicalDirectiveContinuation(
-        buffer->data() + line_begin, buffer->data() + end_offset,
-        lang_opts.Trigraphs);
-    if ((*buffer)[end_offset] == '\r' && end_offset + 1 < buffer->size() &&
-        (*buffer)[end_offset + 1] == '\n') {
-      end_offset += 2;
-    } else {
-      ++end_offset;
-    }
-    if (!continued)
-      break;
-  }
-
-  return end_offset;
+  const auto buffer = source_manager->getBufferDataOrNone(file_id);
+  ROSE_ASSERT(buffer);
+  return findDirectiveEnd(*buffer, begin_offset, lang_opts).line;
 }
 
 } // namespace
+
+DirectiveEnd findDirectiveEnd(llvm::StringRef contents, unsigned offset,
+                              const clang::LangOptions &language) {
+  ROSE_ASSERT(offset < contents.size());
+  clang::Lexer lexer(clang::SourceLocation(), language, contents.begin(),
+                     contents.begin() + offset, contents.end());
+  lexer.SetCommentRetentionState(true);
+  lexer.setParsingPreprocessorDirective(true);
+  DirectiveEnd end;
+  clang::Token token;
+  do {
+    end.text = lexer.getCurrentBufferOffset();
+    lexer.LexFromRawLexer(token);
+  } while (token.isNot(clang::tok::eod));
+  end.line = lexer.getCurrentBufferOffset();
+  return end;
+}
 
 SagePreprocessorRecord::SagePreprocessorRecord(
     clang::SourceManager *source_manager, clang::Preprocessor *preprocessor,
     bool record_header_directives)
     : p_source_manager(source_manager), p_preprocessor(preprocessor),
       p_preprocessor_record_list(), p_preprocessor_records_by_location(),
-      p_preprocessor_records_by_line(), p_preprocessor_record_positions(),
+      p_preprocessor_record_positions(),
       p_preprocessor_records_by_file_offset(),
       p_include_records_by_file_offset(), p_removed_preprocessor_records(),
       p_attached_preprocessor_records(), p_preprocessor_record_cursor(0),
@@ -6980,18 +6977,6 @@ void SagePreprocessorRecord::registerRecordedDirective(
       ROSE_ABORT();
     }
   }
-
-  auto &line_state = p_preprocessor_records_by_line[RecordedDirectiveLineKey{
-      filename, line, file_occurrence}];
-  switch (preprocessing_info->getTypeOfDirective()) {
-  case PreprocessingInfo::C_StyleComment:
-  case PreprocessingInfo::CplusplusStyleComment:
-    line_state.comment_records.push_back(entry);
-    break;
-  default:
-    ++line_state.non_comment_count;
-    break;
-  }
 }
 
 void SagePreprocessorRecord::unregisterRecordedDirective(
@@ -7088,37 +7073,6 @@ void SagePreprocessorRecord::unregisterRecordedDirective(
     }
   }
 
-  const RecordedDirectiveLineKey line_key{
-      file_info->get_filenameString(),
-      static_cast<unsigned>(file_info->get_line()),
-      file_info->get_physical_file_occurrence_id()};
-  if (auto line_it = p_preprocessor_records_by_line.find(line_key);
-      line_it != p_preprocessor_records_by_line.end()) {
-    auto &line_state = line_it->second;
-    switch (preprocessing_info->getTypeOfDirective()) {
-    case PreprocessingInfo::C_StyleComment:
-    case PreprocessingInfo::CplusplusStyleComment: {
-      auto &comments = line_state.comment_records;
-      comments.erase(std::remove_if(comments.begin(), comments.end(),
-                                    [&](const RecordedDirectiveRef &entry) {
-                                      return entry.preprocessing_info ==
-                                             preprocessing_info;
-                                    }),
-                     comments.end());
-      break;
-    }
-    default:
-      ROSE_ASSERT(line_state.non_comment_count > 0);
-      --line_state.non_comment_count;
-      break;
-    }
-
-    if (line_state.comment_records.empty() &&
-        line_state.non_comment_count == 0) {
-      p_preprocessor_records_by_line.erase(line_it);
-    }
-  }
-
   p_preprocessor_record_positions.erase(preprocessing_info);
 }
 
@@ -7210,23 +7164,6 @@ alignDirectiveLocationToHash(clang::SourceManager *source_manager,
   llvm::errs() << "REX_FRONTEND_INVARIANT[directive-source]: "
                   "directive has no source hash token\n";
   ROSE_ABORT();
-}
-
-bool lineEndsWithPhysicalDirectiveContinuation(const char *line_begin,
-                                               const char *line_end,
-                                               bool trigraphs) {
-  const char *back = line_end;
-  while (back > line_begin &&
-         std::isspace(static_cast<unsigned char>(*(back - 1)))) {
-    --back;
-  }
-
-  if (back > line_begin && *(back - 1) == '\\') {
-    return true;
-  }
-
-  return trigraphs && back - line_begin >= 3 && *(back - 3) == '?' &&
-         *(back - 2) == '?' && *(back - 1) == '/';
 }
 
 bool isCommentDirectiveType(PreprocessingInfo::DirectiveType type) {
@@ -7436,24 +7373,35 @@ PreprocessingInfo *SagePreprocessorRecord::recordDirective(
     }
   }
 
-  // A trailing comment on the same source line as a preprocessor directive
-  // should stay embedded in that directive text, not as a separate comment
-  // record.
-  const RecordedDirectiveLineKey line_key{file, ls, file_occurrence};
-  if (auto line_it = p_preprocessor_records_by_line.find(line_key);
-      line_it != p_preprocessor_records_by_line.end()) {
-    if (isCommentDirectiveType(directive_type)) {
-      if (line_it->second.non_comment_count > 0) {
-        return nullptr;
-      }
-    } else if (!line_it->second.comment_records.empty()) {
-      const std::vector<RecordedDirectiveRef> comments_to_remove =
-          line_it->second.comment_records;
-      for (const RecordedDirectiveRef &comment : comments_to_remove) {
-        markRecordedDirectiveRemoved(comment.file_info,
-                                     comment.preprocessing_info);
+  // The comments in a directive are a part of its text.
+  auto &file_records =
+      p_preprocessor_records_by_file_offset[file_id.getHashValue()];
+  if (isCommentDirectiveType(directive_type)) {
+    const auto next = file_records.lower_bound(directive_offset);
+    if (next != file_records.begin()) {
+      const auto &[offset, records] = *std::prev(next);
+      for (const RecordedDirectiveRef &record : records) {
+        const PreprocessingInfo *info = record.preprocessing_info;
+        if (!isCommentDirectiveType(info->getTypeOfDirective()) &&
+            directive_offset < offset + info->getString().size())
+          return nullptr;
       }
     }
+  } else {
+    std::vector<RecordedDirectiveRef> comments;
+    const auto end =
+        file_records.lower_bound(directive_offset + content.size());
+    for (auto position = file_records.lower_bound(directive_offset);
+         position != end; ++position) {
+      for (const RecordedDirectiveRef &record : position->second) {
+        if (isCommentDirectiveType(
+                record.preprocessing_info->getTypeOfDirective()))
+          comments.push_back(record);
+      }
+    }
+    for (const RecordedDirectiveRef &comment : comments)
+      markRecordedDirectiveRemoved(comment.file_info,
+                                   comment.preprocessing_info);
   }
 
   Sg_File_Info *file_info = new Sg_File_Info(file, ls, cs);
