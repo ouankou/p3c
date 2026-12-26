@@ -32,20 +32,6 @@ bool scheduleKindUsesImplicitChunkOne(
 }
 } // namespace
 
-Rose_STL_Container<SgNode *>
-mergeSgNodeList(Rose_STL_Container<SgNode *> node_list1,
-                Rose_STL_Container<SgNode *> node_list2) {
-
-  std::sort(node_list1.begin(), node_list1.end());
-  std::sort(node_list2.begin(), node_list2.end());
-  Rose_STL_Container<SgNode *> node_list;
-  std::merge(node_list1.begin(), node_list1.end(), node_list2.begin(),
-             node_list2.end(),
-             std::insert_iterator<Rose_STL_Container<SgNode *>>(
-                 node_list, node_list.end()));
-  return node_list;
-}
-
 void analyzeOmpMetadirective(SgNode *node) {
   ROSE_ASSERT(node != NULL);
   SgOmpMetadirectiveStatement *target = isSgOmpMetadirectiveStatement(node);
