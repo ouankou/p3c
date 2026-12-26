@@ -8,6 +8,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     parallel-reduction2.c
     parallelfor2.c
     rex_omp_collapse_constant_expression.c
+    rex_omp_lowering_collapse.c
     rex_omp_lowering_copyin.c
     rex_omp_lowering_copyin.cpp
     rex_omp_lowering_copyprivate.c
@@ -18,6 +19,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lastprivate.c
     rex_omp_lowering_lastprivate.cpp
     rex_omp_lowering_linear.c
+    rex_omp_lowering_loop_bounds.c
     rex_omp_lowering_nested_clauses.c
     rex_omp_lowering_reduction_limits.c
     rex_omp_lowering_reduction_operators.c

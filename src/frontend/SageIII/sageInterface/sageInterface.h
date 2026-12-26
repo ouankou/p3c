@@ -1251,6 +1251,45 @@ isCanonicalForLoop(SgNode *loop, SgInitializedName **ivar = NULL,
                    bool *hasIncrementalIterationSpace = NULL,
                    bool *isInclusiveUpperBound = NULL);
 
+//! The parts of the header of a canonical loop. The stride is positive in both
+//! directions, and null if the loop counts by one with ++ or --.
+struct CanonicalLoopHeader {
+  SgInitializedName *index = nullptr;
+  SgExpression *lower = nullptr;
+  SgExpression *upper = nullptr;
+  SgExpression *stride = nullptr;
+  bool increasing = true;
+  bool inclusive = false;
+};
+
+//! Return whether the loop has a canonical form, with the parts of its header.
+ROSE_DLL_API bool isCanonicalForLoop(SgForStatement *loop,
+                                     CanonicalLoopHeader &header);
+
+//! The first value of the index. The conversion that the source loop makes
+//! when it initializes the index is written out if it can change the value.
+ROSE_DLL_API SgExpression *
+buildCanonicalLoopLowerBound(const CanonicalLoopHeader &header);
+
+//! The bound with which the loop compares its index. The conversion that the
+//! comparison makes is written out if it can change the value.
+ROSE_DLL_API SgExpression *
+buildCanonicalLoopUpperBound(const CanonicalLoopHeader &header);
+
+//! Return whether the test of the loop compares unsigned values, or can do so
+//! in an instantiation of the template that contains the loop.
+ROSE_DLL_API bool
+hasUnsignedCanonicalLoopTest(const CanonicalLoopHeader &header);
+
+//! The test of the first iteration, or null if it is known to succeed.
+ROSE_DLL_API SgExpression *
+buildCanonicalLoopEntryTest(const CanonicalLoopHeader &header);
+
+//! The number of iterations, as an expression that computes in the signed type
+//! `type`.
+ROSE_DLL_API SgExpression *
+buildCanonicalLoopTripCount(const CanonicalLoopHeader &header, SgType *type);
+
 class CheckedCanonicalLoopPlan;
 
 //! How the bounds and the stride of a loop are known not to change in the loop.
