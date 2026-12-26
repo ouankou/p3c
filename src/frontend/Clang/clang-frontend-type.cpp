@@ -7138,6 +7138,28 @@ static bool templateArgumentNeedsExplicitAddressOf(SgType *param_type,
          isSgPointerMemberType(expr_type) == nullptr;
 }
 
+// The type of a constexpr variable doesn't show the const that the specifier
+// implies.
+bool omitsImpliedConst(SgExpression *expression, SgType *type) {
+  auto *reference = isSgVarRefExp(expression);
+  auto *constant = isSgModifierType(type);
+  if (reference == nullptr || constant == nullptr)
+    return false;
+  ASSERT_not_null(reference->get_symbol());
+  auto *variable = isSgVariableDeclaration(
+      reference->get_symbol()->get_declaration()->get_declaration());
+  SgTypeModifier modifier = constant->get_typeModifier();
+  if (variable == nullptr || !variable->get_is_constexpr() ||
+      !modifier.get_constVolatileModifier().isConst())
+    return false;
+  modifier.get_constVolatileModifier().unsetConst();
+  return SageInterface::isEquivalentType(
+      reference->get_type(), modifier == SgTypeModifier()
+                                 ? constant->get_base_type()
+                                 : SageBuilder::buildModifierType(
+                                       constant->get_base_type(), modifier));
+}
+
 size_t countExpandedTemplateArgument(const clang::TemplateArgument &arg) {
 
   if (arg.getKind() == clang::TemplateArgument::Pack) {
@@ -7176,6 +7198,7 @@ ClangToSageTranslator::buildTemplateDeclarationValue(SgExpression *expression,
   if (reference != nullptr &&
       !SageInterface::isEquivalentType(reference->get_base_type(),
                                        value_type) &&
+      !omitsImpliedConst(expression, reference->get_base_type()) &&
       SageInterface::isEquivalentType(
           reference->get_base_type()->stripTypedefsAndModifiers(),
           value_type->stripTypedefsAndModifiers())) {
@@ -7868,12 +7891,15 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
             clang_expr->isGLValue() &&
             (!p_resolved_reference_current_semantic_argument_kind.has_value() ||
              resolved_declaration_identity);
-        const bool evaluated =
+        clang::ASTContext &context = p_compiler_instance->getASTContext();
+        bool evaluated =
             evaluate_as_lvalue
-                ? clang_expr->EvaluateAsLValue(
-                      evaluation, p_compiler_instance->getASTContext())
-                : clang_expr->EvaluateAsRValue(
-                      evaluation, p_compiler_instance->getASTContext());
+                ? clang_expr->EvaluateAsLValue(evaluation, context)
+                : clang_expr->EvaluateAsRValue(evaluation, context);
+        // An overloaded template doesn't tell yet whether its parameter is a
+        // reference.  A local variable has no constant address.
+        if (!evaluated && evaluate_as_lvalue && !resolved_declaration_identity)
+          evaluated = clang_expr->EvaluateAsRValue(evaluation, context);
         if (!evaluated) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
@@ -7959,6 +7985,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           sg_expr = build_semantic_address_of(sg_expr, expression_type);
         }
         if (sg_expr->get_type() != expression_type &&
+            !omitsImpliedConst(sg_expr, expression_type) &&
             !SageInterface::cxxSourceTypeMatchesSemanticType(
                 sg_expr->get_type(), expression_type)) {
           fprintf(stderr,
