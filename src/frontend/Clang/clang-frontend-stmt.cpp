@@ -4217,7 +4217,8 @@ bool ClangToSageTranslator::VisitCompoundStmt(
       }
     }
     SgEnumDeclaration *enum_decl = isSgEnumDeclaration(stmt);
-    if (enum_decl != nullptr &&
+    // Nothing of an instantiated body is written.
+    if (enum_decl != nullptr && p_lexical_source_nodes.count(block) != 0 &&
         (enum_decl->get_name() == "" || enum_decl->get_isUnNamed())) {
       Sg_File_Info *enum_fi = enum_decl->get_file_info();
       if (!enum_decl->get_isAutonomousDeclaration() || enum_fi == nullptr ||
@@ -16149,6 +16150,28 @@ bool ClangToSageTranslator::VisitMemberExpr(clang::MemberExpr *member_expr,
         }
         exact_indirect_field = candidate;
       }
+    }
+    // Clang doesn't inject the members of a local anonymous union when it
+    // instantiates the body of a function.
+    bool in_instantiated_body = false;
+    for (clang::DeclContext *context = injection_context;
+         context != nullptr && !in_instantiated_body;
+         context = context->getParent()) {
+      const auto *function = llvm::dyn_cast<clang::FunctionDecl>(context);
+      in_instantiated_body =
+          function != nullptr && function->isTemplateInstantiation();
+    }
+    if (exact_indirect_field == nullptr &&
+        implicit_anonymous_base_variable != nullptr && in_instantiated_body) {
+      clang::ASTContext &context = p_compiler_instance->getASTContext();
+      auto *chain = new (context) clang::NamedDecl *[exact_chain.size()];
+      std::copy(exact_chain.begin(), exact_chain.end(), chain);
+      exact_indirect_field = clang::IndirectFieldDecl::Create(
+          context, injection_context, terminal_field->getLocation(),
+          terminal_field->getIdentifier(), terminal_field->getType(),
+          {chain, exact_chain.size()});
+      exact_indirect_field->setImplicit();
+      injection_context->addDecl(exact_indirect_field);
     }
     if (exact_indirect_field == nullptr) {
       std::cerr << "REX_FRONTEND_INVARIANT[anonymous-member-identity]: "
