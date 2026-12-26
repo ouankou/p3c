@@ -61,6 +61,16 @@ static void signed_index(int first, size_t last) {
   SHOW(signed_index, first, last);
 }
 
+static void character_index(unsigned char first, unsigned char last) {
+  long count = 0, sum = 0;
+#pragma omp parallel for reduction(+ : count, sum)
+  for (unsigned char i = first; i < last; i += 2) {
+    count++;
+    sum += i;
+  }
+  SHOW(character_index, first, last);
+}
+
 static void constants(void) {
   long count = 0, sum = 0;
 #pragma omp parallel for reduction(+ : count, sum)
@@ -74,6 +84,37 @@ static void constants(void) {
     sum += i;
   }
   SHOW(constants, 0, 0);
+}
+
+// The index can be on either side of the test, which can also be `!=`.
+static void tests(int last) {
+  long count = 0, sum = 0;
+#pragma omp parallel for reduction(+ : count, sum)
+  for (int i = 0; last > i; i++) {
+    count++;
+    sum += i;
+  }
+#pragma omp parallel for reduction(+ : count, sum)
+  for (int i = last; 0 <= i; i -= 2) {
+    count++;
+    sum += i;
+  }
+#pragma omp parallel for reduction(+ : count, sum)
+  for (int i = 0; i != last; ++i) {
+    count++;
+    sum += i;
+  }
+#pragma omp parallel for schedule(dynamic, 2) reduction(+ : count, sum)
+  for (int i = last; i != 0; i -= 1) {
+    count++;
+    sum += i;
+  }
+#pragma omp parallel for reduction(+ : count, sum)
+  for (int i = last; 0 != i; i += -1) {
+    count++;
+    sum += i;
+  }
+  SHOW(tests, 0, last);
 }
 
 int main(void) {
@@ -93,6 +134,10 @@ int main(void) {
   signed_index(0, 0);
   signed_index(1, 0);
   signed_index(4, 20);
+  character_index(0, 0);
+  character_index(200, 251);
   constants();
+  tests(0);
+  tests(9);
   return 0;
 }
