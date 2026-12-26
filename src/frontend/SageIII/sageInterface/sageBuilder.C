@@ -14913,6 +14913,9 @@ buildSemanticNonrealTypeImpl(const SgName &name, SgScopeStatement *scope,
             isSgClassDefinition(declaration_scope) != nullptr) {
           continue;
         }
+        // A parameter of a requires expression or lambda in the argument.
+        if (SageInterface::isAncestor(argument, declaration_scope))
+          continue;
         if (scope != declaration_scope &&
             !SageInterface::isAncestor(declaration_scope, scope)) {
           fprintf(stderr,
