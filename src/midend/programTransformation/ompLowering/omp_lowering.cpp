@@ -10729,6 +10729,56 @@ void transOmpThreadprivate(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
+static size_t requireUnrollFactor(SgOmpUnrollStatement *target,
+                                  SgForStatement *loop) {
+  SgOmpClauseList *clause_list = getOmpClauseList(target);
+  if (clause_list == nullptr || clause_list->get_parent() != target) {
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[unroll-clause]: directive has no "
+            "exact clause-list ownership\n");
+    ROSE_ABORT();
+  }
+  const SgOmpClausePtrList &clauses = clause_list->get_clauses();
+  if (clauses.size() != 1 || clauses.front() == nullptr) {
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[unroll-clause]: directive has %zu "
+            "clauses instead of one exact full or partial clause\n",
+            clauses.size());
+    ROSE_ABORT();
+  }
+  SgOmpClause *clause = clauses.front();
+  if (clause->get_parent() != clause_list ||
+      std::count(clauses.begin(), clauses.end(), clause) != 1) {
+    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[unroll-clause]: clause has "
+                    "no exact clause-list ownership\n");
+    ROSE_ABORT();
+  }
+  if (clause->variantT() == V_SgOmpFullClause) {
+    return requireFullUnrollFactor(
+        SageInterface::requireCheckedCanonicalLoopPlan(
+            loop, "omp-unroll", SageInterface::LoopInvariance::guaranteed));
+  }
+  if (clause->variantT() == V_SgOmpPartialClause) {
+    SgOmpPartialClause *partial = static_cast<SgOmpPartialClause *>(clause);
+    SgExpression *partial_expr = partial->get_expression();
+    if (partial_expr == nullptr || partial_expr->get_parent() != partial) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[unroll-factor]: partial clause has "
+              "no exact expression edge\n");
+      ROSE_ABORT();
+    }
+    requireOneExactStructuralEdge(partial, partial_expr, "unroll-factor");
+    return static_cast<size_t>(requireExactPositiveIntegralConstant(
+        partial_expr, static_cast<unsigned long long>(SIZE_MAX),
+        "unroll-factor"));
+  }
+  fprintf(stderr,
+          "REX_OMP_LOWERING_INVARIANT[unroll-clause]: unsupported clause "
+          "kind=%s\n",
+          clause->sage_class_name());
+  ROSE_ABORT();
+}
+
 //! Lowers the OMP unroll statement
 void transOmpUnroll(SgNode *node) {
   if (node == nullptr) {
@@ -10752,92 +10802,15 @@ void transOmpUnroll(SgNode *node) {
   SgForStatement *for_loop = requireExactAssociatedForLoop(
       target, body, AssociatedLoopPathContract::LoopTransformation,
       "unroll-loop");
-  const SageInterface::CheckedCanonicalLoopPlan canonical_loop =
-      SageInterface::requireCheckedCanonicalLoopPlan(
-          for_loop, "omp-unroll", SageInterface::LoopInvariance::guaranteed);
-
-  SgOmpClauseList *clause_list = getOmpClauseList(target);
-  if (clause_list == nullptr || clause_list->get_parent() != target) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[unroll-clause]: directive has no "
-            "exact clause-list ownership\n");
-    ROSE_ABORT();
-  }
-  const SgOmpClausePtrList &clauses = clause_list->get_clauses();
-  if (clauses.size() != 1 || clauses.front() == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[unroll-clause]: directive has %zu "
-            "clauses instead of one exact full or partial clause\n",
-            clauses.size());
-    ROSE_ABORT();
-  }
-  SgOmpClause *clause = clauses.front();
-  if (clause->get_parent() != clause_list ||
-      std::count(clauses.begin(), clauses.end(), clause) != 1) {
-    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[unroll-clause]: clause has "
-                    "no exact clause-list ownership\n");
-    ROSE_ABORT();
-  }
-  size_t factor = 0;
-  if (clause->variantT() == V_SgOmpFullClause) {
-    factor = requireFullUnrollFactor(canonical_loop);
-  } else if (clause->variantT() == V_SgOmpPartialClause) {
-    SgOmpPartialClause *partial = static_cast<SgOmpPartialClause *>(clause);
-    SgExpression *partial_expr = partial->get_expression();
-    if (partial_expr == nullptr || partial_expr->get_parent() != partial) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[unroll-factor]: partial clause has "
-              "no exact expression edge\n");
-      ROSE_ABORT();
-    }
-    requireOneExactStructuralEdge(partial, partial_expr, "unroll-factor");
-    factor = static_cast<size_t>(requireExactPositiveIntegralConstant(
-        partial_expr, static_cast<unsigned long long>(SIZE_MAX),
-        "unroll-factor"));
-  } else {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[unroll-clause]: unsupported clause "
-            "kind=%s\n",
-            clause->sage_class_name());
-    ROSE_ABORT();
-  }
-
   const SageInterface::CheckedLoopUnrollPlan unroll_plan =
       SageInterface::requireCheckedLoopUnrollPlan(
-          for_loop, factor, "omp-unroll",
+          for_loop, requireUnrollFactor(target, for_loop), "omp-unroll",
           SageInterface::LoopInvariance::guaranteed);
   SageInterface::commitLoopUnrolling(unroll_plan);
   replaceOmpDirectiveWithBody(target, "unroll-owner");
 }
 
-//! Lowers the OMP tile statement
-// Yes, this is basically the same as the unroll
-void transOmpTile(SgNode *node) {
-  if (node == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[tile-owner]: directive is null\n");
-    ROSE_ABORT();
-  }
-  SgOmpTileStatement *target = isSgOmpTileStatement(node);
-  if (target == nullptr || target->get_scope() == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[tile-owner]: node=%p is not one "
-            "scoped tile directive\n",
-            static_cast<void *>(node));
-    ROSE_ABORT();
-  }
-  SgStatement *body = target->get_body();
-  SgForStatement *for_loop = requireExactAssociatedForLoop(
-      target, body, AssociatedLoopPathContract::LoopTransformation,
-      "tile-loop");
-  SgStatement *target_parent = isSgStatement(target->get_parent());
-  if (target_parent == nullptr) {
-    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[tile-owner]: directive has "
-                    "no exact statement owner\n");
-    ROSE_ABORT();
-  }
-  requireOneExactStructuralEdge(target_parent, target, "tile-owner");
-
+static std::vector<size_t> requireTileSizes(SgOmpTileStatement *target) {
   SgOmpClauseList *clause_list = getOmpClauseList(target);
   if (clause_list == nullptr || clause_list->get_parent() != target) {
     fprintf(stderr,
@@ -10898,12 +10871,7 @@ void transOmpTile(SgNode *node) {
             "tile-size")));
   }
 
-  const SageInterface::CheckedLoopTilingPlan tiling_plan =
-      SageInterface::requireCheckedLoopTilingPlan(
-          for_loop, tile_sizes, "omp-tile",
-          SageInterface::LoopInvariance::guaranteed);
-  SageInterface::commitLoopTiling(tiling_plan);
-  replaceOmpDirectiveWithBody(target, "tile-owner");
+  return tile_sizes;
 }
 
 //! Collect variables from OpenMP clauses: including private, firstprivate,
@@ -12241,6 +12209,79 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
   }
 }
 
+[[noreturn]] static void failUnsupportedClause(SgStatement *directive,
+                                               const char *unsupported) {
+  int line = 0;
+  // The inner parts of a combined directive have no position of their own.
+  for (; directive != nullptr && line <= 0;
+       directive = isSgStatement(directive->get_parent()))
+    line = directive->get_startOfConstruct()->get_line();
+  std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
+            << unsupported << " cannot be lowered yet" << std::endl;
+  ROSE_ABORT();
+}
+
+// Whether the loops that a directive needs can come from a directive inside it.
+static bool hasAssociatedLoops(const SgNode *directive) {
+  switch (directive->variantT()) {
+  case V_SgOmpForStatement:
+  case V_SgOmpSimdStatement:
+  case V_SgOmpTargetParallelForStatement:
+  case V_SgOmpTargetTeamsDistributeStatement:
+  case V_SgOmpTargetTeamsDistributeParallelForStatement:
+  case V_SgOmpTileStatement:
+  case V_SgOmpUnrollStatement:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// The analysis needs the loops that a directive gets from a directive inside
+// it. A partially unrolled loop is a loop over blocks of iterations then, and
+// the compiler can unroll the loop in the block. An unroll directive that no
+// directive uses is lowered later.
+void transformAssociatedLoops(SgSourceFile *file) {
+  const std::vector<SgOmpBodyStatement *> directives =
+      SageInterface::querySubTree<SgOmpBodyStatement>(file,
+                                                      V_SgOmpBodyStatement);
+  // The inner directives come first.
+  for (auto it = directives.rbegin(); it != directives.rend(); ++it) {
+    SgOmpBodyStatement *directive = *it;
+    auto *tile = isSgOmpTileStatement(directive);
+    auto *unroll = isSgOmpUnrollStatement(directive);
+    if (tile == nullptr &&
+        (unroll == nullptr || !hasAssociatedLoops(unroll->get_parent())))
+      continue;
+    SgForStatement *loop = requireExactAssociatedForLoop(
+        directive, directive->get_body(),
+        AssociatedLoopPathContract::LoopTransformation, "transformed-loop");
+    std::vector<size_t> sizes;
+    if (tile != nullptr)
+      sizes = requireTileSizes(tile);
+    else if (hasClause(unroll, V_SgOmpPartialClause))
+      sizes.push_back(requireUnrollFactor(unroll, loop));
+    else
+      failUnsupportedClause(
+          unroll, "a loop of an unroll directive without a partial clause");
+    // Nothing can be between a directive and its loops, or between the parts of
+    // a combined directive.
+    SgStatement *owner = directive;
+    while (auto *user = isSgOmpBodyStatement(owner->get_parent())) {
+      if (!hasAssociatedLoops(user) && !user->get_source_form_is_combined())
+        break;
+      owner = user;
+    }
+    if (isSgBasicBlock(owner->get_parent()) == nullptr)
+      replaceByBlock(owner);
+    SageInterface::tileLoopNest(
+        SageInterface::requireCheckedLoopTilingPlan(
+            loop, sizes, "omp-tile", SageInterface::LoopInvariance::guaranteed),
+        owner);
+    replaceOmpDirectiveWithBody(directive, "transformed-loop-owner");
+  }
+}
+
 // A lastprivate clause for the index of a loop asks for the value that the
 // index has after the loop.  The loop gets an index of its own, and each
 // iteration computes that value:
@@ -12635,17 +12676,10 @@ static void requireLowerableClauses(SgSourceFile *file) {
     const char *unsupported = unsupportedClause(isSgOmpClause(node));
     if (unsupported == nullptr)
       continue;
-    // The inner parts of a combined directive have no position of their own.
     SgStatement *directive = getEnclosingStatement(node);
     if (!directive->isOutputInCodeGeneration())
       continue;
-    int line = 0;
-    for (; directive != nullptr && line <= 0;
-         directive = isSgStatement(directive->get_parent()))
-      line = directive->get_startOfConstruct()->get_line();
-    std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
-              << unsupported << " cannot be lowered yet" << std::endl;
-    ROSE_ABORT();
+    failUnsupportedClause(directive, unsupported);
   }
 }
 
@@ -12957,8 +12991,7 @@ void lower_omp(SgSourceFile *file) {
           break;
         }
         case V_SgOmpSimdStatement:
-        case V_SgOmpUnrollStatement:
-        case V_SgOmpTileStatement: {
+        case V_SgOmpUnrollStatement: {
           std::vector<SgStatement *> loop_trans_nodes;
           SgStatement *frontier = node;
           while (frontier != NULL) {
@@ -12966,7 +12999,6 @@ void lower_omp(SgSourceFile *file) {
             switch (frontier->variantT()) {
             case V_SgOmpSimdStatement:
             case V_SgOmpUnrollStatement:
-            case V_SgOmpTileStatement:
               loop_trans_nodes.push_back(frontier);
               is_omp_loop_transformation = true;
               break;
@@ -13021,9 +13053,6 @@ void lower_omp(SgSourceFile *file) {
               break;
             case V_SgOmpUnrollStatement:
               transOmpUnroll(*i);
-              break;
-            case V_SgOmpTileStatement:
-              transOmpTile(*i);
               break;
             default:
               fprintf(stderr,

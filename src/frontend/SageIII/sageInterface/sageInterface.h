@@ -1521,6 +1521,15 @@ ROSE_DLL_API CheckedLoopTilingPlan requireCheckedLoopTilingPlan(
     LoopInvariance invariance = LoopInvariance::proven);
 ROSE_DLL_API void commitLoopTiling(const CheckedLoopTilingPlan &plan);
 
+//! Run the iterations of a loop nest in blocks, as OpenMP's tile directive
+//! does: new loops around the nest count its blocks, and the loops of the nest
+//! run the iterations of one block. A loop of the nest leaves the value in its
+//! index that it left before. `owner` is the statement of a block that contains
+//! the nest and does not change its bounds. The numbers of iterations are
+//! computed ahead of it, which keeps the nest perfect.
+ROSE_DLL_API void tileLoopNest(const CheckedLoopTilingPlan &plan,
+                               SgStatement *owner);
+
 //! Set the lower bound of a loop header for (i=lb; ...)
 ROSE_DLL_API void setLoopLowerBound(SgNode *loop, SgExpression *lb);
 

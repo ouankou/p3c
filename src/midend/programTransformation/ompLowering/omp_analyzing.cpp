@@ -1079,6 +1079,8 @@ void analyze_omp(SgSourceFile *file) {
 
   normalizeAssociatedLoops(file);
 
+  transformAssociatedLoops(file);
+
   patchUpPrivateVariables(file);
 
   patchUpImplicitSharedVariables(file);

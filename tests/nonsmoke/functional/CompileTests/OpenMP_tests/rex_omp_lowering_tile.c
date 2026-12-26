@@ -1,0 +1,99 @@
+// Tiled and unrolled loops, alone and below other loop directives.
+#include <stddef.h>
+#include <stdio.h>
+
+int hits[24][24];
+
+static int hit(int i, int j) {
+  int order;
+#pragma omp atomic capture
+  order = ++hits[i][j];
+  return order * (i * 100 + j);
+}
+
+static void show(const char *name) {
+  int count = 0, repeated = 0;
+  long sum = 0;
+  for (int i = 0; i < 24; i++)
+    for (int j = 0; j < 24; j++) {
+      count += hits[i][j];
+      repeated += hits[i][j] > 1;
+      sum += (long)hits[i][j] * (i * 31 + j);
+      hits[i][j] = 0;
+    }
+  printf("%s %d %d %ld\n", name, count, repeated, sum);
+}
+
+// A tiled nest visits the iterations tile by tile.
+static void order(int n, int m, int step) {
+#pragma omp tile sizes(2, 3)
+  for (int i = 0; i < n; i++)
+    for (int j = m; j > 0; j -= step)
+      printf(" %d,%d", i, j);
+  printf("\n");
+#pragma omp tile sizes(4)
+#pragma omp tile sizes(2, 2)
+  for (int i = n; i >= 1; --i)
+    for (int j = 0; j != m; j++)
+      printf(" %d,%d", i, j);
+  printf("\n");
+#pragma omp unroll partial(4)
+  for (int i = 0; i < n; i++)
+    printf(" %d", i);
+  printf("\n");
+}
+
+static void worksharing(int n, unsigned m, int step) {
+  long sum = 0;
+#pragma omp parallel for num_threads(3) reduction(+ : sum)
+#pragma omp tile sizes(3)
+  for (int i = 0; i < n; i += step)
+    sum += hit(i, 1);
+  printf("sum %ld\n", sum);
+  show("combined");
+#pragma omp parallel num_threads(3)
+  {
+#pragma omp for collapse(2) schedule(dynamic, 2)
+#pragma omp tile sizes(3, 5)
+    for (int i = 0; i < n; i += step)
+      for (unsigned j = 0; j < m; j++)
+        hit(i, j);
+  }
+  show("collapsed");
+#pragma omp parallel for num_threads(3)
+#pragma omp unroll partial(3)
+  for (size_t i = n; i > 0; i--)
+    hit(i, 2);
+  show("unrolled");
+}
+
+static void nested(int n, int m) {
+#pragma omp parallel for num_threads(3)
+  for (int i = 0; i < n; i++) {
+#pragma omp tile sizes(4)
+    for (int j = i; j < m; j++)
+      hit(i, j);
+#pragma omp unroll partial(2)
+    for (int j = 0; j < i; j++) {
+#pragma omp critical
+      hits[i][j] += 2;
+    }
+  }
+  show("nested");
+  if (n > 1)
+#pragma omp tile sizes(2)
+    for (int i = 0; i < n; i++)
+      hit(i, 0);
+  else
+    hit(0, 0);
+  show("substatement");
+}
+
+int main(void) {
+  order(5, 7, 2);
+  order(0, 3, 1);
+  worksharing(17, 11, 2);
+  worksharing(1, 1, 1);
+  nested(6, 13);
+  return 0;
+}
