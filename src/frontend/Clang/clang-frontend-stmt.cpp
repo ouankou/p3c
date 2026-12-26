@@ -1411,12 +1411,12 @@ std::string extractPragmaDirective(const std::string &pragma_text) {
   const size_t pragma_pos =
       RoseOpenMPPragmaCallback::skipWhitespace(pragma_text, 1);
   ROSE_ASSERT(pragma_text.compare(pragma_pos, 6, "pragma") == 0);
-  const size_t after_pragma = pragma_pos + 6;
-  ROSE_ASSERT(
-      after_pragma < pragma_text.size() &&
-      RoseOpenMPPragmaCallback::isWhitespace(pragma_text[after_pragma]));
-  return std::string(pragma_pos - 1, ' ') +
-         pragma_text.substr(after_pragma + 1);
+  // A space or a comment ends the keyword.
+  size_t directive = pragma_pos + 6;
+  ROSE_ASSERT(directive < pragma_text.size());
+  if (RoseOpenMPPragmaCallback::isWhitespace(pragma_text[directive]))
+    ++directive;
+  return std::string(pragma_pos - 1, ' ') + pragma_text.substr(directive);
 }
 
 } // namespace
