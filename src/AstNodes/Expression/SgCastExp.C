@@ -1,3 +1,4 @@
+#include "ExpressionTypeClassification.h"
 #include "sage3basic.h"
 
 #include "abiStuff.h"
@@ -130,25 +131,12 @@ void SgCastExp::validate_semantic_conversion() const {
   if (get_semantic_conversion_kind() ==
       e_semantic_conversion_FunctionToPointerDecay) {
     SgType *source = operand->get_type();
-    SgType *stripped_source =
-        source != nullptr ? source->stripTypedefsAndModifiers() : nullptr;
-    // The decayed pointer targets the function as the operand names it,
-    // including a typedef that names the function type itself.
     SgType *decayed_source =
-        source != nullptr ? source->stripType(SgType::STRIP_MODIFIER_TYPE)
-                          : nullptr;
-    if (SgReferenceType *reference = isSgReferenceType(stripped_source)) {
-      decayed_source = reference->get_base_type();
-    } else if (SgRvalueReferenceType *reference =
-                   isSgRvalueReferenceType(stripped_source)) {
-      decayed_source = reference->get_base_type();
-    }
+        source != nullptr ? Rose::AST::decayedFunctionType(source) : nullptr;
     SgPointerType *result =
         isSgPointerType(p_expression_type->stripTypedefsAndModifiers());
-    if (source == nullptr || decayed_source == nullptr ||
-        isSgFunctionType(decayed_source->stripTypedefsAndModifiers()) ==
-            nullptr ||
-        result == nullptr || result->get_base_type() != decayed_source) {
+    if (decayed_source == nullptr || result == nullptr ||
+        result->get_base_type() != decayed_source) {
       SgFunctionRefExp *function_ref = isSgFunctionRefExp(operand);
       SgFunctionDeclaration *function_decl =
           function_ref != nullptr

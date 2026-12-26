@@ -70,6 +70,7 @@ set(CXX_TESTCODES
   rex_frontend_header_typedef_template_argument.cpp
   rex_frontend_dependent_member_typedef_identity.cpp
   rex_frontend_dependent_nested_friend_header.cpp
+  rex_frontend_function_references.cpp
   rex_frontend_nested_friend_signature_parameter_identity.cpp
   rex_frontend_dependent_type_qualification.cpp
   rex_frontend_dependent_alias_projection.cpp
@@ -6882,6 +6883,24 @@ set_tests_properties(
   Cxx_tests_rex_frontend_function_production_contract_structure
   PROPERTIES LABELS "Cxx_tests;CFE;rex;frontend;contracts;negative"
 )
+
+# Calls through references to functions compute the same values.
+add_test(
+  NAME Cxx_tests_rex_frontend_function_references_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf rex_frontend_function_references; \
+     mkdir rex_frontend_function_references; \
+     cd rex_frontend_function_references; \
+     for mode in '' -rose:unparse_tokens; do \
+       $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \
+         ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_function_references.cpp \
+         -o program; \
+       ./program; rm program; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(Cxx_tests_rex_frontend_function_references_roundtrip
+  PROPERTIES LABELS "Cxx_tests;rex;CFE")
 
 add_test(
   NAME Cxx_tests_rex_frontend_unnamed_tags_in_functions_roundtrip
