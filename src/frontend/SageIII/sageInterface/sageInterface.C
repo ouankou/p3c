@@ -36141,6 +36141,11 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
       return cxxSourceTypeMatchesSemanticType(source, signature);
 
   if (const SgModifierType *sourceModifier = isSgModifierType(source)) {
+    // The type of a constexpr variable that owns a written prototype keeps its
+    // modifier type when it loses the implied const.
+    if (sourceModifier->get_typeModifier() == SgTypeModifier())
+      return cxxSourceTypeMatchesSemanticType(sourceModifier->get_base_type(),
+                                              semantic);
     SgConstVolatileModifier source_cv;
     if (isSgArrayType(peelCxxTypeCv(source, source_cv)) != nullptr)
       return cxxArrayTypeMatches(source, semantic);

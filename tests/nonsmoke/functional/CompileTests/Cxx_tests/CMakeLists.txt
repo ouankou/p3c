@@ -8,6 +8,7 @@ set(CXX_TESTCODES
   rex_frontend_member_pointer_type_names.cpp
   rex_frontend_semantic_field_declarator_tag.cpp
   rex_frontend_body_head_preprocessing.cpp
+  rex_frontend_constexpr_variables.cpp
   rex_frontend_deduced_types.cpp
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_declarator_id_parentheses.cpp
@@ -9416,9 +9417,11 @@ foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
     LABELS "Cxx_tests;rex;CFE")
 endforeach()
 
-# The source gives the same program, by itself and as a header, with every
-# combination of writing the headers and keeping the tokens.
+# The source gives the same program with every combination of writing the
+# headers and keeping the tokens: by itself, as a header, as a system header,
+# and with only its declarations in a system header.
 foreach(_source
+  rex_frontend_constexpr_variables
   rex_frontend_declaration_directives
   rex_frontend_deduced_types
   rex_frontend_dependent_type_spelling
@@ -9435,11 +9438,15 @@ foreach(_source
       "set -e; rm -rf ${_source}; mkdir ${_source}; cd ${_source}; \
        cp ${CMAKE_CURRENT_SOURCE_DIR}/${_source}.cpp source.cpp; \
        cp source.cpp included.h; echo '#include \"included.h\"' > header.cpp; \
-       for input in source header; do \
+       echo '#include <included.h>' > system.cpp; \
+       sed '/^int main/,\$d' source.cpp > library.h; \
+       echo '#include <library.h>' > user.cpp; \
+       sed -n '/^int main/,\$p' source.cpp >> user.cpp; \
+       for input in source header system user; do \
          for headers in '' -rose:unparseHeaderFiles; do \
            for tokens in '' -rose:unparse_tokens; do \
              $<TARGET_FILE:testTranslator> -std=c++17 -w -rose:verbose 0 \
-               \$headers \$tokens \$input.cpp -o program; \
+               -isystem . \$headers \$tokens \$input.cpp -o program; \
              ./program; rm program; \
            done; \
          done; \
