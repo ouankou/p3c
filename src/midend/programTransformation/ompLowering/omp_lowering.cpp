@@ -2787,6 +2787,14 @@ struct MapArgumentExpressions {
   SgExpression *mapping_base_expression = nullptr;
   SgExpression *mapping_size_expression = nullptr;
   SgExpression *mapping_type_expression = nullptr;
+  bool is_literal = false;
+};
+
+// The arguments of an offloading runtime call: entries whose number is only
+// known at run time, followed by single arguments
+struct MapArguments {
+  std::vector<ExpandedMapEntry> dynamic_entries;
+  std::vector<MapArgumentExpressions> single;
 };
 
 MapArgumentExpressions
@@ -2894,6 +2902,7 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
   }
 
   if (item.use_literal_target_param) {
+    result.is_literal = true;
     int literal_flags = OMP_TGT_MAPTYPE_TARGET_PARAM | OMP_TGT_MAPTYPE_LITERAL;
     if (item.is_implicit_target_variable) {
       literal_flags |= OMP_TGT_MAPTYPE_IMPLICIT;
@@ -2908,46 +2917,6 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
   }
 
   return result;
-}
-
-struct LiteralTargetArgumentBinding {
-  size_t index;
-  SgExpression *argument;
-  SgExpression *base;
-};
-
-void appendResolvedMapItemArguments(
-    const std::vector<ResolvedMapItem> &items, SgExprListExp *map_variable_list,
-    SgExprListExp *map_variable_base_list,
-    SgExprListExp *map_variable_size_list,
-    SgExprListExp *map_variable_type_list, SgScopeStatement *scope,
-    std::vector<LiteralTargetArgumentBinding> *literal_bindings = nullptr) {
-  ROSE_ASSERT(map_variable_list != nullptr);
-  ROSE_ASSERT(map_variable_base_list != nullptr);
-  ROSE_ASSERT(map_variable_size_list != nullptr);
-  ROSE_ASSERT(map_variable_type_list != nullptr);
-  ROSE_ASSERT(scope != nullptr);
-
-  const std::vector<const ResolvedMapItem *> ordered_items =
-      getOrderedResolvedMapItems(items);
-  for (const ResolvedMapItem *item_ptr : ordered_items) {
-    ROSE_ASSERT(item_ptr != nullptr);
-    MapArgumentExpressions expressions =
-        buildResolvedMapItemArgumentExpressions(*item_ptr, scope);
-    if (item_ptr->use_literal_target_param) {
-      ROSE_ASSERT(literal_bindings != nullptr);
-      literal_bindings->push_back({map_variable_list->get_expressions().size(),
-                                   expressions.mapping_expression,
-                                   expressions.mapping_base_expression});
-    }
-    map_variable_list->append_expression(expressions.mapping_expression);
-    map_variable_base_list->append_expression(
-        expressions.mapping_base_expression);
-    map_variable_size_list->append_expression(
-        expressions.mapping_size_expression);
-    map_variable_type_list->append_expression(
-        expressions.mapping_type_expression);
-  }
 }
 
 void collectExpandedMapEntriesForExpression(
@@ -3152,6 +3121,24 @@ void collectDirectResolvedMapItems(const std::vector<ExpandedMapEntry> &items,
       direct_items.push_back(item.direct_item);
     }
   }
+}
+
+// Entries that expand to a number of arguments that is only known at run time
+// make all of them dynamic, since the order matters.
+MapArguments
+buildMapArguments(const std::vector<ExpandedMapEntry> &expanded_entries,
+                  SgScopeStatement *scope) {
+  MapArguments arguments;
+  if (hasDynamicExpandedMapEntries(expanded_entries)) {
+    arguments.dynamic_entries = expanded_entries;
+    return arguments;
+  }
+  std::vector<ResolvedMapItem> items;
+  collectDirectResolvedMapItems(expanded_entries, items);
+  for (const ResolvedMapItem *item : getOrderedResolvedMapItems(items))
+    arguments.single.push_back(
+        buildResolvedMapItemArgumentExpressions(*item, scope));
+  return arguments;
 }
 
 std::vector<ExpandedMapEntry>
@@ -3671,48 +3658,6 @@ bool canUseLiteralTargetParam(const SgOmpClauseBodyStatement *target,
          pointer_bits;
 }
 
-static std::vector<SgVariableDeclaration *>
-buildLiteralTargetArgumentDeclarations(
-    SgExprListExp *map_variable_list, SgExprListExp *map_variable_base_list,
-    const std::vector<LiteralTargetArgumentBinding> &bindings,
-    SgScopeStatement *scope) {
-  ROSE_ASSERT(map_variable_list != nullptr &&
-              map_variable_base_list != nullptr && scope != nullptr);
-  auto &arguments = map_variable_list->get_expressions();
-  auto &bases = map_variable_base_list->get_expressions();
-  ROSE_ASSERT(arguments.size() == bases.size());
-  std::vector<SgVariableDeclaration *> declarations;
-  for (const LiteralTargetArgumentBinding &binding : bindings) {
-    ROSE_ASSERT(binding.index < arguments.size() &&
-                binding.argument != nullptr && binding.base != nullptr &&
-                binding.argument != binding.base &&
-                arguments[binding.index] == binding.argument &&
-                bases[binding.index] == binding.base &&
-                binding.argument->get_parent() == map_variable_list &&
-                binding.base->get_parent() == map_variable_base_list);
-    const std::string name =
-        "__rex_packed_literal_arg_" + std::to_string(declarations.size());
-    SgType *type = buildPointerType(buildVoidType());
-    SgVariableDeclaration *declaration = buildVariableDeclaration(
-        name, type,
-        buildAssignInitializer(copyExpression(binding.argument), type), scope);
-    SgVariableSymbol *symbol = getFirstVarSym(declaration);
-    ROSE_ASSERT(symbol != nullptr);
-    arguments[binding.index] = buildVarRefExp(symbol);
-    arguments[binding.index]->set_parent(map_variable_list);
-    bases[binding.index] = buildVarRefExp(symbol);
-    bases[binding.index]->set_parent(map_variable_base_list);
-    binding.argument->set_parent(nullptr);
-    binding.base->set_parent(nullptr);
-    SageInterface::deleteAST(binding.argument,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
-    SageInterface::deleteAST(binding.base,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
-    declarations.push_back(declaration);
-  }
-  return declarations;
-}
-
 static void
 rebuildOutlinedFunctionSyntaxType(SgFunctionDeclaration *function,
                                   SgFunctionParameterList *syntax_parameters) {
@@ -4144,7 +4089,6 @@ struct GpuOffloadLoweringContext {
   std::vector<GpuReductionBinding> reductions;
   SgVariableDeclaration *num_blocks = nullptr;
   ASTtools::VarSymSet_t literal_target_param_syms;
-  std::vector<LiteralTargetArgumentBinding> literal_target_arguments;
   std::vector<SgVariableDeclaration *> semantic_device_placeholders;
 };
 
@@ -6485,14 +6429,10 @@ extractMapClauses(const Rose_STL_Container<SgOmpClause *> &map_clauses,
   } // end for
 }
 
-ASTtools::VarSymSet_t transOmpMapVariables(
-    SgStatement *node, SgExprListExp *map_variable_list,
-    SgExprListExp *map_variable_base_list,
-    SgExprListExp *map_variable_size_list,
-    SgExprListExp *map_variable_type_list,
-    MapperExpressionStorage &mapper_expressions,
-    GpuOffloadLoweringContext *offload_ctx = NULL,
-    std::vector<ExpandedMapEntry> *dynamic_entries_out = NULL) {
+ASTtools::VarSymSet_t
+transOmpMapVariables(SgStatement *node, MapArguments &arguments,
+                     MapperExpressionStorage &mapper_expressions,
+                     GpuOffloadLoweringContext *offload_ctx) {
   ASTtools::VarSymSet_t all_syms;
   ROSE_ASSERT(all_syms.size() == 0); // it should be empty
 
@@ -6715,35 +6655,14 @@ ASTtools::VarSymSet_t transOmpMapVariables(
           item.direct_variable_symbol);
     }
   }
-  const bool has_dynamic_entries =
-      hasDynamicExpandedMapEntries(expanded_entries);
-  if (dynamic_entries_out != NULL) {
-    dynamic_entries_out->clear();
-    if (has_dynamic_entries) {
-      *dynamic_entries_out = expanded_entries;
-    }
-  }
-  if (!has_dynamic_entries) {
-    std::vector<ResolvedMapItem> resolved_items;
-    collectDirectResolvedMapItems(expanded_entries, resolved_items);
-    appendResolvedMapItemArguments(
-        resolved_items, map_variable_list, map_variable_base_list,
-        map_variable_size_list, map_variable_type_list, target->get_scope(),
-        offload_ctx != nullptr ? &offload_ctx->literal_target_arguments
-                               : nullptr);
-  }
-
+  arguments = buildMapArguments(expanded_entries, target->get_scope());
   return all_syms;
 } // end transOmpMapVariables() for omp target data's map clauses for now
 
 // Collect mapping variables information in from/to clauses.
-void collectOmpTargetUpdateInfo(
-    SgStatement *target, SgExprListExp *map_variable_list,
-    SgExprListExp *map_variable_base_list,
-    SgExprListExp *map_variable_size_list,
-    SgExprListExp *map_variable_type_list,
-    MapperExpressionStorage &mapper_expressions,
-    std::vector<ExpandedMapEntry> *dynamic_entries_out = NULL) {
+MapArguments
+collectOmpTargetUpdateInfo(SgStatement *target,
+                           MapperExpressionStorage &mapper_expressions) {
   ROSE_ASSERT(target != NULL);
   Rose_STL_Container<SgOmpClause *> from_clauses =
       getClause(target, V_SgOmpFromClause);
@@ -6764,50 +6683,20 @@ void collectOmpTargetUpdateInfo(
                             clause_items.end());
   }
 
-  const bool has_dynamic_entries =
-      hasDynamicExpandedMapEntries(expanded_entries);
-  if (dynamic_entries_out != NULL) {
-    dynamic_entries_out->clear();
-    if (has_dynamic_entries) {
-      *dynamic_entries_out = expanded_entries;
-    }
-  }
-  if (!has_dynamic_entries) {
-    std::vector<ResolvedMapItem> resolved_items;
-    collectDirectResolvedMapItems(expanded_entries, resolved_items);
-    appendResolvedMapItemArguments(
-        resolved_items, map_variable_list, map_variable_base_list,
-        map_variable_size_list, map_variable_type_list, target->get_scope());
-  }
+  return buildMapArguments(expanded_entries, target->get_scope());
 } // collectOmpTargetUpdateInfo()
 
-struct RuntimeMapArgumentArrayDeclarations {
-  SgVariableDeclaration *args_base_decl = nullptr;
-  SgVariableDeclaration *args_decl = nullptr;
-  SgVariableDeclaration *arg_sizes_decl = nullptr;
-  SgVariableDeclaration *arg_types_decl = nullptr;
-  SgVariableDeclaration *arg_number_decl = nullptr;
-  bool uses_heap_storage = false;
+// The arrays with the arguments of an offloading runtime call
+struct MapArgumentArrays {
+  SgVariableDeclaration *count = nullptr;
+  SgVariableDeclaration *bases = nullptr;
+  SgVariableDeclaration *pointers = nullptr;
+  SgVariableDeclaration *sizes = nullptr;
+  SgVariableDeclaration *types = nullptr;
+  // The next free element of arrays that are filled at run time. They are
+  // allocated.
+  SgVariableDeclaration *index = nullptr;
 };
-
-size_t getMapArgumentListCount(SgExprListExp *map_variable_list,
-                               SgExprListExp *map_variable_base_list,
-                               SgExprListExp *map_variable_size_list,
-                               SgExprListExp *map_variable_type_list) {
-  if (map_variable_list == nullptr && map_variable_base_list == nullptr &&
-      map_variable_size_list == nullptr && map_variable_type_list == nullptr) {
-    return 0;
-  }
-  ROSE_ASSERT(
-      map_variable_list != nullptr && map_variable_base_list != nullptr &&
-      map_variable_size_list != nullptr && map_variable_type_list != nullptr);
-
-  const size_t arg_count = map_variable_list->get_expressions().size();
-  ROSE_ASSERT(map_variable_base_list->get_expressions().size() == arg_count);
-  ROSE_ASSERT(map_variable_size_list->get_expressions().size() == arg_count);
-  ROSE_ASSERT(map_variable_type_list->get_expressions().size() == arg_count);
-  return arg_count;
-}
 
 SgExpression *
 buildArraySectionElementIndexExpression(SgExpression *lower_bound,
@@ -6877,80 +6766,51 @@ SgExpression *buildMallocArrayInitializer(SgType *element_type,
 }
 
 void appendMapArgumentArrayAssignment(SgBasicBlock *block,
-                                      SgScopeStatement *scope,
-                                      SgVariableDeclaration *target_decl,
-                                      SgVariableDeclaration *index_decl,
-                                      SgExpression *value_expr,
-                                      SgType *element_type) {
-  ROSE_ASSERT(block != nullptr);
-  ROSE_ASSERT(scope != nullptr);
-  ROSE_ASSERT(target_decl != nullptr);
-  ROSE_ASSERT(index_decl != nullptr);
-  ROSE_ASSERT(value_expr != nullptr);
-  ROSE_ASSERT(value_expr->get_parent() == nullptr);
-  ROSE_ASSERT(element_type != nullptr);
-
-  appendStatement(
-      buildAssignStatement(buildPntrArrRefExp(buildVarRefExp(target_decl),
-                                              buildVarRefExp(index_decl),
-                                              element_type),
-                           buildCastExp(value_expr, element_type)),
-      block);
+                                      const MapArgumentArrays &arrays,
+                                      SgVariableDeclaration *array,
+                                      SgExpression *value, SgType *type) {
+  appendStatement(buildAssignStatement(
+                      buildPntrArrRefExp(buildVarRefExp(array),
+                                         buildVarRefExp(arrays.index), type),
+                      buildCastExp(value, type)),
+                  block);
 }
 
-void appendRawMapArgumentListsToDynamicArrays(
-    SgExprListExp *map_variable_list, SgExprListExp *map_variable_base_list,
-    SgExprListExp *map_variable_size_list,
-    SgExprListExp *map_variable_type_list, SgBasicBlock *block,
-    SgScopeStatement *scope, SgVariableDeclaration *args_base_decl,
-    SgVariableDeclaration *args_decl, SgVariableDeclaration *arg_sizes_decl,
-    SgVariableDeclaration *arg_types_decl,
-    SgVariableDeclaration *arg_index_decl) {
-  if (map_variable_list == nullptr && map_variable_base_list == nullptr &&
-      map_variable_size_list == nullptr && map_variable_type_list == nullptr) {
-    return;
-  }
-  const size_t count =
-      getMapArgumentListCount(map_variable_list, map_variable_base_list,
-                              map_variable_size_list, map_variable_type_list);
-  const std::set<SgExprListExp *> lists{
-      map_variable_list, map_variable_base_list, map_variable_size_list,
-      map_variable_type_list};
-  ROSE_ASSERT(lists.size() == 4);
-  for (auto *list : lists) {
-    ROSE_ASSERT(list->get_parent() == nullptr);
-    for (auto *expression : list->get_expressions())
-      ROSE_ASSERT(expression != nullptr && expression->get_parent() == list);
-  }
-  auto args = std::move(map_variable_list->get_expressions());
-  auto bases = std::move(map_variable_base_list->get_expressions());
-  auto sizes = std::move(map_variable_size_list->get_expressions());
-  auto types = std::move(map_variable_type_list->get_expressions());
-  for (auto *list : lists)
-    list->get_expressions().clear();
-
-  SgType *void_ptr_type = buildPointerType(buildVoidType());
-  SgType *int64_type = getRuntimeInt64Type(scope);
-  for (size_t i = 0; i < count; ++i) {
-    for (auto *expression : {args[i], bases[i], sizes[i], types[i]})
-      expression->set_parent(nullptr);
-    appendMapArgumentArrayAssignment(block, scope, args_base_decl,
-                                     arg_index_decl, bases[i], void_ptr_type);
-    appendMapArgumentArrayAssignment(block, scope, args_decl, arg_index_decl,
-                                     args[i], void_ptr_type);
-    appendMapArgumentArrayAssignment(block, scope, arg_sizes_decl,
-                                     arg_index_decl, sizes[i], int64_type);
-    appendMapArgumentArrayAssignment(block, scope, arg_types_decl,
-                                     arg_index_decl, types[i], int64_type);
-    appendStatement(
-        buildExprStatement(buildPlusPlusOp(
-            buildVarRefExp(arg_index_decl),
-            getFirstVariable(*arg_index_decl).get_type(), SgUnaryOp::postfix)),
-        block);
-  }
-  SageInterface::deleteAST({map_variable_list, map_variable_base_list,
-                            map_variable_size_list, map_variable_type_list},
+// The runtime takes a literal as a pointer, whose variable is both the argument
+// and its base.
+void declareLiteralMapArgument(MapArgumentExpressions &argument, size_t &number,
+                               SgBasicBlock *block) {
+  ROSE_ASSERT(argument.is_literal);
+  SgType *type = buildPointerType(buildVoidType());
+  SgVariableDeclaration *declaration = buildVariableDeclaration(
+      "__rex_packed_literal_arg_" + std::to_string(number++), type,
+      buildAssignInitializer(argument.mapping_expression, type), block);
+  appendStatement(declaration, block);
+  ROSE_ASSERT(argument.mapping_base_expression->get_parent() == nullptr);
+  SageInterface::deleteAST(argument.mapping_base_expression,
                            SageInterface::DeleteAstMode::kRequireIsolated);
+  argument.mapping_expression = buildVarRefExp(declaration);
+  argument.mapping_base_expression = buildVarRefExp(declaration);
+}
+
+void storeMapArgument(const MapArgumentExpressions &argument,
+                      const MapArgumentArrays &arrays, SgBasicBlock *block) {
+  SgType *pointer_type = buildPointerType(buildVoidType());
+  SgType *size_type = getRuntimeInt64Type(block);
+  appendMapArgumentArrayAssignment(block, arrays, arrays.bases,
+                                   argument.mapping_base_expression,
+                                   pointer_type);
+  appendMapArgumentArrayAssignment(block, arrays, arrays.pointers,
+                                   argument.mapping_expression, pointer_type);
+  appendMapArgumentArrayAssignment(block, arrays, arrays.sizes,
+                                   argument.mapping_size_expression, size_type);
+  appendMapArgumentArrayAssignment(block, arrays, arrays.types,
+                                   argument.mapping_type_expression, size_type);
+  appendStatement(
+      buildExprStatement(buildPlusPlusOp(
+          buildVarRefExp(arrays.index),
+          getFirstVariable(*arrays.index).get_type(), SgUnaryOp::postfix)),
+      block);
 }
 
 enum class DynamicMapExpansionPass { count_only, populate };
@@ -6958,80 +6818,34 @@ enum class DynamicMapExpansionPass { count_only, populate };
 void appendExpandedMapEntriesDynamicPass(
     const std::vector<ExpandedMapEntry> &entries, DynamicMapExpansionPass pass,
     SgBasicBlock *block, SgScopeStatement *scope,
-    SgVariableDeclaration *arg_number_decl,
-    SgVariableDeclaration *args_base_decl, SgVariableDeclaration *args_decl,
-    SgVariableDeclaration *arg_sizes_decl,
-    SgVariableDeclaration *arg_types_decl,
-    SgVariableDeclaration *arg_index_decl, size_t &loop_counter,
+    const MapArgumentArrays &arrays, size_t &loop_counter,
     size_t &literal_counter);
 
-void appendExpandedMapEntryDynamicPass(
-    const ExpandedMapEntry &entry, DynamicMapExpansionPass pass,
-    SgBasicBlock *block, SgScopeStatement *scope,
-    SgVariableDeclaration *arg_number_decl,
-    SgVariableDeclaration *args_base_decl, SgVariableDeclaration *args_decl,
-    SgVariableDeclaration *arg_sizes_decl,
-    SgVariableDeclaration *arg_types_decl,
-    SgVariableDeclaration *arg_index_decl, size_t &loop_counter,
-    size_t &literal_counter) {
+void appendExpandedMapEntryDynamicPass(const ExpandedMapEntry &entry,
+                                       DynamicMapExpansionPass pass,
+                                       SgBasicBlock *block,
+                                       SgScopeStatement *scope,
+                                       const MapArgumentArrays &arrays,
+                                       size_t &loop_counter,
+                                       size_t &literal_counter) {
   ROSE_ASSERT(block != nullptr);
   ROSE_ASSERT(scope != nullptr);
-  ROSE_ASSERT(arg_number_decl != nullptr);
+  ROSE_ASSERT(arrays.count != nullptr);
 
   if (entry.kind == ExpandedMapEntryKind::direct_item) {
     if (pass == DynamicMapExpansionPass::count_only) {
       appendStatement(buildExprStatement(buildPlusAssignOp(
-                          buildVarRefExp(arg_number_decl), buildIntVal(1),
-                          getFirstVariable(*arg_number_decl).get_type())),
+                          buildVarRefExp(arrays.count), buildIntVal(1),
+                          getFirstVariable(*arrays.count).get_type())),
                       block);
       return;
     }
 
-    ROSE_ASSERT(args_base_decl != nullptr);
-    ROSE_ASSERT(args_decl != nullptr);
-    ROSE_ASSERT(arg_sizes_decl != nullptr);
-    ROSE_ASSERT(arg_types_decl != nullptr);
-    ROSE_ASSERT(arg_index_decl != nullptr);
-
-    MapArgumentExpressions expressions =
+    MapArgumentExpressions argument =
         buildResolvedMapItemArgumentExpressions(entry.direct_item, scope);
-    if (entry.direct_item.use_literal_target_param) {
-      const std::string packed_name =
-          "__rex_packed_literal_arg_dyn_" + std::to_string(literal_counter++);
-      SgType *packed_type = buildPointerType(buildVoidType());
-      SgVariableDeclaration *packed_decl = buildVariableDeclaration(
-          packed_name, packed_type,
-          buildAssignInitializer(expressions.mapping_expression, packed_type),
-          block);
-      appendStatement(packed_decl, block);
-      SgVariableSymbol *packed_symbol = getFirstVarSym(packed_decl);
-      ROSE_ASSERT(packed_symbol != nullptr);
-      ROSE_ASSERT(expressions.mapping_base_expression->get_parent() == nullptr);
-      SageInterface::deleteAST(expressions.mapping_base_expression,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      expressions.mapping_expression = buildVarRefExp(packed_symbol);
-      expressions.mapping_base_expression = buildVarRefExp(packed_symbol);
-    }
-
-    SgType *void_ptr_type = buildPointerType(buildVoidType());
-    SgType *int64_type = getRuntimeInt64Type(scope);
-    appendMapArgumentArrayAssignment(
-        block, scope, args_base_decl, arg_index_decl,
-        expressions.mapping_base_expression, void_ptr_type);
-    appendMapArgumentArrayAssignment(block, scope, args_decl, arg_index_decl,
-                                     expressions.mapping_expression,
-                                     void_ptr_type);
-    appendMapArgumentArrayAssignment(
-        block, scope, arg_sizes_decl, arg_index_decl,
-        expressions.mapping_size_expression, int64_type);
-    appendMapArgumentArrayAssignment(
-        block, scope, arg_types_decl, arg_index_decl,
-        expressions.mapping_type_expression, int64_type);
-    appendStatement(
-        buildExprStatement(buildPlusPlusOp(
-            buildVarRefExp(arg_index_decl),
-            getFirstVariable(*arg_index_decl).get_type(), SgUnaryOp::postfix)),
-        block);
+    if (argument.is_literal)
+      declareLiteralMapArgument(argument, literal_counter, block);
+    storeMapArgument(argument, arrays, block);
     return;
   }
 
@@ -7064,10 +6878,9 @@ void appendExpandedMapEntryDynamicPass(
           element_expr, entry.resolved_mapper, entry.use_kind, entry.use_map_op,
           entry.runtime_flag_bits, entry.anchor_stmt, nested_entries,
           active_mappers, mapper_expressions);
-      appendExpandedMapEntriesDynamicPass(
-          nested_entries, pass, current_block, scope, arg_number_decl,
-          args_base_decl, args_decl, arg_sizes_decl, arg_types_decl,
-          arg_index_decl, loop_counter, literal_counter);
+      appendExpandedMapEntriesDynamicPass(nested_entries, pass, current_block,
+                                          scope, arrays, loop_counter,
+                                          literal_counter);
       return;
     }
 
@@ -7115,498 +6928,110 @@ void appendExpandedMapEntryDynamicPass(
 void appendExpandedMapEntriesDynamicPass(
     const std::vector<ExpandedMapEntry> &entries, DynamicMapExpansionPass pass,
     SgBasicBlock *block, SgScopeStatement *scope,
-    SgVariableDeclaration *arg_number_decl,
-    SgVariableDeclaration *args_base_decl, SgVariableDeclaration *args_decl,
-    SgVariableDeclaration *arg_sizes_decl,
-    SgVariableDeclaration *arg_types_decl,
-    SgVariableDeclaration *arg_index_decl, size_t &loop_counter,
+    const MapArgumentArrays &arrays, size_t &loop_counter,
     size_t &literal_counter) {
   for (const ExpandedMapEntry &entry : entries) {
-    appendExpandedMapEntryDynamicPass(
-        entry, pass, block, scope, arg_number_decl, args_base_decl, args_decl,
-        arg_sizes_decl, arg_types_decl, arg_index_decl, loop_counter,
-        literal_counter);
+    appendExpandedMapEntryDynamicPass(entry, pass, block, scope, arrays,
+                                      loop_counter, literal_counter);
   }
 }
 
-RuntimeMapArgumentArrayDeclarations buildDynamicRuntimeMapArgumentArrays(
-    SgBasicBlock *block, SgScopeStatement *scope,
-    SgExprListExp *prefix_map_variable_list,
-    SgExprListExp *prefix_map_variable_base_list,
-    SgExprListExp *prefix_map_variable_size_list,
-    SgExprListExp *prefix_map_variable_type_list,
-    const std::vector<ExpandedMapEntry> &dynamic_entries,
-    SgExprListExp *suffix_map_variable_list = NULL,
-    SgExprListExp *suffix_map_variable_base_list = NULL,
-    SgExprListExp *suffix_map_variable_size_list = NULL,
-    SgExprListExp *suffix_map_variable_type_list = NULL) {
-  ROSE_ASSERT(block != nullptr);
-  ROSE_ASSERT(scope != nullptr);
+// Declare the argument arrays of an offloading call at the end of a block.
+MapArgumentArrays buildMapArgumentArrays(MapArguments &arguments,
+                                         SgBasicBlock *block) {
+  MapArgumentArrays arrays;
+  const bool is_dynamic = !arguments.dynamic_entries.empty();
+  SgType *pointer_type = buildPointerType(buildVoidType());
+  SgType *size_type = getRuntimeInt64Type(block);
+  auto declare = [&](const char *name, SgType *type, SgExpression *value) {
+    SgVariableDeclaration *declaration = buildVariableDeclaration(
+        name, type, buildAssignInitializer(value, type), block);
+    appendStatement(declaration, block);
+    return declaration;
+  };
+  auto declare_count = [&] {
+    return declare("__arg_num", buildIntType(),
+                   buildIntVal(static_cast<int>(arguments.single.size())));
+  };
+  auto declare_array = [&](const char *name, SgType *type,
+                           SgExpression *MapArgumentExpressions::*value) {
+    if (is_dynamic)
+      return declare(name, buildPointerType(type),
+                     buildMallocArrayInitializer(
+                         type, buildVarRefExp(arrays.count), block));
+    SgExprListExp *values = buildExprListExp();
+    for (const MapArgumentExpressions &argument : arguments.single)
+      values->append_expression(argument.*value);
+    SgType *array_type = buildArrayType(type);
+    return declare(name, array_type,
+                   buildBracedInitializer(values, array_type));
+  };
 
-  const size_t prefix_count = getMapArgumentListCount(
-      prefix_map_variable_list, prefix_map_variable_base_list,
-      prefix_map_variable_size_list, prefix_map_variable_type_list);
-  const size_t suffix_count = getMapArgumentListCount(
-      suffix_map_variable_list, suffix_map_variable_base_list,
-      suffix_map_variable_size_list, suffix_map_variable_type_list);
+  size_t loops = 0, literals = 0;
+  if (is_dynamic) {
+    arrays.count = declare_count();
+    appendExpandedMapEntriesDynamicPass(arguments.dynamic_entries,
+                                        DynamicMapExpansionPass::count_only,
+                                        block, block, arrays, loops, literals);
+  } else {
+    for (MapArgumentExpressions &argument : arguments.single)
+      if (argument.is_literal)
+        declareLiteralMapArgument(argument, literals, block);
+  }
+  arrays.bases =
+      declare_array("__args_base", pointer_type,
+                    &MapArgumentExpressions::mapping_base_expression);
+  arrays.pointers = declare_array("__args", pointer_type,
+                                  &MapArgumentExpressions::mapping_expression);
+  arrays.sizes =
+      declare_array("__arg_sizes", size_type,
+                    &MapArgumentExpressions::mapping_size_expression);
+  arrays.types =
+      declare_array("__arg_types", size_type,
+                    &MapArgumentExpressions::mapping_type_expression);
+  if (!is_dynamic) {
+    arrays.count = declare_count();
+    return arrays;
+  }
 
-  RuntimeMapArgumentArrayDeclarations result;
-  result.uses_heap_storage = true;
-  SgType *arg_number_type = buildIntType();
-  result.arg_number_decl = buildVariableDeclaration(
-      "__arg_num", arg_number_type,
-      buildAssignInitializer(
-          buildIntVal(static_cast<int>(prefix_count + suffix_count)),
-          arg_number_type),
-      block);
-  appendStatement(result.arg_number_decl, block);
-
-  size_t loop_counter = 0;
-  size_t literal_counter = 0;
-  appendExpandedMapEntriesDynamicPass(
-      dynamic_entries, DynamicMapExpansionPass::count_only, block, scope,
-      result.arg_number_decl, NULL, NULL, NULL, NULL, NULL, loop_counter,
-      literal_counter);
-
-  SgType *void_ptr_type = buildPointerType(buildVoidType());
-  SgType *void_ptr_ptr_type = buildPointerType(void_ptr_type);
-  SgType *int64_type = getRuntimeInt64Type(scope);
-  SgType *int64_ptr_type = buildPointerType(int64_type);
-
-  result.args_base_decl = buildVariableDeclaration(
-      "__args_base", void_ptr_ptr_type,
-      buildAssignInitializer(
-          buildMallocArrayInitializer(
-              void_ptr_type, buildVarRefExp(result.arg_number_decl), scope),
-          void_ptr_ptr_type),
-      block);
-  appendStatement(result.args_base_decl, block);
-
-  result.args_decl = buildVariableDeclaration(
-      "__args", void_ptr_ptr_type,
-      buildAssignInitializer(
-          buildMallocArrayInitializer(
-              void_ptr_type, buildVarRefExp(result.arg_number_decl), scope),
-          void_ptr_ptr_type),
-      block);
-  appendStatement(result.args_decl, block);
-
-  result.arg_sizes_decl = buildVariableDeclaration(
-      "__arg_sizes", int64_ptr_type,
-      buildAssignInitializer(
-          buildMallocArrayInitializer(
-              int64_type, buildVarRefExp(result.arg_number_decl), scope),
-          int64_ptr_type),
-      block);
-  appendStatement(result.arg_sizes_decl, block);
-
-  result.arg_types_decl = buildVariableDeclaration(
-      "__arg_types", int64_ptr_type,
-      buildAssignInitializer(
-          buildMallocArrayInitializer(
-              int64_type, buildVarRefExp(result.arg_number_decl), scope),
-          int64_ptr_type),
-      block);
-  appendStatement(result.arg_types_decl, block);
-
-  SgType *arg_index_type = buildIntType();
-  SgVariableDeclaration *arg_index_decl = buildVariableDeclaration(
-      "__arg_index", arg_index_type,
-      buildAssignInitializer(buildIntVal(0), arg_index_type), block);
-  appendStatement(arg_index_decl, block);
-
-  appendRawMapArgumentListsToDynamicArrays(
-      prefix_map_variable_list, prefix_map_variable_base_list,
-      prefix_map_variable_size_list, prefix_map_variable_type_list, block,
-      scope, result.args_base_decl, result.args_decl, result.arg_sizes_decl,
-      result.arg_types_decl, arg_index_decl);
-
-  loop_counter = 0;
-  literal_counter = 0;
-  appendExpandedMapEntriesDynamicPass(
-      dynamic_entries, DynamicMapExpansionPass::populate, block, scope,
-      result.arg_number_decl, result.args_base_decl, result.args_decl,
-      result.arg_sizes_decl, result.arg_types_decl, arg_index_decl,
-      loop_counter, literal_counter);
-
-  appendRawMapArgumentListsToDynamicArrays(
-      suffix_map_variable_list, suffix_map_variable_base_list,
-      suffix_map_variable_size_list, suffix_map_variable_type_list, block,
-      scope, result.args_base_decl, result.args_decl, result.arg_sizes_decl,
-      result.arg_types_decl, arg_index_decl);
-
-  return result;
+  arrays.index = declare("__arg_index", buildIntType(), buildIntVal(0));
+  loops = literals = 0;
+  appendExpandedMapEntriesDynamicPass(arguments.dynamic_entries,
+                                      DynamicMapExpansionPass::populate, block,
+                                      block, arrays, loops, literals);
+  for (const MapArgumentExpressions &argument : arguments.single)
+    storeMapArgument(argument, arrays, block);
+  return arrays;
 }
 
-void appendDynamicRuntimeMapArgumentArrayCleanup(
-    const RuntimeMapArgumentArrayDeclarations &arrays, SgBasicBlock *block,
-    SgScopeStatement *scope) {
-  if (!arrays.uses_heap_storage) {
+void appendMapArgumentArrayCleanup(const MapArgumentArrays &arrays,
+                                   SgBasicBlock *block) {
+  if (arrays.index == nullptr)
     return;
-  }
-
-  ROSE_ASSERT(block != nullptr);
-  ROSE_ASSERT(scope != nullptr);
-
-  const SgVariableDeclaration *declarations[] = {
-      arrays.arg_types_decl, arrays.arg_sizes_decl, arrays.args_decl,
-      arrays.args_base_decl};
-  for (const SgVariableDeclaration *decl : declarations) {
-    ROSE_ASSERT(decl != nullptr);
+  for (SgVariableDeclaration *array :
+       {arrays.types, arrays.sizes, arrays.pointers, arrays.bases}) {
     appendStatement(
         buildFunctionCallStmt(
             "free", buildVoidType(),
-            buildExprListExp(buildCastExp(
-                buildVarRefExp(const_cast<SgVariableDeclaration *>(decl)),
-                buildPointerType(buildVoidType()))),
-            scope),
+            buildExprListExp(buildCastExp(buildVarRefExp(array),
+                                          buildPointerType(buildVoidType()))),
+            block),
         block);
   }
 }
 
-static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
-    SgGlobal *global_scope, SgScopeStatement *scope,
-    SgVariableDeclaration *arg_number_decl, SgVariableDeclaration *args_base,
-    SgVariableDeclaration *args, SgVariableDeclaration *arg_sizes,
-    SgVariableDeclaration *arg_types, SgVariableDeclaration *num_blocks_decl,
-    SgVariableDeclaration *threads_per_block_decl, SgExpression *tripcount);
-
-// Translate a parallel region under "omp target"
-/*
-
- call customized outlining, the generateTask() for omp task or regular omp
- parallel is not compatible since we want to use the classic outlining support:
- each variable is passed as a separate parameter.
-
- We also use the revised generateFunc() to explicitly specify pass by original
- type vs. pass using pointer type
-
- */
-void transOmpTargetSpmd(SgNode *node, SgExpression *omp_num_teams,
-                        SgExpression *omp_num_threads,
-                        SgExpression *kernel_launch_bounds) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
-  ROSE_ASSERT(target != NULL);
-  GpuOffloadLoweringContext offload_ctx;
-
-  // Now we need to ensure that "omp target " has a basic block as its body
-  // so we can insert declarations into an inner block, instead of colliding
-  // declarations within the scope of "omp target" This is important since we
-  // often have consecutive "omp target" regions within one big scope We cannot
-  // just insert things into that big scope.
-  SgBasicBlock *omp_target_stmt_body_block =
-      ensureBasicBlockAsBodyOfOmpBodyStmt(target);
-  ROSE_ASSERT(isSgBasicBlock(target->get_body()));
-
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-  // Save preprocessing info as early as possible, avoiding mess up from the
-  // outliner.
-  AttachedPreprocessingInfoType save_buf1, save_buf2, save_buf_inside;
-  cutPreprocessingInfo(target, PreprocessingInfo::before, save_buf1);
-  cutPreprocessingInfo(target, PreprocessingInfo::after, save_buf2);
-
-  // 1/15/2009, Liao, also handle the last #endif, which is attached inside of
-  // the target
-  cutPreprocessingInfo(target, PreprocessingInfo::inside, save_buf_inside);
-
-  //-----------------------------------------------------------------
-  // step 1: generated an outlined function and make it a CUDA function
-  SgOmpClauseBodyStatement *target_parallel_stmt =
-      isSgOmpClauseBodyStatement(node);
-  ROSE_ASSERT(target_parallel_stmt);
-  // Prepare the outliner
-  Outliner::enable_classic = true;
-  SgBasicBlock *body_block = Outliner::preprocess(body);
-  // translator OpenMP 3.0 and earlier variables.
-  transOmpVariables(target, body_block);
-
-  ASTtools::VarSymSet_t all_syms; // all generated or remaining variables to be
-                                  // passed to the outliner
-  // This addressOf_syms does not apply to CUDA kernel generation: since we
-  // cannot use pass-by-reference for CUDA kernel. If we want to copy back
-  // value, we have to use memory copy  since they are in two different memory
-  // spaces.
-  ASTtools::VarSymSet_t
-      addressOf_syms; // generated or remaining variables should be passed by
-                      // using their addresses
-
-  SgExprListExp *map_variable_list = buildExprListExp();
-  SgExprListExp *map_variable_base_list = buildExprListExp();
-  SgExprListExp *map_variable_size_list = buildExprListExp();
-  SgExprListExp *map_variable_type_list = buildExprListExp();
-  std::vector<ExpandedMapEntry> dynamic_map_entries;
-
-  MapperExpressionStorage mapper_expressions;
-  all_syms = transOmpMapVariables(
-      target, map_variable_list, map_variable_base_list, map_variable_size_list,
-      map_variable_type_list, mapper_expressions, &offload_ctx,
-      &dynamic_map_entries);
-
-  for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
-    ROSE_ASSERT(reduction.buffer != nullptr && reduction.source != nullptr);
-    SgVariableSymbol *buffer = getFirstVarSym(reduction.buffer);
-    ROSE_ASSERT(buffer != nullptr);
-    all_syms.insert(buffer);
-  }
-
-  SgFunctionDeclaration *enclosing_function =
-      getEnclosingFunctionDeclaration(target);
-  const string func_name = outlinedFunctionName(target, enclosing_function);
-
-  SgGlobal *g_scope = SageInterface::getGlobalScope(body_block);
-  ROSE_ASSERT(g_scope != NULL);
-
-  // pass all the parameters by reference
-  for (std::set<const SgVariableSymbol *>::iterator iter = all_syms.begin();
-       iter != all_syms.end(); iter++) {
-    if (!isPointerType((*iter)->get_type()) &&
-        !isSgArrayType((*iter)->get_type()) &&
-        offload_ctx.literal_target_param_syms.find(
-            const_cast<SgVariableSymbol *>(*iter)) ==
-            offload_ctx.literal_target_param_syms.end()) {
-      addressOf_syms.insert(*iter);
-    };
-  };
-
-  std::set<SgInitializedName *> restoreVars;
-  Outliner::OutlinedLocalTypeTemplatePlan local_type_template_plan;
-  Outliner::OutlinedFunctionParameterBindings parameter_bindings;
-  SgFunctionDeclaration *result = Outliner::generateFunction(
-      body_block, func_name + "kernel__", all_syms, addressOf_syms, restoreVars,
-      NULL, g_scope, local_type_template_plan, parameter_bindings);
-  if (!local_type_template_plan.entries.empty()) {
-    fprintf(stderr, "REX_OMP_INVARIANT[target-local-type-call]: target kernel "
-                    "requires explicit local type template arguments\n");
-    ROSE_ABORT();
-  }
-  SgFunctionDeclaration *result_decl =
-      isSgFunctionDeclaration(result->get_firstNondefiningDeclaration());
-  ROSE_ASSERT(result_decl != NULL);
-  lowerLiteralTargetKernelParameters(
-      result, offload_ctx.literal_target_param_syms, parameter_bindings);
-  retireConsumedTargetDevicePlaceholders(offload_ctx);
-  recordTargetKernelLaunchBounds(result, kernel_launch_bounds);
-  result_decl->get_functionModifier()
-      .setCudaKernel(); // add __global__ modifier
-
-  result->get_functionModifier().setCudaKernel();
-
-  SgGlobal *glob_scope = getGlobalScope(target);
-  if (glob_scope == NULL || glob_scope != g_scope ||
-      result->get_parent() != glob_scope || result->get_scope() != glob_scope ||
-      !glob_scope->statementExistsInScope(result)) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[target-kernel-publication]: function=%p "
-            "parent=%p scope=%p target-global=%p construction-global=%p was "
-            "not published exactly once by the outliner\n",
-            static_cast<void *>(result),
-            static_cast<void *>(result->get_parent()),
-            static_cast<void *>(result->get_scope()),
-            static_cast<void *>(glob_scope), static_cast<void *>(g_scope));
-    ROSE_ABORT();
-  }
-  SgFunctionSymbol *func_symbol =
-      glob_scope->lookup_function_symbol(result->get_name());
-  ROSE_ASSERT(func_symbol != NULL);
-
-  // The block that launches the kernel takes the place of the directive and
-  // owns the variables for the launch.
-  SgBasicBlock *outlined_driver_body = replaceByBlock(target);
-  SgScopeStatement *p_scope = outlined_driver_body;
-
-  // insert dim3 threadsPerBlock(xomp_get_maxThreadsPerBlock());
-  // TODO: for 1-D mapping, int type is enough,  //TODO: a better interface
-  // accepting expression as initializer!!
-  SgType *launch_dimension_type = buildIntType();
-  SgVariableDeclaration *threads_per_block_decl = buildVariableDeclaration(
-      "_threads_per_block_", launch_dimension_type,
-      buildAssignInitializer(omp_num_threads, launch_dimension_type), p_scope);
-  appendStatement(threads_per_block_decl, outlined_driver_body);
-
-  SgVariableDeclaration *num_blocks_decl = buildVariableDeclaration(
-      "_num_blocks_", launch_dimension_type,
-      buildAssignInitializer(omp_num_teams, launch_dimension_type), p_scope);
-  appendStatement(num_blocks_decl, outlined_driver_body);
-
-  // Now we have num_block declaration, we can insert the per block declaration
-  // used for reduction variables
-  for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
-    SgVariableDeclaration *decl = reduction.buffer;
-    ROSE_ASSERT(decl != nullptr);
-    insertStatementAfter(num_blocks_decl, decl);
-    SgVariableSymbol *sym = getFirstVarSym(decl);
-    SgPointerType *pointer_type = isSgPointerType(sym->get_type());
-    ROSE_ASSERT(pointer_type != NULL);
-    if (offload_ctx.reductions.size() > 1) {
-      cerr << "Error. multiple reduction variables are not yet handled."
-           << endl;
-      ROSE_ABORT();
-    }
-  }
-
-  ROSE_ASSERT(func_symbol != NULL);
-  // in the original function, we call the outlined driver and pass all the
-  // required variables by reference prepare all the parameters for using LLVM
-  // GPU offloading
-  SgClassDeclaration *tgt_offload_entry = getOrBuildRuntimeStructDeclaration(
-      getGlobalScope(target), "__tgt_offload_entry");
-
-  SgType *kernel_id_type = buildCharType();
-  SgVariableDeclaration *outlined_kernel_id_decl = buildVariableDeclaration(
-      func_name + "id__", kernel_id_type,
-      buildAssignInitializer(buildIntVal(0), kernel_id_type), g_scope);
-
-  SgVariableDeclaration *device_id_decl =
-      buildDeviceIdDeclaration(target, p_scope);
-  appendStatement(device_id_decl, outlined_driver_body);
-
-  // define the entry point
-  SgExprListExp *offload_entry_parameters = buildExprListExp(
-      buildCastExp(
-          buildExactAddressOfOp(buildVarRefExp(outlined_kernel_id_decl)),
-          buildPointerType(buildVoidType())),
-      buildStringVal(func_name + "kernel__"), buildIntVal(0), buildIntVal(0),
-      buildIntVal(0));
-  SgType *offload_entry_type = tgt_offload_entry->get_type();
-  SgBracedInitializer *offload_entry_initilization =
-      buildBracedInitializer(offload_entry_parameters, offload_entry_type);
-  SgVariableDeclaration *offload_entry_decl = buildVariableDeclaration(
-      func_name + "omp_offload_entry__", offload_entry_type,
-      buildAssignInitializer(offload_entry_initilization, offload_entry_type),
-      g_scope);
-  offload_entry_decl->get_decl_item(SgName(func_name + "omp_offload_entry__"))
-      ->set_gnu_attribute_section_name("omp_offloading_entries");
-
-  prependGlobalDeclPreservingLeadingPreproc(offload_entry_decl, g_scope);
-  prependGlobalDeclPreservingLeadingPreproc(outlined_kernel_id_decl, g_scope);
-
-  SgType *host_pointer_type = buildPointerType(buildVoidType());
-  SgVariableDeclaration *host_point_decl = buildVariableDeclaration(
-      "__host_ptr", host_pointer_type,
-      buildAssignInitializer(buildCastExp(buildExactAddressOfOp(buildVarRefExp(
-                                              outlined_kernel_id_decl)),
-                                          host_pointer_type),
-                             host_pointer_type),
-      p_scope);
-  appendStatement(host_point_decl, outlined_driver_body);
-
-  SgVariableDeclaration *args_base_decl = nullptr;
-  SgVariableDeclaration *args_decl = nullptr;
-  SgVariableDeclaration *arg_sizes = nullptr;
-  SgVariableDeclaration *arg_types = nullptr;
-  SgVariableDeclaration *arg_number_decl = nullptr;
-  RuntimeMapArgumentArrayDeclarations dynamic_arrays;
-  if (!dynamic_map_entries.empty()) {
-    dynamic_arrays = buildDynamicRuntimeMapArgumentArrays(
-        outlined_driver_body, p_scope, map_variable_list,
-        map_variable_base_list, map_variable_size_list, map_variable_type_list,
-        dynamic_map_entries);
-    args_base_decl = dynamic_arrays.args_base_decl;
-    args_decl = dynamic_arrays.args_decl;
-    arg_sizes = dynamic_arrays.arg_sizes_decl;
-    arg_types = dynamic_arrays.arg_types_decl;
-    arg_number_decl = dynamic_arrays.arg_number_decl;
-  } else {
-    for (SgVariableDeclaration *declaration :
-         buildLiteralTargetArgumentDeclarations(
-             map_variable_list, map_variable_base_list,
-             offload_ctx.literal_target_arguments, p_scope))
-      appendStatement(declaration, outlined_driver_body);
-
-    SgType *args_base_type = buildArrayType(buildPointerType(buildVoidType()));
-    SgBracedInitializer *offloading_variables_base =
-        buildBracedInitializer(map_variable_base_list, args_base_type);
-    args_base_decl = buildVariableDeclaration(
-        "__args_base", args_base_type,
-        buildAssignInitializer(offloading_variables_base, args_base_type),
-        p_scope);
-    appendStatement(args_base_decl, outlined_driver_body);
-
-    SgType *args_type = buildArrayType(buildPointerType(buildVoidType()));
-    SgBracedInitializer *offloading_variables =
-        buildBracedInitializer(map_variable_list, args_type);
-    args_decl = buildVariableDeclaration(
-        "__args", args_type,
-        buildAssignInitializer(offloading_variables, args_type), p_scope);
-    appendStatement(args_decl, outlined_driver_body);
-
-    SgType *arg_sizes_type = buildArrayType(getRuntimeInt64Type(p_scope));
-    SgBracedInitializer *map_variable_sizes =
-        buildBracedInitializer(map_variable_size_list, arg_sizes_type);
-    arg_sizes = buildVariableDeclaration(
-        "__arg_sizes", arg_sizes_type,
-        buildAssignInitializer(map_variable_sizes, arg_sizes_type), p_scope);
-    appendStatement(arg_sizes, outlined_driver_body);
-
-    SgType *arg_types_type = buildArrayType(getRuntimeInt64Type(p_scope));
-    SgBracedInitializer *map_variable_types =
-        buildBracedInitializer(map_variable_type_list, arg_types_type);
-    arg_types = buildVariableDeclaration(
-        "__arg_types", arg_types_type,
-        buildAssignInitializer(map_variable_types, arg_types_type), p_scope);
-    appendStatement(arg_types, outlined_driver_body);
-
-    int kernel_arg_num = map_variable_base_list->get_expressions().size();
-    SgType *arg_number_type = buildIntType();
-    arg_number_decl = buildVariableDeclaration(
-        "__arg_num", arg_number_type,
-        buildAssignInitializer(buildIntVal(kernel_arg_num), arg_number_type),
-        p_scope);
-    appendStatement(arg_number_decl, outlined_driver_body);
-  }
-
-  SgVariableDeclaration *kernel_args_decl = buildTargetKernelArgsDeclaration(
-      g_scope, p_scope, arg_number_decl, args_base_decl, args_decl, arg_sizes,
-      arg_types, num_blocks_decl, threads_per_block_decl, NULL);
-  appendStatement(kernel_args_decl, outlined_driver_body);
-
-  // call __tgt_target_kernel to execute the CUDA kernel
-  SgVariableSymbol *kernel_args_sym = getFirstVarSym(kernel_args_decl);
-  ROSE_ASSERT(kernel_args_sym != NULL);
-  SgExprListExp *parameters = NULL;
-  parameters = buildExprListExp(
-      buildVarRefExp(device_id_decl), buildVarRefExp(num_blocks_decl),
-      buildVarRefExp(threads_per_block_decl), buildVarRefExp(host_point_decl),
-      buildExactAddressOfOp(buildVarRefExp(kernel_args_sym)));
-  string func_offloading_name = "__tgt_target_kernel";
-  SgExprStatement *func_offloading_stmt = buildFunctionCallStmt(
-      func_offloading_name, buildIntType(), parameters, p_scope);
-  setSourcePositionForTransformation(func_offloading_stmt);
-  appendStatement(func_offloading_stmt, outlined_driver_body);
-
-  appendDynamicRuntimeMapArgumentArrayCleanup(dynamic_arrays,
-                                              outlined_driver_body, p_scope);
-
-  //------------now remove omp parallel since everything within it has been
-  // outlined to a function
-  removeStatement(target, false);
-  attachComment(threads_per_block_decl, "Launch CUDA kernel ...",
-                PreprocessingInfo::C_StyleComment);
-
-  // Restore preprocessing info attached to the original directive.
-  // Outlining/statement replacement can otherwise drop conditional guards that
-  // the Clang frontend preserves via attached PreprocessingInfo (e.g., skipped
-  // #ifdef regions).
-  if (!save_buf_inside.empty()) {
-    for (PreprocessingInfo *info : save_buf_inside) {
-      if (info != nullptr) {
-        info->setRelativePosition(PreprocessingInfo::after);
-      }
-    }
-    SageInterface::pastePreprocessingInfo(
-        outlined_driver_body, PreprocessingInfo::after, save_buf_inside);
-  }
-  SageInterface::pastePreprocessingInfo(outlined_driver_body,
-                                        PreprocessingInfo::before, save_buf1);
-  SageInterface::pastePreprocessingInfo(outlined_driver_body,
-                                        PreprocessingInfo::after, save_buf2);
-
-  recordTargetOutlinedFunction(isSgFunctionDeclaration(result),
-                               enclosing_function);
-  retireConsumedOmpDirective(target);
+// Call one of the runtime functions that move data
+void appendTargetDataCall(const std::string &name,
+                          SgVariableDeclaration *device_id,
+                          const MapArgumentArrays &arrays,
+                          SgBasicBlock *block) {
+  SgExprListExp *parameters = buildExprListExp();
+  for (SgVariableDeclaration *parameter :
+       {device_id, arrays.count, arrays.bases, arrays.pointers, arrays.sizes,
+        arrays.types})
+    parameters->append_expression(buildVarRefExp(parameter));
+  appendStatement(
+      buildFunctionCallStmt(name, buildVoidType(), parameters, block), block);
 }
 
 static SgExpression *buildKernelArgNullPtrExpr() {
@@ -7625,17 +7050,10 @@ static SgExpression *buildKernelLaunchDimInitializer(SgExpression *x_dim_expr) {
 
 static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
     SgGlobal *global_scope, SgScopeStatement *scope,
-    SgVariableDeclaration *arg_number_decl, SgVariableDeclaration *args_base,
-    SgVariableDeclaration *args, SgVariableDeclaration *arg_sizes,
-    SgVariableDeclaration *arg_types, SgVariableDeclaration *num_blocks_decl,
+    const MapArgumentArrays &arrays, SgVariableDeclaration *num_blocks_decl,
     SgVariableDeclaration *threads_per_block_decl, SgExpression *tripcount) {
   ROSE_ASSERT(global_scope != NULL);
   ROSE_ASSERT(scope != NULL);
-  ROSE_ASSERT(arg_number_decl != NULL);
-  ROSE_ASSERT(args_base != NULL);
-  ROSE_ASSERT(args != NULL);
-  ROSE_ASSERT(arg_sizes != NULL);
-  ROSE_ASSERT(arg_types != NULL);
   ROSE_ASSERT(num_blocks_decl != NULL);
   ROSE_ASSERT(threads_per_block_decl != NULL);
 
@@ -7651,11 +7069,10 @@ static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
 
   std::vector<SgExpression *> kernel_args_exprs;
   kernel_args_exprs.push_back(buildIntVal(3));
-  kernel_args_exprs.push_back(buildVarRefExp(arg_number_decl));
-  kernel_args_exprs.push_back(buildVarRefExp(args_base));
-  kernel_args_exprs.push_back(buildVarRefExp(args));
-  kernel_args_exprs.push_back(buildVarRefExp(arg_sizes));
-  kernel_args_exprs.push_back(buildVarRefExp(arg_types));
+  for (SgVariableDeclaration *array :
+       {arrays.count, arrays.bases, arrays.pointers, arrays.sizes,
+        arrays.types})
+    kernel_args_exprs.push_back(buildVarRefExp(array));
   kernel_args_exprs.push_back(buildKernelArgNullPtrExpr());
   kernel_args_exprs.push_back(buildKernelArgNullPtrExpr());
   kernel_args_exprs.push_back(tripcount_expr);
@@ -7674,15 +7091,6 @@ static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
       "__kernel_args", kernel_args_type,
       buildAssignInitializer(kernel_args_init, kernel_args_type), scope);
 }
-
-struct TargetLoopLoweringInfo {
-  SgInitializedName *orig_index = nullptr;
-  SgExpression *orig_lower = nullptr;
-  SgExpression *orig_upper = nullptr;
-  SgExpression *orig_stride = nullptr;
-  bool is_incremental = true;
-  bool is_inclusive_bound = true;
-};
 
 enum class CudaBuiltinDimensionVariable {
   block_dim,
@@ -8043,10 +7451,8 @@ static SgExpression *buildCudaGlobalThreadCountXExpr(SgScopeStatement *scope) {
       result_type);
 }
 
-static TargetLoopLoweringInfo
-analyzeTargetLoopForGpu(SgForStatement *for_loop) {
-  ROSE_ASSERT(for_loop != NULL);
-
+static SageInterface::CanonicalLoopHeader
+normalizeTargetLoopForGpu(SgForStatement *for_loop) {
   // In target-offloading outlined kernels, loop indices can appear as pointer
   // dereferences (e.g., *ip__). Rewrite them to local scalar indices first so
   // canonical-loop analysis and normalization can proceed.
@@ -8058,16 +7464,13 @@ analyzeTargetLoopForGpu(SgForStatement *for_loop) {
   // i-- is normalized to i+=-1.
   SageInterface::forLoopNormalization(for_loop);
 
-  TargetLoopLoweringInfo info;
-  bool is_canonical = isCanonicalForLoop(
-      for_loop, &info.orig_index, &info.orig_lower, &info.orig_upper,
-      &info.orig_stride, NULL, &info.is_incremental);
-  ROSE_ASSERT(is_canonical == true);
+  SageInterface::CanonicalLoopHeader header;
+  const bool is_canonical = SageInterface::isCanonicalForLoop(for_loop, header);
+  ROSE_ASSERT(is_canonical);
   // GPU lowering permanently consumes this normalization. Retire its saved
   // source declaration before moving the normalized index to another scope.
   SageInterface::retireForLoopInitNormalization(for_loop);
-  info.is_inclusive_bound = true;
-  return info;
+  return header;
 }
 
 static bool expressionDependsOnVarsDeclaredInside(SgExpression *expr,
@@ -8089,20 +7492,11 @@ static bool expressionDependsOnVarsDeclaredInside(SgExpression *expr,
   return false;
 }
 
-static bool canUseDirectTargetLoopFastPath(const TargetLoopLoweringInfo &info) {
-  return info.orig_index != nullptr && info.orig_lower != nullptr &&
-         info.orig_upper != nullptr && info.orig_stride != nullptr;
-}
-
 static SgVariableDeclaration *
 findHoistedTargetLoopIndexDeclaration(SgForStatement *for_loop,
-                                      const TargetLoopLoweringInfo &info) {
-  if (for_loop == nullptr || info.orig_index == nullptr) {
-    return nullptr;
-  }
-
+                                      SgInitializedName *index) {
   SgVariableDeclaration *index_decl =
-      isSgVariableDeclaration(info.orig_index->get_declaration());
+      isSgVariableDeclaration(index->get_declaration());
   if (index_decl == nullptr) {
     return nullptr;
   }
@@ -8115,18 +7509,17 @@ findHoistedTargetLoopIndexDeclaration(SgForStatement *for_loop,
   }
 
   const SgInitializedNamePtrList &decl_vars = index_decl->get_variables();
-  if (decl_vars.size() != 1 || decl_vars.front() != info.orig_index) {
+  if (decl_vars.size() != 1 || decl_vars.front() != index) {
     return nullptr;
   }
 
   return index_decl;
 }
 
-static void
-lowerTargetLoopDirectGridStride(SgForStatement *for_loop, SgBasicBlock *bb1,
-                                const TargetLoopLoweringInfo &info) {
-  ROSE_ASSERT(info.orig_index != nullptr);
-  SgType *loop_control_type = info.orig_index->get_type();
+static void lowerTargetLoopDirectGridStride(
+    SgForStatement *for_loop, SgBasicBlock *bb1,
+    const SageInterface::CanonicalLoopHeader &loop) {
+  SgType *loop_control_type = loop.index->get_type();
   ROSE_ASSERT(loop_control_type != nullptr);
   SgAssignInitializer *init_idx = buildAssignInitializer(
       buildCudaGlobalThreadCountXExpr(bb1), buildIntType());
@@ -8146,16 +7539,15 @@ lowerTargetLoopDirectGridStride(SgForStatement *for_loop, SgBasicBlock *bb1,
 
   // The increment of the source loop, which is negative if it counts down.
   auto build_increment = [&]() {
-    return buildSignedStride(info.orig_stride, info.is_incremental,
-                             buildLongLongType());
+    return buildSignedStride(loop.stride, loop.increasing, buildLongLongType());
   };
   setLoopLowerBound(
       for_loop,
-      buildAddOp(deepCopy(info.orig_lower),
+      buildAddOp(deepCopy(loop.lower),
                  buildMultiplyOp(buildVarRefExp(dev_thread_id_symbol),
                                  build_increment(), loop_control_type),
                  loop_control_type));
-  setLoopUpperBound(for_loop, deepCopy(info.orig_upper));
+  setLoopUpperBound(for_loop, deepCopy(loop.upper));
   setLoopStride(for_loop,
                 buildMultiplyOp(buildVarRefExp(dev_thread_num_symbol),
                                 build_increment(), loop_control_type));
@@ -8171,83 +7563,6 @@ lowerTargetLoopDirectGridStride(SgForStatement *for_loop, SgBasicBlock *bb1,
   hoistReadOnlyInvariantAggregateRefsBeforeLoop(for_loop);
   hoistReadOnlyInvariantFieldAccessesBeforeLoop(for_loop);
   rewriteReadOnlyDeviceLoadsWithLdg(for_loop);
-}
-
-static void lowerTargetLoopRoundRobin(SgForStatement *for_loop,
-                                      SgBasicBlock *bb1,
-                                      const TargetLoopLoweringInfo &info) {
-  SgVariableDeclaration *dev_lower_decl =
-      buildVariableDeclaration("_dev_lower", buildIntType(), NULL, bb1);
-  appendStatement(dev_lower_decl, bb1);
-  SgVariableDeclaration *dev_upper_decl =
-      buildVariableDeclaration("_dev_upper", buildIntType(), NULL, bb1);
-  appendStatement(dev_upper_decl, bb1);
-  SgVariableDeclaration *dev_loop_chunk_size_decl = buildVariableDeclaration(
-      "_dev_loop_chunk_size", buildIntType(), NULL, bb1);
-  appendStatement(dev_loop_chunk_size_decl, bb1);
-  SgVariableDeclaration *dev_loop_sched_index_decl = buildVariableDeclaration(
-      "_dev_loop_sched_index", buildIntType(), NULL, bb1);
-  appendStatement(dev_loop_sched_index_decl, bb1);
-  SgVariableDeclaration *dev_loop_stride_decl =
-      buildVariableDeclaration("_dev_loop_stride", buildIntType(), NULL, bb1);
-  appendStatement(dev_loop_stride_decl, bb1);
-
-  SgAssignInitializer *init_idx = buildAssignInitializer(
-      buildFunctionCallExp(SgName("getCUDABlockThreadCount"), buildIntType(),
-                           buildExprListExp(buildIntVal(1)), bb1),
-      buildIntType());
-  SgVariableDeclaration *dev_thread_num_decl = buildVariableDeclaration(
-      "_dev_thread_num", buildIntType(), init_idx, bb1);
-  appendStatement(dev_thread_num_decl, bb1);
-  SgVariableSymbol *dev_thread_num_symbol = getFirstVarSym(dev_thread_num_decl);
-  ROSE_ASSERT(dev_thread_num_symbol != NULL);
-
-  init_idx = buildAssignInitializer(
-      buildFunctionCallExp(SgName("getLoopIndexFromCUDAVariables"),
-                           buildIntType(), buildExprListExp(buildIntVal(1)),
-                           bb1),
-      buildIntType());
-  SgVariableDeclaration *dev_thread_id_decl =
-      buildVariableDeclaration("_dev_thread_id", buildIntType(), init_idx, bb1);
-  appendStatement(dev_thread_id_decl, bb1);
-  SgVariableSymbol *dev_thread_id_symbol = getFirstVarSym(dev_thread_id_decl);
-  ROSE_ASSERT(dev_thread_id_symbol != NULL);
-
-  SgExprListExp *parameters = buildExprListExp(
-      copyExpression(info.orig_lower), copyExpression(info.orig_upper),
-      copyExpression(info.orig_stride), buildIntVal(1),
-      buildVarRefExp(dev_thread_num_symbol),
-      buildVarRefExp(dev_thread_id_symbol));
-  appendExpression(parameters, buildExactAddressOfOp(buildVarRefExp(
-                                   getFirstVarSym(dev_loop_chunk_size_decl))));
-  appendExpression(parameters, buildExactAddressOfOp(buildVarRefExp(
-                                   getFirstVarSym(dev_loop_sched_index_decl))));
-  appendExpression(parameters, buildExactAddressOfOp(buildVarRefExp(
-                                   getFirstVarSym(dev_loop_stride_decl))));
-  SgStatement *call_stmt = buildFunctionCallStmt(
-      "XOMP_static_sched_init", buildVoidType(), parameters, bb1);
-  appendStatement(call_stmt, bb1);
-
-  parameters = buildExprListExp(
-      buildExactAddressOfOp(
-          buildVarRefExp(getFirstVarSym(dev_loop_sched_index_decl))),
-      copyExpression(info.orig_upper), copyExpression(info.orig_stride),
-      buildVarRefExp(getFirstVarSym(dev_loop_stride_decl)),
-      buildVarRefExp(getFirstVarSym(dev_loop_chunk_size_decl)));
-  appendExpression(parameters, buildVarRefExp(dev_thread_num_symbol));
-  appendExpression(parameters, buildVarRefExp(dev_thread_id_symbol));
-  appendExpression(parameters, buildExactAddressOfOp(buildVarRefExp(
-                                   getFirstVarSym(dev_lower_decl))));
-  appendExpression(parameters, buildExactAddressOfOp(buildVarRefExp(
-                                   getFirstVarSym(dev_upper_decl))));
-  SgExpression *func_call_exp = buildFunctionCallExp(
-      "XOMP_static_sched_next", buildBoolType(), parameters, bb1);
-
-  SgWhileStmt *w_stmt = buildWhileStmt(func_call_exp, for_loop);
-  appendStatement(w_stmt, bb1);
-
-  setLoopLowerBound(for_loop, buildVarRefExp(getFirstVarSym(dev_lower_decl)));
-  setLoopUpperBound(for_loop, buildVarRefExp(getFirstVarSym(dev_upper_decl)));
 }
 
 static void
@@ -8319,45 +7634,20 @@ moveExactTargetLoopIndexDeclaration(SgVariableDeclaration *declaration,
   }
 }
 
-// Transform the worksharing loop in a target spmd region
-SgBasicBlock *transOmpTargetLoopBlock(SgNode *node,
-                                      bool *used_direct_grid_stride,
-                                      GpuOffloadLoweringContext *offload_ctx) {
-  // step 0: Sanity check
-  ROSE_ASSERT(node != NULL);
-  ROSE_ASSERT(offload_ctx != NULL);
-  (void)offload_ctx;
-  SgForStatement *for_loop = isSgForStatement(node);
-  ROSE_ASSERT(for_loop != NULL);
+// Distribute the iterations of a loop in a target region over the threads.
+static void transOmpTargetLoopBlock(SgForStatement *for_loop) {
+  const SageInterface::CanonicalLoopHeader header =
+      normalizeTargetLoopForGpu(for_loop);
 
-  TargetLoopLoweringInfo info = analyzeTargetLoopForGpu(for_loop);
-
-  ROSE_ASSERT(for_loop != NULL);
-
-  // Step 2. Insert a basic block to replace SgOmpForStatement
-  //  This newly introduced scope is used to hold loop variables ,etc
+  // A block in the place of the loop holds the loop variables.
   SgVariableDeclaration *hoisted_index_decl =
-      findHoistedTargetLoopIndexDeclaration(for_loop, info);
-  SgBasicBlock *bb1 = SageBuilder::buildBasicBlock();
-  replaceStatement(for_loop, bb1, true);
+      findHoistedTargetLoopIndexDeclaration(for_loop, header.index);
+  SgBasicBlock *block = SageBuilder::buildBasicBlock();
+  replaceStatement(for_loop, block, true);
   if (hoisted_index_decl != NULL) {
-    moveExactTargetLoopIndexDeclaration(hoisted_index_decl, bb1);
+    moveExactTargetLoopIndexDeclaration(hoisted_index_decl, block);
   }
-
-  bool use_direct_grid_stride = canUseDirectTargetLoopFastPath(info);
-  if (used_direct_grid_stride != NULL) {
-    *used_direct_grid_stride = use_direct_grid_stride;
-  }
-  if (use_direct_grid_stride) {
-    lowerTargetLoopDirectGridStride(for_loop, bb1, info);
-  } else {
-    lowerTargetLoopRoundRobin(for_loop, bb1, info);
-  }
-
-  // handle private variables at this loop level, mostly loop index variables.
-  // TODO: this is not very elegant since the outer most loop's loop variable is
-  // still translated.
-  return bb1;
+  lowerTargetLoopDirectGridStride(for_loop, block, header);
 }
 
 namespace {
@@ -8432,48 +7722,129 @@ size_t requireExactCollapsePreflight(SgOmpClauseBodyStatement *target,
 // transformation for combined directive
 // omp target parallel for
 // omp target teams distribute parallel for
-void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
-                                   SgExpression *omp_num_threads,
-                                   SgExpression *kernel_launch_bounds,
-                                   bool has_explicit_num_teams,
-                                   bool has_explicit_num_threads) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
-  ROSE_ASSERT(target != NULL);
+// The iterations of the loop that a kernel runs, or null if they depend on
+// variables of the kernel
+static SgExpression *buildKernelTripCount(SgForStatement *loop,
+                                          SgBasicBlock *kernel_body) {
+  SageInterface::CanonicalLoopHeader header;
+  if (!SageInterface::isCanonicalForLoop(loop, header)) {
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[target-gpu-loop-analysis]: loop=%p "
+            "is not one exact canonical C/C++ loop\n",
+            static_cast<void *>(loop));
+    ROSE_ABORT();
+  }
+  for (SgExpression *part : {header.lower, header.upper, header.stride})
+    if (part != nullptr &&
+        expressionDependsOnVarsDeclaredInside(part, kernel_body))
+      return nullptr;
+  return SageInterface::buildCanonicalLoopTripCount(header,
+                                                    buildLongLongType());
+}
+
+// Start no more threads per block than the loop of a kernel can use.
+static void limitThreadsPerBlock(SgVariableDeclaration *threads_per_block,
+                                 SgVariableDeclaration *tripcount,
+                                 int nested_loop_depth, SgBasicBlock *block) {
+  SgType *counter_type = buildLongLongType();
+  auto threads = [&] {
+    return buildCastExp(buildVarRefExp(threads_per_block), counter_type);
+  };
+  auto build_if = [](SgExpression *condition, SgBasicBlock *body) {
+    return buildIfStmt(condition, body, NULL);
+  };
+
+  if (tripcount != nullptr) {
+    // Round the number of iterations up to whole warps of 32 threads.
+    SgBasicBlock *round_body = buildBasicBlock();
+    SgVariableDeclaration *granularity = buildVariableDeclaration(
+        "__rex_launch_granularity", counter_type,
+        buildAssignInitializer(buildLongLongIntVal(32), counter_type),
+        round_body);
+    round_body->append_statement(granularity);
+    round_body->append_statement(
+        build_if(buildLessThanOp(threads(), buildLongLongIntVal(32),
+                                 exactLogicalResultType()),
+                 buildBasicBlock(buildAssignStatement(
+                     buildVarRefExp(granularity), threads()))));
+
+    SgExpression *warps = buildDivideOp(
+        buildSubtractOp(buildAddOp(buildVarRefExp(tripcount),
+                                   buildVarRefExp(granularity), counter_type),
+                        buildLongLongIntVal(1), counter_type),
+        buildVarRefExp(granularity), counter_type);
+    SgVariableDeclaration *rounded = buildVariableDeclaration(
+        "__rex_rounded_threads", counter_type,
+        buildAssignInitializer(
+            buildMultiplyOp(warps, buildVarRefExp(granularity), counter_type),
+            counter_type),
+        round_body);
+    round_body->append_statement(rounded);
+    round_body->append_statement(
+        build_if(buildGreaterThanOp(buildVarRefExp(rounded), threads(),
+                                    exactLogicalResultType()),
+                 buildBasicBlock(buildAssignStatement(buildVarRefExp(rounded),
+                                                      threads()))));
+    round_body->append_statement(buildAssignStatement(
+        buildVarRefExp(threads_per_block),
+        buildCastExp(buildVarRefExp(rounded), buildIntType())));
+
+    SgIfStmt *round =
+        build_if(buildGreaterThanOp(threads(), buildVarRefExp(tripcount),
+                                    exactLogicalResultType()),
+                 round_body);
+    appendStatement(build_if(buildGreaterThanOp(buildVarRefExp(tripcount),
+                                                buildLongLongIntVal(0),
+                                                exactLogicalResultType()),
+                             buildBasicBlock(round)),
+                    block);
+  }
+
+  if (nested_loop_depth > 0) {
+    const int limit = nested_loop_depth >= 2 ? 128 : 256;
+    appendStatement(
+        build_if(buildGreaterThanOp(buildVarRefExp(threads_per_block),
+                                    buildIntVal(limit),
+                                    exactLogicalResultType()),
+                 buildBasicBlock(buildAssignStatement(
+                     buildVarRefExp(threads_per_block), buildIntVal(limit)))),
+        block);
+  }
+}
+
+// Lower a target region to a kernel function and a launch of the kernel. The
+// iterations of a loop are distributed over all threads of all teams.
+static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
+                               SgExpression *omp_num_teams,
+                               SgExpression *omp_num_threads,
+                               SgExpression *kernel_launch_bounds, bool is_loop,
+                               bool has_explicit_num_threads) {
   GpuOffloadLoweringContext offload_ctx;
 
   // Validate the original source association and target-loop contract before
   // allocating a default clause expression, wrapping/collapsing the body, or
   // cutting preprocessing information.
-  SgStatement *source_body = target->get_body();
-  SgForStatement *source_associated_loop = requireExactAssociatedForLoop(
-      target, source_body, AssociatedLoopPathContract::Target,
-      "target-spmd-associated-loop-preflight");
-  (void)SageInterface::requireCheckedCanonicalLoopPlan(
-      source_associated_loop, "target-spmd-canonical-loop-preflight",
-      SageInterface::LoopInvariance::guaranteed);
-  if (hasClause(target, V_SgOmpCollapseClause))
-    (void)requireExactCollapsePreflight(target, source_associated_loop);
+  if (is_loop) {
+    SgForStatement *source_loop = requireExactAssociatedForLoop(
+        target, target->get_body(), AssociatedLoopPathContract::Target,
+        "target-spmd-associated-loop-preflight");
+    (void)SageInterface::requireCheckedCanonicalLoopPlan(
+        source_loop, "target-spmd-canonical-loop-preflight",
+        SageInterface::LoopInvariance::guaranteed);
+    if (hasClause(target, V_SgOmpCollapseClause))
+      (void)requireExactCollapsePreflight(target, source_loop);
+  }
 
-  // Now we need to ensure that "omp target " has a basic block as its body
-  // so we can insert declarations into an inner block, instead of colliding
-  // declarations within the scope of "omp target" This is important since we
-  // often have consecutive "omp target" regions within one big scope We cannot
-  // just insert things into that big scope.
-  SgBasicBlock *omp_target_stmt_body_block =
-      ensureBasicBlockAsBodyOfOmpBodyStmt(target);
-  ROSE_ASSERT(isSgBasicBlock(target->get_body()));
-
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-
-  if (hasClause(target, V_SgOmpCollapseClause))
-    transOmpCollapse(target);
-
-  SgForStatement *associated_for_loop = requireExactAssociatedForLoop(
-      target, target->get_body(), AssociatedLoopPathContract::Target,
-      "target-spmd-associated-loop");
+  // The declarations of the kernel need a block of their own.
+  ensureBasicBlockAsBodyOfOmpBodyStmt(target);
+  SgForStatement *loop = nullptr;
+  if (is_loop) {
+    if (hasClause(target, V_SgOmpCollapseClause))
+      transOmpCollapse(target);
+    loop = requireExactAssociatedForLoop(target, target->get_body(),
+                                         AssociatedLoopPathContract::Target,
+                                         "target-spmd-associated-loop");
+  }
 
   // Save preprocessing info as early as possible, avoiding mess up from the
   // outliner.
@@ -8488,23 +7859,16 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
   // The host launch scope survives outlining. Publish it around the directive
   // before constructing host-only bindings; the outlined body owns neither.
   SgBasicBlock *outlined_driver_body = replaceByBlock(target);
-  SgScopeStatement *p_scope = outlined_driver_body;
 
-  //-----------------------------------------------------------------
-  // step 1: generated an outlined function and make it a CUDA function
-  SgOmpClauseBodyStatement *target_parallel_stmt =
-      isSgOmpClauseBodyStatement(node);
-  ROSE_ASSERT(target_parallel_stmt);
-  (void)has_explicit_num_teams;
-
-  // Prepare the outliner
+  // step 1: generate an outlined function and make it a CUDA function
   Outliner::enable_classic = true;
-  SgBasicBlock *body_block = Outliner::preprocess(body);
+  SgBasicBlock *body_block = Outliner::preprocess(target->get_body());
 
   SgType *launch_dimension_type = buildIntType();
   SgVariableDeclaration *num_blocks_decl = buildVariableDeclaration(
       "_num_blocks_", launch_dimension_type,
-      buildAssignInitializer(omp_num_teams, launch_dimension_type), p_scope);
+      buildAssignInitializer(omp_num_teams, launch_dimension_type),
+      outlined_driver_body);
   appendStatement(num_blocks_decl, outlined_driver_body);
   offload_ctx.num_blocks = num_blocks_decl;
 
@@ -8512,36 +7876,11 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
   // variables once
   transOmpVariablesWithContext(target, body_block, NULL, true, &offload_ctx);
 
-  SgExpression *host_loop_iter_count_expr = NULL;
-  int direct_launch_thread_cap = 0;
-  {
-    SageInterface::CanonicalLoopHeader host_loop;
-    if (!SageInterface::isCanonicalForLoop(associated_for_loop, host_loop)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[target-gpu-loop-analysis]: loop=%p "
-              "is not one exact canonical C/C++ loop\n",
-              static_cast<void *>(associated_for_loop));
-      ROSE_ABORT();
-    }
-    const std::array<SgExpression *, 3> parts{host_loop.lower, host_loop.upper,
-                                              host_loop.stride};
-    if (std::none_of(parts.begin(), parts.end(), [&](SgExpression *part) {
-          return part != nullptr &&
-                 expressionDependsOnVarsDeclaredInside(part, body_block);
-        }))
-      host_loop_iter_count_expr = SageInterface::buildCanonicalLoopTripCount(
-          host_loop, buildLongLongType());
-
-    if (!has_explicit_num_threads) {
-      const int nested_loop_depth =
-          computeMaxNestedForDepth(associated_for_loop->get_loop_body());
-      if (nested_loop_depth >= 2) {
-        direct_launch_thread_cap = 128;
-      } else if (nested_loop_depth >= 1) {
-        direct_launch_thread_cap = 256;
-      }
-    }
-  }
+  // The loop belongs to the kernel after outlining.
+  SgExpression *tripcount =
+      is_loop ? buildKernelTripCount(loop, body_block) : nullptr;
+  const int nested_loop_depth =
+      is_loop ? computeMaxNestedForDepth(loop->get_loop_body()) : 0;
 
   ASTtools::VarSymSet_t all_syms; // all generated or remaining variables to be
                                   // passed to the outliner
@@ -8553,17 +7892,10 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
       addressOf_syms; // generated or remaining variables should be passed by
                       // using their addresses
 
-  SgExprListExp *map_variable_list = buildExprListExp();
-  SgExprListExp *map_variable_base_list = buildExprListExp();
-  SgExprListExp *map_variable_size_list = buildExprListExp();
-  SgExprListExp *map_variable_type_list = buildExprListExp();
-  std::vector<ExpandedMapEntry> dynamic_map_entries;
-
+  MapArguments map_arguments;
   MapperExpressionStorage mapper_expressions;
-  all_syms = transOmpMapVariables(
-      target, map_variable_list, map_variable_base_list, map_variable_size_list,
-      map_variable_type_list, mapper_expressions, &offload_ctx,
-      &dynamic_map_entries);
+  all_syms = transOmpMapVariables(target, map_arguments, mapper_expressions,
+                                  &offload_ctx);
 
   for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
     ROSE_ASSERT(reduction.buffer != nullptr && reduction.source != nullptr);
@@ -8632,126 +7964,45 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
       glob_scope->lookup_function_symbol(result->get_name());
   ROSE_ASSERT(func_symbol != NULL);
 
-  // The exact associated loop identity is preserved when the outliner moves the
-  // body into the generated function; never rediscover it by descendant search.
-  if (!isAncestor(result, associated_for_loop)) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[target-spmd-associated-loop]: "
-            "outlined function=%p does not own exact loop=%p\n",
-            static_cast<void *>(result),
-            static_cast<void *>(associated_for_loop));
-    ROSE_ABORT();
+  if (is_loop) {
+    // The exact associated loop identity is preserved when the outliner moves
+    // the body into the generated function; never rediscover it by descendant
+    // search.
+    if (!isAncestor(result, loop)) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[target-spmd-associated-loop]: "
+              "outlined function=%p does not own exact loop=%p\n",
+              static_cast<void *>(result), static_cast<void *>(loop));
+      ROSE_ABORT();
+    }
+    transOmpTargetLoopBlock(loop);
   }
-  transOmpTargetLoopBlock(associated_for_loop, NULL, &offload_ctx);
 
-  SgType *runtime_counter_type = buildLongLongType();
   SgVariableDeclaration *device_id_decl =
-      buildDeviceIdDeclaration(target, p_scope);
+      buildDeviceIdDeclaration(target, outlined_driver_body);
   appendStatement(device_id_decl, outlined_driver_body);
 
-  SgVariableDeclaration *threads_per_block_decl = NULL;
-  SgVariableDeclaration *tripcount_decl = NULL;
-  // insert dim3 threadsPerBlock(xomp_get_maxThreadsPerBlock());
-  // TODO: for 1-D mapping, int type is enough.
-  threads_per_block_decl = buildVariableDeclaration(
+  SgVariableDeclaration *threads_per_block_decl = buildVariableDeclaration(
       "_threads_per_block_", launch_dimension_type,
-      buildAssignInitializer(omp_num_threads, launch_dimension_type), p_scope);
+      buildAssignInitializer(omp_num_threads, launch_dimension_type),
+      outlined_driver_body);
   appendStatement(threads_per_block_decl, outlined_driver_body);
 
-  if (host_loop_iter_count_expr != NULL) {
+  SgVariableDeclaration *tripcount_decl = nullptr;
+  if (tripcount != nullptr) {
+    SgType *tripcount_type = buildLongLongType();
     tripcount_decl = buildVariableDeclaration(
-        "__rex_tripcount", runtime_counter_type,
-        buildAssignInitializer(host_loop_iter_count_expr, runtime_counter_type),
-        p_scope);
-    appendStatement(tripcount_decl, outlined_driver_body);
-
-    if (!has_explicit_num_threads) {
-      SgBasicBlock *cap_launch_body = buildBasicBlock();
-
-      SgBasicBlock *cap_threads_body = buildBasicBlock();
-      SgVariableDeclaration *launch_granularity_decl = buildVariableDeclaration(
-          "__rex_launch_granularity", runtime_counter_type,
-          buildAssignInitializer(buildLongLongIntVal(32), runtime_counter_type),
-          cap_threads_body);
-      cap_threads_body->append_statement(launch_granularity_decl);
-
-      SgBasicBlock *use_block_granularity_body = buildBasicBlock();
-      use_block_granularity_body->append_statement(buildAssignStatement(
-          buildVarRefExp(launch_granularity_decl),
-          buildCastExp(buildVarRefExp(threads_per_block_decl),
-                       buildLongLongType())));
-      cap_threads_body->append_statement(buildIfStmt(
-          buildLessThanOp(buildCastExp(buildVarRefExp(threads_per_block_decl),
-                                       buildLongLongType()),
-                          buildLongLongIntVal(32), exactLogicalResultType()),
-          use_block_granularity_body, NULL));
-
-      SgExpression *rounded_threads_expr = buildMultiplyOp(
-          buildDivideOp(buildSubtractOp(
-                            buildAddOp(buildVarRefExp(tripcount_decl),
-                                       buildVarRefExp(launch_granularity_decl),
-                                       runtime_counter_type),
-                            buildLongLongIntVal(1), runtime_counter_type),
-                        buildVarRefExp(launch_granularity_decl),
-                        runtime_counter_type),
-          buildVarRefExp(launch_granularity_decl), runtime_counter_type);
-      SgVariableDeclaration *rounded_threads_decl = buildVariableDeclaration(
-          "__rex_rounded_threads", runtime_counter_type,
-          buildAssignInitializer(rounded_threads_expr, runtime_counter_type),
-          cap_threads_body);
-      cap_threads_body->append_statement(rounded_threads_decl);
-
-      SgBasicBlock *clamp_threads_body = buildBasicBlock();
-      clamp_threads_body->append_statement(buildAssignStatement(
-          buildVarRefExp(rounded_threads_decl),
-          buildCastExp(buildVarRefExp(threads_per_block_decl),
-                       buildLongLongType())));
-      cap_threads_body->append_statement(
-          buildIfStmt(buildGreaterThanOp(
-                          buildVarRefExp(rounded_threads_decl),
-                          buildCastExp(buildVarRefExp(threads_per_block_decl),
-                                       buildLongLongType()),
-                          exactLogicalResultType()),
-                      clamp_threads_body, NULL));
-
-      cap_threads_body->append_statement(buildAssignStatement(
-          buildVarRefExp(threads_per_block_decl),
-          buildCastExp(buildVarRefExp(rounded_threads_decl), buildIntType())));
-      cap_launch_body->append_statement(buildIfStmt(
-          buildGreaterThanOp(
-              buildCastExp(buildVarRefExp(threads_per_block_decl),
-                           buildLongLongType()),
-              buildVarRefExp(tripcount_decl), exactLogicalResultType()),
-          cap_threads_body, NULL));
-
-      appendStatement(
-          buildIfStmt(buildGreaterThanOp(buildVarRefExp(tripcount_decl),
-                                         buildLongLongIntVal(0),
-                                         exactLogicalResultType()),
-                      cap_launch_body, NULL),
-          outlined_driver_body);
-    }
-  }
-
-  if (!has_explicit_num_threads && direct_launch_thread_cap > 0) {
-    SgBasicBlock *cap_direct_threads_body = buildBasicBlock();
-    cap_direct_threads_body->append_statement(
-        buildAssignStatement(buildVarRefExp(threads_per_block_decl),
-                             buildIntVal(direct_launch_thread_cap)));
-    appendStatement(
-        buildIfStmt(buildGreaterThanOp(buildVarRefExp(threads_per_block_decl),
-                                       buildIntVal(direct_launch_thread_cap),
-                                       exactLogicalResultType()),
-                    cap_direct_threads_body, NULL),
+        "__rex_tripcount", tripcount_type,
+        buildAssignInitializer(tripcount, tripcount_type),
         outlined_driver_body);
+    appendStatement(tripcount_decl, outlined_driver_body);
   }
+  if (is_loop && !has_explicit_num_threads)
+    limitThreadsPerBlock(threads_per_block_decl, tripcount_decl,
+                         nested_loop_depth, outlined_driver_body);
 
   // Now we have num_block declaration, we can insert the per block declaration
   // used for reduction variables
-  SgExprListExp *map_variable_list_suffix = buildExprListExp();
-  SgExprListExp *map_variable_base_list_suffix = buildExprListExp();
-  SgExprListExp *map_variable_size_list_suffix = buildExprListExp();
-  SgExprListExp *map_variable_type_list_suffix = buildExprListExp();
   for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
     SgVariableDeclaration *decl = reduction.buffer;
     ROSE_ASSERT(decl != nullptr);
@@ -8765,32 +8016,18 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
            << endl;
       ROSE_ABORT();
     }
-    SgType *size_type = SageInterface::requireTargetSizeType(p_scope);
-    // insert reduction buffer array to variable mapping list
-    SgExprListExp *reduction_map_variable_list = dynamic_map_entries.empty()
-                                                     ? map_variable_list
-                                                     : map_variable_list_suffix;
-    SgExprListExp *reduction_map_variable_base_list =
-        dynamic_map_entries.empty() ? map_variable_base_list
-                                    : map_variable_base_list_suffix;
-    SgExprListExp *reduction_map_variable_size_list =
-        dynamic_map_entries.empty() ? map_variable_size_list
-                                    : map_variable_size_list_suffix;
-    SgExprListExp *reduction_map_variable_type_list =
-        dynamic_map_entries.empty() ? map_variable_type_list
-                                    : map_variable_type_list_suffix;
-    reduction_map_variable_list->append_expression(buildVarRefExp(sym));
-    reduction_map_variable_base_list->append_expression(buildVarRefExp(sym));
-    SgExpression *reduction_variable_size = buildCastExp(
+    SgType *size_type =
+        SageInterface::requireTargetSizeType(outlined_driver_body);
+    MapArgumentExpressions buffer;
+    buffer.mapping_expression = buildVarRefExp(sym);
+    buffer.mapping_base_expression = buildVarRefExp(sym);
+    buffer.mapping_size_expression = buildCastExp(
         buildMultiplyOp(buildVarRefExp(num_blocks_decl),
                         buildSizeOfOp(base_type, size_type), size_type),
         buildLongLongType());
-    reduction_map_variable_size_list->append_expression(
-        reduction_variable_size);
-    SgExpression *reduction_variable_value =
+    buffer.mapping_type_expression =
         buildIntVal(OMP_TGT_MAPTYPE_TARGET_PARAM | OMP_TGT_MAPTYPE_FROM);
-    reduction_map_variable_type_list->append_expression(
-        reduction_variable_value);
+    map_arguments.single.push_back(buffer);
   }
 
   // generate the cuda kernel launch statement
@@ -8836,98 +8073,31 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
                                               outlined_kernel_id_decl)),
                                           host_pointer_type),
                              host_pointer_type),
-      p_scope);
+      outlined_driver_body);
   appendStatement(host_point_decl, outlined_driver_body);
 
-  SgVariableDeclaration *args_base_decl = nullptr;
-  SgVariableDeclaration *args_decl = nullptr;
-  SgVariableDeclaration *arg_sizes = nullptr;
-  SgVariableDeclaration *arg_types = nullptr;
-  SgVariableDeclaration *arg_number_decl = nullptr;
-  RuntimeMapArgumentArrayDeclarations dynamic_arrays;
-  if (!dynamic_map_entries.empty()) {
-    dynamic_arrays = buildDynamicRuntimeMapArgumentArrays(
-        outlined_driver_body, p_scope, map_variable_list,
-        map_variable_base_list, map_variable_size_list, map_variable_type_list,
-        dynamic_map_entries, map_variable_list_suffix,
-        map_variable_base_list_suffix, map_variable_size_list_suffix,
-        map_variable_type_list_suffix);
-    args_base_decl = dynamic_arrays.args_base_decl;
-    args_decl = dynamic_arrays.args_decl;
-    arg_sizes = dynamic_arrays.arg_sizes_decl;
-    arg_types = dynamic_arrays.arg_types_decl;
-    arg_number_decl = dynamic_arrays.arg_number_decl;
-  } else {
-    for (SgVariableDeclaration *declaration :
-         buildLiteralTargetArgumentDeclarations(
-             map_variable_list, map_variable_base_list,
-             offload_ctx.literal_target_arguments, p_scope))
-      appendStatement(declaration, outlined_driver_body);
-
-    SgType *args_base_type = buildArrayType(buildPointerType(buildVoidType()));
-    SgBracedInitializer *offloading_variables_base =
-        buildBracedInitializer(map_variable_base_list, args_base_type);
-    args_base_decl = buildVariableDeclaration(
-        "__args_base", args_base_type,
-        buildAssignInitializer(offloading_variables_base, args_base_type),
-        p_scope);
-    appendStatement(args_base_decl, outlined_driver_body);
-
-    SgType *args_type = buildArrayType(buildPointerType(buildVoidType()));
-    SgBracedInitializer *offloading_variables =
-        buildBracedInitializer(map_variable_list, args_type);
-    args_decl = buildVariableDeclaration(
-        "__args", args_type,
-        buildAssignInitializer(offloading_variables, args_type), p_scope);
-    appendStatement(args_decl, outlined_driver_body);
-
-    SgType *arg_sizes_type = buildArrayType(getRuntimeInt64Type(p_scope));
-    SgBracedInitializer *map_variable_sizes =
-        buildBracedInitializer(map_variable_size_list, arg_sizes_type);
-    arg_sizes = buildVariableDeclaration(
-        "__arg_sizes", arg_sizes_type,
-        buildAssignInitializer(map_variable_sizes, arg_sizes_type), p_scope);
-    appendStatement(arg_sizes, outlined_driver_body);
-
-    SgType *arg_types_type = buildArrayType(getRuntimeInt64Type(p_scope));
-    SgBracedInitializer *map_variable_types =
-        buildBracedInitializer(map_variable_type_list, arg_types_type);
-    arg_types = buildVariableDeclaration(
-        "__arg_types", arg_types_type,
-        buildAssignInitializer(map_variable_types, arg_types_type), p_scope);
-    appendStatement(arg_types, outlined_driver_body);
-
-    int kernel_arg_num = map_variable_base_list->get_expressions().size();
-    SgType *arg_number_type = buildIntType();
-    arg_number_decl = buildVariableDeclaration(
-        "__arg_num", arg_number_type,
-        buildAssignInitializer(buildIntVal(kernel_arg_num), arg_number_type),
-        p_scope);
-    appendStatement(arg_number_decl, outlined_driver_body);
-  }
+  MapArgumentArrays argument_arrays =
+      buildMapArgumentArrays(map_arguments, outlined_driver_body);
 
   SgVariableDeclaration *kernel_args_decl = buildTargetKernelArgsDeclaration(
-      g_scope, p_scope, arg_number_decl, args_base_decl, args_decl, arg_sizes,
-      arg_types, num_blocks_decl, threads_per_block_decl,
-      tripcount_decl != NULL ? buildVarRefExp(tripcount_decl) : NULL);
+      g_scope, outlined_driver_body, argument_arrays, num_blocks_decl,
+      threads_per_block_decl,
+      tripcount_decl != nullptr ? buildVarRefExp(tripcount_decl) : nullptr);
   appendStatement(kernel_args_decl, outlined_driver_body);
 
   // call __tgt_target_kernel to execute the CUDA kernel
   SgVariableSymbol *kernel_args_sym = getFirstVarSym(kernel_args_decl);
   ROSE_ASSERT(kernel_args_sym != NULL);
-  SgExprListExp *parameters = NULL;
-  parameters = buildExprListExp(
+  SgExprListExp *parameters = buildExprListExp(
       buildVarRefExp(device_id_decl), buildVarRefExp(num_blocks_decl),
       buildVarRefExp(threads_per_block_decl), buildVarRefExp(host_point_decl),
       buildExactAddressOfOp(buildVarRefExp(kernel_args_sym)));
-  string func_offloading_name = "__tgt_target_kernel";
   SgExprStatement *func_offloading_stmt = buildFunctionCallStmt(
-      func_offloading_name, buildIntType(), parameters, p_scope);
+      "__tgt_target_kernel", buildIntType(), parameters, outlined_driver_body);
   setSourcePositionForTransformation(func_offloading_stmt);
   appendStatement(func_offloading_stmt, outlined_driver_body);
 
-  appendDynamicRuntimeMapArgumentArrayCleanup(dynamic_arrays,
-                                              outlined_driver_body, p_scope);
+  appendMapArgumentArrayCleanup(argument_arrays, outlined_driver_body);
 
   for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
     SgVariableSymbol *current_symbol = getFirstVarSym(reduction.buffer);
@@ -8942,7 +8112,7 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
         "free", buildVoidType(),
         buildExprListExp(
             buildVarRefExp(const_cast<SgVariableSymbol *>(current_symbol))),
-        p_scope);
+        outlined_driver_body);
     appendStatement(buildExprStatement(func_call_exp2), outlined_driver_body);
   }
 
@@ -8972,175 +8142,66 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
   retireConsumedOmpDirective(target);
 }
 
+// The value of the only clause of one kind on a directive
+static SgExpression *copyOnlyClauseExpression(SgOmpClauseBodyStatement *target,
+                                              VariantT kind) {
+  Rose_STL_Container<SgOmpClause *> clauses = getClause(target, kind);
+  ROSE_ASSERT(clauses.size() == 1);
+  SgOmpExpressionClause *clause = isSgOmpExpressionClause(clauses[0]);
+  ROSE_ASSERT(clause != nullptr && clause->get_expression() != nullptr);
+  return copyExpression(clause->get_expression());
+}
+
+//! Translate a target region or a directive that combines target with teams,
+//! parallel and a loop.
+static void transOmpTargetRegion(SgNode *node) {
+  SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
+  ROSE_ASSERT(target != nullptr);
+
+  bool has_teams = false, has_threads = false, is_loop = false;
+  switch (target->variantT()) {
+  case V_SgOmpTargetStatement:
+    break;
+  case V_SgOmpTargetTeamsStatement:
+    has_teams = true;
+    break;
+  case V_SgOmpTargetParallelStatement:
+    has_threads = true;
+    break;
+  case V_SgOmpTargetTeamsDistributeStatement:
+    has_teams = is_loop = true;
+    break;
+  case V_SgOmpTargetParallelForStatement:
+    has_threads = is_loop = true;
+    break;
+  case V_SgOmpTargetTeamsDistributeParallelForStatement:
+    has_teams = has_threads = is_loop = true;
+    break;
+  default:
+    ROSE_ABORT();
+  }
+
+  auto clause_or_one = [target](bool has_clause, VariantT kind) {
+    return has_clause ? copyOnlyClauseExpression(target, kind)
+                      : static_cast<SgExpression *>(buildIntVal(1));
+  };
+  transOmpTargetSpmd(target, clause_or_one(has_teams, V_SgOmpNumTeamsClause),
+                     clause_or_one(has_threads, V_SgOmpNumThreadsClause),
+                     clause_or_one(has_threads, V_SgOmpNumThreadsClause),
+                     is_loop, has_threads);
+}
+
 void transOmpLoopInTargetRegion(SgNode *node) {
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
-  GpuOffloadLoweringContext offload_ctx;
 
   SgForStatement *associated_for_loop = requireExactAssociatedForLoop(
       target, target->get_body(), AssociatedLoopPathContract::Target,
       "target-region-loop");
-  transOmpTargetLoopBlock(associated_for_loop, NULL, &offload_ctx);
+  transOmpTargetLoopBlock(associated_for_loop);
   replaceOmpDirectiveWithBody(target, "target-region-loop");
-}
-
-
-// transformation for combined directive omp target teams
-void transOmpTargetTeams(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetTeamsStatement *target = isSgOmpTargetTeamsStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  Rose_STL_Container<SgOmpClause *> num_teams_clauses =
-      getClause(target, V_SgOmpNumTeamsClause);
-  ROSE_ASSERT(num_teams_clauses.size() ==
-              1); // should only have one num_teams()
-  SgOmpNumTeamsClause *num_teams_clause =
-      isSgOmpNumTeamsClause(num_teams_clauses[0]);
-  ROSE_ASSERT(num_teams_clause->get_expression() != NULL);
-  SgExpression *omp_num_teams =
-      copyExpression(num_teams_clause->get_expression());
-
-  SgExpression *omp_num_threads = buildIntVal(1);
-  SgExpression *kernel_launch_bounds = buildIntVal(1);
-
-  transOmpTargetSpmd(target, omp_num_teams, omp_num_threads,
-                     kernel_launch_bounds);
-}
-
-// transformation for combined directive omp target parallel
-void transOmpTargetParallel(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetParallelStatement *target = isSgOmpTargetParallelStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  SgExpression *omp_num_teams = buildIntVal(1);
-
-  Rose_STL_Container<SgOmpClause *> num_threads_clauses =
-      getClause(target, V_SgOmpNumThreadsClause);
-  ROSE_ASSERT(num_threads_clauses.size() ==
-              1); // should only have one num_threads()
-  SgOmpNumThreadsClause *num_threads_clause =
-      isSgOmpNumThreadsClause(num_threads_clauses[0]);
-  ROSE_ASSERT(num_threads_clause->get_expression() != NULL);
-  SgExpression *omp_num_threads =
-      copyExpression(num_threads_clause->get_expression());
-  SgExpression *kernel_launch_bounds =
-      copyExpression(num_threads_clause->get_expression());
-
-  transOmpTargetSpmd(target, omp_num_teams, omp_num_threads,
-                     kernel_launch_bounds);
-}
-
-// transformation for omp target
-void transOmpTarget(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetStatement *target = isSgOmpTargetStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  SgExpression *omp_num_teams = buildIntVal(1);
-  SgExpression *omp_num_threads = buildIntVal(1);
-  SgExpression *kernel_launch_bounds = buildIntVal(1);
-
-  transOmpTargetSpmd(target, omp_num_teams, omp_num_threads,
-                     kernel_launch_bounds);
-}
-
-// transformation for combined directive omp target teams distribute
-void transOmpTargetTeamsDistribute(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetTeamsDistributeStatement *target =
-      isSgOmpTargetTeamsDistributeStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  Rose_STL_Container<SgOmpClause *> num_teams_clauses =
-      getClause(target, V_SgOmpNumTeamsClause);
-  ROSE_ASSERT(num_teams_clauses.size() ==
-              1); // should only have one num_teams()
-  SgOmpNumTeamsClause *num_teams_clause =
-      isSgOmpNumTeamsClause(num_teams_clauses[0]);
-  ROSE_ASSERT(num_teams_clause->get_expression() != NULL);
-  SgExpression *omp_num_teams =
-      copyExpression(num_teams_clause->get_expression());
-
-  SgExpression *omp_num_threads = buildIntVal(1);
-  SgExpression *kernel_launch_bounds = buildIntVal(1);
-
-  transOmpTargetSpmdWorksharing(target, omp_num_teams, omp_num_threads,
-                                kernel_launch_bounds,
-                                /*has_explicit_num_teams=*/true,
-                                /*has_explicit_num_threads=*/false);
-}
-
-// transformation for combined directive omp target parallel for
-void transOmpTargetParallelFor(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetParallelForStatement *target =
-      isSgOmpTargetParallelForStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  SgExpression *omp_num_teams = buildIntVal(1);
-
-  Rose_STL_Container<SgOmpClause *> num_threads_clauses =
-      getClause(target, V_SgOmpNumThreadsClause);
-  ROSE_ASSERT(num_threads_clauses.size() ==
-              1); // should only have one num_threads()
-  SgOmpNumThreadsClause *num_threads_clause =
-      isSgOmpNumThreadsClause(num_threads_clauses[0]);
-  ROSE_ASSERT(num_threads_clause->get_expression() != NULL);
-  SgExpression *omp_num_threads =
-      copyExpression(num_threads_clause->get_expression());
-  SgExpression *kernel_launch_bounds =
-      copyExpression(num_threads_clause->get_expression());
-
-  transOmpTargetSpmdWorksharing(target, omp_num_teams, omp_num_threads,
-                                kernel_launch_bounds,
-                                /*has_explicit_num_teams=*/false,
-                                /*has_explicit_num_threads=*/true);
-}
-
-// transformation for combined directive omp target teams distribute parallel
-// for
-void transOmpTargetTeamsDistributeParallelFor(SgNode *node) {
-  // Sanity check first
-  ROSE_ASSERT(node != NULL);
-  SgOmpTargetTeamsDistributeParallelForStatement *target =
-      isSgOmpTargetTeamsDistributeParallelForStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  Rose_STL_Container<SgOmpClause *> num_teams_clauses =
-      getClause(target, V_SgOmpNumTeamsClause);
-  ROSE_ASSERT(num_teams_clauses.size() ==
-              1); // should only have one num_teams()
-  SgOmpNumTeamsClause *num_teams_clause =
-      isSgOmpNumTeamsClause(num_teams_clauses[0]);
-  ROSE_ASSERT(num_teams_clause->get_expression() != NULL);
-  SgExpression *omp_num_teams =
-      copyExpression(num_teams_clause->get_expression());
-
-  Rose_STL_Container<SgOmpClause *> num_threads_clauses =
-      getClause(target, V_SgOmpNumThreadsClause);
-  ROSE_ASSERT(num_threads_clauses.size() ==
-              1); // should only have one num_threads()
-  SgOmpNumThreadsClause *num_threads_clause =
-      isSgOmpNumThreadsClause(num_threads_clauses[0]);
-  ROSE_ASSERT(num_threads_clause->get_expression() != NULL);
-  SgExpression *omp_num_threads =
-      copyExpression(num_threads_clause->get_expression());
-  SgExpression *kernel_launch_bounds =
-      copyExpression(num_threads_clause->get_expression());
-
-  transOmpTargetSpmdWorksharing(target, omp_num_teams, omp_num_threads,
-                                kernel_launch_bounds,
-                                /*has_explicit_num_teams=*/true,
-                                /*has_explicit_num_threads=*/true);
 }
 
 /*
@@ -9647,264 +8708,45 @@ void transOmpFlush(SgNode *node) {
 
 // TODO: translate if() clauses
 void transOmpTargetData(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpTargetDataStatement *target = isSgOmpTargetDataStatement(node);
   ROSE_ASSERT(target != NULL);
   GpuOffloadLoweringContext offload_ctx;
-
-  SgScopeStatement *p_scope = target->get_scope();
-  ROSE_ASSERT(p_scope != NULL);
-
-  SgExprListExp *map_variable_list = buildExprListExp();
-  SgExprListExp *map_variable_base_list = buildExprListExp();
-  SgExprListExp *map_variable_size_list = buildExprListExp();
-  SgExprListExp *map_variable_type_list = buildExprListExp();
-  std::vector<ExpandedMapEntry> dynamic_map_entries;
-
+  MapArguments arguments;
   MapperExpressionStorage mapper_expressions;
-  transOmpMapVariables(target, map_variable_list, map_variable_base_list,
-                       map_variable_size_list, map_variable_type_list,
-                       mapper_expressions, &offload_ctx, &dynamic_map_entries);
+  transOmpMapVariables(target, arguments, mapper_expressions, &offload_ctx);
 
   SgBasicBlock *body = isSgBasicBlock(target->get_body());
   ROSE_ASSERT(body != NULL);
+  SgBasicBlock *block = replaceByBlock(target);
+  SgVariableDeclaration *device_id = buildDeviceIdDeclaration(target, block);
+  appendStatement(device_id, block);
+  const MapArgumentArrays arrays = buildMapArgumentArrays(arguments, block);
+  appendTargetDataCall("__tgt_target_data_begin", device_id, arrays, block);
 
-  if (!dynamic_map_entries.empty()) {
-    SgBasicBlock *translated_body = replaceByBlock(target);
-    SgVariableDeclaration *device_id_decl =
-        buildDeviceIdDeclaration(target, translated_body);
-    appendStatement(device_id_decl, translated_body);
-
-    RuntimeMapArgumentArrayDeclarations dynamic_arrays =
-        buildDynamicRuntimeMapArgumentArrays(
-            translated_body, p_scope, map_variable_list, map_variable_base_list,
-            map_variable_size_list, map_variable_type_list,
-            dynamic_map_entries);
-
-    SgExprListExp *parameters =
-        buildExprListExp(buildVarRefExp(device_id_decl),
-                         buildVarRefExp(dynamic_arrays.arg_number_decl),
-                         buildVarRefExp(dynamic_arrays.args_base_decl),
-                         buildVarRefExp(dynamic_arrays.args_decl),
-                         buildVarRefExp(dynamic_arrays.arg_sizes_decl),
-                         buildVarRefExp(dynamic_arrays.arg_types_decl));
-    SgExprStatement *begin_stmt = buildFunctionCallStmt(
-        "__tgt_target_data_begin", buildVoidType(), parameters, p_scope);
-    appendStatement(begin_stmt, translated_body);
-
-    body->set_parent(NULL);
-    target->set_body(NULL);
-    appendStatement(body, translated_body);
-
-    SgExprStatement *end_stmt = buildFunctionCallStmt(
-        "__tgt_target_data_end", buildVoidType(),
-        buildExprListExp(buildVarRefExp(device_id_decl),
-                         buildVarRefExp(dynamic_arrays.arg_number_decl),
-                         buildVarRefExp(dynamic_arrays.args_base_decl),
-                         buildVarRefExp(dynamic_arrays.args_decl),
-                         buildVarRefExp(dynamic_arrays.arg_sizes_decl),
-                         buildVarRefExp(dynamic_arrays.arg_types_decl)),
-        p_scope);
-    appendStatement(end_stmt, translated_body);
-
-    appendDynamicRuntimeMapArgumentArrayCleanup(dynamic_arrays, translated_body,
-                                                p_scope);
-
-    removeStatement(target, false);
-    retireConsumedOmpDirective(target);
-    return;
-  }
-
-  SgBasicBlock *target_data_begin_block = body;
-
-  SgVariableDeclaration *device_id_decl =
-      buildDeviceIdDeclaration(target, target_data_begin_block);
-  prependStatement(device_id_decl, target_data_begin_block);
-
-  SgType *args_base_type = buildArrayType(buildPointerType(buildVoidType()));
-  SgBracedInitializer *offloading_variables_base =
-      buildBracedInitializer(map_variable_base_list, args_base_type);
-  SgVariableDeclaration *args_base_decl = buildVariableDeclaration(
-      "__args_base", args_base_type,
-      buildAssignInitializer(offloading_variables_base, args_base_type),
-      target_data_begin_block);
-  prependStatement(args_base_decl, target_data_begin_block);
-
-  SgType *args_type = buildArrayType(buildPointerType(buildVoidType()));
-  SgBracedInitializer *offloading_variables =
-      buildBracedInitializer(map_variable_list, args_type);
-  SgVariableDeclaration *args_decl = buildVariableDeclaration(
-      "__args", args_type,
-      buildAssignInitializer(offloading_variables, args_type),
-      target_data_begin_block);
-  prependStatement(args_decl, target_data_begin_block);
-
-  SgType *arg_sizes_type = buildArrayType(getRuntimeInt64Type(p_scope));
-  SgBracedInitializer *map_variable_sizes =
-      buildBracedInitializer(map_variable_size_list, arg_sizes_type);
-  SgVariableDeclaration *arg_sizes = buildVariableDeclaration(
-      "__arg_sizes", arg_sizes_type,
-      buildAssignInitializer(map_variable_sizes, arg_sizes_type),
-      target_data_begin_block);
-  prependStatement(arg_sizes, target_data_begin_block);
-
-  SgType *arg_types_type = buildArrayType(getRuntimeInt64Type(p_scope));
-  SgBracedInitializer *map_variable_types =
-      buildBracedInitializer(map_variable_type_list, arg_types_type);
-  SgVariableDeclaration *arg_types = buildVariableDeclaration(
-      "__arg_types", arg_types_type,
-      buildAssignInitializer(map_variable_types, arg_types_type),
-      target_data_begin_block);
-  prependStatement(arg_types, target_data_begin_block);
-
-  int kernel_arg_num = map_variable_base_list->get_expressions().size();
-  SgType *arg_number_type = buildIntType();
-  SgVariableDeclaration *arg_number_decl = buildVariableDeclaration(
-      "__arg_num", arg_number_type,
-      buildAssignInitializer(buildIntVal(kernel_arg_num), arg_number_type),
-      target_data_begin_block);
-  prependStatement(arg_number_decl, target_data_begin_block);
-
-  // call __tgt_target_data_begin to start the data mapping region for GPU
-  SgExprListExp *parameters = NULL;
-  parameters = buildExprListExp(
-      buildVarRefExp(device_id_decl), buildVarRefExp(arg_number_decl),
-      buildVarRefExp(args_base_decl), buildVarRefExp(args_decl),
-      buildVarRefExp(arg_sizes), buildVarRefExp(arg_types));
-  string func_offloading_name = "__tgt_target_data_begin";
-  SgExprStatement *func_offloading_stmt = buildFunctionCallStmt(
-      func_offloading_name, buildVoidType(), parameters, p_scope);
-  setSourcePositionForTransformation(func_offloading_stmt);
-  insertStatementAfter(device_id_decl, func_offloading_stmt);
-
-  // call __tgt_target_data_end to end the data mapping region for GPU
-  func_offloading_name = "__tgt_target_data_end";
-  SgExprListExp *end_parameters = buildExprListExp(
-      buildVarRefExp(device_id_decl), buildVarRefExp(arg_number_decl),
-      buildVarRefExp(args_base_decl), buildVarRefExp(args_decl),
-      buildVarRefExp(arg_sizes), buildVarRefExp(arg_types));
-  func_offloading_stmt = buildFunctionCallStmt(
-      func_offloading_name, buildVoidType(), end_parameters, p_scope);
-  setSourcePositionForTransformation(func_offloading_stmt);
-  appendStatement(func_offloading_stmt, body);
   body->set_parent(NULL);
   target->set_body(NULL);
+  appendStatement(body, block);
 
-  replaceStatement(target, body, true);
+  appendTargetDataCall("__tgt_target_data_end", device_id, arrays, block);
+  appendMapArgumentArrayCleanup(arrays, block);
+  removeStatement(target, false);
   retireConsumedOmpDirective(target);
 }
 
 void transOmpTargetUpdate(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpTargetUpdateStatement *target = isSgOmpTargetUpdateStatement(node);
   ROSE_ASSERT(target != NULL);
-
-  SgScopeStatement *p_scope = target->get_scope();
-  ROSE_ASSERT(p_scope != NULL);
-
-  SgExprListExp *map_variable_list = buildExprListExp();
-  SgExprListExp *map_variable_base_list = buildExprListExp();
-  SgExprListExp *map_variable_size_list = buildExprListExp();
-  SgExprListExp *map_variable_type_list = buildExprListExp();
-  std::vector<ExpandedMapEntry> dynamic_map_entries;
-
   MapperExpressionStorage mapper_expressions;
-  collectOmpTargetUpdateInfo(target, map_variable_list, map_variable_base_list,
-                             map_variable_size_list, map_variable_type_list,
-                             mapper_expressions, &dynamic_map_entries);
+  MapArguments arguments =
+      collectOmpTargetUpdateInfo(target, mapper_expressions);
 
-  if (!dynamic_map_entries.empty()) {
-    SgBasicBlock *translated_block = replaceByBlock(target);
-    SgVariableDeclaration *device_id_decl =
-        buildDeviceIdDeclaration(target, translated_block);
-    appendStatement(device_id_decl, translated_block);
-
-    RuntimeMapArgumentArrayDeclarations dynamic_arrays =
-        buildDynamicRuntimeMapArgumentArrays(
-            translated_block, p_scope, map_variable_list,
-            map_variable_base_list, map_variable_size_list,
-            map_variable_type_list, dynamic_map_entries);
-
-    SgExprStatement *func_offloading_stmt = buildFunctionCallStmt(
-        "__tgt_target_data_update", buildVoidType(),
-        buildExprListExp(buildVarRefExp(device_id_decl),
-                         buildVarRefExp(dynamic_arrays.arg_number_decl),
-                         buildVarRefExp(dynamic_arrays.args_base_decl),
-                         buildVarRefExp(dynamic_arrays.args_decl),
-                         buildVarRefExp(dynamic_arrays.arg_sizes_decl),
-                         buildVarRefExp(dynamic_arrays.arg_types_decl)),
-        p_scope);
-    appendStatement(func_offloading_stmt, translated_block);
-
-    appendDynamicRuntimeMapArgumentArrayCleanup(dynamic_arrays,
-                                                translated_block, p_scope);
-
-    removeStatement(target, false);
-    retireConsumedOmpDirective(target);
-    return;
-  }
-
-  SgBasicBlock *target_data_begin_block = buildBasicBlock();
-  SgVariableDeclaration *device_id_decl =
-      buildDeviceIdDeclaration(target, target_data_begin_block);
-  target_data_begin_block->prepend_statement(device_id_decl);
-
-  SgType *args_base_type = buildArrayType(buildPointerType(buildVoidType()));
-  SgBracedInitializer *offloading_variables_base =
-      buildBracedInitializer(map_variable_base_list, args_base_type);
-  SgVariableDeclaration *args_base_decl = buildVariableDeclaration(
-      "__args_base", args_base_type,
-      buildAssignInitializer(offloading_variables_base, args_base_type),
-      target_data_begin_block);
-  target_data_begin_block->prepend_statement(args_base_decl);
-
-  SgType *args_type = buildArrayType(buildPointerType(buildVoidType()));
-  SgBracedInitializer *offloading_variables =
-      buildBracedInitializer(map_variable_list, args_type);
-  SgVariableDeclaration *args_decl = buildVariableDeclaration(
-      "__args", args_type,
-      buildAssignInitializer(offloading_variables, args_type),
-      target_data_begin_block);
-  target_data_begin_block->prepend_statement(args_decl);
-
-  SgType *arg_sizes_type = buildArrayType(getRuntimeInt64Type(p_scope));
-  SgBracedInitializer *map_variable_sizes =
-      buildBracedInitializer(map_variable_size_list, arg_sizes_type);
-  SgVariableDeclaration *arg_sizes = buildVariableDeclaration(
-      "__arg_sizes", arg_sizes_type,
-      buildAssignInitializer(map_variable_sizes, arg_sizes_type),
-      target_data_begin_block);
-  target_data_begin_block->prepend_statement(arg_sizes);
-
-  SgType *arg_types_type = buildArrayType(getRuntimeInt64Type(p_scope));
-  SgBracedInitializer *map_variable_types =
-      buildBracedInitializer(map_variable_type_list, arg_types_type);
-  SgVariableDeclaration *arg_types = buildVariableDeclaration(
-      "__arg_types", arg_types_type,
-      buildAssignInitializer(map_variable_types, arg_types_type),
-      target_data_begin_block);
-  target_data_begin_block->prepend_statement(arg_types);
-
-  int kernel_arg_num = map_variable_base_list->get_expressions().size();
-  SgType *arg_number_type = buildIntType();
-  SgVariableDeclaration *arg_number_decl = buildVariableDeclaration(
-      "__arg_num", arg_number_type,
-      buildAssignInitializer(buildIntVal(kernel_arg_num), arg_number_type),
-      target_data_begin_block);
-  target_data_begin_block->prepend_statement(arg_number_decl);
-
-  SgExprListExp *parameters = NULL;
-  parameters = buildExprListExp(
-      buildVarRefExp(device_id_decl), buildVarRefExp(arg_number_decl),
-      buildVarRefExp(args_base_decl), buildVarRefExp(args_decl),
-      buildVarRefExp(arg_sizes), buildVarRefExp(arg_types));
-  string func_offloading_name = "__tgt_target_data_update";
-  SgExprStatement *func_offloading_stmt = buildFunctionCallStmt(
-      func_offloading_name, buildVoidType(), parameters, p_scope);
-  setSourcePositionForTransformation(func_offloading_stmt);
-  target_data_begin_block->append_statement(func_offloading_stmt);
-
-  replaceStatement(target, target_data_begin_block, true);
+  SgBasicBlock *block = replaceByBlock(target);
+  SgVariableDeclaration *device_id = buildDeviceIdDeclaration(target, block);
+  appendStatement(device_id, block);
+  const MapArgumentArrays arrays = buildMapArgumentArrays(arguments, block);
+  appendTargetDataCall("__tgt_target_data_update", device_id, arrays, block);
+  appendMapArgumentArrayCleanup(arrays, block);
+  removeStatement(target, false);
   retireConsumedOmpDirective(target);
 }
 
@@ -12881,15 +11723,7 @@ void lower_omp(SgSourceFile *file) {
       if (!isVariant)
         switch (node->variantT()) {
         case V_SgOmpParallelStatement: {
-          // check if this parallel region is under "omp target"
-          SgNode *parent = node->get_parent();
-          ROSE_ASSERT(parent != NULL);
-          if (isSgBasicBlock(parent)) // skip the padding block in between.
-            parent = parent->get_parent();
-          if (isSgOmpTargetStatement(parent))
-            transOmpTargetParallel(node);
-          else
-            transOmpParallel(node);
+          transOmpParallel(node);
           break;
         }
         case V_SgOmpSectionsStatement: {
@@ -12966,16 +11800,13 @@ void lower_omp(SgSourceFile *file) {
           transOmpCritical(node);
           break;
         }
-        case V_SgOmpTargetStatement: {
-          transOmpTarget(node);
-          break;
-        }
-        case V_SgOmpTargetTeamsStatement: {
-          transOmpTargetTeams(node);
-          break;
-        }
-        case V_SgOmpTargetParallelStatement: {
-          transOmpTargetParallel(node);
+        case V_SgOmpTargetStatement:
+        case V_SgOmpTargetTeamsStatement:
+        case V_SgOmpTargetParallelStatement:
+        case V_SgOmpTargetTeamsDistributeStatement:
+        case V_SgOmpTargetParallelForStatement:
+        case V_SgOmpTargetTeamsDistributeParallelForStatement: {
+          transOmpTargetRegion(node);
           break;
         }
         case V_SgOmpTargetDataStatement: {
@@ -12984,18 +11815,6 @@ void lower_omp(SgSourceFile *file) {
         }
         case V_SgOmpTargetUpdateStatement: {
           transOmpTargetUpdate(node);
-          break;
-        }
-        case V_SgOmpTargetTeamsDistributeStatement: {
-          transOmpTargetTeamsDistribute(node);
-          break;
-        }
-        case V_SgOmpTargetParallelForStatement: {
-          transOmpTargetParallelFor(node);
-          break;
-        }
-        case V_SgOmpTargetTeamsDistributeParallelForStatement: {
-          transOmpTargetTeamsDistributeParallelFor(node);
           break;
         }
         case V_SgOmpSimdStatement:

@@ -53,9 +53,6 @@ void insertAcceleratorInit(SgSourceFile *);
 //! Translate omp parallel
 void transOmpParallel(SgNode *node);
 
-//! Translate omp parallel under "omp target"
-void transOmpTargetParallel(SgNode *node);
-
 //! Translate omp sections
 void transOmpSections(SgNode *node);
 
@@ -102,9 +99,6 @@ unsigned long long requireExactPositiveIntegralConstant(
 //! contract violation.
 void requireExactIntegralConstantExpression(SgExpression *expression,
                                             const char *contract);
-
-//! Translate "omp target"
-void transOmpTarget(SgNode *node);
 
 //! Translate "omp target data"
 void transOmpTargetData(SgNode *node);
