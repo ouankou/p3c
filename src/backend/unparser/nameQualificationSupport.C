@@ -12798,7 +12798,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           ROSE_ABORT();
         }
         emittedBaseDeclaration = nonrealDeclaration;
-      } else if (isSgTemplateType(sourceBaseType) == nullptr) {
+      } else if (isSgTemplateType(sourceBaseType) == nullptr &&
+                 isSgDeclType(sourceBaseType) == nullptr) {
         emittedBaseDeclaration = associatedDeclaration(sourceBaseType);
         ASSERT_not_null(emittedBaseDeclaration);
       }
@@ -12865,16 +12866,22 @@ NameQualificationTraversal::evaluateInheritedAttribute(
               inheritedInaccessibleBases->second.end());
         }
 
-        ASSERT_not_null(emittedBaseDeclaration);
         SgDeclarationStatement *useSiteStatement =
             classDefinition->get_declaration();
         ASSERT_not_null(useSiteStatement);
-        int amountOfNameQualificationRequired = nameQualificationDepth(
-            emittedBaseDeclaration, currentScope, useSiteStatement);
+        if (isSgDeclType(sourceBaseType)) {
+          // The names are in the expression, which is traversed below.
+          recordTypeQualification(baseClass, "", 0, false, false,
+                                  useSiteStatement);
+        } else {
+          ASSERT_not_null(emittedBaseDeclaration);
+          int amountOfNameQualificationRequired = nameQualificationDepth(
+              emittedBaseDeclaration, currentScope, useSiteStatement);
 
-        setNameQualification(baseClass, emittedBaseDeclaration,
-                             useSiteStatement,
-                             amountOfNameQualificationRequired);
+          setNameQualification(baseClass, emittedBaseDeclaration,
+                               useSiteStatement,
+                               amountOfNameQualificationRequired);
+        }
       }
 
       SgDeclarationStatement *baseUseSite = classDefinition->get_declaration();
@@ -12884,8 +12891,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       // subtrees (notably the expression inside decltype), so analyze that type
       // under the declaration which emits this base specifier.
       traverseType(sourceBaseType, baseClass, currentScope, baseUseSite);
-      evaluateTemplateInstantiationDeclaration(emittedBaseDeclaration,
-                                               currentScope, baseUseSite);
+      if (emittedBaseDeclaration != nullptr)
+        evaluateTemplateInstantiationDeclaration(emittedBaseDeclaration,
+                                                 currentScope, baseUseSite);
 
       // A base-class edge makes its injected aliases visible from this exact
       // point in this qualification traversal.

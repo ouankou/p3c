@@ -2433,76 +2433,6 @@ void collectWrittenTypedefDependenciesFromTypeLoc(
   }
 }
 
-clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc) {
-
-  for (clang::TypeLoc current = type_loc; !current.isNull();) {
-
-    if (auto spec_loc = current.getAs<clang::TemplateSpecializationTypeLoc>()) {
-      clang::NestedNameSpecifierLoc qualifier_loc = spec_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto dep_name_loc = current.getAs<clang::DependentNameTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc =
-          dep_name_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto typedef_loc = current.getAs<clang::TypedefTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc =
-          typedef_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto using_loc = current.getAs<clang::UsingTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc = using_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto unresolved_using_loc =
-            current.getAs<clang::UnresolvedUsingTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc =
-          unresolved_using_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto tag_loc = current.getAs<clang::TagTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc = tag_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto injected_loc = current.getAs<clang::InjectedClassNameTypeLoc>()) {
-
-      clang::NestedNameSpecifierLoc qualifier_loc =
-          injected_loc.getQualifierLoc();
-
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    current = current.getNextTypeLoc();
-  }
-
-  return clang::NestedNameSpecifierLoc();
-}
-
 clang::SourceLocation typeLocTerminalNameLoc(clang::TypeLoc type_loc) {
 
   for (clang::TypeLoc current = type_loc; !current.isNull();) {
@@ -38137,6 +38067,13 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
                 std::count(existing_owner_parameters->begin(),
                            existing_owner_parameters->end(),
                            existing_parameter) == 1;
+            if (existing_is_exactly_owned &&
+                isSgTemplateFunctionDeclaration(existing_owner) != nullptr) {
+              // An implicit deduction guide shares the parameters of its class
+              // template, which owns them.
+              p_decl_translation_map[clang_param] = sg_param;
+              return;
+            }
             if (existing_is_exactly_owned) {
               // Clang can deliberately reuse one template-parameter
               // declaration across redeclarations, including dependent
@@ -60826,6 +60763,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           // exact Clang declaration after the Sage function has adopted this
           // exact parameter; canonical and sibling redeclarations require their
           // own nodes and source spelling.
+          // The class template owns the parameters that an implicit deduction
+          // guide shares with it.
+          if (function_decl->isImplicit() &&
+              llvm::isa<clang::CXXDeductionGuideDecl>(function_decl)) {
+            const auto published = p_decl_translation_map.find(clang_param);
+            if (published != p_decl_translation_map.end() &&
+                isSgTemplateClassDeclaration(published->second->get_parent()))
+              return;
+          }
           p_decl_translation_map[clang_param] = sg_param;
         };
 
