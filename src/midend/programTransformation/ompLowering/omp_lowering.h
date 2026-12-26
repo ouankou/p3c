@@ -138,9 +138,6 @@ void transOmpUnroll(SgNode *node);
 void createOmpStatementTree(SgSourceFile *file);
 SgStatement *getOmpParent(SgStatement *node);
 void setOmpRelationship(SgStatement *parent, SgStatement *child);
-Rose_STL_Container<SgNode *>
-mergeSgNodeList(Rose_STL_Container<SgNode *> node_list1,
-                Rose_STL_Container<SgNode *> node_list2);
 
 //! A helper function to generate implicit or explicit task for either omp
 //! parallel or omp task

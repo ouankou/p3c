@@ -3505,45 +3505,30 @@ void prependGlobalDeclPreservingLeadingPreproc(SgStatement *decl,
   }
 }
 
-bool hasTargetOffloadConstructs(SgSourceFile *file) {
+// Whether a file has directives of these kinds. Those in context selectors do
+// not count.
+bool hasDirective(SgSourceFile *file, std::initializer_list<VariantT> kinds) {
   ROSE_ASSERT(file != nullptr);
-
-  static const VariantT target_variants[] = {
-      V_SgOmpTargetStatement,
-      V_SgOmpTargetTeamsStatement,
-      V_SgOmpTargetParallelStatement,
-      V_SgOmpTargetDataStatement,
-      V_SgOmpTargetUpdateStatement,
-      V_SgOmpTargetTeamsDistributeStatement,
-      V_SgOmpTargetParallelForStatement,
-      V_SgOmpTargetTeamsDistributeParallelForStatement,
-  };
-
-  for (VariantT variant : target_variants) {
-    for (SgNode *node : NodeQuery::querySubTree(file, variant)) {
-      if (!isOmpContextSelectorMetadataDirective(node)) {
+  for (VariantT kind : kinds)
+    for (SgNode *node : NodeQuery::querySubTree(file, kind))
+      if (!isOmpContextSelectorMetadataDirective(node))
         return true;
-      }
-    }
-  }
   return false;
 }
 
+bool hasTargetOffloadConstructs(SgSourceFile *file) {
+  return hasDirective(file,
+                      {V_SgOmpTargetStatement, V_SgOmpTargetTeamsStatement,
+                       V_SgOmpTargetParallelStatement,
+                       V_SgOmpTargetDataStatement, V_SgOmpTargetUpdateStatement,
+                       V_SgOmpTargetTeamsDistributeStatement,
+                       V_SgOmpTargetParallelForStatement,
+                       V_SgOmpTargetTeamsDistributeParallelForStatement});
+}
+
 bool hasOpenMPRuntimeConstructs(SgSourceFile *file) {
-  ROSE_ASSERT(file != nullptr);
-
-  Rose_STL_Container<SgNode *> omp_nodes =
-      NodeQuery::querySubTree(file, V_SgOmpExecStatement);
-  omp_nodes.erase(std::remove_if(omp_nodes.begin(), omp_nodes.end(),
-                                 [](const SgNode *node) {
-                                   return isOmpContextSelectorMetadataDirective(
-                                       node);
-                                 }),
-                  omp_nodes.end());
-  omp_nodes = mergeSgNodeList(
-      omp_nodes, NodeQuery::querySubTree(file, V_SgOmpThreadprivateStatement));
-
-  return !omp_nodes.empty();
+  return hasDirective(file,
+                      {V_SgOmpExecStatement, V_SgOmpThreadprivateStatement});
 }
 } // namespace
 
@@ -10545,6 +10530,187 @@ static void requireLowerableClauses(SgSourceFile *file) {
   }
 }
 
+// All OpenMP statements of the files that the output contains
+static std::vector<SgNode *>
+collectVisibleDirectives(const std::vector<SgSourceFile *> &files) {
+  std::vector<SgNode *> directives;
+  std::unordered_set<SgNode *> seen;
+  for (SgSourceFile *file : files)
+    for (VariantT kind : {V_SgOmpExecStatement, V_SgOmpThreadprivateStatement,
+                          V_SgOmpAllocateStatement, V_SgOmpRequiresStatement,
+                          V_SgOmpTaskwaitStatement})
+      for (SgNode *node : NodeQuery::querySubTree(file, kind))
+        if (!isOmpContextSelectorMetadataDirective(node) &&
+            isSgLocatedNode(node)->isOutputInCodeGeneration() &&
+            !hasAuxiliaryOwner(node) && seen.insert(node).second)
+          directives.push_back(node);
+  return directives;
+}
+
+// The directives that are in no other directive. The recorded OpenMP parent of
+// a directive must be its nearest structural OpenMP ancestor.
+static Rose_STL_Container<SgNode *>
+findOutermostDirectives(const std::vector<SgNode *> &directives) {
+  const std::unordered_set<SgNode *> visible(directives.begin(),
+                                             directives.end());
+  Rose_STL_Container<SgNode *> outermost;
+  for (SgNode *node : directives) {
+    SgOmpExecStatement *directive = isSgOmpExecStatement(node);
+    if (directive == nullptr) {
+      outermost.push_back(node);
+      continue;
+    }
+    SgNode *ancestor = directive->get_parent();
+    while (ancestor != nullptr && isSgOmpExecStatement(ancestor) == nullptr)
+      ancestor = ancestor->get_parent();
+    SgStatement *recorded_parent = directive->get_omp_parent();
+    if (recorded_parent != ancestor) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[root-parentage]: node=%p "
+              "kind=%s recorded-parent=%p structural-parent=%p\n",
+              static_cast<void *>(directive), directive->sage_class_name(),
+              static_cast<void *>(recorded_parent),
+              static_cast<void *>(ancestor));
+      ROSE_ABORT();
+    }
+    if (recorded_parent == nullptr) {
+      outermost.push_back(directive);
+    } else if (visible.count(recorded_parent) == 0) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[root-parentage]: visible "
+              "node=%p kind=%s is owned by hidden OpenMP parent=%p "
+              "kind=%s\n",
+              static_cast<void *>(directive), directive->sage_class_name(),
+              static_cast<void *>(recorded_parent),
+              recorded_parent->sage_class_name());
+      ROSE_ABORT();
+    }
+  }
+
+  // Every visible OpenMP subtree must expose at least one exact root. Picking
+  // an arbitrary node here used to hide a transformation that retained stale
+  // OpenMP-parent edges and made lowering order depend on traversal order.
+  if (outermost.empty() && !directives.empty()) {
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[root-parentage]: %zu visible "
+            "OpenMP nodes have no exact root; first=%p kind=%s\n",
+            directives.size(), static_cast<void *>(directives.front()),
+            directives.front()->sage_class_name());
+    ROSE_ABORT();
+  }
+  return outermost;
+}
+
+// Lowers simd and unroll directives that are applied to each other, the inner
+// ones first.
+static void lowerLoopTransformations(SgStatement *node) {
+  std::vector<SgStatement *> transformations;
+  SgStatement *frontier = node;
+  while (isSgOmpSimdStatement(frontier) || isSgOmpUnrollStatement(frontier)) {
+    transformations.push_back(frontier);
+    SgStatement *body = isSgOmpBodyStatement(frontier)->get_body();
+    if (body == nullptr) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[loop-transformation-chain]: "
+              "node=%p kind=%s has no exact body\n",
+              static_cast<void *>(frontier), frontier->sage_class_name());
+      ROSE_ABORT();
+    }
+    while (SgBasicBlock *block = isSgBasicBlock(body)) {
+      const SgStatementPtrList &statements = block->get_statements();
+      if (statements.size() != 1 || statements[0] == nullptr ||
+          statements[0]->get_parent() != block) {
+        fprintf(stderr,
+                "REX_OMP_LOWERING_INVARIANT[loop-transformation-"
+                "chain]: block=%p contains %zu statements instead "
+                "of one exact associated loop path\n",
+                static_cast<void *>(block), statements.size());
+        ROSE_ABORT();
+      }
+      body = statements[0];
+    }
+    frontier = body;
+  }
+  for (auto it = transformations.rbegin(); it != transformations.rend(); ++it) {
+    if (isSgOmpUnrollStatement(*it)) {
+      transOmpUnroll(*it);
+      continue;
+    }
+    if (hasClause(*it, V_SgOmpCollapseClause))
+      transOmpCollapse(*it);
+    transOmpSimd(*it);
+  }
+}
+
+static void lowerDirective(SgStatement *node) {
+  if (isSgOmpWhenClause(node->get_parent()) ||
+      isSgOmpDefaultClause(node->get_parent())) {
+    MLOG_ERROR_CXX("ompLowering")
+        << "Unexpected variant node in lowering pipeline; expected prior "
+        << "metadirective transformation";
+    ROSE_ABORT();
+  }
+
+  switch (node->variantT()) {
+  case V_SgOmpParallelStatement:
+    return transOmpParallel(node);
+  case V_SgOmpSectionsStatement:
+    return transOmpSections(node);
+  case V_SgOmpTaskStatement:
+    return transOmpTask(node);
+  case V_SgOmpTaskloopStatement:
+    return transOmpTaskloop(node);
+  case V_SgOmpForStatement:
+    if (hasClause(node, V_SgOmpCollapseClause))
+      transOmpCollapse(node);
+    return isInOmpTargetOffloadingFunc(node) ? transOmpLoopInTargetRegion(node)
+                                             : transOmpLoop(node);
+  case V_SgOmpBarrierStatement:
+    return transOmpBarrier(node);
+  case V_SgOmpFlushStatement:
+    return transOmpFlush(node);
+  case V_SgOmpAllocateStatement:
+    return transOmpAllocate(node);
+  case V_SgOmpRequiresStatement:
+    return transOmpRequires(node);
+  case V_SgOmpThreadprivateStatement:
+    return transOmpThreadprivate(node);
+  case V_SgOmpTaskwaitStatement:
+    return transOmpTaskwait(node);
+  case V_SgOmpTaskgroupStatement:
+    return transOmpTaskgroup(node);
+  case V_SgOmpSingleStatement:
+    return transOmpSingle(node);
+  case V_SgOmpMasterStatement:
+    return transOmpMaster(node);
+  case V_SgOmpAtomicStatement:
+    return transOmpAtomic(node);
+  case V_SgOmpOrderedStatement:
+    return transOmpOrdered(node);
+  case V_SgOmpCriticalStatement:
+    return transOmpCritical(node);
+  case V_SgOmpTargetStatement:
+  case V_SgOmpTargetTeamsStatement:
+  case V_SgOmpTargetParallelStatement:
+  case V_SgOmpTargetTeamsDistributeStatement:
+  case V_SgOmpTargetParallelForStatement:
+  case V_SgOmpTargetTeamsDistributeParallelForStatement:
+    return transOmpTargetRegion(node);
+  case V_SgOmpTargetDataStatement:
+    return transOmpTargetData(node);
+  case V_SgOmpTargetUpdateStatement:
+    return transOmpTargetUpdate(node);
+  case V_SgOmpSimdStatement:
+  case V_SgOmpUnrollStatement:
+    return lowerLoopTransformations(node);
+  default:
+    MLOG_ERROR_CXX("ompLowering")
+        << "Unexpected OpenMP construct in lowering pass: "
+        << node->sage_class_name();
+    ROSE_ABORT();
+  }
+}
+
 //! Translate all OpenMP constructs of a file, the major interface of
 //! omp_lowering. The outer regions come first.
 void lower_omp(SgSourceFile *file) {
@@ -10552,7 +10718,7 @@ void lower_omp(SgSourceFile *file) {
 
   for (VariantT unsupported_declarative :
        {V_SgOmpDeclareSimdStatement, V_SgOmpDeclareVariantStatement}) {
-    Rose_STL_Container<SgNode *> unsupported =
+    const auto unsupported =
         NodeQuery::querySubTree(file, unsupported_declarative);
     if (!unsupported.empty()) {
       SgNode *first = unsupported.front();
@@ -10570,9 +10736,8 @@ void lower_omp(SgSourceFile *file) {
 
   hoistLocalTypes(file);
   insertRTLHeaders(file);
-  if (!enable_accelerator)
-    if (has_target_offload)
-      insertAcceleratorInit(file);
+  if (!enable_accelerator && has_target_offload)
+    insertAcceleratorInit(file);
 
   if (!target_outlined_source_function.empty()) {
     fprintf(stderr,
@@ -10589,332 +10754,24 @@ void lower_omp(SgSourceFile *file) {
   }
   target_outlined_function_list = new std::vector<SgFunctionDeclaration *>();
 
-  Rose_STL_Container<SgNode *> omp_nodes;
+  Rose_STL_Container<SgNode *> outermost;
   do {
-    omp_nodes.clear();
-    // Fix the parent-children relationship between UPIR nodes
-    OmpSupport::createOmpStatementTree(file);
-    if (cpu_outlined_file != NULL) {
-      OmpSupport::createOmpStatementTree(cpu_outlined_file);
+    std::vector<SgSourceFile *> files = {file};
+    if (cpu_outlined_file != nullptr)
+      files.push_back(cpu_outlined_file);
+    for (SgSourceFile *current : files) {
+      OmpSupport::createOmpStatementTree(current);
+      clearOpenMPClauseOriginalExpressionTrees(current);
     }
-    clearOpenMPClauseOriginalExpressionTrees(file);
-    if (cpu_outlined_file != NULL) {
-      clearOpenMPClauseOriginalExpressionTrees(cpu_outlined_file);
-    }
-    Rose_STL_Container<SgNode *>::iterator iter;
-    // Collect all the OpenMP nodes
-    Rose_STL_Container<SgNode *> nodeList =
-        NodeQuery::querySubTree(file, V_SgOmpExecStatement);
-    nodeList = mergeSgNodeList(
-        nodeList, NodeQuery::querySubTree(file, V_SgOmpThreadprivateStatement));
-    nodeList = mergeSgNodeList(
-        nodeList, NodeQuery::querySubTree(file, V_SgOmpAllocateStatement));
-    nodeList = mergeSgNodeList(
-        nodeList, NodeQuery::querySubTree(file, V_SgOmpRequiresStatement));
-    nodeList = mergeSgNodeList(
-        nodeList, NodeQuery::querySubTree(file, V_SgOmpTaskwaitStatement));
-    if (cpu_outlined_file != NULL) {
-      nodeList = mergeSgNodeList(
-          nodeList,
-          NodeQuery::querySubTree(cpu_outlined_file, V_SgOmpExecStatement));
-      nodeList = mergeSgNodeList(
-          nodeList, NodeQuery::querySubTree(cpu_outlined_file,
-                                            V_SgOmpThreadprivateStatement));
-      nodeList = mergeSgNodeList(
-          nodeList,
-          NodeQuery::querySubTree(cpu_outlined_file, V_SgOmpAllocateStatement));
-      nodeList = mergeSgNodeList(
-          nodeList,
-          NodeQuery::querySubTree(cpu_outlined_file, V_SgOmpRequiresStatement));
-      nodeList = mergeSgNodeList(
-          nodeList,
-          NodeQuery::querySubTree(cpu_outlined_file, V_SgOmpTaskwaitStatement));
-    }
-    Rose_STL_Container<SgNode *> visibleNodeList;
-    std::unordered_set<SgNode *> seenVisibleNodes;
-    for (iter = nodeList.begin(); iter != nodeList.end(); iter++) {
-      if (isOmpContextSelectorMetadataDirective(*iter)) {
-        continue;
-      }
-      SgLocatedNode *located = isSgLocatedNode(*iter);
-      if (located != NULL && !located->isOutputInCodeGeneration()) {
-        continue;
-      }
-      if (hasAuxiliaryOwner(*iter)) {
-        continue;
-      }
-      if (!seenVisibleNodes.insert(*iter).second) {
-        continue;
-      }
-      visibleNodeList.push_back(*iter);
-    }
-
-    std::unordered_set<SgOmpExecStatement *> visible_exec_nodes;
-    for (SgNode *visible : visibleNodeList) {
-      if (SgOmpExecStatement *exec = isSgOmpExecStatement(visible)) {
-        preserve_kmpc_source_context(exec);
-        visible_exec_nodes.insert(exec);
-      }
-    }
-
-    // Collect all OpenMP nodes whose recorded OpenMP parent exactly matches
-    // their nearest structural OpenMP ancestor.
-    for (iter = visibleNodeList.begin(); iter != visibleNodeList.end();
-         iter++) {
-      SgOmpExecStatement *omp_node = isSgOmpExecStatement(*iter);
-      if (omp_node != NULL) {
-        SgNode *ancestor = omp_node->get_parent();
-        while (ancestor != nullptr && isSgOmpExecStatement(ancestor) == nullptr)
-          ancestor = ancestor->get_parent();
-        SgOmpExecStatement *structural_parent = isSgOmpExecStatement(ancestor);
-        SgStatement *recorded_parent = omp_node->get_omp_parent();
-        SgOmpExecStatement *omp_parent = isSgOmpExecStatement(recorded_parent);
-        if ((recorded_parent != nullptr && omp_parent == nullptr) ||
-            omp_parent != structural_parent) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[root-parentage]: node=%p "
-                  "kind=%s recorded-parent=%p structural-parent=%p\n",
-                  static_cast<void *>(omp_node), omp_node->sage_class_name(),
-                  static_cast<void *>(recorded_parent),
-                  static_cast<void *>(structural_parent));
-          ROSE_ABORT();
-        }
-        if (omp_parent != nullptr &&
-            visible_exec_nodes.find(omp_parent) == visible_exec_nodes.end()) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[root-parentage]: visible "
-                  "node=%p kind=%s is owned by hidden OpenMP parent=%p "
-                  "kind=%s\n",
-                  static_cast<void *>(omp_node), omp_node->sage_class_name(),
-                  static_cast<void *>(omp_parent),
-                  omp_parent->sage_class_name());
-          ROSE_ABORT();
-        }
-        if (omp_parent == NULL) {
-          omp_nodes.push_back(omp_node);
-        }
-      } else if (isSgOmpRequiresStatement(*iter) != NULL) {
-        omp_nodes.push_back(*iter);
-      } else if (isSgOmpAllocateStatement(*iter) != NULL) {
-        omp_nodes.push_back(*iter);
-      } else if (isSgOmpThreadprivateStatement(*iter) != NULL) {
-        omp_nodes.push_back(*iter);
-      } else if (isSgOmpTaskwaitStatement(*iter) != NULL) {
-        omp_nodes.push_back(*iter);
-      }
-    }
-
-    // Every visible OpenMP subtree must expose at least one exact root. Picking
-    // an arbitrary node here used to hide a transformation that retained stale
-    // OpenMP-parent edges and made lowering order depend on traversal order.
-    if (omp_nodes.empty() && !visibleNodeList.empty()) {
-      SgStatement *first_visible = isSgStatement(visibleNodeList.front());
-      fprintf(
-          stderr,
-          "REX_OMP_LOWERING_INVARIANT[root-parentage]: %zu visible "
-          "OpenMP nodes have no exact root; first=%p kind=%s\n",
-          visibleNodeList.size(), static_cast<void *>(visibleNodeList.front()),
-          first_visible != NULL ? first_visible->sage_class_name()
-                                : visibleNodeList.front()->sage_class_name());
-      ROSE_ABORT();
-    }
-
-    sortOpenMpRootsForLowering(omp_nodes, file, cpu_outlined_file);
-
-    for (iter = omp_nodes.begin(); iter != omp_nodes.end(); iter++) {
-      SgStatement *node = isSgStatement(*iter);
-      ROSE_ASSERT(node != NULL);
-
-      // check if it is a variant
-      bool isVariant = isSgOmpWhenClause(node->get_parent()) ||
-                       isSgOmpDefaultClause(node->get_parent());
-      if (isVariant) {
-        MLOG_ERROR_CXX("ompLowering")
-            << "Unexpected variant node in lowering pipeline; expected prior "
-            << "metadirective transformation";
-        ROSE_ABORT();
-      }
-
-      if (!isVariant)
-        switch (node->variantT()) {
-        case V_SgOmpParallelStatement: {
-          transOmpParallel(node);
-          break;
-        }
-        case V_SgOmpSectionsStatement: {
-          transOmpSections(node);
-          break;
-        }
-
-        case V_SgOmpTaskStatement: {
-          transOmpTask(node);
-          break;
-        }
-        case V_SgOmpTaskloopStatement: {
-          transOmpTaskloop(node);
-          break;
-        }
-        case V_SgOmpForStatement: {
-          /*Winnie, handle Collapse clause.*/
-          if (hasClause(node, V_SgOmpCollapseClause))
-            transOmpCollapse(node);
-
-          if (isInOmpTargetOffloadingFunc(node))
-            transOmpLoopInTargetRegion(node);
-          else
-            transOmpLoop(node);
-
-          break;
-        }
-        case V_SgOmpBarrierStatement: {
-          transOmpBarrier(node);
-          break;
-        }
-        case V_SgOmpFlushStatement: {
-          transOmpFlush(node);
-          break;
-        }
-        case V_SgOmpAllocateStatement: {
-          transOmpAllocate(node);
-          break;
-        }
-        case V_SgOmpRequiresStatement: {
-          transOmpRequires(node);
-          break;
-        }
-
-        case V_SgOmpThreadprivateStatement: {
-          transOmpThreadprivate(node);
-          break;
-        }
-        case V_SgOmpTaskwaitStatement: {
-          transOmpTaskwait(node);
-          break;
-        }
-        case V_SgOmpTaskgroupStatement: {
-          transOmpTaskgroup(node);
-          break;
-        }
-        case V_SgOmpSingleStatement: {
-          transOmpSingle(node);
-          break;
-        }
-        case V_SgOmpMasterStatement: {
-          transOmpMaster(node);
-          break;
-        }
-        case V_SgOmpAtomicStatement: {
-          transOmpAtomic(node);
-          break;
-        }
-        case V_SgOmpOrderedStatement: {
-          transOmpOrdered(node);
-          break;
-        }
-        case V_SgOmpCriticalStatement: {
-          transOmpCritical(node);
-          break;
-        }
-        case V_SgOmpTargetStatement:
-        case V_SgOmpTargetTeamsStatement:
-        case V_SgOmpTargetParallelStatement:
-        case V_SgOmpTargetTeamsDistributeStatement:
-        case V_SgOmpTargetParallelForStatement:
-        case V_SgOmpTargetTeamsDistributeParallelForStatement: {
-          transOmpTargetRegion(node);
-          break;
-        }
-        case V_SgOmpTargetDataStatement: {
-          transOmpTargetData(node);
-          break;
-        }
-        case V_SgOmpTargetUpdateStatement: {
-          transOmpTargetUpdate(node);
-          break;
-        }
-        case V_SgOmpSimdStatement:
-        case V_SgOmpUnrollStatement: {
-          std::vector<SgStatement *> loop_trans_nodes;
-          SgStatement *frontier = node;
-          while (frontier != NULL) {
-            bool is_omp_loop_transformation = false;
-            switch (frontier->variantT()) {
-            case V_SgOmpSimdStatement:
-            case V_SgOmpUnrollStatement:
-              loop_trans_nodes.push_back(frontier);
-              is_omp_loop_transformation = true;
-              break;
-            default:;
-            }
-            if (is_omp_loop_transformation == false)
-              break;
-
-            SgOmpBodyStatement *transformation = isSgOmpBodyStatement(frontier);
-            if (transformation == nullptr ||
-                transformation->get_body() == nullptr) {
-              fprintf(stderr,
-                      "REX_OMP_LOWERING_INVARIANT[loop-transformation-chain]: "
-                      "node=%p kind=%s has no exact body\n",
-                      static_cast<void *>(frontier),
-                      frontier->sage_class_name());
-              ROSE_ABORT();
-            }
-            frontier = transformation->get_body();
-            // skip basic blocks if any
-            SgBasicBlock *body = isSgBasicBlock(frontier);
-            while (body != NULL) {
-              const SgStatementPtrList &bb_statements = body->get_statements();
-              if (bb_statements.size() == 1) {
-                if (bb_statements[0] == nullptr ||
-                    bb_statements[0]->get_parent() != body) {
-                  fprintf(stderr,
-                          "REX_OMP_LOWERING_INVARIANT[loop-transformation-"
-                          "chain]: block=%p has no exact only child\n",
-                          static_cast<void *>(body));
-                  ROSE_ABORT();
-                }
-                frontier = bb_statements[0];
-                body = isSgBasicBlock(frontier);
-              } else {
-                fprintf(stderr,
-                        "REX_OMP_LOWERING_INVARIANT[loop-transformation-"
-                        "chain]: block=%p contains %zu statements instead "
-                        "of one exact associated loop path\n",
-                        static_cast<void *>(body), bb_statements.size());
-                ROSE_ABORT();
-              }
-            }
-          }
-          for (auto i = loop_trans_nodes.rbegin(); i != loop_trans_nodes.rend();
-               ++i) {
-            switch ((*i)->variantT()) {
-            case V_SgOmpSimdStatement:
-              if (hasClause(*i, V_SgOmpCollapseClause))
-                transOmpCollapse(*i);
-              transOmpSimd(*i);
-              break;
-            case V_SgOmpUnrollStatement:
-              transOmpUnroll(*i);
-              break;
-            default:
-              fprintf(stderr,
-                      "REX_OMP_LOWERING_INVARIANT[loop-transformation-chain]: "
-                      "unsupported collected node=%p kind=%s\n",
-                      static_cast<void *>(*i), (*i)->sage_class_name());
-              ROSE_ABORT();
-            }
-          }
-          break;
-        }
-        default: {
-          MLOG_ERROR_CXX("ompLowering")
-              << "Unexpected OpenMP construct in lowering pass: "
-              << node->sage_class_name();
-          ROSE_ABORT();
-        }
-        } // switch
-    }
-  } while (omp_nodes.size() != 0);
+    const std::vector<SgNode *> directives = collectVisibleDirectives(files);
+    for (SgNode *node : directives)
+      if (SgOmpExecStatement *directive = isSgOmpExecStatement(node))
+        preserve_kmpc_source_context(directive);
+    outermost = findOutermostDirectives(directives);
+    sortOpenMpRootsForLowering(outermost, file, cpu_outlined_file);
+    for (SgNode *node : outermost)
+      lowerDirective(isSgStatement(node));
+  } while (!outermost.empty());
 
   // post processing
   post_processing(file);
