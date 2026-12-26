@@ -909,6 +909,36 @@ function(compile_exact_negative_test input_file label expected_diagnostic)
                "ROSE_TEST_OUTPUT_DIR=${_test_output_dir}")
 endfunction()
 
+# The source gives the same program with every combination of writing the
+# headers and keeping the tokens: by itself, as a header, as a system header,
+# and with only its declarations in a system header.
+function(rex_add_header_roundtrip_test source standard label)
+  add_test(
+    NAME ${label}_${source}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${source}; mkdir ${source}; cd ${source}; \
+       cp ${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp source.cpp; \
+       cp source.cpp included.h; echo '#include \"included.h\"' > header.cpp; \
+       echo '#include <included.h>' > system.cpp; \
+       sed '/^int main/,\$d' source.cpp > library.h; \
+       echo '#include <library.h>' > user.cpp; \
+       sed -n '/^int main/,\$p' source.cpp >> user.cpp; \
+       for input in source header system user; do \
+         for headers in '' -rose:unparseHeaderFiles; do \
+           for tokens in '' -rose:unparse_tokens; do \
+             $<TARGET_FILE:testTranslator> -std=${standard} -w \
+               -rose:verbose 0 -isystem . \$headers \$tokens \$input.cpp \
+               -o program; \
+             ./program; rm program; \
+           done; \
+         done; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(${label}_${source}_roundtrip PROPERTIES
+    LABELS "${label};rex;CFE")
+endfunction()
+
 # Translators emit files named after each input. Accumulate all output locks
 # for multi-input tests without replacing locks already declared by a caller.
 function(rex_lock_test_for_input test_name)
