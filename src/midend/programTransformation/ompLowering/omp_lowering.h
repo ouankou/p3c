@@ -19,6 +19,9 @@ void commandLineProcessing(std::vector<std::string> &argvList);
 //! The top level interface to translate OpenMP directives
 void lower_omp(SgSourceFile *);
 
+//! Gives the loops of the directives the tests of canonical loops.
+void normalizeAssociatedLoops(SgSourceFile *);
+
 void analyze_omp(SgSourceFile *);
 
 //! Return true when an OpenMP statement is a syntax-only construct selector

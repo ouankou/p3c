@@ -1077,6 +1077,8 @@ void analyze_omp(SgSourceFile *file) {
     analyzeOmpMetadirective(node);
   }
 
+  normalizeAssociatedLoops(file);
+
   patchUpPrivateVariables(file);
 
   patchUpImplicitSharedVariables(file);

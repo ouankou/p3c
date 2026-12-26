@@ -1587,6 +1587,11 @@ ROSE_DLL_API bool normalizeCaseAndDefaultBlocks(SgSwitchStatement *switchStmt);
 ROSE_DLL_API void forLoopNormalization(SgForStatement *loop,
                                        bool foldConstant = true);
 
+//! Rewrite `bound > index` as `index < bound`, and `index != bound` as
+//! `index < bound` or `index > bound` in a loop that counts by one. The index
+//! has to reach the bound, which a directive on the loop guarantees.
+ROSE_DLL_API void normalizeAssociatedForLoopTest(SgForStatement *loop);
+
 //! Validate a for loop's typed comparison without changing its inclusivity.
 ROSE_DLL_API void normalizeForLoopTest(SgForStatement *loop);
 ROSE_DLL_API void normalizeForLoopIncrement(SgForStatement *loop);

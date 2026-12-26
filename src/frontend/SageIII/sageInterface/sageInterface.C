@@ -16257,8 +16257,15 @@ bool SageInterface::isCanonicalForLoop(
     return false;
 
   // Check loop index's type
-  if (!isStrictIntegerType(ivarname->get_type()))
-    return false;
+  switch (ivarname->get_type()->stripTypedefsAndModifiers()->variantT()) {
+  case V_SgTypeChar:
+  case V_SgTypeSignedChar:
+  case V_SgTypeUnsignedChar:
+    break;
+  default:
+    if (!isStrictIntegerType(ivarname->get_type()))
+      return false;
+  }
 
   // 2. Check test expression i [<=, >=, <, > ,!=] bound
   SgExpression *semantic_test =
@@ -16430,6 +16437,53 @@ static SgExpression *buildLoopComparison(SgExpression *index,
   return inclusive ? static_cast<SgExpression *>(
                          buildGreaterOrEqualOp(index, bound, type))
                    : buildGreaterThanOp(index, bound, type);
+}
+
+void SageInterface::normalizeAssociatedForLoopTest(SgForStatement *loop) {
+  ROSE_ASSERT(loop != nullptr);
+  SgBinaryOp *test = isSgBinaryOp(
+      exactLoopHeaderSemanticExpression(loop->get_test_expr(), "test"));
+  const bool less = isSgLessThanOp(test) || isSgLessOrEqualOp(test);
+  const bool greater = isSgGreaterThanOp(test) || isSgGreaterOrEqualOp(test);
+  const bool inclusive = isSgLessOrEqualOp(test) || isSgGreaterOrEqualOp(test);
+  if (!less && !greater && isSgNotEqualOp(test) == nullptr)
+    return;
+
+  // The increment tells which operand is the index.
+  SgExpression *step =
+      exactLoopHeaderSemanticExpression(loop->get_increment(), "increment");
+  for (SgExpression *index :
+       {test->get_lhs_operand(), test->get_rhs_operand()}) {
+    auto *reference = isSgVarRefExp(withoutImplicitCasts(index));
+    CanonicalLoopIncrement increment;
+    if (reference == nullptr || !inspectCanonicalLoopIncrement(
+                                    step, reference->get_symbol(), increment))
+      continue;
+
+    const bool index_is_left = index == test->get_lhs_operand();
+    bool increasing = index_is_left ? less : greater;
+    if (!less && !greater) {
+      increasing = increment.increasing;
+      if (increment.magnitude != nullptr) {
+        const std::optional<ExactIntegerValue> stride =
+            exactIntegerExpression(increment.magnitude);
+        if (!stride || stride->magnitude != 1)
+          return;
+        if (stride->negative)
+          increasing = !increasing;
+      }
+    } else if (index_is_left) {
+      return;
+    }
+    SgExpression *bound =
+        index_is_left ? test->get_rhs_operand() : test->get_lhs_operand();
+    replaceExactLoopHeaderSemanticExpression(
+        test,
+        buildLoopComparison(copyExpression(index), copyExpression(bound),
+                            increasing, inclusive, test->get_type()),
+        "test");
+    return;
+  }
 }
 
 void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,

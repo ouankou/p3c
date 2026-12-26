@@ -29,7 +29,7 @@ static void strides(const struct Grid *grid, int step) {
     reduction(+ : count, sum)
   for (int i = grid->width; i > 0; i -= step)
     for (unsigned j = 1; j <= grid->height; j += step)
-      for (size_t k = 5; k > 2; k--) {
+      for (size_t k = 5; k != 2; k--) {
         count++;
         sum += i * 100 + j * 10 + k;
       }
