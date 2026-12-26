@@ -16780,6 +16780,115 @@ SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
              : buildConditionalExp(entry_test, count, buildIntVal(0), type);
 }
 
+// The value of the index after `iterations` iterations, which are counted in
+// the signed type `type`.
+static SgExpression *
+buildLoopIndexAfter(const SageInterface::CanonicalLoopHeader &header,
+                    SgExpression *iterations, SgType *type) {
+  const ConvertedLoopBound first = convertedLowerBound(header);
+  if (!countsByOne(header)) {
+    SgExpression *stride =
+        SageInterface::copyExpression(withoutImplicitCasts(header.stride));
+    // An unsigned stride would make the product unsigned.
+    if (isSgIntVal(stride) == nullptr)
+      stride = buildCastExp(stride, type);
+    iterations = buildMultiplyOp(iterations, stride, type);
+  }
+  if (!header.increasing)
+    return buildSubtractOp(first.build(), iterations, type);
+  return isLoopConstant(first.value(), 0)
+             ? iterations
+             : buildAddOp(first.build(), iterations, type);
+}
+
+void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
+                                 SgStatement *owner) {
+  SgBasicBlock *scope =
+      owner != nullptr ? isSgBasicBlock(owner->get_parent()) : nullptr;
+  ROSE_ASSERT(scope != nullptr && isAncestor(owner, &plan.outerLoop()));
+  SgType *type = buildLongLongType();
+  SgGlobal *global_scope = getGlobalScope(owner);
+
+  struct Level {
+    SgForStatement *loop;
+    CanonicalLoopHeader header;
+    SgVariableSymbol *block;
+    SgExpression *block_size;
+    SgExpression *count;
+  };
+  SgType *logical_type = exactLogicalOperatorResultType();
+  std::vector<Level> levels(plan.loops().size());
+  for (size_t i = 0; i < levels.size(); ++i) {
+    Level &level = levels[i];
+    level.loop = &plan.loops()[i].loop();
+    const bool canonical = isCanonicalForLoop(level.loop, level.header);
+    ROSE_ASSERT(canonical);
+    const std::string name = "__" + level.header.index->get_name().getString();
+    level.count = buildCanonicalLoopTripCount(level.header, type);
+    if (isSgIntVal(level.count) == nullptr) {
+      SgVariableDeclaration *count = buildVariableDeclaration(
+          name + "_count" + generateUniqueVariableName(global_scope, ""), type,
+          buildAssignInitializer(level.count, type), scope);
+      insertStatementBefore(owner, count);
+      level.count = buildVarRefExp(count);
+    }
+    level.block_size =
+        buildLongLongIntVal(static_cast<long long>(plan.tileSizes()[i]));
+  }
+
+  // The loops over the blocks, from the inside out
+  SgStatement *nest = levels.front().loop;
+  for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
+    SgStatement *place = buildNullStatement();
+    replaceStatement(nest, place, true);
+    SgForStatement *blocks = buildForStatement(
+        nullptr, buildNullStatement(),
+        buildNullExpression(
+            SgNullExpression::e_null_expression_syntactic_absence),
+        nest);
+    replaceStatement(place, blocks, true);
+    SgVariableDeclaration *index = buildVariableDeclaration(
+        "__" + level->header.index->get_name().getString() + "_block" +
+            generateUniqueVariableName(global_scope, ""),
+        type, buildAssignInitializer(buildIntVal(0), type), blocks);
+    replaceStatement(blocks->get_init_stmt().front(), index);
+    level->block = getFirstVarSym(index);
+    replaceStatement(blocks->get_test(),
+                     buildExprStatement(buildLessThanOp(
+                         buildVarRefExp(level->block),
+                         copyExpression(level->count), logical_type)));
+    replaceExpression(blocks->get_increment(),
+                      buildPlusAssignOp(buildVarRefExp(level->block),
+                                        copyExpression(level->block_size),
+                                        type));
+    nest = blocks;
+  }
+
+  // The conversions in the old bounds need the loops to be in the program.
+  for (const Level &level : levels) {
+    auto build_block_end = [&]() {
+      return buildAddOp(buildVarRefExp(level.block),
+                        copyExpression(level.block_size), type);
+    };
+    SgExpression *end = buildConditionalExp(
+        buildLessThanOp(build_block_end(), copyExpression(level.count),
+                        logical_type),
+        build_block_end(), level.count, type);
+    SgExpression *lower =
+        buildLoopIndexAfter(level.header, buildVarRefExp(level.block), type);
+    SgExpression *test = buildLoopComparison(
+        buildVarRefExp(isSgVariableSymbol(
+            level.header.index->get_symbol_from_symbol_table())),
+        buildLoopIndexAfter(level.header, end, type), level.header.increasing,
+        false, logical_type);
+    SageInterface::deleteAST(level.block_size);
+    setLoopLowerBound(level.loop, lower);
+    replaceExactLoopHeaderSemanticExpression(
+        exactLoopHeaderSemanticExpression(level.loop->get_test_expr(), "test"),
+        test, "test");
+  }
+}
+
 //! Set the signed stride of a canonical loop, retiring the previous increment.
 void SageInterface::setLoopStride(SgNode *loop, SgExpression *stride) {
   ROSE_ASSERT(loop != nullptr && stride != nullptr);

@@ -22,6 +22,10 @@ void lower_omp(SgSourceFile *);
 //! Gives the loops of the directives the tests of canonical loops.
 void normalizeAssociatedLoops(SgSourceFile *);
 
+//! Rewrites the loops of the tile directives, and those of the unroll
+//! directives that are inside a directive which needs their loop.
+void transformAssociatedLoops(SgSourceFile *);
+
 void analyze_omp(SgSourceFile *);
 
 //! Return true when an OpenMP statement is a syntax-only construct selector
@@ -131,9 +135,6 @@ void transOmpSimd(SgNode *node);
 
 //! Translate omp unroll
 void transOmpUnroll(SgNode *node);
-
-//! Translate omp tile
-void transOmpTile(SgNode *node);
 
 //! Analysis helpers
 void createOmpStatementTree(SgSourceFile *file);
