@@ -67,6 +67,7 @@ set(CXX_TESTCODES
   rex_frontend_generic_lambda_types.cpp
   rex_frontend_header_member_tags.cpp
   rex_frontend_decltype_specifiers.cpp
+  rex_frontend_early_declarations.cpp
   rex_frontend_early_local_types.cpp
   rex_frontend_partial_specialization_members.cpp
   rex_frontend_deduced_local_types.cpp
@@ -9436,6 +9437,7 @@ foreach(_source
   rex_frontend_deduced_types
   rex_frontend_dependent_alias_parameters
   rex_frontend_dependent_type_spelling
+  rex_frontend_early_declarations
   rex_frontend_early_local_types
   rex_frontend_explicit_member_instantiations
   rex_frontend_extern_template_functions

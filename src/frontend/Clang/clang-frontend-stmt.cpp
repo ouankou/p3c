@@ -11024,7 +11024,7 @@ bool ClangToSageTranslator::VisitCXXConstructExpr(
     const bool class_unknown =
         constructorInitializerAssociatedClassUnknown(constructed_type);
     SgMemberFunctionDeclaration *sg_ctor_decl =
-        isSgMemberFunctionDeclaration(Traverse(ctor_decl));
+        isSgMemberFunctionDeclaration(TraverseOnDemand(ctor_decl));
     if (sg_ctor_decl == nullptr) {
       failExactExpressionTranslation("constructor-declaration",
                                      cxx_construct_expr);
@@ -11208,11 +11208,8 @@ bool ClangToSageTranslator::VisitCXXDeleteExpr(
   }
 
   SgFunctionDeclaration *delete_operator = nullptr;
-  if (clang::FunctionDecl *selected = cxx_delete_expr->getOperatorDelete()) {
-    delete_operator = isSgFunctionDeclaration(Traverse(selected));
-    if (delete_operator == nullptr)
-      failExactExpressionTranslation("delete-operator", cxx_delete_expr);
-  }
+  if (clang::FunctionDecl *selected = cxx_delete_expr->getOperatorDelete())
+    delete_operator = requireSelectedFunctionDeclaration(selected);
   *node = SageBuilder::buildDeleteExp_nfi(arg, cxx_delete_expr->isArrayForm(),
                                           cxx_delete_expr->isGlobalDelete(),
                                           delete_operator);
@@ -11853,7 +11850,7 @@ bool ClangToSageTranslator::VisitCXXNewExpr(clang::CXXNewExpr *cxx_new_expr,
   clang::FunctionDecl *allocation_function = cxx_new_expr->getOperatorNew();
   SgFunctionDeclaration *allocation_declaration =
       allocation_function != nullptr
-          ? isSgFunctionDeclaration(Traverse(allocation_function))
+          ? requireSelectedFunctionDeclaration(allocation_function)
           : nullptr;
   ROSE_ASSERT(allocation_function != nullptr
                   ? allocation_declaration != nullptr
