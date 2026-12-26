@@ -16857,8 +16857,10 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
       insertStatementBefore(owner, count);
       level.count = buildVarRefExp(count);
     }
+    // Such a large block already holds all iterations.
     level.block_size =
-        buildLongLongIntVal(static_cast<long long>(plan.tileSizes()[i]));
+        buildLongLongIntVal(static_cast<long long>(std::min<unsigned long long>(
+            plan.tileSizes()[i], std::numeric_limits<long long>::max())));
   }
 
   // The loops over the blocks, from the inside out
