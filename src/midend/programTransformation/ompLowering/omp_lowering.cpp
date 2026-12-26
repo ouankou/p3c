@@ -12270,17 +12270,27 @@ void transformAssociatedLoops(SgSourceFile *file) {
     // Nothing can be between a directive and its loops, or between the parts of
     // a combined directive.
     SgStatement *owner = directive;
+    bool has_private_indices = false;
     while (auto *user = isSgOmpBodyStatement(owner->get_parent())) {
       if (!hasAssociatedLoops(user) && !user->get_source_form_is_combined())
         break;
+      if (isSgOmpTileStatement(user) == nullptr &&
+          isSgOmpUnrollStatement(user) == nullptr)
+        has_private_indices = true;
       owner = user;
     }
     if (isSgBasicBlock(owner->get_parent()) == nullptr)
       replaceByBlock(owner);
-    SageInterface::tileLoopNest(
-        SageInterface::requireCheckedLoopTilingPlan(
-            loop, sizes, "omp-tile", SageInterface::LoopInvariance::guaranteed),
-        owner);
+    const auto plan = SageInterface::requireCheckedLoopTilingPlan(
+        loop, sizes, "omp-tile", SageInterface::LoopInvariance::guaranteed);
+    // Loops without iterations set their indices, too.
+    if (!has_private_indices) {
+      for (const auto &nested : plan.loops())
+        if (auto *start =
+                isSgExprStatement(nested.loop().get_init_stmt().front()))
+          insertStatementBefore(owner, copyStatement(start));
+    }
+    SageInterface::tileLoopNest(plan, owner);
     replaceOmpDirectiveWithBody(directive, "transformed-loop-owner");
   }
 }

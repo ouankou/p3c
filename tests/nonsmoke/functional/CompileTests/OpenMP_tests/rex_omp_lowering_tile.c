@@ -43,6 +43,13 @@ static void order(int n, int m, int step) {
   for (int i = 0; i < n; i++)
     printf(" %d", i);
   printf("\n");
+  // Loops without iterations set their indices.
+  int i = -1, j = -1;
+#pragma omp tile sizes(2, 2)
+  for (i = n; i < n; i++)
+    for (j = m; j < m; j++)
+      printf(" %d,%d", i, j);
+  printf(" ends %d,%d\n", i, j);
   // The inner loop is not one of the nest.
 #pragma omp tile sizes(2)
   for (int i = 0; i < 3; i++)
