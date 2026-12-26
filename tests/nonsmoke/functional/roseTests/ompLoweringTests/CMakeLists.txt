@@ -839,7 +839,7 @@ endif()
 if(ENABLE-C)
   set(_omp_integral_constant_death_cases
     "plain_char|rex_omp_unroll_plain_char_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[unroll-factor\\]: expression=0x[[:xdigit:]]+ kind=SgVarRefExp is not one exact positive target-ABI integral constant in \\[1,18446744073709551615\\]$"
-    "negative_shift|rex_omp_unroll_negative_shift_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[integral-constant-shift\\]: negative signed right shift has no persisted target policy$")
+    "negative_shift|rex_omp_unroll_negative_shift_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[unroll-factor\\]: expression=0x[[:xdigit:]]+ kind=SgRshiftOp is not one exact positive target-ABI integral constant in \\[1,18446744073709551615\\]$")
   foreach(_case IN LISTS _omp_integral_constant_death_cases)
     string(REPLACE "|" ";" _fields "${_case}")
     list(GET _fields 0 _name)

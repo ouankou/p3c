@@ -113,6 +113,10 @@ int main(int argc, char **argv) {
       ++packed_size_constants;
     }
     ROSE_ASSERT(packed_size_constants == 1);
+    ROSE_ASSERT(OmpSupport::requireExactPositiveIntegralConstant(
+                    SageBuilder::buildCastExp(SageBuilder::buildBoolValExp(true),
+                                              SageBuilder::buildIntType()),
+                    16, "converted-bool-contract") == 1);
     ROSE_ASSERT(exactLoop(direct) != nullptr);
     return 0;
   }

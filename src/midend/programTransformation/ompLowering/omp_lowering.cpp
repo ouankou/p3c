@@ -4375,31 +4375,6 @@ omp_construct_enum getDataSharingAttribute(SgVarRefExp *varRef) {
   return getDataSharingAttribute(s, varRef);
 }
 
-static int requirePositiveLoopCount(SgExpression *expr,
-                                    const char *clause_name) {
-  if (expr == NULL) {
-    cerr << "REX_AST_INVARIANT[omp-loop-count]: " << clause_name
-         << " clause has no loop-count expression" << endl;
-    ROSE_ABORT();
-  }
-
-  const const_int_expr_t evaluated =
-      SageInterface::evaluateConstIntegerExpression(expr);
-  if (!evaluated.hasValue_) {
-    cerr << "REX_AST_INVARIANT[omp-loop-count]: " << clause_name
-         << " clause requires a constant integer expression, found "
-         << expr->class_name() << endl;
-    ROSE_ABORT();
-  }
-  if (evaluated.value_ == 0 ||
-      evaluated.value_ > static_cast<size_t>(std::numeric_limits<int>::max())) {
-    cerr << "REX_AST_INVARIANT[omp-loop-count]: " << clause_name
-         << " clause loop count must be in [1, INT_MAX]" << endl;
-    ROSE_ABORT();
-  }
-  return static_cast<int>(evaluated.value_);
-}
-
 // TODO: expose to header
 // From collapse(Integer), find all affected for loops of a 'omp for' or 'omp
 // simd' directive In this case, normalizing combined constructs like 'parallel
@@ -4413,14 +4388,16 @@ getAffectedForLoops(SgOmpClauseBodyStatement *forOrSimd) {
   SgExpression *exp_ordered =
       getClauseExpression(forOrSimd, V_SgOmpOrderedClause);
   if (exp != NULL) {
-    loop_count = requirePositiveLoopCount(exp, "collapse");
+    loop_count =
+        requireExactPositiveIntegralConstant(exp, INT_MAX, "collapse-factor");
   } else if (exp_ordered != NULL) {
     // An ordered clause without a parameter has an explicit null-expression
     // placeholder. Any other non-value expression is malformed.
     if (isSgNullExpression(exp_ordered) != NULL)
       loop_count = 1;
     else
-      loop_count = requirePositiveLoopCount(exp_ordered, "ordered");
+      loop_count = requireExactPositiveIntegralConstant(exp_ordered, INT_MAX,
+                                                        "ordered-factor");
   }
   // TODO: what if both ordered() and collapse() appear??
 
@@ -8484,465 +8461,6 @@ SgForStatement *requireExactAssociatedForLoop(
 }
 
 namespace {
-struct IntegralTypeContract {
-  unsigned width;
-  bool is_unsigned;
-  bool is_bool;
-};
-
-std::optional<IntegralTypeContract>
-integralTypeContract(SgType *type, const SgNode *context) {
-  if (type == nullptr)
-    return std::nullopt;
-  type =
-      type->stripType(SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE);
-  if (SgEnumType *enum_type = isSgEnumType(type)) {
-    SgEnumDeclaration *declaration =
-        isSgEnumDeclaration(enum_type->get_declaration());
-    if (declaration == nullptr || declaration->get_field_type() == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[integral-constant-enum]: enum "
-              "type=%p has no exact underlying type\n",
-              static_cast<void *>(enum_type));
-      ROSE_ABORT();
-    }
-    SgType *field_type = declaration->get_field_type();
-    return integralTypeContract(field_type, context);
-  }
-  if (!isSgIntegralType(type))
-    return std::nullopt;
-  unsigned width;
-  bool is_unsigned;
-  SageInterface::requireTargetIntegerDomain(type, context, is_unsigned, width);
-  ROSE_ASSERT(width <= 128);
-  return IntegralTypeContract{width, is_unsigned,
-                              isSgTypeBool(type) != nullptr};
-}
-
-struct ExactIntegralConstant {
-  unsigned __int128 bits;
-  IntegralTypeContract type;
-};
-
-unsigned __int128 integralMask(unsigned width) {
-  ROSE_ASSERT(width > 0 && width <= 128);
-  return width == 128 ? ~static_cast<unsigned __int128>(0)
-                      : (static_cast<unsigned __int128>(1) << width) - 1;
-}
-
-unsigned __int128 integralSignBit(unsigned width) {
-  ROSE_ASSERT(width > 0 && width <= 128);
-  return static_cast<unsigned __int128>(1) << (width - 1);
-}
-
-ExactIntegralConstant normalizedIntegralConstant(unsigned __int128 bits,
-                                                 IntegralTypeContract type) {
-  if (type.is_bool)
-    bits = bits != 0 ? 1 : 0;
-  return {bits & integralMask(type.width), type};
-}
-
-bool isNegative(const ExactIntegralConstant &value) {
-  return !value.type.is_unsigned &&
-         (value.bits & integralSignBit(value.type.width)) != 0;
-}
-
-__int128 signedIntegralValue(const ExactIntegralConstant &value) {
-  ROSE_ASSERT(!value.type.is_unsigned);
-  if (value.type.width == 128)
-    return static_cast<__int128>(value.bits);
-  const unsigned __int128 sign = integralSignBit(value.type.width);
-  return (value.bits & sign) != 0 ? static_cast<__int128>(value.bits) -
-                                        static_cast<__int128>(sign << 1)
-                                  : static_cast<__int128>(value.bits);
-}
-
-__int128 minimumSignedIntegralValue(unsigned width) {
-  ROSE_ASSERT(width > 0 && width <= 128);
-  if (width == 128)
-    return static_cast<__int128>(integralSignBit(128));
-  return -static_cast<__int128>(integralSignBit(width));
-}
-
-__int128 maximumSignedIntegralValue(unsigned width) {
-  ROSE_ASSERT(width > 0 && width <= 128);
-  return static_cast<__int128>(integralSignBit(width) - 1);
-}
-
-ExactIntegralConstant
-convertIntegralConstant(const ExactIntegralConstant &value,
-                        IntegralTypeContract type) {
-  if (type.is_bool)
-    return normalizedIntegralConstant(value.bits != 0, type);
-  unsigned __int128 bits = value.bits;
-  if (type.width > value.type.width && isNegative(value))
-    bits |= ~integralMask(value.type.width);
-  return normalizedIntegralConstant(bits, type);
-}
-
-template <class SignedValue>
-ExactIntegralConstant signedIntegralConstant(SignedValue value,
-                                             IntegralTypeContract type) {
-  return normalizedIntegralConstant(
-      static_cast<unsigned __int128>(static_cast<__int128>(value)), type);
-}
-
-template <class UnsignedValue>
-ExactIntegralConstant unsignedIntegralConstant(UnsignedValue value,
-                                               IntegralTypeContract type) {
-  return normalizedIntegralConstant(static_cast<unsigned __int128>(value),
-                                    type);
-}
-
-std::optional<ExactIntegralConstant>
-evaluateTypedIntegralConstant(SgExpression *expression,
-                              std::unordered_set<SgInitializedName *> &active) {
-  if (expression == nullptr)
-    return std::nullopt;
-  if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(expression)) {
-    SgExpression *expanded = macro->get_expanded_expression_checked();
-    requireOneExactStructuralEdge(macro, expanded, "integral-constant");
-    return evaluateTypedIntegralConstant(expanded, active);
-  }
-
-  const std::optional<IntegralTypeContract> result_type =
-      integralTypeContract(expression->get_type(), expression);
-  if (!result_type)
-    return std::nullopt;
-
-  if (SgBoolValExp *value = isSgBoolValExp(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgCharVal *value = isSgCharVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgSignedCharVal *value = isSgSignedCharVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgUnsignedCharVal *value = isSgUnsignedCharVal(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgWcharVal *value = isSgWcharVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgChar16Val *value = isSgChar16Val(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgChar32Val *value = isSgChar32Val(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgShortVal *value = isSgShortVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgUnsignedShortVal *value = isSgUnsignedShortVal(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgIntVal *value = isSgIntVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgUnsignedIntVal *value = isSgUnsignedIntVal(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgLongIntVal *value = isSgLongIntVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgUnsignedLongVal *value = isSgUnsignedLongVal(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgLongLongIntVal *value = isSgLongLongIntVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-  if (SgUnsignedLongLongIntVal *value = isSgUnsignedLongLongIntVal(expression))
-    return unsignedIntegralConstant(value->get_value(), *result_type);
-  if (SgEnumVal *value = isSgEnumVal(expression))
-    return signedIntegralConstant(value->get_value(), *result_type);
-
-  SgSizeOfOp *size_of = isSgSizeOfOp(expression);
-  SgAlignOfOp *align_of = isSgAlignOfOp(expression);
-  if (size_of != nullptr || align_of != nullptr) {
-    const auto value = size_of != nullptr ? size_of->get_evaluated_value()
-                                          : align_of->get_evaluated_value();
-    if (!value)
-      return std::nullopt;
-    ROSE_ASSERT(value->isUnsigned() && result_type->is_unsigned);
-    const auto &words = value->words();
-    const unsigned __int128 bits =
-        (static_cast<unsigned __int128>(words[1]) << 64) | words[0];
-    ROSE_ASSERT((bits & ~integralMask(result_type->width)) == 0);
-    return ExactIntegralConstant{bits, *result_type};
-  }
-
-  if (SgVarRefExp *reference = isSgVarRefExp(expression)) {
-    SgVariableSymbol *symbol = isSgVariableSymbol(reference->get_symbol());
-    SgInitializedName *name =
-        symbol != nullptr ? symbol->get_declaration() : nullptr;
-    SgVariableDeclaration *declaration =
-        name != nullptr ? isSgVariableDeclaration(name->get_declaration())
-                        : nullptr;
-    SgSourceFile *source_file =
-        SageInterface::getEnclosingSourceFile(reference, true);
-    SgProject *reference_project = SageInterface::getProject(reference);
-    const bool exact_declaration =
-        declaration != nullptr && name->get_type() != nullptr &&
-        name->get_parent() == declaration &&
-        std::count(declaration->get_variables().begin(),
-                   declaration->get_variables().end(), name) == 1 &&
-        name->get_scope() != nullptr &&
-        declaration->get_scope() == name->get_scope() &&
-        symbol->get_scope() == name->get_scope() &&
-        name->get_scope()->find_symbol_from_declaration(name) == symbol &&
-        reference_project != nullptr &&
-        SageInterface::getProject(name) == reference_project;
-    // Only C++ declaration-backed integral constants are admitted here.  A C
-    // const-qualified object is not an integer constant expression.  C++
-    // constexpr supplies the immutability contract even when the frontend
-    // intentionally preserves the source-spelled type without its implicit
-    // top-level const qualifier.
-    const bool immutable_declaration =
-        exact_declaration && source_file != nullptr &&
-        source_file->get_Cxx_only() &&
-        (SageInterface::isConstType(name->get_type()) ||
-         declaration->get_is_constexpr());
-    if (!immutable_declaration || name->get_type() == nullptr ||
-        SageInterface::isVolatileType(name->get_type()) ||
-        !SageInterface::isEquivalentType(reference->get_type(),
-                                         name->get_type()) ||
-        name->get_initializer() == nullptr ||
-        name->get_initializer()->get_parent() != name) {
-      return std::nullopt;
-    }
-    if (!active.insert(name).second) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[integral-constant-cycle]: "
-              "declaration=%p participates in a constant-expression cycle\n",
-              static_cast<void *>(name));
-      ROSE_ABORT();
-    }
-    SgInitializer *initializer = name->get_initializer();
-    SgExpression *operand = nullptr;
-    SgNode *operand_owner = initializer;
-    if (SgAssignInitializer *assign = isSgAssignInitializer(initializer)) {
-      operand = assign->get_operand_i();
-    } else if (SgAggregateInitializer *aggregate =
-                   isSgAggregateInitializer(initializer)) {
-      SgExprListExp *values = aggregate->get_initializers();
-      if (values != nullptr && values->get_parent() == aggregate &&
-          values->get_expressions().size() == 1) {
-        operand = values->get_expressions().front();
-        operand_owner = values;
-      }
-    }
-    if (operand == nullptr || operand->get_parent() != operand_owner) {
-      active.erase(name);
-      return std::nullopt;
-    }
-    std::optional<ExactIntegralConstant> value =
-        evaluateTypedIntegralConstant(operand, active);
-    active.erase(name);
-    return value ? std::optional<ExactIntegralConstant>(
-                       convertIntegralConstant(*value, *result_type))
-                 : std::nullopt;
-  }
-
-  if (SgCastExp *cast = isSgCastExp(expression)) {
-    SgExpression *operand = cast->get_operand_i();
-    if (operand == nullptr || operand->get_parent() != cast)
-      return std::nullopt;
-    std::optional<ExactIntegralConstant> value =
-        evaluateTypedIntegralConstant(operand, active);
-    return value ? std::optional<ExactIntegralConstant>(
-                       convertIntegralConstant(*value, *result_type))
-                 : std::nullopt;
-  }
-
-  if (SgUnaryOp *unary = isSgUnaryOp(expression)) {
-    SgExpression *operand = unary->get_operand_i();
-    if (operand == nullptr || operand->get_parent() != unary)
-      return std::nullopt;
-    std::optional<ExactIntegralConstant> value =
-        evaluateTypedIntegralConstant(operand, active);
-    if (!value)
-      return std::nullopt;
-    ExactIntegralConstant converted =
-        convertIntegralConstant(*value, *result_type);
-    if (isSgUnaryAddOp(unary))
-      return converted;
-    if (isSgMinusOp(unary)) {
-      if (!result_type->is_unsigned &&
-          signedIntegralValue(converted) ==
-              minimumSignedIntegralValue(result_type->width))
-        return std::nullopt;
-      return normalizedIntegralConstant(-converted.bits, *result_type);
-    }
-    if (isSgBitComplementOp(unary))
-      return normalizedIntegralConstant(~converted.bits, *result_type);
-    if (isSgNotOp(unary))
-      return normalizedIntegralConstant(converted.bits == 0, *result_type);
-    return std::nullopt;
-  }
-
-  if (SgConditionalExp *conditional = isSgConditionalExp(expression)) {
-    conditional->validate();
-    SgExpression *condition = conditional->get_conditional_exp();
-    SgExpression *true_expression = conditional->get_true_exp();
-    SgExpression *false_expression = conditional->get_false_exp();
-    std::optional<ExactIntegralConstant> condition_value =
-        evaluateTypedIntegralConstant(condition, active);
-    if (!condition_value)
-      return std::nullopt;
-    if (condition_value->bits != 0 &&
-        conditional->get_operator_kind() ==
-            SgConditionalExp::e_conditional_operator_gnu_binary)
-      return convertIntegralConstant(*condition_value, *result_type);
-    std::optional<ExactIntegralConstant> selected =
-        evaluateTypedIntegralConstant(
-            condition_value->bits == 0 ? false_expression : true_expression,
-            active);
-    return selected ? std::optional<ExactIntegralConstant>(
-                          convertIntegralConstant(*selected, *result_type))
-                    : std::nullopt;
-  }
-
-  SgBinaryOp *binary = isSgBinaryOp(expression);
-  if (binary == nullptr || binary->get_lhs_operand() == nullptr ||
-      binary->get_rhs_operand() == nullptr ||
-      binary->get_lhs_operand()->get_parent() != binary ||
-      binary->get_rhs_operand()->get_parent() != binary)
-    return std::nullopt;
-  std::optional<ExactIntegralConstant> left =
-      evaluateTypedIntegralConstant(binary->get_lhs_operand(), active);
-  if (!left)
-    return std::nullopt;
-
-  if (isSgAndOp(binary) != nullptr && left->bits == 0)
-    return normalizedIntegralConstant(0, *result_type);
-  if (isSgOrOp(binary) != nullptr && left->bits != 0)
-    return normalizedIntegralConstant(1, *result_type);
-
-  std::optional<ExactIntegralConstant> right =
-      evaluateTypedIntegralConstant(binary->get_rhs_operand(), active);
-  if (!right)
-    return std::nullopt;
-  if (isSgAndOp(binary) != nullptr || isSgOrOp(binary) != nullptr)
-    return normalizedIntegralConstant(right->bits != 0, *result_type);
-
-  if (isSgEqualityOp(binary) != nullptr || isSgNotEqualOp(binary) != nullptr ||
-      isSgLessThanOp(binary) != nullptr ||
-      isSgLessOrEqualOp(binary) != nullptr ||
-      isSgGreaterThanOp(binary) != nullptr ||
-      isSgGreaterOrEqualOp(binary) != nullptr) {
-    IntegralTypeContract common{};
-    if (left->type.is_unsigned == right->type.is_unsigned) {
-      common = left->type.width >= right->type.width ? left->type : right->type;
-    } else {
-      const IntegralTypeContract unsigned_type =
-          left->type.is_unsigned ? left->type : right->type;
-      const IntegralTypeContract signed_type =
-          left->type.is_unsigned ? right->type : left->type;
-      common = signed_type.width > unsigned_type.width
-                   ? signed_type
-                   : IntegralTypeContract{
-                         std::max(signed_type.width, unsigned_type.width), true,
-                         false};
-    }
-    common.is_bool = false;
-    const ExactIntegralConstant comparison_lhs =
-        convertIntegralConstant(*left, common);
-    const ExactIntegralConstant comparison_rhs =
-        convertIntegralConstant(*right, common);
-    bool result = false;
-    if (isSgEqualityOp(binary) != nullptr)
-      result = comparison_lhs.bits == comparison_rhs.bits;
-    else if (isSgNotEqualOp(binary) != nullptr)
-      result = comparison_lhs.bits != comparison_rhs.bits;
-    else if (common.is_unsigned) {
-      if (isSgLessThanOp(binary) != nullptr)
-        result = comparison_lhs.bits < comparison_rhs.bits;
-      else if (isSgLessOrEqualOp(binary) != nullptr)
-        result = comparison_lhs.bits <= comparison_rhs.bits;
-      else if (isSgGreaterThanOp(binary) != nullptr)
-        result = comparison_lhs.bits > comparison_rhs.bits;
-      else
-        result = comparison_lhs.bits >= comparison_rhs.bits;
-    } else {
-      const __int128 lhs_value = signedIntegralValue(comparison_lhs);
-      const __int128 rhs_value = signedIntegralValue(comparison_rhs);
-      if (isSgLessThanOp(binary) != nullptr)
-        result = lhs_value < rhs_value;
-      else if (isSgLessOrEqualOp(binary) != nullptr)
-        result = lhs_value <= rhs_value;
-      else if (isSgGreaterThanOp(binary) != nullptr)
-        result = lhs_value > rhs_value;
-      else
-        result = lhs_value >= rhs_value;
-    }
-    return normalizedIntegralConstant(result, *result_type);
-  }
-
-  ExactIntegralConstant lhs = convertIntegralConstant(*left, *result_type);
-  if (isSgLshiftOp(binary) || isSgRshiftOp(binary)) {
-    if (isNegative(*right) || right->bits > UINT64_MAX)
-      return std::nullopt;
-    const uint64_t amount = static_cast<uint64_t>(right->bits);
-    if (amount >= result_type->width)
-      return std::nullopt;
-    if (isSgLshiftOp(binary)) {
-      if (!result_type->is_unsigned && isNegative(lhs))
-        return std::nullopt;
-      if (!result_type->is_unsigned &&
-          lhs.bits > static_cast<unsigned __int128>(
-                         maximumSignedIntegralValue(result_type->width)) >>
-              amount)
-        return std::nullopt;
-      return normalizedIntegralConstant(lhs.bits << amount, *result_type);
-    }
-    if (isNegative(lhs)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[integral-constant-shift]: "
-              "negative signed right shift has no persisted target policy\n");
-      ROSE_ABORT();
-    }
-    unsigned __int128 shifted = lhs.bits >> amount;
-    return normalizedIntegralConstant(shifted, *result_type);
-  }
-  ExactIntegralConstant rhs = convertIntegralConstant(*right, *result_type);
-  if (isSgAddOp(binary) || isSgSubtractOp(binary) || isSgMultiplyOp(binary)) {
-    if (result_type->is_unsigned) {
-      if (isSgAddOp(binary))
-        return normalizedIntegralConstant(lhs.bits + rhs.bits, *result_type);
-      if (isSgSubtractOp(binary))
-        return normalizedIntegralConstant(lhs.bits - rhs.bits, *result_type);
-      return normalizedIntegralConstant(lhs.bits * rhs.bits, *result_type);
-    }
-    const __int128 lhs_value = signedIntegralValue(lhs);
-    const __int128 rhs_value = signedIntegralValue(rhs);
-    __int128 result = 0;
-    bool overflow = false;
-    if (isSgAddOp(binary))
-      overflow = __builtin_add_overflow(lhs_value, rhs_value, &result);
-    else if (isSgSubtractOp(binary))
-      overflow = __builtin_sub_overflow(lhs_value, rhs_value, &result);
-    else
-      overflow = __builtin_mul_overflow(lhs_value, rhs_value, &result);
-    if (overflow || result < minimumSignedIntegralValue(result_type->width) ||
-        result > maximumSignedIntegralValue(result_type->width))
-      return std::nullopt;
-    return normalizedIntegralConstant(static_cast<unsigned __int128>(result),
-                                      *result_type);
-  }
-  if (isSgDivideOp(binary) || isSgModOp(binary)) {
-    if (rhs.bits == 0)
-      return std::nullopt;
-    if (result_type->is_unsigned)
-      return normalizedIntegralConstant(
-          isSgDivideOp(binary) ? lhs.bits / rhs.bits : lhs.bits % rhs.bits,
-          *result_type);
-    const __int128 lhs_value = signedIntegralValue(lhs);
-    const __int128 rhs_value = signedIntegralValue(rhs);
-    if (lhs_value == minimumSignedIntegralValue(result_type->width) &&
-        rhs_value == -1)
-      return std::nullopt;
-    return normalizedIntegralConstant(
-        static_cast<unsigned __int128>(isSgDivideOp(binary)
-                                           ? lhs_value / rhs_value
-                                           : lhs_value % rhs_value),
-        *result_type);
-  }
-  if (isSgBitAndOp(binary))
-    return normalizedIntegralConstant(lhs.bits & rhs.bits, *result_type);
-  if (isSgBitOrOp(binary))
-    return normalizedIntegralConstant(lhs.bits | rhs.bits, *result_type);
-  if (isSgBitXorOp(binary))
-    return normalizedIntegralConstant(lhs.bits ^ rhs.bits, *result_type);
-  return std::nullopt;
-}
-
 size_t requireFullUnrollFactor(
     const SageInterface::CheckedCanonicalLoopPlan &loop_plan) {
   const std::optional<unsigned long long> trip_count =
@@ -8976,8 +8494,7 @@ void requireExactIntegralConstantExpression(SgExpression *expression,
             contract != nullptr ? contract : "null");
     ROSE_ABORT();
   }
-  std::unordered_set<SgInitializedName *> active;
-  if (!evaluateTypedIntegralConstant(expression, active)) {
+  if (!SageInterface::isIntegralConstantExpression(expression)) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[%s]: expression=%p kind=%s is not "
             "one exact target-ABI integral constant expression\n",
@@ -8999,21 +8516,9 @@ requireExactPositiveIntegralConstant(SgExpression *expression,
             contract != nullptr ? contract : "null");
     ROSE_ABORT();
   }
-  std::unordered_set<SgInitializedName *> active;
-  const std::optional<ExactIntegralConstant> value =
-      evaluateTypedIntegralConstant(expression, active);
-  unsigned __int128 magnitude = 0;
-  if (value) {
-    if (value->type.is_unsigned) {
-      magnitude = value->bits;
-    } else {
-      const __int128 signed_value = signedIntegralValue(*value);
-      if (signed_value > 0)
-        magnitude = static_cast<unsigned __int128>(signed_value);
-    }
-  }
-  if (!value || magnitude == 0 ||
-      magnitude > static_cast<unsigned __int128>(maximum)) {
+  const std::optional<unsigned long long> value =
+      SageInterface::positiveIntegralConstant(expression);
+  if (!value || *value > maximum) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[%s]: expression=%p kind=%s is not "
             "one exact positive target-ABI integral constant in [1,%llu]\n",
@@ -9021,7 +8526,7 @@ requireExactPositiveIntegralConstant(SgExpression *expression,
             expression->sage_class_name(), maximum);
     ROSE_ABORT();
   }
-  return static_cast<unsigned long long>(magnitude);
+  return *value;
 }
 
 //! Add __thread for each threadprivate variable's declaration statement and

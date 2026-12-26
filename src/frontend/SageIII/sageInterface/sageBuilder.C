@@ -11843,9 +11843,8 @@ classifyTransformationCast(SgExpression *operand, SgType *result_type) {
     if (isSgTypeBool(target) != nullptr) {
       return SgCastExp::e_semantic_conversion_IntegralToBoolean;
     }
-    if (isSgTypeBool(source) != nullptr) {
-      return SgCastExp::e_semantic_conversion_BooleanToSignedIntegral;
-    }
+    // BooleanToSignedIntegral is the conversion of vectors that turns true into
+    // -1.
     return SgCastExp::e_semantic_conversion_IntegralCast;
   }
   if (source_integer && target_floating) {

@@ -13497,374 +13497,389 @@ struct ExactIntegerValue {
   unsigned __int128 magnitude = 0;
 };
 
-bool exactIntegerTypeDomain(SgType *type, const SgNode *context,
-                            bool &is_unsigned, unsigned &width);
+// The values that an integral type of the target can have
+struct IntegralDomain {
+  unsigned width = 0;
+  bool is_unsigned = false;
+  bool is_bool = false;
+  // The target is not known if an expression is in no file. The bound in an
+  // array type is an example. The exact numbers are used then.
+  bool is_exact = false;
+};
 
-std::optional<ExactIntegerValue>
-convertExactIntegerValue(ExactIntegerValue value, SgType *target_type,
-                         const SgNode *context) {
-  bool target_unsigned = false;
-  unsigned target_width = 0;
-  if (!exactIntegerTypeDomain(target_type, context, target_unsigned,
-                              target_width) ||
-      target_width == 0 || target_width > 64)
+// Nothing if the type is not integral
+std::optional<IntegralDomain> integralDomain(SgType *type,
+                                             const SgNode *context) {
+  if (type == nullptr || context == nullptr)
     return std::nullopt;
-  const unsigned __int128 modulus = static_cast<unsigned __int128>(1)
-                                    << target_width;
-  unsigned __int128 bits = value.magnitude % modulus;
-  if (value.negative && bits != 0)
-    bits = modulus - bits;
-  if (target_unsigned)
-    return ExactIntegerValue{false, bits};
-  const unsigned __int128 sign = static_cast<unsigned __int128>(1)
-                                 << (target_width - 1);
-  return (bits & sign) != 0 ? ExactIntegerValue{true, modulus - bits}
-                            : ExactIntegerValue{false, bits};
-}
-
-ExactIntegerValue exactSignedInteger(long long value) {
-  ExactIntegerValue result;
-  result.negative = value < 0;
-  result.magnitude = result.negative
-                         ? static_cast<unsigned __int128>(-(value + 1)) + 1
-                         : static_cast<unsigned __int128>(value);
-  return result;
-}
-
-std::optional<ExactIntegerValue>
-exactIntegerExpression(SgExpression *expression,
-                       std::unordered_set<SgExpression *> &active) {
-  if (expression == nullptr || !active.insert(expression).second)
+  type = type->stripTypedefsAndModifiers();
+  if (!isSgIntegralType(type) && !isSgEnumType(type))
     return std::nullopt;
-
-  auto finish = [&active, expression](std::optional<ExactIntegerValue> value) {
-    active.erase(expression);
-    return value;
-  };
-
-  if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(expression)) {
-    std::optional<ExactIntegerValue> value = exactIntegerExpression(
-        macro->get_expanded_expression_checked(), active);
-    return finish(
-        value ? convertExactIntegerValue(*value, macro->get_type(), macro)
-              : std::nullopt);
+  IntegralDomain domain;
+  SgType *underlying = type;
+  if (SgEnumType *enumeration = isSgEnumType(type)) {
+    auto *declaration = isSgEnumDeclaration(enumeration->get_declaration());
+    ROSE_ASSERT(declaration != nullptr);
+    if (auto *definition =
+            isSgEnumDeclaration(declaration->get_definingDeclaration()))
+      declaration = definition;
+    if (declaration->get_field_type() != nullptr)
+      underlying = declaration->get_field_type()->stripTypedefsAndModifiers();
   }
-  if (SgCastExp *cast = isSgCastExp(expression)) {
+  // unsigned _BitInt(1) has one bit, too.
+  domain.is_bool = isSgTypeBool(underlying) != nullptr;
+  if (SageInterface::getEnclosingSourceFile(context, true) == nullptr) {
+    domain.width = 128;
+    domain.is_exact = true;
+    return domain;
+  }
+  SageInterface::requireTargetIntegerDomain(type, context, domain.is_unsigned,
+                                            domain.width);
+  return domain;
+}
+
+llvm::APSInt convertIntegral(const llvm::APSInt &value,
+                             const IntegralDomain &domain) {
+  if (domain.is_bool)
+    return llvm::APSInt(llvm::APInt(domain.width, value.isZero() ? 0 : 1),
+                        domain.is_unsigned);
+  llvm::APSInt converted = value.extOrTrunc(domain.width);
+  converted.setIsUnsigned(domain.is_unsigned);
+  return converted;
+}
+
+// Computes integral constants like the target does. There is no value for an
+// operation that is undefined.
+class IntegralConstantEvaluator {
+public:
+  // The value of a constant C variable is known, but the variable is not a
+  // constant expression.
+  explicit IntegralConstantEvaluator(bool only_constant_expressions)
+      : only_constant_expressions_(only_constant_expressions) {}
+
+  std::optional<llvm::APSInt> evaluate(SgExpression *expression) {
+    if (expression == nullptr)
+      return std::nullopt;
+    if (std::optional<llvm::APSInt> literal = integerLiteralValue(expression))
+      return literal;
+    if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(expression))
+      return evaluate(macro->get_expanded_expression_checked());
+    if (SgSizeOfOp *size = isSgSizeOfOp(expression))
+      return typeProperty(size);
+    if (SgAlignOfOp *alignment = isSgAlignOfOp(expression))
+      return typeProperty(alignment);
+    if (SgVarRefExp *reference = isSgVarRefExp(expression))
+      return evaluateVariable(reference);
+    if (SgCastExp *cast = isSgCastExp(expression))
+      return evaluateCast(cast);
+    if (SgUnaryOp *operation = isSgUnaryOp(expression))
+      return evaluateUnary(operation);
+    if (SgConditionalExp *conditional = isSgConditionalExp(expression))
+      return evaluateConditional(conditional);
+    if (SgBinaryOp *operation = isSgBinaryOp(expression))
+      return evaluateBinary(operation);
+    return std::nullopt;
+  }
+
+private:
+  using Value = std::optional<llvm::APSInt>;
+
+  bool only_constant_expressions_;
+  // The variables whose initializers are being evaluated
+  std::set<const SgInitializedName *> active_;
+
+  Value evaluateAs(SgType *type, SgExpression *operand, SgExpression *owner) {
+    if (operand == nullptr || operand->get_parent() != owner)
+      return std::nullopt;
+    const std::optional<IntegralDomain> domain = integralDomain(type, owner);
+    const Value value = domain ? evaluate(operand) : std::nullopt;
+    if (!value ||
+        (domain->is_exact && value->isNegative() && type->isUnsignedType()))
+      return std::nullopt;
+    return convertIntegral(*value, *domain);
+  }
+
+  // An operand in its own type
+  Value evaluateOperand(SgExpression *operand, SgExpression *owner) {
+    return operand != nullptr
+               ? evaluateAs(operand->get_type(), operand, owner)
+               : std::nullopt;
+  }
+
+  static Value truth(bool value, SgExpression *expression) {
+    const std::optional<IntegralDomain> domain =
+        integralDomain(expression->get_type(), expression);
+    return domain ? Value(convertIntegral(llvm::APSInt::get(value), *domain))
+                  : std::nullopt;
+  }
+
+  template <class Property> static Value typeProperty(Property *property) {
+    const auto value = property->get_evaluated_value();
+    if (!value)
+      return std::nullopt;
+    return llvm::APSInt(llvm::APInt(128, value->words()), value->isUnsigned());
+  }
+
+  Value evaluateVariable(SgVarRefExp *reference) {
+    SgVariableSymbol *symbol = reference->get_symbol();
+    SgInitializedName *name =
+        symbol != nullptr ? symbol->get_declaration() : nullptr;
+    // The initializer of a parameter is only a default argument.
+    SgVariableDeclaration *declaration =
+        name != nullptr ? isSgVariableDeclaration(name->get_declaration())
+                        : nullptr;
+    if (declaration == nullptr || name->get_scope() == nullptr ||
+        name->get_scope()->find_symbol_from_declaration(name) != symbol ||
+        SageInterface::isVolatileType(name->get_type()))
+      return std::nullopt;
+    if (!declaration->get_is_constexpr()) {
+      if (!SageInterface::isConstType(name->get_type()))
+        return std::nullopt;
+      SgSourceFile *file = SageInterface::getEnclosingSourceFile(reference, true);
+      if (only_constant_expressions_ &&
+          (file == nullptr || !file->get_Cxx_only()))
+        return std::nullopt;
+    }
+
+    SgExpression *owner = name->get_initializer();
+    SgExpression *operand = nullptr;
+    if (SgAssignInitializer *assignment = isSgAssignInitializer(owner)) {
+      operand = assignment->get_operand();
+    } else if (SgAggregateInitializer *aggregate =
+                   isSgAggregateInitializer(owner)) {
+      owner = aggregate->get_initializers();
+      if (aggregate->get_initializers()->get_expressions().size() == 1)
+        operand = aggregate->get_initializers()->get_expressions().front();
+    }
+    if (operand == nullptr || !active_.insert(name).second)
+      return std::nullopt;
+    const Value value = evaluateAs(name->get_type(), operand, owner);
+    active_.erase(name);
+    return value;
+  }
+
+  Value evaluateCast(SgCastExp *cast) {
     cast->validate_semantic_conversion();
     switch (cast->get_semantic_conversion_kind()) {
     case SgCastExp::e_semantic_conversion_NoOp:
     case SgCastExp::e_semantic_conversion_LValueToRValue:
     case SgCastExp::e_semantic_conversion_IntegralCast:
     case SgCastExp::e_semantic_conversion_IntegralToBoolean:
-    case SgCastExp::e_semantic_conversion_BooleanToSignedIntegral:
+      return evaluateAs(cast->get_type(), cast->get_operand(), cast);
+    default:
+      return std::nullopt;
+    }
+  }
+
+  Value evaluateUnary(SgUnaryOp *operation) {
+    SgExpression *operand = operation->get_operand();
+    if (isSgNotOp(operation)) {
+      const Value value = evaluateOperand(operand, operation);
+      return value ? truth(value->isZero(), operation) : std::nullopt;
+    }
+    if (!isSgUnaryAddOp(operation) && !isSgMinusOp(operation) &&
+        !isSgBitComplementOp(operation))
+      return std::nullopt;
+    const Value value = evaluateAs(operation->get_type(), operand, operation);
+    if (!value || isSgUnaryAddOp(operation))
+      return value;
+    if (isSgBitComplementOp(operation))
+      return ~*value;
+    if (value->isSigned() && value->isMinSignedValue())
+      return std::nullopt;
+    return -*value;
+  }
+
+  Value evaluateConditional(SgConditionalExp *conditional) {
+    conditional->validate();
+    const Value condition =
+        evaluateOperand(conditional->get_conditional_exp(), conditional);
+    if (!condition)
+      return std::nullopt;
+    SgExpression *selected = conditional->get_false_exp();
+    if (!condition->isZero())
+      selected = conditional->get_operator_kind() ==
+                         SgConditionalExp::e_conditional_operator_gnu_binary
+                     ? conditional->get_conditional_exp()
+                     : conditional->get_true_exp();
+    return evaluateAs(conditional->get_type(), selected, conditional);
+  }
+
+  Value evaluateBinary(SgBinaryOp *operation) {
+    SgExpression *lhs = operation->get_lhs_operand();
+    SgExpression *rhs = operation->get_rhs_operand();
+    switch (operation->variantT()) {
+    case V_SgAndOp:
+    case V_SgOrOp: {
+      const bool decisive = isSgOrOp(operation) != nullptr;
+      const Value left = evaluateOperand(lhs, operation);
+      if (!left || !left->isZero() == decisive)
+        return left ? truth(decisive, operation) : std::nullopt;
+      const Value right = evaluateOperand(rhs, operation);
+      return right ? truth(!right->isZero(), operation) : std::nullopt;
+    }
+    case V_SgEqualityOp:
+    case V_SgNotEqualOp:
+    case V_SgLessThanOp:
+    case V_SgLessOrEqualOp:
+    case V_SgGreaterThanOp:
+    case V_SgGreaterOrEqualOp:
+      return evaluateComparison(operation);
+    case V_SgLshiftOp:
+    case V_SgRshiftOp: {
+      const Value left = evaluateAs(operation->get_type(), lhs, operation);
+      const Value right = evaluateOperand(rhs, operation);
+      if (!left || !right || right->isNegative() ||
+          right->uge(left->getBitWidth()))
+        return std::nullopt;
+      const unsigned amount = static_cast<unsigned>(right->getZExtValue());
+      if (isSgRshiftOp(operation))
+        return *left >> amount;
+      if (left->isSigned() &&
+          (left->isNegative() ||
+           left->getActiveBits() + amount >= left->getBitWidth()))
+        return std::nullopt;
+      return *left << amount;
+    }
+    case V_SgAddOp:
+    case V_SgSubtractOp:
+    case V_SgMultiplyOp:
+    case V_SgDivideOp:
+    case V_SgModOp:
+    case V_SgBitAndOp:
+    case V_SgBitOrOp:
+    case V_SgBitXorOp:
+      return evaluateArithmetic(operation);
+    default:
+      return std::nullopt;
+    }
+  }
+
+  Value evaluateArithmetic(SgBinaryOp *operation) {
+    const Value left = evaluateAs(operation->get_type(),
+                                  operation->get_lhs_operand(), operation);
+    const Value right =
+        left ? evaluateAs(operation->get_type(), operation->get_rhs_operand(),
+                          operation)
+             : std::nullopt;
+    if (!right)
+      return std::nullopt;
+    const bool divides = isSgDivideOp(operation) || isSgModOp(operation);
+    if (divides && right->isZero())
+      return std::nullopt;
+
+    bool overflow = false;
+    llvm::APInt result;
+    switch (operation->variantT()) {
+    case V_SgBitAndOp:
+      return *left & *right;
+    case V_SgBitOrOp:
+      return *left | *right;
+    case V_SgBitXorOp:
+      return *left ^ *right;
+    case V_SgAddOp:
+      result = left->sadd_ov(*right, overflow);
+      break;
+    case V_SgSubtractOp:
+      result = left->ssub_ov(*right, overflow);
+      break;
+    case V_SgMultiplyOp:
+      result = left->smul_ov(*right, overflow);
       break;
     default:
-      return finish(std::nullopt);
+      if (left->isUnsigned())
+        return isSgDivideOp(operation) ? *left / *right : *left % *right;
+      result = left->sdiv_ov(*right, overflow);
+      if (isSgModOp(operation))
+        result = left->srem(*right);
     }
-    SgExpression *operand = cast->get_operand();
-    std::optional<ExactIntegerValue> value =
-        exactIntegerExpression(operand, active);
-    return finish(value
-                      ? convertExactIntegerValue(*value, cast->get_type(), cast)
-                      : std::nullopt);
-  }
-  if (SgUnaryAddOp *plus = isSgUnaryAddOp(expression)) {
-    SgExpression *operand = plus->get_operand();
-    if (operand == nullptr || operand->get_parent() != plus)
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> value =
-        exactIntegerExpression(operand, active);
-    return finish(value
-                      ? convertExactIntegerValue(*value, plus->get_type(), plus)
-                      : std::nullopt);
-  }
-  if (SgMinusOp *minus = isSgMinusOp(expression)) {
-    SgExpression *operand = minus->get_operand();
-    bool result_unsigned = false;
-    unsigned result_width = 0;
-    if (operand == nullptr || operand->get_parent() != minus ||
-        !exactIntegerTypeDomain(minus->get_type(), minus, result_unsigned,
-                                result_width))
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> value =
-        exactIntegerExpression(operand, active);
-    if (value)
-      value = convertExactIntegerValue(*value, minus->get_type(), minus);
-    if (!value)
-      return finish(std::nullopt);
-    if (!result_unsigned && value->negative &&
-        value->magnitude ==
-            (static_cast<unsigned __int128>(1) << (result_width - 1)))
-      return finish(std::nullopt);
-    if (result_unsigned) {
-      const unsigned __int128 modulus = static_cast<unsigned __int128>(1)
-                                        << result_width;
-      value->magnitude = value->magnitude == 0 ? 0 : modulus - value->magnitude;
-      value->negative = false;
-    } else if (value->magnitude != 0) {
-      value->negative = !value->negative;
-    }
-    return finish(value);
-  }
-  if (SgBitComplementOp *complement = isSgBitComplementOp(expression)) {
-    SgExpression *operand = complement->get_operand();
-    bool result_unsigned = false;
-    unsigned result_width = 0;
-    if (operand == nullptr || operand->get_parent() != complement ||
-        !exactIntegerTypeDomain(complement->get_type(), complement,
-                                result_unsigned, result_width))
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> value =
-        exactIntegerExpression(operand, active);
-    if (value)
-      value =
-          convertExactIntegerValue(*value, complement->get_type(), complement);
-    if (!value)
-      return finish(std::nullopt);
-    const unsigned __int128 modulus = static_cast<unsigned __int128>(1)
-                                      << result_width;
-    unsigned __int128 bits = value->magnitude;
-    if (value->negative && bits != 0)
-      bits = modulus - bits;
-    return finish(convertExactIntegerValue(
-        ExactIntegerValue{false, (~bits) & (modulus - 1)},
-        complement->get_type(), complement));
-  }
-  if (SgConditionalExp *conditional = isSgConditionalExp(expression)) {
-    conditional->validate();
-    SgExpression *condition = conditional->get_conditional_exp();
-    SgExpression *true_expression = conditional->get_true_exp();
-    SgExpression *false_expression = conditional->get_false_exp();
-    const bool standard = conditional->get_operator_kind() ==
-                          SgConditionalExp::e_conditional_operator_standard;
-    if (condition == nullptr || false_expression == nullptr ||
-        condition->get_parent() != conditional ||
-        false_expression->get_parent() != conditional ||
-        (standard && (true_expression == nullptr ||
-                      true_expression->get_parent() != conditional)))
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> condition_value =
-        exactIntegerExpression(condition, active);
-    if (!condition_value)
-      return finish(std::nullopt);
-    if (condition_value->magnitude != 0 && !standard) {
-      return finish(convertExactIntegerValue(
-          *condition_value, conditional->get_type(), conditional));
-    }
-    std::optional<ExactIntegerValue> selected = exactIntegerExpression(
-        condition_value->magnitude == 0 ? false_expression : true_expression,
-        active);
-    return finish(selected ? convertExactIntegerValue(*selected,
-                                                      conditional->get_type(),
-                                                      conditional)
-                           : std::nullopt);
-  }
-  if (SgBinaryOp *binary = isSgBinaryOp(expression)) {
-    SgExpression *lhs_expression = binary->get_lhs_operand();
-    SgExpression *rhs_expression = binary->get_rhs_operand();
-    bool result_unsigned = false;
-    unsigned result_width = 0;
-    if (lhs_expression == nullptr || rhs_expression == nullptr ||
-        lhs_expression->get_parent() != binary ||
-        rhs_expression->get_parent() != binary ||
-        !exactIntegerTypeDomain(binary->get_type(), binary, result_unsigned,
-                                result_width))
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> lhs =
-        exactIntegerExpression(lhs_expression, active);
-    std::optional<ExactIntegerValue> rhs =
-        exactIntegerExpression(rhs_expression, active);
-    if (!lhs || !rhs)
-      return finish(std::nullopt);
-
-    const unsigned __int128 modulus = static_cast<unsigned __int128>(1)
-                                      << result_width;
-    const unsigned __int128 mask = modulus - 1;
-    auto bits = [modulus](const ExactIntegerValue &value) {
-      return value.negative && value.magnitude != 0 ? modulus - value.magnitude
-                                                    : value.magnitude;
-    };
-    auto signed_value = [](const ExactIntegerValue &value) {
-      return value.negative ? -static_cast<__int128>(value.magnitude)
-                            : static_cast<__int128>(value.magnitude);
-    };
-    auto from_bits = [binary](unsigned __int128 value) {
-      return convertExactIntegerValue(ExactIntegerValue{false, value},
-                                      binary->get_type(), binary);
-    };
-
-    if (isSgLshiftOp(binary) != nullptr || isSgRshiftOp(binary) != nullptr) {
-      lhs = convertExactIntegerValue(*lhs, binary->get_type(), binary);
-      if (!lhs || rhs->negative || rhs->magnitude >= result_width)
-        return finish(std::nullopt);
-      const unsigned amount = static_cast<unsigned>(rhs->magnitude);
-      const unsigned __int128 lhs_bits = bits(*lhs);
-      if (isSgLshiftOp(binary) != nullptr) {
-        if (!result_unsigned && lhs->negative)
-          return finish(std::nullopt);
-        if (!result_unsigned) {
-          const unsigned __int128 signed_max =
-              (static_cast<unsigned __int128>(1) << (result_width - 1)) - 1;
-          if (lhs_bits > (signed_max >> amount))
-            return finish(std::nullopt);
-        }
-        return finish(from_bits((lhs_bits << amount) & mask));
-      }
-      if (!result_unsigned && lhs->negative) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[loop-constant-shift]: negative signed "
-                "right shift has no exact persisted target policy\n");
-        ROSE_ABORT();
-      }
-      return finish(from_bits(lhs_bits >> amount));
-    }
-
-    lhs = convertExactIntegerValue(*lhs, binary->get_type(), binary);
-    rhs = convertExactIntegerValue(*rhs, binary->get_type(), binary);
-    if (!lhs || !rhs)
-      return finish(std::nullopt);
-    const unsigned __int128 lhs_bits = bits(*lhs);
-    const unsigned __int128 rhs_bits = bits(*rhs);
-
-    if (isSgAddOp(binary) != nullptr || isSgSubtractOp(binary) != nullptr ||
-        isSgMultiplyOp(binary) != nullptr) {
-      if (result_unsigned) {
-        const unsigned __int128 result =
-            isSgAddOp(binary) != nullptr
-                ? lhs_bits + rhs_bits
-                : (isSgSubtractOp(binary) != nullptr ? lhs_bits - rhs_bits
-                                                     : lhs_bits * rhs_bits);
-        return finish(from_bits(result & mask));
-      }
-      const __int128 left = signed_value(*lhs);
-      const __int128 right = signed_value(*rhs);
-      const __int128 result =
-          isSgAddOp(binary) != nullptr
-              ? left + right
-              : (isSgSubtractOp(binary) != nullptr ? left - right
-                                                   : left * right);
-      const __int128 signed_min =
-          -(static_cast<__int128>(1) << (result_width - 1));
-      const __int128 signed_max =
-          (static_cast<__int128>(1) << (result_width - 1)) - 1;
-      if (result < signed_min || result > signed_max)
-        return finish(std::nullopt);
-      return finish(ExactIntegerValue{
-          result < 0, result < 0 ? static_cast<unsigned __int128>(-result)
-                                 : static_cast<unsigned __int128>(result)});
-    }
-    if (isSgDivideOp(binary) != nullptr || isSgModOp(binary) != nullptr) {
-      if (rhs_bits == 0)
-        return finish(std::nullopt);
-      if (result_unsigned) {
-        return finish(from_bits(isSgDivideOp(binary) != nullptr
-                                    ? lhs_bits / rhs_bits
-                                    : lhs_bits % rhs_bits));
-      }
-      const __int128 left = signed_value(*lhs);
-      const __int128 right = signed_value(*rhs);
-      const __int128 signed_min =
-          -(static_cast<__int128>(1) << (result_width - 1));
-      if (left == signed_min && right == -1)
-        return finish(std::nullopt);
-      const __int128 result =
-          isSgDivideOp(binary) != nullptr ? left / right : left % right;
-      return finish(ExactIntegerValue{
-          result < 0, result < 0 ? static_cast<unsigned __int128>(-result)
-                                 : static_cast<unsigned __int128>(result)});
-    }
-    if (isSgBitAndOp(binary) != nullptr)
-      return finish(from_bits(lhs_bits & rhs_bits));
-    if (isSgBitOrOp(binary) != nullptr)
-      return finish(from_bits(lhs_bits | rhs_bits));
-    if (isSgBitXorOp(binary) != nullptr)
-      return finish(from_bits(lhs_bits ^ rhs_bits));
-    return finish(std::nullopt);
-  }
-  if (SgVarRefExp *reference = isSgVarRefExp(expression)) {
-    SgVariableSymbol *symbol = reference->get_symbol();
-    SgInitializedName *name =
-        symbol != nullptr ? symbol->get_declaration() : nullptr;
-    SgInitializer *initializer =
-        name != nullptr && SageInterface::isConstType(name->get_type())
-            ? name->get_initializer()
-            : nullptr;
-    SgAssignInitializer *assignment = isSgAssignInitializer(initializer);
-    SgExpression *operand =
-        assignment != nullptr ? assignment->get_operand() : nullptr;
-    if (operand == nullptr || operand->get_parent() != assignment)
-      return finish(std::nullopt);
-    std::optional<ExactIntegerValue> value =
-        exactIntegerExpression(operand, active);
-    return finish(
-        value ? convertExactIntegerValue(*value, name->get_type(), reference)
-              : std::nullopt);
+    if (left->isSigned() && overflow)
+      return std::nullopt;
+    return llvm::APSInt(result, left->isUnsigned());
   }
 
-  std::optional<ExactIntegerValue> value;
-  if (SgCharVal *literal = isSgCharVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgSignedCharVal *literal = isSgSignedCharVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgUnsignedCharVal *literal = isSgUnsignedCharVal(expression))
-    value = ExactIntegerValue{false, literal->get_value()};
-  else if (SgShortVal *literal = isSgShortVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgUnsignedShortVal *literal = isSgUnsignedShortVal(expression))
-    value = ExactIntegerValue{false, literal->get_value()};
-  else if (SgIntVal *literal = isSgIntVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgUnsignedIntVal *literal = isSgUnsignedIntVal(expression))
-    value = ExactIntegerValue{false, literal->get_value()};
-  else if (SgLongIntVal *literal = isSgLongIntVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgUnsignedLongVal *literal = isSgUnsignedLongVal(expression))
-    value = ExactIntegerValue{false, literal->get_value()};
-  else if (SgLongLongIntVal *literal = isSgLongLongIntVal(expression))
-    value = exactSignedInteger(literal->get_value());
-  else if (SgUnsignedLongLongIntVal *literal =
-               isSgUnsignedLongLongIntVal(expression))
-    value = ExactIntegerValue{false, literal->get_value()};
-  else if (SgBoolValExp *literal = isSgBoolValExp(expression))
-    value =
-        ExactIntegerValue{false, static_cast<unsigned>(literal->get_value())};
-  return finish(value);
+  Value evaluateComparison(SgBinaryOp *operation) {
+    const Value left = evaluateOperand(operation->get_lhs_operand(), operation);
+    const Value right =
+        evaluateOperand(operation->get_rhs_operand(), operation);
+    if (!left || !right)
+      return std::nullopt;
+    // Operands from the source have the same type already.
+    IntegralDomain common;
+    common.width = std::max({left->getBitWidth(), right->getBitWidth(), 32u});
+    common.is_unsigned =
+        (left->isUnsigned() && left->getBitWidth() == common.width) ||
+        (right->isUnsigned() && right->getBitWidth() == common.width);
+    const llvm::APSInt first = convertIntegral(*left, common);
+    const llvm::APSInt second = convertIntegral(*right, common);
+    switch (operation->variantT()) {
+    case V_SgEqualityOp:
+      return truth(first == second, operation);
+    case V_SgNotEqualOp:
+      return truth(first != second, operation);
+    case V_SgLessThanOp:
+      return truth(first < second, operation);
+    case V_SgLessOrEqualOp:
+      return truth(first <= second, operation);
+    case V_SgGreaterThanOp:
+      return truth(first > second, operation);
+    default:
+      return truth(first >= second, operation);
+    }
+  }
+};
+
+std::optional<ExactIntegerValue>
+toExactInteger(const std::optional<llvm::APSInt> &value) {
+  if (!value)
+    return std::nullopt;
+  const llvm::APInt magnitude = value->isNegative() ? -*value : *value;
+  if (magnitude.getActiveBits() > 64)
+    return std::nullopt;
+  return ExactIntegerValue{value->isNegative(), magnitude.getZExtValue()};
 }
 
 std::optional<ExactIntegerValue>
 exactIntegerExpression(SgExpression *expression) {
-  std::unordered_set<SgExpression *> active;
-  return exactIntegerExpression(expression, active);
+  return toExactInteger(
+      IntegralConstantEvaluator(false).evaluate(expression));
+}
+
+std::optional<ExactIntegerValue>
+convertExactIntegerValue(ExactIntegerValue value, SgType *target_type,
+                         const SgNode *context) {
+  const std::optional<IntegralDomain> domain =
+      integralDomain(target_type, context);
+  if (!domain)
+    return std::nullopt;
+  const uint64_t words[] = {static_cast<uint64_t>(value.magnitude),
+                            static_cast<uint64_t>(value.magnitude >> 64)};
+  const llvm::APInt magnitude(128, words);
+  return toExactInteger(convertIntegral(
+      llvm::APSInt(value.negative ? -magnitude : magnitude, false), *domain));
 }
 
 std::optional<unsigned long long>
 exactPositiveIntegerExpression(SgExpression *expression, bool target_unsigned,
                                unsigned target_width) {
-  const std::optional<ExactIntegerValue> value =
-      exactIntegerExpression(expression);
+  const std::optional<llvm::APSInt> value =
+      IntegralConstantEvaluator(false).evaluate(expression);
   if (!value || target_width == 0 || target_width > 64)
     return std::nullopt;
-  const unsigned __int128 modulus = static_cast<unsigned __int128>(1)
-                                    << target_width;
-  unsigned __int128 bits = value->magnitude % modulus;
-  if (value->negative && bits != 0)
-    bits = modulus - bits;
-  if (bits == 0 ||
-      (!target_unsigned && (bits & (static_cast<unsigned __int128>(1)
-                                    << (target_width - 1))) != 0) ||
-      bits > std::numeric_limits<unsigned long long>::max())
-    return std::nullopt;
-  return static_cast<unsigned long long>(bits);
+  const llvm::APSInt converted =
+      convertIntegral(*value, {target_width, target_unsigned, false});
+  return converted.isStrictlyPositive()
+             ? std::optional<unsigned long long>(converted.getZExtValue())
+             : std::nullopt;
 }
 
 bool exactIntegerTypeDomain(SgType *type, const SgNode *context,
                             bool &is_unsigned, unsigned &width) {
-  if (type == nullptr || context == nullptr)
+  const std::optional<IntegralDomain> domain = integralDomain(type, context);
+  if (!domain)
     return false;
-  type = type->stripTypedefsAndModifiers();
-  if (!isSgIntegralType(type) && !isSgEnumType(type))
-    return false;
-  SageInterface::requireTargetIntegerDomain(type, context, is_unsigned, width);
+  is_unsigned = domain->is_unsigned;
+  width = domain->width;
   return width <= 64;
 }
 
@@ -34778,114 +34793,28 @@ void SageInterface::moveVariableDeclarationGroup(
   group->validate();
 }
 
-struct EvaluatedInteger {
-  llvm::APInt value = llvm::APInt(128, 0);
-  bool hasValue = false;
-};
-
-class SimpleExpressionEvaluator
-    : public AstBottomUpProcessing<EvaluatedInteger> {
-  std::set<const SgInitializedName *> active_;
-
-public:
-  explicit SimpleExpressionEvaluator(
-      std::set<const SgInitializedName *> active = {})
-      : active_(active) {}
-
-  EvaluatedInteger getValueExpressionValue(SgValueExp *valExp) {
-    std::optional<llvm::APSInt> literal = integerLiteralValue(valExp);
-    if (!literal || (literal->isUnsigned() && literal->getActiveBits() > 127))
-      return {};
-    return {literal->isUnsigned() ? literal->zextOrTrunc(128)
-                                  : literal->sextOrTrunc(128),
-            true};
-  }
-
-  EvaluatedInteger evaluateVariableReference(SgVarRefExp *vRef) {
-    ROSE_ASSERT(vRef->get_type());
-    SgModifierType *type = isSgModifierType(vRef->get_type());
-    if (type == nullptr ||
-        !type->get_typeModifier().get_constVolatileModifier().isConst())
-      return {};
-
-    SgVariableSymbol *symbol = vRef->get_symbol();
-    ROSE_ASSERT(symbol);
-    SgInitializedName *declaration = symbol->get_declaration();
-    ROSE_ASSERT(declaration);
-    SgAssignInitializer *initializer =
-        isSgAssignInitializer(declaration->get_initializer());
-    if (initializer == nullptr)
-      return {};
-
-    SgExpression *rhs = initializer->get_operand();
-    ROSE_ASSERT(rhs);
-    std::set<const SgInitializedName *> active = active_;
-    if (!active.insert(declaration).second)
-      return {};
-    SimpleExpressionEvaluator nested(active);
-    return nested.traverse(rhs);
-  }
-
-  EvaluatedInteger
-  evaluateSynthesizedAttribute(SgNode *node,
-                               SynthesizedAttributesList synList) {
-    if (auto *value = isSgValueExp(node))
-      return getValueExpressionValue(value);
-    if (auto *reference = isSgVarRefExp(node))
-      return evaluateVariableReference(reference);
-    if (isSgAssignInitializer(node)) {
-      ROSE_ASSERT(synList.size() == 1);
-      return synList.front();
-    }
-    if (isSgUnaryAddOp(node) || isSgMinusOp(node)) {
-      ROSE_ASSERT(synList.size() == 1);
-      if (!synList.front().hasValue || isSgUnaryAddOp(node))
-        return synList.front();
-      bool overflow = false;
-      llvm::APInt value =
-          llvm::APInt(128, 0).ssub_ov(synList.front().value, overflow);
-      return overflow ? EvaluatedInteger{} : EvaluatedInteger{value, true};
-    }
-
-    if (!isSgAddOp(node) && !isSgSubtractOp(node) && !isSgMultiplyOp(node) &&
-        !isSgDivideOp(node) && !isSgModOp(node))
-      return {};
-    ROSE_ASSERT(synList.size() == 2);
-    if (!synList[0].hasValue || !synList[1].hasValue)
-      return {};
-
-    const llvm::APInt &lhs = synList[0].value;
-    const llvm::APInt &rhs = synList[1].value;
-    llvm::APInt result(128, 0);
-    bool overflow = false;
-    if (isSgAddOp(node)) {
-      result = lhs.sadd_ov(rhs, overflow);
-    } else if (isSgSubtractOp(node)) {
-      result = lhs.ssub_ov(rhs, overflow);
-    } else if (isSgMultiplyOp(node)) {
-      result = lhs.smul_ov(rhs, overflow);
-    } else {
-      if (rhs.isZero())
-        return {};
-      result = lhs.sdiv_ov(rhs, overflow);
-      if (!overflow && isSgModOp(node))
-        result = lhs.srem(rhs);
-    }
-    if (overflow)
-      return {};
-    return {result, true};
-  }
-};
-
 struct SageInterface::const_int_expr_t
 SageInterface::evaluateConstIntegerExpression(SgExpression *expr) {
   ROSE_ASSERT(expr);
-  SimpleExpressionEvaluator eval;
-  EvaluatedInteger result = eval.traverse(expr);
-  if (!result.hasValue || result.value.isNegative() ||
-      result.value.getActiveBits() > std::numeric_limits<size_t>::digits)
+  const std::optional<llvm::APSInt> value =
+      IntegralConstantEvaluator(false).evaluate(expr);
+  if (!value || value->isNegative() ||
+      value->getActiveBits() > std::numeric_limits<size_t>::digits)
     return {0, false};
-  return {static_cast<size_t>(result.value.getZExtValue()), true};
+  return {static_cast<size_t>(value->getZExtValue()), true};
+}
+
+bool SageInterface::isIntegralConstantExpression(SgExpression *expression) {
+  return IntegralConstantEvaluator(true).evaluate(expression).has_value();
+}
+
+std::optional<unsigned long long>
+SageInterface::positiveIntegralConstant(SgExpression *expression) {
+  const std::optional<llvm::APSInt> value =
+      IntegralConstantEvaluator(true).evaluate(expression);
+  if (!value || !value->isStrictlyPositive() || value->getActiveBits() > 64)
+    return std::nullopt;
+  return value->getZExtValue();
 }
 
 bool SageInterface::checkTypesAreEqual(SgType *typeA, SgType *typeB) {
