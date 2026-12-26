@@ -3346,6 +3346,12 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   pragma_decl->unsetCompilerGenerated();
   pragma_decl->setOutputInCodeGeneration();
   pragma_decl->set_parent(scope);
+  if (captured.index.has_value()) {
+    const unsigned order =
+        p_openmp_pragma_callback->getPragmas().at(*captured.index).next_token;
+    start_fi->set_source_sequence_number(order);
+    publishClangTranslationUnitSourceOrder(pragma_decl, order);
+  }
   if (!pragma_decl->get_cxx_source_text().empty() ||
       pragma_decl->get_cxx_top_level_macro_expansion() ||
       pragma_decl->get_cxx_pragma_payload_kind() !=

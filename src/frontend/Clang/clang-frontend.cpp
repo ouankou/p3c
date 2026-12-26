@@ -2083,8 +2083,21 @@ void finishSageAST(ClangToSageTranslator &translator) {
 
       // Lexical indexing includes the written lambda body reached through its
       // typed call-operator reference, without adopting canonical declarations.
+      // A constructor also has an initializer list if none is written.
+      const auto is_unwritten_initializer_list = [node] {
+        SgCtorInitializerList *list = isSgCtorInitializerList(node);
+        return list != nullptr &&
+               std::none_of(list->get_ctors().begin(), list->get_ctors().end(),
+                            [](const SgInitializedName *initializer) {
+                              return initializer != nullptr &&
+                                     initializer
+                                         ->get_ctor_initializer_source_order()
+                                         .has_value();
+                            });
+      };
       const bool is_semantic_statement_container =
-          isSgCatchStatementSeq(node) != nullptr;
+          isSgCatchStatementSeq(node) != nullptr ||
+          is_unwritten_initializer_list();
       SgLocatedNode *located = isSgLocatedNode(node);
       const bool is_statement_anchor = isSgStatement(node) != nullptr;
       auto expression_list_has_owner_file_boundary =
