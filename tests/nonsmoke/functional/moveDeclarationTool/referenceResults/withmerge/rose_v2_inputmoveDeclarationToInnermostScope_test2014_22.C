@@ -580,7 +580,7 @@ public:
     return *(this);
   }
   __normal_iterator operator--(int ) { return __normal_iterator((_M_current)--); }
-  reference operator[](const difference_type &__n) const { return __n[_M_current]; }
+  reference operator[](const difference_type &__n) const { return _M_current[__n]; }
   __normal_iterator &operator+=(const difference_type &__n) {
     _M_current += __n;
     return *(this);
@@ -2697,7 +2697,7 @@ private:
       if (__builtin_expect((this) != &_S_empty_rep(), false)) {
         (this)->_M_set_sharable();
         (this)->_M_length = __n;
-        traits_type::assign(__n[(this)->_M_refdata()], _S_terminal);
+        traits_type::assign((this)->_M_refdata()[__n], _S_terminal);
       }
     }
 
@@ -2840,22 +2840,22 @@ public:
   void clear() { _M_mutate(0, (this)->size(), 0); }
   bool empty() const { return (this)->size() == 0; }
   const_reference operator[](size_type __pos) const {;
-    return __pos[_M_data()];
+    return _M_data()[__pos];
   }
   reference operator[](size_type __pos) {;;
     _M_leak();
-    return __pos[_M_data()];
+    return _M_data()[__pos];
   }
   const_reference at(size_type __n) const {
     if (__n >= (this)->size())
       __throw_out_of_range(("basic_string::at"));
-    return __n[_M_data()];
+    return _M_data()[__n];
   }
   reference at(size_type __n) {
     if (__n >= size())
       __throw_out_of_range(("basic_string::at"));
     _M_leak();
-    return __n[_M_data()];
+    return _M_data()[__n];
   }
   basic_string &operator+=(const basic_string &__str) { return (this)->append(__str); }
   basic_string &operator+=(const _CharT *__s) { return (this)->append(__s); }
@@ -2875,7 +2875,7 @@ public:
     const size_type __len = 1 + (this)->size();
     if (__len > (this)->capacity() || _M_rep()->_M_is_shared())
       (this)->reserve(__len);
-    traits_type::assign((this)->size()[_M_data()], __c);
+    traits_type::assign(_M_data()[(this)->size()], __c);
     _M_rep()->_M_set_length_and_sharable(__len);
   }
   basic_string &assign(const basic_string &__str);
@@ -3102,7 +3102,7 @@ template <typename _InIterator> _CharT *basic_string<_CharT, _Traits, _Alloc>::_
   _CharT __buf[128];
   size_type __len = 0;
   while (__beg != __end && __len < sizeof((__buf)) / sizeof(_CharT)){
-    __len++[__buf] = *__beg;
+    __buf[__len++] = *__beg;
     ++__beg;
   }
   _Rep *__r = _Rep::_S_create(__len, size_type(0), __a);
@@ -3115,7 +3115,7 @@ template <typename _InIterator> _CharT *basic_string<_CharT, _Traits, _Alloc>::_
         __r->_M_destroy(__a);
         __r = __another;
       }
-      __len++[__r->_M_refdata()] = *__beg;
+      __r->_M_refdata()[__len++] = *__beg;
       ++__beg;
     }
   }
@@ -3440,7 +3440,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
     return __pos <= __size?__pos : npos;
   if (__n <= __size) {
     for (; __pos <= __size - __n; ++__pos)
-      if (traits_type::eq(__pos[__data], __s[0]) && traits_type::compare(__data + __pos + 1, __s + 1, __n - 1) == 0)
+      if (traits_type::eq(__data[__pos], __s[0]) && traits_type::compare(__data + __pos + 1, __s + 1, __n - 1) == 0)
         return __pos;
   }
   return npos;
@@ -3475,14 +3475,14 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
     if (--__size > __pos)
       __size = __pos;
     for (++__size; __size-- > 0; )
-      if (traits_type::eq(__size[_M_data()], __c))
+      if (traits_type::eq(_M_data()[__size], __c))
         return __size;
   }
   return npos;
 }
 template <typename _CharT, typename _Traits, typename _Alloc> typename basic_string<_CharT, _Traits, _Alloc>::size_type basic_string<_CharT, _Traits, _Alloc>::find_first_of(const _CharT *__s, size_type __pos, size_type __n) const {;
   for (; __n && __pos < (this)->size(); ++__pos) {
-    const _CharT *__p = traits_type::find(__s, __n, __pos[_M_data()]);
+    const _CharT *__p = traits_type::find(__s, __n, _M_data()[__pos]);
     if (__p)
       return __pos;
   }
@@ -3494,7 +3494,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
     if (--__size > __pos)
       __size = __pos;
     do  {
-      if (traits_type::find(__s, __n, __size[_M_data()]))
+      if (traits_type::find(__s, __n, _M_data()[__size]))
         return __size;
     }while (__size-- != 0);
   }
@@ -3502,13 +3502,13 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
 }
 template <typename _CharT, typename _Traits, typename _Alloc> typename basic_string<_CharT, _Traits, _Alloc>::size_type basic_string<_CharT, _Traits, _Alloc>::find_first_not_of(const _CharT *__s, size_type __pos, size_type __n) const {;
   for (; __pos < (this)->size(); ++__pos)
-    if (!traits_type::find(__s, __n, __pos[_M_data()]))
+    if (!traits_type::find(__s, __n, _M_data()[__pos]))
       return __pos;
   return npos;
 }
 template <typename _CharT, typename _Traits, typename _Alloc> typename basic_string<_CharT, _Traits, _Alloc>::size_type basic_string<_CharT, _Traits, _Alloc>::find_first_not_of(_CharT __c, size_type __pos) const {
   for (; __pos < (this)->size(); ++__pos)
-    if (!traits_type::eq(__pos[_M_data()], __c))
+    if (!traits_type::eq(_M_data()[__pos], __c))
       return __pos;
   return npos;
 }
@@ -3518,7 +3518,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
     if (--__size > __pos)
       __size = __pos;
     do  {
-      if (!traits_type::find(__s, __n, __size[_M_data()]))
+      if (!traits_type::find(__s, __n, _M_data()[__size]))
         return __size;
     }while (__size--);
   }
@@ -3530,7 +3530,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> typename basic_str
     if (--__size > __pos)
       __size = __pos;
     do  {
-      if (!traits_type::eq(__size[_M_data()], __c))
+      if (!traits_type::eq(_M_data()[__size], __c))
         return __size;
     }while (__size--);
   }
@@ -3611,7 +3611,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> basic_istream<_Cha
           __str.append(__buf, sizeof((__buf)) / sizeof(_CharT));
           __len = 0;
         }
-        __len++[__buf] = _Traits::to_char_type(__c);
+        __buf[__len++] = _Traits::to_char_type(__c);
         ++__extracted;
         __c = __in.rdbuf()->snextc();
       }
