@@ -7778,13 +7778,13 @@ static bool is_instantiated_static_data_member_from_template_pattern(
 
   const clang::VarDecl *instantiation_pattern =
       var_decl->getInstantiatedFromStaticDataMember();
-  if (member_kind == clang::TSK_ImplicitInstantiation &&
-      instantiation_pattern != nullptr) {
-    // Clang materializes an implicit specialization of an out-of-line static
-    // data-member definition in the enclosing namespace.  That declaration has
-    // the pattern's lexical DeclContext and physical range, but owns no source
-    // tokens of its own.  The explicit source pattern is the sole lexical
-    // surface; each implicit specialization is semantic class-owned state.
+  if (member_is_instantiation && instantiation_pattern != nullptr) {
+    // Clang materializes the instantiation of an out-of-line static data-member
+    // definition in the enclosing namespace, also for an explicit instantiation
+    // of the class.  That declaration has the pattern's lexical DeclContext and
+    // physical range, but owns no source tokens of its own.  The source pattern
+    // is the sole lexical surface; each instantiation is semantic class-owned
+    // state.
     return true;
   }
 
@@ -45304,8 +45304,11 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
       suppress_explicit_specialization_not_in_main_file;
   bool is_explicit_instantiation =
       source_explicit_instantiation && !defer_explicit_instantiation_source;
+  // The kind of a declaration with extern changes when the class is
+  // instantiated later.
   bool is_extern_instantiation =
-      specialization_kind == clang::TSK_ExplicitInstantiationDeclaration;
+      source_explicit_instantiation &&
+      class_tpl_spec_decl->getExternKeywordLoc().isValid();
   const bool semantic_only_class_specialization =
       suppress_semantic_only_instantiation || source_explicit_instantiation ||
       semantic_only_explicit_specialization || imported_external_specialization;
@@ -67891,6 +67894,27 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 pattern, /*allow_on_demand=*/true)));
       }
       ROSE_ASSERT(specialized_template_decl != nullptr);
+      // All declarations of an instantiation name the declaration of the
+      // template that its first one names, also when the translation has
+      // reached other declarations of the template since.
+      if (SgFunctionDeclaration *translated = isSgFunctionDeclaration(
+              unwrap_template_instantiation_directive_decl(
+                  lookupSgDeclarationForClangDecl(
+                      function_decl,
+                      /*allow_on_demand=*/false)))) {
+        SgFunctionDeclaration *first = canonical_function_identity(translated);
+        SgDeclarationStatement *named = nullptr;
+        if (auto *function = isSgTemplateInstantiationFunctionDecl(first))
+          named = function->get_templateDeclaration();
+        else if (auto *member =
+                     isSgTemplateInstantiationMemberFunctionDecl(first))
+          named = member->get_templateDeclaration();
+        if (named != nullptr &&
+            canonical_function_identity(isSgFunctionDeclaration(named)) ==
+                canonical_function_identity(
+                    isSgFunctionDeclaration(specialized_template_decl)))
+          specialized_template_decl = named;
+      }
       if (isMethodDecl ? isSgTemplateMemberFunctionDeclaration(
                              specialized_template_decl) == nullptr
                        : isSgTemplateFunctionDeclaration(
