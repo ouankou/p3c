@@ -76867,8 +76867,11 @@ void ClangToSageTranslator::constructDestructorEpilogue(
         }
         type = array->getElementType();
       }
+      // The destructor of an anonymous union isn't called.
       if (!empty_array)
-        if (const auto *object = type->getAsCXXRecordDecl())
+        if (const auto *object = type->getAsCXXRecordDecl();
+            object != nullptr &&
+            !(object->isUnion() && object->isAnonymousStructOrUnion()))
           append(object, field, SgCxxSubobjectDestruction::e_member);
     }
   }
