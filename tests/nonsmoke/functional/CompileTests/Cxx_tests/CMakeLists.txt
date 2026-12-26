@@ -65,6 +65,7 @@ set(CXX_TESTCODES
   rex_frontend_header_member_initializer_ownership.cpp
   rex_frontend_hidden_variable_semantic_scope.cpp
   rex_analysis_switch_declaration_before_label.cpp
+  rex_frontend_unparse_options_together.cpp
   rex_frontend_header_typedef_template_argument.cpp
   rex_frontend_dependent_member_typedef_identity.cpp
   rex_frontend_dependent_nested_friend_header.cpp
@@ -5030,6 +5031,26 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_frontend_embedded_base_owner
   rex_frontend_embedded_base_owner.cpp)
+
+# The program works with each option, and both together write the source file
+# and its own header as they are.
+add_test(
+  NAME Cxx_tests_rex_frontend_unparse_options_together_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_unparse_options_together; rm -rf \$name; \
+     mkdir \$name; cd \$name; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name.* .; \
+     for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles '-rose:unparse_tokens -rose:unparseHeaderFiles'; do \
+       $<TARGET_FILE:testTranslator> -std=c++14 -w -rose:verbose 0 \$mode \$name.cpp -o program; \
+       ./program; \
+       rm program; \
+     done; \
+     cmp \$name.cpp rose_\$name.cpp; \
+     cmp \$name.h _rose_unparsed_headers_/\$name.h"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_unparse_options_together_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
 
 add_test(
   NAME Cxx_tests_rex_frontend_system_header_default_template_roundtrip

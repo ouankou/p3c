@@ -126,14 +126,6 @@ const string FileHelper::pathDelimiter = "/";
 
 void detectMacroOrIncludeFileExpansions(SgSourceFile *sourceFile);
 
-static bool shouldBuildTokenMapping(const SgSourceFile *sourceFile) {
-  if (sourceFile == NULL) {
-    return false;
-  }
-
-  return sourceFile->get_unparse_tokens();
-}
-
 static void copyLanguageSettings(SgSourceFile *target,
                                  const SgSourceFile *reference) {
   ROSE_ASSERT(target != NULL);
@@ -1761,11 +1753,6 @@ int SgProject::parse() {
         }
 
         SgSourceFile *traversalRoot = rootIt->second;
-        if (unparse_using_tokens == true &&
-            !shouldBuildTokenMapping(traversalRoot)) {
-          continue;
-        }
-
         ensureSourceFileIncludeRoot(this, traversalRoot);
 
         const set<string> &includedSet = it->second;
@@ -1812,7 +1799,6 @@ int SgProject::parse() {
           headerFile->set_isHeaderFile(true);
           headerFile->set_unparseHeaderFiles(
               traversalRoot->get_unparseHeaderFiles());
-          headerFile->set_unparse_tokens(traversalRoot->get_unparse_tokens());
           copyLanguageSettings(headerFile, traversalRoot);
 
           if (insertFrontendSourceFile(sourceFilesByPath, includedPath,
@@ -1842,6 +1828,11 @@ int SgProject::parse() {
                     includedPath.c_str());
             ROSE_ABORT();
           }
+
+          // Only headers of the application are written, so only they need
+          // tokens.
+          headerFile->set_unparse_tokens(unparse_using_tokens &&
+                                         includeFile->get_isApplicationFile());
 
           if (includeFile->get_source_file() == NULL) {
             includeFile->set_source_file(headerFile);
@@ -1935,7 +1926,7 @@ int SgProject::parse() {
             ROSE_ABORT();
           }
 
-          if (unparse_using_tokens == true) {
+          if (headerFile->get_unparse_tokens()) {
             if (Rose::tokenSubsequenceMapOfMapsBySourceFile.find(headerFile) !=
                 Rose::tokenSubsequenceMapOfMapsBySourceFile.end()) {
               std::map<SgNode *, TokenStreamSequenceToNodeMapping *>
