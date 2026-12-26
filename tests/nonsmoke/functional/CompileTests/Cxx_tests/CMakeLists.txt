@@ -70,6 +70,7 @@ set(CXX_TESTCODES
   rex_frontend_early_declarations.cpp
   rex_frontend_early_local_types.cpp
   rex_frontend_partial_specialization_members.cpp
+  rex_frontend_range_for_closures.cpp
   rex_frontend_deduced_local_types.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
@@ -9447,6 +9448,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_late_specializations
   rex_frontend_partial_specialization_members
+  rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
   rex_frontend_user_defined_literal_classes
   )

@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "unparse_format.h"
 
@@ -31,6 +32,17 @@ class Unparse_MOD_SAGE;
 class PreprocessingInfo;
 class TokenUnparseFrontierContext;
 struct TokenUnparseFrontierFileContext;
+
+//! Finds the statements of a range-for's range, begin and end declarations,
+//! which aren't written.
+class RangeForSemanticPayloadClassifier {
+  std::unordered_set<SgNode *> outsideSemanticRangeFor;
+  std::unordered_map<SgNode *, std::unordered_map<SgNode *, size_t>>
+      childCounts;
+
+public:
+  bool matches(SgStatement *statement, const char *contract);
+};
 
 using UnparsePreprocessingInfoRewriteMap =
     std::map<const PreprocessingInfo *, std::string>;
