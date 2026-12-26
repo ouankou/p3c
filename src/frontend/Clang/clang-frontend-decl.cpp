@@ -23979,6 +23979,8 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
       p_semantic_expression_subtree_depth, decl);
   ScopedOnDemandDeclarationExpressionRole literal_expression_role(
       p_user_defined_literal_semantic_expression_depth, decl);
+  ScopedOnDemandDeclarationExpressionRole literal_call_role(
+      p_user_defined_literal_semantic_call_depth, decl);
   ScopedOnDemandDeclarationTypeSurfaceRole type_surface_role(
       p_explicit_template_id_type_use_depth,
       p_reconstructed_template_argument_surface_depth,
@@ -52726,6 +52728,8 @@ ClangToSageTranslator::ensureNamespaceDeclaration(
       p_semantic_expression_subtree_depth, ns_decl);
   ScopedOnDemandDeclarationExpressionRole literal_expression_role(
       p_user_defined_literal_semantic_expression_depth, ns_decl);
+  ScopedOnDemandDeclarationExpressionRole literal_call_role(
+      p_user_defined_literal_semantic_call_depth, ns_decl);
   ScopedOnDemandDeclarationTypeSurfaceRole type_surface_role(
       p_explicit_template_id_type_use_depth,
       p_reconstructed_template_argument_surface_depth,
