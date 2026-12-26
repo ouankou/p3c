@@ -2404,35 +2404,6 @@ int UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
       ROSE_ABORT();
     }
   }
-  bool emitted_text_ends_with_newline = unp->cur.line_is_empty();
-  bool awaiting_pragma_suffix = false;
-
-  auto record_emitted_text = [&](const std::string &text) {
-    if (text.empty()) {
-      return;
-    }
-    emitted_text_ends_with_newline = text.back() == '\n' || text.back() == '\r';
-  };
-  auto token_source_start_line = [](SgToken *token) {
-    return token->get_startOfConstruct()->get_line();
-  };
-  auto token_source_end_line = [](SgToken *token) {
-    return token->get_endOfConstruct()->get_line();
-  };
-  auto last_line_is_pragma_prefix = [](const std::string &text) {
-    const size_t last_line_start =
-        text.find_last_of("\r\n") == std::string::npos
-            ? 0
-            : text.find_last_of("\r\n") + 1;
-    const size_t pos = text.find_first_not_of(" \t\f\v", last_line_start);
-    if (pos == std::string::npos) {
-      return false;
-    }
-
-    return text.compare(pos, 7, "#pragma") == 0 &&
-           text.find_first_not_of(" \t\f\v", pos + 7) == std::string::npos;
-  };
-
   bool unparseStatus = (canBeUnparsedFromTokenStream(sourceFile, stmt) == true);
 
   if (unparseStatus == true) {
@@ -2625,151 +2596,25 @@ int UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
               break;
             }
 
-            if (emitted_text_ends_with_newline == false &&
+            if (!unp->cur.line_is_empty() &&
                 (checkLeadingTokenStreamForCppDirective == true ||
                  leadingTokenStreamStartsWithDirectiveOrComment == true) &&
                 foundLeadingCR == false) {
               unp->get_output_stream().emit_raw_text("\n");
-              emitted_text_ends_with_newline = true;
             }
 
-            for (int j = leading_interval.begin; j < leading_interval.end;
-                 j++) {
-              const std::string &token_text =
-                  tokenVector[j]->get_lexeme_string();
-              const std::string &emitted_token_text = token_text;
-              const int classification =
-                  tokenVector[j]->get_classification_code();
-              const bool pragma_prefix_continues =
-                  last_line_is_pragma_prefix(emitted_token_text);
-              // Exact token payloads bypass syntax formatting but still update
-              // the formatter's position state atomically.
-              unp->get_output_stream().emit_raw_text(emitted_token_text);
-              record_emitted_text(emitted_token_text);
-              if (classification == ROSE_token_ids::C_CXX_PREPROCESSING_INFO &&
-                  emitted_token_text.find('\n') == std::string::npos &&
-                  emitted_token_text.find('\r') == std::string::npos) {
-                awaiting_pragma_suffix = true;
-                if (!pragma_prefix_continues) {
-                  unp->get_output_stream().emit_raw_text("\n");
-                  emitted_text_ends_with_newline = true;
-                  awaiting_pragma_suffix = false;
-                }
-              } else if (emitted_token_text.find('\n') != std::string::npos ||
-                         emitted_token_text.find('\r') != std::string::npos ||
-                         classification !=
-                             ROSE_token_ids::C_CXX_PREPROCESSING_INFO) {
-                awaiting_pragma_suffix = false;
-              }
-
-              if (classification == ROSE_token_ids::C_CXX_COMMENTS &&
-                  j + 1 == leading_interval.end &&
-                  emitted_text_ends_with_newline == false) {
-                const int comment_end_line =
-                    token_source_end_line(tokenVector[j]);
-                const int statement_start_line =
-                    token_source_start_line(tokenVector[core_interval.begin]);
-                if (comment_end_line < statement_start_line) {
-                  unp->get_output_stream().emit_raw_text("\n");
-                  emitted_text_ends_with_newline = true;
-                }
-              }
-            }
+            for (int j = leading_interval.begin; j < leading_interval.end; j++)
+              unp->get_output_stream().emit_raw_text(
+                  tokenVector[j]->get_lexeme_string());
           }
         } else if (!leadingBoundaryAlreadyEmitted) {
           unparseAttachedPreprocessingInfo(stmt, info,
                                            PreprocessingInfo::before);
         }
       }
-      for (int j = core_interval.begin; j < core_interval.end; j++) {
-        const std::string &token_text = tokenVector[j]->get_lexeme_string();
-        std::string emitted_token_text = token_text;
-        const int classification = tokenVector[j]->get_classification_code();
-        const bool is_preprocessing_token =
-            classification == ROSE_token_ids::C_CXX_PREPROCESSING_INFO ||
-            classification == ROSE_token_ids::C_CXX_PRAGMA;
-        if (classification == ROSE_token_ids::C_CXX_COMMENTS &&
-            j > core_interval.begin) {
-          const int prev_class = tokenVector[j - 1]->get_classification_code();
-          if (prev_class == ROSE_token_ids::C_CXX_WHITESPACE) {
-            size_t non_newline = 0;
-            while (non_newline < emitted_token_text.size() &&
-                   (emitted_token_text[non_newline] == '\n' ||
-                    emitted_token_text[non_newline] == '\r')) {
-              ++non_newline;
-            }
-            if (non_newline > 0) {
-              emitted_token_text.erase(0, non_newline);
-            }
-          }
-        }
-        const bool token_contains_newline =
-            emitted_token_text.find('\n') != std::string::npos ||
-            emitted_token_text.find('\r') != std::string::npos;
-        const bool pragma_prefix_continues =
-            last_line_is_pragma_prefix(emitted_token_text);
-        const bool awaiting_suffix_before_token = awaiting_pragma_suffix;
-        const bool is_pragma_suffix_continuation =
-            awaiting_suffix_before_token && !token_contains_newline;
-        if (is_preprocessing_token && emitted_text_ends_with_newline == false &&
-            !is_pragma_suffix_continuation) {
-          unp->get_output_stream().emit_raw_text("\n");
-          emitted_text_ends_with_newline = true;
-        }
-        // Exact token payloads bypass syntax formatting but still update the
-        // formatter's position state atomically.
-        unp->get_output_stream().emit_raw_text(emitted_token_text);
-        record_emitted_text(emitted_token_text);
-        if (classification == ROSE_token_ids::C_CXX_COMMENTS &&
-            emitted_text_ends_with_newline == false &&
-            j + 1 < core_interval.end) {
-          bool intervening_newline_token = false;
-          int next_non_whitespace = j + 1;
-          while (next_non_whitespace < core_interval.end) {
-            SgToken *next_token = tokenVector[next_non_whitespace];
-            if (next_token == nullptr) {
-              ++next_non_whitespace;
-              continue;
-            }
-
-            const int next_classification =
-                next_token->get_classification_code();
-            if (next_classification != ROSE_token_ids::C_CXX_WHITESPACE) {
-              break;
-            }
-
-            const std::string &next_text = next_token->get_lexeme_string();
-            if (next_text.find('\n') != std::string::npos ||
-                next_text.find('\r') != std::string::npos) {
-              intervening_newline_token = true;
-              break;
-            }
-            ++next_non_whitespace;
-          }
-
-          if (!intervening_newline_token &&
-              next_non_whitespace < core_interval.end) {
-            const int comment_end_line = token_source_end_line(tokenVector[j]);
-            const int next_start_line =
-                token_source_start_line(tokenVector[next_non_whitespace]);
-            if (comment_end_line < next_start_line) {
-              unp->get_output_stream().emit_raw_text("\n");
-              emitted_text_ends_with_newline = true;
-            }
-          }
-        }
-        if (pragma_prefix_continues) {
-          awaiting_pragma_suffix = true;
-        } else if (awaiting_suffix_before_token) {
-          awaiting_pragma_suffix = !token_contains_newline;
-        } else if (is_preprocessing_token && token_contains_newline == false) {
-          unp->get_output_stream().emit_raw_text("\n");
-          emitted_text_ends_with_newline = true;
-          awaiting_pragma_suffix = false;
-        } else if (token_contains_newline) {
-          awaiting_pragma_suffix = false;
-        }
-      }
+      for (int j = core_interval.begin; j < core_interval.end; j++)
+        unp->get_output_stream().emit_raw_text(
+            tokenVector[j]->get_lexeme_string());
 
       // DQ (5/3/2021): Independent of if this is the global scope or not, we
       // need to output the trailing whitespace if this is the last statement.
