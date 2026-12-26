@@ -378,6 +378,22 @@ ROSE_DLL_API std::string generateLibSourceFileName(SgBasicBlock *target);
 
 ROSE_DLL_API SgType *captureValueType(SgType *type);
 
+/*!
+ *  \brief Maps the types that a region of a template names without a qualifier
+ *  to the names that they have outside of the template.
+ */
+void bindMemberTypes(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
+                     SgCopyHelp &type_bindings);
+/*!
+ *  \brief Builds the empty struct that wraps the parameters of an outlined
+ *  function.  It is a template if the outlined code is in a template.
+ */
+SgClassDeclaration *buildWrapperDeclaration(const SgName &name,
+                                            SgFunctionDeclaration *source,
+                                            SgScopeStatement *scope);
+//! The type of the wrapper in the outlined code and in its source.
+SgType *wrapperType(SgClassDeclaration *wrapper);
+
 /*!\brief Generate a struct declaration to wrap all variables to be passed to
  * the outlined function There are two ways to wrap a variable: Using its value
  * vs. Using its address (pointer type)
@@ -488,11 +504,24 @@ void appendIndividualFunctionCallArgs(
                               // original types
     SgExprListExp *e_list);   // the result expression list
 /*!
+ *  \brief Returns the dependent name that a class template, or a class, enum or
+ *  other name inside it, has outside of that template, such as
+ *  `Outer<T>::Inner`, or null for a declaration that is not in a template.
+ */
+SgNonrealDecl *buildDependentName(SgDeclarationStatement *declaration);
+/*!
  *  \brief Forgets how the source under \a root qualifies names.  The written
  *  names fit the scope that they are in, and not always one that the code moves
  *  to.
  */
 void forgetWrittenNames(SgNode *root);
+/*!
+ *  \brief Names an outlined function.  A template is named with its arguments,
+ *  since the runtime's parameters do not say what they are.
+ */
+SgExpression *buildFunctionReference(
+    SgFunctionDeclaration *source_call_declaration, SgScopeStatement *scope,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan = {});
 /*!
  *  \brief Generates a call to an outlined function.
  */

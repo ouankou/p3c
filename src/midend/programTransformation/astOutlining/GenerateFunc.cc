@@ -341,6 +341,19 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
     SgTemplateParameter *param_copy =
         SageInterface::cloneDetachedGeneratedTemplateParameter(
             param, "outlined-function-template-parameter");
+    // Every use names all arguments.
+    param_copy->set_defaultTypeParameter(NULL);
+    if (SgExpression *value = param_copy->get_defaultExpressionParameter()) {
+      param_copy->set_defaultExpressionParameter(NULL);
+      value->set_parent(NULL);
+      SageInterface::deleteAST(value);
+    }
+    if (SgTemplateArgument *argument =
+            param_copy->get_defaultTemplateArgument()) {
+      param_copy->set_defaultTemplateArgument(NULL);
+      argument->set_parent(NULL);
+      SageInterface::deleteAST(argument);
+    }
     copy->push_back(param_copy);
   }
   return copy;
@@ -607,6 +620,36 @@ createTemplateFuncSkeleton(const string &name, SgType *ret_type,
   validateOutlinedFunctionSignature(def, params);
 
   return def;
+}
+
+SgClassDeclaration *
+Outliner::buildWrapperDeclaration(const SgName &name,
+                                  SgFunctionDeclaration *source,
+                                  SgScopeStatement *scope) {
+  const auto ownership =
+      SageBuilder::declaration_ownership::transformationDetached();
+  SgTemplateParameterPtrList parameters;
+  appendLexicalTemplateParameters(source, parameters);
+  if (parameters.empty())
+    return SageBuilder::buildStructDeclaration(ownership, name, scope);
+
+  const auto scopes =
+      SageBuilder::template_class_declaration_scopes::fromExactSemanticScope(
+          scope);
+  SgTemplateArgumentPtrList no_arguments;
+  std::unique_ptr<SgTemplateParameterPtrList> canonical_parameters(
+      copyTemplateParameterList(parameters));
+  std::unique_ptr<SgTemplateParameterPtrList> defining_parameters(
+      copyTemplateParameterList(parameters));
+  SgTemplateClassDeclaration *canonical =
+      SageBuilder::buildNondefiningTemplateClassDeclaration(
+          SageBuilder::declaration_ownership::semanticAuxiliary(), name,
+          SgClassDeclaration::e_struct, scopes, canonical_parameters.get(),
+          &no_arguments, &name);
+  return SageBuilder::buildTemplateClassDeclaration(
+      ownership, name, SgClassDeclaration::e_struct, scopes, canonical,
+      canonical_parameters.get(), defining_parameters.get(), &no_arguments,
+      &name);
 }
 
 static SgTypedefDeclaration *
@@ -1444,6 +1487,28 @@ static SgName allocateExactUnpackLocalName(const SgName &requestedName,
   }
 }
 
+// Inside a class template, a class, enum or typedef that it contains is known
+// by its name.  The outlined function is outside, where the type depends on the
+// arguments.
+void Outliner::bindMemberTypes(SgBasicBlock *source_body,
+                               const ASTtools::VarSymSet_t &symbols,
+                               SgCopyHelp &type_bindings) {
+  std::set<SgType *> types;
+  for (SgNode *node : ASTtools::writtenNodes(source_body))
+    for (const auto &member : node->returnDataMemberPointers())
+      collectTypes(isSgType(member.first), types);
+  for (const SgVariableSymbol *symbol : symbols) {
+    collectTypes(symbol->get_declaration()->get_type(), types);
+    collectTypes(exactCapturedVariableSourceType(symbol->get_declaration()),
+                 types);
+  }
+  for (SgType *type : types)
+    if (auto *named = isSgNamedType(type))
+      if (SgNonrealDecl *outside =
+              Outliner::buildDependentName(named->get_declaration()))
+        type_bindings.insertCopiedNodePair(type, outside->get_type());
+}
+
 static SgVariableDeclaration *createUnpackDecl(
     SgInitializedName *param, // the function parameter
     int index,                // the index to the array of pointers type
@@ -1707,7 +1772,7 @@ static SgVariableDeclaration *createUnpackDecl(
         SgVarRefExp *field_ref = buildVarRefExp(field_name, struct_def);
         param_ref = buildArrowExp(
             buildCastExp(buildVarRefExp(param, scope),
-                         buildPointerType(struct_decl->get_type())),
+                         buildPointerType(Outliner::wrapperType(struct_decl))),
             field_ref, field_ref->get_type());
         if (!use_cxx_capture_reference && !isSgArrayType(local_type))
           param_ref = buildCastExp(param_ref, local_type);
@@ -3044,6 +3109,69 @@ static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
   }
 }
 
+// Outside of a class template, its static member functions and the enumerators
+// of its scoped enums are dependent names, such as `Outer<T>::function`.
+static void nameTemplateMembers(SgBasicBlock *region) {
+  auto member_of = [](SgDeclarationStatement *owner,
+                      const SgName &name) -> SgNonrealDecl * {
+    SgNonrealDecl *outer = Outliner::buildDependentName(owner);
+    if (outer == nullptr)
+      return nullptr;
+    return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
+                               name, outer->get_nonreal_decl_scope(), nullptr)
+                               ->get_declaration());
+  };
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    if (isSgDotExp(node->get_parent()) || isSgArrowExp(node->get_parent()))
+      continue;
+    auto *name = isSgNonrealRefExp(node);
+    SgFunctionSymbol *function = nullptr;
+    if (auto *reference = isSgMemberFunctionRefExp(node))
+      function = reference->get_symbol();
+    else if (auto *reference = isSgTemplateMemberFunctionRefExp(node))
+      function = reference->get_symbol();
+    auto *enumerator = isSgEnumVal(node);
+    SgNonrealDecl *outside = nullptr;
+    if (name != nullptr)
+      outside =
+          Outliner::buildDependentName(name->get_symbol()->get_declaration());
+    else if (function != nullptr)
+      outside = member_of(
+          isSgClassDefinition(function->get_declaration()->get_scope())
+              ->get_declaration(),
+          function->get_name());
+    else if (enumerator != nullptr &&
+             enumerator->get_declaration()->get_isScopedEnum())
+      outside =
+          member_of(enumerator->get_declaration(), enumerator->get_name());
+    if (outside == nullptr)
+      continue;
+    auto *symbol = isSgNonrealSymbol(outside->get_symbol_from_symbol_table());
+    if (name != nullptr) {
+      name->set_symbol(symbol);
+    } else {
+      name = SageBuilder::buildNonrealRefExp_nfi(symbol);
+      name->set_semantic_role(function != nullptr
+                                  ? SgNonrealRefExp::e_dependent_callable
+                                  : SgNonrealRefExp::e_nonreal_reference);
+      SageInterface::setOneSourcePositionForTransformation(name);
+      SageInterface::replaceExpression(isSgExpression(node), name);
+    }
+    // A dependent name has exactly the qualifiers that it was written with.
+    int length = 0;
+    for (SgNode *scope = outside->get_parent();
+         scope != nullptr && isSgGlobal(scope) == nullptr;
+         scope = scope->get_parent())
+      if (auto *space = isSgNamespaceDefinitionStatement(scope))
+        length += !space->get_namespaceDeclaration()->get_isUnnamedNamespace();
+      else
+        length += isSgNonrealDecl(scope) != nullptr;
+    name->set_explicit_global_qualification(false);
+    name->set_explicit_name_qualification_tokens(SgStringList());
+    name->set_explicit_name_qualification_length(length);
+  }
+}
+
 // Without written qualifiers, name qualification finds those that the new scope
 // needs.  A qualifier that begins with the global scope fits everywhere.
 void Outliner::forgetWrittenNames(SgNode *root) {
@@ -3366,6 +3494,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(isValidOutliningScope(scope));
 
   Outliner::forgetWrittenNames(s);
+  nameTemplateMembers(s);
 
   SgName func_name(func_name_str);
   OutlinedFunctionParameterPlan parameter_plan =
@@ -3387,12 +3516,8 @@ SgFunctionDeclaration *Outliner::generateFunction(
             "exact types are carried only as template arguments\n");
     ROSE_ABORT();
   }
-  bool is_template_instantiation =
-      isSgTemplateInstantiationFunctionDecl(enclosing_func) != NULL ||
-      isSgTemplateInstantiationMemberFunctionDecl(enclosing_func) != NULL;
-
   SgFunctionDeclaration *func = NULL;
-  if (!template_params.empty() && !is_template_instantiation) {
+  if (!template_params.empty()) {
     func = createTemplateFuncSkeleton(func_name, SgTypeVoid::createType(),
                                       parameter_plan, scope, template_params);
   } else {
@@ -3426,6 +3551,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
 
   ROSE_ASSERT(func_body->get_statements().empty() == true);
   SgTreeCopy type_bindings;
+  bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
   SgStatement *type_dependency_tail = func_body->get_statements().empty()
                                           ? nullptr

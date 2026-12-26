@@ -263,6 +263,107 @@ static void appendExplicitTemplateArguments(
   }
 }
 
+static SgNonrealDecl *buildName(const SgName &name, SgScopeStatement *scope,
+                                const SgTemplateArgumentPtrList *arguments,
+                                SgDeclarationStatement *target,
+                                SgType *aliased_type = nullptr) {
+  return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
+                             name, scope, arguments, target, aliased_type)
+                             ->get_declaration());
+}
+
+// The same for a name that is dependent already.
+static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use) {
+  if (use->get_is_template_param())
+    return nullptr;
+  SgDeclarationStatement *target = use->get_templateDeclaration();
+  const bool names_template = isSgTemplateClassDeclaration(target) ||
+                              isSgTemplateTypedefDeclaration(target);
+  if (!names_template &&
+      (isSgClassDeclaration(target) || isSgEnumDeclaration(target)))
+    return Outliner::buildDependentName(target);
+  // What the qualifier names, or else the class that the name is found in.
+  SgNode *owner = SageBuilder::getDeclarationScopeOwner(
+      isSgDeclarationScope(use->get_scope()));
+  if (isSgNonrealDecl(owner) == nullptr) {
+    auto *record = isSgClassDefinition(
+        names_template ? static_cast<SgNode *>(target->get_scope()) : owner);
+    owner = record != nullptr ? record->get_declaration() : nullptr;
+  }
+  SgNonrealDecl *outer =
+      owner != nullptr
+          ? Outliner::buildDependentName(isSgDeclarationStatement(owner))
+          : nullptr;
+  if (outer == nullptr)
+    return nullptr;
+  SgScopeStatement *scope = outer->get_nonreal_decl_scope();
+  if (use->get_tpl_args().empty())
+    return buildName(use->get_name(), scope, nullptr, target);
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument : use->get_tpl_args())
+    arguments.push_back(SageInterface::deepCopy(argument));
+  if (!names_template)
+    target = buildName(use->get_name(), scope, nullptr, nullptr);
+  SgType *aliased_type = use->get_type()->get_aliased_type();
+  if (auto *named = isSgNamedType(aliased_type))
+    if (SgNonrealDecl *outside =
+            Outliner::buildDependentName(named->get_declaration()))
+      aliased_type = outside->get_type();
+  SgNonrealDecl *result =
+      buildName(use->get_name(), scope, &arguments, target, aliased_type);
+  result->set_has_template_keyword(true);
+  return result;
+}
+
+SgNonrealDecl *
+Outliner::buildDependentName(SgDeclarationStatement *declaration) {
+  if (auto *use = isSgNonrealDecl(declaration))
+    return buildDependentUse(use);
+  auto *record = isSgClassDeclaration(declaration);
+  auto *enumeration = isSgEnumDeclaration(declaration);
+  auto *alias = isSgTypedefDeclaration(declaration);
+  if ((record == nullptr && enumeration == nullptr && alias == nullptr) ||
+      isSgTemplateInstantiationDecl(record) != nullptr ||
+      isSgTemplateTypedefDeclaration(alias) != nullptr ||
+      isSgTemplateInstantiationTypedefDeclaration(alias) != nullptr)
+    return nullptr;
+  SgScopeStatement *scope = declaration->get_scope();
+  auto *owner = isSgClassDefinition(scope);
+  if (owner != nullptr) {
+    SgNonrealDecl *outer = buildDependentName(owner->get_declaration());
+    if (outer == nullptr)
+      return nullptr;
+    scope = outer->get_nonreal_decl_scope();
+  }
+  auto *class_template = isSgTemplateClassDeclaration(record);
+  if (class_template == nullptr)
+    return owner != nullptr
+               ? buildName(record != nullptr        ? record->get_name()
+                           : enumeration != nullptr ? enumeration->get_name()
+                                                    : alias->get_name(),
+                           scope, nullptr, declaration)
+               : nullptr;
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument :
+       class_template->get_templateSpecializationArguments())
+    arguments.push_back(SageInterface::deepCopy(argument));
+  if (arguments.empty())
+    appendExplicitTemplateArguments(
+        class_template->get_templateParameters(), arguments,
+        ExplicitTemplateArgumentSurface::semantic_declaration, scope, {});
+  SgNonrealDecl *result =
+      buildName(class_template->get_name(), scope, &arguments, class_template);
+  result->set_has_template_keyword(owner != nullptr);
+  return result;
+}
+
+SgType *Outliner::wrapperType(SgClassDeclaration *wrapper) {
+  SgNonrealDecl *dependent = buildDependentName(wrapper);
+  if (dependent != nullptr)
+    return dependent->get_type();
+  return wrapper->get_type();
+}
+
 static SgNonrealRefExp *buildExplicitTemplateReferenceForCall(
     SgTemplateFunctionDeclaration *source_template,
     SgScopeStatement *call_scope,
@@ -337,28 +438,9 @@ static SgNonrealRefExp *buildExplicitTemplateReferenceForCall(
 
 // =====================================================================
 
-//! Generate a call to the outlined function
-//  We have two ways to generate the corresponding parameter lists
-//  Choice 1: each variable is converted to a function parameter.
-//      varsUsingOriginalForm: is used to decide if  original form (a) should be
-//      used, the rest should use addressOf form (&a) wrapper_name: is
-//      irrelevant in this case
-//  Choice 2: all variables are wrapped into a single parameter
-//     wrapper_name: is the name of the wrapper parameter
-//     varsUsingOriginalForm: is irrelevant in this choice
-SgStatement *Outliner::generateCall(
-    SgFunctionDeclaration
-        *source_call_declaration, // exact source-visible declaration to call
-    const ASTtools::VarSymSet_t
-        &syms, // variables for generating function arguments
-    const std::set<SgInitializedName *>
-        varsUsingOriginalForm, // used to the classic outlining without wrapper:
-                               // using a (originalForm) vs. &a
-    std::string wrapper_name,  // when parameter wrapping is used, provide
-                               // wrapper argument's name
-    SgScopeStatement *scope,   // the scope in which we insert the function call
+SgExpression *Outliner::buildFunctionReference(
+    SgFunctionDeclaration *source_call_declaration, SgScopeStatement *scope,
     const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
-  // Create a reference to the function.
   SgGlobal *glob_scope = SageInterface::getGlobalScope(scope);
   ROSE_ASSERT(glob_scope != NULL);
   if (source_call_declaration == NULL ||
@@ -447,6 +529,32 @@ SgStatement *Outliner::generateCall(
     func_ref = SageBuilder::buildFunctionRefExp(func_symbol);
   }
   ROSE_ASSERT(func_ref != NULL);
+  return func_ref;
+}
+
+//! Generate a call to the outlined function
+//  We have two ways to generate the corresponding parameter lists
+//  Choice 1: each variable is converted to a function parameter.
+//      varsUsingOriginalForm: is used to decide if  original form (a) should be
+//      used, the rest should use addressOf form (&a) wrapper_name: is
+//      irrelevant in this case
+//  Choice 2: all variables are wrapped into a single parameter
+//     wrapper_name: is the name of the wrapper parameter
+//     varsUsingOriginalForm: is irrelevant in this choice
+SgStatement *Outliner::generateCall(
+    SgFunctionDeclaration
+        *source_call_declaration, // exact source-visible declaration to call
+    const ASTtools::VarSymSet_t
+        &syms, // variables for generating function arguments
+    const std::set<SgInitializedName *>
+        varsUsingOriginalForm, // used to the classic outlining without wrapper:
+                               // using a (originalForm) vs. &a
+    std::string wrapper_name,  // when parameter wrapping is used, provide
+                               // wrapper argument's name
+    SgScopeStatement *scope,   // the scope in which we insert the function call
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
+  SgExpression *func_ref = buildFunctionReference(
+      source_call_declaration, scope, local_type_template_plan);
 
   // Create an argument list.
   SgExprListExp *exp_list_exp = SageBuilder::buildExprListExp();

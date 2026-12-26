@@ -1255,9 +1255,27 @@ class SgExpression;
     return result;
   }
 
-  static std::vector<SgSymbol *>
-  lookupLexicalOpenMPSageSymbols(const std::string &name,
-                                SgScopeStatement *scope) {
+  // The value of a non-type template parameter called name.
+  static SgExpression *buildOpenMPTemplateParameterValue(
+      const std::string &name, const SgTemplateParameterPtrList &parameters) {
+    for (size_t i = 0; i < parameters.size(); ++i) {
+      SgInitializedName *declared = parameters[i]->get_initializedName();
+      if (declared != NULL && declared->get_name() == name)
+        return SageBuilder::buildTemplateParameterVal(static_cast<int>(i),
+                                                      parameters[i]);
+    }
+    return NULL;
+  }
+
+  // Finds the symbols that name has at the directive, or the value of the
+  // template parameter that it names. The parameters of a template are visible
+  // right outside of the scope that the template defines.
+  static std::vector<SgSymbol *> lookupLexicalOpenMPSageSymbols(
+      const std::string &name, SgScopeStatement *scope,
+      SgExpression *&template_parameter) {
+    template_parameter = NULL;
+    // The headers that a member definition outside of its classes repeats.
+    SgTemplateParameterListPtrList class_headers;
     while (scope != NULL) {
       std::vector<SgSymbol *> result =
           lookupDirectOpenMPSageSymbols(name, scope);
@@ -1268,6 +1286,30 @@ class SgExpression;
       if (!result.empty()) {
         return result;
       }
+      SgTemplateParameterPtrList parameters;
+      if (SgFunctionDefinition *function = isSgFunctionDefinition(scope)) {
+        SgFunctionDeclaration *declaration = function->get_declaration();
+        class_headers = declaration->get_sourceSpelledTemplateHeaders();
+        if (auto *function_template =
+                isSgTemplateFunctionDeclaration(declaration))
+          parameters = function_template->get_templateParameters();
+        else if (auto *member_template =
+                     isSgTemplateMemberFunctionDeclaration(declaration))
+          parameters = member_template->get_templateParameters();
+      } else if (auto *class_template =
+                     isSgTemplateClassDefinition(scope)) {
+        if (class_headers.empty()) {
+          parameters =
+              isSgTemplateClassDeclaration(class_template->get_declaration())
+                  ->get_templateParameters();
+        } else {
+          parameters = class_headers.back()->get_args();
+          class_headers.pop_back();
+        }
+      }
+      template_parameter = buildOpenMPTemplateParameterValue(name, parameters);
+      if (template_parameter != NULL)
+        return {};
       if (isSgGlobal(scope) != NULL || scope->get_parent() == NULL) {
         break;
       }
@@ -1699,8 +1741,13 @@ class SgExpression;
         ROSE_ABORT();
       }
 
-      std::vector<SgSymbol *> symbols =
-          lookupLexicalOpenMPSageSymbols(components.front(), scope);
+      SgExpression *template_parameter = NULL;
+      std::vector<SgSymbol *> symbols = lookupLexicalOpenMPSageSymbols(
+          components.front(), scope, template_parameter);
+      if (template_parameter != NULL && components.size() == 1 &&
+          !explicit_global) {
+        return template_parameter;
+      }
       if (symbols.empty() && components.size() == 1 && !explicit_global) {
         symbols =
             lookupOpenMPSageEnclosingMemberSymbols(components.front());
