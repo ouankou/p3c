@@ -3186,6 +3186,15 @@ struct const_int_expr_t {
  * constness. */
 struct const_int_expr_t evaluateConstIntegerExpression(SgExpression *expr);
 
+//! Whether the language counts an expression as an integral constant and its
+//! value is defined, with the types of the target.
+ROSE_DLL_API bool isIntegralConstantExpression(SgExpression *expression);
+
+//! The value of an integral constant expression that is positive and has at
+//! most 64 bits.
+ROSE_DLL_API std::optional<unsigned long long>
+positiveIntegralConstant(SgExpression *expression);
+
 bool checkTypesAreEqual(SgType *typeA, SgType *typeB);
 
 void clearSharedGlobalScopes(SgProject *project);
