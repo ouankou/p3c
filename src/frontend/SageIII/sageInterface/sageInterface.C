@@ -16757,6 +16757,9 @@ SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
     std::swap(first, last);
   SgExpression *count = nullptr;
   if (isLoopConstant(first.value(), 0)) {
+    // One more than the last value can be too large for its type.
+    if (header.inclusive)
+      last.widenTo(type);
     count = last.build();
   } else {
     // The difference of two values can be too large for their type.

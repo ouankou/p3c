@@ -117,6 +117,27 @@ static void tests(int last) {
   SHOW(tests, 0, last);
 }
 
+// Only the loops of a loop directive are canonical. The index of a loop in
+// another region can wrap around.
+static void serial(int last) {
+  int count = 0, sum = 0;
+#pragma omp parallel num_threads(1)
+  {
+#pragma omp single
+    for (unsigned char i = 255; i != last; ++i) {
+      count++;
+      sum += i;
+    }
+  }
+#pragma omp parallel for num_threads(1)
+  for (int j = 0; j < 2; j++)
+    for (unsigned char i = 254; i != last; ++i) {
+      count++;
+      sum += i;
+    }
+  SHOW(serial, 255, last);
+}
+
 int main(void) {
   size_index(0, 0);
   size_index(3, 3);
@@ -139,5 +160,6 @@ int main(void) {
   constants();
   tests(0);
   tests(9);
+  serial(1);
   return 0;
 }

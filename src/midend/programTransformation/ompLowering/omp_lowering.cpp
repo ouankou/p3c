@@ -12179,6 +12179,23 @@ void addClauseVariable(SgInitializedName *var,
   }
 }
 
+// Whether a directive applies to the loops below it, which can also come from a
+// directive inside it.
+static bool hasAssociatedLoops(const SgNode *directive) {
+  switch (directive->variantT()) {
+  case V_SgOmpForStatement:
+  case V_SgOmpSimdStatement:
+  case V_SgOmpTargetParallelForStatement:
+  case V_SgOmpTargetTeamsDistributeStatement:
+  case V_SgOmpTargetTeamsDistributeParallelForStatement:
+  case V_SgOmpTileStatement:
+  case V_SgOmpUnrollStatement:
+    return true;
+  default:
+    return false;
+  }
+}
+
 // OpenMP describes more loops than a canonical loop of the AST: the index can
 // be on either side of the test, and a loop that counts by one can end with
 // `!=`.
@@ -12186,14 +12203,16 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
   for (SgOmpBodyStatement *directive :
        SageInterface::querySubTree<SgOmpBodyStatement>(file,
                                                        V_SgOmpBodyStatement)) {
+    if (!hasAssociatedLoops(directive))
+      continue;
     SgStatement *body = directive->get_body();
     size_t depth = 1;
     if (auto *clause_directive = isSgOmpClauseBodyStatement(directive)) {
       if (hasClause(clause_directive, V_SgOmpCollapseClause))
         depth = requireExactCollapseFactor(clause_directive);
     }
-    if (isSgOmpTileStatement(directive) != nullptr)
-      depth = std::numeric_limits<size_t>::max();
+    if (auto *tile = isSgOmpTileStatement(directive))
+      depth = requireTileSizes(tile).size();
     while (depth > 0 && body != nullptr) {
       if (auto *block = isSgBasicBlock(body)) {
         const SgStatementPtrList &statements = block->get_statements();
@@ -12219,22 +12238,6 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
   std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
             << unsupported << " cannot be lowered yet" << std::endl;
   ROSE_ABORT();
-}
-
-// Whether the loops that a directive needs can come from a directive inside it.
-static bool hasAssociatedLoops(const SgNode *directive) {
-  switch (directive->variantT()) {
-  case V_SgOmpForStatement:
-  case V_SgOmpSimdStatement:
-  case V_SgOmpTargetParallelForStatement:
-  case V_SgOmpTargetTeamsDistributeStatement:
-  case V_SgOmpTargetTeamsDistributeParallelForStatement:
-  case V_SgOmpTileStatement:
-  case V_SgOmpUnrollStatement:
-    return true;
-  default:
-    return false;
-  }
 }
 
 // The analysis needs the loops that a directive gets from a directive inside

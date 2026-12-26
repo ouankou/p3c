@@ -1,6 +1,8 @@
 // Tiled and unrolled loops, alone and below other loop directives.
 #include <stddef.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int hits[24][24];
 
@@ -40,6 +42,12 @@ static void order(int n, int m, int step) {
 #pragma omp unroll partial(4)
   for (int i = 0; i < n; i++)
     printf(" %d", i);
+  printf("\n");
+  // The inner loop is not one of the nest.
+#pragma omp tile sizes(2)
+  for (int i = 0; i < 3; i++)
+    for (unsigned char j = 255; j != 1; ++j)
+      printf(" %d,%d", i, j);
   printf("\n");
 }
 
@@ -89,11 +97,23 @@ static void nested(int n, int m) {
   show("substatement");
 }
 
+// The number of iterations doesn't fit in the type of the bound.
+static void inclusive(unsigned last, int stride) {
+#pragma omp tile sizes(4)
+  for (long long i = 0; i <= last; i += stride)
+    if (i == 6) {
+      printf("inclusive %lld\n", i);
+      exit(0);
+    }
+  printf("no iterations\n");
+}
+
 int main(void) {
   order(5, 7, 2);
   order(0, 3, 1);
   worksharing(17, 11, 2);
   worksharing(1, 1, 1);
   nested(6, 13);
+  inclusive(UINT_MAX, 1);
   return 0;
 }
