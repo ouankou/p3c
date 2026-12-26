@@ -8,6 +8,7 @@ set(CXX_TESTCODES
   rex_frontend_member_pointer_type_names.cpp
   rex_frontend_semantic_field_declarator_tag.cpp
   rex_frontend_body_head_preprocessing.cpp
+  rex_frontend_deduced_types.cpp
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_declarator_id_parentheses.cpp
   rex_frontend_block_scope_function_in_template.C
@@ -18,6 +19,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_specialization_member_qualifier.cpp
   rex_frontend_specialization_named_before_written.cpp
   rex_frontend_member_specifier_written.cpp
+  rex_frontend_dependent_type_spelling.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
   rex_frontend_renamed_template_parameter_member.cpp
@@ -29,6 +31,7 @@ set(CXX_TESTCODES
   rex_frontend_scalar_value_init.cpp
   rex_unparser_member_return_type_qualification.cpp
   rex_frontend_narrow_character_literal_value.cpp
+  rex_frontend_explicit_member_instantiations.cpp
   rex_frontend_predefines_line_marker.cpp
   rex_frontend_for_init_class_definition.cpp
   rex_frontend_dependent_braced_construction.cpp
@@ -43,6 +46,7 @@ set(CXX_TESTCODES
   rex_frontend_aligned_attribute_semantics.cpp
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_typedef_tag_owner.cpp
+  rex_frontend_friend_templates.cpp
   rex_frontend_base_specifier_identity.cpp
   rex_frontend_access_label_lexical_ownership.cpp
   rex_frontend_declaration_scope_contract.cpp
@@ -54,6 +58,7 @@ set(CXX_TESTCODES
   rex_frontend_field_tag_introduction.cpp
   rex_analysis_spelled_pointer_types.cpp
   rex_frontend_expression_tags.cpp
+  rex_frontend_function_specifications.cpp
   rex_frontend_header_member_tags.cpp
   rex_frontend_deduced_local_types.cpp
   rex_frontend_linkage_container_contract.cpp
@@ -63,6 +68,7 @@ set(CXX_TESTCODES
   rex_frontend_function_explicit_instantiation_identity.cpp
   rex_frontend_initializer_destination_type.cpp
   rex_frontend_constructor_target_source_type.cpp
+  rex_frontend_late_member_types.cpp
   rex_frontend_header_member_initializer_ownership.cpp
   rex_frontend_hidden_variable_semantic_scope.cpp
   rex_analysis_switch_declaration_before_label.cpp
@@ -73,6 +79,7 @@ set(CXX_TESTCODES
   rex_frontend_nested_friend_signature_parameter_identity.cpp
   rex_frontend_dependent_type_qualification.cpp
   rex_frontend_dependent_alias_projection.cpp
+  rex_frontend_late_specializations.cpp
   rex_frontend_operator_semantic_path.cpp
   rex_frontend_operator_surface_contract.cpp
   rex_frontend_udl_structural_ownership.cpp
@@ -82,6 +89,7 @@ set(CXX_TESTCODES
   rex_frontend_lazy_system_header_fields.cpp
   rex_frontend_system_member_signature_class_population.cpp
   rex_frontend_field_system_typedef_template_argument.cpp
+  rex_frontend_reopened_namespaces.cpp
   rex_frontend_out_of_line_member_local_class_owner.cpp
   rex_unparser_instantiated_anonymous_member_copy.cpp
   rex_unparser_cv_qualified_enum_type.cpp
@@ -100,6 +108,7 @@ set(CXX_TESTCODES
   rex_frontend_unnamed_tags_in_functions.cpp
   rex_frontend_anonymous_union_default_member_initializer.cpp
   rex_frontend_initializer_list_bound_array_temporary.cpp
+  rex_frontend_declaration_directives.cpp
   rex_frontend_structured_binding_holding_categories.cpp
   rex_frontend_local_class_template_constructor_field_identity.cpp
   rex_frontend_standard_template_specialization_transaction.cpp
@@ -9385,5 +9394,39 @@ foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
   set_tests_properties(Cxx_tests_${_roundtrip}_roundtrip PROPERTIES
+    LABELS "Cxx_tests;rex;CFE")
+endforeach()
+
+# The source gives the same program, by itself and as a header, with every
+# combination of writing the headers and keeping the tokens.
+foreach(_source
+  rex_frontend_declaration_directives
+  rex_frontend_deduced_types
+  rex_frontend_dependent_type_spelling
+  rex_frontend_explicit_member_instantiations
+  rex_frontend_friend_templates
+  rex_frontend_function_specifications
+  rex_frontend_late_member_types
+  rex_frontend_late_specializations
+  rex_frontend_reopened_namespaces
+  )
+  add_test(
+    NAME Cxx_tests_${_source}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_source}; mkdir ${_source}; cd ${_source}; \
+       cp ${CMAKE_CURRENT_SOURCE_DIR}/${_source}.cpp source.cpp; \
+       cp source.cpp included.h; echo '#include \"included.h\"' > header.cpp; \
+       for input in source header; do \
+         for headers in '' -rose:unparseHeaderFiles; do \
+           for tokens in '' -rose:unparse_tokens; do \
+             $<TARGET_FILE:testTranslator> -std=c++17 -w -rose:verbose 0 \
+               \$headers \$tokens \$input.cpp -o program; \
+             ./program; rm program; \
+           done; \
+         done; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(Cxx_tests_${_source}_roundtrip PROPERTIES
     LABELS "Cxx_tests;rex;CFE")
 endforeach()
