@@ -59,6 +59,7 @@ set(C_TESTCODES
   rex_frontend_if_asm_source_provenance.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
+  rex_frontend_library_function_declarations.c
   rex_frontend_old_style_promoted_parameters.c
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c

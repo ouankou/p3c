@@ -2863,10 +2863,12 @@ void SageBuilder::function_declaration_ownership::validate() const {
       ownership_kind_ == kind::source_lexical_generated_canonical_replacement ||
       ownership_kind_ == kind::semantic_auxiliary_redeclaration ||
       ownership_kind_ == kind::source_group_redeclaration ||
+      ownership_kind_ == kind::source_group_canonical_replacement ||
       ownership_kind_ == kind::semantic_auxiliary_canonical_replacement;
   const bool is_group_member =
       ownership_kind_ == kind::source_group_member ||
       ownership_kind_ == kind::source_group_redeclaration ||
+      ownership_kind_ == kind::source_group_canonical_replacement ||
       ownership_kind_ == kind::semantic_group_member;
   const bool is_instantiation_member =
       ownership_kind_ == kind::source_instantiation_directive_member;
@@ -2885,6 +2887,7 @@ void SageBuilder::function_declaration_ownership::validate() const {
       ownership_kind_ == kind::source_replacement ||
       ownership_kind_ == kind::source_group_member ||
       ownership_kind_ == kind::source_group_redeclaration ||
+      ownership_kind_ == kind::source_group_canonical_replacement ||
       ownership_kind_ == kind::semantic_group_member;
   if ((!is_source_lexical &&
        (lexical_owner_ != nullptr || insertion_anchor_ != nullptr ||
@@ -3227,6 +3230,15 @@ SageBuilder::function_declaration_ownership::sourceGroupRedeclaration(
 }
 
 SageBuilder::function_declaration_ownership
+SageBuilder::function_declaration_ownership::sourceGroupCanonicalReplacement(
+    SgDeclarationGroupStatement *owner, SgFunctionDeclaration *target) {
+  ROSE_ASSERT(owner != nullptr && target != nullptr);
+  return function_declaration_ownership(
+      kind::source_group_canonical_replacement, nullptr, nullptr, false, target,
+      owner, nullptr);
+}
+
+SageBuilder::function_declaration_ownership
 SageBuilder::function_declaration_ownership::semanticGroupMember(
     SgDeclarationGroupStatement *owner) {
   if (owner == nullptr) {
@@ -3493,7 +3505,8 @@ SageBuilder::function_declaration_ownership::withCanonicalFunctionTarget(
       ownership_kind_ == kind::source_lexical_generated_canonical_replacement ||
       ownership_kind_ == kind::semantic_auxiliary_redeclaration ||
       ownership_kind_ == kind::semantic_auxiliary_canonical_replacement ||
-      ownership_kind_ == kind::source_group_redeclaration;
+      ownership_kind_ == kind::source_group_redeclaration ||
+      ownership_kind_ == kind::source_group_canonical_replacement;
   if (!owns_canonical_family || replacement_target_ == nullptr ||
       target == nullptr ||
       target->get_firstNondefiningDeclaration() != target) {
@@ -6909,6 +6922,8 @@ static void publishFunctionDeclarationOwnership(
   case SageBuilder::function_declaration_ownership::kind::
       source_group_redeclaration:
   case SageBuilder::function_declaration_ownership::kind::
+      source_group_canonical_replacement:
+  case SageBuilder::function_declaration_ownership::kind::
       semantic_group_member: {
     SgDeclarationGroupStatement *group = ownership.getDeclarationGroupOwner();
     if (group == nullptr || group->get_scope() == nullptr ||
@@ -8125,8 +8140,11 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   const bool explicitCanonicalSourceReplacement =
       ownership.getKind() == function_declaration_ownership::kind::
                                  source_lexical_canonical_replacement ||
+      ownership.getKind() ==
+          function_declaration_ownership::kind::
+              source_lexical_generated_canonical_replacement ||
       ownership.getKind() == function_declaration_ownership::kind::
-                                 source_lexical_generated_canonical_replacement;
+                                 source_group_canonical_replacement;
   const bool explicitCanonicalSemanticReplacement =
       ownership.getKind() == function_declaration_ownership::kind::
                                  semantic_auxiliary_canonical_replacement;
@@ -8227,6 +8245,8 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
           function_declaration_ownership::kind::source_group_member ||
       ownership.getKind() ==
           function_declaration_ownership::kind::source_group_redeclaration ||
+      ownership.getKind() == function_declaration_ownership::kind::
+                                 source_group_canonical_replacement ||
       ownership.getKind() == function_declaration_ownership::kind::
                                  source_instantiation_directive_member;
   const bool replacesAuxiliaryCanonicalIdentity =
