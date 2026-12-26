@@ -1717,8 +1717,12 @@ bool CallTargetSet::isNonExecutableCallExpression(SgExpression *expression) {
        owner != NULL && isSgFunctionDefinition(owner) == NULL;
        child = owner, owner = owner->get_parent()) {
     if (isSgDeclType(owner) != nullptr || isSgNoexceptOp(owner) != nullptr ||
-        isSgAlignOfOp(owner) != nullptr)
+        isSgAlignOfOp(owner) != nullptr || isSgRequiresExpr(owner) != nullptr)
       return true;
+    if (auto *function = isSgFunctionDeclaration(owner)) {
+      if (function->get_trailingRequiresClause() == child)
+        return true;
+    }
     if (auto *size_of = isSgSizeOfOp(owner)) {
       if (size_of->get_operand_expr() == child &&
           !size_of->expression_operand_is_evaluated())
