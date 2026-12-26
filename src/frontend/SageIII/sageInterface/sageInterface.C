@@ -13738,10 +13738,7 @@ struct CArithmeticIntegerType {
 SgType *normalizeCArithmeticType(SgType *type) {
   if (type == nullptr)
     return nullptr;
-  type = type->stripType(
-      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-      SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE |
-      SgType::STRIP_DECLTYPE_TYPE);
+  type = Rose::AST::unspelledType(Rose::AST::referencedType(type));
   if (SgEnumType *enum_type = isSgEnumType(type)) {
     SgEnumDeclaration *declaration =
         isSgEnumDeclaration(enum_type->get_declaration());

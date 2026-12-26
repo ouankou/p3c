@@ -24,6 +24,7 @@ class SgExpression;
 /* DQ (2/10/2014): IF is conflicting with template IF. */
 #undef IF
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "ompAstConstruction.h"
 #include "sage3basic.h" // Sage Interface and Builders
 #include "sageBuilder.h"
@@ -487,6 +488,37 @@ class SgExpression;
     return record.resultType();
   }
 
+  // The type of the value that an expression of the type refers to
+  static SgType *stripOpenMPCxxValueType(SgType * type) {
+    return type != NULL
+               ? Rose::AST::unspelledType(Rose::AST::referencedType(type))
+               : NULL;
+  }
+
+  // The pointer type of a pointer, or of an array that is used as one.  Null
+  // for other types.
+  static SgPointerType *decayedOpenMPCxxPointerType(SgType * type) {
+    type = stripOpenMPCxxValueType(type);
+    if (SgArrayType *array = isSgArrayType(type)) {
+      return SageBuilder::buildPointerType(array->get_base_type());
+    }
+    return isSgPointerType(type);
+  }
+
+  // ptrdiff_t: the signed type that corresponds to size_t
+  static SgType *buildOpenMPCxxPointerDifferenceType() {
+    SgType *size_type = stripOpenMPCxxValueType(
+        SageInterface::requireTargetSizeType(omp_directive_node));
+    if (isSgTypeUnsignedInt(size_type)) {
+      return SageBuilder::buildIntType();
+    }
+    if (isSgTypeUnsignedLong(size_type)) {
+      return SageBuilder::buildLongType();
+    }
+    ROSE_ASSERT(isSgTypeUnsignedLongLong(size_type));
+    return SageBuilder::buildLongLongType();
+  }
+
   static SgType *deriveOpenMPArraySectionResultType(SgExpression * base) {
     if (base == NULL) {
       std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: C/C++ array "
@@ -494,18 +526,11 @@ class SgExpression;
       ROSE_ABORT();
     }
 
-    SgType *base_type = base->get_type();
-    if (base_type != NULL) {
-      base_type = base_type->stripType(
-          SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-          SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    }
+    SgType *base_type = stripOpenMPCxxValueType(base->get_type());
 
     SgType *result_type = NULL;
-    if (SgArrayType *array_type = isSgArrayType(base_type)) {
-      result_type = array_type->get_base_type();
-    } else if (SgPointerType *pointer_type = isSgPointerType(base_type)) {
-      result_type = pointer_type->get_base_type();
+    if (SgPointerType *pointer = decayedOpenMPCxxPointerType(base_type)) {
+      result_type = pointer->get_base_type();
     } else {
       std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: expected a "
                    "pointer or array type, got "
@@ -587,16 +612,6 @@ class SgExpression;
     return lhs_type;
   }
 
-  static SgType *stripOpenMPCxxValueType(SgType * type) {
-    return type != NULL
-               ? type->stripType(
-                     SgType::STRIP_MODIFIER_TYPE |
-                     SgType::STRIP_TYPEDEF_TYPE |
-                     SgType::STRIP_REFERENCE_TYPE |
-                     SgType::STRIP_RVALUE_REFERENCE_TYPE)
-               : NULL;
-  }
-
   static bool isOpenMPCxxIntegerType(SgType * type) {
     type = stripOpenMPCxxValueType(type);
     return type != NULL &&
@@ -611,9 +626,8 @@ class SgExpression;
   }
 
   static bool isOpenMPCxxScalarType(SgType * type) {
-    type = stripOpenMPCxxValueType(type);
     return isOpenMPCxxArithmeticType(type) ||
-           isSgPointerType(type) != NULL;
+           decayedOpenMPCxxPointerType(type) != NULL;
   }
 
   static SgType *deriveOpenMPCxxIntegerBinaryResultType(
@@ -782,12 +796,8 @@ class SgExpression;
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::dereference);
     }
-    SgType *operand_type =
-        requireOpenMPSageExpressionType(operand, "C/C++ dereference operand");
-    operand_type = operand_type->stripType(
-        SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-        SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    SgPointerType *pointer = isSgPointerType(operand_type);
+    SgPointerType *pointer = decayedOpenMPCxxPointerType(
+        requireOpenMPSageExpressionType(operand, "C/C++ dereference operand"));
     SgType *result_type =
         pointer != NULL ? pointer->get_base_type() : NULL;
     if (result_type == NULL || isSgTypeUnknown(result_type) != NULL ||
@@ -862,6 +872,24 @@ class SgExpression;
                 << " does not have two exact arithmetic operand types\n";
       ROSE_ABORT();
     }
+    SgPointerType *lhs_pointer = decayedOpenMPCxxPointerType(lhs_type);
+    SgPointerType *rhs_pointer = decayedOpenMPCxxPointerType(rhs_type);
+    if (expected_kind == OmpExactSubexpressionKind::add) {
+      if (lhs_pointer != NULL && isOpenMPCxxIntegerType(rhs_type)) {
+        return lhs_pointer;
+      }
+      if (rhs_pointer != NULL && isOpenMPCxxIntegerType(lhs_type)) {
+        return rhs_pointer;
+      }
+    }
+    if (expected_kind == OmpExactSubexpressionKind::subtract) {
+      if (lhs_pointer != NULL && isOpenMPCxxIntegerType(rhs_type)) {
+        return lhs_pointer;
+      }
+      if (lhs_pointer != NULL && rhs_pointer != NULL) {
+        return buildOpenMPCxxPointerDifferenceType();
+      }
+    }
     return SageInterface::usualArithmeticConversionType(
         lhs_type, rhs_type, omp_directive_node);
   }
@@ -884,8 +912,9 @@ class SgExpression;
     const bool arithmetic_operands =
         isOpenMPCxxArithmeticType(lhs_type) &&
         isOpenMPCxxArithmeticType(rhs_type);
+    // A pointer is compared with a pointer or with a null pointer constant.
     const bool compatible_operands =
-        arithmetic_operands ||
+        (isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type)) ||
         (lhs_type != NULL && rhs_type != NULL &&
          SageInterface::isEquivalentType(lhs_type, rhs_type));
     if (!is_comparison || lhs_type == NULL || rhs_type == NULL ||
@@ -1347,25 +1376,15 @@ class SgExpression;
       ROSE_ABORT();
     }
 
-    SgType *owner_type = base->get_type();
-    if (owner_type != NULL) {
-      owner_type = owner_type->stripType(
-          SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-          SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    }
+    SgType *owner_type = stripOpenMPCxxValueType(base->get_type());
     if (through_pointer) {
-      SgPointerType *pointer_type = isSgPointerType(owner_type);
+      SgPointerType *pointer_type = decayedOpenMPCxxPointerType(owner_type);
       if (pointer_type == NULL) {
         std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: '" << name
                   << "' uses -> with a non-pointer base\n";
         ROSE_ABORT();
       }
-      owner_type = pointer_type->get_base_type();
-      if (owner_type != NULL) {
-        owner_type = owner_type->stripType(
-            SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-            SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-      }
+      owner_type = stripOpenMPCxxValueType(pointer_type->get_base_type());
     }
 
     SgClassType *class_type = isSgClassType(owner_type);
@@ -1477,14 +1496,8 @@ class SgExpression;
     if (symbol == NULL) {
       return false;
     }
-    SgType *type = symbol->get_type();
-    if (type == NULL) {
-      return false;
-    }
-    type = type->stripType(
-        SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE |
-        SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
-    return isSgTypeUnknown(type) == NULL;
+    SgType *type = stripOpenMPCxxValueType(symbol->get_type());
+    return type != NULL && isSgTypeUnknown(type) == NULL;
   }
 
   static SgClassDeclaration *getOpenMPSemanticEnclosingClassDeclaration() {
@@ -2329,17 +2342,6 @@ postfix_expr : primary_expr {
   }
   lower_exp = (SgExpression *)($3);
   length_exp = (SgExpression *)($5);
-  if (array_symbol != NULL) {
-    SgType *t = array_symbol->get_type();
-    bool isPointer = (isSgPointerType(t) != NULL);
-    bool isArray = (isSgArrayType(t) != NULL);
-    if (!isPointer && !isArray) {
-      std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: "
-                   "expected a pointer or array type, got "
-                << t->class_name() << "\n";
-      ROSE_ABORT();
-    }
-  }
   assert(lower_exp && length_exp);
   SgSubscriptExpression *subscript =
       buildOpenMPArraySectionSubscript(lower_exp, length_exp);
@@ -2375,17 +2377,6 @@ postfix_expr : primary_expr {
   }
   lower_exp = buildOpenMPSyntacticAbsence();
   length_exp = (SgExpression *)($4);
-  if (array_symbol != NULL) {
-    SgType *t = array_symbol->get_type();
-    bool isPointer = (isSgPointerType(t) != NULL);
-    bool isArray = (isSgArrayType(t) != NULL);
-    if (!isPointer && !isArray) {
-      std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: "
-                   "expected a pointer or array type, got "
-                << t->class_name() << "\n";
-      ROSE_ABORT();
-    }
-  }
   assert(lower_exp && length_exp);
   SgSubscriptExpression *subscript =
       buildOpenMPArraySectionSubscript(lower_exp, length_exp);
