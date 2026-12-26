@@ -1192,127 +1192,6 @@ requireFunctionFrontendSourceOwnership(
   ROSE_ABORT();
 }
 
-static std::string normalizedPhysicalFilePath(const SgLocatedNode *node) {
-  if (node == nullptr || node->get_file_info() == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-source-provenance]: located node "
-            "and primary file info must be non-null\n");
-    ROSE_ABORT();
-  }
-
-  const Sg_File_Info *info = node->get_file_info();
-  const std::string path = info->get_physical_filename();
-  if (info->get_physical_file_id() < 0 || path.empty()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-source-provenance]: node=%p/%s has "
-            "no exact physical source path\n",
-            static_cast<const void *>(node), node->class_name().c_str());
-    ROSE_ABORT();
-  }
-
-  return FileHelper::normalizePathIfPossible(path);
-}
-
-static bool sageDeclIsFromApplicationHeader(SgDeclarationStatement *decl,
-                                            SgSourceFile *sage_source_file) {
-  if (decl == nullptr || sage_source_file == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-application-header-provenance]: "
-            "classification requires an exact declaration and source file\n");
-    ROSE_ABORT();
-  }
-
-  const std::string path = normalizedPhysicalFilePath(decl);
-  auto normalized_set = [&](const SgStringList &paths, const char *list_name) {
-    std::set<std::string> result;
-    for (const std::string &candidate : paths) {
-      const std::string normalized =
-          FileHelper::normalizePathIfPossible(candidate);
-      if (normalized.empty() || !result.insert(normalized).second) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[sage-application-header-provenance]: "
-                "source=%s has empty or duplicate %s path=%s\n",
-                sage_source_file->getFileName().c_str(), list_name,
-                candidate.c_str());
-        ROSE_ABORT();
-      }
-    }
-    return result;
-  };
-  const std::set<std::string> includes = normalized_set(
-      sage_source_file->get_frontendIncludeOwnershipPathList(), "include");
-  const std::set<std::string> systems = normalized_set(
-      sage_source_file->get_frontendSystemIncludeOwnershipPathList(), "system");
-  const std::set<std::string> externals = normalized_set(
-      sage_source_file->get_frontendExternalOwnershipPathList(), "external");
-  for (const std::string &system : systems) {
-    if (includes.count(system) != 1 || externals.count(system) != 1) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[sage-application-header-provenance]: "
-              "system path=%s lacks include and external ownership\n",
-              system.c_str());
-      ROSE_ABORT();
-    }
-  }
-  const bool included = includes.count(path) == 1;
-  const bool system = systems.count(path) == 1;
-  const bool external = externals.count(path) == 1;
-  if ((included && external && !system) || (system && !included) ||
-      (system && !external) || (!included && !external)) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-application-header-provenance]: "
-            "declaration=%p path=%s has malformed or missing typed ownership "
-            "include/system/external=%d/%d/%d\n",
-            static_cast<void *>(decl), path.c_str(), included ? 1 : 0,
-            system ? 1 : 0, external ? 1 : 0);
-    ROSE_ABORT();
-  }
-  return included && !system && !external;
-}
-
-static bool
-sageDeclShouldRemainVisibleInGeneratedSurface(SgDeclarationStatement *decl,
-                                              SgSourceFile *sage_source_file) {
-  if (decl == nullptr || sage_source_file == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-generated-surface-provenance]: "
-            "classification requires an exact declaration and source file\n");
-    ROSE_ABORT();
-  }
-
-  Sg_File_Info *decl_fi = decl->get_file_info();
-  Sg_File_Info *source_fi = sage_source_file->get_file_info();
-  if (decl_fi == nullptr || source_fi == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-generated-surface-provenance]: "
-            "declaration=%p or source file=%p lacks primary file info\n",
-            static_cast<void *>(decl), static_cast<void *>(sage_source_file));
-    ROSE_ABORT();
-  }
-
-  if (decl_fi->get_file_id() >= 0 && source_fi->get_file_id() >= 0 &&
-      decl_fi->get_file_id() == source_fi->get_file_id()) {
-    return true;
-  }
-
-  const std::string decl_path = normalizedPhysicalFilePath(decl);
-  const std::string source_path =
-      FileHelper::normalizePathIfPossible(sage_source_file->getFileName());
-  if (source_path.empty()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[sage-generated-surface-provenance]: "
-            "source file=%p has an empty normalized filename\n",
-            static_cast<void *>(sage_source_file));
-    ROSE_ABORT();
-  }
-  if (decl_path == source_path) {
-    return true;
-  }
-
-  return sage_source_file->get_unparseHeaderFiles() &&
-         sageDeclIsFromApplicationHeader(decl, sage_source_file);
-}
-
 bool typedef_requires_semantic_underlying_type(
     const clang::TypedefNameDecl *typedef_decl) {
   return typedef_decl != nullptr && typedef_decl->hasAttr<clang::ModeAttr>();
@@ -19406,10 +19285,6 @@ static bool functionExceptionSpecificationIsWritten(
   return false;
 }
 
-bool is_visible_source_function_decl(SgFunctionDeclaration *decl) {
-  return declaration_has_exact_source_surface_ownership(decl);
-}
-
 bool function_symbol_matches_declaration(SgSymbol *symbol,
                                          SgFunctionDeclaration *decl) {
   if (symbol == nullptr || decl == nullptr) {
@@ -27565,10 +27440,12 @@ translate_decl:
             ROSE_ABORT();
           }
         }
+        auto *class_template = llvm::dyn_cast<clang::ClassTemplateDecl>(decl);
+        auto *tag = class_template != nullptr
+                        ? class_template->getTemplatedDecl()
+                        : llvm::dyn_cast<clang::TagDecl>(decl);
         const bool preserve_declared_semantic_scope =
-            (llvm::isa<clang::TagDecl>(decl) &&
-             isNamedSemanticOuterTagDefinition(
-                 llvm::cast<clang::TagDecl>(decl))) ||
+            (tag != nullptr && isNamedSemanticOuterTagDefinition(tag)) ||
             preserve_out_of_line_method_semantic_scope ||
             preserve_lexical_friend_semantic_scope ||
             preserve_lexical_friend_class_semantic_scope;
@@ -36732,7 +36609,9 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
       canonical_template_guard(p_decl_translation_in_progress,
                                canonical_class_template_for_guard);
 
-  if (!template_guard.inserted) {
+  // A friend declaration that is the first declaration of its template marks
+  // the translation of the definition, too. It still needs a node of its own.
+  if (!template_guard.inserted && canonical_friend_owner == nullptr) {
     auto published = p_decl_translation_map.find(class_template_decl);
     SgTemplateClassDeclaration *published_decl =
         published != p_decl_translation_map.end()
@@ -38018,6 +37897,16 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
         canonical_parameter_surface_is_semantic
             ? TemplateParameterOwnership::semantic_attached
             : TemplateParameterOwnership::attached);
+    if (translating_distinct_lexical_friend_template_decl) {
+      // The parameters of a friend are nested in the templates around it. Those
+      // of the template it names are nested in the templates of its own scope.
+      const unsigned depth =
+          llvm::cast<clang::Decl>(class_template_decl->getDeclContext())
+              ->getTemplateDepth();
+      for (SgTemplateParameter *parameter : *params)
+        if (auto *type = isSgTemplateType(parameter->get_type()))
+          type->set_template_parameter_depth(depth);
+    }
     finalize_attached_template_parameters(prepublished_nondefining_decl);
   }
 
@@ -45302,6 +45191,25 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
     *node = nullptr;
     return false;
   }
+
+  // A declaration that only names a specialization, for example as a friend,
+  // can be needed before the one that the source writes later. The written
+  // definition has to have its place in the source before its members are
+  // translated.
+  if (auto *written_definition =
+          llvm::cast_or_null<clang::ClassTemplateSpecializationDecl>(
+              class_tpl_spec_decl->getDefinition());
+      written_definition != nullptr &&
+      written_definition != class_tpl_spec_decl &&
+      written_definition->getTemplateSpecializationKind() ==
+          clang::TSK_ExplicitSpecialization &&
+      class_tpl_spec_decl->getTemplateSpecializationKind() !=
+          clang::TSK_ExplicitSpecialization &&
+      p_decl_translation_map.count(written_definition) == 0 &&
+      p_decl_translation_in_progress.count(written_definition) == 0) {
+    (void)TraverseOnDemand(written_definition);
+  }
+
   const bool imported_external_specialization =
       class_tpl_spec_decl->isFromASTFile();
 
@@ -47771,8 +47679,14 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
             class_tpl_part_spec_decl->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  SgScopeStatement *scope =
-      scope_to_preserve_for_child_attachment(semantic_scope, lexical_scope);
+  auto *semantic_namespace = isSgNamespaceDefinitionStatement(semantic_scope);
+  auto *lexical_namespace = isSgNamespaceDefinitionStatement(lexical_scope);
+  const bool qualified_from_other_namespace =
+      semantic_namespace != nullptr && lexical_namespace != nullptr &&
+      !sameLogicalNamespace(semantic_namespace, lexical_namespace) &&
+      writtenTagQualifierLoc(class_tpl_part_spec_decl);
+  SgScopeStatement *scope = scope_to_preserve_for_child_attachment(
+      semantic_scope, lexical_scope, qualified_from_other_namespace);
   if (scope == nullptr || lexical_scope == nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[partial-specialization]: declaration "
                  "has no exact semantic and lexical translated scopes"
@@ -48173,7 +48087,8 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
 
     definingDecl = SageBuilder::buildTemplateClassDeclaration_nfi(
         partial_owns_lexical_source_surface
-            ? SageBuilder::declaration_ownership::sourceLexicalIn(lexical_scope)
+            ? SageBuilder::declaration_ownership::
+                  sourceLexicalPendingExactSource()
             : SageBuilder::declaration_ownership::semanticAuxiliary(),
         name, class_kind,
         SageBuilder::template_class_declaration_scopes::fromExactSemanticScope(
@@ -48265,7 +48180,16 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   SgTemplateClassDeclaration *node_decl =
       definingDecl != nullptr ? definingDecl : nonDefiningDecl;
   if (partial_owns_lexical_source_surface) {
-    if (SgNamespaceDefinitionStatement *lexical_namespace =
+    auto attach = [&]() {
+      ensure_decl_in_scope_child_list_preserve_scope(
+          p_decl_attachment_session, node_decl, lexical_scope,
+          "VisitClassTemplatePartialSpecializationDecl:exact-source-owner",
+          qualified_from_other_namespace);
+    };
+    if (qualified_from_other_namespace)
+      p_exact_qualified_namespace_source_declarations.insert(node_decl);
+    attach();
+    if (SgNamespaceDefinitionStatement *enclosing_namespace =
             isSgNamespaceDefinitionStatement(lexical_scope)) {
       // A partial specialization can be translated on demand after Clang has
       // entered a later reopening of the same namespace.  Its semantic scope
@@ -48275,15 +48199,17 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
       // source order before any member population can trigger more on-demand
       // translation.
       lexical_scope = selectNamespaceFragmentBySourceOrder(
-          p_decl_attachment_session, node_decl, lexical_namespace,
+          p_decl_attachment_session, node_decl, enclosing_namespace,
           NamespaceFragmentSelectionSourceState::exact_structural_owner);
-      ensure_decl_in_scope_child_list_preserve_scope(
-          p_decl_attachment_session, node_decl, lexical_scope,
-          "VisitClassTemplatePartialSpecializationDecl:exact-source-owner");
+      attach();
     }
   }
   publish_partial_access(node_decl,
                          "VisitClassTemplatePartialSpecializationDecl");
+  if (partial_owns_lexical_source_surface)
+    preserveExplicitDeclarationQualifier(
+        node_decl, writtenTagQualifierLoc(class_tpl_part_spec_decl),
+        p_compiler_instance);
   finalize_attached_template_parameters(node_decl);
   cache_partial_translation(node_decl);
 
@@ -48359,14 +48285,16 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
 
     if (source_order_scope) {
       if (current_declaration_owns_nondefining_surface) {
-        insert_decl_in_scope_child_list_by_source_position(
+        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
             p_decl_attachment_session, nonDefiningDecl, lexical_scope,
-            "VisitClassTemplatePartialSpecializationDecl");
+            "VisitClassTemplatePartialSpecializationDecl",
+            qualified_from_other_namespace);
       }
       if (definingDecl != nullptr && definingDecl != nonDefiningDecl) {
-        insert_decl_in_scope_child_list_by_source_position(
+        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
             p_decl_attachment_session, definingDecl, lexical_scope,
-            "VisitClassTemplatePartialSpecializationDecl:def");
+            "VisitClassTemplatePartialSpecializationDecl:def",
+            qualified_from_other_namespace);
       }
     } else if (anchor_decl != nullptr) {
       if (current_declaration_owns_nondefining_surface) {
@@ -74236,7 +74164,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // declaration is a producer error.
   auto require_semantic_function_decl_chain =
       [&](SgFunctionDeclaration *root,
-          SgFunctionDeclaration *preserve_decl = nullptr,
+          bool source_can_declare_the_function = false,
           bool preserve_source_body_under_semantic_definition = false) {
         std::unordered_set<SgFunctionDeclaration *> visited;
         std::vector<SgFunctionDeclaration *> worklist;
@@ -74260,7 +74188,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           enqueue_decl(
               isSgFunctionDeclaration(current->get_definingDeclaration()));
 
-          if (current == preserve_decl) {
+          if (source_can_declare_the_function && current != sg_function_decl &&
+              declaration_has_real_source(current)) {
             continue;
           }
 
@@ -74274,7 +74203,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 has_real_source_file_info(body->get_file_info()) &&
                 has_real_source_file_info(body->get_startOfConstruct()) &&
                 has_real_source_file_info(body->get_endOfConstruct());
-            if (body_owns_exact_source &&
+            // The definition can be in a header that isn't printed.
+            const bool source_defines_the_function =
+                source_can_declare_the_function && current != sg_function_decl;
+            if (body_owns_exact_source && !source_defines_the_function &&
                 !preserve_source_body_under_semantic_definition) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[semantic-function-source-"
@@ -74321,107 +74253,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           }
         }
       };
-  auto select_visible_source_decl_in_function_chain =
-      [&](SgFunctionDeclaration *root, SgFunctionDeclaration *exclude_decl =
-                                           nullptr) -> SgFunctionDeclaration * {
-    if (root == nullptr) {
-      return nullptr;
-    }
-
-    std::unordered_set<SgFunctionDeclaration *> visited;
-    std::vector<SgFunctionDeclaration *> worklist;
-    auto enqueue_decl = [&](SgFunctionDeclaration *candidate) {
-      if (candidate != nullptr && visited.insert(candidate).second) {
-        worklist.push_back(candidate);
-      }
-    };
-
-    enum class SourceFunctionScopeStrength : unsigned int {
-      other = 1,
-      class_scope = 2,
-      namespace_or_global = 3
-    };
-    auto scopeStrength = [](SgScopeStatement *scope)
-        -> std::optional<SourceFunctionScopeStrength> {
-      if (scope == nullptr || isSgTemplateInstantiationDefn(scope) != nullptr) {
-        return std::nullopt;
-      }
-      if (isSgGlobal(scope) != nullptr ||
-          isSgNamespaceDefinitionStatement(scope) != nullptr) {
-        return SourceFunctionScopeStrength::namespace_or_global;
-      }
-      if (isSgClassDefinition(scope) != nullptr) {
-        return SourceFunctionScopeStrength::class_scope;
-      }
-      return SourceFunctionScopeStrength::other;
-    };
-
-    SgFunctionDeclaration *best = nullptr;
-    std::optional<SourceFunctionScopeStrength> bestStrength;
-    auto consider_decl = [&](SgFunctionDeclaration *candidate) {
-      if (candidate == nullptr || candidate == exclude_decl) {
-        return;
-      }
-
-      Sg_File_Info *candidate_fi = candidate->get_file_info();
-      if (candidate_fi == nullptr || candidate_fi->isCompilerGenerated() ||
-          candidate_fi->isFrontendSpecific()) {
-        return;
-      }
-
-      SgScopeStatement *parent_scope =
-          isSgScopeStatement(candidate->get_parent());
-      const std::optional<SourceFunctionScopeStrength> candidateStrength =
-          scopeStrength(parent_scope);
-      if (!candidateStrength.has_value()) {
-        return;
-      }
-      const bool attached_to_parent =
-          parent_scope != nullptr &&
-          is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                               parent_scope, candidate);
-      if (parent_scope != nullptr && !attached_to_parent) {
-        return;
-      }
-
-      const bool source_visible_on_surface =
-          declaration_has_real_source(candidate) &&
-          sageDeclShouldRemainVisibleInGeneratedSurface(candidate,
-                                                        p_sage_source_file);
-      const bool visible_member_in_visible_class =
-          is_visible_source_function_decl(candidate) && attached_to_parent &&
-          class_like_scope_is_visible_for_unparse(parent_scope);
-      if (!source_visible_on_surface && !visible_member_in_visible_class) {
-        return;
-      }
-
-      bool candidate_is_definition = candidate->get_definition() != nullptr;
-      bool best_is_definition =
-          best != nullptr && best->get_definition() != nullptr;
-      if (!bestStrength.has_value() || *candidateStrength > *bestStrength ||
-          (*candidateStrength == *bestStrength && candidate_is_definition &&
-           !best_is_definition)) {
-        best = candidate;
-        bestStrength = *candidateStrength;
-      }
-    };
-
-    enqueue_decl(root);
-    enqueue_decl(
-        isSgFunctionDeclaration(root->get_firstNondefiningDeclaration()));
-    enqueue_decl(isSgFunctionDeclaration(root->get_definingDeclaration()));
-
-    for (size_t idx = 0; idx < worklist.size(); ++idx) {
-      SgFunctionDeclaration *current = worklist[idx];
-      enqueue_decl(
-          isSgFunctionDeclaration(current->get_firstNondefiningDeclaration()));
-      enqueue_decl(isSgFunctionDeclaration(current->get_definingDeclaration()));
-      consider_decl(current);
-    }
-
-    return best;
-  };
-
   auto validate_function_decl_chain_source_provenance =
       [&](SgFunctionDeclaration *root) {
         std::unordered_set<SgFunctionDeclaration *> visited;
@@ -74525,19 +74356,19 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       };
   if (visit_res && builtin_support_is_semantic_only) {
     require_semantic_function_decl_chain(
-        sg_function_decl, nullptr, semantic_source_function_owns_analysis_body);
+        sg_function_decl, false, semantic_source_function_owns_analysis_body);
   }
 
   if (visit_res && is_semantic_support_function) {
     require_semantic_function_decl_chain(
-        sg_function_decl, nullptr,
+        sg_function_decl, false,
         lambda_call_operator_owns_source_surface ||
             semantic_source_function_owns_analysis_body);
   }
 
   if (visit_res && is_implicit_c_function) {
     require_semantic_function_decl_chain(
-        sg_function_decl, nullptr, semantic_source_function_owns_analysis_body);
+        sg_function_decl, false, semantic_source_function_owns_analysis_body);
   }
 
   if (visit_res && current_declaration_has_source_surface) {
@@ -74594,7 +74425,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   if (suppress_hidden_parent_member) {
     require_semantic_function_decl_chain(
-        sg_function_decl, nullptr, semantic_source_function_owns_analysis_body);
+        sg_function_decl, false, semantic_source_function_owns_analysis_body);
     if (explicit_instantiation_directive != nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-instantiation-owner]: hidden "
@@ -74606,7 +74437,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   if (suppress_instantiated_member) {
     require_semantic_function_decl_chain(
-        sg_function_decl, nullptr, semantic_source_function_owns_analysis_body);
+        sg_function_decl, false, semantic_source_function_owns_analysis_body);
     if (explicit_instantiation_directive != nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
@@ -74618,10 +74449,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
 
   if (suppress_instantiated_hidden_friend) {
-    SgFunctionDeclaration *preserve_visible_decl =
-        select_visible_source_decl_in_function_chain(sg_function_decl);
     require_semantic_function_decl_chain(
-        sg_function_decl, preserve_visible_decl,
+        sg_function_decl, /*source_can_declare_the_function=*/true,
         semantic_source_function_owns_analysis_body);
     if (explicit_instantiation_directive != nullptr) {
       fprintf(stderr,
