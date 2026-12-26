@@ -8777,6 +8777,8 @@ struct TemplateExpressionComparison {
   mutable std::set<std::pair<const SgExpression *, const SgExpression *>>
       activeExpressions;
   bool preserveConstraintLiteralTypes = false;
+  // Compare a name as it is written with its meaning.
+  bool leftIsWritten = false;
   bool operator()(const SgExpression *, const SgExpression *) const;
   bool operator()(const SgExpressionPtrList &,
                   const SgExpressionPtrList &) const;
@@ -9321,8 +9323,12 @@ bool TemplateExpressionComparison::operator()(
               leftDeclaration->get_tpl_args(),
               rightDeclaration->get_tpl_args());
     } else {
-      sameIdentity = cxxSourceNonrealDeclarationMatchesSemantic(
-          leftDeclaration, rightDeclaration, true, &boundRequiresScopes);
+      auto matches = [&](bool exactArguments) {
+        return cxxSourceNonrealDeclarationMatchesSemantic(
+            leftDeclaration, rightDeclaration, exactArguments,
+            &boundRequiresScopes);
+      };
+      sameIdentity = matches(true) || (leftIsWritten && matches(false));
     }
     return left->get_name_kind() == right->get_name_kind() &&
            left->get_semantic_role() == right->get_semantic_role() &&
@@ -35598,8 +35604,9 @@ bool cxxSourceNonTypeTemplateArgumentMatchesSemantic(
           sourceExpression->get_type(), semantic->get_type())) {
     return false;
   }
-  if (SageInterface::templateExpressionEquivalence(sourceExpression,
-                                                   semanticExpression)) {
+  TemplateExpressionComparison comparison;
+  comparison.leftIsWritten = true;
+  if (comparison(sourceExpression, semanticExpression)) {
     return true;
   }
 
@@ -36053,6 +36060,21 @@ SgType *SageInterface::typeForNewOwner(SgType *type) {
   return copy;
 }
 
+// The type that a member alias of a class template stands for
+static const SgType *dependentMemberAliasType(const SgType *type) {
+  const auto *nonreal = isSgNonrealType(type);
+  const auto *name = nonreal != nullptr
+                         ? isSgNonrealDecl(nonreal->get_declaration())
+                         : nullptr;
+  if (name == nullptr || !name->get_tpl_args().empty())
+    return nullptr;
+  const auto *alias = isSgTypedefDeclaration(name->get_templateDeclaration());
+  return alias != nullptr && isSgTemplateTypedefDeclaration(alias) == nullptr &&
+                 isSgTemplateInstantiationTypedefDeclaration(alias) == nullptr
+             ? alias->get_base_type()
+             : nullptr;
+}
+
 bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
                                                      const SgType *semantic) {
   if (source == nullptr || semantic == nullptr) {
@@ -36060,6 +36082,10 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
   }
   if (source == semantic)
     return true;
+  // Clang's canonical type keeps the operands of the declaration that needed it
+  // first, which can name member aliases.
+  if (const SgType *aliased = dependentMemberAliasType(semantic))
+    return cxxSourceTypeMatchesSemanticType(source, aliased);
   if (const auto *nonreal = isSgNonrealType(source))
     if (const auto *aliased = nonreal->get_aliased_type())
       return cxxSourceTypeMatchesSemanticType(aliased, semantic);
@@ -36260,9 +36286,23 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
   }
 
   if (const SgTemplateType *sourceTemplate = isSgTemplateType(source)) {
+    // A canonical type can have the parameter of another template, so depth and
+    // position identify it here, as for SgNonrealDecl.
     const SgTemplateType *semanticTemplate = isSgTemplateType(semantic);
     return semanticTemplate != nullptr &&
-           isEquivalentType(sourceTemplate, semanticTemplate);
+           (isEquivalentType(sourceTemplate, semanticTemplate) ||
+            (sourceTemplate->get_template_parameter_depth() >= 0 &&
+             sourceTemplate->get_template_parameter_position() >= 0 &&
+             sourceTemplate->get_template_parameter_depth() ==
+                 semanticTemplate->get_template_parameter_depth() &&
+             sourceTemplate->get_template_parameter_position() ==
+                 semanticTemplate->get_template_parameter_position() &&
+             sourceTemplate->get_packed() == semanticTemplate->get_packed() &&
+             sourceTemplate->get_is_pack_substitution() ==
+                 semanticTemplate->get_is_pack_substitution() &&
+             templateArgumentListEquivalence(
+                 sourceTemplate->get_tpl_args(),
+                 semanticTemplate->get_tpl_args())));
   }
 
   const SgNonrealType *sourceNonreal = isSgNonrealType(source);

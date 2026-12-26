@@ -54935,10 +54935,6 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
         var_decl, nested_source_declarator_scope);
     p_source_declarator_tag_construction_stack.pop_back();
   }
-  if (pushed_field_scope_for_type) {
-    SageBuilder::popScopeStack();
-  }
-
 
   if (SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[field-type]: field '" << name
@@ -54973,6 +54969,9 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
           ? type
           : buildSemanticTypeFromQualifiedType(
                 field_decl->getType(), "VisitFieldDecl:semantic-field-type");
+  if (pushed_field_scope_for_type) {
+    SageBuilder::popScopeStack();
+  }
   ROSE_ASSERT(!SageInterface::containsUnknownType(semantic_field_type));
   SgType *source_field_type = type != semantic_field_type ? type : nullptr;
   ROSE_ASSERT(source_field_type == nullptr ||
