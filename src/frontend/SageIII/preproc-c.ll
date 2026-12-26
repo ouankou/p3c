@@ -18,8 +18,6 @@
 #include <ctype.h>
 #include <string>
 #include <string.h>
-#include <fstream>
-#include <vector>
 
 /* DQ (1/21/2008): This now has a single definition in the header file: ROSE/src/frontend/SageIII/general_defs.h */
 #include "general_token_defs.h"
@@ -184,7 +182,7 @@ void add_token (std::string str, int preproc_line_num, int & preproc_column_num,
   // list of tokens. It also increments the preproc_column_num as well.
 
      token_element *p_tok_elem = new token_element;
-     p_tok_elem->token_lexeme = yytext;
+     p_tok_elem->token_lexeme = str;
 
      int is_keyword = identify_if_C_CXX_keyword(str);
 
@@ -403,262 +401,9 @@ std::string globalFileName;
 
 PreprocessingInfo::DirectiveType macrotype = PreprocessingInfo::CpreprocessorUnknownDeclaration;
 
-struct physical_line_splice {
-  int line_num;
-  int column_num;
-  std::string lexeme;
-};
-
-static bool
-consume_backslash_line_splice(std::ifstream &input,
-                              int line_num,
-                              int column_num,
-                              physical_line_splice *splice_out)
-   {
-     int next = input.peek();
-     if (next == '\n')
-        {
-          char newline = '\0';
-          input.get(newline);
-          *splice_out = {line_num, column_num, "\\\n"};
-          return true;
-        }
-
-     if (next == '\r')
-        {
-          std::streampos after_backslash = input.tellg();
-          char carriage_return = '\0';
-          input.get(carriage_return);
-          if (input.peek() == '\n')
-             {
-               char newline = '\0';
-               input.get(newline);
-               *splice_out = {line_num, column_num, "\\\r\n"};
-               return true;
-             }
-
-          input.clear();
-          input.seekg(after_backslash);
-        }
-
-     return false;
-   }
-
-static bool
-consume_trigraph_line_splice(std::ifstream &input,
-                             int line_num,
-                             int column_num,
-                             physical_line_splice *splice_out)
-   {
-     std::streampos after_first_question = input.tellg();
-     char second_question = '\0';
-     char slash = '\0';
-
-     if (!input.get(second_question) || second_question != '?')
-        {
-          input.clear();
-          input.seekg(after_first_question);
-          return false;
-        }
-
-     if (!input.get(slash) || slash != '/')
-        {
-          input.clear();
-          input.seekg(after_first_question);
-          return false;
-        }
-
-     int next = input.peek();
-     if (next == '\n')
-        {
-          char newline = '\0';
-          input.get(newline);
-          *splice_out = {line_num, column_num, "?\?/\n"};
-          return true;
-        }
-
-     if (next == '\r')
-        {
-          std::streampos after_trigraph = input.tellg();
-          char carriage_return = '\0';
-          input.get(carriage_return);
-          if (input.peek() == '\n')
-             {
-               char newline = '\0';
-               input.get(newline);
-               *splice_out = {line_num, column_num, "?\?/\r\n"};
-               return true;
-             }
-
-          input.clear();
-          input.seekg(after_trigraph);
-        }
-
-     input.clear();
-     input.seekg(after_first_question);
-     return false;
-   }
-
-static std::vector<physical_line_splice>
-collect_physical_line_splices(const std::string &fileName)
-   {
-     std::ifstream input(fileName.c_str(), std::ios::binary);
-     std::vector<physical_line_splice> splices;
-     if (!input)
-        {
-          return splices;
-        }
-
-     int line_num = 1;
-     int column_num = 1;
-     char current = '\0';
-     while (input.get(current))
-        {
-       // Scan incrementally so large generated sources do not need to be
-       // materialized in memory just to find physical splice sites.
-          physical_line_splice splice = {};
-          bool found_splice = false;
-          if (current == '\\')
-             {
-               found_splice =
-                   consume_backslash_line_splice(input, line_num, column_num,
-                                                 &splice);
-             }
-          else if (current == '?')
-             {
-               found_splice =
-                   consume_trigraph_line_splice(input, line_num, column_num,
-                                                &splice);
-             }
-
-          if (found_splice == true)
-             {
-               splices.push_back(splice);
-               line_num++;
-               column_num = 1;
-               continue;
-             }
-
-          if (current == '\r' && input.peek() == '\n')
-             {
-               input.get(current);
-               line_num++;
-               column_num = 1;
-               continue;
-             }
-
-          if (current == '\n')
-             {
-               line_num++;
-               column_num = 1;
-               continue;
-             }
-
-          column_num++;
-        }
-
-     return splices;
-   }
-
-static void preserve_physical_line_splices(const std::string &fileName,
-                                           LexTokenStreamTypePointer token_stream)
-   {
-  // Flex normalizes escaped newlines before token matching, so restore the
-  // original physical splice tokens by correlating the token stream with the
-  // source file after lexing.
-     if (token_stream == NULL || token_stream->empty() == true)
-        {
-          return;
-        }
-
-     std::vector<physical_line_splice> splices =
-         collect_physical_line_splices(fileName);
-     if (splices.empty() == true)
-        {
-          return;
-        }
-
-     SE_ITR token_iterator = token_stream->begin();
-     for (const physical_line_splice &splice : splices)
-        {
-          bool replaced_splice_token = false;
-          while (token_iterator != token_stream->end())
-             {
-               stream_element *element = *token_iterator;
-               if (element == NULL || element->p_tok_elem == NULL)
-                  {
-                    ++token_iterator;
-                    continue;
-                  }
-
-               if (element->beginning_fpi.line_num < splice.line_num)
-                  {
-                    ++token_iterator;
-                    continue;
-                  }
-
-               if (element->beginning_fpi.line_num == splice.line_num &&
-                   element->beginning_fpi.column_num < splice.column_num)
-                  {
-                    ++token_iterator;
-                    continue;
-                  }
-
-               break;
-             }
-
-          if (token_iterator == token_stream->end())
-             {
-               break;
-             }
-
-          SE_ITR lookahead = token_iterator;
-          while (lookahead != token_stream->end())
-             {
-               stream_element *newline_element = *lookahead;
-               if (newline_element == NULL || newline_element->p_tok_elem == NULL)
-                  {
-                    ++lookahead;
-                    continue;
-                  }
-
-               if (newline_element->beginning_fpi.line_num > splice.line_num + 1 ||
-                   (newline_element->beginning_fpi.line_num == splice.line_num &&
-                    newline_element->beginning_fpi.column_num > splice.column_num + 1) ||
-                   (newline_element->beginning_fpi.line_num == splice.line_num + 1 &&
-                    newline_element->beginning_fpi.column_num > 1))
-                  {
-                    break;
-                  }
-
-               std::string &lexeme = newline_element->p_tok_elem->token_lexeme;
-               bool matches_same_line_newline =
-                   newline_element->beginning_fpi.line_num == splice.line_num &&
-                   (newline_element->beginning_fpi.column_num == splice.column_num ||
-                    newline_element->beginning_fpi.column_num == splice.column_num + 1);
-               bool matches_next_line_newline =
-                   newline_element->beginning_fpi.line_num == splice.line_num + 1 &&
-                   newline_element->beginning_fpi.column_num == 1;
-               if ((matches_same_line_newline || matches_next_line_newline) &&
-                   (lexeme == "\n" || lexeme == "\r\n"))
-                  {
-                    lexeme = splice.lexeme;
-                    newline_element->beginning_fpi.line_num = splice.line_num;
-                    newline_element->beginning_fpi.column_num = splice.column_num;
-                    token_iterator = lookahead;
-                    replaced_splice_token = true;
-                    break;
-                  }
-
-               ++lookahead;
-             }
-
-          if (replaced_splice_token == false)
-             {
-               continue;
-             }
-        }
-   }
+// Reads the rest of a raw string literal. The argument is its first part, up to
+// the opening parenthesis.
+static std::string readRawString(std::string text);
 
 ROSEAttributesList preprocessorList;
 
@@ -700,6 +445,9 @@ whitespacenl            [[:space:]]+
 whitespace              [[:blank:]]+
 horizontal              [\t \f\v]
 linesplice              (\\\r\n|\\\n)
+linecomment             "//"([^\\\n]|\\[^\r\n]|\\\r[^\n]|{linesplice})*
+characterliteral        '([^'\\\r\n]|\\[^\r\n]|{linesplice})*'
+rawstringstart          (u8|u|U|L)?R\"[^ ()\\\t\v\f\r\n]{0,16}\(
 blockcomment            "/*"([^*]|\*+[^*/])*\*+"/"
 prefixtrivia            ({horizontal}|{linesplice}|{blockcomment})
 lineprefix              ^{prefixtrivia}*"#"{prefixtrivia}*
@@ -732,7 +480,7 @@ int preproc_start_column_num = preproc_column_num;
 BEGIN NORMAL;
 %}
 
-<NORMAL>\f { 
+<NORMAL>[\f\v] { 
   // DQ (11/29/2018): Adding form feed support to ROSE.
      add_token(yytext,preproc_line_num,preproc_column_num,C_CXX_WHITESPACE);
    }
@@ -896,7 +644,7 @@ BEGIN NORMAL;
      add_token(yytext,preproc_line_num,preproc_column_num,C_CXX_WHITESPACE);
    }
 
-<NORMAL>[a-zA-Z_][a-zA-Z0-9_]* {
+<NORMAL>[a-zA-Z_$\x80-\xff][a-zA-Z0-9_$\x80-\xff]* {
      add_token(yytext,preproc_line_num,preproc_column_num,0);
    }
 
@@ -956,6 +704,20 @@ BEGIN NORMAL;
      ADVANCEPHYSICALMATCH(pragma_spelling);
    }
 
+<NORMAL>{linesplice}            {
+     std::string text = yytext;
+     int column = preproc_column_num;
+     add_token(text,preproc_line_num,column,C_CXX_WHITESPACE);
+     ADVANCEPHYSICALMATCH(text);
+   }
+
+<NORMAL>{rawstringstart}        {
+     std::string text = readRawString(yytext);
+     int column = preproc_column_num;
+     add_token(text,preproc_line_num,column,0);
+     ADVANCEPHYSICALMATCH(text);
+   }
+
         /*Add code here to attach the whitespace before newlines (and general lineprefix code) */
 <NORMAL>\n                      {
      add_token(yytext,preproc_line_num,preproc_column_num,C_CXX_WHITESPACE);
@@ -977,16 +739,18 @@ BEGIN NORMAL;
      BEGIN CHAR_LIT;
    }
 
-<NORMAL>.                       { preproc_column_num++; }
+<NORMAL>.                       { add_token(yytext,preproc_line_num,preproc_column_num,0); }
+
+        /* A quote without a second one on its line isn't the start of a literal: an
+           apostrophe in a pragma, for example. */
+<CHAR_LIT,STRING_LIT>\r?\n      { yyless(0); BEGIN NORMAL; }
 
                         /* Actions for character literals. Since the part between single quote can be more than one
                          * character of input (e.g., '\\', '\'', '\n', '\012', etc) we parse them sort of like strings. */
-<CHAR_LIT>\\\r\n                {/*eat escaped DOS line-term*/  preproc_line_num++; preproc_column_num=1; }
-<CHAR_LIT>\\\n                  {/*eat escaped linefeed*/       preproc_line_num++; preproc_column_num=1; }
+<CHAR_LIT>\\\r\n                {/*eat escaped DOS line-term*/  add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
+<CHAR_LIT>\\\n                  {/*eat escaped linefeed*/       add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
 <CHAR_LIT>\\.                   {/*eat escaped something*/      add_token(yytext,preproc_line_num,preproc_column_num,0); /*preproc_column_num+=strlen(yytext);*/ }
 <CHAR_LIT>[^'\r\n\\]            {/*eat non-special characters*/ add_token(yytext,preproc_line_num,preproc_column_num,0); /*preproc_column_num+=strlen(yytext);*/ }
-<CHAR_LIT>\r\n                  {/*eat DOS line-term*/          preproc_line_num++; preproc_column_num=1; }
-<CHAR_LIT>\n                    {/*eat linefeed*/               preproc_line_num++; preproc_column_num=1; }
 <CHAR_LIT>"'"                   {
    /*end of character literal*/   
      add_token(yytext,preproc_line_num,preproc_column_num,0);
@@ -998,9 +762,7 @@ BEGIN NORMAL;
 <STRING_LIT>\\\r\n              {/*eat escaped DOS line-term*/  add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
 <STRING_LIT>\\\n                {/*eat escaped linefeed*/       add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
 <STRING_LIT>\\.                 {/*eat escaped something*/      add_token(yytext,preproc_line_num,preproc_column_num,0); /*preproc_column_num+=strlen(yytext);*/ }
-<STRING_LIT>\r\n                {/*eat DOS line-term*/          add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
 <STRING_LIT>[^\"\r\n\\]         {/*eat non-special characters*/ add_token(yytext,preproc_line_num,preproc_column_num,0); /*preproc_column_num+=strlen(yytext)*/; }
-<STRING_LIT>\n                  {/*eat linefeed*/               add_token(yytext,preproc_line_num,preproc_column_num,0); preproc_line_num++; preproc_column_num=1; }
 <STRING_LIT>"\""                {
    /* end of string literal */
      add_token(yytext,preproc_line_num,preproc_column_num,0);
@@ -1017,7 +779,7 @@ BEGIN NORMAL;
                             preproc_column_num=1; 
                         }
 
-<CXX_COMMENT>\\\n       { 
+<CXX_COMMENT>{linesplice} { 
                             /*if backslash is followed by a newline, then eat them (backslash, newline) up, increment preproc_line_num and continue*/ 
                             commentString += yytext;
                             preproc_line_num++; 
@@ -1116,6 +878,18 @@ BEGIN NORMAL;
                     yyterminate();
                 }
 
+<MACRO>{linecomment}|{characterliteral} {
+                    std::string text = yytext;
+                    macroString += text;
+                    ADVANCEPHYSICALMATCH(text);
+                }
+
+<MACRO>{rawstringstart} {
+                    std::string text = readRawString(yytext);
+                    macroString += text;
+                    ADVANCEPHYSICALMATCH(text);
+                }
+
 <MACRO>"\""    {
                     preproc_column_num+=2; 
                     macroString += yytext;
@@ -1137,9 +911,8 @@ BEGIN NORMAL;
 <STRING_LIT_IN_MACRO>\\\r\n              {/*eat escaped DOS line-term*/  preproc_line_num++; preproc_column_num=1; macroString += yytext;}
 <STRING_LIT_IN_MACRO>\\\n                {/*eat escaped linefeed*/       preproc_line_num++; preproc_column_num=1; macroString += yytext;}
 <STRING_LIT_IN_MACRO>\\.                 {/*eat escaped something*/       /*preproc_column_num+=strlen(yytext);*/macroString += yytext; }
-<STRING_LIT_IN_MACRO>\r\n                {/*eat DOS line-term*/          preproc_line_num++; preproc_column_num=1; macroString += yytext;}
+<STRING_LIT_IN_MACRO>\r?\n               {/*a quote that isn't closed*/   yyless(0); BEGIN MACRO; }
 <STRING_LIT_IN_MACRO>[^\"\r\n\\]         {/*eat non-special characters*/ preproc_column_num+=strlen(yytext);macroString += yytext; }
-<STRING_LIT_IN_MACRO>\n                  {/*eat linefeed*/               preproc_line_num++; preproc_column_num=1; macroString += yytext;}
 <STRING_LIT_IN_MACRO>"\""                {
    /* end of string literal */
      macroString += yytext;
@@ -1169,6 +942,20 @@ BEGIN NORMAL;
                                 preproc_column_num++; 
                             }
 %%
+
+static std::string readRawString(std::string text)
+   {
+     const std::size_t quote = text.find('"');
+     const std::string end =
+         ")" + text.substr(quote + 1, text.size() - quote - 2) + "\"";
+     int character = 0;
+     while ((text.size() < end.size() ||
+             text.compare(text.size() - end.size(), end.size(), end) != 0) &&
+            (character = yyinput()) > 0)
+          text += static_cast<char>(character);
+
+     return text;
+   }
 
 // DQ (1/4/2021): Adding support for comments and CPP directives and tokens to use new_filename.
 // DQ (3/30/2006): Modified to use C++ style string instead of C style char* string
@@ -1219,9 +1006,6 @@ ROSEAttributesList *getPreprocessorDirectives( std::string fileName, std::string
        }
        yyin = fp;
        yylex();
-
-       // Flex drops physical backslashes from escaped newline splices.
-       preserve_physical_line_splices(fileName, ROSE_token_stream_pointer);
 
        preprocessorInfoList->moveElements(preprocessorList);
        assert(preprocessorList.getLength() == 0);

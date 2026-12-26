@@ -107,6 +107,7 @@ set(CXX_TESTCODES
   rex_frontend_namespace_source_fragments.cpp
   rex_frontend_pragmas_in_declarations.cpp
   rex_frontend_preprocessor_scope_gap.cpp
+  rex_frontend_token_literals.cpp
   rex_unparser_exact_source_surface_ownership.cpp
   rex_unparser_implicit_copy_and_arrow.cpp
   rex_unparser_macro_expansion_surface.cpp
@@ -6162,6 +6163,28 @@ add_test(
 )
 set_tests_properties(
   Cxx_tests_rex_frontend_pragmas_in_declarations_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
+
+# The token stream has the complete text of a file, with both kinds of line
+# ends.
+add_test(
+  NAME Cxx_tests_rex_frontend_token_literals_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_token_literals; rm -rf \$name; mkdir \$name; \
+     cd \$name; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name.cpp lf.cpp; \
+     sed 's/$/\\r/' lf.cpp > crlf.cpp; \
+     for mode in '' -rose:unparse_tokens; do \
+       for input in lf crlf; do \
+         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 -std=c++17 \$mode \$input.cpp -o program; \
+         ./program; \
+         rm program; \
+       done; \
+     done; \
+     cmp lf.cpp rose_lf.cpp; cmp crlf.cpp rose_crlf.cpp"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_token_literals_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
 
 add_test(
