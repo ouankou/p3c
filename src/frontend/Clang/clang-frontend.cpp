@@ -5398,9 +5398,9 @@ void ClangToSageTranslator::HandleTranslationUnit(
     ROSE_ABORT();
   }
   for (const auto &owner : p_lexical_pragmas) {
-    for (const PhysicalPragmaKey &key : owner.second) {
-      if (p_consumed_pragma_lines.count(key) != 1) {
-        const auto &capture = p_openmp_pragma_callback->getPragmaMap().at(key);
+    for (const PragmaIndex index : owner.second) {
+      if (p_consumed_pragmas.count(index) != 1) {
+        const auto &capture = p_openmp_pragma_callback->getPragmas().at(index);
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[lexical-owner]: captured pragma "
                   << capture.text << " at " << capture.logical_filename << ':'
                   << capture.logical_line

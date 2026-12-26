@@ -1792,8 +1792,15 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
     break;
   }
   const Sg_File_Info *body_start = body->get_startOfConstruct();
-  if (!hasUsableSourceLocation(body_start) ||
-      ordering.compare(pragma_end, body_start) >= 0) {
+  const int order = hasUsableSourceLocation(body_start)
+                        ? ordering.compare(pragma_end, body_start)
+                        : 1;
+  if (order == 0) {
+    // One macro contains the directive and its body, and nothing is between
+    // them.
+    return;
+  }
+  if (order > 0) {
     std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: structured "
                  "directive and body have an invalid source order\n";
     ROSE_ABORT();

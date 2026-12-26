@@ -62,6 +62,7 @@ set(C_TESTCODES
   rex_frontend_old_style_promoted_parameters.c
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c
+  rex_frontend_pragma_operator.c
   rex_frontend_promoted_anonymous_member_provenance.c
   rex_frontend_prototype_anonymous_tag.c
   rex_frontend_signature_tags.c
@@ -1804,6 +1805,27 @@ add_test(
 )
 set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
+
+# The preprocessed output has the same pragmas in the same order.
+add_test(
+  NAME C_tests_rex_frontend_pragma_operator_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e -o pipefail; name=rex_frontend_pragma_operator.c; \
+     rm -rf rex_frontend_pragma_operator; mkdir rex_frontend_pragma_operator; \
+     cd rex_frontend_pragma_operator; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
+     pragmas() { ${CMAKE_C_COMPILER} -E -P \"\$1\" | sed -n 's/^ *#pragma/#pragma/p'; }; \
+     pragmas \$name > expected; \
+     for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+       $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
+       ./program; \
+       pragmas rose_\$name | diff expected -; \
+       rm program; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  C_tests_rex_frontend_pragma_operator_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
 add_test(

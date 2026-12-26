@@ -886,7 +886,16 @@ public:
 
 private:
   struct CapturedPragmaInfo {
+    // Where the pragma takes effect. It is in a macro expansion if a macro
+    // contains a _Pragma operator.
+    clang::SourceLocation location;
+    // The number of the expanded token that follows the pragma.
+    unsigned next_token = 0;
+    // The text of the source file that has the pragma, or that is expanded to
+    // it.
     clang::SourceRange physical_range;
+    clang::FileID physical_file_id;
+    unsigned physical_line = 0;
     std::string text;
     std::string source_text;
     std::string logical_filename;
@@ -900,10 +909,19 @@ private:
     bool is_rose_semantic = false;
     bool has_top_level_macro_expansion = false;
     OpenMPDirectiveKind openmp_kind = OMPD_unknown;
+    // Whether a macro contains the pragma and other tokens
+    bool is_macro_fragment = false;
   };
-  // Physical capture identity is independent of presumed source spelling.
-  std::map<std::pair<clang::FileID, unsigned>, CapturedPragmaInfo>
-      line_to_pragma;
+
+public:
+  // The position of a pragma among all pragmas of the translation unit. One
+  // line can contain several _Pragma operators.
+  using PragmaIndex = std::size_t;
+
+private:
+  std::vector<CapturedPragmaInfo> pragmas;
+  std::unordered_map<clang::SourceLocation::UIntTy, PragmaIndex>
+      pragma_operators;
   std::vector<VariantBoundary> variant_boundaries;
   enum class ExactSemanticBindingKind {
     invalid,
@@ -956,12 +974,13 @@ private:
   };
   using ExactSemanticBindingSequence =
       std::vector<ExactSemanticExpressionBindings>;
-  std::map<std::pair<clang::FileID, unsigned>, ExactSemanticBindingSequence>
+  std::map<PragmaIndex, ExactSemanticBindingSequence>
       openacc_cxx_semantic_bindings;
   clang::SourceManager &p_source_manager;
   clang::Preprocessor &p_preprocessor;
   const bool p_structured_openmp_enabled;
   const bool p_structured_openacc_enabled;
+  std::function<unsigned()> p_expanded_token_count;
   clang::Sema *p_sema = nullptr;
   static constexpr std::size_t kMaxExpandedPragmaSize =
       static_cast<std::size_t>(1) << 20;
@@ -2269,9 +2288,8 @@ private:
   }
 
   void captureSemanticExpressionIdentifiers(
-      const std::pair<clang::FileID, unsigned> &pragma_key,
-      clang::SourceLocation pragma_location, OpenMPExprParseMode parse_mode,
-      const std::string &expression) {
+      PragmaIndex pragma, clang::SourceLocation pragma_location,
+      OpenMPExprParseMode parse_mode, const std::string &expression) {
     if (p_sema == nullptr || p_sema->getCurScope() == nullptr) {
       std::cerr << "REX_CFE_ACC_INVARIANT[semantic-scope]: OpenACC expression "
                    "capture has no active Clang semantic scope\n";
@@ -2291,7 +2309,7 @@ private:
     expression_bindings.semantic_scope = p_sema->getCurScope();
 
     auto publish_expression_bindings = [&]() {
-      auto found = openacc_cxx_semantic_bindings.find(pragma_key);
+      auto found = openacc_cxx_semantic_bindings.find(pragma);
       if (found == openacc_cxx_semantic_bindings.end()) {
         std::cerr << "REX_CFE_ACC_INVARIANT[semantic-capture]: expression "
                      "callback has no active pragma capture record\n";
@@ -2527,16 +2545,16 @@ private:
     }
   }
 
-  void captureOpenACCSemanticBindings(
-      const std::pair<clang::FileID, unsigned> &pragma_key,
-      clang::SourceLocation pragma_location, const std::string &pragma_text) {
+  void captureOpenACCSemanticBindings(PragmaIndex pragma,
+                                      clang::SourceLocation pragma_location,
+                                      const std::string &pragma_text) {
     if (p_sema == nullptr) {
       std::cerr << "REX_CFE_ACC_INVARIANT[semantic-lifecycle]: OpenACC pragma "
                    "was captured before Clang Sema was installed\n";
       ROSE_ABORT();
     }
     const auto inserted = openacc_cxx_semantic_bindings.emplace(
-        pragma_key, ExactSemanticBindingSequence{});
+        pragma, ExactSemanticBindingSequence{});
     if (!inserted.second) {
       std::cerr << "REX_CFE_ACC_INVARIANT[semantic-capture]: duplicate "
                    "structured OpenACC producer record\n";
@@ -2571,7 +2589,7 @@ private:
               fragment.kind == openacc::HostFragmentKind::Variable
                   ? OMP_EXPR_PARSE_variable_list
                   : OMP_EXPR_PARSE_expression;
-          captureSemanticExpressionIdentifiers(pragma_key, pragma_location,
+          captureSemanticExpressionIdentifiers(pragma, pragma_location,
                                                parse_mode,
                                                std::string(fragment.spelling));
         });
@@ -2835,6 +2853,15 @@ private:
     return result;
   }
 
+  // The buffer of the pragma that is being processed: a source file or the
+  // operand of a _Pragma operator
+  const clang::Lexer &activePragmaLexer() const {
+    auto *active =
+        static_cast<clang::Lexer *>(p_preprocessor.getCurrentLexer());
+    ROSE_ASSERT(active != nullptr);
+    return *active;
+  }
+
 public:
   static bool isWhitespace(char c) {
     return clang::isHorizontalWhitespace(static_cast<unsigned char>(c));
@@ -2852,6 +2879,10 @@ public:
       : p_source_manager(SM), p_preprocessor(PP),
         p_structured_openmp_enabled(structured_openmp_enabled),
         p_structured_openacc_enabled(structured_openacc_enabled) {}
+
+  void setExpandedTokenCounter(std::function<unsigned()> counter) {
+    p_expanded_token_count = std::move(counter);
+  }
 
   void setSema(clang::Sema *sema) {
     if (sema == nullptr || (p_sema != nullptr && p_sema != sema)) {
@@ -2876,14 +2907,12 @@ public:
     if (p_structured_openmp_enabled) {
       // Inspect the active buffer, including _Pragma's decoded string,
       // without consuming or caching tokens in Clang's directive stream.
-      auto *active =
-          static_cast<clang::Lexer *>(p_preprocessor.getCurrentLexer());
-      ROSE_ASSERT(active != nullptr);
-      const llvm::StringRef buffer = active->getBuffer();
+      const clang::Lexer &active = activePragmaLexer();
+      const llvm::StringRef buffer = active.getBuffer();
       clang::Lexer lookahead(
-          p_source_manager.getSpellingLoc(active->getFileLoc()),
+          p_source_manager.getSpellingLoc(active.getFileLoc()),
           p_preprocessor.getLangOpts(), buffer.begin(),
-          active->getBufferLocation(), buffer.end());
+          active.getBufferLocation(), buffer.end());
       lookahead.setParsingPreprocessorDirective(true);
       clang::Token token;
       auto keyword = [&](llvm::StringRef spelling) {
@@ -2893,7 +2922,30 @@ public:
       };
       dispatch.handled = keyword("omp");
     }
-    clang::SourceLocation file_loc = p_source_manager.getFileLoc(Loc);
+    if (Introducer == clang::PIK___pragma) {
+      return;
+    }
+    const bool is_operator = Introducer == clang::PIK__Pragma;
+    // Clang lexes the operand as an expansion of the operator. The text of an
+    // operator from a macro is the macro invocation. If the macro has more than
+    // the operator, no text belongs to the operator alone.
+    const clang::LangOptions &language = p_preprocessor.getLangOpts();
+    clang::SourceLocation first_token = Loc;
+    clang::SourceLocation last_token =
+        is_operator
+            ? p_source_manager
+                  .getImmediateExpansionRange(activePragmaLexer().getFileLoc())
+                  .getEnd()
+            : Loc;
+    const bool is_macro_fragment =
+        (first_token.isMacroID() &&
+         !clang::Lexer::isAtStartOfMacroExpansion(first_token, p_source_manager,
+                                                  language, &first_token)) ||
+        (last_token.isMacroID() &&
+         !clang::Lexer::isAtEndOfMacroExpansion(last_token, p_source_manager,
+                                                language, &last_token));
+    clang::SourceLocation file_loc =
+        is_macro_fragment ? p_source_manager.getExpansionLoc(Loc) : first_token;
     if (!file_loc.isValid()) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[physical-source]: pragma has no "
                    "valid physical file location\n";
@@ -2931,8 +2983,23 @@ public:
       ROSE_ABORT();
     }
     const std::size_t start_offset = p_source_manager.getFileOffset(file_loc);
-    LogicalDirectiveSource source =
-        captureLogicalDirectiveSource(buffer->getBuffer(), start_offset);
+    LogicalDirectiveSource source;
+    if (is_operator) {
+      const clang::Lexer &active = activePragmaLexer();
+      source.text = "#pragma ";
+      source.text +=
+          active.getBuffer()
+              .substr(active.getBufferLocation() - active.getBuffer().begin())
+              .trim();
+      source.end_offset =
+          is_macro_fragment
+              ? start_offset + 1
+              : p_source_manager.getFileOffset(
+                    clang::Lexer::getLocForEndOfToken(
+                        last_token, 0, p_source_manager, language));
+    } else {
+      source = captureLogicalDirectiveSource(buffer->getBuffer(), start_offset);
+    }
     std::string original_text = std::move(source.text);
     if (source.end_offset <= start_offset) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[source-end]: pragma has no "
@@ -3011,46 +3078,43 @@ public:
                    "both OpenMP and OpenACC family identities\n";
       ROSE_ABORT();
     }
-    const std::pair<clang::FileID, unsigned> pragma_key(file_id, line);
+    const PragmaIndex pragma = pragmas.size();
     const auto openmp_kind = structured_openmp
                                  ? parseOpenMPDirectiveKindOrAbort(pragma_text)
                                  : OMPD_unknown;
     if (openmp_kind == OMPD_begin_declare_variant ||
         openmp_kind == OMPD_end_declare_variant) {
       variant_boundaries.push_back(
-          {file_loc, openmp_kind == OMPD_begin_declare_variant});
+          {Loc, openmp_kind == OMPD_begin_declare_variant});
     }
     if (structured_openacc) {
-      captureOpenACCSemanticBindings(pragma_key, file_loc, pragma_text);
+      captureOpenACCSemanticBindings(pragma, file_loc, pragma_text);
     }
 
-    // Store with (FileID, line) key to handle multi-file TUs
-    line_to_pragma[pragma_key] = {clang::SourceRange(file_loc, end_loc),
-                                  pragma_text,
-                                  original_text,
-                                  logical_filename,
-                                  logical_line,
-                                  logical_column,
-                                  logical_end_line,
-                                  logical_end_column,
-                                  p_source_manager.isInSystemHeader(file_loc),
-                                  structured_openmp,
-                                  structured_openacc,
-                                  rose_semantic,
-                                  has_top_level_macro_expansion,
-                                  openmp_kind};
+    if (is_operator) {
+      pragma_operators.emplace(Loc.getRawEncoding(), pragma);
+    }
+    ROSE_ASSERT(p_expanded_token_count);
+    pragmas.push_back(
+        {Loc, p_expanded_token_count() + 1,
+         clang::SourceRange(file_loc, end_loc), file_id, line, pragma_text,
+         original_text, logical_filename, logical_line, logical_column,
+         logical_end_line, logical_end_column,
+         p_source_manager.isInSystemHeader(file_loc), structured_openmp,
+         structured_openacc, rose_semantic, has_top_level_macro_expansion,
+         openmp_kind, is_macro_fragment});
   }
 
   void EndOfMainFile() override { p_preprocessor.setPragmasEnabled(true); }
 
   std::set<std::string> getStructuredOpenMPIdentifierSpellings() const {
     std::set<std::string> result;
-    for (const auto &entry : line_to_pragma) {
-      if (!entry.second.is_structured_openmp) {
+    for (const CapturedPragmaInfo &pragma : pragmas) {
+      if (!pragma.is_structured_openmp) {
         continue;
       }
       std::vector<clang::Token> tokens;
-      lexPragmaTokens(entry.second.text, &tokens);
+      lexPragmaTokens(pragma.text, &tokens);
       for (const clang::Token &token : tokens) {
         if (const clang::IdentifierInfo *identifier =
                 getIdentifierInfoForToken(token)) {
@@ -3061,28 +3125,41 @@ public:
     return result;
   }
 
-  bool isStructuredOpenMPPragmaAtLine(clang::FileID file_id,
-                                      unsigned line) const {
-    auto it = line_to_pragma.find(std::make_pair(file_id, line));
-    return it != line_to_pragma.end() && it->second.is_structured_openmp;
-  }
-
-  OpenMPDirectiveKind
-  requireStructuredOpenMPDirectiveKindAtLine(clang::FileID file_id,
-                                             unsigned line) const {
-    const auto &pragma = line_to_pragma.at({file_id, line});
-    ROSE_ASSERT(pragma.is_structured_openmp);
-    return pragma.openmp_kind;
-  }
-
   const std::vector<VariantBoundary> &getVariantBoundaries() const {
     return variant_boundaries;
   }
 
-  bool isStructuredOpenACCPragmaAtLine(clang::FileID file_id,
-                                       unsigned line) const {
-    auto it = line_to_pragma.find(std::make_pair(file_id, line));
-    return it != line_to_pragma.end() && it->second.is_structured_openacc;
+  // The _Pragma operator whose operand contains `location`. Clang lexes an
+  // operand as an expansion of the operator.
+  std::optional<PragmaIndex>
+  findPragmaOperator(clang::SourceLocation location) const {
+    while (!pragma_operators.empty() && location.isMacroID()) {
+      location =
+          p_source_manager.getImmediateExpansionRange(location).getBegin();
+      const auto found = pragma_operators.find(location.getRawEncoding());
+      if (found != pragma_operators.end())
+        return found->second;
+    }
+    return std::nullopt;
+  }
+
+  // The pragma whose text contains `location`
+  std::optional<PragmaIndex> findPragma(clang::SourceLocation location) const {
+    if (const auto found = findPragmaOperator(location))
+      return found;
+    location = p_source_manager.getFileLoc(location);
+    const clang::FileID file_id = p_source_manager.getFileID(location);
+    const unsigned offset = p_source_manager.getFileOffset(location);
+    for (PragmaIndex index = 0; index < pragmas.size(); ++index) {
+      const CapturedPragmaInfo &pragma = pragmas[index];
+      if (pragma.physical_file_id == file_id &&
+          p_source_manager.getFileOffset(pragma.physical_range.getBegin()) <=
+              offset &&
+          offset <=
+              p_source_manager.getFileOffset(pragma.physical_range.getEnd()))
+        return index;
+    }
+    return std::nullopt;
   }
 
   bool hasRoseSemanticPragmaInRange(clang::SourceRange range) const {
@@ -3107,22 +3184,18 @@ public:
       ROSE_ABORT();
     }
 
-    auto current = line_to_pragma.lower_bound({file_id, begin_line});
-    for (; current != line_to_pragma.end() && current->first.first == file_id &&
-           current->first.second <= end_line;
-         ++current) {
-      if (current->second.is_rose_semantic) {
-        return true;
-      }
-    }
-    return false;
+    return std::any_of(pragmas.begin(), pragmas.end(),
+                       [&](const CapturedPragmaInfo &pragma) {
+                         return pragma.is_rose_semantic &&
+                                pragma.physical_file_id == file_id &&
+                                pragma.physical_line >= begin_line &&
+                                pragma.physical_line <= end_line;
+                       });
   }
 
   const ExactSemanticBindingSequence *
-  materializeOpenACCCxxExactSemanticBindingsAtLine(clang::FileID file_id,
-                                                   unsigned line) {
-    auto found =
-        openacc_cxx_semantic_bindings.find(std::make_pair(file_id, line));
+  materializeOpenACCCxxExactSemanticBindings(PragmaIndex pragma) {
+    auto found = openacc_cxx_semantic_bindings.find(pragma);
     if (found == openacc_cxx_semantic_bindings.end()) {
       return nullptr;
     }
@@ -3143,10 +3216,8 @@ public:
     return &found->second;
   }
 
-  const std::map<std::pair<clang::FileID, unsigned>, CapturedPragmaInfo> &
-  getPragmaMap() const {
-    return line_to_pragma;
-  }
+  // All pragmas in the order of the translation unit
+  const std::vector<CapturedPragmaInfo> &getPragmas() const { return pragmas; }
 };
 
 class SagePreprocessorRecord;
@@ -3737,15 +3808,14 @@ protected:
   SgGlobal *p_global_scope;
 
   RoseOpenMPPragmaCallback *p_openmp_pragma_callback;
-  std::set<std::pair<clang::FileID, unsigned>> p_consumed_pragma_lines;
-  using PhysicalPragmaKey = std::pair<clang::FileID, unsigned>;
+  using PragmaIndex = RoseOpenMPPragmaCallback::PragmaIndex;
+  std::set<PragmaIndex> p_consumed_pragmas;
   using ExpressionPragmaOwner =
       std::pair<const clang::Expr *, PreprocessingInfo::RelativePositionType>;
   using LexicalPragmaOwner =
       std::variant<const clang::DeclContext *, const clang::CompoundStmt *,
                    ExpressionPragmaOwner>;
-  std::map<LexicalPragmaOwner, std::vector<PhysicalPragmaKey>>
-      p_lexical_pragmas;
+  std::map<LexicalPragmaOwner, std::vector<PragmaIndex>> p_lexical_pragmas;
 
   // Canonical template/argument identity and exact native alias dependencies;
   // formatted source names are not identity keys.
@@ -3766,8 +3836,14 @@ protected:
     bool is_structured_directive;
     bool is_rose_semantic;
     bool has_top_level_macro_expansion;
-    std::optional<clang::SourceRange> attribute_range;
+    // The text in the source file, and the position in the token stream
+    clang::SourceRange physical_range;
+    clang::SourceRange lexical_range;
+    // Not set for the directive of an attribute
+    std::optional<PragmaIndex> index;
+    bool is_macro_fragment = false;
   };
+  CapturedPragma describePragma(PragmaIndex index) const;
   std::map<unsigned, std::vector<CapturedPragma>> p_openmp_attribute_pragmas;
   void prepareOpenMPAttributePragmas();
   void collectOpenMPAttributePragmas(clang::Stmt *stmt,
@@ -4705,11 +4781,10 @@ protected:
   bool collectPragmas(clang::Stmt *stmt, std::vector<CapturedPragma> &pragmas);
   // Collects the unconsumed pragmas between the token before `token` and
   // `token`, except those a statement's pragma attributes own.
-  bool
-  collectPragmasBeforeToken(clang::SourceLocation token, clang::FileID file_id,
-                            const std::set<std::pair<clang::FileID, unsigned>>
-                                &semantically_owned_loop_pragma_lines,
-                            std::vector<CapturedPragma> &pragmas);
+  bool collectPragmasBeforeToken(
+      clang::SourceLocation token,
+      const std::set<PragmaIndex> &semantically_owned_loop_pragmas,
+      std::vector<CapturedPragma> &pragmas);
   void attachBodyHeadPragmas(clang::SourceLocation opening_brace,
                              SgStatement *body, const char *boundary);
   bool pragmaFileHasLexicalOwner(clang::FileID file_id) const;
@@ -4722,14 +4797,10 @@ protected:
                              const char *context);
   void constructLexicalPragmas(LexicalPragmaOwner owner,
                                SgScopeStatement *scope);
-  SgPragmaDeclaration *buildCapturedPragmaDeclaration(
-      const std::string &directive, const std::string &source_directive,
-      clang::FileID physical_file_id, unsigned physical_line,
-      const std::string &filename, unsigned pragma_line, unsigned pragma_column,
-      unsigned pragma_end_line, unsigned pragma_end_column,
-      SgScopeStatement *scope, bool has_top_level_macro_expansion,
-      bool source_file_only_owner = false,
-      std::optional<clang::SourceRange> attribute_range = std::nullopt);
+  SgPragmaDeclaration *
+  buildCapturedPragmaDeclaration(const CapturedPragma &captured,
+                                 SgScopeStatement *scope,
+                                 bool source_file_only_owner = false);
   void appendPragmasBefore(clang::Stmt *stmt, SgScopeStatement *scope);
   SgStatement *wrapStatementWithPragmas(clang::Stmt *stmt,
                                         SgStatement *statement);
@@ -4878,6 +4949,8 @@ public:
 
   void setOpenMPPragmaCallback(RoseOpenMPPragmaCallback *callback) {
     p_openmp_pragma_callback = callback;
+    callback->setExpandedTokenCounter(
+        [this]() { return static_cast<unsigned>(p_expanded_tokens.size()); });
   }
 
   void setActiveParser(clang::Parser *parser) { p_active_parser = parser; }

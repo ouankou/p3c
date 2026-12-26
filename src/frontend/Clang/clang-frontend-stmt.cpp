@@ -2634,7 +2634,8 @@ void ClangToSageTranslator::prepareOpenMPAttributePragmas() {
              last.getLine(), last.getColumn(), directive,
              "[[omp::directive(" + directive.substr(4) + ")]]", true, false,
              tokens[begin].location.isMacroID(),
-             clang::SourceRange(start, finish)});
+             clang::SourceRange(start, finish),
+             clang::SourceRange(start, finish), std::nullopt});
       }
     }
     begin = end - 1;
@@ -2670,8 +2671,7 @@ bool ClangToSageTranslator::collectPragmas(
   if (p_openmp_pragma_callback == nullptr || stmt == nullptr) {
     return false;
   }
-  const auto &pragma_map = p_openmp_pragma_callback->getPragmaMap();
-  if (pragma_map.empty()) {
+  if (p_openmp_pragma_callback->getPragmas().empty()) {
     return false;
   }
 
@@ -2692,8 +2692,7 @@ bool ClangToSageTranslator::collectPragmas(
   if (source_manager.isInSystemHeader(file_loc)) {
     return false;
   }
-  std::set<std::pair<clang::FileID, unsigned>>
-      semantically_owned_loop_pragma_lines;
+  std::set<PragmaIndex> semantically_owned_loop_pragmas;
   clang::Stmt *token_owner = stmt;
   for (clang::Stmt *current = stmt; current != nullptr;) {
     clang::AttributedStmt *attributed =
@@ -2711,21 +2710,16 @@ bool ClangToSageTranslator::collectPragmas(
         continue;
       }
 
-      clang::SourceLocation pragma_loc =
-          source_manager.getFileLoc(loop_hint->getRange().getBegin());
-      ROSE_ASSERT(pragma_loc.isValid());
-      const clang::FileID pragma_file_id = source_manager.getFileID(pragma_loc);
-      const unsigned pragma_line =
-          source_manager.getSpellingLineNumber(pragma_loc);
-      if (pragma_file_id.isInvalid() || pragma_line == 0 ||
-          pragma_map.find({pragma_file_id, pragma_line}) == pragma_map.end()) {
+      const std::optional<PragmaIndex> pragma =
+          p_openmp_pragma_callback->findPragma(
+              loop_hint->getRange().getBegin());
+      if (!pragma.has_value()) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[semantic-owner]: source-written "
                      "Clang loop hint has no exact captured pragma surface"
                   << std::endl;
         ROSE_ABORT();
       }
-      semantically_owned_loop_pragma_lines.insert(
-          std::make_pair(pragma_file_id, pragma_line));
+      semantically_owned_loop_pragmas.insert(*pragma);
     }
 
     if (token_owner == attributed &&
@@ -2740,64 +2734,62 @@ bool ClangToSageTranslator::collectPragmas(
     current = attributed->getSubStmt();
   }
 
-  return collectPragmasBeforeToken(token_owner->getBeginLoc(), file_id,
-                                   semantically_owned_loop_pragma_lines,
-                                   pragmas);
+  return pragmaFileHasLexicalOwner(source_manager.getFileID(file_loc)) &&
+         collectPragmasBeforeToken(token_owner->getBeginLoc(),
+                                   semantically_owned_loop_pragmas, pragmas);
+}
+
+ClangToSageTranslator::CapturedPragma
+ClangToSageTranslator::describePragma(PragmaIndex index) const {
+  const auto &pragma = p_openmp_pragma_callback->getPragmas().at(index);
+  const std::string text = extractPragmaDirective(pragma.text);
+  const std::string source_text = extractPragmaDirective(pragma.source_text);
+  if (text.empty() || source_text.empty()) {
+    std::cerr << "REX_CFE_PRAGMA_INVARIANT[source-text]: captured pragma "
+                 "has no parser or source directive payload"
+              << std::endl;
+    ROSE_ABORT();
+  }
+  return {pragma.physical_file_id,
+          pragma.physical_line,
+          pragma.logical_filename,
+          pragma.logical_line,
+          pragma.logical_column,
+          pragma.logical_end_line,
+          pragma.logical_end_column,
+          text,
+          source_text,
+          pragma.is_structured_openmp || pragma.is_structured_openacc,
+          pragma.is_rose_semantic,
+          pragma.has_top_level_macro_expansion,
+          pragma.physical_range,
+          pragma.location == pragma.physical_range.getBegin()
+              ? pragma.physical_range
+              : clang::SourceRange(pragma.location),
+          index,
+          pragma.is_macro_fragment};
 }
 
 bool ClangToSageTranslator::collectPragmasBeforeToken(
-    clang::SourceLocation token, clang::FileID file_id,
-    const std::set<std::pair<clang::FileID, unsigned>>
-        &semantically_owned_loop_pragma_lines,
+    clang::SourceLocation token,
+    const std::set<PragmaIndex> &semantically_owned_loop_pragmas,
     std::vector<CapturedPragma> &pragmas) {
-  if (!pragmaFileHasLexicalOwner(file_id)) {
-    return false;
-  }
-  clang::SourceManager &source_manager =
-      p_compiler_instance->getSourceManager();
-  const auto &pragma_map = p_openmp_pragma_callback->getPragmaMap();
-  const unsigned statement_order = requireExpandedTokenSourceOrder(
+  const unsigned token_order = requireExpandedTokenSourceOrder(
       token, "leading pragma statement", ExpandedTokenBoundary::first);
-  ROSE_ASSERT(statement_order > 0 &&
-              statement_order <= p_expanded_tokens.size());
-  const clang::SourceLocation statement_token =
-      p_expanded_tokens[statement_order - 1].location;
-  const clang::SourceLocation previous_token =
-      statement_order == 1 ? clang::SourceLocation()
-                           : p_expanded_tokens[statement_order - 2].location;
-
-  for (auto captured = pragma_map.lower_bound({file_id, 1});
-       captured != pragma_map.end() && captured->first.first == file_id;
-       ++captured) {
-    const auto &physical_key = captured->first;
-    const auto &pragma = captured->second;
-    ROSE_ASSERT(pragma.physical_range.isValid());
-    if (!source_manager.isBeforeInTranslationUnit(
-            pragma.physical_range.getBegin(), statement_token) ||
-        (previous_token.isValid() &&
-         !source_manager.isBeforeInTranslationUnit(
-             previous_token, pragma.physical_range.getBegin()))) {
+  const auto &captures = p_openmp_pragma_callback->getPragmas();
+  using Capture = std::decay_t<decltype(captures.front())>;
+  auto capture = std::partition_point(
+      captures.begin(), captures.end(),
+      [&](const Capture &pragma) { return pragma.next_token < token_order; });
+  for (; capture != captures.end() && capture->next_token == token_order;
+       ++capture) {
+    const PragmaIndex index = capture - captures.begin();
+    if (capture->is_in_system_header || p_consumed_pragmas.count(index) != 0 ||
+        semantically_owned_loop_pragmas.count(index) != 0) {
       continue;
     }
-    if (pragma.is_in_system_header ||
-        p_consumed_pragma_lines.count(physical_key) != 0 ||
-        semantically_owned_loop_pragma_lines.count(physical_key) != 0) {
-      continue;
-    }
-
-    std::string directive_text = extractPragmaDirective(pragma.text);
-    std::string source_directive_text =
-        extractPragmaDirective(pragma.source_text);
-    if (directive_text.empty() || source_directive_text.empty()) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[source-text]: captured pragma "
-                   "has no parser or source directive payload"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    if (pragma.is_structured_openmp) {
-      switch (
-          p_openmp_pragma_callback->requireStructuredOpenMPDirectiveKindAtLine(
-              physical_key.first, physical_key.second)) {
+    if (capture->is_structured_openmp) {
+      switch (capture->openmp_kind) {
       case OMPD_end_declare_target:
       case OMPD_end_declare_variant:
       case OMPD_end_assume:
@@ -2808,21 +2800,14 @@ bool ClangToSageTranslator::collectPragmasBeforeToken(
         break;
       }
     }
-
-    pragmas.push_back(
-        {file_id, physical_key.second, pragma.logical_filename,
-         pragma.logical_line, pragma.logical_column, pragma.logical_end_line,
-         pragma.logical_end_column, directive_text, source_directive_text,
-         pragma.is_structured_openmp || pragma.is_structured_openacc,
-         pragma.is_rose_semantic, pragma.has_top_level_macro_expansion});
+    pragmas.push_back(describePragma(index));
   }
 
   for (const CapturedPragma &pragma : pragmas) {
-    p_consumed_pragma_lines.insert(
-        {pragma.physical_file_id, pragma.physical_line});
+    p_consumed_pragmas.insert(*pragma.index);
   }
-  p_consumed_pragma_lines.insert(semantically_owned_loop_pragma_lines.begin(),
-                                 semantically_owned_loop_pragma_lines.end());
+  p_consumed_pragmas.insert(semantically_owned_loop_pragmas.begin(),
+                            semantically_owned_loop_pragmas.end());
 
   return !pragmas.empty();
 }
@@ -2837,7 +2822,7 @@ void ClangToSageTranslator::attachBodyHeadPragmas(
   if (p_semantic_function_body_traversal_depth != 0 ||
       p_semantic_expression_subtree_depth != 0 ||
       p_openmp_pragma_callback == nullptr ||
-      p_openmp_pragma_callback->getPragmaMap().empty() ||
+      p_openmp_pragma_callback->getPragmas().empty() ||
       !opening_brace.isValid()) {
     return;
   }
@@ -2850,8 +2835,8 @@ void ClangToSageTranslator::attachBodyHeadPragmas(
     return;
   }
   std::vector<CapturedPragma> pragmas;
-  if (!collectPragmasBeforeToken(
-          opening_brace, source_manager.getFileID(file_loc), {}, pragmas)) {
+  if (!pragmaFileHasLexicalOwner(source_manager.getFileID(file_loc)) ||
+      !collectPragmasBeforeToken(opening_brace, {}, pragmas)) {
     return;
   }
   for (const CapturedPragma &pragma : pragmas) {
@@ -2892,24 +2877,17 @@ void ClangToSageTranslator::planLexicalPragmas(
     return;
   }
   clang::SourceManager &sm = p_compiler_instance->getSourceManager();
-  std::vector<PhysicalPragmaKey> keys;
-  const auto &captures = p_openmp_pragma_callback->getPragmaMap();
-  for (const auto &capture : captures) {
-    if (!capture.second.is_in_system_header &&
-        pragmaFileHasLexicalOwner(capture.first.first)) {
-      ROSE_ASSERT(capture.first.second > 0 &&
-                  capture.second.physical_range.isValid());
-      keys.push_back(capture.first);
+  std::vector<PragmaIndex> pragmas;
+  const auto &captures = p_openmp_pragma_callback->getPragmas();
+  for (PragmaIndex index = 0; index < captures.size(); ++index) {
+    if (!captures[index].is_in_system_header &&
+        pragmaFileHasLexicalOwner(captures[index].physical_file_id)) {
+      pragmas.push_back(index);
     }
   }
-  if (keys.empty()) {
+  if (pragmas.empty()) {
     return;
   }
-  std::sort(keys.begin(), keys.end(), [&](const auto &lhs, const auto &rhs) {
-    return sm.isBeforeInTranslationUnit(
-        captures.at(lhs).physical_range.getBegin(),
-        captures.at(rhs).physical_range.getBegin());
-  });
 
   struct Scope {
     clang::SourceRange braces;
@@ -2919,14 +2897,13 @@ void ClangToSageTranslator::planLexicalPragmas(
   auto has_pragma = [&](clang::SourceRange braces) {
     ROSE_ASSERT(braces.isValid());
     const auto first = std::upper_bound(
-        keys.begin(), keys.end(), braces.getBegin(),
-        [&](clang::SourceLocation begin, const PhysicalPragmaKey &key) {
-          return sm.isBeforeInTranslationUnit(
-              begin, captures.at(key).physical_range.getBegin());
+        pragmas.begin(), pragmas.end(), braces.getBegin(),
+        [&](clang::SourceLocation begin, PragmaIndex index) {
+          return sm.isBeforeInTranslationUnit(begin, captures[index].location);
         });
-    return first != keys.end() &&
-           sm.isBeforeInTranslationUnit(
-               captures.at(*first).physical_range.getEnd(), braces.getEnd());
+    return first != pragmas.end() &&
+           sm.isBeforeInTranslationUnit(captures[*first].location,
+                                        braces.getEnd());
   };
   auto add_scope = [&](clang::SourceRange braces, LexicalPragmaOwner owner) {
     if (has_pragma(braces)) {
@@ -3039,14 +3016,12 @@ void ClangToSageTranslator::planLexicalPragmas(
   };
   ROSE_ASSERT(collector.TraverseDecl(translation_unit));
 
-  for (const PhysicalPragmaKey &key : keys) {
-    const clang::SourceRange pragma = captures.at(key).physical_range;
+  for (const PragmaIndex index : pragmas) {
+    const clang::SourceLocation pragma = captures[index].location;
     const Scope *owner = nullptr;
     for (const Scope &candidate : scopes) {
-      if (!sm.isBeforeInTranslationUnit(candidate.braces.getBegin(),
-                                        pragma.getBegin()) ||
-          !sm.isBeforeInTranslationUnit(pragma.getEnd(),
-                                        candidate.braces.getEnd())) {
+      if (!sm.isBeforeInTranslationUnit(candidate.braces.getBegin(), pragma) ||
+          !sm.isBeforeInTranslationUnit(pragma, candidate.braces.getEnd())) {
         continue;
       }
       if (owner == nullptr || owner->owner == candidate.owner) {
@@ -3100,7 +3075,7 @@ void ClangToSageTranslator::planLexicalPragmas(
             : LexicalPragmaOwner(
                   static_cast<const clang::DeclContext *>(translation_unit));
     if (std::holds_alternative<ExpressionPragmaOwner>(lexical_owner)) {
-      const auto &capture = captures.at(key);
+      const auto &capture = captures[index];
       if (capture.is_structured_openmp || capture.is_structured_openacc ||
           capture.is_rose_semantic) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[expression-owner]: structured "
@@ -3108,7 +3083,7 @@ void ClangToSageTranslator::planLexicalPragmas(
         ROSE_ABORT();
       }
     }
-    p_lexical_pragmas[lexical_owner].push_back(key);
+    p_lexical_pragmas[lexical_owner].push_back(index);
   }
 }
 
@@ -3120,19 +3095,15 @@ void ClangToSageTranslator::constructLexicalPragmas(LexicalPragmaOwner owner,
   }
   ROSE_ASSERT(scope != nullptr && p_openmp_pragma_callback != nullptr);
   clang::SourceManager &sm = p_compiler_instance->getSourceManager();
-  const auto &captures = p_openmp_pragma_callback->getPragmaMap();
-  for (const PhysicalPragmaKey &key : planned->second) {
-    if (p_consumed_pragma_lines.count(key) != 0) {
+  for (const PragmaIndex index : planned->second) {
+    if (p_consumed_pragmas.count(index) != 0) {
       continue;
     }
-    const auto &capture = captures.at(key);
+    const CapturedPragma capture = describePragma(index);
     SgPragmaDeclaration *pragma = buildCapturedPragmaDeclaration(
-        extractPragmaDirective(capture.text),
-        extractPragmaDirective(capture.source_text), key.first, key.second,
-        capture.logical_filename, capture.logical_line, capture.logical_column,
-        capture.logical_end_line, capture.logical_end_column, scope,
-        capture.has_top_level_macro_expansion,
-        isSgGlobal(scope) != nullptr && key.first != sm.getMainFileID());
+        capture, scope,
+        isSgGlobal(scope) != nullptr &&
+            capture.physical_file_id != sm.getMainFileID());
     auto follows = [&](SgStatement *child) {
       ROSE_ASSERT(child != nullptr && child->get_parent() == scope);
       const auto source = p_lexical_source_nodes.find(child);
@@ -3154,7 +3125,7 @@ void ClangToSageTranslator::constructLexicalPragmas(LexicalPragmaOwner owner,
                   << " has no typed construction provenance" << std::endl;
         ROSE_ABORT();
       }
-      return sm.isBeforeInTranslationUnit(capture.physical_range.getEnd(),
+      return sm.isBeforeInTranslationUnit(capture.lexical_range.getEnd(),
                                           source->second.getBegin());
     };
     if (auto *declarations = getScopeDeclarationList(scope)) {
@@ -3171,7 +3142,7 @@ void ClangToSageTranslator::constructLexicalPragmas(LexicalPragmaOwner owner,
     }
     pragma->set_parent(scope);
     pragma->set_scope(scope);
-    ROSE_ASSERT(p_consumed_pragma_lines.insert(key).second);
+    ROSE_ASSERT(p_consumed_pragmas.insert(index).second);
   }
 }
 
@@ -3183,24 +3154,12 @@ void ClangToSageTranslator::constructExpressionPragmas(
     if (planned == p_lexical_pragmas.end())
       continue;
     std::vector<CapturedPragma> pragmas;
-    const auto &captures = p_openmp_pragma_callback->getPragmaMap();
-    for (const PhysicalPragmaKey &key : planned->second) {
-      if (p_consumed_pragma_lines.count(key) != 0)
-        continue;
-      const auto &capture = captures.at(key);
-      pragmas.push_back({key.first, key.second, capture.logical_filename,
-                         capture.logical_line, capture.logical_column,
-                         capture.logical_end_line, capture.logical_end_column,
-                         extractPragmaDirective(capture.text),
-                         extractPragmaDirective(capture.source_text), false,
-                         false, capture.has_top_level_macro_expansion});
+    for (const PragmaIndex index : planned->second) {
+      if (p_consumed_pragmas.insert(index).second)
+        pragmas.push_back(describePragma(index));
     }
     attachCapturedPragmas(expression, pragmas, position,
                           "expression-attachment");
-    for (const CapturedPragma &pragma : pragmas)
-      ROSE_ASSERT(p_consumed_pragma_lines
-                      .insert({pragma.physical_file_id, pragma.physical_line})
-                      .second);
   }
 }
 
@@ -3242,18 +3201,15 @@ void ClangToSageTranslator::attachCapturedPragmas(
 }
 
 SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
-    const std::string &directive, const std::string &source_directive,
-    clang::FileID physical_file_id, unsigned physical_line,
-    const std::string &filename, unsigned pragma_line, unsigned pragma_column,
-    unsigned pragma_end_line, unsigned pragma_end_column,
-    SgScopeStatement *scope, bool has_top_level_macro_expansion,
-    bool source_file_only_owner,
-    std::optional<clang::SourceRange> attribute_range) {
-  if (scope == nullptr || directive.empty() || source_directive.empty() ||
-      filename.empty() || physical_file_id.isInvalid() || physical_line == 0 ||
-      pragma_line == 0 || pragma_column == 0 || pragma_end_line < pragma_line ||
-      pragma_end_column == 0 ||
-      (pragma_end_line == pragma_line && pragma_end_column < pragma_column)) {
+    const CapturedPragma &captured, SgScopeStatement *scope,
+    bool source_file_only_owner) {
+  if (scope == nullptr || captured.text.empty() ||
+      captured.source_text.empty() || captured.filename.empty() ||
+      captured.physical_file_id.isInvalid() || captured.physical_line == 0 ||
+      captured.line == 0 || captured.column == 0 ||
+      captured.end_line < captured.line || captured.end_column == 0 ||
+      (captured.end_line == captured.line &&
+       captured.end_column < captured.column)) {
     std::cerr << "REX_CFE_PRAGMA_INVARIANT[construction]: invalid pragma "
                  "text, scope, or source interval"
               << std::endl;
@@ -3261,7 +3217,7 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   }
 
   SgPragmaDeclaration *pragma_decl =
-      SageBuilder::buildPragmaDeclaration_nfi(directive, scope);
+      SageBuilder::buildPragmaDeclaration_nfi(captured.text, scope);
   SgPragma *pragma =
       pragma_decl != nullptr ? pragma_decl->get_pragma() : nullptr;
   if (pragma_decl == nullptr || pragma == nullptr) {
@@ -3271,25 +3227,21 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
     ROSE_ABORT();
   }
 
-  const std::string &pragma_filename = filename;
   clang::SourceManager &source_manager =
       p_compiler_instance->getSourceManager();
   const std::string physical_filename =
-      p_sage_preprocessor_recorder->getPhysicalFilename(physical_file_id);
+      p_sage_preprocessor_recorder->getPhysicalFilename(
+          captured.physical_file_id);
   ROSE_ASSERT(p_openmp_pragma_callback != nullptr);
-  const clang::SourceRange physical_range =
-      attribute_range.has_value() ? *attribute_range
-                                  : p_openmp_pragma_callback->getPragmaMap()
-                                        .at({physical_file_id, physical_line})
-                                        .physical_range;
+  const clang::SourceRange physical_range = captured.physical_range;
   ROSE_ASSERT(physical_range.isValid() &&
               source_manager.getFileID(physical_range.getBegin()) ==
-                  physical_file_id &&
+                  captured.physical_file_id &&
               source_manager.getSpellingLineNumber(physical_range.getBegin()) ==
-                  physical_line);
+                  captured.physical_line);
   const unsigned physical_end_line =
       source_manager.getSpellingLineNumber(physical_range.getEnd());
-  ROSE_ASSERT(physical_end_line >= physical_line);
+  ROSE_ASSERT(physical_end_line >= captured.physical_line);
   if (p_sage_preprocessor_recorder == nullptr) {
     std::cerr << "REX_CFE_PRAGMA_INVARIANT[physical-source]: captured pragma "
                  "has no parse-session physical occurrence allocator"
@@ -3298,13 +3250,20 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   }
   const unsigned physical_file_occurrence =
       p_sage_preprocessor_recorder->requirePhysicalFileOccurrence(
-          physical_file_id, "captured-pragma");
+          captured.physical_file_id, "captured-pragma");
   if (physical_file_occurrence == 0) {
     std::cerr << "REX_CFE_PRAGMA_INVARIANT[physical-source]: captured pragma "
                  "has no exact parse-session physical occurrence"
               << std::endl;
     ROSE_ABORT();
   }
+  // A presumed position has a file unless its name comes from a line directive.
+  const std::string filename =
+      source_manager.getPresumedLoc(physical_range.getBegin())
+              .getFileID()
+              .isValid()
+          ? physical_filename
+          : captured.filename;
   // The frontend supplies the complete source interval once. The no-file-info
   // builder leaves no transformation positions to overwrite or abandon.
   ROSE_ASSERT(pragma_decl->get_startOfConstruct() == nullptr &&
@@ -3312,22 +3271,22 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
               pragma->get_startOfConstruct() == nullptr &&
               pragma->get_endOfConstruct() == nullptr);
   Sg_File_Info *start_fi =
-      new Sg_File_Info(pragma_filename, pragma_line, pragma_column);
+      new Sg_File_Info(filename, captured.line, captured.column);
   Sg_File_Info *end_fi =
-      new Sg_File_Info(pragma_filename, pragma_end_line, pragma_end_column);
+      new Sg_File_Info(filename, captured.end_line, captured.end_column);
   Sg_File_Info *pragma_start_fi =
-      new Sg_File_Info(pragma_filename, pragma_line, pragma_column);
+      new Sg_File_Info(filename, captured.line, captured.column);
   Sg_File_Info *pragma_end_fi =
-      new Sg_File_Info(pragma_filename, pragma_end_line, pragma_end_column);
+      new Sg_File_Info(filename, captured.end_line, captured.end_column);
   auto set_physical_source = [&](Sg_File_Info *info, unsigned line) {
     ROSE_ASSERT(info != nullptr);
     info->set_physical_filename(physical_filename);
     info->set_physical_line(static_cast<int>(line));
     info->set_physical_file_occurrence_id(physical_file_occurrence);
   };
-  set_physical_source(start_fi, physical_line);
+  set_physical_source(start_fi, captured.physical_line);
   set_physical_source(end_fi, physical_end_line);
-  set_physical_source(pragma_start_fi, physical_line);
+  set_physical_source(pragma_start_fi, captured.physical_line);
   set_physical_source(pragma_end_fi, physical_end_line);
   start_fi->unsetCompilerGenerated();
   start_fi->setOutputInCodeGeneration();
@@ -3349,7 +3308,7 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   pragma_decl->unsetCompilerGenerated();
   pragma_decl->setOutputInCodeGeneration();
   pragma_decl->set_parent(scope);
-  if (source_directive.empty() || !pragma_decl->get_cxx_source_text().empty() ||
+  if (!pragma_decl->get_cxx_source_text().empty() ||
       pragma_decl->get_cxx_top_level_macro_expansion() ||
       pragma_decl->get_cxx_pragma_payload_kind() !=
           SgPragmaDeclaration::e_cxx_pragma_generated_semantic) {
@@ -3358,16 +3317,21 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
     ROSE_ABORT();
   }
   pragma_decl->set_cxx_pragma_payload_kind(
-      attribute_range.has_value()
+      !captured.index.has_value()
           ? SgPragmaDeclaration::e_cxx_pragma_source_attribute
       : source_file_only_owner
           ? SgPragmaDeclaration::e_cxx_pragma_source_file_only
           : SgPragmaDeclaration::e_cxx_pragma_source_spelled);
-  pragma_decl->set_cxx_source_text(source_directive);
-  pragma_decl->set_cxx_top_level_macro_expansion(has_top_level_macro_expansion);
+  pragma_decl->set_cxx_source_text(captured.source_text);
+  pragma_decl->set_cxx_top_level_macro_expansion(
+      captured.has_top_level_macro_expansion);
+  pragma_decl->set_source_range_is_macro_expansion_fragment(
+      captured.is_macro_fragment);
   ROSE_ASSERT(
-      p_lexical_source_nodes.emplace(pragma_decl, physical_range).second);
-  ROSE_ASSERT(p_lexical_source_nodes.emplace(pragma, physical_range).second);
+      p_lexical_source_nodes.emplace(pragma_decl, captured.lexical_range)
+          .second);
+  ROSE_ASSERT(
+      p_lexical_source_nodes.emplace(pragma, captured.lexical_range).second);
 
   if (source_file_only_owner) {
     if (isSgGlobal(scope) == nullptr) {
@@ -3379,24 +3343,22 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   }
 
   const bool is_structured_openmp =
-      attribute_range.has_value() ||
-      (p_openmp_pragma_callback != nullptr &&
-       p_openmp_pragma_callback->isStructuredOpenMPPragmaAtLine(
-           physical_file_id, physical_line));
+      !captured.index.has_value() ||
+      p_openmp_pragma_callback->getPragmas()[*captured.index]
+          .is_structured_openmp;
   const bool is_structured_openacc =
-      p_openmp_pragma_callback != nullptr &&
-      p_openmp_pragma_callback->isStructuredOpenACCPragmaAtLine(
-          physical_file_id, physical_line);
+      captured.index.has_value() &&
+      p_openmp_pragma_callback->getPragmas()[*captured.index]
+          .is_structured_openacc;
   if (is_structured_openmp && is_structured_openacc) {
     std::cerr << "REX_CFE_PRAGMA_INVARIANT[directive-family]: captured pragma "
                  "has both OpenMP and OpenACC semantic identities\n";
     ROSE_ABORT();
   }
   const auto *clang_bindings =
-      is_structured_openacc && p_openmp_pragma_callback != nullptr
+      is_structured_openacc
           ? p_openmp_pragma_callback
-                ->materializeOpenACCCxxExactSemanticBindingsAtLine(
-                    physical_file_id, physical_line)
+                ->materializeOpenACCCxxExactSemanticBindings(*captured.index)
           : nullptr;
   if (is_structured_openacc && clang_bindings == nullptr) {
     std::cerr << "REX_CFE_ACC_INVARIANT[semantic-capture]: structured OpenACC "
@@ -3588,11 +3550,8 @@ void ClangToSageTranslator::appendPragmasBefore(clang::Stmt *stmt,
   }
 
   for (const auto &entry : pragmas) {
-    SgPragmaDeclaration *pragma_decl = buildCapturedPragmaDeclaration(
-        entry.text, entry.source_text, entry.physical_file_id,
-        entry.physical_line, entry.filename, entry.line, entry.column,
-        entry.end_line, entry.end_column, scope,
-        entry.has_top_level_macro_expansion, false, entry.attribute_range);
+    SgPragmaDeclaration *pragma_decl =
+        buildCapturedPragmaDeclaration(entry, scope);
     if (pragma_decl == nullptr) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[construction]: captured pragma "
                    "materialization returned null\n";
@@ -3639,11 +3598,8 @@ ClangToSageTranslator::wrapStatementWithPragmas(clang::Stmt *stmt,
   }
 
   for (const auto &entry : pragmas) {
-    SgPragmaDeclaration *pragma_decl = buildCapturedPragmaDeclaration(
-        entry.text, entry.source_text, entry.physical_file_id,
-        entry.physical_line, entry.filename, entry.line, entry.column,
-        entry.end_line, entry.end_column, wrapper_block,
-        entry.has_top_level_macro_expansion, false, entry.attribute_range);
+    SgPragmaDeclaration *pragma_decl =
+        buildCapturedPragmaDeclaration(entry, wrapper_block);
     if (pragma_decl == nullptr) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[construction]: captured pragma "
                    "materialization returned null\n";
@@ -6911,6 +6867,12 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
   if (!((begin.isMacroID() && sm.isMacroBodyExpansion(begin)) ||
         (end.isMacroID() && sm.isMacroBodyExpansion(end)))) {
     // A macro-argument expansion alone is not a macro invocation surface.
+    return expanded_expression;
+  }
+  if (p_openmp_pragma_callback != nullptr &&
+      p_openmp_pragma_callback->findPragmaOperator(begin).has_value()) {
+    // The operand of a _Pragma operator is a string. A macro around the
+    // operator is not the spelling of an expression in it.
     return expanded_expression;
   }
   const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
