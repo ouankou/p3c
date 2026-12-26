@@ -451,11 +451,10 @@ bool isExactlyCatchSequenceStructuralNode(SgStatement *statement) {
   }
 
   const Sg_File_Info *ownerPosition = owner->get_file_info();
-  if (ownerPosition == nullptr || ownerPosition->get_parent() != owner ||
-      ownerPosition->get_physical_file_id() < 0) {
+  if (ownerPosition == nullptr || ownerPosition->get_parent() != owner) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[catch-sequence-source-owner]: sequence=%p "
-            "has no exact lexical try-statement owner\n",
+            "has a try statement without a source position\n",
             static_cast<void *>(sequence));
     ROSE_ABORT();
   }
@@ -464,19 +463,15 @@ bool isExactlyCatchSequenceStructuralNode(SgStatement *statement) {
                                      sequence->get_startOfConstruct(),
                                      sequence->get_endOfConstruct()};
   for (const Sg_File_Info *position : positions) {
-    const bool hasPreassignmentPhysicalIdentity =
-        position != nullptr && position->get_physical_file_id() ==
-                                   Sg_File_Info::COMPILER_GENERATED_FILE_ID;
-    const bool hasAssignedPhysicalIdentity =
-        position != nullptr &&
-        position->get_physical_file_id() == ownerPhysicalFileId;
     if (position == nullptr || position->get_parent() != sequence ||
         position->isShared() || !position->isCompilerGenerated() ||
         !position->isFrontendSpecific() || position->isTransformation() ||
         position->isSourcePositionUnavailableInFrontend() ||
         !position->isOutputInCodeGeneration() ||
         position->get_file_id() != Sg_File_Info::COMPILER_GENERATED_FILE_ID ||
-        hasPreassignmentPhysicalIdentity == hasAssignedPhysicalIdentity) {
+        (position->get_physical_file_id() !=
+             Sg_File_Info::COMPILER_GENERATED_FILE_ID &&
+         position->get_physical_file_id() != ownerPhysicalFileId)) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[catch-sequence-provenance]: sequence=%p "
               "has contradictory source provenance\n",
