@@ -17536,7 +17536,11 @@ bool ClangToSageTranslator::VisitPackExpansionExpr(
                                    pack_expansion_expr);
   }
   ROSE_ASSERT(pack_expansion_expr->getType() == pattern->getType());
-  SgType *result_type = pattern_expr->get_type();
+  // A braced list has no type by itself.
+  SgType *result_type =
+      isSgExprListExp(pattern_expr) != nullptr
+          ? buildTypeFromQualifiedType(pack_expansion_expr->getType())
+          : pattern_expr->get_type();
   SgPackExpansionExpr *pack_expr =
       SageBuilder::buildPackExpansionExpr_nfi(pattern_expr, result_type);
   pack_expr->set_need_paren(false);

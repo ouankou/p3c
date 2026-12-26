@@ -10180,21 +10180,30 @@ void NameQualificationTraversal::
   // exception to publication ordering: the class symbol table is the exact
   // semantic publication surface.  Accept only that complete typed binding,
   // and only when the physical declaration is in fact later than the use.
+  // Any declaration in the body can be the use, also one of a local class, a
+  // local function or a lambda.
   auto hasExactCompleteClassTypedefAvailability = [&]() -> bool {
     SgTypedefDeclaration *typedefDeclaration =
         isSgTypedefDeclaration(declaration);
     SgTypedefDeclaration *canonicalTypedef = isSgTypedefDeclaration(canonical);
     SgClassDefinition *declaringDefinition =
         isSgClassDefinition(declaration->get_parent());
-    SgClassDefinition *enclosingDefinition =
-        SageInterface::getEnclosingClassDefinition(initializedName);
     SgSourceFile *source =
         SageInterface::getEnclosingSourceFile(currentStatement);
     if (typedefDeclaration == nullptr || canonicalTypedef == nullptr ||
         canonicalTypedef != typedefDeclaration ||
-        declaringDefinition == nullptr ||
-        enclosingDefinition != declaringDefinition || source == nullptr ||
+        declaringDefinition == nullptr || source == nullptr ||
         (!source->get_Cxx_only() && !source->get_Cuda_only())) {
+      return false;
+    }
+    bool inMemberBody = false;
+    SgNode *useOwner = initializedName;
+    while (useOwner != nullptr && useOwner != declaringDefinition) {
+      inMemberBody =
+          inMemberBody || isSgFunctionDefinition(useOwner) != nullptr;
+      useOwner = useOwner->get_parent();
+    }
+    if (!inMemberBody || useOwner == nullptr) {
       return false;
     }
 
@@ -10211,7 +10220,6 @@ void NameQualificationTraversal::
             visibleAliasCausalNodes)));
     SgTypedefDeclaration *visibleDeclaration =
         visibleSymbol != nullptr ? visibleSymbol->get_declaration() : nullptr;
-    SgVariableDeclaration *variable = isSgVariableDeclaration(currentStatement);
     const ExactDeclarationUseSite declarationSite =
         require_exact_declaration_use_site(declaration);
     Sg_File_Info *declarationStart = declaration->get_startOfConstruct();
@@ -10233,12 +10241,6 @@ void NameQualificationTraversal::
         declaration->get_scope() == declaringDefinition &&
         std::count(declaringDefinition->get_members().begin(),
                    declaringDefinition->get_members().end(), declaration) == 1;
-    const bool exactUseOwner =
-        variable != nullptr && variable->get_parent() == currentScope &&
-        initializedName->get_parent() == variable &&
-        std::count(variable->get_variables().begin(),
-                   variable->get_variables().end(), initializedName) == 1 &&
-        SageInterface::isAncestor(declaringDefinition, currentStatement);
     const bool exactSymbol = expectedSymbol != nullptr &&
                              visibleSymbol == expectedSymbol &&
                              visibleDeclaration == canonicalTypedef;
@@ -10250,25 +10252,24 @@ void NameQualificationTraversal::
         declarationSite.scope == declaringDefinition &&
         declarationSite.statement == declaration;
 
-    if (!exactClassOwner || !exactUseOwner || !exactSymbol || !exactType ||
+    if (!exactClassOwner || !exactSymbol || !exactType ||
         !exactSourceDeclaration || !declarationIsLater ||
         qualificationDepth != 0) {
-      fprintf(
-          stderr,
-          "REX_UNPARSE_INVARIANT[complete-class-typedef-availability]: "
-          "typedef=%p class=%p use=%p variable=%p scope=%p symbol=%p "
-          "visible=%p class-owner=%d use-owner=%d symbol-contract=%d type=%d "
-          "source-declaration=%d later=%d qualification-depth=%d has a "
-          "malformed complete-class binding\n",
-          static_cast<void *>(typedefDeclaration),
-          static_cast<void *>(declaringDefinition),
-          static_cast<void *>(initializedName), static_cast<void *>(variable),
-          static_cast<void *>(currentScope),
-          static_cast<void *>(expectedSymbol),
-          static_cast<void *>(visibleSymbol), exactClassOwner ? 1 : 0,
-          exactUseOwner ? 1 : 0, exactSymbol ? 1 : 0, exactType ? 1 : 0,
-          exactSourceDeclaration ? 1 : 0, declarationIsLater ? 1 : 0,
-          qualificationDepth);
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[complete-class-typedef-availability]: "
+              "typedef=%p class=%p use=%p scope=%p symbol=%p "
+              "visible=%p class-owner=%d symbol-contract=%d type=%d "
+              "source-declaration=%d later=%d qualification-depth=%d has a "
+              "malformed complete-class binding\n",
+              static_cast<void *>(typedefDeclaration),
+              static_cast<void *>(declaringDefinition),
+              static_cast<void *>(initializedName),
+              static_cast<void *>(currentScope),
+              static_cast<void *>(expectedSymbol),
+              static_cast<void *>(visibleSymbol), exactClassOwner ? 1 : 0,
+              exactSymbol ? 1 : 0, exactType ? 1 : 0,
+              exactSourceDeclaration ? 1 : 0, declarationIsLater ? 1 : 0,
+              qualificationDepth);
       ROSE_ABORT();
     }
     return true;

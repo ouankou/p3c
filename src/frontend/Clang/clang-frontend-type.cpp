@@ -1257,7 +1257,7 @@ SgFunctionType *ClangToSageTranslator::buildFunctionTypeForClangProto(
   SgFunctionType *semantic_signature = nullptr;
   if (source != nullptr) {
     semantic_signature = isSgFunctionType(
-        buildTypeFromQualifiedType(proto_type->getCanonicalTypeInternal()));
+        buildTypeFromQualifiedType(clang::QualType(proto_type, 0)));
     ASSERT_not_null(semantic_signature);
     if (class_type != nullptr)
       semantic_signature = SageBuilder::buildMemberFunctionType(
@@ -9531,23 +9531,30 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
             ROSE_ABORT();
           }
         } else {
-          SgFunctionDeclaration *function_owner =
-              isSgFunctionDeclaration(active_syntax_parameter->get_parent());
+          // A function or a variable adopts its parameters before the
+          // translation of its declarator is complete.
+          SgDeclarationStatement *adopting_owner =
+              isSgDeclarationStatement(active_syntax_parameter->get_parent());
+          SgDeclarationScope *adopting_scope = nullptr;
+          if (auto *function = isSgFunctionDeclaration(adopting_owner))
+            adopting_scope = function->get_function_declarator_scope();
+          else if (auto *variable =
+                       isSgTemplateVariableDeclaration(adopting_owner))
+            adopting_scope = variable->get_nonreal_decl_scope();
           SgTemplateParameterPtrList *owned_parameters =
-              function_owner != nullptr
-                  ? SageBuilder::getTemplateParameterList(function_owner)
+              adopting_scope != nullptr
+                  ? SageBuilder::getTemplateParameterList(adopting_owner)
                   : nullptr;
-          if (function_owner == nullptr || owned_parameters == nullptr ||
+          if (owned_parameters == nullptr ||
               std::count(owned_parameters->begin(), owned_parameters->end(),
                          active_syntax_parameter) != 1 ||
-              function_owner->get_function_declarator_scope() !=
-                  construction_scope ||
-              construction_owner != function_owner) {
+              adopting_scope != construction_scope ||
+              construction_owner != adopting_owner) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[template-parameter-construction-"
                     "scope]: adopted parameter=%p syntax=%p parent=%p/%s "
                     "scope=%p owner=%p/%s does not preserve one exact "
-                    "function declarator transaction\n",
+                    "declarator transaction\n",
                     static_cast<void *>(param_decl),
                     static_cast<void *>(active_syntax_parameter),
                     static_cast<void *>(active_syntax_parameter->get_parent()),
