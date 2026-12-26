@@ -227,34 +227,6 @@ void normalizeOmpLoop(SgStatement *node) {
   }
 }
 
-//! Patch up private variables for omp for. The reason is that loop indices
-//! should be private by default and this function will make this explicit.
-//! This should happen before the actual translation is done.
-int patchUpPrivateVariables(SgFile *file) {
-  int result = 0;
-  ROSE_ASSERT(file != NULL);
-
-  VariantVector directive_vv = VariantVector(V_SgOmpForStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeStatement);
-  directive_vv.push_back(V_SgOmpTargetParallelForStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, directive_vv);
-
-  // For each omp for statement
-  for (Rose_STL_Container<SgNode *>::iterator nodeListIterator =
-           node_list.begin();
-       nodeListIterator != node_list.end(); nodeListIterator++) {
-    if (isOmpContextSelectorMetadataDirective(*nodeListIterator)) {
-      continue;
-    }
-    SgStatement *omp_loop = isSgStatement(*nodeListIterator);
-    ROSE_ASSERT(omp_loop != NULL);
-    result += patchUpPrivateVariables(omp_loop);
-  } // end for omp for statments
-  return result;
-} // end patchUpPrivateVariables()
-
 //! Collect threadprivate variables within the current project, return a set
 //! to avoid duplicated elements
 std::set<SgInitializedName *> collectThreadprivateVariables() {
@@ -382,6 +354,17 @@ collectDirectives(SgFile *file, const std::vector<VariantT> &variants) {
       directives.push_back(isSgOmpClauseBodyStatement(node));
   }
   return directives;
+}
+
+//! Patch up private variables for omp for. The reason is that loop indices
+//! should be private by default and this function will make this explicit.
+//! This should happen before the actual translation is done.
+void patchUpPrivateVariables(SgFile *file) {
+  for (SgOmpClauseBodyStatement *loop : collectDirectives(
+           file, {V_SgOmpForStatement, V_SgOmpTargetTeamsDistributeStatement,
+                  V_SgOmpTargetParallelForStatement,
+                  V_SgOmpTargetTeamsDistributeParallelForStatement}))
+    patchUpPrivateVariables(loop);
 }
 
 // Visit the uses of variables that a directive has no clause for although they

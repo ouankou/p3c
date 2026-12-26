@@ -10200,95 +10200,34 @@ static void separateLastprivateIndices(SgOmpForStatement *directive) {
 }
 
 // Patch up private variables for a single OpenMP For loop
-// return the number of private variables added.
-int patchUpPrivateVariables(SgStatement *omp_loop) {
-  int result = 0;
-  ROSE_ASSERT(omp_loop != NULL);
-
-  SgOmpClauseBodyStatement *for_node = NULL;
-  switch (omp_loop->variantT()) {
-  case V_SgOmpForStatement:
-  case V_SgOmpTargetParallelForStatement:
-  case V_SgOmpTargetTeamsDistributeParallelForStatement:
-  case V_SgOmpTargetTeamsDistributeStatement:
-    for_node = isSgOmpClauseBodyStatement(omp_loop);
-    break;
-  default:
-    MLOG_ERROR_CXX("ompLowering")
-        << "Unexpected statement kind in patchUpPrivateVariables(): "
-        << omp_loop->sage_class_name();
-    ROSE_ABORT();
+void patchUpPrivateVariables(SgStatement *omp_loop) {
+  ROSE_ASSERT(isSgOmpForStatement(omp_loop) ||
+              isSgOmpTargetParallelForStatement(omp_loop) ||
+              isSgOmpTargetTeamsDistributeParallelForStatement(omp_loop) ||
+              isSgOmpTargetTeamsDistributeStatement(omp_loop));
+  // The indices are private in the parallel region around the loop, so that
+  // outlining does not make them shared parameters. An orphaned loop is in
+  // none.
+  SgOmpClauseBodyStatement *directive = isSgOmpClauseBodyStatement(omp_loop);
+  SgOmpClauseBodyStatement *owner = directive;
+  if (SgOmpForStatement *worksharing = isSgOmpForStatement(omp_loop)) {
+    separateLastprivateIndices(worksharing);
+    if (auto *parallel = getEnclosingNode<SgOmpParallelStatement>(worksharing))
+      owner = parallel;
   }
 
-  omp_loop = for_node;
-  if (SgOmpForStatement *worksharing = isSgOmpForStatement(omp_loop))
-    separateLastprivateIndices(worksharing);
-
-  SgScopeStatement *directive_scope = omp_loop->get_scope();
+  SgScopeStatement *directive_scope = directive->get_scope();
   ROSE_ASSERT(directive_scope != NULL);
-  // Collected nested loops and their indices
-  // skip the top level loop?
-  Rose_STL_Container<SgNode *> loops =
-      NodeQuery::querySubTree(for_node->get_body(), V_SgForStatement);
-  // For all loops within the OpenMP loop
-  Rose_STL_Container<SgNode *>::iterator loopIter = loops.begin();
-  for (; loopIter != loops.end(); loopIter++) {
-    SgInitializedName *index_var = getLoopIndexVariable(*loopIter);
-    ROSE_ASSERT(index_var != NULL);
-    SgVariableSymbol *variable_symbol =
-        isSgVariableSymbol(index_var->get_symbol_from_symbol_table());
-    ROSE_ASSERT(variable_symbol != NULL);
-    SgScopeStatement *var_scope = index_var->get_scope();
-    // Only loop index variables declared in higher or the same scopes
-    // matter
-    if (isAncestor(var_scope, directive_scope) ||
-        var_scope == directive_scope) {
-      // Grab possible enclosing parallel region
-      bool isPrivateInRegion = false;
-      SgOmpClauseBodyStatement *omp_stmt = NULL;
-      switch (omp_loop->variantT()) {
-      case V_SgOmpTargetParallelForStatement:
-      case V_SgOmpTargetTeamsDistributeStatement:
-      case V_SgOmpTargetTeamsDistributeParallelForStatement:
-        omp_stmt = isSgOmpClauseBodyStatement(omp_loop);
-        break;
-      case V_SgOmpForStatement:
-        omp_stmt = isSgOmpParallelStatement(
-            getEnclosingNode<SgOmpParallelStatement>(omp_loop));
-        break;
-      default:
-        ROSE_ABORT();
-      }
-      // Orphaned omp for constructs can be outside an explicit enclosing
-      // parallel clause body in the local AST context.
-      if (omp_stmt != NULL) {
-        isPrivateInRegion = isInClauseVariableList(
-            index_var, isSgOmpClauseBodyStatement(omp_stmt),
-            V_SgOmpPrivateClause);
-      }
-      // Keep enclosing parallel region consistent with worksharing default
-      // loop-index privatization so outlining does not treat loop indices as
-      // shared parameters.
-      if (omp_stmt != NULL && !isPrivateInRegion) {
-        addClauseVariable(index_var, isSgOmpClauseBodyStatement(omp_stmt),
-                          V_SgOmpPrivateClause);
-        isPrivateInRegion = true;
-        result++;
-      }
-      // add it into the private variable list only if it is not specified as
-      // private in both the loop and region levels.
-      if (!isPrivateInRegion &&
-          !isInClauseVariableList(index_var,
-                                  isSgOmpClauseBodyStatement(omp_loop),
-                                  V_SgOmpPrivateClause)) {
-        result++;
-        addClauseVariable(index_var, isSgOmpClauseBodyStatement(omp_loop),
-                          V_SgOmpPrivateClause);
-      }
-    }
-
-  } // end for loops
-  return result;
+  for (SgNode *loop :
+       NodeQuery::querySubTree(directive->get_body(), V_SgForStatement)) {
+    SgInitializedName *index = getLoopIndexVariable(loop);
+    ROSE_ASSERT(index != NULL);
+    ROSE_ASSERT(isSgVariableSymbol(index->get_symbol_from_symbol_table()));
+    SgScopeStatement *scope = index->get_scope();
+    if ((scope == directive_scope || isAncestor(scope, directive_scope)) &&
+        !isInClauseVariableList(index, owner, V_SgOmpPrivateClause))
+      addClauseVariable(index, owner, V_SgOmpPrivateClause);
+  }
 }
 
 /*

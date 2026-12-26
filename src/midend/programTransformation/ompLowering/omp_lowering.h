@@ -247,11 +247,11 @@ createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
 //! Patch up private variables for omp for of entire file. The reason is that
 //! loop indices should be private by default and this function will make this
 //! explicit
-ROSE_DLL_API int patchUpPrivateVariables(SgFile *);
+ROSE_DLL_API void patchUpPrivateVariables(SgFile *);
 
 //! Patch up private variables for omp for. The reason is that loop indices
 //! should be private by default and this function will make this explicit
-ROSE_DLL_API int patchUpPrivateVariables(SgStatement *omp_loop);
+ROSE_DLL_API void patchUpPrivateVariables(SgStatement *omp_loop);
 
 //! Collect threadprivate variables within the current project, return a set to
 //! avoid duplicated elements. No input parameters are needed since it finds
