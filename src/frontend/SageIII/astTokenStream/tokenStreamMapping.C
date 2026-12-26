@@ -561,6 +561,9 @@ transparentTokenIntervalCarrierRole(SgNode *node, SgSourceFile *source_file) {
     for (SgNode *payload :
          {static_cast<SgNode *>(parameter->get_initializedName()),
           static_cast<SgNode *>(parameter->get_typeConstraint()),
+          static_cast<SgNode *>(parameter->get_sourceTypeConstraint()),
+          static_cast<SgNode *>(
+              parameter->get_sourceSpelledTemplateDeclaration()),
           static_cast<SgNode *>(parameter->get_defaultExpressionParameter()),
           static_cast<SgNode *>(parameter->get_defaultTemplateArgument())}) {
       if (payload != nullptr && payload->get_parent() == parameter) {

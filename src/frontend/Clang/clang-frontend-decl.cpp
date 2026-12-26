@@ -38693,21 +38693,8 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
     }
   }
 
-  if (clang::TemplateParameterList *params = decl_template_params) {
-    if (const clang::Expr *requires_expr = params->getRequiresClause()) {
-      ROSE_ASSERT(nondefining_decl != nullptr);
-      SgExpression *sg_requires = translateConstraintExpression(requires_expr);
-      nondefining_decl->set_requiresClause(sg_requires);
-      sg_requires->set_parent(nondefining_decl);
-      if (template_decl != nullptr && template_decl != nondefining_decl) {
-        SgExpression *copy =
-            isSgExpression(SageInterface::deepCopy(sg_requires));
-        ROSE_ASSERT(copy != nullptr);
-        template_decl->set_requiresClause(copy);
-        copy->set_parent(template_decl);
-      }
-    }
-  }
+  attachRequiresClause(decl_template_params, result_decl, nondefining_decl,
+                       semantic_template_decl);
 
   if (semantic_template_has_physical_source_provenance) {
     template_source_range = requireExactClassTemplateSourceRange(
@@ -48129,31 +48116,9 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   validateClassTypeFamily(nonDefiningDecl);
   validateClassTypeFamily(definingDecl);
 
-  if (clang::TemplateParameterList *params =
-          class_tpl_part_spec_decl->getTemplateParameters()) {
-    if (const clang::Expr *requires_expr = params->getRequiresClause()) {
-      SgExpression *sg_requires =
-          !partial_owns_lexical_source_surface
-              ? translateSemanticExpressionSubtree(
-                    requires_expr,
-                    "VisitClassTemplatePartialSpecializationDecl:semantic-"
-                    "constraint")
-              : translateConstraintExpression(requires_expr);
-      ROSE_ASSERT(nonDefiningDecl != nullptr);
-      nonDefiningDecl->set_requiresClause(sg_requires);
-      sg_requires->set_parent(nonDefiningDecl);
-      if (definingDecl != nullptr && definingDecl != nonDefiningDecl) {
-        SgExpression *copy = SageInterface::deepCopySemantic(sg_requires);
-        ROSE_ASSERT(copy != nullptr);
-        if (!partial_owns_lexical_source_surface)
-          validate_semantic_owned_located_subtree(
-              copy, "VisitClassTemplatePartialSpecializationDecl:semantic-"
-                    "definition-constraint");
-        definingDecl->set_requiresClause(copy);
-        copy->set_parent(definingDecl);
-      }
-    }
-  }
+  attachRequiresClause(class_tpl_part_spec_decl->getTemplateParameters(),
+                       definingDecl != nullptr ? definingDecl : nonDefiningDecl,
+                       nonDefiningDecl, !partial_owns_lexical_source_surface);
 
   SgTemplateClassDeclaration *node_decl =
       definingDecl != nullptr ? definingDecl : nonDefiningDecl;
@@ -57356,6 +57321,31 @@ ClangToSageTranslator::translateConstraintExpression(const clang::Expr *expr) {
                                       : std::string("<null>"))
             << " instead of an exact typed SgExpression" << std::endl;
   ROSE_ABORT();
+}
+
+void ClangToSageTranslator::attachRequiresClause(
+    const clang::TemplateParameterList *parameters,
+    SgTemplateClassDeclaration *declaration, SgTemplateClassDeclaration *first,
+    bool semantic) {
+  const clang::Expr *clause =
+      parameters != nullptr ? parameters->getRequiresClause() : nullptr;
+  if (clause == nullptr)
+    return;
+  auto attach = [](SgTemplateClassDeclaration *owner,
+                   SgExpression *constraint) {
+    ASSERT_not_null(owner);
+    ROSE_ASSERT(owner->get_requiresClause() == nullptr);
+    owner->set_requiresClause(constraint);
+    constraint->set_parent(owner);
+  };
+  auto translate_semantic = [&] {
+    return translateSemanticExpressionSubtree(clause, "class requires-clause");
+  };
+  attach(declaration, semantic ? translate_semantic()
+                               : translateConstraintExpression(clause));
+  // The first declaration of a class that the source only defines.
+  if (first != declaration && first->get_requiresClause() == nullptr)
+    attach(first, translate_semantic());
 }
 
 SgExpression *ClangToSageTranslator::translateSemanticExpressionSubtree(
