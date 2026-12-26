@@ -48,6 +48,7 @@ set(CXX_TESTCODES
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_typedef_tag_owner.cpp
   rex_frontend_extern_template_functions.cpp
+  rex_frontend_user_defined_literal_classes.cpp
   rex_frontend_friend_templates.cpp
   rex_frontend_base_specifier_identity.cpp
   rex_frontend_access_label_lexical_ownership.cpp
@@ -9433,6 +9434,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_late_specializations
   rex_frontend_reopened_namespaces
+  rex_frontend_user_defined_literal_classes
   )
   add_test(
     NAME Cxx_tests_${_source}_roundtrip
