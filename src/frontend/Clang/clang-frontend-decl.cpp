@@ -27531,8 +27531,11 @@ translate_decl:
                 semantic_ctx != nullptr &&
                 (semantic_ctx->isNamespace() ||
                  semantic_ctx->isTranslationUnit());
+            const bool namespace_typedef =
+                llvm::isa<clang::TypedefNameDecl>(decl) &&
+                isSgTypedefDeclaration(ds) != nullptr;
             if (namespace_lexical_target &&
-                (namespace_function || namespace_tag)) {
+                (namespace_function || namespace_tag || namespace_typedef)) {
               SgScopeStatement *canonical_namespace_scope =
                   normalizeNamespaceScope(target_scope);
               // Every declaration in a reopened namespace has one canonical
@@ -29168,6 +29171,9 @@ bool ClangToSageTranslator::TraverseForDeclContext(
                               namespace_ranges.opening_brace_source_order);
               belongs_to_current_fragment = true;
             }
+          } else if (decl->isImplicit()) {
+            // Clang declares std::align_val_t itself, outside of the source.
+            continue;
           } else {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[namespace-fragment-owner]: "
@@ -41117,8 +41123,8 @@ SgBasicBlock *
 ClangToSageTranslator::pendingFunctionBody(clang::FunctionDecl *function) {
   auto pending_body_scope = p_pending_function_body_scopes.find(function);
   if (pending_body_scope == p_pending_function_body_scopes.end()) {
-    SgScopeStatement *function_outer_scope =
-        resolveScopeFromDeclContext(function->getDeclContext());
+    SgScopeStatement *function_outer_scope = normalizeNamespaceScope(
+        resolveScopeFromDeclContext(function->getDeclContext()));
     SgBasicBlock *pending_body = SageBuilder::buildBasicBlock_nfi();
     if (function_outer_scope == nullptr || pending_body == nullptr ||
         pending_body->get_parent() != nullptr ||
