@@ -119,6 +119,17 @@ static void largest(void) {
   printf("no iterations\n");
 }
 
+// A size that a signed type can't hold. Native Clang does not end this loop.
+static void large_tile(int n) {
+#pragma omp tile sizes(9223372036854775808ULL)
+  for (int i = 0; i < n; i++) {
+    printf("large tile %d\n", i);
+    if (i == n - 1)
+      largest();
+  }
+  printf("no iterations\n");
+}
+
 // The index wraps around in the increment after the last iteration.
 static void wrapping(size_t first, unsigned char last, int step) {
 #pragma omp tile sizes(2)
@@ -137,6 +148,6 @@ int main(void) {
   worksharing(1, 1, 1);
   nested(6, 13);
   wrapping(10, UCHAR_MAX - 1, 3);
-  largest();
+  large_tile(3);
   return 0;
 }
