@@ -1130,8 +1130,9 @@ int main(int argc, char **argv) {
           JsonValue::number("0");
       reject(invalid, "AST JSON value is not a bool");
     }
-    for (const char *field : {"capture_by_reference", "implicit",
-                              "pack_expansion", "is_init_capture"}) {
+    for (const char *field :
+         {"capture_by_reference", "implicit", "pack_expansion",
+          "is_init_capture", "is_direct_initialized"}) {
       auto invalid = ast;
       firstRecord(invalid, "SgLambdaCapture").properties.object.erase(field);
       reject(invalid, std::string("AST JSON object is missing key: ") + field);

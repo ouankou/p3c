@@ -5071,6 +5071,12 @@ public:
       clang::NonTypeTemplateParmDecl *non_type_template_param_decl,
       SgNode **node);
   virtual bool VisitVarDecl(clang::VarDecl *var_decl, SgNode **node);
+  // The initializer of a variable or an init-capture.  Clang's expression does
+  // not contain the parentheses of `x(value)`.
+  SgInitializer *
+  buildDeclaratorInitializer(SgExpression *expression, clang::SourceRange range,
+                             SgType *type,
+                             clang::VarDecl::InitializationStyle style);
   virtual bool
   VisitDecompositionDecl(clang::DecompositionDecl *decomposition_decl,
                          SgNode **node);

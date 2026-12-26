@@ -4757,6 +4757,8 @@ rawNodeProperties(SgNode *node,
         rawBoolField("pack_expansion", capture->get_pack_expansion()));
     fields.push_back(
         rawBoolField("is_init_capture", capture->get_is_init_capture()));
+    fields.push_back(rawBoolField("is_direct_initialized",
+                                  capture->get_is_direct_initialized()));
   }
   if (SgNewExp *expr = isSgNewExp(node)) {
     const auto implicit_arguments =

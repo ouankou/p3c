@@ -15206,6 +15206,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                              currentStatement);
       } else if (!typeAlreadySpellsConstructorName &&
                  typeDeclaration == nullptr &&
+                 // The type of an init-capture is deduced.
+                 isSgLambdaCapture(constructorInitializer->get_parent()) ==
+                     nullptr &&
                  !constructorInitializer->get_need_name() &&
                  isSgNewExp(constructorInitializer->get_parent()) == nullptr &&
                  !hasExactDeclaratorOwnedTypeSpelling &&

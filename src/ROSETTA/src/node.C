@@ -914,6 +914,11 @@ void Grammar::setUpNodes() {
   LambdaCapture.setDataPrototype("bool", "is_init_capture", "= false",
                                  CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                                  NO_TRAVERSAL, NO_DELETE);
+  // An init-capture is written `x(value)` or `x{value}`, not `x = value`.  Its
+  // initializer is the SgInitializer that a variable would have.
+  LambdaCapture.setDataPrototype(
+      "bool", "is_direct_initialized", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   LambdaCaptureList.setDataPrototype(
       "SgLambdaCapturePtrList", "capture_list", "", NO_CONSTRUCTOR_PARAMETER,
