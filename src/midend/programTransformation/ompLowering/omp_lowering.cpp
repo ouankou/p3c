@@ -9173,40 +9173,27 @@ void transOmpSections(SgNode *node) {
 
   SgBasicBlock *sections_block = isSgBasicBlock(body);
   ROSE_ASSERT(sections_block != NULL);
-  // verify each statement under sections is SgOmpSectionStatement
-  SgStatementPtrList section_list = sections_block->get_statements();
-  int section_count = static_cast<int>(section_list.size());
-  for (int i = 0; i < section_count; i++) {
-    SgStatement *stmt = section_list[i];
-    ROSE_ASSERT(isSgOmpSectionStatement(stmt));
-    SgOmpSectionStatement *section = isSgOmpSectionStatement(stmt);
-    if (isSgBasicBlock(section->get_body()) == nullptr) {
-      (void)ensureBasicBlockAsBodyOfOmpBodyStmt(section);
-    }
-  }
-
   // Move every source section while the directive is still attached to its
   // source file. The detached destination blocks are exact pending
   // transformation transactions; they acquire the replacement block's output
   // owner when their case statements are attached below.
+  const SgStatementPtrList section_list = sections_block->get_statements();
+  const int section_count = static_cast<int>(section_list.size());
   std::vector<SgBasicBlock *> moved_section_bodies;
   moved_section_bodies.reserve(section_list.size());
-  for (SgStatement *section_node : section_list) {
-    SgOmpSectionStatement *section_statement =
-        isSgOmpSectionStatement(section_node);
-    ROSE_ASSERT(section_statement != NULL);
-    SgBasicBlock *src_bb = isSgBasicBlock(section_statement->get_body());
-    ROSE_ASSERT(src_bb != NULL);
-    SgBasicBlock *target_bb = buildBasicBlock();
-    moveStatementsBetweenBlocks(src_bb, target_bb);
-    moved_section_bodies.push_back(target_bb);
-
-    SgBasicBlock *fake_src_bb = buildBasicBlock();
-    section_statement->set_body(fake_src_bb);
-    fake_src_bb->set_parent(section_statement);
-    src_bb->set_parent(nullptr);
-    SageInterface::deleteAST(src_bb,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+  for (SgStatement *statement : section_list) {
+    SgBasicBlock *source_block = nullptr;
+    if (auto *section = isSgOmpSectionStatement(statement)) {
+      source_block =
+          isSgBasicBlock(ensureBasicBlockAsBodyOfOmpBodyStmt(section));
+    } else {
+      // The directive of the first section is optional.
+      ROSE_ASSERT(statement == section_list.front());
+      source_block = replaceByBlock(statement);
+    }
+    ROSE_ASSERT(source_block != nullptr);
+    moved_section_bodies.push_back(buildBasicBlock());
+    moveStatementsBetweenBlocks(source_block, moved_section_bodies.back());
   }
 
   std::string sec_var_name = "xomp_section_";
@@ -9376,8 +9363,9 @@ void transOmpSections(SgNode *node) {
 
   if (!hasClause(target, V_SgOmpNowaitClause))
     appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
-  sections_block->get_statements().clear();
-  for (SgStatement *section : section_list) {
+  SgStatementPtrList consumed_sections;
+  consumed_sections.swap(sections_block->get_statements());
+  for (SgStatement *section : consumed_sections) {
     section->set_parent(nullptr);
     retireConsumedOmpDirective(section);
   }
