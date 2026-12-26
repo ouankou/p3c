@@ -14947,8 +14947,8 @@ buildSemanticNonrealTypeImpl(const SgName &name, SgScopeStatement *scope,
     SageBuilder::attachSemanticDeclarationScope(scope, decl_scope);
   }
 
-  if (tplArgs == NULL && source == nullptr) {
-    ROSE_ASSERT(aliasedType == nullptr);
+  // Every use of a decltype-specifier is a declaration of its own.
+  if (tplArgs == NULL && source == nullptr && aliasedType == nullptr) {
     if (SgNonrealDecl *existing_decl =
             lookupSimpleNonrealDecl(decl_scope, name, templateDeclaration)) {
       return existing_decl->get_type();
@@ -14966,6 +14966,13 @@ SgNonrealType *SageBuilder::buildSemanticNonrealType(
     SgDeclarationStatement *templateDeclaration, SgType *aliasedType) {
   return buildSemanticNonrealTypeImpl(name, scope, tplArgs, templateDeclaration,
                                       nullptr, aliasedType);
+}
+
+SgNonrealType *SageBuilder::buildSemanticNonrealType(SgDeclType *specifier,
+                                                     SgScopeStatement *scope) {
+  ASSERT_not_null(specifier);
+  return buildSemanticNonrealTypeImpl("", scope, nullptr, nullptr, nullptr,
+                                      specifier);
 }
 
 SgNonrealType *SageBuilder::buildSemanticNonrealType(

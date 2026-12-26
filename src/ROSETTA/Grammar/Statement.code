@@ -8060,6 +8060,9 @@ SgName SgNonrealDecl::get_mangled_name(void) const {
     // lexical owner; the parameter contributes only its structural coordinate.
     mangled_name << "__templ_param_" << p_template_parameter_depth << "_"
                  << p_template_parameter_position << "__";
+  } else if (get_name().is_null() && get_type() != nullptr &&
+             get_type()->get_aliased_type() != nullptr) {
+    mangled_name << get_type()->get_aliased_type()->get_mangled().getString();
   } else {
     mangled_name << get_name().getString();
   }

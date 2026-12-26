@@ -2770,7 +2770,8 @@ SgNode *createNodeFromRecordImpl(
       throw std::runtime_error(
           "AST JSON SgNonrealDecl has invalid template parameter coordinates");
     }
-    if (name.is_null()) {
+    const bool decltype_specifier = isDecltypeSpecifierRecord(record);
+    if (name.is_null() && !decltype_specifier) {
       throw std::runtime_error("AST JSON SgNonrealDecl has an empty name");
     }
     const auto template_role =
@@ -2840,8 +2841,9 @@ SgNode *createNodeFromRecordImpl(
             "AST JSON alias template using target is null");
     }
     const bool requires_projection =
-        template_role == SgNonrealDecl::e_nonreal_template_id &&
-        isSgTemplateTypedefDeclaration(alias_target) != nullptr;
+        decltype_specifier ||
+        (template_role == SgNonrealDecl::e_nonreal_template_id &&
+         isSgTemplateTypedefDeclaration(alias_target) != nullptr);
     if (requires_projection != aliased_json.requiredBool("present"))
       throw std::runtime_error("AST JSON SgNonrealType alias projection "
                                "disagrees with its template target");
@@ -4900,6 +4902,14 @@ uint64_t singleEdgeTarget(const NodeRecord &record, const std::string &field) {
                              " has duplicate singleton edge '" + field + "'");
   }
   return edges.empty() ? 0 : edges.front().target;
+}
+
+bool isDecltypeSpecifierRecord(const NodeRecord &record) {
+  const JsonValue &aliased_type = record.properties.at("aliased_type");
+  return record.properties.requiredName("name").is_null() &&
+         singleEdgeTarget(record, "templateDeclaration") == 0 &&
+         aliased_type.requiredBool("present") &&
+         aliased_type.requiredString("kind") == "SgDeclType";
 }
 
 TemplateParameterOperands

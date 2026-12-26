@@ -2661,6 +2661,8 @@ void validateNamespaceSymbolKey(const SgName &entry_name, SgNode *basis);
 std::vector<EdgeRecord> edgesFor(const NodeRecord &record,
                                  const std::string &field);
 uint64_t singleEdgeTarget(const NodeRecord &record, const std::string &field);
+// Whether an SgNonrealDecl is a decltype-specifier ahead of `::`.
+bool isDecltypeSpecifierRecord(const NodeRecord &record);
 void validateParentChains(const AstFileRecord &ast);
 uint64_t exactSerializedPointerTarget(const NodeRecord &record,
                                       const std::string &property,

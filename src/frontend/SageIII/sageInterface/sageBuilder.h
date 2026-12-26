@@ -268,6 +268,9 @@ buildSemanticNonrealType(const SgName &name, SgScopeStatement *scope,
                          const SgTemplateArgumentPtrList *tplArgs,
                          SgDeclarationStatement *templateDeclaration = nullptr,
                          SgType *aliasedType = nullptr);
+//! Build the first link of a dependent name such as `decltype(f(x))::type`.
+ROSE_DLL_API SgNonrealType *buildSemanticNonrealType(SgDeclType *specifier,
+                                                     SgScopeStatement *scope);
 ROSE_DLL_API SgNonrealType *
 buildSemanticNonrealType(const SgNonrealDecl *source,
                          const SgTemplateArgumentPtrList &arguments,

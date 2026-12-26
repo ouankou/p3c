@@ -1576,10 +1576,11 @@ static void validateNonrealAliasTypes(const AstFileRecord &ast,
                                  "be stored on its declaration");
       projection = &declaration.properties.at("aliased_type");
       const bool requires_projection =
-          declaration.properties.requiredInt("nonreal_template_role") ==
-              SgNonrealDecl::e_nonreal_template_id &&
-          alias_template_target(
-              singleEdgeTarget(declaration, "templateDeclaration"));
+          isDecltypeSpecifierRecord(declaration) ||
+          (declaration.properties.requiredInt("nonreal_template_role") ==
+               SgNonrealDecl::e_nonreal_template_id &&
+           alias_template_target(
+               singleEdgeTarget(declaration, "templateDeclaration")));
       if (projection->requiredBool("present") != requires_projection)
         throw std::runtime_error("AST JSON SgNonrealType alias projection "
                                  "disagrees with its template target");
@@ -5565,6 +5566,14 @@ void validateReconstructedTypesAndSymbols(const AstFileRecord &ast,
   }
 }
 
+// Whether other declarations or expressions have to be constructed ahead of a
+// dependent name.
+static bool nonrealDeclarationNeedsOperands(const NodeRecord &record) {
+  return record.kind == "SgNonrealDecl" &&
+         (singleEdgeTarget(record, "templateDeclaration") != 0 ||
+          isDecltypeSpecifierRecord(record));
+}
+
 // Collect construction dependencies, including references inside inline types.
 void collectTypeDependencyIds(const JsonValue &json,
                               std::unordered_set<uint64_t> &ids,
@@ -5881,7 +5890,8 @@ void validateDelayedDeclarationRecord(const NodeRecord &record) {
       throw std::runtime_error("AST JSON enum has no typed type owner");
     (void)requiredSingleEdgeTarget(record, "scope");
   } else if (record.kind == "SgNonrealDecl") {
-    (void)requiredSingleEdgeTarget(record, "templateDeclaration");
+    if (!isDecltypeSpecifierRecord(record))
+      (void)requiredSingleEdgeTarget(record, "templateDeclaration");
   } else if (record.kind == "SgInitializedName") {
     (void)record.properties.requiredName("name");
     (void)initializedNameRolesFromJson(record.properties);
@@ -5923,8 +5933,7 @@ collectDelayedDeclarations(const AstFileRecord &ast, const NodeMap &nodes) {
       continue;
     }
     if (record.kind != "SgInitializedName" &&
-        !(record.kind == "SgNonrealDecl" &&
-          singleEdgeTarget(record, "templateDeclaration") != 0) &&
+        !nonrealDeclarationNeedsOperands(record) &&
         record.kind != "SgEnumDeclaration" &&
         record.kind != "SgNamespaceAliasDeclarationStatement" &&
         record.kind != "SgUsingDeclarationStatement" &&
@@ -13329,8 +13338,7 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
         record.kind == "SgForInitStatement" ||
         record.kind == "SgTemplateClassDeclaration" ||
         record.kind == "SgTemplateVariableDeclaration" ||
-        (record.kind == "SgNonrealDecl" &&
-         singleEdgeTarget(record, "templateDeclaration") != 0) ||
+        nonrealDeclarationNeedsOperands(record) ||
         ctor_initializer_list_owners.count(record.id) != 0 ||
         requiresDelayedRebuild(record) || record.kind == "SgRequiresExpr" ||
         record.kind == "SgVariableDefinition" ||

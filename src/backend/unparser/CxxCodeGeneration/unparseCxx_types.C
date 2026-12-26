@@ -2,6 +2,8 @@
 
 #include "unparser.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 #include "rose_config.h"
 
 #include <cctype>
@@ -600,6 +602,11 @@ void unparseNonrealDeclChainByName(Unparse_Type *unparse_type,
     unparse_type->curprint("template ");
   }
 
+  if (SgDeclType *specifier = Rose::AST::decltypeSpecifier(nrdecl)) {
+    SgUnparse_Info specifier_info(info);
+    unparse_type->unparseType(specifier, specifier_info);
+    return;
+  }
   unparse_type->curprint(nrdecl->get_name().str());
 
   SgTemplateArgumentPtrList &tpl_args = nrdecl->get_tpl_args();

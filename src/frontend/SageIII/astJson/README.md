@@ -31,9 +31,11 @@ completed environment and preserve exact copied or external declaration identity
 
 Schema 246 requires `aliased_type` on every `SgNonrealDecl`. Dependent alias
 template uses retain their exact computed type alongside the written primary
-and arguments; other uses record an absent type. Readers construct this borrowed
-projection once, before the declaration-owned type. Type references resolve that
-owned type; missing, contradictory or cyclic projections are rejected.
+and arguments. A `decltype(...)` ahead of `::` is a declaration without a name
+whose aliased type is the `SgDeclType`. Other uses record an absent type.
+Readers construct this borrowed projection once, before the declaration-owned
+type. Type references resolve that owned type; missing, contradictory or cyclic
+projections are rejected.
 
 Schema 245 retains the exact origin of member class templates instantiated with
 their enclosing class, independently of partial-specialization identity.

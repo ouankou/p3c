@@ -1385,7 +1385,12 @@ void SgNonrealType::validate_aliased_type() const {
   const bool alias_use = declaration->get_nonreal_template_role() ==
                              SgNonrealDecl::e_nonreal_template_id &&
                          isSgTemplateTypedefDeclaration(target) != nullptr;
-  if (alias_use != (p_aliased_type != nullptr)) {
+  // A declaration without a name stands for the decltype-specifier of a
+  // dependent name such as `decltype(f(x))::type`.
+  const bool decltype_specifier = declaration->get_name().is_null() &&
+                                  target == nullptr &&
+                                  isSgDeclType(p_aliased_type) != nullptr;
+  if ((alias_use || decltype_specifier) != (p_aliased_type != nullptr)) {
     fprintf(stderr,
             "REX_AST_INVARIANT[nonreal-alias-type]: type=%p declaration=%p "
             "alias-use=%d aliased-type=%p\n",
