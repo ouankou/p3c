@@ -308,9 +308,10 @@ static void inventoryMaterializedIncludeSources(
   }
 }
 
-// The files that hold the statements of a translation unit.
+// The files that hold statements of a translation unit or directives of its
+// global scope.
 static std::set<std::string>
-physicalFilesOfStatements(SgSourceFile *translationUnit) {
+physicalFilesOfTranslationUnit(SgSourceFile *translationUnit) {
   std::set<int> fileIds;
   for (SgNode *node : NodeQuery::querySubTree(translationUnit, V_SgStatement)) {
     if (Sg_File_Info *info = isSgStatement(node)->get_file_info())
@@ -321,45 +322,26 @@ physicalFilesOfStatements(SgSourceFile *translationUnit) {
     paths.insert(FileHelper::normalizePathIfPossible(
         Sg_File_Info::getFilenameFromID(fileId)));
   }
-  return paths;
-}
 
-// The global scope of the translation unit when it holds statements or
-// directives of the header.
-static SgGlobal *
-findHeaderEmissionGlobalScope(SgSourceFile *translationUnit,
-                              const std::set<std::string> &statementFiles,
-                              const std::string &normalizedHeaderPath) {
-  ASSERT_not_null(translationUnit);
-  ROSE_ASSERT(!normalizedHeaderPath.empty());
-  SgGlobal *translationUnitGlobal = translationUnit->get_globalScope();
-  if (translationUnitGlobal == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[header-scope]: translation unit=%s has "
-            "no global scope\n",
-            translationUnit->getFileName().c_str());
-    ROSE_ABORT();
-  }
-  if (statementFiles.count(normalizedHeaderPath) != 0)
-    return translationUnitGlobal;
-
+  SgGlobal *global = translationUnit->get_globalScope();
+  ASSERT_not_null(global);
+  std::set<std::string> directiveFiles;
   if (AttachedPreprocessingInfoType *records =
-          translationUnitGlobal->getAttachedPreprocessingInfo()) {
+          global->getAttachedPreprocessingInfo()) {
     for (PreprocessingInfo *record : *records) {
       if (record == nullptr || record->get_file_info() == nullptr) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[header-preprocessing]: global=%p "
                 "contains an incomplete preprocessing record\n",
-                static_cast<void *>(translationUnitGlobal));
+                static_cast<void *>(global));
         ROSE_ABORT();
       }
-      if (FileHelper::normalizePathIfPossible(
-              record->get_file_info()->get_filenameString()) ==
-          normalizedHeaderPath)
-        return translationUnitGlobal;
+      directiveFiles.insert(record->get_file_info()->get_filenameString());
     }
   }
-  return nullptr;
+  for (const std::string &file : directiveFiles)
+    paths.insert(FileHelper::normalizePathIfPossible(file));
+  return paths;
 }
 
 static PreprocessingInfo *findIncludingPreprocessingInfo(
@@ -1731,7 +1713,7 @@ int SgProject::parse() {
       }
     }
 
-    std::map<SgSourceFile *, std::set<std::string>> statementFilesByUnit;
+    std::map<SgSourceFile *, std::set<std::string>> filesByUnit;
     std::set<std::string> processedIncludingFiles;
     bool discoveredNewSourceFile = false;
     do {
@@ -1884,16 +1866,17 @@ int SgProject::parse() {
 
           SgSourceFile *translationUnit =
               includeFile->get_source_file_of_translation_unit();
-          auto statementFiles = statementFilesByUnit.find(translationUnit);
-          if (statementFiles == statementFilesByUnit.end()) {
-            statementFiles =
-                statementFilesByUnit
+          auto files = filesByUnit.find(translationUnit);
+          if (files == filesByUnit.end()) {
+            files =
+                filesByUnit
                     .emplace(translationUnit,
-                             physicalFilesOfStatements(translationUnit))
+                             physicalFilesOfTranslationUnit(translationUnit))
                     .first;
           }
-          SgGlobal *emissionGlobal = findHeaderEmissionGlobalScope(
-              translationUnit, statementFiles->second, includedPath);
+          SgGlobal *emissionGlobal = files->second.count(includedPath) != 0
+                                         ? translationUnit->get_globalScope()
+                                         : nullptr;
           if (emissionGlobal != nullptr) {
             SgGlobal *materializedGlobal = headerFile->get_globalScope();
             if (materializedGlobal != nullptr &&
