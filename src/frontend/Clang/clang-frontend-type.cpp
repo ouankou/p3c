@@ -8995,6 +8995,11 @@ ClangToSageTranslator::buildNonrealTypeForNestedNameSpecifierType(
 
   if (const clang::DecltypeType *decltype_type =
           llvm::dyn_cast<clang::DecltypeType>(clang_type)) {
+    if (decltype_type->isDependentType()) {
+      auto *specifier = isSgDeclType(
+          buildTypeFromQualifiedType(clang::QualType(decltype_type, 0)));
+      return SageBuilder::buildSemanticNonrealType(specifier, scope);
+    }
     clang::QualType underlying_type = decltype_type->getUnderlyingType();
     const clang::Type *underlying = underlying_type.getTypePtrOrNull();
     if (underlying == nullptr || underlying == clang_type) {

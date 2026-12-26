@@ -39,6 +39,14 @@ inline SgType *spelledType(SgType *type) {
   return nullptr;
 }
 
+// The decltype-specifier that a link of a dependent name consists of, as in
+// `decltype(f(x))::type`.  Null if the link has a name.
+inline SgDeclType *decltypeSpecifier(const SgNonrealDecl *link) {
+  return link->get_name().is_null() && link->get_type() != nullptr
+             ? isSgDeclType(link->get_type()->get_aliased_type())
+             : nullptr;
+}
+
 // The type itself, without qualifiers and without the names that spell it.
 inline SgType *unspelledType(SgType *type) {
   std::unordered_set<SgType *> visited;

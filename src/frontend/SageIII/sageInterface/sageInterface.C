@@ -8725,13 +8725,11 @@ bool floatingTemplateValueEquivalence(const Literal *left,
 const SgNode *
 exactCxxTemplateArgumentValueIdentity(const SgExpression *expression);
 
+struct TemplateExpressionComparison;
 bool cxxSourceNonrealDeclarationMatchesSemantic(
     const SgNonrealDecl *, const SgNonrealDecl *, bool exactArguments = false,
-    const std::map<const SgFunctionParameterScope *,
-                   const SgFunctionParameterScope *> *boundRequiresScopes =
-        nullptr);
+    const TemplateExpressionComparison *comparison = nullptr);
 
-struct TemplateExpressionComparison;
 bool equivalentType(const SgType *, const SgType *,
                     const TemplateExpressionComparison *);
 bool equivalentFunctionType(const SgFunctionType *, const SgFunctionType *,
@@ -9327,8 +9325,7 @@ bool TemplateExpressionComparison::operator()(
     } else {
       auto matches = [&](bool exactArguments) {
         return cxxSourceNonrealDeclarationMatchesSemantic(
-            leftDeclaration, rightDeclaration, exactArguments,
-            &boundRequiresScopes);
+            leftDeclaration, rightDeclaration, exactArguments, this);
       };
       sameIdentity = matches(true) || (leftIsWritten && matches(false));
     }
@@ -35683,9 +35680,7 @@ SgDeclarationStatement *nonrealScopeOwnerDeclaration(SgNode *owner) {
 
 bool cxxSourceNonrealDeclarationMatchesSemantic(
     const SgNonrealDecl *source, const SgNonrealDecl *semantic,
-    bool exactArguments,
-    const std::map<const SgFunctionParameterScope *,
-                   const SgFunctionParameterScope *> *boundRequiresScopes) {
+    bool exactArguments, const TemplateExpressionComparison *comparison) {
   auto argumentsMatch = [&](const SgTemplateArgumentPtrList &left,
                             const SgTemplateArgumentPtrList &right) {
     return exactArguments
@@ -35727,6 +35722,16 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
              source->get_template_parameter_position() ==
                  semantic->get_template_parameter_position() &&
              argumentsMatch(source->get_tpl_args(), semantic->get_tpl_args());
+    }
+    if (source != nullptr && semantic != nullptr) {
+      const SgDeclType *sourceSpecifier = Rose::AST::decltypeSpecifier(source);
+      const SgDeclType *semanticSpecifier =
+          Rose::AST::decltypeSpecifier(semantic);
+      if (sourceSpecifier != nullptr && semanticSpecifier != nullptr)
+        return exactArguments ? equivalentType(sourceSpecifier,
+                                               semanticSpecifier, comparison)
+                              : SageInterface::cxxSourceTypeMatchesSemanticType(
+                                    sourceSpecifier, semanticSpecifier);
     }
     if (source == nullptr || semantic == nullptr ||
         source->get_name().is_null() || semantic->get_name().is_null() ||
@@ -35775,12 +35780,13 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
       return true;
     }
 
-    if (exactArguments && boundRequiresScopes != nullptr) {
+    if (exactArguments && comparison != nullptr) {
       const auto *sourceParameters = isSgFunctionParameterScope(sourceOwner);
       const auto *semanticParameters =
           isSgFunctionParameterScope(semanticOwner);
-      const auto binding = boundRequiresScopes->find(sourceParameters);
-      if (binding != boundRequiresScopes->end()) {
+      const auto binding =
+          comparison->boundRequiresScopes.find(sourceParameters);
+      if (binding != comparison->boundRequiresScopes.end()) {
         const auto *sourceRequires =
             isSgRequiresExpr(sourceParameters->get_parent());
         const auto *semanticRequires =
@@ -36720,9 +36726,7 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
           ROSE_ASSERT(Y_templateDecl != NULL);
 
           return cxxSourceNonrealDeclarationMatchesSemantic(
-              X_templateDecl, Y_templateDecl, true,
-              comparison != nullptr ? &comparison->boundRequiresScopes
-                                    : nullptr);
+              X_templateDecl, Y_templateDecl, true, comparison);
         }
       }
     }

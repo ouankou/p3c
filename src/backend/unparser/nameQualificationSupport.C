@@ -4,6 +4,8 @@
 
 #include "sage3basic.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 #include "nonrealQualificationSupport.h"
 
 #include <cctype>
@@ -6274,6 +6276,8 @@ void NameQualificationTraversal::
   enqueue(declaration);
   for (size_t index = 0; index < worklist.size(); ++index) {
     SgNonrealDecl *candidate = worklist[index];
+    if (SgDeclType *specifier = Rose::AST::decltypeSpecifier(candidate))
+      traverseType(specifier, candidate, currentScope, positionStatement);
     evaluateNameQualificationForTemplateArgumentList(
         candidate->get_tpl_args(), currentScope, positionStatement);
 
@@ -18591,7 +18595,8 @@ string NameQualificationTraversal::setNameQualificationSupport(
           skip_over_scope = true;
         } else {
           const SgName nonreal_name = nrdecl->get_name();
-          if (nonreal_name.is_null()) {
+          SgDeclType *specifier = Rose::AST::decltypeSpecifier(nrdecl);
+          if (nonreal_name.is_null() && specifier == nullptr) {
             fprintf(stderr,
                     "REX_UNPARSE_INVARIANT[nonreal-template-name]: "
                     "declaration=%p name=%s template=%d "
@@ -18606,24 +18611,34 @@ string NameQualificationTraversal::setNameQualificationSupport(
             ROSE_ABORT();
           }
           scope_name = nonreal_name.getString();
-          if (nrdecl->get_nonreal_template_role() ==
-              SgNonrealDecl::e_nonreal_template_id) {
+          if (specifier != nullptr ||
+              nrdecl->get_nonreal_template_role() ==
+                  SgNonrealDecl::e_nonreal_template_id) {
             SgStatement *useSite =
                 qualificationUseSite(referenceNode, explicitUseSite);
             SgScopeStatement *useScope = SageInterface::getScope(useSite);
             ASSERT_not_null(useScope);
-            evaluateNameQualificationForTemplateArgumentList(
-                nrdecl->get_tpl_args(), useScope, useSite);
+            if (specifier != nullptr)
+              traverseType(specifier, referenceNode, useScope, useSite);
+            else
+              evaluateNameQualificationForTemplateArgumentList(
+                  nrdecl->get_tpl_args(), useScope, useSite);
             SgUnparse_Info info;
             info.set_current_source_file(
                 SageInterface::getEnclosingSourceFile(useSite));
             info.set_current_scope(useScope);
-            info.set_reference_node_for_qualification(referenceNode);
+            // The reference node is about the whole name, not its first link.
+            if (specifier == nullptr)
+              info.set_reference_node_for_qualification(referenceNode);
             info.set_template_argument_qualification_context(useSite);
             info.set_SkipClassDefinition();
             info.set_SkipEnumDefinition();
-            scope_name += globalUnparseToString(&nrdecl->get_tpl_args(), &info,
-                                                &nameQualifications);
+            scope_name +=
+                specifier != nullptr
+                    ? globalUnparseToString(specifier, &info,
+                                            &nameQualifications)
+                    : globalUnparseToString(&nrdecl->get_tpl_args(), &info,
+                                            &nameQualifications);
           }
           skip_over_scope = false;
           ASSERT_not_null(nrdecl->get_scope());
