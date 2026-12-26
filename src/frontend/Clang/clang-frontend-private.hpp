@@ -3790,11 +3790,14 @@ protected:
   RoseOpenMPPragmaCallback *p_openmp_pragma_callback;
   using PragmaIndex = RoseOpenMPPragmaCallback::PragmaIndex;
   std::set<PragmaIndex> p_consumed_pragmas;
-  using ExpressionPragmaOwner =
-      std::pair<const clang::Expr *, PreprocessingInfo::RelativePositionType>;
+  // An expression, a parameter or an enumerator next to the pragma
+  using PragmaNeighbor =
+      llvm::PointerUnion<const clang::Expr *, const clang::Decl *>;
+  using AttachedPragmaOwner =
+      std::pair<PragmaNeighbor, PreprocessingInfo::RelativePositionType>;
   using LexicalPragmaOwner =
       std::variant<const clang::DeclContext *, const clang::CompoundStmt *,
-                   ExpressionPragmaOwner>;
+                   AttachedPragmaOwner>;
   std::map<LexicalPragmaOwner, std::vector<PragmaIndex>> p_lexical_pragmas;
 
   // Canonical template/argument identity and exact native alias dependencies;
@@ -4769,8 +4772,7 @@ protected:
                              SgStatement *body, const char *boundary);
   bool pragmaFileHasLexicalOwner(clang::FileID file_id) const;
   void planLexicalPragmas(clang::TranslationUnitDecl *translation_unit);
-  void constructExpressionPragmas(const clang::Expr *source,
-                                  SgExpression *expression);
+  void constructAttachedPragmas(PragmaNeighbor source, SgLocatedNode *node);
   void attachCapturedPragmas(SgLocatedNode *owner,
                              const std::vector<CapturedPragma> &pragmas,
                              PreprocessingInfo::RelativePositionType position,

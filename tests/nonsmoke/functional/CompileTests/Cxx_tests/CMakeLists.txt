@@ -104,6 +104,7 @@ set(CXX_TESTCODES
   rex_frontend_static_member_publication.cpp
   rex_frontend_template_redeclaration_parameter_spelling.cpp
   rex_frontend_namespace_source_fragments.cpp
+  rex_frontend_pragmas_in_declarations.cpp
   rex_frontend_preprocessor_scope_gap.cpp
   rex_unparser_exact_source_surface_ownership.cpp
   rex_unparser_implicit_copy_and_arrow.cpp
@@ -6117,6 +6118,30 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_frontend_variable_declarator_identity_token_surface
   rex_frontend_variable_declarator_identity.cpp)
+
+# Every pragma is written once and in order. The ones between enumerators and
+# parameters are followed by the same one as in the input.
+add_test(
+  NAME Cxx_tests_rex_frontend_pragmas_in_declarations_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_pragmas_in_declarations; rm -rf \$name; \
+     mkdir \$name; cd \$name; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name.cpp .; \
+     seq -f 'rex_note %g' 29 > expected; \
+     for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+       $<TARGET_FILE:testTranslator> -std=c++14 -w -rose:verbose 0 \$mode \$name.cpp -o program; \
+       ./program; \
+       grep -o 'rex_note [0-9]*' rose_\$name.cpp | diff expected -; \
+       grep -A1 'rex_note 2$' rose_\$name.cpp | grep second; \
+       grep -A1 'rex_note 25$' rose_\$name.cpp | grep 'const int b'; \
+       rm program; \
+     done; \
+     $<TARGET_FILE:testTranslator> -std=c++14 -w -rose:verbose 0 -rose:unparse_tokens -c \$name.cpp; \
+     cmp \$name.cpp rose_\$name.cpp"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_pragmas_in_declarations_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
 
 add_test(
   NAME Cxx_tests_rex_frontend_condition_declaration_token_mapping_structure
