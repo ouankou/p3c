@@ -808,6 +808,17 @@ string mangleValueExp(const SgValueExp *expr) {
   case V_SgShortVal:
     mangled_name = mangleSgValueExp<SgShortVal>(isSgShortVal(expr));
     break;
+  case V_SgComplexVal: {
+    auto *literal = isSgComplexVal(expr);
+    ASSERT_not_null(literal->get_precisionType());
+    mangled_name = "_bComplexVal_" +
+                   literal->get_precisionType()->get_mangled().getString();
+    for (const SgExpression *part :
+         {literal->get_real_value(), literal->get_imaginary_value()})
+      mangled_name += "_" + (part != nullptr ? mangleExpression(part) : "");
+    mangled_name += "_eComplexVal_";
+    break;
+  }
   case V_SgStringVal: {
     auto *literal = isSgStringVal(expr);
     std::ostringstream value;
@@ -1140,6 +1151,15 @@ string mangleExpression(const SgExpression *expr) {
     case V_SgMinusMinusOp:
       mangleUnaryOp((const SgUnaryOp *)expr, mangled_name, "MinusMinusOp");
       break;
+    case V_SgRealPartOp:
+      mangleUnaryOp(isSgRealPartOp(expr), mangled_name, "RealPartOp");
+      break;
+    case V_SgImagPartOp:
+      mangleUnaryOp(isSgImagPartOp(expr), mangled_name, "ImagPartOp");
+      break;
+    case V_SgConjugateOp:
+      mangleUnaryOp(isSgConjugateOp(expr), mangled_name, "ConjugateOp");
+      break;
     case V_SgVectorElementExp: {
       const auto *access = isSgVectorElementExp(expr);
       ROSE_ASSERT(access != nullptr && !access->get_components().empty());
@@ -1206,6 +1226,9 @@ string mangleExpression(const SgExpression *expr) {
     case V_SgGreaterOrEqualOp:
       mangleBinaryOp((const SgBinaryOp *)expr, mangled_name,
                      "GreaterOrEqualOp");
+      break;
+    case V_SgSpaceshipOp:
+      mangleBinaryOp(isSgSpaceshipOp(expr), mangled_name, "SpaceshipOp");
       break;
     case V_SgAssignOp:
       mangleBinaryOp((const SgBinaryOp *)expr, mangled_name, "AssignOp");
@@ -1712,6 +1735,56 @@ string mangleExpression(const SgExpression *expr) {
                    << "_eDefaultArgument_";
       break;
     }
+    case V_SgTypeIdOp: {
+      const SgTypeIdOp *e = isSgTypeIdOp(expr);
+      ROSE_ASSERT((e->get_operand_type() == nullptr) !=
+                  (e->get_operand_expr() == nullptr));
+      mangled_name << "_bTypeIdOp_"
+                   << (e->get_operand_type() != nullptr
+                           ? e->get_operand_type()->get_mangled().getString()
+                           : mangleExpression(e->get_operand_expr()))
+                   << "_eTypeIdOp_";
+      break;
+    }
+    case V_SgDeleteExp: {
+      const SgDeleteExp *e = isSgDeleteExp(expr);
+      mangled_name << "_bDeleteExp_" << e->get_is_array() << "_global_"
+                   << e->get_need_global_specifier() << "_"
+                   << mangleExpression(e->get_variable()) << "_eDeleteExp_";
+      break;
+    }
+    case V_SgThrowOp: {
+      const SgThrowOp *e = isSgThrowOp(expr);
+      mangled_name << "_bThrowOp_"
+                   << (e->get_operand_i() != nullptr
+                           ? mangleExpression(e->get_operand_i())
+                           : "_rethrow_")
+                   << "_eThrowOp_";
+      break;
+    }
+    case V_SgDesignatedInitializer: {
+      const SgDesignatedInitializer *e = isSgDesignatedInitializer(expr);
+      mangled_name << "_bDesignatedInitializer_"
+                   << mangleExpression(e->get_designatorList()) << "__"
+                   << mangleExpression(e->get_memberInit())
+                   << "_eDesignatedInitializer_";
+      break;
+    }
+    case V_SgDesignator: {
+      const SgDesignator *e = isSgDesignator(expr);
+      ASSERT_not_null(e->get_first_expression());
+      mangled_name << "_bDesignator_" << e->get_kind() << "_"
+                   << mangleExpression(e->get_first_expression());
+      if (e->get_second_expression() != nullptr)
+        mangled_name << "__" << mangleExpression(e->get_second_expression());
+      mangled_name << "_eDesignator_";
+      break;
+    }
+    case V_SgSourceLocationBuiltinExp:
+      mangled_name << "_bSourceLocation_"
+                   << isSgSourceLocationBuiltinExp(expr)->get_kind()
+                   << "_eSourceLocation_";
+      break;
     case V_SgMacroExpansionExp: {
       const SgMacroExpansionExp *macro = isSgMacroExpansionExp(expr);
       mangled_name << mangleExpression(

@@ -126,7 +126,9 @@ set(CXX20_TESTCODES
   test2020_121.C
   rex_cxx20_char8_type_identity.cpp
   rex_frontend_dependent_builtin_bit_cast.cpp
+  rex_frontend_constrained_templates.cpp
   rex_frontend_constraint_declarations.cpp
+  rex_frontend_constraint_expressions.cpp
   rex_frontend_constrained_overload_identity.cpp
   rex_frontend_explicit_specifier_written.cpp
   rex_frontend_range_init_declarator_identity.cpp
@@ -708,6 +710,8 @@ rex_add_cxx20_roundtrip_test(
   rex_frontend_requires_expression_syntax "typename common<T, U>")
 
 foreach(_source
+  rex_frontend_constrained_templates
+  rex_frontend_constraint_expressions
   rex_frontend_defaulted_friend_comparisons
   rex_frontend_using_concepts
   )

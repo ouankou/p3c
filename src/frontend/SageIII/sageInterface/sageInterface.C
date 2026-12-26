@@ -8730,6 +8730,16 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
     const SgNonrealDecl *, const SgNonrealDecl *, bool exactArguments = false,
     const TemplateExpressionComparison *comparison = nullptr);
 
+// The list of a parameter of a function, not of a requires expression.
+const SgFunctionParameterList *
+functionParameterListOf(const SgInitializedName *name) {
+  const auto *list =
+      name != nullptr ? isSgFunctionParameterList(name->get_parent()) : nullptr;
+  return list == nullptr || isSgRequiresExpr(list->get_parent()) != nullptr
+             ? nullptr
+             : list;
+}
+
 bool equivalentType(const SgType *, const SgType *,
                     const TemplateExpressionComparison *);
 bool equivalentFunctionType(const SgFunctionType *, const SgFunctionType *,
@@ -8780,6 +8790,7 @@ struct TemplateExpressionComparison {
   bool operator()(const SgExpression *, const SgExpression *) const;
   bool operator()(const SgExpressionPtrList &,
                   const SgExpressionPtrList &) const;
+  bool sameType(const SgExpression *, const SgExpression *) const;
 };
 
 bool TemplateExpressionComparison::operator()(
@@ -8793,6 +8804,11 @@ bool TemplateExpressionComparison::operator()(
       return false;
   }
   return true;
+}
+
+bool TemplateExpressionComparison::sameType(const SgExpression *left,
+                                            const SgExpression *right) const {
+  return equivalentType(left->get_type(), right->get_type(), this);
 }
 
 bool TemplateExpressionComparison::operator()(
@@ -8853,6 +8869,25 @@ bool TemplateExpressionComparison::operator()(
       const auto binding = boundParameters.find(parameter);
       if (binding != boundParameters.end())
         return binding->second == identity2;
+      // Every declaration of a function has its own parameters.
+      const auto *other = isSgInitializedName(identity2);
+      const auto *list1 = functionParameterListOf(parameter);
+      const auto *list2 = functionParameterListOf(other);
+      if (parameter != other && list1 != nullptr && list2 != nullptr) {
+        const auto *function1 = isSgFunctionDeclaration(list1->get_parent());
+        const auto *function2 = isSgFunctionDeclaration(list2->get_parent());
+        const auto position = [](const SgFunctionParameterList *list,
+                                 const SgInitializedName *name) {
+          const auto &names = list->get_args();
+          const auto result = std::find(names.begin(), names.end(), name);
+          ROSE_ASSERT(result != names.end());
+          return result - names.begin();
+        };
+        return (function1 == nullptr || function2 == nullptr ||
+                function1->get_name() == function2->get_name()) &&
+               position(list1, parameter) == position(list2, other) &&
+               equivalentType(parameter->get_type(), other->get_type(), this);
+      }
     }
     const auto virtualDispatch = [](const SgExpression *expression) {
       bool dispatch = false;
@@ -8881,7 +8916,7 @@ bool TemplateExpressionComparison::operator()(
     const auto *rightDeclaration = right->get_declaration();
     if ((leftDeclaration == nullptr) != (rightDeclaration == nullptr))
       return false;
-    return equivalentType(left->get_type(), right->get_type(), this) &&
+    return sameType(left, right) &&
            left->get_argument_source() == right->get_argument_source() &&
            left->get_is_braced_initialized() ==
                right->get_is_braced_initialized() &&
@@ -8915,7 +8950,7 @@ bool TemplateExpressionComparison::operator()(
                right->get_need_global_specifier() &&
            left->get_type_id_is_parenthesized() ==
                right->get_type_id_is_parenthesized() &&
-           left->get_type() == right->get_type() &&
+           sameType(left, right) &&
            left->get_array_bound_source_form() ==
                right->get_array_bound_source_form() &&
            left->get_allocation_implicit_argument_count() ==
@@ -8932,19 +8967,19 @@ bool TemplateExpressionComparison::operator()(
   case V_SgAssignInitializer: {
     const auto *left = isSgAssignInitializer(expression1);
     const auto *right = isSgAssignInitializer(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            (*this)(left->get_operand(), right->get_operand());
   }
   case V_SgBracedInitializer: {
     const auto *left = isSgBracedInitializer(expression1);
     const auto *right = isSgBracedInitializer(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            (*this)(left->get_initializers(), right->get_initializers());
   }
   case V_SgAggregateInitializer: {
     const auto *left = isSgAggregateInitializer(expression1);
     const auto *right = isSgAggregateInitializer(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            (*this)(left->get_initializers(), right->get_initializers());
   }
   case V_SgPseudoDestructorRefExp: {
@@ -8952,12 +8987,12 @@ bool TemplateExpressionComparison::operator()(
     const auto *right = isSgPseudoDestructorRefExp(expression2);
     ASSERT_not_null(left->get_object_type());
     ASSERT_not_null(right->get_object_type());
-    return left->get_object_type() == right->get_object_type() &&
-           left->get_type() == right->get_type();
+    return equivalentType(left->get_object_type(), right->get_object_type(),
+                          this) &&
+           sameType(left, right);
   }
   case V_SgThisExp:
-    return equivalentType(expression1->get_type(), expression2->get_type(),
-                          this);
+    return sameType(expression1, expression2);
   case V_SgTypeExpression: {
     const auto *left = isSgTypeExpression(expression1)->get_represented_type();
     const auto *right = isSgTypeExpression(expression2)->get_represented_type();
@@ -8976,7 +9011,7 @@ bool TemplateExpressionComparison::operator()(
         ROSE_ASSERT(argument->get_parent() == builtin);
       }
     }
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_builtin_operator_kind() ==
                right->get_builtin_operator_kind() &&
            left->get_name() == right->get_name() &&
@@ -8989,7 +9024,7 @@ bool TemplateExpressionComparison::operator()(
     ASSERT_not_null(right->get_function());
     ASSERT_not_null(left->get_args());
     ASSERT_not_null(right->get_args());
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_source_syntax() == right->get_source_syntax() &&
            left->get_uses_operator_syntax() ==
                right->get_uses_operator_syntax() &&
@@ -9005,7 +9040,7 @@ bool TemplateExpressionComparison::operator()(
   case V_SgConditionalExp: {
     const auto *left = isSgConditionalExp(expression1);
     const auto *right = isSgConditionalExp(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_operator_kind() == right->get_operator_kind() &&
            (*this)(left->get_conditional_exp(), right->get_conditional_exp()) &&
            (*this)(left->get_true_exp(), right->get_true_exp()) &&
@@ -9021,7 +9056,7 @@ bool TemplateExpressionComparison::operator()(
   case V_SgSizeOfOp: {
     const auto *left = isSgSizeOfOp(expression1);
     const auto *right = isSgSizeOfOp(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_evaluated_value() == right->get_evaluated_value() &&
            left->get_operator_kind() == right->get_operator_kind() &&
            ((left->get_operand_type() == nullptr ||
@@ -9034,14 +9069,82 @@ bool TemplateExpressionComparison::operator()(
   case V_SgFunctionParameterRefExp: {
     const auto *left = isSgFunctionParameterRefExp(expression1);
     const auto *right = isSgFunctionParameterRefExp(expression2);
-    return equivalentType(left->get_type(), right->get_type(), this) &&
+    return sameType(left, right) &&
            left->get_parameter_number() == right->get_parameter_number() &&
            left->get_parameter_levels_up() == right->get_parameter_levels_up();
+  }
+  case V_SgTypeIdOp: {
+    const auto *left = isSgTypeIdOp(expression1);
+    const auto *right = isSgTypeIdOp(expression2);
+    if ((left->get_operand_type() == nullptr) !=
+        (right->get_operand_type() == nullptr))
+      return false;
+    return sameType(left, right) &&
+           left->get_operand_is_evaluated() ==
+               right->get_operand_is_evaluated() &&
+           (left->get_operand_type() == nullptr ||
+            equivalentType(left->get_operand_type(), right->get_operand_type(),
+                           this)) &&
+           (*this)(left->get_operand_expr(), right->get_operand_expr());
+  }
+  case V_SgDeleteExp: {
+    const auto *left = isSgDeleteExp(expression1);
+    const auto *right = isSgDeleteExp(expression2);
+    const auto *leftOperator = left->get_deleteOperatorDeclaration();
+    const auto *rightOperator = right->get_deleteOperatorDeclaration();
+    if ((leftOperator == nullptr) != (rightOperator == nullptr))
+      return false;
+    return left->get_is_array() == right->get_is_array() &&
+           left->get_need_global_specifier() ==
+               right->get_need_global_specifier() &&
+           (leftOperator == nullptr ||
+            canonicalTemplateDeclaration(leftOperator) ==
+                canonicalTemplateDeclaration(rightOperator)) &&
+           (*this)(left->get_variable(), right->get_variable());
+  }
+  case V_SgThrowOp: {
+    const auto *left = isSgThrowOp(expression1);
+    const auto *right = isSgThrowOp(expression2);
+    return left->get_throwKind() == right->get_throwKind() &&
+           (*this)(left->get_operand(), right->get_operand());
+  }
+  case V_SgCxxDefaultInitExp: {
+    // The parameter or member determines its default.
+    const auto *left = isSgCxxDefaultInitExp(expression1);
+    const auto *right = isSgCxxDefaultInitExp(expression2);
+    return left->get_source_kind() == right->get_source_kind() &&
+           canonicalInitializedName(left->get_source_declaration()) ==
+               canonicalInitializedName(right->get_source_declaration());
+  }
+  case V_SgDesignatedInitializer: {
+    const auto *left = isSgDesignatedInitializer(expression1);
+    const auto *right = isSgDesignatedInitializer(expression2);
+    return (*this)(left->get_designatorList(), right->get_designatorList()) &&
+           (*this)(left->get_memberInit(), right->get_memberInit());
+  }
+  case V_SgDesignator: {
+    const auto *left = isSgDesignator(expression1);
+    const auto *right = isSgDesignator(expression2);
+    return left->get_kind() == right->get_kind() &&
+           (*this)(left->get_first_expression(),
+                   right->get_first_expression()) &&
+           (*this)(left->get_second_expression(),
+                   right->get_second_expression());
+  }
+  case V_SgSourceLocationBuiltinExp:
+    return isSgSourceLocationBuiltinExp(expression1)->get_kind() ==
+           isSgSourceLocationBuiltinExp(expression2)->get_kind();
+  case V_SgComplexVal: {
+    const auto *left = isSgComplexVal(expression1);
+    const auto *right = isSgComplexVal(expression2);
+    return left->get_precisionType() == right->get_precisionType() &&
+           (*this)(left->get_real_value(), right->get_real_value()) &&
+           (*this)(left->get_imaginary_value(), right->get_imaginary_value());
   }
   case V_SgAlignOfOp: {
     const auto *left = isSgAlignOfOp(expression1);
     const auto *right = isSgAlignOfOp(expression2);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_evaluated_value() == right->get_evaluated_value() &&
            left->get_operator_kind() == right->get_operator_kind() &&
            ((left->get_operand_type() == nullptr ||
@@ -9056,7 +9159,7 @@ bool TemplateExpressionComparison::operator()(
     const auto *right = isSgFoldExpression(expression2);
     ASSERT_not_null(left->get_operands());
     ASSERT_not_null(right->get_operands());
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            left->get_operator_kind() == right->get_operator_kind() &&
            left->get_is_left_associative() ==
                right->get_is_left_associative() &&
@@ -9067,9 +9170,8 @@ bool TemplateExpressionComparison::operator()(
     const auto *right = isSgPackExpansionExpr(expression2);
     ASSERT_not_null(left->get_pattern_expression());
     ASSERT_not_null(right->get_pattern_expression());
-    return left->get_type() == right->get_type() &&
-           (*this)(left->get_pattern_expression(),
-                   right->get_pattern_expression());
+    return sameType(left, right) && (*this)(left->get_pattern_expression(),
+                                            right->get_pattern_expression());
   }
   case V_SgRequiresExpr: {
     const auto *left = isSgRequiresExpr(expression1);
@@ -9217,13 +9319,14 @@ bool TemplateExpressionComparison::operator()(
   case V_SgPointerDerefExp:
   case V_SgPlusPlusOp:
   case V_SgMinusMinusOp:
+  case V_SgRealPartOp:
+  case V_SgImagPartOp:
+  case V_SgConjugateOp:
   case V_SgCastExp: {
     const auto *left = isSgUnaryOp(expression1);
     const auto *right = isSgUnaryOp(expression2);
     ASSERT_not_null(left->get_operand());
     ASSERT_not_null(right->get_operand());
-    const SgType *leftType = left->get_type();
-    const SgType *rightType = right->get_type();
     if (const auto *leftCast = isSgCastExp(left)) {
       const auto *rightCast = isSgCastExp(right);
       leftCast->validate_semantic_conversion();
@@ -9237,14 +9340,14 @@ bool TemplateExpressionComparison::operator()(
         return false;
     }
     if (const auto *leftAddress = isSgAddressOfOp(left)) {
-      const SgType *result = leftType->stripType(SgType::STRIP_TYPEDEF_TYPE |
-                                                 SgType::STRIP_MODIFIER_TYPE);
+      const SgType *result = left->get_type()->stripType(
+          SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE);
       if (isSgPointerType(result) == nullptr &&
           leftAddress->get_address_operand_form() !=
               isSgAddressOfOp(right)->get_address_operand_form())
         return false;
     }
-    return leftType == rightType && left->get_mode() == right->get_mode() &&
+    return sameType(left, right) && left->get_mode() == right->get_mode() &&
            (*this)(left->get_operand(), right->get_operand());
   }
   case V_SgAddOp:
@@ -9294,7 +9397,7 @@ bool TemplateExpressionComparison::operator()(
         (isSgDotExp(left) != nullptr || isSgArrowExp(left) != nullptr) &&
         (unqualifiedNonrealMemberReceiver(left->get_rhs_operand()) != nullptr ||
          unqualifiedNonrealMemberReceiver(right->get_rhs_operand()) != nullptr);
-    return left->get_type() == right->get_type() &&
+    return sameType(left, right) &&
            (memberIdentityIncludesReceiver ||
             (*this)(left->get_lhs_operand(), right->get_lhs_operand())) &&
            (*this)(left->get_rhs_operand(), right->get_rhs_operand());
@@ -35753,7 +35856,8 @@ bool cxxSourceNonrealDeclarationMatchesSemantic(
       return false;
     }
     if (sourceTemplate != nullptr) {
-      if (!exactArguments && isSgNonrealDecl(sourceTemplate) != nullptr &&
+      // Every use of an overloaded template has its own nonreal template.
+      if (isSgNonrealDecl(sourceTemplate) != nullptr &&
           isSgNonrealDecl(semanticTemplate) != nullptr) {
         source = isSgNonrealDecl(sourceTemplate);
         semantic = isSgNonrealDecl(semanticTemplate);
@@ -36592,6 +36696,18 @@ bool SageInterface::cxxNonTypeTemplateArgumentTypeConversionIsExact(
 }
 
 namespace {
+// The class that a written name such as vector<int> stands for.  Any other type
+// is returned as it is.
+SgType *namedClassSpecialization(SgType *type) {
+  auto *named = isSgNonrealType(type) != nullptr
+                    ? isSgClassType(Rose::AST::spelledType(type))
+                    : nullptr;
+  return named != nullptr &&
+                 isSgTemplateInstantiationDecl(named->get_declaration())
+             ? named
+             : type;
+}
+
 bool equivalentType(const SgType *lhs, const SgType *rhs,
                     const TemplateExpressionComparison *comparison) {
   ROSE_ASSERT(lhs != NULL);
@@ -36619,8 +36735,10 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
   }
 
   // Strip off any typedefs since they are equivalent by definition.
-  SgType *X_element_type = X.stripType(SgType::STRIP_TYPEDEF_TYPE);
-  SgType *Y_element_type = Y.stripType(SgType::STRIP_TYPEDEF_TYPE);
+  SgType *X_element_type =
+      namedClassSpecialization(X.stripType(SgType::STRIP_TYPEDEF_TYPE));
+  SgType *Y_element_type =
+      namedClassSpecialization(Y.stripType(SgType::STRIP_TYPEDEF_TYPE));
 
   const SgTemplateType *X_templateType = isSgTemplateType(X_element_type);
   const SgTemplateType *Y_templateType = isSgTemplateType(Y_element_type);
