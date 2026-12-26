@@ -27,7 +27,15 @@ SgCxxSubobjectDestruction::get_member_class(SgInitializedName *member) {
     ROSE_ASSERT(array->get_base_type() != nullptr);
     object = array->get_base_type()->stripTypedefsAndModifiers();
   }
-  return Rose::AST::resolvedClassType(object);
+  auto *result = Rose::AST::resolvedClassType(object);
+  // The destructor of an anonymous union isn't called.
+  if (result != nullptr && member->get_name().getString().empty()) {
+    const auto *declaration = isSgClassDeclaration(result->get_declaration());
+    ASSERT_not_null(declaration);
+    if (declaration->get_class_type() == SgClassDeclaration::e_union)
+      return nullptr;
+  }
+  return result;
 }
 
 bool SgCxxSubobjectDestruction::is_valid_target(
