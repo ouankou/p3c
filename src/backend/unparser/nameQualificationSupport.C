@@ -15184,6 +15184,13 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                    declaratorDeclaration->get_variables().end(),
                    declaratorOwner) == 1 &&
         !constructorInitializer->get_need_name();
+    // T(x) spells the type of its construction, too.
+    const SgCastExp *castOwner =
+        isSgCastExp(constructorInitializer->get_parent());
+    const bool hasExactCastOwnedTypeSpelling =
+        castOwner != nullptr &&
+        castOwner->get_cast_type() == SgCastExp::e_functional_cast &&
+        castOwner->get_operand() == constructorInitializer;
 
     if (!isPreinitializerExpression) {
       // A named constructor initializer emits a type spelling, not a
@@ -15201,7 +15208,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                  typeDeclaration == nullptr &&
                  !constructorInitializer->get_need_name() &&
                  isSgNewExp(constructorInitializer->get_parent()) == nullptr &&
-                 !hasExactDeclaratorOwnedTypeSpelling) {
+                 !hasExactDeclaratorOwnedTypeSpelling &&
+                 !hasExactCastOwnedTypeSpelling) {
         SgNode *initializerParent = constructorInitializer->get_parent();
         Sg_File_Info *initializerPosition =
             constructorInitializer->get_file_info();
