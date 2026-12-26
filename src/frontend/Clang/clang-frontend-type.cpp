@@ -1163,6 +1163,9 @@ ClangToSageTranslator::prepareFunctionExceptionSpecification(
     failExactTypeTranslation("unparsed-function-exception-specification", type);
   }
   if (spec.NoexceptExpr != nullptr) {
+    // Clang makes the operand itself if the specification of a defaulted
+    // function is implicit.
+    semantic |= spec.NoexceptExpr->getBeginLoc().isInvalid();
     FunctionExceptionConstructionFrame frame{
         type, semantic, p_function_body_translation_owner_stack.size()};
     struct ExceptionConstructionGuard {

@@ -9715,6 +9715,28 @@ bool ClangToSageTranslator::VisitCXXFunctionalCastExpr(
 
   ROSE_ASSERT(isSgExprListExp(semantic_operand) == nullptr);
 
+  // The operand of T(U(x)) with a dependent x is a construction itself, not the
+  // one of the cast. Clang resolves the latter in the instantiation.
+  if (llvm::isa<clang::CXXUnresolvedConstructExpr>(sub_expr->IgnoreParens())) {
+    SgExprListExp *arguments = SageBuilder::buildExprListExp_nfi();
+    arguments->append_expression(semantic_operand);
+    SgConstructorInitializer *construction =
+        SageBuilder::buildConstructorInitializer_nfi(
+            nullptr, arguments, semantic_type, false, false, true,
+            constructorInitializerAssociatedClassUnknown(semantic_type));
+    for (SgExpression *expression :
+         {static_cast<SgExpression *>(arguments),
+          static_cast<SgExpression *>(construction)}) {
+      if (semantic_cast)
+        publishSemanticExpressionSourceProvenance(
+            expression, sub_expr->getSourceRange(),
+            "VisitCXXFunctionalCastExpr:dependent-construction");
+      else
+        applySourceRange(expression, sub_expr->getSourceRange());
+    }
+    semantic_operand = construction;
+  }
+
   SgCastExp *cast = SageBuilder::buildCastExp_nfi(
       semantic_operand, semantic_type, source_surface, semantic_kind,
       value_category, conversion_base_path, source_type);
