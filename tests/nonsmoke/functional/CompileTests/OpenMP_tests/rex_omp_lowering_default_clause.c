@@ -30,5 +30,18 @@ int main(void) {
     sum += last;
   }
   printf("%d %d %d\n", b, last, sum);
+  // The clauses of the inner regions update the copies of the outer one.
+#pragma omp parallel default(firstprivate) num_threads(2)
+  {
+#pragma omp parallel for reduction(+ : sum) num_threads(3)
+    for (int i = 0; i < 6; i++)
+      sum += i;
+#pragma omp parallel for lastprivate(last) num_threads(3)
+    for (int i = 0; i < 6; i++)
+      last = i;
+#pragma omp critical
+    printf("inner %d %d\n", last, sum);
+  }
+  printf("%d %d\n", last, sum);
   return 0;
 }
