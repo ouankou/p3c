@@ -34265,24 +34265,14 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   SgExpression *remain_exp_temp = buildVarRefExp(collapsed_index_symbol);
   std::vector<SgStatement *> new_stmt_list;
 
-  // The value of an index in the iteration that `position` counts.
-  auto build_index_value = [&](const CanonicalLoopHeader &header,
-                               SgExpression *position) {
-    if (!countsByOne(header))
-      position =
-          buildMultiplyOp(position, copyExpression(header.stride), count_type);
-    if (!header.increasing)
-      position = buildMinusOp(position, count_type);
-    return buildAddOp(position, copyExpression(header.lower),
-                      header.index->get_type());
-  };
-
   SgExprStatement *assign_stmt = NULL;
 
   for (size_t i = 0; i < collapsing_factor - 1; i++) {
-    SgExpression *new_exp = build_index_value(
-        headers[i], buildDivideOp(copyExpression(remain_exp_temp),
-                                  copyExpression(interval[i]), count_type));
+    SgExpression *new_exp = buildLoopIndexAfter(
+        headers[i],
+        buildDivideOp(copyExpression(remain_exp_temp),
+                      copyExpression(interval[i]), count_type),
+        count_type);
     assign_stmt =
         buildAssignStatement(buildVarRefExp(ivar_symbols[i]), new_exp);
     new_stmt_list.push_back(assign_stmt);
@@ -34315,9 +34305,9 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   }
 
   // Winnie, the inner most loop, iter
-  assign_stmt =
-      buildAssignStatement(buildVarRefExp(ivar_symbols.back()),
-                           build_index_value(headers.back(), remain_exp_temp));
+  assign_stmt = buildAssignStatement(
+      buildVarRefExp(ivar_symbols.back()),
+      buildLoopIndexAfter(headers.back(), remain_exp_temp, count_type));
   new_stmt_list.push_back(assign_stmt);
 
   /*
