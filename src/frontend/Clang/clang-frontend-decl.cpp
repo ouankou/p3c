@@ -168,6 +168,11 @@ bool hasExactFunctionSemanticArgumentOwner(SgTemplateArgument *argument) {
 
 SgFunctionDeclaration::constexpr_specifier_enum
 functionConstexprSpecifier(const clang::FunctionDecl *declaration) {
+  // An explicit instantiation has no `constexpr` of its own.
+  const auto kind = declaration->getTemplateSpecializationKind();
+  if (kind == clang::TSK_ExplicitInstantiationDeclaration ||
+      kind == clang::TSK_ExplicitInstantiationDefinition)
+    return SgFunctionDeclaration::e_constexpr_unspecified;
   switch (declaration->getConstexprKind()) {
   case clang::ConstexprSpecKind::Unspecified:
     return SgFunctionDeclaration::e_constexpr_unspecified;
@@ -72401,7 +72406,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // particular, isLocalExternDecl() also describes a block-scope function
   // declaration with linkage even when no `extern` specifier was present.
   // Do not project that semantic linkage property onto the source modifier.
-  if (function_decl->getStorageClass() == clang::SC_Extern) {
+  // An explicit instantiation has the storage class of its template and can't
+  // write it.
+  if (function_decl->getStorageClass() == clang::SC_Extern &&
+      !written_by_explicit_instantiation_directive) {
     sg_function_decl->get_declarationModifier()
         .get_storageModifier()
         .setExtern();
@@ -72417,7 +72425,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     sg_function_decl->get_declarationModifier()
         .get_storageModifier()
         .setStatic();
-    sg_function_decl->set_source_static_unwritten(false);
+    sg_function_decl->set_source_static_unwritten(
+        written_by_explicit_instantiation_directive);
   }
   const auto *static_method =
       llvm::dyn_cast<clang::CXXMethodDecl>(function_decl);
@@ -75305,9 +75314,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     *node = explicit_instantiation_directive;
   }
 
-  if (on_demand_translation && !current_declaration_has_source_surface &&
-      current_decl_has_real_source_location &&
+  // An explicit instantiation in a header that isn't written has no visit in
+  // source order.
+  const bool is_visited_in_source_order =
       specialization_kind_early != clang::TSK_ImplicitInstantiation &&
+      (!is_explicit_instantiation ||
+       explicit_instantiation_has_independent_source_surface);
+  if (on_demand_translation && !current_declaration_has_source_surface &&
+      current_decl_has_real_source_location && is_visited_in_source_order &&
       !semantic_only_on_demand_translation && !is_lambda_call_operator &&
       explicit_instantiation_directive == nullptr) {
     SgFunctionDeclaration *semantic_identity = isSgFunctionDeclaration(*node);
