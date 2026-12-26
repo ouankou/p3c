@@ -45288,20 +45288,11 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
       (!in_main_file ||
        specialization_kind == clang::TSK_ImplicitInstantiation ||
        specialization_kind == clang::TSK_Undeclared);
-  bool suppress_explicit_specialization_not_in_main_file = false;
-  if (specialization_kind == clang::TSK_ExplicitSpecialization &&
-      p_compiler_instance != nullptr &&
-      !shouldKeepTextualHeaderDeclForUnparse(
-          class_tpl_spec_decl, p_compiler_instance, p_sage_source_file,
-          p_sage_preprocessor_recorder)) {
-    clang::SourceManager &sm = p_compiler_instance->getSourceManager();
-    suppress_explicit_specialization_not_in_main_file =
-        shouldSuppressDeclNotWrittenInMainFile(
-            class_tpl_spec_decl->getLocation(), sm);
-  }
   const bool semantic_only_explicit_specialization =
       specialization_kind == clang::TSK_ExplicitSpecialization &&
-      suppress_explicit_specialization_not_in_main_file;
+      !recordHasLexicalSourceSurface(class_tpl_spec_decl, p_compiler_instance,
+                                     p_sage_source_file,
+                                     p_sage_preprocessor_recorder);
   bool is_explicit_instantiation =
       source_explicit_instantiation && !defer_explicit_instantiation_source;
   // The kind of a declaration with extern changes when the class is
@@ -46346,22 +46337,9 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
             clang::TSK_ExplicitSpecialization) {
       return false;
     }
-    if (p_compiler_instance == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[explicit-specialization-kind]: "
-              "specialization=%s has an exact defining specialization but "
-              "no compiler source manager\n",
-              class_tpl_spec_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    if (shouldKeepTextualHeaderDeclForUnparse(
-            definition_decl, p_compiler_instance, p_sage_source_file,
-            p_sage_preprocessor_recorder)) {
-      return true;
-    }
-    return !shouldSuppressDeclNotWrittenInMainFile(
-        definition_decl->getLocation(),
-        p_compiler_instance->getSourceManager());
+    return recordHasLexicalSourceSurface(definition_decl, p_compiler_instance,
+                                         p_sage_source_file,
+                                         p_sage_preprocessor_recorder);
   }();
   const SgDeclarationStatement::template_specialization_enum
       exact_specialization_kind =
@@ -57818,7 +57796,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         }
       }
 
+      // A class that is written source publishes the method when its own walk
+      // reaches it, no matter that this request came first.
+      std::set<clang::Decl *>::node_type request;
+      if (function_decl->getLexicalDeclContext() == parent_record)
+        request = p_decl_translation_on_demand.extract(function_decl);
       SgNode *translated_parent = TraverseOnDemand(owner_to_translate);
+      if (request)
+        p_decl_translation_on_demand.insert(std::move(request));
       auto exact_parent = p_decl_translation_map.find(parent_record);
       SgClassDefinition *exact_parent_scope =
           exact_parent != p_decl_translation_map.end() &&
@@ -60381,13 +60366,20 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       function_decl->doesThisDeclarationHaveABody();
   const bool semantic_class_method =
       isMethodDecl && !clang::isLambdaCallOperator(function_decl);
+  // The queue takes the members of semantic classes.  A definition outside of
+  // a class that is written source is translated like any other function: its
+  // class has been published with its first declaration.
   const bool queue_semantic_class_method_body =
       ((on_demand_translation && semantic_only_on_demand_translation) ||
        is_semantic_template_instantiation_record_member(function_decl)) &&
       semantic_class_method &&
       (specialization_kind == clang::TSK_Undeclared ||
        is_template_instantiation_kind(specialization_kind)) &&
-      !phase_c_function_body_completion && exact_function_has_body;
+      !phase_c_function_body_completion && exact_function_has_body &&
+      !(function_decl->isOutOfLine() &&
+        recordHasLexicalSourceSurface(method_parent_record, p_compiler_instance,
+                                      p_sage_source_file,
+                                      p_sage_preprocessor_recorder));
   if (queue_semantic_class_method_body &&
       p_pending_function_body_completions_set.insert(function_decl).second) {
     // Publish callable identities before a pattern body can refer back to the
