@@ -2358,6 +2358,11 @@ bool is_exact_out_of_line_namespace_tag_source_surface(
 
   SgDeclarationStatement *canonical =
       declaration->get_firstNondefiningDeclaration();
+  // A semantic first declaration is in the auxiliary list of its scope.
+  SgNode *canonicalOwner =
+      canonical != nullptr ? canonical->get_parent() : nullptr;
+  if (isSgAuxiliaryDeclarationList(canonicalOwner) != nullptr)
+    canonicalOwner = canonicalOwner->get_parent();
   Sg_File_Info *source = declaration->get_file_info();
   const bool exactDefinition =
       declaration->get_definingDeclaration() == declaration &&
@@ -2371,7 +2376,7 @@ bool is_exact_out_of_line_namespace_tag_source_surface(
       canonical->get_definingDeclaration() == declaration &&
       canonical->get_scope() == semanticScope &&
       scopes_are_equivalent_for_name_qualification(
-          isSgScopeStatement(canonical->get_parent()), semanticScope) &&
+          isSgScopeStatement(canonicalOwner), semanticScope) &&
       semanticScope->find_symbol_from_declaration(canonical) != nullptr;
   const bool exactLexicalOwner =
       std::count(structuralScope->getDeclarationList().begin(),
@@ -9764,8 +9769,15 @@ void NameQualificationTraversal::
       publishedOwner != nullptr
           ? isSgScopeStatement(publishedOwner->get_parent())
           : nullptr;
-  SgFunctionDeclaration *publishedFunction =
-      isSgFunctionDeclaration(publishedDeclaration);
+  // A partial specialization that is defined without an earlier declaration
+  // has a semantic first declaration, like a function.
+  const auto *publishedClassTemplate =
+      isSgTemplateClassDeclaration(publishedDeclaration);
+  const bool publishesItself =
+      isSgFunctionDeclaration(publishedDeclaration) != nullptr ||
+      (publishedClassTemplate != nullptr &&
+       publishedClassTemplate->get_specialization() ==
+           SgDeclarationStatement::e_partial_specialization);
   Sg_File_Info *publishedSource = publishedDeclaration->get_file_info();
   const std::string publishedPhysicalPath =
       publishedSource != nullptr ? publishedSource->get_physical_filename()
@@ -9781,7 +9793,7 @@ void NameQualificationTraversal::
   // The emitted function surface itself is the exact publication frontier for
   // the already-linked semantic family.  Prove that typed family and its
   // structural source owner directly.
-  const bool exactSourceFunctionPublication =
+  const bool exactSourceDeclarationPublication =
       declaration != publishedDeclaration && declarationSite.emitted &&
       exactSourceStatementOwner && !publishedSite.emitted &&
       publishedOwner != nullptr && publishedScope != nullptr &&
@@ -9796,8 +9808,7 @@ void NameQualificationTraversal::
       publishedDeclaration->get_firstNondefiningDeclaration() ==
           publishedDeclaration &&
       declaration->variantT() == publishedDeclaration->variantT() &&
-      publishedFunction != nullptr &&
-      has_exact_semantic_location(publishedFunction);
+      publishesItself && has_exact_semantic_location(publishedDeclaration);
   SgTemplateClassDeclaration *instantiationPrimary =
       classInstantiation != nullptr
           ? isSgTemplateClassDeclaration(
@@ -9823,7 +9834,8 @@ void NameQualificationTraversal::
       has_exact_semantic_location(publishedDeclaration);
 
   if (!referencedNameSet.contains(publishedDeclaration) &&
-      !exactSourceFunctionPublication && !exactSourceClassTemplatePublication) {
+      !exactSourceDeclarationPublication &&
+      !exactSourceClassTemplatePublication) {
     Sg_File_Info *source = declaration->get_file_info();
     fprintf(
         stderr,
