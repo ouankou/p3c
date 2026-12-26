@@ -16,6 +16,7 @@
 #include "fixupCopy.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cfloat>
 #include <climits>
@@ -4893,43 +4894,52 @@ int replaceVariablesWithPointerDereference(SgNode *root,
   return result;
 }
 
-// The LLVM OpenMP loop runtime consumes an inclusive terminal induction value
-// and a signed increment.  C and C++ canonical loops retain a positive stride
-// magnitude in the AST and may use a strict comparison, so adapt that typed
-// source contract before crossing the runtime ABI boundary.
-static SgExpression *buildKmpcInclusiveUpperBound(SgExpression *source_upper,
-                                                  bool is_incremental,
-                                                  bool is_inclusive) {
-  if (source_upper == nullptr || source_upper->get_type() == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[runtime-loop-upper]: source upper "
-            "bound has no exact type\n");
-    ROSE_ABORT();
-  }
-  if (is_inclusive)
-    return copyExpression(source_upper);
+// The bounds of a loop as the LLVM OpenMP runtime takes them: signed, with an
+// inclusive upper bound.
+struct KmpcLoopBounds {
+  SgExpression *lower = nullptr;
+  SgExpression *upper = nullptr;
+};
 
-  SgExpression *upper = copyExpression(source_upper);
-  SgExpression *unit = buildIntVal(1);
-  return is_incremental
-             ? static_cast<SgExpression *>(
-                   buildSubtractOp(upper, unit, source_upper->get_type()))
-             : static_cast<SgExpression *>(
-                   buildAddOp(upper, unit, source_upper->get_type()));
+static KmpcLoopBounds
+buildKmpcLoopBounds(const SageInterface::CanonicalLoopHeader &header) {
+  KmpcLoopBounds bounds;
+  bounds.lower = SageInterface::buildCanonicalLoopLowerBound(header);
+  bounds.upper = SageInterface::buildCanonicalLoopUpperBound(header);
+  if (!header.inclusive) {
+    SgType *type = bounds.upper->get_type();
+    bounds.upper = header.increasing
+                       ? static_cast<SgExpression *>(buildSubtractOp(
+                             bounds.upper, buildIntVal(1), type))
+                       : buildAddOp(bounds.upper, buildIntVal(1), type);
+  }
+
+  // In an unsigned type the inclusive bound of a loop without iterations can
+  // be the largest value. Give such a loop bounds that are empty in any type.
+  if (SageInterface::hasUnsignedCanonicalLoopTest(header)) {
+    if (SgExpression *entry_test =
+            SageInterface::buildCanonicalLoopEntryTest(header)) {
+      SgType *lower_type = bounds.lower->get_type();
+      SgType *upper_type = bounds.upper->get_type();
+      bounds.lower = buildConditionalExp(
+          copyExpression(entry_test), bounds.lower,
+          buildIntVal(header.increasing ? 1 : 0), lower_type);
+      bounds.upper = buildConditionalExp(entry_test, bounds.upper,
+                                         buildIntVal(header.increasing ? 0 : 1),
+                                         upper_type);
+    }
+  }
+  return bounds;
 }
 
-static SgExpression *buildKmpcSignedStride(SgExpression *source_stride,
-                                           bool is_incremental) {
-  if (source_stride == nullptr || source_stride->get_type() == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[runtime-loop-stride]: source stride "
-            "has no exact type\n");
-    ROSE_ABORT();
-  }
-  SgExpression *stride = copyExpression(source_stride);
-  if (is_incremental)
-    return stride;
-  return buildMinusOp(stride, source_stride->get_type());
+// The value that a loop adds to its index. An unsigned stride would make the
+// arithmetic with it unsigned, so convert it to the signed type.
+static SgExpression *buildSignedStride(SgExpression *stride, bool increasing,
+                                       SgType *signed_type) {
+  stride = stride != nullptr ? copyExpression(stride) : buildIntVal(1);
+  if (isSgIntVal(stride) == nullptr)
+    stride = buildCastExp(stride, signed_type);
+  return increasing ? stride : buildMinusOp(stride, stride->get_type());
 }
 
 static SgExpression *buildKmpcLoopChunkArgument(SgExpression *chunk,
@@ -5220,9 +5230,8 @@ static void transOmpLoop_others(
     SgVariableDeclaration *upper_decl, SgVariableDeclaration *stride_decl,
     SgVariableDeclaration *last_iter_decl, SgBasicBlock *bb1,
     const KmpcGlobalTidSourceContext &tid_context,
-    SgExpression *runtime_upper_bound, bool isIncremental,
-    SgInitializedName *orig_index, SgExpression *orig_stride,
-    const LinearVariables &linear_variables) {
+    SgVariableDeclaration *end_decl, bool isIncremental,
+    SgInitializedName *orig_index, const LinearVariables &linear_variables) {
   ROSE_ASSERT(target != NULL);
   ROSE_ASSERT(index_decl != NULL);
   ROSE_ASSERT(lower_decl != NULL);
@@ -5232,10 +5241,7 @@ static void transOmpLoop_others(
   // by the for loop.
   SgForStatement *for_loop = isSgForStatement(associated_loop);
   SgStatement *loop = for_loop;
-  ROSE_ASSERT(loop != nullptr && orig_index != nullptr &&
-              orig_stride != nullptr);
-  ROSE_ASSERT(runtime_upper_bound != nullptr &&
-              runtime_upper_bound->get_parent() == nullptr);
+  ROSE_ASSERT(loop != nullptr && orig_index != nullptr && end_decl != nullptr);
   detachNormalizedWorksharingLoop(target, associated_loop);
 
   SgExprListExp *parameters = NULL;
@@ -5371,26 +5377,24 @@ static void transOmpLoop_others(
   };
 
   auto build_static_chunk_continue_expr = [&]() -> SgExpression * {
-    return isIncremental
-               ? static_cast<SgExpression *>(buildLessOrEqualOp(
-                     buildVarRefExp(lower_decl),
-                     copyExpression(runtime_upper_bound), logical_result_type))
-               : static_cast<SgExpression *>(buildGreaterOrEqualOp(
-                     buildVarRefExp(lower_decl),
-                     copyExpression(runtime_upper_bound), logical_result_type));
+    return isIncremental ? static_cast<SgExpression *>(buildLessOrEqualOp(
+                               buildVarRefExp(lower_decl),
+                               buildVarRefExp(end_decl), logical_result_type))
+                         : static_cast<SgExpression *>(buildGreaterOrEqualOp(
+                               buildVarRefExp(lower_decl),
+                               buildVarRefExp(end_decl), logical_result_type));
   };
 
   auto build_upper_clamp_stmt = [&]() -> SgStatement * {
     SgExpression *if_condition =
-        isIncremental
-            ? static_cast<SgExpression *>(buildGreaterThanOp(
-                  buildVarRefExp(upper_decl),
-                  copyExpression(runtime_upper_bound), logical_result_type))
-            : static_cast<SgExpression *>(buildLessThanOp(
-                  buildVarRefExp(upper_decl),
-                  copyExpression(runtime_upper_bound), logical_result_type));
+        isIncremental ? static_cast<SgExpression *>(buildGreaterThanOp(
+                            buildVarRefExp(upper_decl),
+                            buildVarRefExp(end_decl), logical_result_type))
+                      : static_cast<SgExpression *>(buildLessThanOp(
+                            buildVarRefExp(upper_decl),
+                            buildVarRefExp(end_decl), logical_result_type));
     SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
-        buildVarRefExp(upper_decl), copyExpression(runtime_upper_bound));
+        buildVarRefExp(upper_decl), buildVarRefExp(end_decl));
     SgStatement *if_true_body = update_upper_bound_stmt;
     return buildIfStmt(if_condition, if_true_body, NULL);
   };
@@ -5500,35 +5504,22 @@ void transOmpLoop(SgNode *node) {
     SageInterface::forLoopNormalization(for_loop);
   }
 
-  SgInitializedName *orig_index = NULL;
-  SgExpression *orig_lower = NULL;
-  SgExpression *orig_upper = NULL;
-  SgExpression *orig_stride = NULL;
-  bool isIncremental = true; // if the loop iteration space is incremental
-  bool isInclusiveUpperBound = false;
   // grab the original loop 's controlling information
-  bool is_canonical = false;
-  if (for_loop)
-    is_canonical = isCanonicalForLoop(for_loop, &orig_index, &orig_lower,
-                                      &orig_upper, &orig_stride, NULL,
-                                      &isIncremental, &isInclusiveUpperBound);
-  if (!is_canonical) {
+  SageInterface::CanonicalLoopHeader header;
+  if (for_loop == nullptr ||
+      !SageInterface::isCanonicalForLoop(for_loop, header)) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[omp-loop]: loop=%p kind=%s is not "
             "exactly canonical after normalization\n",
             static_cast<void *>(loop), loop->sage_class_name());
     ROSE_ABORT();
   }
-  SgExpression *runtime_upper_bound = buildKmpcInclusiveUpperBound(
-      orig_upper, isIncremental, isInclusiveUpperBound);
-  if (runtime_upper_bound == nullptr ||
-      runtime_upper_bound->get_parent() != nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[runtime-loop-upper]: generated "
-            "inclusive upper=%p is not detached\n",
-            static_cast<void *>(runtime_upper_bound));
-    ROSE_ABORT();
-  }
+  SgInitializedName *orig_index = header.index;
+  const bool isIncremental = header.increasing;
+  // The types of the bounds need the loop to be part of the program.
+  const KmpcLoopBounds bounds = buildKmpcLoopBounds(header);
+  SgExpression *first_value =
+      SageInterface::buildCanonicalLoopLowerBound(header);
 
   // step 2. Insert a basic block to replace OmpForStatement
   // This newly introduced scope is used to hold loop variables, private
@@ -5568,16 +5559,19 @@ void transOmpLoop(SgNode *node) {
                                         nullptr, bb1);
   lower_decl = buildVariableDeclaration(
       "__lower_", loop_var_type,
-      buildAssignInitializer(copyExpression(orig_lower), loop_var_type), bb1);
+      buildAssignInitializer(bounds.lower, loop_var_type), bb1);
   upper_decl = buildVariableDeclaration(
       "__upper_", loop_var_type,
-      buildAssignInitializer(copyExpression(runtime_upper_bound),
-                             loop_var_type),
-      bb1);
+      buildAssignInitializer(bounds.upper, loop_var_type), bb1);
+  // The runtime replaces the upper bound with the one of a chunk.
+  SgVariableDeclaration *end_decl = buildVariableDeclaration(
+      "__end_", loop_var_type,
+      buildAssignInitializer(buildVarRefExp(upper_decl), loop_var_type), bb1);
   stride_decl = buildVariableDeclaration(
       "__stride_", loop_var_type,
-      buildAssignInitializer(buildKmpcSignedStride(orig_stride, isIncremental),
-                             loop_var_type),
+      buildAssignInitializer(
+          buildSignedStride(header.stride, isIncremental, loop_var_type),
+          loop_var_type),
       bb1);
   SgType *last_iter_type = buildIntType();
   last_iter_decl = buildVariableDeclaration(
@@ -5587,11 +5581,13 @@ void transOmpLoop(SgNode *node) {
   appendStatement(index_decl, bb1);
   appendStatement(lower_decl, bb1);
   appendStatement(upper_decl, bb1);
+  appendStatement(end_decl, bb1);
   appendStatement(stride_decl, bb1);
   appendStatement(last_iter_decl, bb1);
-  const LinearVariables linear_variables =
-      appendLinearStarts(target, copyExpression(orig_lower),
-                         copyExpression(orig_stride), isIncremental, bb1);
+  const LinearVariables linear_variables = appendLinearStarts(
+      target, first_value,
+      header.stride != nullptr ? copyExpression(header.stride) : buildIntVal(1),
+      isIncremental, bb1);
 
   bool hasOrder = false;
   if (hasClause(target, V_SgOmpOrderedClause))
@@ -5616,9 +5612,8 @@ void transOmpLoop(SgNode *node) {
   //  step 3. Translation for omp for
   if (!useStaticSchedule(target) || hasOrder || hasSpecifiedSize) {
     transOmpLoop_others(target, loop, index_decl, lower_decl, upper_decl,
-                        stride_decl, last_iter_decl, bb1, tid_context,
-                        runtime_upper_bound, isIncremental, orig_index,
-                        orig_stride, linear_variables);
+                        stride_decl, last_iter_decl, bb1, tid_context, end_decl,
+                        isIncremental, orig_index, linear_variables);
   } else {
     SgStatement *kmpc_global_tid_init = NULL;
     SgVariableDeclaration *kmpc_global_tid_declaration =
@@ -5656,15 +5651,14 @@ void transOmpLoop(SgNode *node) {
     // insert the upper bound checking
     SgType *logical_result_type = exactLogicalResultType();
     SgExpression *if_condition =
-        isIncremental
-            ? static_cast<SgExpression *>(buildGreaterThanOp(
-                  buildVarRefExp(upper_decl),
-                  copyExpression(runtime_upper_bound), logical_result_type))
-            : static_cast<SgExpression *>(buildLessThanOp(
-                  buildVarRefExp(upper_decl),
-                  copyExpression(runtime_upper_bound), logical_result_type));
+        isIncremental ? static_cast<SgExpression *>(buildGreaterThanOp(
+                            buildVarRefExp(upper_decl),
+                            buildVarRefExp(end_decl), logical_result_type))
+                      : static_cast<SgExpression *>(buildLessThanOp(
+                            buildVarRefExp(upper_decl),
+                            buildVarRefExp(end_decl), logical_result_type));
     SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
-        buildVarRefExp(upper_decl), copyExpression(runtime_upper_bound));
+        buildVarRefExp(upper_decl), buildVarRefExp(end_decl));
     SgStatement *if_true_body = update_upper_bound_stmt;
     SgIfStmt *if_statement = buildIfStmt(if_condition, if_true_body, NULL);
     appendStatement(if_statement, bb1);
@@ -5701,16 +5695,6 @@ void transOmpLoop(SgNode *node) {
   for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
     SageInterface::deleteAST(head,
                              SageInterface::DeleteAstMode::kRequireIsolated);
-  SageInterface::deleteAST(runtime_upper_bound,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(runtime_upper_bound)) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[runtime-loop-upper]: detached "
-            "template=%p remained live after lowering\n",
-            static_cast<void *>(runtime_upper_bound));
-    ROSE_ABORT();
-  }
-
   retireConsumedOmpDirective(target);
 
 } // end trans omp for
@@ -7696,25 +7680,6 @@ struct TargetLoopLoweringInfo {
   bool is_inclusive_bound = true;
 };
 
-static SgExpression *
-buildTargetLoopTripCountExpr(const TargetLoopLoweringInfo &info) {
-  ROSE_ASSERT(info.orig_index != nullptr);
-  SgType *loop_control_type = info.orig_index->get_type();
-  ROSE_ASSERT(loop_control_type != nullptr);
-  SgExpression *distance = nullptr;
-  if (info.is_incremental) {
-    distance = buildSubtractOp(deepCopy(info.orig_upper),
-                               deepCopy(info.orig_lower), loop_control_type);
-  } else {
-    distance = buildSubtractOp(deepCopy(info.orig_lower),
-                               deepCopy(info.orig_upper), loop_control_type);
-  }
-  if (info.is_inclusive_bound) {
-    distance = buildAddOp(distance, buildIntVal(1), loop_control_type);
-  }
-  return distance;
-}
-
 enum class CudaBuiltinDimensionVariable {
   block_dim,
   block_index,
@@ -8101,29 +8066,6 @@ analyzeTargetLoopForGpu(SgForStatement *for_loop) {
   return info;
 }
 
-static TargetLoopLoweringInfo
-analyzeTargetLoopForGpuReadOnly(SgForStatement *for_loop) {
-  if (for_loop == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[target-gpu-loop-analysis]: loop is "
-            "null\n");
-    ROSE_ABORT();
-  }
-
-  TargetLoopLoweringInfo info;
-  if (!SageInterface::isCanonicalForLoop(
-          for_loop, &info.orig_index, &info.orig_lower, &info.orig_upper,
-          &info.orig_stride, nullptr, &info.is_incremental,
-          &info.is_inclusive_bound)) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[target-gpu-loop-analysis]: loop=%p "
-            "is not one exact canonical C/C++ loop\n",
-            static_cast<void *>(for_loop));
-    ROSE_ABORT();
-  }
-  return info;
-}
-
 static bool expressionDependsOnVarsDeclaredInside(SgExpression *expr,
                                                   SgNode *region_root) {
   ROSE_ASSERT(expr != nullptr && region_root != nullptr);
@@ -8198,16 +8140,21 @@ lowerTargetLoopDirectGridStride(SgForStatement *for_loop, SgBasicBlock *bb1,
   SgVariableSymbol *dev_thread_id_symbol = getFirstVarSym(dev_thread_id_decl);
   ROSE_ASSERT(dev_thread_id_symbol != NULL);
 
+  // The increment of the source loop, which is negative if it counts down.
+  auto build_increment = [&]() {
+    return buildSignedStride(info.orig_stride, info.is_incremental,
+                             buildLongLongType());
+  };
   setLoopLowerBound(
       for_loop,
       buildAddOp(deepCopy(info.orig_lower),
                  buildMultiplyOp(buildVarRefExp(dev_thread_id_symbol),
-                                 deepCopy(info.orig_stride), loop_control_type),
+                                 build_increment(), loop_control_type),
                  loop_control_type));
   setLoopUpperBound(for_loop, deepCopy(info.orig_upper));
   setLoopStride(for_loop,
                 buildMultiplyOp(buildVarRefExp(dev_thread_num_symbol),
-                                deepCopy(info.orig_stride), loop_control_type));
+                                build_increment(), loop_control_type));
 
   appendStatement(for_loop, bb1);
 
@@ -8502,7 +8449,6 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
   (void)SageInterface::requireCheckedCanonicalLoopPlan(
       source_associated_loop, "target-spmd-canonical-loop-preflight",
       SageInterface::LoopInvariance::guaranteed);
-  (void)analyzeTargetLoopForGpuReadOnly(source_associated_loop);
   if (hasClause(target, V_SgOmpCollapseClause))
     (void)requireExactCollapsePreflight(target, source_associated_loop);
 
@@ -8565,25 +8511,30 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
   SgExpression *host_loop_iter_count_expr = NULL;
   int direct_launch_thread_cap = 0;
   {
-    TargetLoopLoweringInfo host_loop_info =
-        analyzeTargetLoopForGpuReadOnly(associated_for_loop);
-    if (canUseDirectTargetLoopFastPath(host_loop_info)) {
-      if (!expressionDependsOnVarsDeclaredInside(host_loop_info.orig_lower,
-                                                 body_block) &&
-          !expressionDependsOnVarsDeclaredInside(host_loop_info.orig_upper,
-                                                 body_block)) {
-        host_loop_iter_count_expr =
-            buildTargetLoopTripCountExpr(host_loop_info);
-      }
+    SageInterface::CanonicalLoopHeader host_loop;
+    if (!SageInterface::isCanonicalForLoop(associated_for_loop, host_loop)) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[target-gpu-loop-analysis]: loop=%p "
+              "is not one exact canonical C/C++ loop\n",
+              static_cast<void *>(associated_for_loop));
+      ROSE_ABORT();
+    }
+    const std::array<SgExpression *, 3> parts{host_loop.lower, host_loop.upper,
+                                              host_loop.stride};
+    if (std::none_of(parts.begin(), parts.end(), [&](SgExpression *part) {
+          return part != nullptr &&
+                 expressionDependsOnVarsDeclaredInside(part, body_block);
+        }))
+      host_loop_iter_count_expr = SageInterface::buildCanonicalLoopTripCount(
+          host_loop, buildLongLongType());
 
-      if (!has_explicit_num_threads) {
-        const int nested_loop_depth =
-            computeMaxNestedForDepth(associated_for_loop->get_loop_body());
-        if (nested_loop_depth >= 2) {
-          direct_launch_thread_cap = 128;
-        } else if (nested_loop_depth >= 1) {
-          direct_launch_thread_cap = 256;
-        }
+    if (!has_explicit_num_threads) {
+      const int nested_loop_depth =
+          computeMaxNestedForDepth(associated_for_loop->get_loop_body());
+      if (nested_loop_depth >= 2) {
+        direct_launch_thread_cap = 128;
+      } else if (nested_loop_depth >= 1) {
+        direct_launch_thread_cap = 256;
       }
     }
   }

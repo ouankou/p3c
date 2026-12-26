@@ -13147,6 +13147,16 @@ static SgExpression *skipLoopIdentityCasts(SgExpression *exp) {
     return exp;
 }
 
+static SgExpression *withoutImplicitCasts(SgExpression *expression) {
+  while (SgCastExp *cast = isSgCastExp(expression)) {
+    if (cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      break;
+    expression = cast->get_operand();
+  }
+  ROSE_ASSERT(expression != nullptr);
+  return expression;
+}
+
 static SgExpression *skipLoopValueTransparentCasts(SgExpression *exp) {
   SgCastExp *cast_exp = isSgCastExp(exp);
   if (cast_exp == nullptr)
@@ -16410,6 +16420,18 @@ void SageInterface::setLoopUpperBound(SgNode *loop, SgExpression *ub) {
   }
 }
 
+static SgExpression *buildLoopComparison(SgExpression *index,
+                                         SgExpression *bound, bool increasing,
+                                         bool inclusive, SgType *type) {
+  if (increasing)
+    return inclusive ? static_cast<SgExpression *>(
+                           buildLessOrEqualOp(index, bound, type))
+                     : buildLessThanOp(index, bound, type);
+  return inclusive ? static_cast<SgExpression *>(
+                         buildGreaterOrEqualOp(index, bound, type))
+                   : buildGreaterThanOp(index, bound, type);
+}
+
 void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,
                                                            bool increasing) {
   if (loop == nullptr || loop->get_test_expr() == nullptr) {
@@ -16454,10 +16476,7 @@ void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,
     ROSE_ABORT();
   }
   SgExpression *inclusive =
-      increasing ? static_cast<SgExpression *>(
-                       buildLessOrEqualOp(lhs, rhs, result_type))
-                 : static_cast<SgExpression *>(
-                       buildGreaterOrEqualOp(lhs, rhs, result_type));
+      buildLoopComparison(lhs, rhs, increasing, true, result_type);
   replaceExactLoopHeaderSemanticExpression(comparison, inclusive,
                                            "inclusive comparison");
 
@@ -16472,6 +16491,255 @@ void SageInterface::setCanonicalForLoopInclusiveComparison(SgForStatement *loop,
             static_cast<void *>(loop));
     ROSE_ABORT();
   }
+}
+
+bool SageInterface::isCanonicalForLoop(SgForStatement *loop,
+                                       CanonicalLoopHeader &header) {
+  header = {};
+  if (!isCanonicalForLoop(loop, &header.index, &header.lower, &header.upper,
+                          nullptr, nullptr, &header.increasing,
+                          &header.inclusive))
+    return false;
+  CanonicalLoopIncrement increment;
+  const bool has_increment = inspectCanonicalLoopIncrement(
+      exactLoopHeaderSemanticExpression(loop->get_increment(), "increment"),
+      isSgVariableSymbol(header.index->get_symbol_from_symbol_table()),
+      increment);
+  ROSE_ASSERT(has_increment);
+  header.stride = increment.magnitude;
+  return true;
+}
+
+namespace {
+
+SgType *loopIndexType(const SageInterface::CanonicalLoopHeader &header) {
+  return header.index->get_type()->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE);
+}
+
+// Null if a type depends on a template parameter.
+SgType *commonLoopType(SgType *left, SgType *right, const SgNode *context) {
+  CArithmeticIntegerType integer;
+  if (!classifyCArithmeticIntegerType(left, context, integer) ||
+      !classifyCArithmeticIntegerType(right, context, integer))
+    return nullptr;
+  return SageInterface::usualArithmeticConversionType(left, right, context);
+}
+
+// The type in which the loop compares its index and its bound.
+SgType *loopTestType(const SageInterface::CanonicalLoopHeader &header) {
+  return commonLoopType(loopIndexType(header),
+                        withoutImplicitCasts(header.upper)->get_type(),
+                        header.index);
+}
+
+bool sameExactInteger(const ExactIntegerValue &left,
+                      const ExactIntegerValue &right) {
+  return left.negative == right.negative && left.magnitude == right.magnitude;
+}
+
+__int128 exactIntegerNumber(const ExactIntegerValue &integer) {
+  const __int128 magnitude = static_cast<__int128>(integer.magnitude);
+  return integer.negative ? -magnitude : magnitude;
+}
+
+// `value` is the value of the converted expression, if it is a constant.
+bool conversionCanChangeValue(SgType *from_type,
+                              const std::optional<ExactIntegerValue> &value,
+                              SgType *to_type, const SgNode *context) {
+  CArithmeticIntegerType from, to;
+  if (!classifyCArithmeticIntegerType(from_type, context, from) ||
+      !classifyCArithmeticIntegerType(to_type, context, to))
+    return !SageInterface::isEquivalentType(from_type, to_type);
+  if (value) {
+    const std::optional<ExactIntegerValue> converted =
+        convertExactIntegerValue(*value, to_type, context);
+    return !converted || !sameExactInteger(*value, *converted);
+  }
+  if (from.is_unsigned)
+    return to.is_unsigned ? to.width < from.width : to.width <= from.width;
+  return to.is_unsigned || to.width < from.width;
+}
+
+// A bound of a loop, with the conversion that the loop makes.
+class ConvertedLoopBound {
+public:
+  // `target` is null if the type of the conversion is not known.
+  ConvertedLoopBound(SgExpression *bound, SgType *target, const SgNode *context)
+      : written_(withoutImplicitCasts(bound)), type_(written_->get_type()),
+        value_(exactIntegerExpression(written_)), context_(context) {
+    if (target != nullptr)
+      convertTo(target);
+  }
+
+  const std::optional<ExactIntegerValue> &value() const { return value_; }
+  SgType *type() const { return type_; }
+
+  bool canChangeIn(SgType *target) const {
+    return conversionCanChangeValue(type_, value_, target, context_);
+  }
+
+  void convertTo(SgType *target) {
+    if (!canChangeIn(target))
+      return;
+    casts_.push_back(target);
+    type_ = target;
+    if (value_)
+      value_ = convertExactIntegerValue(*value_, target, context_);
+  }
+
+  // Write the conversion out although it keeps the value.
+  void widenTo(SgType *target) {
+    if (SageInterface::isEquivalentType(type_, target) || canChangeIn(target))
+      return;
+    casts_.push_back(target);
+    type_ = target;
+  }
+
+  SgExpression *build() const {
+    SgExpression *copy = SageInterface::copyExpression(written_);
+    for (SgType *cast : casts_)
+      copy = SageBuilder::buildCastExp(copy, cast);
+    return copy;
+  }
+
+private:
+  SgExpression *written_;
+  SgType *type_;
+  std::optional<ExactIntegerValue> value_;
+  const SgNode *context_;
+  std::vector<SgType *> casts_;
+};
+
+ConvertedLoopBound
+convertedLowerBound(const SageInterface::CanonicalLoopHeader &header) {
+  return {header.lower, loopIndexType(header), header.index};
+}
+
+ConvertedLoopBound
+convertedUpperBound(const SageInterface::CanonicalLoopHeader &header) {
+  return {header.upper, loopTestType(header), header.index};
+}
+
+bool isLoopConstant(const std::optional<ExactIntegerValue> &constant,
+                    unsigned value) {
+  return constant && !constant->negative && constant->magnitude == value;
+}
+
+bool countsByOne(const SageInterface::CanonicalLoopHeader &header) {
+  return header.stride == nullptr ||
+         isLoopConstant(exactIntegerExpression(header.stride), 1);
+}
+
+// The number of iterations before the first test fails, if it is a constant.
+std::optional<__int128>
+constantLoopTripCount(const SageInterface::CanonicalLoopHeader &header) {
+  SgType *type = loopTestType(header);
+  std::optional<ExactIntegerValue> first = convertedLowerBound(header).value();
+  const std::optional<ExactIntegerValue> last =
+      convertedUpperBound(header).value();
+  std::optional<ExactIntegerValue> stride = ExactIntegerValue{false, 1};
+  if (header.stride != nullptr)
+    stride = exactIntegerExpression(header.stride);
+  if (type != nullptr && first)
+    first = convertExactIntegerValue(*first, type, header.index);
+  if (type == nullptr || !first || !last)
+    return std::nullopt;
+  const __int128 distance =
+      header.increasing
+          ? exactIntegerNumber(*last) - exactIntegerNumber(*first)
+          : exactIntegerNumber(*first) - exactIntegerNumber(*last);
+  if (distance < 0 || (distance == 0 && !header.inclusive))
+    return 0;
+  if (!stride || exactIntegerNumber(*stride) <= 0)
+    return std::nullopt;
+  return (header.inclusive ? distance : distance - 1) /
+             exactIntegerNumber(*stride) +
+         1;
+}
+
+} // namespace
+
+SgExpression *
+SageInterface::buildCanonicalLoopLowerBound(const CanonicalLoopHeader &header) {
+  return convertedLowerBound(header).build();
+}
+
+SgExpression *
+SageInterface::buildCanonicalLoopUpperBound(const CanonicalLoopHeader &header) {
+  return convertedUpperBound(header).build();
+}
+
+bool SageInterface::hasUnsignedCanonicalLoopTest(
+    const CanonicalLoopHeader &header) {
+  SgType *type = loopTestType(header);
+  if (type == nullptr)
+    return true;
+  bool is_unsigned = false;
+  unsigned width = 0;
+  requireTargetIntegerDomain(type, header.index, is_unsigned, width);
+  return is_unsigned;
+}
+
+SgExpression *
+SageInterface::buildCanonicalLoopEntryTest(const CanonicalLoopHeader &header) {
+  if (const std::optional<__int128> count = constantLoopTripCount(header);
+      count && *count > 0)
+    return nullptr;
+  ConvertedLoopBound lower = convertedLowerBound(header);
+  const ConvertedLoopBound upper = convertedUpperBound(header);
+  // The source loop compares the index, whose type can differ from the one of
+  // the lower bound.
+  if (SgType *type = loopTestType(header)) {
+    SgType *common = commonLoopType(lower.type(), upper.type(), header.index);
+    if (lower.canChangeIn(common) || upper.canChangeIn(common)) {
+      if (lower.canChangeIn(type))
+        lower.convertTo(type);
+      else
+        lower.widenTo(type);
+    }
+  }
+  return buildLoopComparison(lower.build(), upper.build(), header.increasing,
+                             header.inclusive,
+                             exactLogicalOperatorResultType());
+}
+
+SgExpression *
+SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
+                                           SgType *type) {
+  ROSE_ASSERT(type != nullptr);
+  if (const std::optional<__int128> count = constantLoopTripCount(header);
+      count && *count <= std::numeric_limits<int>::max())
+    return buildIntVal(static_cast<int>(*count));
+
+  ConvertedLoopBound first = convertedLowerBound(header);
+  ConvertedLoopBound last = convertedUpperBound(header);
+  if (!header.increasing)
+    std::swap(first, last);
+  SgExpression *count = nullptr;
+  if (isLoopConstant(first.value(), 0)) {
+    count = last.build();
+  } else {
+    // The difference of two values can be too large for their type.
+    if (!first.value() || first.value()->negative)
+      last.widenTo(type);
+    count = buildSubtractOp(last.build(), first.build(), type);
+  }
+  if (!countsByOne(header)) {
+    if (!header.inclusive)
+      count = buildSubtractOp(count, buildIntVal(1), type);
+    count = buildAddOp(
+        buildDivideOp(
+            count, copyExpression(withoutImplicitCasts(header.stride)), type),
+        buildIntVal(1), type);
+  } else if (header.inclusive) {
+    count = buildAddOp(count, buildIntVal(1), type);
+  }
+  SgExpression *entry_test = buildCanonicalLoopEntryTest(header);
+  return entry_test == nullptr
+             ? count
+             : buildConditionalExp(entry_test, count, buildIntVal(0), type);
 }
 
 //! Set the signed stride of a canonical loop, retiring the previous increment.
@@ -33472,15 +33740,10 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   // Global names remain unique if OpenMP later moves the declarations.
   SgGlobal *global_scope = getGlobalScope(loop);
   ROSE_ASSERT(global_scope != NULL);
-  std::vector<SgInitializedName *> ivar(collapsing_factor);
-  std::vector<SgExpression *> lb(collapsing_factor);
-  std::vector<SgExpression *> ub(collapsing_factor);
-  std::vector<SgExpression *> step(collapsing_factor);
+  std::vector<CanonicalLoopHeader> headers(collapsing_factor);
   std::vector<SgVariableSymbol *> ivar_symbols(collapsing_factor, nullptr);
   std::vector<SgExpression *> total_iters(collapsing_factor);
   std::vector<SgExpression *> interval(collapsing_factor);
-  std::unique_ptr<bool[]> isPlus(new bool[collapsing_factor]);
-  std::unique_ptr<bool[]> isInclusive(new bool[collapsing_factor]);
 
   // Collapse setup declarations belong before the complete statement that
   // owns the associated loop. Placing them immediately before the loop can
@@ -33519,7 +33782,6 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
     ROSE_ABORT();
   }
 
-  SgExpression *ub_exp = buildIntVal(1);
   for (size_t i = 0; i < collapsing_factor; i++) {
     SgForStatement *current_loop = loops[i];
 
@@ -33527,8 +33789,7 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
     promoteCollapsedLoopInductionDeclaration(current_loop, insert_target,
                                              scope);
 
-    if (!isCanonicalForLoop(current_loop, &ivar[i], &lb[i], &ub[i], &step[i],
-                            nullptr, &isPlus[i], &isInclusive[i])) {
+    if (!isCanonicalForLoop(current_loop, headers[i])) {
       fprintf(stderr,
               "REX_LOOP_INVARIANT[collapse-normalization]: loop=%p lost its "
               "canonical form after normalization\n",
@@ -33536,78 +33797,81 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
       ROSE_ABORT();
     }
 
-    ROSE_ASSERT(ivar[i] && lb[i] && ub[i] && step[i]);
-    ivar_symbols[i] =
-        isSgVariableSymbol(ivar[i]->get_symbol_from_symbol_table());
+    SgInitializedName *index = headers[i].index;
+    ivar_symbols[i] = isSgVariableSymbol(index->get_symbol_from_symbol_table());
     if (ivar_symbols[i] == nullptr ||
-        ivar_symbols[i]->get_declaration() != ivar[i] ||
+        ivar_symbols[i]->get_declaration() != index ||
         ivar_symbols[i]->get_parent() !=
-            ivar[i]->get_scope()->get_symbol_table() ||
-        !ivar[i]->get_scope()->get_symbol_table()->exists(ivar_symbols[i])) {
+            index->get_scope()->get_symbol_table() ||
+        !index->get_scope()->get_symbol_table()->exists(ivar_symbols[i])) {
       fprintf(stderr,
               "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
               "induction=%p/%s has no exact published symbol after "
               "normalization\n",
-              static_cast<void *>(current_loop), static_cast<void *>(ivar[i]),
-              ivar[i]->get_name().str());
+              static_cast<void *>(current_loop), static_cast<void *>(index),
+              index->get_name().str());
       ROSE_ABORT();
     }
 
-    // Preserve inclusive/exclusive comparisons.  The normalized stride is a
-    // positive magnitude for either direction.
-    SgExpression *range = nullptr;
-    if (isPlus[i] == true)
-      range = buildSubtractOp(copyExpression(ub[i]), copyExpression(lb[i]),
-                              ivar[i]->get_type());
-    else
-      range = buildSubtractOp(copyExpression(lb[i]), copyExpression(ub[i]),
-                              ivar[i]->get_type());
-    SgType *range_type = range->get_type();
-    SgExpression *quotient =
-        buildDivideOp(range, copyExpression(step[i]), range_type);
-    SgExpression *positive_total = nullptr;
-    if (isInclusive[i]) {
-      positive_total =
-          buildAddOp(quotient, buildIntVal(1), quotient->get_type());
-    } else {
-      SgExpression *has_remainder =
-          buildNotEqualOp(buildModOp(copyExpression(range),
-                                     copyExpression(step[i]), range_type),
-                          buildIntVal(0), exactLogicalOperatorResultType());
-      positive_total =
-          buildAddOp(quotient,
-                     buildConditionalExp(has_remainder, buildIntVal(1),
-                                         buildIntVal(0), buildIntType()),
-                     quotient->get_type());
+    // The iterations are counted once, before the nest.
+    for (SgExpression *part :
+         {headers[i].lower, headers[i].upper, headers[i].stride}) {
+      if (part == nullptr)
+        continue;
+      for (SgVarRefExp *reference :
+           querySubTree<SgVarRefExp>(part, V_SgVarRefExp)) {
+        for (size_t outer = 0; outer < i; ++outer) {
+          if (!sameLoopVariable(reference->get_symbol(), ivar_symbols[outer]))
+            continue;
+          fprintf(stderr,
+                  "REX_LOOP_INVARIANT[collapse-rectangular]: the bounds of the "
+                  "loop at depth=%zu depend on %s, the index of an outer loop. "
+                  "Such loops can't be collapsed yet\n",
+                  i + 1, headers[outer].index->get_name().str());
+          ROSE_ABORT();
+        }
+      }
     }
-    SgExpression *has_iterations =
-        isPlus[i] ? (isInclusive[i]
-                         ? static_cast<SgExpression *>(buildLessOrEqualOp(
-                               copyExpression(lb[i]), copyExpression(ub[i]),
-                               exactLogicalOperatorResultType()))
-                         : static_cast<SgExpression *>(buildLessThanOp(
-                               copyExpression(lb[i]), copyExpression(ub[i]),
-                               exactLogicalOperatorResultType())))
-                  : (isInclusive[i]
-                         ? static_cast<SgExpression *>(buildGreaterOrEqualOp(
-                               copyExpression(lb[i]), copyExpression(ub[i]),
-                               exactLogicalOperatorResultType()))
-                         : static_cast<SgExpression *>(buildGreaterThanOp(
-                               copyExpression(lb[i]), copyExpression(ub[i]),
-                               exactLogicalOperatorResultType())));
-    SgExpression *total_count = buildConditionalExp(
-        has_iterations, positive_total, buildIntVal(0), buildIntType());
+  }
 
-    string iter_var_name = "__" + ivar[i]->get_name().getString() +
+  // `int` is enough if the nest is known to be small, and if the values of its
+  // indices can be computed in it.
+  constexpr __int128 int_maximum = std::numeric_limits<int>::max();
+  std::optional<__int128> constant_count = 1;
+  for (const CanonicalLoopHeader &header : headers) {
+    const std::optional<__int128> count = constantLoopTripCount(header);
+    std::optional<ExactIntegerValue> stride;
+    if (header.stride != nullptr)
+      stride = exactIntegerExpression(header.stride);
+    if (constant_count && count && *constant_count <= int_maximum &&
+        *count <= int_maximum &&
+        *count * (stride ? exactIntegerNumber(*stride) : 1) <= int_maximum &&
+        !conversionCanChangeValue(loopIndexType(header), std::nullopt,
+                                  buildIntType(), header.index))
+      constant_count = *constant_count * *count;
+    else
+      constant_count = std::nullopt;
+  }
+  SgType *count_type = constant_count && *constant_count <= int_maximum
+                           ? static_cast<SgType *>(buildIntType())
+                           : buildLongLongType();
+
+  SgExpression *ub_exp = nullptr;
+  for (size_t i = 0; i < collapsing_factor; i++) {
+    string iter_var_name = "__" + headers[i].index->get_name().getString() +
                            "_total_iters" +
                            generateUniqueVariableName(global_scope, "");
     SgVariableDeclaration *total_iter = buildVariableDeclaration(
-        iter_var_name, buildIntType(),
-        buildAssignInitializer(total_count, buildIntType()), scope);
+        iter_var_name, count_type,
+        buildAssignInitializer(
+            buildCanonicalLoopTripCount(headers[i], count_type), count_type),
+        scope);
     insertStatementBefore(insert_target, total_iter);
     constantFolding(total_iter);
     total_iters[i] = buildVarRefExp(iter_var_name, scope);
-    ub_exp = buildMultiplyOp(ub_exp, total_iters[i], buildIntType());
+    ub_exp = ub_exp == nullptr
+                 ? total_iters[i]
+                 : buildMultiplyOp(ub_exp, total_iters[i], count_type);
   }
 
   SgExprListExp *new_var_list = buildExprListExp();
@@ -33615,8 +33879,8 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   string final_iter_counter_name =
       "__final_total_iters" + generateUniqueVariableName(global_scope, "");
   SgVariableDeclaration *final_total_iter = buildVariableDeclaration(
-      final_iter_counter_name, buildIntType(),
-      buildAssignInitializer(ub_exp, buildIntType()), scope);
+      final_iter_counter_name, count_type,
+      buildAssignInitializer(ub_exp, count_type), scope);
   insertStatementBefore(insert_target, final_total_iter);
   ub_exp = buildVarRefExp(final_iter_counter_name, scope);
   new_var_list->append_expression(isSgVarRefExp(copyExpression(ub_exp)));
@@ -33625,14 +33889,14 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
     interval[i] = buildIntVal(1);
     for (size_t j = collapsing_factor - 1; j > i; j--) {
       interval[i] = buildMultiplyOp(copyExpression(total_iters[j]), interval[i],
-                                    buildIntType());
+                                    count_type);
     }
-    string interval_name = "__" + ivar[i]->get_name().getString() +
+    string interval_name = "__" + headers[i].index->get_name().getString() +
                            "_interval" +
                            generateUniqueVariableName(global_scope, "");
     SgVariableDeclaration *temp_interval = buildVariableDeclaration(
-        interval_name, buildIntType(),
-        buildAssignInitializer(interval[i], buildIntType()), scope);
+        interval_name, count_type,
+        buildAssignInitializer(interval[i], count_type), scope);
     insertStatementBefore(insert_target, temp_interval);
     interval[i] = buildVarRefExp(interval_name, scope);
     new_var_list->append_expression(isSgVarRefExp(interval[i]));
@@ -33642,7 +33906,7 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
       "__collapsed_index" + generateUniqueVariableName(global_scope, "");
   ROSE_ASSERT(insert_target != NULL);
   SgVariableDeclaration *new_index_decl =
-      buildVariableDeclaration(ivar_name, buildIntType(), NULL, scope);
+      buildVariableDeclaration(ivar_name, count_type, NULL, scope);
   SgVariableSymbol *collapsed_index_symbol = getFirstVarSym(new_index_decl);
   insertStatementBefore(insert_target, new_index_decl);
   SgVarRefExp *clps_index_ref = buildVarRefExp(collapsed_index_symbol);
@@ -33654,40 +33918,37 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   SgExpression *remain_exp_temp = buildVarRefExp(collapsed_index_symbol);
   std::vector<SgStatement *> new_stmt_list;
 
+  // The value of an index in the iteration that `position` counts.
+  auto build_index_value = [&](const CanonicalLoopHeader &header,
+                               SgExpression *position) {
+    if (!countsByOne(header))
+      position =
+          buildMultiplyOp(position, copyExpression(header.stride), count_type);
+    if (!header.increasing)
+      position = buildMinusOp(position, count_type);
+    return buildAddOp(position, copyExpression(header.lower),
+                      header.index->get_type());
+  };
+
   SgExprStatement *assign_stmt = NULL;
 
   for (size_t i = 0; i < collapsing_factor - 1; i++) {
-    SgExpression *new_exp = nullptr;
-    if (isPlus[i] == true)
-      new_exp = buildAddOp(
-          buildMultiplyOp(buildDivideOp(copyExpression(remain_exp_temp),
-                                        copyExpression(interval[i]),
-                                        buildIntType()),
-                          copyExpression(step[i]), buildIntType()),
-          copyExpression(lb[i]), ivar[i]->get_type());
-    else
-      new_exp = buildAddOp(
-          buildMinusOp(
-              buildMultiplyOp(buildDivideOp(copyExpression(remain_exp_temp),
-                                            copyExpression(interval[i]),
-                                            buildIntType()),
-                              copyExpression(step[i]), buildIntType()),
-              buildIntType()),
-          copyExpression(lb[i]), ivar[i]->get_type());
-
+    SgExpression *new_exp = build_index_value(
+        headers[i], buildDivideOp(copyExpression(remain_exp_temp),
+                                  copyExpression(interval[i]), count_type));
     assign_stmt =
         buildAssignStatement(buildVarRefExp(ivar_symbols[i]), new_exp);
     new_stmt_list.push_back(assign_stmt);
-    remain_exp_temp = buildModOp((remain_exp_temp), copyExpression(interval[i]),
-                                 buildIntType());
+    remain_exp_temp =
+        buildModOp((remain_exp_temp), copyExpression(interval[i]), count_type);
 
     if (i != collapsing_factor - 2) {
       string remain_var_name = "_remainder";
       remain_var_name =
-          "__" + ivar[i]->get_name().getString() + remain_var_name;
+          "__" + headers[i].index->get_name().getString() + remain_var_name;
       SgVariableDeclaration *loop_index_decl = buildVariableDeclaration(
-          remain_var_name, buildIntType(),
-          buildAssignInitializer(remain_exp_temp, buildIntType()), body);
+          remain_var_name, count_type,
+          buildAssignInitializer(remain_exp_temp, count_type), body);
       SgVariableSymbol *remainder_symbol = getFirstVarSym(loop_index_decl);
       if (remainder_symbol == nullptr ||
           remainder_symbol->get_declaration() !=
@@ -33707,24 +33968,9 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   }
 
   // Winnie, the inner most loop, iter
-  if (isPlus[collapsing_factor - 1] == true)
-    assign_stmt = buildAssignStatement(
-        buildVarRefExp(ivar_symbols[collapsing_factor - 1]),
-        buildAddOp(buildMultiplyOp(remain_exp_temp,
-                                   copyExpression(step[collapsing_factor - 1]),
-                                   buildIntType()),
-                   copyExpression(lb[collapsing_factor - 1]),
-                   ivar[collapsing_factor - 1]->get_type()));
-  else
-    assign_stmt = buildAssignStatement(
-        buildVarRefExp(ivar_symbols[collapsing_factor - 1]),
-        buildAddOp(buildMinusOp(buildMultiplyOp(
-                                    remain_exp_temp,
-                                    copyExpression(step[collapsing_factor - 1]),
-                                    buildIntType()),
-                                buildIntType()),
-                   copyExpression(lb[collapsing_factor - 1]),
-                   ivar[collapsing_factor - 1]->get_type()));
+  assign_stmt =
+      buildAssignStatement(buildVarRefExp(ivar_symbols.back()),
+                           build_index_value(headers.back(), remain_exp_temp));
   new_stmt_list.push_back(assign_stmt);
 
   /*
@@ -33732,11 +33978,11 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
    * step[i]
    */
   SgExpression *incr_exp = buildPlusAssignOp(
-      buildVarRefExp(collapsed_index_symbol), buildIntVal(1), buildIntType());
+      buildVarRefExp(collapsed_index_symbol), buildIntVal(1), count_type);
 
   // Winnie, build the new conditional expression/ub
   SgExprStatement *cond_stmt = NULL;
-  ub_exp = buildSubtractOp(ub_exp, buildIntVal(1), buildIntType());
+  ub_exp = buildSubtractOp(ub_exp, buildIntVal(1), count_type);
   cond_stmt = buildExprStatement(
       buildLessOrEqualOp(buildVarRefExp(collapsed_index_symbol), ub_exp,
                          exactLogicalOperatorResultType()));
