@@ -423,7 +423,8 @@ SimdRegionPlan preflightSimdRegion(SgOmpSimdStatement *target,
     failSimdContract("omp-simd-region", target,
                      "is not one scoped exact canonical SIMD loop");
   const SageInterface::CheckedCanonicalLoopPlan canonical_loop =
-      SageInterface::requireCheckedCanonicalLoopPlan(loop, "omp-simd-loop");
+      SageInterface::requireCheckedCanonicalLoopPlan(
+          loop, "omp-simd-loop", SageInterface::LoopInvariance::guaranteed);
   // The lanes of a vector are consecutive elements.
   if ((simd_arch == Intel_AVX512 || simd_arch == Arm_SVE2) &&
       (!canonical_loop.isIncreasing() ||
@@ -1137,7 +1138,8 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
   SageInterface::forLoopNormalization(loop);
   const SageInterface::CheckedCanonicalLoopPlan normalized_loop =
       SageInterface::requireCheckedCanonicalLoopPlan(
-          loop, "omp-simd-normalized-loop");
+          loop, "omp-simd-normalized-loop",
+          SageInterface::LoopInvariance::guaranteed);
   if (&normalized_loop.inductionSymbol() ==
           &copied_plan.loop.inductionSymbol() ||
       normalized_loop.induction().get_parent() == nullptr)

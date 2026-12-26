@@ -8471,8 +8471,9 @@ size_t requireExactCollapsePreflight(SgOmpClauseBodyStatement *target,
     ROSE_ABORT();
   }
   std::vector<size_t> identity_tiles(factor, 1);
-  (void)SageInterface::requireCheckedLoopTilingPlan(outer_loop, identity_tiles,
-                                                    "omp-collapse-preflight");
+  (void)SageInterface::requireCheckedLoopTilingPlan(
+      outer_loop, identity_tiles, "omp-collapse-preflight",
+      SageInterface::LoopInvariance::guaranteed);
   return factor;
 }
 } // namespace
@@ -8499,7 +8500,8 @@ void transOmpTargetSpmdWorksharing(SgNode *node, SgExpression *omp_num_teams,
       target, source_body, AssociatedLoopPathContract::Target,
       "target-spmd-associated-loop-preflight");
   (void)SageInterface::requireCheckedCanonicalLoopPlan(
-      source_associated_loop, "target-spmd-canonical-loop-preflight");
+      source_associated_loop, "target-spmd-canonical-loop-preflight",
+      SageInterface::LoopInvariance::guaranteed);
   (void)analyzeTargetLoopForGpuReadOnly(source_associated_loop);
   if (hasClause(target, V_SgOmpCollapseClause))
     (void)requireExactCollapsePreflight(target, source_associated_loop);
@@ -10803,7 +10805,8 @@ void transOmpUnroll(SgNode *node) {
       target, body, AssociatedLoopPathContract::LoopTransformation,
       "unroll-loop");
   const SageInterface::CheckedCanonicalLoopPlan canonical_loop =
-      SageInterface::requireCheckedCanonicalLoopPlan(for_loop, "omp-unroll");
+      SageInterface::requireCheckedCanonicalLoopPlan(
+          for_loop, "omp-unroll", SageInterface::LoopInvariance::guaranteed);
 
   SgOmpClauseList *clause_list = getOmpClauseList(target);
   if (clause_list == nullptr || clause_list->get_parent() != target) {
@@ -10852,8 +10855,9 @@ void transOmpUnroll(SgNode *node) {
   }
 
   const SageInterface::CheckedLoopUnrollPlan unroll_plan =
-      SageInterface::requireCheckedLoopUnrollPlan(for_loop, factor,
-                                                  "omp-unroll");
+      SageInterface::requireCheckedLoopUnrollPlan(
+          for_loop, factor, "omp-unroll",
+          SageInterface::LoopInvariance::guaranteed);
   SageInterface::commitLoopUnrolling(unroll_plan);
   replaceOmpDirectiveWithBody(target, "unroll-owner");
 }
@@ -10947,8 +10951,9 @@ void transOmpTile(SgNode *node) {
   }
 
   const SageInterface::CheckedLoopTilingPlan tiling_plan =
-      SageInterface::requireCheckedLoopTilingPlan(for_loop, tile_sizes,
-                                                  "omp-tile");
+      SageInterface::requireCheckedLoopTilingPlan(
+          for_loop, tile_sizes, "omp-tile",
+          SageInterface::LoopInvariance::guaranteed);
   SageInterface::commitLoopTiling(tiling_plan);
   replaceOmpDirectiveWithBody(target, "tile-owner");
 }
@@ -12279,7 +12284,8 @@ static void separateLastprivateIndices(SgOmpForStatement *directive) {
   if (hasClause(directive, V_SgOmpCollapseClause)) {
     const std::vector<size_t> tiles(requireExactCollapseFactor(directive), 1);
     const auto plan = SageInterface::requireCheckedLoopTilingPlan(
-        loops.front(), tiles, "omp-lastprivate-index");
+        loops.front(), tiles, "omp-lastprivate-index",
+        SageInterface::LoopInvariance::guaranteed);
     loops.clear();
     for (const auto &nested : plan.loops())
       loops.push_back(&nested.loop());
@@ -12460,7 +12466,8 @@ void transOmpCollapse(SgStatement *node) {
       "collapse-associated-loop-postcommit");
   if (SgForStatement *collapsed_for = isSgForStatement(collapsed_loop)) {
     (void)SageInterface::requireCheckedCanonicalLoopPlan(
-        collapsed_for, "omp-collapse-postcommit");
+        collapsed_for, "omp-collapse-postcommit",
+        SageInterface::LoopInvariance::guaranteed);
   } else {
     ROSE_ABORT();
   }

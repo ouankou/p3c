@@ -1253,10 +1253,20 @@ isCanonicalForLoop(SgNode *loop, SgInitializedName **ivar = NULL,
 
 class CheckedCanonicalLoopPlan;
 
+//! How the bounds and the stride of a loop are known not to change in the loop.
+enum class LoopInvariance {
+  //! The loop has to show it: its bounds have no side effects, nothing in the
+  //! body can change them, and its stride is a constant.
+  proven,
+  //! A directive on the loop guarantees it.
+  guaranteed
+};
+
 //! Exact positive stride captured by a checked canonical-loop plan.
 //!
 //! The implicit ++/-- forms are a distinct value, never a null expression.
-//! An explicit stride retains the exact validated expression edge and value.
+//! An explicit stride retains the exact validated expression edge, and its
+//! value if it is a constant.
 class CheckedCanonicalLoopStride {
 public:
   enum class Kind { implicit_unit, explicit_positive };
@@ -1273,7 +1283,9 @@ public:
                ? Kind::implicit_unit
                : Kind::explicit_positive;
   }
-  unsigned long long positiveValue() const noexcept { return positive_value_; }
+  std::optional<unsigned long long> positiveValue() const noexcept {
+    return positive_value_;
+  }
   std::optional<std::reference_wrapper<SgExpression>>
   explicitExpression() const noexcept {
     if (const auto *expression =
@@ -1288,11 +1300,12 @@ private:
       std::variant<ImplicitUnitTag, std::reference_wrapper<SgExpression>>;
 
   explicit CheckedCanonicalLoopStride(ImplicitUnitTag) noexcept;
-  CheckedCanonicalLoopStride(SgExpression &expression,
-                             unsigned long long positive_value) noexcept;
+  CheckedCanonicalLoopStride(
+      SgExpression &expression,
+      std::optional<unsigned long long> positive_value) noexcept;
 
   Storage storage_;
-  unsigned long long positive_value_;
+  std::optional<unsigned long long> positive_value_;
 
   friend class CheckedCanonicalLoopPlan;
 };
@@ -1300,10 +1313,11 @@ private:
 //! Immutable, fully checked description of one transformable C/C++ loop.
 //!
 //! Construction validates exact reciprocal ownership for every header/body
-//! edge, an acyclic structural owner chain, a side-effect-free and loop-
-//! invariant bound/stride surface, a positive nonzero constant stride
-//! magnitude, and the absence of induction-variable mutation or escape from
-//! the body.  Every reference is a borrowed snapshot; transformation commits
+//! edge and an acyclic structural owner chain.  Unless a directive guarantees
+//! it, construction also requires a side-effect-free and loop-invariant
+//! bound/stride surface, a positive nonzero constant stride magnitude, and the
+//! absence of induction-variable mutation or escape from the body.  Every
+//! reference is a borrowed snapshot; transformation commits
 //! revalidate the snapshot before changing the AST.  Only the checked factory
 //! can construct a plan.
 class CheckedCanonicalLoopPlan {
@@ -1342,6 +1356,7 @@ public:
   bool initializerIsDeclaration() const noexcept {
     return initializer_is_declaration_;
   }
+  LoopInvariance invariance() const noexcept { return invariance_; }
 
 private:
   CheckedCanonicalLoopPlan(
@@ -1353,9 +1368,10 @@ private:
       SgType &induction_type, SgExpression &lower_bound,
       SgExpression &upper_bound,
       std::optional<std::reference_wrapper<SgExpression>> explicit_stride,
-      unsigned long long positive_stride_value, unsigned induction_width,
-      bool induction_is_unsigned, bool increasing, bool inclusive,
-      bool initializer_is_declaration) noexcept;
+      std::optional<unsigned long long> positive_stride_value,
+      unsigned induction_width, bool induction_is_unsigned, bool increasing,
+      bool inclusive, bool initializer_is_declaration,
+      LoopInvariance invariance) noexcept;
 
   std::reference_wrapper<SgForStatement> loop_;
   std::reference_wrapper<SgNode> structural_owner_;
@@ -1376,14 +1392,17 @@ private:
   bool increasing_;
   bool inclusive_;
   bool initializer_is_declaration_;
+  LoopInvariance invariance_;
 
   friend CheckedCanonicalLoopPlan
-  requireCheckedCanonicalLoopPlan(SgForStatement *loop, const char *operation);
+  requireCheckedCanonicalLoopPlan(SgForStatement *loop, const char *operation,
+                                  LoopInvariance invariance);
 };
 
 //! Build a checked loop plan without modifying or allocating into the AST.
-ROSE_DLL_API CheckedCanonicalLoopPlan
-requireCheckedCanonicalLoopPlan(SgForStatement *loop, const char *operation);
+ROSE_DLL_API CheckedCanonicalLoopPlan requireCheckedCanonicalLoopPlan(
+    SgForStatement *loop, const char *operation,
+    LoopInvariance invariance = LoopInvariance::proven);
 
 //! Return an exact constant trip count when both bounds are exact integer
 //! constants in the induction type's domain and the terminal increment cannot
@@ -1414,13 +1433,15 @@ private:
 
   friend CheckedLoopUnrollPlan
   requireCheckedLoopUnrollPlan(SgForStatement *loop, size_t factor,
-                               const char *operation);
+                               const char *operation,
+                               LoopInvariance invariance);
 };
 
 //! Read-only unroll planning and one atomic commit.
-ROSE_DLL_API CheckedLoopUnrollPlan
-requireCheckedLoopUnrollPlan(SgForStatement *loop, size_t factor,
-                             const char *operation = "loop-unrolling");
+ROSE_DLL_API CheckedLoopUnrollPlan requireCheckedLoopUnrollPlan(
+    SgForStatement *loop, size_t factor,
+    const char *operation = "loop-unrolling",
+    LoopInvariance invariance = LoopInvariance::proven);
 ROSE_DLL_API void commitLoopUnrolling(const CheckedLoopUnrollPlan &plan);
 
 class CheckedLoopTilingPlan {
@@ -1448,17 +1469,17 @@ private:
   std::vector<CheckedCanonicalLoopPlan> loops_;
   std::vector<size_t> tile_sizes_;
 
-  friend CheckedLoopTilingPlan
-  requireCheckedLoopTilingPlan(SgForStatement *outer,
-                               const std::vector<size_t> &tile_sizes,
-                               const char *operation);
+  friend CheckedLoopTilingPlan requireCheckedLoopTilingPlan(
+      SgForStatement *outer, const std::vector<size_t> &tile_sizes,
+      const char *operation, LoopInvariance invariance);
 };
 
 //! Validate a complete perfect nest and all tile sizes without mutation, then
 //! commit the planned strip-mining transformations in place.
 ROSE_DLL_API CheckedLoopTilingPlan requireCheckedLoopTilingPlan(
     SgForStatement *outer, const std::vector<size_t> &tile_sizes,
-    const char *operation = "loop-tiling");
+    const char *operation = "loop-tiling",
+    LoopInvariance invariance = LoopInvariance::proven);
 ROSE_DLL_API void commitLoopTiling(const CheckedLoopTilingPlan &plan);
 
 //! Set the lower bound of a loop header for (i=lb; ...)
