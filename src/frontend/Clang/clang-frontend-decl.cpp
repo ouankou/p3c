@@ -83355,19 +83355,33 @@ bool ClangToSageTranslator::VisitIndirectFieldDecl(
     }
   }
 
+  // Clang says that the members of a local union belong to the function. They
+  // are names of the block that declares the union.
+  SgScopeStatement *owner_scope =
+      resolveScopeFromDeclContext(indirect_field_decl->getDeclContext());
+  if (indirect_field_decl->getDeclContext()->isFunctionOrMethod()) {
+    const auto *variable =
+        llvm::cast<clang::VarDecl>(indirect_field_decl->chain().front());
+    auto translation =
+        p_decl_translation_map.find(variable->getType()->getAsRecordDecl());
+    SgClassDeclaration *local_union =
+        translation != p_decl_translation_map.end()
+            ? isSgClassDeclaration(translation->second)
+            : nullptr;
+    owner_scope = local_union != nullptr ? local_union->get_scope() : nullptr;
+  }
+
   if (auto existing = p_decl_translation_map.find(indirect_field_decl);
       existing != p_decl_translation_map.end()) {
     SgVariableDeclaration *injected_decl =
         isSgVariableDeclaration(existing->second);
-    SgScopeStatement *expected_scope =
-        resolveScopeFromDeclContext(indirect_field_decl->getDeclContext());
     SgScopeStatement *owner =
         injected_decl != nullptr
             ? validate_exact_auxiliary_owner(
                   injected_decl, "VisitIndirectFieldDecl:cached-owner")
             : nullptr;
-    if (injected_decl == nullptr || expected_scope == nullptr ||
-        owner != expected_scope || injected_decl->get_variables().size() != 1 ||
+    if (injected_decl == nullptr || owner_scope == nullptr ||
+        owner != owner_scope || injected_decl->get_variables().size() != 1 ||
         injected_decl->get_variables().front() == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[indirect-field-declaration]: cached "
@@ -83402,8 +83416,6 @@ bool ClangToSageTranslator::VisitIndirectFieldDecl(
     return VisitValueDecl(indirect_field_decl, node);
   }
 
-  SgScopeStatement *owner_scope =
-      resolveScopeFromDeclContext(indirect_field_decl->getDeclContext());
   ROSE_ASSERT(active_owner == nullptr || owner_scope == active_owner);
   if (owner_scope == nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[indirect-field-declaration]: '"

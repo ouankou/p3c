@@ -97,6 +97,7 @@ set(CXX_TESTCODES
   rex_frontend_template_argument_template_id.cpp
   rex_frontend_unelaborated_friend_template_id.cpp
   rex_frontend_deduced_return_local_class.cpp
+  rex_frontend_unnamed_tags_in_functions.cpp
   rex_frontend_anonymous_union_default_member_initializer.cpp
   rex_frontend_initializer_list_bound_array_temporary.cpp
   rex_frontend_structured_binding_holding_categories.cpp
@@ -6881,6 +6882,23 @@ set_tests_properties(
   Cxx_tests_rex_frontend_function_production_contract_structure
   PROPERTIES LABELS "Cxx_tests;CFE;rex;frontend;contracts;negative"
 )
+
+add_test(
+  NAME Cxx_tests_rex_frontend_unnamed_tags_in_functions_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_unnamed_tags_in_functions; rm -rf \$name; \
+     mkdir \$name; cd \$name; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name.cpp .; \
+     for mode in '' -rose:unparseHeaderFiles -rose:unparse_tokens; do \
+       $<TARGET_FILE:testTranslator> -std=c++14 -w -rose:verbose 0 \$mode \$name.cpp -o program; \
+       ./program; \
+       rm program; \
+     done; \
+     cmp \$name.cpp rose_\$name.cpp"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_unnamed_tags_in_functions_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
 
 set(_rex_initializer_destination_output
   "${CMAKE_CURRENT_BINARY_DIR}/rex_frontend_initializer_destination_type.output.cpp")
