@@ -8426,6 +8426,18 @@ recordHasLexicalSourceSurface(clang::RecordDecl *record_decl,
          applicationHeaderHasIndependentPhysicalOutputOwner(record_decl, ci);
 }
 
+// The C++ function whose body declares this class or enum.
+static clang::FunctionDecl *functionOfLocalTag(clang::Decl *decl) {
+  if (auto *record = llvm::dyn_cast_or_null<clang::CXXRecordDecl>(decl))
+    return record->isLocalClass();
+  auto *enumeration = llvm::dyn_cast_or_null<clang::EnumDecl>(decl);
+  return enumeration != nullptr &&
+                 enumeration->getASTContext().getLangOpts().CPlusPlus
+             ? llvm::dyn_cast<clang::FunctionDecl>(
+                   enumeration->getDeclContext())
+             : nullptr;
+}
+
 static bool enumHasSemanticOnlyOutputOwnership(
     clang::EnumDecl *enum_decl, clang::CompilerInstance *ci,
     SgSourceFile *sage_source_file,
@@ -20385,12 +20397,20 @@ void ClangToSageTranslator::populateClassDefinition(
     }
     clang::SourceManager &semantic_owner_source_manager =
         p_compiler_instance->getSourceManager();
+    // A local class stands in its function's body even if neither is written.
+    const bool owner_is_unwritten_local_class =
+        functionOfLocalTag(record_decl) != nullptr &&
+        !recordHasLexicalSourceSurface(record_decl, p_compiler_instance,
+                                       p_sage_source_file,
+                                       p_sage_preprocessor_recorder);
     const bool nonemitted_semantic_class_member =
         !wrapper_mismatch && missing_visible_source &&
-        declaration_has_exact_auxiliary_ownership(semantic_owner_class) &&
-        !declaration_has_exact_source_surface_ownership(semantic_owner_class) &&
-        shouldSuppressDeclNotWrittenInMainFile(semantic_owner_record,
-                                               semantic_owner_source_manager) &&
+        (owner_is_unwritten_local_class ||
+         (declaration_has_exact_auxiliary_ownership(semantic_owner_class) &&
+          !declaration_has_exact_source_surface_ownership(
+              semantic_owner_class) &&
+          shouldSuppressDeclNotWrittenInMainFile(
+              semantic_owner_record, semantic_owner_source_manager))) &&
         function_decl->getLexicalDeclContext() == record_decl;
     if (nonemitted_semantic_class_member) {
       std::set<SgFunctionDeclaration *> semantic_chain{mapped_decl};
@@ -23368,18 +23388,6 @@ ClangToSageTranslator::TraverseMemberIdentityOwner(clang::RecordDecl *owner) {
   return TraverseOnDemand(owner);
 }
 
-// The C++ function whose body declares this class or enum.
-static clang::FunctionDecl *functionOfLocalTag(clang::Decl *decl) {
-  if (auto *record = llvm::dyn_cast_or_null<clang::CXXRecordDecl>(decl))
-    return record->isLocalClass();
-  auto *enumeration = llvm::dyn_cast_or_null<clang::EnumDecl>(decl);
-  return enumeration != nullptr &&
-                 enumeration->getASTContext().getLangOpts().CPlusPlus
-             ? llvm::dyn_cast<clang::FunctionDecl>(
-                   enumeration->getDeclContext())
-             : nullptr;
-}
-
 SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
 
   if (decl == nullptr) {
@@ -23413,6 +23421,19 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
                       definition &&
                   definition->get_parent() == translated_owner);
       return definition;
+    }
+
+    // A deduced return type names a class that the function's body declares.
+    // The function comes first: its body declares the class.
+    clang::FunctionDecl *function = functionOfLocalTag(tag);
+    if (function != nullptr &&
+        p_decl_translation_map.find(function) == p_decl_translation_map.end() &&
+        p_decl_translation_in_progress.count(function) == 0 &&
+        activeFunctionBodyOwnerForDeclaration(tag) == nullptr) {
+      requireSelectedFunctionDeclaration(function);
+      auto translated_tag = p_decl_translation_map.find(tag);
+      if (translated_tag != p_decl_translation_map.end())
+        return translated_tag->second;
     }
   }
 
@@ -24050,11 +24071,21 @@ static bool sameFunctionDeclarationFamily(const clang::FunctionDecl *lhs,
   return lhs == rhs || lhs->getCanonicalDecl() == rhs->getCanonicalDecl();
 }
 
+bool ClangToSageTranslator::isPendingBlock(
+    const clang::FunctionDecl *function, const SgScopeStatement *scope) const {
+  auto pending = p_pending_function_body_scopes.find(function);
+  return (pending != p_pending_function_body_scopes.end() &&
+          scope == pending->second) ||
+         std::any_of(p_pending_inner_blocks.begin(),
+                     p_pending_inner_blocks.end(),
+                     [&](const auto &inner) { return inner.second == scope; });
+}
+
 bool ClangToSageTranslator::awaitsPendingBodyDeclStmt(
     clang::Decl *decl, SgDeclarationStatement *tag) const {
-  auto pending = p_pending_function_body_scopes.find(functionOfLocalTag(decl));
-  return pending != p_pending_function_body_scopes.end() &&
-         tag->get_parent() == nullptr && tag->get_scope() == pending->second;
+  clang::FunctionDecl *function = functionOfLocalTag(decl);
+  return function != nullptr && tag->get_parent() == nullptr &&
+         isPendingBlock(function, tag->get_scope());
 }
 
 SgScopeStatement *ClangToSageTranslator::activeFunctionBodyOwnerForDeclaration(
@@ -41093,6 +41124,91 @@ void ClangToSageTranslator::publishPendingLocalTag(
   }
 }
 
+// The closest block around the node in the function that contains it.
+const clang::CompoundStmt *ClangToSageTranslator::nearestCompoundStmt(
+    const clang::DynTypedNode &node) const {
+  if (p_compiler_instance == nullptr)
+    return nullptr;
+  std::vector<clang::DynTypedNode> frontier = {node};
+  std::set<clang::DynTypedNode> visited(frontier.begin(), frontier.end());
+  while (!frontier.empty()) {
+    std::vector<clang::DynTypedNode> next;
+    std::set<const clang::CompoundStmt *> blocks;
+    for (const clang::DynTypedNode &child : frontier) {
+      for (const clang::DynTypedNode &parent :
+           p_compiler_instance->getASTContext().getParents(child)) {
+        if (!visited.insert(parent).second)
+          continue;
+        if (const auto *block = parent.get<clang::CompoundStmt>())
+          blocks.insert(block);
+        else if (parent.get<clang::FunctionDecl>() == nullptr)
+          next.push_back(parent);
+      }
+    }
+    if (blocks.size() > 1) {
+      fprintf(stderr, "REX_FRONTEND_INVARIANT[nearest-block]: a node has more "
+                      "than one closest block\n");
+      ROSE_ABORT();
+    }
+    if (!blocks.empty())
+      return *blocks.begin();
+    frontier = std::move(next);
+  }
+  return nullptr;
+}
+
+void ClangToSageTranslator::applyPendingBlockSource(
+    clang::FunctionDecl *function, const clang::Stmt *source,
+    SgBasicBlock *block) {
+  if (function_body_is_instantiated(function)) {
+    setSynthesizedFileInfo(block);
+    mark_compiler_generated_frontend_specific(block);
+    validate_semantic_provenance(block, false, "pending block");
+    ROSE_ASSERT(p_synthesized_source_nodes.count(block) == 1 &&
+                p_lexical_source_nodes.count(block) == 0);
+  } else {
+    applySourceRange(block, source->getSourceRange());
+    require_exact_source_provenance(block, "pending block");
+    ROSE_ASSERT(p_synthesized_source_nodes.count(block) == 0 &&
+                p_lexical_source_nodes.count(block) == 1);
+  }
+}
+
+// A block of the function that a declaration needs as its scope before the
+// translation of the function's body.
+SgBasicBlock *
+ClangToSageTranslator::pendingBlock(clang::FunctionDecl *function,
+                                    const clang::CompoundStmt *compound_stmt) {
+  if (compound_stmt == nullptr || compound_stmt == function->getBody())
+    return pendingFunctionBody(function);
+  auto pending = p_pending_inner_blocks.find(compound_stmt);
+  if (pending != p_pending_inner_blocks.end())
+    return pending->second;
+  // The statement that owns the block doesn't exist yet: until then the block
+  // around it does.
+  SgBasicBlock *outer = pendingBlock(
+      function,
+      nearestCompoundStmt(clang::DynTypedNode::create(*compound_stmt)));
+  SgBasicBlock *block = SageBuilder::buildBasicBlock_nfi();
+  block->set_parent(outer);
+  applyPendingBlockSource(function, compound_stmt, block);
+  p_pending_inner_blocks.emplace(compound_stmt, block);
+  return block;
+}
+
+// The pending block of the compound statement that is translated now, if any.
+SgBasicBlock *ClangToSageTranslator::takePendingInnerBlock(
+    const clang::CompoundStmt *compound_stmt) {
+  auto pending = p_pending_inner_blocks.find(compound_stmt);
+  if (pending == p_pending_inner_blocks.end())
+    return nullptr;
+  SgBasicBlock *block = pending->second;
+  ROSE_ASSERT(block->get_statements().empty());
+  block->set_parent(nullptr);
+  p_pending_inner_blocks.erase(pending);
+  return block;
+}
+
 // The body of a function that a declaration needs as its scope before the
 // translation of that body, which then takes it over.
 SgBasicBlock *
@@ -41115,31 +41231,7 @@ ClangToSageTranslator::pendingFunctionBody(clang::FunctionDecl *function) {
       ROSE_ABORT();
     }
     pending_body->begin_function_body_construction(function_outer_scope);
-    const bool semantic_pending_body = function_body_is_instantiated(function);
-    if (semantic_pending_body) {
-      setSynthesizedFileInfo(pending_body);
-      mark_compiler_generated_frontend_specific(pending_body);
-      validate_semantic_provenance(
-          pending_body, false, "pendingFunctionBody-semantic-function-body");
-    } else {
-      applySourceRange(pending_body, function->getBody()->getSourceRange());
-      require_exact_source_provenance(pending_body,
-                                      "pendingFunctionBody-function-body");
-    }
-    if ((semantic_pending_body &&
-         (p_synthesized_source_nodes.count(pending_body) != 1 ||
-          p_lexical_source_nodes.count(pending_body) != 0)) ||
-        (!semantic_pending_body &&
-         (p_synthesized_source_nodes.count(pending_body) != 0 ||
-          p_lexical_source_nodes.count(pending_body) != 1))) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[pending-function-body]: "
-              "function=%p/%s pending body did not publish exactly one "
-              "source or semantic provenance role\n",
-              static_cast<void *>(function),
-              function->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
+    applyPendingBlockSource(function, function->getBody(), pending_body);
     pending_body_scope =
         p_pending_function_body_scopes.emplace(function, pending_body).first;
   }
@@ -41228,7 +41320,8 @@ ClangToSageTranslator::localTagBodyScope(clang::TagDecl *tag_decl,
       ROSE_ABORT();
     }
 
-    body_scope = pendingFunctionBody(function);
+    body_scope = pendingBlock(
+        function, nearestCompoundStmt(clang::DynTypedNode::create(*tag_decl)));
   } else if (published_function_scope != sage_function_definition) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[function-local-tag-owner]: "
@@ -42489,44 +42582,10 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     }
     const clang::Decl *semantic_context_decl =
         llvm::dyn_cast_or_null<clang::Decl>(semantic_context);
-    const clang::CompoundStmt *source_compound_owner = nullptr;
-    if (p_compiler_instance != nullptr &&
-        defaultArgumentParameterForLambda(cxx_record_decl) == nullptr) {
-      std::vector<clang::DynTypedNode> frontier = {
-          clang::DynTypedNode::create(*cxx_record_decl)};
-      std::set<clang::DynTypedNode> visited(frontier.begin(), frontier.end());
-      for (unsigned depth = 0; !frontier.empty(); ++depth) {
-        std::vector<clang::DynTypedNode> next;
-        std::set<const clang::CompoundStmt *> compound_owners;
-        for (const clang::DynTypedNode &child : frontier) {
-          for (const clang::DynTypedNode &parent :
-               p_compiler_instance->getASTContext().getParents(child)) {
-            if (!visited.insert(parent).second) {
-              continue;
-            }
-            if (const clang::CompoundStmt *compound =
-                    parent.get<clang::CompoundStmt>()) {
-              compound_owners.insert(compound);
-              continue;
-            }
-            next.push_back(parent);
-          }
-        }
-        if (compound_owners.size() > 1) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[lambda-closure-preconstruction]: "
-                  "closure=%p has multiple closest compound-statement owners "
-                  "at parent depth=%u\n",
-                  static_cast<void *>(cxx_record_decl), depth + 1);
-          ROSE_ABORT();
-        }
-        if (!compound_owners.empty()) {
-          source_compound_owner = *compound_owners.begin();
-          break;
-        }
-        frontier = std::move(next);
-      }
-    }
+    const clang::CompoundStmt *source_compound_owner =
+        defaultArgumentParameterForLambda(cxx_record_decl) == nullptr
+            ? nearestCompoundStmt(clang::DynTypedNode::create(*cxx_record_decl))
+            : nullptr;
     if (!is_local_class &&
         !llvm::isa_and_nonnull<clang::FunctionDecl>(semantic_context_decl)) {
       if (SgScopeStatement *record_scope =
@@ -42691,22 +42750,9 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                   pending_body_owner->getQualifiedNameAsString().c_str());
           ROSE_ABORT();
         }
-        if (source_compound_owner != nullptr &&
-            source_compound_owner != compound_body) {
-          fprintf(
-              stderr,
-              "REX_FRONTEND_INVARIANT[lambda-closure-preconstruction]: "
-              "closure=%p nearest compound=%p is not exact function body=%p "
-              "for active function=%p/%s\n",
-              static_cast<void *>(cxx_record_decl),
-              static_cast<const void *>(source_compound_owner),
-              static_cast<void *>(compound_body),
-              static_cast<const void *>(pending_body_owner),
-              pending_body_owner->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        return pendingFunctionBody(
-            const_cast<clang::FunctionDecl *>(pending_body_owner));
+        return pendingBlock(
+            const_cast<clang::FunctionDecl *>(pending_body_owner),
+            source_compound_owner);
       }
       if (translated_context_function == nullptr) {
         translate_decl_context_on_demand(context_function);
@@ -48404,6 +48450,11 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
               activeFunctionBodyOwnerForDeclaration(enum_decl) == nullptr
           ? localTagBodyScope(enum_decl, local_function)
           : nullptr;
+  // The body that is translated next publishes the enum as its source.
+  if (pending_body_scope != nullptr &&
+      isPendingBlock(local_function, pending_body_scope) &&
+      p_lexical_source_nodes.count(pending_body_scope) != 0)
+    semantic_only_enum = false;
   SgScopeStatement *enum_scope =
       typed_owner_tag_scope != nullptr ? typed_owner_tag_scope
       : pending_body_scope != nullptr  ? pending_body_scope
@@ -59555,8 +59606,17 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return true;
     }
 
-    if (clang::CXXMethodDecl *method =
-            llvm::dyn_cast<clang::CXXMethodDecl>(function_decl)) {
+    // A local class is walked once.  Its member has a later visit only if the
+    // member itself was requested ahead of that walk.
+    auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(function_decl);
+    clang::FunctionDecl *enclosing_function =
+        method != nullptr ? method->getParent()->isLocalClass() : nullptr;
+    const bool member_is_requested =
+        p_decl_translation_on_demand.count(function_decl) != 0 ||
+        (templateDecl != nullptr &&
+         p_decl_translation_on_demand.count(templateDecl) != 0);
+    if (method != nullptr &&
+        (enclosing_function == nullptr || member_is_requested)) {
       clang::CXXRecordDecl *parent = method->getParent();
       clang::DeclContext *lexical_context = method->getLexicalDeclContext();
       if (parent != nullptr && lexical_context == parent &&
@@ -59583,7 +59643,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                function_decl, p_compiler_instance, p_sage_source_file,
                p_sage_preprocessor_recorder) &&
            !applicationHeaderFunctionOwnsSemanticPragmaSourceSurface(
-               function_decl, p_compiler_instance, p_sage_preprocessor_recorder,
+               enclosing_function != nullptr ? enclosing_function
+                                             : function_decl,
+               p_compiler_instance, p_sage_preprocessor_recorder,
                p_openmp_pragma_callback);
   }();
   std::vector<clang::Decl *> source_publication_keys{function_decl};
