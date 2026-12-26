@@ -244,16 +244,34 @@ add_test(
 set_tests_properties(omp_lowering_rex_device_clause
                      PROPERTIES LABELS "rex;OMPLOWERING")
 
+# The types of an inline function must be the same in all files that define it.
+add_test(
+  NAME omp_lowering_rex_inline_function_types
+  WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; dir=rex_inline_function_types; rm -rf $dir; mkdir $dir; cd $dir; for name in first second; do cp \"$2\" $name.cpp; \"$1\" -rose:openmp:lowering -rose:skipfinalCompileStep -rose:verbose 0 -c $name.cpp; for type in Shared Own; do grep -Eo \"struct $type[A-Za-z0-9_]+ {\" rose_$name.cpp >$name.$type; done; done; cmp first.Shared second.Shared; ! cmp -s first.Own second.Own"
+    dummy
+    $<TARGET_FILE:roseomp>
+    ${_omp_test_dir}/rex_omp_lowering_inline_function_types.cpp)
+set_tests_properties(omp_lowering_rex_inline_function_types
+                     PROPERTIES LABELS "rex;OMPLOWERING")
+
 # Lowering stops at clauses that it does not implement and that change what the
 # program computes.
 set(_omp_unsupported_clause_cases
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
+  "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"
   "task_detach|line 5: a detach clause")
 foreach(_case IN LISTS _omp_unsupported_clause_cases)
   string(REPLACE "|" ";" _fields "${_case}")
   list(GET _fields 0 _name)
   list(GET _fields 1 _reason)
+  set(_extension c)
+  list(LENGTH _fields _field_count)
+  if(_field_count EQUAL 3)
+    list(GET _fields 2 _extension)
+  endif()
   add_test(
     NAME omp_lowering_rex_${_name}_is_rejected
     WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
@@ -265,7 +283,7 @@ foreach(_case IN LISTS _omp_unsupported_clause_cases)
       -rose:skipfinalCompileStep
       -rose:verbose 0
       -I${ROSE_LLVM_OPENMP_INCLUDE_DIR}
-      -c ${_omp_test_dir}/rex_omp_lowering_${_name}_invalid.c)
+      -c ${_omp_test_dir}/rex_omp_lowering_${_name}_invalid.${_extension})
   set_tests_properties(
     omp_lowering_rex_${_name}_is_rejected
     PROPERTIES LABELS "rex;death;OMPLOWERING")

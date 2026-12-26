@@ -26,6 +26,14 @@ void normalizeAssociatedLoops(SgSourceFile *);
 //! directives that are inside a directive which needs their loop.
 void transformAssociatedLoops(SgSourceFile *);
 
+//! Reports a construct that can't be lowered, and stops.
+[[noreturn]] void failUnsupportedClause(SgStatement *directive,
+                                        const char *unsupported);
+
+//! Moves the types that a function declares, and that a region to be outlined
+//! needs, to the scope around the function.
+void hoistLocalTypes(SgSourceFile *);
+
 void analyze_omp(SgSourceFile *);
 
 //! Return true when an OpenMP statement is a syntax-only construct selector

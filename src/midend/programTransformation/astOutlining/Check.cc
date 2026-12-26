@@ -70,10 +70,19 @@ bool isHiddenType(const SgType *type) {
   return false;
 }
 
+// Whether the statement declares the type, which then moves with it.
+static bool declaresNamedType(const SgStatement *statement,
+                              const SgType *type) {
+  const SgNamedType *named = isSgNamedType(type->findBaseType());
+  return named != nullptr &&
+         SageInterface::isAncestor(const_cast<SgStatement *>(statement),
+                                   named->get_declaration());
+}
+
 static bool
-isSupportedFunctionLocalType(const SgType *type,
+isSupportedFunctionLocalType(const SgType *type, const SgStatement *statement,
                              SgFunctionDeclaration *enclosingFunction) {
-  if (!isHiddenType(type))
+  if (!isHiddenType(type) || declaresNamedType(statement, type))
     return true;
 
   if (!SageInterface::is_Cxx_language() || Outliner::enable_classic ||
@@ -101,7 +110,7 @@ doesRefUnsupportedHiddenTypes(const SgStatement *s,
     const SgVarRefExp *ref = isSgVarRefExp(*i);
     ROSE_ASSERT(ref);
     const SgType *type = ref->get_type();
-    if (!isSupportedFunctionLocalType(type, enclosingFunction))
+    if (!isSupportedFunctionLocalType(type, s, enclosingFunction))
       return true;
   }
 
@@ -113,7 +122,7 @@ doesRefUnsupportedHiddenTypes(const SgStatement *s,
     const SgInitializedNamePtrList &names = decl->get_variables();
     for (SgInitializedNamePtrList::const_iterator v = names.begin();
          v != names.end(); ++v)
-      if (!isSupportedFunctionLocalType((*v)->get_type(), enclosingFunction))
+      if (!isSupportedFunctionLocalType((*v)->get_type(), s, enclosingFunction))
         return true;
   }
 

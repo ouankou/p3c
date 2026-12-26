@@ -11824,8 +11824,9 @@ void severDefiningDeclarationChainForStatementMutation(
 } // namespace
 
 //! Remove a statement: TODO consider side effects for symbol tables
-void SageInterface::removeStatement(
-    SgStatement *targetStmt, bool autoRelocatePreprocessingInfo /*= true*/) {
+static void takeStatement(SgStatement *targetStmt,
+                          bool autoRelocatePreprocessingInfo,
+                          bool keepDefiningDeclarationChain) {
   // This function removes the input statement.
   // If there are comments and/or CPP directives then those comments and/or CPP
   // directives will be moved to a new SgStatement.  The new SgStatement is
@@ -11882,11 +11883,11 @@ void SageInterface::removeStatement(
           // the same file.  SgGlobal may be returned if nothing else is found.
           bool surroundingStatementPreceedsTargetStatement = false;
           SgStatement *surroundingStatement =
-              findSurroundingStatementFromSameFile(
+              SageInterface::findSurroundingStatementFromSameFile(
                   targetStmt, surroundingStatementPreceedsTargetStatement);
 
           if (surroundingStatement != NULL) {
-            moveCommentsToNewStatement(
+            SageInterface::moveCommentsToNewStatement(
                 targetStmt, captureList, surroundingStatement,
                 surroundingStatementPreceedsTargetStatement);
           }
@@ -11896,10 +11897,12 @@ void SageInterface::removeStatement(
 
     // DQ (12/1/2015): Adding support for fixup internal data struuctures that
     // have references to statements (e.g. macro expansions).
-    resetInternalMapsForTargetStatement(targetStmt, true);
+    SageInterface::resetInternalMapsForTargetStatement(targetStmt, true);
 
-    severDefiningDeclarationChainForStatementMutation(
-        targetStmt, MutationOperationKind::Remove);
+    if (!keepDefiningDeclarationChain) {
+      severDefiningDeclarationChainForStatementMutation(
+          targetStmt, MutationOperationKind::Remove);
+    }
     parentStatement->remove_statement(targetStmt);
     const std::vector<SgNode *> remaining_children =
         parentStatement->get_traversalSuccessorContainer();
@@ -11914,6 +11917,15 @@ void SageInterface::removeStatement(
       ROSE_ABORT();
     }
   }
+}
+
+void SageInterface::removeStatement(SgStatement *targetStmt,
+                                    bool autoRelocatePreprocessingInfo) {
+  takeStatement(targetStmt, autoRelocatePreprocessingInfo, false);
+}
+
+void SageInterface::detachStatement(SgStatement *targetStmt) {
+  takeStatement(targetStmt, true, true);
 }
 
 //! Reset internal data structures used for token-based unparsing and macro

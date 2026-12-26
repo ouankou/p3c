@@ -488,6 +488,12 @@ void appendIndividualFunctionCallArgs(
                               // original types
     SgExprListExp *e_list);   // the result expression list
 /*!
+ *  \brief Forgets how the source under \a root qualifies names.  The written
+ *  names fit the scope that they are in, and not always one that the code moves
+ *  to.
+ */
+void forgetWrittenNames(SgNode *root);
+/*!
  *  \brief Generates a call to an outlined function.
  */
 SgStatement *

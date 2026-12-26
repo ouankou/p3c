@@ -12232,8 +12232,7 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
   }
 }
 
-[[noreturn]] static void failUnsupportedClause(SgStatement *directive,
-                                               const char *unsupported) {
+void failUnsupportedClause(SgStatement *directive, const char *unsupported) {
   int line = 0;
   // The inner parts of a combined directive have no position of their own.
   for (; directive != nullptr && line <= 0;
@@ -12721,6 +12720,7 @@ void lower_omp(SgSourceFile *file) {
 
   const bool has_target_offload = hasTargetOffloadConstructs(file);
 
+  hoistLocalTypes(file);
   insertRTLHeaders(file);
   if (!enable_accelerator)
     if (has_target_offload)

@@ -41,6 +41,7 @@ add_library(midend_pt OBJECT
   astOutlining/Transform.cc
   astOutlining/GenerateCall.cc
   ompLowering/omp_lowering.cpp
+  ompLowering/hoistLocalTypes.cpp
   ompLowering/omp_simd.cpp
   ompLowering/omp_analyzing.cpp
   ompLowering/intel_simd.cpp

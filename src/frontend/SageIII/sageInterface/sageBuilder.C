@@ -19489,46 +19489,39 @@ SageBuilder::findAssociatedSymbolInTargetAST(SgNode *snippet_declaration,
     ROSE_ASSERT(snippet_enumDeclaration != NULL);
 
     SgName snippet_enumName = snippet_enumDeclaration->get_name();
-    bool isUnNamed = snippet_enumDeclaration->get_isUnNamed();
-    if (isUnNamed == false) {
-      SgSymbolTable *targetTable = target_AST_scope->get_symbol_table();
-      ROSE_ASSERT(targetTable != nullptr &&
-                  targetTable->get_parent() == target_AST_scope);
-      SgEnumSymbol *target_symbol = targetTable->find_enum(snippet_enumName);
-      if (target_symbol == NULL) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[copy-fixup-enum-symbol]: declaration=%p "
-                "name=%s scope=%p/%s has no exact target symbol\n",
-                static_cast<void *>(snippet_enumDeclaration),
-                snippet_enumName.str(),
-                static_cast<void *>(snippet_enumDeclaration->get_scope()),
-                snippet_enumDeclaration->get_scope() != NULL
-                    ? snippet_enumDeclaration->get_scope()->class_name().c_str()
-                    : "<null>");
-        ROSE_ABORT();
-      }
-      returnSymbol = target_symbol;
-
-      SgEnumSymbol *enumSymbolInTargetAST = isSgEnumSymbol(returnSymbol);
-      ROSE_ASSERT(enumSymbolInTargetAST != NULL);
-      SgEnumDeclaration *target_enumDeclaration =
-          isSgEnumDeclaration(enumSymbolInTargetAST->get_declaration());
-      ROSE_ASSERT(target_enumDeclaration != NULL);
-      ROSE_ASSERT(target_symbol->get_parent() == targetTable &&
-                  targetTable->exists(target_symbol) &&
-                  target_symbol->get_symbol_basis() == target_enumDeclaration);
-      ROSE_ASSERT(target_enumDeclaration->get_firstNondefiningDeclaration() ==
-                  target_enumDeclaration);
-      ROSE_ASSERT(canonicalBuilderSymbolScope(
-                      target_enumDeclaration->get_scope(),
-                      "copy-fixup-enum-symbol-scope") == target_AST_scope);
-      ROSE_ASSERT(snippet_enumDeclaration->get_name() ==
-                  target_enumDeclaration->get_name());
-    } else {
-      fprintf(stderr, "REX_AST_INVARIANT[copy-fixup-unnamed-enum-declaration]: "
-                      "cannot associate an unnamed enum declaration by name\n");
+    SgSymbolTable *targetTable = target_AST_scope->get_symbol_table();
+    ROSE_ASSERT(targetTable != nullptr &&
+                targetTable->get_parent() == target_AST_scope);
+    SgEnumSymbol *target_symbol = targetTable->find_enum(snippet_enumName);
+    if (target_symbol == NULL) {
+      fprintf(stderr,
+              "REX_AST_INVARIANT[copy-fixup-enum-symbol]: declaration=%p "
+              "name=%s scope=%p/%s has no exact target symbol\n",
+              static_cast<void *>(snippet_enumDeclaration),
+              snippet_enumName.str(),
+              static_cast<void *>(snippet_enumDeclaration->get_scope()),
+              snippet_enumDeclaration->get_scope() != NULL
+                  ? snippet_enumDeclaration->get_scope()->class_name().c_str()
+                  : "<null>");
       ROSE_ABORT();
     }
+    returnSymbol = target_symbol;
+
+    SgEnumSymbol *enumSymbolInTargetAST = isSgEnumSymbol(returnSymbol);
+    ROSE_ASSERT(enumSymbolInTargetAST != NULL);
+    SgEnumDeclaration *target_enumDeclaration =
+        isSgEnumDeclaration(enumSymbolInTargetAST->get_declaration());
+    ROSE_ASSERT(target_enumDeclaration != NULL);
+    ROSE_ASSERT(target_symbol->get_parent() == targetTable &&
+                targetTable->exists(target_symbol) &&
+                target_symbol->get_symbol_basis() == target_enumDeclaration);
+    ROSE_ASSERT(target_enumDeclaration->get_firstNondefiningDeclaration() ==
+                target_enumDeclaration);
+    ROSE_ASSERT(canonicalBuilderSymbolScope(target_enumDeclaration->get_scope(),
+                                            "copy-fixup-enum-symbol-scope") ==
+                target_AST_scope);
+    ROSE_ASSERT(snippet_enumDeclaration->get_name() ==
+                target_enumDeclaration->get_name());
     break;
   }
 
@@ -21422,47 +21415,36 @@ void SageBuilder::fixupCopyOfNodeFromSeparateFileInNewTargetAst(
     SgEnumDeclaration *associatedEnumDeclaration_original =
         isSgEnumDeclaration(enumVal_original->get_declaration());
 
-    // DQ (4/13/2014): check if this is an un-named enum beclaration.
-    bool isUnNamed = associatedEnumDeclaration_original->get_isUnNamed();
-    if (isUnNamed == false) {
-      if (associatedEnumDeclaration_copy ==
-          associatedEnumDeclaration_original) {
-        SgSymbol *symbol = findAssociatedSymbolInTargetAST(
-            associatedEnumDeclaration_original, targetScope);
-        if (symbol == NULL) {
-          // debug this case.
-          enumVal_original->get_file_info()->display(
-              "case V_SgEnumVal: symbol == NULL: debug");
-        }
-        ROSE_ASSERT(symbol != NULL);
-        SgEnumSymbol *enumSymbol = isSgEnumSymbol(symbol);
-        ROSE_ASSERT(enumSymbol != NULL);
-        SgEnumDeclaration *new_associatedEnumDeclaration_copy =
-            enumSymbol->get_declaration();
-        ROSE_ASSERT(new_associatedEnumDeclaration_copy != NULL);
-
-        // If this is false then in means that we should have built a new
-        // SgEnumSymbol instead of reusing the existing one from the snippet.
-        ROSE_ASSERT(
-            new_associatedEnumDeclaration_copy !=
-            associatedEnumDeclaration_original); // TV (10/22/2014): with
-                                                 // project wide global scope
-                                                 // this will always be false
-                                                 // because 'symbol' is resolve
-                                                 // to the first-non-defn-decl
-                                                 // in original scope
-        ROSE_ASSERT(
-            new_associatedEnumDeclaration_copy !=
-            associatedEnumDeclaration_original->get_definingDeclaration());
-
-        enumVal_copy->set_declaration(new_associatedEnumDeclaration_copy);
+    if (associatedEnumDeclaration_copy == associatedEnumDeclaration_original) {
+      SgSymbol *symbol = findAssociatedSymbolInTargetAST(
+          associatedEnumDeclaration_original, targetScope);
+      if (symbol == NULL) {
+        // debug this case.
+        enumVal_original->get_file_info()->display(
+            "case V_SgEnumVal: symbol == NULL: debug");
       }
-    } else {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[copy-fixup-unnamed-enum-value]: copied enum "
-              "value from an unnamed declaration cannot be reconciled by "
-              "name\n");
-      ROSE_ABORT();
+      ROSE_ASSERT(symbol != NULL);
+      SgEnumSymbol *enumSymbol = isSgEnumSymbol(symbol);
+      ROSE_ASSERT(enumSymbol != NULL);
+      SgEnumDeclaration *new_associatedEnumDeclaration_copy =
+          enumSymbol->get_declaration();
+      ROSE_ASSERT(new_associatedEnumDeclaration_copy != NULL);
+
+      // If this is false then in means that we should have built a new
+      // SgEnumSymbol instead of reusing the existing one from the snippet.
+      ROSE_ASSERT(
+          new_associatedEnumDeclaration_copy !=
+          associatedEnumDeclaration_original); // TV (10/22/2014): with
+                                               // project wide global scope
+                                               // this will always be false
+                                               // because 'symbol' is resolve
+                                               // to the first-non-defn-decl
+                                               // in original scope
+      ROSE_ASSERT(
+          new_associatedEnumDeclaration_copy !=
+          associatedEnumDeclaration_original->get_definingDeclaration());
+
+      enumVal_copy->set_declaration(new_associatedEnumDeclaration_copy);
     }
 
     break;

@@ -1787,8 +1787,10 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
 
       if (classdefn_stmt != NULL) {
         // The body is written whole: its members write their own
-        // definitions.
+        // definitions and qualified names.
         SgUnparse_Info ninfo(info);
+        ninfo.unset_SkipQualifiedNames();
+        ninfo.set_type_elaboration_required(false);
         ninfo.unset_SkipSemiColon();
         ninfo.unset_SkipClassDefinition();
         ninfo.unset_SkipEnumDefinition();
@@ -1799,7 +1801,11 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
         // DQ (1/8/2020): Support for defining declarations with base classes
         // (called from unparseClassDefnStmt() and unparseClassType()
         // functions). This supports Cxx_tests/test2020_24.C.
-        unp->u_exprStmt->unparseClassInheritanceList(classdefn_stmt, info);
+        SgUnparse_Info bases_info(info);
+        bases_info.unset_SkipQualifiedNames();
+        bases_info.set_type_elaboration_required(false);
+        unp->u_exprStmt->unparseClassInheritanceList(classdefn_stmt,
+                                                     bases_info);
 
         ninfo.set_isUnsetAccess();
         const bool empty_definition = classdefn_stmt->get_members().empty();
@@ -2010,6 +2016,8 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     ninfo.set_isUnsetAccess();
     if (emitDefinition) {
       SgUnparse_Info ninfo(info);
+      ninfo.unset_SkipQualifiedNames();
+      ninfo.set_type_elaboration_required(false);
       ninfo.set_inEnumDecl();
       SgInitializer *tmp_init = NULL;
       SgName tmp_name;
@@ -2023,6 +2031,7 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
 
       ASSERT_not_null(edecl);
       edecl->validate_enumerator_source_ownership();
+      ninfo.set_template_argument_qualification_context(edecl);
 
       struct SourceEnumerator {
         SgInitializedName *field;
