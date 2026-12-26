@@ -3437,13 +3437,20 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
         const uint64_t scope = requiredSingleEdgeTarget(field, "scope");
         const auto &owner = ast.node(scope);
         const auto fields = edgesFor(declaration, "variables");
+        // An instantiated class owns its fields as auxiliary declarations.
+        const auto &container =
+            ast.node(requiredSingleEdgeTarget(declaration, "parent"));
+        const uint64_t container_scope =
+            container.kind == "SgAuxiliaryDeclarationList"
+                ? requiredSingleEdgeTarget(container, "parent")
+                : container.id;
         if (field.kind != "SgInitializedName" ||
             declaration.kind != "SgVariableDeclaration" ||
             (owner.kind != "SgClassDefinition" &&
              owner.kind != "SgTemplateClassDefinition" &&
              owner.kind != "SgTemplateInstantiationDefn") ||
             singleEdgeTarget(field, "declptr") != declaration.id ||
-            singleEdgeTarget(declaration, "parent") != scope ||
+            container_scope != scope ||
             singleEdgeTarget(field, "initptr") == 0 ||
             std::count_if(fields.begin(), fields.end(),
                           [&](const EdgeRecord &edge) {
