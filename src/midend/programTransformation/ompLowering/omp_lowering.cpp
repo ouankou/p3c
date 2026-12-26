@@ -305,62 +305,6 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
   }
 }
 
-SgVarRefExp *extractVarRefFromExpression(SgExpression *expr) {
-  if (expr == nullptr) {
-    return nullptr;
-  }
-  if (SgOmpMapItem *item = isSgOmpMapItem(expr)) {
-    return extractVarRefFromExpression(item->get_expression());
-  }
-  if (SgVarRefExp *vref = isSgVarRefExp(expr)) {
-    return vref;
-  }
-  if (SgPntrArrRefExp *aref = isSgPntrArrRefExp(expr)) {
-    return extractVarRefFromExpression(aref->get_lhs_operand());
-  }
-  if (SgDotExp *dot = isSgDotExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(dot->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(dot->get_lhs_operand());
-  }
-  if (SgArrowExp *arrow = isSgArrowExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(arrow->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(arrow->get_lhs_operand());
-  }
-  if (SgPointerDerefExp *deref = isSgPointerDerefExp(expr)) {
-    return extractVarRefFromExpression(deref->get_operand());
-  }
-  if (SgAddressOfOp *addr = isSgAddressOfOp(expr)) {
-    return extractVarRefFromExpression(addr->get_operand());
-  }
-  if (SgCastExp *cast = isSgCastExp(expr)) {
-    return extractVarRefFromExpression(cast->get_operand());
-  }
-  if (SgCommaOpExp *comma = isSgCommaOpExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(comma->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(comma->get_lhs_operand());
-  }
-  if (SgExprListExp *list = isSgExprListExp(expr)) {
-    for (SgExpression *elem : list->get_expressions()) {
-      if (SgVarRefExp *vref = extractVarRefFromExpression(elem)) {
-        return vref;
-      }
-    }
-  }
-  if (SgUnaryOp *unary = isSgUnaryOp(expr)) {
-    return extractVarRefFromExpression(unary->get_operand());
-  }
-  return nullptr;
-}
-
 SgVariableSymbol *extractClauseVariableSymbol(SgExpression *expr) {
   if (expr == nullptr) {
     return nullptr;
@@ -417,25 +361,6 @@ SgVariableSymbol *extractClauseVariableSymbol(SgExpression *expr) {
     return extractClauseVariableSymbol(unary->get_operand());
   }
   return nullptr;
-}
-
-bool isSharedByDefaultInOrphanedConstruct(const SgInitializedName *init_var) {
-  if (init_var == nullptr) {
-    return false;
-  }
-
-  SgScopeStatement *var_scope = init_var->get_scope();
-  if (isSgGlobal(var_scope) != nullptr ||
-      isSgNamespaceDefinitionStatement(var_scope) != nullptr) {
-    return true;
-  }
-
-  if (SgVariableDeclaration *var_decl =
-          isSgVariableDeclaration(init_var->get_declaration())) {
-    return isStatic(var_decl);
-  }
-
-  return false;
 }
 
 struct ExactLoweringRootOrder {
@@ -4053,8 +3978,7 @@ static void preserve_kmpc_source_context(SgOmpExecStatement *directive) {
 }
 
 static SgVariableDeclaration *
-get_kmpc_global_tid(const KmpcGlobalTidSourceContext &, SgScopeStatement *,
-                    SgStatement **);
+get_kmpc_global_tid(const KmpcGlobalTidSourceContext &, SgScopeStatement *);
 // move the outlined function to a separate file
 
 static SgFunctionDeclaration *move_outlined_function(SgFunctionDeclaration *,
@@ -4357,6 +4281,25 @@ bool isImplicitTargetMapVariable(const SgOmpClauseBodyStatement *target,
 
 void clearImplicitTargetMapVariables() {
   implicit_target_map_variables.clear();
+}
+
+bool isSharedByDefaultInOrphanedConstruct(const SgInitializedName *init_var) {
+  if (init_var == nullptr) {
+    return false;
+  }
+
+  SgScopeStatement *var_scope = init_var->get_scope();
+  if (isSgGlobal(var_scope) != nullptr ||
+      isSgNamespaceDefinitionStatement(var_scope) != nullptr) {
+    return true;
+  }
+
+  if (SgVariableDeclaration *var_decl =
+          isSgVariableDeclaration(init_var->get_declaration())) {
+    return isStatic(var_decl);
+  }
+
+  return false;
 }
 
 // Check if a variable is explicitly specified by clauses of
@@ -5033,11 +4976,40 @@ static void detachNormalizedWorksharingLoop(SgOmpClauseBodyStatement *target,
   loop->set_parent(nullptr);
 }
 
+// Declare the number of the thread that runs a directive ahead of it.
+static SgVariableDeclaration *insertGlobalTid(SgStatement *directive) {
+  SgVariableDeclaration *global_tid =
+      get_kmpc_global_tid(require_kmpc_global_tid_source_context(directive),
+                          directive->get_scope());
+  insertStatement(directive, global_tid);
+  return global_tid;
+}
+
+// Call a runtime function whose first arguments are the source location, which
+// the lowering leaves out, and the number of the calling thread.
+static SgFunctionCallExp *
+buildThreadCall(const std::string &name, SgType *type,
+                SgVariableDeclaration *global_tid, SgScopeStatement *scope,
+                const std::vector<SgExpression *> &arguments = {}) {
+  SgExprListExp *parameters =
+      buildExprListExp(buildIntVal(0), buildVarRefExp(global_tid));
+  for (SgExpression *argument : arguments)
+    parameters->append_expression(argument);
+  return buildFunctionCallExp(getKmpcRuntimeFunctionName(name), type,
+                              parameters, scope);
+}
+
+static SgStatement *
+buildThreadCallStmt(const std::string &name, SgVariableDeclaration *global_tid,
+                    SgScopeStatement *scope,
+                    const std::vector<SgExpression *> &arguments = {}) {
+  return buildExprStatement(
+      buildThreadCall(name, buildVoidType(), global_tid, scope, arguments));
+}
+
 static SgStatement *buildBarrierCall(SgVariableDeclaration *global_tid,
                                      SgScopeStatement *scope) {
-  return buildFunctionCallStmt(
-      getKmpcRuntimeFunctionName("__kmpc_barrier"), buildVoidType(),
-      buildExprListExp(buildIntVal(0), buildVarRefExp(global_tid)), scope);
+  return buildThreadCallStmt("__kmpc_barrier", global_tid, scope);
 }
 
 // Add a statement to the end of every iteration, also before each continue.
@@ -5184,13 +5156,9 @@ static void transOmpLoop_others(
   detachNormalizedWorksharingLoop(target, associated_loop);
 
   SgExprListExp *parameters = NULL;
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(tid_context, bb1, &kmpc_global_tid_init);
-  appendStatement(kmpc_global_tid_declaration, bb1);
-  if (kmpc_global_tid_init != NULL)
-    appendStatement(kmpc_global_tid_init, bb1);
-  appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
+  SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
+  appendStatement(global_tid, bb1);
+  appendCopyBarrier(target, global_tid, bb1);
 
   SgType *loop_control_type = getFirstVariable(*lower_decl).get_type();
   ROSE_ASSERT(loop_control_type != nullptr);
@@ -5211,8 +5179,8 @@ static void transOmpLoop_others(
   SgOmpClause::omp_schedule_kind_enum s_kind =
       SgOmpClause::e_omp_schedule_kind_static;
   SgExpression *orig_chunk_size = NULL;
-  string func_init_name =
-      getKmpcRuntimeFunctionName(get_kmpc_for_static_init_name(use_64_runtime));
+  string func_init_name = get_kmpc_for_static_init_name(use_64_runtime);
+  std::vector<SgExpression *> init_arguments;
   int32_t schedule_type = 0;
   const bool hasOrder = hasClause(target, V_SgOmpOrderedClause);
   ROSE_ASSERT(hasOrder || clauses.size() != 0);
@@ -5267,31 +5235,24 @@ static void transOmpLoop_others(
     orig_chunk_size = orig_chunk_size != nullptr
                           ? copyExpression(orig_chunk_size)
                           : buildIntVal(1);
-    func_init_name =
-        getKmpcRuntimeFunctionName(get_kmpc_dispatch_init_name(use_64_runtime));
-    parameters = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
+    func_init_name = get_kmpc_dispatch_init_name(use_64_runtime);
+    init_arguments = {
         buildIntVal(schedule_type), buildVarRefExp(lower_decl),
         buildVarRefExp(upper_decl), buildVarRefExp(stride_decl),
-        buildKmpcLoopChunkArgument(orig_chunk_size, loop_control_type, bb1));
+        buildKmpcLoopChunkArgument(orig_chunk_size, loop_control_type, bb1)};
   } else {
     if (orig_chunk_size == NULL)
       orig_chunk_size = buildIntVal(0);
     schedule_type += kmp_sched_static_chunk;
-    SgExpression *e_last_iter = nullptr;
-    SgExpression *e_lower = nullptr;
-    SgExpression *e_upper = nullptr;
-    SgExpression *e_stride = nullptr;
-    e_last_iter = build_declaration_address(last_iter_decl);
-    e_lower = build_declaration_address(lower_decl);
-    e_upper = build_declaration_address(upper_decl);
-    e_stride = build_declaration_address(stride_decl);
-    parameters = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
-        buildIntVal(schedule_type), e_last_iter, e_lower, e_upper, e_stride,
+    init_arguments = {
+        buildIntVal(schedule_type),
+        build_declaration_address(last_iter_decl),
+        build_declaration_address(lower_decl),
+        build_declaration_address(upper_decl),
+        build_declaration_address(stride_decl),
         buildVarRefExp(stride_decl),
         buildKmpcLoopChunkArgument(copyExpression(orig_chunk_size),
-                                   loop_control_type, bb1));
+                                   loop_control_type, bb1)};
   }
 
   // schedule(auto) does not have chunk size
@@ -5299,20 +5260,17 @@ static void transOmpLoop_others(
       s_kind != SgOmpClause::e_omp_schedule_kind_runtime)
     ROSE_ASSERT(orig_chunk_size != NULL);
 
-  SgExprStatement *func_init_stmt =
-      buildFunctionCallStmt(func_init_name, buildVoidType(), parameters, bb1);
-  appendStatement(func_init_stmt, bb1);
+  appendStatement(
+      buildThreadCallStmt(func_init_name, global_tid, bb1, init_arguments),
+      bb1);
 
   auto build_dispatch_next_expr = [&]() -> SgExpression * {
-    SgExprListExp *dispatch_parameters = buildExprListExp(
-        buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
-        build_declaration_address(last_iter_decl),
-        build_declaration_address(lower_decl),
-        build_declaration_address(upper_decl),
-        build_declaration_address(stride_decl));
-    return buildFunctionCallExp(
-        getKmpcRuntimeFunctionName(get_kmpc_dispatch_next_name(use_64_runtime)),
-        buildIntType(), dispatch_parameters, bb1);
+    return buildThreadCall(get_kmpc_dispatch_next_name(use_64_runtime),
+                           buildIntType(), global_tid, bb1,
+                           {build_declaration_address(last_iter_decl),
+                            build_declaration_address(lower_decl),
+                            build_declaration_address(upper_decl),
+                            build_declaration_address(stride_decl)});
   };
 
   auto build_static_chunk_continue_expr = [&]() -> SgExpression * {
@@ -5370,12 +5328,8 @@ static void transOmpLoop_others(
     appendStatement(loop, do_body);
     if (!use_dispatch_runtime) {
       append_static_chunk_advance(do_body);
-      parameters = buildExprListExp(
-          buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-      appendStatement(buildFunctionCallStmt(
-                          getKmpcRuntimeFunctionName("__kmpc_for_static_fini"),
-                          buildVoidType(), parameters, bb1),
-                      bb1);
+      appendStatement(
+          buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
     };
   }
 
@@ -5391,19 +5345,15 @@ static void transOmpLoop_others(
   appendLinearValues(linear_variables, for_loop, index_decl);
   if (hasOrder) {
     appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
-      return buildFunctionCallStmt(
-          getKmpcRuntimeFunctionName(use_64_runtime ? "__kmpc_dispatch_fini_8"
-                                                    : "__kmpc_dispatch_fini_4"),
-          buildVoidType(),
-          buildExprListExp(buildIntVal(0),
-                           buildVarRefExp(kmpc_global_tid_declaration)),
-          iteration_body);
+      return buildThreadCallStmt(use_64_runtime ? "__kmpc_dispatch_fini_8"
+                                                : "__kmpc_dispatch_fini_4",
+                                 global_tid, iteration_body);
     });
   }
   // This should happen before the barrier is inserted.
   transOmpVariables(target, bb1, last_iter_decl);
   if (!hasClause(target, V_SgOmpNowaitClause))
-    appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
+    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
 }
 
 void transOmpLoop(SgNode *node) {
@@ -5560,38 +5510,23 @@ void transOmpLoop(SgNode *node) {
                         stride_decl, last_iter_decl, bb1, tid_context, end_decl,
                         isIncremental, orig_index, linear_variables);
   } else {
-    SgStatement *kmpc_global_tid_init = NULL;
-    SgVariableDeclaration *kmpc_global_tid_declaration =
-        get_kmpc_global_tid(tid_context, bb1, &kmpc_global_tid_init);
-    SgExpression *thread_global_tid = buildVarRefExp(
-        getFirstVariable(*kmpc_global_tid_declaration).get_name(), bb1);
-    appendStatement(kmpc_global_tid_declaration, bb1);
-    if (kmpc_global_tid_init != NULL)
-      appendStatement(kmpc_global_tid_init, bb1);
-    appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
+    SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
+    appendStatement(global_tid, bb1);
+    appendCopyBarrier(target, global_tid, bb1);
 
-    SgExpression *e4 = NULL;
-    SgExpression *e5 = NULL;
-    if (for_loop) {
-      e4 = buildExactAddressOfOp(buildVarRefExp(lower_decl));
-      e5 = buildExactAddressOfOp(buildVarRefExp(upper_decl));
-    }
-    ROSE_ASSERT(e4 && e5);
+    ROSE_ASSERT(for_loop != nullptr);
     // by default, LLVM uses 34 as the scheduling policy enum
-    SgExpression *schedule_type = buildIntVal(kmp_sched_static_nochunk);
-    SgExpression *e_last_iter = NULL;
-    SgExpression *e_stride = NULL;
-    e_last_iter = buildExactAddressOfOp(buildVarRefExp(last_iter_decl));
-    e_stride = buildExactAddressOfOp(buildVarRefExp(stride_decl));
-    parameters = buildExprListExp(
-        buildIntVal(0), thread_global_tid, schedule_type, e_last_iter, e4, e5,
-        e_stride, buildVarRefExp(stride_decl),
-        buildKmpcLoopChunkArgument(buildIntVal(1), loop_var_type, bb1));
-    SgStatement *call_stmt = buildFunctionCallStmt(
-        getKmpcRuntimeFunctionName(
-            get_kmpc_for_static_init_name(use_64_runtime)),
-        buildVoidType(), parameters, bb1);
-    appendStatement(call_stmt, bb1);
+    appendStatement(
+        buildThreadCallStmt(
+            get_kmpc_for_static_init_name(use_64_runtime), global_tid, bb1,
+            {buildIntVal(kmp_sched_static_nochunk),
+             buildExactAddressOfOp(buildVarRefExp(last_iter_decl)),
+             buildExactAddressOfOp(buildVarRefExp(lower_decl)),
+             buildExactAddressOfOp(buildVarRefExp(upper_decl)),
+             buildExactAddressOfOp(buildVarRefExp(stride_decl)),
+             buildVarRefExp(stride_decl),
+             buildKmpcLoopChunkArgument(buildIntVal(1), loop_var_type, bb1)}),
+        bb1);
 
     // insert the upper bound checking
     SgType *logical_result_type = exactLogicalResultType();
@@ -5626,15 +5561,11 @@ void transOmpLoop(SgNode *node) {
                        index_decl);
 
     transOmpVariables(target, bb1, last_iter_decl);
-    SgExprListExp *fini_parameters =
-        buildExprListExp(buildIntVal(0), copyExpression(thread_global_tid));
-    appendStatement(buildFunctionCallStmt(
-                        getKmpcRuntimeFunctionName("__kmpc_for_static_fini"),
-                        buildVoidType(), fini_parameters, bb1),
-                    bb1);
+    appendStatement(
+        buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
     // insert barrier if there is no nowait clause
     if (!hasClause(target, V_SgOmpNowaitClause))
-      appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
+      appendStatement(buildBarrierCall(global_tid, bb1), bb1);
   }
 
   for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
@@ -6037,7 +5968,7 @@ void transOmpParallel(SgNode *node) {
 
   // Generate the parameter list for the call to the XOMP runtime function
   SgExprListExp *parameters = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration = NULL;
+  SgVariableDeclaration *global_tid = NULL;
 
   // add __kmpc_fork_call (0, 2, OUT_func_xxx, &a, &sum);
   // or __kmpc_fork_call (0, 0, OUT_func_xxx); // if no variables need to be
@@ -6080,24 +6011,12 @@ void transOmpParallel(SgNode *node) {
   // if num_threads clause exists, we need to set up the omp number of threads
   // first. therefore, the head will be the function call of setting up
   // num_threads.
-  SgExprStatement *set_num_threads_statement = NULL;
+  SgStatement *set_num_threads_statement = NULL;
   SgExpression *omp_num_threads = cached_num_threads;
   if (omp_num_threads != NULL) {
-    SgStatement *kmpc_global_tid_init = NULL;
-    kmpc_global_tid_declaration =
-        get_kmpc_global_tid(require_kmpc_global_tid_source_context(target),
-                            p_scope, &kmpc_global_tid_init);
-    insertStatement(target, kmpc_global_tid_declaration);
-    kmpc_global_tid_declaration->set_parent(target->get_parent());
-    if (kmpc_global_tid_init != NULL) {
-      insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-    }
-    parameters = buildExprListExp(buildIntVal(0),
-                                  buildVarRefExp(kmpc_global_tid_declaration),
-                                  omp_num_threads);
-    set_num_threads_statement = buildFunctionCallStmt(
-        getKmpcRuntimeFunctionName("__kmpc_push_num_threads"), buildVoidType(),
-        parameters, p_scope);
+    global_tid = insertGlobalTid(target);
+    set_num_threads_statement = buildThreadCallStmt(
+        "__kmpc_push_num_threads", global_tid, p_scope, {omp_num_threads});
     // set up the head of transformed code to num_threads setter
     // the tail is still the outlined function call
     s1 = set_num_threads_statement;
@@ -6107,22 +6026,12 @@ void transOmpParallel(SgNode *node) {
   // the head of transformed code will be the if statement in this case
   SgExpression *if_condition = cached_if_condition;
   if (if_condition != NULL) {
-    if (omp_num_threads == NULL) {
-      SgStatement *kmpc_global_tid_init = NULL;
-      kmpc_global_tid_declaration =
-          get_kmpc_global_tid(require_kmpc_global_tid_source_context(target),
-                              p_scope, &kmpc_global_tid_init);
-      insertStatement(target, kmpc_global_tid_declaration);
-      kmpc_global_tid_declaration->set_parent(target->get_parent());
-      if (kmpc_global_tid_init != NULL) {
-        insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-      }
-    };
+    if (omp_num_threads == NULL)
+      global_tid = insertGlobalTid(target);
     SgExprStatement *else_stmt = NULL;
     SgBasicBlock *false_body = buildBasicBlock();
     parameters = buildExprListExp(
-        buildExactAddressOfOp(buildVarRefExp(kmpc_global_tid_declaration)),
-        buildIntVal(0));
+        buildExactAddressOfOp(buildVarRefExp(global_tid)), buildIntVal(0));
     ASTtools::VarSymSet_t::iterator iter;
     for (iter = syms.begin(); iter != syms.end(); iter++) {
       const SgVariableSymbol *sb = *iter;
@@ -8268,14 +8177,8 @@ void transOmpSections(SgNode *node) {
 
   replaceStatement(target, bb1, true);
 
-  SgScopeStatement *kmpc_tid_decl_scope = bb1;
-
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration = get_kmpc_global_tid(
-      tid_context, kmpc_tid_decl_scope, &kmpc_global_tid_init);
-  appendStatement(kmpc_global_tid_declaration, bb1);
-  if (kmpc_global_tid_init != NULL)
-    appendStatement(kmpc_global_tid_init, bb1);
+  SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
+  appendStatement(global_tid, bb1);
 
   // Declare a variable to store the current section id
   // Only used to support lastprivate
@@ -8312,24 +8215,18 @@ void transOmpSections(SgNode *node) {
       buildAssignStatement(buildVarRefExp(sec_last_iter_decl), buildIntVal(0)),
       bb1);
 
-  appendCopyBarrier(target, kmpc_global_tid_declaration, bb1);
+  appendCopyBarrier(target, global_tid, bb1);
 
-  SgExpression *e_last_iter = NULL;
-  SgExpression *e_lower = NULL;
-  SgExpression *e_upper = NULL;
-  SgExpression *e_stride = NULL;
-  e_last_iter = buildExactAddressOfOp(buildVarRefExp(sec_last_iter_decl));
-  e_lower = buildExactAddressOfOp(buildVarRefExp(sec_lower_decl));
-  e_upper = buildExactAddressOfOp(buildVarRefExp(sec_upper_decl));
-  e_stride = buildExactAddressOfOp(buildVarRefExp(sec_stride_decl));
-  SgExprListExp *init_parameters = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration),
-      buildIntVal(kmp_sched_static_chunk), e_last_iter, e_lower, e_upper,
-      e_stride, buildIntVal(1), buildIntVal(1));
-  appendStatement(buildFunctionCallStmt(
-                      getKmpcRuntimeFunctionName("__kmpc_for_static_init_4"),
-                      buildVoidType(), init_parameters, scope),
-                  bb1);
+  appendStatement(
+      buildThreadCallStmt(
+          "__kmpc_for_static_init_4", global_tid, bb1,
+          {buildIntVal(kmp_sched_static_chunk),
+           buildExactAddressOfOp(buildVarRefExp(sec_last_iter_decl)),
+           buildExactAddressOfOp(buildVarRefExp(sec_lower_decl)),
+           buildExactAddressOfOp(buildVarRefExp(sec_upper_decl)),
+           buildExactAddressOfOp(buildVarRefExp(sec_stride_decl)),
+           buildIntVal(1), buildIntVal(1)}),
+      bb1);
 
   SgIfStmt *clamp_upper = buildIfStmt(
       buildGreaterThanOp(buildVarRefExp(sec_upper_decl),
@@ -8415,15 +8312,11 @@ void transOmpSections(SgNode *node) {
   // This should happen before the barrier is inserted.
   transOmpVariables(target, bb1, sec_last_iter_decl);
 
-  SgExprListExp *fini_parameters = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-  appendStatement(buildFunctionCallStmt(
-                      getKmpcRuntimeFunctionName("__kmpc_for_static_fini"),
-                      buildVoidType(), fini_parameters, scope),
-                  bb1);
+  appendStatement(
+      buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
 
   if (!hasClause(target, V_SgOmpNowaitClause))
-    appendStatement(buildBarrierCall(kmpc_global_tid_declaration, bb1), bb1);
+    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
   SgStatementPtrList consumed_sections;
   consumed_sections.swap(sections_block->get_statements());
   for (SgStatement *section : consumed_sections) {
@@ -8433,56 +8326,44 @@ void transOmpSections(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
+// Put the body of a directive in its place, between two calls.
+static void enterAndLeaveBody(SgOmpBodyStatement *target, const char *owner,
+                              SgStatement *enter, SgStatement *leave) {
+  SgStatement *body = target->get_body();
+  ROSE_ASSERT(body != nullptr);
+  replaceOmpDirectiveWithBody(target, owner);
+  insertStatementBefore(body, enter);
+  insertStatementAfter(body, leave);
+}
+
+static SgStatement *buildAtomicCall(const char *name, SgScopeStatement *scope) {
+  return buildFunctionCallStmt(getKmpcRuntimeFunctionName(name),
+                               buildVoidType(), NULL, scope);
+}
+
 void transOmpAtomic(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpAtomicStatement *target = isSgOmpAtomicStatement(node);
   ROSE_ASSERT(target != NULL);
   SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != NULL);
   SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-
-  replaceOmpDirectiveWithBody(target, "atomic-owner");
-  SgExprStatement *func_call_stmt1 =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_atomic_start"),
-                            buildVoidType(), NULL, scope);
-  SgExprStatement *func_call_stmt2 =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_atomic_end"),
-                            buildVoidType(), NULL, scope);
-  insertStatementBefore(body, func_call_stmt1);
+  SgStatement *enter = buildAtomicCall("__kmpc_atomic_start", scope);
+  enterAndLeaveBody(target, "atomic-owner", enter,
+                    buildAtomicCall("__kmpc_atomic_end", scope));
   // this is actually sensitive to the type of preprocessing Info
   // In most cases, we want to move up them (such as #ifdef etc)
-  movePreprocessingInfo(body, func_call_stmt1, PreprocessingInfo::before);
-  insertStatementAfter(body, func_call_stmt2);
+  movePreprocessingInfo(body, enter, PreprocessingInfo::before);
 }
 
 //! Translate the ordered directive, (not the ordered clause)
 void transOmpOrdered(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpOrderedStatement *target = isSgOmpOrderedStatement(node);
   ROSE_ASSERT(target != NULL);
   SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != NULL);
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-
-  SgStatement *tid_init = nullptr;
-  SgVariableDeclaration *tid_declaration = get_kmpc_global_tid(
-      require_kmpc_global_tid_source_context(target), scope, &tid_init);
-  const SgName tid_name = getFirstVariable(*tid_declaration).get_name();
-  insertStatement(target, tid_declaration);
-  if (tid_init != nullptr) {
-    insertStatementAfter(tid_declaration, tid_init);
-  }
-  SgExprStatement *func_call_stmt1 = buildFunctionCallStmt(
-      getKmpcRuntimeFunctionName("__kmpc_ordered"), buildVoidType(),
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope)), scope);
-  SgExprStatement *func_call_stmt2 = buildFunctionCallStmt(
-      getKmpcRuntimeFunctionName("__kmpc_end_ordered"), buildVoidType(),
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope)), scope);
-  replaceOmpDirectiveWithBody(target, "ordered-owner");
-  insertStatementBefore(body, func_call_stmt1);
-  insertStatementAfter(body, func_call_stmt2);
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  enterAndLeaveBody(
+      target, "ordered-owner",
+      buildThreadCallStmt("__kmpc_ordered", global_tid, scope),
+      buildThreadCallStmt("__kmpc_end_ordered", global_tid, scope));
 }
 
 static const int kKmpCriticalNameBytes = 32; // kmp_critical_name is int32_t[8]
@@ -8495,10 +8376,6 @@ void transOmpCritical(SgNode *node) {
   SgScopeStatement *scope = target->get_scope();
   ROSE_ASSERT(scope != NULL);
 
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-
-  SgExprStatement *func_call_stmt1 = NULL, *func_call_stmt2 = NULL;
   string c_name = target->get_name().getString();
 
   // Assign a default lock variable name for unnamed critical directives.
@@ -8522,69 +8399,30 @@ void transOmpCritical(SgNode *node) {
   }
   ROSE_ASSERT(sym != NULL);
 
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                          &kmpc_global_tid_init);
-  SgName tid_name = getFirstVariable(*kmpc_global_tid_declaration).get_name();
+  auto build_lock = [&]() -> SgExpression * {
+    return buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
+                        SgCastExp::e_C_style_cast);
+  };
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  enterAndLeaveBody(
+      target, "critical-owner",
+      buildThreadCallStmt("__kmpc_critical", global_tid, scope, {build_lock()}),
+      buildThreadCallStmt("__kmpc_end_critical", global_tid, scope,
+                          {build_lock()}));
+}
 
-  insertStatement(target, kmpc_global_tid_declaration);
-  kmpc_global_tid_declaration->set_parent(target->get_parent());
-  if (kmpc_global_tid_init != NULL)
-    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-
-  SgExpression *lock_ref1 =
-      buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
-                   SgCastExp::e_C_style_cast);
-  SgExpression *lock_ref2 =
-      buildCastExp(buildVarRefExp(sym), buildPointerType(buildVoidType()),
-                   SgCastExp::e_C_style_cast);
-
-  SgExprListExp *param1 = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref1);
-  SgExprListExp *param2 = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(tid_name, scope), lock_ref2);
-
-  func_call_stmt1 =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_critical"),
-                            buildVoidType(), param1, scope);
-  func_call_stmt2 =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_end_critical"),
-                            buildVoidType(), param2, scope);
-
-  replaceOmpDirectiveWithBody(target, "critical-owner");
-  insertStatementBefore(body, func_call_stmt1);
-  insertStatementAfter(body, func_call_stmt2);
+// Replace a directive without a body by a call.
+static void replaceByThreadCall(SgStatement *target, const char *name) {
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  replaceStatement(
+      target, buildThreadCallStmt(name, global_tid, target->get_scope()), true);
+  retireConsumedOmpDirective(target);
 }
 
 void transOmpTaskwait(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpTaskwaitStatement *target = isSgOmpTaskwaitStatement(node);
   ROSE_ASSERT(target != NULL);
-  SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != NULL);
-
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                          &kmpc_global_tid_init);
-  SgExpression *thread_global_tid = buildVarRefExp(
-      getFirstVariable(*kmpc_global_tid_declaration).get_name(), scope);
-
-  insertStatement(target, kmpc_global_tid_declaration);
-  kmpc_global_tid_declaration->set_parent(target->get_parent());
-
-  if (kmpc_global_tid_init != NULL) {
-    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-  }
-
-  SgExprListExp *parameters =
-      buildExprListExp(buildIntVal(0), thread_global_tid);
-  SgExprStatement *func_call_stmt =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_omp_taskwait"),
-                            buildVoidType(), parameters, scope);
-  replaceStatement(target, func_call_stmt, true);
-  retireConsumedOmpDirective(target);
+  replaceByThreadCall(target, "__kmpc_omp_taskwait");
 }
 
 //! Lower one taskgroup to the exact LLVM OpenMP runtime scope operations.
@@ -8615,36 +8453,7 @@ void transOmpTaskgroup(SgNode *node) {
     ROSE_ABORT();
   }
 
-  const KmpcGlobalTidSourceContext tid_context =
-      require_kmpc_global_tid_source_context(target);
-  SgStatement *tid_init = nullptr;
-  SgVariableDeclaration *tid_declaration =
-      get_kmpc_global_tid(tid_context, scope, &tid_init);
-  if (tid_declaration == nullptr) {
-    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[taskgroup-tid]: runtime thread "
-                    "identity declaration was not built\n");
-    ROSE_ABORT();
-  }
-  const SgName tid_name = getFirstVariable(*tid_declaration).get_name();
-  insertStatement(target, tid_declaration);
-  tid_declaration->set_parent(target->get_parent());
-  if (tid_init != nullptr) {
-    insertStatementAfter(tid_declaration, tid_init);
-  }
-
-  SgExprStatement *begin_call = buildFunctionCallStmt(
-      getKmpcRuntimeFunctionName("__kmpc_taskgroup"), buildVoidType(),
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope)), scope);
-  SgExprStatement *end_call = buildFunctionCallStmt(
-      getKmpcRuntimeFunctionName("__kmpc_end_taskgroup"), buildVoidType(),
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope)), scope);
-  if (begin_call == nullptr || end_call == nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[taskgroup-runtime]: exact begin/end "
-            "runtime calls were not built\n");
-    ROSE_ABORT();
-  }
-
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
   AttachedPreprocessingInfoType before, after;
   cutPreprocessingInfo(target, PreprocessingInfo::before, before);
   cutPreprocessingInfo(target, PreprocessingInfo::after, after);
@@ -8654,41 +8463,19 @@ void transOmpTaskgroup(SgNode *node) {
   target->set_body(nullptr);
   block->set_parent(nullptr);
   replaceStatement(target, block, true);
-  prependStatement(begin_call, block);
-  appendStatement(end_call, block);
+  prependStatement(buildThreadCallStmt("__kmpc_taskgroup", global_tid, block),
+                   block);
+  appendStatement(
+      buildThreadCallStmt("__kmpc_end_taskgroup", global_tid, block), block);
   pastePreprocessingInfo(block, PreprocessingInfo::before, before);
   pastePreprocessingInfo(block, PreprocessingInfo::after, after);
   retireConsumedOmpDirective(target);
 }
 
 void transOmpBarrier(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
   SgOmpBarrierStatement *target = isSgOmpBarrierStatement(node);
   ROSE_ASSERT(target != NULL);
-  SgScopeStatement *scope = target->get_scope();
-  ROSE_ASSERT(scope != NULL);
-
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                          &kmpc_global_tid_init);
-  SgExpression *thread_global_tid = buildVarRefExp(
-      getFirstVariable(*kmpc_global_tid_declaration).get_name(), scope);
-
-  insertStatement(target, kmpc_global_tid_declaration);
-  kmpc_global_tid_declaration->set_parent(target->get_parent());
-
-  if (kmpc_global_tid_init != NULL) {
-    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-  }
-
-  SgExprListExp *parameters =
-      buildExprListExp(buildIntVal(0), thread_global_tid);
-  SgExprStatement *func_call_stmt =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_barrier"),
-                            buildVoidType(), parameters, scope);
-  replaceStatement(target, func_call_stmt, true);
-  retireConsumedOmpDirective(target);
+  replaceByThreadCall(target, "__kmpc_barrier");
 }
 
 //! Simply replace the pragma with a function call to __sync_synchronize ();
@@ -9928,10 +9715,7 @@ static void insertOmpReductionCopyBackStmts(
     vector<SgStatement *> &end_stmt_list, SgBasicBlock *bb1,
     SgInitializedName *orig_var, SgVariableDeclaration *local_decl,
     SgStatement *node) {
-  SgExprStatement *atomic_start_stmt =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_atomic_start"),
-                            buildVoidType(), NULL, bb1);
-  end_stmt_list.push_back(atomic_start_stmt);
+  end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_start", bb1));
   SgExpression *r_exp = NULL;
   auto *orig_var_symbol =
       isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
@@ -9992,10 +9776,7 @@ static void insertOmpReductionCopyBackStmts(
   }
   SgStatement *reduction_stmt = buildAssignStatement(orig_var_lhs_exp, r_exp);
   end_stmt_list.push_back(reduction_stmt);
-  SgExprStatement *atomic_end_stmt =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_atomic_end"),
-                            buildVoidType(), NULL, bb1);
-  end_stmt_list.push_back(atomic_end_stmt);
+  end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_end", bb1));
 }
 
 //! Liao 2/12/2013. Insert the thread-block inner level reduction statement into
@@ -10730,35 +10511,14 @@ void transOmpMaster(SgNode *node) {
   SgStatement *body = target->get_body();
   ROSE_ASSERT(body != NULL);
 
-  SgIfStmt *if_stmt = NULL;
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                          &kmpc_global_tid_init);
-  SgName tid_name = getFirstVariable(*kmpc_global_tid_declaration).get_name();
-
-  insertStatement(target, kmpc_global_tid_declaration);
-  kmpc_global_tid_declaration->set_parent(target->get_parent());
-
-  if (kmpc_global_tid_init != NULL) {
-    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-  }
-
-  SgExprListExp *parameters =
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope));
-  SgExpression *func_exp =
-      buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_master"),
-                           buildIntType(), parameters, scope);
-  if_stmt = buildIfStmt(func_exp, body, NULL);
-
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  SgIfStmt *if_stmt = buildIfStmt(
+      buildThreadCall("__kmpc_master", buildIntType(), global_tid, scope), body,
+      NULL);
   replaceStatement(target, if_stmt, true);
-  SgExprListExp *end_parameters =
-      buildExprListExp(buildIntVal(0), buildVarRefExp(tid_name, scope));
-  SgExprStatement *end_master_call =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_end_master"),
-                            buildVoidType(), end_parameters, scope);
   SgBasicBlock *true_body = ensureBasicBlockAsTrueBodyOfIf(if_stmt);
-  appendStatement(end_master_call, true_body);
+  appendStatement(buildThreadCallStmt("__kmpc_end_master", global_tid, scope),
+                  true_body);
   movePreprocessingInfo(target, if_stmt, PreprocessingInfo::before);
   if (isLast) // the preprocessing info after the last statement may be attached
               // to the inside of its parent scope
@@ -10817,14 +10577,9 @@ static void transOmpCopyprivate(SgOmpSingleStatement *target, SgIfStmt *if_stmt,
   SgBasicBlock *copies = buildBasicBlock();
   SgStatement *publish = buildAssignStatement(
       buildVarRefExp(source),
-      buildCastExp(
-          buildFunctionCallExp(
-              getKmpcRuntimeFunctionName("__kmpc_copyprivate_light"),
-              address_type,
-              buildExprListExp(buildIntVal(0), buildVarRefExp(global_tid),
-                               buildVarRefExp(source)),
-              scope),
-          list_type));
+      buildCastExp(buildThreadCall("__kmpc_copyprivate_light", address_type,
+                                   global_tid, scope, {buildVarRefExp(source)}),
+                   list_type));
   insertStatementAfter(if_stmt, publish);
   insertStatementAfter(
       publish, buildIfStmt(buildNotEqualOp(buildVarRefExp(source), build_list(),
@@ -10874,41 +10629,22 @@ void transOmpSingle(SgNode *node) {
   // subtree will cause troubles.
   target->set_body(NULL);
 
-  SgIfStmt *if_stmt = NULL;
-
-  SgStatement *kmpc_global_tid_init = NULL;
-  SgVariableDeclaration *kmpc_global_tid_declaration =
-      get_kmpc_global_tid(require_kmpc_global_tid_source_context(node), scope,
-                          &kmpc_global_tid_init);
-  insertStatement(target, kmpc_global_tid_declaration);
-  kmpc_global_tid_declaration->set_parent(target->get_parent());
-  if (kmpc_global_tid_init != NULL) {
-    insertStatementAfter(kmpc_global_tid_declaration, kmpc_global_tid_init);
-  }
-  SgExprListExp *single_parameters = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-
-  SgExpression *func_exp =
-      buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_single"),
-                           buildBoolType(), single_parameters, scope);
-  if_stmt = buildIfStmt(func_exp, body, NULL);
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  SgIfStmt *if_stmt = buildIfStmt(
+      buildThreadCall("__kmpc_single", buildBoolType(), global_tid, scope),
+      body, NULL);
 
   replaceStatement(target, if_stmt, true);
   SgBasicBlock *true_body = ensureBasicBlockAsTrueBodyOfIf(if_stmt);
   transOmpVariables(target, true_body);
 
-  SgExprListExp *end_single_parameters = buildExprListExp(
-      buildIntVal(0), buildVarRefExp(kmpc_global_tid_declaration));
-  SgExprStatement *end_single_call =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_end_single"),
-                            buildVoidType(), end_single_parameters, scope);
-  insertStatementAfter(body, end_single_call);
+  insertStatementAfter(
+      body, buildThreadCallStmt("__kmpc_end_single", global_tid, scope));
 
   // handle nowait
   if (!hasClause(target, V_SgOmpNowaitClause))
-    insertStatementAfter(if_stmt,
-                         buildBarrierCall(kmpc_global_tid_declaration, scope));
-  transOmpCopyprivate(target, if_stmt, true_body, kmpc_global_tid_declaration);
+    insertStatementAfter(if_stmt, buildBarrierCall(global_tid, scope));
+  transOmpCopyprivate(target, if_stmt, true_body, global_tid);
   retireConsumedOmpDirective(target);
 }
 
@@ -11468,19 +11204,6 @@ bool isInOmpTargetOffloadingFunc(SgNode *node) {
     return false;
 }
 
-//! Bottom-up processing AST tree to translate all OpenMP constructs
-// the major interface of omp_lowering
-// We now operation on scoped OpenMP regions and blocks
-//    SgBasicBlock
-//      /                   #
-//     /                    #
-// SgOmpParallelStatement   #
-//          \               #
-//           \              #
-//           SgBasicBlock   #
-//               \          #
-//                \         #
-//                SgOmpParallelStatement
 // Whether the directive belongs to a declaration that the file does not
 // contain. The file for the outlined functions keeps the definition of a
 // function this way when it only declares the function.
@@ -11532,6 +11255,8 @@ static void requireLowerableClauses(SgSourceFile *file) {
   }
 }
 
+//! Translate all OpenMP constructs of a file, the major interface of
+//! omp_lowering. The outer regions come first.
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
 
@@ -11996,7 +11721,7 @@ require_kmpc_global_tid_source_context(SgNode *target) {
 
 static SgVariableDeclaration *
 get_kmpc_global_tid(const KmpcGlobalTidSourceContext &context,
-                    SgScopeStatement *scope, SgStatement **init_stmt) {
+                    SgScopeStatement *scope) {
   if (scope == nullptr || context.source_physical_file_id < 0 ||
       context.source_line < 1 || context.enclosing_function_name.empty()) {
     std::cerr << "REX_OMP_LOWERING_INVARIANT[kmpc-tid-context]: runtime "
@@ -12018,13 +11743,9 @@ get_kmpc_global_tid(const KmpcGlobalTidSourceContext &context,
   SgExpression *get_thread_global_tid = buildFunctionCallExp(
       getKmpcRuntimeFunctionName("__kmpc_global_thread_num"), tid_type,
       buildExprListExp(buildIntVal(0)), scope);
-  SgVariableDeclaration *kmpc_tid_declaration = buildVariableDeclaration(
+  return buildVariableDeclaration(
       SgName(kmpc_tid_name), tid_type,
       buildAssignInitializer(get_thread_global_tid, tid_type), scope);
-  if (init_stmt != NULL)
-    *init_stmt = NULL;
-
-  return kmpc_tid_declaration;
 }
 
 static SgFunctionDeclaration *
