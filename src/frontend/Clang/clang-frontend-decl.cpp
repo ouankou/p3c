@@ -36383,6 +36383,13 @@ bool ClangToSageTranslator::VisitConceptDecl(clang::ConceptDecl *concept_decl,
                                              p_sage_source_file,
                                              p_sage_preprocessor_recorder));
 
+  // A concept is a member of a namespace: the parameters of a template that
+  // needs it on demand are not visible in it.
+  llvm::SaveAndRestore<std::vector<const clang::DeclContext *>>
+      parameter_contexts(p_template_parameter_decl_context_stack, {});
+  llvm::SaveAndRestore<std::vector<TemplateParameterSurfaceFrame>>
+      parameter_surfaces(p_template_parameter_surface_stack, {});
+
   SgNonrealDecl *nrdecl = new SgNonrealDecl(SgName(name_str), nullptr);
   nrdecl->set_firstNondefiningDeclaration(nrdecl);
   nrdecl->set_is_concept(true);
@@ -52318,6 +52325,10 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
     if (scope == nullptr) {
       return nullptr;
     }
+    // A concept that isn't written belongs to an auxiliary scope of its
+    // namespace.
+    if (auto *scopes = isSgDeclarationScopeList(scope->get_parent()))
+      return normalizeNamespaceScope(isSgScopeStatement(scopes->get_parent()));
     if (SgClassDeclaration *class_decl = isSgClassDeclaration(scope)) {
       if (SgClassDefinition *class_def = class_decl->get_definition()) {
         return class_def;
