@@ -8050,6 +8050,10 @@ SgNode *deepCopyNodeWithIdentityMapImpl(
                               copied_expression, provenance_contract);
           }
         }
+        // The group belongs to the generated code like its members. It keeps
+        // the lines of its source range, which every group must have.
+        if (source_declaration_group_role && !auxiliary_semantic_owner)
+          copied_located->setTransformation();
         if (original_is_implicit) {
           validate_implicit_cast(copied_cast, "copy");
         }
