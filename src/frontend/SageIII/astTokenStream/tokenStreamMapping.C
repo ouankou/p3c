@@ -94,12 +94,8 @@ int tokenSourceFileId(const SgSourceFile *source_file) {
   return source_id;
 }
 
-bool belongsToTokenSourceFile(const Sg_File_Info *position,
-                              const SgSourceFile *source_file) {
-  const int source_id = tokenSourceFileId(source_file);
-  return position != nullptr && position->get_file_id() == source_id;
-}
-
+// A line directive changes the logical position of a node, but not the file
+// with its tokens.
 bool belongsToPhysicalTokenSourceFile(const Sg_File_Info *position,
                                       const SgSourceFile *source_file) {
   const int source_id = tokenSourceFileId(source_file);
@@ -119,6 +115,18 @@ SgDeclarationGroupStatement *declarationGroupOwner(SgNode *node) {
 
 bool declarationRequiresTokenMapping(SgDeclarationStatement *decl,
                                      SgSourceFile *sourceFile);
+
+bool isIgnorableToken(stream_element *token) {
+  if (token == nullptr || token->p_tok_elem == nullptr) {
+    fprintf(stderr,
+            "REX_TOKEN_INVARIANT[source-position]: token stream contains an "
+            "incomplete token\n");
+    ROSE_ABORT();
+  }
+  return token->p_tok_elem->token_id == C_CXX_WHITESPACE ||
+         token->p_tok_elem->token_id == C_CXX_PREPROCESSING_INFO ||
+         token->p_tok_elem->token_id == C_CXX_COMMENTS;
+}
 
 void detachExactTokenMappingAssociation(
     std::map<SgNode *, TokenStreamSequenceToNodeMapping *> &tokenMap,
@@ -2097,8 +2105,8 @@ TokenMappingTraversal::evaluateSynthesizedAttribute(
 
         const bool from_current_file =
             childLocatedNode != nullptr &&
-            belongsToTokenSourceFile(childLocatedNode->get_file_info(),
-                                     currentSourceFile());
+            belongsToPhysicalTokenSourceFile(childLocatedNode->get_file_info(),
+                                             currentSourceFile());
 
         const auto child_mapping =
             tokenStreamSequenceMap.find(childAttributes[i].node);
@@ -2472,8 +2480,8 @@ TokenMappingTraversal::evaluateSynthesizedAttribute(
           // not include syntax.
 
           // Trim only mappings in the current source file.
-          if (belongsToTokenSourceFile(mappingInfo->node->get_file_info(),
-                                       currentSourceFile())) {
+          if (belongsToPhysicalTokenSourceFile(
+                  mappingInfo->node->get_file_info(), currentSourceFile())) {
             trimLeadingWhiteSpaceFromLeft(mappingInfo,
                                           original_start_of_token_subsequence);
             trimTrailingWhiteSpaceFromRight(mappingInfo,
@@ -3310,15 +3318,9 @@ TokenMappingTraversal::evaluateSynthesizedAttribute(
             ROSE_ASSERT(sizeAfterNewTokenStreamSequenceToNodeMapping >
                         sizeBeforeNewTokenStreamSequenceToNodeMapping);
 
-            // for (int k = starting_NodeSequenceWithoutTokenMapping; k <
-            // ending_NodeSequenceWithoutTokenMapping; k++) for (int k =
-            // starting_NodeSequenceWithoutTokenMapping; k <=
-            // ending_NodeSequenceWithoutTokenMapping; k++)
-
-            // DQ (12/6/2016): Eliminate warning that we want to consider an
-            // error: -Wsign-compare
-            for (size_t k = starting_NodeSequenceWithoutTokenMapping;
-                 k < ending_NodeSequenceWithoutTokenMapping; k++) {
+            // The first node already belongs to the element.
+            for (size_t k = starting_NodeSequenceWithoutTokenMapping + 1;
+                 k <= ending_NodeSequenceWithoutTokenMapping; k++) {
               SgNode *associatedNode = childAttributes[k].node;
               if (associatedNode == nullptr) {
                 fprintf(stderr,
@@ -3561,7 +3563,7 @@ InheritedAttribute TokenMappingTraversal::evaluateInheritedAttribute(
       ROSE_ABORT();
     }
     bool nodeInSourceFile =
-        belongsToTokenSourceFile(locatedFileInfo, currentSourceFile());
+        belongsToPhysicalTokenSourceFile(locatedFileInfo, currentSourceFile());
     ROSE_ASSERT(isSgGlobal(locatedNode) == NULL);
 
     if (nodeInSourceFile == false) {
@@ -3816,11 +3818,18 @@ InheritedAttribute TokenMappingTraversal::evaluateInheritedAttribute(
               isSgForStatement(n->get_parent());
           if (parent_is_forStatement != NULL &&
               n == parent_is_forStatement->get_test()) {
-            while ((end_of_token_subsequence <
-                    original_end_of_token_subsequence) &&
-                   (tokenStream[end_of_token_subsequence]
-                        ->p_tok_elem->token_lexeme != ";")) {
-              end_of_token_subsequence++;
+            // The test has the semicolon that follows it. There is none if a
+            // macro contains the loop header.
+            int next = end_of_token_subsequence;
+            if (tokenStream[next]->p_tok_elem->token_lexeme != ";") {
+              do {
+                ++next;
+              } while (next <= original_end_of_token_subsequence &&
+                       isIgnorableToken(tokenStream[next]));
+            }
+            if (next <= original_end_of_token_subsequence &&
+                tokenStream[next]->p_tok_elem->token_lexeme == ";") {
+              end_of_token_subsequence = next;
             }
           }
 
@@ -4168,18 +4177,6 @@ bool tokenFollowsSourcePosition(stream_element *token, int line, int column) {
     return true;
   }
   return false;
-}
-
-bool isIgnorableToken(stream_element *token) {
-  if (token == nullptr || token->p_tok_elem == nullptr) {
-    fprintf(stderr,
-            "REX_TOKEN_INVARIANT[source-position]: token stream contains an "
-            "incomplete token\n");
-    ROSE_ABORT();
-  }
-  return token->p_tok_elem->token_id == C_CXX_WHITESPACE ||
-         token->p_tok_elem->token_id == C_CXX_PREPROCESSING_INFO ||
-         token->p_tok_elem->token_id == C_CXX_COMMENTS;
 }
 
 int findFirstTokenAtOrAfterSourcePosition(
