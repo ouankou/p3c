@@ -63291,6 +63291,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                         previous_declaration->get_type());
         canonical_function_signature = previous_declaration->get_type();
         ASSERT_not_null(canonical_function_signature);
+      } else if (p_lambda_call_operator_definition_transactions.count(
+                     function_decl) != 0) {
+        // The closure class has declared the call operator that the lambda
+        // defines now.
+        const auto published = p_decl_translation_map.find(function_decl);
+        if (published != p_decl_translation_map.end())
+          canonical_function_signature =
+              isSgFunctionDeclaration(published->second)->get_type();
       }
     }
 
@@ -69239,7 +69247,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           }
         }
 
-        if (first_nondef == nullptr && !current_matches_first_source_decl) {
+        // The closure class of a lambda declares its call operator before the
+        // lambda defines it.
+        if (first_nondef == nullptr &&
+            (!current_matches_first_source_decl ||
+             p_lambda_call_operator_definition_transactions.count(
+                 function_decl) != 0)) {
           auto map_it =
               p_decl_translation_map.find(function_decl->getFirstDecl());
           if (map_it != p_decl_translation_map.end()) {
