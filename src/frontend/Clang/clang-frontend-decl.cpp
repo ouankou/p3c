@@ -39383,76 +39383,6 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
     scope_context = scope_context->getParent();
   }
 
-  auto translate_decl_context_on_demand = [&](clang::DeclContext *ctx) {
-    if (ctx == nullptr) {
-      return;
-    }
-    if (!is_declaration_scope_context(ctx)) {
-      return;
-    }
-    clang::Decl *context_decl = llvm::dyn_cast<clang::Decl>(ctx);
-    if (context_decl == nullptr) {
-      return;
-    }
-
-    clang::Decl *lookup_decl = context_decl;
-    clang::Decl *canonical_decl = context_decl->getCanonicalDecl();
-
-    if (clang::RecordDecl *record_decl =
-            llvm::dyn_cast<clang::RecordDecl>(context_decl)) {
-      if (clang::RecordDecl *definition = record_decl->getDefinition()) {
-        lookup_decl = definition;
-      }
-      if (clang::RecordDecl *canonical_record =
-              llvm::dyn_cast_or_null<clang::RecordDecl>(
-                  record_decl->getCanonicalDecl())) {
-        canonical_decl = canonical_record;
-      }
-
-      // Avoid recursive re-entry while the enclosing record is in-flight.
-      if (p_decl_translation_in_progress.find(record_decl) !=
-              p_decl_translation_in_progress.end() ||
-          p_decl_translation_in_progress.find(lookup_decl) !=
-              p_decl_translation_in_progress.end() ||
-          (canonical_decl != nullptr &&
-           p_decl_translation_in_progress.find(canonical_decl) !=
-               p_decl_translation_in_progress.end()) ||
-          p_decl_translation_on_demand.find(record_decl) !=
-              p_decl_translation_on_demand.end() ||
-          p_decl_translation_on_demand.find(lookup_decl) !=
-              p_decl_translation_on_demand.end() ||
-          (canonical_decl != nullptr &&
-           p_decl_translation_on_demand.find(canonical_decl) !=
-               p_decl_translation_on_demand.end())) {
-        return;
-      }
-    } else {
-      if (p_decl_translation_in_progress.find(lookup_decl) !=
-              p_decl_translation_in_progress.end() ||
-          (canonical_decl != nullptr &&
-           p_decl_translation_in_progress.find(canonical_decl) !=
-               p_decl_translation_in_progress.end()) ||
-          p_decl_translation_on_demand.find(lookup_decl) !=
-              p_decl_translation_on_demand.end() ||
-          (canonical_decl != nullptr &&
-           p_decl_translation_on_demand.find(canonical_decl) !=
-               p_decl_translation_on_demand.end())) {
-        return;
-      }
-    }
-
-    auto has_translation = [&](clang::Decl *key) {
-      return key != nullptr &&
-             p_decl_translation_map.find(key) != p_decl_translation_map.end();
-    };
-
-    if (!has_translation(lookup_decl) && !has_translation(canonical_decl)) {
-      TraverseOnDemand(lookup_decl);
-    }
-  };
-
-  translate_decl_context_on_demand(scope_context);
-
   auto resolve_alias_scope =
       [&](clang::DeclContext *ctx) -> SgScopeStatement * {
     while (ctx != nullptr && llvm::isa<clang::LinkageSpecDecl>(ctx)) {
@@ -39485,9 +39415,15 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
 
   clang::DeclContext *lexical_context =
       type_alias_template_decl->getLexicalDeclContext();
-  translate_decl_context_on_demand(lexical_context);
   SgScopeStatement *parent_scope = resolve_alias_scope(lexical_context);
   ASSERT_not_null(parent_scope);
+
+  // A class that is translated for its scope declares all of its members.
+  auto translated = p_decl_translation_map.find(type_alias_template_decl);
+  if (translated != p_decl_translation_map.end()) {
+    *node = translated->second;
+    return true;
+  }
 
   const bool suppress_alias_template = typedefNameIsSuppressed(type_alias_decl);
   const bool hidden_class_template_owner =
@@ -39570,6 +39506,10 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
   } type_alias_template_parameter_surface_guard{
       p_exact_template_parameter_stack, p_template_parameter_surface_stack,
       param_list, owned_alias_template_parameters, alias_type_scope};
+  // The type belongs to the alias template, not to its user.
+  llvm::SaveAndRestore<std::vector<const clang::DeclContext *>>
+      parameter_context(p_template_parameter_decl_context_stack,
+                        {type_alias_template_decl->getDeclContext()});
 
   auto build_in_alias_declaration_scope = [&](auto &&build_type) -> SgType * {
     const bool push_scope = SageBuilder::topScopeStack() != alias_type_scope;
