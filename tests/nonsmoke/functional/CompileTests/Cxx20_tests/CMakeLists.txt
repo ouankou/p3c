@@ -134,6 +134,7 @@ set(CXX20_TESTCODES
   rex_frontend_paren_list_array_unknown_bound.cpp
   rex_frontend_defaulted_comparison_owner.cpp
   rex_frontend_requires_expression_syntax.cpp
+  rex_frontend_using_concepts.cpp
   rex_frontend_using_enum.cpp
   rex_frontend_interned_decltype_parameter.cpp
   rex_frontend_substituted_literal_template_argument.cpp
@@ -704,6 +705,12 @@ rex_add_cxx20_roundtrip_test(
   "\\[&?x([(](number|object|first)[)]|[{](number|object|first)[}])\\]")
 rex_add_cxx20_roundtrip_test(
   rex_frontend_requires_expression_syntax "typename common<T, U>")
+
+foreach(_source
+  rex_frontend_using_concepts
+  )
+  rex_add_header_roundtrip_test(${_source} c++20 Cxx20_tests)
+endforeach()
 
 set(_rex_cxx20_char8_source
     "${CMAKE_CURRENT_SOURCE_DIR}/rex_cxx20_char8_type_identity.cpp")
