@@ -1959,6 +1959,7 @@ const BinaryOpFactory binaryOpFactories[] = {
     REX_JSON_BINARY_OP(SgGreaterOrEqualOp),
     REX_JSON_BINARY_OP(SgEqualityOp),
     REX_JSON_BINARY_OP(SgNotEqualOp),
+    REX_JSON_BINARY_OP(SgSpaceshipOp),
     REX_JSON_BINARY_OP(SgLshiftOp),
     REX_JSON_BINARY_OP(SgRshiftOp),
     REX_JSON_BINARY_OP(SgAndOp),
