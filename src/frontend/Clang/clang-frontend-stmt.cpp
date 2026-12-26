@@ -12007,6 +12007,12 @@ bool ClangToSageTranslator::VisitRequiresExpr(
     ~RequiresParameterConstructionGuard() { finish(); }
   } requires_parameter_guard{p_requires_parameter_construction_stack};
 
+  // The parameters and requirements have the role of the expression.
+  std::optional<SemanticExpressionConstruction> semantic_construction;
+  if (hasExactSemanticExpressionConstructionRole("VisitRequiresExpr"))
+    semantic_construction.emplace(p_semantic_expression_subtree_depth,
+                                  "VisitRequiresExpr");
+
   SgFunctionParameterList *local_parameters = nullptr;
   SgFunctionParameterList *written_parameters = nullptr;
   SgFunctionParameterScope *local_parameter_scope = nullptr;

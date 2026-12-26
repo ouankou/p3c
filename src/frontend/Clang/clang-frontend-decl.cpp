@@ -10319,6 +10319,18 @@ ClangToSageTranslator::lookupActiveRequiresExpressionParameter(
   return resolved;
 }
 
+SgScopeStatement *
+ClangToSageTranslator::scopeAroundRequiresExpressions() const {
+  auto scope = SageBuilder::ScopeStack.rbegin();
+  const auto end = SageBuilder::ScopeStack.rend();
+  for (auto frame = p_requires_parameter_construction_stack.rbegin();
+       frame != p_requires_parameter_construction_stack.rend() &&
+       scope != end && *scope == frame->scope;
+       ++frame)
+    ++scope;
+  return scope != end ? *scope : nullptr;
+}
+
 SgInitializedName *ClangToSageTranslator::lookupFunctionParameterFromOwner(
     const clang::ParmVarDecl *parameter) {
   if (parameter == nullptr) {
@@ -10373,7 +10385,7 @@ SgInitializedName *ClangToSageTranslator::lookupFunctionParameterFromOwner(
         frame.parameter_list != nullptr &&
         frame.parameter_list->get_parent() == nullptr &&
         frame.declaration_scope != nullptr &&
-        SageBuilder::topScopeStack() == frame.declaration_scope &&
+        scopeAroundRequiresExpressions() == frame.declaration_scope &&
         frame.parameter_list->get_args().size() ==
             parameter_owner->getNumParams() +
                 (parameter_owner->isVariadic() ? 1u : 0u);
@@ -10383,7 +10395,7 @@ SgInitializedName *ClangToSageTranslator::lookupFunctionParameterFromOwner(
       ROSE_ASSERT(frame.parameter_list != nullptr &&
                   frame.parameter_list->get_parent() == nullptr &&
                   frame.declaration_scope != nullptr &&
-                  SageBuilder::topScopeStack() == frame.declaration_scope);
+                  scopeAroundRequiresExpressions() == frame.declaration_scope);
       const auto &parameters = frame.parameter_list->get_args();
       ROSE_ASSERT(parameters.size() ==
                       parameter_owner->getNumParams() +
@@ -10427,7 +10439,7 @@ SgInitializedName *ClangToSageTranslator::lookupFunctionParameterFromOwner(
           (parameter_owner == active_declaration ||
            parameter_owner == active_parameter_owner) &&
           active_declaration_scope != nullptr &&
-          SageBuilder::topScopeStack() == active_declaration_scope;
+          scopeAroundRequiresExpressions() == active_declaration_scope;
       if (exact_signature_transaction) {
         SgInitializedName *constructed_parameter = isSgInitializedName(
             TraverseOnDemand(const_cast<clang::ParmVarDecl *>(parameter)));

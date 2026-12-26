@@ -4420,6 +4420,9 @@ protected:
       const char *context);
   SgInitializedName *
   lookupActiveFunctionBodyParameter(const clang::ParmVarDecl *parameter);
+  // The current scope, or the one around the requires expressions whose
+  // parameters are being used.
+  SgScopeStatement *scopeAroundRequiresExpressions() const;
   SgInitializedName *
   lookupFunctionParameterFromOwner(const clang::ParmVarDecl *parameter);
   SgInitializedName *
