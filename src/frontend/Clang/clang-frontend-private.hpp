@@ -3033,32 +3033,12 @@ public:
       ROSE_ABORT();
     }
 
-    // Check if this is an OMP pragma - handle multiple spaces
-    // Pattern: # <spaces> pragma <spaces> omp <rest>
-    size_t pos = 0;
-
-    // Check for '#'
-    if (pos >= original_text.size() || original_text[pos] != '#') {
-      return;
-    }
-    ++pos;
-
-    // Skip whitespace after '#'
-    pos = skipWhitespace(original_text, pos);
-
-    // Check for "pragma"
-    if (original_text.compare(pos, 6, "pragma") != 0) {
-      return;
-    }
-    pos += 6;
-
-    // Must have at least one whitespace after "pragma"
-    if (pos >= original_text.size() || !isWhitespace(original_text[pos])) {
-      return;
-    }
-    pos = skipWhitespace(original_text, pos);
-
+    // A pragma without a directive has no effect.
     std::string pragma_text = stripCommentsForPragmaParser(original_text);
+    const std::size_t keyword = skipWhitespace(pragma_text, 1);
+    if (pragma_text.compare(keyword, 6, "pragma") != 0 ||
+        skipWhitespace(pragma_text, keyword + 6) == keyword + 6)
+      return;
     bool has_top_level_macro_expansion = false;
     if ((p_structured_openmp_enabled && isOmpPragmaText(pragma_text)) ||
         (p_structured_openacc_enabled && isAccPragmaText(pragma_text))) {

@@ -9,6 +9,7 @@
   _Pragma("GCC diagnostic pop")
 #define UNROLL(N) PRAGMA(clang loop unroll_count(N))
 #define INTERLEAVE _Pragma("clang loop interleave_count(2)")
+#define NOTHING(...) PRAGMA(__VA_ARGS__)
 #define EACH(I, N) for (int I = 0; I < N; ++I)
 #define UNROLLED(I, N) UNROLL(2) EACH(I, N)
 
@@ -31,6 +32,9 @@ struct member {
   } aligned;
 };
 QUIET(static int one(void) { return 1; })
+_Pragma("") int zero;
+#pragma /* no directive */
+#pragma
 _Pragma("pack(push, 1)") _Pragma("pack(push, 2)") struct two {
   char c;
   int i;
@@ -52,6 +56,10 @@ int main(void) {
   INTERLEAVE for (int i = 0; i < 4; ++i) sum += i;
   UNROLL(4) EACH(i, 4) sum += i;
   UNROLLED(i, 4) { sum += i; }
+  _Pragma(" ") sum += zero;
+  NOTHING() sum += zero;
+  _Pragma("/* no directive */") sum += zero;
+#pragma // no directive
   if (sum == 24)
     UNROLLED(i, 4) sum += i;
   else

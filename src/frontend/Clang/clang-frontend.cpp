@@ -7734,7 +7734,8 @@ void SagePreprocessorRecord::moduleImport(clang::SourceLocation ImportLoc,
 bool SagePreprocessorRecord::HandleComment(clang::Preprocessor &PP,
                                            clang::SourceRange Comment) {
   clang::SourceLocation loc = Comment.getBegin();
-  if (!shouldRecordDirective(loc)) {
+  // A comment in the operand of a _Pragma operator is a part of the operand.
+  if (loc.isMacroID() || !shouldRecordDirective(loc)) {
     return false;
   }
 

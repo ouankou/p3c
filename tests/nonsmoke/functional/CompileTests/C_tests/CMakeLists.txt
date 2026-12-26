@@ -1808,14 +1808,15 @@ set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
-# The preprocessed output has the same pragmas in the same order.
+# The preprocessed output has the same pragmas in the same order. The ones
+# without a directive have no effect, and the compiler ignores them.
 add_test(
   NAME C_tests_rex_frontend_pragma_operator_roundtrip
   COMMAND ${BASH_EXECUTABLE} -c
     "set -e -o pipefail; name=rex_frontend_pragma_operator.c; \
      rm -rf rex_frontend_pragma_operator; mkdir rex_frontend_pragma_operator; \
      cd rex_frontend_pragma_operator; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
-     pragmas() { ${CMAKE_C_COMPILER} -E -P \"\$1\" | sed -n 's/^ *#pragma/#pragma/p'; }; \
+     pragmas() { ${CMAKE_C_COMPILER} -E -P \"\$1\" | sed -n 's/^ *\\(#pragma *[^ ]\\)/\\1/p'; }; \
      pragmas \$name > expected; \
      for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
        $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
