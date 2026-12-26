@@ -16572,6 +16572,25 @@ SgType *loopTestType(const SageInterface::CanonicalLoopHeader &header) {
                         header.index);
 }
 
+bool isUnsignedLoopType(SgType *type, const SgNode *context) {
+  bool is_unsigned = false;
+  unsigned width = 0;
+  SageInterface::requireTargetIntegerDomain(type, context, is_unsigned, width);
+  return is_unsigned;
+}
+
+// The type in which to count the iterations of a loop. There can be more of
+// them than a signed type can count, if the loop compares values of 64 bits.
+SgType *loopCountType(const SageInterface::CanonicalLoopHeader &header) {
+  bool is_unsigned = false;
+  unsigned width = 64;
+  if (SgType *type = loopTestType(header))
+    SageInterface::requireTargetIntegerDomain(type, header.index, is_unsigned,
+                                              width);
+  return width < 64 ? static_cast<SgType *>(buildLongLongType())
+                    : buildUnsignedLongLongType();
+}
+
 bool sameExactInteger(const ExactIntegerValue &left,
                       const ExactIntegerValue &right) {
   return left.negative == right.negative && left.magnitude == right.magnitude;
@@ -16712,12 +16731,7 @@ SageInterface::buildCanonicalLoopUpperBound(const CanonicalLoopHeader &header) {
 bool SageInterface::hasUnsignedCanonicalLoopTest(
     const CanonicalLoopHeader &header) {
   SgType *type = loopTestType(header);
-  if (type == nullptr)
-    return true;
-  bool is_unsigned = false;
-  unsigned width = 0;
-  requireTargetIntegerDomain(type, header.index, is_unsigned, width);
-  return is_unsigned;
+  return type == nullptr || isUnsignedLoopType(type, header.index);
 }
 
 SgExpression *
@@ -16755,16 +16769,22 @@ SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
   ConvertedLoopBound last = convertedUpperBound(header);
   if (!header.increasing)
     std::swap(first, last);
+  // An unsigned type also counts right from the converted values.
+  auto widen_last = [&]() {
+    if (isUnsignedLoopType(type, header.index))
+      last.convertTo(type);
+    last.widenTo(type);
+  };
   SgExpression *count = nullptr;
   if (isLoopConstant(first.value(), 0)) {
     // One more than the last value can be too large for its type.
     if (header.inclusive)
-      last.widenTo(type);
+      widen_last();
     count = last.build();
   } else {
     // The difference of two values can be too large for their type.
     if (!first.value() || first.value()->negative)
-      last.widenTo(type);
+      widen_last();
     count = buildSubtractOp(last.build(), first.build(), type);
   }
   if (!countsByOne(header)) {
@@ -16784,7 +16804,8 @@ SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
 }
 
 // The value of the index after `iterations` iterations, which are counted in
-// the signed type `type`.
+// `type`, the count type of the loop. It is right when it is converted to the
+// type of the index.
 static SgExpression *
 buildLoopIndexAfter(const SageInterface::CanonicalLoopHeader &header,
                     SgExpression *iterations, SgType *type) {
@@ -16792,7 +16813,7 @@ buildLoopIndexAfter(const SageInterface::CanonicalLoopHeader &header,
   if (!countsByOne(header)) {
     SgExpression *stride =
         SageInterface::copyExpression(withoutImplicitCasts(header.stride));
-    // An unsigned stride would make the product unsigned.
+    // The type of the stride must not be the one of the product.
     if (isSgIntVal(stride) == nullptr)
       stride = buildCastExp(stride, type);
     iterations = buildMultiplyOp(iterations, stride, type);
@@ -16809,12 +16830,12 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
   SgBasicBlock *scope =
       owner != nullptr ? isSgBasicBlock(owner->get_parent()) : nullptr;
   ROSE_ASSERT(scope != nullptr && isAncestor(owner, &plan.outerLoop()));
-  SgType *type = buildLongLongType();
   SgGlobal *global_scope = getGlobalScope(owner);
 
   struct Level {
     SgForStatement *loop;
     CanonicalLoopHeader header;
+    SgType *type;
     SgVariableSymbol *block;
     SgExpression *block_size;
     SgExpression *count;
@@ -16827,11 +16848,12 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
     const bool canonical = isCanonicalForLoop(level.loop, level.header);
     ROSE_ASSERT(canonical);
     const std::string name = "__" + level.header.index->get_name().getString();
-    level.count = buildCanonicalLoopTripCount(level.header, type);
+    level.type = loopCountType(level.header);
+    level.count = buildCanonicalLoopTripCount(level.header, level.type);
     if (isSgIntVal(level.count) == nullptr) {
       SgVariableDeclaration *count = buildVariableDeclaration(
-          name + "_count" + generateUniqueVariableName(global_scope, ""), type,
-          buildAssignInitializer(level.count, type), scope);
+          name + "_count" + generateUniqueVariableName(global_scope, ""),
+          level.type, buildAssignInitializer(level.count, level.type), scope);
       insertStatementBefore(owner, count);
       level.count = buildVarRefExp(count);
     }
@@ -16853,7 +16875,8 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
     SgVariableDeclaration *index = buildVariableDeclaration(
         "__" + level->header.index->get_name().getString() + "_block" +
             generateUniqueVariableName(global_scope, ""),
-        type, buildAssignInitializer(buildIntVal(0), type), blocks);
+        level->type, buildAssignInitializer(buildIntVal(0), level->type),
+        blocks);
     replaceStatement(blocks->get_init_stmt().front(), index);
     level->block = getFirstVarSym(index);
     replaceStatement(blocks->get_test(),
@@ -16863,27 +16886,31 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
     replaceExpression(blocks->get_increment(),
                       buildPlusAssignOp(buildVarRefExp(level->block),
                                         copyExpression(level->block_size),
-                                        type));
+                                        level->type));
     nest = blocks;
   }
 
   // The conversions in the old bounds need the loops to be in the program.
   for (const Level &level : levels) {
-    auto build_block_end = [&]() {
-      return buildAddOp(buildVarRefExp(level.block),
-                        copyExpression(level.block_size), type);
-    };
+    SgExpression *rest = buildSubtractOp(
+        copyExpression(level.count), buildVarRefExp(level.block), level.type);
     SgExpression *end = buildConditionalExp(
-        buildLessThanOp(build_block_end(), copyExpression(level.count),
-                        logical_type),
-        build_block_end(), level.count, type);
-    SgExpression *lower =
-        buildLoopIndexAfter(level.header, buildVarRefExp(level.block), type);
-    SgExpression *test = buildLoopComparison(
+        buildLessThanOp(copyExpression(level.block_size), rest, logical_type),
+        buildAddOp(buildVarRefExp(level.block),
+                   copyExpression(level.block_size), level.type),
+        level.count, level.type);
+    SgExpression *lower = buildLoopIndexAfter(
+        level.header, buildVarRefExp(level.block), level.type);
+    // The index after the last iteration can be too large for its type, and
+    // then it can be less than the ones before.
+    SgExpression *upper = buildLoopIndexAfter(level.header, end, level.type);
+    SgType *index_type = loopIndexType(level.header);
+    if (!isEquivalentType(index_type, level.type))
+      upper = buildCastExp(upper, index_type);
+    SgExpression *test = buildNotEqualOp(
         buildVarRefExp(isSgVariableSymbol(
             level.header.index->get_symbol_from_symbol_table())),
-        buildLoopIndexAfter(level.header, end, type), level.header.increasing,
-        false, logical_type);
+        upper, logical_type);
     SageInterface::deleteAST(level.block_size);
     setLoopLowerBound(level.loop, lower);
     replaceExactLoopHeaderSemanticExpression(
