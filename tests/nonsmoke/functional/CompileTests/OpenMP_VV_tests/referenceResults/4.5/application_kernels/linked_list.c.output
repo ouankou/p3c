@@ -4,3 +4,4 @@
 #pragma omp target
 #pragma omp target exit data map(from:temp[0:1])
 #pragma omp target exit data map(from:temp[0:1])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

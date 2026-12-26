@@ -2,3 +2,4 @@
 #pragma omp target enter data map(to:s.len,s.data[0:s.len]) map(alloc:s.data)
 #pragma omp target
 #pragma omp target exit data map(delete:s.len,s.data,s.data[0:s.len])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

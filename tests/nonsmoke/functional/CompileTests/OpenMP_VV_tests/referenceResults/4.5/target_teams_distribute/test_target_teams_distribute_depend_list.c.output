@@ -5,3 +5,4 @@
 #pragma omp target teams distribute nowait depend(out:e) map(alloc:a[0:N],e[0:N],f[0:N])
 #pragma omp target teams distribute nowait depend(out:e) map(alloc:b[0:N],e[0:N],g[0:N])
 #pragma omp taskwait
+#pragma omp target map(from:_ompvv_isOffloadingOn)

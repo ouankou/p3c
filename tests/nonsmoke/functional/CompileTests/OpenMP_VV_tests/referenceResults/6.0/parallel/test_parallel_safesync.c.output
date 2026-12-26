@@ -3,3 +3,4 @@
 #pragma omp atomic capture
 #pragma omp atomic read acquire
 #pragma omp atomic release
+#pragma omp target map(from:_ompvv_isOffloadingOn)

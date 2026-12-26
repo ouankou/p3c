@@ -4,3 +4,4 @@
 #pragma omp atomic write
 #pragma omp atomic read
 #pragma omp flush
+#pragma omp target map(from:_ompvv_isOffloadingOn)

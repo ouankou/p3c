@@ -3,3 +3,4 @@
 #pragma omp taskwait depend(out:a) nowait
 #pragma omp dispatch depend(in:a)
 #pragma omp taskwait
+#pragma omp target map(from:_ompvv_isOffloadingOn)

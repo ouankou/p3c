@@ -3,3 +3,4 @@
 #pragma omp task depend(out:arr[i])
 #pragma omp task depend(inoutset:arr[i])
 #pragma omp task depend(inoutset:arr[i])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

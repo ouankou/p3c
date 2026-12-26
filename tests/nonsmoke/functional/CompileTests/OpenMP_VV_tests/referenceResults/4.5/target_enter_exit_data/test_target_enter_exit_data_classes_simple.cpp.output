@@ -4,3 +4,4 @@
 #pragma omp target exit data map(from:mySelf[0:1])
 #pragma omp target defaultmap(tofrom:scalar)
 #pragma omp target map(from:array_copy[0:N],sum_copy) defaultmap(tofrom:scalar)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

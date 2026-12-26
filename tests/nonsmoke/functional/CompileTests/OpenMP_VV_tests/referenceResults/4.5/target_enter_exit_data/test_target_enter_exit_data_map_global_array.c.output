@@ -4,3 +4,5 @@
 #pragma omp target data map(tofrom:A) map(from:B)
 #pragma omp target exit data map(delete:A)
 #pragma omp target map(to:A)
+#pragma omp target map(from:_ompvv_isOffloadingOn)
+#pragma omp target map(from:_ompvv_isOffloadingOn) map(to:_ompvv_isSharedEnv)

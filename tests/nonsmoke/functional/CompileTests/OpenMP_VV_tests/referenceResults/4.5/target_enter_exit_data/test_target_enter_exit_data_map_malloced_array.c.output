@@ -4,3 +4,4 @@
 #pragma omp target data map(tofrom:x[:N]) map(from:y[:N])
 #pragma omp target exit data map(delete:x[:N])
 #pragma omp target map(to:x[:N])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

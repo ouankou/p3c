@@ -13,3 +13,4 @@
 #pragma omp target exit data map(from:h_array[0:N]) depend(in:h_array)
 #pragma omp taskwait
 #pragma omp target exit data map(release:h_array[0:N],val)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

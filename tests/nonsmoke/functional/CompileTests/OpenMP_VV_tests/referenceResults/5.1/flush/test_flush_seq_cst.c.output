@@ -8,3 +8,4 @@
 #pragma omp atomic write
 #pragma omp atomic read
 #pragma omp flush seq_cst
+#pragma omp target map(from:_ompvv_isOffloadingOn)

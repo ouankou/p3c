@@ -4,3 +4,4 @@
 #pragma omp task depend(out:B) shared(B) affinity(A[0:N])
 #pragma omp task depend(in:B) shared(B) affinity(A[0:N])
 #pragma omp taskwait
+#pragma omp target map(from:_ompvv_isOffloadingOn)

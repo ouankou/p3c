@@ -4,3 +4,4 @@
 #pragma omp target map(from:after_value)
 #pragma omp target update from(c?a:b)
 #pragma omp target exit data map(delete:a,b)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

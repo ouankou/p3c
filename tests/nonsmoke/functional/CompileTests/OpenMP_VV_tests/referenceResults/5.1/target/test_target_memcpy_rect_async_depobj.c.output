@@ -3,3 +3,4 @@
 #pragma omp target is_device_ptr(devRect) device(t) depend(depobj:obj)
 #pragma omp taskwait depend(depobj:obj)
 #pragma omp depobj(obj) destroy
+#pragma omp target map(from:_ompvv_isOffloadingOn)

@@ -1,1 +1,2 @@
 #pragma omp parallel default(firstprivate) num_threads(OMPVV_NUM_THREADS_HOST)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

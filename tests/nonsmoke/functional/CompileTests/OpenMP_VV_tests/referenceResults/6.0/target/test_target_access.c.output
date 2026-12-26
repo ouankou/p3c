@@ -1,2 +1,3 @@
 #pragma omp target map(array[0:N]) device(first_dev)
 #pragma omp target map(array[0:N]) device(second_dev)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

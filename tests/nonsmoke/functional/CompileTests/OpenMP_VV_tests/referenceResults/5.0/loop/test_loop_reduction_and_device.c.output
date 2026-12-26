@@ -1,3 +1,4 @@
 #pragma omp target parallel num_threads(OMPVV_NUM_THREADS_DEVICE) map(tofrom:result,a,num_threads)
 #pragma omp loop reduction(&&:result)
 #pragma omp for
+#pragma omp target map(from:_ompvv_isOffloadingOn)

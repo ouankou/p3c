@@ -14,3 +14,4 @@
 #pragma omp target map(alloc:h_array[0:N]) map(from:h_array_copy[0:N]) depend(in:h_array) depend(out:h_array_copy)
 #pragma omp taskwait
 #pragma omp target exit data map(delete:h_array[0:N],val)
+#pragma omp target map(from:_ompvv_isOffloadingOn)
