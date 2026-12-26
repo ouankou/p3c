@@ -8,6 +8,7 @@
 
 #include "sage3basic.h"
 
+#include "fixupCopy.h"
 #include "sageBuilder.h"
 
 #include <algorithm>
@@ -1002,8 +1003,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
   }
   ROSE_ASSERT(isSgStatement(global_scoped_ancestor));
   ROSE_ASSERT(global_scoped_ancestor->get_parent() == func_scope);
-  result = buildStructDeclaration(
-      declaration_ownership::transformationDetached(), decl_name, func_scope);
+  result = buildWrapperDeclaration(
+      decl_name, SageInterface::getEnclosingFunctionDeclaration(s), func_scope);
   insertStatementBefore(isSgStatement(global_scoped_ancestor), result);
   movePreprocessingInfo(isSgStatement(global_scoped_ancestor), result);
 
@@ -1012,6 +1013,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
   ROSE_ASSERT(def != NULL);
   SgScopeStatement *def_scope = isSgScopeStatement(def);
   ROSE_ASSERT(def_scope != NULL);
+  SgTreeCopy type_bindings;
+  bindMemberTypes(s, syms, type_bindings);
   for (ASTtools::VarSymSet_t::const_iterator i = syms.begin(); i != syms.end();
        ++i) {
     const SgInitializedName *i_name = (*i)->get_declaration();
@@ -1020,7 +1023,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
         isSgVariableSymbol(i_name->get_symbol_from_symbol_table());
     ROSE_ASSERT(i_symbol != NULL);
     string member_name = i_name->get_name().str();
-    SgType *member_type = i_name->get_type();
+    SgType *member_type = SageInterface::materializeTypeWithCopyMap(
+        i_name->get_type(), type_bindings);
     // The structure can come before the class that a capture pointer leads to.
     if (symsUsingAddress.find(i_symbol) == symsUsingAddress.end())
       member_type = isCapturePointer(i_name) ? buildPointerType(buildVoidType())
@@ -1691,7 +1695,7 @@ std::string Outliner::generatePackingStatements(
 
   if (useStructureWrapper) {
     ROSE_ASSERT(struct_decl != NULL);
-    my_type = struct_decl->get_type();
+    my_type = wrapperType(struct_decl);
   } else // default case for parameter wrapping is to use an array of pointers
   {
     SgType *pointer_type = buildPointerType(buildVoidType());

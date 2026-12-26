@@ -4942,6 +4942,9 @@ protected:
       const SgTemplateArgumentPtrList *terminalSemanticTemplateArgs,
       const SgTemplateArgumentPtrList *terminalReferenceTemplateArgs,
       SgDeclarationStatement *terminalDeclaration = nullptr);
+  // Build `this`, also where Clang leaves out the object of a member access.
+  SgThisExp *buildThisExpression(clang::QualType type);
+
   void buildConversionFunctionId(SgExpression *reference,
                                  const clang::DeclarationNameInfo &name,
                                  bool source_written = true);

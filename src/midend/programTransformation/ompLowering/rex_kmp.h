@@ -238,6 +238,18 @@ struct __tgt_bin_desc *register_cubin(const char *);
 
 #ifdef __cplusplus
 }
+
+template <typename Capture> void rex_omp_delete_capture(void *capture) {
+  delete static_cast<Capture *>(capture);
+}
+
+/* Submit a task whose capture was allocated with new. */
+template <typename Capture>
+void rex_omp_task_owned(void (*fn)(void *), Capture *capture, bool if_clause,
+                        unsigned untied, bool final_clause, void *dependences) {
+  rex_omp_task_owned(fn, capture, rex_omp_delete_capture<Capture>, if_clause,
+                     untied, final_clause, dependences);
+}
 #endif
 
 static inline void *rex_pack_literal_arg_bytes(const void *src, size_t size) {

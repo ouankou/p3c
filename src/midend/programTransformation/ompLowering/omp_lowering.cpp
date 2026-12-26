@@ -6082,6 +6082,8 @@ void transOmpParallel(SgNode *node) {
                // means pointer dereferencing)
   SgFunctionDeclaration *outlined_func =
       generateOutlinedTask(node, wrapper_name, syms, pdSyms3);
+  auto *outlined_declaration =
+      isSgFunctionDeclaration(outlined_func->get_firstNondefiningDeclaration());
 
   SgScopeStatement *p_scope = target->get_scope();
   ROSE_ASSERT(p_scope != NULL);
@@ -6099,7 +6101,7 @@ void transOmpParallel(SgNode *node) {
   SgExpression *source_location_info = buildIntVal(0);
   SgExpression *outlined_function_parameter_amount = buildIntVal(syms.size());
   SgExpression *outlined_function_argument =
-      static_cast<SgExpression *>(buildFunctionRefExp(outlined_func));
+      Outliner::buildFunctionReference(outlined_declaration, p_scope);
   SgFunctionParameterTypeList *micro_parameters =
       new SgFunctionParameterTypeList();
   micro_parameters->append_argument(buildPointerType(buildIntType()));
@@ -6185,8 +6187,9 @@ void transOmpParallel(SgNode *node) {
       ROSE_ASSERT(actual_arg != NULL);
       appendExpression(parameters, actual_arg);
     }
-    else_stmt = buildFunctionCallStmt(outlined_func->get_name(),
-                                      buildVoidType(), parameters, p_scope);
+    else_stmt = buildExprStatement(buildFunctionCallExp(
+        Outliner::buildFunctionReference(outlined_declaration, p_scope),
+        buildVoidType(), parameters));
     false_body->append_statement(else_stmt);
     SgIfStmt *if_statement = buildIfStmt(if_condition, s1, false_body);
 

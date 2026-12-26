@@ -476,13 +476,10 @@ SgBasicBlock *Outliner::preprocess(SgStatement *s) {
   if (enable_debug)
     cout << "Entering " << __PRETTY_FUNCTION__ << endl;
 #endif
-  // bool b = isOutlineable (s, enable_debug);
-  bool b = isOutlineable(s, SgProject::get_verbose() >= 1);
-  if (b != true) {
-    cerr << "Outliner::preprocess() Input statement:" << s->unparseToString()
-         << "\n is not outlineable!" << endl;
-    ROSE_ASSERT(b);
-    //  ROSE_ASSERT (isOutlineable (s, SgProject::get_verbose () >= 1));
+  if (!isOutlineable(s, SgProject::get_verbose() >= 1)) {
+    // Print the reason.
+    isOutlineable(s, true);
+    ROSE_ABORT();
   }
   SgBasicBlock *s_post = Preprocess::preprocessOutlineTarget(s);
   ROSE_ASSERT(s_post);

@@ -14900,6 +14900,75 @@ SgTypeImaginary *SageBuilder::buildImaginaryType(SgType *base_type /*=NULL*/) {
   return result;
 }
 
+static void collectScopesAround(SgScopeStatement *scope,
+                                std::set<SgScopeStatement *> &scopes) {
+  SgNode *node = scope;
+  while (node != nullptr && isSgGlobal(node) == nullptr &&
+         isSgNamespaceDefinitionStatement(node) == nullptr) {
+    if (auto *around = isSgScopeStatement(node))
+      if (!scopes.insert(around).second)
+        return;
+    // A declaration that is being built can have no parent yet
+    auto *declaration = isSgDeclarationStatement(node);
+    node = node->get_parent() == nullptr && declaration != nullptr &&
+                   declaration->hasExplicitScope()
+               ? declaration->get_scope()
+               : node->get_parent();
+  }
+}
+
+static void collectLocalScopes(SgType *type, std::set<SgType *> &visited,
+                               std::set<SgScopeStatement *> &scopes) {
+  if (type == nullptr || !visited.insert(type).second)
+    return;
+  if (auto *named = isSgNamedType(type))
+    if (SgDeclarationStatement *declaration = named->get_declaration())
+      collectScopesAround(declaration->get_scope(), scopes);
+  for (SgType *inner : type->getInternalTypes())
+    collectLocalScopes(inner, visited, scopes);
+}
+
+// A dependent name that a statement of a function uses is declared in the
+// function, so that it stays when a transformation takes the statement apart.
+// Only a name with arguments that are local to a block belongs to that block.
+static SgScopeStatement *
+scopeOfDependentName(SgScopeStatement *scope,
+                     const SgTemplateArgumentPtrList *arguments) {
+  std::vector<SgScopeStatement *> blocks{scope};
+  while (isSgFunctionDefinition(blocks.back()) == nullptr) {
+    SgNode *parent = blocks.back()->get_parent();
+    while (parent != nullptr && isSgScopeStatement(parent) == nullptr &&
+           isSgExpression(parent) == nullptr &&
+           isSgDeclarationStatement(parent) == nullptr)
+      parent = parent->get_parent();
+    if (isSgScopeStatement(parent) == nullptr ||
+        isSgClassDefinition(parent) != nullptr ||
+        isSgNamespaceDefinitionStatement(parent) != nullptr ||
+        isSgGlobal(parent) != nullptr)
+      break;
+    blocks.push_back(isSgScopeStatement(parent));
+  }
+  if (blocks.size() == 1 || arguments == nullptr)
+    return blocks.back();
+
+  std::set<SgScopeStatement *> argument_scopes;
+  std::set<SgType *> visited;
+  for (SgTemplateArgument *argument : *arguments) {
+    for (SgNode *node : NodeQuery::querySubTree(argument, V_SgNode)) {
+      if (auto *reference = isSgVarRefExp(node))
+        collectScopesAround(
+            reference->get_symbol()->get_declaration()->get_scope(),
+            argument_scopes);
+      for (const auto &member : node->returnDataMemberPointers())
+        collectLocalScopes(isSgType(member.first), visited, argument_scopes);
+    }
+  }
+  for (SgScopeStatement *block : blocks)
+    if (argument_scopes.count(block) != 0)
+      return block;
+  return blocks.back();
+}
+
 static SgNonrealType *
 buildSemanticNonrealTypeImpl(const SgName &name, SgScopeStatement *scope,
                              const SgTemplateArgumentPtrList *tplArgs,
@@ -14969,6 +15038,7 @@ buildSemanticNonrealTypeImpl(const SgName &name, SgScopeStatement *scope,
   }
   SgDeclarationScope *decl_scope = isSgDeclarationScope(scope);
   if (decl_scope == NULL) {
+    scope = scopeOfDependentName(scope, tplArgs);
     decl_scope = getCachedNonrealDeclarationScope(scope);
     if (decl_scope == NULL) {
       decl_scope = SageBuilder::buildDeclarationScope();

@@ -229,16 +229,16 @@ bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
   // transformed pattern.  The source template declaration is the stable
   // transformation target.  An instantiated body includes the members of its
   // local classes, and an instantiated class those of its nested classes, so
-  // check every enclosing declaration.  The members of an explicit class
-  // specialization are source.
+  // check every enclosing declaration.  An explicit specialization and its
+  // members are source.
   for (const SgNode *node = decl; node != NULL; node = node->get_parent()) {
-    const SgTemplateInstantiationDecl *classInstantiation =
-        isSgTemplateInstantiationDecl(node);
-    if (isSgTemplateInstantiationFunctionDecl(node) != NULL ||
-        isSgTemplateInstantiationMemberFunctionDecl(node) != NULL ||
-        (classInstantiation != NULL &&
-         classInstantiation->get_specialization() !=
-             SgDeclarationStatement::e_specialization)) {
+    const SgClassDeclaration *record = isSgTemplateInstantiationDecl(node);
+    const SgFunctionDeclaration *function =
+        isSgTemplateInstantiationFunctionDecl(node);
+    if (function == NULL)
+      function = isSgTemplateInstantiationMemberFunctionDecl(node);
+    if ((record != NULL && !record->isSpecialization()) ||
+        (function != NULL && !function->isSpecialization())) {
       if (verbose)
         cerr << "*** Can't outline template instantiations yet. ***" << endl;
       return false;

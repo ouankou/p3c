@@ -1919,6 +1919,18 @@ static SgClassDefinition *isProtPrivMember(SgMemberFunctionRefExp *f) {
   return NULL; // default: is not
 }
 
+// An implicit instantiation has the friends of its template.
+static SgClassDefinition *definitionInSource(SgClassDefinition *definition) {
+  auto *instantiation =
+      isSgTemplateInstantiationDecl(definition->get_declaration());
+  if (instantiation == NULL || instantiation->isSpecialization())
+    return definition;
+  auto *pattern = isSgClassDeclaration(
+      instantiation->get_templateDeclaration()->get_definingDeclaration());
+  ROSE_ASSERT(pattern != NULL && pattern->get_definition() != NULL);
+  return pattern->get_definition();
+}
+
 /*!
  *  \brief Inserts all necessary friend declarations.
  *
@@ -2047,7 +2059,7 @@ static
         if (enable_debug)
           printf("Calling classes.insert(): variables: cl_def = %p = %s \n",
                  cl_def, cl_def->class_name().c_str());
-        classes.insert(cl_def);
+        classes.insert(definitionInSource(cl_def));
       }
     } // end for RoseAst iterator
 

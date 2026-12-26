@@ -66,8 +66,19 @@ SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
   SgDeclarationStatement *declaration =
       named != NULL ? named->get_declaration() : NULL;
   if (auto *use = isSgNonrealDecl(declaration)) {
+    // A dependent name belongs to where its qualifier begins.
+    while (auto *qualifier =
+               isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(
+                   isSgDeclarationScope(use->get_scope()))))
+      use = qualifier;
+    if (use->get_is_template_param())
+      return NULL;
+    declaration = use;
     if (auto *target = use->get_templateDeclaration()) {
       ROSE_ASSERT(target != use);
+      // A function has no templates except its template template parameters.
+      if (isSgTemplateDeclaration(target))
+        return NULL;
       declaration = target;
     }
   }

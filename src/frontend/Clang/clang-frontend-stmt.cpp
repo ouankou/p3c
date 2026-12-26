@@ -12667,10 +12667,8 @@ bool ClangToSageTranslator::VisitCXXStdInitializerListExpr(
   return VisitExpr(cxx_std_initializer_list_expr, node);
 }
 
-bool ClangToSageTranslator::VisitCXXThisExpr(clang::CXXThisExpr *cxx_this_expr,
-                                             SgNode **node) {
-  SgType *exact_this_type =
-      buildTypeFromQualifiedType(cxx_this_expr->getType());
+SgThisExp *ClangToSageTranslator::buildThisExpression(clang::QualType type) {
+  SgType *exact_this_type = buildTypeFromQualifiedType(type);
   SgPointerType *this_pointer_type = isSgPointerType(exact_this_type);
   if (this_pointer_type == nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[this-result-type]: Clang this "
@@ -12685,9 +12683,12 @@ bool ClangToSageTranslator::VisitCXXThisExpr(clang::CXXThisExpr *cxx_this_expr,
               << std::endl;
     ROSE_ABORT();
   }
-  SgThisExp *this_exp =
-      SageBuilder::buildThisExp_nfi(this_symbol, exact_this_type);
-  *node = this_exp;
+  return SageBuilder::buildThisExp_nfi(this_symbol, exact_this_type);
+}
+
+bool ClangToSageTranslator::VisitCXXThisExpr(clang::CXXThisExpr *cxx_this_expr,
+                                             SgNode **node) {
+  *node = buildThisExpression(cxx_this_expr->getType());
 
   return VisitExpr(cxx_this_expr, node);
 }
@@ -17623,7 +17624,12 @@ bool ClangToSageTranslator::VisitUnresolvedMemberExpr(
 
   // Handle the base expression (the object/pointer being accessed)
   SgExpression *base_expr = nullptr;
-  if (!unresolved_member_expr->isImplicitAccess()) {
+  const bool implicit_access = unresolved_member_expr->isImplicitAccess();
+  if (implicit_access) {
+    ROSE_ASSERT(unresolved_member_expr->isArrow());
+    base_expr = buildThisExpression(unresolved_member_expr->getBaseType());
+    applySourceRange(base_expr, unresolved_member_expr->getMemberLoc());
+  } else {
     SgNode *tmp_base = Traverse(unresolved_member_expr->getBase());
     base_expr = isSgExpression(tmp_base);
     ROSE_ASSERT(base_expr != nullptr);
@@ -17693,22 +17699,18 @@ bool ClangToSageTranslator::VisitUnresolvedMemberExpr(
   if (!lookup_qualifier)
     setExplicitQualifierOnRef(member_ref, SourceQualification{});
 
-  if (base_expr != nullptr) {
-    // A dot/arrow node owns the complete member-access surface, so its child
-    // reference owns only the terminal member name.  With implicit access the
-    // reference itself owns the complete UnresolvedMemberExpr range and is
-    // published exactly once below.
-    applySourceRange(member_ref, member_name_range);
-    if (unresolved_member_expr->isArrow()) {
-      SgArrowExp *arrow =
-          SageBuilder::buildArrowExp_nfi(base_expr, member_ref, result_type);
-      arrow->set_emission_role(SgArrowExp::e_emit_arrow_operator);
-      *node = arrow;
-    } else {
-      *node = SageBuilder::buildDotExp_nfi(base_expr, member_ref, result_type);
-    }
+  // A dot/arrow node owns the complete member-access surface, so its child
+  // reference owns only the terminal member name.
+  applySourceRange(member_ref, member_name_range);
+  if (unresolved_member_expr->isArrow()) {
+    SgArrowExp *arrow =
+        SageBuilder::buildArrowExp_nfi(base_expr, member_ref, result_type);
+    arrow->set_emission_role(implicit_access
+                                 ? SgArrowExp::e_implicit_object_access
+                                 : SgArrowExp::e_emit_arrow_operator);
+    *node = arrow;
   } else {
-    *node = member_ref;
+    *node = SageBuilder::buildDotExp_nfi(base_expr, member_ref, result_type);
   }
 
   if (SgExpression *expr = isSgExpression(*node)) {

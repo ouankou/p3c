@@ -40,6 +40,11 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_task_dependences.cpp
     rex_omp_lowering_task_lifetimes.c
     rex_omp_lowering_task_lifetimes.cpp
+    rex_omp_lowering_template_clauses.cpp
+    rex_omp_lowering_template_names.cpp
+    rex_omp_lowering_template_specializations.cpp
+    rex_omp_lowering_template_tasks.cpp
+    rex_omp_lowering_templates.cpp
     rex_omp_lowering_tile.c
     single.c
     omp_version.c)

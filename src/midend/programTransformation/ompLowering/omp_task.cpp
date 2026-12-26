@@ -114,39 +114,6 @@ static SgExpression *insertTaskDependences(SgOmpTaskStatement *target) {
   return buildVarRefExp(list);
 }
 
-static SgFunctionDeclaration *
-buildTaskCaptureCleanup(SgFunctionDeclaration *outlined, SgType *capture_type,
-                        SgStatement *task) {
-  SgScopeStatement *scope = outlined->get_scope();
-  SgNode *anchor = task;
-  while (anchor->get_parent() != scope) {
-    anchor = anchor->get_parent();
-    ROSE_ASSERT(anchor != nullptr);
-  }
-  ROSE_ASSERT(isSgStatement(anchor) != nullptr);
-  SgType *parameter_type = buildPointerType(buildVoidType());
-  const SgName name(outlined->get_name().getString() + "_destroy");
-  auto *parameters = buildFunctionParameterList(
-      buildInitializedName("capture", parameter_type));
-  auto *canonical_parameters = buildSemanticFunctionParameterList(parameters);
-  auto *canonical = buildNondefiningFunctionDeclaration(
-      function_declaration_ownership::semanticAuxiliary(), name,
-      buildVoidType(), canonical_parameters, scope);
-  auto *cleanup = buildDefiningFunctionDeclaration(
-      function_declaration_ownership::sourceLexicalBefore(
-          scope, isSgStatement(anchor)),
-      name, buildVoidType(), parameters, scope, false, canonical, nullptr,
-      false);
-  auto *body = cleanup->get_definition()->get_body();
-  auto *capture = buildVarRefExp(parameters->get_args().front(), body);
-  auto *typed_capture =
-      buildCastExp(capture, capture_type, SgCastExp::e_static_cast);
-  appendStatement(
-      buildExprStatement(buildDeleteExp(typed_capture, false, false, nullptr)),
-      body);
-  return cleanup;
-}
-
 static void transOmpTaskForC(SgOmpTaskStatement *target) {
   ROSE_ASSERT(target != NULL);
   SgStatement *body = target->get_body();
@@ -174,7 +141,6 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
   size_t parameter_count = syms.size();
   const bool owned_capture =
       SageInterface::is_Cxx_language() && parameter_count != 0;
-  SgFunctionDeclaration *capture_cleanup = nullptr;
   if (parameter_count == 0) {
     parameter_data = buildIntVal(0);
     parameter_arg_size = buildIntVal(0);
@@ -185,8 +151,6 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
     if (owned_capture) {
       ROSE_ASSERT(isSgPointerType(data_ref->get_type()) != nullptr);
       parameter_data = data_ref;
-      capture_cleanup =
-          buildTaskCaptureCleanup(outlined_func, data_ref->get_type(), target);
     } else {
       parameter_data = buildAddressOfOp(
           data_ref, buildAddressOfResultType(data_ref->get_type()),
@@ -208,19 +172,21 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
   SgExpression *parameter_untied =
       hasClause(target, V_SgOmpUntiedClause) ? buildIntVal(1) : buildIntVal(0);
 
+  SgExpression *task = Outliner::buildFunctionReference(
+      isSgFunctionDeclaration(outlined_func->get_firstNondefiningDeclaration()),
+      task_scope);
   SgExprStatement *task_call;
   if (owned_capture) {
-    auto *parameters = buildExprListExp(
-        buildFunctionRefExp(outlined_func), parameter_data,
-        buildFunctionRefExp(capture_cleanup), parameter_if_clause,
-        parameter_untied, parameter_final, dependences);
+    auto *parameters =
+        buildExprListExp(task, parameter_data, parameter_if_clause,
+                         parameter_untied, parameter_final, dependences);
     task_call = buildFunctionCallStmt("rex_omp_task_owned", buildVoidType(),
                                       parameters, task_scope);
   } else {
-    auto *parameters = buildExprListExp(
-        buildFunctionRefExp(outlined_func), parameter_data, buildIntVal(0),
-        parameter_arg_size, parameter_arg_align, parameter_if_clause,
-        parameter_untied, parameter_final, dependences);
+    auto *parameters = buildExprListExp(task, parameter_data, buildIntVal(0),
+                                        parameter_arg_size, parameter_arg_align,
+                                        parameter_if_clause, parameter_untied,
+                                        parameter_final, dependences);
     task_call = buildFunctionCallStmt("XOMP_task", buildVoidType(), parameters,
                                       task_scope);
   }
