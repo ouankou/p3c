@@ -669,6 +669,15 @@ static void publishSourceSpelledTemplateHeaderSeparator(
     ROSE_ABORT();
   }
 
+  // The text of a macro is one line.
+  if (closing_location.isMacroID() &&
+      !clang::Lexer::isAtEndOfMacroExpansion(closing_location, source_manager,
+                                             language_options)) {
+    sage_header->set_source_header_separator(
+        SgTemplateParameterList::e_source_header_separator_space);
+    return;
+  }
+
   const std::optional<clang::Token> next_token = clang::Lexer::findNextToken(
       closing_location, source_manager, language_options,
       /*IncludeComments=*/false);
@@ -2867,10 +2876,9 @@ preserveExplicitFunctionQualifier(SgFunctionDeclaration *decl,
   decl->set_name_qualification_length(qualifier_length);
   decl->set_global_qualification_required(has_global_qualifier);
   if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Namespace)
-      preserveSourceNameQualification(
-          decl, expandedQualification(qualifier, compiler_instance),
-          "function-declaration");
+    preserveSourceNameQualification(
+        decl, expandedQualification(qualifier, compiler_instance),
+        "function-declaration");
     return;
   }
   preserveSourceNameQualification(decl, source_qualification,
@@ -17062,6 +17070,13 @@ void insert_decl_in_scope_child_list_by_source_position(
       return false;
     }
     const unsigned int existing_order = existing_provenance.source_order;
+    if (existing_order == decl_order &&
+        isSgPragmaDeclaration(existing) != nullptr) {
+      // A pragma has the number of the token that follows it.
+      ROSE_ASSERT(isSgPragmaDeclaration(decl) == nullptr);
+      comparable = true;
+      return false;
+    }
     if (existing_order == decl_order) {
       const Sg_File_Info *existing_end = existing_provenance.source_end;
       const Sg_File_Info *decl_end = decl_provenance.source_end;
