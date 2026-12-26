@@ -108,12 +108,35 @@ static void inclusive(unsigned last, int stride) {
   printf("no iterations\n");
 }
 
+// More iterations than a signed type can count.
+static void largest(void) {
+#pragma omp tile sizes(3)
+  for (unsigned long long i = 0; i < ULLONG_MAX; ++i)
+    if (i == 5) {
+      printf("largest %llu\n", i);
+      inclusive(UINT_MAX, 1);
+    }
+  printf("no iterations\n");
+}
+
+// The index wraps around in the increment after the last iteration.
+static void wrapping(size_t first, unsigned char last, int step) {
+#pragma omp tile sizes(2)
+  for (size_t i = first; i > 0; i -= step)
+    printf(" %zu", i);
+#pragma omp tile sizes(2)
+  for (unsigned char i = last - 5; i <= last; i += step)
+    printf(" %d", i);
+  printf("\n");
+}
+
 int main(void) {
   order(5, 7, 2);
   order(0, 3, 1);
   worksharing(17, 11, 2);
   worksharing(1, 1, 1);
   nested(6, 13);
-  inclusive(UINT_MAX, 1);
+  wrapping(10, UCHAR_MAX - 1, 3);
+  largest();
   return 0;
 }
