@@ -61,6 +61,8 @@ void copyClangFunctionArgumentTypes(const SgFunctionType *source,
                                     const char *context);
 
 bool clangDeclHasBuiltinAttr(const clang::Decl *decl);
+// The qualifier that a type is written with, also inside a declarator.
+clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc);
 bool clangFunctionDeclIsBuiltinSupportForFrontend(
     const clang::FunctionDecl *decl, const clang::CompilerInstance *ci,
     const SagePreprocessorRecord *preprocessor_record);

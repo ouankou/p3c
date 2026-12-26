@@ -574,6 +574,11 @@ static bool requireAuxiliaryFrontierTraversalRole(
       ROSE_ASSERT(lambda->get_closure_scope() == scope);
       return true;
     }
+    // The declaration owns the text of its structured bindings.
+    if (SgInitializedName *name = isSgInitializedName(scope->get_parent())) {
+      ROSE_ASSERT(name->get_structured_binding_scope() == scope);
+      return true;
+    }
   }
 
   if (SgAuxiliaryDeclarationList *container =

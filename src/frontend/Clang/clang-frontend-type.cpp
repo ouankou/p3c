@@ -34,6 +34,14 @@
 #include <functional>
 #include <limits>
 #include <unordered_set>
+
+clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc) {
+  for (; !type_loc.isNull(); type_loc = type_loc.getNextTypeLoc())
+    if (clang::NestedNameSpecifierLoc qualifier = type_loc.getPrefix())
+      return qualifier;
+  return clang::NestedNameSpecifierLoc();
+}
+
 namespace {
 SgValueExp *buildConstantArrayBound(const clang::ConstantArrayType *type) {
   const llvm::APInt &size = type->getSize();
@@ -479,58 +487,6 @@ bool typeLocSpellsElaboratedKeyword(
   return exactWrittenElaboratedKeyword(type_loc, exact_written_range,
                                        compiler_instance) !=
          clang::ElaboratedTypeKeyword::None;
-}
-
-clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc) {
-
-  for (clang::TypeLoc current = type_loc; !current.isNull();
-       current = current.getNextTypeLoc()) {
-    if (auto spec_loc = current.getAs<clang::TemplateSpecializationTypeLoc>()) {
-      clang::NestedNameSpecifierLoc qualifier_loc = spec_loc.getQualifierLoc();
-      if (qualifier_loc) {
-        return qualifier_loc;
-      }
-    }
-    if (auto dep_name_loc = current.getAs<clang::DependentNameTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              dep_name_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-    if (auto typedef_loc = current.getAs<clang::TypedefTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              typedef_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-    if (auto using_loc = current.getAs<clang::UsingTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              using_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-    if (auto unresolved_using_loc =
-            current.getAs<clang::UnresolvedUsingTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              unresolved_using_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-    if (auto tag_loc = current.getAs<clang::TagTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              tag_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-    if (auto injected_loc = current.getAs<clang::InjectedClassNameTypeLoc>()) {
-      if (clang::NestedNameSpecifierLoc qualifier_loc =
-              injected_loc.getQualifierLoc()) {
-        return qualifier_loc;
-      }
-    }
-  }
-
-  return clang::NestedNameSpecifierLoc();
 }
 
 bool canCacheTypeTranslation(const clang::Type *candidate) {

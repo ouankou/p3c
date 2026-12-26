@@ -142,6 +142,11 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
       return true;
     }
 
+    if (SgInitializedName *name = isSgInitializedName(owner)) {
+      ROSE_ASSERT(name->get_structured_binding_scope() == declarationScope);
+      return true;
+    }
+
     SgDeclarationStatement *declarationOwner = isSgDeclarationStatement(owner);
     SgFunctionDeclaration *functionOwner =
         isSgFunctionDeclaration(declarationOwner);
@@ -214,6 +219,11 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
                   node->class_name().c_str());
           ROSE_ABORT();
         }
+        return true;
+      }
+
+      if (SgInitializedName *name = isSgInitializedName(scopeParent)) {
+        ROSE_ASSERT(name->get_structured_binding_scope() == declarationScope);
         return true;
       }
 
