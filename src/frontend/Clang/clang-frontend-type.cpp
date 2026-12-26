@@ -672,6 +672,13 @@ const clang::NamedDecl *resolveTemplateParameterFromDeclContext(
       collectTemplateParameterLevelsFromDeclContext(start_context);
 
   if (depth >= template_levels.size()) {
+    // The parameters of an alias template belong to no declaration context.
+    if (exact_parameters != nullptr) {
+      const auto found = exact_parameters->find({depth, index});
+      if (found != exact_parameters->end())
+        return found->second;
+    }
+
     // A friend function declared in a class template has namespace semantic
     // context but retains the class definition as its exact lexical
     // DeclContext.  Clang represents that friend as a non-template
@@ -7751,7 +7758,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                             canonical_expression
                                 ? std::optional<const clang::DeclContext *>(
                                       currentTemplateParameterDeclContext())
-                                : std::nullopt);
+                                : p_canonical_template_argument_context);
       SgExpression *sg_expr = nullptr;
       SgType *expression_type = nullptr;
       const bool dependent_expression =
@@ -10990,6 +10997,14 @@ bool ClangToSageTranslator::VisitTemplateTypeParmType(
   auto resolve_active_parameter = [&]() -> clang::TemplateTypeParmDecl * {
     const unsigned depth = template_type_parm_type->getDepth();
     const unsigned index = template_type_parm_type->getIndex();
+    if (const auto *parameters = currentExactTemplateParameters();
+        parameters != nullptr && param_decl != nullptr) {
+      auto exact = parameters->find({depth, index});
+      if (exact != parameters->end() &&
+          exact->second->getCanonicalDecl() == param_decl->getCanonicalDecl())
+        return const_cast<clang::TemplateTypeParmDecl *>(
+            llvm::cast<clang::TemplateTypeParmDecl>(exact->second));
+    }
     clang::TemplateTypeParmDecl *result = nullptr;
     for (const clang::TemplateParameterList *level :
          collectTemplateParameterLevelsFromDeclContext(active_context)) {
@@ -11281,6 +11296,13 @@ bool ClangToSageTranslator::VisitTypedefType(clang::TypedefType *typedef_type,
                                              SgNode **node) {
   ROSE_ASSERT(typedef_type != nullptr);
   ROSE_ASSERT(node != nullptr);
+
+  // A canonical operand can be written with the typedef of another template.
+  if (p_canonical_template_argument_context.has_value() &&
+      typedef_type->isDependentType()) {
+    *node = buildTypeFromQualifiedType(typedef_type->desugar());
+    return *node != nullptr;
+  }
 
   SgTypedefDeclaration *sg_typedef_decl = NULL;
   auto it = p_decl_translation_map.find(typedef_type->getDecl());

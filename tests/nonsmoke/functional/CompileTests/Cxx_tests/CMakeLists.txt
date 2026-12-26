@@ -21,6 +21,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_specialization_member_qualifier.cpp
   rex_frontend_specialization_named_before_written.cpp
   rex_frontend_member_specifier_written.cpp
+  rex_frontend_dependent_alias_parameters.cpp
   rex_frontend_dependent_type_spelling.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
@@ -9433,6 +9434,7 @@ foreach(_source
   rex_frontend_declaration_directives
   rex_frontend_decltype_specifiers
   rex_frontend_deduced_types
+  rex_frontend_dependent_alias_parameters
   rex_frontend_dependent_type_spelling
   rex_frontend_early_local_types
   rex_frontend_explicit_member_instantiations
