@@ -1414,7 +1414,8 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
           curprint("...");
         }
         if (is_init_capture) {
-          curprint("=");
+          if (!lambdaCapture->get_is_direct_initialized())
+            curprint("=");
           unp->u_exprStmt->unparseExpression(capture_init_expr, lambdaInfo);
         }
       }

@@ -6109,7 +6109,6 @@ static bool declaration_chains_overlap_exact(SgDeclarationStatement *lhs,
 template <typename Located>
 static void
 require_exact_source_provenance(Located *node, const char *context,
-                                bool allow_init_capture_auxiliary = false,
                                 bool require_output_role = true) {
   if (node == nullptr || context == nullptr) {
     fprintf(stderr,
@@ -6122,63 +6121,15 @@ require_exact_source_provenance(Located *node, const char *context,
           isSgDeclarationStatement(static_cast<SgNode *>(node));
       declaration != nullptr &&
       isSgAuxiliaryDeclarationList(declaration->get_parent()) != nullptr) {
-    SgAuxiliaryDeclarationList *container =
-        isSgAuxiliaryDeclarationList(declaration->get_parent());
-    SgScopeStatement *semantic_scope =
-        container != nullptr ? isSgScopeStatement(container->get_parent())
-                             : nullptr;
-    SgVariableDeclaration *variable = isSgVariableDeclaration(declaration);
-    SgInitializedName *initialized_name =
-        variable != nullptr && variable->get_variables().size() == 1
-            ? variable->get_variables().front()
-            : nullptr;
-    const bool exact_init_capture_owner =
-        allow_init_capture_auxiliary && container != nullptr &&
-        semantic_scope != nullptr && variable != nullptr &&
-        initialized_name != nullptr &&
-        semantic_scope->get_auxiliary_declarations() == container &&
-        declaration->get_scope() == semantic_scope &&
-        initialized_name->get_scope() == semantic_scope &&
-        std::count(container->get_declarations().begin(),
-                   container->get_declarations().end(), declaration) == 1 &&
-        !semantic_scope->statementExistsInScope(declaration);
-    if (!exact_init_capture_owner) {
-      fprintf(
-          stderr,
-          "REX_FRONTEND_INVARIANT[source-provenance]: context=%s "
-          "declaration=%p type=%s name=%s has invalid source-spelled "
-          "auxiliary ownership allow-init-capture=%d container=%p "
-          "semantic-scope=%p/%s scope-auxiliary=%p variable=%p "
-          "variable-count=%zu initialized=%p declaration-scope=%p "
-          "initialized-scope=%p occurrences=%zu lexical-edge=%d\n",
-          context, static_cast<void *>(declaration),
-          declaration->class_name().c_str(),
-          SageInterface::get_name(declaration).c_str(),
-          allow_init_capture_auxiliary ? 1 : 0, static_cast<void *>(container),
-          static_cast<void *>(semantic_scope),
-          semantic_scope != nullptr ? semantic_scope->class_name().c_str()
-                                    : "<null>",
-          static_cast<void *>(semantic_scope != nullptr
-                                  ? semantic_scope->get_auxiliary_declarations()
-                                  : nullptr),
-          static_cast<void *>(variable),
-          variable != nullptr ? variable->get_variables().size() : 0,
-          static_cast<void *>(initialized_name),
-          static_cast<void *>(declaration->get_scope()),
-          static_cast<void *>(initialized_name != nullptr
-                                  ? initialized_name->get_scope()
-                                  : nullptr),
-          container != nullptr
-              ? static_cast<size_t>(std::count(
-                    container->get_declarations().begin(),
-                    container->get_declarations().end(), declaration))
-              : 0,
-          semantic_scope != nullptr &&
-                  semantic_scope->statementExistsInScope(declaration)
-              ? 1
-              : 0);
-      ROSE_ABORT();
-    }
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[source-provenance]: context=%s "
+            "declaration=%p type=%s name=%s is written in the source but has "
+            "the auxiliary owner=%p\n",
+            context, static_cast<void *>(declaration),
+            declaration->class_name().c_str(),
+            SageInterface::get_name(declaration).c_str(),
+            static_cast<void *>(declaration->get_parent()));
+    ROSE_ABORT();
   }
 
   Sg_File_Info *primary = node->get_file_info();
@@ -6239,7 +6190,8 @@ require_exact_source_provenance(Located *node, const char *context,
 template <typename Located>
 static void require_exact_unpublished_source_provenance(Located *node,
                                                         const char *context) {
-  require_exact_source_provenance(node, context, false, false);
+  require_exact_source_provenance(node, context,
+                                  /*require_output_role=*/false);
   Sg_File_Info *primary = node->get_file_info();
   Sg_File_Info *start = node->get_startOfConstruct();
   Sg_File_Info *end = node->get_endOfConstruct();
@@ -6701,17 +6653,18 @@ static void validate_exact_function_source_subtree(SgNode *source_root,
                     cast->get_operand()->get_parent() == cast);
         cast->validate_semantic_conversion();
       }
-      const bool hidden_member_typedef =
-          exact_source && isSgTypedefDeclaration(current) != nullptr &&
+      const bool hidden_member =
+          exact_source &&
+          (isSgTypedefDeclaration(current) != nullptr ||
+           isSgVariableDeclaration(current) != nullptr) &&
           isSgAuxiliaryDeclarationList(current->get_parent()) != nullptr &&
           visited.count(current->get_parent()) != 0;
-      if (hidden_member_typedef) {
-        // A member typedef of a hidden local class keeps its source range.
-        // Its declaration list was checked above.
+      if (hidden_member) {
+        // A member typedef or variable of a hidden local class keeps its
+        // source range.  Its declaration list was checked above.
       } else if (exact_source) {
         require_exact_source_provenance(
             located, "validate_exact_function_source_subtree:source",
-            /*allow_init_capture_auxiliary=*/true,
             /*require_output_role=*/false);
       } else if (exact_semantic) {
         validate_exact_semantic_function_provenance(
@@ -24015,6 +23968,13 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
       p_force_written_named_type_qualification_depth, decl);
   ScopedOnDemandDeclarationTypeOwnerRole type_owner_role(
       p_type_loc_semantic_owner_scope_stack, decl);
+  // The capture itself writes the name and the initializer of an init-capture.
+  // The variable that Clang declares for it is only their meaning.
+  std::optional<SemanticExpressionConstruction> init_capture_variable;
+  if (auto *variable = llvm::dyn_cast<clang::VarDecl>(decl);
+      variable != nullptr && variable->isInitCapture())
+    init_capture_variable.emplace(p_semantic_expression_subtree_depth,
+                                  "TraverseOnDemand:init-capture");
   return Traverse(decl);
 }
 
@@ -30379,7 +30339,6 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
             !published_typed_owner_tag;
         require_exact_source_provenance(
             located, "VisitDecl:producer-finalized-source",
-            /*allow_init_capture_auxiliary=*/false,
             /*require_output_role=*/!pending_embedded_declarator_tag);
         if (pending_embedded_declarator_tag &&
             (located->get_file_info()->isOutputInCodeGeneration() ||
@@ -30550,10 +30509,6 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
                   p_synthesized_source_nodes.count(*node));
           ROSE_ABORT();
         } else if (SgLocatedNode *located = isSgLocatedNode(*node)) {
-          clang::VarDecl *clang_variable =
-              llvm::dyn_cast_or_null<clang::VarDecl>(decl);
-          const bool source_spelled_init_capture =
-              clang_variable != nullptr && clang_variable->isInitCapture();
           SgDeclarationStatement *source_declaration =
               isSgDeclarationStatement(*node);
           SgClassDeclaration *source_class =
@@ -30583,8 +30538,7 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
                 located, "VisitDecl:pending-declarator-source-publication");
           } else {
             require_exact_source_provenance(
-                located, "VisitDecl:lexical-source-publication",
-                source_spelled_init_capture);
+                located, "VisitDecl:lexical-source-publication");
           }
         } else if (SgInitializedName *initialized_name =
                        isSgInitializedName(*node)) {
@@ -41023,7 +40977,7 @@ void ClangToSageTranslator::publishTypedOwnerTagDefinition(
                                  frame.context.c_str());
   } else {
     require_exact_source_provenance(defining_declaration, frame.context.c_str(),
-                                    false, false);
+                                    /*require_output_role=*/false);
   }
   Sg_File_Info *primary = defining_declaration->get_file_info();
   Sg_File_Info *start = defining_declaration->get_startOfConstruct();
@@ -48887,7 +48841,6 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
     } else {
       require_exact_source_provenance(
           sg_enum_decl, "VisitEnumDecl:producer-source-publication",
-          /*allow_init_capture_auxiliary=*/false,
           /*require_output_role=*/sg_enum_decl->get_parent() != nullptr);
     }
 
@@ -77057,6 +77010,44 @@ size_t countInitializerOwnerSeparatorTokens(
 
 } // namespace
 
+SgInitializer *ClangToSageTranslator::buildDeclaratorInitializer(
+    SgExpression *expression, clang::SourceRange range, SgType *type,
+    clang::VarDecl::InitializationStyle style) {
+  ASSERT_not_null(expression);
+  ASSERT_not_null(type);
+  auto construct = [&](SgExprListExp *arguments, bool braced) {
+    auto *initializer = SageBuilder::buildConstructorInitializer_nfi(
+        /*declaration=*/nullptr, arguments, type, /*need_name=*/false,
+        /*need_qualifier=*/false, /*need_parenthesis_after_name=*/!braced,
+        constructorInitializerAssociatedClassUnknown(type));
+    initializer->set_is_braced_initialized(braced);
+    return initializer;
+  };
+  if (auto *list = isSgExprListExp(expression)) {
+    if (style == clang::VarDecl::CInit)
+      return SageBuilder::buildAggregateInitializer_nfi(
+          list, type,
+          SgAggregateInitializer::e_aggregate_initializer_source_braced);
+    return construct(list, style == clang::VarDecl::ListInit);
+  }
+  if (auto *constructor = isSgConstructorInitializer(expression)) {
+    if (style == clang::VarDecl::CInit)
+      return SageBuilder::buildAssignInitializer_nfi(constructor, type);
+    if (style == clang::VarDecl::CallInit && constructor->get_need_name())
+      constructor->set_need_paren(true);
+    return constructor;
+  }
+  if (auto *initializer = isSgInitializer(expression))
+    return initializer;
+  if (!p_compiler_instance->getLangOpts().CPlusPlus ||
+      style == clang::VarDecl::CInit || style == clang::VarDecl::ListInit)
+    return SageBuilder::buildAssignInitializer_nfi(expression, type);
+  auto *arguments = SageBuilder::buildExprListExp_nfi();
+  arguments->append_expression(expression);
+  applySourceRange(arguments, range);
+  return construct(arguments, /*braced=*/false);
+}
+
 bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                                          SgNode **node) {
   ROSE_ASSERT(var_decl != nullptr);
@@ -79229,10 +79220,12 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   }
   p_decl_translation_map[var_decl] = sg_var_decl;
 
+  // The initializer of an init-capture belongs to the capture.
   clang::Expr *init_expr =
-      var_decl->isExceptionVariable() ? nullptr : var_decl->getInit();
+      var_decl->isExceptionVariable() || var_is_init_capture
+          ? nullptr
+          : var_decl->getInit();
   SgExpression *expr = nullptr;
-  SgExprListExp *expr_list_expr = nullptr;
   SgInitializer *init = nullptr;
   SgInitializer *initializer_translated_from_exact_source = nullptr;
   SgNode *tmp_init = nullptr;
@@ -79251,74 +79244,9 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                 << " instead of an expression or initializer" << std::endl;
       ROSE_ABORT();
     }
-    if (expr != nullptr) {
-      expr_list_expr = isSgExprListExp(expr);
-      if (expr_list_expr != nullptr) {
-        if (var_is_direct_init && var_init_style != clang::VarDecl::ListInit) {
-          const bool class_unknown =
-              constructorInitializerAssociatedClassUnknown(type);
-          SgConstructorInitializer *ctor_init =
-              SageBuilder::buildConstructorInitializer_nfi(
-                  nullptr, expr_list_expr, type,
-                  false, // need_name
-                  false, // need_qualifier
-                  true,  // need_parenthesis_after_name
-                  class_unknown);
-          ctor_init->set_is_braced_initialized(false);
-          init = ctor_init;
-        } else if (var_is_direct_init &&
-                   var_init_style == clang::VarDecl::ListInit) {
-          const bool class_unknown =
-              constructorInitializerAssociatedClassUnknown(type);
-          SgConstructorInitializer *ctor_init =
-              SageBuilder::buildConstructorInitializer_nfi(
-                  nullptr, expr_list_expr, type,
-                  false, // need_name
-                  false, // need_qualifier
-                  false, // need_parenthesis_after_name
-                  class_unknown);
-          ctor_init->set_is_braced_initialized(true);
-          init = ctor_init;
-        } else {
-          init = SageBuilder::buildAggregateInitializer_nfi(
-              expr_list_expr, type,
-              SgAggregateInitializer::e_aggregate_initializer_source_braced);
-        }
-      } else if (SgConstructorInitializer *ctor_init =
-                     isSgConstructorInitializer(expr)) {
-        if (var_init_style == clang::VarDecl::CInit) {
-          init = SageBuilder::buildAssignInitializer_nfi(ctor_init, type);
-        } else {
-          if (var_init_style == clang::VarDecl::CallInit &&
-              ctor_init->get_need_name()) {
-            ctor_init->set_need_paren(true);
-          }
-          init = ctor_init;
-        }
-      } else if (SgInitializer *existing_init = isSgInitializer(expr)) {
-        init = existing_init;
-      } else if (p_compiler_instance->getLangOpts().CPlusPlus &&
-                 var_is_direct_init &&
-                 var_init_style != clang::VarDecl::ListInit) {
-        SgExprListExp *args = SageBuilder::buildExprListExp_nfi();
-        args->append_expression(expr);
-        applySourceRange(args, init_expr->getSourceRange());
-
-        const bool class_unknown =
-            constructorInitializerAssociatedClassUnknown(type);
-        SgConstructorInitializer *ctor_init =
-            SageBuilder::buildConstructorInitializer_nfi(
-                nullptr, args, type,
-                false, // need_name
-                false, // need_qualifier
-                true,  // need_parenthesis_after_name
-                class_unknown);
-        ctor_init->set_is_braced_initialized(false);
-        init = ctor_init;
-      } else {
-        init = SageBuilder::buildAssignInitializer_nfi(expr, type);
-      }
-    }
+    if (expr != nullptr)
+      init = buildDeclaratorInitializer(expr, init_expr->getSourceRange(), type,
+                                        var_init_style);
   }
   if (init_expr != nullptr && init == nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[variable-initializer]: variable="
@@ -80104,7 +80032,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
             name.getString().c_str());
     ROSE_ABORT();
   }
-  if (var_init_style == clang::VarDecl::ListInit) {
+  if (init != nullptr && var_init_style == clang::VarDecl::ListInit) {
     init_name->set_is_braced_initialized(true);
     if (!var_is_direct_init) {
       init_name->set_using_assignment_copy_constructor_syntax(true);

@@ -2253,6 +2253,7 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
       (void)record.properties.requiredBool("implicit");
       (void)record.properties.requiredBool("pack_expansion");
       (void)record.properties.requiredBool("is_init_capture");
+      (void)record.properties.requiredBool("is_direct_initialized");
       const uint64_t variable =
           requiredSingleEdgeTarget(record, "capture_variable");
       const uint64_t initializer =
@@ -8360,13 +8361,13 @@ static void constructRecordedNodes(
         throw std::runtime_error(
             "AST JSON lambda capture lacks typed operands");
       const JsonValue &p = record.properties;
-      publish_delayed_node(
-          record, std::move(positions),
-          new SgLambdaCapture(variable, initializer, closure,
-                              p.requiredBool("capture_by_reference"),
-                              p.requiredBool("implicit"),
-                              p.requiredBool("pack_expansion"),
-                              p.requiredBool("is_init_capture")));
+      auto *capture = new SgLambdaCapture(
+          variable, initializer, closure,
+          p.requiredBool("capture_by_reference"), p.requiredBool("implicit"),
+          p.requiredBool("pack_expansion"), p.requiredBool("is_init_capture"));
+      capture->set_is_direct_initialized(
+          p.requiredBool("is_direct_initialized"));
+      publish_delayed_node(record, std::move(positions), capture);
     } else if (record.kind == "SgLambdaExp") {
       const uint64_t captures_id =
           requiredSingleEdgeTarget(record, "lambda_capture_list");

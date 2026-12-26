@@ -130,6 +130,7 @@ set(CXX20_TESTCODES
   rex_frontend_constrained_overload_identity.cpp
   rex_frontend_explicit_specifier_written.cpp
   rex_frontend_range_init_declarator_identity.cpp
+  rex_frontend_init_captures.cpp
   rex_frontend_paren_list_array_unknown_bound.cpp
   rex_frontend_defaulted_comparison_owner.cpp
   rex_frontend_requires_expression_syntax.cpp
@@ -698,6 +699,9 @@ rex_add_cxx20_roundtrip_test(
   "decltype[(][^[ ]([^,>{]|->)*|requires [{][^}]*[}]|requires small<T>;")
 rex_add_cxx20_roundtrip_test(
   rex_frontend_using_enum "using (enum|typename) [^;]*;")
+rex_add_cxx20_roundtrip_test(
+  rex_frontend_init_captures
+  "\\[&?x([(](number|object|first)[)]|[{](number|object|first)[}])\\]")
 rex_add_cxx20_roundtrip_test(
   rex_frontend_requires_expression_syntax "typename common<T, U>")
 

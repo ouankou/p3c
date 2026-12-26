@@ -143,7 +143,8 @@ integer word encoding. Readers reject contradictory counts, types, categories,
 ownership and binding scope before committing the completed loop.
 Every lambda capture also requires its owned `capture_initializer` and the
 typed `is_init_capture` flag, preserving initialization independently of whether
-the source writes an init-capture.
+the source writes an init-capture.  The typed `is_direct_initialized` flag tells
+an init-capture written as `x(value)` or `x{value}` from `x = value`.
 
 Schema 159 requires `is_elidable` and `elision_permitted` on constructor
 initializers, preserving eligibility separately from the frontend's elision

@@ -15389,9 +15389,12 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
 
     SgExpression *source_expression = expression;
     SgNode *source_parent = nullptr;
-    while (SgCastExp *implicit_cast = isSgCastExp(source_expression)) {
-      if (implicit_cast->get_cast_type() != SgCastExp::e_implicit_cast ||
-          implicit_cast->get_parent() != source_parent ||
+    // A written cast is a source expression itself.
+    for (SgCastExp *implicit_cast = isSgCastExp(source_expression);
+         implicit_cast != nullptr &&
+         implicit_cast->get_cast_type() == SgCastExp::e_implicit_cast;
+         implicit_cast = isSgCastExp(source_expression)) {
+      if (implicit_cast->get_parent() != source_parent ||
           implicit_cast->get_operand_i() == nullptr ||
           implicit_cast->get_operand_i()->get_parent() != implicit_cast) {
         std::cerr << "REX_FRONTEND_INVARIANT[lambda-capture-provenance]: "
@@ -15736,6 +15739,23 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
             : isSgExpression(Traverse(clang_init_expr));
     ROSE_ASSERT(capture_initializer != nullptr);
     capture_initializer = prepareExpressionForAttachment(capture_initializer);
+    auto *init_capture =
+        is_init_capture ? llvm::cast<clang::VarDecl>(capture.getCapturedVar())
+                        : nullptr;
+    const bool is_direct_initialized =
+        init_capture != nullptr && init_capture->isDirectInit();
+    if (is_direct_initialized) {
+      SgInitializer *initializer = buildDeclaratorInitializer(
+          capture_initializer, clang_init_expr->getSourceRange(),
+          isSgVarRefExp(capture_expression)
+              ->get_symbol()
+              ->get_declaration()
+              ->get_type(),
+          init_capture->getInitStyle());
+      if (initializer != capture_initializer)
+        applySourceRange(initializer, clang_init_expr->getSourceRange());
+      capture_initializer = initializer;
+    }
     if (semantic_initializer) {
       require_detached_semantic_expression(capture_initializer,
                                            "semantic capture initializer");
@@ -15749,7 +15769,11 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
 
     SgLambdaCapture *sg_capture = SageBuilder::buildLambdaCapture_nfi(
         capture_expression, capture_initializer, nullptr, capture_by_reference,
-        is_implicit, capture.isPackExpansion(), is_init_capture);
+        is_implicit,
+        init_capture != nullptr ? init_capture->isParameterPack()
+                                : capture.isPackExpansion(),
+        is_init_capture);
+    sg_capture->set_is_direct_initialized(is_direct_initialized);
     if (is_implicit || semantic_lambda_construction) {
       setSynthesizedFileInfo(sg_capture);
       mark_compiler_generated_frontend_specific(sg_capture);
