@@ -29,7 +29,7 @@ int main(void) {
   for (i = 0; i < 1; i++)
     last = 42;
   printf("one iteration %d\n", last);
-#pragma omp parallel for lastprivate(table) num_threads(3)
+#pragma omp parallel for lastprivate(table) private(k) num_threads(3)
   for (i = 0; i < 9; i++)
     for (k = 0; k < 3; k++)
       table[k] = i * 10 + k;
