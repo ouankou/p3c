@@ -616,14 +616,15 @@ static VariantT implicitDataSharingClause(SgOmpClauseBodyStatement *target,
   default:
     return clause;
   }
-  // The construct with one of these clauses updates the variable of the region.
+  // The other parts of a combined directive update the variable of the region
+  // with these clauses.
   VariantVector updates(V_SgOmpLastprivateClause);
   updates.push_back(V_SgOmpReductionClause);
   updates.push_back(V_SgOmpLinearClause);
-  for (SgNode *node : NodeQuery::querySubTree(target->get_body(),
-                                              V_SgOmpClauseBodyStatement)) {
-    if (isInClauseVariableList(variable, isSgOmpClauseBodyStatement(node),
-                               updates))
+  for (SgOmpClauseBodyStatement *part = target;
+       part != nullptr && part->get_source_form_is_combined();) {
+    part = isSgOmpClauseBodyStatement(part->get_body());
+    if (part != nullptr && isInClauseVariableList(variable, part, updates))
       return V_SgOmpSharedClause;
   }
   return clause;
