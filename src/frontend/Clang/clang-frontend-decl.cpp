@@ -21631,12 +21631,18 @@ void ClangToSageTranslator::populateClassDefinition(
           break;
         }
         if (declaration_has_exact_source_surface_ownership(candidate)) {
-          if (candidate->get_parent() != class_def ||
+          // The definition can be written outside of the class.
+          const bool written_outside =
+              candidate == mapped_function->get_definingDeclaration() &&
+              clang_function != nullptr &&
+              clang_function->getDefinition() != nullptr &&
+              clang_function->getDefinition()->isOutOfLine();
+          if ((candidate->get_parent() == class_def) == written_outside ||
               !candidate->get_translation_unit_source_order().has_value()) {
             exact_owned_chain = false;
             break;
           }
-          has_source_surface = true;
+          has_source_surface |= !written_outside;
         } else {
           SgScopeStatement *auxiliary_owner = validate_exact_auxiliary_owner(
               candidate,
@@ -60985,6 +60991,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                     previous_parameters->size() == clang_parameters->size());
       }
     }
+    if (previous_parameters == nullptr && templateDecl != nullptr &&
+        clang_parameters == templateDecl->getTemplateParameters() &&
+        semantic_source_replacement_target != nullptr) {
+      // The template was needed before the source reaches its declaration.
+      previous_parameters = SageBuilder::getTemplateParameterList(
+          semantic_source_replacement_target
+              ->get_firstNondefiningDeclaration());
+      ROSE_ASSERT(previous_parameters != nullptr &&
+                  previous_parameters->size() == clang_parameters->size());
+    }
     direct_template_semantic_parameters = previous_parameters;
     return translateDetachedTemplateParameterList(
         clang_parameters, function_template_semantic_scope, previous_parameters,
@@ -78674,7 +78690,12 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         // provenance before the structural child edge.  Symbol publication
         // remains independent and already occurred above, preserving the
         // language rule that a variable is visible in its own initializer.
-        if (variable_owns_lexical_source_surface) {
+        // A variable of a namespace that isn't written has its position in the
+        // header until it moves to the auxiliary declarations.
+        if (variable_owns_lexical_source_surface ||
+            (!var_decl->isImplicit() && !var_decl->isFromASTFile() &&
+             (isSgGlobal(lexical_scope) != nullptr ||
+              isSgNamespaceDefinitionStatement(lexical_scope) != nullptr))) {
           clang::SourceRange variable_source_range = preferredDeclSourceRange(
               var_decl, declaration, &p_compiler_instance->getSourceManager());
           if (!variable_source_range.isValid()) {
@@ -81732,6 +81753,27 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       var_template_specialization_decl->isInvalidDecl()) {
     *node = nullptr;
     return false;
+  }
+
+  // A class argument can use the specialization in its own members, as
+  // std::variant does with is_same_v<T, variant>.
+  std::function<void(llvm::ArrayRef<clang::TemplateArgument>)>
+      translate_type_arguments =
+          [&](llvm::ArrayRef<clang::TemplateArgument> arguments) {
+            for (const clang::TemplateArgument &argument : arguments) {
+              if (argument.getKind() == clang::TemplateArgument::Type)
+                buildTypeFromQualifiedType(argument.getAsType());
+              else if (argument.getKind() == clang::TemplateArgument::Pack)
+                translate_type_arguments(argument.pack_elements());
+            }
+          };
+  translate_type_arguments(
+      var_template_specialization_decl->getTemplateArgs().asArray());
+  auto translated =
+      p_decl_translation_map.find(var_template_specialization_decl);
+  if (translated != p_decl_translation_map.end()) {
+    *node = translated->second;
+    return true;
   }
 
   SgScopeStatement *scope = resolveScopeFromDeclContext(
