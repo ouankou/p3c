@@ -1830,6 +1830,29 @@ set_tests_properties(
   C_tests_rex_frontend_pragma_operator_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
+# Every comment is written once and in its place, and the directives stay
+# complete.
+add_test(
+  NAME C_tests_rex_frontend_directive_comments_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e -o pipefail; name=rex_frontend_directive_comments.c; \
+     rm -rf rex_frontend_directive_comments; \
+     mkdir rex_frontend_directive_comments; \
+     cd rex_frontend_directive_comments; \
+     cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
+     seq -f C%g 40 > expected; \
+     for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles -rose:openmp:parse_only -rose:openmp:ast_only; do \
+       $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
+       ./program; \
+       grep -o 'C[0-9]*[0-9]' rose_\$name | diff expected -; \
+       rm program; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  C_tests_rex_frontend_directive_comments_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
+
 add_test(
   NAME C_tests_rex_frontend_preprocessing_conditional_declarator_roundtrip
   WORKING_DIRECTORY ${_c_tests_special_dir}
