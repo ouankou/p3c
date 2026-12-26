@@ -4499,7 +4499,10 @@ require_exact_semantic_c_family_source_definition_reference(
       !definingInfo->isSourcePositionUnavailableInFrontend() &&
       definingInfo->isOutputInCodeGeneration() &&
       definingSourceParametersAreExact && exactDefiningSourceScope &&
-      has_exact_source_function_body_location(body);
+      // The body of a defaulted function isn't written.
+      (defining->get_functionModifier().isMarkedDefault()
+           ? has_exact_semantic_location(body)
+           : has_exact_source_function_body_location(body));
   const bool exactEmittedGeneratedDefinition =
       definingSite.emitted && definingInfo != nullptr &&
       has_exact_generated_output_function_location(defining) &&
