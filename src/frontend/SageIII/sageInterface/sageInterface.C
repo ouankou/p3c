@@ -14069,7 +14069,7 @@ struct CheckedCanonicalLoopPlanState {
   std::reference_wrapper<SgExpression> lower_bound;
   std::reference_wrapper<SgExpression> upper_bound;
   std::optional<std::reference_wrapper<SgExpression>> explicit_stride;
-  unsigned long long positive_stride_value;
+  std::optional<unsigned long long> positive_stride_value;
   unsigned induction_width;
   bool induction_is_unsigned;
   bool increasing;
@@ -14084,7 +14084,9 @@ enum class CanonicalLoopValidationPurpose {
 
 CheckedCanonicalLoopPlanState
 buildCheckedCanonicalLoopPlanState(SgForStatement *loop, const char *operation,
-                                   CanonicalLoopValidationPurpose purpose) {
+                                   CanonicalLoopValidationPurpose purpose,
+                                   SageInterface::LoopInvariance invariance =
+                                       SageInterface::LoopInvariance::proven) {
   if (loop == nullptr || operation == nullptr) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-plan-owner]: operation=%s loop=%p "
@@ -14255,23 +14257,24 @@ buildCheckedCanonicalLoopPlanState(SgForStatement *loop, const char *operation,
     ROSE_ABORT();
   }
 
-  unsigned long long positive_stride_value = 1;
+  const bool invariance_is_proven =
+      purpose == CanonicalLoopValidationPurpose::ImmutablePlan &&
+      invariance == SageInterface::LoopInvariance::proven;
+  std::optional<unsigned long long> positive_stride_value = 1;
   if (purpose == CanonicalLoopValidationPurpose::ImmutablePlan &&
       increment.magnitude != nullptr) {
-    const std::optional<unsigned long long> value =
-        exactPositiveIntegerExpression(increment.magnitude,
-                                       induction_is_unsigned, induction_width);
-    if (!value) {
+    positive_stride_value = exactPositiveIntegerExpression(
+        increment.magnitude, induction_is_unsigned, induction_width);
+    if (!positive_stride_value && invariance_is_proven) {
       fprintf(stderr,
               "REX_AST_INVARIANT[loop-plan-stride]: operation=%s loop=%p "
               "requires an exact positive nonzero constant stride magnitude\n",
               operation, static_cast<void *>(loop));
       ROSE_ABORT();
     }
-    positive_stride_value = *value;
   }
 
-  if (purpose == CanonicalLoopValidationPurpose::ImmutablePlan) {
+  if (invariance_is_proven) {
     std::unordered_set<SgVariableSymbol *> lower_symbols;
     std::unordered_set<SgVariableSymbol *> upper_symbols;
     std::unordered_set<SgVariableSymbol *> stride_symbols;
@@ -14413,7 +14416,8 @@ SageInterface::CheckedCanonicalLoopStride::CheckedCanonicalLoopStride(
     : storage_(ImplicitUnitTag{}), positive_value_(1) {}
 
 SageInterface::CheckedCanonicalLoopStride::CheckedCanonicalLoopStride(
-    SgExpression &expression, unsigned long long positive_value) noexcept
+    SgExpression &expression,
+    std::optional<unsigned long long> positive_value) noexcept
     : storage_(expression), positive_value_(positive_value) {}
 
 SageInterface::CheckedCanonicalLoopPlan::CheckedCanonicalLoopPlan(
@@ -14425,9 +14429,10 @@ SageInterface::CheckedCanonicalLoopPlan::CheckedCanonicalLoopPlan(
     SgType &induction_type, SgExpression &lower_bound,
     SgExpression &upper_bound,
     std::optional<std::reference_wrapper<SgExpression>> explicit_stride,
-    unsigned long long positive_stride_value, unsigned induction_width,
-    bool induction_is_unsigned, bool increasing, bool inclusive,
-    bool initializer_is_declaration) noexcept
+    std::optional<unsigned long long> positive_stride_value,
+    unsigned induction_width, bool induction_is_unsigned, bool increasing,
+    bool inclusive, bool initializer_is_declaration,
+    LoopInvariance invariance) noexcept
     : loop_(loop), structural_owner_(structural_owner), for_init_(for_init),
       initializer_(initializer), test_statement_(test_statement),
       test_expression_(test_expression),
@@ -14443,14 +14448,17 @@ SageInterface::CheckedCanonicalLoopPlan::CheckedCanonicalLoopPlan(
       induction_width_(induction_width),
       induction_is_unsigned_(induction_is_unsigned), increasing_(increasing),
       inclusive_(inclusive),
-      initializer_is_declaration_(initializer_is_declaration) {}
+      initializer_is_declaration_(initializer_is_declaration),
+      invariance_(invariance) {}
 
 SageInterface::CheckedCanonicalLoopPlan
 SageInterface::requireCheckedCanonicalLoopPlan(SgForStatement *loop,
-                                               const char *operation) {
+                                               const char *operation,
+                                               LoopInvariance invariance) {
   const CheckedCanonicalLoopPlanState state =
       buildCheckedCanonicalLoopPlanState(
-          loop, operation, CanonicalLoopValidationPurpose::ImmutablePlan);
+          loop, operation, CanonicalLoopValidationPurpose::ImmutablePlan,
+          invariance);
   return CheckedCanonicalLoopPlan(
       state.loop.get(), state.structural_owner.get(), state.for_init.get(),
       state.initializer.get(), state.test_statement.get(),
@@ -14460,7 +14468,7 @@ SageInterface::requireCheckedCanonicalLoopPlan(SgForStatement *loop,
       state.upper_bound.get(), state.explicit_stride,
       state.positive_stride_value, state.induction_width,
       state.induction_is_unsigned, state.increasing, state.inclusive,
-      state.initializer_is_declaration);
+      state.initializer_is_declaration, invariance);
 }
 
 namespace {
@@ -14498,15 +14506,16 @@ bool sameCheckedLoopSnapshot(
          left.inductionIsUnsigned() == right.inductionIsUnsigned() &&
          left.isIncreasing() == right.isIncreasing() &&
          left.hasInclusiveBound() == right.hasInclusiveBound() &&
-         left.initializerIsDeclaration() == right.initializerIsDeclaration();
+         left.initializerIsDeclaration() == right.initializerIsDeclaration() &&
+         left.invariance() == right.invariance();
 }
 
 } // namespace
 
 std::optional<unsigned long long> SageInterface::exactCanonicalLoopTripCount(
     const CheckedCanonicalLoopPlan &plan) {
-  const CheckedCanonicalLoopPlan checked =
-      requireCheckedCanonicalLoopPlan(&plan.loop(), "constant-trip-count");
+  const CheckedCanonicalLoopPlan checked = requireCheckedCanonicalLoopPlan(
+      &plan.loop(), "constant-trip-count", plan.invariance());
   if (!sameCheckedLoopSnapshot(checked, plan)) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-plan-stale]: constant trip-count plan for "
@@ -14519,7 +14528,7 @@ std::optional<unsigned long long> SageInterface::exactCanonicalLoopTripCount(
       exactIntegerExpression(&plan.lowerBound());
   const std::optional<ExactIntegerValue> upper_value =
       exactIntegerExpression(&plan.upperBound());
-  if (!lower_value || !upper_value)
+  if (!lower_value || !upper_value || !plan.stride().positiveValue())
     return std::nullopt;
 
   const unsigned width = plan.inductionWidth();
@@ -14568,7 +14577,7 @@ std::optional<unsigned long long> SageInterface::exactCanonicalLoopTripCount(
     return 0;
   const unsigned __int128 distance =
       plan.isIncreasing() ? upper - lower : lower - upper;
-  const unsigned __int128 stride = plan.stride().positiveValue();
+  const unsigned __int128 stride = *plan.stride().positiveValue();
   unsigned __int128 count = distance / stride;
   if (plan.hasInclusiveBound())
     ++count;
@@ -15299,8 +15308,8 @@ void requireUnchangedLoopSnapshot(
     const SageInterface::CheckedCanonicalLoopPlan &planned,
     const char *operation) {
   const SageInterface::CheckedCanonicalLoopPlan current =
-      SageInterface::requireCheckedCanonicalLoopPlan(&planned.loop(),
-                                                     operation);
+      SageInterface::requireCheckedCanonicalLoopPlan(&planned.loop(), operation,
+                                                     planned.invariance());
   if (!sameCheckedLoopSnapshot(planned, current)) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-plan-stale]: operation=%s loop=%p changed "
@@ -15341,7 +15350,8 @@ SgStatement *isolatedLogicalBodyCopy(SgStatement *body) {
 
 SageInterface::CheckedLoopUnrollPlan
 SageInterface::requireCheckedLoopUnrollPlan(SgForStatement *loop, size_t factor,
-                                            const char *operation) {
+                                            const char *operation,
+                                            LoopInvariance invariance) {
   if (operation == nullptr || factor == 0 ||
       factor > static_cast<size_t>(std::numeric_limits<int>::max())) {
     fprintf(stderr,
@@ -15351,7 +15361,7 @@ SageInterface::requireCheckedLoopUnrollPlan(SgForStatement *loop, size_t factor,
     ROSE_ABORT();
   }
   CheckedCanonicalLoopPlan checked =
-      requireCheckedCanonicalLoopPlan(loop, operation);
+      requireCheckedCanonicalLoopPlan(loop, operation, invariance);
   if (factor > 1 && !findContinueStmts(&checked.body()).empty()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-unrolling-continue]: loop=%p contains a "
@@ -15866,7 +15876,7 @@ void commitSingleLoopTiling(
 SageInterface::CheckedLoopTilingPlan
 SageInterface::requireCheckedLoopTilingPlan(
     SgForStatement *outer, const std::vector<size_t> &tile_sizes,
-    const char *operation) {
+    const char *operation, LoopInvariance invariance) {
   if (outer == nullptr || operation == nullptr || tile_sizes.empty()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-tiling-request]: operation=%s outer=%p "
@@ -15888,7 +15898,7 @@ SageInterface::requireCheckedLoopTilingPlan(
     }
     SgForStatement *loop = exactPerfectlyNestedLoopAtLevel(outer, level + 1);
     CheckedCanonicalLoopPlan checked =
-        requireCheckedCanonicalLoopPlan(loop, operation);
+        requireCheckedCanonicalLoopPlan(loop, operation, invariance);
     const bool direct_child =
         !isBodyStatement(loop) &&
         isSgScopeStatement(loop->get_parent()) != nullptr &&
@@ -15911,7 +15921,8 @@ void SageInterface::commitLoopTiling(const CheckedLoopTilingPlan &plan) {
   const std::vector<CheckedCanonicalLoopPlan> &planned_loops = plan.loops();
   const std::vector<size_t> &tile_sizes = plan.tileSizes();
   const CheckedLoopTilingPlan current = requireCheckedLoopTilingPlan(
-      &plan.outerLoop(), tile_sizes, "loop-tiling-commit");
+      &plan.outerLoop(), tile_sizes, "loop-tiling-commit",
+      planned_loops.front().invariance());
   if (current.loops().size() != planned_loops.size()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[loop-plan-stale]: loop tiling plan changed "
