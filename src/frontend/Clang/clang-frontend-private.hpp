@@ -4931,6 +4931,11 @@ protected:
 
   // Helper: Translate a constraint expression into a ROSE expression.
   SgExpression *translateConstraintExpression(const clang::Expr *expr);
+  // Gives a class template or partial specialization its requires-clause.
+  // `declaration` is the one being translated, `first` the first one.
+  void attachRequiresClause(const clang::TemplateParameterList *parameters,
+                            SgTemplateClassDeclaration *declaration,
+                            SgTemplateClassDeclaration *first, bool semantic);
   SgExpression *translateSemanticExpressionSubtree(const clang::Expr *expr,
                                                    const char *context);
 
