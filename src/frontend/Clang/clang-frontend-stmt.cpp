@@ -1,3 +1,4 @@
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "clang-decl-utils.hpp"
 #include "clang-floating-value.hpp"
 #include "clang-frontend-private.hpp"
@@ -9760,25 +9761,9 @@ bool ClangToSageTranslator::VisitImplicitCastExpr(
     const clang::PointerType *clang_pointer =
         llvm::dyn_cast_or_null<clang::PointerType>(clang_target_type);
     SgType *source_type = expr->get_type();
-    SgType *stripped_source_type =
-        source_type != nullptr ? source_type->stripTypedefsAndModifiers()
-                               : nullptr;
-    // Keep a typedef that names the function itself: its base is one
-    // declaration's source-spelled prototype, which no pointer can target.
     SgType *source_value_type =
-        source_type != nullptr
-            ? source_type->stripType(SgType::STRIP_MODIFIER_TYPE)
-            : nullptr;
-    if (SgReferenceType *reference = isSgReferenceType(stripped_source_type)) {
-      source_value_type = reference->get_base_type();
-    } else if (SgRvalueReferenceType *reference =
-                   isSgRvalueReferenceType(stripped_source_type)) {
-      source_value_type = reference->get_base_type();
-    }
-    SgFunctionType *source_function =
-        source_value_type != nullptr
-            ? isSgFunctionType(source_value_type->stripTypedefsAndModifiers())
-            : nullptr;
+        source_type != nullptr ? Rose::AST::decayedFunctionType(source_type)
+                               : nullptr;
     const clang::QualType clang_source =
         implicit_cast_expr->getSubExpr()->getType();
     const clang::QualType clang_pointee = clang_pointer != nullptr
@@ -9791,7 +9776,7 @@ bool ClangToSageTranslator::VisitImplicitCastExpr(
         p_compiler_instance->getASTContext().hasSameType(clang_source,
                                                          clang_pointee);
     if (clang_pointer == nullptr || !exact_clang_decay ||
-        source_function == nullptr) {
+        source_value_type == nullptr) {
       std::cerr
           << "REX_FRONTEND_INVARIANT[function-to-pointer-decay-type]: "
              "Clang cast kind "
@@ -9810,10 +9795,6 @@ bool ClangToSageTranslator::VisitImplicitCastExpr(
                       source_type->stripTypedefsAndModifiers() != nullptr
                   ? source_type->stripTypedefsAndModifiers()->class_name()
                   : std::string("<null>"))
-          << " Sage-value="
-          << (source_value_type != nullptr ? source_value_type->class_name()
-                                           : std::string("<null>"))
-          << " Sage-function=" << (source_function != nullptr ? "yes" : "no")
           << " clang-pointer=" << (clang_pointer != nullptr ? "yes" : "no")
           << " clang-source-function="
           << (!clang_source.isNull() && clang_source->isFunctionType() ? "yes"

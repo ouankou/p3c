@@ -79,6 +79,22 @@ inline SgType *referencedType(SgType *type) {
   }
 }
 
+// The type that a pointer to a function points to when an operand of this type
+// decays, or null if the operand is no function.  A typedef keeps naming the
+// function; the prototype that a declaration writes belongs to it alone.
+inline SgType *decayedFunctionType(SgType *type) {
+  SgType *operand = referencedType(type);
+  while (auto *modified = isSgModifierType(operand))
+    operand = modified->get_base_type();
+  auto *function = isSgFunctionType(unspelledType(operand));
+  if (function == nullptr)
+    return nullptr;
+  if (isSgTypedefType(operand))
+    return operand;
+  return function->has_source_prototype() ? function->get_semantic_signature()
+                                          : function;
+}
+
 inline SgClassType *resolvedClassType(SgType *type,
                                       bool strip_indirection = false) {
   while (true) {

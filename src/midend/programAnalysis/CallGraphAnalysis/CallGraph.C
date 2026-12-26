@@ -1069,37 +1069,13 @@ std::vector<SgFunctionDeclaration *> CallTargetSet::solveMemberFunctionCall(
   return functionList;
 }
 
-static SgType *stripCallableValueWrappers(SgType *type) {
-  for (;;) {
-    if (SgTypedefType *wrapper = isSgTypedefType(type)) {
-      type = wrapper->get_base_type();
-    } else if (SgModifierType *wrapper = isSgModifierType(type)) {
-      type = wrapper->get_base_type();
-    } else if (SgReferenceType *wrapper = isSgReferenceType(type)) {
-      type = wrapper->get_base_type();
-    } else if (SgRvalueReferenceType *wrapper = isSgRvalueReferenceType(type)) {
-      type = wrapper->get_base_type();
-    } else {
-      return type;
-    }
-    if (type == NULL) {
-      return NULL;
-    }
-  }
-}
-
+// The signature of a callee that is a function, a pointer to one, or a
+// reference to either.
 static SgFunctionType *callableIndirectSignature(SgType *type) {
-  type = stripCallableValueWrappers(type);
-  if (SgFunctionType *function = isSgFunctionType(type)) {
-    // Function references carry the callable signature directly.  C and C++
-    // function-pointer variables wrap the same signature in SgPointerType.
-    return function;
-  }
-  SgPointerType *pointer = isSgPointerType(type);
-  if (pointer == NULL) {
-    return NULL;
-  }
-  return isSgFunctionType(stripCallableValueWrappers(pointer->get_base_type()));
+  type = AST::unspelledType(AST::referencedType(type));
+  if (SgPointerType *pointer = isSgPointerType(type))
+    type = AST::unspelledType(pointer->get_base_type());
+  return isSgFunctionType(type);
 }
 
 static void appendFunctionPointerSignatureTargets(
@@ -1192,7 +1168,9 @@ CallTargetSet::unwrapExactImplicitCalleeConversions(SgExpression *functionExp) {
               ? AST::unspelledType(target_pointer->get_base_type())
               : NULL;
       SgType *operand_callable_type =
-          operand_type != NULL ? AST::unspelledType(operand_type) : NULL;
+          operand_type != NULL
+              ? AST::unspelledType(AST::referencedType(operand_type))
+              : NULL;
       SgFunctionType *target_function = isSgFunctionType(target_callable_type);
       SgFunctionType *operand_function =
           isSgFunctionType(operand_callable_type);
