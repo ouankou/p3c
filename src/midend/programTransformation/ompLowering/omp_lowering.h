@@ -14,8 +14,6 @@ extern bool enable_accelerator;
 typedef std::map<const SgVariableSymbol *, SgVariableSymbol *>
     VariableSymbolMap_t;
 
-void commandLineProcessing(std::vector<std::string> &argvList);
-
 //! The top level interface to translate OpenMP directives
 void lower_omp(SgSourceFile *);
 
@@ -127,8 +125,6 @@ void transOmpCritical(SgNode *node);
 void transOmpMaster(SgNode *node);
 //! Translate omp single
 void transOmpSingle(SgNode *node);
-//! Translate omp metadirective
-void transOmpMetadirective(SgNode *node);
 //! Check whether a SgNode is inside omp target
 bool isInOmpTargetRegion(SgStatement *node);
 
@@ -240,10 +236,6 @@ ROSE_DLL_API bool hasClause(SgStatement *clause_stmt, const VariantT &vt);
 ROSE_DLL_API Rose_STL_Container<SgOmpClause *>
 getClause(SgStatement *clause_stmt, const VariantT &vt);
 
-//! Check if an omp for loop use static schedule or not, including: default
-//! schedule, or schedule(static[,chunk_size])
-ROSE_DLL_API bool useStaticSchedule(SgOmpClauseBodyStatement *omp_loop);
-
 //! Return a reduction variable's reduction operation type
 ROSE_DLL_API SgOmpClause::omp_reduction_identifier_enum
 getReductionOperationType(SgInitializedName *init_name,
@@ -254,9 +246,6 @@ getReductionOperationType(SgInitializedName *init_name,
 ROSE_DLL_API SgExpression *
 createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
                       SgType *type, SgNode *context);
-
-//! Convert a schedule kind enum value to a small case string
-ROSE_DLL_API std::string toString(SgOmpClause::omp_schedule_kind_enum s_kind);
 
 //! Patch up private variables for omp for of entire file. The reason is that
 //! loop indices should be private by default and this function will make this

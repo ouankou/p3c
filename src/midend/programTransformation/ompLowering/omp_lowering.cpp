@@ -46,6 +46,14 @@ std::string OmpSupport::getKmpcRuntimeFunctionName(const std::string &abiName) {
   return abiName;
 }
 
+static std::string trimCopy(const std::string &input) {
+  const std::string::size_type first = input.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos)
+    return std::string();
+  const std::string::size_type last = input.find_last_not_of(" \t\r\n");
+  return input.substr(first, last - first + 1);
+}
+
 namespace {
 std::map<const SgOmpClauseBodyStatement *, std::set<const SgInitializedName *>>
     implicit_target_map_variables;
@@ -1601,15 +1609,6 @@ SgExpression *buildLiteralTargetParamArgExpression(SgVariableSymbol *var_sym,
       scope);
 }
 
-std::string trimMapperCopy(const std::string &value) {
-  const std::string::size_type begin = value.find_first_not_of(" \t\r\n");
-  if (begin == std::string::npos) {
-    return "";
-  }
-  const std::string::size_type end = value.find_last_not_of(" \t\r\n");
-  return value.substr(begin, end - begin + 1);
-}
-
 [[noreturn]] void failMapperLoweringIdentity(const char *reason) {
   std::cerr << "REX_OMP_LOWERING_INVARIANT[mapper-identity]: " << reason
             << std::endl;
@@ -1617,7 +1616,7 @@ std::string trimMapperCopy(const std::string &value) {
 }
 
 std::string normalizeMapperIdentifierString(const std::string &value) {
-  std::string trimmed = trimMapperCopy(value);
+  std::string trimmed = trimCopy(value);
   return trimmed;
 }
 
@@ -3275,14 +3274,6 @@ void rewritePointerBasedForIndices(SgForStatement *for_loop) {
   }
 }
 
-static std::string trimCopy(const std::string &input) {
-  const std::string::size_type first = input.find_first_not_of(" \t\r\n");
-  if (first == std::string::npos)
-    return std::string();
-  const std::string::size_type last = input.find_last_not_of(" \t\r\n");
-  return input.substr(first, last - first + 1);
-}
-
 static std::string toLowerCopy(const std::string &input) {
   std::string lowered(input);
   std::transform(lowered.begin(), lowered.end(), lowered.begin(),
@@ -4880,47 +4871,6 @@ generateTargetReduceOnCPU(SgInitializedName *orig_var,
   return for_scope;
 }
 
-//! check if an omp for loop use static schedule or not
-// Static schedule include: default schedule, or schedule(static[,chunk_size])
-bool useStaticSchedule(SgOmpClauseBodyStatement *omp_loop) {
-  ROSE_ASSERT(omp_loop);
-  bool result = false;
-  Rose_STL_Container<SgOmpClause *> clauses =
-      getClause(omp_loop, V_SgOmpScheduleClause);
-  if (clauses.size() == 0) {
-    result = true; // default schedule is static
-  } else {
-    ROSE_ASSERT(clauses.size() == 1);
-    SgOmpScheduleClause *s_clause = isSgOmpScheduleClause(clauses[0]);
-    ROSE_ASSERT(s_clause);
-    if (s_clause->get_kind() == SgOmpClause::e_omp_schedule_kind_static)
-      result = true;
-  }
-  return result;
-}
-
-// Convert a schedule kind enum value to a small case string
-string toString(SgOmpClause::omp_schedule_kind_enum s_kind) {
-  string result;
-  if (s_kind == SgOmpClause::e_omp_schedule_kind_static) {
-    result = "static";
-  } else if (s_kind == SgOmpClause::e_omp_schedule_kind_dynamic) {
-    result = "dynamic";
-  } else if (s_kind == SgOmpClause::e_omp_schedule_kind_guided) {
-    result = "guided";
-  } else if (s_kind == SgOmpClause::e_omp_schedule_kind_runtime) {
-    result = "runtime";
-  } else if (s_kind == SgOmpClause::e_omp_schedule_kind_auto) {
-    //      cerr<<"GOMP does not provide an implementation for
-    //      schedule(auto)....."<<endl;
-    result = "auto";
-  } else {
-    cerr << "Error: illegal or unhandled schedule kind:" << s_kind << endl;
-    ROSE_ABORT();
-  }
-  return result;
-}
-
 // Normalizing a declaration initializer publishes a declaration immediately
 // before the loop in a lexical block. Transfer the exact loop from that typed
 // ownership path; the consumed directive retains the declaration and wrappers.
@@ -5135,232 +5085,77 @@ static void appendCopyBarrier(SgOmpClauseBodyStatement *target,
     appendStatement(buildBarrierCall(global_tid, bb1), bb1);
 }
 
-static void transOmpLoop_others(
-    SgOmpClauseBodyStatement *target, SgStatement *associated_loop,
-    SgVariableDeclaration *index_decl, SgVariableDeclaration *lower_decl,
-    SgVariableDeclaration *upper_decl, SgVariableDeclaration *stride_decl,
-    SgVariableDeclaration *last_iter_decl, SgBasicBlock *bb1,
-    const KmpcGlobalTidSourceContext &tid_context,
-    SgVariableDeclaration *end_decl, bool isIncremental,
-    SgInitializedName *orig_index, const LinearVariables &linear_variables) {
-  ROSE_ASSERT(target != NULL);
-  ROSE_ASSERT(index_decl != NULL);
-  ROSE_ASSERT(lower_decl != NULL);
-  ROSE_ASSERT(upper_decl != NULL);
-  ROSE_ASSERT(bb1 != NULL);
-  // The OpenMP syntax requires that the omp for pragma is immediately followed
-  // by the for loop.
-  SgForStatement *for_loop = isSgForStatement(associated_loop);
-  SgStatement *loop = for_loop;
-  ROSE_ASSERT(loop != nullptr && orig_index != nullptr && end_decl != nullptr);
-  detachNormalizedWorksharingLoop(target, associated_loop);
+// How the runtime hands out the iterations of a loop
+struct LoopSchedule {
+  int32_t kind = kmp_sched_static_nochunk;
+  // The runtime decides at run time which thread gets the next chunk.
+  bool is_dispatched = false;
+  bool is_ordered = false;
+  SgExpression *chunk_size = nullptr;
+};
 
-  SgExprListExp *parameters = NULL;
-  SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
-  appendStatement(global_tid, bb1);
-  appendCopyBarrier(target, global_tid, bb1);
-
-  SgType *loop_control_type = getFirstVariable(*lower_decl).get_type();
-  ROSE_ASSERT(loop_control_type != nullptr);
-  SgType *logical_result_type = SageInterface::is_C_language()
-                                    ? static_cast<SgType *>(buildIntType())
-                                    : static_cast<SgType *>(buildBoolType());
-  auto build_declaration_address = [](SgVariableDeclaration *declaration) {
-    SgExpression *reference = buildVarRefExp(declaration);
-    return buildExactAddressOfOp(reference);
-  };
-
-  const bool use_64_runtime = use_kmpc_loop_64bit_runtime(
-      getFirstVariable(*lower_decl).get_type(), bb1);
-
-  Rose_STL_Container<SgOmpClause *> clauses =
-      getClause(target, V_SgOmpScheduleClause);
-
-  SgOmpClause::omp_schedule_kind_enum s_kind =
+static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
+  LoopSchedule schedule;
+  schedule.is_ordered = hasClause(target, V_SgOmpOrderedClause);
+  SgOmpClause::omp_schedule_kind_enum kind =
       SgOmpClause::e_omp_schedule_kind_static;
-  SgExpression *orig_chunk_size = NULL;
-  string func_init_name = get_kmpc_for_static_init_name(use_64_runtime);
-  std::vector<SgExpression *> init_arguments;
-  int32_t schedule_type = 0;
-  const bool hasOrder = hasClause(target, V_SgOmpOrderedClause);
-  ROSE_ASSERT(hasOrder || clauses.size() != 0);
-  // Most cases: with schedule(kind,chunk_size)
-  if (clauses.size() != 0) {
+  int32_t modifier = 0;
+  const auto clauses = getClause(target, V_SgOmpScheduleClause);
+  if (!clauses.empty()) {
     ROSE_ASSERT(clauses.size() == 1);
-    SgOmpScheduleClause *s_clause = isSgOmpScheduleClause(clauses[0]);
-    ROSE_ASSERT(s_clause);
-    s_kind = s_clause->get_kind();
-    orig_chunk_size = s_clause->get_chunk_size();
-    SgOmpClause::omp_schedule_modifier_enum schedule_modifier =
-        s_clause->get_modifier();
-    if (schedule_modifier == SgOmpClause::e_omp_schedule_modifier_monotonic ||
-        ((hasOrder || s_kind == SgOmpClause::e_omp_schedule_kind_static) &&
-         schedule_modifier !=
-             SgOmpClause::e_omp_schedule_modifier_nonmonotonic)) {
-      schedule_type = kmp_sched_modifier_monotonic;
-    } else {
-      schedule_type = kmp_sched_modifier_nonmonotonic;
-    };
+    SgOmpScheduleClause *clause = isSgOmpScheduleClause(clauses[0]);
+    ROSE_ASSERT(clause != nullptr);
+    kind = clause->get_kind();
+    schedule.chunk_size = clause->get_chunk_size();
+    modifier = clause->get_modifier() ==
+                           SgOmpClause::e_omp_schedule_modifier_monotonic ||
+                       ((schedule.is_ordered ||
+                         kind == SgOmpClause::e_omp_schedule_kind_static) &&
+                        clause->get_modifier() !=
+                            SgOmpClause::e_omp_schedule_modifier_nonmonotonic)
+                   ? kmp_sched_modifier_monotonic
+                   : kmp_sched_modifier_nonmonotonic;
   }
-  const bool use_dispatch_runtime =
-      hasOrder || s_kind != SgOmpClause::e_omp_schedule_kind_static;
-  if (use_dispatch_runtime) {
-    int32_t base_schedule;
-    switch (s_kind) {
-    case SgOmpClause::e_omp_schedule_kind_static:
-      base_schedule = orig_chunk_size != nullptr
-                          ? kmp_sched_static_ordered
-                          : kmp_sched_static_nochunk_ordered;
-      break;
-    case SgOmpClause::e_omp_schedule_kind_dynamic:
-      base_schedule = hasOrder ? kmp_sched_dynamic_ordered : kmp_sched_dynamic;
-      break;
-    case SgOmpClause::e_omp_schedule_kind_guided:
-      base_schedule = hasOrder ? kmp_sched_guided_ordered : kmp_sched_guided;
-      break;
-    case SgOmpClause::e_omp_schedule_kind_auto:
-      base_schedule = hasOrder ? kmp_sched_auto_ordered : kmp_sched_auto;
-      break;
-    case SgOmpClause::e_omp_schedule_kind_runtime:
-      base_schedule = hasOrder ? kmp_sched_runtime_ordered : kmp_sched_runtime;
-      break;
-    default:
-      ROSE_ABORT();
-    }
-    schedule_type |= base_schedule;
-    if (hasOrder) {
-      ROSE_ASSERT(!(schedule_type & kmp_sched_modifier_nonmonotonic));
-      schedule_type |= kmp_sched_modifier_monotonic;
-    }
-    orig_chunk_size = orig_chunk_size != nullptr
-                          ? copyExpression(orig_chunk_size)
-                          : buildIntVal(1);
-    func_init_name = get_kmpc_dispatch_init_name(use_64_runtime);
-    init_arguments = {
-        buildIntVal(schedule_type), buildVarRefExp(lower_decl),
-        buildVarRefExp(upper_decl), buildVarRefExp(stride_decl),
-        buildKmpcLoopChunkArgument(orig_chunk_size, loop_control_type, bb1)};
-  } else {
-    if (orig_chunk_size == NULL)
-      orig_chunk_size = buildIntVal(0);
-    schedule_type += kmp_sched_static_chunk;
-    init_arguments = {
-        buildIntVal(schedule_type),
-        build_declaration_address(last_iter_decl),
-        build_declaration_address(lower_decl),
-        build_declaration_address(upper_decl),
-        build_declaration_address(stride_decl),
-        buildVarRefExp(stride_decl),
-        buildKmpcLoopChunkArgument(copyExpression(orig_chunk_size),
-                                   loop_control_type, bb1)};
+  schedule.is_dispatched =
+      schedule.is_ordered || kind != SgOmpClause::e_omp_schedule_kind_static;
+  if (!schedule.is_dispatched) {
+    if (schedule.chunk_size != nullptr)
+      schedule.kind = modifier | kmp_sched_static_chunk;
+    return schedule;
   }
 
-  // schedule(auto) does not have chunk size
-  if (s_kind != SgOmpClause::e_omp_schedule_kind_auto &&
-      s_kind != SgOmpClause::e_omp_schedule_kind_runtime)
-    ROSE_ASSERT(orig_chunk_size != NULL);
-
-  appendStatement(
-      buildThreadCallStmt(func_init_name, global_tid, bb1, init_arguments),
-      bb1);
-
-  auto build_dispatch_next_expr = [&]() -> SgExpression * {
-    return buildThreadCall(get_kmpc_dispatch_next_name(use_64_runtime),
-                           buildIntType(), global_tid, bb1,
-                           {build_declaration_address(last_iter_decl),
-                            build_declaration_address(lower_decl),
-                            build_declaration_address(upper_decl),
-                            build_declaration_address(stride_decl)});
-  };
-
-  auto build_static_chunk_continue_expr = [&]() -> SgExpression * {
-    return isIncremental ? static_cast<SgExpression *>(buildLessOrEqualOp(
-                               buildVarRefExp(lower_decl),
-                               buildVarRefExp(end_decl), logical_result_type))
-                         : static_cast<SgExpression *>(buildGreaterOrEqualOp(
-                               buildVarRefExp(lower_decl),
-                               buildVarRefExp(end_decl), logical_result_type));
-  };
-
-  auto build_upper_clamp_stmt = [&]() -> SgStatement * {
-    SgExpression *if_condition =
-        isIncremental ? static_cast<SgExpression *>(buildGreaterThanOp(
-                            buildVarRefExp(upper_decl),
-                            buildVarRefExp(end_decl), logical_result_type))
-                      : static_cast<SgExpression *>(buildLessThanOp(
-                            buildVarRefExp(upper_decl),
-                            buildVarRefExp(end_decl), logical_result_type));
-    SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
-        buildVarRefExp(upper_decl), buildVarRefExp(end_decl));
-    SgStatement *if_true_body = update_upper_bound_stmt;
-    return buildIfStmt(if_condition, if_true_body, NULL);
-  };
-
-  auto append_static_chunk_advance = [&](SgBasicBlock *scope) {
-    appendStatement(buildExprStatement(buildPlusAssignOp(
-                        buildVarRefExp(lower_decl), buildVarRefExp(stride_decl),
-                        loop_control_type)),
-                    scope);
-    appendStatement(buildExprStatement(buildPlusAssignOp(
-                        buildVarRefExp(upper_decl), buildVarRefExp(stride_decl),
-                        loop_control_type)),
-                    scope);
-  };
-
-  SgBasicBlock *true_body = buildBasicBlock();
-  appendStatement(true_body, bb1);
-
-  // do {} while (__kmpc_dispatch_next_*(...)) or while (lower <= upper)
-  if (for_loop) {
-    SgExpression *func_next_exp = NULL;
-    if (use_dispatch_runtime) {
-      func_next_exp = build_dispatch_next_expr();
-    } else {
-      func_next_exp = build_static_chunk_continue_expr();
-    }
-    SgBasicBlock *do_body = buildBasicBlock();
-    SgWhileStmt *while_do_stmt = buildWhileStmt(func_next_exp, do_body);
-    appendStatement(while_do_stmt, true_body);
-
-    appendStatement(build_upper_clamp_stmt(), do_body);
-
-    // insert the loop into do-while
-    appendStatement(loop, do_body);
-    if (!use_dispatch_runtime) {
-      append_static_chunk_advance(do_body);
-      appendStatement(
-          buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
-    };
+  const bool is_ordered = schedule.is_ordered;
+  switch (kind) {
+  case SgOmpClause::e_omp_schedule_kind_static:
+    schedule.kind = schedule.chunk_size != nullptr
+                        ? kmp_sched_static_ordered
+                        : kmp_sched_static_nochunk_ordered;
+    break;
+  case SgOmpClause::e_omp_schedule_kind_dynamic:
+    schedule.kind = is_ordered ? kmp_sched_dynamic_ordered : kmp_sched_dynamic;
+    break;
+  case SgOmpClause::e_omp_schedule_kind_guided:
+    schedule.kind = is_ordered ? kmp_sched_guided_ordered : kmp_sched_guided;
+    break;
+  case SgOmpClause::e_omp_schedule_kind_auto:
+    schedule.kind = is_ordered ? kmp_sched_auto_ordered : kmp_sched_auto;
+    break;
+  case SgOmpClause::e_omp_schedule_kind_runtime:
+    schedule.kind = is_ordered ? kmp_sched_runtime_ordered : kmp_sched_runtime;
+    break;
+  default:
+    ROSE_ABORT();
   }
-
-  // Rewrite loop control variables
-  replaceVariableReferences(
-      loop, isSgVariableSymbol(orig_index->get_symbol_from_symbol_table()),
-      getFirstVarSym(index_decl));
-  SageInterface::setLoopLowerBound(loop, buildVarRefExp(lower_decl));
-  if (for_loop != nullptr)
-    SageInterface::setCanonicalForLoopInclusiveComparison(for_loop,
-                                                          isIncremental);
-  SageInterface::setLoopUpperBound(loop, buildVarRefExp(upper_decl));
-  appendLinearValues(linear_variables, for_loop, index_decl);
-  if (hasOrder) {
-    appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
-      return buildThreadCallStmt(use_64_runtime ? "__kmpc_dispatch_fini_8"
-                                                : "__kmpc_dispatch_fini_4",
-                                 global_tid, iteration_body);
-    });
+  if (is_ordered) {
+    ROSE_ASSERT(modifier != kmp_sched_modifier_nonmonotonic);
+    modifier = kmp_sched_modifier_monotonic;
   }
-  // This should happen before the barrier is inserted.
-  transOmpVariables(target, bb1, last_iter_decl);
-  if (!hasClause(target, V_SgOmpNowaitClause))
-    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
+  schedule.kind |= modifier;
+  return schedule;
 }
 
 void transOmpLoop(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
-  SgOmpForStatement *target1 = isSgOmpForStatement(node);
-
-  SgOmpClauseBodyStatement *target = target1;
+  SgOmpForStatement *target = isSgOmpForStatement(node);
   ROSE_ASSERT(target != NULL);
 
   // Lowering replaces the directive before all runtime declarations are
@@ -5370,37 +5165,23 @@ void transOmpLoop(SgNode *node) {
   const KmpcGlobalTidSourceContext tid_context =
       require_kmpc_global_tid_source_context(target);
 
-  SgScopeStatement *p_scope = target->get_scope();
-  ROSE_ASSERT(p_scope != NULL);
-
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-  SgStatement *loop = requireExactAssociatedLoop(
-      target, body, AssociatedLoopPathContract::Worksharing, "omp-loop");
-  SgForStatement *for_loop = isSgForStatement(loop);
-
-  if (for_loop != NULL) {
-    // Outlined OpenMP regions can represent induction variables as pointer
-    // dereferences (e.g., *i, *(*ip__)). Rewrite them to local scalar indices
-    // before canonical normalization/analysis.
-    rewritePointerBasedForIndices(for_loop);
-  }
-
-  SgExprListExp *parameters = NULL;
-
+  SgForStatement *for_loop = requireExactAssociatedForLoop(
+      target, target->get_body(), AssociatedLoopPathContract::Worksharing,
+      "omp-loop");
+  // Outlined OpenMP regions can represent induction variables as pointer
+  // dereferences (e.g., *i, *(*ip__)). Rewrite them to local scalar indices
+  // before canonical normalization/analysis.
+  rewritePointerBasedForIndices(for_loop);
   // Normalize the source loop before constructing runtime bounds.
-  if (for_loop) {
-    SageInterface::forLoopNormalization(for_loop);
-  }
+  SageInterface::forLoopNormalization(for_loop);
 
   // grab the original loop 's controlling information
   SageInterface::CanonicalLoopHeader header;
-  if (for_loop == nullptr ||
-      !SageInterface::isCanonicalForLoop(for_loop, header)) {
+  if (!SageInterface::isCanonicalForLoop(for_loop, header)) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[omp-loop]: loop=%p kind=%s is not "
             "exactly canonical after normalization\n",
-            static_cast<void *>(loop), loop->sage_class_name());
+            static_cast<void *>(for_loop), for_loop->sage_class_name());
     ROSE_ABORT();
   }
   SgInitializedName *orig_index = header.index;
@@ -5417,59 +5198,45 @@ void transOmpLoop(SgNode *node) {
 
   replaceStatement(target, bb1, true);
 
-  // TODO handle preprocessing information
-
   // Declare local loop control variables: _p_loop_index _p_loop_lower
   // _p_loop_upper , no change to the original stride
-  SgType *loop_var_type = NULL;
   // Scheduler bounds must also represent a wide source induction variable
   // when the target ABI's long is only 32 bits.
-  if (for_loop) {
-    ROSE_ASSERT(orig_index != nullptr && orig_index->get_type() != nullptr);
-    const bool use_64bit_loop_vars =
-        use_kmpc_loop_64bit_runtime(buildLongType(), bb1) ||
-        use_kmpc_loop_64bit_runtime(orig_index->get_type(), bb1);
-    if (use_64bit_loop_vars)
-      loop_var_type = getRuntimeInt64Type(bb1);
-    else
-      loop_var_type = buildIntType();
-  }
-  SgVariableDeclaration *index_decl = NULL;
-  SgVariableDeclaration *lower_decl = NULL;
-  SgVariableDeclaration *upper_decl = NULL;
-  SgVariableDeclaration *last_iter_decl = NULL;
-  SgVariableDeclaration *stride_decl = NULL;
+  SgType *loop_var_type =
+      use_kmpc_loop_64bit_runtime(buildLongType(), bb1) ||
+              use_kmpc_loop_64bit_runtime(orig_index->get_type(), bb1)
+          ? getRuntimeInt64Type(bb1)
+          : buildIntType();
 
   // Only scheduler bounds and stride use the runtime ABI type. The source
   // induction variable remains observable through sizeof, signed arithmetic,
   // overload resolution, and reference binding in the loop body.
-  ROSE_ASSERT(orig_index != nullptr && orig_index->get_type() != nullptr);
   // The bounds and the body can use the index of an enclosing lowered loop.
   std::string index_name = "__index_";
   for (int suffix = 1;
        lookupSymbolInParentScopes(index_name, bb1, nullptr, nullptr) != nullptr;
        ++suffix)
     index_name = "__index_" + std::to_string(suffix) + "_";
-  index_decl = buildVariableDeclaration(index_name, orig_index->get_type(),
-                                        nullptr, bb1);
-  lower_decl = buildVariableDeclaration(
+  SgVariableDeclaration *index_decl = buildVariableDeclaration(
+      index_name, orig_index->get_type(), nullptr, bb1);
+  SgVariableDeclaration *lower_decl = buildVariableDeclaration(
       "__lower_", loop_var_type,
       buildAssignInitializer(bounds.lower, loop_var_type), bb1);
-  upper_decl = buildVariableDeclaration(
+  SgVariableDeclaration *upper_decl = buildVariableDeclaration(
       "__upper_", loop_var_type,
       buildAssignInitializer(bounds.upper, loop_var_type), bb1);
   // The runtime replaces the upper bound with the one of a chunk.
   SgVariableDeclaration *end_decl = buildVariableDeclaration(
       "__end_", loop_var_type,
       buildAssignInitializer(buildVarRefExp(upper_decl), loop_var_type), bb1);
-  stride_decl = buildVariableDeclaration(
+  SgVariableDeclaration *stride_decl = buildVariableDeclaration(
       "__stride_", loop_var_type,
       buildAssignInitializer(
           buildSignedStride(header.stride, isIncremental, loop_var_type),
           loop_var_type),
       bb1);
   SgType *last_iter_type = buildIntType();
-  last_iter_decl = buildVariableDeclaration(
+  SgVariableDeclaration *last_iter_decl = buildVariableDeclaration(
       "__last_iter_", last_iter_type,
       buildAssignInitializer(buildIntVal(0), last_iter_type), bb1);
 
@@ -5484,89 +5251,107 @@ void transOmpLoop(SgNode *node) {
       header.stride != nullptr ? copyExpression(header.stride) : buildIntVal(1),
       isIncremental, bb1);
 
-  bool hasOrder = false;
-  if (hasClause(target, V_SgOmpOrderedClause))
-    hasOrder = true;
+  // step 3. Let the runtime hand out the iterations.
+  const LoopSchedule schedule = getLoopSchedule(target);
+  const bool use_64_runtime = use_kmpc_loop_64bit_runtime(loop_var_type, bb1);
+  SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
+  appendStatement(global_tid, bb1);
+  appendCopyBarrier(target, global_tid, bb1);
 
-  // Grab or calculate chunk_size
-  bool hasSpecifiedSize = false;
-  Rose_STL_Container<SgOmpClause *> clauses =
-      getClause(target, V_SgOmpScheduleClause);
-  if (clauses.size() != 0) {
-    SgOmpScheduleClause *s_clause = isSgOmpScheduleClause(clauses[0]);
-    ROSE_ASSERT(s_clause);
-    SgExpression *orig_chunk_size = s_clause->get_chunk_size();
-    if (orig_chunk_size) {
-      hasSpecifiedSize = true;
-    }
-  }
-
-  const bool use_64_runtime = use_kmpc_loop_64bit_runtime(
-      getFirstVariable(*lower_decl).get_type(), bb1);
-
-  //  step 3. Translation for omp for
-  if (!useStaticSchedule(target) || hasOrder || hasSpecifiedSize) {
-    transOmpLoop_others(target, loop, index_decl, lower_decl, upper_decl,
-                        stride_decl, last_iter_decl, bb1, tid_context, end_decl,
-                        isIncremental, orig_index, linear_variables);
+  auto build_address =
+      [](SgVariableDeclaration *declaration) -> SgExpression * {
+    return buildExactAddressOfOp(buildVarRefExp(declaration));
+  };
+  SgExpression *chunk_size = buildKmpcLoopChunkArgument(
+      schedule.chunk_size != nullptr ? copyExpression(schedule.chunk_size)
+                                     : buildIntVal(1),
+      loop_var_type, bb1);
+  if (schedule.is_dispatched) {
+    appendStatement(buildThreadCallStmt(
+                        get_kmpc_dispatch_init_name(use_64_runtime), global_tid,
+                        bb1,
+                        {buildIntVal(schedule.kind), buildVarRefExp(lower_decl),
+                         buildVarRefExp(upper_decl),
+                         buildVarRefExp(stride_decl), chunk_size}),
+                    bb1);
   } else {
-    SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
-    appendStatement(global_tid, bb1);
-    appendCopyBarrier(target, global_tid, bb1);
-
-    ROSE_ASSERT(for_loop != nullptr);
-    // by default, LLVM uses 34 as the scheduling policy enum
     appendStatement(
         buildThreadCallStmt(
             get_kmpc_for_static_init_name(use_64_runtime), global_tid, bb1,
-            {buildIntVal(kmp_sched_static_nochunk),
-             buildExactAddressOfOp(buildVarRefExp(last_iter_decl)),
-             buildExactAddressOfOp(buildVarRefExp(lower_decl)),
-             buildExactAddressOfOp(buildVarRefExp(upper_decl)),
-             buildExactAddressOfOp(buildVarRefExp(stride_decl)),
-             buildVarRefExp(stride_decl),
-             buildKmpcLoopChunkArgument(buildIntVal(1), loop_var_type, bb1)}),
+            {buildIntVal(schedule.kind), build_address(last_iter_decl),
+             build_address(lower_decl), build_address(upper_decl),
+             build_address(stride_decl), buildVarRefExp(stride_decl),
+             chunk_size}),
         bb1);
+  }
 
-    // insert the upper bound checking
-    SgType *logical_result_type = exactLogicalResultType();
-    SgExpression *if_condition =
-        isIncremental ? static_cast<SgExpression *>(buildGreaterThanOp(
-                            buildVarRefExp(upper_decl),
-                            buildVarRefExp(end_decl), logical_result_type))
-                      : static_cast<SgExpression *>(buildLessThanOp(
-                            buildVarRefExp(upper_decl),
-                            buildVarRefExp(end_decl), logical_result_type));
-    SgExprStatement *update_upper_bound_stmt = buildAssignStatement(
-        buildVarRefExp(upper_decl), buildVarRefExp(end_decl));
-    SgStatement *if_true_body = update_upper_bound_stmt;
-    SgIfStmt *if_statement = buildIfStmt(if_condition, if_true_body, NULL);
-    appendStatement(if_statement, bb1);
+  // A thread runs one part of the loop, or one chunk after the other.
+  SgBasicBlock *chunk_body = bb1;
+  if (schedule.is_dispatched || schedule.chunk_size != nullptr) {
+    SgType *logical_type = exactLogicalResultType();
+    SgExpression *has_chunk = nullptr;
+    if (schedule.is_dispatched)
+      has_chunk = buildThreadCall(
+          get_kmpc_dispatch_next_name(use_64_runtime), buildIntType(),
+          global_tid, bb1,
+          {build_address(last_iter_decl), build_address(lower_decl),
+           build_address(upper_decl), build_address(stride_decl)});
+    else if (isIncremental)
+      has_chunk = buildLessOrEqualOp(buildVarRefExp(lower_decl),
+                                     buildVarRefExp(end_decl), logical_type);
+    else
+      has_chunk = buildGreaterOrEqualOp(buildVarRefExp(lower_decl),
+                                        buildVarRefExp(end_decl), logical_type);
+    chunk_body = buildBasicBlock();
+    appendStatement(buildWhileStmt(has_chunk, chunk_body), bb1);
+  }
 
-    SgStatement *new_loop = loop;
-    detachNormalizedWorksharingLoop(target, new_loop);
-    appendStatement(new_loop, bb1);
-    // replace loop index with the new one
-    replaceVariableReferences(
-        new_loop,
-        isSgVariableSymbol(orig_index->get_symbol_from_symbol_table()),
-        getFirstVarSym(index_decl));
-    // rewrite the lower and upper bounds
-    SageInterface::setLoopLowerBound(new_loop, buildVarRefExp(lower_decl));
-    if (SgForStatement *new_for_loop = isSgForStatement(new_loop))
-      SageInterface::setCanonicalForLoopInclusiveComparison(new_for_loop,
-                                                            isIncremental);
-    SageInterface::setLoopUpperBound(new_loop, buildVarRefExp(upper_decl));
-    appendLinearValues(linear_variables, isSgForStatement(new_loop),
-                       index_decl);
+  // The upper bound of the last chunk can be beyond the end of the loop.
+  SgExpression *is_beyond_end =
+      isIncremental
+          ? static_cast<SgExpression *>(buildGreaterThanOp(
+                buildVarRefExp(upper_decl), buildVarRefExp(end_decl),
+                exactLogicalResultType()))
+          : buildLessThanOp(buildVarRefExp(upper_decl),
+                            buildVarRefExp(end_decl), exactLogicalResultType());
+  appendStatement(buildIfStmt(is_beyond_end,
+                              buildAssignStatement(buildVarRefExp(upper_decl),
+                                                   buildVarRefExp(end_decl)),
+                              NULL),
+                  chunk_body);
 
-    transOmpVariables(target, bb1, last_iter_decl);
+  detachNormalizedWorksharingLoop(target, for_loop);
+  appendStatement(for_loop, chunk_body);
+  replaceVariableReferences(
+      for_loop, isSgVariableSymbol(orig_index->get_symbol_from_symbol_table()),
+      getFirstVarSym(index_decl));
+  SageInterface::setLoopLowerBound(for_loop, buildVarRefExp(lower_decl));
+  SageInterface::setCanonicalForLoopInclusiveComparison(for_loop,
+                                                        isIncremental);
+  SageInterface::setLoopUpperBound(for_loop, buildVarRefExp(upper_decl));
+  appendLinearValues(linear_variables, for_loop, index_decl);
+  if (schedule.is_ordered) {
+    appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
+      return buildThreadCallStmt(use_64_runtime ? "__kmpc_dispatch_fini_8"
+                                                : "__kmpc_dispatch_fini_4",
+                                 global_tid, iteration_body);
+    });
+  }
+  if (!schedule.is_dispatched && schedule.chunk_size != nullptr) {
+    for (SgVariableDeclaration *bound : {lower_decl, upper_decl})
+      appendStatement(buildExprStatement(buildPlusAssignOp(
+                          buildVarRefExp(bound), buildVarRefExp(stride_decl),
+                          loop_var_type)),
+                      chunk_body);
+  }
+
+  // This should happen before the barrier is inserted.
+  transOmpVariables(target, bb1, last_iter_decl);
+  if (!schedule.is_dispatched)
     appendStatement(
         buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
-    // insert barrier if there is no nowait clause
-    if (!hasClause(target, V_SgOmpNowaitClause))
-      appendStatement(buildBarrierCall(global_tid, bb1), bb1);
-  }
+  if (!hasClause(target, V_SgOmpNowaitClause))
+    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
 
   for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
     SageInterface::deleteAST(head,
