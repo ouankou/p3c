@@ -14,6 +14,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_copyprivate.c
     rex_omp_lowering_copyprivate.cpp
     rex_omp_lowering_default_clause.c
+    rex_omp_lowering_directives_in_loops.c
+    rex_omp_lowering_directives_in_loops.cpp
     rex_omp_lowering_function_names.c
     rex_omp_lowering_function_names.cpp
     rex_omp_lowering_lastprivate.c

@@ -1723,7 +1723,10 @@ std::string Outliner::generatePackingStatements(
       }
       auto *member = definition->lookup_variable_symbol(field);
       ROSE_ASSERT(member != nullptr);
-      if (isCapturePointer(symbol->get_declaration()))
+      // The object can be const, which the type of the member doesn't tell.
+      auto *pointer = isSgPointerType(member->get_type());
+      if (isCapturePointer(symbol->get_declaration()) ||
+          (pointer != nullptr && isSgTypeVoid(pointer->get_base_type())))
         value = buildCastExp(value, member->get_type());
       appendExpression(initializers,
                        captureInitializer(value, member->get_type()));

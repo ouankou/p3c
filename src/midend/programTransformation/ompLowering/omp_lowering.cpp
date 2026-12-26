@@ -4058,7 +4058,8 @@ SgExpression *OmpSupport::buildClauseVariableValue(SgVariableSymbol *symbol) {
   SgExpression *value = buildVarRefExp(symbol);
   for (size_t depth = Outliner::capturedValueDepth(symbol->get_declaration());
        depth > 0; --depth) {
-    auto *pointer = isSgPointerType(value->get_type());
+    auto *pointer =
+        isSgPointerType(stripTypeAliasesAndReferences(value->get_type()));
     ROSE_ASSERT(pointer != nullptr);
     value = buildPointerDerefExp(value, pointer->get_base_type());
     value->set_need_paren(true);
@@ -4825,20 +4826,10 @@ static void clearOpenMPClauseOriginalExpressionTrees(SgNode *root) {
  */
 int replaceVariableReferences(SgNode *root, VariableSymbolMap_t varRemap) {
   int result = 0;
-  for (SgNode *node : NodeQuery::querySubTree(root, V_SgOmpTaskStatement)) {
-    auto *task = isSgOmpTaskStatement(node);
-    task->validate_semantic_data_environment();
-    for (auto *variables : {&task->get_semantic_firstprivate_variables(),
-                            &task->get_semantic_private_variables()}) {
-      for (SgInitializedName *&variable : *variables) {
-        auto replacement = varRemap.find(
-            isSgVariableSymbol(variable->get_symbol_from_symbol_table()));
-        if (replacement != varRemap.end())
-          variable = replacement->second->get_declaration();
-      }
-    }
-    task->validate_semantic_data_environment();
-  }
+  SageInterface::replaceTaskVariables(root, [&](SgVariableSymbol *symbol) {
+    const auto replacement = varRemap.find(symbol);
+    return replacement != varRemap.end() ? replacement->second : nullptr;
+  });
   typedef Rose_STL_Container<SgNode *> NodeList_t;
   NodeList_t refs = NodeQuery::querySubTree(root, V_SgVarRefExp);
   for (NodeList_t::iterator i = refs.begin(); i != refs.end(); ++i) {
@@ -5555,7 +5546,13 @@ void transOmpLoop(SgNode *node) {
   // induction variable remains observable through sizeof, signed arithmetic,
   // overload resolution, and reference binding in the loop body.
   ROSE_ASSERT(orig_index != nullptr && orig_index->get_type() != nullptr);
-  index_decl = buildVariableDeclaration("__index_", orig_index->get_type(),
+  // The bounds and the body can use the index of an enclosing lowered loop.
+  std::string index_name = "__index_";
+  for (int suffix = 1;
+       lookupSymbolInParentScopes(index_name, bb1, nullptr, nullptr) != nullptr;
+       ++suffix)
+    index_name = "__index_" + std::to_string(suffix) + "_";
+  index_decl = buildVariableDeclaration(index_name, orig_index->get_type(),
                                         nullptr, bb1);
   lower_decl = buildVariableDeclaration(
       "__lower_", loop_var_type,
@@ -5663,8 +5660,8 @@ void transOmpLoop(SgNode *node) {
     SgIfStmt *if_statement = buildIfStmt(if_condition, if_true_body, NULL);
     appendStatement(if_statement, bb1);
 
-    // add loop here
-    SgStatement *new_loop = deepCopy(loop);
+    SgStatement *new_loop = loop;
+    detachNormalizedWorksharingLoop(target, new_loop);
     appendStatement(new_loop, bb1);
     // replace loop index with the new one
     replaceVariableReferences(

@@ -2521,6 +2521,13 @@ ROSE_DLL_API void replaceStatement(SgStatement *oldStmt, SgStatement *newStmt,
 //! replaced with copies of the anchor node.
 ROSE_DLL_API SgNode *replaceWithPattern(SgNode *anchor, SgNode *new_pattern);
 
+//! Replace the variables of which the tasks under `root` implicitly have
+//! copies. `replacement` returns the new symbol of a variable, or null to keep
+//! it.
+ROSE_DLL_API void replaceTaskVariables(
+    SgNode *root,
+    const std::function<SgVariableSymbol *(SgVariableSymbol *)> &replacement);
+
 //! Replace all variable references to an old symbol in a scope to being
 //! references to a new symbol.
 // Essentially replace variable a with b.
