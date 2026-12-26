@@ -2519,6 +2519,9 @@ ROSE_DLL_API bool isRemovableStatement(SgStatement *s);
 //! from memory (deleteAST()).
 ROSE_DLL_API void removeStatement(SgStatement *stmt,
                                   bool autoRelocatePreprocessingInfo = true);
+//! Remove a statement that is going to be inserted elsewhere. Unlike with
+//! removeStatement(), a definition stays tied to its other declarations.
+ROSE_DLL_API void detachStatement(SgStatement *stmt);
 
 //! Deep delete a sub AST tree. It uses postorder traversal to delete each
 //! child node. Users must take care of any dangling pointers, symbols or

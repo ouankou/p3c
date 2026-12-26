@@ -275,9 +275,9 @@ static bool collectNamedNamespaceQualifierTokens(SgScopeStatement *scope,
         namespace_definition->get_namespaceDeclaration();
     ROSE_ASSERT(namespace_declaration != NULL);
 
-    const std::string name = namespace_declaration->get_name().getString();
-    if (name.empty())
+    if (namespace_declaration->get_isUnnamedNamespace())
       return false;
+    const std::string name = namespace_declaration->get_name().getString();
 
     // These are source-spelling fragments for a newly generated qualified
     // reference, not semantic namespace names.  Preserve the delimiter in the
@@ -315,7 +315,8 @@ static void preserveMovedNamespaceFunctionBindings(SgBasicBlock *func_body) {
       continue;
 
     SgStringList qualifier_tokens;
-    if (!collectNamedNamespaceQualifierTokens(function_declaration->get_scope(),
+    if (isSgClassDefinition(function_declaration->get_scope()) ||
+        !collectNamedNamespaceQualifierTokens(function_declaration->get_scope(),
                                               qualifier_tokens))
       continue;
 
@@ -927,6 +928,12 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
     type_bindings.insertCopiedNodePair(typedef_decl->get_type(),
                                        alias->get_type());
   }
+}
+
+static void collectTypes(SgType *type, std::set<SgType *> &types) {
+  if (type != nullptr && types.insert(type).second)
+    for (SgType *inner : type->getInternalTypes())
+      collectTypes(inner, types);
 }
 
 //! Returns 'true' if the base type is a primitive type.
@@ -2936,6 +2943,208 @@ private:
   SgCopyHelp &bindings;
 };
 
+// A type can stand for the way in which the source names a declaration.
+// Replaces it with the type of the declaration.
+class WrittenTypeResolver : public SimpleReferenceToPointerHandler {
+public:
+  void operator()(SgNode *&node, const SgName &edge, bool) override {
+    // The parent of an array's bound is the array type.
+    if (SgType *type = isSgType(node); type != nullptr && edge != "parent")
+      node = resolve(type);
+  }
+
+  static SgType *resolve(SgType *type) {
+    if (auto *use = isSgNonrealType(type)) {
+      SgDeclarationStatement *target =
+          isSgNonrealDecl(use->get_declaration())->get_templateDeclaration();
+      if (auto *introduction = isSgUsingDeclarationStatement(target))
+        target = introduction->get_declaration();
+      // The arguments of a template belong to its name.
+      if (isSgTemplateClassDeclaration(target) != nullptr ||
+          isSgTemplateTypedefDeclaration(target) != nullptr)
+        return type;
+      if (auto *alias = isSgTypedefDeclaration(target))
+        return alias->get_type();
+      if (auto *record = isSgClassDeclaration(target))
+        return record->get_type();
+      if (auto *enumeration = isSgEnumDeclaration(target))
+        return enumeration->get_type();
+      return type;
+    }
+    if (auto *function = isSgFunctionType(type)) {
+      for (SgFunctionTypeArgument *argument :
+           function->get_argument_list()
+               ->get_argument_qualification_use_sites()) {
+        argument->set_source_type_qualification_present(false);
+        argument->set_source_type_global_qualification(false);
+        argument->get_source_type_qualification_tokens().clear();
+      }
+      return type;
+    }
+    if (auto *written = isSgPointerMemberType(type)) {
+      auto *member =
+          SgPointerMemberType::createType(resolve(written->get_base_type()),
+                                          resolve(written->get_class_type()));
+      member->set_source_base_type_qualification_present(false);
+      member->set_source_base_type_global_qualification(false);
+      member->get_source_base_type_qualification_tokens().clear();
+      member->set_source_class_type_qualification_present(false);
+      member->set_source_class_type_global_qualification(false);
+      member->get_source_class_type_qualification_tokens().clear();
+      return member;
+    }
+    SgType *base = nullptr;
+    if (auto *pointer = isSgPointerType(type))
+      base = pointer->get_base_type();
+    else if (auto *reference = isSgReferenceType(type))
+      base = reference->get_base_type();
+    else if (auto *reference = isSgRvalueReferenceType(type))
+      base = reference->get_base_type();
+    else if (auto *modified = isSgModifierType(type))
+      base = modified->get_base_type();
+    else if (auto *array = isSgArrayType(type))
+      base = array->get_base_type();
+    if (base == nullptr)
+      return type;
+    SgType *resolved = resolve(base);
+    if (resolved == base)
+      return type;
+    if (isSgPointerType(type))
+      return SageBuilder::buildPointerType(resolved);
+    if (isSgReferenceType(type))
+      return SageBuilder::buildReferenceType(resolved);
+    if (isSgRvalueReferenceType(type))
+      return SageBuilder::buildRvalueReferenceType(resolved);
+    if (auto *array = isSgArrayType(type)) {
+      SgExpression *bound = array->get_index();
+      return SageBuilder::buildArrayType(
+          resolved,
+          bound != nullptr ? SageInterface::deepCopy(bound) : nullptr);
+    }
+    return SageBuilder::buildModifierType(
+        resolved, isSgModifierType(type)->get_typeModifier());
+  }
+};
+
+// The qualifier for the members of a scope; tells whether it begins with the
+// global scope.
+static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
+  while (true) {
+    SgDeclarationStatement *owner = nullptr;
+    if (auto *space = isSgNamespaceDefinitionStatement(scope))
+      owner = space->get_namespaceDeclaration();
+    else if (auto *record = isSgClassDefinition(scope))
+      owner = record->get_declaration();
+    else
+      return isSgGlobal(scope) != nullptr;
+    auto *space = isSgNamespaceDeclarationStatement(owner);
+    if (space == nullptr || !space->get_isUnnamedNamespace())
+      tokens.insert(tokens.begin(), SageInterface::get_name(owner) + "::");
+    scope = owner->get_scope();
+  }
+}
+
+// Without written qualifiers, name qualification finds those that the new scope
+// needs.  A qualifier that begins with the global scope fits everywhere.
+void Outliner::forgetWrittenNames(SgNode *root) {
+  auto forgetReference = [](auto *use) {
+    if (use == nullptr || use->get_explicit_global_qualification())
+      return;
+    use->set_explicit_name_qualification_length(-1);
+    use->set_explicit_name_qualification_tokens(SgStringList());
+  };
+  auto forgetTypeName = [](auto *use) {
+    if (use == nullptr || use->get_explicit_global_qualification())
+      return;
+    use->set_explicit_name_qualification_present(false);
+    use->set_explicit_name_qualification_tokens(SgStringList());
+    use->set_source_type_elaboration_kind(
+        SgNonrealDecl::e_source_elaboration_unspecified);
+  };
+  WrittenTypeResolver resolve_types;
+  std::set<SgType *> types;
+  for (SgNode *node : ASTtools::writtenNodes(root)) {
+    for (const auto &member : node->returnDataMemberPointers())
+      collectTypes(isSgType(member.first), types);
+    if (isSgNonrealDecl(node))
+      continue;
+    node->processDataMemberReferenceToPointers(&resolve_types);
+    // In a call through an object, the qualifier selects the function.
+    if (!isSgDotExp(node->get_parent()) && !isSgArrowExp(node->get_parent())) {
+      forgetReference(isSgMemberFunctionRefExp(node));
+      forgetReference(isSgTemplateMemberFunctionRefExp(node));
+      forgetReference(isSgVarRefExp(node));
+    }
+    if (auto *enumerator = isSgEnumVal(node)) {
+      forgetReference(enumerator);
+      // An enumerator of a scoped enum always needs the name of the enum.
+      SgEnumDeclaration *enumeration = enumerator->get_declaration();
+      if (enumeration->get_isScopedEnum()) {
+        SgStringList tokens;
+        enumerator->set_explicit_global_qualification(
+            qualifierForMembers(enumeration->get_scope(), tokens));
+        tokens.push_back(enumeration->get_name().getString() + "::");
+        enumerator->set_explicit_name_qualification_length(
+            static_cast<int>(tokens.size()));
+        enumerator->set_explicit_name_qualification_tokens(tokens);
+      }
+    }
+    forgetReference(isSgFunctionRefExp(node));
+    forgetReference(isSgTemplateFunctionRefExp(node));
+    forgetTypeName(isSgCastExp(node));
+    forgetTypeName(isSgConstructorInitializer(node));
+    forgetTypeName(isSgNewExp(node));
+    if (auto *variable = isSgInitializedName(node)) {
+      variable->set_source_type_qualification_present(false);
+      variable->set_source_type_global_qualification(false);
+      variable->get_source_type_qualification_tokens().clear();
+      // Only what a constructor's initializer names keeps a written type that
+      // is the actual one.
+      if (variable->get_cxx_source_type() == variable->get_type() &&
+          !isSgCtorInitializerList(variable->get_parent()))
+        variable->set_cxx_source_type(nullptr);
+    }
+    if (auto *alias = isSgTypedefDeclaration(node)) {
+      alias->set_source_base_type_qualification_present(false);
+      alias->set_source_base_type_global_qualification(false);
+      alias->get_source_base_type_qualification_tokens().clear();
+      // A type that the declaration itself defines stays its own.
+      auto *named = isSgNamedType(alias->get_base_type());
+      if (named != nullptr &&
+          !alias->get_typedefBaseTypeContainsDefiningDeclaration())
+        alias->set_declaration(named->get_declaration());
+    }
+    if (auto *function = isSgFunctionDeclaration(node)) {
+      function->set_source_return_type_qualification_present(false);
+      function->set_source_return_type_global_qualification(false);
+      function->get_source_return_type_qualification_tokens().clear();
+    }
+    if (auto *record = isSgClassDefinition(node))
+      for (SgBaseClass *base : record->get_inheritances()) {
+        base->set_source_type_qualification_present(false);
+        base->set_source_type_global_qualification(false);
+        base->get_source_type_qualification_tokens().clear();
+        base->set_source_type(
+            WrittenTypeResolver::resolve(base->get_source_type()));
+      }
+  }
+  // The names inside the arguments of a dependent template-id
+  for (SgType *type : types) {
+    auto *named = isSgNamedType(type);
+    auto *use =
+        isSgNonrealDecl(named != nullptr ? named->get_declaration() : nullptr);
+    if (use == nullptr)
+      continue;
+    for (SgTemplateArgument *argument : use->get_tpl_args()) {
+      if (argument->get_source_type_global_qualification())
+        continue;
+      argument->set_source_type_qualification_present(false);
+      argument->get_source_type_qualification_tokens().clear();
+      argument->processDataMemberReferenceToPointers(&resolve_types);
+    }
+  }
+}
+
 class StaleMovedBodyTypeEdgeDetector : public SimpleReferenceToPointerHandler {
 public:
   explicit StaleMovedBodyTypeEdgeDetector(
@@ -3155,6 +3364,8 @@ SgFunctionDeclaration *Outliner::generateFunction(
   ROSE_ASSERT(parameter_bindings.empty());
   ROSE_ASSERT(s && scope);
   ROSE_ASSERT(isValidOutliningScope(scope));
+
+  Outliner::forgetWrittenNames(s);
 
   SgName func_name(func_name_str);
   OutlinedFunctionParameterPlan parameter_plan =

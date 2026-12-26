@@ -26,6 +26,9 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lastprivate.cpp
     rex_omp_lowering_linear.c
     rex_omp_lowering_loop_bounds.c
+    rex_omp_lowering_local_types.c
+    rex_omp_lowering_local_types.cpp
+    rex_omp_lowering_moved_names.cpp
     rex_omp_lowering_nested_clauses.c
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_pragma_operator.cpp

@@ -18,6 +18,8 @@
 
 #include <string>
 
+#include <vector>
+
 namespace ASTtools {
 //! Stable ordering for variable symbols used by outlining/lowering interfaces.
 struct ROSE_DLL_API VarSymLess {
@@ -47,6 +49,11 @@ ROSE_DLL_API bool isLexicallyWithinFunction(SgFunctionDeclaration *function,
 
 //! Return the function that lexically owns a function-local named type.
 ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
+
+//! Returns the nodes that the source under \a root consists of.  In addition to
+//! the nodes that a traversal visits, these are the original expressions of
+//! folded constants and the expressions in types.
+ROSE_DLL_API std::vector<SgNode *> writtenNodes(SgNode *root);
 
 //! Returns 'true' if the specified type is a 'const' object.
 bool isConstObj(const SgType *type);

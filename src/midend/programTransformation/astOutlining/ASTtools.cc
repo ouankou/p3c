@@ -11,6 +11,8 @@
  */
 #include "sage3basic.h"
 
+#include "RoseAst.h"
+
 #include <iostream>
 
 #include <sstream>
@@ -95,6 +97,52 @@ SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
           static_cast<void *>(base), static_cast<void *>(declaration),
           static_cast<void *>(function));
   ROSE_ABORT();
+}
+
+namespace {
+class WrittenNodes {
+public:
+  void collect(SgNode *root) {
+    for (SgNode *node : RoseAst(root)) {
+      if (isSgType(node))
+        continue;
+      nodes.push_back(node);
+      if (auto *expression = isSgExpression(node))
+        if (SgExpression *original = expression->get_originalExpressionTree())
+          collect(original);
+      for (const auto &member : node->returnDataMemberPointers())
+        if (auto *type = isSgType(member.first))
+          collectInType(type);
+    }
+  }
+
+  std::vector<SgNode *> nodes;
+
+private:
+  void collectInType(SgType *type) {
+    if (type == nullptr || !visited.insert(type).second)
+      return;
+    SgExpression *expression = nullptr;
+    if (auto *array = isSgArrayType(type))
+      expression = array->get_index();
+    else if (auto *deduced = isSgDeclType(type))
+      expression = deduced->get_base_expression();
+    else if (auto *deduced = isSgTypeOfType(type))
+      expression = deduced->get_base_expression();
+    if (expression != nullptr)
+      collect(expression);
+    for (SgType *inner : type->getInternalTypes())
+      collectInType(inner);
+  }
+
+  std::set<SgType *> visited;
+};
+} // namespace
+
+std::vector<SgNode *> ASTtools::writtenNodes(SgNode *root) {
+  WrittenNodes written;
+  written.collect(root);
+  return written.nodes;
 }
 
 bool ASTtools::isConstObj(const SgType *type) {

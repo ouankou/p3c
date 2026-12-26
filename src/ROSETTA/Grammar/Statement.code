@@ -1439,6 +1439,9 @@ SgDeclarationStatement *get_baseTypeDefiningDeclaration() const;
 //! Publishes a non-null, non-autonomous class or enum definition already owned
 //! by this declaration and named by every declarator type.
 void set_baseTypeDefiningDeclaration(SgDeclarationStatement *d);
+//! Gives up the definition that this declaration owns, which the caller must
+//! attach elsewhere: the declared type then only refers to it.
+SgDeclarationStatement *release_baseTypeDefiningDeclaration();
 
 //! Returns the exact nondefining tag introduction structurally owned by this
 //! variable declaration, or NULL when no declarator introduces a tag.
@@ -7775,6 +7778,15 @@ void SgVariableDeclaration::set_baseTypeDefiningDeclaration(
     }
   }
   p_baseTypeDefiningDeclaration = d;
+}
+
+SgDeclarationStatement *
+SgVariableDeclaration::release_baseTypeDefiningDeclaration() {
+  SgDeclarationStatement *definition = p_baseTypeDefiningDeclaration;
+  ROSE_ASSERT(definition != nullptr && definition->get_parent() == this);
+  p_baseTypeDefiningDeclaration = nullptr;
+  definition->set_parent(nullptr);
+  return definition;
 }
 
 // Qualification metadata must not mark source as transformed.

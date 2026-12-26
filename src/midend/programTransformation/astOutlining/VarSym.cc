@@ -284,7 +284,8 @@ static const SgVariableSymbol *getVarSym_const(const SgNode *n) {
   case V_SgVarRefExp: {
     SgInitializedName *iname = SageInterface::convertRefToInitializedName(
         isSgVarRefExp(const_cast<SgNode *>(n)));
-    return getVarSym_const(iname);
+    // The object whose member this is can be a temporary.
+    return iname != nullptr ? getVarSym_const(iname) : nullptr;
   }
   case V_SgInitializedName: {
     const SgInitializedName *iname = isSgInitializedName(n);
@@ -372,9 +373,8 @@ void ASTtools::collectRefdVarSyms(const SgNode *s, VarSymSet_t &syms) {
     if (isPredefinedIdentifier(reference->get_symbol()) ||
         !requiresVariableCapture(reference))
       continue;
-    SgVariableSymbol *symbol = getVarSym(reference);
-    ROSE_ASSERT(symbol != nullptr);
-    syms.insert(symbol);
+    if (SgVariableSymbol *symbol = getVarSym(reference))
+      syms.insert(symbol);
   }
 }
 
@@ -408,7 +408,9 @@ void ASTtools::collectLocalVisibleVarSyms(const SgStatement *root,
       // Stop the traversal once target node is met.
       if (isSgStatement(n) == target_)
         throw string("done");
-      if (isParameterOfNestedFunctionDeclaration(n))
+      // The name in a constructor's initializer list declares nothing.
+      if (isParameterOfNestedFunctionDeclaration(n) ||
+          isSgCtorInitializerList(n->get_parent()))
         return;
       getVarSyms(n, &syms_);
       // Liao, 12/18/2007

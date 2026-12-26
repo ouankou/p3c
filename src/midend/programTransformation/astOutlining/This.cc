@@ -16,6 +16,20 @@ using namespace std;
 
 // ========================================================================
 
+// Whether a class that `root` contains, other than the one of a lambda, has the
+// object that `expression` refers to.
+static bool belongsToNestedClass(const SgThisExp *expression,
+                                 const SgStatement *root) {
+  for (const SgNode *node = expression; node != root;
+       node = node->get_parent()) {
+    ASSERT_not_null(node);
+    if (auto *record = isSgClassDefinition(node))
+      if (!isSgLambdaExp(record->get_declaration()->get_parent()))
+        return true;
+  }
+  return false;
+}
+
 void ASTtools::collectThisExpressions(const SgStatement *root,
                                       ThisExprSet_t &exprs) {
   typedef Rose_STL_Container<SgNode *> NodeList_t;
@@ -24,7 +38,8 @@ void ASTtools::collectThisExpressions(const SgStatement *root,
   for (NodeList_t::const_iterator i = E.begin(); i != E.end(); ++i) {
     const SgThisExp *t = isSgThisExp(*i);
     ROSE_ASSERT(t);
-    exprs.insert(t);
+    if (!belongsToNestedClass(t, root))
+      exprs.insert(t);
   }
 }
 
