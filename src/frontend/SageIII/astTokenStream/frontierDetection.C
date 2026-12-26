@@ -1014,6 +1014,17 @@ requireExactRangeForSemanticDeclarationFrontierOwner(SgNode *node) {
   return owner;
 }
 
+// The range, begin or end declaration of a range-for.
+static bool isRangeForSemanticDeclaration(SgNode *node) {
+  SgVariableDeclaration *declaration = isSgVariableDeclaration(node);
+  SgRangeBasedForStatement *owner = isSgRangeBasedForStatement(
+      declaration != nullptr ? declaration->get_parent() : nullptr);
+  return owner != nullptr && declaration != owner->get_iterator_declaration() &&
+         (declaration == owner->get_range_declaration() ||
+          declaration == owner->get_begin_declaration() ||
+          declaration == owner->get_end_declaration());
+}
+
 static bool requireRangeForSemanticDeclarationFrontierTraversalRole(
     SgNode *node,
     const FrontierDetectionForTokenStreamMapping_InheritedAttribute
@@ -1032,14 +1043,8 @@ static bool requireRangeForSemanticDeclarationFrontierTraversalRole(
     return false;
   }
 
-  SgVariableDeclaration *declaration = isSgVariableDeclaration(node);
-  SgRangeBasedForStatement *owner = isSgRangeBasedForStatement(
-      declaration != nullptr ? declaration->get_parent() : nullptr);
-  if (owner != nullptr && declaration != owner->get_iterator_declaration() &&
-      (declaration == owner->get_range_declaration() ||
-       declaration == owner->get_begin_declaration() ||
-       declaration == owner->get_end_declaration())) {
-    (void)requireExactRangeForSemanticDeclarationFrontierOwner(declaration);
+  if (isRangeForSemanticDeclaration(node)) {
+    (void)requireExactRangeForSemanticDeclarationFrontierOwner(node);
     return true;
   }
   return false;
@@ -1052,8 +1057,9 @@ requireExactRangeForSemanticDeclarationSubtreeOwner(SgNode *node) {
         nullptr, nullptr, "semantic declaration subtree contains a null node");
   }
 
+  // A lambda in the range can have variables and range-fors of its own.
   SgNode *cursor = node;
-  while (isSgVariableDeclaration(cursor) == nullptr) {
+  do {
     SgNode *parent = cursor->get_parent();
     const SgNodePtrList parentSuccessors =
         parent != nullptr ? parent->get_traversalSuccessorContainer()
@@ -1065,15 +1071,10 @@ requireExactRangeForSemanticDeclarationSubtreeOwner(SgNode *node) {
           "semantic declaration payload has no exact structural parent edge");
     }
     cursor = parent;
-  }
+  } while (!isRangeForSemanticDeclaration(cursor));
 
   SgVariableDeclaration *wrapper = isSgVariableDeclaration(cursor);
   (void)requireExactRangeForSemanticDeclarationFrontierOwner(wrapper);
-  if (node == wrapper) {
-    rejectRangeForSemanticDeclarationFrontierOwnership(
-        node, isSgRangeBasedForStatement(wrapper->get_parent()),
-        "semantic declaration wrapper was classified as its own payload");
-  }
   return wrapper;
 }
 
@@ -1867,12 +1868,13 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
       requireAuxiliaryFrontierTraversalRole(n, inheritedAttribute);
   returnAttribute.isFunctionDeclarationStructuralWrapper =
       requireFunctionStructuralFrontierTraversalRole(n, inheritedAttribute);
-  returnAttribute.isRangeForSemanticDeclarationWrapper =
-      requireRangeForSemanticDeclarationFrontierTraversalRole(
-          n, inheritedAttribute);
   returnAttribute.isPartOfRangeForSemanticDeclarationSubtree =
       requireRangeForSemanticDeclarationSubtreeTraversalRole(
           n, inheritedAttribute);
+  returnAttribute.isRangeForSemanticDeclarationWrapper =
+      requireRangeForSemanticDeclarationFrontierTraversalRole(
+          n, inheritedAttribute) &&
+      !returnAttribute.isPartOfRangeForSemanticDeclarationSubtree;
   returnAttribute.isSourceDeclaratorStructuralWrapper =
       requireSourceDeclaratorStructuralFrontierTraversalRole(
           n, inheritedAttribute) &&

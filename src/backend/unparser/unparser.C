@@ -382,103 +382,106 @@ void requireExactTransparentStructuralProvenance(SgLocatedNode *node,
   }
 }
 
-class RangeForSemanticPayloadClassifier {
-  std::unordered_set<SgNode *> outsideSemanticRangeFor;
-  std::unordered_map<SgNode *, std::unordered_map<SgNode *, size_t>>
-      childCounts;
+} // namespace
 
-public:
-  bool matches(SgStatement *statement, const char *contract) {
-    ASSERT_not_null(statement);
-    ASSERT_not_null(contract);
+bool RangeForSemanticPayloadClassifier::matches(SgStatement *statement,
+                                                const char *contract) {
+  ASSERT_not_null(statement);
+  ASSERT_not_null(contract);
 
-    std::vector<SgNode *> path;
-    auto publishOutside = [&]() {
-      outsideSemanticRangeFor.insert(path.begin(), path.end());
-      return false;
-    };
-    std::unordered_set<SgNode *> visited;
-    for (SgNode *cursor = statement; cursor != nullptr;) {
-      if (outsideSemanticRangeFor.count(cursor) != 0)
-        return publishOutside();
-      path.push_back(cursor);
-      if (!visited.insert(cursor).second) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/%s "
-                "has a parent cycle\n",
-                contract, static_cast<void *>(statement),
-                statement->class_name().c_str());
-        ROSE_ABORT();
-      }
-
-      if (SgVariableDeclaration *declaration =
-              isSgVariableDeclaration(cursor)) {
-        SgRangeBasedForStatement *owner =
-            isSgRangeBasedForStatement(declaration->get_parent());
-        if (owner != nullptr) {
-          const unsigned semanticEdgeCount =
-              (owner->get_range_declaration() == declaration ? 1U : 0U) +
-              (owner->get_begin_declaration() == declaration ? 1U : 0U) +
-              (owner->get_end_declaration() == declaration ? 1U : 0U);
-          if (semanticEdgeCount == 0U &&
-              owner->get_iterator_declaration() == declaration) {
-            return publishOutside();
-          }
-          const SgNodePtrList ownerSuccessors =
-              owner->get_traversalSuccessorContainer();
-          if (semanticEdgeCount != 1U || declaration->get_scope() != owner ||
-              std::count(ownerSuccessors.begin(), ownerSuccessors.end(),
-                         declaration) != 1) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/"
-                    "%s has no single exact range/begin/end declaration "
-                    "owner\n",
-                    contract, static_cast<void *>(statement),
-                    statement->class_name().c_str());
-            ROSE_ABORT();
-          }
-          requireExactSemanticStructuralProvenance(declaration, contract);
-          requireExactSemanticStructuralProvenance(statement, contract);
-          const AttachedPreprocessingInfoType *preprocessing =
-              declaration->get_attachedPreprocessingInfoPtr();
-          if (preprocessing != nullptr && !preprocessing->empty()) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[%s]: range-for semantic "
-                    "declaration=%p owns preprocessing syntax\n",
-                    contract, static_cast<void *>(declaration));
-            ROSE_ABORT();
-          }
-          return true;
-        }
-      }
-
-      SgNode *parent = cursor->get_parent();
-      if (parent == nullptr) {
-        break;
-      }
-      const auto index = childCounts.try_emplace(parent);
-      if (index.second) {
-        for (auto *child : parent->get_traversalSuccessorContainer())
-          ++index.first->second[child];
-      }
-      const auto occurrence = index.first->second.find(cursor);
-      if (cursor->get_parent() != parent ||
-          occurrence == index.first->second.end() || occurrence->second != 1) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/%s "
-                "has no exact structural parent edge\n",
-                contract, static_cast<void *>(statement),
-                statement->class_name().c_str());
-        ROSE_ABORT();
-      }
-      if (isSgRangeBasedForStatement(parent) != nullptr) {
-        return publishOutside();
-      }
-      cursor = parent;
+  std::vector<SgNode *> path;
+  auto publishOutside = [&]() {
+    outsideSemanticRangeFor.insert(path.begin(), path.end());
+    return false;
+  };
+  std::unordered_set<SgNode *> visited;
+  for (SgNode *cursor = statement; cursor != nullptr;) {
+    if (outsideSemanticRangeFor.count(cursor) != 0)
+      return publishOutside();
+    // The range is an expression of the source: a lambda or a statement
+    // expression in it is written.
+    if (SgExpression *expression = isSgExpression(cursor);
+        expression != nullptr &&
+        !expression->get_file_info()->isCompilerGenerated())
+      return publishOutside();
+    path.push_back(cursor);
+    if (!visited.insert(cursor).second) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/%s "
+              "has a parent cycle\n",
+              contract, static_cast<void *>(statement),
+              statement->class_name().c_str());
+      ROSE_ABORT();
     }
-    return publishOutside();
+
+    if (SgVariableDeclaration *declaration = isSgVariableDeclaration(cursor)) {
+      SgRangeBasedForStatement *owner =
+          isSgRangeBasedForStatement(declaration->get_parent());
+      if (owner != nullptr) {
+        const unsigned semanticEdgeCount =
+            (owner->get_range_declaration() == declaration ? 1U : 0U) +
+            (owner->get_begin_declaration() == declaration ? 1U : 0U) +
+            (owner->get_end_declaration() == declaration ? 1U : 0U);
+        if (semanticEdgeCount == 0U &&
+            owner->get_iterator_declaration() == declaration) {
+          return publishOutside();
+        }
+        const SgNodePtrList ownerSuccessors =
+            owner->get_traversalSuccessorContainer();
+        if (semanticEdgeCount != 1U || declaration->get_scope() != owner ||
+            std::count(ownerSuccessors.begin(), ownerSuccessors.end(),
+                       declaration) != 1) {
+          fprintf(stderr,
+                  "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/"
+                  "%s has no single exact range/begin/end declaration "
+                  "owner\n",
+                  contract, static_cast<void *>(statement),
+                  statement->class_name().c_str());
+          ROSE_ABORT();
+        }
+        requireExactSemanticStructuralProvenance(declaration, contract);
+        requireExactSemanticStructuralProvenance(statement, contract);
+        const AttachedPreprocessingInfoType *preprocessing =
+            declaration->get_attachedPreprocessingInfoPtr();
+        if (preprocessing != nullptr && !preprocessing->empty()) {
+          fprintf(stderr,
+                  "REX_UNPARSE_INVARIANT[%s]: range-for semantic "
+                  "declaration=%p owns preprocessing syntax\n",
+                  contract, static_cast<void *>(declaration));
+          ROSE_ABORT();
+        }
+        return true;
+      }
+    }
+
+    SgNode *parent = cursor->get_parent();
+    if (parent == nullptr) {
+      break;
+    }
+    const auto index = childCounts.try_emplace(parent);
+    if (index.second) {
+      for (auto *child : parent->get_traversalSuccessorContainer())
+        ++index.first->second[child];
+    }
+    const auto occurrence = index.first->second.find(cursor);
+    if (cursor->get_parent() != parent ||
+        occurrence == index.first->second.end() || occurrence->second != 1) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[%s]: range-for semantic payload=%p/%s "
+              "has no exact structural parent edge\n",
+              contract, static_cast<void *>(statement),
+              statement->class_name().c_str());
+      ROSE_ABORT();
+    }
+    if (isSgRangeBasedForStatement(parent) != nullptr) {
+      return publishOutside();
+    }
+    cursor = parent;
   }
-};
+  return publishOutside();
+}
+
+namespace {
 
 bool isExactlySourceLessStructuralNode(SgStatement *statement,
                                        const char *contract) {

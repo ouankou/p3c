@@ -321,116 +321,6 @@ bool isExactlyAuxiliaryOwned(SgNode *node, const char *contract) {
   return false;
 }
 
-bool isExactlyRangeForSemanticDeclarationPayload(SgStatement *statement) {
-  ASSERT_not_null(statement);
-  // The checks below copy the list of children of every ancestor.
-  if (SageInterface::getEnclosingNode<SgRangeBasedForStatement>(statement) ==
-      nullptr) {
-    return false;
-  }
-
-  set<SgNode *> visited;
-  for (SgNode *cursor = statement; cursor != nullptr;) {
-    if (!visited.insert(cursor).second) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[range-for-semantic-payload]: "
-              "statement=%p/%s has a parent cycle\n",
-              static_cast<void *>(statement), statement->class_name().c_str());
-      ROSE_ABORT();
-    }
-
-    if (SgVariableDeclaration *declaration = isSgVariableDeclaration(cursor)) {
-      if (SgRangeBasedForStatement *owner =
-              isSgRangeBasedForStatement(declaration->get_parent())) {
-        const unsigned semanticEdgeCount =
-            (owner->get_range_declaration() == declaration ? 1U : 0U) +
-            (owner->get_begin_declaration() == declaration ? 1U : 0U) +
-            (owner->get_end_declaration() == declaration ? 1U : 0U);
-        if (semanticEdgeCount == 0U &&
-            owner->get_iterator_declaration() == declaration) {
-          return false;
-        }
-        const SgNodePtrList ownerSuccessors =
-            owner->get_traversalSuccessorContainer();
-        if (semanticEdgeCount != 1U || declaration->get_scope() != owner ||
-            count(ownerSuccessors.begin(), ownerSuccessors.end(),
-                  declaration) != 1) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[range-for-semantic-owner]: "
-                  "statement=%p/%s has no single exact range/begin/end "
-                  "declaration owner\n",
-                  static_cast<void *>(statement),
-                  statement->class_name().c_str());
-          ROSE_ABORT();
-        }
-
-        SgLocatedNode *located[] = {declaration, statement};
-        for (SgLocatedNode *node : located) {
-          const Sg_File_Info *positions[] = {node->get_file_info(),
-                                             node->get_startOfConstruct(),
-                                             node->get_endOfConstruct()};
-          for (const Sg_File_Info *position : positions) {
-            if (position == nullptr || position->get_parent() != node ||
-                position->isShared() || !position->isCompilerGenerated() ||
-                !position->isFrontendSpecific() ||
-                position->isTransformation() ||
-                position->isSourcePositionUnavailableInFrontend() ||
-                !position->isOutputInCodeGeneration() ||
-                position->get_file_id() !=
-                    Sg_File_Info::COMPILER_GENERATED_FILE_ID ||
-                position->get_physical_file_id() !=
-                    Sg_File_Info::COMPILER_GENERATED_FILE_ID) {
-              fprintf(stderr,
-                      "REX_UNPARSE_INVARIANT[range-for-semantic-provenance]: "
-                      "node=%p/%s has contradictory source provenance\n",
-                      static_cast<void *>(node), node->class_name().c_str());
-              ROSE_ABORT();
-            }
-          }
-        }
-
-        const AttachedPreprocessingInfoType *preprocessing =
-            declaration->get_attachedPreprocessingInfoPtr();
-        if (preprocessing != nullptr && !preprocessing->empty()) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[range-for-semantic-preprocessing]: "
-                  "declaration=%p owns lexical preprocessing syntax\n",
-                  static_cast<void *>(declaration));
-          ROSE_ABORT();
-        }
-        return true;
-      }
-    }
-
-    // SgGlobal is the typed root of the language AST.  Its SgSourceFile
-    // parent is project metadata rather than a statement/scope traversal edge,
-    // so reaching it proves that this statement is not nested in a range-for
-    // semantic payload.
-    if (isSgGlobal(cursor) != nullptr) {
-      return false;
-    }
-
-    SgNode *parent = cursor->get_parent();
-    if (parent == nullptr) {
-      break;
-    }
-    const SgNodePtrList parentSuccessors =
-        parent->get_traversalSuccessorContainer();
-    if (count(parentSuccessors.begin(), parentSuccessors.end(), cursor) != 1) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[range-for-semantic-edge]: "
-              "statement=%p/%s has no exact structural parent edge\n",
-              static_cast<void *>(statement), statement->class_name().c_str());
-      ROSE_ABORT();
-    }
-    if (isSgRangeBasedForStatement(parent) != nullptr) {
-      return false;
-    }
-    cursor = parent;
-  }
-  return false;
-}
-
 bool isExactlyCatchSequenceStructuralNode(SgStatement *statement) {
   SgCatchStatementSeq *sequence = isSgCatchStatementSeq(statement);
   if (sequence == nullptr) {
@@ -589,7 +479,9 @@ bool isTypedNonSurfaceStatement(SgStatement *statement) {
                                                      "header-plan")) {
     return true;
   }
-  if (isExactlyRangeForSemanticDeclarationPayload(statement)) {
+  if (SageInterface::getEnclosingNode<SgRangeBasedForStatement>(statement) !=
+          nullptr &&
+      RangeForSemanticPayloadClassifier().matches(statement, "header-plan")) {
     return true;
   }
   if (isExactlyCatchSequenceStructuralNode(statement)) {
