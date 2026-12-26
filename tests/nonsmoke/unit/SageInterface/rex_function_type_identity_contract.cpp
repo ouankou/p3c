@@ -269,6 +269,39 @@ int main() {
       SageInterface::deleteAST(expression);
   }
   {
+    // The type that a decltype names depends on the types of the literals in
+    // its operand, also when the decltype is a template argument.
+    auto declaredType = [](SgExpression *literal) {
+      auto *dependent = SgTypeDependent::createType();
+      return SageBuilder::buildDeclType(
+          SageBuilder::buildAddOp_nfi(
+              SageBuilder::buildFunctionParameterRefExp_nfi(0, 0, dependent),
+              literal, dependent),
+          dependent);
+    };
+    auto *first = declaredType(SageBuilder::buildIntVal(1));
+    auto *same = declaredType(SageBuilder::buildIntVal(1));
+    auto *other = declaredType(SageBuilder::buildLongIntVal(1));
+    ROSE_ASSERT(SageInterface::isEquivalentType(first, same));
+    ROSE_ASSERT(!SageInterface::isEquivalentType(first, other));
+    auto *firstArgument = SageBuilder::buildTemplateArgument(first);
+    auto *sameArgument = SageBuilder::buildTemplateArgument(same);
+    auto *otherArgument = SageBuilder::buildTemplateArgument(other);
+    ROSE_ASSERT(SageInterface::templateArgumentEquivalence(firstArgument,
+                                                           sameArgument));
+    ROSE_ASSERT(!SageInterface::templateArgumentEquivalence(firstArgument,
+                                                            otherArgument));
+    auto *firstOperand = SageBuilder::buildTypeExpression(first);
+    auto *sameOperand = SageBuilder::buildTypeExpression(same);
+    auto *otherOperand = SageBuilder::buildTypeExpression(other);
+    ROSE_ASSERT(SageInterface::constraintExpressionEquivalence(firstOperand,
+                                                               sameOperand));
+    ROSE_ASSERT(!SageInterface::constraintExpressionEquivalence(firstOperand,
+                                                                otherOperand));
+    ROSE_ASSERT(!SageInterface::templateExpressionEquivalence(firstOperand,
+                                                              otherOperand));
+  }
+  {
     SgTypeModifier object_qualifiers;
     object_qualifiers.setAddressSpace();
     object_qualifiers.set_address_space_value(4);

@@ -126,6 +126,7 @@ set(CXX20_TESTCODES
   test2020_121.C
   rex_cxx20_char8_type_identity.cpp
   rex_frontend_dependent_builtin_bit_cast.cpp
+  rex_frontend_constraint_declarations.cpp
   rex_frontend_constrained_overload_identity.cpp
   rex_frontend_explicit_specifier_written.cpp
   rex_frontend_range_init_declarator_identity.cpp
@@ -692,6 +693,9 @@ function(rex_add_cxx20_roundtrip_test name pattern)
     PROPERTIES LABELS "Cxx20_tests;rex;CFE;UNPARSER"
   )
 endfunction()
+rex_add_cxx20_roundtrip_test(
+  rex_frontend_constraint_declarations
+  "decltype[(][^[ ]([^,>{]|->)*|requires [{][^}]*[}]|requires small<T>;")
 rex_add_cxx20_roundtrip_test(
   rex_frontend_using_enum "using (enum|typename) [^;]*;")
 rex_add_cxx20_roundtrip_test(

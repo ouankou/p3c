@@ -8967,7 +8967,7 @@ bool TemplateExpressionComparison::operator()(
       ASSERT_not_null(type);
       ROSE_ASSERT(!isSgTypeUnknown(type) && !isSgTypeDefault(type));
     }
-    return left == right;
+    return equivalentType(left, right, this);
   }
   case V_SgTypeTraitBuiltinOperator: {
     const auto *left = isSgTypeTraitBuiltinOperator(expression1);
@@ -9113,7 +9113,8 @@ bool TemplateExpressionComparison::operator()(
       if (leftArgs.size() != rightArgs.size())
         return false;
       for (size_t i = 0; i < leftArgs.size(); ++i) {
-        if (leftArgs[i]->get_type() != rightArgs[i]->get_type() ||
+        if (!equivalentType(leftArgs[i]->get_type(), rightArgs[i]->get_type(),
+                            &nested) ||
             leftArgs[i]->get_is_parameter_pack() !=
                 rightArgs[i]->get_is_parameter_pack())
           return false;
@@ -9169,15 +9170,16 @@ bool TemplateExpressionComparison::operator()(
     const auto *right = isSgTypeRequirement(expression2)->get_required_type();
     ASSERT_not_null(left);
     ASSERT_not_null(right);
-    if (left == right)
-      return true;
-    const auto *leftNonreal = isSgNonrealType(left);
-    const auto *rightNonreal = isSgNonrealType(right);
-    if (leftNonreal == nullptr || rightNonreal == nullptr)
-      return false;
-    ASSERT_not_null(leftNonreal->get_declaration());
-    ASSERT_not_null(rightNonreal->get_declaration());
-    return leftNonreal->get_declaration() == rightNonreal->get_declaration();
+    return equivalentType(left, right, this);
+  }
+  case V_SgLambdaExp: {
+    // Every lambda expression has a type of its own.
+    const auto *left = isSgLambdaExp(expression1)->get_lambda_closure_class();
+    const auto *right = isSgLambdaExp(expression2)->get_lambda_closure_class();
+    ASSERT_not_null(left);
+    ASSERT_not_null(right);
+    return left->get_firstNondefiningDeclaration() ==
+           right->get_firstNondefiningDeclaration();
   }
   case V_SgCompoundRequirement: {
     const auto *left = isSgCompoundRequirement(expression1);
@@ -36713,11 +36715,28 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
           ROSE_ASSERT(Y_templateDecl != NULL);
 
           return cxxSourceNonrealDeclarationMatchesSemantic(
-              X_templateDecl, Y_templateDecl, true);
+              X_templateDecl, Y_templateDecl, true,
+              comparison != nullptr ? &comparison->boundRequiresScopes
+                                    : nullptr);
         }
       }
     }
   } // end if reference type, pointer type, array type, and template type
+
+  const auto *X_decltype = isSgDeclType(X_element_type);
+  const auto *Y_decltype = isSgDeclType(Y_element_type);
+  if (X_decltype != nullptr && Y_decltype != nullptr) {
+    const auto *X_operand = X_decltype->get_base_expression();
+    const auto *Y_operand = Y_decltype->get_base_expression();
+    ASSERT_not_null(X_operand);
+    ASSERT_not_null(Y_operand);
+    // The type of the operand depends on the types of its literals.
+    TemplateExpressionComparison operands =
+        comparison != nullptr ? *comparison : TemplateExpressionComparison{};
+    operands.preserveConstraintLiteralTypes = true;
+    return X_operand->get_need_paren() == Y_operand->get_need_paren() &&
+           operands(X_operand, Y_operand);
+  }
 
   SgModifierType *X_modifierType = isSgModifierType(X_element_type);
   SgModifierType *Y_modifierType = isSgModifierType(Y_element_type);
