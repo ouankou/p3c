@@ -4,3 +4,4 @@
 #pragma omp dispatch
 #pragma omp target parallel for map(tofrom:errors)
 #pragma omp target exit data map(delete:arr[0:N])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

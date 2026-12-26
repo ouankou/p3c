@@ -1,3 +1,4 @@
+#pragma omp target map(from:_ompvv_isOffloadingOn)
 #pragma omp target data map(to:a[:N],b[:N])
 #pragma omp target
 #pragma omp target update from(b[:N])

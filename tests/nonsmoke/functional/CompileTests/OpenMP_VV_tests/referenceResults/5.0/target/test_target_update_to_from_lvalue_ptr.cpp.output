@@ -4,3 +4,4 @@
 #pragma omp target map(from:after_value)
 #pragma omp target update from(*host_pointer)
 #pragma omp target exit data map(from:*host_pointer)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

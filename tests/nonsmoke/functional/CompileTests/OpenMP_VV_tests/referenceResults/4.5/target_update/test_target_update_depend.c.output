@@ -17,3 +17,4 @@
 #pragma omp task depend(in:h_array) shared(sum,h_array)
 #pragma omp taskwait
 #pragma omp target exit data map(delete:h_array[0:N],in_1[0:N],in_2[0:N])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

@@ -2,3 +2,4 @@
 #pragma omp atomic read
 #pragma omp masked filter(3)
 #pragma omp atomic
+#pragma omp target map(from:_ompvv_isOffloadingOn)

@@ -3,3 +3,4 @@
 #pragma omp for
 #pragma omp scope nowait
 #pragma omp for
+#pragma omp target map(from:_ompvv_isOffloadingOn)

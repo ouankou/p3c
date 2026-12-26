@@ -2,3 +2,4 @@
 #pragma omp atomic update
 #pragma omp atomic write
 #pragma omp target teams distribute firstprivate(teams:shared_value) num_teams(M) map(from:shared_val_arr)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

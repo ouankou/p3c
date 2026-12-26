@@ -4,3 +4,4 @@
 #pragma omp target update to(a,b,c)
 #pragma omp target
 #pragma omp target update from(a,b,c)
+#pragma omp target map(from:_ompvv_isOffloadingOn)

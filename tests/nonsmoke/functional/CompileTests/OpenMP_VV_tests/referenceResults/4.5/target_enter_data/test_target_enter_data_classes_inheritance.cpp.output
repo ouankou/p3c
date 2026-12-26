@@ -7,3 +7,4 @@
 #pragma omp target enter data map(to:solutionY[0:n])
 #pragma omp target defaultmap(tofrom:scalar)
 #pragma omp target defaultmap(tofrom:scalar) map(tofrom:a_array[0:n])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

@@ -9,3 +9,4 @@
 #pragma omp target map(from:c) map(to:a,b)
 #pragma omp parallel for
 #pragma omp taskwait
+#pragma omp target map(from:_ompvv_isOffloadingOn)

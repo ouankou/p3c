@@ -5,3 +5,4 @@
 #pragma omp target simd safelen(16) map(tofrom:A[0:ARRAY_SIZE])
 #pragma omp target simd safelen(100) map(tofrom:A[0:ARRAY_SIZE])
 #pragma omp target simd safelen(128) map(tofrom:A[0:ARRAY_SIZE])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

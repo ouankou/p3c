@@ -4,5 +4,6 @@
 #pragma omp declare target
 #pragma omp distribute
 #pragma omp end declare target
+#pragma omp target map(from:_ompvv_isOffloadingOn)
 #pragma omp parallel
 #pragma omp target teams map(tofrom:c[0:N])

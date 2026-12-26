@@ -8,3 +8,4 @@
 #pragma omp target exit data map(from:helper_y[0:n])
 #pragma omp target defaultmap(tofrom:scalar)
 #pragma omp target defaultmap(tofrom:scalar) map(from:copy_x[0:n],copy_y[0:n])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

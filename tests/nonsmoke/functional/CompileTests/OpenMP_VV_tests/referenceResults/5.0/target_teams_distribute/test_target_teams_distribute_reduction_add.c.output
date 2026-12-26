@@ -1,1 +1,2 @@
 #pragma omp target teams distribute reduction(+:total) map(to:a[0:N],b[0:N]) map(tofrom:total,num_teams[0:N])
+#pragma omp target map(from:_ompvv_isOffloadingOn)

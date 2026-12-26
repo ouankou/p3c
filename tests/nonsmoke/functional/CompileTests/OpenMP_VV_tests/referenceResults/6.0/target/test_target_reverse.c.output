@@ -1,2 +1,3 @@
 #pragma omp target map(tofrom:arrayReverse[:N])
 #pragma omp reverse
+#pragma omp target map(from:_ompvv_isOffloadingOn)
