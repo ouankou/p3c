@@ -14,6 +14,12 @@
 #define SUM(V, N)                                                              \
   PRAGMA(omp parallel for reduction(+ : V)) for (int k = 0; k < N; k++) V += k
 #define TEAM_FOR TEAM _Pragma("omp for reduction(+ : sum)")
+#define EMPTY_TEAM _Pragma("omp parallel") {}
+#define EMPTY_REGIONS                                                          \
+  _Pragma("omp parallel") {                                                    \
+    _Pragma("omp single") {} _Pragma("omp for") for (int k = 0; k < 4; k++) {} \
+  }                                                                            \
+  _Pragma("omp parallel");
 #define QUIET(S)                                                               \
   _Pragma("GCC diagnostic push")                                               \
   _Pragma("GCC diagnostic ignored \"-Wunused\"") S                             \
@@ -57,6 +63,11 @@ int main(void) {
   }
   printf("%d %d\n", seen, own);
   printf("%d %d\n", nested(6), nested(2));
+
+  EMPTY_TEAM
+  EMPTY_REGIONS
+#pragma omp parallel num_threads(2)
+  EMPTY_TEAM
 
   QUIET(int unused = 3;)
   switch (seen) {

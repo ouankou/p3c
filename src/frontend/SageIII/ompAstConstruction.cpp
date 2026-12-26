@@ -1761,35 +1761,9 @@ moveInterveningPreprocessingInfoToOpenMPBody(SgPragmaDeclaration *pragma,
     SgOmpBodyStatement *nested = isSgOmpBodyStatement(body);
     SgLocatedNode *nested_body =
         nested != nullptr ? isSgLocatedNode(nested->get_body()) : nullptr;
-    if (nested_body != nullptr) {
-      body = nested_body;
-      continue;
-    }
-
-    // A paired construct with multiple statements owns a generated basic
-    // block whose source span is the complete BEGIN/END construct.  That
-    // wrapper deliberately begins at the directive, so the first statement is
-    // the exact boundary for preprocessing records written after BEGIN.  Do
-    // not mistake the structural wrapper's source span for its body boundary.
-    if (SgBasicBlock *block = isSgBasicBlock(body)) {
-      const SgStatementPtrList &statements = block->get_statements();
-      if (statements.empty()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: empty "
-                     "structured body has no exact matched directive span\n";
-        ROSE_ABORT();
-      }
-      SgStatement *first = statements.empty() ? nullptr : statements.front();
-      if (first == nullptr || first->get_parent() != block ||
-          first->get_scope() != block) {
-        std::cerr << "REX_OMP_AST_INVARIANT[preprocessing-boundary]: "
-                     "generated structured body has no exact first "
-                     "statement\n";
-        ROSE_ABORT();
-      }
-      body = first;
-      continue;
-    }
-    break;
+    if (nested_body == nullptr)
+      break;
+    body = nested_body;
   }
   const Sg_File_Info *body_start = body->get_startOfConstruct();
   const int order = hasUsableSourceLocation(body_start)
