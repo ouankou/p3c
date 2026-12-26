@@ -9427,9 +9427,6 @@ foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
     LABELS "Cxx_tests;rex;CFE")
 endforeach()
 
-# The source gives the same program with every combination of writing the
-# headers and keeping the tokens: by itself, as a header, as a system header,
-# and with only its declarations in a system header.
 foreach(_source
   rex_frontend_anonymous_union_members
   rex_frontend_constexpr_variables
@@ -9452,27 +9449,5 @@ foreach(_source
   rex_frontend_reopened_namespaces
   rex_frontend_user_defined_literal_classes
   )
-  add_test(
-    NAME Cxx_tests_${_source}_roundtrip
-    COMMAND ${BASH_EXECUTABLE} -c
-      "set -e; rm -rf ${_source}; mkdir ${_source}; cd ${_source}; \
-       cp ${CMAKE_CURRENT_SOURCE_DIR}/${_source}.cpp source.cpp; \
-       cp source.cpp included.h; echo '#include \"included.h\"' > header.cpp; \
-       echo '#include <included.h>' > system.cpp; \
-       sed '/^int main/,\$d' source.cpp > library.h; \
-       echo '#include <library.h>' > user.cpp; \
-       sed -n '/^int main/,\$p' source.cpp >> user.cpp; \
-       for input in source header system user; do \
-         for headers in '' -rose:unparseHeaderFiles; do \
-           for tokens in '' -rose:unparse_tokens; do \
-             $<TARGET_FILE:testTranslator> -std=c++17 -w -rose:verbose 0 \
-               -isystem . \$headers \$tokens \$input.cpp -o program; \
-             ./program; rm program; \
-           done; \
-         done; \
-       done"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  )
-  set_tests_properties(Cxx_tests_${_source}_roundtrip PROPERTIES
-    LABELS "Cxx_tests;rex;CFE")
+  rex_add_header_roundtrip_test(${_source} c++17 Cxx_tests)
 endforeach()
