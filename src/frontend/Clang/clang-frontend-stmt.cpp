@@ -7301,7 +7301,15 @@ bool ClangToSageTranslator::VisitArrayInitIndexExpr(
 
 bool ClangToSageTranslator::VisitArraySubscriptExpr(
     clang::ArraySubscriptExpr *array_subscript_expr, SgNode **node) {
+  // Clang tells the base from the index by the type of the index.  The type of
+  // a dependent operand isn't known, so the operands keep their written order.
   clang::Expr *clang_base = array_subscript_expr->getBase();
+  clang::Expr *clang_idx = array_subscript_expr->getIdx();
+  if (array_subscript_expr->getLHS()->isTypeDependent() ||
+      array_subscript_expr->getRHS()->isTypeDependent()) {
+    clang_base = array_subscript_expr->getLHS();
+    clang_idx = array_subscript_expr->getRHS();
+  }
   SgNode *tmp_base = Traverse(clang_base);
   SgExpression *base = isSgExpression(tmp_base);
   if (base == nullptr) {
@@ -7313,7 +7321,6 @@ bool ClangToSageTranslator::VisitArraySubscriptExpr(
     ROSE_ABORT();
   }
 
-  clang::Expr *clang_idx = array_subscript_expr->getIdx();
   SgNode *tmp_idx = Traverse(clang_idx);
   SgExpression *idx = isSgExpression(tmp_idx);
   if (idx == nullptr) {

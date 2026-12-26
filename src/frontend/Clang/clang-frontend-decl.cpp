@@ -47826,6 +47826,13 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   if (class_tpl_part_spec_decl->isThisDeclarationADefinition() &&
       standalone_prior_forward_decl != nullptr &&
       existing_partial_translation == nullptr) {
+    // Something written ahead of both asked for the definition.
+    existing_partial_translation = isSgTemplateClassDeclaration(
+        TraverseOnDemand(standalone_prior_forward_decl));
+  }
+  if (class_tpl_part_spec_decl->isThisDeclarationADefinition() &&
+      standalone_prior_forward_decl != nullptr &&
+      existing_partial_translation == nullptr) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[partial-specialization-forward-identity]: "
             "definition=%p/%s has a standalone Clang forward declaration but "
@@ -47901,22 +47908,11 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
                 partial_template_parameters, semantic_scope,
                 &nonDefiningDecl->get_templateParameters(),
                 "partial specialization definition")
-      : partial_owns_lexical_source_surface
-          ? translateTemplateParameterList(
+          : translateTemplateParameterList(
                 partial_template_parameters, nonDefiningDecl,
                 synthetic_nondefining_decl
                     ? TemplateParameterOwnership::semantic_attached
-                    : TemplateParameterOwnership::attached)
-          : translateDetachedTemplateParameterList(partial_template_parameters,
-                                                   semantic_scope);
-  if (!reuse_standalone_forward_declaration &&
-      !partial_owns_lexical_source_surface) {
-    classify_detached_semantic_template_parameter_list(
-        *template_params,
-        "VisitClassTemplatePartialSpecializationDecl:semantic-parameters");
-    SageBuilder::setTemplateParametersInDeclaration(nonDefiningDecl,
-                                                    template_params.get());
-  }
+                    : TemplateParameterOwnership::attached);
   ClangTemplateParameterMap partial_parameter_names =
       collectExactTemplateParameters(partial_template_parameters,
                                      "partial specialization body");
