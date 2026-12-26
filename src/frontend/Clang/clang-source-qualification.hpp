@@ -98,6 +98,29 @@ sourceQualificationFileLoc(clang::SourceManager &source_manager,
   return source_manager.getFileLoc(location);
 }
 
+// Whether one macro invocation stands for several components, for example for
+// both `::` and `std`. Its name can't be divided between them.
+inline bool sourceQualificationComponentsShareMacro(
+    clang::NestedNameSpecifierLoc qualifier_loc,
+    const clang::SourceManager &source_manager) {
+  clang::SourceLocation following_invocation;
+  for (clang::NestedNameSpecifierLoc component = qualifier_loc; component;
+       component = nestedNameSpecifierLocPrefix(component)) {
+    const clang::SourceLocation begin =
+        component.getLocalSourceRange().getBegin();
+    clang::SourceLocation invocation;
+    if (begin.isMacroID() && !source_manager.isMacroArgExpansion(begin)) {
+      invocation = source_manager.getExpansionLoc(begin);
+      if (invocation == following_invocation ||
+          component.getNestedNameSpecifier().getKind() ==
+              clang::NestedNameSpecifier::Kind::Global)
+        return true;
+    }
+    following_invocation = invocation;
+  }
+  return false;
+}
+
 inline bool sourceQualificationIsSemanticMacroExpansionFragment(
     clang::NestedNameSpecifierLoc qualifier_loc,
     clang::SourceManager &source_manager,
@@ -191,7 +214,8 @@ inline SourceQualification sourceQualificationFromNestedNameSpecifierLoc(
 
   clang::SourceManager &source_manager = compiler_instance->getSourceManager();
   const clang::LangOptions &lang_options = compiler_instance->getLangOpts();
-  if (sourceQualificationIsSemanticMacroExpansionFragment(
+  if (sourceQualificationComponentsShareMacro(qualifier_loc, source_manager) ||
+      sourceQualificationIsSemanticMacroExpansionFragment(
           qualifier_loc, source_manager, lang_options)) {
     result.surface =
         SourceQualificationSurface::semantic_macro_expansion_fragment;
