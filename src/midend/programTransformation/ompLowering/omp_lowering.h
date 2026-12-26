@@ -190,6 +190,10 @@ collectClauseVariables(SgStatement *clause_stmt, const VariantVector &vvt);
 ROSE_DLL_API SgExpression *getClauseExpression(SgStatement *clause_stmt,
                                                const VariantVector &vvt);
 
+//! Return whether a variable is shared in a construct that has no enclosing one
+//! and no clause for it.
+bool isSharedByDefaultInOrphanedConstruct(const SgInitializedName *init_var);
+
 //! Check if a variable is in a variable list of a given clause type
 ROSE_DLL_API bool isInClauseVariableList(SgInitializedName *var,
                                          SgOmpClauseBodyStatement *clause_stmt,

@@ -1,4 +1,5 @@
 #include "omp_lowering.h"
+#include <functional>
 
 #include "sage3basic.h"
 
@@ -19,84 +20,9 @@ bool isOmpContextSelectorMetadataDirective(const SgNode *node) {
 }
 
 namespace {
-SgVarRefExp *extractVarRefFromExpression(SgExpression *expr) {
-  if (expr == nullptr) {
-    return nullptr;
-  }
-  if (SgOmpMapItem *item = isSgOmpMapItem(expr)) {
-    return extractVarRefFromExpression(item->get_expression());
-  }
-  if (SgVarRefExp *vref = isSgVarRefExp(expr)) {
-    return vref;
-  }
-  if (SgPntrArrRefExp *aref = isSgPntrArrRefExp(expr)) {
-    return extractVarRefFromExpression(aref->get_lhs_operand());
-  }
-  if (SgDotExp *dot = isSgDotExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(dot->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(dot->get_lhs_operand());
-  }
-  if (SgArrowExp *arrow = isSgArrowExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(arrow->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(arrow->get_lhs_operand());
-  }
-  if (SgPointerDerefExp *deref = isSgPointerDerefExp(expr)) {
-    return extractVarRefFromExpression(deref->get_operand());
-  }
-  if (SgAddressOfOp *addr = isSgAddressOfOp(expr)) {
-    return extractVarRefFromExpression(addr->get_operand());
-  }
-  if (SgCastExp *cast = isSgCastExp(expr)) {
-    return extractVarRefFromExpression(cast->get_operand());
-  }
-  if (SgCommaOpExp *comma = isSgCommaOpExp(expr)) {
-    if (SgVarRefExp *rhs =
-            extractVarRefFromExpression(comma->get_rhs_operand())) {
-      return rhs;
-    }
-    return extractVarRefFromExpression(comma->get_lhs_operand());
-  }
-  if (SgExprListExp *list = isSgExprListExp(expr)) {
-    for (SgExpression *elem : list->get_expressions()) {
-      if (SgVarRefExp *vref = extractVarRefFromExpression(elem)) {
-        return vref;
-      }
-    }
-  }
-  if (SgUnaryOp *unary = isSgUnaryOp(expr)) {
-    return extractVarRefFromExpression(unary->get_operand());
-  }
-  return nullptr;
-}
-
 bool shouldSkipImplicitDataSharingVar(const SgInitializedName *init_var) {
   ASSERT_not_null(init_var);
   return init_var->get_is_predefined_identifier();
-}
-
-bool isSharedByDefaultInOrphanedConstruct(const SgInitializedName *init_var) {
-  if (init_var == nullptr) {
-    return false;
-  }
-
-  SgScopeStatement *var_scope = init_var->get_scope();
-  if (isSgGlobal(var_scope) != nullptr ||
-      isSgNamespaceDefinitionStatement(var_scope) != nullptr) {
-    return true;
-  }
-
-  if (SgVariableDeclaration *var_decl =
-          isSgVariableDeclaration(init_var->get_declaration())) {
-    return isStatic(var_decl);
-  }
-
-  return false;
 }
 
 bool scheduleKindUsesImplicitChunkOne(
@@ -346,34 +272,22 @@ int patchUpPrivateVariables(SgFile *file) {
 //! Collect threadprivate variables within the current project, return a set
 //! to avoid duplicated elements
 std::set<SgInitializedName *> collectThreadprivateVariables() {
-  set<SgInitializedName *> result;
-  std::vector<SgOmpThreadprivateStatement *> tp_stmts =
-      getSgNodeListFromMemoryPool<SgOmpThreadprivateStatement>();
-  std::vector<SgOmpThreadprivateStatement *>::const_iterator c_iter;
-  for (c_iter = tp_stmts.begin(); c_iter != tp_stmts.end(); c_iter++) {
-    SgExpressionPtrList refs = (*c_iter)->get_variables();
-    SgInitializedNamePtrList var_list; // = (*c_iter)->get_variables();
-    for (size_t j = 0; j < refs.size(); j++) {
-      if (SgVarRefExp *vref = extractVarRefFromExpression(refs[j])) {
-        if (vref->get_symbol() == nullptr ||
-            vref->get_symbol()->get_declaration() == nullptr) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[threadprivate-collection]: "
-                  "variable item=%zu has no exact declaration identity\n",
-                  j);
-          ROSE_ABORT();
-        }
-        var_list.push_back(vref->get_symbol()->get_declaration());
-      } else {
+  std::set<SgInitializedName *> result;
+  for (SgOmpThreadprivateStatement *directive :
+       getSgNodeListFromMemoryPool<SgOmpThreadprivateStatement>()) {
+    for (SgExpression *item : directive->get_variables()) {
+      SgVarRefExp *reference = isSgVarRefExp(item);
+      if (reference == nullptr || reference->get_symbol() == nullptr ||
+          reference->get_symbol()->get_declaration() == nullptr) {
         fprintf(stderr,
                 "REX_OMP_LOWERING_INVARIANT[threadprivate-collection]: "
-                "item=%zu is %s instead of one exact variable reference\n",
-                j, refs[j] != nullptr ? refs[j]->sage_class_name() : "null");
+                "item=%p is %s instead of one exact variable reference\n",
+                static_cast<void *>(item),
+                item != nullptr ? item->sage_class_name() : "null");
         ROSE_ABORT();
       }
+      result.insert(reference->get_symbol()->get_declaration());
     }
-    std::copy(var_list.begin(), var_list.end(),
-              std::inserter(result, result.end()));
   }
   return result;
 }
@@ -457,145 +371,136 @@ static bool isSharedInEnclosingConstructs(SgInitializedName *init_var,
   return result;
 } // end isSharedInEnclosingConstructs()
 
-int patchUpImplicitMappingVariables(SgFile *file) {
-  int result = 0;
+static const std::vector<VariantT> target_directives = {
+    V_SgOmpTargetStatement,
+    V_SgOmpTargetTeamsStatement,
+    V_SgOmpTargetParallelStatement,
+    V_SgOmpTargetTeamsDistributeParallelForStatement,
+    V_SgOmpTargetTeamsDistributeStatement,
+    V_SgOmpTargetParallelForStatement};
+
+static VariantVector toVariantVector(const std::vector<VariantT> &variants) {
+  VariantVector result;
+  for (VariantT variant : variants)
+    result.push_back(variant);
+  return result;
+}
+
+static std::vector<SgOmpClauseBodyStatement *>
+collectDirectives(SgFile *file, const std::vector<VariantT> &variants) {
   ROSE_ASSERT(file != NULL);
+  std::vector<SgOmpClauseBodyStatement *> directives;
+  for (SgNode *node :
+       NodeQuery::querySubTree(file, toVariantVector(variants))) {
+    if (!isOmpContextSelectorMetadataDirective(node))
+      directives.push_back(isSgOmpClauseBodyStatement(node));
+  }
+  return directives;
+}
 
-  VariantVector directive_vv = VariantVector(V_SgOmpTargetStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsStatement);
-  directive_vv.push_back(V_SgOmpTargetParallelStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeStatement);
-  directive_vv.push_back(V_SgOmpTargetParallelForStatement);
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, directive_vv);
-
-  Rose_STL_Container<SgNode *>::iterator iter = node_list.begin();
-  for (iter = node_list.begin(); iter != node_list.end(); iter++) {
-    if (isOmpContextSelectorMetadataDirective(*iter)) {
-      continue;
-    }
-    SgOmpClauseBodyStatement *target = NULL;
-    target = isSgOmpClauseBodyStatement(*iter);
+// Visit the uses of variables that a directive has no clause for although they
+// are declared outside of its region.
+static void visitImplicitVariables(
+    SgFile *file, const std::vector<VariantT> &directives,
+    const std::vector<VariantT> &clauses,
+    const std::function<void(SgOmpClauseBodyStatement *, SgVariableSymbol *)>
+        &visit) {
+  const VariantVector explicit_clauses = toVariantVector(clauses);
+  for (SgOmpClauseBodyStatement *target : collectDirectives(file, directives)) {
     SgScopeStatement *directive_scope = target->get_scope();
-    SgStatement *body = target->get_body();
-    ROSE_ASSERT(body != NULL);
-
-    // Find all variable references from the task's body
-    Rose_STL_Container<SgNode *> ref_list =
-        NodeQuery::querySubTree(body, V_SgVarRefExp);
-    Rose_STL_Container<SgNode *>::iterator var_iter = ref_list.begin();
-    for (var_iter = ref_list.begin(); var_iter != ref_list.end(); var_iter++) {
-      SgVarRefExp *var_ref = isSgVarRefExp(*var_iter);
-      ROSE_ASSERT(var_ref->get_symbol() != NULL);
-      SgInitializedName *init_var = var_ref->get_symbol()->get_declaration();
-      ROSE_ASSERT(init_var != NULL);
-      if (shouldSkipImplicitDataSharingVar(init_var))
+    ROSE_ASSERT(target->get_body() != NULL);
+    for (SgNode *node :
+         NodeQuery::querySubTree(target->get_body(), V_SgVarRefExp)) {
+      SgVariableSymbol *symbol = isSgVarRefExp(node)->get_symbol();
+      ROSE_ASSERT(symbol != NULL);
+      SgInitializedName *variable = symbol->get_declaration();
+      ROSE_ASSERT(variable != NULL);
+      if (shouldSkipImplicitDataSharingVar(variable))
         continue;
-      SgScopeStatement *var_scope = init_var->get_scope();
-      ROSE_ASSERT(var_scope != NULL);
+      SgScopeStatement *scope = variable->get_scope();
+      ROSE_ASSERT(scope != NULL);
 
       // Variables with automatic storage duration that are declared in
-      // a scope inside the construct are private. Skip them
-      if (isAncestor(directive_scope, var_scope))
+      // a scope inside the construct are private.
+      if (isAncestor(directive_scope, scope))
         continue;
-
-      // Skip variables already with explicit data-sharing attributes
-      VariantVector vv;
-      vv.push_back(V_SgOmpPrivateClause);
-      vv.push_back(V_SgOmpSharedClause);
-      vv.push_back(V_SgOmpFirstprivateClause);
-      vv.push_back(V_SgOmpMapClause);
-      if (isInClauseVariableList(init_var, target, vv))
+      if (isInClauseVariableList(variable, target, explicit_clauses))
         continue;
-      // Skip variables which are class/structure members: part of another
-      // variable
-      if (isSgClassDefinition(init_var->get_scope()))
+      // Members of a class or structure are part of another variable.
+      if (isSgClassDefinition(scope))
         continue;
-      // Skip variables which are shared in enclosing constructs
-      if (!isSgGlobal(var_scope) &&
-          isSharedInEnclosingConstructs(init_var, target))
-        continue;
-      // Now it should be mapped explicitly.
-      SgVariableSymbol *sym = var_ref->get_symbol();
-      ROSE_ASSERT(sym != NULL);
-
-      SgOmpMapClause *map_clause = NULL;
-      SgExprListExp *explist = NULL;
-
-      if (hasClause(target, V_SgOmpMapClause)) {
-        Rose_STL_Container<SgOmpClause *> map_clauses =
-            getClause(target, V_SgOmpMapClause);
-        Rose_STL_Container<SgOmpClause *>::const_iterator iter;
-        for (iter = map_clauses.begin(); iter != map_clauses.end(); iter++) {
-          SgOmpMapClause *temp_map_clause = isSgOmpMapClause(*iter);
-          if (temp_map_clause->get_operation() == SgOmpClause::e_omp_map_to ||
-              temp_map_clause->get_operation() ==
-                  SgOmpClause::e_omp_map_present ||
-              temp_map_clause->get_operation() == SgOmpClause::e_omp_map_self ||
-              temp_map_clause->get_operation() ==
-                  SgOmpClause::e_omp_map_tofrom ||
-              temp_map_clause->get_operation() ==
-                  SgOmpClause::e_omp_map_unknown) {
-            map_clause = temp_map_clause;
-            explist = map_clause->get_variables();
-            break;
-          }
-        }
-      }
-
-      if (map_clause == NULL) {
-        explist = buildExprListExp();
-        SgOmpClause::omp_map_operator_enum sg_type = SgOmpClause::e_omp_map_to;
-        map_clause = new SgOmpMapClause(explist, sg_type);
-        explist->set_parent(map_clause);
-        setOneSourcePositionForTransformation(map_clause);
-        addGeneratedOmpClause(target, map_clause);
-      }
-
-      bool has_mapped = false;
-      Rose_STL_Container<SgExpression *>::iterator iter;
-      SgExpressionPtrList expression_list = explist->get_expressions();
-      for (iter = expression_list.begin(); iter != expression_list.end();
-           iter++) {
-        SgVarRefExp *mapped_ref = extractVarRefFromExpression(*iter);
-        if (mapped_ref != nullptr && mapped_ref->get_symbol() == sym) {
-          has_mapped = true;
-          break;
-        }
-      }
-
-      if (has_mapped == false) {
-        SgExpression *locator = buildVarRefExp(var_ref->get_symbol());
-        SgType *orig_type = sym->get_type();
-        SgArrayType *a_type = isSgArrayType(orig_type);
-        if (a_type != NULL) {
-          SgExpression *array_length = a_type->get_index();
-          if (array_length == nullptr ||
-              isSgNullExpression(array_length) != nullptr) {
-            fprintf(stderr,
-                    "REX_OMP_INVARIANT[implicit-map-array-bound]: array=%s "
-                    "has no exact outer bound\n",
-                    sym->get_name().getString().c_str());
-            ROSE_ABORT();
-          }
-          locator = buildPntrArrRefExp(
-              locator,
-              buildSubscriptExpression_nfi(
-                  buildIntVal(0), copyExpression(array_length), buildIntVal(1)),
-              a_type->get_base_type());
-        }
-        setSourcePositionForTransformation(locator);
-        SgOmpMapItem *map_item = new SgOmpMapItem(locator);
-        locator->set_parent(map_item);
-        setOneSourcePositionForTransformation(map_item);
-        explist->append_expression(map_item);
-        markImplicitTargetMapVariable(target, init_var);
-      }
-      result++;
-    } // end for each variable reference
+      visit(target, symbol);
+    }
   }
-  return result;
+}
+
+// Map a variable to the device. The clauses of a directive that copy variables
+// to the device are extended before a new one of the given kind is made.
+static void addImplicitMapItem(SgOmpClauseBodyStatement *target,
+                               SgInitializedName *variable,
+                               SgExpression *locator,
+                               SgOmpClause::omp_map_operator_enum map_type) {
+  SgOmpMapClause *map_clause = NULL;
+  for (SgOmpClause *clause : getClause(target, V_SgOmpMapClause)) {
+    SgOmpMapClause *candidate = isSgOmpMapClause(clause);
+    const SgOmpClause::omp_map_operator_enum operation =
+        candidate->get_operation();
+    if (operation == SgOmpClause::e_omp_map_to ||
+        operation == SgOmpClause::e_omp_map_present ||
+        operation == SgOmpClause::e_omp_map_self ||
+        operation == SgOmpClause::e_omp_map_tofrom ||
+        operation == SgOmpClause::e_omp_map_unknown) {
+      map_clause = candidate;
+      break;
+    }
+  }
+  if (map_clause == NULL) {
+    SgExprListExp *items = buildExprListExp();
+    map_clause = new SgOmpMapClause(items, map_type);
+    items->set_parent(map_clause);
+    setOneSourcePositionForTransformation(map_clause);
+    addGeneratedOmpClause(target, map_clause);
+  }
+
+  setSourcePositionForTransformation(locator);
+  SgOmpMapItem *item = new SgOmpMapItem(locator);
+  locator->set_parent(item);
+  setOneSourcePositionForTransformation(item);
+  map_clause->get_variables()->append_expression(item);
+  markImplicitTargetMapVariable(target, variable);
+}
+
+static void patchUpImplicitMappingVariables(SgFile *file) {
+  auto map_variable = [&](SgOmpClauseBodyStatement *target,
+                          SgVariableSymbol *symbol) {
+    SgInitializedName *variable = symbol->get_declaration();
+    if (!isSgGlobal(variable->get_scope()) &&
+        isSharedInEnclosingConstructs(variable, target))
+      return;
+
+    SgExpression *locator = buildVarRefExp(symbol);
+    if (SgArrayType *array_type = isSgArrayType(symbol->get_type())) {
+      SgExpression *array_length = array_type->get_index();
+      if (array_length == nullptr ||
+          isSgNullExpression(array_length) != nullptr) {
+        fprintf(stderr,
+                "REX_OMP_INVARIANT[implicit-map-array-bound]: array=%s "
+                "has no exact outer bound\n",
+                symbol->get_name().getString().c_str());
+        ROSE_ABORT();
+      }
+      locator = buildPntrArrRefExp(
+          locator,
+          buildSubscriptExpression_nfi(
+              buildIntVal(0), copyExpression(array_length), buildIntVal(1)),
+          array_type->get_base_type());
+    }
+    addImplicitMapItem(target, variable, locator, SgOmpClause::e_omp_map_to);
+  };
+  visitImplicitVariables(file, target_directives,
+                         {V_SgOmpPrivateClause, V_SgOmpSharedClause,
+                          V_SgOmpFirstprivateClause, V_SgOmpMapClause},
+                         map_variable);
 } // end patchUpImplicitMappingVariables()
 
 // The clause for a variable that a parallel or teams region uses without naming
@@ -630,155 +535,42 @@ static VariantT implicitDataSharingClause(SgOmpClauseBodyStatement *target,
   return clause;
 }
 
-int patchUpImplicitSharedVariables(SgFile *file) {
-  int result = 0;
-  ROSE_ASSERT(file != NULL);
-
-  VariantVector directive_vv = VariantVector(V_SgOmpParallelStatement);
-  directive_vv.push_back(V_SgOmpTeamsStatement);
-  directive_vv.push_back(V_SgOmpTeamsDistributeParallelForStatement);
-  directive_vv.push_back(V_SgOmpTeamsDistributeStatement);
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, directive_vv);
-
-  Rose_STL_Container<SgNode *>::iterator iter = node_list.begin();
-  for (iter = node_list.begin(); iter != node_list.end(); iter++) {
-    if (isOmpContextSelectorMetadataDirective(*iter)) {
-      continue;
-    }
-    SgOmpClauseBodyStatement *target = NULL;
-    target = isSgOmpClauseBodyStatement(*iter);
-    SgScopeStatement *directive_scope = target->get_scope();
-    SgStatement *body = target->get_body();
-    ROSE_ASSERT(body != NULL);
-
-    // Find all variable references from the task's body
-    Rose_STL_Container<SgNode *> ref_list =
-        NodeQuery::querySubTree(body, V_SgVarRefExp);
-    Rose_STL_Container<SgNode *>::iterator var_iter = ref_list.begin();
-    for (var_iter = ref_list.begin(); var_iter != ref_list.end(); var_iter++) {
-      SgVarRefExp *var_ref = isSgVarRefExp(*var_iter);
-      ROSE_ASSERT(var_ref->get_symbol() != NULL);
-      SgInitializedName *init_var = var_ref->get_symbol()->get_declaration();
-      ROSE_ASSERT(init_var != NULL);
-      if (shouldSkipImplicitDataSharingVar(init_var))
-        continue;
-      SgScopeStatement *var_scope = init_var->get_scope();
-      ROSE_ASSERT(var_scope != NULL);
-
-      // Variables with automatic storage duration that are declared in
-      // a scope inside the construct are private. Skip them
-      if (isAncestor(directive_scope, var_scope))
-        continue;
-
-      // Skip variables already with explicit data-sharing attributes
-      VariantVector vv;
-      vv.push_back(V_SgOmpPrivateClause);
-      vv.push_back(V_SgOmpSharedClause);
-      vv.push_back(V_SgOmpFirstprivateClause);
-      vv.push_back(V_SgOmpCopyinClause);
-      vv.push_back(V_SgOmpReductionClause);
-      if (isInClauseVariableList(init_var, target, vv))
-        continue;
-      if (isThreadprivate(var_ref->get_symbol()))
-        continue;
-      // Skip variables which are class/structure members: part of another
-      // variable
-      if (isSgClassDefinition(init_var->get_scope()))
-        continue;
-      const VariantT clause = implicitDataSharingClause(target, init_var);
-      // Skip variables which are shared in enclosing constructs
-      if (clause == V_SgOmpSharedClause && !isSgGlobal(var_scope) &&
-          isSharedInEnclosingConstructs(init_var, target))
-        continue;
-
-      addClauseVariable(init_var, target, clause);
-      result++;
-    } // end for each variable reference
-  }
-  return result;
-} // end patchUpImplicitMappingVariables()
+static void patchUpImplicitSharedVariables(SgFile *file) {
+  auto add_clause = [&](SgOmpClauseBodyStatement *target,
+                        SgVariableSymbol *symbol) {
+    if (isThreadprivate(symbol))
+      return;
+    SgInitializedName *variable = symbol->get_declaration();
+    const VariantT clause = implicitDataSharingClause(target, variable);
+    // Skip variables which are shared in enclosing constructs
+    if (clause == V_SgOmpSharedClause && !isSgGlobal(variable->get_scope()) &&
+        isSharedInEnclosingConstructs(variable, target))
+      return;
+    addClauseVariable(variable, target, clause);
+  };
+  visitImplicitVariables(file,
+                         {V_SgOmpParallelStatement, V_SgOmpTeamsStatement,
+                          V_SgOmpTeamsDistributeParallelForStatement,
+                          V_SgOmpTeamsDistributeStatement},
+                         {V_SgOmpPrivateClause, V_SgOmpSharedClause,
+                          V_SgOmpFirstprivateClause, V_SgOmpCopyinClause,
+                          V_SgOmpReductionClause},
+                         add_clause);
+} // end patchUpImplicitSharedVariables()
 
 // map variables in omp target firstprivate clause
-int normalizeOmpMapVariables(SgFile *file, VariantVector clause_vv,
-                             SgOmpClause::omp_map_operator_enum map_type) {
-  int result = 0;
-  ROSE_ASSERT(file != NULL);
-
-  VariantVector directive_vv = VariantVector(V_SgOmpTargetStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
-  directive_vv.push_back(V_SgOmpTargetTeamsDistributeStatement);
-  directive_vv.push_back(V_SgOmpTargetParallelStatement);
-  directive_vv.push_back(V_SgOmpTargetParallelForStatement);
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, directive_vv);
-
-  Rose_STL_Container<SgNode *>::iterator iter;
-  for (iter = node_list.begin(); iter != node_list.end(); iter++) {
-    if (isOmpContextSelectorMetadataDirective(*iter)) {
-      continue;
-    }
-    SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(*iter);
-    SgStatement *body = target->get_body();
-    ROSE_ASSERT(body != NULL);
-
-    SgInitializedNamePtrList all_vars =
-        collectClauseVariables(target, clause_vv);
-
-    SgOmpMapClause *map_clause = NULL;
-    SgExprListExp *explist = NULL;
-    bool has_map_to_clause = false;
-    // use the existing MAP TO clause if any.
-    if (hasClause(target, V_SgOmpMapClause)) {
-      Rose_STL_Container<SgOmpClause *> map_clauses =
-          getClause(target, V_SgOmpMapClause);
-      Rose_STL_Container<SgOmpClause *>::const_iterator iter;
-      for (iter = map_clauses.begin(); iter != map_clauses.end(); iter++) {
-        SgOmpMapClause *temp_map_clause = isSgOmpMapClause(*iter);
-        if (temp_map_clause->get_operation() == SgOmpClause::e_omp_map_to ||
-            temp_map_clause->get_operation() ==
-                SgOmpClause::e_omp_map_present ||
-            temp_map_clause->get_operation() == SgOmpClause::e_omp_map_self ||
-            temp_map_clause->get_operation() == SgOmpClause::e_omp_map_tofrom ||
-            temp_map_clause->get_operation() ==
-                SgOmpClause::e_omp_map_unknown) {
-          map_clause = temp_map_clause;
-          explist = map_clause->get_variables();
-          has_map_to_clause = true;
-          break;
-        }
-      }
-    }
-
-    // create a new MAP TO clause if there isn't one.
-    if (has_map_to_clause == false) {
-      explist = buildExprListExp();
-      SgOmpClause::omp_map_operator_enum sg_type = map_type;
-      map_clause = new SgOmpMapClause(explist, sg_type);
-    };
-    bool has_mapped = false;
-
-    for (size_t i = 0; i < all_vars.size(); i++) {
-      if (isInClauseVariableList(all_vars[i], target, V_SgOmpMapClause))
-        continue;
-      SgVarRefExp *locator = buildVarRefExp(all_vars[i]);
-      setSourcePositionForTransformation(locator);
-      SgOmpMapItem *map_item = new SgOmpMapItem(locator);
-      locator->set_parent(map_item);
-      setOneSourcePositionForTransformation(map_item);
-      explist->append_expression(map_item);
-      markImplicitTargetMapVariable(target, all_vars[i]);
-      has_mapped = true;
-    }
-
-    if (has_map_to_clause == false && has_mapped == true) {
-      setOneSourcePositionForTransformation(map_clause);
-      explist->set_parent(map_clause);
-      addGeneratedOmpClause(target, map_clause);
+static void
+normalizeOmpMapVariables(SgFile *file, const VariantVector &clause_vv,
+                         SgOmpClause::omp_map_operator_enum map_type) {
+  for (SgOmpClauseBodyStatement *target :
+       collectDirectives(file, target_directives)) {
+    for (SgInitializedName *variable :
+         collectClauseVariables(target, clause_vv)) {
+      if (!isInClauseVariableList(variable, target, V_SgOmpMapClause))
+        addImplicitMapItem(target, variable, buildVarRefExp(variable),
+                           map_type);
     }
   }
-  return result;
 } // end normalizeOmpMapVariables()
 
 bool isInOmpTargetRegion(SgStatement *node) {
