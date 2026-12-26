@@ -2639,6 +2639,32 @@ static bool nestedNameSpecifierNeedsTemplateParameterTranslation(
           qualifier.containsErrors());
 }
 
+// The names that a macro stands for if its text is not a qualifier
+static SourceQualification
+expandedQualification(clang::NestedNameSpecifier qualifier,
+                      clang::CompilerInstance *compiler_instance) {
+  const clang::PrintingPolicy policy(compiler_instance->getLangOpts());
+  auto spelling = [&](clang::NestedNameSpecifier names) {
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    if (names)
+      names.print(stream, policy);
+    return text;
+  };
+  SourceQualification result;
+  for (; qualifier; qualifier = nestedNameSpecifierPrefix(qualifier)) {
+    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Global) {
+      result.global = true;
+      break;
+    }
+    result.tokens.insert(
+        result.tokens.begin(),
+        spelling(qualifier).substr(
+            spelling(nestedNameSpecifierPrefix(qualifier)).size()));
+  }
+  return result;
+}
+
 static void
 preserveSourceNameQualification(SgDeclarationStatement *decl,
                                 const SourceQualification &qualification,
@@ -3032,6 +3058,10 @@ preserveExplicitFunctionQualifier(SgFunctionDeclaration *decl,
   decl->set_name_qualification_length(qualifier_length);
   decl->set_global_qualification_required(has_global_qualifier);
   if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
+    if (qualifier.getKind() == clang::NestedNameSpecifier::Kind::Namespace)
+      preserveSourceNameQualification(
+          decl, expandedQualification(qualifier, compiler_instance),
+          "function-declaration");
     return;
   }
   preserveSourceNameQualification(decl, source_qualification,
@@ -3329,11 +3359,12 @@ static void preserveExplicitUsingDeclarationQualifier(
 
   decl->set_name_qualification_length(qualifier_length);
   decl->set_global_qualification_required(has_explicit_global_qualifier);
-  if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-    return;
-  }
-  preserveSourceNameQualification(decl, source_qualification,
-                                  "using-declaration");
+  preserveSourceNameQualification(
+      decl,
+      sourceQualificationIsSemanticMacroFragment(source_qualification)
+          ? expandedQualification(qualifier, compiler_instance)
+          : source_qualification,
+      "using-declaration");
 }
 
 // What a using declaration spells before and after the name it introduces.
@@ -3666,13 +3697,23 @@ static void preserveExplicitBaseClassTypeQualifier(
           typeLocTerminalNameLoc(type_loc);
       qualification_owns_terminal_name =
           location_is_owned_by_invocation(terminal_name_loc);
+      std::string spelling = invocation_text.str() + " ";
       if (!qualification_owns_terminal_name) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[source-type-qualification]: base=%p "
-                "qualifier macro invocation does not own the terminal type "
-                "name\n",
-                static_cast<void *>(base_class));
-        ROSE_ABORT();
+        // The macro has only the first components.
+        spelling = clang::Lexer::getSourceText(
+                       clang::CharSourceRange::getCharRange(
+                           source_manager.getExpansionLoc(qualifier_begin),
+                           sourceQualificationFileLoc(source_manager,
+                                                      terminal_name_loc)),
+                       source_manager, lang_options)
+                       .str();
+        if (spelling.empty()) {
+          fprintf(stderr,
+                  "REX_FRONTEND_INVARIANT[source-type-qualification]: base=%p "
+                  "qualifier has no source text ahead of the type name\n",
+                  static_cast<void *>(base_class));
+          ROSE_ABORT();
+        }
       }
       qualification_owns_template_arguments =
           location_is_owned_by_invocation(type_loc.getBeginLoc()) &&
@@ -3682,7 +3723,7 @@ static void preserveExplicitBaseClassTypeQualifier(
       exact_macro_qualification.global = false;
       exact_macro_qualification.surface =
           SourceQualificationSurface::exact_source_components;
-      exact_macro_qualification.tokens = {invocation_text.str() + " "};
+      exact_macro_qualification.tokens = {spelling};
       preserveSourceTypeQualification(base_class, exact_macro_qualification,
                                       "base-class-macro-type");
     } else {
