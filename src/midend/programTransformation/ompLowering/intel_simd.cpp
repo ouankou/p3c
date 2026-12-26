@@ -1070,6 +1070,52 @@ intel_write_exp_gather(IntelSimdEmissionTransaction &transaction,
   return buildAssignInitializer(ld, vector_type);
 }
 
+// Loads the indices of a gather or scatter into the variable `name`, and
+// returns a reference to them. Lanes of doubles only use half of an index
+// vector.
+SgVarRefExp *intel_load_indices(const IntelSimdEmissionTransaction &transaction,
+                                const std::string &name,
+                                SgPntrArrRefExp *indices, SgType *lane_type,
+                                SgOmpSimdStatement *target,
+                                SgBasicBlock *new_block) {
+  SgType *index_type =
+      intel_simd_type(transaction, indices->get_type(), target->get_scope());
+  SgType *vector_type =
+      intel_simd_type(transaction, lane_type, target->get_scope());
+  SgExpression *addressed_indices = copyExpression(indices);
+  SgAddressOfOp *addr = buildAddressOfOp(
+      addressed_indices, buildPointerType(addressed_indices->get_type()),
+      SgAddressOfOp::e_address_operand_object);
+  SgExpression *ld = buildFunctionCallExp(
+      intel_simd_func(transaction, Load, indices->get_type()), vector_type,
+      buildExprListExp(buildCastExp(addr, buildPointerType(index_type))),
+      target->get_scope());
+  appendStatement(
+      buildVariableDeclaration(
+          name, index_type, buildAssignInitializer(ld, index_type), new_block),
+      new_block);
+  if (lane_type->variantT() != V_SgTypeDouble)
+    return buildVarRefExp(name, new_block);
+
+  SgType *extract_type =
+      intel_simd_type(transaction, buildIntType(), new_block, true);
+  ld = buildFunctionCallExp(
+      transaction.vectorWidth() == 16 ? "_mm512_extracti32x8_epi32"
+                                      : "_mm256_extractf128_si256",
+      extract_type,
+      buildExprListExp(buildVarRefExp(name, new_block), buildIntVal(0)),
+      target->get_scope());
+  appendStatement(buildVariableDeclaration(
+                      name + "2", extract_type,
+                      buildAssignInitializer(ld, extract_type), new_block),
+                  new_block);
+  return buildVarRefExp(name + "2", new_block);
+}
+
+int intel_index_scale(SgType *lane_type) {
+  return lane_type->variantT() == V_SgTypeDouble ? 8 : 4;
+}
+
 // ===========================================================================================================
 // Generates a SIMD gather statement
 //
@@ -1086,28 +1132,10 @@ intel_write_gather(IntelSimdEmissionTransaction &transaction, SgBinaryOp *op,
 
   // Load the array indexes first
   std::string vindex_name = transaction.nextIndexName();
-  SgType *mask_type =
-      intel_simd_type(transaction, mask_pntr->get_type(), target->get_scope());
   SgType *vector_type =
       intel_simd_type(transaction, dest->get_type(), target->get_scope());
-
-  SgExpression *addressed_mask = copyExpression(mask_pntr);
-  SgAddressOfOp *addr = buildAddressOfOp(
-      addressed_mask, buildPointerType(addressed_mask->get_type()),
-      SgAddressOfOp::e_address_operand_object);
-  SgPointerType *ptr_type = buildPointerType(mask_type);
-  SgCastExp *cast = buildCastExp(addr, ptr_type);
-
-  std::string func_name =
-      intel_simd_func(transaction, Load, mask_pntr->get_type());
-  SgExprListExp *parameters = buildExprListExp(cast);
-  SgExpression *ld = buildFunctionCallExp(func_name, vector_type, parameters,
-                                          target->get_scope());
-  SgAssignInitializer *local_init = buildAssignInitializer(ld, mask_type);
-
-  SgVariableDeclaration *mask_vd =
-      buildVariableDeclaration(vindex_name, mask_type, local_init, new_block);
-  appendStatement(mask_vd, new_block);
+  SgVarRefExp *mask_ref = intel_load_indices(
+      transaction, vindex_name, mask_pntr, dest->get_type(), target, new_block);
 
   // Generate the two mask statements
   std::string mask1 = transaction.nextMaskName();
@@ -1126,15 +1154,15 @@ intel_write_gather(IntelSimdEmissionTransaction &transaction, SgBinaryOp *op,
   transaction.emitBeforeRegion(mask1_vd);
   transaction.emitBeforeRegion(mask2_vd);
 
-  func_name = "_kxnor_mask16";
+  std::string func_name = "_kxnor_mask16";
   if (transaction.vectorWidth() == 8)
     func_name = "_kxnor_mask8";
 
-  parameters = buildExprListExp(buildVarRefExp(mask1, new_block),
-                                buildVarRefExp(mask2, new_block));
-  ld = buildFunctionCallExp(func_name, kmask_type, parameters,
-                            target->get_scope());
-  local_init = buildAssignInitializer(ld, kmask_type);
+  SgExprListExp *parameters = buildExprListExp(
+      buildVarRefExp(mask1, new_block), buildVarRefExp(mask2, new_block));
+  SgExpression *ld = buildFunctionCallExp(func_name, kmask_type, parameters,
+                                          target->get_scope());
+  SgAssignInitializer *local_init = buildAssignInitializer(ld, kmask_type);
 
   SgVariableDeclaration *kmask_vd = buildVariableDeclaration(
       kmask, kmask_type, local_init, transaction.outputScope());
@@ -1152,44 +1180,14 @@ intel_write_gather(IntelSimdEmissionTransaction &transaction, SgBinaryOp *op,
   transaction.emitBeforeRegion(zero_vd);
 
   // Now for the gather statement
-  SgVarRefExp *mask_ref = buildVarRefExp(vindex_name, new_block);
   SgExpression *base_ref = copyIntelIrOperand(
       transaction, element->get_lhs_operand(), "intel-simd-gather-ownership");
   SgVarRefExp *zero_ref = buildVarRefExp(zero_name, new_block);
   SgVarRefExp *kmask_ref = buildVarRefExp(kmask, new_block);
 
-  int scale = 4;
-  if (dest->get_type()->variantT() == V_SgTypeDouble) {
-    scale = 8;
-
-    // If we have a double, we also need to do an extraction of the mask
-    SgType *extract_type;
-    std::string extract_name = "";
-    std::string vindex_name2 = vindex_name + "2";
-
-    if (transaction.vectorWidth() == 16) {
-      extract_type =
-          intel_simd_type(transaction, buildIntType(), new_block, true);
-      extract_name = "_mm512_extracti32x8_epi32";
-    } else {
-      extract_type =
-          intel_simd_type(transaction, buildIntType(), new_block, true);
-      extract_name = "_mm256_extractf128_si256";
-    }
-
-    parameters = buildExprListExp(mask_ref, buildIntVal(0));
-    ld = buildFunctionCallExp(extract_name, extract_type, parameters,
-                              target->get_scope());
-    local_init = buildAssignInitializer(ld, extract_type);
-    mask_vd = buildVariableDeclaration(vindex_name2, extract_type, local_init,
-                                       new_block);
-    appendStatement(mask_vd, new_block);
-
-    mask_ref = buildVarRefExp(vindex_name2, new_block);
-  }
-
-  parameters = buildExprListExp(zero_ref, kmask_ref, mask_ref, base_ref,
-                                buildIntVal(scale));
+  parameters =
+      buildExprListExp(zero_ref, kmask_ref, mask_ref, base_ref,
+                       buildIntVal(intel_index_scale(dest->get_type())));
 
   func_name = intel_simd_func(transaction, Gather, dest->get_type());
   ld = buildFunctionCallExp(func_name, vector_type, parameters,
@@ -1245,70 +1243,20 @@ void intel_write_scatter(IntelSimdEmissionTransaction &transaction,
       static_cast<SgPntrArrRefExp *>(element->get_rhs_operand());
 
   // Load the mask first
-  std::string mask_name = transaction.nextMaskName();
-  SgType *mask_type =
-      intel_simd_type(transaction, mask_pntr->get_type(), target->get_scope());
-  SgType *vector_type =
-      intel_simd_type(transaction, dest->get_type(), target->get_scope());
-
-  SgExpression *addressed_mask = copyExpression(mask_pntr);
-  SgAddressOfOp *addr = buildAddressOfOp(
-      addressed_mask, buildPointerType(addressed_mask->get_type()),
-      SgAddressOfOp::e_address_operand_object);
-  SgPointerType *ptr_type = buildPointerType(mask_type);
-  SgCastExp *cast = buildCastExp(addr, ptr_type);
-
-  std::string func_name =
-      intel_simd_func(transaction, Load, mask_pntr->get_type());
-  SgExprListExp *parameters = buildExprListExp(cast);
-  SgExpression *ld = buildFunctionCallExp(func_name, vector_type, parameters,
-                                          target->get_scope());
-  SgAssignInitializer *local_init = buildAssignInitializer(ld, mask_type);
-
-  SgVariableDeclaration *mask_vd =
-      buildVariableDeclaration(mask_name, mask_type, local_init, new_block);
-  appendStatement(mask_vd, new_block);
+  SgVarRefExp *mask_ref =
+      intel_load_indices(transaction, transaction.nextMaskName(), mask_pntr,
+                         dest->get_type(), target, new_block);
 
   // Now for the scatter statement
-  SgVarRefExp *mask_ref = buildVarRefExp(mask_name, new_block);
   SgExpression *base_ref = copyIntelIrOperand(
       transaction, element->get_lhs_operand(), "intel-simd-scatter-ownership");
 
-  int scale = 4;
-  if (dest->get_type()->variantT() == V_SgTypeDouble) {
-    scale = 8;
-
-    // If we have a double, we also need to do an extraction of the mask
-    SgType *extract_type;
-    std::string extract_name = "";
-    std::string mask_name2 = mask_name + "2";
-
-    if (transaction.vectorWidth() == 16) {
-      extract_type =
-          intel_simd_type(transaction, buildIntType(), new_block, true);
-      extract_name = "_mm512_extracti32x8_epi32";
-    } else {
-      extract_type =
-          intel_simd_type(transaction, buildIntType(), new_block, true);
-      extract_name = "_mm256_extractf128_si256";
-    }
-
-    parameters = buildExprListExp(mask_ref, buildIntVal(0));
-    ld = buildFunctionCallExp(extract_name, extract_type, parameters,
-                              target->get_scope());
-    local_init = buildAssignInitializer(ld, extract_type);
-    mask_vd = buildVariableDeclaration(mask_name2, extract_type, local_init,
-                                       new_block);
-    appendStatement(mask_vd, new_block);
-
-    mask_ref = buildVarRefExp(mask_name2, new_block);
-  }
-
-  func_name = intel_simd_func(transaction, Scatter, dest->get_type());
-  parameters = buildExprListExp(
+  std::string func_name =
+      intel_simd_func(transaction, Scatter, dest->get_type());
+  SgExprListExp *parameters = buildExprListExp(
       base_ref, mask_ref,
       copyIntelIrOperand(transaction, dest, "intel-simd-scatter-ownership"),
-      buildIntVal(scale));
+      buildIntVal(intel_index_scale(dest->get_type())));
   SgExprStatement *fc = buildFunctionCallStmt(func_name, buildVoidType(),
                                               parameters, target->get_scope());
   appendStatement(fc, new_block);

@@ -2095,10 +2095,6 @@ void OmpSupport::transOmpSimd(SgNode *node) {
     failSimdContract("omp-simd-architecture", node,
                      "cannot lower SIMD with no selected architecture");
 
-  // Insert the needed headers
-  // insertHeader(file, "immintrin.h", true, true);
-  // insertHeader(file, "arm_sve.h", true, true);
-
   // Make sure the tree is correct
   SgOmpSimdStatement *target = isSgOmpSimdStatement(node);
   if (target == nullptr || target->get_parent() == nullptr)
