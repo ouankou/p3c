@@ -12688,7 +12688,7 @@ ClangToSageTranslator::lookupPublishedTemplateTypeParameterFamily(
       parameter_type == nullptr ||
       parameter_type->get_template_parameter() != sage_parameter ||
       parameter_type->get_template_parameter_depth() !=
-          static_cast<int>(parameter->getDepth()) ||
+          templateParameterDepth(parameter) ||
       parameter_type->get_template_parameter_position() !=
           static_cast<int>(parameter_index) ||
       parameter_type->get_packed() != parameter->isParameterPack() ||
@@ -12876,7 +12876,7 @@ ClangToSageTranslator::resolveActiveTemplateTypeParameterSourceCounterpart(
           source_type == nullptr ||
           source_type->get_template_parameter() != source_parameter ||
           source_type->get_template_parameter_depth() !=
-              static_cast<int>(candidate->getDepth()) ||
+              templateParameterDepth(candidate) ||
           source_type->get_template_parameter_position() !=
               static_cast<int>(candidate->getIndex()) ||
           source_type->get_packed() != candidate->isParameterPack() ||
@@ -22853,7 +22853,7 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
     SgTemplateType *template_type =
         SageBuilder::buildTemplateType(SgName(name_str));
     template_type->set_template_parameter_depth(
-        static_cast<int>(type_param->getDepth()));
+        templateParameterDepth(type_param));
     template_type->set_template_parameter_position(
         static_cast<int>(type_param->getIndex()));
     if (semantic_parameter != nullptr) {
@@ -23177,7 +23177,7 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
     SgTemplateType *param_type =
         SageBuilder::buildTemplateType(SgName(name_str));
     param_type->set_template_parameter_depth(
-        static_cast<int>(template_template_param->getDepth()));
+        templateParameterDepth(template_template_param));
     param_type->set_template_parameter_position(
         static_cast<int>(template_template_param->getIndex()));
     publishCanonicalTemplateParameterSourceIdentity(
@@ -32729,14 +32729,26 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
       // semantic auxiliary shell.
       clang::ClassTemplateDecl *canonical_clang_template =
           class_template_decl->getCanonicalDecl();
-      const clang::DeclContext *canonical_lexical_context =
-          canonical_clang_template != nullptr
-              ? canonical_clang_template->getLexicalDeclContext()
-              : nullptr;
+      ASSERT_not_null(canonical_clang_template);
+      // Clang doesn't link the friend of a dependent class with the member
+      // template that it names.
+      if (canonical_clang_template->getFriendObjectKind() !=
+              clang::Decl::FOK_None &&
+          friend_template_semantic_context != nullptr &&
+          friend_template_semantic_context->isRecord()) {
+        for (clang::NamedDecl *member :
+             friend_template_semantic_context->lookup(
+                 canonical_clang_template->getDeclName())) {
+          auto *named_template =
+              llvm::dyn_cast<clang::ClassTemplateDecl>(member);
+          if (named_template != nullptr &&
+              named_template->getFriendObjectKind() == clang::Decl::FOK_None)
+            canonical_clang_template = named_template->getCanonicalDecl();
+        }
+      }
       const bool canonical_has_source_surface =
-          canonical_lexical_context != nullptr &&
-          (canonical_lexical_context->isNamespace() ||
-           canonical_lexical_context->isTranslationUnit());
+          canonical_clang_template->getFriendObjectKind() ==
+          clang::Decl::FOK_None;
       SgTemplateClassDeclaration *canonical_friend_source =
           canonical_has_source_surface
               ? isSgTemplateClassDeclaration(lookupSgDeclarationForClangDecl(
@@ -37892,16 +37904,6 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
         canonical_parameter_surface_is_semantic
             ? TemplateParameterOwnership::semantic_attached
             : TemplateParameterOwnership::attached);
-    if (translating_distinct_lexical_friend_template_decl) {
-      // The parameters of a friend are nested in the templates around it. Those
-      // of the template it names are nested in the templates of its own scope.
-      const unsigned depth =
-          llvm::cast<clang::Decl>(class_template_decl->getDeclContext())
-              ->getTemplateDepth();
-      for (SgTemplateParameter *parameter : *params)
-        if (auto *type = isSgTemplateType(parameter->get_type()))
-          type->set_template_parameter_depth(depth);
-    }
     finalize_attached_template_parameters(prepublished_nondefining_decl);
   }
 
@@ -61450,8 +61452,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 ROSE_ABORT();
               }
               validate_template_type_identity(
-                  type_parameter->getDepth(), type_parameter->getIndex(),
-                  type_parameter->isParameterPack(), "type");
+                  templateParameterDepth(type_parameter),
+                  type_parameter->getIndex(), type_parameter->isParameterPack(),
+                  "type");
             } else if (clang::NonTypeTemplateParmDecl *non_type_parameter =
                            llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(
                                clang_parameter)) {
@@ -61489,7 +61492,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 ROSE_ABORT();
               }
               validate_template_type_identity(
-                  template_parameter->getDepth(),
+                  templateParameterDepth(template_parameter),
                   template_parameter->getIndex(),
                   template_parameter->isParameterPack(), "template");
             } else {

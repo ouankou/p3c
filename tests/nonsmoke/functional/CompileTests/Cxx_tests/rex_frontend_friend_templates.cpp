@@ -140,10 +140,61 @@ template <typename T> int holder<T>::value() const { return *p; }
 inline bool test() { return shared::start() == 3; }
 } // namespace pointers
 
+// Friends that are member templates of the enclosing class.  A function needs
+// the class with the friend declaration before the source reaches the member.
+namespace views {
+template <typename V> class elements {
+public:
+  auto first() { return iterator<true>(3); }
+  auto last() { return sentinel<true>(); }
+
+private:
+  template <bool C> struct sentinel;
+  template <bool C> class iterator {
+    V value;
+    template <bool> friend struct sentinel;
+
+  public:
+    explicit iterator(V v) : value(v) {}
+  };
+  template <bool C> struct sentinel {
+    V distance(const iterator<C> &i) const { return 5 - i.value; }
+    template <bool> friend struct sentinel;
+  };
+};
+class numbers {
+public:
+  auto first() { return iterator<true>(3); }
+
+private:
+  template <bool C> struct sentinel;
+  template <bool C> class iterator {
+    int value;
+    template <bool> friend struct sentinel;
+
+  public:
+    explicit iterator(int v) : value(v) {}
+  };
+  template <bool C> struct sentinel {
+    int distance(const iterator<C> &i) const { return 7 - i.value; }
+  };
+
+public:
+  int run() { return sentinel<true>().distance(first()); }
+};
+
+inline bool test() {
+  elements<int> e;
+  return e.last().distance(e.first()) == 2 && numbers().run() == 4;
+}
+} // namespace views
+
 int main() {
   if (!streams::test())
     return 1;
   if (!containers::test())
     return 2;
-  return pointers::test() ? 0 : 3;
+  if (!pointers::test())
+    return 3;
+  return views::test() ? 0 : 4;
 }
