@@ -3736,6 +3736,9 @@ protected:
   // ambient class/global scope.
   std::unordered_map<const clang::FunctionDecl *, SgBasicBlock *>
       p_pending_function_body_scopes;
+  // The same for the blocks inside of such a body.
+  std::unordered_map<const clang::CompoundStmt *, SgBasicBlock *>
+      p_pending_inner_blocks;
   // A lambda body can be instantiated after the captured declaration's
   // original function cache has been retired.  The LambdaExpr producer
   // already resolves every capture to one exact Sage declaration; preserve
@@ -4552,10 +4555,20 @@ protected:
   SgDeclarationStatement *
   activeTypedOwnerTagDefinition(const clang::TagDecl *tag_decl) const;
   SgBasicBlock *pendingFunctionBody(clang::FunctionDecl *function);
+  SgBasicBlock *pendingBlock(clang::FunctionDecl *function,
+                             const clang::CompoundStmt *compound_stmt);
+  SgBasicBlock *takePendingInnerBlock(const clang::CompoundStmt *compound_stmt);
+  void applyPendingBlockSource(clang::FunctionDecl *function,
+                               const clang::Stmt *source, SgBasicBlock *block);
+  const clang::CompoundStmt *
+  nearestCompoundStmt(const clang::DynTypedNode &node) const;
   SgBasicBlock *localTagBodyScope(clang::TagDecl *tag_decl,
                                   clang::FunctionDecl *function);
   void publishPendingLocalTag(clang::TagDecl *tag_decl,
                               SgDeclarationStatement *declaration);
+  // Whether the scope is a block of the function that waits for its body.
+  bool isPendingBlock(const clang::FunctionDecl *function,
+                      const SgScopeStatement *scope) const;
   // Whether the tag is detached in the pending body of its function.
   bool awaitsPendingBodyDeclStmt(clang::Decl *decl,
                                  SgDeclarationStatement *tag) const;

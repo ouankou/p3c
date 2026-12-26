@@ -3944,6 +3944,8 @@ bool ClangToSageTranslator::VisitCompoundStmt(
       ROSE_ABORT();
     }
   }
+  if (block == nullptr)
+    block = takePendingInnerBlock(compound_stmt);
   if (block == nullptr) {
     // The Clang producer assigns either lexical or compiler-generated semantic
     // provenance below.  A transformation-classified builder would publish a
@@ -4890,7 +4892,9 @@ bool ClangToSageTranslator::VisitCXXTryStmt(clang::CXXTryStmt *cxx_try_stmt,
   SgNode *try_owner =
       statementConstructionOwner(cxx_try_stmt, "C++ try statement");
   clang::CompoundStmt *try_block = cxx_try_stmt->getTryBlock();
-  SgBasicBlock *try_body = SageBuilder::buildBasicBlock_nfi();
+  SgBasicBlock *try_body = takePendingInnerBlock(try_block);
+  if (try_body == nullptr)
+    try_body = SageBuilder::buildBasicBlock_nfi();
   SgTryStmt *try_stmt = SageBuilder::buildTryStmt(try_body);
   const TypedStatementChildConstruction *typed_child =
       activeTypedStatementChildConstructionFor(cxx_try_stmt);
