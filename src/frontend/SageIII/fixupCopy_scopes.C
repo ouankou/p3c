@@ -4443,11 +4443,20 @@ void fixupOmpExecSemanticEdges(const SgOmpExecStatement *original,
                                bool applyRemap) {
   ASSERT_not_null(original);
   ASSERT_not_null(copy);
-  SgStatement *expectedParent = exactCopiedOrExternalStatementEdge(
-      original->get_omp_parent(), copy->get_omp_parent(), help, "openmp-parent",
-      0, applyRemap);
-  if (applyRemap) {
-    copy->set_omp_parent(expectedParent);
+  // A directive lists its children, and a copy is not among those of a parent
+  // that was not copied with it.
+  SgStatement *originalParent = original->get_omp_parent();
+  if (originalParent != NULL &&
+      help.get_copiedNodeMap().count(originalParent) == 0) {
+    if (applyRemap)
+      copy->set_omp_parent(NULL);
+    ROSE_ASSERT(copy->get_omp_parent() == NULL);
+  } else {
+    SgStatement *expectedParent = exactCopiedOrExternalStatementEdge(
+        originalParent, copy->get_omp_parent(), help, "openmp-parent", 0,
+        applyRemap);
+    if (applyRemap)
+      copy->set_omp_parent(expectedParent);
   }
 
   const SgStatementPtrList &originalChildren = original->get_omp_children();

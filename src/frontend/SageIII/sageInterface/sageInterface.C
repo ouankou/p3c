@@ -14765,15 +14765,7 @@ void SageInterface::normalizeForLoopInitDeclaration(SgForStatement *loop) {
     ROSE_ABORT();
   }
 
-  // replace variable ref to the new symbol
-  Rose_STL_Container<SgNode *> varRefs =
-      NodeQuery::querySubTree(loop, V_SgVarRefExp);
-  for (Rose_STL_Container<SgNode *>::iterator i = varRefs.begin();
-       i != varRefs.end(); i++) {
-    SgVarRefExp *vRef = isSgVarRefExp((*i));
-    if (vRef->get_symbol() == osymbol)
-      vRef->set_symbol(nsymbol);
-  }
+  replaceVariableReferences(osymbol, nsymbol, loop);
   // replace for (int i=0;) with for (i=0;)
   SgExpression *lower_bound_copy = deepCopy(lbast);
   SgExprStatement *ninit =
@@ -14924,15 +14916,7 @@ bool SageInterface::unnormalizeForLoopInitDeclaration(SgForStatement *loop) {
   SgAssignOp *assign_op = isSgAssignOp(exp_stmt->get_expression());
   ROSE_ASSERT(assign_op != NULL);
 
-  // replace variable references
-  Rose_STL_Container<SgNode *> varRefs =
-      NodeQuery::querySubTree(loop, V_SgVarRefExp);
-  for (Rose_STL_Container<SgNode *>::iterator i = varRefs.begin();
-       i != varRefs.end(); i++) {
-    SgVarRefExp *vRef = isSgVarRefExp((*i));
-    if (vRef->get_symbol() == normalized_symbol)
-      vRef->set_symbol(original_symbol);
-  }
+  replaceVariableReferences(normalized_symbol, original_symbol, loop);
 
   // Retire the normalized declaration and assignment, including their exact
   // published symbol, before restoring the original loop-owned declaration.
@@ -33967,8 +33951,9 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   new_var_list->append_expression(
       isSgVarRefExp(copyExpression(clps_index_ref)));
 
-  SgBasicBlock *body = isSgBasicBlock(deepCopy(loops.back()->get_loop_body()));
+  SgBasicBlock *body = isSgBasicBlock(loops.back()->get_loop_body());
   ROSE_ASSERT(body != NULL);
+  replaceStatement(body, buildBasicBlock());
   SgExpression *remain_exp_temp = buildVarRefExp(collapsed_index_symbol);
   std::vector<SgStatement *> new_stmt_list;
 
@@ -34067,12 +34052,11 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
             static_cast<void *>(replaced_loop->get_parent()));
     ROSE_ABORT();
   }
-  // Every expression used by the replacement was copied before the mutation;
-  // the old perfect nest has no remaining semantic owner. Retire it now so its
-  // local declarations and scopes cannot survive as apparently live memory-
-  // pool nodes with detached ancestry.
+  // The body has moved to the new loop, and the expressions that the new loop
+  // needs were copied. Retire the rest of the old nest now, so that its local
+  // declarations and scopes don't stay in the memory pools.
   deleteAST(replaced_loop, DeleteAstMode::kRequireIsolated);
-  // The replacement transaction publishes the copied body against the exact
+  // The replacement transaction publishes the moved body against the exact
   // attached output owner. Only then may the generated iterator statements
   // use that body as their mutation boundary.
   prependStatementList(new_stmt_list, body);
@@ -34103,6 +34087,25 @@ bool SageInterface::isStructurallyEquivalentAST(SgNode *tree1, SgNode *tree2) {
 //! Replace all variable references to an old symbol in a scope to being
 //! references to a new symbol.
 // Essentially replace variable a with b.
+void SageInterface::replaceTaskVariables(
+    SgNode *root,
+    const std::function<SgVariableSymbol *(SgVariableSymbol *)> &replacement) {
+  for (SgOmpTaskStatement *task :
+       querySubTree<SgOmpTaskStatement>(root, V_SgOmpTaskStatement)) {
+    if (!task->has_semantic_data_environment())
+      continue;
+    for (auto *variables : {&task->get_semantic_firstprivate_variables(),
+                            &task->get_semantic_private_variables()}) {
+      for (SgInitializedName *&variable : *variables) {
+        if (SgVariableSymbol *symbol = replacement(
+                isSgVariableSymbol(variable->get_symbol_from_symbol_table())))
+          variable = symbol->get_declaration();
+      }
+    }
+    task->validate_semantic_data_environment();
+  }
+}
+
 void SageInterface::replaceVariableReferences(SgVariableSymbol *old_sym,
                                               SgVariableSymbol *new_sym,
                                               SgScopeStatement *scope) {
@@ -34119,6 +34122,9 @@ void SageInterface::replaceVariableReferences(SgVariableSymbol *old_sym,
     if (vRef->get_symbol() == old_sym)
       vRef->set_symbol(new_sym);
   }
+  replaceTaskVariables(scope, [&](SgVariableSymbol *symbol) {
+    return symbol == old_sym ? new_sym : nullptr;
+  });
 }
 
 // DQ (11/12/2018): Adding test to avoid issues that we can't test for in the
