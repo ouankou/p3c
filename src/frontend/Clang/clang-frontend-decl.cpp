@@ -4881,7 +4881,14 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
   // the exact Attr source ranges to advance the semantic endpoint; do not
   // guess past arbitrary identifiers while looking for a semicolon.
   if (decl != nullptr && !scans_macro_spelling_terminator) {
-    const ClangDeclAttrSnapshot attributes = clangDeclAttrs(decl);
+    // The range of an instantiated function is that of its template.  An
+    // explicit instantiation can have attributes of its own.
+    const auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
+    const clang::FunctionDecl *pattern =
+        function != nullptr ? function->getTemplateInstantiationPattern()
+                            : nullptr;
+    const ClangDeclAttrSnapshot attributes =
+        clangDeclAttrs(pattern != nullptr ? pattern : decl);
     for (const clang::Attr *raw_attribute : attributes) {
       const clang::Attr *attribute = raw_attribute;
       if (attribute == nullptr) {
