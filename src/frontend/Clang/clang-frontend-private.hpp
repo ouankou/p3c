@@ -215,6 +215,16 @@ public:
   ClangTemplateParameterMap &back() { return contexts_.back(); }
   const ClangTemplateParameterMap &back() const { return contexts_.back(); }
 
+  // The parameter in the innermost context that has one with these coordinates
+  const clang::NamedDecl *find(unsigned depth, unsigned index) const {
+    for (const auto &context : llvm::reverse(contexts_)) {
+      const auto found = context.find({depth, index});
+      if (found != context.end())
+        return found->second;
+    }
+    return nullptr;
+  }
+
   reverse_iterator rbegin() { return contexts_.rbegin(); }
   reverse_iterator rend() { return contexts_.rend(); }
   const_reverse_iterator rbegin() const { return contexts_.rbegin(); }
@@ -4296,23 +4306,11 @@ protected:
                ? nullptr
                : p_member_call_specialization_context_stack.back();
   }
-  const ClangTemplateParameterMap *currentExactTemplateParameters() const {
-    return p_exact_template_parameter_stack.empty()
-               ? nullptr
-               : &p_exact_template_parameter_stack.back();
-  }
   const clang::TemplateTypeParmDecl *
   resolveExactTemplateTypeParameterDeclaration(unsigned depth,
                                                unsigned index) const {
-    for (auto parameters = p_exact_template_parameter_stack.rbegin();
-         parameters != p_exact_template_parameter_stack.rend(); ++parameters) {
-      auto parameter = parameters->find({depth, index});
-      if (parameter == parameters->end()) {
-        continue;
-      }
-      return llvm::cast<clang::TemplateTypeParmDecl>(parameter->second);
-    }
-    return nullptr;
+    return llvm::cast_or_null<clang::TemplateTypeParmDecl>(
+        p_exact_template_parameter_stack.find(depth, index));
   }
 
   // Deferred body-completion queue for semantic functions discovered while

@@ -11146,7 +11146,23 @@ bool ClangToSageTranslator::VisitCXXDefaultArgExpr(
       lookupFunctionParameterFromOwner(cxx_default_arg_expr->getParam());
   SemanticExpressionConstruction semantic_argument(
       p_semantic_expression_subtree_depth, "default-argument-use");
+  // The argument belongs to the declaration that writes it, not to the scope of
+  // the call.
+  const clang::ParmVarDecl *writer = cxx_default_arg_expr->getParam();
+  const unsigned index = writer->getFunctionScopeIndex();
+  for (const clang::FunctionDecl *declaration :
+       llvm::cast<clang::FunctionDecl>(writer->getDeclContext())->redecls()) {
+    const clang::ParmVarDecl *candidate = declaration->getParamDecl(index);
+    if (candidate->hasDefaultArg() && !candidate->hasInheritedDefaultArg())
+      writer = candidate;
+  }
+  auto *function = SageInterface::getEnclosingFunctionDeclaration(
+      lookupFunctionParameterFromOwner(writer), true);
+  ROSE_ASSERT(function != nullptr);
+  SgScopeStatement *scope = function->get_function_declarator_scope();
+  SageBuilder::pushScopeStack(scope != nullptr ? scope : function->get_scope());
   auto *expression = isSgExpression(Traverse(cxx_default_arg_expr->getExpr()));
+  SageBuilder::popScopeStack();
   if (expression == nullptr)
     failExactExpressionTranslation("default-argument-null-expression",
                                    cxx_default_arg_expr);
@@ -11184,7 +11200,9 @@ bool ClangToSageTranslator::VisitCXXDefaultInitExpr(
 
   SemanticExpressionConstruction semantic_use(
       p_semantic_expression_subtree_depth, "default-member-use");
+  SageBuilder::pushScopeStack(field->get_variables().front()->get_scope());
   SgNode *tmp_expr = Traverse(cxx_default_init_expr->getExpr());
+  SageBuilder::popScopeStack();
   SgExpression *expr = isSgExpression(tmp_expr);
   if (expr == nullptr) {
     failExactExpressionTranslation("default-initializer-translation",

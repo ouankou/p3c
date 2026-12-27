@@ -21,6 +21,7 @@ set(CXX_TESTCODES_GNUXX17
   # These use C++17 library/features (variant/filesystem/*_v traits/CTAD),
   # or include ROSE headers that now require at least C++17.
   rex_unparser_structured_binding_parent.cpp
+  rex_frontend_lambda_default_arguments.cpp
   rex_test2026_template_features.cpp
   rex_test2026_stl_map.cpp
   rex_test2026_stl_meta.cpp

@@ -105,6 +105,7 @@ set(CXX_TESTCODES
   rex_frontend_dependent_type_qualification.cpp
   rex_frontend_dependent_alias_projection.cpp
   rex_frontend_late_specializations.cpp
+  rex_frontend_lambda_default_arguments.cpp
   rex_frontend_lambda_namespaces.cpp
   rex_frontend_operator_semantic_path.cpp
   rex_frontend_operator_surface_contract.cpp
@@ -9466,6 +9467,7 @@ foreach(_source
   rex_frontend_inline_namespace_members
   rex_frontend_instantiation_attributes
   rex_frontend_late_member_types
+  rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
   rex_frontend_late_specializations
   rex_frontend_noexcept_calls

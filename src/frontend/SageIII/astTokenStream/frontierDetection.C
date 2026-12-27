@@ -322,6 +322,12 @@ static void requireExactSemanticDeclarationScopeSubtree(SgNode *root,
       continue;
     }
 
+    // Semantic declarations have the same contract in every scope.
+    if (auto *container = isSgAuxiliaryDeclarationList(current)) {
+      requireExactAuxiliaryFrontierOwner(current, container);
+      continue;
+    }
+
     if (SgLocatedNode *located = isSgLocatedNode(current)) {
       Sg_File_Info *positions[] = {located->get_file_info(),
                                    located->get_startOfConstruct(),
