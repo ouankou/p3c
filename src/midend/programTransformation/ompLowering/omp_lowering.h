@@ -8,6 +8,10 @@
 
 #include <functional>
 
+namespace SageInterface {
+struct CanonicalLoopHeader;
+}
+
 extern std::vector<SgFunctionDeclaration *> *target_outlined_function_list;
 extern std::vector<SgDeclarationStatement *> *target_outlined_struct_list;
 namespace OmpSupport {
@@ -106,6 +110,36 @@ void retireConsumedOmpDirective(SgStatement *directive);
 //! Put a block in the place of a directive.  The directive stays in the block
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);
+
+//! Replace a directive with its region, in which the variables of the clauses
+//! are copies. A variable can tell whether the region has the last iteration of
+//! a loop.
+SgBasicBlock *replaceByRegion(SgOmpClauseBodyStatement *directive,
+                              SgVariableDeclaration *is_last = nullptr);
+
+//! Create a directive for the region of another one, at its source position.
+void initializeDirective(SgOmpClauseBodyStatement *directive, SgStatement *body,
+                         const SgOmpClauseBodyStatement *source);
+
+//! Create tasks for the iterations of a taskloop construct.
+void createLoopTasks(SgOmpTaskloopStatement *taskloop);
+
+//! The type of a comparison
+SgType *exactLogicalResultType();
+
+//! The bounds of a loop as the LLVM OpenMP runtime takes them: signed, with an
+//! inclusive upper bound
+struct KmpcLoopBounds {
+  SgExpression *lower = nullptr;
+  SgExpression *upper = nullptr;
+};
+KmpcLoopBounds
+buildKmpcLoopBounds(const SageInterface::CanonicalLoopHeader &header);
+
+//! The value that a loop adds to its index. An unsigned stride would make the
+//! arithmetic with it unsigned, so convert it to the signed type.
+SgExpression *buildSignedStride(SgExpression *stride, bool increasing,
+                                SgType *signed_type);
 
 //! Address the elements of arrays with variable bounds in a target region
 //! through one dimension.

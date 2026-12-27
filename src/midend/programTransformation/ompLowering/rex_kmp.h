@@ -116,6 +116,21 @@ void rex_omp_task_owned(void (*fn)(void *), void *capture,
    for the tasks that the list depends on. */
 void rex_omp_add_dependence(void **dependences, const void *address, int kind);
 void rex_omp_wait_for_dependences(void *dependences);
+/* The number of tasks for a taskloop construct whose index goes from lower to
+   upper. The bounds and the stride of an unsigned index have the same bits as
+   its values, so the sign of the stride does not tell the direction. The sizes
+   of the clauses are 0 if there is no such clause. */
+long long rex_omp_taskloop_tasks(long long lower, long long upper,
+                                 long long stride, int is_increasing,
+                                 int is_unsigned, long long grainsize,
+                                 long long num_tasks, int is_strict);
+/* Changes the bounds to those of one of the tasks, and returns whether it has
+   the last iteration. All tasks but the last have strict_size iterations if
+   that is not 0. */
+int rex_omp_taskloop_part(long long task, long long tasks,
+                          long long strict_size, long long *lower,
+                          long long *upper, long long stride, int is_increasing,
+                          int is_unsigned);
 void __kmpc_fork_call(ident_t *, int, kmpc_micro_t, ...);
 void __kmpc_atomic_start(void);
 void __kmpc_atomic_end(void);

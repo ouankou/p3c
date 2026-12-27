@@ -277,6 +277,7 @@ set(_omp_unsupported_clause_cases
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"
   "reduction_through_pointers|line 2: a reduction through several pointers"
+  "taskloop_first_and_last|line 3: a firstprivate and lastprivate variable of a taskloop"
   "task_detach|line 5: a detach clause"
   "teams|line 3: a teams construct outside of a target region"
   "template_pack_type|line 7: a template parameter that depends on a parameter pack|cpp"

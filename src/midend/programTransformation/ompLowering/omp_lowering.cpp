@@ -55,6 +55,12 @@ static std::string trimCopy(const std::string &input) {
   return input.substr(first, last - first + 1);
 }
 
+SgType *OmpSupport::exactLogicalResultType() {
+  if (SageInterface::is_C_language())
+    return SageBuilder::buildIntType();
+  return SageBuilder::buildBoolType();
+}
+
 namespace {
 std::map<const SgOmpClauseBodyStatement *, std::set<const SgInitializedName *>>
     implicit_target_map_variables;
@@ -191,12 +197,6 @@ getOrBuildRuntimeStructDeclaration(SgGlobal *globalScope,
     ROSE_ABORT();
   }
   return defining;
-}
-
-SgType *exactLogicalResultType() {
-  if (SageInterface::is_C_language())
-    return SageBuilder::buildIntType();
-  return SageBuilder::buildBoolType();
 }
 
 void rebindTransformedVariableReference(SgVarRefExp *reference,
@@ -3888,14 +3888,7 @@ int replaceVariablesWithPointerDereference(SgNode *root,
   return result;
 }
 
-// The bounds of a loop as the LLVM OpenMP runtime takes them: signed, with an
-// inclusive upper bound.
-struct KmpcLoopBounds {
-  SgExpression *lower = nullptr;
-  SgExpression *upper = nullptr;
-};
-
-static KmpcLoopBounds
+KmpcLoopBounds
 buildKmpcLoopBounds(const SageInterface::CanonicalLoopHeader &header) {
   KmpcLoopBounds bounds;
   bounds.lower = SageInterface::buildCanonicalLoopLowerBound(header);
@@ -3926,10 +3919,8 @@ buildKmpcLoopBounds(const SageInterface::CanonicalLoopHeader &header) {
   return bounds;
 }
 
-// The value that a loop adds to its index. An unsigned stride would make the
-// arithmetic with it unsigned, so convert it to the signed type.
-static SgExpression *buildSignedStride(SgExpression *stride, bool increasing,
-                                       SgType *signed_type) {
+SgExpression *buildSignedStride(SgExpression *stride, bool increasing,
+                                SgType *signed_type) {
   stride = stride != nullptr ? copyExpression(stride) : buildIntVal(1);
   if (isSgIntVal(stride) == nullptr)
     stride = buildCastExp(stride, signed_type);
@@ -9769,6 +9760,17 @@ void transOmpMaster(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
+SgBasicBlock *replaceByRegion(SgOmpClauseBodyStatement *directive,
+                              SgVariableDeclaration *is_last) {
+  SgBasicBlock *region = ensureBasicBlockAsBodyOfOmpBodyStmt(directive);
+  transOmpVariables(directive, region, is_last);
+  directive->set_body(nullptr);
+  region->set_parent(nullptr);
+  replaceStatement(directive, region, true);
+  retireConsumedOmpDirective(directive);
+  return region;
+}
+
 // All threads run the region of a scope construct, with their own copies of the
 // variables in its clauses, and then wait for each other.
 void transOmpScope(SgNode *node) {
@@ -9776,14 +9778,10 @@ void transOmpScope(SgNode *node) {
   ROSE_ASSERT(target != nullptr);
   SgScopeStatement *scope = target->get_scope();
   SgVariableDeclaration *global_tid = insertGlobalTid(target);
-  SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
-  transOmpVariables(target, body);
-  target->set_body(nullptr);
-  body->set_parent(nullptr);
-  replaceStatement(target, body, true);
-  if (!hasClause(target, V_SgOmpNowaitClause))
-    insertStatementAfter(body, buildBarrierCall(global_tid, scope));
-  retireConsumedOmpDirective(target);
+  const bool has_barrier = !hasClause(target, V_SgOmpNowaitClause);
+  SgBasicBlock *region = replaceByRegion(target);
+  if (has_barrier)
+    insertStatementAfter(region, buildBarrierCall(global_tid, scope));
 }
 
 // The thread that ran the single region leaves the addresses of its copyprivate
@@ -10044,6 +10042,7 @@ static bool hasAssociatedLoops(const SgNode *directive) {
   switch (directive->variantT()) {
   case V_SgOmpForStatement:
   case V_SgOmpSimdStatement:
+  case V_SgOmpTaskloopStatement:
   case V_SgOmpTargetParallelForStatement:
   case V_SgOmpTargetTeamsDistributeStatement:
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
@@ -10226,7 +10225,8 @@ void patchUpPrivateVariables(SgStatement *omp_loop) {
   ROSE_ASSERT(isSgOmpForStatement(omp_loop) ||
               isSgOmpTargetParallelForStatement(omp_loop) ||
               isSgOmpTargetTeamsDistributeParallelForStatement(omp_loop) ||
-              isSgOmpTargetTeamsDistributeStatement(omp_loop));
+              isSgOmpTargetTeamsDistributeStatement(omp_loop) ||
+              isSgOmpTaskloopStatement(omp_loop));
   // The indices are private in the parallel region around the loop, so that
   // outlining does not make them shared parameters. An orphaned loop is in
   // none.
@@ -10418,15 +10418,6 @@ void transOmpCollapse(SgStatement *node) {
   }
   if (new_var_list != nullptr)
     SageInterface::discardAST(new_var_list);
-}
-
-//! Taskloop lowering is not implemented; reject the directive explicitly.
-void transOmpTaskloop(SgNode *node) {
-  fprintf(stderr,
-          "REX_OMP_LOWERING_INVARIANT[taskloop-owner]: node=%p taskloop "
-          "lowering is not implemented\n",
-          static_cast<void *>(node));
-  ROSE_ABORT();
 }
 
 // The file for the outlined functions keeps the definition of a function this
@@ -10870,7 +10861,6 @@ void lower_omp(SgSourceFile *file) {
                isSgOmpThreadprivateStatement(node) != nullptr;
       });
 
-  nameClauseMembers(file);
   nameArrayBounds(file);
   nameVariableTypes(file, has_target_offload);
   hoistLocalDeclarations(file);
