@@ -7402,17 +7402,23 @@ void transOmpLoopInTargetRegion(SgNode *node) {
     insertStatementAfter(body, buildKernelBarrier(body->get_scope()));
 }
 
-// A kernel has no vectors. Its threads run the iterations in order, so that a
-// lastprivate variable has its result after the loop without a copy.
+// A kernel has no vectors. Its threads run the iterations in order, so that the
+// copies of the lastprivate variables have the results if there was one.
 static void transOmpSimdInTargetRegion(SgOmpClauseBodyStatement *target) {
-  for (SgOmpClause *clause : getClause(target, V_SgOmpLastprivateClause)) {
-    getOmpClauseList(target)->remove_clause(clause);
-    SageInterface::deleteAST(clause);
-  }
   SgBasicBlock *body =
       isSgBasicBlock(ensureBasicBlockAsBodyOfOmpBodyStmt(target));
   ROSE_ASSERT(body != nullptr);
-  transOmpVariables(target, body);
+  SgVariableDeclaration *has_results = nullptr;
+  if (hasClause(target, V_SgOmpLastprivateClause)) {
+    has_results = buildVariableDeclaration(
+        generateUniqueVariableName(body, "has_results"), buildIntType(),
+        buildAssignInitializer(buildIntVal(0), buildIntType()), body);
+    prependStatement(has_results, body);
+    prependStatement(
+        buildAssignStatement(buildVarRefExp(has_results), buildIntVal(1)),
+        ensureBasicBlockAsBodyOfFor(getAffectedForLoops(target).back()));
+  }
+  transOmpVariables(target, body, has_results);
   replaceOmpDirectiveWithBody(target, "kernel-simd");
 }
 
