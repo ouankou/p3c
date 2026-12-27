@@ -127,6 +127,7 @@ set(CXX20_TESTCODES
   rex_cxx20_char8_type_identity.cpp
   rex_frontend_dependent_builtin_bit_cast.cpp
   rex_frontend_dependent_designators.cpp
+  rex_frontend_lambda_return_types.cpp
   rex_frontend_lambda_specifiers.cpp
   rex_frontend_constrained_return_types.cpp
   rex_frontend_constrained_templates.cpp
@@ -718,6 +719,7 @@ foreach(_source
   rex_frontend_constraint_expressions
   rex_frontend_defaulted_friend_comparisons
   rex_frontend_dependent_designators
+  rex_frontend_lambda_return_types
   rex_frontend_lambda_specifiers
   rex_frontend_using_concepts
   )
