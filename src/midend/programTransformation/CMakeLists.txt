@@ -47,6 +47,7 @@ add_library(midend_pt OBJECT
   ompLowering/intel_simd.cpp
   ompLowering/arm_simd.cpp
   ompLowering/omp_task.cpp
+  ompLowering/omp_atomic.cpp
   astInlining/isPotentiallyModified.C
   astInlining/replaceExpressionWithStatement.C
   astInlining/inliner.C

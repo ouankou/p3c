@@ -62,6 +62,16 @@ void retireConsumedOmpDirective(SgStatement *directive);
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);
 
+//! An atomic compare construct asks whether its object and another value have
+//! the same representation: 0.0 and -0.0 differ, and a NaN is equal to itself.
+void compareRepresentations(SgStatement *body);
+
+//! Lower an atomic construct of a target region.
+void lowerKernelAtomic(SgOmpAtomicStatement *directive);
+
+//! Return whether lowerKernelAtomic can lower a construct.
+bool isSupportedKernelAtomic(SgOmpAtomicStatement *directive);
+
 //! The constructs that a directive consists of, the outer ones first
 enum LeafConstruct : unsigned {
   kTarget = 1,

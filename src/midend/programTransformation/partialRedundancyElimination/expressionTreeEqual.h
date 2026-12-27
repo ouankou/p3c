@@ -9,4 +9,8 @@ bool expressionTreeEqual(SgExpression *, SgExpression *);
 bool expressionTreeEqualStar(const SgExpressionPtrList &,
                              const SgExpressionPtrList &);
 
+//! Do two expressions name the same storage or value if nothing that they read
+//! changes in between?
+bool isSameStorage(SgExpression *, SgExpression *);
+
 #endif // EXPRESSIONTREEEQUAL_H

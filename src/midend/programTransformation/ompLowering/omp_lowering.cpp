@@ -7673,15 +7673,6 @@ static void transOmpTargetRegion(SgNode *node) {
                      is_loop, has_threads);
 }
 
-// Whether a node belongs to the function of a target region
-static bool isInOmpTargetOffloadingFunc(SgNode *node) {
-  return target_outlined_function_list != nullptr &&
-         std::find(target_outlined_function_list->begin(),
-                   target_outlined_function_list->end(),
-                   getEnclosingFunctionDeclaration(node)) !=
-             target_outlined_function_list->end();
-}
-
 // The threads of a parallel region in a kernel wait for each other.
 static SgStatement *buildKernelBarrier(SgScopeStatement *scope) {
   return buildFunctionCallStmt("__syncthreads", buildVoidType(),
@@ -7950,9 +7941,22 @@ static SgStatement *buildAtomicCall(const char *name, SgScopeStatement *scope) {
                                buildVoidType(), NULL, scope);
 }
 
+// Whether a node belongs to the function of a target region
+static bool isInOmpTargetOffloadingFunc(SgNode *node) {
+  return target_outlined_function_list != nullptr &&
+         std::find(target_outlined_function_list->begin(),
+                   target_outlined_function_list->end(),
+                   getEnclosingFunctionDeclaration(node)) !=
+             target_outlined_function_list->end();
+}
+
 void transOmpAtomic(SgNode *node) {
   SgOmpAtomicStatement *target = isSgOmpAtomicStatement(node);
   ROSE_ASSERT(target != NULL);
+  if (isInOmpTargetOffloadingFunc(target))
+    return lowerKernelAtomic(target);
+  if (hasClause(target, V_SgOmpCompareClause))
+    compareRepresentations(target->get_body());
   SgScopeStatement *scope = target->get_scope();
   SgStatement *body = target->get_body();
   SgStatement *enter = buildAtomicCall("__kmpc_atomic_start", scope);
@@ -10319,6 +10323,10 @@ static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
   case V_SgOmpTileStatement:
   case V_SgOmpUnrollStatement:
     return nullptr;
+  case V_SgOmpAtomicStatement:
+    return isSupportedKernelAtomic(isSgOmpAtomicStatement(directive))
+               ? nullptr
+               : "this atomic operation in a target region";
   case V_SgOmpBarrierStatement:
     if (is_in_parallel_region)
       return nullptr;
