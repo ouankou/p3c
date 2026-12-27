@@ -51,6 +51,13 @@ public:
 
 bool templateClassMatchesPattern(const SgTemplateClassDeclaration *declaration,
                                  const SgTemplateClassDeclaration *pattern) {
+  // An instantiation names its template, also if a partial specialization of it
+  // is the pattern.
+  if (pattern != nullptr &&
+      pattern->get_specializedTemplateDeclaration() != nullptr)
+    pattern = isSgTemplateClassDeclaration(
+        pattern->get_specializedTemplateDeclaration()
+            ->get_firstNondefiningDeclaration());
   std::set<const SgTemplateClassDeclaration *> seen;
   for (; declaration != nullptr;
        declaration = declaration->get_instantiatedFromMemberTemplate()) {
@@ -280,6 +287,18 @@ void require_predefined_identifier_binding(SgVariableSymbol *symbol,
             static_cast<void *>(initializedName), static_cast<void *>(symbol));
     ROSE_ABORT();
   }
+}
+
+// The innermost instantiation of a class template around the scope, or null
+SgTemplateInstantiationDecl *
+enclosingClassInstantiation(SgScopeStatement *scope) {
+  while (SgClassDefinition *definition = isSgClassDefinition(scope)) {
+    if (auto *instantiation =
+            isSgTemplateInstantiationDecl(definition->get_declaration()))
+      return instantiation;
+    scope = definition->get_declaration()->get_scope();
+  }
+  return nullptr;
 }
 
 SgScopeStatement *require_template_instantiation_directive_owner_scope(
@@ -3343,6 +3362,12 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
       variableInstantiation = instantiation;
       templatePattern = instantiation->get_specializedTemplateDeclaration();
     }
+    // A member class, its member functions and a static data member have no
+    // template of their own.
+    const bool instantiatedMember =
+        declaration->variantT() == V_SgClassDeclaration ||
+        declaration->variantT() == V_SgMemberFunctionDeclaration ||
+        declaration->variantT() == V_SgVariableDeclaration;
     SgScopeStatement *lexicalScope =
         isSgScopeStatement(directive->get_parent());
     SgScopeStatement *structuralDeclarationScope = declaration->get_scope();
@@ -3360,6 +3385,10 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
           initializedName->get_parent() == variableInstantiation &&
           structuralDeclarationScope == lexicalScope &&
           semanticScope != nullptr;
+    } else if (SgVariableDeclaration *staticMember =
+                   isSgVariableDeclaration(declaration)) {
+      ROSE_ASSERT(staticMember->get_variables().size() == 1);
+      semanticScope = staticMember->get_variables().front()->get_scope();
     }
     SgScopeStatement *patternScope =
         templatePattern != nullptr ? templatePattern->get_scope() : nullptr;
@@ -3411,10 +3440,12 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
     if (directive->get_declaration() != declaration ||
         lexicalScope == nullptr || directive->get_scope() != lexicalScope ||
         !exactVariableInstantiationOwner || semanticScope == nullptr ||
-        patternScope == nullptr ||
-        (!scopes_are_equivalent_for_name_qualification(semanticScope,
-                                                       patternScope) &&
-         !exactInstantiatedMemberScope)) {
+        (instantiatedMember
+             ? enclosingClassInstantiation(semanticScope) == nullptr
+             : patternScope == nullptr ||
+                   (!scopes_are_equivalent_for_name_qualification(
+                        semanticScope, patternScope) &&
+                    !exactInstantiatedMemberScope))) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[declaration-owner]: declaration=%p/%s "
               "directive=%p lexical-scope=%p structural-scope=%p semantic-"
@@ -9828,6 +9859,16 @@ void NameQualificationTraversal::
   requireSourcePublicationPrefix();
   ASSERT_not_null(declaration);
 
+  // An explicit instantiation of a member class names a member that only its
+  // class template has declared.
+  SgDeclarationStatement *const writtenDeclaration = declaration;
+  if (declaration->variantT() == V_SgClassDeclaration &&
+      isSgTemplateInstantiationDirectiveStatement(declaration->get_parent()) !=
+          nullptr) {
+    declaration = enclosingClassInstantiation(declaration->get_scope());
+    ASSERT_not_null(declaration);
+  }
+
   SgTemplateInstantiationDecl *classInstantiation =
       isSgTemplateInstantiationDecl(declaration);
   SgDeclarationStatement *publishedDeclaration =
@@ -9903,7 +9944,7 @@ void NameQualificationTraversal::
   publishedDeclaration = canonicalPublishedDeclaration;
 
   const ExactDeclarationUseSite declarationSite =
-      require_exact_declaration_use_site(declaration);
+      require_exact_declaration_use_site(writtenDeclaration);
   const ExactDeclarationUseSite publishedSite =
       require_exact_declaration_use_site(publishedDeclaration);
   SgAuxiliaryDeclarationList *publishedOwner =
@@ -9926,9 +9967,10 @@ void NameQualificationTraversal::
       publishedSource != nullptr ? publishedSource->get_physical_filename()
                                  : std::string{};
   const bool exactSourceStatementOwner =
-      declarationSite.statement == declaration ||
+      declarationSite.statement == writtenDeclaration ||
       (declarationSite.statement != nullptr &&
-       SageInterface::isAncestor(declarationSite.statement, declaration));
+       SageInterface::isAncestor(declarationSite.statement,
+                                 writtenDeclaration));
   // An earlier semantic use can force a header declaration to be translated
   // before the source-order walk reaches this emitted redeclaration or
   // definition.  That canonical function shell is deliberately detached from

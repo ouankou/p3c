@@ -3680,11 +3680,14 @@ template <typename _CharT, typename _Traits, typename _Alloc> basic_istream<_Cha
   return __in;
 }
 extern template class basic_string<char>;
+extern template basic_istream<char> &operator>>(basic_istream<char> &, string &);
 extern template basic_ostream<char> &operator<<(basic_ostream<char> &, const string &);
+extern template basic_istream<char> &getline(basic_istream<char> &, string &, char );
 extern template basic_istream<char> &getline(basic_istream<char> &, string &);
 extern template class basic_string<wchar_t>;
 extern template basic_istream<wchar_t> &operator>>(basic_istream<wchar_t> &, wstring &);
 extern template basic_ostream<wchar_t> &operator<<(basic_ostream<wchar_t> &, const wstring &);
+extern template basic_istream<wchar_t> &getline(basic_istream<wchar_t> &, wstring &, wchar_t );
 extern template basic_istream<wchar_t> &getline(basic_istream<wchar_t> &, wstring &);
 }
 namespace std {
@@ -4583,8 +4586,10 @@ template <typename _CharT, typename _Traits> inline streamsize __copy_streambufs
 }
 extern template class basic_streambuf<char>;
 extern template streamsize __copy_streambufs(basic_streambuf<char> *, basic_streambuf<char> *);
+extern template streamsize __copy_streambufs_eof(basic_streambuf<char> *, basic_streambuf<char> *, bool &);
 extern template class basic_streambuf<wchar_t>;
 extern template streamsize __copy_streambufs(basic_streambuf<wchar_t> *, basic_streambuf<wchar_t> *);
+extern template streamsize __copy_streambufs_eof(basic_streambuf<wchar_t> *, basic_streambuf<wchar_t> *, bool &);
 }
 typedef unsigned long wctype_t;
 enum { __ISwupper = 0, __ISwlower = 1, __ISwalpha = 2, __ISwdigit = 3, __ISwxdigit = 4, __ISwspace = 5, __ISwprint = 6, __ISwgraph = 7, __ISwblank = 8, __ISwcntrl = 9, __ISwpunct = 10, __ISwalnum = 11, _ISwupper = ((__ISwupper) < 8?(int)((1UL << (__ISwupper)) << 24) : ((__ISwupper) < 16?(int)((1UL << (__ISwupper)) << 8) : ((__ISwupper) < 24?(int)((1UL << (__ISwupper)) >> 8) : (int)((1UL << (__ISwupper)) >> 24)))), _ISwlower = ((__ISwlower) < 8?(int)((1UL << (__ISwlower)) << 24) : ((__ISwlower) < 16?(int)((1UL << (__ISwlower)) << 8) : ((__ISwlower) < 24?(int)((1UL << (__ISwlower)) >> 8) : (int)((1UL << (__ISwlower)) >> 24)))), _ISwalpha = ((__ISwalpha) < 8?(int)((1UL << (__ISwalpha)) << 24) : ((__ISwalpha) < 16?(int)((1UL << (__ISwalpha)) << 8) : ((__ISwalpha) < 24?(int)((1UL << (__ISwalpha)) >> 8) : (int)((1UL << (__ISwalpha)) >> 24)))), _ISwdigit = ((__ISwdigit) < 8?(int)((1UL << (__ISwdigit)) << 24) : ((__ISwdigit) < 16?(int)((1UL << (__ISwdigit)) << 8) : ((__ISwdigit) < 24?(int)((1UL << (__ISwdigit)) >> 8) : (int)((1UL << (__ISwdigit)) >> 24)))), _ISwxdigit = ((__ISwxdigit) < 8?(int)((1UL << (__ISwxdigit)) << 24) : ((__ISwxdigit) < 16?(int)((1UL << (__ISwxdigit)) << 8) : ((__ISwxdigit) < 24?(int)((1UL << (__ISwxdigit)) >> 8) : (int)((1UL << (__ISwxdigit)) >> 24)))), _ISwspace = ((__ISwspace) < 8?(int)((1UL << (__ISwspace)) << 24) : ((__ISwspace) < 16?(int)((1UL << (__ISwspace)) << 8) : ((__ISwspace) < 24?(int)((1UL << (__ISwspace)) >> 8) : (int)((1UL << (__ISwspace)) >> 24)))), _ISwprint = ((__ISwprint) < 8?(int)((1UL << (__ISwprint)) << 24) : ((__ISwprint) < 16?(int)((1UL << (__ISwprint)) << 8) : ((__ISwprint) < 24?(int)((1UL << (__ISwprint)) >> 8) : (int)((1UL << (__ISwprint)) >> 24)))), _ISwgraph = ((__ISwgraph) < 8?(int)((1UL << (__ISwgraph)) << 24) : ((__ISwgraph) < 16?(int)((1UL << (__ISwgraph)) << 8) : ((__ISwgraph) < 24?(int)((1UL << (__ISwgraph)) >> 8) : (int)((1UL << (__ISwgraph)) >> 24)))), _ISwblank = ((__ISwblank) < 8?(int)((1UL << (__ISwblank)) << 24) : ((__ISwblank) < 16?(int)((1UL << (__ISwblank)) << 8) : ((__ISwblank) < 24?(int)((1UL << (__ISwblank)) >> 8) : (int)((1UL << (__ISwblank)) >> 24)))), _ISwcntrl = ((__ISwcntrl) < 8?(int)((1UL << (__ISwcntrl)) << 24) : ((__ISwcntrl) < 16?(int)((1UL << (__ISwcntrl)) << 8) : ((__ISwcntrl) < 24?(int)((1UL << (__ISwcntrl)) >> 8) : (int)((1UL << (__ISwcntrl)) >> 24)))), _ISwpunct = ((__ISwpunct) < 8?(int)((1UL << (__ISwpunct)) << 24) : ((__ISwpunct) < 16?(int)((1UL << (__ISwpunct)) << 8) : ((__ISwpunct) < 24?(int)((1UL << (__ISwpunct)) >> 8) : (int)((1UL << (__ISwpunct)) >> 24)))), _ISwalnum = ((__ISwalnum) < 8?(int)((1UL << (__ISwalnum)) << 24) : ((__ISwalnum) < 16?(int)((1UL << (__ISwalnum)) << 8) : ((__ISwalnum) < 24?(int)((1UL << (__ISwalnum)) >> 8) : (int)((1UL << (__ISwalnum)) >> 24)))) };extern "C" {
@@ -6445,6 +6450,14 @@ extern template ostream &operator<<(ostream &, signed char );
 extern template ostream &operator<<(ostream &, const char *);
 extern template ostream &operator<<(ostream &, const unsigned char *);
 extern template ostream &operator<<(ostream &, const signed char *);
+extern template ostream &ostream::_M_insert(long );
+extern template ostream &ostream::_M_insert(unsigned long );
+extern template ostream &ostream::_M_insert(bool );
+extern template ostream &ostream::_M_insert(long long );
+extern template ostream &ostream::_M_insert(unsigned long long );
+extern template ostream &ostream::_M_insert(double );
+extern template ostream &ostream::_M_insert(long double );
+extern template ostream &ostream::_M_insert(const void *);
 extern template class basic_ostream<wchar_t>;
 extern template wostream &endl(wostream &);
 extern template wostream &ends(wostream &);
@@ -6453,6 +6466,14 @@ extern template wostream &operator<<(wostream &, wchar_t );
 extern template wostream &operator<<(wostream &, char );
 extern template wostream &operator<<(wostream &, const wchar_t *);
 extern template wostream &operator<<(wostream &, const char *);
+extern template wostream &wostream::_M_insert(long );
+extern template wostream &wostream::_M_insert(unsigned long );
+extern template wostream &wostream::_M_insert(bool );
+extern template wostream &wostream::_M_insert(long long );
+extern template wostream &wostream::_M_insert(unsigned long long );
+extern template wostream &wostream::_M_insert(double );
+extern template wostream &wostream::_M_insert(long double );
+extern template wostream &wostream::_M_insert(const void *);
 }
 namespace std {
 template <typename _CharT, typename _Traits> class basic_istream : virtual public basic_ios<_CharT, _Traits>  {
@@ -7240,15 +7261,38 @@ template <typename _CharT, typename _Traits> basic_istream<_CharT, _Traits> &ws(
 extern template class basic_istream<char>;
 extern template istream &ws(istream &);
 extern template istream &operator>>(istream &, char &);
+extern template istream &operator>>(istream &, char *);
 extern template istream &operator>>(istream &, unsigned char &);
 extern template istream &operator>>(istream &, signed char &);
 extern template istream &operator>>(istream &, unsigned char *);
 extern template istream &operator>>(istream &, signed char *);
+extern template istream &istream::_M_extract(unsigned short &);
+extern template istream &istream::_M_extract(unsigned int &);
+extern template istream &istream::_M_extract(long &);
+extern template istream &istream::_M_extract(unsigned long &);
+extern template istream &istream::_M_extract(bool &);
+extern template istream &istream::_M_extract(long long &);
+extern template istream &istream::_M_extract(unsigned long long &);
+extern template istream &istream::_M_extract(float &);
+extern template istream &istream::_M_extract(double &);
+extern template istream &istream::_M_extract(long double &);
+extern template istream &istream::_M_extract(void *&);
 extern template class basic_iostream<char>;
 extern template class basic_istream<wchar_t>;
 extern template wistream &ws(wistream &);
 extern template wistream &operator>>(wistream &, wchar_t &);
 extern template wistream &operator>>(wistream &, wchar_t *);
+extern template wistream &wistream::_M_extract(unsigned short &);
+extern template wistream &wistream::_M_extract(unsigned int &);
+extern template wistream &wistream::_M_extract(long &);
+extern template wistream &wistream::_M_extract(unsigned long &);
+extern template wistream &wistream::_M_extract(bool &);
+extern template wistream &wistream::_M_extract(long long &);
+extern template wistream &wistream::_M_extract(unsigned long long &);
+extern template wistream &wistream::_M_extract(float &);
+extern template wistream &wistream::_M_extract(double &);
+extern template wistream &wistream::_M_extract(long double &);
+extern template wistream &wistream::_M_extract(void *&);
 extern template class basic_iostream<wchar_t>;
 }
 namespace std {

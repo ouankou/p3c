@@ -2568,61 +2568,6 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     return nullptr;
   }
 
-  if (clang::SubstTemplateTypeParmTypeLoc substituted_loc =
-          type_loc.getAs<clang::SubstTemplateTypeParmTypeLoc>()) {
-    const clang::SubstTemplateTypeParmType *substituted_type =
-        substituted_loc.getTypePtr();
-    const clang::TemplateTypeParmDecl *replaced_parameter =
-        substituted_type != nullptr
-            ? llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
-                  substituted_type->getReplacedParameter())
-            : nullptr;
-    for (auto context = p_exact_template_type_argument_loc_stack.rbegin();
-         replaced_parameter != nullptr &&
-         context != p_exact_template_type_argument_loc_stack.rend();
-         ++context) {
-      auto binding = context->find(replaced_parameter);
-      if (binding == context->end()) {
-        continue;
-      }
-
-      const clang::TemplateArgumentLoc &argument_loc = binding->second;
-      const clang::TemplateArgument &argument = argument_loc.getArgument();
-      const clang::TypeSourceInfo *type_info = argument_loc.getTypeSourceInfo();
-      if (argument.getKind() != clang::TemplateArgument::Type ||
-          type_info == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                "substitution]: template type parameter=%p has no exact "
-                "written type argument\n",
-                static_cast<const void *>(replaced_parameter));
-        ROSE_ABORT();
-      }
-
-      clang::TypeLoc argument_type_loc = type_info->getTypeLoc();
-
-      if (argument_type_loc.isNull() ||
-          argument_type_loc.getTypePtr() == type_loc.getTypePtr()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                "substitution]: template type parameter=%p maps to a null or "
-                "recursive exact TypeLoc\n",
-                static_cast<const void *>(replaced_parameter));
-        ROSE_ABORT();
-      }
-      SgType *written_type = buildTypeFromTypeLoc(argument_type_loc);
-      if (written_type == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                "substitution]: template type parameter=%p produced no exact "
-                "written Sage type\n",
-                static_cast<const void *>(replaced_parameter));
-        ROSE_ABORT();
-      }
-      return written_type;
-    }
-  }
-
   auto resolve_scope = [&]() -> SgScopeStatement * {
     SgScopeStatement *scope = !p_type_loc_semantic_owner_scope_stack.empty()
                                   ? p_type_loc_semantic_owner_scope_stack.back()

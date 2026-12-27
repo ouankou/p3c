@@ -178,12 +178,24 @@ bool isScaleAndShiftRetainedDefinitionReference(
   ROSE_ASSERT(decayType != nullptr);
   ROSE_ASSERT(decayType->get_base_type() == reference->get_type());
   decay->validate_semantic_conversion();
-  SgTemplateInstantiationDirectiveStatement *directive =
-      isSgTemplateInstantiationDirectiveStatement(
-          semanticFunction->get_parent());
+  // One directive declares the instantiated function again.
+  ROSE_ASSERT(semanticFunction->get_firstNondefiningDeclaration() ==
+              semanticFunction);
+  ROSE_ASSERT(isSgAuxiliaryDeclarationList(semanticFunction->get_parent()));
+  SgTemplateInstantiationDirectiveStatement *directive = nullptr;
+  for (SgNode *node :
+       NodeQuery::querySubTree(SageInterface::getProject(),
+                               V_SgTemplateInstantiationDirectiveStatement)) {
+    auto *candidate = isSgTemplateInstantiationDirectiveStatement(node);
+    if (candidate->get_declaration()->get_firstNondefiningDeclaration() ==
+        semanticFunction) {
+      ROSE_ASSERT(directive == nullptr);
+      directive = candidate;
+    }
+  }
   ROSE_ASSERT(directive != nullptr);
-  ROSE_ASSERT(directive->get_declaration() == semanticFunction);
-  ROSE_ASSERT(hasExactPhysicalSourceLocation(semanticFunction));
+  ROSE_ASSERT(directive->get_declaration() != semanticFunction);
+  ROSE_ASSERT(hasExactPhysicalSourceLocation(directive->get_declaration()));
   ROSE_ASSERT(hasExactPhysicalSourceLocation(directive));
 
   SgAuxiliaryDeclarationList *container =

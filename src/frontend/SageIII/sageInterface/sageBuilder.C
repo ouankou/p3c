@@ -7677,7 +7677,8 @@ static void adoptBuilderFunctionDeclaratorScope(
 
 static void adoptFunctionSourceSignature(
     SgFunctionDeclaration *declaration, SgFunctionParameterList *source,
-    std::unique_ptr<SgFunctionType> signature, SgScopeStatement *scope) {
+    std::unique_ptr<SgFunctionType> signature, SgScopeStatement *scope,
+    bool is_instantiation = false) {
   ROSE_ASSERT(declaration != nullptr && signature != nullptr);
   ROSE_ASSERT(signature->get_parent() == nullptr);
   ROSE_ASSERT(signature->get_semantic_signature() == declaration->get_type());
@@ -7693,9 +7694,10 @@ static void adoptFunctionSourceSignature(
     source->set_scope(scope);
     for (size_t index = 0; index < source->get_args().size(); ++index) {
       auto *parameter = source->get_args()[index];
-      if (auto *declarator = declaration->get_function_declarator_scope())
-        ROSE_ASSERT(parameter->get_scope() == declarator);
-      else
+      auto *declarator = declaration->get_function_declarator_scope();
+      ROSE_ASSERT(declarator == nullptr ||
+                  parameter->get_scope() == declarator);
+      if (declarator == nullptr || is_instantiation)
         parameter->set_scope(parameters->get_args()[index]->get_scope());
       parameter->set_declptr(declaration);
     }
@@ -8873,8 +8875,9 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   publishNondefiningFunctionParameters(func, paralist, scope);
   adoptBuilderFunctionDeclaratorScope(ownership, func);
   if (sourceSignature != nullptr)
-    adoptFunctionSourceSignature(func, sourceParameters,
-                                 std::move(sourceSignature), scope);
+    adoptFunctionSourceSignature(
+        func, sourceParameters, std::move(sourceSignature), scope,
+        ownership.getSourceInstantiationDirectiveOwner() != nullptr);
 
   // DQ (5/2/2012): Test this to make sure we have SgInitializedNames set
   // properly.

@@ -115,8 +115,10 @@ exactQualificationUseSiteForEmission(const SgNode *node,
     SgTemplateInstantiationDirectiveStatement *directive =
         isSgTemplateInstantiationDirectiveStatement(
             statement != nullptr ? statement->get_parent() : nullptr);
-    if (directive != nullptr &&
-        isSgTemplateArgument(const_cast<SgNode *>(node)) != nullptr) {
+    // The type of a variable is recorded with its declaration.
+    const bool is_variable =
+        isSgInitializedName(node) != nullptr && node->get_parent() == statement;
+    if (directive != nullptr && node != statement && !is_variable) {
       ROSE_ASSERT(directive->get_declaration() == statement);
       return directive;
     }

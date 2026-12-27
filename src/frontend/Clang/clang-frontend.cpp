@@ -1812,7 +1812,6 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
     clang::Sema &sema = compiler_instance->getSema();
     clang::Parser parser(compiler_instance->getPreprocessor(), sema,
                          /*SkipFunctionBodies=*/false);
-    translator->setActiveParser(&parser);
     parser.Initialize();
     sema.ActOnStartOfTranslationUnit();
 
@@ -1877,7 +1876,6 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
       roseClangPhaseTrace(
           "clang_main.translation_unit.skipped_after_diagnostics");
     }
-    translator->setActiveParser(nullptr);
     compiler_instance->getDiagnosticClient().EndSourceFile();
   }
 

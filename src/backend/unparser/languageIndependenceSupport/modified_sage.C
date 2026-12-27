@@ -648,11 +648,14 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
     return false;
   };
 
-  if ((isSgTemplateInstantiationDecl(decl_stmt) != NULL) ||
+  const bool explicit_instantiation =
+      isSgTemplateInstantiationDirectiveStatement(decl_stmt->get_parent()) !=
+      nullptr;
+  if (explicit_instantiation ||
+      (isSgTemplateInstantiationDecl(decl_stmt) != NULL) ||
       (isSgTemplateInstantiationFunctionDecl(decl_stmt) != NULL) ||
       (isSgTemplateInstantiationMemberFunctionDecl(decl_stmt) != NULL)) {
-    if (isSgTemplateInstantiationDirectiveStatement(decl_stmt->get_parent()) !=
-        NULL) {
+    if (explicit_instantiation) {
       curprint("template ");
     } else if (isSgTemplateInstantiationDefn(decl_stmt->get_parent()) == NULL) {
       if (SgTemplateInstantiationMemberFunctionDecl *member =
@@ -734,7 +737,6 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
       output_explicit_template_headers(1);
     }
   }
-
 }
 
 void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,

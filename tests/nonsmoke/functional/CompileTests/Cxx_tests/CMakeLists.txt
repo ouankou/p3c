@@ -94,6 +94,7 @@ set(CXX_TESTCODES
   rex_frontend_variable_specializations.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
   rex_frontend_written_temporaries.cpp
+  rex_frontend_explicit_instantiation_directives.cpp
   rex_frontend_explicit_instantiation_identity.cpp
   rex_frontend_linkage_block_scopes.cpp
   rex_frontend_function_explicit_instantiation_identity.cpp
@@ -6894,42 +6895,23 @@ rex_add_cxx_unparse_check_test(
   "grep -E 'extern[[:space:]]+template[[:space:]]+int[[:space:]]+([[:alnum:]_]+::)*twice[[:space:]]*<[[:space:]]*int[[:space:]]*>[[:space:]]*\\([[:space:]]*int([[:space:]]+[[:alnum:]_]+)?[[:space:]]*\\)' rose_rex_frontend_function_explicit_instantiation_identity.cpp && grep -E 'template[[:space:]]+long[[:space:]]+([[:alnum:]_]+::)*twice[[:space:]]*<[[:space:]]*long[[:space:]]*>[[:space:]]*\\([[:space:]]*long([[:space:]]+[[:alnum:]_]+)?[[:space:]]*\\)' rose_rex_frontend_function_explicit_instantiation_identity.cpp && ${CMAKE_CXX_COMPILER} -std=gnu++17 -c rose_rex_frontend_function_explicit_instantiation_identity.cpp"
 )
 
-# REX replays this valid instantiation after a later alias changes lookup.
-# Keep the exact rejection until typed declaration-time capture is implemented:
-# https://github.com/ouankou/rex/issues/863. Unexpected success requires restoring
-# the positive contract; unrelated assertions must not satisfy this negative.
 add_test(
   NAME Cxx_tests_rex_frontend_function_production_contract_structure
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMAND
-    ${BASH_EXECUTABLE} -c [=[
-      set -eu
-      ulimit -c 0
-      compiler=$1
-      translator=$2
-      source=$3
-      "$compiler" -std=gnu++17 -fsyntax-only "$source"
-      log=rex_frontend_function_production_contract.negative.log
-      set +e
-      "$translator" -rose:skipfinalCompileStep "$source" >"$log" 2>&1
-      status=$?
-      set -e
-      cat "$log"
-      test "$status" -eq 134
-      expected='REX_FRONTEND_INVARIANT[function-instantiation-source-binding]: '
-      expected+='function=rex_function_production::rex_defaulted_instantiation '
-      expected+="source=$source:84:21 "
-      expected+='replayed source arguments do not select the original native specialization'
-      test "$(grep -Fxc -- "$expected" "$log")" -eq 1
-    ]=]
-    dummy
-    ${CMAKE_CXX_COMPILER}
     $<TARGET_FILE:rex_frontend_function_production_contract_translator>
+    -std=gnu++17 -rose:skipfinalCompileStep
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_function_production_contract.cpp
 )
 set_tests_properties(
   Cxx_tests_rex_frontend_function_production_contract_structure
-  PROPERTIES LABELS "Cxx_tests;CFE;rex;frontend;contracts;negative"
+  PROPERTIES LABELS "Cxx_tests;CFE;rex;frontend;contracts"
+)
+
+# A declaration after an instantiation doesn't change what its arguments name.
+rex_add_cxx_unparse_check_test(
+  "rex_frontend_function_production_contract"
+  "grep -Fx 'extern template rex_lookup_argument rex_function_production::rex_defaulted_instantiation<rex_lookup_argument>();' rose_rex_frontend_function_production_contract.cpp && grep -Fx 'extern template int rex_defaulted_instantiation<rex_point_lookup_argument>();' rose_rex_frontend_function_production_contract.cpp && ${CMAKE_CXX_COMPILER} -std=gnu++17 -c rose_rex_frontend_function_production_contract.cpp"
 )
 
 # Calls through references to functions compute the same values.
@@ -9464,6 +9446,7 @@ foreach(_source
   rex_frontend_early_declarations
   rex_frontend_early_local_types
   rex_frontend_enumerator_scopes
+  rex_frontend_explicit_instantiation_directives
   rex_frontend_explicit_member_instantiations
   rex_frontend_extern_template_functions
   rex_frontend_friend_templates
