@@ -87,6 +87,7 @@ set(CXX_TESTCODES
   rex_frontend_enumerator_scopes.cpp
   rex_frontend_partial_specialization_members.cpp
   rex_frontend_range_for_closures.cpp
+  rex_frontend_closure_body_order.cpp
   rex_frontend_deduced_local_types.cpp
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
@@ -9447,6 +9448,7 @@ foreach(_source
   rex_frontend_bit_int
   rex_frontend_block_scope_first_declarations
   rex_frontend_block_scope_variables
+  rex_frontend_closure_body_order
   rex_frontend_constexpr_variables
   rex_frontend_constructor_lambdas
   rex_frontend_declaration_directives
