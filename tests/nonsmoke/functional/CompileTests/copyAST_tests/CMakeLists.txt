@@ -250,6 +250,14 @@ foreach(testcode ${COPYAST_LOCAL_TESTCODES})
 endforeach()
 
 add_test(
+  NAME copyAST_rex_copy_compound_literals
+  COMMAND copyExample -rose:verbose 0 -std=gnu11
+          -rose:output ${ROSE_TEST_OUTPUT_DIR}/rose_rex_copy_compound_literals.c
+          -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_copy_compound_literals.c)
+set_tests_properties(copyAST_rex_copy_compound_literals
+                     PROPERTIES LABELS "COPYASTTEST;rex")
+
+add_test(
   NAME copyAST_copyLoops
   COMMAND copyLoops ${ROSE_FLAGS}
           -rose:output ${ROSE_TEST_OUTPUT_DIR}/rose_copyLoops_copytest2007_60.C
