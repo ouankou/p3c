@@ -1,5 +1,6 @@
 // tps (01/14/2010) : Switching from rose.h to sage3.
 #include "omp_lowering.h"
+#include "../partialRedundancyElimination/expressionTreeEqual.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "Outliner.hh"
@@ -634,6 +635,14 @@ struct ResolvedMapItem {
   // Whether the kernel has a parameter that gets this argument
   bool is_kernel_argument = false;
   SgVariableSymbol *direct_variable_symbol = nullptr;
+  // The address of the variable that the item is a part of
+  SgExpression *base = nullptr;
+  // An argument for something else than an item: its address and its size
+  SgExpression *address = nullptr;
+  SgExpression *size = nullptr;
+  // For a member of an object with several mapped members: how many arguments
+  // ahead the one for the object is
+  size_t object_distance = 0;
 };
 
 enum class ExpandedMapEntryKind { direct_item, dynamic_mapper_section };
@@ -665,8 +674,6 @@ struct ExpandedMapEntry {
   SgOmpClause::omp_map_operator_enum use_map_op =
       SgOmpClause::e_omp_map_unknown;
   int runtime_flag_bits = 0;
-  // For a mapper: whether the kernel has a parameter for the mapped variable
-  bool is_kernel_argument = false;
   SgStatement *anchor_stmt = nullptr;
 };
 
@@ -1823,6 +1830,14 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
     runtime_flag_bits |= OMP_TGT_MAPTYPE_IMPLICIT;
   if (item.is_kernel_argument)
     runtime_flag_bits |= OMP_TGT_MAPTYPE_TARGET_PARAM;
+  if (item.address != nullptr) {
+    result.mapping_base_expression = copyExpression(item.base);
+    result.mapping_expression = copyExpression(item.address);
+    result.mapping_size_expression =
+        buildCastExp(copyExpression(item.size), getRuntimeInt64Type(scope));
+    result.mapping_type_expression = buildIntVal(runtime_flag_bits);
+    return result;
+  }
 
   const bool treat_as_array =
       !dimensions.empty() ||
@@ -1886,13 +1901,6 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
     result.mapping_expression = copyExpression(item.expression);
     result.mapping_size_expression =
         buildCastExp(buildIntVal(0), getRuntimeInt64Type(scope));
-  } else if (isPointerType(item.expression->get_type())) {
-    result.mapping_base_expression = copyExpression(base_expression);
-    result.mapping_expression = copyExpression(item.expression);
-    result.mapping_size_expression =
-        buildCastExp(buildSizeOfOp(item.expression->get_type(),
-                                   SageInterface::requireTargetSizeType(scope)),
-                     getRuntimeInt64Type(scope));
   } else {
     SgExpression *mapped_expression = copyExpression(item.expression);
     result.mapping_expression = buildExactAddressOfOp(mapped_expression);
@@ -1915,6 +1923,11 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
   } else {
     result.mapping_type_expression = buildIntVal(
         buildRuntimeMapTypeFlags(item.map_operator, runtime_flag_bits));
+  }
+  if (item.base != nullptr) {
+    SageInterface::deleteAST(result.mapping_base_expression,
+                             SageInterface::DeleteAstMode::kRequireIsolated);
+    result.mapping_base_expression = copyExpression(item.base);
   }
 
   return result;
@@ -2125,9 +2138,17 @@ buildMapArguments(const std::vector<ExpandedMapEntry> &expanded_entries,
     arguments.dynamic_entries = expanded_entries;
     return arguments;
   }
-  for (const ExpandedMapEntry &entry : expanded_entries)
-    arguments.single.push_back(
-        buildResolvedMapItemArgumentExpressions(entry.direct_item, scope));
+  for (const ExpandedMapEntry &entry : expanded_entries) {
+    MapArgumentExpressions argument =
+        buildResolvedMapItemArgumentExpressions(entry.direct_item, scope);
+    if (const size_t distance = entry.direct_item.object_distance) {
+      const long long object = arguments.single.size() - distance + 1;
+      argument.mapping_type_expression =
+          buildBitOrOp(argument.mapping_type_expression,
+                       buildLongLongIntVal(object << 48), buildLongLongType());
+    }
+    arguments.single.push_back(argument);
+  }
   return arguments;
 }
 
@@ -5211,19 +5232,6 @@ static void replaceByDevicePointer(SgVariableSymbol *variable,
   }
 }
 
-static std::set<SgVariableSymbol *> collectVariableAppearance(SgNode *root) {
-  ROSE_ASSERT(root != NULL);
-  std::set<SgVariableSymbol *> result;
-  for (SgNode *node : NodeQuery::querySubTree(root, V_SgVarRefExp)) {
-    SgVarRefExp *vRef = isSgVarRefExp(node);
-    ROSE_ASSERT(vRef != NULL);
-    SgVariableSymbol *sym = vRef->get_symbol();
-    ROSE_ASSERT(sym != NULL);
-    result.insert(sym);
-  }
-  return result;
-}
-
 static std::vector<ExpandedMapEntry>
 collectExpandedMapItems(SgStatement *target,
                         MapperExpressionStorage &mapper_expressions) {
@@ -5235,6 +5243,422 @@ collectExpandedMapItems(SgStatement *target,
     entries.insert(entries.end(), items.begin(), items.end());
   }
   return entries;
+}
+
+// How a map clause reaches a list item from its variable
+struct MapItemPath {
+  SgVarRefExp *variable = nullptr;
+  // The other pointers on the way to the item, from the variable to the item
+  std::vector<SgExpression *> pointers;
+  // The first access to a member of the variable or of what it points to, if
+  // the item is in the same storage: SgDotExp or SgArrowExp
+  SgBinaryOp *member = nullptr;
+};
+
+static MapItemPath findMapItemPath(SgExpression *item) {
+  MapItemPath path;
+  SgExpression *expression = item;
+  auto follow_pointer = [&](SgExpression *pointer) {
+    pointer = stripNoopCastsAndParens(pointer);
+    // An array is the address of its first element.
+    if (isSgArrayType(stripTypeAliasesAndReferences(pointer->get_type())) ==
+            nullptr &&
+        isSgVarRefExp(pointer) == nullptr) {
+      path.pointers.insert(path.pointers.begin(), pointer);
+      path.member = nullptr;
+    }
+    expression = pointer;
+  };
+  while (true) {
+    expression = stripNoopCastsAndParens(expression);
+    if (SgVarRefExp *variable = isSgVarRefExp(expression)) {
+      path.variable = variable;
+      return path;
+    }
+    if (auto *member = isSgDotExp(expression)) {
+      path.member = member;
+      expression = member->get_lhs_operand();
+    } else if (auto *member = isSgArrowExp(expression)) {
+      path.member = member;
+      follow_pointer(member->get_lhs_operand());
+    } else if (auto *element = isSgPntrArrRefExp(expression)) {
+      follow_pointer(element->get_lhs_operand());
+    } else if (auto *target = isSgPointerDerefExp(expression)) {
+      follow_pointer(target->get_operand());
+    } else {
+      failUnsupportedClause(getEnclosingStatement(item),
+                            "a map clause with this list item");
+    }
+  }
+}
+
+static SgVariableSymbol *getMember(SgBinaryOp *access) {
+  SgVarRefExp *member =
+      isSgVarRefExp(stripNoopCastsAndParens(access->get_rhs_operand()));
+  ROSE_ASSERT(member != nullptr);
+  return member->get_symbol();
+}
+
+static SgExpression *mappedExpression(const ExpandedMapEntry &entry) {
+  return entry.kind == ExpandedMapEntryKind::direct_item
+             ? entry.direct_item.expression
+             : entry.section_base_expression;
+}
+
+static SgVariableSymbol *mappedVariable(const ExpandedMapEntry &entry) {
+  return extractClauseVariableSymbol(mappedExpression(entry));
+}
+
+// Whether one list item is a part of the storage of another one
+static bool isPartOf(SgExpression *part, SgExpression *item) {
+  while (!isSameStorage(part, item)) {
+    if (auto *member = isSgDotExp(part))
+      part = member->get_lhs_operand();
+    else if (auto *element = isSgPntrArrRefExp(part))
+      part = element->get_lhs_operand();
+    else
+      return false;
+    if (isPointerType(stripNoopCastsAndParens(part)->get_type()))
+      return false;
+    part = stripNoopCastsAndParens(part);
+  }
+  return true;
+}
+
+// The positions of members in their class, or nothing if the order of the
+// addresses can be another one
+static std::optional<std::pair<size_t, size_t>>
+findMemberRange(const std::vector<SgBinaryOp *> &members) {
+  std::pair<size_t, size_t> range = {0, 0};
+  std::vector<SgInitializedName *> names;
+  for (size_t i = 0; i < members.size(); ++i) {
+    SgInitializedName *name = getMember(members[i])->get_declaration();
+    SgClassDefinition *definition = isSgClassDefinition(name->get_scope());
+    if (definition == nullptr ||
+        definition->get_declaration()->get_class_type() ==
+            SgClassDeclaration::e_union ||
+        !definition->get_inheritances().empty())
+      return {};
+    if (i == 0) {
+      for (SgDeclarationStatement *declaration : definition->get_members())
+        if (auto *variables = isSgVariableDeclaration(declaration))
+          names.insert(names.end(), variables->get_variables().begin(),
+                       variables->get_variables().end());
+    }
+    const auto position = std::find(names.begin(), names.end(), name);
+    if (position == names.end() ||
+        members[i]->variantT() != members[0]->variantT() ||
+        !isSameStorage(members[i]->get_lhs_operand(),
+                       members[0]->get_lhs_operand()))
+      return {};
+    auto is_before = [&](size_t a, size_t b) {
+      return std::find(names.begin(), names.end(),
+                       getMember(members[a])->get_declaration()) <
+             std::find(names.begin(), names.end(),
+                       getMember(members[b])->get_declaration());
+    };
+    if (is_before(i, range.first))
+      range.first = i;
+    if (is_before(range.second, i))
+      range.second = i;
+  }
+  return range;
+}
+
+// Complete the list items of a directive for the runtime:
+//
+// - A pointer has to point to its target on the device, too. That takes one
+//   more argument for a list item like s.p[0:n].
+// - Several members of an object are in one piece of memory on the device. The
+//   first argument for them is their object.
+// - A kernel has one parameter for a variable, even if only parts of the
+//   variable or of what it points to are list items.
+//
+// uses are the uses of variables in the region of a kernel.
+static std::vector<ExpandedMapEntry> completeMapEntries(
+    const std::vector<ExpandedMapEntry> &entries, SgStatement *directive,
+    const std::vector<SgVarRefExp *> &uses, MapperExpressionStorage &storage) {
+  if (isSgOmpTargetUpdateStatement(directive))
+    return entries;
+  const bool attaches = !isSgOmpTargetExitDataStatement(directive);
+  SgScopeStatement *scope = directive->get_scope();
+  auto retain = [&](SgExpression *expression) {
+    storage.retain(expression);
+    return expression;
+  };
+  auto address_of = [](SgExpression *expression) {
+    return buildExactAddressOfOp(copyExpression(expression));
+  };
+  auto is_pointer = [](SgExpression *expression) {
+    return isSgPointerType(stripTypeAliasesAndReferences(
+               expression->get_type())) != nullptr;
+  };
+  // The start of what a list item needs
+  auto start_of = [&](const ExpandedMapEntry &entry) -> SgExpression * {
+    ResolvedMapItem item = entry.direct_item;
+    if (entry.kind != ExpandedMapEntryKind::direct_item) {
+      SgExpression *start = copyExpression(entry.section_base_expression);
+      return buildAddOp(start,
+                        copyExpression(entry.section_dimensions.front().lower),
+                        start->get_type());
+    }
+    MapArgumentExpressions argument =
+        buildResolvedMapItemArgumentExpressions(item, scope);
+    for (SgExpression *unused :
+         {argument.mapping_base_expression, argument.mapping_size_expression,
+          argument.mapping_type_expression})
+      SageInterface::deleteAST(unused,
+                               SageInterface::DeleteAstMode::kRequireIsolated);
+    return argument.mapping_expression;
+  };
+  auto build_argument = [&](SgExpression *variable, SgExpression *base,
+                            SgExpression *address, SgExpression *size,
+                            int flags) {
+    ExpandedMapEntry entry;
+    entry.direct_item.expression = variable;
+    entry.direct_item.base = retain(base);
+    entry.direct_item.address = retain(address);
+    entry.direct_item.size = retain(size);
+    entry.direct_item.runtime_flag_bits = flags;
+    return entry;
+  };
+  auto build_implicit = [&](SgExpression *expression,
+                            SgOmpClause::omp_map_operator_enum operation) {
+    ExpandedMapEntry entry;
+    entry.direct_item.expression = expression;
+    entry.direct_item.map_operator = operation;
+    entry.direct_item.runtime_flag_bits = OMP_TGT_MAPTYPE_IMPLICIT;
+    return entry;
+  };
+
+  std::vector<ExpandedMapEntry> result;
+  std::set<SgVariableSymbol *> finished;
+  for (const ExpandedMapEntry &first : entries) {
+    SgVariableSymbol *variable = mappedVariable(first);
+    if (!finished.insert(variable).second)
+      continue;
+    // The items that are the variable or a section of it, members, and items
+    // behind other pointers
+    std::vector<ExpandedMapEntry> whole, members, targets;
+    SgVarRefExp *root = nullptr;
+    for (const ExpandedMapEntry &entry : entries) {
+      if (mappedVariable(entry) != variable)
+        continue;
+      const MapItemPath path = findMapItemPath(mappedExpression(entry));
+      root = path.variable;
+      (!path.pointers.empty()   ? targets
+       : path.member != nullptr ? members
+                                : whole)
+          .push_back(entry);
+    }
+    std::vector<SgVarRefExp *> variable_uses;
+    for (SgVarRefExp *use : uses)
+      if (use->get_symbol() == variable)
+        variable_uses.push_back(use);
+    const bool is_used = !variable_uses.empty();
+    const bool is_array =
+        isSgArrayType(stripTypeAliasesAndReferences(root->get_type())) !=
+        nullptr;
+
+    // Map what the kernel uses of an object besides the items.
+    if (is_used && whole.empty()) {
+      std::vector<SgBinaryOp *> used_members;
+      if (!is_pointer(root)) {
+        for (SgVarRefExp *use : variable_uses) {
+          SgExpression *expression = use;
+          while (isSgCastExp(expression->get_parent()))
+            expression = isSgExpression(expression->get_parent());
+          auto *member = isSgDotExp(expression->get_parent());
+          if (member == nullptr || is_array) {
+            whole.push_back(
+                build_implicit(root, SgOmpClause::e_omp_map_tofrom));
+            break;
+          }
+          if (std::none_of(used_members.begin(), used_members.end(),
+                           [&](SgBinaryOp *other) {
+                             return getMember(other) == getMember(member);
+                           }))
+            used_members.push_back(member);
+        }
+      }
+      if (whole.empty()) {
+        const size_t explicit_members = members.size();
+        for (SgBinaryOp *member : used_members) {
+          bool is_mapped = false;
+          for (size_t i = 0; i < explicit_members; ++i)
+            is_mapped |=
+                getMember(
+                    findMapItemPath(mappedExpression(members[i])).member) ==
+                getMember(member);
+          if (!is_mapped)
+            members.push_back(build_implicit(
+                retain(copyExpression(member)),
+                is_pointer(member) ? SgOmpClause::e_omp_map_to
+                                   : SgOmpClause::e_omp_map_tofrom));
+        }
+        for (const ExpandedMapEntry &target : targets) {
+          SgExpression *pointer =
+              findMapItemPath(mappedExpression(target)).pointers.front();
+          if (std::none_of(members.begin(), members.end(),
+                           [&](const ExpandedMapEntry &member) {
+                             return isPartOf(pointer, mappedExpression(member));
+                           }))
+            members.push_back(
+                build_implicit(pointer, SgOmpClause::e_omp_map_to));
+        }
+      }
+    }
+
+    auto root_address = [&] {
+      return is_array || is_pointer(root) ? copyExpression(root)
+                                          : address_of(root);
+    };
+    // The argument for the parameter of the kernel, unless it is an item
+    auto build_parameter = [&](SgExpression *address) {
+      return build_argument(root, root_address(), address, buildIntVal(0),
+                            OMP_TGT_MAPTYPE_IMPLICIT);
+    };
+    bool needs_parameter = is_used;
+    size_t object = result.size();
+    bool has_object = false;
+    // The kernel gets the target of a pointer, not the pointer.
+    const auto parameter_item = std::find_if(
+        whole.begin(), whole.end(), [&](const ExpandedMapEntry &entry) {
+          return entry.kind == ExpandedMapEntryKind::direct_item &&
+                 (!is_pointer(entry.direct_item.expression) ||
+                  entry.direct_item.is_implicit_base_pointer ||
+                  isArraySectionReference(entry.direct_item.expression));
+        });
+    for (auto entry = whole.begin(); entry != whole.end(); ++entry) {
+      if (entry == parameter_item) {
+        entry->direct_item.is_kernel_argument = is_used;
+        needs_parameter = false;
+        object = result.size();
+        has_object = whole.size() == 1;
+      }
+      result.push_back(*entry);
+      if (entry->kind != ExpandedMapEntryKind::direct_item && needs_parameter &&
+          parameter_item == whole.end()) {
+        result.push_back(build_parameter(start_of(*entry)));
+        result.back().direct_item.is_kernel_argument = true;
+        needs_parameter = false;
+      }
+    }
+    if (whole.empty() && members.size() > 1) {
+      std::vector<SgBinaryOp *> accesses;
+      for (const ExpandedMapEntry &entry : members) {
+        if (entry.kind != ExpandedMapEntryKind::direct_item)
+          failUnsupportedClause(directive,
+                                "a mapper for one of several mapped members");
+        accesses.push_back(findMapItemPath(mappedExpression(entry)).member);
+      }
+      SgType *address_type = buildPointerType(buildCharType());
+      SgType *size_type = SageInterface::requireTargetSizeType(scope);
+      if (const auto range = findMemberRange(accesses)) {
+        const ExpandedMapEntry &last = members[range->second];
+        SgType *last_type =
+            stripTypeAliasesAndReferences(accesses[range->second]->get_type());
+        SgArrayType *last_array = isSgArrayType(last_type);
+        SgExpression *end = nullptr;
+        if (last_array != nullptr &&
+            (last_array->get_index() == nullptr ||
+             isSgNullExpression(last_array->get_index()) != nullptr)) {
+          // Only the item knows the size of an array without a bound.
+          MapArgumentExpressions argument =
+              buildResolvedMapItemArgumentExpressions(last.direct_item, scope);
+          SageInterface::deleteAST(
+              argument.mapping_base_expression,
+              SageInterface::DeleteAstMode::kRequireIsolated);
+          SageInterface::deleteAST(
+              argument.mapping_type_expression,
+              SageInterface::DeleteAstMode::kRequireIsolated);
+          end = buildAddOp(
+              buildCastExp(argument.mapping_expression, address_type),
+              argument.mapping_size_expression, address_type);
+        } else {
+          SgExpression *address = address_of(accesses[range->second]);
+          end = buildCastExp(
+              buildAddOp(address, buildIntVal(1), address->get_type()),
+              address_type);
+        }
+        result.push_back(build_argument(
+            root, root_address(), address_of(accesses[range->first]),
+            buildSubtractOp(
+                end,
+                buildCastExp(address_of(accesses[range->first]), address_type),
+                size_type),
+            0));
+      } else if (!is_pointer(root)) {
+        result.push_back(
+            build_argument(root, root_address(), root_address(),
+                           buildSizeOfOp(copyExpression(root), size_type), 0));
+      } else {
+        SgBinaryOp *access = accesses.front();
+        for (SgBinaryOp *other : accesses)
+          if (other->variantT() != access->variantT() ||
+              !isSameStorage(other->get_lhs_operand(),
+                             access->get_lhs_operand()))
+            failUnsupportedClause(directive,
+                                  "maps of members of several objects");
+        SgExpression *whole_object = copyExpression(access->get_lhs_operand());
+        SgExpression *address = nullptr;
+        if (isSgArrowExp(access) != nullptr) {
+          address = copyExpression(whole_object);
+          whole_object = buildPointerDerefExp(
+              whole_object, isSgPointerType(stripTypeAliasesAndReferences(
+                                                whole_object->get_type()))
+                                ->get_base_type());
+        } else {
+          address = address_of(whole_object);
+        }
+        result.push_back(build_argument(root, root_address(), address,
+                                        buildSizeOfOp(whole_object, size_type),
+                                        0));
+      }
+      object = result.size() - 1;
+      has_object = true;
+      result.back().direct_item.is_kernel_argument = needs_parameter;
+      needs_parameter = false;
+    }
+    for (ExpandedMapEntry &entry : members) {
+      ResolvedMapItem &item = entry.direct_item;
+      const bool is_item = entry.kind == ExpandedMapEntryKind::direct_item;
+      if (is_item) {
+        item.base = retain(root_address());
+        if (has_object)
+          item.object_distance = result.size() - object;
+        else
+          item.is_kernel_argument = needs_parameter;
+      }
+      result.push_back(entry);
+      if (!is_item && needs_parameter) {
+        result.push_back(build_parameter(start_of(entry)));
+        result.back().direct_item.is_kernel_argument = true;
+      }
+      needs_parameter = false;
+    }
+    if (needs_parameter) {
+      result.push_back(build_parameter(root_address()));
+      result.back().direct_item.is_kernel_argument = true;
+    }
+
+    for (const ExpandedMapEntry &entry : targets) {
+      result.push_back(entry);
+      if (!attaches)
+        continue;
+      const std::vector<SgExpression *> pointers =
+          findMapItemPath(mappedExpression(entry)).pointers;
+      for (size_t i = 0; i < pointers.size(); ++i)
+        result.push_back(build_argument(
+            root, address_of(pointers[i]),
+            i + 1 < pointers.size() ? address_of(pointers[i + 1])
+                                    : start_of(entry),
+            buildSizeOfOp(copyExpression(pointers[i]),
+                          SageInterface::requireTargetSizeType(scope)),
+            OMP_TGT_MAPTYPE_ATTACH));
+    }
+  }
+  return result;
 }
 
 // Find the arguments for the launch of a kernel and the variables that the
@@ -5254,29 +5678,26 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
                  !rhs.direct_item.is_implicit_base_pointer;
         });
 
-  auto is_direct = [](const ExpandedMapEntry &entry) {
-    return entry.kind == ExpandedMapEntryKind::direct_item;
-  };
-  auto mapped_variable = [&](const ExpandedMapEntry &entry) {
-    return extractClauseVariableSymbol(is_direct(entry)
-                                           ? entry.direct_item.expression
-                                           : entry.section_base_expression);
-  };
   SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
-  const std::set<SgVariableSymbol *> used_variables =
-      collectVariableAppearance(body);
+  const std::vector<SgVarRefExp *> uses =
+      SageInterface::querySubTree<SgVarRefExp>(body, V_SgVarRefExp);
+  entries = completeMapEntries(entries, target, uses, mapper_expressions);
 
   // What the kernel gets for a variable
   std::map<SgVariableSymbol *, SgVariableSymbol *> captures;
   for (const ExpandedMapEntry &entry : entries) {
-    SgVariableSymbol *variable = mapped_variable(entry);
-    if (used_variables.count(variable) == 0)
+    if (entry.direct_item.address != nullptr)
+      continue;
+    SgVariableSymbol *variable = mappedVariable(entry);
+    if (std::none_of(uses.begin(), uses.end(), [&](SgVarRefExp *use) {
+          return use->get_symbol() == variable;
+        }))
       continue;
     SgType *type = stripTypeAliasesAndReferences(variable->get_type());
     const bool is_array =
         isSgArrayType(type) != nullptr ||
         (isSgPointerType(type) != nullptr &&
-         (!is_direct(entry) ||
+         (entry.kind != ExpandedMapEntryKind::direct_item ||
           isArraySectionReference(entry.direct_item.expression)));
     SgVariableSymbol *&capture = captures[variable];
     if (capture == nullptr)
@@ -5289,11 +5710,11 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
 
   ASTtools::VarSymSet_t symbols;
   for (ExpandedMapEntry &entry : entries) {
-    const auto capture = captures.find(mapped_variable(entry));
-    if (capture == captures.end())
-      continue;
     ResolvedMapItem &item = entry.direct_item;
-    if (is_direct(entry) && item.direct_variable_symbol != nullptr) {
+    if (entry.kind != ExpandedMapEntryKind::direct_item)
+      continue;
+    if (item.direct_variable_symbol != nullptr && item.address == nullptr &&
+        captures.count(item.direct_variable_symbol) != 0) {
       item.is_implicit_target_variable =
           isImplicitTargetMapVariable(target, item.direct_variable_symbol);
       item.use_literal_target_param = canUseLiteralTargetParam(
@@ -5302,12 +5723,17 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
         offload_ctx.literal_target_param_syms.insert(
             item.direct_variable_symbol);
     }
-    // The first argument for a variable is the one that the kernel gets.
-    if (!symbols.insert(capture->second).second)
+    if (!item.is_kernel_argument)
       continue;
-    offload_ctx.argument_captures.push_back(capture->second);
-    (is_direct(entry) ? item.is_kernel_argument : entry.is_kernel_argument) =
-        true;
+    SgVariableSymbol *capture = captures.at(mappedVariable(entry));
+    if (!symbols.insert(capture).second) {
+      fprintf(stderr,
+              "REX_OMP_LOWERING_INVARIANT[kernel-argument]: %s has several "
+              "kernel arguments\n",
+              capture->get_name().getString().c_str());
+      ROSE_ABORT();
+    }
+    offload_ctx.argument_captures.push_back(capture);
   }
   arguments = buildMapArguments(entries, target->get_scope());
   return symbols;
@@ -5499,6 +5925,15 @@ void appendExpandedMapEntryDynamicPass(const ExpandedMapEntry &entry,
         buildResolvedMapItemArgumentExpressions(entry.direct_item, scope);
     if (argument.is_literal)
       declareLiteralMapArgument(argument, literal_counter, block);
+    if (const size_t distance = entry.direct_item.object_distance) {
+      SgType *type = buildLongLongType();
+      SgExpression *object = buildSubtractOp(
+          buildCastExp(buildVarRefExp(arrays.index), type),
+          buildLongLongIntVal(static_cast<long long>(distance) - 1), type);
+      argument.mapping_type_expression =
+          buildBitOrOp(argument.mapping_type_expression,
+                       buildLshiftOp(object, buildIntVal(48), type), type);
+    }
     storeMapArgument(argument, arrays, block);
     return;
   }
@@ -5532,9 +5967,9 @@ void appendExpandedMapEntryDynamicPass(const ExpandedMapEntry &entry,
           element_expr, entry.resolved_mapper, entry.use_kind, entry.use_map_op,
           entry.runtime_flag_bits, entry.anchor_stmt, nested_entries,
           active_mappers, mapper_expressions);
-      for (ExpandedMapEntry &nested : nested_entries)
-        nested.is_kernel_argument = nested.direct_item.is_kernel_argument =
-            entry.is_kernel_argument;
+      nested_entries =
+          completeMapEntries(nested_entries, isSgStatement(entry.anchor_stmt),
+                             {}, mapper_expressions);
       appendExpandedMapEntriesDynamicPass(nested_entries, pass, current_block,
                                           scope, arrays, loop_counter,
                                           literal_counter);
@@ -7315,7 +7750,9 @@ static void transOmpTargetDataTransfer(SgNode *node) {
       isSgOmpTargetUpdateStatement(target)
           ? collectOmpTargetUpdateInfo(target, mapper_expressions)
           : buildMapArguments(
-                collectExpandedMapItems(target, mapper_expressions),
+                completeMapEntries(
+                    collectExpandedMapItems(target, mapper_expressions), target,
+                    {}, mapper_expressions),
                 target->get_scope());
 
   SgBasicBlock *block = replaceByBlock(target);
