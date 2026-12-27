@@ -1720,9 +1720,13 @@ SgName SgModifierType::get_mangled(void) const {
   if (type_mod.isRestrict())
     mangled_name << "RST";
   if (type_mod.isVectorType()) {
-    ROSE_ASSERT(type_mod.get_vector_size() != 0);
+    ROSE_ASSERT((type_mod.get_vector_size() == 0) ==
+                (p_vector_size_expression != nullptr));
     mangled_name << (type_mod.isExtendedVectorType() ? "EXTVECTOR" : "VECTOR");
-    mangled_name << std::to_string(type_mod.get_vector_size()) << "_";
+    if (p_vector_size_expression != nullptr)
+      mangled_name << mangleExpression(p_vector_size_expression) << "_";
+    else
+      mangled_name << std::to_string(type_mod.get_vector_size()) << "_";
   }
   if (type_mod.haveAddressSpace())
     mangled_name << "ADDRESS_SPACE_" << type_mod.get_address_space_value()
@@ -2548,6 +2552,7 @@ SgModifierType::insertModifierTypeIntoTypeTable(SgModifierType *result) {
     ROSE_ABORT();
   }
   ROSE_ASSERT(result->get_parent() == nullptr);
+  ROSE_ASSERT(result->get_vector_size_expression() == nullptr);
   ROSE_ASSERT(SgNode::isLiveNode(result->get_base_type()));
   ROSE_ASSERT(!result->get_base_type()->has_source_prototype());
 

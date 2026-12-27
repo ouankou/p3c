@@ -4539,7 +4539,8 @@ void installSourcePositions(SgNode *node, SourcePositions positions,
 
 TypeModifierFields typeModifierFieldsFromJson(const JsonValue &json,
                                               const std::string &context,
-                                              const std::string &prefix) {
+                                              const std::string &prefix,
+                                              bool has_dependent_vector_size) {
   auto bits = bitVectorFromJson(json.at(prefix + "_modifier_vector"),
                                 context + " " + prefix + "_modifier_vector",
                                 SgTypeModifier::e_last_modifier);
@@ -4570,16 +4571,16 @@ TypeModifierFields typeModifierFieldsFromJson(const JsonValue &json,
   const int64_t address_space =
       json.requiredInt(prefix + "_address_space_value");
   const int64_t vector_size = json.requiredInt(prefix + "_vector_size");
+  const bool is_vector = bits[SgTypeModifier::e_vector_type__] ||
+                         bits[SgTypeModifier::e_extended_vector_type];
   if (alignment < std::numeric_limits<int>::min() ||
       alignment > std::numeric_limits<int>::max() ||
       sentinel < std::numeric_limits<long>::min() ||
       sentinel > std::numeric_limits<long>::max() || address_space < 0 ||
       static_cast<uint64_t>(address_space) >
           std::numeric_limits<unsigned>::max() ||
-      vector_size < 0 ||
-      ((bits[SgTypeModifier::e_vector_type__] ||
-        bits[SgTypeModifier::e_extended_vector_type]) &&
-       vector_size == 0) ||
+      vector_size < 0 || (has_dependent_vector_size && !is_vector) ||
+      (is_vector && (vector_size == 0) != has_dependent_vector_size) ||
       static_cast<uint64_t>(vector_size) >
           std::numeric_limits<unsigned>::max()) {
     throw std::runtime_error("AST JSON " + context +
@@ -5507,10 +5508,16 @@ bool serializedTypeHasSourcePrototype(const JsonValue &json) {
   return false;
 }
 
+bool serializedReferenceIsPresent(const JsonValue &json) {
+  return json.requiredInt("node") != 0 || json.find("owned_kind") != nullptr;
+}
+
 bool serializedTypeOwnsSourceIdentity(const JsonValue &json) {
   const std::string kind = json.requiredString("kind");
   return kind == "SgAutoType" ||
          (kind == "SgTypeBitInt" && json.requiredInt("width") == 0) ||
+         (kind == "SgModifierType" &&
+          serializedReferenceIsPresent(json.at("vector_size_expression"))) ||
          ((kind == "SgPointerType" || kind == "SgReferenceType" ||
            kind == "SgRvalueReferenceType" || kind == "SgModifierType") &&
           serializedTypeHasSourcePrototype(json.at("base")));
@@ -5754,8 +5761,34 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     });
   }
   if (kind == "SgModifierType") {
-    const auto modifier = typeModifierFieldsFromJson(json, kind, "type");
+    auto operands = std::make_shared<InlineExpressionConstruction>();
+    SgExpression *vector_size =
+        expressionFromRef(json.at("vector_size_expression"), nodes, *operands);
+    const auto modifier =
+        typeModifierFieldsFromJson(json, kind, "type", vector_size != nullptr);
     const auto base = decodeTypeComponent(json.at("base"), nodes, role);
+    const bool is_extended =
+        modifier.bits[SgTypeModifier::e_extended_vector_type];
+    if (vector_size != nullptr)
+      return recipe([base, vector_size, is_extended, operands] {
+        SgType *element = base();
+        if (vector_size->get_parent() != nullptr) {
+          auto *type = isSgModifierType(vector_size->get_parent());
+          if (type == nullptr ||
+              type->get_vector_size_expression() != vector_size ||
+              type->get_base_type() != element ||
+              type->get_typeModifier().isExtendedVectorType() != is_extended)
+            throw std::runtime_error("AST JSON size of a vector type already "
+                                     "has a different lexical owner");
+          operands->publish();
+          return type;
+        }
+        auto *type = SageBuilder::buildDependentVectorType(element, vector_size,
+                                                           is_extended);
+        operands->own(type);
+        SourceTypeConstruction::current()->take(*operands);
+        return type;
+      });
     return recipe(
         [base, modifier, role] {
           auto candidate = std::make_unique<SgModifierType>(base());

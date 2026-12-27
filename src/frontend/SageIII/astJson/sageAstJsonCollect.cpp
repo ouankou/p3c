@@ -478,6 +478,9 @@ rawTypeJson(SgType *type,
       fields.push_back(jsonString("base") + ": " +
                        rawTypeJson(modifier->get_base_type(), ids));
       appendRawTypeModifierFields(fields, modifier->get_typeModifier(), "type");
+      fields.push_back(jsonString("vector_size_expression") + ": " +
+                       rawTypeOwnedExpressionRef(
+                           modifier->get_vector_size_expression(), ids));
     } else if (SgTypeLabel *label_type = isSgTypeLabel(type)) {
       fields.push_back(
           rawStringField("name", label_type->get_name().getString()));
@@ -1697,6 +1700,8 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
       add_type_owned_expression_dependencies(array->get_index());
     } else if (SgModifierType *modifier = isSgModifierType(type)) {
       add_type(modifier->get_base_type());
+      add_type_owned_expression_dependencies(
+          modifier->get_vector_size_expression());
     } else if (SgTypedefType *typedef_type = isSgTypedefType(type)) {
       addSubtreeNodes(typedef_type->get_declaration(), nodes, seen);
     } else if (SgClassType *class_type = isSgClassType(type)) {

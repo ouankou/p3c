@@ -5514,12 +5514,15 @@ public:
       clang::DeducedTemplateSpecializationType
           *deduced_template_specialization_type,
       SgNode **node);
+  // The operand of a type that depends on a template parameter, as an
+  // expression without a parent
+  SgExpression *buildDependentTypeOperand(const clang::Type *type,
+                                          clang::Expr *operand,
+                                          const char *context);
   virtual bool VisitDependentSizedExtVectorType(
-      clang::DependentSizedExtVectorType *dependent_sized_ext_vector_type,
-      SgNode **node);
-  virtual bool
-  VisitDependentVectorType(clang::DependentVectorType *dependent_vector_type,
-                           SgNode **node);
+      clang::DependentSizedExtVectorType *vector_type, SgNode **node);
+  virtual bool VisitDependentVectorType(clang::DependentVectorType *vector_type,
+                                        SgNode **node);
   virtual bool
   VisitFunctionNoProtoType(clang::FunctionNoProtoType *function_no_proto_type,
                            SgNode **node);

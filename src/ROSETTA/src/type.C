@@ -560,6 +560,13 @@ void Grammar::setUpTypes() {
   ModifierType.setDataPrototype("SgTypeModifier", "typeModifier", "",
                                 NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                                 NO_TRAVERSAL, NO_DELETE);
+  // The operand of the attribute if a vector type depends on a template
+  // parameter: a number of elements for ext_vector_type, and of bytes for
+  // vector_size.  The number in the modifier is zero then.
+  ModifierType.setDataPrototype(
+      "SgExpression*", "vector_size_expression", "= nullptr",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
+      DEF_DELETE, COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
   FunctionType.setFunctionPrototype("HEADER_FUNCTION_TYPE",
                                     "../Grammar/Type.code");
   FunctionType.setDataPrototype("SgFunctionTypeTable*", "function_type_table",

@@ -194,6 +194,12 @@ ROSE_DLL_API SgTypeOfType *buildTypeOfType(SgExpression *base_expression,
 ROSE_DLL_API SgModifierType *buildModifierType(SgType *base_type,
                                                const SgTypeModifier &modifier);
 
+//! A vector type that depends on a template parameter.  The size is the operand
+//! of the attribute ext_vector_type (elements) or vector_size (bytes).
+ROSE_DLL_API SgModifierType *buildDependentVectorType(SgType *element_type,
+                                                      SgExpression *size,
+                                                      bool extended);
+
 //! Build a const type.
 ROSE_DLL_API SgModifierType *buildConstType(SgType *base_type = nullptr);
 

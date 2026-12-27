@@ -6106,22 +6106,30 @@ bool ClangToSageTranslator::VisitBitIntType(clang::BitIntType *bit_int_type,
   return VisitType(bit_int_type, node);
 }
 
-bool ClangToSageTranslator::VisitDependentBitIntType(
-    clang::DependentBitIntType *bit_int_type, SgNode **node) {
+SgExpression *ClangToSageTranslator::buildDependentTypeOperand(
+    const clang::Type *type, clang::Expr *operand, const char *context) {
   SemanticExpressionConstruction semantic_expression(
-      p_semantic_expression_subtree_depth, "dependent-bit-int-width");
-  // Clang shares the type between templates.  Resolve the parameters of the
-  // width in the template that uses it here.
+      p_semantic_expression_subtree_depth, context);
+  // Clang shares dependent types between templates.  Resolve the parameters of
+  // the operand in the template that uses the type here.
   llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
       canonical_context(p_canonical_template_argument_context,
-                        bit_int_type->isCanonicalUnqualified()
+                        type->isCanonicalUnqualified()
                             ? std::optional<const clang::DeclContext *>(
                                   currentTemplateParameterDeclContext())
                             : p_canonical_template_argument_context);
-  SgExpression *width = prepareExpressionForAttachment(
-      isSgExpression(Traverse(bit_int_type->getNumBitsExpr())));
-  requireExactType(width->get_type(), "dependent-bit-int-width", bit_int_type);
-  *node = SageBuilder::buildBitIntType(bit_int_type->isUnsigned(), width);
+  SgExpression *result =
+      prepareExpressionForAttachment(isSgExpression(Traverse(operand)));
+  requireExactType(result->get_type(), context, type);
+  return result;
+}
+
+bool ClangToSageTranslator::VisitDependentBitIntType(
+    clang::DependentBitIntType *bit_int_type, SgNode **node) {
+  *node = SageBuilder::buildBitIntType(
+      bit_int_type->isUnsigned(),
+      buildDependentTypeOperand(bit_int_type, bit_int_type->getNumBitsExpr(),
+                                "dependent-bit-int-width"));
   return VisitType(bit_int_type, node);
 }
 
@@ -6131,28 +6139,13 @@ bool ClangToSageTranslator::VisitDependentSizedArrayType(
       buildTypeFromQualifiedType(dependent_sized_array_type->getElementType()),
       "dependent-array-element-type", dependent_sized_array_type);
 
-  clang::Expr *size_expr = dependent_sized_array_type->getSizeExpr();
-  if (size_expr != NULL) {
-    SemanticExpressionConstruction semantic_expression(
-        p_semantic_expression_subtree_depth, "dependent-array-bound");
-    // Clang interns dependent bounds across templates. Resolve their parameter
-    // coordinates in this use's typed owner before constructing the expression.
-    llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
-        canonical_context(p_canonical_template_argument_context,
-                          dependent_sized_array_type->isCanonicalUnqualified()
-                              ? std::optional<const clang::DeclContext *>(
-                                    currentTemplateParameterDeclContext())
-                              : p_canonical_template_argument_context);
-    SgNode *tmp_expr = Traverse(size_expr);
-    SgExpression *array_size =
-        prepareExpressionForAttachment(isSgExpression(tmp_expr));
-    requireExactType(array_size->get_type(), "dependent-array-size-type",
-                     dependent_sized_array_type);
-    *node = SageBuilder::buildArrayType(type, array_size);
-  } else {
-    // Size may be deduced from an initializer; represent as unknown-size array.
-    *node = SageBuilder::buildArrayType(type);
-  }
+  // The size may be deduced from an initializer.
+  clang::Expr *size = dependent_sized_array_type->getSizeExpr();
+  *node = SageBuilder::buildArrayType(
+      type, size != nullptr
+                ? buildDependentTypeOperand(dependent_sized_array_type, size,
+                                            "dependent-array-size")
+                : nullptr);
 
   return VisitArrayType(dependent_sized_array_type, node);
 }
@@ -6626,22 +6619,31 @@ bool ClangToSageTranslator::VisitDeducedTemplateSpecializationType(
 }
 
 bool ClangToSageTranslator::VisitDependentSizedExtVectorType(
-    clang::DependentSizedExtVectorType *dependent_sized_ext_vector_type,
-    SgNode **node) {
-  (void)node;
-  // Numeric vector storage cannot represent this unevaluated dimension.
-  // Reject before publishing a type with a fabricated element count.
-  failExactTypeTranslation("unsupported-dependent-vector-type",
-                           dependent_sized_ext_vector_type);
+    clang::DependentSizedExtVectorType *vector_type, SgNode **node) {
+  SgType *element = requireExactType(
+      buildTypeFromQualifiedType(vector_type->getElementType()),
+      "vector-element-type", vector_type);
+  *node = SageBuilder::buildDependentVectorType(
+      element,
+      buildDependentTypeOperand(vector_type, vector_type->getSizeExpr(),
+                                "dependent-vector-size"),
+      true);
+  return VisitType(vector_type, node);
 }
 
 bool ClangToSageTranslator::VisitDependentVectorType(
-    clang::DependentVectorType *dependent_vector_type, SgNode **node) {
-  (void)node;
-  // Numeric vector storage cannot represent this unevaluated dimension.
-  // Reject before publishing a type with a fabricated element count.
-  failExactTypeTranslation("unsupported-dependent-vector-type",
-                           dependent_vector_type);
+    clang::DependentVectorType *vector_type, SgNode **node) {
+  if (vector_type->getVectorKind() != clang::VectorKind::Generic)
+    failExactTypeTranslation("unsupported-dependent-vector-kind", vector_type);
+  SgType *element = requireExactType(
+      buildTypeFromQualifiedType(vector_type->getElementType()),
+      "vector-element-type", vector_type);
+  *node = SageBuilder::buildDependentVectorType(
+      element,
+      buildDependentTypeOperand(vector_type, vector_type->getSizeExpr(),
+                                "dependent-vector-size"),
+      false);
+  return VisitType(vector_type, node);
 }
 
 bool ClangToSageTranslator::VisitFunctionNoProtoType(
