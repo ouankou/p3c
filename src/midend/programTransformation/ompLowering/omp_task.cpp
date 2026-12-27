@@ -67,14 +67,14 @@ static SgExpression *buildDependenceStart(SgExpression *item) {
       arrayType != nullptr ? arrayType->get_base_type() : getElementType(type));
 }
 
-// Put the task into a block that first makes the list of its dependences:
+// Put a directive into a block that first makes the list of its dependences:
 //   {
 //     void *dependences = 0;
 //     rex_omp_add_dependence(&dependences, (const void *)&x, 1);
 //     #pragma omp task ...
 //   }
 // Returns the argument for the list.
-static SgExpression *insertTaskDependences(SgOmpTaskStatement *target) {
+static SgExpression *insertDependences(SgStatement *target) {
   const auto clauses = getClause(target, V_SgOmpDependClause);
   if (clauses.empty())
     return buildIntVal(0);
@@ -123,7 +123,7 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
   cutPreprocessingInfo(target, PreprocessingInfo::before, save_buf1);
   cutPreprocessingInfo(target, PreprocessingInfo::after, save_buf2);
 
-  SgExpression *dependences = insertTaskDependences(target);
+  SgExpression *dependences = insertDependences(target);
 
   std::string wrapper_name;
   ASTtools::VarSymSet_t syms;
@@ -194,6 +194,16 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
 
   pastePreprocessingInfo(task_call, PreprocessingInfo::before, save_buf1);
   pastePreprocessingInfo(task_call, PreprocessingInfo::after, save_buf2);
+}
+
+void OmpSupport::waitForDependences(SgStatement *directive) {
+  if (!hasClause(directive, V_SgOmpDependClause))
+    return;
+  SgExpression *dependences = insertDependences(directive);
+  insertStatementBefore(
+      directive, buildFunctionCallStmt(
+                     "rex_omp_wait_for_dependences", buildVoidType(),
+                     buildExprListExp(dependences), directive->get_scope()));
 }
 
 //! Translate omp task

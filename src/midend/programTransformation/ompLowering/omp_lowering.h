@@ -62,6 +62,10 @@ void retireConsumedOmpDirective(SgStatement *directive);
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);
 
+//! Wait for the tasks that a directive depends on.  The directive itself then
+//! runs at once, also if it has a nowait clause.
+void waitForDependences(SgStatement *directive);
+
 //! An atomic compare construct asks whether its object and another value have
 //! the same representation: 0.0 and -0.0 differ, and a NaN is equal to itself.
 void compareRepresentations(SgStatement *body);

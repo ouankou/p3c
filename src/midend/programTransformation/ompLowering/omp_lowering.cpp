@@ -4431,18 +4431,13 @@ void transOmpLoop(SgNode *node) {
 //! Check if an OpenMP statement has a clause of type vvt
 Rose_STL_Container<SgOmpClause *> getClause(SgStatement *clause_stmt,
                                             const VariantVector &vvt) {
-  ROSE_ASSERT(clause_stmt != NULL);
-  SgOmpClausePtrList clauses;
-  if (isSgOmpClauseBodyStatement(clause_stmt)) {
-    clauses = (isSgOmpClauseBodyStatement(clause_stmt))->get_clauses();
-  } else if (isSgOmpClauseStatement(clause_stmt)) {
-    clauses = (isSgOmpClauseStatement(clause_stmt))->get_clauses();
-  } else {
-    ROSE_ABORT();
-  };
-  Rose_STL_Container<SgOmpClause *> p_clause =
-      NodeQuery::queryNodeList<SgOmpClause>(clauses, vvt);
-  return p_clause;
+  ASSERT_not_null(clause_stmt);
+  // A taskwait directive owns its clauses without a list node.
+  auto *taskwait = isSgOmpTaskwaitStatement(clause_stmt);
+  SgOmpClausePtrList clauses =
+      taskwait != nullptr ? taskwait->get_clauses()
+                          : getOmpClauseList(clause_stmt)->get_clauses();
+  return NodeQuery::queryNodeList<SgOmpClause>(clauses, vvt);
 }
 
 //! Check if an OpenMP statement has a clause of type vt
@@ -6748,6 +6743,7 @@ static SgExpression *copyOnlyClauseExpression(SgOmpClauseBodyStatement *target,
 static void transOmpTargetRegion(SgNode *node) {
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != nullptr);
+  waitForDependences(target);
 
   const unsigned constructs = leafConstructs(target);
   ROSE_ASSERT((constructs & kTarget) != 0);
@@ -7126,7 +7122,11 @@ static void replaceByThreadCall(SgStatement *target, const char *name) {
 void transOmpTaskwait(SgNode *node) {
   SgOmpTaskwaitStatement *target = isSgOmpTaskwaitStatement(node);
   ROSE_ASSERT(target != NULL);
-  replaceByThreadCall(target, "__kmpc_omp_taskwait");
+  if (!hasClause(target, V_SgOmpDependClause))
+    return replaceByThreadCall(target, "__kmpc_omp_taskwait");
+  waitForDependences(target);
+  removeStatement(target, false);
+  retireConsumedOmpDirective(target);
 }
 
 //! Lower one taskgroup to the exact LLVM OpenMP runtime scope operations.
@@ -7206,6 +7206,7 @@ void transOmpFlush(SgNode *node) {
 static void transOmpTargetDataTransfer(SgNode *node) {
   SgStatement *target = isSgStatement(node);
   ROSE_ASSERT(target != nullptr);
+  waitForDependences(target);
   MapperExpressionStorage mapper_expressions;
   MapArguments arguments =
       isSgOmpTargetUpdateStatement(target)
@@ -7828,23 +7829,12 @@ SgInitializedNamePtrList collectClauseVariables(SgStatement *clause_stmt,
 
 SgExpression *getClauseExpression(SgStatement *clause_stmt,
                                   const VariantVector &vvt) {
-  SgExpression *expr = NULL;
-  ROSE_ASSERT(clause_stmt != NULL);
-  SgOmpClausePtrList clauses;
-  if (isSgOmpClauseBodyStatement(clause_stmt)) {
-    clauses = (isSgOmpClauseBodyStatement(clause_stmt))->get_clauses();
-  } else if (isSgOmpClauseStatement(clause_stmt)) {
-    clauses = (isSgOmpClauseStatement(clause_stmt))->get_clauses();
-  } else {
-    ROSE_ABORT();
-  }
-  Rose_STL_Container<SgOmpClause *> p_clause =
-      NodeQuery::queryNodeList<SgOmpClause>(clauses, vvt);
   // It is possible that the requested clauses are not found. We allow returning
   // NULL expression. Liao, 6/16/2015
-  if (p_clause.size() >= 1)
-    expr = isSgOmpExpressionClause(p_clause[0])->get_expression();
-  return expr;
+  const auto clauses = getClause(clause_stmt, vvt);
+  return clauses.empty()
+             ? nullptr
+             : isSgOmpExpressionClause(clauses.front())->get_expression();
 }
 
 //! Collect all variables from OpenMP clauses associated with an omp statement:
@@ -7878,9 +7868,7 @@ getReductionOperationType(SgInitializedName *init_name,
                           SgOmpClauseBodyStatement *clause_stmt) {
   ROSE_ASSERT(init_name != NULL);
   ROSE_ASSERT(clause_stmt != NULL);
-  Rose_STL_Container<SgOmpClause *> p_clause =
-      NodeQuery::queryNodeList<SgOmpClause>(clause_stmt->get_clauses(),
-                                            V_SgOmpReductionClause);
+  const auto p_clause = getClause(clause_stmt, V_SgOmpReductionClause);
   ROSE_ASSERT(!p_clause.empty());
 
   for (SgOmpClause *clause : p_clause) {
