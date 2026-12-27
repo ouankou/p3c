@@ -58,6 +58,22 @@ void transOmpSections(SgNode *node);
 void transOmpTask(SgNode *node);
 void retireConsumedOmpDirective(SgStatement *directive);
 
+//! Put a block in the place of a directive.  The directive stays in the block
+//! while the caller fills it, since clauses look up names from there.
+SgBasicBlock *replaceByBlock(SgStatement *directive);
+
+//! The constructs that a directive consists of, the outer ones first
+enum LeafConstruct : unsigned {
+  kTarget = 1,
+  kTeams = 2,
+  kDistribute = 4,
+  kParallel = 8,
+  kFor = 16
+};
+
+//! The constructs of a directive that can be a part of a kernel, or 0
+unsigned leafConstructs(const SgNode *directive);
+
 //! Translate omp for loops
 void transOmpLoop(SgNode *node);
 
@@ -97,9 +113,6 @@ unsigned long long requireExactPositiveIntegralConstant(
 //! contract violation.
 void requireExactIntegralConstantExpression(SgExpression *expression,
                                             const char *contract);
-
-//! Translate "omp target data"
-void transOmpTargetData(SgNode *node);
 
 //! Translate omp barrier
 void transOmpBarrier(SgNode *node);

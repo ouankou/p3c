@@ -3,6 +3,8 @@
 
 #include "sage3basic.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 using namespace std;
 using namespace SageBuilder;
 using namespace SageInterface;
@@ -451,6 +453,258 @@ defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
   return SgOmpClause::e_omp_defaultmap_behavior_default;
 }
 
+unsigned leafConstructs(const SgNode *directive) {
+  switch (directive->variantT()) {
+  case V_SgOmpTargetStatement:
+    return kTarget;
+  case V_SgOmpTargetTeamsStatement:
+    return kTarget | kTeams;
+  case V_SgOmpTargetTeamsDistributeStatement:
+    return kTarget | kTeams | kDistribute;
+  case V_SgOmpTargetTeamsDistributeParallelForStatement:
+    return kTarget | kTeams | kDistribute | kParallel | kFor;
+  case V_SgOmpTargetParallelStatement:
+    return kTarget | kParallel;
+  case V_SgOmpTargetParallelForStatement:
+    return kTarget | kParallel | kFor;
+  case V_SgOmpTeamsStatement:
+    return kTeams;
+  case V_SgOmpTeamsDistributeStatement:
+    return kTeams | kDistribute;
+  case V_SgOmpTeamsDistributeParallelForStatement:
+    return kTeams | kDistribute | kParallel | kFor;
+  case V_SgOmpDistributeStatement:
+    return kDistribute;
+  case V_SgOmpDistributeParallelForStatement:
+    return kDistribute | kParallel | kFor;
+  case V_SgOmpParallelStatement:
+    return kParallel;
+  case V_SgOmpForStatement:
+    return kFor;
+  default:
+    return 0;
+  }
+}
+
+// The directive for a combination of constructs that becomes one kernel, or
+// null
+static SgOmpClauseBodyStatement *buildTargetDirective(unsigned constructs) {
+  switch (constructs) {
+  case kTarget | kTeams:
+    return new SgOmpTargetTeamsStatement(nullptr, nullptr,
+                                         new SgOmpClauseList());
+  case kTarget | kTeams | kDistribute:
+    return new SgOmpTargetTeamsDistributeStatement(nullptr, nullptr,
+                                                   new SgOmpClauseList());
+  case kTarget | kTeams | kDistribute | kParallel | kFor:
+    return new SgOmpTargetTeamsDistributeParallelForStatement(
+        nullptr, nullptr, new SgOmpClauseList());
+  case kTarget | kParallel:
+    return new SgOmpTargetParallelStatement(nullptr, nullptr,
+                                            new SgOmpClauseList());
+  case kTarget | kParallel | kFor:
+    return new SgOmpTargetParallelForStatement(nullptr, nullptr,
+                                               new SgOmpClauseList());
+  default:
+    return nullptr;
+  }
+}
+
+// An if clause without a modifier applies to all constructs of its directive.
+static void nameConstructOfIfClause(SgOmpClauseBodyStatement *directive,
+                                    SgOmpClause::omp_if_modifier_enum name) {
+  for (SgOmpClause *clause : getClause(directive, V_SgOmpIfClause))
+    if (isSgOmpIfClause(clause)->get_modifier() ==
+        SgOmpClause::e_omp_if_modifier_unknown)
+      isSgOmpIfClause(clause)->set_modifier(name);
+}
+
+static void removeClauseVariable(SgOmpClauseBodyStatement *directive,
+                                 VariantT kind, SgInitializedName *variable) {
+  for (SgOmpClause *clause : getClause(directive, kind)) {
+    SgExpressionPtrList &items =
+        isSgOmpVariablesClause(clause)->get_variables()->get_expressions();
+    for (auto item = items.begin(); item != items.end();) {
+      SgVarRefExp *reference = isSgVarRefExp(*item);
+      if (reference != nullptr &&
+          reference->get_symbol()->get_declaration() == variable) {
+        item = items.erase(item);
+        reference->set_parent(nullptr);
+        SageInterface::deleteAST(reference);
+      } else {
+        ++item;
+      }
+    }
+    if (items.empty()) {
+      getOmpClauseList(directive)->remove_clause(clause);
+      SageInterface::deleteAST(clause);
+    }
+  }
+}
+
+static void moveClauses(SgOmpClauseBodyStatement *source,
+                        SgOmpClauseBodyStatement *destination) {
+  SgOmpClauseList *clauses = getOmpClauseList(source);
+  while (!clauses->get_clauses().empty()) {
+    SgOmpClause *clause = clauses->get_clauses().front();
+    clauses->remove_clause(clause);
+    getOmpClauseList(destination)->append_clause(clause);
+  }
+}
+
+// Return whether a map or defaultmap clause of a target directive copies a
+// variable back.
+static bool isMappedBack(SgOmpClauseBodyStatement *target,
+                         SgInitializedName *variable) {
+  auto copies_back = [](SgOmpClause::omp_map_operator_enum map_type) {
+    return map_type != SgOmpClause::e_omp_map_to &&
+           map_type != SgOmpClause::e_omp_map_alloc &&
+           map_type != SgOmpClause::e_omp_map_storage;
+  };
+  for (SgOmpClause *clause : getClause(target, V_SgOmpMapClause)) {
+    SgOmpMapClause *map = isSgOmpMapClause(clause);
+    for (SgExpression *item : map->get_variables()->get_expressions()) {
+      SgVarRefExp *reference =
+          isSgVarRefExp(isSgOmpMapItem(item)->get_expression());
+      if (reference != nullptr &&
+          reference->get_symbol()->get_declaration() == variable)
+        return copies_back(map->get_operation());
+    }
+  }
+  const auto behavior = defaultmapBehavior(
+      target, variable->get_type()->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                              SgType::STRIP_TYPEDEF_TYPE |
+                                              SgType::STRIP_REFERENCE_TYPE));
+  return behavior == SgOmpClause::e_omp_defaultmap_behavior_from ||
+         behavior == SgOmpClause::e_omp_defaultmap_behavior_tofrom;
+}
+
+// Give the program a copy of a variable for a target directive.
+static SgInitializedName *copyForTarget(SgOmpClauseBodyStatement *target,
+                                        SgBasicBlock *block,
+                                        SgInitializedName *variable,
+                                        bool has_value) {
+  SgType *type = Rose::AST::referencedType(variable->get_type());
+  const bool is_array =
+      isSgArrayType(type->stripTypedefsAndModifiers()) != nullptr;
+  const std::string name = "__" + variable->get_name().getString() +
+                           "_on_target" +
+                           SageInterface::generateUniqueVariableName(block, "");
+  SgVariableDeclaration *copy = buildVariableDeclaration(
+      name, type,
+      has_value && !is_array
+          ? buildAssignInitializer(buildVarRefExp(variable), type)
+          : nullptr,
+      block);
+  SageInterface::insertStatementBefore(target, copy);
+  if (has_value && is_array)
+    SageInterface::insertStatementBefore(
+        target,
+        buildFunctionCallStmt(
+            "__builtin_memcpy", buildPointerType(buildVoidType()),
+            buildExprListExp(buildVarRefExp(copy), buildVarRefExp(variable),
+                             buildSizeOfOp(buildVarRefExp(copy),
+                                           requireTargetSizeType(block))),
+            block));
+  replaceVariableReferences(
+      target, isSgVariableSymbol(variable->get_symbol_from_symbol_table()),
+      getFirstVarSym(copy));
+  return getFirstVarSym(copy)->get_declaration();
+}
+
+// Many programs nest the constructs that one kernel implements:
+//   #pragma omp target
+//   #pragma omp teams distribute parallel for
+//   for (...)
+// Combine them if a construct is the whole region of the one around it.
+static void combineTargetDirectives(SgSourceFile *file) {
+  for (SgOmpClauseBodyStatement *target :
+       collectDirectives(file, target_directives)) {
+    // Variables that a nested construct updates, but not for the host
+    std::vector<SgInitializedName *> local_results;
+    // Those that have no value at the beginning
+    std::set<SgInitializedName *> private_results;
+    while (true) {
+      SgStatement *region = target->get_body();
+      while (SgBasicBlock *block = isSgBasicBlock(region)) {
+        if (block->get_statements().size() != 1)
+          break;
+        region = block->get_statements().front();
+      }
+      SgOmpClauseBodyStatement *nested = isSgOmpClauseBodyStatement(region);
+      const unsigned outer = leafConstructs(target);
+      const unsigned inner = nested != nullptr ? leafConstructs(nested) : 0;
+      // The outermost construct of the nested directive follows the innermost
+      // one of the target directive.
+      if (inner == 0 || (inner & (~inner + 1)) <= outer)
+        break;
+      SgOmpClauseBodyStatement *combined = buildTargetDirective(outer | inner);
+      if (combined == nullptr)
+        break;
+
+      if ((inner & kParallel) != 0) {
+        nameConstructOfIfClause(target, SgOmpClause::e_omp_if_target);
+        nameConstructOfIfClause(nested, SgOmpClause::e_omp_if_parallel);
+      }
+      // The barrier at the end of the loop is the one of the parallel region.
+      removeClause(nested, V_SgOmpNowaitClause);
+      const VariantVector results =
+          toVariantVector({V_SgOmpReductionClause, V_SgOmpLastprivateClause,
+                           V_SgOmpLinearClause});
+      for (SgInitializedName *variable :
+           collectClauseVariables(nested, results)) {
+        if (!isInClauseVariableList(variable, target, V_SgOmpReductionClause) &&
+            (isInClauseVariableList(variable, target, V_SgOmpPrivateClause) ||
+             isInClauseVariableList(variable, target,
+                                    V_SgOmpFirstprivateClause) ||
+             !isMappedBack(target, variable))) {
+          if (std::find(local_results.begin(), local_results.end(), variable) ==
+              local_results.end())
+            local_results.push_back(variable);
+          if (isInClauseVariableList(variable, target, V_SgOmpPrivateClause))
+            private_results.insert(variable);
+        }
+      }
+      // The clauses of the inner construct decide about its variables.
+      for (SgInitializedName *variable : collectClauseVariables(
+               nested, toVariantVector(
+                           {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
+                            V_SgOmpReductionClause, V_SgOmpLastprivateClause,
+                            V_SgOmpLinearClause})))
+        for (VariantT kind : {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
+                              V_SgOmpSharedClause, V_SgOmpReductionClause})
+          removeClauseVariable(target, kind, variable);
+
+      getOmpClauseList(combined)->set_parent(combined);
+      moveClauses(target, combined);
+      moveClauses(nested, combined);
+      SgStatement *body = nested->get_body();
+      nested->set_body(nullptr);
+      body->set_parent(nullptr);
+      combined->set_body(body);
+      body->set_parent(combined);
+      Sg_File_Info *start = new Sg_File_Info(*target->get_startOfConstruct());
+      Sg_File_Info *end = new Sg_File_Info(*target->get_endOfConstruct());
+      combined->set_startOfConstruct(start);
+      combined->set_file_info(start);
+      combined->set_endOfConstruct(end);
+      start->set_parent(combined);
+      end->set_parent(combined);
+      SageInterface::movePreprocessingInfo(nested, target);
+      replaceStatement(target, combined, true);
+      retireConsumedOmpDirective(target);
+      target = combined;
+    }
+
+    if (local_results.empty())
+      continue;
+    SgBasicBlock *block = replaceByBlock(target);
+    for (SgInitializedName *variable : local_results)
+      copyForTarget(target, block, variable,
+                    private_results.count(variable) == 0);
+  }
+}
+
 // Map the variables that a target region uses although the directive has no
 // clause for them.
 static void patchUpImplicitMappingVariables(SgFile *file,
@@ -885,6 +1139,8 @@ void analyze_omp(SgSourceFile *file) {
     ROSE_ASSERT(node != NULL);
     analyzeOmpMetadirective(node);
   }
+
+  combineTargetDirectives(file);
 
   normalizeAssociatedLoops(file);
 

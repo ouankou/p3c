@@ -158,6 +158,8 @@ extern void xomp_freeArrayPointer(void *array, int *dimensions,
 #define XOMP_REDUCTION_BITXOR 11 // ^
 #define XOMP_REDUCTION_LOGAND 12 // &&
 #define XOMP_REDUCTION_LOGOR 13  // ||
+#define XOMP_REDUCTION_MAX 14
+#define XOMP_REDUCTION_MIN 15
 
 #define XOMP_BEYOND_BLOCK_REDUCTION_DECL(dtype)                                \
   dtype xomp_beyond_block_reduction_##dtype(dtype *per_block_results,          \
