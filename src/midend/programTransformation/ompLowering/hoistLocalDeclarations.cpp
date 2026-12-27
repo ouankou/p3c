@@ -20,7 +20,6 @@ bool OmpSupport::isOutlinedRegion(SgStatement *directive) {
   switch (directive->variantT()) {
   case V_SgOmpParallelStatement:
   case V_SgOmpTaskStatement:
-  case V_SgOmpTaskloopStatement:
   case V_SgOmpTargetStatement:
   case V_SgOmpTargetTeamsStatement:
   case V_SgOmpTargetParallelStatement:

@@ -5,12 +5,15 @@
 #include "ROSE_ABORT.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern int omp_get_num_threads(void);
 
 void XOMP_static_even_divide(long start, long orig_size, int chunk_count,
                              int chunk_id, long *chunk_offset,
@@ -97,6 +100,64 @@ void rex_omp_wait_for_dependences(void *dependences) {
   __kmpc_omp_wait_deps(NULL, __kmpc_global_thread_num(NULL), list->count,
                        list->items, 0, NULL);
   free(list);
+}
+
+static unsigned long long rex_count_iterations(long long lower, long long upper,
+                                               long long stride,
+                                               int is_increasing,
+                                               int is_unsigned) {
+  if (is_unsigned) {
+    /* This moves the unsigned values in their order onto the signed ones. */
+    lower ^= LLONG_MIN;
+    upper ^= LLONG_MIN;
+  }
+  const long long smallest = is_increasing ? lower : upper;
+  const long long largest = is_increasing ? upper : lower;
+  unsigned long long step = stride;
+  if (!is_increasing)
+    step = 0 - step;
+  return smallest > largest
+             ? 0
+             : ((unsigned long long)largest - smallest) / step + 1;
+}
+
+long long rex_omp_taskloop_tasks(long long lower, long long upper,
+                                 long long stride, int is_increasing,
+                                 int is_unsigned, long long grainsize,
+                                 long long num_tasks, int is_strict) {
+  const unsigned long long count =
+      rex_count_iterations(lower, upper, stride, is_increasing, is_unsigned);
+  unsigned long long tasks = 10ULL * omp_get_num_threads();
+  if (grainsize > 0)
+    tasks = is_strict ? (count + grainsize - 1) / grainsize : count / grainsize;
+  else if (num_tasks > 0)
+    tasks = num_tasks;
+  if (tasks == 0)
+    tasks = 1;
+  return tasks < count ? tasks : count;
+}
+
+int rex_omp_taskloop_part(long long task, long long tasks,
+                          long long strict_size, long long *lower,
+                          long long *upper, long long stride, int is_increasing,
+                          int is_unsigned) {
+  const unsigned long long count =
+      rex_count_iterations(*lower, *upper, stride, is_increasing, is_unsigned);
+  unsigned long long size = strict_size;
+  unsigned long long first = task * size;
+  if (strict_size == 0) {
+    /* The first tasks take the iterations that are left over. */
+    const unsigned long long rest = count % tasks;
+    const unsigned long long number = task;
+    size = count / tasks;
+    first = number * size + (number < rest ? number : rest);
+    size += number < rest;
+  }
+  if (size > count - first)
+    size = count - first;
+  *lower += first * stride;
+  *upper = *lower + (size - 1) * stride;
+  return first + size == count;
 }
 
 static int rex_task_entry(int gtid, void *task_ptr) {

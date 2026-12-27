@@ -5594,7 +5594,10 @@ class TaskDataEnvironmentConstruction {
                                 SgOmpClauseBodyStatement *region,
                                 SgStatement *body) {
     if (isSgOmpForStatement(region) || isSgOmpSimdStatement(region) ||
-        isSgOmpForSimdStatement(region))
+        isSgOmpForSimdStatement(region) ||
+        isSgOmpParallelMasterTaskloopStatement(region) ||
+        isSgOmpParallelMasterTaskloopSimdStatement(region) ||
+        (createsOpenMPTask(region) && !isSgOmpTaskStatement(region)))
       return SageInterface::getLoopIndexVariable(body) == variable;
     return false;
   }
