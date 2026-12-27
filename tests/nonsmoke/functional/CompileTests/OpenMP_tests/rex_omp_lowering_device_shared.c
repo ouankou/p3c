@@ -127,9 +127,33 @@ static int results_of_loops(int count) {
   return last[0] * 10 + scalar;
 }
 
+// The loop changes its own copy of a lastprivate variable.
+static int results_of_simd(int count) {
+  int x = 7, seen[4], result[2] = {5, 6};
+#pragma omp target map(from : seen) map(tofrom : x, result)
+  {
+    int pair[2] = {result[0], result[1]};
+    int *original = &x;
+#pragma omp simd lastprivate(x)
+    for (int i = 0; i < 4; i++) {
+      x = i;
+      seen[i] = *original;
+    }
+#pragma omp simd collapse(2) lastprivate(pair)
+    for (int i = 0; i < count; i++)
+      for (int j = 0; j < 2; j++)
+        pair[0] = pair[1] = i + j;
+    result[0] = pair[0];
+    result[1] = pair[1];
+  }
+  return (seen[0] * 10 + seen[3]) * 1000 + x * 100 + result[0] * 10 +
+         result[1];
+}
+
 int main(void) {
   printf("%d %d %d\n", nested(0), implicit(1, 3), implicit(1, 1));
   printf("%d %d %d %d\n", teams(3, 6), separate(9), both(1, 5), calls);
   printf("%d %d %d\n", serial_loop(9), arrays(5), results_of_loops(8));
+  printf("%d %d\n", results_of_simd(3), results_of_simd(0));
   return 0;
 }
