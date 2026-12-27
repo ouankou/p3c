@@ -11338,7 +11338,7 @@ constructBaseClassRecord(const NodeRecord &record, NodeMap &nodes,
   SgClassDeclaration *declaration =
       plain ? nodeByIdAs<SgClassDeclaration>(nodes, class_id) : nullptr;
   if (expression) {
-    SgDeclType *decl_type = isSgDeclType(source_type);
+    SgDeclType *decl_type = Rose::AST::writtenDecltype(source_type);
     if (decl_type == nullptr || decl_type->get_base_expression() == nullptr) {
       throw std::runtime_error(
           "AST JSON SgExpBaseClass requires an exact decltype source "

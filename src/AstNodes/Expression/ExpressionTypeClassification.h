@@ -47,6 +47,24 @@ inline SgDeclType *decltypeSpecifier(const SgNonrealDecl *link) {
              : nullptr;
 }
 
+// The decltype that a type is written as, directly or through typedefs.  Null
+// if there is none.
+inline SgDeclType *writtenDecltype(SgType *type) {
+  while (true) {
+    ASSERT_not_null(type);
+    if (auto *modifier = isSgModifierType(type)) {
+      type = modifier->get_base_type();
+    } else if (auto *alias = isSgTypedefType(type)) {
+      // SgTypedefType::get_base_type() looks through a decltype.
+      auto *declaration = isSgTypedefDeclaration(alias->get_declaration());
+      ASSERT_not_null(declaration);
+      type = declaration->get_base_type();
+    } else {
+      return isSgDeclType(type);
+    }
+  }
+}
+
 // The type itself, without qualifiers and without the names that spell it.
 inline SgType *unspelledType(SgType *type) {
   std::unordered_set<SgType *> visited;

@@ -12788,9 +12788,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       ASSERT_not_null(currentScope);
       SgType *sourceBaseType = baseClass->get_source_type();
       ASSERT_not_null(sourceBaseType);
-      if (isSgExpBaseClass(baseClass)) {
-        SgDeclType *declType = isSgDeclType(sourceBaseType);
-        ASSERT_not_null(declType);
+      if (SgDeclType *declType = isSgExpBaseClass(baseClass)
+                                     ? isSgDeclType(sourceBaseType)
+                                     : nullptr) {
         ASSERT_not_null(declType->get_base_expression());
         ASSERT_require(baseClass->get_base_class() == nullptr);
         SgDeclarationStatement *useSite = classDefinition->get_declaration();
@@ -12824,11 +12824,11 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         ASSERT_not_null(emittedBaseDeclaration);
       }
 
-      if (nonrealBaseClass != nullptr) {
-        SgNonrealDecl *nonrealDeclaration =
-            nonrealBaseClass->get_base_class_nonreal();
-        ASSERT_not_null(nonrealDeclaration);
-        ASSERT_require(emittedBaseDeclaration == nonrealDeclaration);
+      if (nonrealBaseClass != nullptr || isSgExpBaseClass(baseClass)) {
+        ASSERT_not_null(emittedBaseDeclaration);
+        ASSERT_require(nonrealBaseClass == nullptr ||
+                       emittedBaseDeclaration ==
+                           nonrealBaseClass->get_base_class_nonreal());
         SgDeclarationStatement *useSiteStatement =
             classDefinition->get_declaration();
         ASSERT_not_null(useSiteStatement);
