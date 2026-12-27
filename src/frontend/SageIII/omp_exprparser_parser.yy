@@ -1409,6 +1409,55 @@ class SgExpression;
     ROSE_ABORT();
   }
 
+  static std::vector<SgSymbol *> lookupOpenMPSageMemberSymbols(
+      const std::string & name, SgClassDefinition * definition,
+      std::set<SgClassDefinition *> & visited) {
+    if (name.empty() || definition == NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: member lookup "
+                   "has no exact name or class definition\n";
+      ROSE_ABORT();
+    }
+    if (!visited.insert(definition).second) {
+      return {};
+    }
+
+    std::vector<SgSymbol *> direct =
+        lookupDirectOpenMPSageSymbols(name, definition);
+    if (!direct.empty()) {
+      return direct;
+    }
+
+    std::vector<SgSymbol *> inherited;
+    std::set<SgSymbol *> identities;
+    for (SgBaseClass *base : definition->get_inheritances()) {
+      SgClassDeclaration *declaration =
+          base != NULL ? isSgClassDeclaration(base->get_base_class()) : NULL;
+      if (declaration != NULL &&
+          declaration->get_definingDeclaration() != NULL) {
+        declaration =
+            isSgClassDeclaration(declaration->get_definingDeclaration());
+      }
+      SgClassDefinition *base_definition =
+          declaration != NULL ? declaration->get_definition() : NULL;
+      if (base == NULL || declaration == NULL || base_definition == NULL) {
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: class '"
+                  << (definition->get_declaration() != NULL
+                          ? definition->get_declaration()->get_name().str()
+                          : std::string("<unnamed>"))
+                  << "' has a malformed base-class identity\n";
+        ROSE_ABORT();
+      }
+      for (SgSymbol *symbol : lookupOpenMPSageMemberSymbols(
+               name, base_definition, visited)) {
+        symbol = unwrapOpenMPSageAlias(symbol);
+        if (symbol != NULL && identities.insert(symbol).second) {
+          inherited.push_back(symbol);
+        }
+      }
+    }
+    return inherited;
+  }
+
   static SgExpression *buildOpenMPMemberReference(
       SgExpression * base, const std::string &name, bool through_pointer) {
     ROSE_ASSERT(base != NULL);
@@ -1444,16 +1493,15 @@ class SgExpression;
       ROSE_ABORT();
     }
     if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
-      const std::vector<SgSymbol *> symbols =
-          lookupDirectOpenMPSageSymbols(name, class_def);
-      SgSymbol *symbol =
-          requireUniqueOpenMPSageValueSymbol(symbols, name);
+      std::set<SgClassDefinition *> visited;
+      SgSymbol *symbol = requireUniqueOpenMPSageValueSymbol(
+          lookupOpenMPSageMemberSymbols(name, class_def, visited), name);
       if (isSgVariableSymbol(symbol) == NULL &&
           isSgMemberFunctionSymbol(symbol) == NULL &&
           isSgTemplateMemberFunctionSymbol(symbol) == NULL) {
         std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: exact Sage "
                      "binding '"
-                  << name << "' is not a direct class member\n";
+                  << name << "' is not a class member\n";
         ROSE_ABORT();
       }
       return buildOpenMPSageValueExpression(symbol, name);
@@ -1566,55 +1614,6 @@ class SgExpression;
     SgClassDefinition *definition =
         SageInterface::getEnclosingClassDefinition(omp_directive_node, true);
     return definition != NULL ? definition->get_declaration() : NULL;
-  }
-
-  static std::vector<SgSymbol *> lookupOpenMPSageMemberSymbols(
-      const std::string & name, SgClassDefinition * definition,
-      std::set<SgClassDefinition *> & visited) {
-    if (name.empty() || definition == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: member lookup "
-                   "has no exact name or class definition\n";
-      ROSE_ABORT();
-    }
-    if (!visited.insert(definition).second) {
-      return {};
-    }
-
-    std::vector<SgSymbol *> direct =
-        lookupDirectOpenMPSageSymbols(name, definition);
-    if (!direct.empty()) {
-      return direct;
-    }
-
-    std::vector<SgSymbol *> inherited;
-    std::set<SgSymbol *> identities;
-    for (SgBaseClass *base : definition->get_inheritances()) {
-      SgClassDeclaration *declaration =
-          base != NULL ? isSgClassDeclaration(base->get_base_class()) : NULL;
-      if (declaration != NULL &&
-          declaration->get_definingDeclaration() != NULL) {
-        declaration =
-            isSgClassDeclaration(declaration->get_definingDeclaration());
-      }
-      SgClassDefinition *base_definition =
-          declaration != NULL ? declaration->get_definition() : NULL;
-      if (base == NULL || declaration == NULL || base_definition == NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: class '"
-                  << (definition->get_declaration() != NULL
-                          ? definition->get_declaration()->get_name().str()
-                          : std::string("<unnamed>"))
-                  << "' has a malformed base-class identity\n";
-        ROSE_ABORT();
-      }
-      for (SgSymbol *symbol : lookupOpenMPSageMemberSymbols(
-               name, base_definition, visited)) {
-        symbol = unwrapOpenMPSageAlias(symbol);
-        if (symbol != NULL && identities.insert(symbol).second) {
-          inherited.push_back(symbol);
-        }
-      }
-    }
-    return inherited;
   }
 
   static std::vector<SgSymbol *> lookupOpenMPSageEnclosingMemberSymbols(
