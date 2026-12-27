@@ -200,6 +200,13 @@ requireClangOrderedDeclarationProvenanceForFrontend(
 }
 
 void mark_compiler_generated_frontend_specific(SgNode *node);
+
+// An explicit instantiation is translated to a directive that has the
+// instantiated declaration.
+inline SgNode *explicitlyInstantiatedDeclaration(SgNode *translated) {
+  auto *directive = isSgTemplateInstantiationDirectiveStatement(translated);
+  return directive != nullptr ? directive->get_declaration() : translated;
+}
 using ClangTemplateParameterMap =
     std::map<std::pair<unsigned, unsigned>, clang::NamedDecl *>;
 
