@@ -903,25 +903,42 @@ static void combineTargetDirectives(SgSourceFile *file) {
   }
 }
 
+// The host only runs the one team that lowerTargetConditions creates.
+static void requireTeamsInTargetRegions(SgSourceFile *file) {
+  for (SgOmpClauseBodyStatement *teams : collectDirectives(
+           file, {V_SgOmpTeamsStatement, V_SgOmpTeamsDistributeStatement,
+                  V_SgOmpTeamsDistributeParallelForStatement})) {
+    SgStatement *region = teams;
+    while (region != nullptr && (leafConstructs(region) & kTarget) == 0)
+      region = SageInterface::getEnclosingNode<SgOmpExecStatement>(region);
+    if (region == nullptr)
+      failUnsupportedClause(teams,
+                            "a teams construct outside of a target region");
+  }
+}
+
 // Turn a target region into code for the host. It has one team, and one thread
-// since its condition does not hold for a parallel construct either:
+// if its condition does not hold for a parallel construct either:
 //   #pragma omp parallel for num_threads(1) ...
-// Regions without a parallel construct need this team of one thread, too:
-// otherwise a barrier inside of them would wait for the threads of a parallel
-// region around the target region.
+// A region without a parallel construct becomes a teams region.
 static void buildHostVersion(SgOmpClauseBodyStatement *target,
                              const SgOmpClauseBodyStatement *source,
                              bool is_parallel) {
   const bool is_loop = (leafConstructs(target) & (kDistribute | kFor)) != 0;
-  if (!is_parallel) {
+  const bool has_threads = (leafConstructs(target) & kParallel) != 0;
+  if (has_threads && !is_parallel) {
     removeClause(target, V_SgOmpNumThreadsClause);
     SgOmpNumThreadsClause *threads = new SgOmpNumThreadsClause(buildIntVal(1));
     threads->get_expression()->set_parent(threads);
     setOneSourcePositionForTransformation(threads);
     addGeneratedOmpClause(target, threads);
   }
-  auto *region =
-      new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
+  SgOmpClauseBodyStatement *region = nullptr;
+  if (has_threads)
+    region =
+        new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
+  else
+    region = new SgOmpTeamsStatement(nullptr, nullptr, new SgOmpClauseList());
   SgOmpForStatement *loop =
       is_loop ? new SgOmpForStatement(nullptr, nullptr, new SgOmpClauseList())
               : nullptr;
@@ -1435,6 +1452,8 @@ void analyze_omp(SgSourceFile *file) {
     ROSE_ASSERT(node != NULL);
     analyzeOmpMetadirective(node);
   }
+
+  requireTeamsInTargetRegions(file);
 
   combineTargetDirectives(file);
 

@@ -116,7 +116,32 @@ void private_by_default(int on) {
   printf("default %d %d %d %d\n", x, y, a[0], a[5]);
 }
 
+// Only a parallel construct adds a level of threads.
+void levels(int on) {
+  int plain = 9, teams = 9, loop = 9, parallel = 9, threads = 0, sum = 1;
+#pragma omp target if (target : on) map(tofrom : plain)
+  plain = on ? 0 : omp_get_level() + omp_get_thread_num();
+#pragma omp target teams if (on) map(tofrom : teams) reduction(+ : sum)
+  {
+    teams = on ? 0 : omp_get_level();
+    sum += 4;
+  }
+#pragma omp target teams distribute if (on) map(tofrom : loop)
+  for (int i = 0; i < 3; i++)
+    loop = on ? 0 : omp_get_level();
+#pragma omp target parallel if (on) map(tofrom : parallel) num_threads(1)
+  parallel = on ? 1 : omp_get_level();
+  printf("levels %d %d %d %d %d\n", plain, teams, loop, parallel, sum > 4);
+#pragma omp parallel num_threads(3) shared(threads)
+#pragma omp critical
+#pragma omp target if (on) map(tofrom : threads)
+  threads += 2;
+  printf("threads %d\n", threads);
+}
+
 int main(void) {
+  levels(0);
+  levels(1);
   int a[20], s = 0;
   constructs();
   aggregates();

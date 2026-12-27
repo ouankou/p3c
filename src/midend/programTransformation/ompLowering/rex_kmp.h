@@ -132,6 +132,7 @@ void __kmpc_end_ordered(ident_t *, int);
 void __kmpc_critical(ident_t *, int, void *);
 void __kmpc_end_critical(ident_t *, int, void *);
 void __kmpc_flush(ident_t *);
+int __kmpc_in_parallel(ident_t *);
 int __kmpc_serialized_parallel(ident_t *, int);
 void __kmpc_end_serialized_parallel(ident_t *, int);
 void *__kmpc_omp_task_alloc(ident_t *, int, int, size_t, size_t, void *);
