@@ -19871,7 +19871,7 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
           destination_symbol->get_symbol_basis() != destination_name ||
           destination_name->get_name() != initname->get_name() ||
           target_type == nullptr ||
-          destination_name->get_type() != target_type) {
+          !isEquivalentType(destination_name->get_type(), target_type)) {
         std::cerr << "REX_AST_INVARIANT[cross-output-variable-identity]: "
                      "reference="
                   << varRef << " name=" << initname->get_name().str()
@@ -36014,6 +36014,13 @@ SgType *SageInterface::typeForNewOwner(SgType *type) {
   SgType *copy = deepCopy(type);
   ROSE_ASSERT(copy != nullptr && copy != type && copy->get_parent() == nullptr);
   return copy;
+}
+
+bool SageInterface::isTypeOrCopy(SgType *original, SgType *type) {
+  return original != nullptr && type != nullptr &&
+         (original == type ||
+          (original->has_source_prototype() && type->has_source_prototype() &&
+           isEquivalentType(original, type)));
 }
 
 // The type that a member alias of a class template stands for

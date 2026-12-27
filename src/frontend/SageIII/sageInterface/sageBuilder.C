@@ -4720,6 +4720,7 @@ SgVariableDeclaration *buildVariableDeclarationImpl(
               << name << "' has no exact type\n";
     ROSE_ABORT();
   }
+  type = SageInterface::typeForNewOwner(type);
   if (cxxSourceType != nullptr &&
       (cxxSourceType == type ||
        !SageInterface::cxxSourceTypeMatchesObjectType(cxxSourceType, type))) {
@@ -5898,11 +5899,47 @@ SgCtorInitializerList *SageBuilder::buildCtorInitializerList_nfi() {
   return ctorInitList;
 }
 
-SgType *SageBuilder::functionParameterTypeFromDeclaredType(SgType *type) {
+namespace {
+// The parameter names and default arguments that a declaration writes in a
+// function type are not a part of the type itself.
+SgType *typeWithoutPrototype(SgType *type) {
+  ASSERT_not_null(type);
+  if (!type->has_source_prototype())
+    return type;
+  if (auto *function = isSgFunctionType(type)) {
+    ASSERT_not_null(function->get_semantic_signature());
+    return function->get_semantic_signature();
+  }
+  if (auto *member = isSgPointerMemberType(type))
+    return SageBuilder::buildPointerMemberType(
+        typeWithoutPrototype(member->get_base_type()),
+        member->get_class_type());
+  if (auto *pointer = isSgPointerType(type))
+    return SageBuilder::buildPointerType(
+        typeWithoutPrototype(pointer->get_base_type()));
+  if (auto *reference = isSgReferenceType(type))
+    return SageBuilder::buildReferenceType(
+        typeWithoutPrototype(reference->get_base_type()));
+  if (auto *reference = isSgRvalueReferenceType(type))
+    return SageBuilder::buildRvalueReferenceType(
+        typeWithoutPrototype(reference->get_base_type()));
+  if (auto *qualified = isSgModifierType(type))
+    return SageBuilder::buildModifierType(
+        typeWithoutPrototype(qualified->get_base_type()),
+        qualified->get_typeModifier());
+  auto *array = isSgArrayType(type);
+  ASSERT_not_null(array);
+  return SageBuilder::buildArrayType(
+      typeWithoutPrototype(array->get_base_type()),
+      array->get_index() != nullptr
+          ? SageInterface::copyExpression(array->get_index())
+          : nullptr);
+}
+
+SgType *unqualifiedParameterType(SgType *type) {
   ASSERT_not_null(type);
   if (auto *alias = isSgTypedefType(type)) {
-    SgType *base =
-        functionParameterTypeFromDeclaredType(alias->get_base_type());
+    SgType *base = unqualifiedParameterType(alias->get_base_type());
     return base == alias->get_base_type() ? type : base;
   }
   auto *qualified = isSgModifierType(type);
@@ -5913,8 +5950,7 @@ SgType *SageBuilder::functionParameterTypeFromDeclaredType(SgType *type) {
   modifier.get_constVolatileModifier().unsetConst();
   modifier.get_constVolatileModifier().unsetVolatile();
   modifier.unsetRestrict();
-  SgType *base =
-      functionParameterTypeFromDeclaredType(qualified->get_base_type());
+  SgType *base = unqualifiedParameterType(qualified->get_base_type());
   if (isSgArrayType(base->stripType(SgType::STRIP_TYPEDEF_TYPE |
                                     SgType::STRIP_MODIFIER_TYPE |
                                     SgType::STRIP_DECLTYPE_TYPE)) == nullptr) {
@@ -5939,6 +5975,11 @@ SgType *SageBuilder::functionParameterTypeFromDeclaredType(SgType *type) {
       SgModifierType::insertModifierTypeIntoTypeTable(candidate.get());
   candidate.release();
   return result;
+}
+} // namespace
+
+SgType *SageBuilder::functionParameterTypeFromDeclaredType(SgType *type) {
+  return typeWithoutPrototype(unqualifiedParameterType(type));
 }
 
 namespace {
@@ -11962,7 +12003,8 @@ SgCastExp *SageBuilder::buildTransformationCastExp(
   SgCastExp *cast = buildCastExp(
       semantic_operand, expression_type, cast_type,
       classifyTransformationCast(semantic_operand, expression_type),
-      transformationCastValueCategory(expression_type), {}, source_type);
+      transformationCastValueCategory(expression_type), {},
+      SageInterface::typeForNewOwner(source_type));
   return cast;
 }
 
@@ -19765,6 +19807,8 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
   using namespace SageBuilder;
   ROSE_ASSERT(snippet_type != NULL);
   ROSE_ASSERT(targetScope != NULL);
+  // All uses of a type share the one in the target file.
+  snippet_type = typeWithoutPrototype(snippet_type);
 
   // A typedef is a named semantic identity, not a transparent wrapper.  Walk
   // only the single-base wrapper types whose complete structure can be rebuilt
@@ -19851,7 +19895,9 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
         SgCopyHelp::ProvenancePolicy::PreserveExactFrontendSemantic);
     if (identities != nullptr)
       for (const auto &mapping : *identities)
-        bindings.insertCopiedNodePair(mapping.first, mapping.second);
+        // A type that the copy left as it is still needs its counterpart.
+        if (mapping.first != mapping.second)
+          bindings.insertCopiedNodePair(mapping.first, mapping.second);
     const auto targetComponent = [&](SgType *source) {
       auto *target = getTargetFileTypeImpl(source, targetScope, identities);
       const auto mapped = bindings.get_copiedNodeMap().find(source);
