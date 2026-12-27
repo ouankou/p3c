@@ -512,6 +512,8 @@ public:
   };
   static bool isConstructingCopy(const SgNode *node);
   bool isCopyingOriginal(const SgNode *node) const;
+  // How many unfinished copies of a node wait for each other.
+  size_t numberOfUnfinishedCopies(const SgNode *node) const;
 
 private:
   static SgCopyHelp *&activeConstruction();
@@ -1775,13 +1777,17 @@ SgCopyHelp::ConstructionScope::~ConstructionScope() {
 }
 
 bool SgCopyHelp::isCopyingOriginal(const SgNode *node) const {
+  return numberOfUnfinishedCopies(node) != 0;
+}
+
+size_t SgCopyHelp::numberOfUnfinishedCopies(const SgNode *node) const {
+  size_t number = 0;
   for (ConstructionScope *scope = activeScope(); scope != nullptr;
        scope = scope->previousScope) {
-    if (scope->owner == this && scope->original == node) {
-      return true;
-    }
+    if (scope->owner == this && scope->original == node)
+      ++number;
   }
-  return false;
+  return number;
 }
 
 bool SgCopyHelp::isConstructingCopy(const SgNode *node) {
