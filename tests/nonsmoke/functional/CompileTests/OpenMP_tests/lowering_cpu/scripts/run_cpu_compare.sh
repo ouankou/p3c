@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 11 ]]; then
-  echo "usage: $0 <parseOmp> <compiler> <input> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version> <lowering_runtime_library>" >&2
+if [[ $# -ne 13 ]]; then
+  echo "usage: $0 <parseOmp> <compiler> <input> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version> <lowering_runtime_library> <device_dir> <device_compiler>" >&2
   exit 2
 fi
 
@@ -18,6 +18,8 @@ lowering_inc="$8"
 case_name="$9"
 openmp_version="${10}"
 lowering_runtime_library="${11}"
+device_dir="${12}"
+device_compiler="${13}"
 
 if [[ "$mode" != "exact" && "$mode" != "sort" ]]; then
   echo "ERROR(${case_name}): invalid mode '$mode'" >&2
@@ -30,7 +32,8 @@ rm -f "$workdir"/orig.exe "$workdir"/lowered.exe
 source_name="$(basename "$input_file")"
 rose_file="$workdir/rose_${source_name}"
 rex_lib_file="$workdir/rex_lib_${source_name}"
-rm -f "$rose_file" "$rex_lib_file"
+device_file="${rex_lib_file%.*}.cu"
+rm -f "$rose_file" "$rex_lib_file" "$device_file"
 
 compile_flags=(
   -fopenmp=libomp
@@ -76,6 +79,20 @@ fail_with_diff() {
   exit 1
 }
 
+run_program() {
+  local program="$1"
+  local threads="$2"
+  local output="$3"
+  local status=0
+  timeout 30s env OMP_NUM_THREADS="$threads" "$workdir/$program" \
+    > "$output.out" 2> "$output.err" || status=$?
+  if [[ "$status" -ne 0 ]]; then
+    echo "ERROR(${case_name}): $program with $threads threads ended with status $status (124: timeout)" >&2
+    tail -n 40 "$output.out" "$output.err" >&2
+    exit 1
+  fi
+}
+
 # Build original source with LLVM OpenMP runtime.
 "$compiler" "${compile_flags[@]}" -c "$input_file" -o "$workdir/orig.o"
 "$compiler" "$workdir/orig.o" "${link_flags[@]}" -o "$workdir/orig.exe"
@@ -107,18 +124,37 @@ for source in "${lowered_sources[@]}"; do
   "$compiler" "${compile_flags[@]}" -I"$lowering_inc" -c "$source" -o "$object"
   lowered_objects+=("$object")
 done
-"$compiler" "${lowered_objects[@]}" "$lowering_runtime_library" \
+lowered_linker="$compiler"
+if [[ -f "$device_file" ]]; then
+  # Kernels are built for the host, with a runtime that runs them there.
+  device_sources=("$device_file" "$device_dir/offload_runtime.cpp")
+  for source in "${device_sources[@]}"; do
+    object="$workdir/lowered_${#lowered_objects[@]}.o"
+    "$device_compiler" "${compile_flags[@]}" -w -x c++ \
+      -include "$device_dir/cuda_host.h" -I"$lowering_inc" -I"$device_dir" \
+      -c "$source" -o "$object"
+    lowered_objects+=("$object")
+  done
+  lowered_linker="$device_compiler"
+  # The runtime finds the kernels by their names.
+  link_flags+=(-rdynamic -ldl)
+fi
+"$lowered_linker" "${lowered_objects[@]}" "$lowering_runtime_library" \
   "${link_flags[@]}" -o "$workdir/lowered.exe"
 
 # Repeat execution to reduce chance of false positives from schedule luck.
 export LD_LIBRARY_PATH="${omp_runtime_dir}:${LD_LIBRARY_PATH:-}"
+# The runtime divides the processors between the teams of a league. A machine
+# with fewer processors than teams must not get other teams than a large one:
+# Clang's own code skips iterations then.
+export KMP_TEAMS_THREAD_LIMIT=1024
 thread_counts=(2 4)
 repeats=5
 
 for threads in "${thread_counts[@]}"; do
   for i in $(seq 1 "$repeats"); do
-    timeout 30s env OMP_NUM_THREADS="$threads" "$workdir/orig.exe" > "$workdir/orig_${threads}_${i}.out" 2> "$workdir/orig_${threads}_${i}.err"
-    timeout 30s env OMP_NUM_THREADS="$threads" "$workdir/lowered.exe" > "$workdir/low_${threads}_${i}.out" 2> "$workdir/low_${threads}_${i}.err"
+    run_program orig.exe "$threads" "$workdir/orig_${threads}_${i}"
+    run_program lowered.exe "$threads" "$workdir/low_${threads}_${i}"
 
     canonicalize "$workdir/orig_${threads}_${i}.out" "$workdir/orig_${threads}_${i}.canon"
     canonicalize "$workdir/low_${threads}_${i}.out" "$workdir/low_${threads}_${i}.canon"

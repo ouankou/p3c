@@ -203,7 +203,8 @@ case "${case_name}" in
     expect_count "${rose_file}" 'sizeof\(struct' 0 "anonymous mapped element size count"
     expect_count "${rose_file}" 'extern void OUT__.*knode[[:space:]]*\*[[:space:]]*_dev_knodes' 1 "mapped typedef host prototype parameter count"
     expect_count "${rose_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped host prototype parameter count"
-    expect_count "${cu_file}" 'const[[:space:]]+knode[[:space:]]*\*[[:space:]]*____rex_ref__dev_knodes' 1 "mapped typedef cached-reference count"
+    # The kernel reads the elements where the source does.
+    expect_count "${cu_file}" '_dev_knodes\[node_index\]\.(keys|indices)\[' 2 "mapped typedef element access count"
     expect_count "${rose_file}" '//[[:space:]]*main' 1 "host trailing main comment count"
     ;;
 
