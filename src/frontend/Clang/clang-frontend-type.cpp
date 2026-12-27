@@ -659,24 +659,26 @@ getTemplateDeclarationForSgDecl(SgDeclarationStatement *decl) {
 
 const clang::NamedDecl *resolveTemplateParameterFromDeclContext(
     const clang::DeclContext *start_context, unsigned depth, unsigned index,
-    const ClangTemplateParameterMap *exact_parameters = nullptr) {
+    const ClangTemplateParameterContextStack *exact_parameters = nullptr) {
 
   if (start_context == nullptr) {
-    if (exact_parameters == nullptr)
-      return nullptr;
-    const auto found = exact_parameters->find({depth, index});
-    return found != exact_parameters->end() ? found->second : nullptr;
+    return exact_parameters != nullptr ? exact_parameters->find(depth, index)
+                                       : nullptr;
   }
 
   std::vector<const clang::TemplateParameterList *> template_levels =
       collectTemplateParameterLevelsFromDeclContext(start_context);
+  // The levels around the first one can belong to other contexts.
+  if (!template_levels.empty())
+    template_levels.insert(template_levels.begin(),
+                           template_levels.front()->getDepth(), nullptr);
 
-  if (depth >= template_levels.size()) {
-    // The parameters of an alias template belong to no declaration context.
+  if (depth >= template_levels.size() || template_levels[depth] == nullptr) {
+    // The parameters of an alias template belong to no declaration context. The
+    // context of a lambda in a default argument is around the function.
     if (exact_parameters != nullptr) {
-      const auto found = exact_parameters->find({depth, index});
-      if (found != exact_parameters->end())
-        return found->second;
+      if (const auto *found = exact_parameters->find(depth, index))
+        return found;
     }
 
     // A friend function declared in a class template has namespace semantic
@@ -1685,7 +1687,7 @@ ClangToSageTranslator::resolveCanonicalNonTypeTemplateParameterUse(
       llvm::dyn_cast_or_null<clang::NonTypeTemplateParmDecl>(
           resolveTemplateParameterFromDeclContext(
               context, parameter->getDepth(), parameter->getIndex(),
-              currentExactTemplateParameters())));
+              &p_exact_template_parameter_stack)));
   ROSE_ASSERT(bound != nullptr);
   ROSE_ASSERT(bound->isParameterPack() == parameter->isParameterPack());
   ROSE_ASSERT(p_compiler_instance->getASTContext().hasSameType(
@@ -1749,7 +1751,7 @@ ClangToSageTranslator::resolveCanonicalTemplateTemplateParameterUse(
               p_canonical_template_argument_context.value_or(
                   currentTemplateParameterDeclContext()),
               parameter->getDepth(), parameter->getIndex(),
-              currentExactTemplateParameters())));
+              &p_exact_template_parameter_stack)));
   ROSE_ASSERT(bound != nullptr &&
               bound->isParameterPack() == parameter->isParameterPack());
   return bound;
@@ -1766,7 +1768,7 @@ ClangToSageTranslator::resolveCanonicalTemplateTypeParameterUse(
   const auto *bound = llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
       resolveTemplateParameterFromDeclContext(
           *p_canonical_template_argument_context, type->getDepth(),
-          type->getIndex(), currentExactTemplateParameters()));
+          type->getIndex(), &p_exact_template_parameter_stack));
   ROSE_ASSERT(bound != nullptr &&
               (written == nullptr ||
                bound->isParameterPack() == written->isParameterPack()));
@@ -11077,14 +11079,11 @@ bool ClangToSageTranslator::VisitTemplateTypeParmType(
   auto resolve_active_parameter = [&]() -> clang::TemplateTypeParmDecl * {
     const unsigned depth = template_type_parm_type->getDepth();
     const unsigned index = template_type_parm_type->getIndex();
-    if (const auto *parameters = currentExactTemplateParameters();
-        parameters != nullptr && param_decl != nullptr) {
-      auto exact = parameters->find({depth, index});
-      if (exact != parameters->end() &&
-          exact->second->getCanonicalDecl() == param_decl->getCanonicalDecl())
-        return const_cast<clang::TemplateTypeParmDecl *>(
-            llvm::cast<clang::TemplateTypeParmDecl>(exact->second));
-    }
+    if (const auto *exact = llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
+            p_exact_template_parameter_stack.find(depth, index));
+        exact != nullptr && param_decl != nullptr &&
+        exact->getCanonicalDecl() == param_decl->getCanonicalDecl())
+      return const_cast<clang::TemplateTypeParmDecl *>(exact);
     clang::TemplateTypeParmDecl *result = nullptr;
     for (const clang::TemplateParameterList *level :
          collectTemplateParameterLevelsFromDeclContext(active_context)) {

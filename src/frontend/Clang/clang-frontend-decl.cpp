@@ -6316,7 +6316,8 @@ static void require_complete_file_info_provenance(Located *node,
 }
 
 void mark_compiler_generated_frontend_specific(SgNode *n) {
-  if (n == nullptr) {
+  // An auxiliary declaration list is semantic from its construction on.
+  if (n == nullptr || isSgAuxiliaryDeclarationList(n) != nullptr) {
     return;
   }
   // Compiler-generated/frontend-specific is provenance and ownership state.
@@ -16337,7 +16338,10 @@ static void classify_detached_semantic_clone_subtree(SgNode *root,
       continue;
     }
 
-    if (SgLocatedNode *located = isSgLocatedNode(current)) {
+    if (auto *auxiliary = isSgAuxiliaryDeclarationList(current)) {
+      // The list itself is semantic from its construction on.
+      auxiliary->validate_semantic_non_output_role();
+    } else if (SgLocatedNode *located = isSgLocatedNode(current)) {
       Sg_File_Info *old_start = located->get_startOfConstruct();
       Sg_File_Info *old_end = located->get_endOfConstruct();
       SgExpression *expression = isSgExpression(located);
@@ -17750,6 +17754,9 @@ static void validate_semantic_owned_located_subtree(
     ROSE_ABORT();
   }
 
+  // The body of a lambda expression keeps its own source positions, also in a
+  // semantic expression.
+  std::unordered_set<SgNode *> source_bodies{exact_source_body};
   std::unordered_set<SgNode *> visited;
   std::vector<SgNode *> worklist{root};
   while (!worklist.empty()) {
@@ -17759,9 +17766,18 @@ static void validate_semantic_owned_located_subtree(
       continue;
     }
 
-    if (current == exact_source_body) {
-      require_exact_source_provenance(exact_source_body, context);
-      validate_exact_function_source_subtree(exact_source_body, context);
+    if (auto *lambda = isSgLambdaExp(current)) {
+      SgFunctionDefinition *definition =
+          lambda->get_lambda_function()->get_definition();
+      if (definition != nullptr &&
+          !SageInterface::hasSemanticOnlyFrontendSourcePosition(
+              definition->get_body())) {
+        source_bodies.insert(definition->get_body());
+      }
+    }
+    if (source_bodies.count(current) != 0) {
+      require_exact_source_provenance(isSgBasicBlock(current), context);
+      validate_exact_function_source_subtree(current, context);
       continue;
     }
     if (auto *expression = isSgExpression(current)) {
@@ -42562,11 +42578,15 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     }
     const clang::Decl *semantic_context_decl =
         llvm::dyn_cast_or_null<clang::Decl>(semantic_context);
+    // Clang declares the closure of a default argument in the context around
+    // the function, which doesn't exist yet when the argument is parsed.
+    const bool is_default_argument =
+        defaultArgumentParameterForLambda(cxx_record_decl) != nullptr;
     const clang::CompoundStmt *source_compound_owner =
-        defaultArgumentParameterForLambda(cxx_record_decl) == nullptr
-            ? nearestCompoundStmt(clang::DynTypedNode::create(*cxx_record_decl))
-            : nullptr;
-    if (!is_local_class &&
+        is_default_argument ? nullptr
+                            : nearestCompoundStmt(clang::DynTypedNode::create(
+                                  *cxx_record_decl));
+    if (!is_local_class && !is_default_argument &&
         !llvm::isa_and_nonnull<clang::FunctionDecl>(semantic_context_decl)) {
       if (SgScopeStatement *record_scope =
               resolve_enclosing_record_scope(semantic_context)) {
@@ -63104,8 +63124,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           : nullptr;
   const clang::Expr *clang_trailing_requires_clause =
       function_decl->getTrailingRequiresClause().ConstraintExpr;
-  auto in_function_signature_context = [&](auto &&construct) {
-    p_template_parameter_decl_context_stack.push_back(function_decl);
+  auto with_template_parameters = [&](auto &&construct) {
     ClangTemplateParameterMap exact_parameter_names;
     if (translated_template_param_list != nullptr) {
       exact_parameter_names = collectExactTemplateParameters(
@@ -63116,7 +63135,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       p_exact_template_parameter_stack.push_back(
           std::move(exact_parameter_names));
     }
-
+    auto constructed = construct();
+    if (has_exact_parameter_names) {
+      ROSE_ASSERT(!p_exact_template_parameter_stack.empty());
+      p_exact_template_parameter_stack.pop_back();
+    }
+    return constructed;
+  };
+  auto in_function_signature_context = [&](auto &&construct) {
+    p_template_parameter_decl_context_stack.push_back(function_decl);
     if (declScope == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-signature-expression-scope]: "
@@ -63125,7 +63152,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       ROSE_ABORT();
     }
     SageBuilder::pushScopeStack(declScope);
-    auto prepared = construct();
+    auto prepared = with_template_parameters(construct);
     if (SageBuilder::topScopeStack() != declScope) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-signature-expression-scope]: "
@@ -63136,10 +63163,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     SageBuilder::popScopeStack();
 
-    if (has_exact_parameter_names) {
-      ROSE_ASSERT(!p_exact_template_parameter_stack.empty());
-      p_exact_template_parameter_stack.pop_back();
-    }
     ROSE_ASSERT(!p_template_parameter_decl_context_stack.empty());
     p_template_parameter_decl_context_stack.pop_back();
     return prepared;
@@ -72765,11 +72788,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       [&](clang::ParmVarDecl *clang_param, const clang::Expr *default_arg_expr,
           SgType *param_type, bool semantic) -> SgInitializer * {
     ROSE_ASSERT(clang_param != nullptr && default_arg_expr != nullptr);
-    SgNode *tmp_expr =
-        semantic ? translateSemanticExpressionSubtree(
-                       default_arg_expr,
-                       "translateFunctionDeclCommon:semantic-parameter-default")
-                 : Traverse(const_cast<clang::Expr *>(default_arg_expr));
+    SgNode *tmp_expr = with_template_parameters([&]() -> SgNode * {
+      if (semantic)
+        return translateSemanticExpressionSubtree(
+            default_arg_expr,
+            "translateFunctionDeclCommon:semantic-parameter-default");
+      return Traverse(const_cast<clang::Expr *>(default_arg_expr));
+    });
     SgExpression *expr = isSgExpression(tmp_expr);
     if (expr == nullptr) {
       std::cerr << "REX_FRONTEND_INVARIANT[parameter-default]: Clang default "
@@ -79522,7 +79547,12 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   SgInitializer *initializer_translated_from_exact_source = nullptr;
   SgNode *tmp_init = nullptr;
   if (init_expr != nullptr) {
+    // A variable that is translated on demand is not in the active scope.
+    SageBuilder::pushScopeStack(semantic_static_member_instantiation
+                                    ? static_member_owner_scope
+                                    : resolve_exact_variable_lexical_scope());
     tmp_init = Traverse(init_expr);
+    SageBuilder::popScopeStack();
     expr = isSgExpression(tmp_init);
     if (expr != nullptr) {
       expr = prepareExpressionForAttachment(expr);
@@ -82476,12 +82506,19 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     clang::Expr *init_expr = var_template_specialization_decl->getInit();
     if (init_expr != nullptr) {
       source_init_expr = init_expr;
+      // A use can request this declaration from any other scope.
+      SageBuilder::pushScopeStack(
+          source_written_initializer
+              ? resolveScopeFromDeclContext(
+                    var_template_specialization_decl->getLexicalDeclContext())
+              : scope);
       SgNode *tmp_node =
           source_written_initializer
               ? Traverse(init_expr)
               : translateSemanticExpressionSubtree(
                     init_expr, "VisitVarTemplateSpecializationDecl:semantic-"
                                "initializer-expression");
+      SageBuilder::popScopeStack();
       SgExpression *sg_init_expr = isSgExpression(tmp_node);
       if (sg_init_expr != nullptr) {
         sg_init_expr = prepareExpressionForAttachment(sg_init_expr);
