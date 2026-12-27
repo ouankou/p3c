@@ -1684,7 +1684,7 @@ static SgExpression *captureInitializer(SgExpression *source, SgType *type) {
     appendExpression(elements,
                      captureInitializer(element, array->get_base_type()));
   }
-  deleteAST(source);
+  discardAST(source);
   return buildAggregateInitializer(
       elements, type,
       SgAggregateInitializer::e_aggregate_initializer_source_braced);
@@ -1964,7 +1964,7 @@ void removeConsumedOutlineDirectives(SgSourceFile *generated_source) {
               static_cast<void *>(directive));
       ROSE_ABORT();
     }
-    SageInterface::deleteAST(directive);
+    SageInterface::discardAST(directive);
   }
 
   nodes = NodeQuery::querySubTree(generated_source, V_SgPragmaDeclaration,

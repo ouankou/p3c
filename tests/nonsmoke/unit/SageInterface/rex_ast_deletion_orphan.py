@@ -2,7 +2,7 @@ import signal
 import subprocess
 import sys
 
-for mode in ("orphan", "type-orphan"):
+for mode in ("orphan", "type-orphan", "batch-orphan"):
     result = subprocess.run(sys.argv[1:] + [mode], text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode != -signal.SIGABRT or \

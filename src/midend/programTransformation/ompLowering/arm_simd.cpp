@@ -138,7 +138,7 @@ void arm_normalize_offset(SgPntrArrRefExp *array, SgExpression *inc_fc) {
               "became structurally attached\n");
       ROSE_ABORT();
     }
-    SageInterface::deleteAST(inc_fc);
+    SageInterface::discardAST(inc_fc);
   };
 
   SgAddOp *add = isSgAddOp(array->get_rhs_operand());
@@ -172,7 +172,7 @@ void arm_normalize_offset(SgPntrArrRefExp *array, SgExpression *inc_fc) {
   mul->set_lhs_operand(inc_fc);
   inc_fc->set_parent(mul);
   old_increment->set_parent(nullptr);
-  SageInterface::deleteAST(old_increment);
+  SageInterface::discardAST(old_increment);
   if (mul->get_lhs_operand() != inc_fc || inc_fc->get_parent() != mul) {
     fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[arm-simd-offset]: replacement "
                     "increment was not published exactly\n");
@@ -466,6 +466,7 @@ void omp_simd_write_arm(SgOmpSimdStatement *target, SgForStatement *for_loop,
   // validated.
   SgBasicBlock *new_block = SageBuilder::buildBasicBlock();
   replaceStatement(loop_body, new_block, true);
+  SageInterface::discardAST(loop_body);
   if (new_block->get_parent() != for_loop) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[arm-simd-loop]: generated body was "

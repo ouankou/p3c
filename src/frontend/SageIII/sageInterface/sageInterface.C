@@ -12918,11 +12918,9 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
     ROSE_ABORT();
   }
 
-  if (!keepOldExp) {
-    deepDelete(oldExp); // avoid dangling node in memory pool
-  } else {
-    oldExp->set_parent(NULL);
-  }
+  oldExp->set_parent(NULL);
+  if (!keepOldExp)
+    discardAST(oldExp);
 
 } // replaceExpression()
 
@@ -12981,7 +12979,7 @@ void SageInterface::removeAllOriginalExpressionTrees(SgNode *top) {
           }
           expression->set_originalExpressionTree(NULL);
           source->set_parent(nullptr);
-          SageInterface::deepDelete(source);
+          SageInterface::discardAST(source);
         }
       }
     }
@@ -13389,7 +13387,8 @@ replaceExactLoopHeaderSemanticExpression(SgExpression *old_expression,
               role != nullptr ? role : "null");
       ROSE_ABORT();
     }
-    SageInterface::deepDelete(old_expression);
+    old_expression->set_parent(nullptr);
+    SageInterface::discardAST(old_expression);
   } else {
     SageInterface::replaceExpression(old_expression, new_expression);
   }
@@ -15018,15 +15017,7 @@ void SageInterface::retireForLoopInitNormalization(SgForStatement *loop) {
   }
 
   delete original_symbol;
-  SageInterface::deleteAST(original,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(original)) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[loop-init-normalization-retirement]: loop=%p "
-            "left its detached source declaration live\n",
-            static_cast<void *>(loop));
-    ROSE_ABORT();
-  }
+  SageInterface::discardAST(original);
   trans_records.forLoopInitNormalizationRecord.erase(stored);
   trans_records.forLoopInitNormalizationTable.erase(active);
 }
@@ -17070,7 +17061,7 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
         buildVarRefExp(isSgVariableSymbol(
             level.header.index->get_symbol_from_symbol_table())),
         upper, logical_type);
-    SageInterface::deleteAST(level.block_size);
+    SageInterface::discardAST(level.block_size);
     setLoopLowerBound(level.loop, lower);
     replaceExactLoopHeaderSemanticExpression(
         exactLoopHeaderSemanticExpression(level.loop->get_test_expr(), "test"),
@@ -17332,7 +17323,8 @@ SageInterface::splitVariableDeclaration(SgVariableDeclaration *decl) {
     // we deep copy the rhs operand
     rt = buildAssignStatement(buildVarRefExp(decl_var), deepCopy(rhs));
     decl_var->set_initializer(nullptr);
-    SageInterface::deepDelete(initor);
+    initor->set_parent(nullptr);
+    SageInterface::discardAST(initor);
     insertStatementAfter(decl, rt);
   }
   return rt;
@@ -31515,6 +31507,36 @@ void SageInterface::deleteAST(
       protected_nodes.empty() ? nullptr : &protected_nodes);
 }
 
+SageInterface::DeletionBatch *SageInterface::DeletionBatch::current = nullptr;
+
+SageInterface::DeletionBatch::DeletionBatch() {
+  if (current == nullptr)
+    current = this;
+}
+
+SageInterface::DeletionBatch::~DeletionBatch() {
+  if (current != this)
+    return;
+  current = nullptr;
+  if (roots.empty())
+    return;
+  deleteAST(roots, DeleteAstMode::kRequireIsolated);
+  for (SgNode *root : roots)
+    ROSE_ASSERT(!SgNode::isLiveNode(root));
+}
+
+void SageInterface::discardAST(SgNode *root) {
+  ROSE_ASSERT(root != nullptr && SgNode::isLiveNode(root) &&
+              root->get_parent() == nullptr);
+  DeletionBatch *batch = DeletionBatch::current;
+  if (batch != nullptr) {
+    batch->roots.push_back(root);
+    return;
+  }
+  deleteAST(root, DeleteAstMode::kRequireIsolated);
+  ROSE_ASSERT(!SgNode::isLiveNode(root));
+}
+
 namespace {
 
 class AttributeCleanupVisitor : public ROSE_VisitorPatternDefaultBase {
@@ -34185,7 +34207,7 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   // The body has moved to the new loop, and the expressions that the new loop
   // needs were copied. Retire the rest of the old nest now, so that its local
   // declarations and scopes don't stay in the memory pools.
-  deleteAST(replaced_loop, DeleteAstMode::kRequireIsolated);
+  discardAST(replaced_loop);
 
   ConstantFolding::constantFoldingOptimization(scope->get_parent());
 
@@ -34575,10 +34597,12 @@ void SageInterface::moveVariableDeclaration(SgVariableDeclaration *decl,
   if (loop != nullptr) {
     auto *previous = names.front()->get_initptr();
     names.front()->set_initializer(replacement);
-    if (previous != nullptr)
-      SageInterface::deepDelete(previous);
+    if (previous != nullptr) {
+      previous->set_parent(nullptr);
+      SageInterface::discardAST(previous);
+    }
     SageInterface::replaceStatement(old_loop_init, decl);
-    SageInterface::deepDelete(old_loop_init);
+    SageInterface::discardAST(old_loop_init);
     ROSE_ASSERT(loop->get_init_stmt().size() == 1 &&
                 loop->get_init_stmt().front() == decl &&
                 decl->get_parent() == loop->get_for_init_stmt());

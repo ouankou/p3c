@@ -551,7 +551,7 @@ struct DeleteDetachedSimdSemanticAst {
     if (project->get_parent() != nullptr)
       failSimdContract("omp-simd-raii", project,
                        "semantic sandbox unexpectedly became attached");
-    SageInterface::deleteAST(project);
+    SageInterface::discardAST(project);
   }
 };
 
@@ -568,7 +568,7 @@ public:
       if (region_->get_parent() != nullptr)
         failSimdContract("omp-simd-raii", region_,
                          "unreleased backend region became attached");
-      SageInterface::deleteAST(region_);
+      SageInterface::discardAST(region_);
     }
   }
 
@@ -926,7 +926,7 @@ void appendSimdRemainder(SgForStatement *vector_loop, unsigned int width,
   insertStatementAfter(vector_loop, remainder);
   SgStatement *head = remainder->get_init_stmt().front();
   replaceStatement(head, buildNullStatement());
-  SageInterface::deleteAST(head);
+  SageInterface::discardAST(head);
 }
 
 std::unique_ptr<DetachedSimdBackendPlan>
@@ -1105,7 +1105,7 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
   region->set_parent(nullptr);
   definition->set_body(copied_scope);
   copied_scope->set_parent(definition);
-  SageInterface::deleteAST(region);
+  SageInterface::discardAST(region);
   region = copied_scope;
   if (definition->get_body() != region || region->get_parent() != definition ||
       SageInterface::getProject(region) != semantic_owner.get())
@@ -1136,6 +1136,7 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
   // normalization, generated declarations, and increment rewrites therefore
   // cannot partially mutate the source tree.
   SageInterface::forLoopNormalization(loop);
+  SageInterface::retireForLoopInitNormalization(loop);
   const SageInterface::CheckedCanonicalLoopPlan normalized_loop =
       SageInterface::requireCheckedCanonicalLoopPlan(
           loop, "omp-simd-normalized-loop",
@@ -1176,11 +1177,7 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
     failSimdContract("omp-simd-backend", target,
                      "copied directive remained attached after replacement");
   }
-  SageInterface::deleteAST(target,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(target))
-    failSimdContract("omp-simd-backend", target,
-                     "copied directive remained live after replacement");
+  SageInterface::discardAST(target);
   SgStatement *replacement_owner = isSgStatement(replacement->get_parent());
   requireSimdEdge(replacement_owner, replacement, "omp-simd-backend");
 
@@ -1289,10 +1286,11 @@ SgPntrArrRefExp *OmpSimdCompiler::omp_simd_convert_ptr(SgExpression *pntr_exp) {
   SgExpression *lval = pntr->get_lhs_operand();
   requireSimdEdge(pntr, lval, "omp-simd-pointer");
   requireSimdEdge(pntr, pntr->get_rhs_operand(), "omp-simd-pointer");
+  if (isSgPntrArrRefExp(lval) == nullptr)
+    return isSgPntrArrRefExp(copyExpression(pntr));
 
   // A stack is used to hold the index expressions
   std::stack<SgExpression *> stack;
-  SgPntrArrRefExp *array;
 
   // Iterate down the tree and store the index expressions
   while (isSgPntrArrRefExp(lval) != nullptr) {
@@ -1308,39 +1306,31 @@ SgPntrArrRefExp *OmpSimdCompiler::omp_simd_convert_ptr(SgExpression *pntr_exp) {
   SgExpression *current_rval = copyExpression(pntr->get_rhs_operand());
   stack.push(current_rval);
 
-  // There will always be at least one value on the stack; if there's only
-  // one, we can just copy the expression and be done it with it. Otherwise,
-  // we have to build a reference
-  if (stack.size() == 1) {
-    array = static_cast<SgPntrArrRefExp *>(copyExpression(pntr));
-  } else {
-    SgVarRefExp *lastPntr = NULL;
+  // Build a reference to each of the pointers in between.
+  SgVarRefExp *lastPntr = NULL;
 
-    // Iterate down the stack
-    while (stack.size() > 1) {
-      SgExpression *index = stack.top();
-      stack.pop();
-
-      SgType *baseType = pntr->get_type()->findBaseType();
-      SgType *type = buildPointerType(baseType);
-
-      SgVariableSymbol *symbol = buildTemporary(type, TemporaryKind::Pointer);
-      SgVarRefExp *va = buildVarRefExp(symbol);
-      lastPntr = buildVarRefExp(symbol);
-
-      SgPntrArrRefExp *pntr =
-          buildPntrArrRefExp(copyExpression(lval), index, type);
-      SgExprStatement *expr = buildAssignStatement(va, pntr);
-      appendStatement(expr, new_block);
-    }
-
-    SgExpression *last_index = stack.top();
+  // Iterate down the stack
+  while (stack.size() > 1) {
+    SgExpression *index = stack.top();
     stack.pop();
 
-    array = buildPntrArrRefExp(lastPntr, last_index, result_type);
+    SgType *baseType = pntr->get_type()->findBaseType();
+    SgType *type = buildPointerType(baseType);
+
+    SgVariableSymbol *symbol = buildTemporary(type, TemporaryKind::Pointer);
+    SgVarRefExp *va = buildVarRefExp(symbol);
+    lastPntr = buildVarRefExp(symbol);
+
+    SgPntrArrRefExp *pntr =
+        buildPntrArrRefExp(copyExpression(lval), index, type);
+    SgExprStatement *expr = buildAssignStatement(va, pntr);
+    appendStatement(expr, new_block);
   }
 
-  return array;
+  SgExpression *last_index = stack.top();
+  stack.pop();
+
+  return buildPntrArrRefExp(lastPntr, last_index, result_type);
 }
 
 void OmpSimdCompiler::omp_simd_build_ptr_assign(SgExpression *pntr_exp,
@@ -1578,7 +1568,9 @@ void OmpSimdCompiler::finishScalarLowering() {
   target->set_body(region);
   region->set_parent(target);
   appendStatement(body, region);
-  replaceStatement(getLoopBody(for_loop), releaseBlock(), true);
+  SgStatement *loop_body = getLoopBody(for_loop);
+  replaceStatement(loop_body, releaseBlock(), true);
+  SageInterface::discardAST(loop_body);
   for (const auto &entry : reduction_map_) {
     const Reduction &reduction = entry.second;
     SgInitializedName *binding = reduction.partial->get_declaration();
@@ -1668,12 +1660,12 @@ void OmpSimdCompiler::omp_simd_pass1() {
 
       // Otherwise, we just have a conventional store
     } else {
-      SgPntrArrRefExp *array = isSgPntrArrRefExp(copyExpression(orig));
+      SgPntrArrRefExp *array = isSgPntrArrRefExp(orig);
       if (array == nullptr)
         failSimdContract("omp-simd-pass1", orig,
                          "has an unsupported assignment destination");
       type = array->get_type();
-      dest = omp_simd_convert_ptr(copyExpression(orig));
+      dest = omp_simd_convert_ptr(orig);
     }
 
     switch (type->variantT()) {
@@ -1723,8 +1715,7 @@ void OmpSimdCompiler::omp_simd_pass1() {
     if (rvalue->get_parent() != nullptr)
       failSimdContract("omp-simd-pass1", rvalue,
                        "retained an owner after three-address translation");
-    SageInterface::deleteAST(rvalue,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(rvalue);
 
     // Build the lval (the store/assignment)
     if (value_stack_.size() != 1)
@@ -1780,8 +1771,7 @@ void OmpSimdCompiler::omp_simd_pass1() {
       ROSE_ASSERT(position != statements.end());
       statements.erase(position);
       discarded->set_parent(nullptr);
-      SageInterface::deleteAST(discarded,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
+      SageInterface::discardAST(discarded);
     }
   }
 }
@@ -2012,8 +2002,7 @@ OmpSimdCompiler::~OmpSimdCompiler() {
         if (node->get_parent() != nullptr)
           failSimdContract("omp-simd-raii", node,
                            "detached IR unexpectedly acquired an owner");
-        SageInterface::deleteAST(
-            node, SageInterface::DeleteAstMode::kRequireIsolated);
+        SageInterface::discardAST(node);
       }
     }
     delete ir_block;
@@ -2022,8 +2011,7 @@ OmpSimdCompiler::~OmpSimdCompiler() {
     if (new_block->get_parent() != nullptr)
       failSimdContract("omp-simd-raii", new_block,
                        "owned detached block unexpectedly acquired an owner");
-    SageInterface::deleteAST(new_block,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(new_block);
   }
 }
 
@@ -2140,10 +2128,6 @@ void OmpSupport::transOmpSimd(SgNode *node) {
   if (target->get_parent() != nullptr)
     failSimdContract("omp-simd-commit", target,
                      "source directive remained attached after commit");
-  SageInterface::deleteAST(target,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(target))
-    failSimdContract("omp-simd-commit", target,
-                     "source directive remained live after commit");
+  SageInterface::discardAST(target);
   validateCommittedSimdGraph(replacement, file);
 }

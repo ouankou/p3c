@@ -359,13 +359,13 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
     if (SgExpression *value = param_copy->get_defaultExpressionParameter()) {
       param_copy->set_defaultExpressionParameter(NULL);
       value->set_parent(NULL);
-      SageInterface::deleteAST(value);
+      SageInterface::discardAST(value);
     }
     if (SgTemplateArgument *argument =
             param_copy->get_defaultTemplateArgument()) {
       param_copy->set_defaultTemplateArgument(NULL);
       argument->set_parent(NULL);
-      SageInterface::deleteAST(argument);
+      SageInterface::discardAST(argument);
     }
     copy->push_back(param_copy);
   }
@@ -2471,15 +2471,7 @@ static void remapVarSyms(
                 static_cast<void *>(owner));
         ROSE_ABORT();
       }
-      SageInterface::deleteAST(macro,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (SgNode::isLiveNode(macro)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[macro-surface-retirement]: "
-                "detached macro=%p remained live\n",
-                static_cast<void *>(macro));
-        ROSE_ABORT();
-      }
+      SageInterface::discardAST(macro);
     }
   };
 
@@ -2833,7 +2825,7 @@ static void remapVarSyms(
   } // for every refs
 
   for (SgExpression *retired_tree : retired_original_expression_trees)
-    SageInterface::deepDelete(retired_tree);
+    SageInterface::discardAST(retired_tree);
   for (SgVarRefExp *retired_reference : retired_replaced_references) {
     SageInterface::deleteAST(
         retired_reference,

@@ -273,7 +273,7 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
               static_cast<void *>(expanded), static_cast<void *>(macro_owner));
       ROSE_ABORT();
     }
-    SageInterface::deepDelete(macro);
+    SageInterface::discardAST(macro);
   }
 
   if (SgExpression *source = reference->get_originalExpressionTree()) {
@@ -296,7 +296,7 @@ void rebindTransformedVariableReference(SgVarRefExp *reference,
     }
     reference->set_originalExpressionTree(nullptr);
     source->set_parent(nullptr);
-    SageInterface::deepDelete(source);
+    SageInterface::discardAST(source);
   }
 
   reference->set_symbol(target);
@@ -681,10 +681,7 @@ struct ExpandedMapEntry {
 
 struct MapperExpressionStorage {
   std::unique_ptr<SgExprListExp, void (*)(SgExprListExp *)> expressions{
-      nullptr, [](SgExprListExp *root) {
-        SageInterface::deleteAST(
-            root, SageInterface::DeleteAstMode::kRequireIsolated);
-      }};
+      nullptr, [](SgExprListExp *root) { SageInterface::discardAST(root); }};
 
   void retain(SgExpression *expression) {
     ROSE_ASSERT(expression != nullptr && expression->get_parent() == nullptr);
@@ -1927,8 +1924,7 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
         buildRuntimeMapTypeFlags(item.map_operator, runtime_flag_bits));
   }
   if (item.base != nullptr) {
-    SageInterface::deleteAST(result.mapping_base_expression,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(result.mapping_base_expression);
     result.mapping_base_expression = copyExpression(item.base);
   }
 
@@ -3215,8 +3211,7 @@ retireConsumedTargetDevicePlaceholders(GpuOffloadLoweringContext &offload_ctx) {
       ROSE_ABORT();
     }
     delete symbol;
-    SageInterface::deleteAST(declaration,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(declaration);
   }
   offload_ctx.semantic_device_placeholders.clear();
 }
@@ -3274,15 +3269,7 @@ void retireConsumedOmpDirective(SgStatement *directive) {
     ROSE_ASSERT(loop != nullptr);
     SageInterface::retireForLoopInitNormalization(loop);
   }
-  SageInterface::deleteAST(directive,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(directive)) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[consumed-directive-retirement]: "
-            "directive=%p remained live after exact subtree retirement\n",
-            static_cast<void *>(directive));
-    ROSE_ABORT();
-  }
+  SageInterface::discardAST(directive);
 }
 
 static void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
@@ -3780,7 +3767,7 @@ static void clearOpenMPClauseOriginalExpressionTrees(SgNode *root) {
       }
       expr->set_originalExpressionTree(NULL);
       source->set_parent(nullptr);
-      SageInterface::deepDelete(source);
+      SageInterface::discardAST(source);
     }
   }
 }
@@ -4477,8 +4464,7 @@ void transOmpLoop(SgNode *node) {
     appendStatement(buildBarrierCall(global_tid, bb1), bb1);
 
   for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
-    SageInterface::deleteAST(head,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(head);
   retireConsumedOmpDirective(target);
 
 } // end trans omp for
@@ -5429,8 +5415,7 @@ static void appendAttachments(const ExpandedMapEntry &entry, size_t first,
       for (SgExpression *unused :
            {argument.mapping_base_expression, argument.mapping_size_expression,
             argument.mapping_type_expression})
-        SageInterface::deleteAST(
-            unused, SageInterface::DeleteAstMode::kRequireIsolated);
+        SageInterface::discardAST(unused);
       target = argument.mapping_expression;
     }
     entries.push_back(buildMapEntry(
@@ -5603,12 +5588,8 @@ static std::vector<ExpandedMapEntry> completeMapEntries(
           // Only the item knows the size of an array without a bound.
           MapArgumentExpressions argument =
               buildResolvedMapItemArgumentExpressions(last.direct_item, scope);
-          SageInterface::deleteAST(
-              argument.mapping_base_expression,
-              SageInterface::DeleteAstMode::kRequireIsolated);
-          SageInterface::deleteAST(
-              argument.mapping_type_expression,
-              SageInterface::DeleteAstMode::kRequireIsolated);
+          SageInterface::discardAST(argument.mapping_base_expression);
+          SageInterface::discardAST(argument.mapping_type_expression);
           end = buildAddOp(
               buildCastExp(argument.mapping_expression, address_type),
               argument.mapping_size_expression, address_type);
@@ -5907,8 +5888,7 @@ void declareLiteralMapArgument(MapArgumentExpressions &argument, size_t &number,
       buildAssignInitializer(argument.mapping_expression, type), block);
   appendStatement(declaration, block);
   ROSE_ASSERT(argument.mapping_base_expression->get_parent() == nullptr);
-  SageInterface::deleteAST(argument.mapping_base_expression,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
+  SageInterface::discardAST(argument.mapping_base_expression);
   argument.mapping_expression = buildVarRefExp(declaration);
   argument.mapping_base_expression = buildVarRefExp(declaration);
 }
@@ -9280,15 +9260,7 @@ static void transOmpVariablesWithContext(
     }
 
     if (orig_var_exp != NULL) {
-      SageInterface::deleteAST(orig_var_exp,
-                               SageInterface::DeleteAstMode::kRequireIsolated);
-      if (SgNode::isLiveNode(orig_var_exp)) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[clause-value-template]: "
-                "variable=%s left a detached value expression live\n",
-                orig_name.c_str());
-        ROSE_ABORT();
-      }
+      SageInterface::discardAST(orig_var_exp);
     }
 
   } // end for (each variable)
@@ -9778,7 +9750,7 @@ static void separateLastprivateIndices(SgOmpClauseBodyStatement *directive) {
           buildAssignStatement(buildVarRefExp(symbol), buildVarRefExp(index)),
           buildExprStatement(copyExpression(increment)));
     });
-    SageInterface::deleteAST(increment);
+    SageInterface::discardAST(increment);
   }
 }
 
@@ -9971,8 +9943,7 @@ void transOmpCollapse(SgStatement *node) {
     }
   }
   if (new_var_list != nullptr)
-    SageInterface::deleteAST(new_var_list,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
+    SageInterface::discardAST(new_var_list);
 }
 
 //! Taskloop lowering is not implemented; reject the directive explicitly.
@@ -10455,6 +10426,7 @@ void lower_omp(SgSourceFile *file) {
     if (outermost.empty())
       outermost = findOutermostDirectives(directives);
     sortOpenMpRootsForLowering(outermost, file, cpu_outlined_file);
+    SageInterface::DeletionBatch consumed;
     for (SgNode *node : outermost)
       lowerDirective(isSgStatement(node));
   } while (!outermost.empty());
@@ -10885,9 +10857,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   appendStatement(new_outlined_function, new_scope);
   if (previous_definition != nullptr) {
     retireOutlinedFunctionSyntaxType(previous_definition);
-    SageInterface::deleteAST(previous_definition,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
-    ROSE_ASSERT(!SgNode::isLiveNode(previous_definition));
+    SageInterface::discardAST(previous_definition);
   }
 
   // Deep-copying a defining declaration also copies the old canonical
@@ -10992,15 +10962,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   }
   delete obsolete_auxiliary;
   obsolete_copied_canonical->set_definingDeclaration(NULL);
-  SageInterface::deleteAST(obsolete_copied_canonical,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(obsolete_copied_canonical)) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: obsolete "
-            "copied canonical=%p remained live after exact replacement\n",
-            static_cast<void *>(obsolete_copied_canonical));
-    ROSE_ABORT();
-  }
+  SageInterface::discardAST(obsolete_copied_canonical);
 
   auto buildTargetFunctionType =
       [new_scope, &translateCrossOutputType](
@@ -11724,7 +11686,6 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     }
   }
   SageInterface::rebindVariableReferencesAfterMove(new_file);
-  createOmpStatementTree(new_file);
 
   // Preserve one real lexical extern prototype in the source translation
   // unit. Generated functions can already have a source-owned canonical
@@ -11844,12 +11805,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     family_member->set_definingDeclaration(NULL);
   }
   for (SgFunctionDeclaration *family_member : obsolete_source_family) {
-    SageInterface::deleteAST(family_member,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
-    if (SgNode::isLiveNode(family_member)) {
-      failOutlinedClauseRecord("obsolete source canonical remained live",
-                               family_member, extern_header);
-    }
+    SageInterface::discardAST(family_member);
   }
 
   // remove the outlined function in the original file and perform post
@@ -11861,14 +11817,8 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     failOutlinedClauseRecord("source scope has no exact source-file owner",
                              original_scope, outlined_func);
   }
-  createOmpStatementTree(original_file);
   retireOutlinedFunctionSyntaxType(outlined_func);
-  SageInterface::deleteAST(outlined_func,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  if (SgNode::isLiveNode(outlined_func)) {
-    failOutlinedClauseRecord("source function remained live after exact move",
-                             outlined_func, new_outlined_function);
-  }
+  SageInterface::discardAST(outlined_func);
   if (extern_header->get_firstNondefiningDeclaration() != extern_header ||
       extern_header->get_definingDeclaration() != NULL ||
       extern_header->get_parent() != original_scope ||
@@ -12073,8 +12023,7 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
       continue;
     ROSE_ASSERT(initializer->get_parent() == name);
     name->set_initializer(nullptr);
-    deleteAST(initializer, DeleteAstMode::kRequireIsolated);
-    ROSE_ASSERT(!SgNode::isLiveNode(initializer));
+    SageInterface::discardAST(initializer);
   }
 }
 

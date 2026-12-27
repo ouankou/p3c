@@ -495,7 +495,8 @@ void replaceExactTilingIncrementInitializer(SgInitializedName *name,
   }
 
   name->set_initializer(nullptr);
-  SageInterface::deleteAST(old_initializer);
+  old_initializer->set_parent(nullptr);
+  SageInterface::discardAST(old_initializer);
 
   name->set_initializer(replacement);
   if (name->get_initializer() != replacement ||
@@ -1482,6 +1483,7 @@ unsigned int omp_simd_write_intel(SgOmpSimdStatement *target,
 
   SgStatement *loop_body = getLoopBody(for_loop);
   replaceStatement(loop_body, new_block, true);
+  SageInterface::discardAST(loop_body);
 
   // Translate the IR
   for (Rose_STL_Container<SgNode *>::iterator i = ir_block->begin();

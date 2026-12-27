@@ -8,7 +8,9 @@ int main(int argc, char **argv) {
   const bool orphan = argc > 1 && std::strcmp(argv[argc - 1], "orphan") == 0;
   const bool typeOrphan =
       argc > 1 && std::strcmp(argv[argc - 1], "type-orphan") == 0;
-  if (orphan || typeOrphan)
+  const bool batchOrphan =
+      argc > 1 && std::strcmp(argv[argc - 1], "batch-orphan") == 0;
+  if (orphan || typeOrphan || batchOrphan)
     --argc;
   std::unique_ptr<SgProject> project(frontend(argc, argv));
   ROSE_ASSERT(project->get_frontendErrorCode() == 0);
@@ -69,9 +71,23 @@ int main(int argc, char **argv) {
   ROSE_ASSERT(!SgNode::isLiveNode(lower));
   SageInterface::setLoopStride(loop, SageBuilder::buildIntVal(3));
   ROSE_ASSERT(!SgNode::isLiveNode(step));
+
+  // The outermost batch deletes everything that was discarded meanwhile.
+  lower = initializer->get_operand();
+  step = loop->get_increment();
+  {
+    SageInterface::DeletionBatch batch;
+    SageInterface::setLoopLowerBound(loop, SageBuilder::buildIntVal(2));
+    {
+      SageInterface::DeletionBatch nested;
+      SageInterface::setLoopStride(loop, SageBuilder::buildIntVal(4));
+    }
+    ROSE_ASSERT(SgNode::isLiveNode(lower) && SgNode::isLiveNode(step));
+  }
+  ROSE_ASSERT(!SgNode::isLiveNode(lower) && !SgNode::isLiveNode(step));
   AstTests::runAllTests(project.get());
 
-  if (orphan) {
+  if (orphan || batchOrphan) {
     // This reference is outside every forward owning edge. A stale parent
     // pointing into the loop must not admit it to the deletion boundary.
     auto *external = SageBuilder::buildVarRefExp(symbol);
@@ -82,9 +98,14 @@ int main(int argc, char **argv) {
     external->set_parent(loop);
   }
   SageInterface::removeStatement(loop, false);
-  SageInterface::deleteAST(loop,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  ROSE_ASSERT(!orphan && !typeOrphan);
+  if (batchOrphan) {
+    SageInterface::DeletionBatch batch;
+    SageInterface::discardAST(loop);
+  } else {
+    SageInterface::deleteAST(loop,
+                             SageInterface::DeleteAstMode::kRequireIsolated);
+  }
+  ROSE_ASSERT(!orphan && !typeOrphan && !batchOrphan);
   ROSE_ASSERT(!SgNode::isLiveNode(loop));
   ROSE_ASSERT(!SgNode::isLiveNode(symbol));
   ROSE_ASSERT(!SgNode::isLiveNode(lexicalType));
