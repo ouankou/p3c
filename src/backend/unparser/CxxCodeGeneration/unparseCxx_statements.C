@@ -3489,6 +3489,7 @@ void Unparse_ExprStmt::unparseTemplateInstantiationDirectiveStmt(
 
   ASSERT_not_null(declarationStatement->get_file_info());
   switch (declarationStatement->variantT()) {
+  case V_SgClassDeclaration:
   case V_SgTemplateInstantiationDecl: {
     SgClassDeclaration *classDeclaration =
         isSgClassDeclaration(declarationStatement);
@@ -3560,20 +3561,22 @@ void Unparse_ExprStmt::unparseTemplateInstantiationDirectiveStmt(
              primary->get_col() == start->get_col() &&
              start->get_physical_file_id() == end->get_physical_file_id();
     };
+    // Both have the same start or end if a macro writes that part of the
+    // directive.
     const bool member_starts_inside_directive =
         member_start != nullptr && directive_start != nullptr &&
         member_start->get_physical_file_id() ==
             directive_start->get_physical_file_id() &&
         (member_start->get_line() > directive_start->get_line() ||
          (member_start->get_line() == directive_start->get_line() &&
-          member_start->get_col() > directive_start->get_col()));
+          member_start->get_col() >= directive_start->get_col()));
     const bool member_ends_inside_directive =
         member_end != nullptr && directive_end != nullptr &&
         member_end->get_physical_file_id() ==
             directive_end->get_physical_file_id() &&
         (member_end->get_line() < directive_end->get_line() ||
          (member_end->get_line() == directive_end->get_line() &&
-          member_end->get_col() < directive_end->get_col()));
+          member_end->get_col() <= directive_end->get_col()));
     SgTemplateMemberFunctionDeclaration *primary_template =
         isSgTemplateMemberFunctionDeclaration(
             template_member_inst->get_templateDeclaration());
@@ -3672,15 +3675,11 @@ void Unparse_ExprStmt::unparseTemplateInstantiationDirectiveStmt(
     break;
   }
 
-    // DQ (8/13/2005): Added this case because it comes up in compiling KULL
-    // (KULL/src/transport/CommonMC/Particle/mcapm.cc)
   case V_SgMemberFunctionDeclaration: {
-    // DQ (8/31/2005): This should be an error now!  Template instantiations
-    // never generate a SgMemberFunctionDeclaration and always generate a
-    // SgTemplateInstantiationMemberFunctionDecl
-    printf("Error: SgMemberFunctionDeclaration case found in "
-           "unparseTemplateInstantiationDirectiveStmt ... (exiting) \n");
-    ROSE_ABORT();
+    SgUnparse_Info ninfo(declarationInfo);
+    ninfo.unset_unparsedPartiallyUsingTokenStream();
+    ninfo.set_SkipFunctionDefinition();
+    unparseMFuncDeclStmt(declarationStatement, ninfo);
     break;
   }
 

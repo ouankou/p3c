@@ -3254,6 +3254,10 @@ public:
    */
   enum Language { C, CPLUSPLUS, OBJC, CUDA, OPENCL, unknown };
 
+  //! Record whether a macro writes the end of a declaration, or a macro that
+  //! writes more than the declaration all of it.
+  void recordMacroSurface(SgLocatedNode &node, clang::SourceRange range) const;
+
   /*! \brief Update a Sage node source position using Clang information
    *  \param node Sage node to update
    *  \param source_range Clang's source position information
@@ -3687,16 +3691,6 @@ protected:
   size_t p_resolved_reference_semantic_argument_cursor = 0;
   std::optional<clang::TemplateArgument::ArgKind>
       p_resolved_reference_current_semantic_argument_kind;
-  // Clang represents a type in an explicit function-instantiation signature
-  // with SubstTemplateTypeParmTypeLoc when that type came from a function
-  // template argument.  The replacement QualType is semantic and may have
-  // discarded typedef or alias sugar.  Keep the exact written argument locs
-  // active while rebuilding that signature so the substituted TypeLoc can be
-  // translated from typed source syntax.
-  using ExactTemplateTypeArgumentLocMap =
-      std::map<const clang::TemplateTypeParmDecl *, clang::TemplateArgumentLoc>;
-  std::vector<ExactTemplateTypeArgumentLocMap>
-      p_exact_template_type_argument_loc_stack;
   // A source UDL owns one lexical token surface plus a distinct semantic call
   // path.  Keep both transactions explicit: VisitUserDefinedLiteral activates
   // the call role, and VisitCallExpr activates semantic construction only while
@@ -3985,11 +3979,13 @@ protected:
     const clang::FunctionDecl *declaration = nullptr;
     const clang::FunctionDecl *parameter_owner = nullptr;
     bool semantic = false;
-    bool explicit_template_id_type_use = false;
     SgDeclarationScope *declaration_scope = nullptr;
     // The scope current when the declarator's construction began.
     SgScopeStatement *enclosing_scope = nullptr;
     SgFunctionParameterList *parameter_list = nullptr;
+    // The parameters that an explicit instantiation writes.  They belong to no
+    // function.
+    llvm::ArrayRef<clang::ParmVarDecl *> instantiation_parameters;
     std::pair<const clang::ParmVarDecl *, SgType *> semantic_parameter_type{};
     clang::QualType semantic_parameter_qual_type;
     SgInitializedName *written_parameter = nullptr;
@@ -4370,7 +4366,6 @@ protected:
   std::vector<clang::VarTemplateSpecializationDecl *>
       p_pending_implicit_variable_template_specializations;
   clang::CompilerInstance *const p_compiler_instance;
-  clang::Parser *p_active_parser = nullptr;
   SagePreprocessorRecord *p_sage_preprocessor_recorder;
   SgSourceFile *p_sage_source_file; // Parent file for connecting global scope
 
@@ -4379,13 +4374,31 @@ protected:
   SgSymbol *GetSymbolFromSymbolTable(clang::NamedDecl *decl);
 
   SgScopeStatement *resolveScopeFromDeclContext(clang::DeclContext *context);
-  SgScopeStatement *resolveExplicitInstantiationSourceScope(
-      clang::SourceLocation point_of_instantiation, const char *entity_kind,
-      const std::string &entity_name);
-  SourceQualification exactExpandedDeclaratorQualifier(
-      std::size_t declaration_begin_index, std::size_t name_index,
-      const char *entity_kind, const std::string &entity_name,
-      std::size_t *qualification_begin_index = nullptr);
+  //! What the source writes for one explicit instantiation.
+  struct ExplicitInstantiationSource {
+    std::size_t declaration_begin_index = 0; //!< after the word `template`
+    std::size_t name_index = 0;              //!< the name without its qualifier
+    std::size_t semicolon_index = 0;
+    clang::SourceRange declaration_range; //!< without the semicolon
+    clang::SourceRange directive_range;
+    SourceQualification qualification; //!< of the name
+  };
+  ExplicitInstantiationSource explicitInstantiationSource(
+      const clang::ExplicitInstantiationDecl &record) const;
+  SgTemplateInstantiationDirectiveStatement *
+  translateExplicitInstantiation(clang::ExplicitInstantiationDecl &record);
+  SgVariableDeclaration *
+  declareInstantiatedVariable(const clang::ExplicitInstantiationDecl &record,
+                              const ExplicitInstantiationSource &source);
+  SgFunctionDeclaration *declareInstantiatedFunction(
+      const clang::ExplicitInstantiationDecl &record,
+      const ExplicitInstantiationSource &source,
+      SgTemplateInstantiationDirectiveStatement *directive);
+  SgFunctionType *buildWrittenFunctionType(
+      const clang::FunctionDecl *function_decl,
+      llvm::ArrayRef<clang::ParmVarDecl *> source_parameters,
+      bool exception_specification_is_written, SgFunctionType *existing_type,
+      SgType *syntax_return_type, SgFunctionParameterList *syntax_parameters);
   SgNode *lookupUsingDeclTargetNode(clang::Decl *decl);
   SgNode *resolveUsingDeclTargetNode(clang::Decl *decl);
   bool extractUsingTargetFromNode(SgNode *target_node,
@@ -4554,7 +4567,7 @@ protected:
       const clang::Decl *owner, SgDeclarationScope *declaration_scope,
       const std::vector<clang::TagDecl *> &tags);
   // The type that a written specialization or explicit instantiation of a
-  // variable template spells, and the scope of the tags that it introduces.
+  // variable spells, and the scope of the tags that it introduces.
   struct WrittenSpecializationType {
     clang::TypeLoc type_loc;
     SgType *type = nullptr;
@@ -4562,14 +4575,15 @@ protected:
     // `constexpr` adds a top-level const that the source does not write.
     bool omits_implied_const = false;
   };
-  WrittenSpecializationType buildWrittenSpecializationType(
-      clang::VarTemplateSpecializationDecl *specialization,
-      const clang::TypeSourceInfo *type_source_info,
-      SgDeclarationScope *parameter_scope, const char *context);
-  void recordWrittenSpecializationType(
-      SgTemplateVariableDeclaration *declaration,
-      const clang::VarTemplateSpecializationDecl *specialization,
-      const WrittenSpecializationType &written, const char *context);
+  WrittenSpecializationType
+  buildWrittenSpecializationType(clang::VarDecl *specialization,
+                                 const clang::TypeSourceInfo *type_source_info,
+                                 SgDeclarationScope *parameter_scope,
+                                 const char *context);
+  void recordWrittenSpecializationType(SgVariableDeclaration *declaration,
+                                       const clang::VarDecl *specialization,
+                                       const WrittenSpecializationType &written,
+                                       const char *context);
   SgScopeStatement *activeDeclaratorOwnedTagIntroductionScope(
       const clang::TagDecl *tag_decl) const;
   void beginTypedOwnerTagConstruction(clang::TagDecl *tag_decl,
@@ -5009,7 +5023,6 @@ public:
         [this]() { return static_cast<unsigned>(p_expanded_tokens.size()); });
   }
 
-  void setActiveParser(clang::Parser *parser) { p_active_parser = parser; }
 
   SgFunctionDeclaration *
   lookupTranslatedFunctionDecl(clang::FunctionDecl *decl,

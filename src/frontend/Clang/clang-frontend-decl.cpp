@@ -7350,9 +7350,9 @@ static void requireSemanticOnlyDeclarationContract(const clang::Decl *decl) {
 }
 
 // Clang records each source-written explicit instantiation as an
-// ExplicitInstantiationDecl in its lexical DeclContext.  The Sage
-// SgTemplateInstantiationDirectiveStatement is produced from the instantiated
-// specialization itself, so this record owns no independent Sage surface.
+// ExplicitInstantiationDecl in its lexical DeclContext.
+// translateExplicitInstantiation makes a directive from it while the context is
+// walked, or the instantiated class does; a visitor never does.
 static void requireSpecializationOwnedSurfaceContract(const clang::Decl *decl) {
   const auto *instantiation =
       llvm::dyn_cast_or_null<clang::ExplicitInstantiationDecl>(decl);
@@ -7387,27 +7387,23 @@ static void requireSpecializationOwnedSurfaceContract(const clang::Decl *decl) {
   }
 }
 
-// The type that the explicit instantiation at the specialization's point of
-// instantiation writes.
-static const clang::TypeSourceInfo *requireExplicitInstantiationTypeAsWritten(
-    const clang::VarTemplateSpecializationDecl *specialization) {
-  const clang::SourceLocation point =
-      specialization->getPointOfInstantiation();
-  for (const clang::ExplicitInstantiationDecl *instantiation :
-       specialization->getASTContext().getExplicitInstantiationDecls(
-           specialization)) {
-    if (instantiation->getNameLoc() == point &&
-        instantiation->getTypeAsWritten() != nullptr) {
-      return instantiation->getTypeAsWritten();
-    }
+// The word that an explicit instantiation writes for a class can differ from
+// that of the template.
+static SgClassDeclaration::class_types
+classKindOfKeyword(clang::tok::TokenKind keyword) {
+  switch (keyword) {
+  case clang::tok::kw_class:
+    return SgClassDeclaration::e_class;
+  case clang::tok::kw_struct:
+    return SgClassDeclaration::e_struct;
+  case clang::tok::kw_union:
+    return SgClassDeclaration::e_union;
+  default:
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[explicit-instantiation-tag]: template "
+            "keyword is not followed by an exact class/struct/union token\n");
+    ROSE_ABORT();
   }
-  std::cerr << "REX_FRONTEND_INVARIANT[explicit-instantiation-record]: "
-               "variable specialization '"
-            << specialization->getQualifiedNameAsString()
-            << "' has no explicit instantiation record with a written type at "
-               "its point of instantiation"
-            << std::endl;
-  ROSE_ABORT();
 }
 
 [[noreturn]] static void
@@ -9196,80 +9192,6 @@ static void requirePublishedExactClassSourceRange(
   }
 }
 
-static bool functionDeclHasExplicitInstantiationPointInMainFile(
-    clang::FunctionDecl *function_decl, clang::SourceManager &sm) {
-  if (function_decl == nullptr) {
-    return false;
-  }
-
-  clang::TemplateSpecializationKind specialization_kind =
-      function_decl->getTemplateSpecializationKind();
-  if (specialization_kind != clang::TSK_ExplicitInstantiationDeclaration &&
-      specialization_kind != clang::TSK_ExplicitInstantiationDefinition) {
-    return false;
-  }
-
-  clang::SourceLocation point_of_instantiation;
-  if (const clang::ASTTemplateArgumentListInfo *args_as_written =
-          function_decl->getTemplateSpecializationArgsAsWritten()) {
-    point_of_instantiation = args_as_written->getLAngleLoc();
-    if (!point_of_instantiation.isValid()) {
-      point_of_instantiation = args_as_written->getRAngleLoc();
-    }
-  }
-  if (clang::FunctionTemplateSpecializationInfo *specialization_info =
-          function_decl->getTemplateSpecializationInfo()) {
-    if (!point_of_instantiation.isValid()) {
-      point_of_instantiation = specialization_info->getPointOfInstantiation();
-    }
-    if (!point_of_instantiation.isValid() &&
-        specialization_info->TemplateArgumentsAsWritten != nullptr) {
-      point_of_instantiation =
-          specialization_info->TemplateArgumentsAsWritten->getLAngleLoc();
-      if (!point_of_instantiation.isValid()) {
-        point_of_instantiation =
-            specialization_info->TemplateArgumentsAsWritten->getRAngleLoc();
-      }
-    }
-  }
-  if (!point_of_instantiation.isValid()) {
-    point_of_instantiation = function_decl->getPointOfInstantiation();
-  }
-
-  return point_of_instantiation.isValid() &&
-         !shouldSuppressDeclNotWrittenInMainFile(point_of_instantiation, sm);
-}
-
-static bool functionTemplateHasExplicitInstantiationPointInMainFile(
-    clang::FunctionTemplateDecl *function_template_decl,
-    clang::SourceManager &sm) {
-  if (function_template_decl == nullptr) {
-    return false;
-  }
-  function_template_decl =
-      llvm::cast_or_null<clang::FunctionTemplateDecl>(function_template_decl);
-  if (function_template_decl == nullptr) {
-    return false;
-  }
-
-  // Clang stores a function explicit-instantiation declaration only as a
-  // specialization of its primary FunctionTemplateDecl.  The primary can be
-  // in a system header even though the specialization's point of instantiation
-  // is an exact main-file source declaration.  Classifying the primary's
-  // location here discards that declaration before its specialization source
-  // transaction can be inspected.
-  auto spec_begin = function_template_decl->spec_begin();
-  auto spec_end = function_template_decl->spec_end();
-  for (auto it = spec_begin; it != spec_end; ++it) {
-    clang::FunctionDecl *spec = *it;
-    if (functionDeclHasExplicitInstantiationPointInMainFile(spec, sm)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 static bool shouldEagerlyTraverseMainFileDecl(clang::Decl *decl,
                                               clang::SourceManager &sm) {
 
@@ -9303,17 +9225,6 @@ static bool shouldEagerlyTraverseMainFileDecl(clang::Decl *decl,
       // standalone header declaration.
       return true;
     }
-  }
-
-  if (auto *function_decl = llvm::dyn_cast<clang::FunctionDecl>(decl)) {
-    return functionDeclHasExplicitInstantiationPointInMainFile(function_decl,
-                                                               sm);
-  }
-
-  if (auto *function_template_decl =
-          llvm::dyn_cast<clang::FunctionTemplateDecl>(decl)) {
-    return functionTemplateHasExplicitInstantiationPointInMainFile(
-        function_template_decl, sm);
   }
 
   return false;
@@ -10609,6 +10520,20 @@ SgInitializedName *ClangToSageTranslator::lookupParameterFromExactOwner(
     }
   }
 
+  for (auto frame = p_function_parameter_construction_stack.rbegin();
+       frame != p_function_parameter_construction_stack.rend(); ++frame) {
+    const auto written = llvm::find(frame->instantiation_parameters, parameter);
+    if (written == frame->instantiation_parameters.end())
+      continue;
+    SgInitializedName *name =
+        frame->parameter_list
+            ->get_args()[written - frame->instantiation_parameters.begin()];
+    ROSE_ASSERT(name->get_name().getString() == parameter->getNameAsString() &&
+                frame->declaration_scope->find_symbol_from_declaration(name) !=
+                    nullptr);
+    return name;
+  }
+
   clang::DeclContext *parameter_context =
       const_cast<clang::ParmVarDecl *>(parameter)->getDeclContext();
   clang::Decl *parameter_owner =
@@ -10868,365 +10793,60 @@ ClangToSageTranslator::activeClassDefinitionOwnerForDeclaration(
              : nullptr;
 }
 
-static clang::DeclContext *
-explicitInstantiationSourceContext(clang::CompilerInstance &compiler_instance,
-                                   clang::SourceLocation point_of_instantiation,
-                                   const char *entity_kind,
-                                   const std::string &entity_name) {
-  if (entity_kind == nullptr || *entity_kind == '\0' || entity_name.empty()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[explicit-instantiation-source-scope]: "
-            "entity=%s name=%s has an incomplete source-scope request\n",
-            entity_kind != nullptr ? entity_kind : "<null>",
-            entity_name.c_str());
-    ROSE_ABORT();
-  }
+ClangToSageTranslator::ExplicitInstantiationSource
+ClangToSageTranslator::explicitInstantiationSource(
+    const clang::ExplicitInstantiationDecl &record) const {
+  const char *context = "explicit instantiation";
+  ExplicitInstantiationSource source;
+  // The order of a token is its index plus one.
+  source.declaration_begin_index =
+      requireExpandedTokenSourceOrder(record.getTemplateLoc(), context);
+  source.name_index =
+      requireExpandedTokenSourceOrder(record.getNameLoc(), context) - 1;
 
-  clang::SourceManager &sm = compiler_instance.getSourceManager();
-  clang::SourceLocation source_location =
-      sm.getExpansionLoc(point_of_instantiation);
-  if (!source_location.isValid() || !source_location.isFileID()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[explicit-instantiation-source-scope]: "
-            "%s=%s has no exact source location\n",
-            entity_kind, entity_name.c_str());
-    ROSE_ABORT();
-  }
-
-  clang::TranslationUnitDecl *translation_unit =
-      compiler_instance.getASTContext().getTranslationUnitDecl();
-  if (translation_unit == nullptr) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[explicit-instantiation-source-scope]: "
-            "%s=%s has no Clang translation unit\n",
-            entity_kind, entity_name.c_str());
-    ROSE_ABORT();
-  }
-
-  clang::NamespaceDecl *containing_namespace = nullptr;
-  std::function<void(clang::DeclContext *)> find_containing_namespace =
-      [&](clang::DeclContext *context) {
-        if (context == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[explicit-instantiation-source-"
-                  "scope]: %s=%s reached a null lexical context\n",
-                  entity_kind, entity_name.c_str());
-          ROSE_ABORT();
-        }
-
-        clang::NamespaceDecl *matching_child = nullptr;
-        for (clang::Decl *candidate : context->decls()) {
-          clang::NamespaceDecl *namespace_decl =
-              llvm::dyn_cast_or_null<clang::NamespaceDecl>(candidate);
-          if (namespace_decl == nullptr) {
-            continue;
-          }
-
-          clang::SourceRange range = namespace_decl->getSourceRange();
-          if (!range.isValid()) {
-            continue;
-          }
-          clang::SourceLocation begin = sm.getExpansionLoc(range.getBegin());
-          clang::SourceLocation end = sm.getExpansionLoc(range.getEnd());
-          if (!begin.isValid() || !end.isValid() || !begin.isFileID() ||
-              !end.isFileID() ||
-              !sm.isWrittenInSameFile(begin, source_location) ||
-              !sm.isWrittenInSameFile(end, source_location)) {
-            continue;
-          }
-          const bool contains_source =
-              !sm.isBeforeInTranslationUnit(source_location, begin) &&
-              !sm.isBeforeInTranslationUnit(end, source_location);
-          if (!contains_source) {
-            continue;
-          }
-          if (matching_child != nullptr && matching_child != namespace_decl) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[explicit-instantiation-source-"
-                    "scope]: %s=%s source position is contained by two "
-                    "sibling namespace fragments\n",
-                    entity_kind, entity_name.c_str());
-            ROSE_ABORT();
-          }
-          matching_child = namespace_decl;
-        }
-
-        if (matching_child != nullptr) {
-          containing_namespace = matching_child;
-          find_containing_namespace(matching_child);
-        }
-      };
-  find_containing_namespace(translation_unit);
-
-  return containing_namespace != nullptr
-             ? static_cast<clang::DeclContext *>(containing_namespace)
-             : translation_unit;
-}
-
-SgScopeStatement *
-ClangToSageTranslator::resolveExplicitInstantiationSourceScope(
-    clang::SourceLocation point_of_instantiation, const char *entity_kind,
-    const std::string &entity_name) {
-  auto *containing_namespace =
-      llvm::dyn_cast<clang::NamespaceDecl>(explicitInstantiationSourceContext(
-          *p_compiler_instance, point_of_instantiation, entity_kind,
-          entity_name));
-  if (containing_namespace == nullptr) {
-    SgGlobal *global_scope = getGlobalScope();
-    if (global_scope == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[explicit-instantiation-source-scope]: "
-              "%s=%s has no exact global source scope\n",
-              entity_kind, entity_name.c_str());
-      ROSE_ABORT();
-    }
-    return global_scope;
-  }
-
-  SgNamespaceDeclarationStatement *sage_namespace =
-      ensureNamespaceDeclaration(containing_namespace);
-  SgNamespaceDefinitionStatement *source_scope =
-      sage_namespace->get_definition();
-  Sg_File_Info *scope_start = source_scope->get_startOfConstruct();
-  if (scope_start == nullptr || scope_start->get_line() <= 0 ||
-      scope_start->get_filenameString().empty()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[explicit-instantiation-source-scope]: "
-            "%s=%s containing namespace=%s lacks an exact source position\n",
-            entity_kind, entity_name.c_str(),
-            containing_namespace->getQualifiedNameAsString().c_str());
-    ROSE_ABORT();
-  }
-  return source_scope;
-}
-
-SourceQualification ClangToSageTranslator::exactExpandedDeclaratorQualifier(
-    std::size_t declaration_begin_index, std::size_t name_index,
-    const char *entity_kind, const std::string &entity_name,
-    std::size_t *qualification_begin_index) {
-  if (entity_kind == nullptr || *entity_kind == '\0' || entity_name.empty() ||
-      declaration_begin_index >= name_index ||
-      name_index >= p_expanded_tokens.size()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[explicit-instantiation-qualification]: "
-            "entity=%s name=%s has malformed expanded bounds [%zu,%zu) of "
-            "%zu\n",
-            entity_kind != nullptr ? entity_kind : "<null>",
-            entity_name.c_str(), declaration_begin_index, name_index,
-            p_expanded_tokens.size());
-    ROSE_ABORT();
-  }
-
-  clang::SourceManager &source_manager =
-      p_compiler_instance->getSourceManager();
-  auto token_spelling = [&](std::size_t index) {
-    if (index >= p_expanded_tokens.size()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[explicit-instantiation-"
-              "qualification]: %s=%s requested token=%zu outside size=%zu\n",
-              entity_kind, entity_name.c_str(), index,
-              p_expanded_tokens.size());
-      ROSE_ABORT();
-    }
-    const ExpandedTokenRecord &record = p_expanded_tokens[index];
-    if (!record.identifier_spelling.empty()) {
-      return record.identifier_spelling;
-    }
-    bool invalid = false;
-    std::string spelling =
-        clang::Lexer::getSpelling(record.token, source_manager,
-                                  p_compiler_instance->getLangOpts(), &invalid);
-    if (invalid || spelling.empty()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[explicit-instantiation-"
-              "qualification]: %s=%s token=%zu kind=%u has no exact "
-              "spelling\n",
-              entity_kind, entity_name.c_str(), index,
-              static_cast<unsigned int>(record.kind));
-      ROSE_ABORT();
-    }
-    spelling.erase(std::remove_if(spelling.begin(), spelling.end(),
-                                  [](unsigned char character) {
-                                    return std::isspace(character) != 0;
-                                  }),
-                   spelling.end());
-    return spelling;
-  };
-
-  auto parse_component = [&](std::size_t component_end)
-      -> std::optional<std::pair<std::size_t, std::string>> {
-    if (component_end < declaration_begin_index ||
-        component_end >= name_index) {
-      return std::nullopt;
-    }
-
-    const clang::tok::TokenKind terminal_kind =
-        p_expanded_tokens[component_end].kind;
-    if (terminal_kind == clang::tok::identifier ||
-        terminal_kind == clang::tok::raw_identifier) {
-      return std::make_pair(component_end, token_spelling(component_end));
-    }
-
-    if (terminal_kind == clang::tok::r_paren) {
-      unsigned int paren_balance = 1;
-      unsigned int square_balance = 0;
-      unsigned int brace_balance = 0;
-      for (std::size_t index = component_end;
-           index-- > declaration_begin_index;) {
-        const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-        if (kind == clang::tok::r_square) {
-          ++square_balance;
-        } else if (kind == clang::tok::l_square) {
-          if (square_balance == 0) {
-            return std::nullopt;
-          }
-          --square_balance;
-        } else if (kind == clang::tok::r_brace) {
-          ++brace_balance;
-        } else if (kind == clang::tok::l_brace) {
-          if (brace_balance == 0) {
-            return std::nullopt;
-          }
-          --brace_balance;
-        } else if (square_balance == 0 && brace_balance == 0 &&
-                   kind == clang::tok::r_paren) {
-          ++paren_balance;
-        } else if (square_balance == 0 && brace_balance == 0 &&
-                   kind == clang::tok::l_paren) {
-          if (--paren_balance != 0) {
-            continue;
-          }
-          if (index == declaration_begin_index ||
-              p_expanded_tokens[index - 1].kind != clang::tok::kw_decltype) {
-            return std::nullopt;
-          }
-          const std::size_t component_begin = index - 1;
-          std::string spelling;
-          for (std::size_t token_index = component_begin;
-               token_index <= component_end; ++token_index) {
-            spelling += token_spelling(token_index);
-          }
-          return std::make_pair(component_begin, spelling);
-        }
-      }
-      return std::nullopt;
-    }
-
-    auto template_closer_count = [](clang::tok::TokenKind kind) {
-      switch (kind) {
-      case clang::tok::greater:
-        return 1U;
-      case clang::tok::greatergreater:
-        return 2U;
-      case clang::tok::greatergreatergreater:
-        return 3U;
-      default:
-        return 0U;
-      }
-    };
-    unsigned int angle_balance = template_closer_count(terminal_kind);
-    if (angle_balance == 0) {
-      return std::nullopt;
-    }
-
-    unsigned int paren_balance = 0;
-    unsigned int square_balance = 0;
-    unsigned int brace_balance = 0;
-    for (std::size_t index = component_end;
-         index-- > declaration_begin_index;) {
-      const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-      if (kind == clang::tok::r_paren) {
-        ++paren_balance;
-      } else if (kind == clang::tok::l_paren) {
-        if (paren_balance == 0) {
-          return std::nullopt;
-        }
-        --paren_balance;
-      } else if (kind == clang::tok::r_square) {
-        ++square_balance;
-      } else if (kind == clang::tok::l_square) {
-        if (square_balance == 0) {
-          return std::nullopt;
-        }
-        --square_balance;
-      } else if (kind == clang::tok::r_brace) {
-        ++brace_balance;
-      } else if (kind == clang::tok::l_brace) {
-        if (brace_balance == 0) {
-          return std::nullopt;
-        }
-        --brace_balance;
-      } else if (paren_balance == 0 && square_balance == 0 &&
-                 brace_balance == 0) {
-        const unsigned int closer_count = template_closer_count(kind);
-        if (closer_count != 0) {
-          angle_balance += closer_count;
-        } else if (kind == clang::tok::less) {
-          if (angle_balance == 0) {
-            return std::nullopt;
-          }
-          --angle_balance;
-          if (angle_balance != 0) {
-            continue;
-          }
-          if (index == declaration_begin_index) {
-            return std::nullopt;
-          }
-          const std::size_t identifier_index = index - 1;
-          const clang::tok::TokenKind identifier_kind =
-              p_expanded_tokens[identifier_index].kind;
-          if (identifier_kind != clang::tok::identifier &&
-              identifier_kind != clang::tok::raw_identifier) {
-            return std::nullopt;
-          }
-          std::size_t component_begin = identifier_index;
-          if (component_begin > declaration_begin_index &&
-              p_expanded_tokens[component_begin - 1].kind ==
-                  clang::tok::kw_template) {
-            --component_begin;
-          }
-          std::string spelling;
-          for (std::size_t token_index = component_begin;
-               token_index <= component_end; ++token_index) {
-            spelling += token_spelling(token_index);
-          }
-          return std::make_pair(component_begin, spelling);
-        }
-      }
-    }
-    return std::nullopt;
-  };
-
-  SourceQualification qualification;
-  std::size_t cursor = name_index;
-  while (cursor > declaration_begin_index &&
-         p_expanded_tokens[cursor - 1].kind == clang::tok::coloncolon) {
-    const std::size_t colon_index = cursor - 1;
-    if (colon_index == declaration_begin_index) {
-      qualification.global = true;
-      cursor = colon_index;
+  // An explicit instantiation has no body and no initializer.  Semicolons in
+  // brackets belong to lambdas in template arguments.
+  unsigned int depth = 0;
+  std::size_t index = source.name_index;
+  for (; index < p_expanded_tokens.size(); ++index) {
+    const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
+    if (kind == clang::tok::l_paren || kind == clang::tok::l_square ||
+        kind == clang::tok::l_brace) {
+      ++depth;
+    } else if (depth != 0 &&
+               (kind == clang::tok::r_paren || kind == clang::tok::r_square ||
+                kind == clang::tok::r_brace)) {
+      --depth;
+    } else if (depth == 0 && kind == clang::tok::semi) {
       break;
     }
-    const std::optional<std::pair<std::size_t, std::string>> component =
-        parse_component(colon_index - 1);
-    if (!component || component->second.empty()) {
-      fprintf(
-          stderr,
-          "REX_FRONTEND_INVARIANT[explicit-instantiation-"
-          "qualification]: %s=%s has an unparseable exact qualifier "
-          "component ending at token=%zu kind=%u\n",
-          entity_kind, entity_name.c_str(), colon_index - 1,
-          static_cast<unsigned int>(p_expanded_tokens[colon_index - 1].kind));
-      ROSE_ABORT();
-    }
-    qualification.tokens.insert(qualification.tokens.begin(),
-                                component->second + "::");
-    cursor = component->first;
   }
-  if (qualification_begin_index != nullptr) {
-    *qualification_begin_index = cursor;
+  source.semicolon_index = index;
+  if (source.name_index <= source.declaration_begin_index ||
+      source.semicolon_index >= p_expanded_tokens.size()) {
+    std::cerr << "REX_FRONTEND_INVARIANT[explicit-instantiation-source]: '"
+              << record.getSpecialization()->getQualifiedNameAsString()
+              << "' has no complete declaration in the expanded tokens"
+              << std::endl;
+    ROSE_ABORT();
   }
-  return qualification;
+
+  source.declaration_range = clang::SourceRange(
+      p_expanded_tokens[source.declaration_begin_index].location,
+      p_expanded_tokens[source.semicolon_index - 1].location);
+  source.directive_range =
+      clang::SourceRange(record.isExternTemplate() ? record.getExternLoc()
+                                                   : record.getTemplateLoc(),
+                         p_expanded_tokens[source.semicolon_index].location);
+  if (const clang::NestedNameSpecifierLoc qualifier =
+          record.getQualifierLoc()) {
+    source.qualification = sourceQualificationFromNestedNameSpecifierLoc(
+        qualifier, p_compiler_instance, context);
+    if (sourceQualificationIsSemanticMacroFragment(source.qualification))
+      source.qualification = expandedQualification(
+          qualifier.getNestedNameSpecifier(), p_compiler_instance);
+  }
+  return source;
 }
 
 SgScopeStatement *ClangToSageTranslator::resolveScopeFromDeclContext(
@@ -18392,49 +18012,10 @@ static void require_symbol_in_declaration_scope(SgSymbol *symbol,
   require_symbol_in_exact_scope(symbol, owner_scope, context);
 }
 
-static bool variableTemplateSpecializationHasSourceWrittenShell(
-    const clang::VarTemplateSpecializationDecl *specialization) {
-  if (specialization == nullptr) {
-    return false;
-  }
-  const clang::TemplateSpecializationKind kind =
-      specialization->getTemplateSpecializationKind();
-  if (kind == clang::TSK_ExplicitSpecialization) {
-    return true;
-  }
-  if (kind != clang::TSK_ExplicitInstantiationDeclaration &&
-      kind != clang::TSK_ExplicitInstantiationDefinition) {
-    return false;
-  }
-
-  // Clang propagates an explicit-instantiation kind and the written template
-  // argument locations to the semantic member declaration created inside an
-  // instantiated class. Only the later namespace-scope redeclaration owns the
-  // explicit-instantiation syntax. C++ requires that syntax at namespace
-  // scope, so its lexical DeclContext is exact ownership evidence; a record
-  // lexical context identifies the semantic member, regardless of its copied
-  // source anchors or specialization kind.
-  const clang::DeclContext *lexical_context =
-      specialization->getLexicalDeclContext();
-  while (lexical_context != nullptr) {
-    const clang::Decl *lexical_decl =
-        clang::Decl::castFromDeclContext(lexical_context);
-    if (llvm::isa<clang::LinkageSpecDecl>(lexical_decl) ||
-        llvm::isa<clang::ExportDecl>(lexical_decl)) {
-      lexical_context = lexical_context->getParent();
-      continue;
-    }
-    return lexical_context->isTranslationUnit() ||
-           lexical_context->isNamespace();
-  }
-  return false;
-}
-
-static bool variableTemplateSpecializationHasSourceWrittenInitializer(
-    const clang::VarTemplateSpecializationDecl *specialization) {
-  return specialization != nullptr &&
-         specialization->getTemplateSpecializationKind() ==
-             clang::TSK_ExplicitSpecialization;
+static bool isExplicitSpecialization(
+    const clang::VarTemplateSpecializationDecl &specialization) {
+  return specialization.getTemplateSpecializationKind() ==
+         clang::TSK_ExplicitSpecialization;
 }
 
 static SgClassDeclaration *
@@ -24982,47 +24563,6 @@ ClangToSageTranslator::exactClassDefinitionOwnerForFunctionTranslation(
               befriending_class &&
           exact_direct_structural_successor_count(befriending_class,
                                                   candidate) == 1;
-    } else if (SgTemplateInstantiationDirectiveStatement *directive =
-                   isSgTemplateInstantiationDirectiveStatement(
-                       candidate->get_parent())) {
-      SgScopeStatement *directive_owner =
-          isSgScopeStatement(directive->get_parent());
-      auto exact_mapping = p_decl_translation_map.find(function_decl);
-      const clang::TemplateSpecializationKind specialization_kind =
-          function_decl->getTemplateSpecializationKind();
-      const bool explicit_instantiation =
-          specialization_kind == clang::TSK_ExplicitInstantiationDeclaration ||
-          specialization_kind == clang::TSK_ExplicitInstantiationDefinition;
-      const bool exact_clang_instantiation_source =
-          explicit_instantiation &&
-          (functionDeclHasExplicitInstantiationPointInMainFile(
-               function_decl, p_compiler_instance->getSourceManager()) ||
-           declIsFromApplicationHeader(function_decl, p_compiler_instance,
-                                       p_sage_preprocessor_recorder));
-      const bool exact_detached_directive_owner =
-          directive_owner == nullptr && exact_clang_instantiation_source &&
-          translation == candidate &&
-          directive->get_declaration() == candidate &&
-          candidate->get_scope() == candidate_owner &&
-          declaration_has_real_source(candidate) &&
-          exact_direct_structural_successor_count(candidate_owner, candidate) ==
-              0;
-      const bool exact_attached_directive_owner =
-          directive_owner != nullptr &&
-          (isSgNamespaceDefinitionStatement(directive_owner) != nullptr ||
-           isSgGlobal(directive_owner) != nullptr) &&
-          directive->get_declaration() == candidate &&
-          directive->get_scope() == directive_owner &&
-          candidate->get_scope() == candidate_owner &&
-          exact_direct_structural_successor_count(directive_owner, directive) ==
-              1 &&
-          exact_direct_structural_successor_count(directive_owner, candidate) ==
-              0 &&
-          exact_mapping != p_decl_translation_map.end() &&
-          exact_mapping->second == directive &&
-          located_node_has_real_source(directive);
-      exact_owner =
-          exact_detached_directive_owner || exact_attached_directive_owner;
     } else if (SgDeclarationGroupStatement *group =
                    isSgDeclarationGroupStatement(candidate->get_parent())) {
       const bool exact_active_group_owner =
@@ -25057,16 +24597,6 @@ ClangToSageTranslator::exactClassDefinitionOwnerForFunctionTranslation(
                        group->get_declarations().end(), candidate) == 1 &&
             exact_direct_structural_successor_count(structural_scope, group) ==
                 1;
-      } else if (SgTemplateInstantiationDirectiveStatement *directive =
-                     isSgTemplateInstantiationDirectiveStatement(
-                         direct_parent)) {
-        structural_scope = isSgScopeStatement(directive->get_parent());
-        structural_statement = directive;
-        exact_structural_attachment =
-            directive->get_declaration() == candidate &&
-            structural_scope != nullptr &&
-            exact_direct_structural_successor_count(structural_scope,
-                                                    directive) == 1;
       } else {
         exact_structural_attachment = structural_scope != nullptr &&
                                       exact_direct_structural_successor_count(
@@ -26203,8 +25733,7 @@ SgNode *ClangToSageTranslator::lookupCachedTranslationForTraverse(
             llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(var_decl);
     const bool semantic_variable_template_instantiation =
         variable_template_specialization != nullptr &&
-        !variableTemplateSpecializationHasSourceWrittenShell(
-            variable_template_specialization);
+        !isExplicitSpecialization(*variable_template_specialization);
     if (!var_decl->isImplicit() &&
         clangDeclHasNonBuiltinSourceLocation(p_compiler_instance, var_decl) &&
         is_hidden_frontend_placeholder(it->second)) {
@@ -29004,30 +28533,6 @@ SgVariableDeclaration *
 ClangToSageTranslator::requireExactVariableDeclaratorSurface(
     clang::Decl *clang_decl, SgNode *sage_node, const char *context) const {
   SgVariableDeclaration *surface = isSgVariableDeclaration(sage_node);
-  if (SgTemplateInstantiationDirectiveStatement *directive =
-          isSgTemplateInstantiationDirectiveStatement(sage_node)) {
-    clang::VarTemplateSpecializationDecl *specialization =
-        llvm::dyn_cast_or_null<clang::VarTemplateSpecializationDecl>(
-            clang_decl);
-    const clang::TemplateSpecializationKind kind =
-        specialization != nullptr
-            ? specialization->getTemplateSpecializationKind()
-            : clang::TSK_Undeclared;
-    surface = isSgVariableDeclaration(directive->get_declaration());
-    if ((kind != clang::TSK_ExplicitInstantiationDeclaration &&
-         kind != clang::TSK_ExplicitInstantiationDefinition) ||
-        surface == nullptr || surface->get_parent() != directive ||
-        directive->get_declaration() != surface) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-declarator-identity]: %s "
-              "directive=%p does not exactly wrap the explicit variable-"
-              "template instantiation for Clang declaration=%p/%s\n",
-              context != nullptr ? context : "<unknown>",
-              static_cast<void *>(directive), static_cast<void *>(clang_decl),
-              clang_decl != nullptr ? clang_decl->getDeclKindName() : "<null>");
-      ROSE_ABORT();
-    }
-  }
   const bool is_variable_declarator =
       llvm::isa_and_nonnull<clang::VarDecl>(clang_decl) ||
       llvm::isa_and_nonnull<clang::FieldDecl>(clang_decl);
@@ -29164,6 +28669,8 @@ bool ClangToSageTranslator::TraverseForDeclContext(
     if (surface_contract ==
         ClangDeclarationSurfaceContract::e_specialization_owned_surface) {
       requireSpecializationOwnedSurfaceContract(decl);
+      translateExplicitInstantiation(
+          *llvm::cast<clang::ExplicitInstantiationDecl>(decl));
       continue;
     }
     if (surface_contract ==
@@ -30305,6 +29812,15 @@ bool declarationRangeIsMacroExpansionFragment(
 
 } // namespace
 
+void ClangToSageTranslator::recordMacroSurface(SgLocatedNode &node,
+                                               clang::SourceRange range) const {
+  node.set_source_range_ends_in_macro_expansion(range.getEnd().isMacroID());
+  node.set_source_range_is_macro_expansion_fragment(
+      declarationRangeIsMacroExpansionFragment(
+          range, p_compiler_instance->getSourceManager(),
+          p_compiler_instance->getLangOpts()));
+}
+
 bool ClangToSageTranslator::isPragmaAttribute(
     const clang::Attr *attribute) const {
   return p_pragma_attribute_locations.count(
@@ -30369,15 +29885,12 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
     const clang::VarTemplateSpecializationDecl
         *variable_template_specialization =
             llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(decl);
-    bool source_written_variable_template_specialization = false;
-    if (variable_template_specialization != nullptr) {
-      source_written_variable_template_specialization =
-          variableTemplateSpecializationHasSourceWrittenShell(
-              variable_template_specialization);
-    }
+    const bool explicit_variable_specialization =
+        variable_template_specialization != nullptr &&
+        isExplicitSpecialization(*variable_template_specialization);
     const bool semantic_variable_template_instantiation =
         variable_template_specialization != nullptr &&
-        !source_written_variable_template_specialization;
+        !explicit_variable_specialization;
     if (producer_finalized_provenance) {
       SgLocatedNode *located = isSgLocatedNode(*node);
       if (located == nullptr || located->get_file_info() == nullptr ||
@@ -30550,7 +30063,7 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
       validate_semantic_provenance(*node, true,
                                    "VisitDecl:semantic-lambda-closure");
     } else if ((semantic_static_member_instantiation &&
-                !source_written_variable_template_specialization) ||
+                !explicit_variable_specialization) ||
                semantic_variable_template_instantiation) {
       // Clang gives the semantic instantiation its pattern's physical range.
       // Publishing that reused spelling here would also publish immutable
@@ -30598,15 +30111,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
       const bool range_ends_in_macro =
           range.isValid() && range.getEnd().isMacroID();
       const bool imported_external_semantic = decl->isFromASTFile();
-      if (SgLocatedNode *located_node = isSgLocatedNode(*node)) {
-        located_node->set_source_range_ends_in_macro_expansion(
-            range_ends_in_macro);
-        located_node->set_source_range_is_macro_expansion_fragment(
-            range.isValid() && p_compiler_instance != nullptr &&
-            declarationRangeIsMacroExpansionFragment(
-                range, p_compiler_instance->getSourceManager(),
-                p_compiler_instance->getLangOpts()));
-      }
+      if (SgLocatedNode *located_node = isSgLocatedNode(*node))
+        recordMacroSurface(*located_node, range);
       if (range.isValid() && p_compiler_instance != nullptr &&
           !imported_external_semantic &&
           declarationOwnsTrailingSemicolon(decl) && !range_ends_in_macro &&
@@ -36051,6 +35557,15 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
         record != nullptr && record->isLambda()) {
       continue;
     }
+    if (auto *instantiation =
+            llvm::dyn_cast<clang::ExplicitInstantiationDecl>(inner_decl)) {
+      if (SgDeclarationStatement *directive =
+              translateExplicitInstantiation(*instantiation))
+        apply_linkage(directive);
+      else
+        ++semantic_linkage_surface_count;
+      continue;
+    }
 
     clang::TagDecl *tag_decl = llvm::dyn_cast<clang::TagDecl>(inner_decl);
     if (tag_decl != nullptr) {
@@ -39260,6 +38775,337 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   return result_decl;
 }
 
+// The declaration that an explicit instantiation writes for a static data
+// member or a specialization of a variable template.
+SgVariableDeclaration *ClangToSageTranslator::declareInstantiatedVariable(
+    const clang::ExplicitInstantiationDecl &record,
+    const ExplicitInstantiationSource &source) {
+  const char *context = "explicit instantiation of a variable";
+  auto *variable = llvm::cast<clang::VarDecl>(record.getSpecialization());
+  SgInitializedName *first = exactInitializedNameFromTranslatedVariableNode(
+      lookupSgDeclarationForClangDecl(variable, /*allow_on_demand=*/true));
+  ASSERT_not_null(first);
+  const WrittenSpecializationType written_type = buildWrittenSpecializationType(
+      variable, record.getTypeAsWritten(), nullptr, context);
+  SgVariableDeclaration *declaration = nullptr;
+  if (auto *instantiation =
+          isSgTemplateVariableDeclaration(first->get_parent())) {
+    auto *redeclaration = SageBuilder::buildTemplateVariableDeclaration_nfi(
+        first->get_name(), first->get_type(), nullptr, first->get_scope(),
+        isSgTemplateVariableDeclaration(
+            instantiation->get_specializedTemplateDeclaration()),
+        cloneTemplateArgumentSurfacePreservingIdentity(
+            instantiation->get_semanticTemplateArguments()),
+        first);
+    SgTemplateArgumentPtrList written_arguments;
+    for (unsigned int index = 0;
+         index < record.getNumTemplateArgs().value_or(0); ++index)
+      appendTemplateArguments(written_arguments, record.getTemplateArg(index),
+                              true);
+    SageBuilder::setTemplateSpecializationArgumentsInDeclaration(
+        redeclaration, &written_arguments);
+    redeclaration->get_deducedTemplateArguments() =
+        cloneTemplateArgumentSurfacePreservingIdentity(
+            instantiation->get_deducedTemplateArguments());
+    SageBuilder::setTemplateArgumentParents(redeclaration);
+    redeclaration->set_unparse_template_ast(true);
+    declaration = redeclaration;
+  } else {
+    declaration = SageBuilder::buildVariableRedeclaration_nfi(
+        first->get_name(), first->get_type(), nullptr, first->get_scope(),
+        first);
+  }
+  recordWrittenSpecializationType(declaration, variable, written_type, context);
+  declaration->set_inline_kind(variableInlineKind(*variable));
+  initializeVariableThreadStorage(*variable, *declaration);
+  SgInitializedName *name = declaration->get_variables().front();
+  applySourceRange(name, source.declaration_range);
+  applySourceRange(name->get_definition(), source.declaration_range);
+  preserveSourceNameQualification(name, source.qualification, context);
+  return declaration;
+}
+
+// The declaration that an explicit instantiation writes for a function.  It is
+// another declaration of the instantiated function, which has no source itself.
+SgFunctionDeclaration *ClangToSageTranslator::declareInstantiatedFunction(
+    const clang::ExplicitInstantiationDecl &record,
+    const ExplicitInstantiationSource &source,
+    SgTemplateInstantiationDirectiveStatement *directive) {
+  const char *context = "explicit instantiation of a function";
+  auto *function = llvm::cast<clang::FunctionDecl>(record.getSpecialization());
+  const auto written_type = record.getTypeAsWritten()
+                                ->getTypeLoc()
+                                .IgnoreParens()
+                                .getAsAdjusted<clang::FunctionTypeLoc>();
+  ROSE_ASSERT(written_type &&
+              written_type.getNumParams() == function->getNumParams());
+  SgFunctionDeclaration *first =
+      canonical_function_identity(requireSelectedFunctionDeclaration(function));
+  ASSERT_not_null(first);
+  SgScopeStatement *scope = first->get_scope();
+  SgFunctionType *type = first->get_type();
+
+  auto *declarator_scope = SageBuilder::buildDeclarationScope();
+  SageBuilder::attachSemanticDeclarationScope(scope, declarator_scope);
+  SgFunctionParameterList *parameters =
+      SageBuilder::buildFunctionParameterList_nfi();
+  SgFunctionParameterList *written_parameters =
+      SageBuilder::buildFunctionParameterList_nfi();
+  for (SgFunctionParameterList *list : {parameters, written_parameters})
+    applySourceRange(list, clang::SourceRange(written_type.getLParenLoc(),
+                                              written_type.getRParenLoc()));
+
+  // The written types can name the parameters.
+  FunctionParameterConstructionFrame frame;
+  frame.declaration = function;
+  frame.parameter_owner = function;
+  frame.declaration_scope = declarator_scope;
+  frame.enclosing_scope = SageBuilder::topScopeStack();
+  frame.parameter_list = parameters;
+  frame.instantiation_parameters = written_type.getParams();
+  p_function_parameter_construction_stack.push_back(frame);
+  p_template_parameter_decl_context_stack.push_back(function);
+  SageBuilder::pushScopeStack(declarator_scope);
+
+  auto add_parameter = [&](const std::string &name, SgType *parameter_type,
+                           SgType *type_as_written, clang::SourceRange range) {
+    SgInitializedName *parameter = nullptr;
+    for (const auto &[list, list_type] :
+         {std::make_pair(parameters, parameter_type),
+          std::make_pair(written_parameters, type_as_written)}) {
+      parameter =
+          SageBuilder::buildInitializedName_nfi(name, list_type, nullptr);
+      applySourceRange(parameter, range);
+      parameter->set_scope(declarator_scope);
+      list->append_arg(parameter);
+    }
+    if (!name.empty())
+      declarator_scope->insert_symbol(
+          name, new SgVariableSymbol(parameters->get_args().back()));
+    return parameter;
+  };
+  const SgTypePtrList &parameter_types = type->get_arguments();
+  ROSE_ASSERT(parameter_types.size() ==
+              function->getNumParams() + (function->isVariadic() ? 1 : 0));
+  for (unsigned int index = 0; index < function->getNumParams(); ++index) {
+    const clang::ParmVarDecl *written = written_type.getParam(index);
+    const clang::TypeLoc type_loc = written->getTypeSourceInfo()->getTypeLoc();
+    SgInitializedName *parameter = add_parameter(
+        written->getNameAsString(), parameter_types[index],
+        buildExplicitTemplateIdTypeUseFromTypeLoc(type_loc, context),
+        written->getSourceRange());
+    preserveInitializedNameTypeSpelling(parameter, type_loc,
+                                        p_compiler_instance, context);
+  }
+  if (function->isVariadic()) {
+    const ExpandedTokenRecord &ellipsis =
+        p_expanded_tokens[requireExpandedTokenSourceOrder(
+                              written_type.getRParenLoc(), context) -
+                          2];
+    ROSE_ASSERT(ellipsis.kind == clang::tok::ellipsis);
+    add_parameter("", parameter_types.back(), parameter_types.back(),
+                  ellipsis.location);
+  }
+  const bool writes_return_type =
+      !llvm::isa<clang::CXXConstructorDecl>(function) &&
+      !llvm::isa<clang::CXXDestructorDecl>(function) &&
+      !llvm::isa<clang::CXXConversionDecl>(function);
+  SgType *written_return_type = writes_return_type
+                                    ? buildExplicitTemplateIdTypeUseFromTypeLoc(
+                                          written_type.getReturnLoc(), context)
+                                    : type->get_return_type();
+
+  // Like every declaration of the function, this one has the function's
+  // exception specification, which is a part of its type since C++17.  It isn't
+  // written again.
+  auto &signature = p_function_parameter_construction_stack.back();
+  signature.semantic = true;
+  signature.instantiation_parameters = {};
+  const auto ownership = prepareFunctionDeclarationExceptionOwnership(
+      withSpecialMemberIdentity(
+          function, SageBuilder::function_declaration_ownership::
+                        sourceInstantiationDirectiveMember(directive))
+          .withFunctionType(type)
+          .withFunctionDeclaratorScope(
+              declarator_scope,
+              buildWrittenFunctionType(function, written_type.getParams(),
+                                       /*exception_specification_is_written=*/
+                                       false, type, written_return_type,
+                                       written_parameters),
+              written_parameters),
+      function, type, /*is_written=*/false, /*semantic=*/true);
+  ROSE_ASSERT(SageBuilder::topScopeStack() == declarator_scope);
+  SageBuilder::popScopeStack();
+  p_template_parameter_decl_context_stack.pop_back();
+  p_function_parameter_construction_stack.pop_back();
+
+  SgTemplateArgumentPtrList written_arguments;
+  if (record.getNumTemplateArgs().has_value()) {
+    clang::TemplateArgumentListInfo arguments(
+        record.getTemplateArgsLAngleLoc(), record.getTemplateArgsRAngleLoc());
+    for (unsigned int index = 0; index < *record.getNumTemplateArgs(); ++index)
+      arguments.addArgument(record.getTemplateArg(index));
+    written_arguments = buildTemplateArguments(arguments, true);
+  }
+
+  SgFunctionDeclaration *declaration = nullptr;
+  auto build = [&](const SgName &name, SgDeclarationStatement *pattern,
+                   SgTemplateArgumentPtrList *arguments,
+                   SgTemplateArgumentPtrList *deduced_arguments) {
+    const SgName instantiation_name = first->get_name();
+    const bool is_instantiation = pattern != nullptr;
+    if (llvm::isa<clang::CXXMethodDecl>(function)) {
+      const auto *member_type = isSgMemberFunctionType(type);
+      declaration = SageBuilder::buildNondefiningMemberFunctionDeclaration(
+          ownership.withConstexprSpecifier(
+              functionConstexprSpecifier(function)),
+          name, type->get_return_type(), parameters, scope,
+          member_type != nullptr ? member_type->get_mfunc_specifier() : 0,
+          is_instantiation, arguments,
+          is_instantiation ? &instantiation_name : nullptr, pattern,
+          deduced_arguments);
+    } else {
+      declaration = SageBuilder::buildNondefiningFunctionDeclaration(
+          ownership.withConstexprSpecifier(
+              functionConstexprSpecifier(function)),
+          name, type->get_return_type(), parameters, scope, is_instantiation,
+          arguments, SgStorageModifier::e_default,
+          /*forceFreeFunctionScope=*/function->getFriendObjectKind() !=
+              clang::Decl::FOK_None,
+          &instantiation_name, pattern, deduced_arguments);
+    }
+  };
+  auto build_instantiation = [&](auto *instantiation) {
+    if (instantiation == nullptr)
+      return;
+    build(instantiation->get_templateName(),
+          instantiation->get_templateDeclaration(), &written_arguments,
+          &instantiation->get_deducedTemplateArguments());
+    auto *result = dynamic_cast<decltype(instantiation)>(declaration);
+    ASSERT_not_null(result);
+    result->set_template_argument_list_is_explicit(
+        record.getNumTemplateArgs().has_value());
+    result->set_specialization(SgDeclarationStatement::e_no_specialization);
+  };
+  build_instantiation(isSgTemplateInstantiationFunctionDecl(first));
+  build_instantiation(isSgTemplateInstantiationMemberFunctionDecl(first));
+  // A member of a member class is no instantiation of a template by itself.
+  if (declaration == nullptr)
+    build(first->get_name(), nullptr, nullptr, nullptr);
+  ROSE_ASSERT(directive->get_declaration() == declaration &&
+              declaration->get_parent() == directive &&
+              declaration->get_firstNondefiningDeclaration() == first);
+
+  declaration->initialize_frontend_source_ownership(
+      requireFunctionFrontendSourceOwnership(
+          function, p_compiler_instance, p_sage_preprocessor_recorder,
+          /*semantic_frontend_support=*/false, record.getNameLoc()));
+  declaration->initialize_frontend_declaration_origin(
+      SgFunctionDeclaration::e_frontend_declaration_explicit);
+  if (auto *member = isSgMemberFunctionDeclaration(declaration)) {
+    setSynthesizedFileInfo(member->get_CtorInitializerList());
+    mark_compiler_generated_frontend_specific(
+        member->get_CtorInitializerList());
+  }
+  // The template can be a friend or static, but that isn't written here.
+  publishExactEffectiveDeclarationAccess(function, declaration, context);
+  declaration->get_declarationModifier().unsetFriend();
+  if (function->getStorageClass() == clang::SC_Static) {
+    declaration->get_declarationModifier().get_storageModifier().setStatic();
+    declaration->set_source_static_unwritten(true);
+  }
+  const auto *prototype =
+      written_type.getTypePtr()->getAs<clang::FunctionProtoType>();
+  declaration->set_using_new_function_return_type_syntax(
+      prototype != nullptr && prototype->hasTrailingReturn());
+  preserveExplicitFunctionReturnTypeQualifier(declaration,
+                                              written_type.getReturnLoc());
+  queueWrittenTypedefDependenciesForOutputSurface(
+      record.getTypeAsWritten()->getTypeLoc(), type, declaration, "function",
+      function->getQualifiedNameAsString());
+  const SourceQualification &qualification = source.qualification;
+  declaration->set_name_qualification_length(
+      qualification.tokens.empty() && qualification.global
+          ? 1
+          : static_cast<int>(qualification.tokens.size()));
+  declaration->set_global_qualification_required(qualification.global);
+  return declaration;
+}
+
+// The translation of an instantiated function or variable, or of a member of an
+// instantiated class, is semantic.  Each explicit instantiation in the source
+// has another declaration of it.  Specializations of class templates have one
+// Clang declaration for each explicit instantiation, whose translation makes
+// the directive.
+SgTemplateInstantiationDirectiveStatement *
+ClangToSageTranslator::translateExplicitInstantiation(
+    clang::ExplicitInstantiationDecl &record) {
+  clang::NamedDecl *member = record.getSpecialization();
+  auto *member_class = llvm::dyn_cast<clang::CXXRecordDecl>(member);
+  auto *variable = llvm::dyn_cast<clang::VarDecl>(member);
+  if (llvm::isa<clang::ClassTemplateSpecializationDecl>(member) ||
+      (shouldSuppressDeclNotWrittenInMainFile(
+           record.getNameLoc(), p_compiler_instance->getSourceManager()) &&
+       !declIsFromApplicationHeader(&record, p_compiler_instance,
+                                    p_sage_preprocessor_recorder)))
+    return nullptr;
+  const char *context = "translateExplicitInstantiation";
+  const ExplicitInstantiationSource source =
+      explicitInstantiationSource(record);
+  auto *directive = new SgTemplateInstantiationDirectiveStatement(
+      static_cast<SgDeclarationStatement *>(nullptr));
+  directive->set_do_not_instantiate(record.isExternTemplate());
+
+  SgDeclarationStatement *declaration = nullptr;
+  if (llvm::isa<clang::FunctionDecl>(member)) {
+    declaration = declareInstantiatedFunction(record, source, directive);
+  } else if (member_class != nullptr) {
+    SgDeclarationStatement *translated =
+        lookupSgDeclarationForClangDecl(member, /*allow_on_demand=*/true);
+    auto *first = isSgClassDeclaration(
+        translated != nullptr ? translated->get_firstNondefiningDeclaration()
+                              : nullptr);
+    ROSE_ASSERT(first != nullptr);
+    auto *redeclaration = new SgClassDeclaration(
+        first->get_name(),
+        classKindOfKeyword(
+            p_expanded_tokens[source.declaration_begin_index].kind),
+        first->get_type(), nullptr);
+    redeclaration->set_firstNondefiningDeclaration(first);
+    redeclaration->set_definingDeclaration(first->get_definingDeclaration());
+    redeclaration->set_forward(true);
+    redeclaration->set_scope(first->get_scope());
+    declaration = redeclaration;
+  } else {
+    ROSE_ASSERT(variable != nullptr);
+    declaration = declareInstantiatedVariable(record, source);
+  }
+  recordMacroSurface(*declaration, source.declaration_range);
+  applySourceRange(declaration, source.declaration_range);
+  preserveSourceNameQualification(declaration, source.qualification, context);
+
+  SgScopeStatement *scope =
+      resolveScopeFromDeclContext(record.getLexicalDeclContext());
+  if (directive->get_declaration() == nullptr) {
+    directive->set_declaration(declaration);
+    declaration->set_parent(directive);
+  }
+  recordMacroSurface(*directive, source.directive_range);
+  applySourceRange(directive, source.directive_range);
+  directive->set_firstNondefiningDeclaration(directive);
+  directive->set_definingDeclaration(directive);
+  SgScopeStatement *declared_scope =
+      declaration->hasExplicitScope() ? declaration->get_scope() : nullptr;
+  publish_fresh_decl_in_scope_child_list(p_decl_attachment_session, directive,
+                                         scope, context);
+  insert_decl_in_scope_child_list_by_source_position(p_decl_attachment_session,
+                                                     directive, scope, context);
+  ROSE_ASSERT(declared_scope == nullptr ||
+              declaration->get_scope() == declared_scope);
+  p_decl_translation_map[&record] = directive;
+  return directive;
+}
+
 bool ClangToSageTranslator::VisitClassTemplateDecl(
     clang::ClassTemplateDecl *class_template_decl, SgNode **node) {
   SgTemplateClassDeclaration *result_decl =
@@ -39321,57 +39167,22 @@ bool ClangToSageTranslator::VisitFunctionTemplateDecl(
       declIsFromApplicationHeader(function_template_decl, p_compiler_instance,
                                   p_sage_preprocessor_recorder);
   if (template_loc.isValid() && sm.isInSystemHeader(template_loc) &&
-      !app_header_template &&
-      !functionTemplateHasExplicitInstantiationPointInMainFile(
-          function_template_decl, sm)) {
+      !app_header_template) {
     return res;
   }
 
   auto translate_spec_if_needed = [&](clang::FunctionDecl *spec) {
     clang::SourceLocation spec_loc = spec->getLocation();
-    clang::TemplateSpecializationKind spec_kind =
-        spec->getTemplateSpecializationKind();
-    const bool app_header_explicit_instantiation =
-        (spec_kind == clang::TSK_ExplicitInstantiationDeclaration ||
-         spec_kind == clang::TSK_ExplicitInstantiationDefinition) &&
-        declIsFromApplicationHeader(spec, p_compiler_instance,
-                                    p_sage_preprocessor_recorder);
-    const bool has_explicit_instantiation_source =
-        app_header_explicit_instantiation ||
-        functionDeclHasExplicitInstantiationPointInMainFile(spec, sm);
-    if ((!spec_loc.isValid() || sm.isInSystemHeader(spec_loc) ||
-         isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
-                              spec_loc)) &&
-        !has_explicit_instantiation_source) {
+    if (!spec_loc.isValid() || sm.isInSystemHeader(spec_loc) ||
+        isInPredefinesBuffer(p_compiler_instance->getPreprocessor(),
+                             spec_loc)) {
       return;
     }
 
     auto mapped = p_decl_translation_map.find(spec);
-    const bool source_directive_already_published =
-        mapped != p_decl_translation_map.end() &&
-        isSgTemplateInstantiationDirectiveStatement(mapped->second) != nullptr;
-    // An earlier use can translate the instantiated function's semantic body
-    // before source-order traversal reaches the FunctionTemplateDecl.  The
-    // exact explicit-instantiation declaration is a separate directive-owned
-    // source identity, so a cached semantic function must not suppress this
-    // second, typed publication transaction.
-    if (mapped == p_decl_translation_map.end() ||
-        (has_explicit_instantiation_source &&
-         !source_directive_already_published)) {
+    if (mapped == p_decl_translation_map.end()) {
       SgNode *spec_node = nullptr;
       translateFunctionDeclCommon(spec, function_template_decl, &spec_node);
-      if (has_explicit_instantiation_source &&
-          isSgTemplateInstantiationDirectiveStatement(spec_node) == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-publication]: "
-                "function=%s has exact source syntax but published node=%p/%s "
-                "instead of one directive\n",
-                spec->getQualifiedNameAsString().c_str(),
-                static_cast<void *>(spec_node),
-                spec_node != nullptr ? spec_node->class_name().c_str()
-                                     : "<null>");
-        ROSE_ABORT();
-      }
     }
   };
 
@@ -39400,58 +39211,6 @@ bool ClangToSageTranslator::VisitFunctionTemplateDecl(
 
     clang::TemplateSpecializationKind kind =
         spec->getTemplateSpecializationKind();
-    if (kind == clang::TSK_ExplicitInstantiationDeclaration ||
-        kind == clang::TSK_ExplicitInstantiationDefinition) {
-      clang::CXXRecordDecl *parent_record =
-          llvm::dyn_cast_or_null<clang::CXXRecordDecl>(
-              spec->getLexicalDeclContext());
-      if (parent_record != nullptr) {
-        clang::TemplateSpecializationKind parent_kind =
-            parent_record->getTemplateSpecializationKind();
-        if (parent_kind == clang::TSK_ExplicitInstantiationDeclaration ||
-            parent_kind == clang::TSK_ExplicitInstantiationDefinition) {
-          continue;
-        }
-      }
-
-      translate_spec_if_needed(spec);
-      auto mapped = p_decl_translation_map.find(spec);
-      SgTemplateInstantiationDirectiveStatement *directive =
-          mapped != p_decl_translation_map.end()
-              ? isSgTemplateInstantiationDirectiveStatement(mapped->second)
-              : nullptr;
-      SgFunctionDeclaration *directive_child =
-          directive != nullptr
-              ? isSgFunctionDeclaration(directive->get_declaration())
-              : nullptr;
-      SgScopeStatement *lexical_owner =
-          directive != nullptr ? isSgScopeStatement(directive->get_parent())
-                               : nullptr;
-      if (directive == nullptr || directive_child == nullptr ||
-          lexical_owner == nullptr ||
-          !declaration_has_exact_lexical_source_ownership(directive) ||
-          directive_child->get_parent() != directive ||
-          directive_child->get_scope() == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-publication]: "
-                "function=%s mapping=%p/%s directive=%p child=%p lexical=%p "
-                "does not retain one exact source directive and semantic "
-                "function child\n",
-                spec->getQualifiedNameAsString().c_str(),
-                static_cast<void *>(mapped != p_decl_translation_map.end()
-                                        ? mapped->second
-                                        : nullptr),
-                mapped != p_decl_translation_map.end() &&
-                        mapped->second != nullptr
-                    ? mapped->second->class_name().c_str()
-                    : "<null>",
-                static_cast<void *>(directive),
-                static_cast<void *>(directive_child),
-                static_cast<void *>(lexical_owner));
-        ROSE_ABORT();
-      }
-      continue;
-    }
     if (kind != clang::TSK_ImplicitInstantiation) {
       continue;
     }
@@ -40613,7 +40372,7 @@ void ClangToSageTranslator::finishNestedDeclaratorTagConstruction(
 
 ClangToSageTranslator::WrittenSpecializationType
 ClangToSageTranslator::buildWrittenSpecializationType(
-    clang::VarTemplateSpecializationDecl *specialization,
+    clang::VarDecl *specialization,
     const clang::TypeSourceInfo *type_source_info,
     SgDeclarationScope *parameter_scope, const char *context) {
   ROSE_ASSERT(specialization != nullptr && type_source_info != nullptr);
@@ -40651,8 +40410,7 @@ ClangToSageTranslator::buildWrittenSpecializationType(
 }
 
 void ClangToSageTranslator::recordWrittenSpecializationType(
-    SgTemplateVariableDeclaration *declaration,
-    const clang::VarTemplateSpecializationDecl *specialization,
+    SgVariableDeclaration *declaration, const clang::VarDecl *specialization,
     const WrittenSpecializationType &written, const char *context) {
   ROSE_ASSERT(declaration != nullptr &&
               declaration->get_variables().size() == 1);
@@ -45538,22 +45296,8 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
                 template_order < p_expanded_tokens.size());
     ROSE_ASSERT(p_expanded_tokens[template_order - 1].kind ==
                 clang::tok::kw_template);
-    switch (p_expanded_tokens[template_order].kind) {
-    case clang::tok::kw_class:
-      instantiation_kind = SgClassDeclaration::e_class;
-      break;
-    case clang::tok::kw_struct:
-      instantiation_kind = SgClassDeclaration::e_struct;
-      break;
-    case clang::tok::kw_union:
-      instantiation_kind = SgClassDeclaration::e_union;
-      break;
-    default:
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[explicit-instantiation-tag]: template "
-              "keyword is not followed by an exact class/struct/union token\n");
-      ROSE_ABORT();
-    }
+    instantiation_kind =
+        classKindOfKeyword(p_expanded_tokens[template_order].kind);
   }
 
   SgClassDeclaration::class_types defining_class_kind = class_kind;
@@ -47025,7 +46769,20 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
           build_and_publish_explicit_instantiation_directive(
               p_decl_attachment_session, nondef_decl, instantiation_scope,
               is_extern_instantiation, "VisitClassTemplateSpecializationDecl");
-      applySourceRange(instantiation_directive, specialization_source_range);
+      const auto &records =
+          class_tpl_spec_decl->getASTContext().getExplicitInstantiationDecls(
+              class_tpl_spec_decl);
+      const auto record =
+          std::find_if(records.begin(), records.end(),
+                       [&](const clang::ExplicitInstantiationDecl *candidate) {
+                         return candidate->getTemplateLoc() ==
+                                class_tpl_spec_decl->getTemplateKeywordLoc();
+                       });
+      ROSE_ASSERT(record != records.end());
+      const clang::SourceRange directive_range =
+          explicitInstantiationSource(**record).directive_range;
+      recordMacroSurface(*instantiation_directive, directive_range);
+      applySourceRange(instantiation_directive, directive_range);
     }
     if (instantiation_directive != nullptr) {
       if (instantiation_directive->get_declaration() != nondef_decl ||
@@ -49013,11 +48770,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
       ROSE_ABORT();
     }
     const bool range_ends_in_macro = enum_source_range.getEnd().isMacroID();
-    sg_enum_decl->set_source_range_ends_in_macro_expansion(range_ends_in_macro);
-    sg_enum_decl->set_source_range_is_macro_expansion_fragment(
-        declarationRangeIsMacroExpansionFragment(
-            enum_source_range, p_compiler_instance->getSourceManager(),
-            p_compiler_instance->getLangOpts()));
+    recordMacroSurface(*sg_enum_decl, enum_source_range);
     if (decl_range_should_consume_trailing_semicolon(
             enum_decl, p_compiler_instance->getASTContext()) &&
         !range_ends_in_macro &&
@@ -57864,6 +57617,130 @@ is_written_lambda_call_operator(const clang::FunctionDecl *function) {
              llvm::cast<clang::CXXMethodDecl>(function)->getParent());
 }
 
+// The function type as a declaration writes it. It owns its spelling tree.
+SgFunctionType *ClangToSageTranslator::buildWrittenFunctionType(
+    const clang::FunctionDecl *function_decl,
+    llvm::ArrayRef<clang::ParmVarDecl *> source_parameters,
+    bool exception_specification_is_written, SgFunctionType *existing_type,
+    SgType *syntax_return_type, SgFunctionParameterList *syntax_parameters) {
+  ASSERT_not_null(existing_type);
+  ASSERT_not_null(syntax_return_type);
+  auto owned_arguments = std::make_unique<SgFunctionParameterTypeList>();
+  auto *arguments = owned_arguments.get();
+  ASSERT_not_null(syntax_parameters);
+  ROSE_ASSERT(syntax_parameters->get_args().size() ==
+              existing_type->get_arguments().size());
+  size_t parameter_index = 0;
+  for (SgInitializedName *parameter : syntax_parameters->get_args()) {
+    ASSERT_not_null(parameter);
+    SgType *argument_type = parameter->get_type();
+    if (argument_type->has_source_prototype()) {
+      ROSE_ASSERT(argument_type->get_parent() == parameter);
+      ROSE_ASSERT(parameter_index < source_parameters.size());
+      const clang::ParmVarDecl *source_parameter =
+          source_parameters[parameter_index];
+      clang::TypeSourceInfo *source = source_parameter->getTypeSourceInfo();
+      ROSE_ASSERT(source != nullptr && !source->getTypeLoc().isNull());
+      // Re-spelling the parameter type meets the tags its declarator
+      // introduced, such as an enum in a nested prototype; they remain
+      // owned by the function declarator scope that published them.
+      SourceDeclaratorTagConstructionFrame tag_frame;
+      tag_frame.owner = source_parameter;
+      tag_frame.declaration_scope =
+          isSgDeclarationScope(parameter->get_scope());
+      tag_frame.context = "function-type-syntax-parameter";
+      std::unordered_set<const clang::TagDecl *> written_tags;
+      collectTagIntroductionsFromTypeLoc(source->getTypeLoc(), written_tags);
+      tag_frame.source_declarator_tags.insert(written_tags.begin(),
+                                              written_tags.end());
+      const bool owns_written_tags = !written_tags.empty();
+      if (owns_written_tags) {
+        ROSE_ASSERT(tag_frame.declaration_scope != nullptr);
+        p_source_declarator_tag_construction_stack.push_back(
+            std::move(tag_frame));
+      }
+      argument_type = buildTypeFromTypeLocWithSemanticOwner(
+          source->getTypeLoc(), parameter->get_scope(),
+          "function-type-syntax-parameter");
+      if (owns_written_tags) {
+        ROSE_ASSERT(p_source_declarator_tag_construction_stack.back().owner ==
+                    source_parameter);
+        p_source_declarator_tag_construction_stack.pop_back();
+      }
+    }
+    arguments->append_argument(argument_type);
+    auto *position = arguments->get_argument_qualification_use_sites().back();
+    position->set_is_pack_expansion(parameter->get_is_parameter_pack());
+    position->set_source_type_qualification_present(
+        parameter->get_source_type_qualification_present());
+    position->set_source_type_global_qualification(
+        parameter->get_source_type_global_qualification());
+    position->get_source_type_qualification_tokens() =
+        parameter->get_source_type_qualification_tokens();
+    position->set_source_type_elaboration_required(
+        parameter->get_type_elaboration_required_for_type());
+    position->set_needs_definitions(parameter->get_needs_definitions());
+    ++parameter_index;
+  }
+  FunctionExceptionSpecification exception_specification;
+  if (const auto *prototype =
+          function_decl->getType()->getAs<clang::FunctionProtoType>()) {
+    exception_specification = prepareFunctionExceptionSpecification(
+        prototype, function_decl, exception_specification_is_written, false);
+  } else {
+    ROSE_ASSERT(function_decl->getType()->getAs<clang::FunctionNoProtoType>() !=
+                nullptr);
+    ROSE_ASSERT(!exception_specification_is_written);
+  }
+  SgFunctionType *syntax_type = nullptr;
+  const bool has_ellipses = existing_type->get_has_ellipses();
+  if (SgMemberFunctionType *existing_member =
+          isSgMemberFunctionType(existing_type)) {
+    syntax_type = new SgMemberFunctionType(
+        syntax_return_type, has_ellipses, arguments,
+        exception_specification.kind, exception_specification.expression.get(),
+        exception_specification.types,
+        exception_specification.type_pack_expansions,
+        exception_specification.source, exception_specification.pattern,
+        exception_specification.source_is_self,
+        exception_specification.is_written, existing_type,
+        existing_type->get_has_prototype(), existing_member->get_class_type(),
+        existing_member->get_mfunc_specifier());
+  } else {
+    syntax_type = new SgFunctionType(
+        syntax_return_type, has_ellipses, arguments,
+        exception_specification.kind, exception_specification.expression.get(),
+        exception_specification.types,
+        exception_specification.type_pack_expansions,
+        exception_specification.source, exception_specification.pattern,
+        exception_specification.source_is_self,
+        exception_specification.is_written, existing_type,
+        existing_type->get_has_prototype());
+  }
+  owned_arguments.release();
+  exception_specification.expression.release();
+  std::unique_ptr<SgFunctionType> owned_syntax_type(syntax_type);
+  const bool owns_return_type =
+      syntax_return_type->has_source_prototype() ||
+      (syntax_return_type != existing_type->get_return_type() &&
+       (isSgDeclType(syntax_return_type) != nullptr ||
+        isSgTypeOfType(syntax_return_type) != nullptr));
+  if (syntax_type->get_return_type() != syntax_return_type ||
+      syntax_type->get_argument_list() != arguments ||
+      arguments->get_parent() != syntax_type ||
+      (syntax_return_type->get_parent() == syntax_type) != owns_return_type ||
+      syntax_type->get_parent() != nullptr || syntax_type == existing_type) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[function-type-syntax]: source "
+            "function=%s did not create one exact declaration-local "
+            "function type tree\n",
+            function_decl->getQualifiedNameAsString().c_str());
+    ROSE_ABORT();
+  }
+
+  return owned_syntax_type.release();
+}
+
 bool ClangToSageTranslator::translateFunctionDeclCommon(
     clang::FunctionDecl *function_decl,
     clang::FunctionTemplateDecl *template_decl, SgNode **node) {
@@ -58120,45 +57997,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  auto consume_completed_explicit_instantiation = [&]() -> bool {
-    if (!is_explicit_instantiation_early) {
-      return false;
-    }
-    auto found = p_decl_translation_map.find(function_decl);
-    if (found == p_decl_translation_map.end()) {
-      return false;
-    }
-    SgTemplateInstantiationDirectiveStatement *directive =
-        isSgTemplateInstantiationDirectiveStatement(found->second);
-    if (directive == nullptr) {
-      return false;
-    }
-    SgDeclarationStatement *wrapped = directive->get_declaration();
-    SgScopeStatement *lexical_owner =
-        isSgScopeStatement(directive->get_parent());
-    if (wrapped == nullptr || lexical_owner == nullptr ||
-        wrapped->get_parent() != directive || wrapped->get_scope() == nullptr ||
-        directive->get_scope() != lexical_owner ||
-        !is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                              lexical_owner, directive)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-cache]: "
-              "function=%s cached directive=%p wrapped=%p lexical-owner=%p "
-              "is not one completed exact source transaction\n",
-              function_decl->getQualifiedNameAsString().c_str(),
-              static_cast<void *>(directive), static_cast<void *>(wrapped),
-              static_cast<void *>(lexical_owner));
-      ROSE_ABORT();
-    }
-    if (node != nullptr) {
-      *node = directive;
-    }
-    return true;
-  };
-  if (consume_completed_explicit_instantiation()) {
-    return true;
-  }
-
   if (is_explicit_instantiation_early) {
     clang::FunctionTemplateDecl *primary_template =
         function_decl->getPrimaryTemplate();
@@ -58194,13 +58032,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                     ? translated_primary->class_name().c_str()
                     : "<null>");
         ROSE_ABORT();
-      }
-      // Translating the primary can recursively complete this exact
-      // specialization transaction through template symbol construction.
-      // Consume that immutable directive before allocating a second Sage
-      // declaration family in the resumed producer.
-      if (consume_completed_explicit_instantiation()) {
-        return true;
       }
     }
   }
@@ -58934,12 +58765,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       method_enclosing_class_specialization != nullptr &&
       method_enclosing_class_specialization->getTemplateSpecializationKind() ==
           clang::TSK_ExplicitSpecialization;
-  const bool method_enclosing_is_explicit_class_instantiation =
-      method_enclosing_class_specialization != nullptr &&
-      (method_enclosing_class_specialization->getTemplateSpecializationKind() ==
-           clang::TSK_ExplicitInstantiationDeclaration ||
-       method_enclosing_class_specialization->getTemplateSpecializationKind() ==
-           clang::TSK_ExplicitInstantiationDefinition);
   const bool method_parent_is_primary_class_template =
       method_parent_record != nullptr &&
       templateParametersForDeclContext(method_parent_record) != nullptr &&
@@ -60222,9 +60047,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         existing_decl == same_source_decl &&
         sameSourceDeclStrength.has_value() &&
         *sameSourceDeclStrength > currentSpecializationStrength;
-    const bool existing_decl_wrapped =
-        isSgTemplateInstantiationDirectiveStatement(
-            existing_decl->get_parent()) != nullptr;
     const bool needs_definition = current_decl_spells_own_body &&
                                   existing_decl->get_definition() == nullptr;
     if (same_source_definition_duplicate) {
@@ -60258,7 +60080,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return true;
     }
     if (!needs_definition &&
-        (!is_explicit_instantiation_early || existing_decl_wrapped) &&
         (!is_template_instantiation || exact_decl_mapped)) {
       if (!exact_decl_mapped && is_redeclaration) {
         // Build a distinct non-defining declaration so source locations and
@@ -60592,25 +60413,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool is_explicit_instantiation =
       specialization_kind == clang::TSK_ExplicitInstantiationDefinition ||
       specialization_kind == clang::TSK_ExplicitInstantiationDeclaration;
-  const bool is_extern_instantiation =
-      specialization_kind == clang::TSK_ExplicitInstantiationDeclaration;
-  const bool explicit_instantiation_has_independent_source_surface =
-      is_explicit_instantiation && p_compiler_instance != nullptr &&
-      !method_enclosing_is_explicit_class_instantiation &&
-      (functionDeclHasExplicitInstantiationPointInMainFile(
-           function_decl, p_compiler_instance->getSourceManager()) ||
-       declIsFromApplicationHeader(function_decl, p_compiler_instance,
-                                   p_sage_preprocessor_recorder));
-  const bool
-      explicit_member_instantiation_covered_by_enclosing_class_directive =
-          is_explicit_instantiation && isMethodDecl &&
-          !explicit_instantiation_has_independent_source_surface &&
-          method_enclosing_class_specialization != nullptr &&
-          !method_is_out_of_line && templateDecl == nullptr &&
-          function_decl->getTemplateSpecializationArgsAsWritten() == nullptr &&
-          (clangFunctionInstantiatedFromMemberFunction(function_decl) !=
-               nullptr ||
-           clangFunctionTemplateInstantiationPattern(function_decl) != nullptr);
   const bool exact_function_has_body =
       function_decl->doesThisDeclarationHaveABody();
   const bool semantic_class_method =
@@ -60899,8 +60701,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   clang::TypeSourceInfo *function_type_source_info = nullptr;
   clang::TypeLoc written_declarator_type_loc;
   clang::FunctionTypeLoc written_function_type_loc;
-  // The return type that an explicit instantiation writes.
-  clang::TypeLoc explicit_instantiation_return_type_loc;
   bool source_declarator_uses_wrapped_function_type = false;
   bool source_declarator_inherits_prototype = false;
   SgDeclarationScope *declScope = nullptr;
@@ -62779,8 +62579,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       !p_compiler_instance->getLangOpts().CPlusPlus && !is_builtin_decl &&
       function_decl->getBuiltinID() == clang::Builtin::NotBuiltin &&
       !clangDeclHasBuiltinAttr(function_decl);
-  const bool explicit_instantiation_point_is_emission_surface =
-      explicit_instantiation_has_independent_source_surface;
   const bool current_decl_is_semantic_member_specialization =
       isMethodDecl && method_enclosing_class_specialization != nullptr &&
       !method_enclosing_is_explicit_class_specialization &&
@@ -62867,8 +62665,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       isMethodDecl && member_structural_scope != nullptr &&
       isSgTemplateInstantiationDefn(member_structural_scope) != nullptr &&
       !class_like_scope_is_visible_for_unparse(member_structural_scope) &&
-      !source_backed_explicit_specialization &&
-      !explicit_instantiation_has_independent_source_surface;
+      !source_backed_explicit_specialization;
   const bool lexical_member_has_exact_source_owner =
       !on_demand_translation && isMethodDecl && !method_is_out_of_line &&
       current_decl_has_real_source_location &&
@@ -62895,18 +62692,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                  direct_source_function_body_local_declaration ||
                  (source_location_is_emission_surface &&
                   (!on_demand_translation ||
-                   on_demand_member_has_exact_source_owner)) ||
-                 explicit_instantiation_point_is_emission_surface) &&
+                   on_demand_member_has_exact_source_owner))) &&
       !imported_external_semantic_function && !function_decl->isImplicit() &&
       !builtin_support_is_semantic_only && !is_semantic_support_function &&
       !is_implicit_c_function && !suppress_instantiated_hidden_friend &&
-      specialization_kind != clang::TSK_ImplicitInstantiation &&
-      !hidden_semantic_member_owner && !semantic_function_body_declaration &&
-      !explicit_member_instantiation_covered_by_enclosing_class_directive;
+      !is_template_instantiation_kind(specialization_kind) &&
+      !hidden_semantic_member_owner && !semantic_function_body_declaration;
   const bool suppress_instantiated_member =
       isMethodDecl &&
       specialization_kind != clang::TSK_ExplicitSpecialization &&
-      !(is_explicit_instantiation && current_declaration_has_source_surface) &&
       (is_template_instantiation_kind(specialization_kind) ||
        is_template_instantiation_kind(
            method_parent_record->getTemplateSpecializationKind()));
@@ -62932,8 +62726,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           return SageBuilder::function_declaration_ownership::
               semanticAuxiliary();
         }
-        if (!current_declaration_has_source_surface ||
-            is_explicit_instantiation) {
+        if (!current_declaration_has_source_surface) {
           return SageBuilder::function_declaration_ownership::
               semanticAuxiliary();
         }
@@ -63473,7 +63266,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   auto build_function_signature = [&]() {
     const bool build_semantic_parameters =
         current_ownership_is_semantic_auxiliary() ||
-        is_explicit_instantiation ||
         source_declarator_uses_wrapped_function_type ||
         source_declarator_inherits_prototype;
     // Preserve source-level spelling for dependent types by translating the
@@ -63556,9 +63348,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         p_function_parameter_construction_stack.back();
     if (signature_frame.declaration != function_decl ||
         signature_frame.declaration_scope != nullptr ||
-        signature_frame.semantic != build_semantic_parameters ||
-        signature_frame.explicit_template_id_type_use !=
-            is_explicit_instantiation) {
+        signature_frame.semantic != build_semantic_parameters) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-declarator-scope]: function=%s "
               "does not own one fresh exact signature-construction frame\n",
@@ -64289,13 +64079,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     FunctionParameterConstructionGuard(
         std::deque<FunctionParameterConstructionFrame> &construction_frames,
         const clang::FunctionDecl *function,
-        const clang::FunctionDecl *parameter_owner, bool semantic,
-        bool explicit_template_id_type_use)
+        const clang::FunctionDecl *parameter_owner, bool semantic)
         : frames(construction_frames) {
       frame.declaration = function;
       frame.parameter_owner = parameter_owner;
       frame.semantic = semantic;
-      frame.explicit_template_id_type_use = explicit_template_id_type_use;
       frame.enclosing_scope = SageBuilder::topScopeStack();
       ROSE_ASSERT(frame.declaration != nullptr);
       ROSE_ASSERT(frame.parameter_owner != nullptr);
@@ -64306,8 +64094,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       if (frames.empty() || frames.back().declaration != frame.declaration ||
           frames.back().parameter_owner != frame.parameter_owner ||
           frames.back().semantic != frame.semantic ||
-          frames.back().explicit_template_id_type_use !=
-              frame.explicit_template_id_type_use ||
           frames.back().declaration_scope == nullptr) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[function-parameter-owner]: "
@@ -64446,10 +64232,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         p_function_parameter_construction_stack, function_decl,
         exact_parameter_owner,
         current_ownership_is_semantic_auxiliary() ||
-            is_explicit_instantiation ||
             source_declarator_uses_wrapped_function_type ||
-            source_declarator_inherits_prototype,
-        is_explicit_instantiation);
+            source_declarator_inherits_prototype);
     if (phase_c_exact_declaration_shell != nullptr &&
         imported_definition_has_no_prior_declaration) {
       // The exact imported Clang declaration has already been translated as
@@ -64570,11 +64354,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           signature_frame.declaration_scope != nullptr ||
           signature_frame.semantic !=
               (current_ownership_is_semantic_auxiliary() ||
-               is_explicit_instantiation ||
                source_declarator_uses_wrapped_function_type ||
-               source_declarator_inherits_prototype) ||
-          signature_frame.explicit_template_id_type_use !=
-              is_explicit_instantiation) {
+               source_declarator_inherits_prototype)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[canonical-imported-signature]: "
                 "function=%s lost its exact phase-C signature-construction "
@@ -65023,133 +64804,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         !current_declaration_has_source_surface);
   }
 
-  auto build_exact_function_type_syntax =
-      [&](SgFunctionType *existing_type, SgType *syntax_return_type,
-          SgFunctionParameterList *syntax_parameters) -> SgFunctionType * {
-    ASSERT_not_null(existing_type);
-    ASSERT_not_null(syntax_return_type);
-    // The source function type owns its spelling tree.
-    auto owned_arguments = std::make_unique<SgFunctionParameterTypeList>();
-    auto *arguments = owned_arguments.get();
-    ASSERT_not_null(syntax_parameters);
-    ROSE_ASSERT(syntax_parameters->get_args().size() ==
-                existing_type->get_arguments().size());
-    size_t parameter_index = 0;
-    for (SgInitializedName *parameter : syntax_parameters->get_args()) {
-      ASSERT_not_null(parameter);
-      SgType *argument_type = parameter->get_type();
-      if (argument_type->has_source_prototype()) {
-        ROSE_ASSERT(argument_type->get_parent() == parameter);
-        ROSE_ASSERT(parameter_index < function_decl->getNumParams());
-        const clang::ParmVarDecl *source_parameter =
-            function_decl->getParamDecl(parameter_index);
-        clang::TypeSourceInfo *source = source_parameter->getTypeSourceInfo();
-        ROSE_ASSERT(source != nullptr && !source->getTypeLoc().isNull());
-        // Re-spelling the parameter type meets the tags its declarator
-        // introduced, such as an enum in a nested prototype; they remain
-        // owned by the function declarator scope that published them.
-        SourceDeclaratorTagConstructionFrame tag_frame;
-        tag_frame.owner = source_parameter;
-        tag_frame.declaration_scope =
-            isSgDeclarationScope(parameter->get_scope());
-        tag_frame.context = "function-type-syntax-parameter";
-        std::unordered_set<const clang::TagDecl *> written_tags;
-        collectTagIntroductionsFromTypeLoc(source->getTypeLoc(), written_tags);
-        tag_frame.source_declarator_tags.insert(written_tags.begin(),
-                                                written_tags.end());
-        const bool owns_written_tags = !written_tags.empty();
-        if (owns_written_tags) {
-          ROSE_ASSERT(tag_frame.declaration_scope != nullptr);
-          p_source_declarator_tag_construction_stack.push_back(
-              std::move(tag_frame));
-        }
-        argument_type = buildTypeFromTypeLocWithSemanticOwner(
-            source->getTypeLoc(), parameter->get_scope(),
-            "function-type-syntax-parameter");
-        if (owns_written_tags) {
-          ROSE_ASSERT(p_source_declarator_tag_construction_stack.back().owner ==
-                      source_parameter);
-          p_source_declarator_tag_construction_stack.pop_back();
-        }
-      }
-      arguments->append_argument(argument_type);
-      auto *position = arguments->get_argument_qualification_use_sites().back();
-      position->set_is_pack_expansion(parameter->get_is_parameter_pack());
-      position->set_source_type_qualification_present(
-          parameter->get_source_type_qualification_present());
-      position->set_source_type_global_qualification(
-          parameter->get_source_type_global_qualification());
-      position->get_source_type_qualification_tokens() =
-          parameter->get_source_type_qualification_tokens();
-      position->set_source_type_elaboration_required(
-          parameter->get_type_elaboration_required_for_type());
-      position->set_needs_definitions(parameter->get_needs_definitions());
-      ++parameter_index;
-    }
-    FunctionExceptionSpecification exception_specification;
-    if (funcProtoType != nullptr) {
-      clang::FunctionProtoTypeLoc source;
-      if (written_function_type_loc)
-        source = written_function_type_loc.getAs<clang::FunctionProtoTypeLoc>();
-      else
-        ROSE_ASSERT(source_declarator_uses_wrapped_function_type);
-      exception_specification = prepareFunctionExceptionSpecification(
-          funcProtoType, function_decl,
-          source && source.getExceptionSpecRange().isValid(), false);
-    } else {
-      ROSE_ASSERT(funcType->getAs<clang::FunctionNoProtoType>() != nullptr);
-    }
-    SgFunctionType *syntax_type = nullptr;
-    const bool has_ellipses = existing_type->get_has_ellipses();
-    if (SgMemberFunctionType *existing_member =
-            isSgMemberFunctionType(existing_type)) {
-      syntax_type = new SgMemberFunctionType(
-          syntax_return_type, has_ellipses, arguments,
-          exception_specification.kind,
-          exception_specification.expression.get(),
-          exception_specification.types,
-          exception_specification.type_pack_expansions,
-          exception_specification.source, exception_specification.pattern,
-          exception_specification.source_is_self,
-          exception_specification.is_written, existing_type,
-          existing_type->get_has_prototype(), existing_member->get_class_type(),
-          existing_member->get_mfunc_specifier());
-    } else {
-      syntax_type = new SgFunctionType(
-          syntax_return_type, has_ellipses, arguments,
-          exception_specification.kind,
-          exception_specification.expression.get(),
-          exception_specification.types,
-          exception_specification.type_pack_expansions,
-          exception_specification.source, exception_specification.pattern,
-          exception_specification.source_is_self,
-          exception_specification.is_written, existing_type,
-          existing_type->get_has_prototype());
-    }
-    owned_arguments.release();
-    exception_specification.expression.release();
-    std::unique_ptr<SgFunctionType> owned_syntax_type(syntax_type);
-    const bool owns_return_type =
-        syntax_return_type->has_source_prototype() ||
-        (syntax_return_type != existing_type->get_return_type() &&
-         (isSgDeclType(syntax_return_type) != nullptr ||
-          isSgTypeOfType(syntax_return_type) != nullptr));
-    if (syntax_type->get_return_type() != syntax_return_type ||
-        syntax_type->get_argument_list() != arguments ||
-        arguments->get_parent() != syntax_type ||
-        (syntax_return_type->get_parent() == syntax_type) != owns_return_type ||
-        syntax_type->get_parent() != nullptr || syntax_type == existing_type) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-type-syntax]: source "
-              "function=%s did not create one exact declaration-local "
-              "function type tree\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    return owned_syntax_type.release();
-  };
-
   auto propagate_new_function_return_type_syntax =
       [&](SgFunctionDeclaration *decl) {
         if (!uses_new_function_return_type_syntax || decl == nullptr) {
@@ -65290,951 +64944,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         return written;
       };
 
-  struct ExplicitFunctionInstantiationSourceSurface {
-    clang::DeclContext *lexical_context = nullptr;
-    clang::SourceLocation point_of_instantiation;
-    clang::SourceRange declaration_range;
-    clang::SourceRange directive_range;
-    clang::SourceRange parameter_list_range;
-    std::vector<clang::SourceRange> parameter_ranges;
-    std::optional<std::pair<size_t, size_t>> return_type_token_range;
-    std::vector<std::pair<size_t, size_t>> parameter_token_ranges;
-    std::optional<std::pair<size_t, size_t>> template_id_token_range;
-    SourceQualification source_name_qualification;
-    bool template_id_was_written = false;
-    unsigned int template_id_left_order = 0;
-    unsigned int template_id_right_order = 0;
-  };
-
-  auto build_explicit_instantiation_source_surface = [&]() {
-    if (p_compiler_instance == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no Clang compiler instance\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    clang::SourceLocation point_of_instantiation;
-    if (clang::FunctionTemplateSpecializationInfo *specialization_info =
-            function_decl->getTemplateSpecializationInfo()) {
-      point_of_instantiation = specialization_info->getPointOfInstantiation();
-    }
-    if (!point_of_instantiation.isValid()) {
-      point_of_instantiation = function_decl->getPointOfInstantiation();
-    }
-    if (!point_of_instantiation.isValid()) {
-      if (const clang::ASTTemplateArgumentListInfo *args_as_written =
-              function_decl->getTemplateSpecializationArgsAsWritten()) {
-        point_of_instantiation = args_as_written->getLAngleLoc();
-        if (!point_of_instantiation.isValid()) {
-          point_of_instantiation = args_as_written->getRAngleLoc();
-        }
-      }
-    }
-    if (!point_of_instantiation.isValid()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact Clang point of instantiation\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    clang::SourceManager &source_manager =
-        p_compiler_instance->getSourceManager();
-    clang::SourceLocation emission_location =
-        source_manager.getExpansionLoc(point_of_instantiation);
-    if (!emission_location.isValid() || !emission_location.isFileID()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact file expansion location\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    ExplicitFunctionInstantiationSourceSurface surface;
-
-    // Clang reuses the primary template's FunctionDecl range for explicit
-    // function instantiations. Recover the actual producer transaction from the
-    // final expanded token stream, which is authoritative even when only part
-    // of the declaration (including the `template` introducer or function name)
-    // came from a macro.
-    const unsigned int point_order = requireExpandedTokenSourceOrder(
-        point_of_instantiation,
-        "translateFunctionDeclCommon:explicit-instantiation-point");
-    if (point_order == 0 || point_order > p_expanded_tokens.size()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s point-of-instantiation order=%u is outside the "
-              "final expanded token stream\n",
-              function_decl->getQualifiedNameAsString().c_str(), point_order);
-      ROSE_ABORT();
-    }
-    size_t point_index = static_cast<size_t>(point_order - 1);
-    size_t declarator_name_end_index = p_expanded_tokens.size();
-
-    std::string normalized_function_name = function_decl->getNameAsString();
-    normalized_function_name.erase(
-        std::remove_if(normalized_function_name.begin(),
-                       normalized_function_name.end(),
-                       [](unsigned char character) {
-                         return std::isspace(character) != 0;
-                       }),
-        normalized_function_name.end());
-    if (normalized_function_name.empty()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact normalized declarator-id spelling\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    auto expanded_token_spelling = [&](size_t index) {
-      if (index >= p_expanded_tokens.size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                "function=%s requested expanded token spelling outside the "
-                "final transaction index=%zu size=%zu\n",
-                function_decl->getQualifiedNameAsString().c_str(), index,
-                p_expanded_tokens.size());
-        ROSE_ABORT();
-      }
-      const ExpandedTokenRecord &record = p_expanded_tokens[index];
-      if (!record.identifier_spelling.empty()) {
-        return record.identifier_spelling;
-      }
-      bool invalid = false;
-      std::string spelling = clang::Lexer::getSpelling(
-          record.token, source_manager, p_compiler_instance->getLangOpts(),
-          &invalid);
-      if (invalid || spelling.empty()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                "function=%s expanded declarator token=%zu kind=%u has no "
-                "exact spelling\n",
-                function_decl->getQualifiedNameAsString().c_str(), index,
-                static_cast<unsigned int>(record.kind));
-        ROSE_ABORT();
-      }
-      spelling.erase(std::remove_if(spelling.begin(), spelling.end(),
-                                    [](unsigned char character) {
-                                      return std::isspace(character) != 0;
-                                    }),
-                     spelling.end());
-      return spelling;
-    };
-
-    auto match_expanded_declarator_name =
-        [&](size_t begin, size_t limit) -> std::optional<size_t> {
-      if (begin >= limit || limit > p_expanded_tokens.size()) {
-        return std::nullopt;
-      }
-      const ExpandedTokenRecord &first = p_expanded_tokens[begin];
-      const bool can_start_multitoken_name =
-          first.kind == clang::tok::kw_operator ||
-          first.kind == clang::tok::tilde;
-      if (!can_start_multitoken_name &&
-          first.identifier_spelling != normalized_function_name) {
-        return std::nullopt;
-      }
-
-      std::string candidate;
-      for (size_t index = begin; index < limit; ++index) {
-        candidate += expanded_token_spelling(index);
-        if (candidate == normalized_function_name) {
-          if (index + 1 >= limit) {
-            return std::nullopt;
-          }
-          const clang::tok::TokenKind successor =
-              p_expanded_tokens[index + 1].kind;
-          return successor == clang::tok::less ||
-                         successor == clang::tok::l_paren
-                     ? std::optional<size_t>(index)
-                     : std::nullopt;
-        }
-        if (candidate.size() >= normalized_function_name.size() ||
-            normalized_function_name.compare(0, candidate.size(), candidate) !=
-                0) {
-          return std::nullopt;
-        }
-      }
-      return std::nullopt;
-    };
-
-    size_t introducer_index = p_expanded_tokens.size();
-    unsigned int paren_depth = 0;
-    unsigned int square_depth = 0;
-    unsigned int brace_depth = 0;
-    for (size_t index = point_index; index-- > 0;) {
-      const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-      if (kind == clang::tok::r_paren) {
-        ++paren_depth;
-      } else if (kind == clang::tok::r_square) {
-        ++square_depth;
-      } else if (kind == clang::tok::r_brace) {
-        ++brace_depth;
-      } else if (kind == clang::tok::l_paren && paren_depth != 0) {
-        --paren_depth;
-      } else if (kind == clang::tok::l_square && square_depth != 0) {
-        --square_depth;
-      } else if (kind == clang::tok::l_brace) {
-        if (brace_depth != 0) {
-          --brace_depth;
-        } else if (paren_depth == 0 && square_depth == 0) {
-          break;
-        }
-      }
-
-      const bool at_declaration_level =
-          paren_depth == 0 && square_depth == 0 && brace_depth == 0;
-      if (at_declaration_level && kind == clang::tok::semi) {
-        break;
-      }
-      if (!at_declaration_level || kind != clang::tok::kw_template) {
-        continue;
-      }
-      const clang::tok::TokenKind predecessor =
-          index != 0 ? p_expanded_tokens[index - 1].kind : clang::tok::unknown;
-      if (predecessor == clang::tok::coloncolon ||
-          predecessor == clang::tok::period ||
-          predecessor == clang::tok::arrow) {
-        continue;
-      }
-      introducer_index = index;
-      break;
-    }
-    if (introducer_index == p_expanded_tokens.size()) {
-      struct ExpandedInstantiationCandidate {
-        size_t introducer_index;
-        size_t function_name_begin_index;
-        size_t function_name_end_index;
-      };
-      std::vector<ExpandedInstantiationCandidate> candidates;
-
-      for (size_t candidate_introducer = 0;
-           candidate_introducer < p_expanded_tokens.size();
-           ++candidate_introducer) {
-        if (p_expanded_tokens[candidate_introducer].kind !=
-            clang::tok::kw_template) {
-          continue;
-        }
-        const clang::tok::TokenKind predecessor =
-            candidate_introducer != 0
-                ? p_expanded_tokens[candidate_introducer - 1].kind
-                : clang::tok::unknown;
-        if (predecessor == clang::tok::coloncolon ||
-            predecessor == clang::tok::period ||
-            predecessor == clang::tok::arrow ||
-            candidate_introducer + 1 >= p_expanded_tokens.size() ||
-            p_expanded_tokens[candidate_introducer + 1].kind ==
-                clang::tok::less) {
-          continue;
-        }
-
-        unsigned int candidate_paren_depth = 0;
-        unsigned int candidate_square_depth = 0;
-        unsigned int candidate_brace_depth = 0;
-        size_t candidate_end = p_expanded_tokens.size();
-        for (size_t index = candidate_introducer + 1;
-             index < p_expanded_tokens.size(); ++index) {
-          const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-          const bool at_declaration_level = candidate_paren_depth == 0 &&
-                                            candidate_square_depth == 0 &&
-                                            candidate_brace_depth == 0;
-          if (kind == clang::tok::semi && at_declaration_level) {
-            candidate_end = index;
-            break;
-          }
-          if (kind == clang::tok::l_paren) {
-            ++candidate_paren_depth;
-          } else if (kind == clang::tok::r_paren) {
-            if (candidate_paren_depth == 0) {
-              break;
-            }
-            --candidate_paren_depth;
-          } else if (kind == clang::tok::l_square) {
-            ++candidate_square_depth;
-          } else if (kind == clang::tok::r_square) {
-            if (candidate_square_depth == 0) {
-              break;
-            }
-            --candidate_square_depth;
-          } else if (kind == clang::tok::l_brace) {
-            ++candidate_brace_depth;
-          } else if (kind == clang::tok::r_brace) {
-            if (candidate_brace_depth == 0) {
-              break;
-            }
-            --candidate_brace_depth;
-          }
-        }
-        if (candidate_end == p_expanded_tokens.size()) {
-          continue;
-        }
-
-        for (size_t index = candidate_introducer + 1; index < candidate_end;
-             ++index) {
-          if (std::optional<size_t> name_end =
-                  match_expanded_declarator_name(index, candidate_end)) {
-            candidates.push_back({candidate_introducer, index, *name_end});
-            index = *name_end;
-          }
-        }
-      }
-
-      if (candidates.size() == 1) {
-        introducer_index = candidates.front().introducer_index;
-        point_index = candidates.front().function_name_begin_index;
-        declarator_name_end_index = candidates.front().function_name_end_index;
-        point_of_instantiation = p_expanded_tokens[point_index].location;
-        emission_location =
-            source_manager.getExpansionLoc(point_of_instantiation);
-      } else {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                "function=%s has %zu exact expanded explicit-instantiation "
-                "candidates after its semantic point failed to identify the "
-                "source declaration\n",
-                function_decl->getQualifiedNameAsString().c_str(),
-                candidates.size());
-        ROSE_ABORT();
-      }
-    }
-    if (introducer_index == p_expanded_tokens.size()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact expanded template introducer\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    surface.point_of_instantiation = point_of_instantiation;
-    surface.lexical_context = explicitInstantiationSourceContext(
-        *p_compiler_instance, point_of_instantiation, "function",
-        function_decl->getQualifiedNameAsString());
-
-    const size_t declaration_begin_index = introducer_index + 1;
-    if (declaration_begin_index >= p_expanded_tokens.size() ||
-        p_expanded_tokens[declaration_begin_index].kind == clang::tok::semi) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact nested declaration start\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    size_t directive_end_index = p_expanded_tokens.size();
-    paren_depth = 0;
-    square_depth = 0;
-    brace_depth = 0;
-    for (size_t index = declaration_begin_index;
-         index < p_expanded_tokens.size(); ++index) {
-      const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-      const bool at_declaration_level =
-          paren_depth == 0 && square_depth == 0 && brace_depth == 0;
-      if (kind == clang::tok::semi && at_declaration_level) {
-        directive_end_index = index;
-        break;
-      }
-      if (kind == clang::tok::l_paren) {
-        ++paren_depth;
-      } else if (kind == clang::tok::l_square) {
-        ++square_depth;
-      } else if (kind == clang::tok::l_brace) {
-        ++brace_depth;
-      } else if (kind == clang::tok::r_paren) {
-        if (paren_depth == 0) {
-          break;
-        }
-        --paren_depth;
-      } else if (kind == clang::tok::r_square) {
-        if (square_depth == 0) {
-          break;
-        }
-        --square_depth;
-      } else if (kind == clang::tok::r_brace) {
-        if (brace_depth == 0) {
-          break;
-        }
-        --brace_depth;
-      }
-    }
-    if (directive_end_index == p_expanded_tokens.size() ||
-        directive_end_index <= declaration_begin_index ||
-        point_index < declaration_begin_index ||
-        point_index >= directive_end_index) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact expanded terminating semicolon\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    const size_t declaration_end_index = directive_end_index - 1;
-    if (declarator_name_end_index == p_expanded_tokens.size()) {
-      if (std::optional<size_t> name_end = match_expanded_declarator_name(
-              point_index, directive_end_index)) {
-        declarator_name_end_index = *name_end;
-      } else if (function_decl->isOverloadedOperator()) {
-        for (size_t index = point_index; index-- > declaration_begin_index;) {
-          if (p_expanded_tokens[index].kind != clang::tok::kw_operator) {
-            continue;
-          }
-          if (std::optional<size_t> name_end =
-                  match_expanded_declarator_name(index, directive_end_index)) {
-            point_index = index;
-            declarator_name_end_index = *name_end;
-            break;
-          }
-        }
-      }
-    }
-    if (declarator_name_end_index == p_expanded_tokens.size() ||
-        declarator_name_end_index < point_index ||
-        declarator_name_end_index >= directive_end_index) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has no exact expanded declarator-id transaction\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    const size_t directive_begin_index =
-        introducer_index != 0 && p_expanded_tokens[introducer_index - 1].kind ==
-                                     clang::tok::kw_extern
-            ? introducer_index - 1
-            : introducer_index;
-
-    // The reused FunctionDecl can retain the primary template's qualifier
-    // location (or no qualifier at all), neither of which describes this
-    // explicit-instantiation declaration. Recover the qualifier from the same
-    // exact expanded-token transaction used for variable-template explicit
-    // instantiations. Each component retains its mandatory trailing `::`.
-    size_t qualifier_cursor = point_index;
-    surface.source_name_qualification = exactExpandedDeclaratorQualifier(
-        declaration_begin_index, point_index, "function",
-        function_decl->getQualifiedNameAsString(), &qualifier_cursor);
-
-    const bool source_spells_return_type =
-        !llvm::isa<clang::CXXConstructorDecl>(function_decl) &&
-        !llvm::isa<clang::CXXDestructorDecl>(function_decl) &&
-        !llvm::isa<clang::CXXConversionDecl>(function_decl);
-    if (source_spells_return_type) {
-      if (qualifier_cursor <= declaration_begin_index) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-return-type]: "
-                "function=%s has no exact expanded return-type transaction "
-                "before its declarator-id\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-      surface.return_type_token_range =
-          std::make_pair(declaration_begin_index, qualifier_cursor - 1);
-    }
-
-    // Clang reuses the primary FunctionDecl for explicit function-template
-    // instantiations and can omit TemplateArgumentsAsWritten entirely.  The
-    // point of instantiation names the function token in the final expanded
-    // declaration, so the immediately following expanded token is the exact
-    // source authority for whether this declaration wrote a template-id.
-    // Keep that syntax fact in the same bounded transaction as the directive
-    // and declaration ranges instead of attempting a second raw-lexer probe
-    // later from a macro-sensitive SourceLocation.
-    const size_t token_after_point = declarator_name_end_index + 1;
-    if (token_after_point >= directive_end_index) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-template-id]: "
-              "function=%s has no expanded token after its exact point of "
-              "instantiation\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    surface.template_id_was_written =
-        p_expanded_tokens[token_after_point].kind == clang::tok::less;
-    size_t declarator_parameter_search_index = token_after_point;
-    if (surface.template_id_was_written) {
-      surface.template_id_left_order =
-          static_cast<unsigned int>(token_after_point + 1);
-      unsigned int angle_depth = 1;
-      unsigned int argument_paren_depth = 0;
-      unsigned int argument_square_depth = 0;
-      unsigned int argument_brace_depth = 0;
-      size_t right_angle_index = p_expanded_tokens.size();
-      for (size_t index = token_after_point + 1; index < directive_end_index;
-           ++index) {
-        const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-        const bool at_argument_expression_level = argument_paren_depth == 0 &&
-                                                  argument_square_depth == 0 &&
-                                                  argument_brace_depth == 0;
-        if (kind == clang::tok::l_paren) {
-          ++argument_paren_depth;
-        } else if (kind == clang::tok::r_paren) {
-          if (argument_paren_depth == 0) {
-            break;
-          }
-          --argument_paren_depth;
-        } else if (kind == clang::tok::l_square) {
-          ++argument_square_depth;
-        } else if (kind == clang::tok::r_square) {
-          if (argument_square_depth == 0) {
-            break;
-          }
-          --argument_square_depth;
-        } else if (kind == clang::tok::l_brace) {
-          ++argument_brace_depth;
-        } else if (kind == clang::tok::r_brace) {
-          if (argument_brace_depth == 0) {
-            break;
-          }
-          --argument_brace_depth;
-        } else if (at_argument_expression_level && kind == clang::tok::less) {
-          ++angle_depth;
-        } else if (at_argument_expression_level &&
-                   (kind == clang::tok::greater ||
-                    kind == clang::tok::greatergreater ||
-                    kind == clang::tok::greatergreatergreater)) {
-          const unsigned int close_count =
-              kind == clang::tok::greater
-                  ? 1
-                  : (kind == clang::tok::greatergreater ? 2 : 3);
-          if (close_count >= angle_depth) {
-            right_angle_index = index;
-            angle_depth = 0;
-            break;
-          }
-          angle_depth -= close_count;
-        }
-      }
-      if (right_angle_index == p_expanded_tokens.size() || angle_depth != 0) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-template-id]: "
-                "function=%s has an unterminated or structurally ambiguous "
-                "expanded template-id\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-      surface.template_id_right_order =
-          static_cast<unsigned int>(right_angle_index + 1);
-      surface.template_id_token_range =
-          std::make_pair(qualifier_cursor, right_angle_index);
-      declarator_parameter_search_index = right_angle_index + 1;
-    }
-
-    struct ExactParameterTokenSurface {
-      size_t left_paren_index = 0;
-      size_t right_paren_index = 0;
-      std::vector<std::pair<size_t, size_t>> parameters;
-    } parameter_tokens;
-    bool found_parameter_tokens = false;
-    const size_t expected_parameter_count =
-        static_cast<size_t>(function_decl->getNumParams()) +
-        (function_decl->isVariadic() ? 1U : 0U);
-    for (size_t candidate = declarator_parameter_search_index;
-         candidate < directive_end_index; ++candidate) {
-      if (p_expanded_tokens[candidate].kind != clang::tok::l_paren) {
-        continue;
-      }
-
-      unsigned int nested_paren_depth = 0;
-      unsigned int nested_square_depth = 0;
-      unsigned int nested_brace_depth = 0;
-      unsigned int nested_angle_depth = 0;
-      size_t element_begin = candidate + 1;
-      size_t right_paren_index = p_expanded_tokens.size();
-      std::vector<std::pair<size_t, size_t>> elements;
-      bool malformed_candidate = false;
-      for (size_t index = candidate + 1; index < directive_end_index; ++index) {
-        const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-        const bool at_parameter_level =
-            nested_paren_depth == 0 && nested_square_depth == 0 &&
-            nested_brace_depth == 0 && nested_angle_depth == 0;
-        if (kind == clang::tok::r_paren && at_parameter_level) {
-          if (element_begin < index) {
-            elements.emplace_back(element_begin, index - 1);
-          } else if (!elements.empty()) {
-            malformed_candidate = true;
-          }
-          right_paren_index = index;
-          break;
-        }
-        if (kind == clang::tok::comma && at_parameter_level) {
-          if (element_begin >= index) {
-            malformed_candidate = true;
-            break;
-          }
-          elements.emplace_back(element_begin, index - 1);
-          element_begin = index + 1;
-          continue;
-        }
-        if (kind == clang::tok::l_paren) {
-          ++nested_paren_depth;
-        } else if (kind == clang::tok::r_paren) {
-          if (nested_paren_depth == 0) {
-            malformed_candidate = true;
-            break;
-          }
-          --nested_paren_depth;
-        } else if (kind == clang::tok::l_square) {
-          ++nested_square_depth;
-        } else if (kind == clang::tok::r_square) {
-          if (nested_square_depth == 0) {
-            malformed_candidate = true;
-            break;
-          }
-          --nested_square_depth;
-        } else if (kind == clang::tok::l_brace) {
-          ++nested_brace_depth;
-        } else if (kind == clang::tok::r_brace) {
-          if (nested_brace_depth == 0) {
-            malformed_candidate = true;
-            break;
-          }
-          --nested_brace_depth;
-        } else if (kind == clang::tok::less) {
-          ++nested_angle_depth;
-        } else if ((kind == clang::tok::greater ||
-                    kind == clang::tok::greatergreater ||
-                    kind == clang::tok::greatergreatergreater) &&
-                   nested_angle_depth != 0) {
-          const unsigned int close_count =
-              kind == clang::tok::greater
-                  ? 1
-                  : (kind == clang::tok::greatergreater ? 2 : 3);
-          nested_angle_depth = close_count >= nested_angle_depth
-                                   ? 0
-                                   : nested_angle_depth - close_count;
-        }
-      }
-      if (malformed_candidate ||
-          right_paren_index == p_expanded_tokens.size()) {
-        continue;
-      }
-
-      // Parentheses that spell an overloaded operator or a conversion type
-      // are followed by the function's real parameter list.  They are not a
-      // viable declaration surface even when both lists happen to be empty.
-      if (right_paren_index + 1 < directive_end_index &&
-          p_expanded_tokens[right_paren_index + 1].kind ==
-              clang::tok::l_paren) {
-        continue;
-      }
-
-      const bool sole_void_parameter =
-          elements.size() == 1 &&
-          elements.front().first == elements.front().second &&
-          p_expanded_tokens[elements.front().first].kind == clang::tok::kw_void;
-      if (sole_void_parameter && expected_parameter_count == 0 &&
-          !function_decl->isVariadic()) {
-        elements.clear();
-      }
-      if (elements.size() != expected_parameter_count) {
-        continue;
-      }
-      if (function_decl->isVariadic()) {
-        if (elements.empty()) {
-          continue;
-        }
-        const auto &ellipsis = elements.back();
-        if (ellipsis.first != ellipsis.second ||
-            p_expanded_tokens[ellipsis.first].kind != clang::tok::ellipsis) {
-          continue;
-        }
-      } else if (!elements.empty()) {
-        const auto &last = elements.back();
-        if (last.first == last.second &&
-            p_expanded_tokens[last.first].kind == clang::tok::ellipsis) {
-          continue;
-        }
-      }
-
-      parameter_tokens.left_paren_index = candidate;
-      parameter_tokens.right_paren_index = right_paren_index;
-      parameter_tokens.parameters = std::move(elements);
-      found_parameter_tokens = true;
-      break;
-    }
-    if (!found_parameter_tokens) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-              "function=%s has no exact expanded parameter-list transaction "
-              "for %zu signature parameters specialization=%d on-demand=%d "
-              "source-surface=%d on-demand-source-owner=%d method=%d "
-              "out-of-line=%d parent=%p parent-specialization=%d "
-              "parent-specialization-kind=%d parent-instantiated-member=%p "
-              "covered-by-class-directive=%d written-arguments=%p\n",
-              function_decl->getQualifiedNameAsString().c_str(),
-              expected_parameter_count, static_cast<int>(specialization_kind),
-              on_demand_translation ? 1 : 0,
-              current_declaration_has_source_surface ? 1 : 0,
-              on_demand_member_has_exact_source_owner ? 1 : 0,
-              isMethodDecl ? 1 : 0, method_is_out_of_line ? 1 : 0,
-              static_cast<void *>(method_parent_record),
-              method_parent_is_class_specialization ? 1 : 0,
-              method_parent_record != nullptr
-                  ? static_cast<int>(
-                        method_parent_record->getTemplateSpecializationKind())
-                  : -1,
-              static_cast<void *>(
-                  method_parent_record != nullptr
-                      ? method_parent_record->getInstantiatedFromMemberClass()
-                      : nullptr),
-              explicit_member_instantiation_covered_by_enclosing_class_directive
-                  ? 1
-                  : 0,
-              static_cast<const void *>(
-                  function_decl->getTemplateSpecializationArgsAsWritten()));
-      ROSE_ABORT();
-    }
-
-    auto token_location = [&](size_t index) {
-      clang::SourceLocation location = p_expanded_tokens[index].location;
-      if (!location.isValid()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                "function=%s expanded token index=%zu has no exact location\n",
-                function_decl->getQualifiedNameAsString().c_str(), index);
-        ROSE_ABORT();
-      }
-      return location;
-    };
-    const clang::SourceLocation directive_begin =
-        token_location(directive_begin_index);
-    const clang::SourceLocation declaration_begin =
-        token_location(declaration_begin_index);
-    const clang::SourceLocation declaration_end =
-        token_location(declaration_end_index);
-    const clang::SourceLocation directive_end =
-        token_location(directive_end_index);
-
-    auto physical_begin = [&](clang::SourceLocation location) {
-      return source_manager.getExpansionLoc(location);
-    };
-    auto physical_end = [&](clang::SourceLocation location) {
-      if (location.isMacroID()) {
-        location = source_manager.getExpansionRange(location).getEnd();
-      }
-      return source_manager.getExpansionLoc(location);
-    };
-    const clang::SourceLocation physical_directive_begin =
-        physical_begin(directive_begin);
-    const clang::SourceLocation physical_declaration_begin =
-        physical_begin(declaration_begin);
-    const clang::SourceLocation physical_declaration_end =
-        physical_end(declaration_end);
-    const clang::SourceLocation physical_directive_end =
-        physical_end(directive_end);
-    const clang::FileID emission_file =
-        source_manager.getFileID(emission_location);
-    if (emission_file.isInvalid() ||
-        !source_manager.getBufferDataOrNone(emission_file) ||
-        !physical_directive_begin.isValid() ||
-        !physical_declaration_begin.isValid() ||
-        !physical_declaration_end.isValid() ||
-        !physical_directive_end.isValid() ||
-        source_manager.getFileID(physical_directive_begin) != emission_file ||
-        source_manager.getFileID(physical_declaration_begin) != emission_file ||
-        source_manager.getFileID(physical_declaration_end) != emission_file ||
-        source_manager.getFileID(physical_directive_end) != emission_file ||
-        source_manager.getFileOffset(physical_directive_begin) >
-            source_manager.getFileOffset(physical_declaration_begin) ||
-        source_manager.getFileOffset(physical_declaration_begin) >
-            source_manager.getFileOffset(physical_declaration_end) ||
-        source_manager.getFileOffset(physical_declaration_end) >
-            source_manager.getFileOffset(physical_directive_end)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "function=%s has a malformed physical explicit-instantiation "
-              "interval\n",
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-
-    surface.declaration_range =
-        clang::SourceRange(declaration_begin, declaration_end);
-    surface.directive_range =
-        clang::SourceRange(directive_begin, directive_end);
-    surface.parameter_list_range =
-        clang::SourceRange(token_location(parameter_tokens.left_paren_index),
-                           token_location(parameter_tokens.right_paren_index));
-    surface.parameter_ranges.reserve(parameter_tokens.parameters.size());
-    surface.parameter_token_ranges = parameter_tokens.parameters;
-    for (const auto &parameter : parameter_tokens.parameters) {
-      surface.parameter_ranges.emplace_back(token_location(parameter.first),
-                                            token_location(parameter.second));
-    }
-    return surface;
-  };
-
-  const std::optional<ExplicitFunctionInstantiationSourceSurface>
-      explicit_instantiation_source_surface =
-          current_declaration_has_source_surface && is_explicit_instantiation &&
-                  !explicit_member_instantiation_covered_by_enclosing_class_directive
-              ? std::optional<ExplicitFunctionInstantiationSourceSurface>(
-                    build_explicit_instantiation_source_surface())
-              : std::nullopt;
-
-  auto parse_exact_instantiation_tokens = [&](std::pair<size_t, size_t> range,
-                                              const char *role,
-                                              clang::DeclContext *context,
-                                              auto parse) {
-    const auto [begin, end] = range;
-    ROSE_ASSERT(begin <= end && end < p_expanded_tokens.size());
-    const size_t count = end - begin + 2;
-    ROSE_ASSERT(count <= std::numeric_limits<unsigned>::max());
-    auto tokens = std::make_unique<clang::Token[]>(count);
-    for (size_t index = begin; index <= end; ++index) {
-      const auto &record = p_expanded_tokens[index];
-      ROSE_ASSERT(!record.token.isAnnotation() &&
-                  record.token.getKind() == record.kind &&
-                  record.token.getLocation() == record.location);
-      tokens[index - begin] = record.token;
-    }
-    auto &eof = tokens[count - 1];
-    eof.startToken();
-    eof.setKind(clang::tok::eof);
-    eof.setLocation(tokens[count - 2].getEndLoc());
-    ASSERT_not_null(p_active_parser);
-    ROSE_ASSERT(p_active_parser->getCurToken().is(clang::tok::eof));
-    auto &preprocessor = p_compiler_instance->getPreprocessor();
-    auto &diagnostics = p_compiler_instance->getDiagnostics();
-    const unsigned errors_before = diagnostics.getNumErrors();
-    preprocessor.setTokenWatcher({});
-    llvm::scope_exit restore_watcher([&] {
-      preprocessor.setTokenWatcher(
-          [this](const clang::Token &token) { recordExpandedToken(token); });
-    });
-    preprocessor.EnterTokenStream(std::move(tokens),
-                                  static_cast<unsigned>(count),
-                                  /*DisableMacroExpansion=*/true,
-                                  /*IsReinject=*/true);
-    p_active_parser->ConsumeAnyToken();
-    clang::Parser::ParseScope scope(p_active_parser, 0);
-    auto *parser_scope = p_active_parser->getCurScope();
-    ROSE_ASSERT(parser_scope != nullptr &&
-                parser_scope->getParent() != nullptr);
-    auto &sema = p_compiler_instance->getSema();
-    ASSERT_not_null(context);
-    sema.EnterDeclaratorContext(parser_scope, context);
-    llvm::scope_exit restore_context(
-        [&] { sema.ExitDeclaratorContext(parser_scope); });
-    auto result = parse(*p_active_parser, sema);
-    if (!result.isUsable() ||
-        !p_active_parser->getCurToken().is(clang::tok::eof) ||
-        diagnostics.getNumErrors() != errors_before) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source-parse]: "
-              "function=%s role=%s tokens=[%zu,%zu] did not parse as one "
-              "complete typed source transaction\n",
-              function_decl->getQualifiedNameAsString().c_str(), role, begin,
-              end);
-      ROSE_ABORT();
-    }
-    return result;
-  };
-
-  auto parse_written_instantiation_arguments = [&] {
-    ROSE_ASSERT(explicit_instantiation_source_surface.has_value());
-    const auto &surface = *explicit_instantiation_source_surface;
-    ROSE_ASSERT(surface.template_id_token_range.has_value());
-    const auto [begin, end] = *surface.template_id_token_range;
-    const size_t name_index =
-        requireExpandedTokenSourceOrder(surface.point_of_instantiation,
-                                        "explicit-instantiation-name") -
-        1;
-    ROSE_ASSERT(begin <= name_index && name_index < end);
-    auto &context = p_compiler_instance->getASTContext();
-    clang::CXXScopeSpec qualifier;
-    if (begin < name_index) {
-      clang::DeclContext *owner = function_decl->getDeclContext();
-      clang::NestedNameSpecifier semantic_qualifier;
-      if (auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(owner))
-        semantic_qualifier = clang::NestedNameSpecifier(
-            context.getCanonicalTagType(record).getTypePtr());
-      else if (auto *namespace_decl =
-                   llvm::dyn_cast<clang::NamespaceDecl>(owner))
-        semantic_qualifier =
-            clang::NestedNameSpecifier(context, namespace_decl, std::nullopt);
-      else {
-        ROSE_ASSERT(owner->isTranslationUnit());
-        semantic_qualifier = clang::NestedNameSpecifier::getGlobal();
-      }
-      qualifier.MakeTrivial(
-          context, semantic_qualifier,
-          clang::SourceRange(p_expanded_tokens[begin].location,
-                             p_expanded_tokens[name_index - 1].location));
-    }
-    clang::UnqualifiedId name;
-    auto parsed = parse_exact_instantiation_tokens(
-        std::make_pair(name_index, end), "template-id", surface.lexical_context,
-        [&](clang::Parser &parser, clang::Sema &) {
-          const bool failed = parser.ParseUnqualifiedId(
-              qualifier, clang::ParsedType(), /*ObjectHadErrors=*/false,
-              /*EnteringContext=*/false, /*AllowDestructorName=*/false,
-              /*AllowConstructorName=*/false, /*AllowDeductionGuide=*/false,
-              /*TemplateKWLoc=*/nullptr, name);
-          return clang::ActionResult<clang::UnqualifiedId *>(failed ? nullptr
-                                                                    : &name);
-        });
-    ROSE_ASSERT(parsed.get()->getKind() ==
-                clang::UnqualifiedIdKind::IK_TemplateId);
-    auto *template_id = name.TemplateId;
-    ROSE_ASSERT(template_id != nullptr && !template_id->isInvalid());
-    auto *primary = function_decl->getPrimaryTemplate();
-    ASSERT_not_null(primary);
-    const auto template_name = template_id->Template.get();
-    bool found_primary = false;
-    auto check_primary = [&](const clang::NamedDecl *candidate) {
-      if (auto *function = llvm::dyn_cast<clang::FunctionTemplateDecl>(
-              candidate->getUnderlyingDecl()))
-        found_primary |=
-            function->getCanonicalDecl() == primary->getCanonicalDecl();
-    };
-    if (auto *declaration = template_name.getAsTemplateDecl())
-      check_primary(declaration);
-    else if (auto *overloads = template_name.getAsOverloadedTemplate()) {
-      for (auto *candidate : overloads->decls())
-        check_primary(candidate);
-    }
-    ROSE_ASSERT(found_primary);
-    clang::TemplateArgumentListInfo arguments;
-    clang::DeclarationNameInfo name_info;
-    const clang::TemplateArgumentListInfo *written_arguments = nullptr;
-    p_compiler_instance->getSema().DecomposeUnqualifiedId(
-        name, arguments, name_info, written_arguments);
-    ROSE_ASSERT(written_arguments == &arguments &&
-                name_info.getName() == function_decl->getDeclName());
-    auto written = exact_written_function_template_arguments(
-        clang::ASTTemplateArgumentListInfo::Create(
-            p_compiler_instance->getASTContext(), arguments),
-        "explicit-instantiation-template-id");
-    ROSE_ASSERT(requireExpandedTokenSourceOrder(
-                    written.getLAngleLoc(), "explicit-instantiation-left") ==
-                surface.template_id_left_order);
-    ROSE_ASSERT(requireExpandedTokenSourceOrder(
-                    written.getRAngleLoc(), "explicit-instantiation-right") ==
-                surface.template_id_right_order);
-    clang::TemplateArgumentListInfo checked_arguments = written;
-    clang::sema::TemplateDeductionInfo deduction(
-        surface.point_of_instantiation);
-    clang::FunctionDecl *selected = nullptr;
-    const auto deduction_result =
-        p_compiler_instance->getSema().DeduceTemplateArguments(
-            primary, &checked_arguments, function_decl->getType(), selected,
-            deduction);
-    if (deduction_result != clang::TemplateDeductionResult::Success ||
-        selected == nullptr ||
-        selected->getCanonicalDecl() != function_decl->getCanonicalDecl()) {
-      fprintf(
-          stderr,
-          "REX_FRONTEND_INVARIANT[function-instantiation-source-binding]: "
-          "function=%s source=%s replayed source arguments do not select the "
-          "original native specialization\n",
-          function_decl->getQualifiedNameAsString().c_str(),
-          surface.point_of_instantiation
-              .printToString(p_compiler_instance->getSourceManager())
-              .c_str());
-      ROSE_ABORT();
-    }
-    return written;
-  };
-
   auto attach_function_decl_in_scope = [&](SgDeclarationStatement *decl,
                                            SgScopeStatement *scope,
                                            const char *context) {
@@ -66322,28 +65031,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   auto initialize_function_provenance = [&](SgFunctionDeclaration
                                                 *declaration) {
     ASSERT_not_null(declaration);
-    std::optional<clang::SourceLocation> source_location;
-    if (auto *directive = isSgTemplateInstantiationDirectiveStatement(
-            declaration->get_parent())) {
-      ROSE_ASSERT(is_explicit_instantiation &&
-                  current_declaration_has_source_surface &&
-                  explicit_instantiation_source_surface.has_value() &&
-                  directive->get_declaration() == declaration);
-      source_location =
-          explicit_instantiation_source_surface->point_of_instantiation;
-    }
-    const auto semantic_source_ownership =
-        requireFunctionFrontendSourceOwnership(
-            function_decl, p_compiler_instance, p_sage_preprocessor_recorder,
-            builtin_support_is_semantic_only || is_implicit_c_function);
-    const auto source_ownership =
-        source_location.has_value()
-            ? requireFunctionFrontendSourceOwnership(
-                  function_decl, p_compiler_instance,
-                  p_sage_preprocessor_recorder,
-                  builtin_support_is_semantic_only || is_implicit_c_function,
-                  source_location)
-            : semantic_source_ownership;
+    const auto source_ownership = requireFunctionFrontendSourceOwnership(
+        function_decl, p_compiler_instance, p_sage_preprocessor_recorder,
+        builtin_support_is_semantic_only || is_implicit_c_function);
     const auto origin =
         function_decl->isImplicit()
             ? SgFunctionDeclaration::e_frontend_declaration_implicit
@@ -66355,25 +65045,22 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           isSgFunctionDeclaration(declaration->get_definingDeclaration())}) {
       if (candidate == nullptr)
         continue;
-      const auto ownership = candidate == declaration
-                                 ? source_ownership
-                                 : semantic_source_ownership;
       if (candidate->get_frontend_source_ownership() ==
           SgFunctionDeclaration::e_frontend_source_unclassified)
-        candidate->initialize_frontend_source_ownership(ownership);
+        candidate->initialize_frontend_source_ownership(source_ownership);
       if (candidate->get_frontend_declaration_origin() ==
           SgFunctionDeclaration::e_frontend_declaration_unclassified)
         candidate->initialize_frontend_declaration_origin(origin);
       ASSERT_require2(
           candidate != declaration ||
-              (candidate->get_frontend_source_ownership() == ownership &&
+              (candidate->get_frontend_source_ownership() == source_ownership &&
                candidate->get_frontend_declaration_origin() == origin),
           "Clang function %s retained source ownership %d and origin %d; "
           "producer requires %d and %d",
           function_decl->getQualifiedNameAsString().c_str(),
           static_cast<int>(candidate->get_frontend_source_ownership()),
           static_cast<int>(candidate->get_frontend_declaration_origin()),
-          static_cast<int>(ownership), static_cast<int>(origin));
+          static_cast<int>(source_ownership), static_cast<int>(origin));
     }
   };
   // A declaration statement that a statement owns through a typed edge (a
@@ -66444,12 +65131,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           ROSE_ABORT();
         }
         initialize_function_provenance(declaration);
-        declaration->set_source_range_ends_in_macro_expansion(
-            exact_range.getEnd().isMacroID());
-        declaration->set_source_range_is_macro_expansion_fragment(
-            declarationRangeIsMacroExpansionFragment(
-                exact_range, p_compiler_instance->getSourceManager(),
-                p_compiler_instance->getLangOpts()));
+        recordMacroSurface(*declaration, exact_range);
         if (declaration->get_translation_unit_source_order().has_value()) {
           // A re-entrant signature dependency can finish the exact source
           // transaction before the declaration's own producer resumes.  The
@@ -66568,49 +65250,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         }
         require_exact_declaration_source_order(declaration, exact_range,
                                                context);
-      };
-
-  SgTemplateInstantiationDirectiveStatement *published_instantiation_directive =
-      nullptr;
-  clang::SourceRange published_instantiation_directive_range;
-  auto publish_instantiation_directive_source_once =
-      [&](SgTemplateInstantiationDirectiveStatement *directive,
-          clang::SourceRange exact_range, const char *context) {
-        if (published_instantiation_directive != nullptr ||
-            directive == nullptr || !exact_range.isValid()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                  "context=%s function=%s directive=%p published=%p cannot "
-                  "publish source provenance\n",
-                  context != nullptr ? context : "<null>",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<void *>(directive),
-                  static_cast<void *>(published_instantiation_directive));
-          ROSE_ABORT();
-        }
-        applySourceRange(directive, exact_range);
-        require_exact_declaration_source_order(directive, exact_range, context);
-        published_instantiation_directive = directive;
-        published_instantiation_directive_range = exact_range;
-      };
-  auto validate_instantiation_directive_source =
-      [&](SgTemplateInstantiationDirectiveStatement *directive,
-          clang::SourceRange exact_range, const char *context) {
-        if (directive == nullptr ||
-            directive != published_instantiation_directive ||
-            !source_ranges_are_identical(
-                exact_range, published_instantiation_directive_range)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                  "context=%s function=%s directive=%p published=%p changed "
-                  "its immutable producer surface\n",
-                  context != nullptr ? context : "<null>",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<void *>(directive),
-                  static_cast<void *>(published_instantiation_directive));
-          ROSE_ABORT();
-        }
-        require_exact_declaration_source_order(directive, exact_range, context);
       };
 
   auto publish_function_instantiation_pattern =
@@ -67188,8 +65827,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // two nodes semantic while preserving the body as the one exact source
   // boundary below them.
   const bool definition_owns_source_surface =
-      current_declaration_has_source_surface && !is_explicit_instantiation &&
-      !is_explicitly_defaulted;
+      current_declaration_has_source_surface && !is_explicitly_defaulted;
   // A physical function definition remains part of the semantic AST even
   // when its declaration is outside the selected emission surface (for
   // example, an application header).  The auxiliary declaration owns a
@@ -67850,10 +66488,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             p_function_parameter_construction_stack, function_decl,
             exact_parameter_owner,
             current_ownership_is_semantic_auxiliary() ||
-                is_explicit_instantiation ||
                 source_declarator_uses_wrapped_function_type ||
-                source_declarator_inherits_prototype,
-            is_explicit_instantiation);
+                source_declarator_inherits_prototype);
         auto &parameters = p_function_parameter_construction_stack.back();
         parameters.declaration_scope = declScope;
         parameters.parameter_list = param_list;
@@ -67919,7 +66555,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         ownership,
         (current_ownership_is_semantic_auxiliary() &&
          !has_written_exception_source) ||
-            is_explicit_instantiation ||
             source_declarator_uses_wrapped_function_type ||
             source_declarator_inherits_prototype,
         !completes_imported_definition_in_place);
@@ -67927,7 +66562,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       SgFunctionType *syntax = nullptr;
       if (ret_type_syntax != nullptr || param_list_syntax != nullptr) {
         ownership = ownership.withFunctionType(prepared_function_type);
-        syntax = build_exact_function_type_syntax(
+        ROSE_ASSERT(written_function_type_loc ||
+                    source_declarator_uses_wrapped_function_type);
+        const auto written =
+            written_function_type_loc
+                ? written_function_type_loc.getAs<clang::FunctionProtoTypeLoc>()
+                : clang::FunctionProtoTypeLoc();
+        syntax = buildWrittenFunctionType(
+            function_decl, function_decl->parameters(),
+            written && written.getExceptionSpecRange().isValid(),
             prepared_function_type,
             ret_type_syntax != nullptr ? ret_type_syntax : ret_type,
             param_list_syntax != nullptr ? param_list_syntax : param_list);
@@ -67998,8 +66641,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       declScope = first_scope;
       param_list = first_parameters;
       parameter_construction.emplace(p_function_parameter_construction_stack,
-                                     function_decl, exact_parameter_owner, true,
-                                     is_explicit_instantiation);
+                                     function_decl, exact_parameter_owner,
+                                     true);
       auto &frame = p_function_parameter_construction_stack.back();
       frame.declaration_scope = first_scope;
       frame.parameter_list = first_parameters;
@@ -68027,8 +66670,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   };
 
   bool handled_template_instantiation = false;
-  SgTemplateInstantiationDirectiveStatement *explicit_instantiation_directive =
-      nullptr;
   const bool undeclared_non_template_member_instantiation =
       method_is_non_template_in_specialized_class &&
       specialization_kind == clang::TSK_Undeclared;
@@ -68051,26 +66692,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         method_is_non_template_in_specialized_class;
     if (has_function_template || is_non_template_member_instantiation) {
       ROSE_ASSERT(!has_function_template || clang_args != nullptr);
-      size_t explicit_arg_count = 0;
-      SgTemplateArgumentPtrList explicit_template_args;
-      std::optional<clang::TemplateArgumentListInfo>
-          exact_current_written_arguments;
-      if (has_function_template &&
-          explicit_instantiation_source_surface.has_value() &&
-          explicit_instantiation_source_surface->template_id_was_written) {
-        exact_current_written_arguments.emplace(
-            parse_written_instantiation_arguments());
-      }
-      const bool explicit_template_id_was_written =
-          explicit_instantiation_source_surface.has_value()
-              ? explicit_instantiation_source_surface->template_id_was_written
-              : exact_current_written_arguments.has_value();
-      if (exact_current_written_arguments.has_value()) {
-        explicit_arg_count =
-            countExpandedTemplateArguments(*exact_current_written_arguments);
-        explicit_template_args =
-            buildTemplateArguments(*exact_current_written_arguments, true);
-      }
       if (specialization_kind == clang::TSK_ImplicitInstantiation ||
           specialization_kind == clang::TSK_ExplicitInstantiationDefinition ||
           specialization_kind == clang::TSK_ExplicitInstantiationDeclaration) {
@@ -68113,8 +66734,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
       SgTemplateArgumentPtrList deduced_template_args;
       llvm::scope_exit release_argument_inputs([&]() {
-        release_detached_argument_inputs(
-            {&explicit_template_args, &deduced_template_args});
+        release_detached_argument_inputs({&deduced_template_args});
       });
       clang::FunctionTemplateDecl *primary =
           findOwningFunctionTemplateDecl(function_decl);
@@ -68186,52 +66806,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         else
           validate(isSgTemplateInstantiationMemberFunctionDecl(declaration));
       };
-      ExactTemplateTypeArgumentLocMap exact_template_type_argument_locs;
-      if (exact_current_written_arguments.has_value() && primary != nullptr) {
-        clang::TemplateParameterList *parameters =
-            primary->getTemplateParameters();
-        const auto &written_arguments =
-            exact_current_written_arguments->arguments();
-        if (parameters == nullptr ||
-            written_arguments.size() > parameters->size()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                  "substitution]: function=%s cannot map %zu exact written "
-                  "arguments to its template parameters\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  written_arguments.size());
-          ROSE_ABORT();
-        }
-        for (size_t index = 0; index < written_arguments.size(); ++index) {
-          const clang::TemplateTypeParmDecl *type_parameter =
-              llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(
-                  parameters->getParam(index));
-          if (type_parameter == nullptr) {
-            continue;
-          }
-          const clang::TemplateArgumentLoc &argument_loc =
-              written_arguments[index];
-          const clang::TemplateArgument &argument = argument_loc.getArgument();
-          if (argument.getKind() != clang::TemplateArgument::Type) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                    "substitution]: function=%s type parameter=%zu has a "
-                    "non-type written argument\n",
-                    function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-          auto inserted = exact_template_type_argument_locs.emplace(
-              type_parameter, argument_loc);
-          if (!inserted.second) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                    "substitution]: function=%s type parameter=%zu has two "
-                    "exact written arguments\n",
-                    function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-        }
-      }
       const bool needs_defining_instantiation =
           isDefinition && has_function_body && !is_explicitly_deleted;
       SgFunctionDeclaration *phase_c_canonical = nullptr;
@@ -68371,540 +66945,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           deduced_template_args = member->get_deducedTemplateArguments();
         }
       } else if (clang_args != nullptr)
-        deduced_template_args =
-            buildTemplateArguments(*clang_args, explicit_arg_count);
-
-      auto clone_source_instantiation_parameters =
-          [&](SgFunctionParameterList *source) -> SgFunctionParameterList * {
-        ASSERT_not_null(source);
-        if (!explicit_instantiation_source_surface.has_value() ||
-            !explicit_instantiation_source_surface->parameter_list_range
-                 .isValid()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                  "source function=%s has no exact parameter-list range\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        const SgInitializedNamePtrList &source_parameters = source->get_args();
-        const std::size_t clang_parameter_count = function_decl->getNumParams();
-        const std::size_t expected_parameter_count =
-            clang_parameter_count + (function_decl->isVariadic() ? 1 : 0);
-        if (source_parameters.size() != expected_parameter_count) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                  "function=%s cannot clone %zu Sage parameters for %zu "
-                  "Clang signature parameters\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  source_parameters.size(), expected_parameter_count);
-          ROSE_ABORT();
-        }
-        SgFunctionParameterList *cloned =
-            SageBuilder::buildFunctionParameterList_nfi();
-        applySourceRange(
-            cloned,
-            explicit_instantiation_source_surface->parameter_list_range);
-        for (std::size_t index = 0; index < source_parameters.size(); ++index) {
-          SgInitializedName *init_name = source_parameters[index];
-          if (init_name == nullptr) {
-            fprintf(
-                stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                "function=%s has a null source parameter at index=%zu\n",
-                function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-
-          // Clang may reuse the primary template's or a friend's ParmVarDecl
-          // for an explicit instantiation.  Parameter names and default
-          // initializers are not part of the specialization's semantic
-          // identity, and the reused declaration cannot prove that either was
-          // written in this producer transaction.  Canonicalize the source
-          // child to an unnamed, uninitialized declarator while retaining its
-          // exact token range.
-          if (index >=
-              explicit_instantiation_source_surface->parameter_ranges.size()) {
-            fprintf(
-                stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                "source function=%s parameter-index=%zu is outside its "
-                "exact expanded parameter transaction\n",
-                function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-          const clang::SourceRange parameter_range =
-              explicit_instantiation_source_surface->parameter_ranges[index];
-          if (!parameter_range.isValid()) {
-            fprintf(
-                stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                "source function=%s parameter-index=%zu has no exact source "
-                "range\n",
-                function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-          SgInitializedName *cloned_param =
-              SageBuilder::buildInitializedName_nfi(
-                  SgName(), init_name->get_type(), nullptr);
-          applySourceRange(cloned_param, parameter_range);
-          cloned->append_arg(cloned_param);
-        }
-        return cloned;
-      };
-
-      auto build_explicit_instantiation_written_type =
-          [&](clang::TypeLoc type_loc, const char *role,
-              size_t index) -> SgType * {
-        if (type_loc.isNull()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s role=%s index=%zu has no exact "
-                  "written TypeLoc\n",
-                  function_decl->getQualifiedNameAsString().c_str(), role,
-                  index);
-          ROSE_ABORT();
-        }
-        SgType *written_type = buildExplicitTemplateIdTypeUseFromTypeLoc(
-            type_loc,
-            "translateFunctionDeclCommon:explicit-instantiation-type-syntax");
-        if (written_type == nullptr ||
-            SageInterface::containsUnknownType(written_type)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s role=%s index=%zu did not produce "
-                  "one exact written Sage type\n",
-                  function_decl->getQualifiedNameAsString().c_str(), role,
-                  index);
-          ROSE_ABORT();
-        }
-        return written_type;
-      };
-
-      auto build_explicit_instantiation_written_token_type =
-          [&](const char *role, size_t index, SgName *written_name,
-              clang::TypeLoc &parsed_type_loc) -> SgType * {
-        const bool parses_parameter = written_name != nullptr;
-        if (role == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s has no exact token-transaction role\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        if (parses_parameter) {
-          *written_name = SgName("");
-        }
-        std::optional<std::pair<size_t, size_t>> token_range;
-        if (explicit_instantiation_source_surface.has_value()) {
-          if (parses_parameter && index < explicit_instantiation_source_surface
-                                              ->parameter_token_ranges.size()) {
-            token_range = explicit_instantiation_source_surface
-                              ->parameter_token_ranges[index];
-          } else if (!parses_parameter) {
-            token_range =
-                explicit_instantiation_source_surface->return_type_token_range;
-          }
-        }
-        if (!token_range.has_value()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s role=%s index=%zu has no exact "
-                  "expanded token range\n",
-                  function_decl->getQualifiedNameAsString().c_str(), role,
-                  index);
-          ROSE_ABORT();
-        }
-
-        clang::SourceRange parsed_range;
-        clang::TypeResult parsed_type = parse_exact_instantiation_tokens(
-            *token_range, role,
-            parses_parameter
-                ? function_decl->getDeclContext()
-                : explicit_instantiation_source_surface->lexical_context,
-            [&](clang::Parser &parser, clang::Sema &) {
-              auto type = parser.ParseTypeName(&parsed_range);
-              if (parses_parameter && !type.isInvalid() &&
-                  parser.getCurToken().isAnyIdentifier()) {
-                auto *identifier = parser.getCurToken().getIdentifierInfo();
-                ROSE_ASSERT(identifier != nullptr &&
-                            !identifier->getName().empty());
-                *written_name = SgName(identifier->getName().str());
-                parser.ConsumeAnyToken();
-              }
-              return type;
-            });
-
-        clang::TypeSourceInfo *type_info = nullptr;
-        clang::QualType parsed_qual_type =
-            clang::Sema::GetTypeFromParser(parsed_type.get(), &type_info);
-        if (parsed_qual_type.isNull() || type_info == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s role=%s index=%zu typed parser "
-                  "produced no exact TypeSourceInfo\n",
-                  function_decl->getQualifiedNameAsString().c_str(), role,
-                  index);
-          ROSE_ABORT();
-        }
-        parsed_type_loc = type_info->getTypeLoc();
-        return build_explicit_instantiation_written_type(parsed_type_loc, role,
-                                                         index);
-      };
-
-      auto clone_explicit_instantiation_syntax_param_list =
-          [&](SgFunctionParameterList *semantic_source)
-          -> SgFunctionParameterList * {
-        if (!explicit_instantiation_source_surface.has_value() ||
-            semantic_source == nullptr ||
-            semantic_source->get_parent() != nullptr ||
-            semantic_source->get_args().size() !=
-                function_decl->getNumParams() +
-                    (function_decl->isVariadic() ? 1U : 0U)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s cannot construct a corresponding "
-                  "written parameter list\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-
-        SgFunctionParameterList *syntax =
-            SageBuilder::buildFunctionParameterList_nfi();
-        applySourceRange(
-            syntax,
-            explicit_instantiation_source_surface->parameter_list_range);
-        const SgInitializedNamePtrList &semantic_parameters =
-            semantic_source->get_args();
-        for (size_t index = 0; index < semantic_parameters.size(); ++index) {
-          SgInitializedName *semantic_parameter = semantic_parameters[index];
-          if (semantic_parameter == nullptr ||
-              semantic_parameter->get_type() == nullptr ||
-              index >= explicit_instantiation_source_surface->parameter_ranges
-                           .size()) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                    "syntax]: function=%s parameter=%zu has no exact "
-                    "semantic/source counterpart\n",
-                    function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-
-          SgType *written_type = semantic_parameter->get_type();
-          SgName written_name("");
-          clang::TypeLoc parameter_type_loc;
-          clang::ParmVarDecl *clang_parameter = nullptr;
-          if (index < function_decl->getNumParams()) {
-            clang_parameter =
-                function_decl->getParamDecl(static_cast<unsigned int>(index));
-            if (clang_parameter->getTypeSourceInfo() == nullptr) {
-              fprintf(stderr,
-                      "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                      "syntax]: function=%s parameter=%zu has no exact "
-                      "written type information\n",
-                      function_decl->getQualifiedNameAsString().c_str(), index);
-              ROSE_ABORT();
-            }
-            written_type = build_explicit_instantiation_written_token_type(
-                "parameter", index, &written_name, parameter_type_loc);
-          } else if (isSgTypeEllipse(written_type) == nullptr) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                    "syntax]: function=%s trailing parameter=%zu is not the "
-                    "exact variadic ellipsis\n",
-                    function_decl->getQualifiedNameAsString().c_str(), index);
-            ROSE_ABORT();
-          }
-
-          if (semantic_parameter->get_is_parameter_pack()) {
-            ROSE_ASSERT(!typeHasPackSyntax(written_type));
-          }
-          SgInitializedName *syntax_parameter =
-              SageBuilder::buildInitializedName_nfi(written_name, written_type,
-                                                    nullptr);
-          ROSE_ASSERT(semantic_parameter->get_parent() == semantic_source);
-          semantic_parameter->set_name(written_name);
-          syntax_parameter->set_is_parameter_pack(
-              semantic_parameter->get_is_parameter_pack());
-          syntax_parameter->set_is_pack_element(
-              semantic_parameter->get_is_pack_element());
-          syntax_parameter->set_needs_definitions(
-              semantic_parameter->get_needs_definitions());
-          if (clang_parameter != nullptr) {
-            preserveInitializedNameTypeSpelling(
-                syntax_parameter, parameter_type_loc, p_compiler_instance,
-                "translateFunctionDeclCommon:explicit-instantiation-"
-                "parameter-syntax");
-          }
-          applySourceRange(
-              syntax_parameter,
-              explicit_instantiation_source_surface->parameter_ranges[index]);
-          syntax->append_arg(syntax_parameter);
-        }
-        return syntax;
-      };
+        deduced_template_args = buildTemplateArguments(*clang_args, 0);
 
       SgFunctionParameterList *inst_nondef_param_list =
           phase_c_canonical != nullptr ? phase_c_canonical->get_parameterList()
           : needs_defining_instantiation
               ? SageBuilder::buildSemanticFunctionParameterList(param_list)
               : param_list;
-      auto validate_explicit_instantiation_decl_params =
-          [&](SgFunctionDeclaration *decl) {
-            if (!is_explicit_instantiation) {
-              return;
-            }
-            if (decl == nullptr || decl->get_parameterList() == nullptr) {
-              fprintf(
-                  stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                  "function=%s has no exact Sage parameter-list owner\\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-              ROSE_ABORT();
-            }
-            const SgInitializedNamePtrList &parameters =
-                decl->get_parameterList()->get_args();
-            const unsigned expected_parameter_count =
-                function_decl->getNumParams() +
-                (function_decl->isVariadic() ? 1U : 0U);
-            if (parameters.size() != expected_parameter_count) {
-              fprintf(
-                  stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-parameters]: "
-                  "function=%s expected/Sage parameter counts differ "
-                  "(%u/%zu)\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  expected_parameter_count, parameters.size());
-              ROSE_ABORT();
-            }
-            for (SgInitializedName *parameter : parameters) {
-              if (parameter == nullptr || parameter->get_type() == nullptr ||
-                  parameter->get_parent() != decl->get_parameterList() ||
-                  parameter->get_declptr() != decl ||
-                  parameter->get_scope() == nullptr) {
-                fprintf(stderr,
-                        "REX_FRONTEND_INVARIANT[function-instantiation-"
-                        "parameters]: "
-                        "function=%s has a malformed translated parameter\\n",
-                        function_decl->getQualifiedNameAsString().c_str());
-                ROSE_ABORT();
-              }
-            }
-          };
-
-      auto build_source_explicit_instantiation_decl =
-          [&](SgFunctionDeclaration *semantic_identity)
-          -> SgFunctionDeclaration * {
-        if (semantic_identity == nullptr || scope_for_symbol_table == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-identity]: "
-                  "function=%s has no exact semantic identity or symbol "
-                  "scope before source publication\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        SgFunctionDeclaration *semantic_canonical = isSgFunctionDeclaration(
-            semantic_identity->get_firstNondefiningDeclaration());
-        ASSERT_not_null(semantic_canonical);
-        struct ExactTemplateTypeArgumentLocGuard {
-          std::vector<ExactTemplateTypeArgumentLocMap> &stack;
-
-          ExactTemplateTypeArgumentLocGuard(
-              std::vector<ExactTemplateTypeArgumentLocMap> &stack,
-              const ExactTemplateTypeArgumentLocMap &bindings)
-              : stack(stack) {
-            stack.push_back(bindings);
-          }
-
-          ~ExactTemplateTypeArgumentLocGuard() {
-            if (stack.empty()) {
-              fprintf(stderr,
-                      "REX_FRONTEND_INVARIANT[explicit-instantiation-type-"
-                      "substitution]: exact argument-loc transaction was "
-                      "lost\n");
-              ROSE_ABORT();
-            }
-            stack.pop_back();
-          }
-        } exact_type_arguments(p_exact_template_type_argument_loc_stack,
-                               exact_template_type_argument_locs);
-        auto *source_declarator_scope = SageBuilder::buildDeclarationScope();
-        SageBuilder::attachSemanticDeclarationScope(scope_for_symbol_table,
-                                                    source_declarator_scope);
-        SgFunctionParameterList *source_param_list =
-            clone_source_instantiation_parameters(param_list);
-        SgFunctionParameterList *source_param_list_syntax =
-            clone_explicit_instantiation_syntax_param_list(source_param_list);
-        if (written_function_type_loc.isNull()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s has no exact written function "
-                  "TypeLoc\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        const bool source_spells_return_type =
-            !llvm::isa<clang::CXXConstructorDecl>(function_decl) &&
-            !llvm::isa<clang::CXXDestructorDecl>(function_decl) &&
-            !llvm::isa<clang::CXXConversionDecl>(function_decl);
-        SgType *source_return_type =
-            source_spells_return_type
-                ? build_explicit_instantiation_written_token_type(
-                      "return", 0, nullptr,
-                      explicit_instantiation_return_type_loc)
-                : ret_type;
-        SgScopeStatement *source_decl_scope = scope_for_symbol_table;
-        unsigned int source_inst_method_cv_flags =
-            llvm::isa<clang::CXXMethodDecl>(function_decl)
-                ? functionConstVolatileFlags
-                : 0;
-        SgTemplateInstantiationDirectiveStatement *source_directive =
-            new SgTemplateInstantiationDirectiveStatement(
-                static_cast<SgDeclarationStatement *>(nullptr));
-        ROSE_ASSERT(source_directive != nullptr);
-        for (auto *parameter : source_param_list_syntax->get_args())
-          parameter->set_scope(source_declarator_scope);
-        auto *canonical_type = semantic_canonical->get_type();
-        SageBuilder::function_declaration_ownership source_ownership =
-            withSpecialMemberIdentity(
-                function_decl,
-                SageBuilder::function_declaration_ownership::
-                    sourceInstantiationDirectiveMember(source_directive))
-                .withFunctionType(canonical_type)
-                .withFunctionDeclaratorScope(
-                    source_declarator_scope,
-                    build_exact_function_type_syntax(canonical_type,
-                                                     source_return_type,
-                                                     source_param_list_syntax),
-                    source_param_list_syntax);
-        // The directive declares the specialization without spelling its
-        // exception specification.  Like every declaration of the
-        // specialization, it carries that specification, unwritten; since
-        // C++17 the specification is also part of the function type.
-        {
-          FunctionParameterConstructionGuard parameter_construction_guard(
-              p_function_parameter_construction_stack, function_decl,
-              exact_parameter_owner, /*semantic=*/true,
-              is_explicit_instantiation);
-          auto &parameters = p_function_parameter_construction_stack.back();
-          parameters.declaration_scope = source_declarator_scope;
-          parameters.parameter_list = source_param_list;
-          source_ownership = in_function_signature_context([&]() {
-            return prepareFunctionDeclarationExceptionOwnership(
-                source_ownership, function_decl, canonical_type,
-                /*is_written=*/false, /*semantic=*/true);
-          });
-        }
-
-        SgFunctionDeclaration *source_decl = nullptr;
-        SgTemplateArgumentPtrList source_arguments =
-            cloneTemplateArgumentSurfacePreservingIdentity(
-                explicit_template_args);
-        if (llvm::isa<clang::CXXMethodDecl>(function_decl)) {
-          source_decl_scope = scope_for_symbol_table;
-          source_decl = SageBuilder::buildNondefiningMemberFunctionDeclaration(
-              source_ownership.withConstexprSpecifier(constexpr_specifier),
-              name, canonical_type->get_return_type(), source_param_list,
-              source_decl_scope, source_inst_method_cv_flags,
-              /*buildTemplateInstantiation=*/true, &source_arguments,
-              &semantic_instantiation_name, specialized_template_decl,
-              &deduced_template_args);
-        } else {
-          source_decl = SageBuilder::buildNondefiningFunctionDeclaration(
-              source_ownership.withConstexprSpecifier(constexpr_specifier),
-              name, canonical_type->get_return_type(), source_param_list,
-              source_decl_scope,
-              /*buildTemplateInstantiation=*/true, &source_arguments,
-              SgStorageModifier::e_default,
-              /*forceFreeFunctionScope=*/isFriendFreeFunction,
-              &semantic_instantiation_name, specialized_template_decl,
-              &deduced_template_args);
-        }
-
-        ROSE_ASSERT(source_decl != nullptr);
-        if (source_directive->get_declaration() != source_decl ||
-            source_decl->get_parent() != source_directive) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                  "function=%s builder did not publish one exact directive "
-                  "child\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        ASSERT_require(source_decl->get_parameterList() == source_param_list);
-        ASSERT_require(source_param_list->get_parent() == source_decl);
-        validate_explicit_instantiation_decl_params(source_decl);
-        if (source_param_list_syntax == nullptr ||
-            source_param_list_syntax == source_param_list ||
-            source_param_list_syntax->get_parent() != source_decl ||
-            source_decl->get_parameterList_syntax() !=
-                source_param_list_syntax) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-type-"
-                  "syntax]: function=%s did not produce one detached written "
-                  "parameter list\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        const auto &semantic_parameters = source_param_list->get_args();
-        const auto &syntax_parameters = source_param_list_syntax->get_args();
-        ASSERT_require(syntax_parameters.size() == semantic_parameters.size());
-        for (size_t index = 0; index < syntax_parameters.size(); ++index) {
-          ROSE_ASSERT(syntax_parameters[index]->get_declptr() == source_decl);
-          ROSE_ASSERT(syntax_parameters[index]->get_scope() ==
-                      source_declarator_scope);
-        }
-        SgFunctionDeclaration *semantic_defining = isSgFunctionDeclaration(
-            semantic_canonical->get_definingDeclaration());
-        if (source_decl == semantic_identity ||
-            semantic_canonical->get_firstNondefiningDeclaration() !=
-                semantic_canonical ||
-            source_decl->get_firstNondefiningDeclaration() !=
-                semantic_canonical ||
-            source_decl->get_definingDeclaration() != semantic_defining) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-identity]: "
-                  "function=%s source-child=%p first=%p defining=%p did not "
-                  "retain canonical semantic identity=%p defining=%p\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<void *>(source_decl),
-                  static_cast<void *>(
-                      source_decl->get_firstNondefiningDeclaration()),
-                  static_cast<void *>(source_decl->get_definingDeclaration()),
-                  static_cast<void *>(semantic_canonical),
-                  static_cast<void *>(semantic_defining));
-          ROSE_ABORT();
-        }
-        if (SgTemplateInstantiationFunctionDecl *inst_func =
-                isSgTemplateInstantiationFunctionDecl(source_decl)) {
-          inst_func->set_template_argument_list_is_explicit(
-              explicit_template_id_was_written);
-          inst_func->set_specialization(
-              SgDeclarationStatement::e_no_specialization);
-        } else if (SgTemplateInstantiationMemberFunctionDecl *inst_member =
-                       isSgTemplateInstantiationMemberFunctionDecl(
-                           source_decl)) {
-          inst_member->set_template_argument_list_is_explicit(
-              explicit_template_id_was_written);
-          inst_member->set_specialization(
-              SgDeclarationStatement::e_no_specialization);
-        }
-        validate_instantiation(source_decl, false);
-        if (!explicit_instantiation_source_surface.has_value()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                  "function=%s has no exact typed source surface at child "
-                  "construction\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        publish_current_function_source_once(
-            source_decl,
-            explicit_instantiation_source_surface->declaration_range,
-            "translateFunctionDeclCommon:explicit-instantiation-child");
-        declScope = source_declarator_scope;
-        return source_decl;
-      };
-
       SgFunctionDeclaration *inst_nondef_decl = nullptr;
       SgTemplateArgumentPtrList nondef_arguments;
       unsigned int inst_method_cv_flags = 0;
@@ -69052,8 +67099,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             }
           }
         }
-        validate_explicit_instantiation_decl_params(inst_nondef_decl);
-
         if (needs_defining_instantiation) {
           SgFunctionDeclaration *defining_inst = nullptr;
           SgTemplateArgumentPtrList defining_arguments;
@@ -69093,17 +67138,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           register_function_translation(function_decl, sg_function_decl);
           validateFunctionParameterSymbols(sg_function_decl);
           res = translate_function_body(sg_function_decl) && res;
-
-          // The instantiated definition is a semantic compiler product.  The
-          // written explicit-instantiation declaration is a different AST
-          // identity owned by its source directive; never transfer the
-          // defining declaration (and its body) into that source position.
-          if (current_declaration_has_source_surface &&
-              !explicit_member_instantiation_covered_by_enclosing_class_directive) {
-            sg_function_decl =
-                build_source_explicit_instantiation_decl(inst_symbol_decl);
-          }
-
         } else {
           // The builder always constructs the exact current semantic
           // declaration, even when its canonical symbol is already owned by
@@ -69112,12 +67146,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           // owner; collapsing it to inst_symbol_decl aliases two distinct
           // declaration subtrees and makes the later signature-scope
           // transaction overwrite the canonical declaration's scope.
-          sg_function_decl =
-              current_declaration_has_source_surface &&
-                      is_explicit_instantiation &&
-                      !explicit_member_instantiation_covered_by_enclosing_class_directive
-                  ? build_source_explicit_instantiation_decl(inst_symbol_decl)
-                  : inst_nondef_decl;
+          sg_function_decl = inst_nondef_decl;
         }
 
         // Explicit instantiation and explicit specialization are distinct C++
@@ -69141,9 +67170,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         }
 
         // Instantiation identities are constructed directly in the semantic
-        // auxiliary list.  A written explicit instantiation has one separate
-        // directive-owned source declaration; an implicit instantiation has no
-        // lexical declaration surface at all.
+        // auxiliary list.  Explicit instantiations in the source have their own
+        // declarations.
         if (isSgAuxiliaryDeclarationList(inst_symbol_decl->get_parent()) ==
             nullptr) {
           fprintf(stderr,
@@ -69164,8 +67192,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     ROSE_ASSERT(sg_function_decl != nullptr);
     // Every exact Clang declaration must be published before post-translation
     // normalization can recursively request another member of its redeclaration
-    // chain.  Explicit instantiations replace this mapping with their directive
-    // only after that directive has been built below.
+    // chain.
     register_function_translation(function_decl, sg_function_decl);
   }
 
@@ -71185,16 +69212,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       }
     }
     auto require_real_source_nondef_without_placeholder = [&]() {
-      const bool is_explicit_instantiation_decl =
-          specialization_kind_early ==
-              clang::TSK_ExplicitInstantiationDeclaration ||
-          specialization_kind_early ==
-              clang::TSK_ExplicitInstantiationDefinition;
       if (sg_function_decl == nullptr ||
           sg_function_decl->get_definition() != nullptr ||
           !declaration_has_real_source(sg_function_decl) ||
-          (function_decl->isThisDeclarationADefinition() &&
-           !is_explicit_instantiation_decl)) {
+          function_decl->isThisDeclarationADefinition()) {
         return;
       }
 
@@ -71302,42 +69323,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  // An explicit instantiation has two distinct Sage declarations: the
-  // semantic canonical identity built by the instantiation transaction and
-  // the exact source child owned by its SgTemplateInstantiationDirective.
-  // sg_function_decl names the latter after source construction, while
-  // current_declaration_ownership still describes the former transaction.
-  // Keep that distinction typed and hard: classifying the directive child from
-  // the stale transaction role destroys the exact source provenance that its
-  // builder just published.
-  SgTemplateInstantiationDirectiveStatement
-      *current_source_instantiation_directive =
-          isSgTemplateInstantiationDirectiveStatement(
-              sg_function_decl->get_parent());
-  const bool current_declaration_is_source_instantiation_directive_member =
-      current_source_instantiation_directive != nullptr;
-  if (current_declaration_is_source_instantiation_directive_member &&
-      (!is_explicit_instantiation || !current_declaration_has_source_surface ||
-       !explicit_instantiation_source_surface.has_value() ||
-       current_source_instantiation_directive->get_declaration() !=
-           sg_function_decl)) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[function-instantiation-owner]: source "
-            "function=%p name=%s has malformed construction-time directive "
-            "ownership\n",
-            static_cast<void *>(sg_function_decl),
-            sg_function_decl->get_name().str());
-    ROSE_ABORT();
-  }
-
   // A semantic auxiliary declaration has no lexical output surface of its
   // own.  When an exact physical Clang declaration produced that identity,
   // retain the physical association as provenance while typed auxiliary
   // ownership remains the sole exclusion from source emission.  This lets
   // source-aware analyses and copied-file transfers identify the producer
   // without relying on a late unparser suppression convention.
-  if (current_ownership_is_semantic_auxiliary() &&
-      !current_declaration_is_source_instantiation_directive_member) {
+  if (current_ownership_is_semantic_auxiliary()) {
     const bool semantic_auxiliary_owns_physical_declaration_source =
         current_decl_has_real_source_location && !function_decl->isImplicit() &&
         !imported_external_semantic_function &&
@@ -71665,8 +69657,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   ROSE_ASSERT(sg_function_decl->get_function_declarator_scope() == declScope);
   ROSE_ASSERT(SageBuilder::getDeclarationScopeOwner(declScope) ==
               sg_function_decl);
-  if (current_ownership_is_semantic_auxiliary() &&
-      !current_declaration_is_source_instantiation_directive_member) {
+  if (current_ownership_is_semantic_auxiliary()) {
     mark_exact_semantic_function_owned_subtree(declScope);
     validate_semantic_owned_located_subtree(
         declScope,
@@ -72026,27 +70017,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       sg_function_decl->get_firstNondefiningDeclaration()));
   require_param_list_ownership(
       isSgFunctionDeclaration(sg_function_decl->get_definingDeclaration()));
-  auto has_exact_instantiation_directive_child_owner =
-      [&](SgFunctionDeclaration *decl) {
-        SgTemplateInstantiationDirectiveStatement *directive =
-            decl != nullptr ? isSgTemplateInstantiationDirectiveStatement(
-                                  decl->get_parent())
-                            : nullptr;
-        if (directive == nullptr || directive->get_declaration() != decl ||
-            decl->get_scope() == nullptr) {
-          return false;
-        }
-        if (directive->get_parent() == nullptr) {
-          return is_explicit_instantiation &&
-                 current_declaration_has_source_surface &&
-                 decl == sg_function_decl;
-        }
-        SgScopeStatement *lexical_owner =
-            isSgScopeStatement(directive->get_parent());
-        return lexical_owner != nullptr &&
-               directive->get_scope() == lexical_owner &&
-               declaration_has_exact_lexical_source_ownership(directive);
-      };
   if (source_group_owner != nullptr &&
       !activeExactSourceDeclarationGroupOwnsPublishedMember(function_decl,
                                                             sg_function_decl)) {
@@ -72083,8 +70053,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     const bool generated_semantic_declaration =
         file_info != nullptr &&
         (file_info->isCompilerGenerated() || file_info->isFrontendSpecific()) &&
-        !current_function_has_exact_source_surface_ownership(decl) &&
-        !has_exact_instantiation_directive_child_owner(decl);
+        !current_function_has_exact_source_surface_ownership(decl);
     const bool implicit_instantiation_product =
         specialization_kind == clang::TSK_ImplicitInstantiation &&
         (isSgTemplateInstantiationFunctionDecl(decl) != nullptr ||
@@ -72170,53 +70139,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     const bool exact_block_scope = isSgBasicBlock(symbol_scope) != nullptr &&
                                    declaration_scope == symbol_scope &&
                                    first_scope == symbol_scope;
-    if (has_exact_instantiation_directive_child_owner(decl)) {
-      std::vector<SgSymbol *> semantic_symbols;
-      for (SgSymbol *candidate :
-           find_function_symbols_in_scope(symbol_scope, decl)) {
-        if (isSgAliasSymbol(candidate) == nullptr &&
-            function_symbol_can_bind_to_declaration(candidate, decl)) {
-          semantic_symbols.push_back(candidate);
-        }
-      }
-      SgFunctionDeclaration *semantic_identity =
-          semantic_symbols.size() == 1
-              ? function_declaration_from_symbol(semantic_symbols.front())
-              : nullptr;
-      SgFunctionDeclaration *semantic_defining =
-          first_nondefining != nullptr
-              ? isSgFunctionDeclaration(
-                    first_nondefining->get_definingDeclaration())
-              : nullptr;
-      if (first_nondefining == nullptr || first_nondefining == decl ||
-          first_nondefining->get_firstNondefiningDeclaration() !=
-              first_nondefining ||
-          decl->get_definingDeclaration() != semantic_defining ||
-          declaration_scope == nullptr || first_scope != declaration_scope ||
-          (!exact_class_scope && !exact_namespace_scope &&
-           !exact_block_scope) ||
-          semantic_symbols.size() != 1 || semantic_identity == nullptr ||
-          semantic_identity != first_nondefining ||
-          semantic_identity->get_scope() != declaration_scope ||
-          declaration_scope->find_symbol_from_declaration(decl) != nullptr ||
-          !symbol_present_in_scope(symbol_scope, semantic_symbols.front())) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-symbol]: "
-                "source declaration=%p/%s first=%p defining=%p scope=%p "
-                "symbol-scope=%p semantic-symbols=%zu semantic=%p does not "
-                "denote one exact canonical semantic identity\n",
-                static_cast<void *>(decl), decl->get_name().str(),
-                static_cast<void *>(first_nondefining),
-                static_cast<void *>(decl->get_definingDeclaration()),
-                static_cast<void *>(declaration_scope),
-                static_cast<void *>(symbol_scope), semantic_symbols.size(),
-                static_cast<void *>(semantic_identity));
-        ROSE_ABORT();
-      }
-      require_semantic_function_identity(semantic_identity,
-                                         "explicit-instantiation-symbol");
-      return;
-    }
     // Namespace syntax is structurally owned by its exact source fragment, but
     // every declaration in the function chain and its one callable symbol use
     // the logical namespace's canonical symbol scope.
@@ -72381,8 +70303,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // Extra rehoming in this path has caused symbol table corruption and remove()
   // assertions in template-heavy Translator tests.
 
-  if (!explicit_instantiation_source_surface && explicit_source_qualifier &&
-      sg_function_decl != nullptr) {
+  if (explicit_source_qualifier && sg_function_decl != nullptr) {
     auto mark_explicit_source_qualifier = [&](SgFunctionDeclaration *decl) {
       // Source spelling belongs only to the declaration that owns an emitted
       // source surface.  Template-instantiation products and other suppressed
@@ -72408,8 +70329,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       mark_explicit_source_qualifier(
           isSgFunctionDeclaration(sg_function_decl->get_definingDeclaration()));
     }
-  } else if (!explicit_instantiation_source_surface &&
-             explicit_global_qualifier && sg_function_decl != nullptr) {
+  } else if (explicit_global_qualifier && sg_function_decl != nullptr) {
     auto mark_explicit_global_qualifier = [](SgFunctionDeclaration *decl) {
       if (decl != nullptr) {
         decl->set_name_qualification_length(1);
@@ -72522,21 +70442,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (function_declaration_is_semantic_only(decl)) {
       require_semantic_function_identity(decl, "function-owner-publication");
     } else {
-      const bool owned_by_explicit_instantiation_directive =
-          isSgTemplateInstantiationDirectiveStatement(decl->get_parent()) !=
-          nullptr;
-      if (owned_by_explicit_instantiation_directive) {
-        SgTemplateInstantiationDirectiveStatement *directive =
-            isSgTemplateInstantiationDirectiveStatement(decl->get_parent());
-        if (directive->get_declaration() != decl ||
-            decl->get_scope() != target_scope) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                  "function=%p name=%s lacks one exact directive owner\n",
-                  static_cast<void *>(decl), decl->get_name().str());
-          ROSE_ABORT();
-        }
-      } else if (!current_function_has_exact_source_surface_ownership(decl)) {
+      if (!current_function_has_exact_source_surface_ownership(decl)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[function-owner-publication]: "
                 "source function=%p name=%s lacks one exact typed lexical "
@@ -72549,10 +70455,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   if (current_declaration_has_source_surface) {
     validate_current_function_source_publication(
-        sg_function_decl,
-        explicit_instantiation_source_surface.has_value()
-            ? explicit_instantiation_source_surface->declaration_range
-            : declaration_source_range,
+        sg_function_decl, declaration_source_range,
         "translateFunctionDeclCommon:owner-publication");
   }
 
@@ -72608,23 +70511,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  // An explicit instantiation directive, as `template int f(float);`, writes
-  // this declaration.
-  const bool written_by_explicit_instantiation_directive =
-      current_declaration_has_source_surface &&
-      handled_template_instantiation && is_explicit_instantiation &&
-      !explicit_member_instantiation_covered_by_enclosing_class_directive;
-
   SgDeclarationStatement *target_decl = sg_function_decl;
   publishExactEffectiveDeclarationAccess(function_decl, target_decl,
                                          "translateFunctionDeclCommon");
-  // The access follows the Clang declaration, which a friend declaration may
-  // have introduced, as `friend int g<>(int, B<T>);` introduces g<float> for
-  // B<float>.  The explicit instantiation directive naming it writes no
-  // `friend`.
-  if (written_by_explicit_instantiation_directive) {
-    target_decl->get_declarationModifier().unsetFriend();
-  }
 
   if (sg_function_decl->get_firstNondefiningDeclaration() == nullptr &&
       (sg_function_decl->get_definingDeclaration() != sg_function_decl ||
@@ -72642,10 +70531,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // particular, isLocalExternDecl() also describes a block-scope function
   // declaration with linkage even when no `extern` specifier was present.
   // Do not project that semantic linkage property onto the source modifier.
-  // An explicit instantiation has the storage class of its template and can't
-  // write it.
-  if (function_decl->getStorageClass() == clang::SC_Extern &&
-      !written_by_explicit_instantiation_directive) {
+  if (function_decl->getStorageClass() == clang::SC_Extern) {
     sg_function_decl->get_declarationModifier()
         .get_storageModifier()
         .setExtern();
@@ -72661,8 +70547,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     sg_function_decl->get_declarationModifier()
         .get_storageModifier()
         .setStatic();
-    sg_function_decl->set_source_static_unwritten(
-        written_by_explicit_instantiation_directive);
   }
   const auto *static_method =
       llvm::dyn_cast<clang::CXXMethodDecl>(function_decl);
@@ -72679,11 +70563,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
 
   // isFriendFunction also covers later declarations of a function a friend
-  // declaration introduced.  Only a friend declaration writes `friend`, and
-  // an explicit instantiation directive does not, even for a specialization a
-  // friend declaration introduced.
-  if (function_decl->getFriendObjectKind() != clang::Decl::FOK_None &&
-      !written_by_explicit_instantiation_directive) {
+  // declaration introduced.  Only a friend declaration writes `friend`.
+  if (function_decl->getFriendObjectKind() != clang::Decl::FOK_None) {
     sg_function_decl->get_declarationModifier().setFriend();
   }
 
@@ -72784,9 +70665,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       ROSE_ABORT();
     }
     preserveExplicitFunctionReturnTypeQualifier(
-        sg_function_decl, explicit_instantiation_return_type_loc.isNull()
-                              ? written_function_type_loc.getReturnLoc()
-                              : explicit_instantiation_return_type_loc);
+        sg_function_decl, written_function_type_loc.getReturnLoc());
   }
 
   auto *written_parameters = sg_function_decl->get_parameterList_syntax();
@@ -72797,18 +70676,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     ROSE_ASSERT(sg_function_decl->get_oldStyleDefinition());
     ROSE_ASSERT(written_parameters == sg_function_decl->get_parameterList());
   } else {
-    ROSE_ASSERT(!diffInProtoType);
-    if (written_parameters != nullptr) {
-      ROSE_ASSERT(is_explicit_instantiation &&
-                  explicit_instantiation_source_surface.has_value() &&
-                  isSgTemplateInstantiationDirectiveStatement(
-                      sg_function_decl->get_parent()) != nullptr);
-      require_exact_source_provenance(written_parameters,
-                                      "translateFunctionDeclCommon:explicit-"
-                                      "instantiation-parameter-syntax");
-    }
+    ROSE_ASSERT(!diffInProtoType && written_parameters == nullptr);
   }
-  if (current_declaration_has_source_surface && !is_explicit_instantiation) {
+  if (current_declaration_has_source_surface) {
     const auto &parameters =
         (written_parameters != nullptr ? written_parameters
                                        : sg_function_decl->get_parameterList())
@@ -72928,7 +70798,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
               !clang_param->hasUnparsedDefaultArg() &&
               !clang_param->hasUninstantiatedDefaultArg())
             default_arg = clang_param->getDefaultArg();
-        } else if (!is_explicit_instantiation) {
+        } else {
           default_arg = getParmVarDeclDefaultArgExpr(clang_param);
         }
         if (default_arg == nullptr) {
@@ -73155,7 +71025,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
       const clang::Expr *default_arg =
           getParmVarDeclDefaultArgExpr(clang_param);
-      if (is_explicit_instantiation || default_arg == nullptr) {
+      if (default_arg == nullptr) {
         if (semantic_param->get_initializer() != nullptr ||
             syntax_param->get_initializer() != nullptr) {
           fprintf(stderr,
@@ -73268,8 +71138,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
     if (current_declaration_has_source_surface) {
       if (!current_function_has_exact_source_surface_ownership(
-              sg_function_decl) &&
-          !has_exact_instantiation_directive_child_owner(sg_function_decl)) {
+              sg_function_decl)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[function-source-production]: "
                 "declaration=%p name=%s parent=%p scope=%p was not "
@@ -73358,12 +71227,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return;
     }
 
-    if (has_exact_instantiation_directive_child_owner(sg_function_decl)) {
-      require_semantic_function_identity(
-          first_nondef, "explicit-instantiation-first-nondefining");
-      return;
-    }
-
     if (friend_redeclares_semantic_function(first_nondef)) {
       require_semantic_function_identity(first_nondef,
                                          "friend-first-nondefining");
@@ -73385,17 +71248,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   require_exact_function_production();
 
   // Root-cause fix for Issue 125:
-  // A source declaration must already have one exact typed owner here.  An
-  // ordinary member is owned by its lexical class list, while a written
-  // explicit instantiation is owned by its detached directive until that
-  // directive is published below.  Semantic class scope alone does not select
-  // between those two source constructs.
+  // A source declaration must already have one exact typed owner here: an
+  // ordinary member is owned by its lexical class list.
   if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
           sg_function_decl->get_firstNondefiningDeclaration())) {
     if (isSgClassDefinition(first_nondef->get_scope()) != nullptr &&
         declaration_has_real_source(first_nondef) &&
-        !current_function_has_exact_source_surface_ownership(first_nondef) &&
-        !has_exact_instantiation_directive_child_owner(first_nondef)) {
+        !current_function_has_exact_source_surface_ownership(first_nondef)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-source-owner]: first "
               "nondefining declaration=%p name=%s lacks one exact typed "
@@ -73406,273 +71265,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  if (written_by_explicit_instantiation_directive) {
-    if (SgDeclarationStatement *inst_decl =
-            isSgDeclarationStatement(sg_function_decl)) {
-      if (!explicit_instantiation_source_surface.has_value()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-                "function=%s has no exact typed source surface during "
-                "directive publication\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-      const clang::SourceLocation point_of_instantiation =
-          explicit_instantiation_source_surface->point_of_instantiation;
-      validate_current_function_source_publication(
-          isSgFunctionDeclaration(inst_decl),
-          explicit_instantiation_source_surface->declaration_range,
-          "translateFunctionDeclCommon:explicit-instantiation-child-owner");
-      explicit_instantiation_directive =
-          isSgTemplateInstantiationDirectiveStatement(inst_decl->get_parent());
-      SgScopeStatement *directive_scope =
-          resolveExplicitInstantiationSourceScope(
-              point_of_instantiation, "function",
-              function_decl->getQualifiedNameAsString());
-      if (directive_scope == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-scope]: "
-                "function=%s has no exact source scope\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-      if (explicit_instantiation_directive != nullptr) {
-        SgNode *existing_owner = explicit_instantiation_directive->get_parent();
-        if (existing_owner != nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                  "fresh directive=%p already has owner=%p type=%s before "
-                  "lexical publication\n",
-                  static_cast<void *>(explicit_instantiation_directive),
-                  static_cast<void *>(existing_owner),
-                  existing_owner->class_name().c_str());
-          ROSE_ABORT();
-        }
-        if (explicit_instantiation_directive->get_declaration() != inst_decl ||
-            inst_decl->get_parent() != explicit_instantiation_directive) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                  "directive=%p does not exactly own its construction-time "
-                  "function=%p\n",
-                  static_cast<void *>(explicit_instantiation_directive),
-                  static_cast<void *>(inst_decl));
-          ROSE_ABORT();
-        }
-      }
-      if (explicit_instantiation_directive == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                "function=%p was not constructed under its exact source "
-                "directive\n",
-                static_cast<void *>(inst_decl));
-        ROSE_ABORT();
-      }
-      publish_instantiation_directive_source_once(
-          explicit_instantiation_directive,
-          explicit_instantiation_source_surface->directive_range,
-          "translateFunctionDeclCommon:explicit-instantiation-directive");
-
-      explicit_instantiation_directive->set_do_not_instantiate(
-          is_extern_instantiation);
-      publish_fresh_decl_in_scope_child_list(
-          p_decl_attachment_session, explicit_instantiation_directive,
-          directive_scope,
-          "translateFunctionDeclCommon:explicit-instantiation-construction");
-
-      // The instantiated declaration is a construction-time child of the
-      // directive; postprocessing only validates that immutable owner edge.
-      if (explicit_instantiation_directive->get_declaration() != inst_decl ||
-          inst_decl->get_parent() != explicit_instantiation_directive) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                "directive=%p lost its exact wrapped function=%p\n",
-                static_cast<void *>(explicit_instantiation_directive),
-                static_cast<void *>(inst_decl));
-        ROSE_ABORT();
-      }
-      if (inst_decl->get_scope() == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                "function=%s has no exact semantic scope\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-
-      // The directive is the sole source-emission owner.  Its wrapped
-      // declaration carries semantic template identity and exact declarator
-      // spelling, but it is not an independently mappable declaration
-      // statement.  Publishing that ownership now prevents token mapping from
-      // inventing a declaration sequence under the directive node.
-      if (SgFunctionDeclaration *inst_function =
-              isSgFunctionDeclaration(inst_decl)) {
-        SgScopeStatement *semantic_scope = inst_function->get_scope();
-        if (semantic_scope == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-"
-                  "qualification]: function=%s has no exact semantic scope\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
-        const bool same_logical_scope = semantic_scope == directive_scope ||
-                                        SgScopeStatement::isEquivalentScope(
-                                            semantic_scope, directive_scope);
-        const SourceQualification &source_qualification =
-            explicit_instantiation_source_surface->source_name_qualification;
-        if (!same_logical_scope && !source_qualification.global &&
-            source_qualification.tokens.empty() &&
-            !SageInterface::isInlineNamespaceOf(semantic_scope,
-                                                directive_scope)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[function-instantiation-"
-                  "qualification]: function=%s semantic-scope=%p/%s "
-                  "directive-scope=%p/%s has no exact source qualifier\n",
-                  function_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<void *>(semantic_scope),
-                  semantic_scope->class_name().c_str(),
-                  static_cast<void *>(directive_scope),
-                  directive_scope->class_name().c_str());
-          ROSE_ABORT();
-        }
-        inst_function->set_name_qualification_length(
-            source_qualification.tokens.empty() && source_qualification.global
-                ? 1
-                : static_cast<int>(source_qualification.tokens.size()));
-        inst_function->set_global_qualification_required(
-            source_qualification.global);
-        preserveSourceNameQualification(
-            inst_function, source_qualification,
-            "function-explicit-instantiation-source");
-      }
-      if (explicit_instantiation_directive->get_firstNondefiningDeclaration() ==
-          nullptr) {
-        explicit_instantiation_directive->set_firstNondefiningDeclaration(
-            explicit_instantiation_directive);
-        explicit_instantiation_directive->set_definingDeclaration(
-            explicit_instantiation_directive);
-      }
-      ensure_decl_in_scope_child_list(
-          p_decl_attachment_session, explicit_instantiation_directive,
-          directive_scope,
-          "translateFunctionDeclCommon:explicit-instantiation");
-
-      auto same_template_instantiation_function =
-          [](SgDeclarationStatement *lhs, SgDeclarationStatement *rhs) -> bool {
-        SgFunctionDeclaration *lhs_func = isSgFunctionDeclaration(lhs);
-        SgFunctionDeclaration *rhs_func = isSgFunctionDeclaration(rhs);
-        if (lhs_func == nullptr || rhs_func == nullptr) {
-          return false;
-        }
-        if (lhs_func->get_name() != rhs_func->get_name()) {
-          return false;
-        }
-
-        SgMemberFunctionDeclaration *lhs_member =
-            isSgMemberFunctionDeclaration(lhs_func);
-        SgMemberFunctionDeclaration *rhs_member =
-            isSgMemberFunctionDeclaration(rhs_func);
-        if ((lhs_member == nullptr) != (rhs_member == nullptr)) {
-          return false;
-        }
-        if (lhs_member != nullptr && rhs_member != nullptr) {
-          auto canonical_class_decl =
-              [](SgDeclarationStatement *decl) -> SgDeclarationStatement * {
-            if (decl == nullptr) {
-              return nullptr;
-            }
-            if (SgDeclarationStatement *first =
-                    decl->get_firstNondefiningDeclaration()) {
-              return first;
-            }
-            return decl;
-          };
-          if (canonical_class_decl(
-                  lhs_member->get_associatedClassDeclaration()) !=
-              canonical_class_decl(
-                  rhs_member->get_associatedClassDeclaration())) {
-            return false;
-          }
-        }
-
-        auto template_args = [](SgFunctionDeclaration *decl)
-            -> const SgTemplateArgumentPtrList * {
-          if (SgTemplateInstantiationFunctionDecl *inst_func =
-                  isSgTemplateInstantiationFunctionDecl(decl)) {
-            return &inst_func->get_templateArguments();
-          }
-          if (SgTemplateInstantiationMemberFunctionDecl *inst_member =
-                  isSgTemplateInstantiationMemberFunctionDecl(decl)) {
-            return &inst_member->get_templateArguments();
-          }
-          return nullptr;
-        };
-        const SgTemplateArgumentPtrList *lhs_args = template_args(lhs_func);
-        const SgTemplateArgumentPtrList *rhs_args = template_args(rhs_func);
-        if ((lhs_args == nullptr) != (rhs_args == nullptr)) {
-          return false;
-        }
-        if (lhs_args != nullptr && rhs_args != nullptr &&
-            !SageInterface::templateArgumentListEquivalence(*lhs_args,
-                                                            *rhs_args)) {
-          return false;
-        }
-
-        return lhs_func->get_type() != nullptr &&
-               rhs_func->get_type() != nullptr &&
-               SageInterface::isEquivalentType(lhs_func->get_type(),
-                                               rhs_func->get_type());
-      };
-
-      auto detach_stale_explicit_instantiation_directives = [&]() {
-        std::vector<SgScopeStatement *> scopes;
-        std::set<SgScopeStatement *> seen_scopes;
-        SgScopeStatement *global_scope_for_scan = getGlobalScope();
-        for (SgScopeStatement *candidate_scope :
-             {scope_for_symbol_table, lexical_scope, global_scope_for_scan}) {
-          if (candidate_scope != nullptr &&
-              seen_scopes.insert(candidate_scope).second) {
-            scopes.push_back(candidate_scope);
-          }
-        }
-
-        for (SgScopeStatement *candidate_scope : scopes) {
-          SgDeclarationStatementPtrList *decls =
-              get_scope_declaration_list(candidate_scope);
-          if (decls == nullptr) {
-            continue;
-          }
-
-          std::vector<SgTemplateInstantiationDirectiveStatement *> stale;
-          for (SgDeclarationStatement *candidate : *decls) {
-            SgTemplateInstantiationDirectiveStatement *candidate_directive =
-                isSgTemplateInstantiationDirectiveStatement(candidate);
-            if (candidate_directive == nullptr ||
-                candidate_directive == explicit_instantiation_directive) {
-              continue;
-            }
-            if (same_template_instantiation_function(
-                    candidate_directive->get_declaration(), inst_decl)) {
-              stale.push_back(candidate_directive);
-            }
-          }
-
-          for (SgTemplateInstantiationDirectiveStatement *candidate_directive :
-               stale) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-                    "function=%s has duplicate directive=%p in scope=%p; "
-                    "exact directive=%p\n",
-                    function_decl->getQualifiedNameAsString().c_str(),
-                    static_cast<void *>(candidate_directive),
-                    static_cast<void *>(candidate_scope),
-                    static_cast<void *>(explicit_instantiation_directive));
-            ROSE_ABORT();
-          }
-        }
-      };
-      detach_stale_explicit_instantiation_directives();
-    }
-  }
-
   // Publish every source-backed free-function declaration into its exact
   // lexical namespace/global owner.  The defining SageBuilder establishes the
   // semantic declaration chain and symbol but deliberately does not insert the
@@ -73680,20 +71272,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // says nothing about structural publication: the common global/namespace
   // case where lexical_scope == scope_for_symbol_table must be inserted here
   // just like a declaration in a reopened namespace fragment.
-  if (explicit_instantiation_directive == nullptr && lexical_scope != nullptr &&
+  if (lexical_scope != nullptr &&
       (isSgNamespaceDefinitionStatement(lexical_scope) != nullptr ||
        isSgGlobal(lexical_scope) != nullptr)) {
     SgDeclarationStatement *lexical_decl =
-        explicit_instantiation_directive != nullptr
-            ? static_cast<SgDeclarationStatement *>(
-                  explicit_instantiation_directive)
-            : isSgDeclarationStatement(sg_function_decl);
+        isSgDeclarationStatement(sg_function_decl);
     SgFunctionDeclaration *lexical_function_decl =
         isSgFunctionDeclaration(lexical_decl);
     if (lexical_decl != nullptr &&
         !function_declaration_is_semantic_only(lexical_function_decl) &&
-        !(on_demand_translation &&
-          explicit_instantiation_directive == nullptr)) {
+        !on_demand_translation) {
       SgScopeStatement *lexical_attach_scope = lexical_scope;
       if (SgNamespaceDefinitionStatement *lexical_ns =
               isSgNamespaceDefinitionStatement(lexical_attach_scope)) {
@@ -73718,8 +71306,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           ROSE_ABORT();
         }
       } else {
-        if (written_in_other_namespace &&
-            explicit_instantiation_directive == nullptr) {
+        if (written_in_other_namespace) {
           SgNamespaceDefinitionStatement *semantic_namespace =
               lexical_function_decl != nullptr
                   ? isSgNamespaceDefinitionStatement(
@@ -73757,8 +71344,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  if (explicit_instantiation_directive == nullptr &&
-      !semantic_only_on_demand_translation && !isFriendFreeFunction &&
+  if (!semantic_only_on_demand_translation && !isFriendFreeFunction &&
       isSgNamespaceDefinitionStatement(lexical_scope) != nullptr) {
     auto require_namespace_function_owners = [&](SgFunctionDeclaration *decl) {
       if (decl == nullptr) {
@@ -73869,9 +71455,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // reached on demand or synthesized for an instantiated class have no such
   // source surface and must remain in the namespace/global auxiliary owner.
   // A declaration group owns the friends that the source declares together.
-  if (isFriendFreeFunction && explicit_instantiation_directive == nullptr &&
-      source_group_owner == nullptr && lexical_scope != nullptr &&
-      lexical_scope != scope_for_symbol_table &&
+  if (isFriendFreeFunction && source_group_owner == nullptr &&
+      lexical_scope != nullptr && lexical_scope != scope_for_symbol_table &&
       isSgClassDefinition(lexical_scope) != nullptr) {
     auto reattach_to_lexical_class = [&](SgDeclarationStatement *decl,
                                          const char *ctx) {
@@ -73913,39 +71498,34 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     };
 
     SgDeclarationStatement *lexical_decl =
-        explicit_instantiation_directive != nullptr
-            ? static_cast<SgDeclarationStatement *>(
-                  explicit_instantiation_directive)
-            : isSgDeclarationStatement(sg_function_decl);
+        isSgDeclarationStatement(sg_function_decl);
     reattach_to_lexical_class(lexical_decl,
                               "translateFunctionDeclCommon:friend:decl");
-    if (explicit_instantiation_directive == nullptr) {
-      if (isDefinition && current_matches_first_source_decl &&
-          current_decl_has_real_source_location) {
-        if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
-                sg_function_decl->get_firstNondefiningDeclaration())) {
-          if (first_nondef != sg_function_decl &&
-              is_hidden_frontend_placeholder(first_nondef)) {
-            reattach_to_lexical_class(
-                first_nondef, "translateFunctionDeclCommon:friend:first");
-          }
+    if (isDefinition && current_matches_first_source_decl &&
+        current_decl_has_real_source_location) {
+      if (SgFunctionDeclaration *first_nondef = isSgFunctionDeclaration(
+              sg_function_decl->get_firstNondefiningDeclaration())) {
+        if (first_nondef != sg_function_decl &&
+            is_hidden_frontend_placeholder(first_nondef)) {
+          reattach_to_lexical_class(first_nondef,
+                                    "translateFunctionDeclCommon:friend:first");
         }
       }
-      // The definition belongs to this class only when the class writes it,
-      // as `friend int f(int) { ... }` before `friend int f(int);`.  One
-      // written elsewhere, as `int f(int x) { ... }` before the class, keeps
-      // its own lexical owner.
-      SgDeclarationStatement *def_decl =
-          isSgDeclarationStatement(sg_function_decl->get_definingDeclaration());
-      const clang::FunctionDecl *clang_definition =
-          function_decl->getDefinition();
-      if (def_decl != nullptr && def_decl != sg_function_decl &&
-          clang_definition != nullptr &&
-          clang_definition->getLexicalDeclContext() ==
-              function_decl->getLexicalDeclContext()) {
-        reattach_to_lexical_class(def_decl,
-                                  "translateFunctionDeclCommon:friend:def");
-      }
+    }
+    // The definition belongs to this class only when the class writes it,
+    // as `friend int f(int) { ... }` before `friend int f(int);`.  One
+    // written elsewhere, as `int f(int x) { ... }` before the class, keeps
+    // its own lexical owner.
+    SgDeclarationStatement *def_decl =
+        isSgDeclarationStatement(sg_function_decl->get_definingDeclaration());
+    const clang::FunctionDecl *clang_definition =
+        function_decl->getDefinition();
+    if (def_decl != nullptr && def_decl != sg_function_decl &&
+        clang_definition != nullptr &&
+        clang_definition->getLexicalDeclContext() ==
+            function_decl->getLexicalDeclContext()) {
+      reattach_to_lexical_class(def_decl,
+                                "translateFunctionDeclCommon:friend:def");
     }
   }
 
@@ -74066,10 +71646,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   if (current_declaration_has_source_surface) {
     validate_current_function_source_publication(
-        sg_function_decl,
-        explicit_instantiation_source_surface.has_value()
-            ? explicit_instantiation_source_surface->declaration_range
-            : declaration_source_range,
+        sg_function_decl, declaration_source_range,
         "translateFunctionDeclCommon:final-source-validation");
   }
   auto validate_published_function_owner = [&](SgFunctionDeclaration *decl) {
@@ -74230,36 +71807,29 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       sg_function_decl->get_firstNondefiningDeclaration()));
   validate_published_function_owner(
       isSgFunctionDeclaration(sg_function_decl->get_definingDeclaration()));
-  if (explicit_instantiation_source_surface.has_value()) {
-    validate_instantiation_directive_source(
-        explicit_instantiation_directive,
-        explicit_instantiation_source_surface->directive_range,
-        "translateFunctionDeclCommon:final-directive-source-validation");
-  }
   if (isSgMemberFunctionDeclaration(sg_function_decl) != nullptr &&
       function_method_decl != nullptr) {
     if (method_is_out_of_line && current_declaration_has_source_surface &&
         (!sg_function_decl->get_source_name_qualification_present() ||
          (sg_function_decl->get_source_name_qualification_tokens().empty() &&
           !sg_function_decl->get_source_name_global_qualification()))) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[member-function-source-owner]: "
-              "out-of-line member=%p name=%s has no exact written "
-              "qualifier payload (Clang=%p qualifier-loc=%d "
-              "qualifier-semantic=%d explicit-instantiation-surface=%d "
-              "current-source-surface=%d semantic-only=%d "
-              "payload-present=%d token-count=%zu global=%d)\n",
-              static_cast<void *>(sg_function_decl),
-              sg_function_decl->get_name().getString().c_str(),
-              static_cast<void *>(function_decl),
-              explicit_source_qualifier_loc ? 1 : 0,
-              explicit_source_qualifier ? 1 : 0,
-              explicit_instantiation_source_surface.has_value() ? 1 : 0,
-              current_declaration_has_source_surface ? 1 : 0,
-              function_declaration_is_semantic_only(sg_function_decl) ? 1 : 0,
-              sg_function_decl->get_source_name_qualification_present() ? 1 : 0,
-              sg_function_decl->get_source_name_qualification_tokens().size(),
-              sg_function_decl->get_source_name_global_qualification() ? 1 : 0);
+      fprintf(
+          stderr,
+          "REX_FRONTEND_INVARIANT[member-function-source-owner]: "
+          "out-of-line member=%p name=%s has no exact written "
+          "qualifier payload (Clang=%p qualifier-loc=%d "
+          "qualifier-semantic=%d current-source-surface=%d semantic-only=%d "
+          "payload-present=%d token-count=%zu global=%d)\n",
+          static_cast<void *>(sg_function_decl),
+          sg_function_decl->get_name().getString().c_str(),
+          static_cast<void *>(function_decl),
+          explicit_source_qualifier_loc ? 1 : 0,
+          explicit_source_qualifier ? 1 : 0,
+          current_declaration_has_source_surface ? 1 : 0,
+          function_declaration_is_semantic_only(sg_function_decl) ? 1 : 0,
+          sg_function_decl->get_source_name_qualification_present() ? 1 : 0,
+          sg_function_decl->get_source_name_qualification_tokens().size(),
+          sg_function_decl->get_source_name_global_qualification() ? 1 : 0);
       ROSE_ABORT();
     }
   }
@@ -74678,10 +72248,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   if (visit_res && current_declaration_has_source_surface) {
     validate_current_function_source_publication(
-        sg_function_decl,
-        explicit_instantiation_source_surface.has_value()
-            ? explicit_instantiation_source_surface->declaration_range
-            : declaration_source_range,
+        sg_function_decl, declaration_source_range,
         "translateFunctionDeclCommon:post-declarator-source-validation");
     validate_function_decl_chain_source_provenance(sg_function_decl);
   } else if (visit_res && current_decl_has_real_source_location &&
@@ -74695,76 +72262,21 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     // header/definition chains such as SgNode::get_freepointer.
     validate_function_decl_chain_source_provenance(sg_function_decl);
   }
-  if (visit_res && explicit_instantiation_directive != nullptr) {
-    if (!explicit_instantiation_source_surface.has_value()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-source]: "
-              "directive=%p function=%s has no exact typed source surface\n",
-              static_cast<void *>(explicit_instantiation_directive),
-              function_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    validate_instantiation_directive_source(
-        explicit_instantiation_directive,
-        explicit_instantiation_source_surface->directive_range,
-        "translateFunctionDeclCommon:explicit-instantiation-directive");
-    if (explicit_instantiation_directive->get_declaration() !=
-            sg_function_decl ||
-        sg_function_decl->get_parent() != explicit_instantiation_directive) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-              "directive=%p does not exactly own wrapped function=%p\n",
-              static_cast<void *>(explicit_instantiation_directive),
-              static_cast<void *>(sg_function_decl));
-      ROSE_ABORT();
-    }
-    if (!declaration_has_exact_lexical_source_ownership(
-            explicit_instantiation_directive)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-              "source directive=%p lacks one exact lexical owner\n",
-              static_cast<void *>(explicit_instantiation_directive));
-      ROSE_ABORT();
-    }
-  }
 
   if (suppress_hidden_parent_member) {
     require_semantic_function_decl_chain(
         sg_function_decl, false, semantic_source_function_owns_analysis_body);
-    if (explicit_instantiation_directive != nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-owner]: hidden "
-              "parent member unexpectedly constructed source directive=%p\n",
-              static_cast<void *>(explicit_instantiation_directive));
-      ROSE_ABORT();
-    }
   }
 
   if (suppress_instantiated_member) {
     require_semantic_function_decl_chain(
         sg_function_decl, false, semantic_source_function_owns_analysis_body);
-    if (explicit_instantiation_directive != nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-owner]: "
-              "semantic instantiated member unexpectedly constructed source "
-              "directive=%p\n",
-              static_cast<void *>(explicit_instantiation_directive));
-      ROSE_ABORT();
-    }
   }
 
   if (suppress_instantiated_hidden_friend) {
     require_semantic_function_decl_chain(
         sg_function_decl, /*source_can_declare_the_function=*/true,
         semantic_source_function_owns_analysis_body);
-    if (explicit_instantiation_directive != nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-instantiation-owner]: hidden "
-              "instantiated friend unexpectedly constructed source "
-              "directive=%p\n",
-              static_cast<void *>(explicit_instantiation_directive));
-      ROSE_ABORT();
-    }
   }
 
   auto validate_template_member_class_scope_chain =
@@ -74851,10 +72363,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       const bool exact_source_specialization =
           specialization_kind_early == clang::TSK_ExplicitSpecialization &&
           declaration_has_exact_source_surface_ownership(decl);
-      const bool exact_source_instantiation =
-          has_exact_instantiation_directive_child_owner(decl);
       if (decl == active_source_declaration || exact_source_specialization ||
-          exact_source_instantiation || structural_scope == nullptr ||
+          structural_scope == nullptr ||
           class_like_scope_is_visible_for_unparse(structural_scope)) {
         continue;
       }
@@ -75498,6 +73008,18 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   };
   finalize_published_ordinary_function_redeclarations();
   finalize_defining_function_chain(sg_function_decl);
+  for (clang::ExplicitInstantiationDecl *record :
+       function_decl->getASTContext().getExplicitInstantiationDecls(
+           function_decl)) {
+    auto translated = p_decl_translation_map.find(record);
+    if (translated == p_decl_translation_map.end())
+      continue;
+    auto *directive =
+        isSgTemplateInstantiationDirectiveStatement(translated->second);
+    ROSE_ASSERT(directive != nullptr);
+    directive->get_declaration()->set_definingDeclaration(
+        sg_function_decl->get_definingDeclaration());
+  }
 
   {
     std::unordered_set<SgFunctionDeclaration *> family;
@@ -75536,8 +73058,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
 
   if (visit_res && current_declaration_has_source_surface &&
-      !current_function_has_exact_source_surface_ownership(sg_function_decl) &&
-      !has_exact_instantiation_directive_child_owner(sg_function_decl)) {
+      !current_function_has_exact_source_surface_ownership(sg_function_decl)) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[function-source-owner]: "
             "function=%s has no exact typed source declaration owner\n",
@@ -75555,21 +73076,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  if (explicit_instantiation_directive != nullptr) {
-    p_decl_translation_map[function_decl] = explicit_instantiation_directive;
-    *node = explicit_instantiation_directive;
-  }
-
-  // An explicit instantiation in a header that isn't written has no visit in
-  // source order.
+  // An instantiation has no visit in source order, also if the source has an
+  // explicit one: that has its own declaration.
   const bool is_visited_in_source_order =
-      specialization_kind_early != clang::TSK_ImplicitInstantiation &&
-      (!is_explicit_instantiation ||
-       explicit_instantiation_has_independent_source_surface);
+      !is_template_instantiation_kind(specialization_kind_early);
   if (on_demand_translation && !current_declaration_has_source_surface &&
       current_decl_has_real_source_location && is_visited_in_source_order &&
-      !semantic_only_on_demand_translation && !is_lambda_call_operator &&
-      explicit_instantiation_directive == nullptr) {
+      !semantic_only_on_demand_translation && !is_lambda_call_operator) {
     SgFunctionDeclaration *semantic_identity = isSgFunctionDeclaration(*node);
     SgScopeStatement *semantic_owner =
         semantic_identity != nullptr
@@ -75660,8 +73173,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   }
 
   if (!current_declaration_has_source_surface &&
-      current_decl_has_real_source_location &&
-      explicit_instantiation_directive == nullptr) {
+      current_decl_has_real_source_location) {
     SgFunctionDeclaration *semantic_identity = isSgFunctionDeclaration(*node);
     if (semantic_identity == nullptr ||
         declaration_has_exact_source_surface_ownership(semantic_identity)) {
@@ -81450,9 +78962,6 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
                                     : nullptr;
   const bool active_signature_is_semantic =
       construction_frame != nullptr && construction_frame->semantic;
-  const bool active_signature_is_explicit_template_id_type_use =
-      construction_frame != nullptr &&
-      construction_frame->explicit_template_id_type_use;
   SgDeclarationScope *active_signature_scope =
       construction_frame != nullptr ? construction_frame->declaration_scope
                                     : nullptr;
@@ -81512,9 +79021,6 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
       (exact_active_requires_parameter &&
        hasExactSemanticExpressionConstructionRole(
            "VisitParmVarDecl:requires-parameter"));
-  const bool build_explicit_template_id_type_use =
-      exact_active_function_parameter &&
-      active_signature_is_explicit_template_id_type_use;
   SgType *type = nullptr;
   clang::TagDecl *written_parameter_tag_decl = nullptr;
   SgDeclarationStatement *pretranslated_written_parameter_tag = nullptr;
@@ -81529,8 +79035,8 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
       param_var_decl->getTypeSourceInfo();
   const bool semantic_parameter_has_exact_source_spelling =
       exact_active_function_parameter && build_semantic_parameter &&
-      !build_explicit_template_id_type_use && parameter_type_info != nullptr &&
-      !param_var_decl->isImplicit() && !param_var_decl->isFromASTFile() &&
+      parameter_type_info != nullptr && !param_var_decl->isImplicit() &&
+      !param_var_decl->isFromASTFile() &&
       sourceRangeOwnsPhysicalSource(clangVarDeclSourceRange(param_var_decl));
   const bool has_written_lambda_parameter =
       semantic_parameter_has_exact_source_spelling &&
@@ -82009,8 +79515,6 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
     if (completed_frame.declaration != active_signature_declaration ||
         completed_frame.parameter_owner != active_parameter_owner ||
         completed_frame.semantic != active_signature_is_semantic ||
-        completed_frame.explicit_template_id_type_use !=
-            active_signature_is_explicit_template_id_type_use ||
         completed_frame.declaration_scope != active_signature_scope ||
         SageBuilder::topScopeStack() != active_signature_scope) {
       fprintf(stderr,
@@ -82130,24 +79634,10 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
 
   const clang::TemplateSpecializationKind specialization_kind =
       var_template_specialization_decl->getTemplateSpecializationKind();
-  const bool explicit_instantiation_kind =
-      specialization_kind == clang::TSK_ExplicitInstantiationDeclaration ||
-      specialization_kind == clang::TSK_ExplicitInstantiationDefinition;
-  const bool source_written_specialization =
-      variableTemplateSpecializationHasSourceWrittenShell(
-          var_template_specialization_decl);
-  const bool explicit_instantiation =
-      explicit_instantiation_kind && source_written_specialization;
+  const bool explicit_specialization =
+      isExplicitSpecialization(*var_template_specialization_decl);
   WrittenSpecializationType written_type;
-  if (explicit_instantiation) {
-    // The specialization has the type of its pattern.  Clang keeps the written
-    // type in the record of the directive.
-    written_type = buildWrittenSpecializationType(
-        var_template_specialization_decl,
-        requireExplicitInstantiationTypeAsWritten(
-            var_template_specialization_decl),
-        nullptr, "VisitVarTemplateSpecializationDecl:instantiation-type");
-  } else if (specialization_kind == clang::TSK_ExplicitSpecialization) {
+  if (explicit_specialization) {
     written_type = buildWrittenSpecializationType(
         var_template_specialization_decl,
         var_template_specialization_decl->getTypeSourceInfo(), nullptr,
@@ -82158,9 +79648,6 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     }
   }
   SgType *type = buildTypeFromQualifiedType(qual_type);
-  const bool source_written_initializer =
-      variableTemplateSpecializationHasSourceWrittenInitializer(
-          var_template_specialization_decl);
 
   clang::Decl *specialized_key = nullptr;
   auto specialized =
@@ -82216,7 +79703,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         "VisitVarTemplateSpecializationDecl:written-type");
   }
   var_decl->set_inline_kind(variableInlineKind(
-      *var_template_specialization_decl, source_written_specialization));
+      *var_template_specialization_decl, explicit_specialization));
   initializeVariableThreadStorage(*var_template_specialization_decl, *var_decl);
   SgInitializedName *specialization_name = var_decl->get_variables().front();
   SgVariableDefinition *specialization_definition =
@@ -82239,8 +79726,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       p_sage_preprocessor_recorder,
       /*on_demand_translation=*/false,
       var_template_specialization_decl->getTemplateSpecializationKind()));
-  if (var_template_specialization_decl->isConstexpr() &&
-      !explicit_instantiation) {
+  if (var_template_specialization_decl->isConstexpr()) {
     var_decl->set_is_constexpr(true);
   }
 
@@ -82249,7 +79735,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   const clang::TemplateArgumentList &instantiation_args =
       var_template_specialization_decl->getTemplateInstantiationArgs();
 
-  if (source_written_specialization && args_as_written == nullptr) {
+  if (explicit_specialization && args_as_written == nullptr) {
     std::cerr
         << "REX_FRONTEND_INVARIANT[variable-template-specialization-args]: "
            "source-written specialization '"
@@ -82258,162 +79744,8 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     ROSE_ABORT();
   }
 
-  clang::SourceRange var_template_specialization_range;
-  clang::SourceRange explicit_instantiation_directive_range;
-  clang::SourceLocation explicit_instantiation_point;
-  size_t explicit_instantiation_declaration_begin_index =
-      p_expanded_tokens.size();
-  size_t explicit_instantiation_name_index = p_expanded_tokens.size();
-  if (explicit_instantiation) {
-    const clang::SourceLocation point_of_instantiation =
-        var_template_specialization_decl->getPointOfInstantiation();
-    explicit_instantiation_point = point_of_instantiation;
-    const clang::SourceLocation left_angle = args_as_written->getLAngleLoc();
-    const clang::SourceLocation right_angle = args_as_written->getRAngleLoc();
-    if (!point_of_instantiation.isValid() || !left_angle.isValid() ||
-        !right_angle.isValid()) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                   "instantiation-source]: explicit instantiation '"
-                << var_template_specialization_decl->getQualifiedNameAsString()
-                << "' has no exact point and written template-id source "
-                   "anchors"
-                << std::endl;
-      ROSE_ABORT();
-    }
-
-    const unsigned int point_order = requireExpandedTokenSourceOrder(
-        point_of_instantiation,
-        "VisitVarTemplateSpecializationDecl:explicit-instantiation-point");
-    const unsigned int left_order = requireExpandedTokenSourceOrder(
-        left_angle,
-        "VisitVarTemplateSpecializationDecl:explicit-instantiation-left-"
-        "angle");
-    const unsigned int right_order = requireExpandedTokenSourceOrder(
-        right_angle,
-        "VisitVarTemplateSpecializationDecl:explicit-instantiation-right-"
-        "angle");
-    if (point_order == 0 || point_order >= left_order ||
-        left_order >= right_order || right_order > p_expanded_tokens.size() ||
-        p_expanded_tokens[left_order - 1].kind != clang::tok::less ||
-        (p_expanded_tokens[right_order - 1].kind != clang::tok::greater &&
-         p_expanded_tokens[right_order - 1].kind !=
-             clang::tok::greatergreater &&
-         p_expanded_tokens[right_order - 1].kind !=
-             clang::tok::greatergreatergreater)) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                   "instantiation-source]: explicit instantiation '"
-                << var_template_specialization_decl->getQualifiedNameAsString()
-                << "' has malformed ordered expanded source anchors point="
-                << point_order << " left=" << left_order
-                << " right=" << right_order << std::endl;
-      ROSE_ABORT();
-    }
-
-    const size_t point_index = static_cast<size_t>(point_order - 1);
-    size_t introducer_index = p_expanded_tokens.size();
-    unsigned int paren_depth = 0;
-    unsigned int square_depth = 0;
-    unsigned int brace_depth = 0;
-    for (size_t index = point_index; index-- > 0;) {
-      const clang::tok::TokenKind kind = p_expanded_tokens[index].kind;
-      if (kind == clang::tok::r_paren) {
-        ++paren_depth;
-      } else if (kind == clang::tok::r_square) {
-        ++square_depth;
-      } else if (kind == clang::tok::r_brace) {
-        ++brace_depth;
-      } else if (kind == clang::tok::l_paren && paren_depth != 0) {
-        --paren_depth;
-      } else if (kind == clang::tok::l_square && square_depth != 0) {
-        --square_depth;
-      } else if (kind == clang::tok::l_brace) {
-        if (brace_depth != 0) {
-          --brace_depth;
-        } else if (paren_depth == 0 && square_depth == 0) {
-          break;
-        }
-      }
-
-      const bool at_declaration_level =
-          paren_depth == 0 && square_depth == 0 && brace_depth == 0;
-      if (at_declaration_level && kind == clang::tok::semi) {
-        break;
-      }
-      if (!at_declaration_level || kind != clang::tok::kw_template) {
-        continue;
-      }
-      const clang::tok::TokenKind predecessor =
-          index != 0 ? p_expanded_tokens[index - 1].kind : clang::tok::unknown;
-      if (predecessor == clang::tok::coloncolon ||
-          predecessor == clang::tok::period ||
-          predecessor == clang::tok::arrow) {
-        continue;
-      }
-      introducer_index = index;
-      break;
-    }
-    if (introducer_index == p_expanded_tokens.size()) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                   "instantiation-source]: explicit instantiation '"
-                << var_template_specialization_decl->getQualifiedNameAsString()
-                << "' has no exact expanded template introducer" << std::endl;
-      ROSE_ABORT();
-    }
-    const size_t directive_begin_index =
-        introducer_index != 0 && p_expanded_tokens[introducer_index - 1].kind ==
-                                     clang::tok::kw_extern
-            ? introducer_index - 1
-            : introducer_index;
-    const size_t declaration_begin_index = introducer_index + 1;
-    if (declaration_begin_index >= point_index ||
-        p_expanded_tokens[declaration_begin_index].kind == clang::tok::semi) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                   "instantiation-source]: explicit instantiation '"
-                << var_template_specialization_decl->getQualifiedNameAsString()
-                << "' has no exact nested declaration transaction" << std::endl;
-      ROSE_ABORT();
-    }
-    explicit_instantiation_declaration_begin_index = declaration_begin_index;
-    explicit_instantiation_name_index = point_index;
-    const clang::SourceLocation source_begin =
-        p_expanded_tokens[directive_begin_index].location;
-    const clang::SourceLocation declaration_begin =
-        p_expanded_tokens[declaration_begin_index].location;
-    // The declarator can go on after the template-id, as in
-    // `template int (*f<char>)(int);`.  An explicit instantiation has no
-    // initializer, so its first semicolon ends it.
-    size_t terminator_index = right_order;
-    while (terminator_index < p_expanded_tokens.size() &&
-           p_expanded_tokens[terminator_index].kind != clang::tok::semi) {
-      ++terminator_index;
-    }
-    ROSE_ASSERT(terminator_index < p_expanded_tokens.size());
-    const clang::SourceLocation declaration_end =
-        terminator_index == right_order
-            ? right_angle
-            : p_expanded_tokens[terminator_index - 1].location;
-    if (!source_begin.isValid() || !declaration_begin.isValid() ||
-        !declaration_end.isValid()) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                   "instantiation-source]: explicit instantiation '"
-                << var_template_specialization_decl->getQualifiedNameAsString()
-                << "' has an expanded source transaction without exact "
-                   "locations"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    var_template_specialization_range =
-        clang::SourceRange(declaration_begin, declaration_end);
-    explicit_instantiation_directive_range =
-        extendDeclSourceRangeWithTrailingSemicolon(
-            clang::SourceRange(source_begin, declaration_end),
-            p_compiler_instance->getSourceManager(),
-            p_compiler_instance->getLangOpts(), *p_sage_preprocessor_recorder,
-            var_template_specialization_decl);
-  } else {
-    var_template_specialization_range =
-        var_template_specialization_decl->getSourceRange();
-  }
+  const clang::SourceRange var_template_specialization_range =
+      var_template_specialization_decl->getSourceRange();
 
   ConstraintSatisfactionResult constraint_result;
   if (specialization_kind == clang::TSK_ImplicitInstantiation ||
@@ -82460,7 +79792,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   var_decl->get_deducedTemplateArguments() = deduced_args;
   SageBuilder::setTemplateArgumentParents(var_decl);
 
-  if (source_written_specialization) {
+  if (explicit_specialization) {
     applySourceRange(var_decl, var_template_specialization_range);
     applySourceRange(specialization_name, var_template_specialization_range);
     applySourceRange(specialization_definition,
@@ -82511,52 +79843,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     }
     var_decl->set_explicitTemplateSpecializationHeaderCount(header_count);
   }
-  SgTemplateInstantiationDirectiveStatement *explicit_instantiation_directive =
-      nullptr;
-  if (source_written_specialization && explicit_instantiation) {
-    SgScopeStatement *directive_scope = resolveExplicitInstantiationSourceScope(
-        explicit_instantiation_point, "variable",
-        var_template_specialization_decl->getQualifiedNameAsString());
-    explicit_instantiation_directive =
-        build_and_publish_explicit_instantiation_directive(
-            p_decl_attachment_session, var_decl, directive_scope,
-            specialization_kind == clang::TSK_ExplicitInstantiationDeclaration,
-            "VisitVarTemplateSpecializationDecl:explicit-instantiation");
-    applySourceRange(explicit_instantiation_directive,
-                     explicit_instantiation_directive_range);
-    explicit_instantiation_directive->set_firstNondefiningDeclaration(
-        explicit_instantiation_directive);
-    explicit_instantiation_directive->set_definingDeclaration(
-        explicit_instantiation_directive);
-    insert_decl_in_scope_child_list_by_source_position(
-        p_decl_attachment_session, explicit_instantiation_directive,
-        directive_scope,
-        "VisitVarTemplateSpecializationDecl:explicit-instantiation-order");
-    if (var_decl->get_scope() != directive_scope ||
-        specialization_name->get_scope() != scope ||
-        explicit_instantiation_directive->get_scope() != directive_scope ||
-        explicit_instantiation_directive->get_parent() != directive_scope ||
-        var_decl->get_parent() != explicit_instantiation_directive) {
-      fprintf(
-          stderr,
-          "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-          "instantiation-owner]: variable=%s lost its distinct initialized-"
-          "name semantic scope or exact lexical directive owner "
-          "variable-scope=%p name-semantic=%p expected-semantic=%p directive-"
-          "scope=%p expected-lexical=%p directive-parent=%p variable-parent=%p "
-          "expected-directive=%p\n",
-          var_template_specialization_decl->getQualifiedNameAsString().c_str(),
-          static_cast<void *>(var_decl->get_scope()),
-          static_cast<void *>(specialization_name->get_scope()),
-          static_cast<void *>(scope),
-          static_cast<void *>(explicit_instantiation_directive->get_scope()),
-          static_cast<void *>(directive_scope),
-          static_cast<void *>(explicit_instantiation_directive->get_parent()),
-          static_cast<void *>(var_decl->get_parent()),
-          static_cast<void *>(explicit_instantiation_directive));
-      ROSE_ABORT();
-    }
-  } else if (source_written_specialization) {
+  if (explicit_specialization) {
     // `template <> int N::v<int> = 4;` written outside N belongs to N, but its
     // declaration stays where the source writes it, as for a partial
     // specialization or an out-of-line variable definition.
@@ -82603,12 +79890,12 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       source_init_expr = init_expr;
       // A use can request this declaration from any other scope.
       SageBuilder::pushScopeStack(
-          source_written_initializer
+          explicit_specialization
               ? resolveScopeFromDeclContext(
                     var_template_specialization_decl->getLexicalDeclContext())
               : scope);
       SgNode *tmp_node =
-          source_written_initializer
+          explicit_specialization
               ? Traverse(init_expr)
               : translateSemanticExpressionSubtree(
                     init_expr, "VisitVarTemplateSpecializationDecl:semantic-"
@@ -82622,7 +79909,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
           init = translated_init;
         } else {
           init = SageBuilder::buildAssignInitializer_nfi(sg_init_expr, type);
-          if (!source_written_initializer) {
+          if (!explicit_specialization) {
             setSynthesizedFileInfo(init);
             mark_compiler_generated_frontend_specific(init);
           }
@@ -82639,7 +79926,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     }
   }
   ROSE_ASSERT(init == nullptr || init->get_parent() == specialization_name);
-  if (init != nullptr && source_written_initializer) {
+  if (init != nullptr && explicit_specialization) {
     if (source_init_expr == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[variable-template-specialization-"
@@ -82659,7 +79946,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     require_complete_file_info_provenance(
         init, "VisitVarTemplateSpecializationDecl:initializer");
   }
-  if (init != nullptr && !source_written_initializer) {
+  if (init != nullptr && !explicit_specialization) {
     validate_semantic_provenance(
         init, true, "VisitVarTemplateSpecializationDecl:semantic-initializer");
   }
@@ -82679,7 +79966,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         << std::endl;
     ROSE_ABORT();
   }
-  if (source_written_specialization) {
+  if (explicit_specialization) {
     if (!specialization_name->get_source_name_qualification_present()) {
       fprintf(
           stderr,
@@ -82690,63 +79977,10 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       ROSE_ABORT();
     }
     SourceQualification source_qualification;
-    if (explicit_instantiation) {
-      source_qualification = exactExpandedDeclaratorQualifier(
-          explicit_instantiation_declaration_begin_index,
-          explicit_instantiation_name_index, "variable",
-          var_template_specialization_decl->getQualifiedNameAsString());
-      clang::NestedNameSpecifierLoc clang_qualifier =
-          var_template_specialization_decl->getQualifierLoc();
-      if (clang_qualifier) {
-        clang::NestedNameSpecifier semantic_qualifier =
-            clang_qualifier.getNestedNameSpecifier();
-        const int semantic_component_count =
-            nestedNameSpecifierComponentCount(semantic_qualifier);
-        const bool semantic_global =
-            nestedNameSpecifierHasGlobal(semantic_qualifier);
-        if (!semantic_qualifier || semantic_component_count <= 0 ||
-            source_qualification.tokens.size() !=
-                static_cast<size_t>(semantic_component_count) ||
-            source_qualification.global != semantic_global) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                  "instantiation-qualification]: specialization=%s exact "
-                  "expanded qualifier shape=%zu/global=%d disagrees with "
-                  "Clang semantic shape=%d/global=%d\n",
-                  var_template_specialization_decl->getQualifiedNameAsString()
-                      .c_str(),
-                  source_qualification.tokens.size(),
-                  source_qualification.global ? 1 : 0, semantic_component_count,
-                  semantic_global ? 1 : 0);
-          ROSE_ABORT();
-        }
-      }
-      if (!clang_qualifier &&
-          (specialization_name->get_source_name_global_qualification() ||
-           !specialization_name->get_source_name_qualification_tokens()
-                .empty())) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-explicit-"
-                "instantiation-qualification]: specialization=%s has a "
-                "qualifier payload without a Clang qualifier location\n",
-                var_template_specialization_decl->getQualifiedNameAsString()
-                    .c_str());
-        ROSE_ABORT();
-      }
-      specialization_name->set_source_name_global_qualification(
-          source_qualification.global);
-      specialization_name->get_source_name_qualification_tokens() =
-          source_qualification.tokens;
-      specialization_name->set_name_qualification_length(
-          static_cast<int>(source_qualification.tokens.size()));
-      specialization_name->set_global_qualification_required(
-          source_qualification.global);
-    } else {
-      source_qualification.global =
-          specialization_name->get_source_name_global_qualification();
-      source_qualification.tokens =
-          specialization_name->get_source_name_qualification_tokens();
-    }
+    source_qualification.global =
+        specialization_name->get_source_name_global_qualification();
+    source_qualification.tokens =
+        specialization_name->get_source_name_qualification_tokens();
     var_decl->set_name_qualification_length(
         specialization_name->get_name_qualification_length());
     var_decl->set_global_qualification_required(
@@ -82755,16 +79989,11 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         var_decl, source_qualification,
         "VisitVarTemplateSpecializationDecl:source-name-qualification");
   }
-  *node = explicit_instantiation_directive != nullptr
-              ? static_cast<SgNode *>(explicit_instantiation_directive)
-              : static_cast<SgNode *>(var_decl);
+  *node = var_decl;
   auto completed_identity =
       p_decl_translation_map.find(var_template_specialization_decl);
   ASSERT_require(completed_identity != p_decl_translation_map.end() &&
                  completed_identity->second == var_decl);
-  if (explicit_instantiation_directive != nullptr)
-    p_decl_translation_map.set(var_template_specialization_decl,
-                               explicit_instantiation_directive);
 
   return visit_res;
 }

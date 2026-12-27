@@ -88,7 +88,16 @@ int main(int argc, char **argv) {
       continue;
     }
     ROSE_ASSERT(directive->get_scope() == variable->get_scope());
-    SgInitializer *initializer = name->get_initializer();
+    // The directive declares the variable again.  The variable that it
+    // instantiates has the initializer.
+    ROSE_ASSERT(name->get_initializer() == nullptr);
+    SgInitializedName *instantiated = name->get_prev_decl_item();
+    ROSE_ASSERT(instantiated != nullptr && instantiated != name);
+    ROSE_ASSERT(instantiated->get_scope() == name->get_scope());
+    ROSE_ASSERT(isSgTemplateVariableDeclaration(instantiated->get_parent()));
+    ROSE_ASSERT(
+        isSgAuxiliaryDeclarationList(instantiated->get_parent()->get_parent()));
+    SgInitializer *initializer = instantiated->get_initializer();
     if (directive->get_do_not_instantiate()) {
       ROSE_ASSERT(initializer == nullptr);
       ++declaration_count;
@@ -96,7 +105,7 @@ int main(int argc, char **argv) {
     }
 
     ROSE_ASSERT(initializer != nullptr);
-    ROSE_ASSERT(initializer->get_parent() == name);
+    ROSE_ASSERT(initializer->get_parent() == instantiated);
     ROSE_ASSERT(initializer->get_file_info()->isCompilerGenerated());
     ROSE_ASSERT(initializer->get_file_info()->isFrontendSpecific());
     ROSE_ASSERT(
