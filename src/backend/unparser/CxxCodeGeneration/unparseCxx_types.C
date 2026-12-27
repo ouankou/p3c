@@ -2687,6 +2687,13 @@ void Unparse_Type::unparseNonrealType(SgType *type, SgUnparse_Info &info,
           typedef_declaration->get_source_base_type_qualification_present(),
           typedef_declaration->get_source_base_type_global_qualification(),
           typedef_declaration->get_source_base_type_qualification_tokens());
+    } else if (const SgFriendTypeDeclaration *friend_type =
+                   isSgFriendTypeDeclaration(
+                       info.get_reference_node_for_qualification())) {
+      select_source_qualification(
+          friend_type->get_source_name_qualification_present(),
+          friend_type->get_source_name_global_qualification(),
+          friend_type->get_source_name_qualification_tokens());
     } else if (const SgFunctionDeclaration *function_declaration =
                    isSgFunctionDeclaration(
                        info.get_reference_node_for_qualification())) {

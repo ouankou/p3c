@@ -33350,8 +33350,6 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
 
     clang::QualType friendQualType = type_info->getType();
     const clang::Type *friendType = friendQualType.getTypePtr();
-    const bool friend_type_has_elaborated_spelling =
-        typeHasElaboratedSpelling(friendType);
     auto elaborated_keyword_for_friend_type =
         [](const clang::Type *type) -> clang::ElaboratedTypeKeyword {
       if (const auto *tag = llvm::dyn_cast_or_null<clang::TagType>(type)) {
@@ -33378,6 +33376,17 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     };
     const clang::ElaboratedTypeKeyword source_friend_elaborated_keyword =
         elaborated_keyword_for_friend_type(friendType);
+    // `friend struct X;` declares a class; `friend typename X::type;`,
+    // `friend X;`, and `friend struct P<int>;` with a template template
+    // parameter P name a type
+    const auto *friend_specialization =
+        llvm::dyn_cast<clang::TemplateSpecializationType>(friendType);
+    const bool friend_type_has_elaborated_spelling =
+        clang::TypeWithKeyword::KeywordIsTagTypeKind(
+            source_friend_elaborated_keyword) &&
+        (friend_specialization == nullptr ||
+         llvm::isa_and_nonnull<clang::ClassTemplateDecl>(
+             friend_specialization->getTemplateName().getAsTemplateDecl()));
     auto class_kind_for_friend_keyword =
         [&](clang::ElaboratedTypeKeyword keyword) {
           switch (keyword) {
@@ -33681,9 +33690,9 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     }
     if (sg_decl == nullptr) {
       SgType *sg_type = nullptr;
-      if (!friend_spec_loc.isNull() && !friend_type_has_elaborated_spelling) {
-        // `friend it<!C, Q>;` names its type through the written template-id
-        // alone, so the friend type owns the written arguments.
+      if (!friend_type_has_elaborated_spelling) {
+        // The friend type owns its spelling, such as the written arguments of
+        // `friend it<!C, Q>;`.
         sg_type = buildTypeFromTypeLoc(type_info->getTypeLoc());
       } else if (!friend_spec_loc.isNull()) {
         sg_type = build_written_template_specialization_type(friend_spec_loc);
@@ -33998,13 +34007,16 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
                 inst_decl->get_firstNondefiningDeclaration() !=
                     semantic_friend_instantiation ||
                 semantic_friend_instantiation == inst_decl ||
-                !declaration_has_exact_auxiliary_ownership(
-                    semantic_friend_instantiation)) {
+                // The source can declare an explicit specialization first.
+                (!declaration_has_exact_auxiliary_ownership(
+                     semantic_friend_instantiation) &&
+                 !declaration_has_exact_lexical_source_ownership(
+                     semantic_friend_instantiation))) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[friend-template-identity]: "
                       "friend=%p name=%s builder did not preserve one exact "
-                      "semantic canonical specialization and one distinct "
-                      "lexical source peer\n",
+                      "canonical specialization and one distinct lexical "
+                      "source peer\n",
                       static_cast<void *>(friend_decl),
                       nrdecl->get_name().getString().c_str());
               ROSE_ABORT();
