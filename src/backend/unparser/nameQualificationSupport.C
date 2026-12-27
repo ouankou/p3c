@@ -2318,6 +2318,16 @@ require_explicit_member_class_specialization_pattern_identity(
   return canonicalPattern;
 }
 
+// A declaration names a member of another namespace with a qualifier.  None is
+// needed for the members of an inline namespace.
+bool names_member_of_other_namespace(SgDeclarationStatement *declaration,
+                                     SgScopeStatement *structuralScope) {
+  return !declaration->get_source_name_qualification_tokens().empty() ||
+         declaration->get_source_name_global_qualification() ||
+         SageInterface::isInlineNamespaceOf(declaration->get_scope(),
+                                            structuralScope);
+}
+
 bool is_exact_out_of_line_namespace_tag_source_surface(
     SgDeclarationStatement *declaration, SgScopeStatement *structuralScope) {
   ASSERT_not_null(declaration);
@@ -2351,8 +2361,7 @@ bool is_exact_out_of_line_namespace_tag_source_surface(
       !namespaceLexicalOwner || declaration->get_parent() != structuralScope ||
       scopes_are_equivalent_for_name_qualification(semanticScope,
                                                    structuralScope) ||
-      !declaration->get_source_name_qualification_present() ||
-      (sourceTokens.empty() && !sourceGlobal) ||
+      !names_member_of_other_namespace(declaration, structuralScope) ||
       qualificationLength != static_cast<int>(sourceTokens.size()) ||
       globalQualificationRequired != sourceGlobal) {
     return false;
@@ -2360,32 +2369,41 @@ bool is_exact_out_of_line_namespace_tag_source_surface(
 
   SgDeclarationStatement *canonical =
       declaration->get_firstNondefiningDeclaration();
-  // A semantic first declaration is in the auxiliary list of its scope.
+  // A semantic first declaration is in the auxiliary list of its scope.  A
+  // written one can be in another namespace, like this declaration.
   SgNode *canonicalOwner =
       canonical != nullptr ? canonical->get_parent() : nullptr;
   if (isSgAuxiliaryDeclarationList(canonicalOwner) != nullptr)
     canonicalOwner = canonicalOwner->get_parent();
+  SgScopeStatement *canonicalScope = isSgScopeStatement(canonicalOwner);
   Sg_File_Info *source = declaration->get_file_info();
   const bool exactDefinition =
       declaration->get_definingDeclaration() == declaration &&
       ((classDeclaration != nullptr &&
         classDeclaration->get_definition() != nullptr) ||
        (enumDeclaration != nullptr && !enumDeclaration->isForward()));
+  // A specialization or an enum can also be declared first.
+  const bool exactForwardDeclaration =
+      canonical == declaration &&
+      declaration->get_definingDeclaration() != declaration &&
+      semanticScope->find_symbol_from_declaration(canonical) != nullptr;
   const bool exactCanonicalOwner =
       canonical != nullptr && canonical != declaration &&
       canonical->variantT() == declaration->variantT() &&
       canonical->get_firstNondefiningDeclaration() == canonical &&
       canonical->get_definingDeclaration() == declaration &&
-      canonical->get_scope() == semanticScope &&
-      scopes_are_equivalent_for_name_qualification(
-          isSgScopeStatement(canonicalOwner), semanticScope) &&
+      canonical->get_scope() == semanticScope && canonicalScope != nullptr &&
+      (scopes_are_equivalent_for_name_qualification(canonicalScope,
+                                                    semanticScope) ||
+       names_member_of_other_namespace(canonical, canonicalScope)) &&
       semanticScope->find_symbol_from_declaration(canonical) != nullptr;
   const bool exactLexicalOwner =
       std::count(structuralScope->getDeclarationList().begin(),
                  structuralScope->getDeclarationList().end(), declaration) == 1;
-  return exactDefinition && exactCanonicalOwner && exactLexicalOwner &&
-         source != nullptr && source->get_line() > 0 && source->get_col() > 0 &&
-         source->get_physical_file_id() >= 0 &&
+  return ((exactDefinition && exactCanonicalOwner) ||
+          exactForwardDeclaration) &&
+         exactLexicalOwner && source != nullptr && source->get_line() > 0 &&
+         source->get_col() > 0 && source->get_physical_file_id() >= 0 &&
          !source->isCompilerGenerated() && !source->isFrontendSpecific() &&
          source->isOutputInCodeGeneration();
 }
@@ -2406,8 +2424,7 @@ bool is_exact_out_of_line_qualified_function_source_surface(
       !lexicalNamespaceOwner || declaration->get_parent() != structuralScope ||
       scopes_are_equivalent_for_name_qualification(semanticScope,
                                                    structuralScope) ||
-      !declaration->get_source_name_qualification_present() ||
-      (sourceTokens.empty() && !sourceGlobal) ||
+      !names_member_of_other_namespace(declaration, structuralScope) ||
       function->get_name_qualification_length() !=
           static_cast<int>(sourceTokens.size()) ||
       function->get_global_qualification_required() != sourceGlobal) {
@@ -13024,6 +13041,12 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         ROSE_ABORT();
       }
 
+      const bool introducesPartialSpecialization =
+          isSgTemplateClassDeclaration(classDeclaration) != nullptr &&
+          classDeclaration->get_specialization() ==
+              SgDeclarationStatement::e_partial_specialization &&
+          classDeclaration->get_firstNondefiningDeclaration() ==
+              classDeclaration;
       if (!scopes_are_equivalent_for_name_qualification(useSite.scope,
                                                         declarationScope) &&
           !is_exact_lexical_friend_class_source_surface(classDeclaration,
@@ -13033,6 +13056,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           !isExactCLexicalRecordTagSourceSurface(classDeclaration,
                                                  useSite.scope) &&
           !exactVariableDeclaratorIntroduction &&
+          !introducesPartialSpecialization &&
           publishedSpecializationPattern == nullptr) {
         validateDeclarationPublishedBeforeQualification(classDeclaration);
       }

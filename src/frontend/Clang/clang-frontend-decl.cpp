@@ -16586,9 +16586,19 @@ static SgDeclarationStatement *unwrap_template_instantiation_directive_decl(
 static bool sameLogicalNamespace(SgNamespaceDefinitionStatement *lhs,
                                  SgNamespaceDefinitionStatement *rhs);
 
+// Whether a declaration of a namespace is written in another namespace.
+static bool isWrittenInOtherNamespace(const clang::Decl *declaration) {
+  const clang::DeclContext *semantic =
+      declaration->getDeclContext()->getRedeclContext();
+  const clang::DeclContext *lexical =
+      declaration->getLexicalDeclContext()->getRedeclContext();
+  return semantic->isNamespace() && lexical->isFileContext() &&
+         !semantic->Equals(lexical);
+}
+
 static SgScopeStatement *scope_to_preserve_for_child_attachment(
     SgScopeStatement *original_scope, SgScopeStatement *attachment_scope,
-    bool exact_qualified_namespace_surface = false,
+    bool written_in_other_namespace = false,
     bool exact_c_language_linkage_surface = false) {
   if (original_scope == nullptr || attachment_scope == nullptr ||
       original_scope == attachment_scope) {
@@ -16617,21 +16627,19 @@ static SgScopeStatement *scope_to_preserve_for_child_attachment(
             static_cast<void *>(attachment_scope));
     ROSE_ABORT();
   }
-  if (exact_qualified_namespace_surface &&
-      (semantic_namespace == nullptr || !lexical_namespace_or_global ||
-       (lexical_namespace != nullptr &&
-        sameLogicalNamespace(semantic_namespace, lexical_namespace)))) {
+  if (written_in_other_namespace &&
+      (semantic_namespace == nullptr || !lexical_namespace_or_global)) {
     fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[qualified-namespace-attachment]: exact "
-            "qualified authorization requires distinct semantic=%p and "
-            "lexical=%p namespace/global scopes\n",
+            "REX_FRONTEND_INVARIANT[qualified-namespace-attachment]: a "
+            "declaration written in another namespace requires a semantic "
+            "namespace=%p and a lexical namespace or global scope=%p\n",
             static_cast<void *>(original_scope),
             static_cast<void *>(attachment_scope));
     ROSE_ABORT();
   }
   if (semantic_namespace != nullptr && lexical_namespace != nullptr &&
       !sameLogicalNamespace(semantic_namespace, lexical_namespace) &&
-      !exact_qualified_namespace_surface && !exact_c_language_linkage_surface) {
+      !written_in_other_namespace && !exact_c_language_linkage_surface) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[lexical-semantic-namespace-owner]: "
             "semantic namespace=%p and lexical namespace=%p are not exact "
@@ -17203,7 +17211,6 @@ void insert_decl_in_scope_child_list_by_source_position(
 void ensure_decl_in_scope_child_list_preserve_scope(
     DeclAttachmentSession &attachment_session, SgDeclarationStatement *decl,
     SgScopeStatement *scope, const char *context = "ClangToSageTranslator",
-    bool exact_qualified_namespace_surface = false,
     bool exact_c_language_linkage_surface = false) {
   if (decl == nullptr || scope == nullptr) {
     fprintf(stderr,
@@ -17225,7 +17232,9 @@ void ensure_decl_in_scope_child_list_preserve_scope(
     ROSE_ABORT();
   }
   SgScopeStatement *scope_to_preserve = scope_to_preserve_for_child_attachment(
-      original_scope, scope, exact_qualified_namespace_surface,
+      original_scope, scope,
+      attachment_session.declarations_written_in_other_namespaces.count(decl) !=
+          0,
       exact_c_language_linkage_surface);
   scope_to_preserve = representable_semantic_scope_for_child_attachment(
       decl, scope_to_preserve, scope,
@@ -17349,7 +17358,6 @@ void ensure_decl_in_class_like_parent_child_list_preserve_scope(
 static void insert_decl_in_scope_child_list_by_source_position_preserve_scope(
     DeclAttachmentSession &attachment_session, SgDeclarationStatement *decl,
     SgScopeStatement *scope, const char *context,
-    bool exact_qualified_namespace_surface = false,
     bool exact_c_language_linkage_surface = false);
 
 void insert_decl_in_parent_child_list_by_source_position_preserve_scope(
@@ -17383,7 +17391,6 @@ void insert_decl_in_parent_child_list_by_source_position_preserve_scope(
 static void insert_decl_in_scope_child_list_by_source_position_preserve_scope(
     DeclAttachmentSession &attachment_session, SgDeclarationStatement *decl,
     SgScopeStatement *scope, const char *context,
-    bool exact_qualified_namespace_surface,
     bool exact_c_language_linkage_surface) {
   if (decl == nullptr || scope == nullptr) {
     fprintf(stderr,
@@ -17404,7 +17411,9 @@ static void insert_decl_in_scope_child_list_by_source_position_preserve_scope(
     ROSE_ABORT();
   }
   SgScopeStatement *scope_to_preserve = scope_to_preserve_for_child_attachment(
-      original_scope, scope, exact_qualified_namespace_surface,
+      original_scope, scope,
+      attachment_session.declarations_written_in_other_namespaces.count(decl) !=
+          0,
       exact_c_language_linkage_surface);
   scope_to_preserve = representable_semantic_scope_for_child_attachment(
       decl, scope_to_preserve, scope,
@@ -17418,7 +17427,7 @@ static void insert_decl_in_scope_child_list_by_source_position_preserve_scope(
   if (get_scope_declaration_list(scope) == nullptr) {
     ensure_decl_in_scope_child_list_preserve_scope(
         attachment_session, decl, scope, context,
-        exact_qualified_namespace_surface, exact_c_language_linkage_surface);
+        exact_c_language_linkage_surface);
     return;
   }
 
@@ -18887,7 +18896,9 @@ static SgNamespaceDefinitionStatement *selectNamespaceFragmentBySourceOrder(
     }
     if (SgNamespaceDefinitionStatement *semantic_namespace =
             isSgNamespaceDefinitionStatement(semantic_scope)) {
-      if (!sameLogicalNamespace(semantic_namespace, namespace_scope)) {
+      if (attachment_session.declarations_written_in_other_namespaces.count(
+              declaration) == 0 &&
+          !sameLogicalNamespace(semantic_namespace, namespace_scope)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[namespace-fragment-selection]: "
                 "pending source declaration=%p semantic namespace=%p and "
@@ -27556,8 +27567,9 @@ translate_decl:
             const bool namespace_lexical_target =
                 isSgNamespaceDefinitionStatement(target_scope) != nullptr ||
                 isSgGlobal(target_scope) != nullptr;
-            const bool exact_qualified_namespace_surface =
-                p_exact_qualified_namespace_source_declarations.count(ds) == 1;
+            const bool written_in_other_namespace =
+                p_decl_attachment_session
+                    .declarations_written_in_other_namespaces.count(ds) != 0;
             bool preserve_namespace_declaration_semantic_scope = false;
             const bool namespace_function =
                 isSgFunctionDeclaration(ds) != nullptr &&
@@ -27588,8 +27600,7 @@ translate_decl:
               SgNamespaceDefinitionStatement *lexical_namespace =
                   isSgNamespaceDefinitionStatement(target_scope);
               const bool exact_qualified_scope_is_well_formed =
-                  exact_qualified_namespace_surface &&
-                  semantic_namespace != nullptr &&
+                  written_in_other_namespace && semantic_namespace != nullptr &&
                   lexical_namespace != nullptr &&
                   !sameLogicalNamespace(semantic_namespace, lexical_namespace);
               if (canonical_namespace_scope == nullptr ||
@@ -27670,7 +27681,7 @@ translate_decl:
               if (preserve_semantic_scope) {
                 insert_decl_in_scope_child_list_by_source_position_preserve_scope(
                     p_decl_attachment_session, ds, target_scope,
-                    attachment_context, exact_qualified_namespace_surface);
+                    attachment_context);
               } else {
                 insert_decl_in_scope_child_list_by_source_position(
                     p_decl_attachment_session, ds, target_scope,
@@ -29349,9 +29360,9 @@ bool ClangToSageTranslator::TraverseForDeclContext(
       }
     }
 
-    const bool exact_qualified_namespace_surface =
-        p_exact_qualified_namespace_source_declarations.count(
-            scope_attached_decl) == 1;
+    const bool written_in_other_namespace =
+        p_decl_attachment_session.declarations_written_in_other_namespaces
+            .count(scope_attached_decl) != 0;
 
     if (decl_stmt == nullptr && child != nullptr) {
       std::cerr << "REX_FRONTEND_INVARIANT[declaration-context-child]: Clang "
@@ -29687,6 +29698,8 @@ bool ClangToSageTranslator::TraverseForDeclContext(
                        llvm::dyn_cast<clang::EnumDecl>(decl)) {
           preserve_lexical_member = should_preserve_lexical_enum(enum_decl);
         }
+        if (written_in_other_namespace)
+          preserve_lexical_member = true;
       }
 
       auto validate_semantic_outer_record_scope =
@@ -29907,8 +29920,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
           ensure_decl_in_scope_child_list_preserve_scope(
               p_decl_attachment_session, scope_attached_decl,
               namespace_attach_scope,
-              "TraverseForDeclContext:namespace-source-group",
-              exact_qualified_namespace_surface);
+              "TraverseForDeclContext:namespace-source-group");
           continue;
         }
         SgScopeStatement *decl_scope = decl_stmt->get_scope();
@@ -29926,8 +29938,8 @@ bool ClangToSageTranslator::TraverseForDeclContext(
             SgNamespaceDefinitionStatement *lexical_namespace =
                 isSgNamespaceDefinitionStatement(namespace_attach_scope);
             const bool exact_qualified_scope_is_well_formed =
-                exact_qualified_namespace_surface &&
-                semantic_namespace != nullptr && lexical_namespace != nullptr &&
+                written_in_other_namespace && semantic_namespace != nullptr &&
+                lexical_namespace != nullptr &&
                 !sameLogicalNamespace(semantic_namespace, lexical_namespace);
             if (canonical_namespace_scope == nullptr ||
                 (!exact_qualified_scope_is_well_formed &&
@@ -29952,8 +29964,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
             ensure_decl_in_scope_child_list_preserve_scope(
                 p_decl_attachment_session, scope_attached_decl,
                 namespace_attach_scope,
-                "TraverseForDeclContext:namespace-function",
-                exact_qualified_namespace_surface);
+                "TraverseForDeclContext:namespace-function");
             continue;
           }
         }
@@ -29991,16 +30002,14 @@ bool ClangToSageTranslator::TraverseForDeclContext(
               ensure_decl_in_scope_child_list_preserve_scope(
                   p_decl_attachment_session, scope_attached_decl,
                   namespace_attach_scope,
-                  "TraverseForDeclContext:namespace-keep-existing",
-                  exact_qualified_namespace_surface);
+                  "TraverseForDeclContext:namespace-keep-existing");
             }
             continue;
           }
           ensure_decl_in_scope_child_list_preserve_scope(
               p_decl_attachment_session, scope_attached_decl,
               namespace_attach_scope,
-              "TraverseForDeclContext:namespace-lexical",
-              exact_qualified_namespace_surface);
+              "TraverseForDeclContext:namespace-lexical");
           validate_semantic_outer_record_scope(decl_stmt,
                                                namespace_attach_scope);
           continue;
@@ -30010,8 +30019,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
           ensure_decl_in_scope_child_list_preserve_scope(
               p_decl_attachment_session, scope_attached_decl,
               namespace_attach_scope,
-              "TraverseForDeclContext:namespace-lexical",
-              exact_qualified_namespace_surface);
+              "TraverseForDeclContext:namespace-lexical");
           validate_semantic_outer_record_scope(decl_stmt,
                                                namespace_attach_scope);
         } else {
@@ -30882,9 +30890,6 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
             p_decl_attachment_session, source_declaration, lexical_scope,
             "VisitDecl:source-order-commit");
       } else {
-        const bool exact_qualified_namespace_surface =
-            p_exact_qualified_namespace_source_declarations.count(
-                source_declaration) == 1;
         const clang::FunctionDecl *source_function =
             llvm::dyn_cast_or_null<clang::FunctionDecl>(decl);
         const bool exact_c_language_linkage_surface =
@@ -30896,8 +30901,7 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
             !scopeMatchesForDeclarationReuse(semantic_scope, lexical_scope);
         insert_decl_in_scope_child_list_by_source_position_preserve_scope(
             p_decl_attachment_session, source_declaration, lexical_scope,
-            "VisitDecl:source-order-commit", exact_qualified_namespace_surface,
-            exact_c_language_linkage_surface);
+            "VisitDecl:source-order-commit", exact_c_language_linkage_surface);
       }
     }
   }
@@ -38696,7 +38700,8 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
               class_template_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
-    p_exact_qualified_namespace_source_declarations.insert(result_decl);
+    p_decl_attachment_session.declarations_written_in_other_namespaces.insert(
+        result_decl);
   }
 
   clang::SourceRange template_source_range;
@@ -38944,8 +38949,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
     }
     ensure_decl_in_scope_child_list_preserve_scope(
         p_decl_attachment_session, result_decl, template_lexical_owner,
-        "translateClassTemplateDecl:defining-population",
-        exact_qualified_nested_namespace_surface);
+        "translateClassTemplateDecl:defining-population");
   }
 
   // Populate the class definition for definitions
@@ -39076,7 +39080,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   if (!semantic_template_decl && lexical_parent != nullptr) {
     ensure_decl_in_scope_child_list_preserve_scope(
         p_decl_attachment_session, result_decl, lexical_parent,
-        "translateClassTemplateDecl", exact_qualified_nested_namespace_surface);
+        "translateClassTemplateDecl");
   }
   if (!semantic_template_decl && first_nondefining_decl != nullptr &&
       first_nondefining_decl != result_decl &&
@@ -45528,6 +45532,8 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
   }
 
   SgScopeStatement *scope = symbol_scope;
+  const bool written_in_other_namespace =
+      isWrittenInOtherNamespace(class_tpl_spec_decl);
   // A class explicit-instantiation declaration is structurally owned by its
   // Clang lexical context, while the instantiated class keeps the primary
   // template namespace as its semantic/symbol scope.  This distinction is
@@ -46116,6 +46122,9 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
           synthetic_nondefining_peer_for_source_definition) {
         SageBuilder::attachAuxiliaryDeclaration(scope, instantiationDecl);
       } else {
+        if (written_in_other_namespace)
+          p_decl_attachment_session.declarations_written_in_other_namespaces
+              .insert(instantiationDecl);
         ensure_decl_in_scope_child_list_preserve_scope(
             p_decl_attachment_session, instantiationDecl, parent_scope,
             "VisitClassTemplateSpecializationDecl:canonical-source-owner");
@@ -46745,6 +46754,9 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
       // forward declaration's namespace fragment. The defining shell remains
       // auxiliary until the defining Clang declaration is visited.
       SgDeclarationStatement *placement_node = node_decl;
+      if (written_in_other_namespace)
+        p_decl_attachment_session.declarations_written_in_other_namespaces
+            .insert(placement_node);
       const NamespaceFragmentSelectionSourceState source_state =
           placement_node != nullptr && placement_node->get_parent() == nullptr
               ? NamespaceFragmentSelectionSourceState::
@@ -47724,14 +47736,10 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
             class_tpl_part_spec_decl->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  auto *semantic_namespace = isSgNamespaceDefinitionStatement(semantic_scope);
-  auto *lexical_namespace = isSgNamespaceDefinitionStatement(lexical_scope);
-  const bool qualified_from_other_namespace =
-      semantic_namespace != nullptr && lexical_namespace != nullptr &&
-      !sameLogicalNamespace(semantic_namespace, lexical_namespace) &&
-      writtenTagQualifierLoc(class_tpl_part_spec_decl);
+  const bool written_in_other_namespace =
+      isWrittenInOtherNamespace(class_tpl_part_spec_decl);
   SgScopeStatement *scope = scope_to_preserve_for_child_attachment(
-      semantic_scope, lexical_scope, qualified_from_other_namespace);
+      semantic_scope, lexical_scope, written_in_other_namespace);
   if (scope == nullptr || lexical_scope == nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[partial-specialization]: declaration "
                  "has no exact semantic and lexical translated scopes"
@@ -48209,11 +48217,11 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
     auto attach = [&]() {
       ensure_decl_in_scope_child_list_preserve_scope(
           p_decl_attachment_session, node_decl, lexical_scope,
-          "VisitClassTemplatePartialSpecializationDecl:exact-source-owner",
-          qualified_from_other_namespace);
+          "VisitClassTemplatePartialSpecializationDecl:exact-source-owner");
     };
-    if (qualified_from_other_namespace)
-      p_exact_qualified_namespace_source_declarations.insert(node_decl);
+    if (written_in_other_namespace)
+      p_decl_attachment_session.declarations_written_in_other_namespaces.insert(
+          node_decl);
     attach();
     if (SgNamespaceDefinitionStatement *enclosing_namespace =
             isSgNamespaceDefinitionStatement(lexical_scope)) {
@@ -48326,14 +48334,12 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
       if (current_declaration_owns_nondefining_surface) {
         insert_decl_in_scope_child_list_by_source_position_preserve_scope(
             p_decl_attachment_session, nonDefiningDecl, lexical_scope,
-            "VisitClassTemplatePartialSpecializationDecl",
-            qualified_from_other_namespace);
+            "VisitClassTemplatePartialSpecializationDecl");
       }
       if (definingDecl != nullptr && definingDecl != nonDefiningDecl) {
         insert_decl_in_scope_child_list_by_source_position_preserve_scope(
             p_decl_attachment_session, definingDecl, lexical_scope,
-            "VisitClassTemplatePartialSpecializationDecl:def",
-            qualified_from_other_namespace);
+            "VisitClassTemplatePartialSpecializationDecl:def");
       }
     } else if (anchor_decl != nullptr) {
       if (current_declaration_owns_nondefining_surface) {
@@ -48937,8 +48943,11 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
     SgNamespaceDefinitionStatement *semantic_namespace =
         isSgNamespaceDefinitionStatement(symbol_scope);
     if (!is_embedded_enum && lexical_namespace != nullptr) {
-      if (semantic_namespace == nullptr ||
-          !sameLogicalNamespace(lexical_namespace, semantic_namespace)) {
+      if (isWrittenInOtherNamespace(enum_decl)) {
+        p_decl_attachment_session.declarations_written_in_other_namespaces
+            .insert(sg_enum_decl);
+      } else if (semantic_namespace != nullptr &&
+                 !sameLogicalNamespace(lexical_namespace, semantic_namespace)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[enum-namespace-owner]: enum=%s "
                 "lexical namespace=%p and semantic namespace=%p do not name "
@@ -62173,6 +62182,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       explicit_source_qualifier_loc
           ? explicit_source_qualifier_loc.getNestedNameSpecifier()
           : std::nullopt;
+  const bool written_in_other_namespace =
+      isWrittenInOtherNamespace(function_decl);
   const bool exact_qualified_namespace_function_surface = [&]() {
     if (!explicit_source_qualifier || semantic_context == nullptr) {
       return false;
@@ -66130,6 +66141,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         isSgGlobal(scope) != nullptr ||
         isSgNamespaceDefinitionStatement(scope) != nullptr;
     const bool preserve_semantic_scope = decl->get_scope() != scope;
+    if (written_in_other_namespace &&
+        isSgNamespaceDefinitionStatement(decl->get_scope()) != nullptr)
+      p_decl_attachment_session.declarations_written_in_other_namespaces.insert(
+          decl);
     if (namespace_like_scope && get_scope_declaration_list(scope) != nullptr) {
       // Global and namespace scopes are batch-reordered after their DeclContext
       // traversal. Re-running a per-insert source-order scan here turns large
@@ -73385,7 +73400,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         const SourceQualification &source_qualification =
             explicit_instantiation_source_surface->source_name_qualification;
         if (!same_logical_scope && !source_qualification.global &&
-            source_qualification.tokens.empty()) {
+            source_qualification.tokens.empty() &&
+            !SageInterface::isInlineNamespaceOf(semantic_scope,
+                                                directive_scope)) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[function-instantiation-"
                   "qualification]: function=%s semantic-scope=%p/%s "
@@ -73582,7 +73599,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           ROSE_ABORT();
         }
       } else {
-        if (exact_qualified_namespace_function_surface) {
+        if (written_in_other_namespace &&
+            explicit_instantiation_directive == nullptr) {
           SgNamespaceDefinitionStatement *semantic_namespace =
               lexical_function_decl != nullptr
                   ? isSgNamespaceDefinitionStatement(
@@ -73594,11 +73612,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           if (lexical_function_decl != sg_function_decl ||
               semantic_namespace == nullptr ||
               (lexical_namespace == nullptr && lexical_global == nullptr) ||
-              !lexical_function_decl->get_source_name_qualification_present() ||
-              (lexical_function_decl->get_source_name_qualification_tokens()
-                   .empty() &&
-               !lexical_function_decl
-                    ->get_source_name_global_qualification())) {
+              (explicit_source_qualifier &&
+               (!lexical_function_decl
+                     ->get_source_name_qualification_present() ||
+                (lexical_function_decl->get_source_name_qualification_tokens()
+                     .empty() &&
+                 !lexical_function_decl
+                      ->get_source_name_global_qualification())))) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[qualified-namespace-function-"
                     "surface]: function=%s did not retain its exact source "
@@ -73607,13 +73627,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                     function_decl->getQualifiedNameAsString().c_str());
             ROSE_ABORT();
           }
-          p_exact_qualified_namespace_source_declarations.insert(
-              lexical_function_decl);
+          p_decl_attachment_session.declarations_written_in_other_namespaces
+              .insert(lexical_function_decl);
         }
         ensure_decl_in_scope_child_list_preserve_scope(
             p_decl_attachment_session, lexical_decl, lexical_attach_scope,
             "translateFunctionDeclCommon:lexical",
-            exact_qualified_namespace_function_surface,
             exact_cross_namespace_c_language_linkage);
       }
     }
@@ -73691,7 +73710,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         SgScopeStatement *canonical_semantic_scope =
             normalizeNamespaceScope(decl_lexical_scope);
         const bool exact_qualified_namespace_owner =
-            decl->get_source_name_qualification_present() &&
+            (decl->get_source_name_qualification_present() ||
+             p_decl_attachment_session.declarations_written_in_other_namespaces
+                     .count(decl) != 0) &&
             (isSgGlobal(decl_lexical_scope) != nullptr ||
              isSgNamespaceDefinitionStatement(decl_lexical_scope) != nullptr) &&
             isSgNamespaceDefinitionStatement(semantic_scope) != nullptr;
@@ -74030,7 +74051,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return false;
     };
     const bool qualified_namespace_definition =
-        decl->get_source_name_qualification_present() &&
+        (decl->get_source_name_qualification_present() ||
+         p_decl_attachment_session.declarations_written_in_other_namespaces
+                 .count(decl) != 0) &&
         (isSgGlobal(parent_scope) != nullptr ||
          isSgNamespaceDefinitionStatement(parent_scope) != nullptr) &&
         isSgNamespaceDefinitionStatement(semantic_scope) != nullptr;

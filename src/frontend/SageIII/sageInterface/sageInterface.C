@@ -34316,6 +34316,20 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   return new_var_list;
 }
 
+bool SageInterface::isInlineNamespaceOf(SgScopeStatement *scope,
+                                        SgScopeStatement *enclosing) {
+  while (auto *definition = isSgNamespaceDefinitionStatement(scope)) {
+    SgNamespaceDeclarationStatement *declaration =
+        definition->get_namespaceDeclaration();
+    if (!declaration->get_isInlinedNamespace())
+      return false;
+    scope = declaration->get_scope();
+    if (SgScopeStatement::isEquivalentScope(scope, enclosing))
+      return true;
+  }
+  return false;
+}
+
 bool SageInterface::isStructurallyEquivalentAST(SgNode *tree1, SgNode *tree2) {
   ROSE_ASSERT(tree1 != nullptr && tree2 != nullptr);
   RoseAst first(tree1), second(tree2);
