@@ -18,6 +18,23 @@ static int nested(int count) {
   return result * 100 + count;
 }
 
+// A clause for a variable comes before the default. Clang 23 changes no
+// variable here, but no thread can have a copy.
+static int has_copies(int count) {
+  int result = 0, own = 1;
+#pragma omp target firstprivate(count, own) map(from : result)
+#pragma omp parallel default(private) shared(count, result) num_threads(4)
+  {
+    own = 2;
+#pragma omp atomic
+    count += own;
+#pragma omp barrier
+    if (omp_get_thread_num() == 0)
+      result = count;
+  }
+  return result == 2 || own != 1;
+}
+
 static int implicit(int count, int threads) {
   int result = 0;
 #pragma omp target map(from : result) if (threads > 2)
@@ -171,7 +188,8 @@ static int copies_of_mapped(int count) {
 }
 
 int main(void) {
-  printf("%d %d %d\n", nested(0), implicit(1, 3), implicit(1, 1));
+  printf("%d %d %d %d\n", nested(0), has_copies(0), implicit(1, 3),
+         implicit(1, 1));
   printf("%d %d %d %d\n", teams(3, 6), separate(9), both(1, 5), calls);
   printf("%d %d %d\n", serial_loop(9), arrays(5), results_of_loops(8));
   printf("%d %d %d\n", results_of_simd(3), results_of_simd(0),

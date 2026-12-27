@@ -772,16 +772,18 @@ findChangedCopies(SgOmpClauseBodyStatement *target,
               isCopiedIntoTarget(type))))
           copies.push_back(variable);
       });
-  copies.erase(
-      std::remove_if(copies.begin(), copies.end(),
-                     [&](SgInitializedName *variable) {
-                       return isInClauseVariableList(variable, nested,
-                                                     own_variable_clauses) ||
-                              implicitDataSharingClause(nested, variable) !=
-                                  V_SgOmpSharedClause ||
-                              !mayChange(nested->get_body(), variable);
-                     }),
-      copies.end());
+  auto is_shared = [&](SgInitializedName *variable) {
+    if (isInClauseVariableList(variable, nested, V_SgOmpSharedClause))
+      return true;
+    return !isInClauseVariableList(variable, nested, own_variable_clauses) &&
+           implicitDataSharingClause(nested, variable) == V_SgOmpSharedClause;
+  };
+  copies.erase(std::remove_if(copies.begin(), copies.end(),
+                              [&](SgInitializedName *variable) {
+                                return !is_shared(variable) ||
+                                       !mayChange(nested->get_body(), variable);
+                              }),
+               copies.end());
   return copies;
 }
 
