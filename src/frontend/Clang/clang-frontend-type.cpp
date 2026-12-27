@@ -7344,6 +7344,215 @@ ClangToSageTranslator::buildTemplateDeclarationValue(SgExpression *expression,
   return expression;
 }
 
+// The object, function or enumerator that a constant value names
+SgExpression *
+ClangToSageTranslator::buildConstantReference(clang::ValueDecl *decl) {
+  if (decl == nullptr) {
+    return nullptr;
+  }
+
+  SgSymbol *sym = GetSymbolFromSymbolTable(decl);
+  if (sym == nullptr) {
+    Traverse(decl);
+    sym = GetSymbolFromSymbolTable(decl);
+  }
+  if (SgAliasSymbol *alias_sym = isSgAliasSymbol(sym)) {
+    if (SgSymbol *base_sym = alias_sym->get_base()) {
+      sym = base_sym;
+    }
+  }
+
+  if (SgVariableSymbol *var_sym = isSgVariableSymbol(sym)) {
+    SgExpression *expr = SageBuilder::buildVarRefExp_nfi(var_sym);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expr, "semantic-template-variable-reference");
+    return expr;
+  }
+  if (SgMemberFunctionSymbol *member_sym = isSgMemberFunctionSymbol(sym)) {
+    const auto *method = llvm::cast<clang::CXXMethodDecl>(decl);
+    SgExpression *expr =
+        method->isStatic()
+            ? static_cast<SgExpression *>(
+                  buildFunctionReference(member_sym, method->getType(), true))
+            : SageBuilder::buildSemanticMemberFunctionRefExp(member_sym, false,
+                                                             true);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expr, "semantic-template-member-function-reference");
+    return expr;
+  }
+  if (SgFunctionSymbol *func_sym = isSgFunctionSymbol(sym)) {
+    SgExpression *expr = buildFunctionReference(
+        func_sym, llvm::cast<clang::ValueDecl>(decl)->getType(), true);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expr, "semantic-template-function-reference");
+    return expr;
+  }
+  if (llvm::isa<clang::EnumConstantDecl>(decl)) {
+    auto *enum_symbol = isSgEnumFieldSymbol(sym);
+    ASSERT_not_null(enum_symbol);
+    auto *enumerator = enum_symbol->get_declaration();
+    ASSERT_not_null(enumerator);
+    auto *enum_decl = isSgEnumDeclaration(enumerator->get_declptr());
+    ASSERT_not_null(enum_decl);
+    ROSE_ASSERT(enumerator->get_enum_constant_value().has_value());
+    SgExpression *expr =
+        SageBuilder::buildEnumVal_nfi(*enumerator->get_enum_constant_value(),
+                                      enum_decl, enumerator->get_name());
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expr, "semantic-template-enum-value");
+    return expr;
+  }
+
+  return nullptr;
+}
+
+SgExpression *
+ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
+                                          SgType *value_type) {
+  if (value.isInt()) {
+    SgExpression *expression =
+        buildIntegralTemplateArgExpr(value.getInt(), value_type);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expression, "semantic-template-structural-integral");
+    return expression;
+  }
+  if (value.isFloat()) {
+    SgExpression *expression = nullptr;
+    if (isSgTypeFloat(value_type)) {
+      expression =
+          SageBuilder::buildFloatVal_nfi(value.getFloat().convertToFloat(), "");
+    } else if (isSgTypeLongDouble(value_type)) {
+      expression = SageBuilder::buildLongDoubleVal_nfi(
+          floatingValueFromClang(value.getFloat()), "");
+    } else if (isSgTypeFloat128(value_type)) {
+      expression = SageBuilder::buildFloat128Val_nfi(
+          floatingValueFromClang(value.getFloat()), "");
+    } else if (isSgTypeDouble(value_type)) {
+      expression = SageBuilder::buildDoubleVal_nfi(
+          value.getFloat().convertToDouble(), "");
+    } else {
+      failExactTypeTranslation("semantic-template-structural-floating",
+                               nullptr);
+    }
+    publishCanonicalSemanticExpressionSourceProvenance(
+        expression, "semantic-template-structural-floating");
+    return expression;
+  }
+  if (value.isLValue()) {
+    clang::APValue::LValueBase base = value.getLValueBase();
+    if (value.isNullPointer()) {
+      SgType *canonical_value_type =
+          value_type != nullptr
+              ? value_type->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                      SgType::STRIP_TYPEDEF_TYPE)
+              : nullptr;
+      if (value_type == nullptr ||
+          (isSgPointerType(canonical_value_type) == nullptr &&
+           isSgPointerMemberType(canonical_value_type) == nullptr &&
+           isSgTypeNullptr(canonical_value_type) == nullptr)) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[semantic-template-null-pointer]: "
+                "null lvalue APValue has no exact pointer or "
+                "pointer-to-member type\n");
+        ROSE_ABORT();
+      }
+      SgNullptrValExp *null_pointer = SageBuilder::buildNullptrValExp_nfi();
+      null_pointer->set_literal_type(value_type);
+      null_pointer->set_literal_spelling_form(
+          SgValueExp::e_literal_canonical_generated);
+      publishCanonicalSemanticExpressionSourceProvenance(
+          null_pointer, "semantic-template-null-lvalue");
+      if (null_pointer->get_type() != value_type) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[semantic-template-null-pointer]: "
+                "typed null lvalue expression did not retain its exact "
+                "APValue type\n");
+        ROSE_ABORT();
+      }
+      return null_pointer;
+    }
+    if (const clang::ValueDecl *decl =
+            base.dyn_cast<const clang::ValueDecl *>()) {
+      return buildConstantReference(const_cast<clang::ValueDecl *>(decl));
+    }
+    if (const clang::Expr *expr = base.dyn_cast<const clang::Expr *>()) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
+              "APValue lvalue base expression=%s has no exact declaration "
+              "identity\n",
+              expr->getStmtClassName());
+      ROSE_ABORT();
+    }
+  }
+  if (value.isMemberPointer()) {
+    const clang::ValueDecl *member = value.getMemberPointerDecl();
+    if (member == nullptr) {
+      SgType *canonical_value_type =
+          value_type != nullptr
+              ? value_type->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                      SgType::STRIP_TYPEDEF_TYPE)
+              : nullptr;
+      if (value_type == nullptr ||
+          isSgPointerMemberType(canonical_value_type) == nullptr) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
+                "null member-pointer APValue has no exact pointer-to-member "
+                "type\n");
+        ROSE_ABORT();
+      }
+      SgNullptrValExp *null_member = SageBuilder::buildNullptrValExp_nfi();
+      null_member->set_literal_type(value_type);
+      null_member->set_literal_spelling_form(
+          SgValueExp::e_literal_canonical_generated);
+      publishCanonicalSemanticExpressionSourceProvenance(
+          null_member, "semantic-template-null-member-pointer");
+      if (null_member->get_type() != value_type) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
+                "typed null member-pointer expression did not retain its "
+                "exact APValue type\n");
+        ROSE_ABORT();
+      }
+      return null_member;
+    }
+    SgExpression *member_reference =
+        buildConstantReference(const_cast<clang::ValueDecl *>(member));
+    if (member_reference == nullptr || value_type == nullptr) {
+      fprintf(stderr,
+              "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
+              "member=%s reference=%p type=%p has no exact Sage identity\n",
+              member->getQualifiedNameAsString().c_str(),
+              static_cast<void *>(member_reference),
+              static_cast<void *>(value_type));
+      ROSE_ABORT();
+    }
+    SgExpression *address = SageBuilder::buildAddressOfOp_nfi(
+        member_reference, value_type,
+        SgAddressOfOp::e_address_operand_qualified_id);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        address, "semantic-template-member-pointer");
+    return address;
+  }
+  return nullptr;
+}
+
+SgExpression *ClangToSageTranslator::buildConstantAddress(SgExpression *operand,
+                                                          SgType *result_type) {
+  ASSERT_not_null(operand);
+  ASSERT_not_null(result_type);
+  // A canonical semantic expression selects member syntax for member
+  // pointers.
+  const auto form =
+      isSgPointerMemberType(result_type->stripTypedefsAndModifiers()) != nullptr
+          ? SgAddressOfOp::e_address_operand_qualified_id
+          : SgAddressOfOp::e_address_operand_object;
+  SgExpression *address =
+      SageBuilder::buildAddressOfOp_nfi(operand, result_type, form);
+  publishCanonicalSemanticExpressionSourceProvenance(
+      address, "semantic-template-address-of");
+  return address;
+}
+
 SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     const clang::TemplateArgument &arg, bool explicitlySpecified,
     clang::NestedNameSpecifier source_qualifier) {
@@ -7360,209 +7569,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
 
   SgTemplateArgument *sg_arg = nullptr;
 
-  auto build_decl_expr = [&](clang::ValueDecl *decl) -> SgExpression * {
-    if (decl == nullptr) {
-      return nullptr;
-    }
-
-    SgSymbol *sym = GetSymbolFromSymbolTable(decl);
-    if (sym == nullptr) {
-      Traverse(decl);
-      sym = GetSymbolFromSymbolTable(decl);
-    }
-    if (SgAliasSymbol *alias_sym = isSgAliasSymbol(sym)) {
-      if (SgSymbol *base_sym = alias_sym->get_base()) {
-        sym = base_sym;
-      }
-    }
-
-    if (SgVariableSymbol *var_sym = isSgVariableSymbol(sym)) {
-      SgExpression *expr = SageBuilder::buildVarRefExp_nfi(var_sym);
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expr, "semantic-template-variable-reference");
-      return expr;
-    }
-    if (SgMemberFunctionSymbol *member_sym = isSgMemberFunctionSymbol(sym)) {
-      const auto *method = llvm::cast<clang::CXXMethodDecl>(decl);
-      SgExpression *expr =
-          method->isStatic()
-              ? static_cast<SgExpression *>(
-                    buildFunctionReference(member_sym, method->getType(), true))
-              : SageBuilder::buildSemanticMemberFunctionRefExp(member_sym,
-                                                               false, true);
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expr, "semantic-template-member-function-reference");
-      return expr;
-    }
-    if (SgFunctionSymbol *func_sym = isSgFunctionSymbol(sym)) {
-      SgExpression *expr = buildFunctionReference(
-          func_sym, llvm::cast<clang::ValueDecl>(decl)->getType(), true);
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expr, "semantic-template-function-reference");
-      return expr;
-    }
-    if (llvm::isa<clang::EnumConstantDecl>(decl)) {
-      auto *enum_symbol = isSgEnumFieldSymbol(sym);
-      ASSERT_not_null(enum_symbol);
-      auto *enumerator = enum_symbol->get_declaration();
-      ASSERT_not_null(enumerator);
-      auto *enum_decl = isSgEnumDeclaration(enumerator->get_declptr());
-      ASSERT_not_null(enum_decl);
-      ROSE_ASSERT(enumerator->get_enum_constant_value().has_value());
-      SgExpression *expr =
-          SageBuilder::buildEnumVal_nfi(*enumerator->get_enum_constant_value(),
-                                        enum_decl, enumerator->get_name());
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expr, "semantic-template-enum-value");
-      return expr;
-    }
-
-    return nullptr;
-  };
-  auto build_structural_expr = [&](const clang::APValue &value,
-                                   SgType *value_type) -> SgExpression * {
-    if (value.isInt()) {
-      SgExpression *expression =
-          buildIntegralTemplateArgExpr(value.getInt(), value_type);
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expression, "semantic-template-structural-integral");
-      return expression;
-    }
-    if (value.isFloat()) {
-      SgExpression *expression = nullptr;
-      if (isSgTypeFloat(value_type)) {
-        expression = SageBuilder::buildFloatVal_nfi(
-            value.getFloat().convertToFloat(), "");
-      } else if (isSgTypeLongDouble(value_type)) {
-        expression = SageBuilder::buildLongDoubleVal_nfi(
-            floatingValueFromClang(value.getFloat()), "");
-      } else if (isSgTypeFloat128(value_type)) {
-        expression = SageBuilder::buildFloat128Val_nfi(
-            floatingValueFromClang(value.getFloat()), "");
-      } else if (isSgTypeDouble(value_type)) {
-        expression = SageBuilder::buildDoubleVal_nfi(
-            value.getFloat().convertToDouble(), "");
-      } else {
-        failExactTypeTranslation("semantic-template-structural-floating",
-                                 nullptr);
-      }
-      publishCanonicalSemanticExpressionSourceProvenance(
-          expression, "semantic-template-structural-floating");
-      return expression;
-    }
-    if (value.isLValue()) {
-      clang::APValue::LValueBase base = value.getLValueBase();
-      if (value.isNullPointer()) {
-        SgType *canonical_value_type =
-            value_type != nullptr
-                ? value_type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                        SgType::STRIP_TYPEDEF_TYPE)
-                : nullptr;
-        if (value_type == nullptr ||
-            (isSgPointerType(canonical_value_type) == nullptr &&
-             isSgPointerMemberType(canonical_value_type) == nullptr &&
-             isSgTypeNullptr(canonical_value_type) == nullptr)) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[semantic-template-null-pointer]: "
-                  "null lvalue APValue has no exact pointer or "
-                  "pointer-to-member type\n");
-          ROSE_ABORT();
-        }
-        SgNullptrValExp *null_pointer = SageBuilder::buildNullptrValExp_nfi();
-        null_pointer->set_literal_type(value_type);
-        null_pointer->set_literal_spelling_form(
-            SgValueExp::e_literal_canonical_generated);
-        publishCanonicalSemanticExpressionSourceProvenance(
-            null_pointer, "semantic-template-null-lvalue");
-        if (null_pointer->get_type() != value_type) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[semantic-template-null-pointer]: "
-                  "typed null lvalue expression did not retain its exact "
-                  "APValue type\n");
-          ROSE_ABORT();
-        }
-        return null_pointer;
-      }
-      if (const clang::ValueDecl *decl =
-              base.dyn_cast<const clang::ValueDecl *>()) {
-        return build_decl_expr(const_cast<clang::ValueDecl *>(decl));
-      }
-      if (const clang::Expr *expr = base.dyn_cast<const clang::Expr *>()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
-                "APValue lvalue base expression=%s has no exact declaration "
-                "identity\n",
-                expr->getStmtClassName());
-        ROSE_ABORT();
-      }
-    }
-    if (value.isMemberPointer()) {
-      const clang::ValueDecl *member = value.getMemberPointerDecl();
-      if (member == nullptr) {
-        SgType *canonical_value_type =
-            value_type != nullptr
-                ? value_type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                        SgType::STRIP_TYPEDEF_TYPE)
-                : nullptr;
-        if (value_type == nullptr ||
-            isSgPointerMemberType(canonical_value_type) == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
-                  "null member-pointer APValue has no exact pointer-to-member "
-                  "type\n");
-          ROSE_ABORT();
-        }
-        SgNullptrValExp *null_member = SageBuilder::buildNullptrValExp_nfi();
-        null_member->set_literal_type(value_type);
-        null_member->set_literal_spelling_form(
-            SgValueExp::e_literal_canonical_generated);
-        publishCanonicalSemanticExpressionSourceProvenance(
-            null_member, "semantic-template-null-member-pointer");
-        if (null_member->get_type() != value_type) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
-                  "typed null member-pointer expression did not retain its "
-                  "exact APValue type\n");
-          ROSE_ABORT();
-        }
-        return null_member;
-      }
-      SgExpression *member_reference =
-          build_decl_expr(const_cast<clang::ValueDecl *>(member));
-      if (member_reference == nullptr || value_type == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[semantic-template-member-pointer]: "
-                "member=%s reference=%p type=%p has no exact Sage identity\n",
-                member->getQualifiedNameAsString().c_str(),
-                static_cast<void *>(member_reference),
-                static_cast<void *>(value_type));
-        ROSE_ABORT();
-      }
-      SgExpression *address = SageBuilder::buildAddressOfOp_nfi(
-          member_reference, value_type,
-          SgAddressOfOp::e_address_operand_qualified_id);
-      publishCanonicalSemanticExpressionSourceProvenance(
-          address, "semantic-template-member-pointer");
-      return address;
-    }
-    return nullptr;
-  };
-  auto build_semantic_address_of = [&](SgExpression *operand,
-                                       SgType *result_type) -> SgExpression * {
-    ASSERT_not_null(operand);
-    ASSERT_not_null(result_type);
-    // A canonical semantic expression selects member syntax for member
-    // pointers.
-    const auto form = isSgPointerMemberType(
-                          result_type->stripTypedefsAndModifiers()) != nullptr
-                          ? SgAddressOfOp::e_address_operand_qualified_id
-                          : SgAddressOfOp::e_address_operand_object;
-    SgExpression *address =
-        SageBuilder::buildAddressOfOp_nfi(operand, result_type, form);
-    publishCanonicalSemanticExpressionSourceProvenance(
-        address, "semantic-template-address-of");
-    return address;
-  };
   auto build_template_decl_argument =
       [&](clang::TemplateName template_name) -> SgDeclarationStatement * {
     clang::TemplateDecl *template_decl = template_name.getAsTemplateDecl();
@@ -7799,10 +7805,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     SgType *param_type = requireExactType(
         buildTypeFromQualifiedType(param_qual_type),
         "template-argument-declaration", param_qual_type.getTypePtrOrNull());
-    SgExpression *decl_expr = build_decl_expr(decl);
+    SgExpression *decl_expr = buildConstantReference(decl);
     ASSERT_not_null(decl_expr);
     if (templateArgumentNeedsExplicitAddressOf(param_type, decl_expr)) {
-      decl_expr = build_semantic_address_of(decl_expr, param_type);
+      decl_expr = buildConstantAddress(decl_expr, param_type);
     }
     decl_expr = buildTemplateDeclarationValue(decl_expr, param_type);
     sg_arg = new SgTemplateArgument(SgTemplateArgument::nontype_argument,
@@ -7838,10 +7844,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                          "template-argument-structural-value",
                          structural_qual_type.getTypePtrOrNull());
     const clang::APValue &value = arg.getAsStructuralValue();
-    SgExpression *value_expr = build_structural_expr(value, value_type);
+    SgExpression *value_expr = buildConstantValue(value, value_type);
     if (value_expr != nullptr &&
         templateArgumentNeedsExplicitAddressOf(value_type, value_expr)) {
-      value_expr = build_semantic_address_of(value_expr, value_type);
+      value_expr = buildConstantAddress(value_expr, value_type);
     }
     if (value_expr != nullptr) {
       sg_arg = new SgTemplateArgument(SgTemplateArgument::nontype_argument,
@@ -8079,7 +8085,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           }
         }
         if (sg_expr == nullptr) {
-          sg_expr = build_structural_expr(evaluation.Val, expression_type);
+          sg_expr = buildConstantValue(evaluation.Val, expression_type);
           if (sg_expr == nullptr) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
@@ -8113,7 +8119,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           }
         }
         if (templateArgumentNeedsExplicitAddressOf(expression_type, sg_expr)) {
-          sg_expr = build_semantic_address_of(sg_expr, expression_type);
+          sg_expr = buildConstantAddress(sg_expr, expression_type);
         }
         if (sg_expr->get_type() != expression_type &&
             !omitsImpliedConst(sg_expr, expression_type) &&

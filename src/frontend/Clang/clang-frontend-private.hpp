@@ -4703,6 +4703,11 @@ protected:
   // Helper: Translate a single template argument
   SgExpression *buildTemplateDeclarationValue(SgExpression *expression,
                                               SgType *parameter_type);
+  SgExpression *buildConstantReference(clang::ValueDecl *decl);
+  SgExpression *buildConstantValue(const clang::APValue &value,
+                                   SgType *value_type);
+  SgExpression *buildConstantAddress(SgExpression *operand,
+                                     SgType *result_type);
   SgTemplateArgument *translateTemplateArgument(
       const clang::TemplateArgument &arg, bool explicitlySpecified = false,
       clang::NestedNameSpecifier source_qualifier = std::nullopt);
