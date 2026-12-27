@@ -84468,18 +84468,24 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     const bool trace_phase_c_functions =
         getenv("ROSE_PHASE_C_FUNCTION_TRACE") != nullptr;
     std::size_t phase_c_function_ordinal = 0;
-    // The queued body of the pattern a function is instantiated from, if
-    // that body is still to be completed.
-    auto queued_pattern_body =
+    // The queued body that declares what another body uses, if it is still to
+    // be completed: the pattern that a function is instantiated from, or the
+    // function around a closure, whose variables the closure captures.
+    auto queued_prerequisite =
         [&](const clang::FunctionDecl *function) -> clang::FunctionDecl * {
-      clang::FunctionDecl *pattern =
-          exactFunctionInstantiationPattern(function);
-      if (pattern == nullptr ||
-          p_pending_function_body_completions_set.count(pattern) == 0 ||
-          p_active_function_body_completions.count(pattern) != 0) {
-        return nullptr;
-      }
-      return pattern;
+      clang::FunctionDecl *enclosing = nullptr;
+      if (auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(function);
+          method != nullptr && clang::isLambdaCallOperator(method))
+        enclosing = llvm::dyn_cast_or_null<clang::FunctionDecl>(
+            const_cast<clang::DeclContext *>(
+                method->getParent()->getParentFunctionOrMethod()));
+      for (clang::FunctionDecl *candidate :
+           {exactFunctionInstantiationPattern(function), enclosing})
+        if (candidate != nullptr &&
+            p_pending_function_body_completions_set.count(candidate) != 0 &&
+            p_active_function_body_completions.count(candidate) == 0)
+          return candidate;
+      return nullptr;
     };
     while (!p_pending_function_body_completions.empty() ||
            !p_pending_implicit_class_template_specializations.empty()) {
@@ -84497,14 +84503,14 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
       // instantiated local class name their pattern members.  Complete the
       // pattern body first, as source order completes a template before its
       // instantiations.
-      if (clang::FunctionDecl *pattern = queued_pattern_body(pending)) {
+      if (clang::FunctionDecl *prerequisite = queued_prerequisite(pending)) {
         auto queued =
             std::find(p_pending_function_body_completions.begin(),
-                      p_pending_function_body_completions.end(), pattern);
+                      p_pending_function_body_completions.end(), prerequisite);
         ROSE_ASSERT(queued != p_pending_function_body_completions.end());
         p_pending_function_body_completions.erase(queued);
         p_pending_function_body_completions.push_back(pending);
-        p_pending_function_body_completions.push_back(pattern);
+        p_pending_function_body_completions.push_back(prerequisite);
         continue;
       }
 
