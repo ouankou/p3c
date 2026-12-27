@@ -855,6 +855,7 @@ struct InitializedNameRoles {
   std::optional<long long> enum_value;
   SgInitializedName::preinitialization_enum preinitialization;
   std::optional<unsigned int> ctor_source_order;
+  bool ctor_pack_expansion;
   uint64_t ctor_field_target;
 };
 InitializedNameRoles initializedNameRolesFromJson(const JsonValue &properties);

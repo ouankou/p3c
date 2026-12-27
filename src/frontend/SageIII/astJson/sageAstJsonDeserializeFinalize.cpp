@@ -6539,6 +6539,8 @@ void buildDelayedDeclaration(
     initialized_name->set_preinitialization(roles.preinitialization);
     initialized_name->set_ctor_initializer_source_order(
         roles.ctor_source_order);
+    initialized_name->set_ctor_initializer_pack_expansion(
+        roles.ctor_pack_expansion);
     initialized_name->set_ctor_initializer_field_target(field_target);
     SgInitializedName *published = initialized_name;
     if (binding_kind == SgInitializedName::e_not_structured_binding)

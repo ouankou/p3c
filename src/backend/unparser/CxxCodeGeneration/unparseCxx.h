@@ -383,6 +383,8 @@ public:
   virtual void unparseMemberFunctionParametersAndQualifiers(
       SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info);
   void unparseDefaultedOrDeleted(SgFunctionDeclaration *function);
+  void unparseCtorInitializers(SgMemberFunctionDeclaration *constructor,
+                               SgUnparse_Info &info);
   virtual void unparseMemberFunctionPostDeclaratorModifiers(
       SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info);
 

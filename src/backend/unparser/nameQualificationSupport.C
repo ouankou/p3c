@@ -1517,6 +1517,22 @@ bool names_parameter_of_enclosing_template(const SgNonrealDecl *name,
 bool is_exact_lexical_friend_class_source_surface(
     SgDeclarationStatement *declaration, SgScopeStatement *structuralScope);
 
+// Uses of a parameter pack have a type node of their own: the ellipsis belongs
+// to the declaration of the pack
+bool names_type_parameter(const SgTemplateType *type,
+                          const SgTemplateParameter *parameter) {
+  const SgTemplateType *declared = isSgTemplateType(parameter->get_type());
+  if (declared == nullptr || type->get_template_parameter() != parameter)
+    return false;
+  return type == declared || (declared->get_packed() && !type->get_packed() &&
+                              type->get_canonical_source_identity() ==
+                                  declared->get_canonical_source_identity() &&
+                              type->get_template_parameter_depth() ==
+                                  declared->get_template_parameter_depth() &&
+                              type->get_template_parameter_position() ==
+                                  declared->get_template_parameter_position());
+}
+
 SgClassDeclaration *require_shared_class_type_identity_for_emitted_surface(
     SgDeclarationStatement *emittedDeclaration) {
   SgClassDeclaration *emittedClass = isSgClassDeclaration(emittedDeclaration);
@@ -13781,7 +13797,7 @@ NameQualificationTraversal::evaluateInheritedAttribute(
               templateParameter != nullptr &&
               templateParameter->get_parameterType() ==
                   SgTemplateParameter::type_parameter &&
-              templateParameter->get_type() == templateParameterType &&
+              names_type_parameter(templateParameterType, templateParameter) &&
               templateOwner != nullptr && ownerParameters != nullptr &&
               std::count(ownerParameters->begin(), ownerParameters->end(),
                          templateParameter) == 1 &&

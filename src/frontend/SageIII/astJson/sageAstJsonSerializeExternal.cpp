@@ -843,7 +843,8 @@ std::string rawExternalInitializedNameJson(
   if (name->get_preinitialization() !=
           SgInitializedName::e_unknown_preinitialization ||
       name->get_ctor_initializer_field_target() != nullptr ||
-      name->get_ctor_initializer_source_order().has_value()) {
+      name->get_ctor_initializer_source_order().has_value() ||
+      name->get_ctor_initializer_pack_expansion()) {
     throw std::runtime_error(
         "AST JSON external_function " + function_name +
         " has a parameter initialized name with a constructor "
@@ -891,6 +892,8 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(rawIntegerField(
       "preinitialization", static_cast<int>(name->get_preinitialization())));
   fields.push_back("\"ctor_initializer_source_order\": null");
+  fields.push_back(rawBoolField("ctor_initializer_pack_expansion",
+                                name->get_ctor_initializer_pack_expansion()));
   fields.push_back(
       name->get_cxx_field_index().has_value()
           ? rawIntegerField("cxx_field_index", *name->get_cxx_field_index())
@@ -1966,6 +1969,8 @@ rawNodeProperties(SgNode *node,
             ? rawIntegerField("ctor_initializer_source_order",
                               *name->get_ctor_initializer_source_order())
             : "\"ctor_initializer_source_order\": null");
+    fields.push_back(rawBoolField("ctor_initializer_pack_expansion",
+                                  name->get_ctor_initializer_pack_expansion()));
     fields.push_back(
         rawIntegerField("ctor_initializer_field_target",
                         idFor(ids, name->get_ctor_initializer_field_target())));

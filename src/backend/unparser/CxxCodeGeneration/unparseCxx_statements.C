@@ -5449,118 +5449,11 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
       curprint(" try");
     }
 
-    const auto ctor_inits = writtenCtorInitializers(mfuncdecl_stmt);
-    SgMemberFunctionDeclaration *defining_declaration =
-        isSgMemberFunctionDeclaration(
-            mfuncdecl_stmt->get_definingDeclaration());
-    if (!mfuncdecl_stmt->isForward() && mfuncdecl_stmt->get_ctors().empty() &&
-        defining_declaration != nullptr &&
-        defining_declaration != mfuncdecl_stmt &&
-        !defining_declaration->get_ctors().empty()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
-              "emitted declaration has no exact initializer list but its "
-              "distinct defining declaration has %zu entries\n",
-              defining_declaration->get_ctors().size());
-      ROSE_ABORT();
-    }
     if ((mfuncdecl_stmt->isForward() && !info.SkipSemiColon()) ||
         isDefaultedOrDeletedMemberFunction) {
       curprint(";");
-
-    } else if (!ctor_inits.empty()) {
-      auto it_ctor_init = ctor_inits.begin();
-      curprint(" : ");
-      bool separatorBelongsToCurrentInitializer = false;
-      while (it_ctor_init != ctor_inits.end()) {
-        SgInitializedName *ctor_init = *it_ctor_init;
-        ASSERT_not_null(ctor_init);
-        SgCtorInitializerList *ctor_initializer_list =
-            isSgCtorInitializerList(ctor_init->get_parent());
-        if (ctor_initializer_list == NULL) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
-                  "initialized-name=%p parent=%p parent-type=%s\n",
-                  static_cast<void *>(ctor_init),
-                  static_cast<void *>(ctor_init->get_parent()),
-                  ctor_init->get_parent() != NULL
-                      ? ctor_init->get_parent()->class_name().c_str()
-                      : "<null>");
-          ROSE_ABORT();
-        }
-        SgUnparse_Info initializer_info(ninfo2);
-        initializer_info.set_template_argument_qualification_context(
-            ctor_initializer_list);
-        it_ctor_init++;
-
-        unparseAttachedPreprocessingInfo(ctor_init, info,
-                                         PreprocessingInfo::before);
-        if (separatorBelongsToCurrentInitializer) {
-          curprint(", ");
-          separatorBelongsToCurrentInitializer = false;
-        }
-
-        SgName nameQualifier(
-            exactStatementNameQualification(unp, ctor_init, initializer_info)
-                .qualifier);
-        unparseCtorPreinitializerDesignator(this, unp, ctor_init,
-                                            initializer_info);
-
-        SgExpression *initializer = ctor_init->get_initializer();
-        if (initializer == NULL) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[constructor-preinitializer]: "
-                  "initialized-name=%p has no initializer expression\n",
-                  static_cast<void *>(ctor_init));
-          ROSE_ABORT();
-        }
-        SgConstructorInitializer *ctor_initializer =
-            isSgConstructorInitializer(initializer);
-        // A braced initializer list is itself the mem-initializer's
-        // delimited form (`member{...}`).
-        SgAggregateInitializer *braced_initializer =
-            isSgAggregateInitializer(initializer);
-        const bool braced_member_initializer =
-            braced_initializer != nullptr &&
-            braced_initializer->get_source_form() ==
-                SgAggregateInitializer::e_aggregate_initializer_source_braced;
-        bool output_parenthesis =
-            ctor_initializer == nullptr && !braced_member_initializer;
-
-        if (output_parenthesis)
-          curprint(string("("));
-
-        initializer_info.set_reference_node_for_qualification(initializer);
-        unparseExpression(initializer, initializer_info);
-
-        if (output_parenthesis)
-          curprint(string(")"));
-
-        if (it_ctor_init != ctor_inits.end()) {
-          SgInitializedName *next_initializer = *it_ctor_init;
-          ASSERT_not_null(next_initializer);
-          if (next_initializer->get_parent() != ctor_initializer_list) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
-                    "following initializer=%p parent=%p/%s does not belong "
-                    "to list=%p\n",
-                    static_cast<void *>(next_initializer),
-                    static_cast<void *>(next_initializer->get_parent()),
-                    next_initializer->get_parent() != nullptr
-                        ? next_initializer->get_parent()->class_name().c_str()
-                        : "<null>",
-                    static_cast<void *>(ctor_initializer_list));
-            ROSE_ABORT();
-          }
-          separatorBelongsToCurrentInitializer =
-              locatedNodeHasConditionalRegionOpening(next_initializer,
-                                                     PreprocessingInfo::before);
-          if (!separatorBelongsToCurrentInitializer) {
-            curprint(", ");
-          }
-        }
-      }
-      ROSE_ASSERT(separatorBelongsToCurrentInitializer == false);
+    } else if (!mfuncdecl_stmt->isForward()) {
+      unparseCtorInitializers(mfuncdecl_stmt, info);
     }
   }
 
@@ -5574,6 +5467,76 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
   if (mfuncdecl_stmt->get_CtorInitializerList() != NULL) {
     unparseAttachedPreprocessingInfo(mfuncdecl_stmt->get_CtorInitializerList(),
                                      info, PreprocessingInfo::after);
+  }
+}
+
+// Writes the constructor initializers of a definition: ` : base(1), member{2}`
+void Unparse_ExprStmt::unparseCtorInitializers(
+    SgMemberFunctionDeclaration *constructor, SgUnparse_Info &info) {
+  const auto initializers = writtenCtorInitializers(constructor);
+  auto *definition =
+      isSgMemberFunctionDeclaration(constructor->get_definingDeclaration());
+  if (constructor->get_ctors().empty() && definition != nullptr &&
+      definition != constructor && !definition->get_ctors().empty()) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
+            "emitted declaration has no exact initializer list but its "
+            "distinct defining declaration has %zu entries\n",
+            definition->get_ctors().size());
+    ROSE_ABORT();
+  }
+  if (initializers.empty())
+    return;
+
+  curprint(" : ");
+  bool separator_is_missing = false;
+  for (size_t i = 0; i < initializers.size(); ++i) {
+    SgInitializedName *target = initializers[i];
+    SgUnparse_Info initializer_info(info);
+    initializer_info.unset_SkipBaseType();
+    initializer_info.set_SkipClassDefinition();
+    initializer_info.set_SkipEnumDefinition();
+    initializer_info.set_inArgList();
+    initializer_info.set_declstatement_ptr(constructor);
+    initializer_info.set_template_argument_qualification_context(
+        constructor->get_CtorInitializerList());
+
+    unparseAttachedPreprocessingInfo(target, info, PreprocessingInfo::before);
+    if (separator_is_missing)
+      curprint(", ");
+    unparseCtorPreinitializerDesignator(this, unp, target, initializer_info);
+
+    SgExpression *initializer = target->get_initializer();
+    if (initializer == nullptr) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[constructor-preinitializer]: "
+              "initialized-name=%p has no initializer expression\n",
+              static_cast<void *>(target));
+      ROSE_ABORT();
+    }
+    // A constructor initializer and a braced list write their own delimiters
+    auto *list = isSgAggregateInitializer(initializer);
+    const bool needs_parentheses =
+        isSgConstructorInitializer(initializer) == nullptr &&
+        (list == nullptr ||
+         list->get_source_form() !=
+             SgAggregateInitializer::e_aggregate_initializer_source_braced);
+    if (needs_parentheses)
+      curprint("(");
+    initializer_info.set_reference_node_for_qualification(initializer);
+    unparseExpression(initializer, initializer_info);
+    if (needs_parentheses)
+      curprint(")");
+    if (target->get_ctor_initializer_pack_expansion())
+      curprint("...");
+
+    // The comma belongs to the next initializer if that is conditional
+    if (i + 1 < initializers.size()) {
+      separator_is_missing = locatedNodeHasConditionalRegionOpening(
+          initializers[i + 1], PreprocessingInfo::before);
+      if (!separator_is_missing)
+        curprint(", ");
+    }
   }
 }
 
@@ -8487,98 +8450,6 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
     }
   }
 
-  auto unparse_member_function_ctor_initializers =
-      [&](SgMemberFunctionDeclaration *member_function,
-          SgUnparse_Info &decl_info) {
-        if (member_function == NULL) {
-          return;
-        }
-        if (member_function->isForward()) {
-          return;
-        }
-
-        const auto ctor_inits = writtenCtorInitializers(member_function);
-        if (member_function->get_ctors().empty()) {
-          if (SgMemberFunctionDeclaration *def_decl =
-                  isSgMemberFunctionDeclaration(
-                      member_function->get_definingDeclaration())) {
-            if (def_decl != member_function && !def_decl->get_ctors().empty()) {
-              fprintf(stderr,
-                      "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
-                      "emitted member function=%p has no initializers but "
-                      "defining declaration=%p owns %zu\n",
-                      static_cast<void *>(member_function),
-                      static_cast<void *>(def_decl),
-                      def_decl->get_ctors().size());
-              ROSE_ABORT();
-            }
-          }
-          return;
-        }
-        if (ctor_inits.empty())
-          return;
-
-        SgUnparse_Info init_info(decl_info);
-        init_info.set_SkipClassDefinition();
-        init_info.set_SkipEnumDefinition();
-        init_info.set_inArgList();
-        init_info.set_declstatement_ptr(member_function);
-        SgCtorInitializerList *ctor_initializer_list =
-            member_function->get_CtorInitializerList();
-        if (ctor_initializer_list == NULL) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[constructor-initializer-owner]: "
-                  "member function=%p has initializers but no initializer "
-                  "list\n",
-                  static_cast<void *>(member_function));
-          ROSE_ABORT();
-        }
-        init_info.set_template_argument_qualification_context(
-            ctor_initializer_list);
-
-        auto it_ctor_init = ctor_inits.begin();
-        auto const first = it_ctor_init;
-
-        curprint(" : ");
-        while (it_ctor_init != ctor_inits.end()) {
-          SgInitializedName *ctor_init = *it_ctor_init;
-          ASSERT_not_null(ctor_init);
-          if (it_ctor_init != first) {
-            curprint(", ");
-          }
-          ++it_ctor_init;
-
-          unparseAttachedPreprocessingInfo(ctor_init, decl_info,
-                                           PreprocessingInfo::before);
-
-          unparseCtorPreinitializerDesignator(this, unp, ctor_init, init_info);
-
-          SgExpression *initializer = ctor_init->get_initializer();
-          if (initializer == NULL) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[constructor-preinitializer]: "
-                    "initialized-name=%p has no initializer expression\n",
-                    static_cast<void *>(ctor_init));
-            ROSE_ABORT();
-          }
-
-          SgConstructorInitializer *ctor_initializer =
-              isSgConstructorInitializer(initializer);
-          bool output_parenthesis = ctor_initializer == nullptr;
-          if (output_parenthesis) {
-            curprint(string("("));
-          }
-
-          init_info.set_reference_node_for_qualification(initializer);
-          unparseExpression(initializer, init_info);
-          init_info.set_reference_node_for_qualification(NULL);
-
-          if (output_parenthesis) {
-            curprint(string(")"));
-          }
-        }
-      };
-
   auto template_parameter_lists_match =
       [](const SgTemplateParameterPtrList &lhs,
          const SgTemplateParameterPtrList &rhs) -> bool {
@@ -8824,8 +8695,9 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
       if (templateMemberFunctionDeclaration != NULL) {
         unparseMemberFunctionPostDeclaratorModifiers(
             templateMemberFunctionDeclaration, ninfo);
-        unparse_member_function_ctor_initializers(
-            templateMemberFunctionDeclaration, ninfo);
+        if (!templateMemberFunctionDeclaration->isForward()) {
+          unparseCtorInitializers(templateMemberFunctionDeclaration, ninfo);
+        }
       } else {
         if (functionDeclaration->get_asm_name().empty() == false) {
           curprint(" __asm__ (\"");
