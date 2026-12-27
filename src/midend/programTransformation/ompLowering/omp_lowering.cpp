@@ -2590,17 +2590,6 @@ void prependGlobalDeclPreservingLeadingPreproc(SgStatement *decl,
   }
 }
 
-// Whether a file has directives of these kinds. Those in context selectors do
-// not count.
-bool hasDirective(SgSourceFile *file, std::initializer_list<VariantT> kinds) {
-  ROSE_ASSERT(file != nullptr);
-  for (VariantT kind : kinds)
-    for (SgNode *node : NodeQuery::querySubTree(file, kind))
-      if (!isOmpContextSelectorMetadataDirective(node))
-        return true;
-  return false;
-}
-
 // The directives that call the offloading runtime
 const std::initializer_list<VariantT> kOffloadDirectives = {
     V_SgOmpTargetStatement,
@@ -2614,13 +2603,29 @@ const std::initializer_list<VariantT> kOffloadDirectives = {
     V_SgOmpTargetParallelForStatement,
     V_SgOmpTargetTeamsDistributeParallelForStatement};
 
-bool hasTargetOffloadConstructs(SgSourceFile *file) {
-  return hasDirective(file, kOffloadDirectives);
-}
+// The OpenMP statements of a file, without those in context selectors, and all
+// clauses of the file
+struct OpenMPNodes {
+  std::vector<SgNode *> directives;
+  std::vector<SgOmpClause *> clauses;
+};
 
-bool hasOpenMPRuntimeConstructs(SgSourceFile *file) {
-  return hasDirective(file,
-                      {V_SgOmpExecStatement, V_SgOmpThreadprivateStatement});
+OpenMPNodes collectOpenMPNodes(SgSourceFile *file) {
+  ROSE_ASSERT(file != nullptr);
+  OpenMPNodes result;
+  // An operand of + stands for its derived kinds only as a VariantVector.
+  const VariantVector kinds =
+      VariantVector(V_SgOmpExecStatement) + VariantVector(V_SgOmpClause) +
+      V_SgOmpThreadprivateStatement + V_SgOmpAllocateStatement +
+      V_SgOmpRequiresStatement + V_SgOmpTaskwaitStatement +
+      V_SgOmpDeclareSimdStatement + V_SgOmpDeclareVariantStatement;
+  for (SgNode *node : NodeQuery::querySubTree(file, kinds)) {
+    if (SgOmpClause *clause = isSgOmpClause(node))
+      result.clauses.push_back(clause);
+    else if (!isOmpContextSelectorMetadataDirective(node))
+      result.directives.push_back(node);
+  }
+  return result;
 }
 } // namespace
 
@@ -3669,9 +3674,9 @@ bool isThreadprivate(SgSymbol *sym) {
   return rt_val;
 }
 
-void insertRTLHeaders(SgSourceFile *file) {
+static void insertRTLHeaders(SgSourceFile *file, bool uses_runtime) {
   ROSE_ASSERT(file != NULL);
-  if (hasOpenMPRuntimeConstructs(file) || hasTargetOffloadConstructs(file)) {
+  if (uses_runtime) {
     SageInterface::insertHeader(file, "rex_kmp.h",
                                 /*isSystemHeader=*/false,
                                 /*asLastHeader=*/true);
@@ -3740,36 +3745,6 @@ int replaceVariableReferences(SgNode *root, SgVariableSymbol *oldVar,
 static bool shouldSkipOpenMPClauseVarRefRewrite(const SgVarRefExp *ref_orig) {
   return ref_orig != NULL && getEnclosingNode<SgOmpClause>(
                                  const_cast<SgVarRefExp *>(ref_orig)) != NULL;
-}
-
-static void clearOpenMPClauseOriginalExpressionTrees(SgNode *root) {
-  if (root == NULL) {
-    return;
-  }
-
-  Rose_STL_Container<SgNode *> expr_nodes =
-      NodeQuery::querySubTree(root, V_SgExpression);
-  for (Rose_STL_Container<SgNode *>::const_iterator it = expr_nodes.begin();
-       it != expr_nodes.end(); ++it) {
-    SgExpression *expr = isSgExpression(*it);
-    if (expr == NULL) {
-      continue;
-    }
-    if (getEnclosingNode<SgOmpClause>(expr) == NULL) {
-      continue;
-    }
-    if (SgExpression *source = expr->get_originalExpressionTree()) {
-      if (source->get_parent() != expr) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[original-expression-provenance]: OpenMP "
-                "lowering found a source expression without its exact owner\n");
-        ROSE_ABORT();
-      }
-      expr->set_originalExpressionTree(NULL);
-      source->set_parent(nullptr);
-      SageInterface::discardAST(source);
-    }
-  }
 }
 
 //! Replace variable references within root based on a map from old symbols to
@@ -10113,71 +10088,51 @@ static SgFunctionDeclaration *findProgramFunction(SgNode *expression) {
 // Refuse the code in target regions that the device file cannot have. It has
 // the definitions of kernels, but not of other functions. The libraries of the
 // device have the functions of system headers.
-static void requireDeviceCode(SgSourceFile *file) {
+static void requireDeviceCode(SgStatement *target) {
   auto refuse = [](SgNode *node, const std::string &code) {
     if (SgStatement *directive = findTargetRegion(node))
       failUnsupportedClause(directive, (code + " in a target region").c_str());
   };
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgExpression)) {
+  for (SgNode *node : NodeQuery::querySubTree(target, V_SgExpression)) {
     if (SgFunctionDeclaration *function = findProgramFunction(node))
       refuse(node,
              "a call of the function " + function->get_name().getString());
     else if (isSgThisExp(node) != nullptr)
       refuse(node, "a use of the object of a member function");
   }
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgInitializedName)) {
+  for (SgNode *node : NodeQuery::querySubTree(target, V_SgInitializedName)) {
     if (hasVariableBounds(isSgInitializedName(node)))
       refuse(node, "an array with variable bounds that is declared");
   }
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
-    SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(node);
-    if ((leafConstructs(node) & kTarget) != 0 &&
-        isSgStatement(node)->isOutputInCodeGeneration() &&
-        (isSgTemplateFunctionDeclaration(function) != nullptr ||
-         isSgTemplateMemberFunctionDeclaration(function) != nullptr))
-      failUnsupportedClause(isSgStatement(node),
-                            "a target region in a template");
-  }
+  SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(target);
+  if (isSgTemplateFunctionDeclaration(function) != nullptr ||
+      isSgTemplateMemberFunctionDeclaration(function) != nullptr)
+    failUnsupportedClause(target, "a target region in a template");
 }
 
 // Checked before anything is lowered, while the directives still have their
 // source positions.
-static void requireLowerableClauses(SgSourceFile *file) {
-  requireDeviceCode(file);
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
-    SgStatement *directive = getEnclosingStatement(node);
-    const char *unsupported = unsupportedClause(isSgOmpClause(node));
+static void requireLowerableClauses(const OpenMPNodes &openmp) {
+  for (SgNode *node : openmp.directives)
+    if ((leafConstructs(node) & kTarget) != 0 &&
+        isSgStatement(node)->isOutputInCodeGeneration())
+      requireDeviceCode(isSgStatement(node));
+  for (SgOmpClause *clause : openmp.clauses) {
+    SgStatement *directive = getEnclosingStatement(clause);
+    const char *unsupported = unsupportedClause(clause);
     if (unsupported == nullptr && ((leafConstructs(directive) & kTarget) != 0 ||
                                    findTargetRegion(directive) != nullptr))
-      unsupported = unsupportedKernelClause(isSgOmpClause(node));
+      unsupported = unsupportedKernelClause(clause);
     if (unsupported != nullptr && directive->isOutputInCodeGeneration())
       failUnsupportedClause(directive, unsupported);
   }
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
+  for (SgNode *node : openmp.directives) {
     SgOmpExecStatement *directive = isSgOmpExecStatement(node);
-    if (isOmpContextSelectorMetadataDirective(directive) ||
-        !directive->isOutputInCodeGeneration())
+    if (directive == nullptr || !directive->isOutputInCodeGeneration())
       continue;
     if (const char *unsupported = unsupportedInKernel(directive))
       failUnsupportedClause(directive, unsupported);
   }
-}
-
-// All OpenMP statements of the files that the output contains
-static std::vector<SgNode *>
-collectVisibleDirectives(const std::vector<SgSourceFile *> &files) {
-  std::vector<SgNode *> directives;
-  std::unordered_set<SgNode *> seen;
-  for (SgSourceFile *file : files)
-    for (VariantT kind : {V_SgOmpExecStatement, V_SgOmpThreadprivateStatement,
-                          V_SgOmpAllocateStatement, V_SgOmpRequiresStatement,
-                          V_SgOmpTaskwaitStatement})
-      for (SgNode *node : NodeQuery::querySubTree(file, kind))
-        if (!isOmpContextSelectorMetadataDirective(node) &&
-            isSgLocatedNode(node)->isOutputInCodeGeneration() &&
-            !hasAuxiliaryOwner(node) && seen.insert(node).second)
-          directives.push_back(node);
-  return directives;
 }
 
 // The directives that are in no other directive. The recorded OpenMP parent of
@@ -10371,26 +10326,35 @@ static void lowerDirective(SgStatement *node) {
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
 
-  for (VariantT unsupported_declarative :
-       {V_SgOmpDeclareSimdStatement, V_SgOmpDeclareVariantStatement}) {
-    const auto unsupported =
-        NodeQuery::querySubTree(file, unsupported_declarative);
-    if (!unsupported.empty()) {
-      SgNode *first = unsupported.front();
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[unsupported-declarative]: "
-              "source contains %zu visible %s directives whose compile-time "
-              "semantics cannot be represented by runtime lowering\n",
-              unsupported.size(), first->sage_class_name());
-      ROSE_ABORT();
-    }
+  const OpenMPNodes openmp = collectOpenMPNodes(file);
+  auto count = [&](const std::set<VariantT> &kinds) {
+    return std::count_if(
+        openmp.directives.begin(), openmp.directives.end(),
+        [&](SgNode *node) { return kinds.count(node->variantT()) != 0; });
+  };
+  for (SgNode *node : openmp.directives) {
+    if (isSgOmpDeclareSimdStatement(node) == nullptr &&
+        isSgOmpDeclareVariantStatement(node) == nullptr)
+      continue;
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[unsupported-declarative]: "
+            "source contains %zu visible %s directives whose compile-time "
+            "semantics cannot be represented by runtime lowering\n",
+            static_cast<size_t>(count({node->variantT()})),
+            node->sage_class_name());
+    ROSE_ABORT();
   }
-  requireLowerableClauses(file);
+  requireLowerableClauses(openmp);
 
-  const bool has_target_offload = hasTargetOffloadConstructs(file);
+  const bool has_target_offload = count(kOffloadDirectives) != 0;
+  const bool uses_runtime = std::any_of(
+      openmp.directives.begin(), openmp.directives.end(), [](SgNode *node) {
+        return isSgOmpExecStatement(node) != nullptr ||
+               isSgOmpThreadprivateStatement(node) != nullptr;
+      });
 
   hoistLocalDeclarations(file);
-  insertRTLHeaders(file);
+  insertRTLHeaders(file, uses_runtime);
   if (!enable_accelerator && has_target_offload)
     insertAcceleratorInit(file);
 
@@ -10414,11 +10378,18 @@ void lower_omp(SgSourceFile *file) {
     std::vector<SgSourceFile *> files = {file};
     if (cpu_outlined_file != nullptr)
       files.push_back(cpu_outlined_file);
+    // The directives that the output contains
+    std::vector<SgNode *> directives;
     for (SgSourceFile *current : files) {
-      OmpSupport::createOmpStatementTree(current);
-      clearOpenMPClauseOriginalExpressionTrees(current);
+      const OpenMPNodes openmp = collectOpenMPNodes(current);
+      createOmpStatementTree(openmp.directives);
+      for (SgOmpClause *clause : openmp.clauses)
+        SageInterface::removeAllOriginalExpressionTrees(clause);
+      for (SgNode *node : openmp.directives)
+        if (isSgLocatedNode(node)->isOutputInCodeGeneration() &&
+            !hasAuxiliaryOwner(node))
+          directives.push_back(node);
     }
-    const std::vector<SgNode *> directives = collectVisibleDirectives(files);
     for (SgNode *node : directives)
       if (SgOmpExecStatement *directive = isSgOmpExecStatement(node))
         preserveSourceContext(directive);
@@ -11685,7 +11656,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
       ROSE_ABORT();
     }
   }
-  SageInterface::rebindVariableReferencesAfterMove(new_file);
+  SageInterface::rebindVariableReferencesAfterMove(new_outlined_function);
 
   // Preserve one real lexical extern prototype in the source translation
   // unit. Generated functions can already have a source-owned canonical
