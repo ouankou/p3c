@@ -59,11 +59,28 @@ bool isCapturePointer(const SgInitializedName *variable);
 //! Note the variable that replaces the this pointer in outlined functions.
 void addThisPointer(const SgInitializedName *variable);
 
-//! Keep the depths for the copy of an outlined function that replaces it.
-void moveCapturedValueDepths(SgFunctionDeclaration *function,
-                             const SgCopyHelp::copiedNodeMapType &copies);
+//! Note a constant variable that is a bound of variable-length arrays.  An
+//! outlined function has the value under the same name, for its own types.
+void addArrayBound(const SgInitializedName *variable);
+bool isArrayBound(const SgInitializedName *variable);
 
-void clearCapturedValueDepths();
+//! Whether a type has such a bound.  Signatures and structures can't use it.
+bool namesArrayBound(SgType *type);
+
+//! Add the bounds in the types of captured variables to these variables.
+void addArrayBounds(const SgStatement *region, ASTtools::VarSymSet_t &symbols);
+
+//! Replace the types that the nodes of a tree use according to a copy map.
+void projectTypes(SgNode *root, SgCopyHelp &bindings);
+
+//! Keep what is noted about variables for the copies of them.  The copies can
+//! also replace the variables.
+void copyCaptures(const SgCopyHelp::copiedNodeMapType &copies, bool replace);
+
+//! Another variable can get the address of one that is deleted.
+void forgetCaptures(SgNode *root);
+
+void clearCaptures();
 
 //! Whether a reference is an item of a clause that lists variables.  Such a
 //! reference names a variable and never becomes a dereference.

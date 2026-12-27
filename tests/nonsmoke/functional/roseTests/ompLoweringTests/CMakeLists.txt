@@ -262,6 +262,8 @@ set(_omp_unsupported_clause_cases
   "lambda_this_copy|line 5: a lambda that captures `*this`|cpp"
 # Lowering stops at what it does not implement if the program would compute
 # something else without it.
+  "array_type_in_loop_condition|line 4: a variable-length array type in this place|cpp"
+  "array_type_in_loop_header|line 3: a variable-length array type in this place"
   "device_call|line 7: a call of the function twice in a target region"
   "device_critical|line 5: an OpenMP construct in this place of a target region"
   "device_linear|line 4: a linear clause in a target region"

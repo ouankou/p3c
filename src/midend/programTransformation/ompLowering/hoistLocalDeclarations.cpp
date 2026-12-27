@@ -16,9 +16,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace {
-
-bool isOutlined(SgStatement *directive) {
+bool OmpSupport::isOutlinedRegion(SgStatement *directive) {
   switch (directive->variantT()) {
   case V_SgOmpParallelStatement:
   case V_SgOmpTaskStatement:
@@ -34,6 +32,8 @@ bool isOutlined(SgStatement *directive) {
     return false;
   }
 }
+
+namespace {
 
 SgDeclarationStatement *definitionOrSelf(SgDeclarationStatement *declaration) {
   SgDeclarationStatement *definition = declaration->get_definingDeclaration();
@@ -767,7 +767,7 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
   std::vector<SgFunctionDeclaration *> functions;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
     auto *directive = isSgStatement(node);
-    if (!isOutlined(directive) || !directive->isOutputInCodeGeneration())
+    if (!isOutlinedRegion(directive) || !directive->isOutputInCodeGeneration())
       continue;
     if (const char *unsupported = Outliner::unsupportedCode(directive))
       failUnsupportedClause(directive, unsupported);
