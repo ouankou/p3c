@@ -26,6 +26,8 @@ enum tgt_map_type {
   OMP_TGT_MAPTYPE_CLOSE = 0x400,
   // runtime error if not already allocated
   OMP_TGT_MAPTYPE_PRESENT = 0x1000,
+  // make a mapped pointer point to its mapped target
+  OMP_TGT_MAPTYPE_ATTACH = 0x4000,
   // descriptor for non-contiguous target-update
   OMP_TGT_MAPTYPE_NON_CONTIG = 0x100000000000,
   // member of struct, member given by [16 MSBs] - 1
