@@ -3455,6 +3455,8 @@ const std::initializer_list<VariantT> kOffloadDirectives = {
     V_SgOmpTargetTeamsStatement,
     V_SgOmpTargetParallelStatement,
     V_SgOmpTargetDataStatement,
+    V_SgOmpTargetEnterDataStatement,
+    V_SgOmpTargetExitDataStatement,
     V_SgOmpTargetUpdateStatement,
     V_SgOmpTargetTeamsDistributeStatement,
     V_SgOmpTargetParallelForStatement,
@@ -4750,6 +4752,47 @@ static SgExpression *buildKmpcLoopChunkArgument(SgExpression *chunk,
   return chunk;
 }
 
+// Combine two values of a reduction.
+static SgExpression *
+buildReductionResult(SgOmpClause::omp_reduction_identifier_enum operation,
+                     SgExpression *left, SgExpression *right) {
+  SgType *type = left->get_type();
+  ROSE_ASSERT(type != nullptr);
+  switch (operation) {
+  // The private copy for a subtraction already holds the negative sum.
+  case SgOmpClause::e_omp_reduction_plus:
+  case SgOmpClause::e_omp_reduction_minus:
+    return buildAddOp(left, right, type);
+  case SgOmpClause::e_omp_reduction_mul:
+    return buildMultiplyOp(left, right, type);
+  case SgOmpClause::e_omp_reduction_bitand:
+    return buildBitAndOp(left, right, type);
+  case SgOmpClause::e_omp_reduction_bitor:
+    return buildBitOrOp(left, right, type);
+  case SgOmpClause::e_omp_reduction_bitxor:
+    return buildBitXorOp(left, right, type);
+  case SgOmpClause::e_omp_reduction_logand:
+    return buildAndOp(left, right, exactLogicalResultType());
+  case SgOmpClause::e_omp_reduction_logor:
+    return buildOrOp(left, right, exactLogicalResultType());
+  case SgOmpClause::e_omp_reduction_max:
+  case SgOmpClause::e_omp_reduction_min: {
+    SgExpression *value = copyExpression(left);
+    SgExpression *other = copyExpression(right);
+    SgType *logical_type = exactLogicalResultType();
+    SgExpression *test = operation == SgOmpClause::e_omp_reduction_max
+                             ? static_cast<SgExpression *>(buildGreaterThanOp(
+                                   value, other, logical_type))
+                             : buildLessThanOp(value, other, logical_type);
+    return buildConditionalExp(test, left, right, type);
+  }
+  default:
+    cerr << "Illegal or unhandled reduction operator type:" << operation
+         << endl;
+    ROSE_ABORT();
+  }
+}
+
 static SgStatement *
 generateTargetReduceOnCPU(SgInitializedName *orig_var,
                           SgVariableSymbol *buffer_decl,
@@ -4770,25 +4813,16 @@ generateTargetReduceOnCPU(SgInitializedName *orig_var,
       buildVarRefExp(init_stmt), buildVarRefExp(num_blocks), comparison_type));
   SgExpression *incr_exp = buildPlusPlusOp(buildVarRefExp(init_stmt),
                                            index_type, SgUnaryOp::postfix);
-  SgStatement *loop_body = NULL;
-  switch (r_operator) {
-  case SgOmpClause::e_omp_reduction_plus:
-  case SgOmpClause::e_omp_reduction_minus: {
-    SgPointerType *buffer_type =
-        isSgPointerType(stripTypeAliases(buffer_decl->get_type()));
-    ROSE_ASSERT(buffer_type != nullptr);
-    SgExpression *buffer_element = buildPntrArrRefExp(
-        buildVarRefExp(buffer_decl), buildVarRefExp(init_stmt),
-        buffer_type->get_base_type());
-    SgExpression *reduction_target = buildVarRefExp(orig_var);
-    loop_body = buildExprStatement(buildPlusAssignOp(
-        reduction_target, buffer_element, reduction_target->get_type()));
-    break;
-  }
-  default:
-    ROSE_ASSERT(0 && "Unsupported reduction operator is met.");
-  }
-  ROSE_ASSERT(loop_body != NULL);
+  SgPointerType *buffer_type =
+      isSgPointerType(stripTypeAliases(buffer_decl->get_type()));
+  ROSE_ASSERT(buffer_type != nullptr);
+  SgExpression *buffer_element =
+      buildPntrArrRefExp(buildVarRefExp(buffer_decl), buildVarRefExp(init_stmt),
+                         buffer_type->get_base_type());
+  SgStatement *loop_body = buildAssignStatement(
+      buildVarRefExp(orig_var),
+      buildReductionResult(r_operator, buildVarRefExp(orig_var),
+                           buffer_element));
   SgForInitStatement *initialization = for_scope->get_for_init_stmt();
   ROSE_ASSERT(initialization != nullptr &&
               initialization->get_init_stmt().empty());
@@ -5317,9 +5351,7 @@ bool hasClause(SgStatement *clause_stmt, const VariantT &vt) {
   return !getClause(clause_stmt, vt).empty();
 }
 
-// Put a block in the place of a directive.  The directive stays in the block
-// while the caller fills it, since clauses look up names from there.
-static SgBasicBlock *replaceByBlock(SgStatement *directive) {
+SgBasicBlock *replaceByBlock(SgStatement *directive) {
   SgBasicBlock *block = buildBasicBlock();
   replaceStatement(directive, block, true);
   appendStatement(directive, block);
@@ -6477,7 +6509,8 @@ static SgExpression *buildKernelLaunchDimInitializer(SgExpression *x_dim_expr) {
 static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
     SgGlobal *global_scope, SgScopeStatement *scope,
     const MapArgumentArrays &arrays, SgVariableDeclaration *num_blocks_decl,
-    SgVariableDeclaration *threads_per_block_decl, SgExpression *tripcount) {
+    SgVariableDeclaration *threads_per_block_decl, SgExpression *tripcount,
+    SgExpression *shared_memory_size) {
   ROSE_ASSERT(global_scope != NULL);
   ROSE_ASSERT(scope != NULL);
   ROSE_ASSERT(num_blocks_decl != NULL);
@@ -6507,7 +6540,7 @@ static SgVariableDeclaration *buildTargetKernelArgsDeclaration(
       buildKernelLaunchDimInitializer(buildVarRefExp(num_blocks_decl)));
   kernel_args_exprs.push_back(
       buildKernelLaunchDimInitializer(buildVarRefExp(threads_per_block_decl)));
-  kernel_args_exprs.push_back(buildIntVal(0));
+  kernel_args_exprs.push_back(shared_memory_size);
 
   SgType *kernel_args_type = kernel_args_decl->get_type();
   SgBracedInitializer *kernel_args_init = buildBracedInitializer(
@@ -7168,6 +7201,38 @@ static SgExpression *buildKernelTripCount(SgForStatement *loop,
                                                     buildLongLongType());
 }
 
+// Declare a variable of a kernel that tells whether the thread runs the last
+// iteration of a loop. The threads of all blocks take turns.
+static SgVariableDeclaration *declareLastIterationTest(SgForStatement *loop,
+                                                       SgBasicBlock *body) {
+  ROSE_ASSERT(loop != nullptr);
+  SgExpression *count = buildKernelTripCount(loop, body);
+  ROSE_ASSERT(count != nullptr);
+  SgType *count_type = buildLongLongType();
+  SgVariableDeclaration *last = buildVariableDeclaration(
+      "_dev_last_iteration", count_type,
+      buildAssignInitializer(buildSubtractOp(count, buildIntVal(1), count_type),
+                             count_type),
+      body);
+  SgType *logical_type = exactLogicalResultType();
+  SgVariableDeclaration *test = buildVariableDeclaration(
+      "_dev_is_last", buildIntType(),
+      buildAssignInitializer(
+          buildAndOp(
+              buildGreaterOrEqualOp(buildVarRefExp(last), buildIntVal(0),
+                                    logical_type),
+              buildEqualityOp(buildModOp(buildVarRefExp(last),
+                                         buildCudaGlobalThreadCountXExpr(body),
+                                         count_type),
+                              buildCudaGlobalThreadIdXExpr(body), logical_type),
+              logical_type),
+          buildIntType()),
+      body);
+  prependStatement(test, body);
+  prependStatement(last, body);
+  return test;
+}
+
 // Start no more threads per block than the loop of a kernel can use.
 static void limitThreadsPerBlock(SgVariableDeclaration *threads_per_block,
                                  SgVariableDeclaration *tripcount,
@@ -7300,7 +7365,11 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
 
   // The combined directive only has one code block and should only process omp
   // variables once
-  transOmpVariablesWithContext(target, body_block, NULL, true, &offload_ctx);
+  transOmpVariablesWithContext(target, body_block,
+                               hasClause(target, V_SgOmpLastprivateClause)
+                                   ? declareLastIterationTest(loop, body_block)
+                                   : nullptr,
+                               true, &offload_ctx);
 
   // The loop belongs to the kernel after outlining.
   SgExpression *tripcount =
@@ -7439,11 +7508,6 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
     SgPointerType *pointer_type = isSgPointerType(sym->get_type());
     ROSE_ASSERT(pointer_type != NULL);
     SgType *base_type = pointer_type->get_base_type();
-    if (offload_ctx.reductions.size() > 1) {
-      cerr << "Error. multiple reduction variables are not yet handled."
-           << endl;
-      ROSE_ABORT();
-    }
     SgType *size_type =
         SageInterface::requireTargetSizeType(outlined_driver_body);
     MapArgumentExpressions buffer;
@@ -7507,10 +7571,18 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
   MapArgumentArrays argument_arrays =
       buildMapArgumentArrays(map_arguments, outlined_driver_body);
 
+  // A block reduces the values of its threads in shared memory. The largest
+  // type of a reduction has eight bytes.
+  SgExpression *shared_memory_size =
+      offload_ctx.reductions.empty()
+          ? static_cast<SgExpression *>(buildIntVal(0))
+          : buildMultiplyOp(buildVarRefExp(threads_per_block_decl),
+                            buildIntVal(8), launch_dimension_type);
   SgVariableDeclaration *kernel_args_decl = buildTargetKernelArgsDeclaration(
       g_scope, outlined_driver_body, argument_arrays, num_blocks_decl,
       threads_per_block_decl,
-      tripcount_decl != nullptr ? buildVarRefExp(tripcount_decl) : nullptr);
+      tripcount_decl != nullptr ? buildVarRefExp(tripcount_decl) : nullptr,
+      shared_memory_size);
   appendStatement(kernel_args_decl, outlined_driver_body);
 
   // call __tgt_target_kernel to execute the CUDA kernel
@@ -7586,29 +7658,11 @@ static void transOmpTargetRegion(SgNode *node) {
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != nullptr);
 
-  bool has_teams = false, has_threads = false, is_loop = false;
-  switch (target->variantT()) {
-  case V_SgOmpTargetStatement:
-    break;
-  case V_SgOmpTargetTeamsStatement:
-    has_teams = true;
-    break;
-  case V_SgOmpTargetParallelStatement:
-    has_threads = true;
-    break;
-  case V_SgOmpTargetTeamsDistributeStatement:
-    has_teams = is_loop = true;
-    break;
-  case V_SgOmpTargetParallelForStatement:
-    has_threads = is_loop = true;
-    break;
-  case V_SgOmpTargetTeamsDistributeParallelForStatement:
-    has_teams = has_threads = is_loop = true;
-    break;
-  default:
-    ROSE_ABORT();
-  }
-
+  const unsigned constructs = leafConstructs(target);
+  ROSE_ASSERT((constructs & kTarget) != 0);
+  const bool has_teams = (constructs & kTeams) != 0;
+  const bool has_threads = (constructs & kParallel) != 0;
+  const bool is_loop = (constructs & (kDistribute | kFor)) != 0;
   auto clause_or_one = [target](bool has_clause, VariantT kind) {
     return has_clause ? copyOnlyClauseExpression(target, kind)
                       : static_cast<SgExpression *>(buildIntVal(1));
@@ -7619,17 +7673,53 @@ static void transOmpTargetRegion(SgNode *node) {
                      is_loop, has_threads);
 }
 
+// Whether a node belongs to the function of a target region
+static bool isInOmpTargetOffloadingFunc(SgNode *node) {
+  return target_outlined_function_list != nullptr &&
+         std::find(target_outlined_function_list->begin(),
+                   target_outlined_function_list->end(),
+                   getEnclosingFunctionDeclaration(node)) !=
+             target_outlined_function_list->end();
+}
+
+// The threads of a parallel region in a kernel wait for each other.
+static SgStatement *buildKernelBarrier(SgScopeStatement *scope) {
+  return buildFunctionCallStmt("__syncthreads", buildVoidType(),
+                               buildExprListExp(), scope);
+}
+
 void transOmpLoopInTargetRegion(SgNode *node) {
   // Sanity check first
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
 
-  SgForStatement *associated_for_loop = requireExactAssociatedForLoop(
+  SgForStatement *loop = requireExactAssociatedForLoop(
       target, target->get_body(), AssociatedLoopPathContract::Target,
       "target-region-loop");
-  transOmpTargetLoopBlock(associated_for_loop);
+  ensureBasicBlockAsBodyOfOmpBodyStmt(target);
+  SgBasicBlock *body = isSgBasicBlock(target->get_body());
+  ROSE_ASSERT(body != nullptr);
+  transOmpVariables(target, body);
+  transOmpTargetLoopBlock(loop);
+  const bool has_barrier = !hasClause(target, V_SgOmpNowaitClause);
   replaceOmpDirectiveWithBody(target, "target-region-loop");
+  if (has_barrier)
+    insertStatementAfter(body, buildKernelBarrier(body->get_scope()));
+}
+
+// A kernel has no vectors. Its threads run the iterations in order, so that a
+// lastprivate variable has its result after the loop without a copy.
+static void transOmpSimdInTargetRegion(SgOmpClauseBodyStatement *target) {
+  for (SgOmpClause *clause : getClause(target, V_SgOmpLastprivateClause)) {
+    getOmpClauseList(target)->remove_clause(clause);
+    SageInterface::deleteAST(clause);
+  }
+  SgBasicBlock *body =
+      isSgBasicBlock(ensureBasicBlockAsBodyOfOmpBodyStmt(target));
+  ROSE_ASSERT(body != nullptr);
+  transOmpVariables(target, body);
+  replaceOmpDirectiveWithBody(target, "kernel-simd");
 }
 
 /*
@@ -7994,6 +8084,11 @@ void transOmpTaskgroup(SgNode *node) {
 void transOmpBarrier(SgNode *node) {
   SgOmpBarrierStatement *target = isSgOmpBarrierStatement(node);
   ROSE_ASSERT(target != NULL);
+  if (isInOmpTargetOffloadingFunc(target)) {
+    replaceStatement(target, buildKernelBarrier(target->get_scope()), true);
+    retireConsumedOmpDirective(target);
+    return;
+  }
   replaceByThreadCall(target, "__kmpc_barrier");
 }
 
@@ -8012,44 +8107,65 @@ void transOmpFlush(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
-// TODO: translate if() clauses
-void transOmpTargetData(SgNode *node) {
-  SgOmpTargetDataStatement *target = isSgOmpTargetDataStatement(node);
-  ROSE_ASSERT(target != NULL);
-  MapperExpressionStorage mapper_expressions;
-  MapArguments arguments = buildMapArguments(
-      collectExpandedMapItems(target, mapper_expressions), target->get_scope());
-
-  SgBasicBlock *body = isSgBasicBlock(target->get_body());
-  ROSE_ASSERT(body != NULL);
-  SgBasicBlock *block = replaceByBlock(target);
-  SgVariableDeclaration *device_id = buildDeviceIdDeclaration(target, block);
-  appendStatement(device_id, block);
-  const MapArgumentArrays arrays = buildMapArgumentArrays(arguments, block);
-  appendTargetDataCall("__tgt_target_data_begin", device_id, arrays, block);
-
-  body->set_parent(NULL);
-  target->set_body(NULL);
-  appendStatement(body, block);
-
-  appendTargetDataCall("__tgt_target_data_end", device_id, arrays, block);
-  appendMapArgumentArrayCleanup(arrays, block);
-  removeStatement(target, false);
-  retireConsumedOmpDirective(target);
-}
-
-void transOmpTargetUpdate(SgNode *node) {
-  SgOmpTargetUpdateStatement *target = isSgOmpTargetUpdateStatement(node);
-  ROSE_ASSERT(target != NULL);
+// Lower a directive that only copies data between the host and a device.
+static void transOmpTargetDataTransfer(SgNode *node) {
+  SgStatement *target = isSgStatement(node);
+  ROSE_ASSERT(target != nullptr);
   MapperExpressionStorage mapper_expressions;
   MapArguments arguments =
-      collectOmpTargetUpdateInfo(target, mapper_expressions);
+      isSgOmpTargetUpdateStatement(target)
+          ? collectOmpTargetUpdateInfo(target, mapper_expressions)
+          : buildMapArguments(
+                collectExpandedMapItems(target, mapper_expressions),
+                target->get_scope());
 
   SgBasicBlock *block = replaceByBlock(target);
   SgVariableDeclaration *device_id = buildDeviceIdDeclaration(target, block);
   appendStatement(device_id, block);
   const MapArgumentArrays arrays = buildMapArgumentArrays(arguments, block);
-  appendTargetDataCall("__tgt_target_data_update", device_id, arrays, block);
+  MapArgumentArrays transferred = arrays;
+  // Nothing is transferred if the condition of the directive is false.
+  for (SgOmpClause *clause : getClause(target, V_SgOmpIfClause)) {
+    SgVariableDeclaration *count = buildVariableDeclaration(
+        "__transfer_num", buildIntType(),
+        buildAssignInitializer(
+            buildConditionalExp(
+                copyExpression(isSgOmpIfClause(clause)->get_expression()),
+                buildVarRefExp(arrays.count), buildIntVal(0), buildIntType()),
+            buildIntType()),
+        block);
+    appendStatement(count, block);
+    transferred.count = count;
+  }
+
+  switch (target->variantT()) {
+  case V_SgOmpTargetUpdateStatement:
+    appendTargetDataCall("__tgt_target_data_update", device_id, transferred,
+                         block);
+    break;
+  case V_SgOmpTargetEnterDataStatement:
+    appendTargetDataCall("__tgt_target_data_begin", device_id, transferred,
+                         block);
+    break;
+  case V_SgOmpTargetExitDataStatement:
+    appendTargetDataCall("__tgt_target_data_end", device_id, transferred,
+                         block);
+    break;
+  case V_SgOmpTargetDataStatement: {
+    appendTargetDataCall("__tgt_target_data_begin", device_id, transferred,
+                         block);
+    auto *region = isSgOmpTargetDataStatement(target);
+    SgStatement *body = region->get_body();
+    body->set_parent(nullptr);
+    region->set_body(nullptr);
+    appendStatement(body, block);
+    appendTargetDataCall("__tgt_target_data_end", device_id, transferred,
+                         block);
+    break;
+  }
+  default:
+    ROSE_ABORT();
+  }
   appendMapArgumentArrayCleanup(arrays, block);
   removeStatement(target, false);
   retireConsumedOmpDirective(target);
@@ -8761,68 +8877,57 @@ static void insertOmpReductionCopyBackStmts(
     vector<SgStatement *> &end_stmt_list, SgBasicBlock *bb1,
     SgInitializedName *orig_var, SgVariableDeclaration *local_decl,
     SgStatement *node) {
-  end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_start", bb1));
-  SgExpression *r_exp = NULL;
+  // One thread executes a simd construct.
+  const bool needs_lock = isSgOmpSimdStatement(node) == nullptr;
+  if (needs_lock)
+    end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_start", bb1));
   auto *orig_var_symbol =
       isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
   SgExpression *orig_var_lhs_exp = buildClauseVariableValue(orig_var_symbol);
   SgExpression *orig_var_rhs_exp = buildClauseVariableValue(orig_var_symbol);
-  SgType *reduction_result_type = orig_var_rhs_exp->get_type();
-  ROSE_ASSERT(reduction_result_type != nullptr);
-
-  switch (r_operator) {
-  // The private copy for a subtraction already holds the negative sum.
-  case SgOmpClause::e_omp_reduction_plus:
-  case SgOmpClause::e_omp_reduction_minus:
-    r_exp = buildAddOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                       reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_mul:
-    r_exp = buildMultiplyOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                            reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_bitand:
-    r_exp = buildBitAndOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                          reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_bitor:
-    r_exp = buildBitOrOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                         reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_bitxor:
-    r_exp = buildBitXorOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                          reduction_result_type);
-    break;
-  case SgOmpClause::e_omp_reduction_logand:
-    r_exp = buildAndOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                       exactLogicalResultType());
-    break;
-  case SgOmpClause::e_omp_reduction_logor:
-    r_exp = buildOrOp(orig_var_rhs_exp, buildVarRefExp(local_decl),
-                      exactLogicalResultType());
-    break;
-  case SgOmpClause::e_omp_reduction_max:
-  case SgOmpClause::e_omp_reduction_min: {
-    SgExpression *value = copyExpression(orig_var_rhs_exp);
-    SgExpression *local = buildVarRefExp(local_decl);
-    SgType *logical_type = exactLogicalResultType();
-    SgExpression *test = r_operator == SgOmpClause::e_omp_reduction_max
-                             ? static_cast<SgExpression *>(buildGreaterThanOp(
-                                   value, local, logical_type))
-                             : buildLessThanOp(value, local, logical_type);
-    r_exp =
-        buildConditionalExp(test, orig_var_rhs_exp, buildVarRefExp(local_decl),
-                            reduction_result_type);
-    break;
-  }
-  default:
-    cerr << "Illegal or unhandled reduction operator type:" << r_operator
-         << endl;
-    ROSE_ABORT();
-  }
+  SgExpression *r_exp = buildReductionResult(r_operator, orig_var_rhs_exp,
+                                             buildVarRefExp(local_decl));
   SgStatement *reduction_stmt = buildAssignStatement(orig_var_lhs_exp, r_exp);
   end_stmt_list.push_back(reduction_stmt);
-  end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_end", bb1));
+  if (needs_lock)
+    end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_end", bb1));
+}
+
+// The name of a type in the functions that reduce the values of a block of
+// threads, or null if there is none for the type
+static const char *blockReductionType(SgType *type) {
+  switch (stripTypeAliasesAndReferences(type)->variantT()) {
+  case V_SgTypeBool:
+    return "bool";
+  case V_SgTypeChar:
+    return "char";
+  case V_SgTypeSignedChar:
+    return "schar";
+  case V_SgTypeUnsignedChar:
+    return "uchar";
+  case V_SgTypeShort:
+    return "short";
+  case V_SgTypeUnsignedShort:
+    return "ushort";
+  case V_SgTypeInt:
+    return "int";
+  case V_SgTypeUnsignedInt:
+    return "uint";
+  case V_SgTypeLong:
+    return "long";
+  case V_SgTypeUnsignedLong:
+    return "ulong";
+  case V_SgTypeLongLong:
+    return "longlong";
+  case V_SgTypeUnsignedLongLong:
+    return "ulonglong";
+  case V_SgTypeFloat:
+    return "float";
+  case V_SgTypeDouble:
+    return "double";
+  default:
+    return nullptr;
+  }
 }
 
 //! Liao 2/12/2013. Insert the thread-block inner level reduction statement into
@@ -8837,11 +8942,8 @@ static void insertInnerThreadBlockReduction(
     GpuOffloadLoweringContext *offload_ctx) {
   ROSE_ASSERT(bb1 && orig_var && local_decl && per_block_decl);
   ROSE_ASSERT(offload_ctx != NULL);
-  // the integer value representing different reduction operations, defined
-  // within libxomp.h for accelerator model
-  // TODO refactor the code to have a function converting operand types to
-  // integers
-  int op_value = -1;
+  // The XOMP_REDUCTION_* values of libxomp.h
+  int op_value = 0;
   switch (r_operator) {
   case SgOmpClause::e_omp_reduction_plus:
     op_value = 6;
@@ -8867,15 +8969,13 @@ static void insertInnerThreadBlockReduction(
   case SgOmpClause::e_omp_reduction_logor:
     op_value = 13;
     break;
-    // TODO: more operation types
   case SgOmpClause::e_omp_reduction_max:
+    op_value = 14;
+    break;
   case SgOmpClause::e_omp_reduction_min:
-  case SgOmpClause::e_omp_reduction_unknown:
-  case SgOmpClause::e_omp_reduction_last:
+    op_value = 15;
+    break;
   default:
-    cerr << "Error. insertThreadBlockReduction() in omp_lowering.cpp: Illegal "
-            "or unhandled reduction operator type:"
-         << r_operator << endl;
     ROSE_ABORT();
   }
 
@@ -8886,20 +8986,8 @@ static void insertInnerThreadBlockReduction(
   SgType *reduction_type =
       stripTypeAliasesAndReferences(var_type->get_base_type());
   ROSE_ASSERT(reduction_type != nullptr);
-  const char *type_suffix = nullptr;
-  if (isSgTypeInt(reduction_type) != nullptr) {
-    type_suffix = "int";
-  } else if (isSgTypeFloat(reduction_type) != nullptr) {
-    type_suffix = "float";
-  } else if (isSgTypeDouble(reduction_type) != nullptr) {
-    type_suffix = "double";
-  } else {
-    std::cerr << "REX_OMP_LOWERING_INVARIANT[target-reduction-type]: "
-                 "inner-block reduction requires exact int, float, or double "
-                 "semantic type; got "
-              << reduction_type->class_name() << std::endl;
-    ROSE_ABORT();
-  }
+  const char *type_suffix = blockReductionType(reduction_type);
+  ROSE_ASSERT(type_suffix != nullptr);
   SgIntVal *reduction_op = buildIntVal(op_value);
   SgExprListExp *parameter_list = buildExprListExp(
       buildVarRefExp(local_decl), buildVarRefExp(per_block_decl), reduction_op);
@@ -9259,16 +9347,9 @@ static void transOmpVariablesWithContext(
     vvt.push_back(V_SgOmpReductionClause);
     vvt.push_back(V_SgOmpFirstprivateClause);
 
-    // TODO: No such concept of firstprivate and lastprivate in accelerator
-    // model??
-    if (!isAcceleratorModel) // we actually already has enable_accelerator, but
-                             // it is too global for handling both CPU and GPU
-                             // translation
-    {
-      vvt.push_back(V_SgOmpLastprivateClause);
-      if (isSgOmpForStatement(clause_stmt))
-        vvt.push_back(V_SgOmpLinearClause);
-    }
+    vvt.push_back(V_SgOmpLastprivateClause);
+    if (isSgOmpForStatement(clause_stmt))
+      vvt.push_back(V_SgOmpLinearClause);
 
     // a local private copy
     SgVariableDeclaration *local_decl = NULL;
@@ -9424,15 +9505,16 @@ static void transOmpVariablesWithContext(
       SgVarRefExp *num_block_ref = buildVarRefExp(offload_ctx->num_blocks);
       SgType *size_type =
           SageInterface::requireTargetSizeType(scope_for_insertion);
+      SgType *value_type = Rose::AST::referencedType(orig_type);
       SgExpression *multi_exp = buildMultiplyOp(
-          num_block_ref, buildSizeOfOp(orig_type, size_type), size_type);
+          num_block_ref, buildSizeOfOp(value_type, size_type), size_type);
       SgExprListExp *parameter_list = buildExprListExp(multi_exp);
       SgExpression *init_exp =
           buildCastExp(buildFunctionCallExp(
                            SgName("malloc"), buildPointerType(buildVoidType()),
                            parameter_list, scope_for_insertion),
-                       buildPointerType(orig_type));
-      SgType *per_block_type = buildPointerType(orig_type);
+                       buildPointerType(value_type));
+      SgType *per_block_type = buildPointerType(value_type);
       per_block_decl = buildVariableDeclaration(
           "__reduction_buffer_" + orig_name, per_block_type,
           buildAssignInitializer(init_exp, per_block_type),
@@ -9910,14 +9992,16 @@ void transformAssociatedLoops(SgSourceFile *file) {
 //     i = index;
 //     i++;
 //   }
-static void separateLastprivateIndices(SgOmpForStatement *directive) {
+static void separateLastprivateIndices(SgOmpClauseBodyStatement *directive) {
   const SgInitializedNamePtrList variables =
       collectClauseVariables(directive, V_SgOmpLastprivateClause);
   if (variables.empty())
     return;
   std::vector<SgForStatement *> loops{isSgForStatement(
       requireExactAssociatedLoop(directive, directive->get_body(),
-                                 AssociatedLoopPathContract::Worksharing,
+                                 isSgOmpForStatement(directive) != nullptr
+                                     ? AssociatedLoopPathContract::Worksharing
+                                     : AssociatedLoopPathContract::Target,
                                  "lastprivate-associated-loop"))};
   ROSE_ASSERT(loops.front() != nullptr);
   if (hasClause(directive, V_SgOmpCollapseClause)) {
@@ -9970,11 +10054,10 @@ void patchUpPrivateVariables(SgStatement *omp_loop) {
   // none.
   SgOmpClauseBodyStatement *directive = isSgOmpClauseBodyStatement(omp_loop);
   SgOmpClauseBodyStatement *owner = directive;
-  if (SgOmpForStatement *worksharing = isSgOmpForStatement(omp_loop)) {
-    separateLastprivateIndices(worksharing);
-    if (auto *parallel = getEnclosingNode<SgOmpParallelStatement>(worksharing))
+  separateLastprivateIndices(directive);
+  if (isSgOmpForStatement(omp_loop))
+    if (auto *parallel = getEnclosingNode<SgOmpParallelStatement>(omp_loop))
       owner = parallel;
-  }
 
   SgScopeStatement *directive_scope = directive->get_scope();
   ROSE_ASSERT(directive_scope != NULL);
@@ -10162,22 +10245,6 @@ void transOmpTaskloop(SgNode *node) {
   ROSE_ABORT();
 }
 
-bool isInOmpTargetOffloadingFunc(SgNode *node) {
-  SgNode *parent = node->get_parent();
-  do {
-    if (isSgFunctionDeclaration(parent))
-      break;
-    parent = parent->get_parent();
-  } while (parent);
-
-  if (std::find(target_outlined_function_list->begin(),
-                target_outlined_function_list->end(),
-                parent) != target_outlined_function_list->end())
-    return true;
-  else
-    return false;
-}
-
 // Whether the directive belongs to a declaration that the file does not
 // contain. The file for the outlined functions keeps the definition of a
 // function this way when it only declares the function.
@@ -10217,15 +10284,76 @@ static const char *unsupportedClause(SgOmpClause *clause) {
 
 // Checked before anything is lowered, while the directives still have their
 // source positions.
+// The same for a clause of a target region
+static const char *unsupportedKernelClause(SgOmpClause *clause) {
+  auto *reduction = isSgOmpReductionClause(clause);
+  if (reduction == nullptr)
+    return nullptr;
+  for (SgExpression *item : reduction->get_variables()->get_expressions()) {
+    SgVarRefExp *reference = isSgVarRefExp(item);
+    if (reference == nullptr ||
+        blockReductionType(reference->get_type()) == nullptr)
+      return "a reduction of this type in a target region";
+  }
+  return reduction->get_identifier() ==
+                 SgOmpClause::e_omp_reduction_user_defined_identifier
+             ? "a user-defined reduction in a target region"
+             : nullptr;
+}
+
+// What lowering does not implement about a directive in a target region
+static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
+  SgOmpExecStatement *region = getEnclosingNode<SgOmpExecStatement>(directive);
+  SgOmpExecStatement *kernel = region;
+  while (kernel != nullptr && (leafConstructs(kernel) & kTarget) == 0)
+    kernel = getEnclosingNode<SgOmpExecStatement>(kernel);
+  if (kernel == nullptr)
+    return nullptr;
+
+  const unsigned constructs = leafConstructs(kernel);
+  const bool is_in_parallel_region = region == kernel &&
+                                     (constructs & kParallel) != 0 &&
+                                     (constructs & kFor) == 0;
+  switch (directive->variantT()) {
+  case V_SgOmpSimdStatement:
+  case V_SgOmpTileStatement:
+  case V_SgOmpUnrollStatement:
+    return nullptr;
+  case V_SgOmpBarrierStatement:
+    if (is_in_parallel_region)
+      return nullptr;
+    break;
+  case V_SgOmpForStatement:
+    if (is_in_parallel_region) {
+      for (VariantT kind : {V_SgOmpReductionClause, V_SgOmpLastprivateClause,
+                            V_SgOmpLinearClause})
+        if (hasClause(directive, kind))
+          return "a result of a loop that is a part of a target region";
+      return nullptr;
+    }
+    break;
+  default:
+    break;
+  }
+  return "an OpenMP construct in this place of a target region";
+}
+
 static void requireLowerableClauses(SgSourceFile *file) {
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
-    const char *unsupported = unsupportedClause(isSgOmpClause(node));
-    if (unsupported == nullptr)
-      continue;
     SgStatement *directive = getEnclosingStatement(node);
-    if (!directive->isOutputInCodeGeneration())
+    const char *unsupported = unsupportedClause(isSgOmpClause(node));
+    if (unsupported == nullptr && (leafConstructs(directive) & kTarget) != 0)
+      unsupported = unsupportedKernelClause(isSgOmpClause(node));
+    if (unsupported != nullptr && directive->isOutputInCodeGeneration())
+      failUnsupportedClause(directive, unsupported);
+  }
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
+    SgOmpExecStatement *directive = isSgOmpExecStatement(node);
+    if (isOmpContextSelectorMetadataDirective(directive) ||
+        !directive->isOutputInCodeGeneration())
       continue;
-    failUnsupportedClause(directive, unsupported);
+    if (const char *unsupported = unsupportedInKernel(directive))
+      failUnsupportedClause(directive, unsupported);
   }
 }
 
@@ -10352,6 +10480,10 @@ static void lowerLoopTransformations(SgStatement *node) {
       transOmpUnroll(*it);
       continue;
     }
+    if (isInOmpTargetOffloadingFunc(*it)) {
+      transOmpSimdInTargetRegion(isSgOmpClauseBodyStatement(*it));
+      continue;
+    }
     if (hasClause(*it, V_SgOmpCollapseClause))
       transOmpCollapse(*it);
     transOmpSimd(*it);
@@ -10413,9 +10545,10 @@ static void lowerDirective(SgStatement *node) {
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
     return transOmpTargetRegion(node);
   case V_SgOmpTargetDataStatement:
-    return transOmpTargetData(node);
+  case V_SgOmpTargetEnterDataStatement:
+  case V_SgOmpTargetExitDataStatement:
   case V_SgOmpTargetUpdateStatement:
-    return transOmpTargetUpdate(node);
+    return transOmpTargetDataTransfer(node);
   case V_SgOmpSimdStatement:
   case V_SgOmpUnrollStatement:
     return lowerLoopTransformations(node);

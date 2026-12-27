@@ -23,21 +23,45 @@ Liao 2/11/2013
  * not include parameter list! */
 /* grid_level_results: across blocks, each block has a result inside this array
  * of size = gridDim.x * gridDim.y */
-#define XOMP_INNER_BLOCK_REDUCTION_DEF(dtype)                                  \
-  __device__ void xomp_inner_block_reduction_##dtype(                          \
+// Bitwise operations exist for integers only.
+#define XOMP_BIT_REDUCTIONS                                                    \
+  case XOMP_REDUCTION_BITAND:                                                  \
+    return left & right;                                                       \
+  case XOMP_REDUCTION_BITOR:                                                   \
+    return left | right;                                                       \
+  case XOMP_REDUCTION_BITXOR:                                                  \
+    return left ^ right;
+
+#define XOMP_INNER_BLOCK_REDUCTION_DEF(name, dtype, bit_reductions)            \
+  static __device__ inline dtype xomp_reduce_##name(dtype left, dtype right,   \
+                                                    int reduction_op) {        \
+    switch (reduction_op) {                                                    \
+    case XOMP_REDUCTION_PLUS:                                                  \
+    case XOMP_REDUCTION_MINUS:                                                 \
+      return left + right;                                                     \
+    case XOMP_REDUCTION_MUL:                                                   \
+      return left * right;                                                     \
+    case XOMP_REDUCTION_LOGAND:                                                \
+      return left && right;                                                    \
+    case XOMP_REDUCTION_LOGOR:                                                 \
+      return left || right;                                                    \
+    case XOMP_REDUCTION_MAX:                                                   \
+      return left > right ? left : right;                                      \
+    case XOMP_REDUCTION_MIN:                                                   \
+      return left < right ? left : right;                                      \
+      bit_reductions                                                           \
+    }                                                                          \
+    /* The compiler refuses other operations. */                               \
+    return left;                                                               \
+  }                                                                            \
+  __device__ void xomp_inner_block_reduction_##name(                           \
       dtype local_value, dtype *grid_level_results, int reduction_op) {        \
     /* To speedup reduction, we transfer local_value to a shared data within   \
-     * the block */                                                            \
-    /* __shared__ float* sdata[blockDim.x * blockDim.y * blockDim.z]; not      \
-     * compilable */                                                           \
-    /* block size of data, size is specified by the kernel launch parameter    \
-     * (3rd one) */                                                            \
-    /* shared data has to have different names for different types. Cannot     \
-     * reuse name across types. */                                             \
-    extern __shared__ dtype sdata_##dtype[];                                   \
+     * the block. The launch sets its size, one value for each thread. */      \
+    extern __shared__ dtype sdata_##name[];                                    \
     /* map 2-D threads into a 1-D shared data: linearization */                \
     int ii = threadIdx.x * blockDim.y + threadIdx.y;                           \
-    sdata_##dtype[ii] = local_value;                                           \
+    sdata_##name[ii] = local_value;                                            \
     __syncthreads();                                                           \
     /* nn: the block size, number of threads per block */                      \
     int nn = blockDim.x * blockDim.y;                                          \
@@ -46,40 +70,14 @@ Liao 2/11/2013
     for (int offset = nn / 2; offset > 0; /* folding and add */                \
          offset >>= 1)                    /* offset shrinks half each time */  \
     {                                                                          \
-      if (ii < offset) {                                                       \
-        /* add a partial sum upstream to our own */                            \
-        switch (reduction_op) {                                                \
-        case XOMP_REDUCTION_PLUS:                                              \
-        case XOMP_REDUCTION_MINUS:                                             \
-          sdata_##dtype[ii] += sdata_##dtype[ii + offset];                     \
-          break;                                                               \
-        /*  TODO add support for more operations*/                             \
-        default: {                                                             \
-          /* TODO: add assertion or set cudaError with an error code */        \
-          /* cannot call a host function */                                    \
-          /* fprintf (stderr, "Error. xomp_inner_block_reduction() unhandled   \
-           * reduction operation:%d\n",reduction_op); */                       \
-          /* ROSE_ABORT(); */                                                  \
-        }                                                                      \
-        } /* end switch */                                                     \
-      }                                                                        \
+      /* add a partial sum upstream to our own */                              \
+      if (ii < offset)                                                         \
+        sdata_##name[ii] = xomp_reduce_##name(                                 \
+            sdata_##name[ii], sdata_##name[ii + offset], reduction_op);        \
       /* remember to handle the left element */                                \
-      if ((ii == 0) && !isEvenSize) {                                          \
-        switch (reduction_op) {                                                \
-        case XOMP_REDUCTION_PLUS:                                              \
-        case XOMP_REDUCTION_MINUS:                                             \
-          sdata_##dtype[0] += sdata_##dtype[2 * offset];                       \
-          break;                                                               \
-        /* TODO add more operation support */                                  \
-        default: {                                                             \
-          /* TODO: add assertion or set cudaError with an error code */        \
-          /* cannot call a host function */                                    \
-          /* fprintf (stderr, "Error. xomp_inner_block_reduction() unhandled   \
-           * reduction operation:%d\n",reduction_op); */                       \
-          /* ROSE_ABORT(); */                                                  \
-        }                                                                      \
-        } /* end switch */                                                     \
-      }                                                                        \
+      if ((ii == 0) && !isEvenSize)                                            \
+        sdata_##name[0] = xomp_reduce_##name(                                  \
+            sdata_##name[0], sdata_##name[2 * offset], reduction_op);          \
       isEvenSize = (offset % 2 == 0); /* prepare next round*/                  \
       /* MUST wait until all threads in the block have updated their partial   \
        * sums */                                                               \
@@ -87,16 +85,30 @@ Liao 2/11/2013
     }                                                                          \
     /* thread (0,0,0) writes the partial sum of this thread block to grid      \
      * level results (linearized also)*/                                       \
-    if (ii == 0) {                                                             \
+    if (ii == 0)                                                               \
       grid_level_results[blockIdx.x * gridDim.y + blockIdx.y] =                \
-          sdata_##dtype[0];                                                    \
-    }                                                                          \
+          sdata_##name[0];                                                     \
+    /* The next reduction uses the same memory. */                             \
+    __syncthreads();                                                           \
   }
 
-XOMP_INNER_BLOCK_REDUCTION_DEF(int)
-XOMP_INNER_BLOCK_REDUCTION_DEF(float)
-XOMP_INNER_BLOCK_REDUCTION_DEF(double)
+XOMP_INNER_BLOCK_REDUCTION_DEF(bool, bool, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(char, char, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(schar, signed char, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(uchar, unsigned char, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(short, short, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(ushort, unsigned short, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(int, int, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(uint, unsigned int, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(long, long, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(ulong, unsigned long, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(longlong, long long, XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(ulonglong, unsigned long long,
+                               XOMP_BIT_REDUCTIONS)
+XOMP_INNER_BLOCK_REDUCTION_DEF(float, float, )
+XOMP_INNER_BLOCK_REDUCTION_DEF(double, double, )
 
+#undef XOMP_BIT_REDUCTIONS
 #undef XOMP_INNER_BLOCK_REDUCTION_DEF
 
 /* Loop scheduling helper functions on GPUs */
