@@ -110,6 +110,7 @@ set(CXX_TESTCODES
   rex_frontend_late_specializations.cpp
   rex_frontend_lambda_default_arguments.cpp
   rex_frontend_lambda_namespaces.cpp
+  rex_frontend_template_redeclarations.cpp
   rex_frontend_operator_semantic_path.cpp
   rex_frontend_operator_surface_contract.cpp
   rex_frontend_udl_structural_ownership.cpp
@@ -9475,6 +9476,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
+  rex_frontend_template_redeclarations
   rex_frontend_late_specializations
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
