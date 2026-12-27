@@ -277,6 +277,7 @@ const std::initializer_list<VariantT> targetAbiScalarVariants{
     V_SgTypeUnsignedLongLong,
     V_SgTypeSigned128bitInteger,
     V_SgTypeUnsigned128bitInteger,
+    V_SgTypeBitInt,
     V_SgTypeFloat,
     V_SgTypeDouble,
     V_SgTypeLongDouble,
@@ -316,7 +317,7 @@ void validateTargetAbi(const SgSourceFile::target_abi_info &abi) {
         key.first == V_SgTypeSignedChar || key.first == V_SgTypeShort ||
         key.first == V_SgTypeInt || key.first == V_SgTypeLong ||
         key.first == V_SgTypeLongLong ||
-        key.first == V_SgTypeSigned128bitInteger;
+        key.first == V_SgTypeSigned128bitInteger || key.first == V_SgTypeBitInt;
     if (std::find(targetAbiScalarVariants.begin(),
                   targetAbiScalarVariants.end(),
                   key.first) == targetAbiScalarVariants.end() ||

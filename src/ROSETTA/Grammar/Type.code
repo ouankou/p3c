@@ -400,6 +400,13 @@ static SgTypeTargetBuiltin *createType(const SgName &spelling,
 
 HEADER_TYPE_TARGET_BUILTIN_TYPE_END
 
+HEADER_TYPE_BIT_INT_START
+//! The type with a known width.  A type with a dependent width is made with
+//! the constructor, and owns the expression.
+static SgTypeBitInt *createType(bool is_unsigned, unsigned int width);
+void post_construction_initialization() override;
+HEADER_TYPE_BIT_INT_END
+
 HEADER_UNARY_TRANSFORM_TYPE_START
 
 enum operation_enum {
@@ -1016,6 +1023,42 @@ SgTypeTargetBuiltin *SgTypeTargetBuiltin::createType(
 }
 
 SOURCE_TYPE_TARGET_BUILTIN_TYPE_END
+
+SOURCE_TYPE_BIT_INT_START
+
+void SgTypeBitInt::post_construction_initialization() {
+  ROSE_ASSERT((p_width == 0) == (p_width_expression != nullptr));
+  if (p_width_expression != nullptr) {
+    ROSE_ASSERT(p_width_expression->get_parent() == nullptr);
+    p_width_expression->set_parent(this);
+  }
+}
+
+SgName SgTypeBitInt::get_mangled(void) const {
+  SgName mangled_name;
+  mangled_name << (p_is_unsigned ? "__unsigned_bit_int_" : "__bit_int_");
+  if (p_width_expression != nullptr)
+    mangled_name << "expression_" << mangleExpression(p_width_expression);
+  else
+    mangled_name << p_width;
+  return mangled_name << "__";
+}
+
+SgTypeBitInt *SgTypeBitInt::createType(bool is_unsigned, unsigned int width) {
+  auto candidate =
+      std::make_unique<SgTypeBitInt>(is_unsigned, width, nullptr);
+  const SgName mangled = candidate->get_mangled();
+  if (SgType *existing = get_globalTypeTable()->lookup_type(mangled)) {
+    auto *result = isSgTypeBitInt(existing);
+    ROSE_ASSERT(result != nullptr && result->get_width() == width &&
+                result->get_is_unsigned() == is_unsigned);
+    return result;
+  }
+  get_globalTypeTable()->insert_type(mangled, candidate.get());
+  return candidate.release();
+}
+
+SOURCE_TYPE_BIT_INT_END
 
 SOURCE_UNARY_TRANSFORM_TYPE_START
 

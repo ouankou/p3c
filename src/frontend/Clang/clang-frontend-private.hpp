@@ -5472,6 +5472,10 @@ public:
   virtual bool
   VisitConstantArrayType(clang::ConstantArrayType *constant_array_type,
                          SgNode **node);
+  virtual bool VisitBitIntType(clang::BitIntType *bit_int_type, SgNode **node);
+  virtual bool
+  VisitDependentBitIntType(clang::DependentBitIntType *bit_int_type,
+                           SgNode **node);
   virtual bool VisitDependentSizedArrayType(
       clang::DependentSizedArrayType *dependent_sized_array_type,
       SgNode **node);

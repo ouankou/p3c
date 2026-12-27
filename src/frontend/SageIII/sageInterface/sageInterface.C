@@ -36879,6 +36879,21 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
            operands(X_operand, Y_operand);
   }
 
+  const auto *X_bit_int = isSgTypeBitInt(X_element_type);
+  const auto *Y_bit_int = isSgTypeBitInt(Y_element_type);
+  if (X_bit_int != nullptr && Y_bit_int != nullptr) {
+    const auto *X_width = X_bit_int->get_width_expression();
+    const auto *Y_width = Y_bit_int->get_width_expression();
+    if (X_bit_int->get_is_unsigned() != Y_bit_int->get_is_unsigned() ||
+        X_bit_int->get_width() != Y_bit_int->get_width())
+      return false;
+    if (X_width == nullptr)
+      return true;
+    return comparison != nullptr
+               ? (*comparison)(X_width, Y_width)
+               : SageInterface::templateExpressionEquivalence(X_width, Y_width);
+  }
+
   const auto *X_transform = isSgUnaryTransformType(X_element_type);
   const auto *Y_transform = isSgUnaryTransformType(Y_element_type);
   if (X_transform != nullptr && Y_transform != nullptr)

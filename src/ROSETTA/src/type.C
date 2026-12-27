@@ -115,10 +115,12 @@ void Grammar::setUpTypes() {
           TypeUnsignedLong | TypeUnsignedLongLong | TypeUnsignedShort,
       "UnsignedIntegralType", "UnsignedIntegralTypeTag", false);
 
+  NEW_TERMINAL_MACRO(TypeBitInt, "TypeBitInt", "T_BIT_INT");
+
   NEW_NONTERMINAL_MACRO(IntegralType,
-                        SignedIntegralType | UnsignedIntegralType | TypeChar |
-                            TypeWchar | TypeChar8 | TypeChar16 | TypeChar32 |
-                            TypeBool,
+                        SignedIntegralType | UnsignedIntegralType | TypeBitInt |
+                            TypeChar | TypeWchar | TypeChar8 | TypeChar16 |
+                            TypeChar32 | TypeBool,
                         "IntegralType", "IntegralTypeTag", false);
 
   NEW_NONTERMINAL_MACRO(FloatingPointType,
@@ -243,6 +245,10 @@ void Grammar::setUpTypes() {
                                              "../Grammar/Type.code");
   TypeTargetBuiltin.excludeFunctionSource("SOURCE_COMMON_CREATE_TYPE",
                                           "../Grammar/Type.code");
+  TypeBitInt.excludeFunctionPrototype("HEADER_COMMON_CREATE_TYPE",
+                                      "../Grammar/Type.code");
+  TypeBitInt.excludeFunctionSource("SOURCE_COMMON_CREATE_TYPE",
+                                   "../Grammar/Type.code");
   UnaryTransformType.excludeFunctionPrototype("HEADER_COMMON_CREATE_TYPE",
                                               "../Grammar/Type.code");
   UnaryTransformType.excludeFunctionSource("SOURCE_COMMON_CREATE_TYPE",
@@ -676,6 +682,21 @@ void Grammar::setUpTypes() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
 
+  // _BitInt(N): the width is a number, or an expression that depends on a
+  // template parameter.
+  TypeBitInt.setFunctionPrototype("HEADER_TYPE_BIT_INT",
+                                  "../Grammar/Type.code");
+  TypeBitInt.setDataPrototype("bool", "is_unsigned", "= false",
+                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                              NO_TRAVERSAL, NO_DELETE);
+  TypeBitInt.setDataPrototype("unsigned int", "width", "= 0",
+                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                              NO_TRAVERSAL, NO_DELETE);
+  TypeBitInt.setDataPrototype("SgExpression*", "width_expression", "= nullptr",
+                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                              DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
+                              OPTIONAL_TRAVERSAL_MEMBER);
+
   TypeLabel.setFunctionPrototype("HEADER_TYPE_LABEL_TYPE",
                                  "../Grammar/Type.code");
   TypeLabel.setDataPrototype("SgName", "name", "= \"\"",
@@ -834,6 +855,9 @@ void Grammar::setUpTypes() {
                                           "../Grammar/Type.code");
   TypeTargetBuiltin.setFunctionSource("SOURCE_TYPE_TARGET_BUILTIN_TYPE",
                                       "../Grammar/Type.code");
+  TypeBitInt.excludeFunctionSource("SOURCE_GET_MANGLED",
+                                   "../Grammar/Type.code");
+  TypeBitInt.setFunctionSource("SOURCE_TYPE_BIT_INT", "../Grammar/Type.code");
   UnaryTransformType.excludeFunctionSource("SOURCE_GET_MANGLED",
                                            "../Grammar/Type.code");
   UnaryTransformType.setFunctionSource("SOURCE_UNARY_TRANSFORM_TYPE",

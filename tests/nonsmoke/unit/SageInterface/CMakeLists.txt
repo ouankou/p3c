@@ -74,6 +74,16 @@ add_test(NAME rex_integer_wide_runtime
 set_tests_properties(rex_integer_wide_runtime
   PROPERTIES LABELS "rex;AST;frontend;sanitizer")
 
+add_executable(rex_bit_int_literal_values rex_bit_int_literal_values.cpp)
+target_link_libraries(rex_bit_int_literal_values PRIVATE ROSE_DLL)
+add_test(NAME rex_bit_int_literal_runtime
+  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_bit_int_literal_runtime.py
+    $<TARGET_FILE:rex_bit_int_literal_values>
+    ${ROSE_LLVM_CLANG_C_DRIVER} ${ROSE_LLVM_CLANG_CXX_DRIVER})
+set_tests_properties(rex_bit_int_literal_runtime
+  PROPERTIES LABELS "rex;AST;frontend")
+
 add_executable(rex_atomic_type_semantics rex_atomic_type_semantics.cpp)
 target_link_libraries(rex_atomic_type_semantics PRIVATE ROSE_DLL)
 add_test(NAME rex_atomic_type_runtime

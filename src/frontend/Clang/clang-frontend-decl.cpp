@@ -84129,6 +84129,10 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     addScalar(V_SgTypeSigned128bitInteger, context.Int128Ty);
     addScalar(V_SgTypeUnsigned128bitInteger, context.UnsignedInt128Ty);
   }
+  // The largest storage unit of _BitInt(N) determines the layout for every N.
+  addScalar(V_SgTypeBitInt,
+            context.getBitIntType(/*Unsigned=*/false,
+                                  context.getTargetInfo().getBitIntMaxAlign()));
   addScalar(V_SgTypeFloat, context.FloatTy);
   addScalar(V_SgTypeDouble, context.DoubleTy);
   addScalar(V_SgTypeLongDouble, context.LongDoubleTy);

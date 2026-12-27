@@ -3802,6 +3802,7 @@ rawNodeProperties(SgNode *node,
   } else if (SgInteger128Val *value = isSgInteger128Val(node)) {
     fields.push_back(jsonString("value_bits") + ": " +
                      rawInteger128Value(value->get_value()));
+    fields.push_back(rawStringField("value_string", value->get_valueString()));
   } else if (SgLongLongIntVal *value = isSgLongLongIntVal(node)) {
     fields.push_back(rawIntegerField("value", value->get_value()));
     fields.push_back(rawStringField("value_string", value->get_valueString()));

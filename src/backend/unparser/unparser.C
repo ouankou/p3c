@@ -2483,6 +2483,8 @@ bool isContextFreeCFamilyBuiltinType(const SgType *type) {
   case T_NULLPTR:
   case T_ELLIPSE:
     return true;
+  case T_BIT_INT:
+    return isSgTypeBitInt(type)->get_width_expression() == nullptr;
   case T_COMPLEX: {
     const SgTypeComplex *complex_type = isSgTypeComplex(type);
     ASSERT_not_null(complex_type);

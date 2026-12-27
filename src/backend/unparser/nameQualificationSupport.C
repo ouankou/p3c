@@ -9331,6 +9331,13 @@ void NameQualificationTraversal::traverseType(SgType *type,
                  currentScope, positionStatement);
     return;
   }
+  if (SgTypeBitInt *bitInt = isSgTypeBitInt(strippedType)) {
+    if (SgExpression *width = bitInt->get_width_expression()) {
+      generateNestedTraversalWithExplicitScope(
+          width, currentScope, positionStatement, nodeReferenceToType);
+    }
+    return;
+  }
   if (SgAutoType *autoType = isSgAutoType(strippedType)) {
     if (SgNonrealRefExp *constraint = autoType->get_type_constraint()) {
       generateNestedTraversalWithExplicitScope(

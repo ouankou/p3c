@@ -29,6 +29,21 @@ requireTargetScalarLayout(SgType *&type, const SgNode *context) {
   const auto &abi = source->get_target_abi();
   ROSE_ASSERT(abi.available);
 
+  if (auto *bit_int = isSgTypeBitInt(type)) {
+    ROSE_ASSERT(bit_int->get_width_expression() == nullptr);
+    // Small types take the smallest storage unit that has room for them, large
+    // types several units of the largest size.
+    const unsigned width = bit_int->get_width();
+    auto layout = abi.scalars.at({V_SgTypeBitInt, 0});
+    unsigned unit = abi.scalars.at({V_SgTypeChar, 0}).size_bits;
+    while (unit < width && unit < layout.size_bits)
+      unit *= 2;
+    layout.size_bits = (width + unit - 1) / unit * unit;
+    layout.alignment_bits = unit;
+    layout.is_unsigned = bit_int->get_is_unsigned();
+    return layout;
+  }
+
   VariantT variant = type->variantT();
   switch (variant) {
   case V_SgTypeSignedShort:
@@ -90,6 +105,14 @@ void SageInterface::requireTargetIntegerDomain(SgType *type,
                                                const SgNode *context,
                                                bool &is_unsigned,
                                                unsigned &width) {
+  ASSERT_not_null(type);
+  type = type->stripTypedefsAndModifiers();
+  if (auto *bit_int = isSgTypeBitInt(type)) {
+    ROSE_ASSERT(bit_int->get_width_expression() == nullptr);
+    is_unsigned = bit_int->get_is_unsigned();
+    width = bit_int->get_width();
+    return;
+  }
   const auto layout = requireTargetScalarLayout(type, context);
   ROSE_ASSERT(isSgIntegralType(type));
   // Boolean values have a two-value domain independent of storage size.

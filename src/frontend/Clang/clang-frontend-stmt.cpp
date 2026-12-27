@@ -14762,13 +14762,26 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
     ROSE_ABORT();
   }
 
+  const bool is_int128 =
+      builtin_type != nullptr &&
+      (builtin_type->getKind() == clang::BuiltinType::Int128 ||
+       builtin_type->getKind() == clang::BuiltinType::UInt128);
+  if (is_int128 ||
+      (literal_type->isBitIntType() && value.getBitWidth() <= 128)) {
+    // A literal with a suffix such as `i128` or `wb`
+    auto *literal = new SgInteger128Val(integer128ValueFromClang(
+        llvm::APSInt(value, literal_type->isUnsignedIntegerType())));
+    literal->set_valueString(spelling);
+    if (!is_int128)
+      literal->set_literal_type(buildTypeFromQualifiedType(literal_type));
+    SageInterface::setOneSourcePositionNull(literal);
+    value_exp = literal;
+  }
+
   if (builtin_type != nullptr) {
     switch (builtin_type->getKind()) {
     case clang::BuiltinType::Int128:
     case clang::BuiltinType::UInt128:
-      value_exp = new SgInteger128Val(integer128ValueFromClang(
-          llvm::APSInt(value, literal_type->isUnsignedIntegerType())));
-      SageInterface::setOneSourcePositionNull(value_exp);
       break;
 
     case clang::BuiltinType::UChar:

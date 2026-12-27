@@ -5915,6 +5915,13 @@ SgNode *ClangToSageTranslator::Traverse(const clang::Type *type) {
   case clang::Type::ExtVector:
     ret_status = VisitExtVectorType((clang::ExtVectorType *)type, &result);
     break;
+  case clang::Type::BitInt:
+    ret_status = VisitBitIntType((clang::BitIntType *)type, &result);
+    break;
+  case clang::Type::DependentBitInt:
+    ret_status =
+        VisitDependentBitIntType((clang::DependentBitIntType *)type, &result);
+    break;
   case clang::Type::Using:
     ret_status = VisitUsingType((clang::UsingType *)type, &result);
     break;
@@ -6026,6 +6033,32 @@ bool ClangToSageTranslator::VisitConstantArrayType(
       type, buildConstantArrayBound(constant_array_type));
 
   return VisitArrayType(constant_array_type, node);
+}
+
+bool ClangToSageTranslator::VisitBitIntType(clang::BitIntType *bit_int_type,
+                                            SgNode **node) {
+  *node = SageBuilder::buildBitIntType(bit_int_type->isUnsigned(),
+                                       bit_int_type->getNumBits());
+  return VisitType(bit_int_type, node);
+}
+
+bool ClangToSageTranslator::VisitDependentBitIntType(
+    clang::DependentBitIntType *bit_int_type, SgNode **node) {
+  SemanticExpressionConstruction semantic_expression(
+      p_semantic_expression_subtree_depth, "dependent-bit-int-width");
+  // Clang shares the type between templates.  Resolve the parameters of the
+  // width in the template that uses it here.
+  llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
+      canonical_context(p_canonical_template_argument_context,
+                        bit_int_type->isCanonicalUnqualified()
+                            ? std::optional<const clang::DeclContext *>(
+                                  currentTemplateParameterDeclContext())
+                            : p_canonical_template_argument_context);
+  SgExpression *width = prepareExpressionForAttachment(
+      isSgExpression(Traverse(bit_int_type->getNumBitsExpr())));
+  requireExactType(width->get_type(), "dependent-bit-int-width", bit_int_type);
+  *node = SageBuilder::buildBitIntType(bit_int_type->isUnsigned(), width);
+  return VisitType(bit_int_type, node);
 }
 
 bool ClangToSageTranslator::VisitDependentSizedArrayType(

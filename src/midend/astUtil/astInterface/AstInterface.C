@@ -3815,6 +3815,8 @@ std::string astInterfaceSemanticTypeName(SgType *type, bool use_global_name) {
     return "__int128";
   case T_UNSIGNED_128BIT_INTEGER:
     return "unsigned __int128";
+  case T_BIT_INT:
+    return SageInterface::getTypeName(type);
   case T_VOID:
     return "void";
   case T_GLOBAL_VOID:

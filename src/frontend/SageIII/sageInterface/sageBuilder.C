@@ -14664,6 +14664,17 @@ SgTypeTargetBuiltin *SageBuilder::buildTargetBuiltinType(
   return result;
 }
 
+SgTypeBitInt *SageBuilder::buildBitIntType(bool is_unsigned,
+                                           unsigned int width) {
+  return SgTypeBitInt::createType(is_unsigned, width);
+}
+
+SgTypeBitInt *SageBuilder::buildBitIntType(bool is_unsigned,
+                                           SgExpression *width) {
+  ASSERT_not_null(width);
+  return new SgTypeBitInt(is_unsigned, 0, width);
+}
+
 SgTypeSignedInt *SageBuilder::buildSignedIntType() {
   SgTypeSignedInt *result = SgTypeSignedInt::createType();
   ROSE_ASSERT(result);

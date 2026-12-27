@@ -1214,6 +1214,9 @@ void Grammar::setUpExpressions() {
   Integer128Val.setDataPrototype(
       "Rose::Integer128Value", "value", "= Rose::Integer128Value()",
       CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  Integer128Val.setDataPrototype(
+      "std::string", "valueString", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   Integer128Val.setFunctionPrototype("HEADER_INTEGER128_LITERAL",
                                      "../Grammar/Expression.code");
   Integer128Val.setFunctionSource("SOURCE_INTEGER128_LITERAL",

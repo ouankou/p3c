@@ -224,6 +224,15 @@ std::string getTypeName(SgType *type) {
   case V_SgTypeDefault:
     typeName = "default";
     break;
+  case V_SgTypeBitInt: {
+    auto *bitInt = isSgTypeBitInt(type);
+    typeName = bitInt->get_is_unsigned() ? "unsigned _BitInt(" : "_BitInt(";
+    typeName += bitInt->get_width_expression() != nullptr
+                    ? bitInt->get_width_expression()->unparseToString()
+                    : std::to_string(bitInt->get_width());
+    typeName += ")";
+    break;
+  }
   case V_SgTypeTargetBuiltin: {
     SgTypeTargetBuiltin *targetBuiltin = isSgTypeTargetBuiltin(type);
     ROSE_ASSERT(targetBuiltin != nullptr);
@@ -644,6 +653,7 @@ bool isDefaultConstructible(SgType *type) {
 
   case V_SgTypeSigned128bitInteger:
   case V_SgTypeUnsigned128bitInteger:
+  case V_SgTypeBitInt:
   case V_SgTypeTargetBuiltin:
 
   case V_SgTypeComplex:
@@ -760,6 +770,7 @@ bool isCopyConstructible(SgType *type) {
 
   case V_SgTypeSigned128bitInteger:
   case V_SgTypeUnsigned128bitInteger:
+  case V_SgTypeBitInt:
   case V_SgTypeTargetBuiltin:
 
   case V_SgReferenceType:
@@ -900,6 +911,7 @@ bool isAssignable(SgType *type) {
 
   case V_SgTypeSigned128bitInteger:
   case V_SgTypeUnsigned128bitInteger:
+  case V_SgTypeBitInt:
   case V_SgTypeTargetBuiltin:
 
   case V_SgTypeComplex:
