@@ -7739,18 +7739,19 @@ void transOmpCritical(SgNode *node) {
   SgVariableSymbol *sym = NULL;
   SgGlobal *global = getGlobalScope(target);
   ROSE_ASSERT(global != NULL);
-  sym = lookupVariableSymbolInParentScopes(SgName(g_lock_name), global);
+  sym = global->get_symbol_table()->find_variable(SgName(g_lock_name));
   if (sym == NULL) {
     SgType *lock_type =
         buildArrayType(buildIntType(), buildIntVal(kKmpCriticalNameBytes /
                                                    sizeof(std::int32_t)));
     SgVariableDeclaration *vardecl =
         buildVariableDeclaration(g_lock_name, lock_type, NULL, global);
+    // The regions with this name in all files exclude each other.
     if (SgInitializedName *lock_decl = getFirstInitializedName(vardecl)) {
       lock_decl->set_gnu_attribute_alignment(kKmpCriticalNameAlignment);
+      lock_decl->setGnuAttributeWeak();
     }
-    setStatic(vardecl);
-    prependStatement(vardecl, global);
+    prependGlobalDeclPreservingLeadingPreproc(vardecl, global);
     sym = getFirstVarSym(vardecl);
   }
   ROSE_ASSERT(sym != NULL);
