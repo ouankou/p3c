@@ -1678,11 +1678,18 @@ UnparseLanguageIndependentConstructs::validatedOriginalExpressionSource(
   if (isSgVarRefExp(owner) != nullptr || isSgFunctionRefExp(owner) != nullptr) {
     fail("requires a typed source-spelling node for this owner role");
   }
-  if (isSgCastExp(owner) != nullptr && isSgCastExp(source) == nullptr) {
+  // Any constant expression can be written for the value of a template
+  // argument.
+  const SgNode *role = owner->get_parent();
+  while (isSgCastExp(role) != nullptr)
+    role = role->get_parent();
+  const bool isTemplateArgument = isSgTemplateArgument(role) != nullptr;
+  if (isSgCastExp(owner) != nullptr && isSgCastExp(source) == nullptr &&
+      !isTemplateArgument) {
     fail("requires a cast expression in the cast-source role");
   }
   if (isSgFunctionCallExp(source) != nullptr &&
-      isSgValueExp(owner) == nullptr) {
+      isSgValueExp(owner) == nullptr && !isTemplateArgument) {
     fail("is a semantic lowering, not source-expression provenance");
   }
 

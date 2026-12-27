@@ -1,3 +1,4 @@
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "clang-decl-utils.hpp"
 #include "clang-floating-value.hpp"
 #include "clang-frontend-private.hpp"
@@ -7265,8 +7266,10 @@ static bool templateArgumentNeedsExplicitAddressOf(SgType *param_type,
     return false;
   }
 
-  return isSgPointerType(expr_type) == nullptr &&
-         isSgPointerMemberType(expr_type) == nullptr;
+  // The pointer to an array or a function can be the result of a conversion.
+  auto *conversion = isSgCastExp(expr);
+  return conversion == nullptr ||
+         conversion->get_value_category() == SgCastExp::e_value_category_lvalue;
 }
 
 // The type of a constexpr variable doesn't show the const that the specifier
@@ -7289,6 +7292,68 @@ bool omitsImpliedConst(SgExpression *expression, SgType *type) {
                                  ? constant->get_base_type()
                                  : SageBuilder::buildModifierType(
                                        constant->get_base_type(), modifier));
+}
+
+// A braced list has no type while the name of its template is dependent.
+static bool isUntypedList(const clang::Expr *expression) {
+  return llvm::isa<clang::InitListExpr>(expression) &&
+         expression->getType()->isVoidType();
+}
+
+// Whether a template argument has no value before an instantiation
+static bool isDependentArgument(const clang::Expr *expression) {
+  return expression->isTypeDependent() || expression->isValueDependent() ||
+         expression->isInstantiationDependent() ||
+         expression->containsUnexpandedParameterPack() ||
+         isUntypedList(expression);
+}
+
+// The expression from which an object is constructed without being written
+const clang::Expr *implicitlyConstructedFrom(const clang::Expr *expression) {
+  const auto *construction =
+      llvm::dyn_cast<clang::CXXConstructExpr>(expression);
+  if (construction == nullptr || construction->getNumArgs() == 0 ||
+      construction->getArg(0)->getSourceRange() !=
+          construction->getSourceRange() ||
+      (construction->getNumArgs() > 1 &&
+       !llvm::isa<clang::CXXDefaultArgExpr>(construction->getArg(1))))
+    return nullptr;
+  return construction->getArg(0);
+}
+
+// The part of a constant that the written expression stands for: the operand of
+// the implicit conversions.  But &a[0] is the converted array a.
+SgExpression *writtenConstantOwner(SgExpression *constant,
+                                   const SgExpression *written) {
+  while (auto *conversion = isSgCastExp(constant)) {
+    conversion->validate_semantic_conversion();
+    if (conversion->get_cast_type() != SgCastExp::e_implicit_cast ||
+        (conversion->get_semantic_conversion_kind() ==
+             SgCastExp::e_semantic_conversion_ArrayToPointerDecay &&
+         written != nullptr &&
+         isSgPointerType(written->get_type()->stripTypedefsAndModifiers()) !=
+             nullptr))
+      break;
+    constant = conversion->get_operand();
+  }
+  return constant;
+}
+
+// The type of a part of an object
+clang::QualType
+constantSubobjectType(const clang::ASTContext &context, clang::QualType object,
+                      const clang::APValue::LValuePathEntry &entry) {
+  if (const clang::ArrayType *array = context.getAsArrayType(object))
+    return array->getElementType();
+  ROSE_ASSERT(object->isRecordType());
+  const clang::Decl *part = entry.getAsBaseOrMember().getPointer();
+  if (const auto *field = llvm::dyn_cast<clang::FieldDecl>(part))
+    return field->isMutable() ? field->getType()
+                              : context.getQualifiedType(
+                                    field->getType(), object.getQualifiers());
+  return context.getQualifiedType(
+      context.getCanonicalTagType(llvm::cast<clang::CXXRecordDecl>(part)),
+      object.getQualifiers());
 }
 
 size_t countExpandedTemplateArgument(const clang::TemplateArgument &arg) {
@@ -7350,6 +7415,9 @@ ClangToSageTranslator::buildConstantReference(clang::ValueDecl *decl) {
   if (decl == nullptr) {
     return nullptr;
   }
+  if (auto *object = llvm::dyn_cast<clang::TemplateParamObjectDecl>(decl))
+    return buildConstantValue(object->getValue(),
+                              object->getType().getUnqualifiedType());
 
   SgSymbol *sym = GetSymbolFromSymbolTable(decl);
   if (sym == nullptr) {
@@ -7406,9 +7474,157 @@ ClangToSageTranslator::buildConstantReference(clang::ValueDecl *decl) {
   return nullptr;
 }
 
+// The members of a class or the elements of an array
+SgExprListExp *
+ClangToSageTranslator::buildConstantMembers(const clang::APValue &value,
+                                            clang::QualType type) {
+  clang::ASTContext &context = p_compiler_instance->getASTContext();
+  auto publish = [this](auto *expression) {
+    publishCanonicalSemanticExpressionSourceProvenance(expression,
+                                                       "constant-members");
+    return expression;
+  };
+  auto build = [&](const clang::APValue &member,
+                   clang::QualType member_type) -> SgExpression * {
+    SgType *translated_type =
+        requireExactType(buildTypeFromQualifiedType(member_type),
+                         "constant-member-type", member_type.getTypePtr());
+    if (member.isStruct() || member.isUnion() || member.isArray())
+      return publish(SageBuilder::buildAggregateInitializer_nfi(
+          buildConstantMembers(member, member_type), translated_type,
+          SgAggregateInitializer::e_aggregate_initializer_source_braced));
+    return buildConstantExpression(member, member_type);
+  };
+
+  SgExprListExp *members = SageBuilder::buildExprListExp_nfi();
+  if (value.isArray()) {
+    const clang::QualType element_type =
+        context.getAsArrayType(type)->getElementType();
+    for (unsigned index = 0; index < value.getArraySize(); ++index)
+      members->append_expression(build(index < value.getArrayInitializedElts()
+                                           ? value.getArrayInitializedElt(index)
+                                           : value.getArrayFiller(),
+                                       element_type));
+  } else if (value.isStruct()) {
+    const clang::CXXRecordDecl *record =
+        type->castAsCXXRecordDecl()->getDefinition();
+    ROSE_ASSERT(record->getNumVBases() == 0);
+    unsigned index = 0;
+    for (const clang::CXXBaseSpecifier &base : record->bases())
+      members->append_expression(
+          build(value.getStructBase(index++), base.getType()));
+    for (const clang::FieldDecl *field : record->fields())
+      if (!field->isUnnamedBitField())
+        members->append_expression(build(
+            value.getStructField(field->getFieldIndex()), field->getType()));
+  } else if (const clang::FieldDecl *field = value.getUnionField()) {
+    SgExpression *initializer = build(value.getUnionValue(), field->getType());
+    if (isSgInitializer(initializer) == nullptr)
+      initializer = publish(SageBuilder::buildAssignInitializer_nfi(
+          initializer, buildTypeFromQualifiedType(field->getType())));
+    SgExpression *member =
+        buildConstantReference(const_cast<clang::FieldDecl *>(field));
+    ROSE_ASSERT(isSgVarRefExp(member) != nullptr);
+    auto *designator = publish(
+        new SgDesignator(SgDesignator::e_designator_field, member, nullptr));
+    member->set_parent(designator);
+    designator->validate_designator();
+    SgExprListExp *designators = SageBuilder::buildExprListExp_nfi();
+    designators->append_expression(designator);
+    members->append_expression(publish(new SgDesignatedInitializer(
+        publish(designators), isSgInitializer(initializer))));
+  }
+  return publish(members);
+}
+
+// The object that a constant pointer or reference designates
+SgExpression *
+ClangToSageTranslator::buildConstantObject(const clang::APValue &pointer) {
+  const clang::ValueDecl *variable =
+      pointer.getLValueBase().dyn_cast<const clang::ValueDecl *>();
+  if (variable == nullptr || pointer.isLValueOnePastTheEnd()) {
+    fprintf(stderr, "REX_FRONTEND_INVARIANT[semantic-template-argument]: a "
+                    "constant pointer doesn't point to a declared object\n");
+    ROSE_ABORT();
+  }
+  SgExpression *object =
+      buildConstantReference(const_cast<clang::ValueDecl *>(variable));
+  if (!pointer.hasLValuePath())
+    return object;
+
+  clang::ASTContext &context = p_compiler_instance->getASTContext();
+  auto publish = [this](SgExpression *expression) {
+    publishCanonicalSemanticExpressionSourceProvenance(expression,
+                                                       "constant-object");
+    return expression;
+  };
+  auto translate = [this](clang::QualType object_type) {
+    return requireExactType(buildTypeFromQualifiedType(object_type),
+                            "constant-object-type", object_type.getTypePtr());
+  };
+  clang::QualType object_type = variable->getType().getNonReferenceType();
+  for (const clang::APValue::LValuePathEntry &entry : pointer.getLValuePath()) {
+    const clang::QualType part =
+        constantSubobjectType(context, object_type, entry);
+    if (object_type->isArrayType()) {
+      const auto layout = measureSubscriptLayout(context, part, object_type);
+      const uint64_t index = entry.getAsArrayIndex();
+      ROSE_ASSERT(index <=
+                  static_cast<uint64_t>(std::numeric_limits<long long>::max()));
+      object = publish(SageBuilder::buildPntrArrRefExp_nfi(
+          object, publish(SageBuilder::buildLongLongIntVal_nfi(index, "")),
+          translate(part), layout.result_storage_size_bytes,
+          {layout.stride_bits}));
+    } else if (const auto *field = llvm::dyn_cast<clang::FieldDecl>(
+                   entry.getAsBaseOrMember().getPointer())) {
+      object = publish(SageBuilder::buildDotExp_nfi(
+          object, buildConstantReference(const_cast<clang::FieldDecl *>(field)),
+          translate(part)));
+    } else {
+      object = SageBuilder::buildCastExp_nfi(
+          object, translate(part), SgCastExp::e_implicit_cast,
+          SgCastExp::e_semantic_conversion_DerivedToBase,
+          SgCastExp::e_value_category_lvalue, {translate(part)}, nullptr);
+      publishCanonicalSemanticImplicitConversionProvenance(
+          isSgCastExp(object), "constant-object-base");
+    }
+    object_type = part;
+  }
+  return object;
+}
+
+// An expression with a constant value of the given type
+SgExpression *
+ClangToSageTranslator::buildConstantExpression(const clang::APValue &value,
+                                               clang::QualType type) {
+  SgExpression *expression = buildConstantValue(value, type);
+  SgType *translated_type =
+      requireExactType(buildTypeFromQualifiedType(type),
+                       "constant-expression-type", type.getTypePtrOrNull());
+  if (templateArgumentNeedsExplicitAddressOf(translated_type, expression))
+    return buildConstantAddress(expression, translated_type);
+  return buildTemplateDeclarationValue(expression, translated_type);
+}
+
 SgExpression *
 ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
-                                          SgType *value_type) {
+                                          clang::QualType type) {
+  SgType *value_type =
+      requireExactType(buildTypeFromQualifiedType(type), "constant-value-type",
+                       type.getTypePtrOrNull());
+  if (value.isStruct() || value.isUnion()) {
+    // Clang writes the values of classes with constructors like this, too.
+    SgConstructorInitializer *object =
+        SageBuilder::buildConstructorInitializer_nfi(
+            nullptr, buildConstantMembers(value, type), value_type,
+            /*need_name=*/true, /*need_qualifier=*/true,
+            /*need_parenthesis_after_name=*/false,
+            constructorInitializerAssociatedClassUnknown(value_type));
+    object->set_is_braced_initialized(true);
+    publishCanonicalSemanticExpressionSourceProvenance(object,
+                                                       "constant-object");
+    return object;
+  }
   if (value.isInt()) {
     SgExpression *expression =
         buildIntegralTemplateArgExpr(value.getInt(), value_type);
@@ -7439,7 +7655,6 @@ ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
     return expression;
   }
   if (value.isLValue()) {
-    clang::APValue::LValueBase base = value.getLValueBase();
     if (value.isNullPointer()) {
       SgType *canonical_value_type =
           value_type != nullptr
@@ -7471,18 +7686,7 @@ ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
       }
       return null_pointer;
     }
-    if (const clang::ValueDecl *decl =
-            base.dyn_cast<const clang::ValueDecl *>()) {
-      return buildConstantReference(const_cast<clang::ValueDecl *>(decl));
-    }
-    if (const clang::Expr *expr = base.dyn_cast<const clang::Expr *>()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
-              "APValue lvalue base expression=%s has no exact declaration "
-              "identity\n",
-              expr->getStmtClassName());
-      ROSE_ABORT();
-    }
+    return buildConstantObject(value);
   }
   if (value.isMemberPointer()) {
     const clang::ValueDecl *member = value.getMemberPointerDecl();
@@ -7844,11 +8048,8 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                          "template-argument-structural-value",
                          structural_qual_type.getTypePtrOrNull());
     const clang::APValue &value = arg.getAsStructuralValue();
-    SgExpression *value_expr = buildConstantValue(value, value_type);
-    if (value_expr != nullptr &&
-        templateArgumentNeedsExplicitAddressOf(value_type, value_expr)) {
-      value_expr = buildConstantAddress(value_expr, value_type);
-    }
+    SgExpression *value_expr =
+        buildConstantExpression(value, structural_qual_type);
     if (value_expr != nullptr) {
       sg_arg = new SgTemplateArgument(SgTemplateArgument::nontype_argument,
                                       /*isArrayBoundUnknownType=*/false,
@@ -7891,10 +8092,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                                 : p_canonical_template_argument_context);
       SgExpression *sg_expr = nullptr;
       SgType *expression_type = nullptr;
-      const bool dependent_expression =
-          clang_expr->isTypeDependent() || clang_expr->isValueDependent() ||
-          clang_expr->isInstantiationDependent() ||
-          clang_expr->containsUnexpandedParameterPack();
+      const bool dependent_expression = isDependentArgument(clang_expr);
       const bool preserve_source_spelling =
           p_semantic_template_argument_expression_depth == 0;
       const clang::Expr *source_surface_expression = clang_expr;
@@ -7911,7 +8109,9 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                            source_surface_expression)) {
           wrapped = constant->getSubExpr();
         } else {
-          break;
+          wrapped = implicitlyConstructedFrom(source_surface_expression);
+          if (wrapped == nullptr)
+            break;
         }
         source_surface_expression = wrapped;
         if (source_surface_expression == nullptr) {
@@ -7931,7 +8131,21 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                     const_cast<clang::Expr *>(source_surface_expression)))
               : nullptr;
       SgExpression *semantic_source_owner = nullptr;
-      if (dependent_expression) {
+      const auto converted_argument =
+          p_converted_reference_arguments.find(clang_expr);
+      const bool is_converted =
+          converted_argument != p_converted_reference_arguments.end();
+      if (isUntypedList(clang_expr)) {
+        auto *elements = isSgExprListExp(source_expression != nullptr
+                                             ? source_expression
+                                             : Traverse(clang_expr));
+        ROSE_ASSERT(elements != nullptr);
+        elements->set_source_form(SgExprListExp::e_expression_list_plain);
+        expression_type = SgTypeDependent::createType();
+        sg_expr =
+            SageBuilder::buildBracedInitializer_nfi(elements, expression_type);
+        applySourceRange(sg_expr, clang_expr->getSourceRange());
+      } else if (dependent_expression) {
         sg_expr = source_expression != nullptr
                       ? source_expression
                       : isSgExpression(Traverse(const_cast<clang::Expr *>(
@@ -8010,6 +8224,25 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           }
           ROSE_ABORT();
         }
+      } else if (is_converted &&
+                 (converted_argument->second.getKind() ==
+                      clang::TemplateArgument::Declaration ||
+                  converted_argument->second.getKind() ==
+                      clang::TemplateArgument::StructuralValue)) {
+        // The conversion to the type of the parameter is a part of the
+        // argument, but a reference to a function template only has the
+        // expression before it.
+        const std::unique_ptr<SgTemplateArgument> converted(
+            translateTemplateArgument(converted_argument->second,
+                                      explicitlySpecified));
+        sg_expr = converted->get_expression();
+        ROSE_ASSERT(sg_expr != nullptr && converted->get_type() != nullptr);
+        // An expression has no reference type.
+        expression_type = Rose::AST::referencedType(converted->get_type());
+        converted->set_expression(nullptr);
+        sg_expr->set_parent(nullptr);
+        semantic_source_owner =
+            writtenConstantOwner(sg_expr, source_expression);
       } else {
         clang::Expr::EvalResult evaluation;
         // TemplateArgument::Expression retains the source expression's value
@@ -8020,14 +8253,8 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
         // Evaluate the semantic constant value; address and reference
         // arguments are published by Clang as declaration/structural
         // arguments and retain their typed lvalue identity on those paths.
-        const bool resolved_declaration_identity =
-            p_resolved_reference_current_semantic_argument_kind.has_value() &&
-            *p_resolved_reference_current_semantic_argument_kind ==
-                clang::TemplateArgument::Declaration;
         const bool evaluate_as_lvalue =
-            clang_expr->isGLValue() &&
-            (!p_resolved_reference_current_semantic_argument_kind.has_value() ||
-             resolved_declaration_identity);
+            clang_expr->isGLValue() && !is_converted;
         clang::ASTContext &context = p_compiler_instance->getASTContext();
         bool evaluated =
             evaluate_as_lvalue
@@ -8035,22 +8262,21 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                 : clang_expr->EvaluateAsRValue(evaluation, context);
         // An overloaded template doesn't tell yet whether its parameter is a
         // reference.  A local variable has no constant address.
-        if (!evaluated && evaluate_as_lvalue && !resolved_declaration_identity)
+        if (!evaluated && evaluate_as_lvalue)
           evaluated = clang_expr->EvaluateAsRValue(evaluation, context);
         if (!evaluated) {
           fprintf(stderr,
                   "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
                   "expression=%s category=%s is not an exact constant value\n",
                   clang_expr->getStmtClassName(),
-                  evaluate_as_lvalue ? "resolved-declaration-glvalue"
-                                     : "resolved-value");
+                  evaluate_as_lvalue ? "glvalue" : "resolved-value");
           ROSE_ABORT();
         }
         // Evaluated values require the resolved semantic type. Source-facing
         // aliases can retain nonreal template identities even when Clang has
         // resolved their underlying type (including Boolean constants).
         // The independently owned source expression retains that spelling.
-        clang::QualType canonical_expression_type =
+        const clang::QualType canonical_expression_type =
             clang_expr->getType().getCanonicalType();
         expression_type = requireExactType(
             buildTypeFromQualifiedType(canonical_expression_type),
@@ -8062,6 +8288,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
         const bool declaration_identity_conversion =
             llvm::isa<clang::DeclRefExpr>(source_surface_expression) &&
             !semantic_conversions.empty() &&
+            !canonical_expression_type->isRecordType() &&
             (source_surface_qual_type->isArrayType() ||
              source_surface_qual_type->isFunctionType());
         if (declaration_identity_conversion) {
@@ -8085,7 +8312,8 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           }
         }
         if (sg_expr == nullptr) {
-          sg_expr = buildConstantValue(evaluation.Val, expression_type);
+          sg_expr =
+              buildConstantValue(evaluation.Val, canonical_expression_type);
           if (sg_expr == nullptr) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[semantic-template-argument]: "
@@ -8137,6 +8365,8 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                       : "<null>");
           ROSE_ABORT();
         }
+      }
+      if (!dependent_expression) {
         if (direct_source_reference != nullptr &&
             !applyDirectDeclRefSourceSurface(direct_source_reference,
                                              p_compiler_instance,
@@ -8242,29 +8472,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
 
   clang::TemplateArgument arg = arg_loc.getArgument();
 
-  auto exact_source_surface_owner = [](SgExpression *semantic_expression,
-                                       const char *producer) -> SgExpression * {
-    ASSERT_not_null(semantic_expression);
-    ASSERT_not_null(producer);
-    std::set<SgExpression *> visited;
-    SgExpression *owner = semantic_expression;
-    while (SgCastExp *conversion = isSgCastExp(owner)) {
-      if (!visited.insert(owner).second) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[template-argument-source-owner]: "
-                "producer=%s semantic conversion=%p is cyclic\n",
-                producer, static_cast<void *>(conversion));
-        ROSE_ABORT();
-      }
-      conversion->validate_semantic_conversion();
-      if (conversion->get_cast_type() != SgCastExp::e_implicit_cast) {
-        return owner;
-      }
-      owner = conversion->get_operand();
-    }
-    return owner;
-  };
-
   auto attach_source_expression_to_semantic_argument =
       [&](SgExpression *source_expression, const char *producer,
           SgTemplateArgument *semantic_argument) -> SgTemplateArgument * {
@@ -8296,7 +8503,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                                      : nullptr;
     SgExpression *source_surface_owner =
         semantic_expression != nullptr
-            ? exact_source_surface_owner(semantic_expression, producer)
+            ? writtenConstantOwner(semantic_expression, source_expression)
             : nullptr;
     const bool exact_argument_kind = semantic_argument != nullptr &&
                                      semantic_argument->get_argumentType() ==
@@ -8419,7 +8626,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     ASSERT_not_null(semantic_argument);
     SgExpression *semantic_expression = semantic_argument->get_expression();
     ASSERT_not_null(semantic_expression);
-    auto *surface = exact_source_surface_owner(semantic_expression, producer);
+    auto *surface = writtenConstantOwner(semantic_expression, nullptr);
     if (auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(expression)) {
       if (applyDirectDeclRefSourceSurface(reference, p_compiler_instance,
                                           surface))
@@ -8604,7 +8811,9 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
                        llvm::dyn_cast<clang::ConstantExpr>(expr)) {
           wrapped = constant->getSubExpr();
         } else {
-          break;
+          wrapped = implicitlyConstructedFrom(expr);
+          if (wrapped == nullptr)
+            break;
         }
         expr = wrapped;
         if (expr == nullptr) {
@@ -8615,10 +8824,7 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           ROSE_ABORT();
         }
       }
-      const bool dependent_expression = expr->isTypeDependent() ||
-                                        expr->isValueDependent() ||
-                                        expr->isInstantiationDependent() ||
-                                        expr->containsUnexpandedParameterPack();
+      const bool dependent_expression = isDependentArgument(expr);
       if (dependent_expression) {
         // A dependent non-type argument has no independently evaluated semantic
         // value.  Its written expression is therefore the argument's one typed
@@ -8928,49 +9134,36 @@ SgTemplateArgumentPtrList ClangToSageTranslator::buildTemplateArguments(
   return arg_list;
 }
 
+void ClangToSageTranslator::setConvertedArguments(
+    const clang::TemplateArgumentListInfo &written,
+    const clang::TemplateArgumentList &converted) {
+  auto append = [](auto &&self, std::vector<clang::TemplateArgument> &list,
+                   const clang::TemplateArgument &argument) -> void {
+    if (argument.getKind() != clang::TemplateArgument::Pack) {
+      list.push_back(argument);
+      return;
+    }
+    for (const clang::TemplateArgument &element : argument.pack_elements())
+      self(self, list, element);
+  };
+  std::vector<clang::TemplateArgument> expressions, values;
+  for (const clang::TemplateArgumentLoc &argument : written.arguments())
+    append(append, expressions, argument.getArgument());
+  for (const clang::TemplateArgument &argument : converted.asArray())
+    append(append, values, argument);
+  ROSE_ASSERT(expressions.size() <= values.size());
+  for (size_t index = 0; index < expressions.size(); ++index)
+    if (expressions[index].getKind() == clang::TemplateArgument::Expression)
+      p_converted_reference_arguments[expressions[index].getAsExpr()] =
+          values[index];
+}
+
 SgTemplateArgumentPtrList ClangToSageTranslator::buildTemplateArguments(
     const clang::TemplateArgumentListInfo &arg_info, bool explicitlySpecified) {
   SgTemplateArgumentPtrList arg_list;
 
   for (const clang::TemplateArgumentLoc &arg_loc : arg_info.arguments()) {
-    const bool resolved_reference_surface =
-        p_resolved_reference_written_argument_owner == &arg_info;
-    const size_t expanded_count =
-        countExpandedTemplateArgument(arg_loc.getArgument());
-    if (resolved_reference_surface) {
-      const size_t cursor = p_resolved_reference_semantic_argument_cursor;
-      if (cursor + expanded_count >
-          p_resolved_reference_semantic_argument_kinds.size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[explicit-template-reference-"
-                "arguments]: written argument range=[%zu,%zu) exceeds "
-                "resolved semantic argument count=%zu\n",
-                cursor, cursor + expanded_count,
-                p_resolved_reference_semantic_argument_kinds.size());
-        ROSE_ABORT();
-      }
-      std::optional<clang::TemplateArgument::ArgKind> expected_kind;
-      for (size_t index = cursor; index < cursor + expanded_count; ++index) {
-        const clang::TemplateArgument::ArgKind kind =
-            p_resolved_reference_semantic_argument_kinds[index];
-        if (expected_kind.has_value() && *expected_kind != kind) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[explicit-template-reference-"
-                  "arguments]: one written argument expands to heterogeneous "
-                  "semantic kinds=%d/%d at index=%zu\n",
-                  static_cast<int>(*expected_kind), static_cast<int>(kind),
-                  index);
-          ROSE_ABORT();
-        }
-        expected_kind = kind;
-      }
-      p_resolved_reference_current_semantic_argument_kind = expected_kind;
-    }
     appendTemplateArguments(arg_list, arg_loc, explicitlySpecified);
-    if (resolved_reference_surface) {
-      p_resolved_reference_semantic_argument_cursor += expanded_count;
-      p_resolved_reference_current_semantic_argument_kind.reset();
-    }
   }
 
   return arg_list;

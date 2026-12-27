@@ -75742,17 +75742,6 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
               written_nonreal_decl->get_tpl_args();
           const SgTemplateArgumentPtrList &semantic_arguments =
               semantic_instantiation->get_semanticTemplateArguments();
-          const clang::RecordType *semantic_record_type =
-              var_decl->getType()->getAs<clang::RecordType>();
-          clang::ClassTemplateSpecializationDecl *clang_semantic_instantiation =
-              semantic_record_type != nullptr
-                  ? llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(
-                        semantic_record_type->getDecl())
-                  : nullptr;
-          const clang::TemplateArgumentList *clang_semantic_arguments =
-              clang_semantic_instantiation != nullptr
-                  ? &clang_semantic_instantiation->getTemplateArgs()
-                  : nullptr;
           if (semantic_arguments.size() < written_arguments.size()) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[variable-template-type-surface]: "
@@ -75765,149 +75754,23 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                     semantic_arguments.size());
             ROSE_ABORT();
           }
-          std::vector<clang::TemplateArgument>
-              flattened_clang_semantic_arguments;
-          if (clang_semantic_arguments != nullptr) {
-            std::function<void(const clang::TemplateArgument &)>
-                append_flattened_argument =
-                    [&](const clang::TemplateArgument &argument) {
-                      if (argument.getKind() == clang::TemplateArgument::Pack) {
-                        for (const clang::TemplateArgument &pack_element :
-                             argument.pack_elements()) {
-                          append_flattened_argument(pack_element);
-                        }
-                        return;
-                      }
-                      flattened_clang_semantic_arguments.push_back(argument);
-                    };
-            for (unsigned index = 0; index < clang_semantic_arguments->size();
-                 ++index) {
-              append_flattened_argument(clang_semantic_arguments->get(index));
-            }
-          }
-          if (clang_semantic_arguments == nullptr ||
-              flattened_clang_semantic_arguments.size() <
-                  written_arguments.size() ||
-              spec_loc.getNumArgs() != written_arguments.size()) {
+          // Clang compares the converted arguments of both types.
+          if (spec_loc.getNumArgs() != written_arguments.size() ||
+              !var_decl->getASTContext().hasSameUnqualifiedType(
+                  spec_loc.getType(), var_decl->getType())) {
             fprintf(stderr,
                     "REX_FRONTEND_INVARIANT[variable-template-type-"
                     "surface]: variable=%s has no exact Clang written-to-"
                     "semantic argument correspondence written=%zu "
-                    "TypeLoc=%u semantic=%u flattened-semantic=%zu\n",
+                    "TypeLoc=%u\n",
                     var_decl->getQualifiedNameAsString().c_str(),
-                    written_arguments.size(), spec_loc.getNumArgs(),
-                    clang_semantic_arguments != nullptr
-                        ? clang_semantic_arguments->size()
-                        : 0,
-                    flattened_clang_semantic_arguments.size());
+                    written_arguments.size(), spec_loc.getNumArgs());
             ROSE_ABORT();
           }
 
           for (size_t index = 0; index < written_arguments.size(); ++index) {
             SgTemplateArgument *written_argument = written_arguments[index];
             SgTemplateArgument *semantic_argument = semantic_arguments[index];
-            clang::TemplateArgument clang_written_argument =
-                spec_loc.getArgLoc(index).getArgument();
-
-            clang::TemplateArgument clang_semantic_argument =
-                flattened_clang_semantic_arguments[index];
-
-            bool exact_clang_identity =
-                var_decl->getASTContext().isSameTemplateArgument(
-                    clang_written_argument, clang_semantic_argument);
-            if (!exact_clang_identity &&
-                clang_written_argument.getKind() ==
-                    clang::TemplateArgument::Expression &&
-                clang_semantic_argument.getKind() ==
-                    clang::TemplateArgument::Integral) {
-              // Clang retains the exact written expression in TypeLoc while
-              // the specialization owns its evaluated integral argument.
-              // Prove their correspondence with Clang's constant evaluator;
-              // textual or SAGE-mangle equality would incorrectly require
-              // the source and semantic representations to be identical.
-              clang::Expr *written_expression =
-                  clang_written_argument.getAsExpr();
-              clang::Expr::EvalResult evaluation;
-              exact_clang_identity =
-                  written_expression != nullptr &&
-                  written_expression->EvaluateAsInt(
-                      evaluation, var_decl->getASTContext()) &&
-                  evaluation.Val.isInt() &&
-                  var_decl->getASTContext().hasSameType(
-                      written_expression->getType(),
-                      clang_semantic_argument.getIntegralType()) &&
-                  llvm::APSInt::isSameValue(
-                      evaluation.Val.getInt(),
-                      clang_semantic_argument.getAsIntegral());
-            }
-            if (!exact_clang_identity &&
-                clang_written_argument.getKind() ==
-                    clang::TemplateArgument::Expression &&
-                clang_semantic_argument.getKind() ==
-                    clang::TemplateArgument::Declaration) {
-              // TypeLoc retains the exact source expression for converted
-              // non-type arguments such as `X<array>` and `X<&S::member>`,
-              // while the specialization canonicalizes the same value to its
-              // declaration identity.  Prove that correspondence through
-              // Clang constant evaluation.  A textual or Sage-expression
-              // comparison cannot establish overload resolution, array decay,
-              // or qualification conversions.
-              clang::Expr *written_expression =
-                  clang_written_argument.getAsExpr();
-              clang::ValueDecl *semantic_declaration =
-                  llvm::dyn_cast_or_null<clang::ValueDecl>(
-                      clang_semantic_argument.getAsDecl());
-              const clang::Expr *written_identity_expression =
-                  written_expression != nullptr
-                      ? written_expression->IgnoreParenImpCasts()
-                      : nullptr;
-              const clang::DeclRefExpr *written_decl_ref =
-                  llvm::dyn_cast_or_null<clang::DeclRefExpr>(
-                      written_identity_expression);
-              const clang::ValueDecl *written_referenced_declaration =
-                  written_decl_ref != nullptr ? written_decl_ref->getDecl()
-                                              : nullptr;
-              const clang::QualType semantic_parameter_type =
-                  clang_semantic_argument.getParamTypeForDecl();
-              const bool exact_reference_identity =
-                  semantic_declaration != nullptr &&
-                  written_referenced_declaration != nullptr &&
-                  !semantic_parameter_type.isNull() &&
-                  semantic_parameter_type->isReferenceType() &&
-                  written_expression->isLValue() &&
-                  semantic_declaration->getCanonicalDecl() ==
-                      written_referenced_declaration->getCanonicalDecl();
-              clang::Expr::EvalResult evaluation;
-              const bool evaluated = written_expression != nullptr &&
-                                     written_expression->EvaluateAsRValue(
-                                         evaluation, var_decl->getASTContext());
-              const clang::ValueDecl *evaluated_declaration = nullptr;
-              if (evaluated && evaluation.Val.isLValue() &&
-                  !evaluation.Val.isNullPointer()) {
-                clang::APValue::LValueBase base =
-                    evaluation.Val.getLValueBase();
-                evaluated_declaration =
-                    base.dyn_cast<const clang::ValueDecl *>();
-              }
-              const bool exact_declaration_designator =
-                  evaluated_declaration != nullptr &&
-                  ((!evaluation.Val.hasLValuePath() ||
-                    evaluation.Val.getLValuePath().empty()) ||
-                   (evaluated_declaration->getType()->isArrayType() &&
-                    evaluation.Val.getLValuePath().size() == 1 &&
-                    evaluation.Val.getLValuePath().front().getAsArrayIndex() ==
-                        0));
-              const bool exact_evaluated_identity =
-                  semantic_declaration != nullptr &&
-                  evaluated_declaration != nullptr &&
-                  semantic_declaration->getCanonicalDecl() ==
-                      evaluated_declaration->getCanonicalDecl() &&
-                  evaluation.Val.getLValueOffset().isZero() &&
-                  !evaluation.Val.isLValueOnePastTheEnd() &&
-                  exact_declaration_designator;
-              exact_clang_identity =
-                  exact_reference_identity || exact_evaluated_identity;
-            }
             bool exact_sage_shape =
                 written_argument != nullptr && semantic_argument != nullptr &&
                 written_argument->get_argumentType() ==
@@ -75924,15 +75787,14 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
               exact_sage_shape = SageInterface::templateArgumentEquivalence(
                   written_argument, semantic_argument);
             }
-            if (!exact_clang_identity || !exact_sage_shape) {
+            if (!exact_sage_shape) {
               fprintf(
                   stderr,
                   "REX_FRONTEND_INVARIANT[variable-template-type-"
                   "surface]: variable=%s written argument=%zu has no "
                   "exact semantic counterpart on instantiation=%p/%s "
                   "written=%p/%s type=%p/%s source-type=%p/%s "
-                  "semantic=%p/%s type=%p/%s source-type=%p/%s "
-                  "clang-kinds=%d/%d clang-identity=%d sage-shape=%d\n",
+                  "semantic=%p/%s type=%p/%s source-type=%p/%s\n",
                   var_decl->getQualifiedNameAsString().c_str(), index,
                   static_cast<void *>(semantic_instantiation),
                   semantic_instantiation->get_name().getString().c_str(),
@@ -75977,10 +75839,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                       ? semantic_argument->get_sourceSpelledType()
                             ->class_name()
                             .c_str()
-                      : "<null>",
-                  static_cast<int>(clang_written_argument.getKind()),
-                  static_cast<int>(clang_semantic_argument.getKind()),
-                  exact_clang_identity ? 1 : 0, exact_sage_shape ? 1 : 0);
+                      : "<null>");
               ROSE_ABORT();
             }
 
