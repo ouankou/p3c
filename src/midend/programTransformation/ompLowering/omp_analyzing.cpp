@@ -403,52 +403,100 @@ static void visitImplicitVariables(
   }
 }
 
-// Map a variable to the device. The clauses of a directive that copy variables
-// to the device are extended before a new one of the given kind is made.
-static void addImplicitMapItem(SgOmpClauseBodyStatement *target,
-                               SgInitializedName *variable,
-                               SgExpression *locator,
-                               SgOmpClause::omp_map_operator_enum map_type) {
-  SgOmpMapClause *map_clause = NULL;
-  for (SgOmpClause *clause : getClause(target, V_SgOmpMapClause)) {
-    SgOmpMapClause *candidate = isSgOmpMapClause(clause);
-    const SgOmpClause::omp_map_operator_enum operation =
-        candidate->get_operation();
-    if (operation == SgOmpClause::e_omp_map_to ||
-        operation == SgOmpClause::e_omp_map_present ||
-        operation == SgOmpClause::e_omp_map_self ||
-        operation == SgOmpClause::e_omp_map_tofrom ||
-        operation == SgOmpClause::e_omp_map_unknown) {
-      map_clause = candidate;
-      break;
+// Adds variables to clauses of target directives that map them in one way. The
+// clauses of the source keep their variables, since they can have modifiers.
+class ImplicitMapClauses {
+public:
+  void add(SgOmpClauseBodyStatement *target, SgInitializedName *variable,
+           SgExpression *locator, SgOmpClause::omp_map_operator_enum map_type) {
+    SgOmpMapClause *&clause = clauses[{target, map_type}];
+    if (clause == nullptr) {
+      SgExprListExp *items = buildExprListExp();
+      clause = new SgOmpMapClause(items, map_type);
+      items->set_parent(clause);
+      setOneSourcePositionForTransformation(clause);
+      addGeneratedOmpClause(target, clause);
     }
-  }
-  if (map_clause == NULL) {
-    SgExprListExp *items = buildExprListExp();
-    map_clause = new SgOmpMapClause(items, map_type);
-    items->set_parent(map_clause);
-    setOneSourcePositionForTransformation(map_clause);
-    addGeneratedOmpClause(target, map_clause);
+
+    setSourcePositionForTransformation(locator);
+    SgOmpMapItem *item = new SgOmpMapItem(locator);
+    locator->set_parent(item);
+    setOneSourcePositionForTransformation(item);
+    clause->get_variables()->append_expression(item);
+    markImplicitTargetMapVariable(target, variable);
   }
 
-  setSourcePositionForTransformation(locator);
-  SgOmpMapItem *item = new SgOmpMapItem(locator);
-  locator->set_parent(item);
-  setOneSourcePositionForTransformation(item);
-  map_clause->get_variables()->append_expression(item);
-  markImplicitTargetMapVariable(target, variable);
+private:
+  std::map<
+      std::pair<SgOmpClauseBodyStatement *, SgOmpClause::omp_map_operator_enum>,
+      SgOmpMapClause *>
+      clauses;
+};
+
+// What the defaultmap clauses of a directive say about the variables of a type
+static SgOmpClause::omp_defaultmap_behavior_enum
+defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
+  const SgOmpClause::omp_defaultmap_category_enum category =
+      isPointerType(type) ? SgOmpClause::e_omp_defaultmap_category_pointer
+      : SageInterface::isScalarType(type)
+          ? SgOmpClause::e_omp_defaultmap_category_scalar
+          : SgOmpClause::e_omp_defaultmap_category_aggregate;
+  for (SgOmpClause *clause : getClause(target, V_SgOmpDefaultmapClause)) {
+    SgOmpDefaultmapClause *defaultmap = isSgOmpDefaultmapClause(clause);
+    if (defaultmap->get_category() == category ||
+        defaultmap->get_category() ==
+            SgOmpClause::e_omp_defaultmap_category_unspecified)
+      return defaultmap->get_behavior();
+  }
+  return SgOmpClause::e_omp_defaultmap_behavior_default;
 }
 
-static void patchUpImplicitMappingVariables(SgFile *file) {
+// Map the variables that a target region uses although the directive has no
+// clause for them.
+static void patchUpImplicitMappingVariables(SgFile *file,
+                                            ImplicitMapClauses &map_clauses) {
   auto map_variable = [&](SgOmpClauseBodyStatement *target,
                           SgVariableSymbol *symbol) {
     SgInitializedName *variable = symbol->get_declaration();
-    if (!isSgGlobal(variable->get_scope()) &&
-        isSharedInEnclosingConstructs(variable, target))
+    SgType *type = symbol->get_type()->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                                 SgType::STRIP_TYPEDEF_TYPE |
+                                                 SgType::STRIP_REFERENCE_TYPE);
+    SgArrayType *array_type = isSgArrayType(type);
+    // Scalars and pointers are copied to the device, aggregates back too.
+    SgOmpClause::omp_map_operator_enum map_type =
+        isPointerType(type) || SageInterface::isScalarType(type) ||
+                isConstType(array_type != nullptr
+                                ? SageInterface::getArrayElementType(array_type)
+                                : symbol->get_type())
+            ? SgOmpClause::e_omp_map_to
+            : SgOmpClause::e_omp_map_tofrom;
+    switch (defaultmapBehavior(target, type)) {
+    case SgOmpClause::e_omp_defaultmap_behavior_alloc:
+      map_type = SgOmpClause::e_omp_map_alloc;
+      break;
+    case SgOmpClause::e_omp_defaultmap_behavior_to:
+      map_type = SgOmpClause::e_omp_map_to;
+      break;
+    case SgOmpClause::e_omp_defaultmap_behavior_from:
+      map_type = SgOmpClause::e_omp_map_from;
+      break;
+    case SgOmpClause::e_omp_defaultmap_behavior_tofrom:
+      map_type = SgOmpClause::e_omp_map_tofrom;
+      break;
+    case SgOmpClause::e_omp_defaultmap_behavior_firstprivate:
+      addClauseVariable(variable, target, V_SgOmpFirstprivateClause);
       return;
+    default:
+      break;
+    }
+    // The other parts of a combined directive update the variable.
+    if (isInClauseVariableList(
+            variable, target,
+            toVariantVector({V_SgOmpLastprivateClause, V_SgOmpLinearClause})))
+      map_type = SgOmpClause::e_omp_map_tofrom;
 
     SgExpression *locator = buildVarRefExp(symbol);
-    if (SgArrayType *array_type = isSgArrayType(symbol->get_type())) {
+    if (array_type != nullptr) {
       SgExpression *array_length = array_type->get_index();
       if (array_length == nullptr ||
           isSgNullExpression(array_length) != nullptr) {
@@ -464,11 +512,12 @@ static void patchUpImplicitMappingVariables(SgFile *file) {
               buildIntVal(0), copyExpression(array_length), buildIntVal(1)),
           array_type->get_base_type());
     }
-    addImplicitMapItem(target, variable, locator, SgOmpClause::e_omp_map_to);
+    map_clauses.add(target, variable, locator, map_type);
   };
+  // The result of a reduction has its own way back from the device.
   visitImplicitVariables(file, target_directives,
-                         {V_SgOmpPrivateClause, V_SgOmpSharedClause,
-                          V_SgOmpFirstprivateClause, V_SgOmpMapClause},
+                         {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
+                          V_SgOmpReductionClause, V_SgOmpMapClause},
                          map_variable);
 } // end patchUpImplicitMappingVariables()
 
@@ -527,20 +576,19 @@ static void patchUpImplicitSharedVariables(SgFile *file) {
                          add_clause);
 } // end patchUpImplicitSharedVariables()
 
-// map variables in omp target firstprivate clause
-static void
-normalizeOmpMapVariables(SgFile *file, const VariantVector &clause_vv,
-                         SgOmpClause::omp_map_operator_enum map_type) {
+// Copy firstprivate variables of target directives to the device.
+static void mapFirstprivateVariables(SgFile *file,
+                                     ImplicitMapClauses &map_clauses) {
   for (SgOmpClauseBodyStatement *target :
        collectDirectives(file, target_directives)) {
     for (SgInitializedName *variable :
-         collectClauseVariables(target, clause_vv)) {
+         collectClauseVariables(target, V_SgOmpFirstprivateClause)) {
       if (!isInClauseVariableList(variable, target, V_SgOmpMapClause))
-        addImplicitMapItem(target, variable, buildVarRefExp(variable),
-                           map_type);
+        map_clauses.add(target, variable, buildVarRefExp(variable),
+                        SgOmpClause::e_omp_map_to);
     }
   }
-} // end normalizeOmpMapVariables()
+}
 
 bool isInOmpTargetRegion(SgStatement *node) {
   SgOmpExecStatement *target = isSgOmpExecStatement(node);
@@ -846,14 +894,10 @@ void analyze_omp(SgSourceFile *file) {
 
   patchUpImplicitSharedVariables(file);
 
-  patchUpImplicitMappingVariables(file);
-
-  // Convert firstprivate/private/shared clause in target directive to map
-  // clause because later only map clause will be lowered for data transferring.
-  VariantVector clause_vv = VariantVector(V_SgOmpFirstprivateClause);
-  clause_vv.push_back(V_SgOmpPrivateClause);
-  clause_vv.push_back(V_SgOmpSharedClause);
-  normalizeOmpMapVariables(file, clause_vv, SgOmpClause::e_omp_map_to);
+  // Only map clauses transfer data.
+  ImplicitMapClauses map_clauses;
+  patchUpImplicitMappingVariables(file, map_clauses);
+  mapFirstprivateVariables(file, map_clauses);
 
   VariantVector loop_directive_vv = VariantVector(V_SgOmpForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetParallelForStatement);
