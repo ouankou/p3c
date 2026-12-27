@@ -1025,10 +1025,24 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
     string member_name = i_name->get_name().str();
     SgType *member_type = SageInterface::materializeTypeWithCopyMap(
         i_name->get_type(), type_bindings);
+    SgType *written_type = NULL;
     // The structure can come before the class that a capture pointer leads to.
-    if (symsUsingAddress.find(i_symbol) == symsUsingAddress.end())
-      member_type = isCapturePointer(i_name) ? buildPointerType(buildVoidType())
-                                             : captureValueType(member_type);
+    if (symsUsingAddress.find(i_symbol) == symsUsingAddress.end()) {
+      if (isCapturePointer(i_name)) {
+        member_type = buildPointerType(buildVoidType());
+      } else {
+        member_type = captureValueType(member_type);
+        written_type = exactCapturedVariableSourceType(i_name);
+        if (written_type != NULL)
+          written_type =
+              captureValueType(SageInterface::materializeTypeWithCopyMap(
+                  written_type, type_bindings));
+        if (written_type == member_type)
+          written_type = NULL;
+        else if (written_type != NULL)
+          written_type = SageInterface::typeForNewOwner(written_type);
+      }
+    }
     // use pointer type or its original type?
     SgType *non_typef_type = member_type->stripType(SgType::STRIP_TYPEDEF_TYPE);
     if (symsUsingAddress.find(i_symbol) != symsUsingAddress.end()) {
@@ -1045,8 +1059,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
         member_type = buildPointerType(buildVoidType());
       }
     }
-    SgVariableDeclaration *member_decl =
-        buildVariableDeclaration(member_name, member_type, NULL, def_scope);
+    SgVariableDeclaration *member_decl = buildVariableDeclaration(
+        member_name, member_type, NULL, def_scope, written_type);
     appendStatement(member_decl, def_scope);
   }
 

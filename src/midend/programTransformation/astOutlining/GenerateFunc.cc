@@ -343,6 +343,19 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
             param, "outlined-function-template-parameter");
     // Every use names all arguments.
     param_copy->set_defaultTypeParameter(NULL);
+    // The arguments satisfy the constraints already.
+    if (param_copy->get_sourceTypeConstraint() != NULL)
+      param_copy->set_templateParameterKeyword(
+          SgTemplateParameter::keyword_typename);
+    for (SgExpression *constraint : {param_copy->get_typeConstraint(),
+                                     param_copy->get_sourceTypeConstraint()}) {
+      if (constraint == NULL)
+        continue;
+      constraint->set_parent(NULL);
+      SageInterface::deleteAST(constraint);
+    }
+    param_copy->set_typeConstraint(NULL);
+    param_copy->set_sourceTypeConstraint(NULL);
     if (SgExpression *value = param_copy->get_defaultExpressionParameter()) {
       param_copy->set_defaultExpressionParameter(NULL);
       value->set_parent(NULL);
@@ -357,30 +370,6 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
     copy->push_back(param_copy);
   }
   return copy;
-}
-
-static std::string getTemplateParameterName(const SgTemplateParameter *param) {
-  if (param == NULL)
-    return "";
-
-  if (SgInitializedName *init_name = param->get_initializedName())
-    return init_name->get_name().getString();
-
-  if (SgNonrealType *nonreal_type = isSgNonrealType(param->get_type()))
-    return nonreal_type->get_name().getString();
-
-  if (SgTemplateType *template_type = isSgTemplateType(param->get_type()))
-    return template_type->get_name().getString();
-
-  if (SgNonrealDecl *nonreal_decl =
-          isSgNonrealDecl(param->get_templateDeclaration()))
-    return nonreal_decl->get_name().getString();
-
-  if (SgTemplateDeclaration *template_decl =
-          isSgTemplateDeclaration(param->get_templateDeclaration()))
-    return template_decl->get_name().getString();
-
-  return "";
 }
 
 // The template parameters a declaration's body can name are the ones its
@@ -438,6 +427,55 @@ appendLexicalTemplateParameters(SgDeclarationStatement *declaration,
   }
   if (own != NULL)
     parameters.insert(parameters.end(), own->begin(), own->end());
+}
+
+// The type of a value and the parameters of a template template parameter can
+// depend on the parameters ahead of them.
+static bool dependsOnParameters(SgTemplateParameter *parameter,
+                                const std::set<std::string> &names) {
+  if (SgInitializedName *value = parameter->get_initializedName())
+    for (const std::string &used : ASTtools::namedTemplateParameters(value))
+      if (names.count(used) != 0)
+        return true;
+  auto *declared =
+      isSgTemplateDeclaration(parameter->get_templateDeclaration());
+  if (parameter->get_parameterType() !=
+          SgTemplateParameter::template_parameter ||
+      declared == nullptr)
+    return false;
+  const SgTemplateParameterPtrList &own = declared->get_templateParameters();
+  return std::any_of(own.begin(), own.end(), [&](SgTemplateParameter *inner) {
+    return dependsOnParameters(inner, names);
+  });
+}
+
+SgTemplateParameterPtrList
+Outliner::outlinedTemplateParameters(SgFunctionDeclaration *function,
+                                     std::set<std::string> *left_out) {
+  SgTemplateParameterPtrList lexical;
+  appendLexicalTemplateParameters(function, lexical);
+  SgTemplateParameterPtrList parameters;
+  SgTemplateParameterPtrList packs;
+  std::set<std::string> behind_packs;
+  for (SgTemplateParameter *parameter : lexical) {
+    const std::string name = ASTtools::templateParameterName(parameter);
+    if (name.empty())
+      continue;
+    if (parameter->get_is_parameter_pack()) {
+      packs.push_back(parameter);
+      behind_packs.insert(name);
+      continue;
+    }
+    const bool depends = dependsOnParameters(parameter, behind_packs);
+    if (depends)
+      behind_packs.insert(name);
+    else
+      parameters.push_back(parameter);
+    if (depends && left_out != nullptr)
+      left_out->insert(name);
+  }
+  parameters.insert(parameters.end(), packs.begin(), packs.end());
+  return parameters;
 }
 
 static Outliner::OutlinedLocalTypeTemplateEntry *
@@ -506,7 +544,7 @@ static void collectLocalTypeTemplateParameters(
         parameter_name += "_" + std::to_string(suffix);
       bool occupied = false;
       for (SgTemplateParameter *parameter : template_params) {
-        if (getTemplateParameterName(parameter) == parameter_name) {
+        if (ASTtools::templateParameterName(parameter) == parameter_name) {
           occupied = true;
           break;
         }
@@ -628,8 +666,8 @@ Outliner::buildWrapperDeclaration(const SgName &name,
                                   SgScopeStatement *scope) {
   const auto ownership =
       SageBuilder::declaration_ownership::transformationDetached();
-  SgTemplateParameterPtrList parameters;
-  appendLexicalTemplateParameters(source, parameters);
+  const SgTemplateParameterPtrList parameters =
+      outlinedTemplateParameters(source);
   if (parameters.empty())
     return SageBuilder::buildStructDeclaration(ownership, name, scope);
 
@@ -932,6 +970,14 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
     }
     if (isTypedefVisibleFromScope(typedef_decl, func_body))
       continue;
+    // The members of a class template have a dependent name.
+    SgScopeStatement *owner = typedef_decl->get_scope();
+    while (isSgClassDefinition(owner) &&
+           !isSgTemplateClassDeclaration(
+               isSgClassDefinition(owner)->get_declaration()))
+      owner = isSgClassDefinition(owner)->get_declaration()->get_scope();
+    if (isSgClassDefinition(owner))
+      continue;
 
     const bool function_owned = SageInterface::getEnclosingFunctionDeclaration(
                                     typedef_decl, true) != NULL;
@@ -1019,28 +1065,48 @@ struct OutlinedFuncParam_t {
   SgType *source_type = NULL;
 };
 
+// A parameter that is written as an array or a function is a pointer to the
+// element or the function.
+static SgType *adjustedParameterType(SgType *written) {
+  bool is_const = false, is_volatile = false;
+  for (SgType *type = written; type != nullptr;) {
+    if (auto *alias = isSgTypedefType(type)) {
+      type = alias->get_base_type();
+    } else if (auto *modifier = isSgModifierType(type)) {
+      const SgConstVolatileModifier &qualifiers =
+          modifier->get_typeModifier().get_constVolatileModifier();
+      is_const |= qualifiers.isConst();
+      is_volatile |= qualifiers.isVolatile();
+      type = modifier->get_base_type();
+    } else if (auto *array = isSgArrayType(type)) {
+      // The qualifiers of an array belong to its elements.
+      SgType *element = array->get_base_type();
+      if (is_const)
+        element = SageBuilder::buildConstType(element);
+      if (is_volatile)
+        element = SageBuilder::buildVolatileType(element);
+      return SageBuilder::buildPointerType(element);
+    } else if (isSgFunctionType(type)) {
+      return SageBuilder::buildPointerType(type);
+    } else {
+      break;
+    }
+  }
+  return written;
+}
+
 static bool isExactAdjustedParameterTypePair(SgType *semanticType,
                                              SgType *sourceType) {
   if (semanticType == NULL || sourceType == NULL)
     return false;
-  if (SageInterface::cxxSourceTypeMatchesSemanticType(sourceType, semanticType))
-    return true;
-
-  SgType *sourceBase = sourceType->stripType(SgType::STRIP_TYPEDEF_TYPE |
-                                             SgType::STRIP_MODIFIER_TYPE);
-  SgType *adjustedSource = NULL;
-  if (SgArrayType *arrayType = isSgArrayType(sourceBase)) {
-    adjustedSource = SageBuilder::buildPointerType(arrayType->get_base_type());
-  } else if (isSgFunctionType(sourceBase) != NULL) {
-    adjustedSource = SageBuilder::buildPointerType(sourceBase);
-  }
-  return adjustedSource != NULL &&
-         SageInterface::cxxSourceTypeMatchesSemanticType(adjustedSource,
-                                                         semanticType);
+  return SageInterface::cxxSourceTypeMatchesSemanticType(sourceType,
+                                                         semanticType) ||
+         SageInterface::cxxSourceTypeMatchesSemanticType(
+             adjustedParameterType(sourceType), semanticType);
 }
 
-static SgType *
-exactCapturedVariableSourceType(const SgInitializedName *initializedName) {
+SgType *Outliner::exactCapturedVariableSourceType(
+    const SgInitializedName *initializedName) {
   ROSE_ASSERT(initializedName != NULL);
   SgType *semanticType = initializedName->get_type();
   ROSE_ASSERT(semanticType != NULL);
@@ -1101,8 +1167,13 @@ exactCapturedVariableSourceType(const SgInitializedName *initializedName) {
             static_cast<void *>(semanticType), static_cast<void *>(syntaxType));
     ROSE_ABORT();
   }
-  if (syntaxType == semanticType)
+  SgType *adjustedType = adjustedParameterType(syntaxType);
+  // The name of an array or function type isn't the name of the pointer.
+  if (adjustedType == semanticType ||
+      (adjustedType != syntaxType && isSgArrayType(syntaxType) == nullptr &&
+       isSgFunctionType(syntaxType) == nullptr))
     return sourceType;
+  syntaxType = adjustedType;
   if (sourceType != NULL && sourceType != syntaxType) {
     fprintf(stderr,
             "REX_OUTLINER_INVARIANT[parameter-source-type]: "
@@ -1137,7 +1208,7 @@ createParam(const SgInitializedName
   ROSE_ASSERT(i_name);
   SgType *init_type = i_name->get_type();
   ROSE_ASSERT(init_type);
-  SgType *source_init_type = exactCapturedVariableSourceType(i_name);
+  SgType *source_init_type = Outliner::exactCapturedVariableSourceType(i_name);
 
   // Store the adjusted original types into param_base_type
   // primitive types: --> original type
@@ -1159,17 +1230,6 @@ createParam(const SgInitializedName
 
     if (source_init_type != NULL) {
       source_param_base_type = source_init_type;
-      if (isSgFunctionDefinition(i_name->get_scope())) {
-        SgType *source_adjustment = source_param_base_type->stripType(
-            SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE);
-        if (SgArrayType *arrayType = isSgArrayType(source_adjustment)) {
-          source_param_base_type =
-              SageBuilder::buildPointerType(arrayType->get_base_type());
-        } else if (isSgFunctionType(source_adjustment) != NULL) {
-          source_param_base_type =
-              SageBuilder::buildPointerType(source_adjustment);
-        }
-      }
       source_param_base_type = addressedObjectType(source_param_base_type);
     }
 
@@ -1487,12 +1547,51 @@ static SgName allocateExactUnpackLocalName(const SgName &requestedName,
   }
 }
 
+// A member function that is defined outside of its class can give the template
+// parameters of the class other names.
+static void bindRenamedParameters(const std::set<SgType *> &types,
+                                  SgFunctionDeclaration *user,
+                                  SgCopyHelp &type_bindings) {
+  for (auto *scope = isSgClassDefinition(user->get_scope()); scope != nullptr;
+       scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
+    auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
+    if (record == nullptr)
+      continue;
+    const SgTemplateParameterPtrList &own = record->get_templateParameters();
+    const SgTemplateParameterPtrList names =
+        Outliner::templateParametersIn(user, record);
+    for (size_t index = 0; index < own.size(); ++index) {
+      SgTemplateParameter *from = own[index], *to = names.at(index);
+      if (ASTtools::templateParameterName(from) ==
+          ASTtools::templateParameterName(to))
+        continue;
+      auto *from_type = isSgTemplateType(from->get_type());
+      auto *to_type = isSgTemplateType(to->get_type());
+      if (from_type == nullptr || to_type == nullptr) {
+        type_bindings.insertCopiedNodePair(from, to);
+        continue;
+      }
+      for (SgType *type : types) {
+        auto *use = isSgTemplateType(type);
+        if (use != nullptr && use->get_name() == from_type->get_name() &&
+            use->get_template_parameter_depth() ==
+                from_type->get_template_parameter_depth() &&
+            use->get_template_parameter_position() ==
+                from_type->get_template_parameter_position())
+          type_bindings.insertCopiedNodePair(
+              use, ASTtools::templateParameterUse(to_type));
+      }
+    }
+  }
+}
+
 // Inside a class template, a class, enum or typedef that it contains is known
 // by its name.  The outlined function is outside, where the type depends on the
 // arguments.
 void Outliner::bindMemberTypes(SgBasicBlock *source_body,
                                const ASTtools::VarSymSet_t &symbols,
                                SgCopyHelp &type_bindings) {
+  SgFunctionDeclaration *user = getEnclosingFunctionDeclaration(source_body);
   std::set<SgType *> types;
   for (SgNode *node : ASTtools::writtenNodes(source_body))
     for (const auto &member : node->returnDataMemberPointers())
@@ -1505,8 +1604,9 @@ void Outliner::bindMemberTypes(SgBasicBlock *source_body,
   for (SgType *type : types)
     if (auto *named = isSgNamedType(type))
       if (SgNonrealDecl *outside =
-              Outliner::buildDependentName(named->get_declaration()))
+              Outliner::buildDependentName(named->get_declaration(), user))
         type_bindings.insertCopiedNodePair(type, outside->get_type());
+  bindRenamedParameters(types, user, type_bindings);
 }
 
 static SgVariableDeclaration *createUnpackDecl(
@@ -1530,7 +1630,8 @@ static SgVariableDeclaration *createUnpackDecl(
   // the original data type of the variable passed via parameter
   SgType *orig_var_type = SageInterface::materializeTypeWithCopyMap(
       i_name->get_type(), type_bindings);
-  SgType *orig_var_source_type = exactCapturedVariableSourceType(i_name);
+  SgType *orig_var_source_type =
+      Outliner::exactCapturedVariableSourceType(i_name);
   if (orig_var_source_type != nullptr)
     orig_var_source_type = SageInterface::materializeTypeWithCopyMap(
         orig_var_source_type, type_bindings);
@@ -1550,40 +1651,6 @@ static SgVariableDeclaration *createUnpackDecl(
     orig_var_source_type = NULL;
   }
   SgArrayType *global_array_type = getGlobalArrayType(i_name);
-  bool is_array_parameter = false;
-  if (isSgFunctionDefinition(i_name->get_scope())) {
-    ROSE_ASSERT(isSgArrayType(orig_var_type) == NULL);
-    SgType *source_base =
-        orig_var_source_type != NULL
-            ? orig_var_source_type->stripType(SgType::STRIP_TYPEDEF_TYPE |
-                                              SgType::STRIP_MODIFIER_TYPE)
-            : NULL;
-    SgArrayType *source_array = isSgArrayType(source_base);
-    if (source_array != NULL) {
-      SgType *adjusted_source =
-          SageBuilder::buildPointerType(source_array->get_base_type());
-      if (!SageInterface::cxxSourceTypeMatchesSemanticType(adjusted_source,
-                                                           orig_var_type)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                "array parameter=%s has contradictory adjusted semantic "
-                "and source types\n",
-                i_name->get_name().getString().c_str());
-        ROSE_ABORT();
-      }
-      orig_var_source_type =
-          adjusted_source != orig_var_type ? adjusted_source : NULL;
-      if (orig_var_type == NULL || isSgPointerType(orig_var_type) == NULL) {
-        std::cerr << "REX_OUTLINER_INVARIANT[unpack-source-type]: captured "
-                     "array parameter="
-                  << i_name->get_name()
-                  << " has no exact adjusted pointer type\n";
-        ROSE_ABORT();
-      }
-      is_array_parameter = true;
-    }
-  }
-
   const bool use_cxx_reference_for_pointer_deref =
       SageInterface::is_Cxx_language() &&
       (Outliner::temp_variable || Outliner::useStructureWrapper) &&
@@ -1615,19 +1682,12 @@ static SgVariableDeclaration *createUnpackDecl(
       if (orig_var_source_type != NULL) {
         local_source_type = captureReferenceType(orig_var_source_type);
       }
-    } else if (isPointerDeref || (!isPointerDeref && is_array_parameter)) {
+    } else if (isPointerDeref) {
       // Liao 3/11/2015. For a parameter of a reference type, we have to
       // specially tweak the unpacking statement It is not allowed to create a
       // pointer to a reference type. So we use a pointer to its raw type
       // (stripped reference type) instead. use pointer dereferencing for some
-      if (!isPointerDeref && is_array_parameter) {
-        // A C/C++ array parameter already has its first dimension adjusted to
-        // a pointer in orig_var_type above.  The generated unpack local
-        // represents that adjusted parameter value itself; adding another
-        // pointer layer produces T (**)[N] and changes the program type.
-        local_type = orig_var_type;
-        local_source_type = orig_var_source_type;
-      } else if (global_array_type != NULL) {
+      if (global_array_type != NULL) {
         local_type = buildCArrayDecayPointerType(global_array_type);
         if (orig_var_source_type != NULL) {
           SgArrayType *source_array =
@@ -3040,7 +3100,8 @@ public:
         target = introduction->get_declaration();
       // The arguments of a template belong to its name.
       if (isSgTemplateClassDeclaration(target) != nullptr ||
-          isSgTemplateTypedefDeclaration(target) != nullptr)
+          isSgTemplateTypedefDeclaration(target) != nullptr ||
+          Outliner::isCompleteName(isSgNonrealDecl(use->get_declaration())))
         return type;
       if (auto *alias = isSgTypedefDeclaration(target))
         return alias->get_type();
@@ -3123,12 +3184,14 @@ static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
   }
 }
 
-// Outside of a class template, its static member functions and the enumerators
-// of its scoped enums are dependent names, such as `Outer<T>::function`.
+// Outside of a class template, its static members and its enumerators are
+// dependent names, such as `Outer<T>::function`.
 static void nameTemplateMembers(SgBasicBlock *region) {
-  auto member_of = [](SgDeclarationStatement *owner,
-                      const SgName &name) -> SgNonrealDecl * {
-    SgNonrealDecl *outer = Outliner::buildDependentName(owner);
+  SgFunctionDeclaration *user = getEnclosingFunctionDeclaration(region);
+  auto member_of = [user](SgDeclarationStatement *owner,
+                          const SgName &name) -> SgNonrealDecl * {
+    SgNonrealDecl *outer =
+        owner != nullptr ? Outliner::buildDependentName(owner, user) : nullptr;
     if (outer == nullptr)
       return nullptr;
     return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
@@ -3145,19 +3208,32 @@ static void nameTemplateMembers(SgBasicBlock *region) {
     else if (auto *reference = isSgTemplateMemberFunctionRefExp(node))
       function = reference->get_symbol();
     auto *enumerator = isSgEnumVal(node);
+    SgInitializedName *variable = nullptr;
+    if (auto *reference = isSgVarRefExp(node))
+      variable = reference->get_symbol()->get_declaration();
     SgNonrealDecl *outside = nullptr;
     if (name != nullptr)
-      outside =
-          Outliner::buildDependentName(name->get_symbol()->get_declaration());
+      outside = Outliner::buildDependentName(
+          name->get_symbol()->get_declaration(), user);
     else if (function != nullptr)
       outside = member_of(
           isSgClassDefinition(function->get_declaration()->get_scope())
               ->get_declaration(),
           function->get_name());
-    else if (enumerator != nullptr &&
-             enumerator->get_declaration()->get_isScopedEnum())
-      outside =
-          member_of(enumerator->get_declaration(), enumerator->get_name());
+    else if (enumerator != nullptr) {
+      SgDeclarationStatement *owner = enumerator->get_declaration();
+      if (!enumerator->get_declaration()->get_isScopedEnum()) {
+        auto *record = isSgClassDefinition(owner->get_scope());
+        owner = record != nullptr ? record->get_declaration() : nullptr;
+      }
+      outside = member_of(owner, enumerator->get_name());
+    } else if (variable != nullptr && variable->get_declaration()
+                                          ->get_declarationModifier()
+                                          .get_storageModifier()
+                                          .isStatic()) {
+      if (auto *record = isSgClassDefinition(variable->get_scope()))
+        outside = member_of(record->get_declaration(), variable->get_name());
+    }
     if (outside == nullptr)
       continue;
     auto *symbol = isSgNonrealSymbol(outside->get_symbol_from_symbol_table());
@@ -3518,8 +3594,8 @@ SgFunctionDeclaration *Outliner::generateFunction(
   SgFunctionDeclaration *enclosing_func = getEnclosingFunctionDeclaration(s);
   ROSE_ASSERT(enclosing_func != NULL);
 
-  SgTemplateParameterPtrList template_params;
-  appendLexicalTemplateParameters(enclosing_func, template_params);
+  SgTemplateParameterPtrList template_params =
+      outlinedTemplateParameters(enclosing_func);
   collectLocalTypeTemplateParameters(syms, enclosing_func, template_params,
                                      local_type_template_plan);
   if (!local_type_template_plan.entries.empty() &&

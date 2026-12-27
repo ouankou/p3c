@@ -186,13 +186,75 @@ static bool isForInitOrTest(const SgStatement *s) {
  *  \brief Check whether the candidate statement satisfies the
  *  conditions of an outlineable statement.
  */
-const SgThisExp *Outliner::copiedThis(const SgStatement *statement) {
-  for (SgNode *node : NodeQuery::querySubTree(
-           const_cast<SgStatement *>(statement), V_SgThisExp)) {
+const char *Outliner::unsupportedCode(const SgStatement *statement) {
+  auto *region = const_cast<SgStatement *>(statement);
+  // Outside of the class, nothing means the copy that such a lambda has.
+  for (SgNode *node : NodeQuery::querySubTree(region, V_SgThisExp)) {
     auto *capture = isSgLambdaCapture(node->get_parent());
     if (capture != nullptr && capture->get_capture_variable() == node &&
         !capture->get_capture_by_reference())
-      return isSgThisExp(node);
+      return "a lambda that captures `*this`";
+  }
+  SgFunctionDeclaration *function =
+      SageInterface::getEnclosingFunctionDeclaration(region);
+  for (SgNode *node : NodeQuery::querySubTree(region, V_SgVarRefExp)) {
+    SgInitializedName *variable =
+        isSgVarRefExp(node)->get_symbol()->get_declaration();
+    if (variable->get_is_parameter_pack() &&
+        !SageInterface::isAncestor(region, variable))
+      return "a function parameter pack from outside of the region";
+  }
+  // The type names the parameter of the function around the region.
+  for (SgNode *node : NodeQuery::querySubTree(region, V_SgInitializedName)) {
+    SgType *type = isSgInitializedName(node)->get_type()->stripType(
+        SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+        SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
+        SgType::STRIP_ARRAY_TYPE);
+    auto *dependent = isSgNonrealType(type);
+    auto *name = dependent != nullptr
+                     ? isSgNonrealDecl(dependent->get_declaration())
+                     : nullptr;
+    if (name != nullptr &&
+        isSgTemplateDeclaration(name->get_templateDeclaration()) != nullptr)
+      return "a variable with the type of a template template parameter that "
+             "is declared";
+  }
+  std::set<std::string> left_out;
+  const SgTemplateParameterPtrList parameters =
+      outlinedTemplateParameters(function, &left_out);
+  if (!left_out.empty())
+    for (SgNode *part : {static_cast<SgNode *>(function->get_parameterList()),
+                         static_cast<SgNode *>(function->get_definition())})
+      for (const std::string &name : ASTtools::namedTemplateParameters(part))
+        if (left_out.count(name) != 0)
+          return "a template parameter that depends on a parameter pack";
+  if (parameters.size() > 1 &&
+      parameters[parameters.size() - 2]->get_is_parameter_pack())
+    return "a template with several parameter packs";
+  // The names that `this` and the members of a class template get outside of
+  // it consist of the names of its parameters.
+  const bool uses_object =
+      !NodeQuery::querySubTree(region, V_SgThisExp).empty();
+  for (auto *scope = isSgClassDefinition(function->get_scope());
+       scope != nullptr;
+       scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
+    auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
+    if (record == nullptr)
+      continue;
+    const bool specializes =
+        !record->get_templateSpecializationArguments().empty();
+    const SgTemplateParameterPtrList names =
+        templateParametersIn(function, record);
+    for (size_t index = 0; index < names.size(); ++index) {
+      const std::string name = ASTtools::templateParameterName(names[index]);
+      if (uses_object && !specializes && name.empty())
+        return "the object of a class template with an unnamed parameter";
+      if (specializes &&
+          ASTtools::templateParameterName(
+              record->get_templateParameters().at(index)) != name)
+        return "a member function that renames the parameters of a partial "
+               "specialization";
+    }
   }
   return nullptr;
 }
@@ -280,9 +342,9 @@ bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
     return false;
   }
 
-  if (copiedThis(s) != nullptr) {
+  if (const char *unsupported = unsupportedCode(s)) {
     if (verbose)
-      cerr << "*** Can't outline a lambda that captures `*this`. ***" << endl;
+      cerr << "*** Can't outline " << unsupported << ". ***" << endl;
     return false;
   }
 

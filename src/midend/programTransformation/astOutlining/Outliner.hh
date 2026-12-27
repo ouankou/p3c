@@ -250,11 +250,20 @@ ROSE_DLL_API void commandLineProcessing(std::vector<std::string> &argvList);
 //! Returns true iff the statement is "outlineable."
 ROSE_DLL_API bool isOutlineable(const SgStatement *s, bool verbose = false);
 /*!
- *  \brief Returns the `*this` that a lambda in the statement captures, or null.
- *  Nothing means the copy that such a lambda has outside of the class, so the
- *  statement can't be outlined.
+ *  \brief Returns what in or around the statement has no form outside of its
+ *  function, or null.
  */
-ROSE_DLL_API const SgThisExp *copiedThis(const SgStatement *statement);
+ROSE_DLL_API const char *unsupportedCode(const SgStatement *statement);
+/*!
+ *  \brief Returns the parameters that the outlined functions of a function, and
+ *  the structures for their arguments, get from the templates around it.  Every
+ *  use names all arguments: only the last parameter can be a pack, and a
+ *  parameter without a name is not there.  Neither is a value whose type depends
+ *  on the pack; \a left_out gets the names of these.
+ */
+SgTemplateParameterPtrList
+outlinedTemplateParameters(SgFunctionDeclaration *function,
+                           std::set<std::string> *left_out = nullptr);
 
 /*!
  *  \brief Create a unique outlined-function name for the specified
@@ -509,12 +518,30 @@ void appendIndividualFunctionCallArgs(
         varUsingOriginalType, // symbols which should be passed using their
                               // original types
     SgExprListExp *e_list);   // the result expression list
+//! Returns how the source writes the type of a captured variable, or null if
+//! the semantic type tells it.
+SgType *exactCapturedVariableSourceType(const SgInitializedName *variable);
+/*!
+ *  \brief Returns the parameters of a class template around a function, under the
+ *  names that they have in the function.  A member function that is defined
+ *  outside of its class can give them other names.
+ */
+SgTemplateParameterPtrList
+templateParametersIn(SgFunctionDeclaration *user,
+                     SgTemplateClassDeclaration *record);
 /*!
  *  \brief Returns the dependent name that a class template, or a class, enum or
  *  other name inside it, has outside of that template, such as
- *  `Outer<T>::Inner`, or null for a declaration that is not in a template.
+ *  `Outer<T>::Inner`, or null for a declaration that is not in a template.  The
+ *  arguments have the names that the template parameters have in \a user.
  */
-SgNonrealDecl *buildDependentName(SgDeclarationStatement *declaration);
+SgNonrealDecl *buildDependentName(SgDeclarationStatement *declaration,
+                                  SgFunctionDeclaration *user = nullptr);
+/*!
+ *  \brief Returns true if a dependent name begins with the arguments of an
+ *  outermost template, so that it has the same meaning in other functions.
+ */
+bool isCompleteName(SgNonrealDecl *use);
 /*!
  *  \brief Forgets how the source under \a root qualifies names.  The written
  *  names fit the scope that they are in, and not always one that the code moves

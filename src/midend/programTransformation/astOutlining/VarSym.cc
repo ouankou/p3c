@@ -258,6 +258,9 @@ getVarSymFromName_const(const SgInitializedName *name) {
     symbol = alias->get_base();
   if (isSgEnumFieldSymbol(symbol) != nullptr)
     return nullptr;
+  // Code can't use a parameter without a name, so it has no symbol.
+  if (symbol == nullptr && name->get_name().is_null())
+    return nullptr;
   auto *variable = isSgVariableSymbol(symbol);
   if (variable == nullptr || variable->get_declaration() == nullptr) {
     fprintf(stderr,

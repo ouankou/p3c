@@ -18,6 +18,7 @@
 #include <string>
 
 #include "ASTtools.hh"
+#include "RoseAst.h"
 
 #include "Outliner.hh"
 
@@ -263,6 +264,25 @@ static void appendExplicitTemplateArguments(
   }
 }
 
+// The nodes of a name that is built here have no place in the source.
+static SgTemplateArgument *copyArgument(const SgTemplateArgument *argument) {
+  SgTemplateArgument *copy = SageInterface::deepCopy(argument);
+  for (SgNode *node : RoseAst(copy)) {
+    auto *located = isSgLocatedNode(node);
+    if (located == nullptr)
+      continue;
+    delete located->get_startOfConstruct();
+    located->set_startOfConstruct(nullptr);
+    delete located->get_endOfConstruct();
+    located->set_endOfConstruct(nullptr);
+    if (auto *expression = isSgExpression(located)) {
+      delete expression->get_operatorPosition();
+      expression->set_operatorPosition(nullptr);
+    }
+  }
+  return copy;
+}
+
 static SgNonrealDecl *buildName(const SgName &name, SgScopeStatement *scope,
                                 const SgTemplateArgumentPtrList *arguments,
                                 SgDeclarationStatement *target,
@@ -272,19 +292,124 @@ static SgNonrealDecl *buildName(const SgName &name, SgScopeStatement *scope,
                              ->get_declaration());
 }
 
+SgTemplateParameterPtrList
+Outliner::templateParametersIn(SgFunctionDeclaration *user,
+                               SgTemplateClassDeclaration *record) {
+  if (user != nullptr && isSgClassDefinition(user->get_parent()) == nullptr) {
+    // The class templates around the function, from the inside to the outside
+    std::vector<SgDeclarationStatement *> templates;
+    for (auto *scope = isSgClassDefinition(user->get_scope()); scope != nullptr;
+         scope = isSgClassDefinition(scope->get_declaration()->get_scope()))
+      if (isSgTemplateClassDeclaration(scope->get_declaration()))
+        templates.push_back(
+            scope->get_declaration()->get_firstNondefiningDeclaration());
+    auto found = std::find(templates.begin(), templates.end(),
+                           record->get_firstNondefiningDeclaration());
+    if (found != templates.end()) {
+      const size_t level = templates.end() - found - 1;
+      const SgTemplateParameterListPtrList &headers =
+          user->get_sourceSpelledTemplateHeaders();
+      if (level < headers.size())
+        return headers[level]->get_args();
+      // The last header is the function's own.
+      if (auto *member = isSgTemplateMemberFunctionDeclaration(user))
+        return member->get_templateParameters();
+    }
+  }
+  return record->get_templateParameters();
+}
+
+static SgNode *scopeOwner(SgNonrealDecl *use) {
+  return SageBuilder::getDeclarationScopeOwner(
+      isSgDeclarationScope(use->get_scope()));
+}
+
+bool Outliner::isCompleteName(SgNonrealDecl *use) {
+  while (auto *outer = isSgNonrealDecl(scopeOwner(use)))
+    use = outer;
+  auto *target = isSgTemplateClassDeclaration(use->get_templateDeclaration());
+  return !use->get_tpl_args().empty() && target != nullptr &&
+         isSgClassDefinition(target->get_scope()) == nullptr;
+}
+
+// Does a template-id name its own template, with parameters that have other
+// names in the function?
+static bool isRenamed(SgNonrealDecl *use, SgFunctionDeclaration *user) {
+  auto *target = isSgTemplateClassDeclaration(use->get_templateDeclaration());
+  const SgTemplateArgumentPtrList &arguments = use->get_tpl_args();
+  const SgTemplateParameterPtrList &own = target->get_templateParameters();
+  const SgTemplateParameterPtrList parameters =
+      Outliner::templateParametersIn(user, target);
+  bool renamed = false;
+  for (size_t index = 0; index < own.size(); ++index) {
+    const std::string name = ASTtools::templateParameterName(own[index]);
+    renamed |= ASTtools::templateParameterName(parameters.at(index)) != name;
+    if (index >= arguments.size())
+      return false;
+    auto *type = isSgTemplateType(arguments[index]->get_type());
+    SgExpression *value = arguments[index]->get_expression();
+    while (auto *cast = isSgCastExp(value))
+      value = cast->get_operand();
+    auto *parameter = isSgTemplateParameterVal(value);
+    if ((type == nullptr || type->get_name() != name) &&
+        (parameter == nullptr ||
+         ASTtools::templateParameterName(parameter->get_template_parameter()) !=
+             name))
+      return false;
+  }
+  return renamed;
+}
+
+static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
+                                       SgFunctionDeclaration *user) {
+  auto *outer = isSgNonrealDecl(scopeOwner(use));
+  if (outer == nullptr && isRenamed(use, user))
+    return Outliner::buildDependentName(use->get_templateDeclaration(), user);
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument : use->get_tpl_args())
+    arguments.push_back(copyArgument(argument));
+  SgScopeStatement *scope =
+      outer != nullptr ? copyCompleteName(outer, user)->get_nonreal_decl_scope()
+                       : use->get_scope();
+  SgNonrealDecl *result = buildName(use->get_name(), scope,
+                                    arguments.empty() ? nullptr : &arguments,
+                                    use->get_templateDeclaration());
+  result->set_has_template_keyword(outer != nullptr && !arguments.empty());
+  return result;
+}
+
+// Rebuilds a complete name if the function names the template parameters in
+// another way, or if the name can be written without `typename` only where it
+// is.
+static SgNonrealDecl *buildCompleteName(SgNonrealDecl *use,
+                                        SgFunctionDeclaration *user) {
+  SgNonrealDecl *outermost = use;
+  while (auto *outer = isSgNonrealDecl(scopeOwner(outermost)))
+    outermost = outer;
+  const bool needs_typename =
+      use != outermost && (use->get_suppress_typename() ||
+                           use->get_source_elaboration_kind() ==
+                               SgNonrealDecl::e_source_elaboration_none);
+  return needs_typename || isRenamed(outermost, user)
+             ? copyCompleteName(use, user)
+             : nullptr;
+}
+
 // The same for a name that is dependent already.
-static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use) {
+static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
+                                        SgFunctionDeclaration *user) {
   if (use->get_is_template_param())
     return nullptr;
+  if (Outliner::isCompleteName(use))
+    return buildCompleteName(use, user);
   SgDeclarationStatement *target = use->get_templateDeclaration();
   const bool names_template = isSgTemplateClassDeclaration(target) ||
                               isSgTemplateTypedefDeclaration(target);
   if (!names_template &&
       (isSgClassDeclaration(target) || isSgEnumDeclaration(target)))
-    return Outliner::buildDependentName(target);
+    return Outliner::buildDependentName(target, user);
   // What the qualifier names, or else the class that the name is found in.
-  SgNode *owner = SageBuilder::getDeclarationScopeOwner(
-      isSgDeclarationScope(use->get_scope()));
+  SgNode *owner = scopeOwner(use);
   if (isSgNonrealDecl(owner) == nullptr) {
     auto *record = isSgClassDefinition(
         names_template ? static_cast<SgNode *>(target->get_scope()) : owner);
@@ -292,7 +417,7 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use) {
   }
   SgNonrealDecl *outer =
       owner != nullptr
-          ? Outliner::buildDependentName(isSgDeclarationStatement(owner))
+          ? Outliner::buildDependentName(isSgDeclarationStatement(owner), user)
           : nullptr;
   if (outer == nullptr)
     return nullptr;
@@ -301,13 +426,13 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use) {
     return buildName(use->get_name(), scope, nullptr, target);
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument : use->get_tpl_args())
-    arguments.push_back(SageInterface::deepCopy(argument));
+    arguments.push_back(copyArgument(argument));
   if (!names_template)
     target = buildName(use->get_name(), scope, nullptr, nullptr);
   SgType *aliased_type = use->get_type()->get_aliased_type();
   if (auto *named = isSgNamedType(aliased_type))
     if (SgNonrealDecl *outside =
-            Outliner::buildDependentName(named->get_declaration()))
+            Outliner::buildDependentName(named->get_declaration(), user))
       aliased_type = outside->get_type();
   SgNonrealDecl *result =
       buildName(use->get_name(), scope, &arguments, target, aliased_type);
@@ -315,10 +440,10 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use) {
   return result;
 }
 
-SgNonrealDecl *
-Outliner::buildDependentName(SgDeclarationStatement *declaration) {
+SgNonrealDecl *Outliner::buildDependentName(SgDeclarationStatement *declaration,
+                                            SgFunctionDeclaration *user) {
   if (auto *use = isSgNonrealDecl(declaration))
-    return buildDependentUse(use);
+    return buildDependentUse(use, user);
   auto *record = isSgClassDeclaration(declaration);
   auto *enumeration = isSgEnumDeclaration(declaration);
   auto *alias = isSgTypedefDeclaration(declaration);
@@ -330,7 +455,7 @@ Outliner::buildDependentName(SgDeclarationStatement *declaration) {
   SgScopeStatement *scope = declaration->get_scope();
   auto *owner = isSgClassDefinition(scope);
   if (owner != nullptr) {
-    SgNonrealDecl *outer = buildDependentName(owner->get_declaration());
+    SgNonrealDecl *outer = buildDependentName(owner->get_declaration(), user);
     if (outer == nullptr)
       return nullptr;
     scope = outer->get_nonreal_decl_scope();
@@ -346,13 +471,16 @@ Outliner::buildDependentName(SgDeclarationStatement *declaration) {
   SgTemplateArgumentPtrList arguments;
   for (SgTemplateArgument *argument :
        class_template->get_templateSpecializationArguments())
-    arguments.push_back(SageInterface::deepCopy(argument));
+    arguments.push_back(copyArgument(argument));
   if (arguments.empty())
     appendExplicitTemplateArguments(
-        class_template->get_templateParameters(), arguments,
+        templateParametersIn(user, class_template), arguments,
         ExplicitTemplateArgumentSurface::semantic_declaration, scope, {});
-  SgNonrealDecl *result =
-      buildName(class_template->get_name(), scope, &arguments, class_template);
+  // The name of a partial specialization contains its arguments.
+  SgName name = class_template->get_templateName();
+  if (name.is_null())
+    name = class_template->get_name();
+  SgNonrealDecl *result = buildName(name, scope, &arguments, class_template);
   result->set_has_template_keyword(owner != nullptr);
   return result;
 }

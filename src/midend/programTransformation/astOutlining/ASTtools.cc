@@ -184,6 +184,102 @@ bool ASTtools::isConstObj(const SgType *type) {
   }
 }
 
+namespace {
+class NamedTemplateParameters {
+public:
+  void collect(SgNode *root) {
+    for (SgNode *node : RoseAst(root)) {
+      if (isSgType(node))
+        continue;
+      if (auto *value = isSgTemplateParameterVal(node))
+        names.insert(value->get_template_parameter_name().getString());
+      for (const auto &member : node->returnDataMemberPointers())
+        if (auto *type = isSgType(member.first))
+          collectInType(type);
+    }
+  }
+
+  std::set<std::string> names;
+
+private:
+  void collectInType(SgType *type) {
+    if (type == nullptr || !visited.insert(type).second)
+      return;
+    if (auto *parameter = isSgTemplateType(type)) {
+      names.insert(parameter->get_name().getString());
+      for (SgTemplateArgument *argument : parameter->get_tpl_args())
+        collect(argument);
+    } else if (auto *dependent = isSgNonrealType(type)) {
+      auto *name = isSgNonrealDecl(dependent->get_declaration());
+      while (name != nullptr) {
+        if (name->get_is_template_param())
+          names.insert(name->get_name().getString());
+        for (SgTemplateArgument *argument : name->get_tpl_args())
+          collect(argument);
+        name = isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(
+            isSgDeclarationScope(name->get_scope())));
+      }
+    } else if (auto *array = isSgArrayType(type)) {
+      if (array->get_index() != nullptr)
+        collect(array->get_index());
+    } else if (auto *deduced = isSgDeclType(type)) {
+      if (deduced->get_base_expression() != nullptr)
+        collect(deduced->get_base_expression());
+    }
+    for (SgType *inner : type->getInternalTypes())
+      collectInType(inner);
+  }
+
+  std::set<SgType *> visited;
+};
+} // namespace
+
+std::set<std::string> ASTtools::namedTemplateParameters(SgNode *root) {
+  NamedTemplateParameters found;
+  found.collect(root);
+  return found.names;
+}
+
+SgTemplateType *ASTtools::templateParameterUse(const SgTemplateType *type) {
+  ROSE_ASSERT(type != nullptr && type->get_tpl_args().empty());
+  ROSE_ASSERT(!type->get_is_pack_substitution());
+  auto *use = new SgTemplateType(type->get_name());
+  use->set_template_parameter_position(type->get_template_parameter_position());
+  use->set_template_parameter_depth(type->get_template_parameter_depth());
+  use->set_template_parameter(type->get_template_parameter());
+  const auto &identity = type->get_canonical_source_identity();
+  ROSE_ASSERT(identity.has_value() ==
+              (type->get_template_parameter_depth() >= 0 &&
+               type->get_template_parameter_position() >= 0));
+  if (identity.has_value())
+    use->initialize_canonical_source_identity(*identity);
+  return use;
+}
+
+std::string ASTtools::templateParameterName(const SgTemplateParameter *param) {
+  if (param == NULL)
+    return "";
+
+  if (SgInitializedName *init_name = param->get_initializedName())
+    return init_name->get_name().getString();
+
+  if (SgNonrealType *nonreal_type = isSgNonrealType(param->get_type()))
+    return nonreal_type->get_name().getString();
+
+  if (SgTemplateType *template_type = isSgTemplateType(param->get_type()))
+    return template_type->get_name().getString();
+
+  if (SgNonrealDecl *nonreal_decl =
+          isSgNonrealDecl(param->get_templateDeclaration()))
+    return nonreal_decl->get_name().getString();
+
+  if (SgTemplateDeclaration *template_decl =
+          isSgTemplateDeclaration(param->get_templateDeclaration()))
+    return template_decl->get_name().getString();
+
+  return "";
+}
+
 void ASTtools::publishTemplateParameterPackExpansion(
     const SgTemplateParameter *parameter, SgTemplateArgument *argument) {
   if (parameter == nullptr || argument == nullptr) {
@@ -220,30 +316,7 @@ void ASTtools::publishTemplateParameterPackExpansion(
     if (SgTemplateType *parameter_type = isSgTemplateType(semantic_type)) {
       ROSE_ASSERT(parameter_type->get_tpl_args().empty());
       ROSE_ASSERT(!parameter_type->get_is_pack_substitution());
-      SgTemplateType *reference_type =
-          new SgTemplateType(parameter_type->get_name());
-      reference_type->set_template_parameter_position(
-          parameter_type->get_template_parameter_position());
-      reference_type->set_template_parameter_depth(
-          parameter_type->get_template_parameter_depth());
-      const bool has_template_coordinates =
-          parameter_type->get_template_parameter_depth() >= 0 &&
-          parameter_type->get_template_parameter_position() >= 0;
-      const std::optional<SgTemplateType::canonical_source_identity>
-          source_identity = parameter_type->get_canonical_source_identity();
-      if (has_template_coordinates != source_identity.has_value()) {
-        std::cerr << "REX_OUTLINER_INVARIANT[template-argument-pack-identity]: "
-                     "parameter type has mismatched coordinates and canonical "
-                     "source identity"
-                  << std::endl;
-        ROSE_ABORT();
-      }
-      if (source_identity.has_value()) {
-        reference_type->initialize_canonical_source_identity(*source_identity);
-      }
-      reference_type->set_template_parameter(
-          parameter_type->get_template_parameter());
-      argument->set_sourceSpelledType(reference_type);
+      argument->set_sourceSpelledType(templateParameterUse(parameter_type));
     } else if (isSgNonrealType(semantic_type) == nullptr) {
       std::cerr
           << "REX_OUTLINER_INVARIANT[template-argument-pack-surface]: type "

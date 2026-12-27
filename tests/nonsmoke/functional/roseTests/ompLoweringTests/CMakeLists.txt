@@ -263,7 +263,13 @@ set(_omp_unsupported_clause_cases
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"
-  "task_detach|line 5: a detach clause")
+  "task_detach|line 5: a detach clause"
+  "template_pack_type|line 7: a template parameter that depends on a parameter pack|cpp"
+  "template_pack_values|line 4: a function parameter pack from outside of the region|cpp"
+  "template_template_parameter|line 8: a variable with the type of a template template parameter that is declared|cpp"
+  "template_packs|line 4: a template with several parameter packs|cpp"
+  "template_renamed|line 8: a member function that renames the parameters of a partial specialization|cpp"
+  "template_unnamed|line 5: the object of a class template with an unnamed parameter|cpp")
 foreach(_case IN LISTS _omp_unsupported_clause_cases)
   string(REPLACE "|" ";" _fields "${_case}")
   list(GET _fields 0 _name)

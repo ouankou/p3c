@@ -7,6 +7,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     parallel-reduction.c
     parallel-reduction2.c
     parallelfor2.c
+    rex_omp_lowering_array_parameters.cpp
     rex_omp_lowering_clause_pointers.c
     rex_omp_lowering_bit_int.c
     rex_omp_lowering_clause_types.cpp
@@ -44,6 +45,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_task_lifetimes.cpp
     rex_omp_lowering_template_clauses.cpp
     rex_omp_lowering_template_names.cpp
+    rex_omp_lowering_template_members.cpp
+    rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_specializations.cpp
     rex_omp_lowering_template_tasks.cpp
     rex_omp_lowering_templates.cpp
