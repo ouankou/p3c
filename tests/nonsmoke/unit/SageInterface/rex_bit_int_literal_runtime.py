@@ -16,9 +16,12 @@ typedef unsigned _BitInt(9) size_16;
 typedef named_bit_int size_32;
 typedef _BitInt(33) size_64;
 typedef _BitInt(65) size_128;
-typedef unsigned _BitInt(200) size_256;
 #define CHECK(X) char check_##X[sizeof(size_##X) * 8 == X ? 1 : -1]
-CHECK(8); CHECK(16); CHECK(32); CHECK(64); CHECK(128); CHECK(256);
+CHECK(8); CHECK(16); CHECK(32); CHECK(64); CHECK(128);
+#if __BITINT_MAXWIDTH__ >= 200
+typedef unsigned _BitInt(200) size_256;
+CHECK(256);
+#endif
 #ifdef __cplusplus
 #define LITERAL(X) X##__wb
 #define UNSIGNED_LITERAL(X) X##__uwb

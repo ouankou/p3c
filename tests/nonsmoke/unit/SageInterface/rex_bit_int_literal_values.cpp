@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
     ROSE_ASSERT(is_unsigned && width == 24);
     ++named;
   }
-  ROSE_ASSERT(named == 1 && sized == 6);
+  // A target with at most 128 bits doesn't have the largest type.
+  ROSE_ASSERT(named == 1 && (sized == 5 || sized == 6));
   return backend(project);
 }
