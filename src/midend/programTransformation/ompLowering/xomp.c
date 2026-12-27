@@ -90,6 +90,15 @@ void rex_omp_add_dependence(void **dependences, const void *address, int kind) {
   item->kind = (unsigned char)kind;
 }
 
+void rex_omp_wait_for_dependences(void *dependences) {
+  rex_dependences_t *list = (rex_dependences_t *)dependences;
+  if (list == NULL)
+    return;
+  __kmpc_omp_wait_deps(NULL, __kmpc_global_thread_num(NULL), list->count,
+                       list->items, 0, NULL);
+  free(list);
+}
+
 static int rex_task_entry(int gtid, void *task_ptr) {
   (void)gtid;
   rex_kmp_task_t *task = (rex_kmp_task_t *)task_ptr;
