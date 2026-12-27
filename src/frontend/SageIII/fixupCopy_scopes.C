@@ -4253,6 +4253,8 @@ bool isGloballyCanonicalBuiltinType(const SgNode *node) {
   case V_SgTypeNullptr:
   case V_SgTypeTargetBuiltin:
     return true;
+  case V_SgTypeBitInt:
+    return isSgTypeBitInt(type)->get_width_expression() == nullptr;
 
   default:
     return false;

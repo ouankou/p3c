@@ -5510,6 +5510,7 @@ bool serializedTypeHasSourcePrototype(const JsonValue &json) {
 bool serializedTypeOwnsSourceIdentity(const JsonValue &json) {
   const std::string kind = json.requiredString("kind");
   return kind == "SgAutoType" ||
+         (kind == "SgTypeBitInt" && json.requiredInt("width") == 0) ||
          ((kind == "SgPointerType" || kind == "SgReferenceType" ||
            kind == "SgRvalueReferenceType" || kind == "SgModifierType") &&
           serializedTypeHasSourcePrototype(json.at("base")));
@@ -5570,6 +5571,36 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
         static_cast<SgTypeTargetBuiltin::target_family_enum>(family);
     return recipe([spelling, target] {
       return SageBuilder::buildTargetBuiltinType(spelling, target);
+    });
+  }
+  if (kind == "SgTypeBitInt") {
+    const bool is_unsigned = json.requiredBool("is_unsigned");
+    const int64_t width = json.requiredInt("width");
+    auto operands = std::make_shared<InlineExpressionConstruction>();
+    SgExpression *expression =
+        expressionFromRef(json.at("width_expression"), nodes, *operands);
+    if (width < 0 || width > std::numeric_limits<int>::max() ||
+        (width == 0) != (expression != nullptr))
+      throw std::runtime_error("AST JSON SgTypeBitInt has no exact width");
+    if (width != 0)
+      return recipe([is_unsigned, width] {
+        return SageBuilder::buildBitIntType(is_unsigned,
+                                            static_cast<unsigned int>(width));
+      });
+    return recipe([is_unsigned, expression, operands] {
+      if (expression->get_parent() != nullptr) {
+        auto *type = isSgTypeBitInt(expression->get_parent());
+        if (type == nullptr || type->get_width_expression() != expression ||
+            type->get_is_unsigned() != is_unsigned)
+          throw std::runtime_error("AST JSON width of a SgTypeBitInt already "
+                                   "has a different lexical owner");
+        operands->publish();
+        return type;
+      }
+      auto *type = SageBuilder::buildBitIntType(is_unsigned, expression);
+      operands->own(type);
+      SourceTypeConstruction::current()->take(*operands);
+      return type;
     });
   }
   if (kind == "SgTypeDependent") {

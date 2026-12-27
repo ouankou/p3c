@@ -1760,6 +1760,8 @@ void attachSemanticArrayJsonIdentity(SgArrayType *type, uint64_t identity);
 inline bool typeOwnsSourceJsonIdentity(const SgType *type) {
   return type != nullptr &&
          (isSgAutoType(type) ||
+          (isSgTypeBitInt(type) &&
+           isSgTypeBitInt(type)->get_width_expression() != nullptr) ||
           (((isSgPointerType(type) && !isSgPointerMemberType(type)) ||
             isSgReferenceType(type) || isSgRvalueReferenceType(type) ||
             isSgModifierType(type)) &&

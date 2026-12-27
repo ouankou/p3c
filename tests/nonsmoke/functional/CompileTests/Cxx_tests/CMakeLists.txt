@@ -54,6 +54,7 @@ set(CXX_TESTCODES
   rex_frontend_user_defined_literal_classes.cpp
   rex_frontend_friend_templates.cpp
   rex_frontend_auto_keywords.cpp
+  rex_frontend_bit_int.cpp
   rex_frontend_base_specifier_identity.cpp
   rex_frontend_access_label_lexical_ownership.cpp
   rex_frontend_declaration_scope_contract.cpp
@@ -9442,6 +9443,7 @@ endforeach()
 foreach(_source
   rex_frontend_anonymous_union_members
   rex_frontend_auto_keywords
+  rex_frontend_bit_int
   rex_frontend_block_scope_first_declarations
   rex_frontend_constexpr_variables
   rex_frontend_constructor_lambdas

@@ -141,6 +141,12 @@ ROSE_DLL_API SgTypeFloat64 *buildFloat64Type();
 ROSE_DLL_API SgTypeTargetBuiltin *
 buildTargetBuiltinType(const SgName &spelling,
                        SgTypeTargetBuiltin::target_family_enum target_family);
+//! `_BitInt(width)` or `unsigned _BitInt(width)`
+ROSE_DLL_API SgTypeBitInt *buildBitIntType(bool is_unsigned,
+                                           unsigned int width);
+//! The same with a width that depends on a template parameter
+ROSE_DLL_API SgTypeBitInt *buildBitIntType(bool is_unsigned,
+                                           SgExpression *width);
 
 ROSE_DLL_API SgTypeVoid *buildVoidType();
 ROSE_DLL_API SgTypeWchar *buildWcharType();

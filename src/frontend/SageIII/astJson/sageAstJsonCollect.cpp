@@ -392,6 +392,12 @@ rawTypeJson(SgType *type,
       fields.push_back(rawIntegerField(
           "target_family",
           static_cast<int64_t>(target_builtin->get_target_family())));
+    } else if (SgTypeBitInt *bit_int = isSgTypeBitInt(type)) {
+      fields.push_back(rawBoolField("is_unsigned", bit_int->get_is_unsigned()));
+      fields.push_back(rawIntegerField("width", bit_int->get_width()));
+      fields.push_back(
+          jsonString("width_expression") + ": " +
+          rawTypeOwnedExpressionRef(bit_int->get_width_expression(), ids));
     } else if (SgAutoType *auto_type = isSgAutoType(type)) {
       const bool is_constrained = auto_type->get_is_constrained();
       SgNonrealRefExp *constraint = auto_type->get_type_constraint();
@@ -1731,6 +1737,8 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
                       nodes, seen);
     } else if (auto *transform = isSgUnaryTransformType(type)) {
       add_type(transform->get_operand_type());
+    } else if (SgTypeBitInt *bit_int = isSgTypeBitInt(type)) {
+      add_type_owned_expression_dependencies(bit_int->get_width_expression());
     } else if (SgAutoType *auto_type = isSgAutoType(type)) {
       addSubtreeNodes(auto_type->get_type_constraint(), nodes, seen);
       add_type_owned_expression_dependencies(auto_type->get_type_constraint());

@@ -1070,6 +1070,20 @@ void Unparse_Type::unparseType(SgType *type, SgUnparse_Info &info) {
     break;
   }
 
+  case T_BIT_INT: {
+    if ((info.isWithType() && info.SkipBaseType()) || info.isTypeSecondPart()) {
+      break;
+    }
+    SgTypeBitInt *bit_int = isSgTypeBitInt(type);
+    curprint(bit_int->get_is_unsigned() ? "unsigned _BitInt(" : "_BitInt(");
+    if (SgExpression *width = bit_int->get_width_expression())
+      unp->u_exprStmt->unparseExpression(width, info);
+    else
+      curprint(std::to_string(bit_int->get_width()));
+    printTypeToken(this, ")", info);
+    break;
+  }
+
   case T_IMAGINARY: {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[imaginary-type]: legacy imaginary type "

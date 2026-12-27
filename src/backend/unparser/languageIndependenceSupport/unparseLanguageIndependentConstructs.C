@@ -13100,8 +13100,26 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
 }
 
 void UnparseLanguageIndependentConstructs::unparseInteger128Val(
-    SgExpression *expr, SgUnparse_Info &) {
+    SgExpression *expr, SgUnparse_Info &info) {
   auto *value = isSgInteger128Val(expr);
   ASSERT_not_null(value);
+  if (!value->get_valueString().empty()) {
+    curprint(value->get_valueString());
+    return;
+  }
+  requireGeneratedCanonicalLiteralSpelling(value);
+  // A suffix can't name the width of a _BitInt type
+  SgTypeBitInt *bit_int = isSgTypeBitInt(value->get_type()->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_TYPEDEF_TYPE));
+  if (bit_int != nullptr) {
+    SgUnparse_Info type_info(info);
+    type_info.unset_isTypeFirstPart();
+    type_info.unset_isTypeSecondPart();
+    curprint("((");
+    unp->u_type->unparseType(bit_int, type_info);
+    curprint(")");
+  }
   curprint(value->get_value().cxxExpression());
+  if (bit_int != nullptr)
+    curprint(")");
 }

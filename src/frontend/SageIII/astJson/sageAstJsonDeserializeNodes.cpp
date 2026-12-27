@@ -3266,8 +3266,10 @@ SgNode *createNodeFromRecordImpl(
   }
   if (kind == "SgInteger128Val") {
     const auto value = integer128ValueFromJson(p.at("value_bits"));
-    return constructRecordNode<SgInteger128Val>(record, ownership, dependencies,
-                                                value);
+    auto *literal = constructRecordNode<SgInteger128Val>(record, ownership,
+                                                         dependencies, value);
+    literal->set_valueString(p.requiredString("value_string"));
+    return literal;
   }
   if (kind == "SgLongLongIntVal") {
     return constructRecordNode<SgLongLongIntVal>(

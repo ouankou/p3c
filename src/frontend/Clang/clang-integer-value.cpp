@@ -58,7 +58,7 @@ SgValueExp *buildIntegralTemplateArgExpr(const llvm::APSInt &value,
         SageBuilder::buildBoolValExp_nfi(value.getBoolValue()));
   }
 
-  if (value.getBitWidth() == 128) {
+  if (value.getBitWidth() == 128 || isSgTypeBitInt(base_type) != nullptr) {
     auto *literal = new SgInteger128Val(integer128ValueFromClang(value));
     SageInterface::setOneSourcePositionNull(literal);
     return finish_semantic_literal(literal);
