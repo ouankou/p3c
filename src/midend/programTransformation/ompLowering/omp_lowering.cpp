@@ -7399,10 +7399,17 @@ static void transOmpTargetRegion(SgNode *node) {
     return has_clause ? copyOnlyClauseExpression(target, kind)
                       : static_cast<SgExpression *>(buildIntVal(1));
   };
+  // The kernel can only be compiled for a number of threads that is constant.
+  SgExpression *launch_bounds =
+      clause_or_one(has_threads, V_SgOmpNumThreadsClause);
+  if (!SageInterface::isIntegralConstantExpression(launch_bounds) ||
+      !NodeQuery::querySubTree(launch_bounds, V_SgVarRefExp).empty()) {
+    SageInterface::deleteAST(launch_bounds);
+    launch_bounds = nullptr;
+  }
   transOmpTargetSpmd(target, clause_or_one(has_teams, V_SgOmpNumTeamsClause),
                      clause_or_one(has_threads, V_SgOmpNumThreadsClause),
-                     clause_or_one(has_threads, V_SgOmpNumThreadsClause),
-                     is_loop, has_threads);
+                     launch_bounds, is_loop, has_threads);
 }
 
 // The threads of a parallel region in a kernel wait for each other.
