@@ -12894,6 +12894,19 @@ bool ClangToSageTranslator::VisitCXXUnresolvedConstructExpr(
   return VisitExpr(cxx_unresolved_construct_expr, node);
 }
 
+// The symbol of a variable is the one of the declaration that was translated
+// first, which can be a later one of the source.
+static SgSymbol *symbolOfFirstDeclaration(SgInitializedName *name) {
+  for (; name != nullptr; name = name->get_prev_decl_item()) {
+    if (SgSymbol *symbol = name->get_symbol_from_symbol_table())
+      return symbol;
+    if (SgScopeStatement *scope = name->get_scope())
+      if (SgSymbol *symbol = scope->find_symbol_from_declaration(name))
+        return symbol;
+  }
+  return nullptr;
+}
+
 bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
                                              SgNode **node) {
   clang::ValueDecl *decl_ref_decl = decl_ref_expr->getDecl();
@@ -13712,21 +13725,10 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
                   << std::endl;
         ROSE_ABORT();
       }
-      SgInitializedName *name = variable_decl->get_variables().front();
-      if (SgSymbol *symbol = name->get_symbol_from_symbol_table()) {
-        return symbol;
-      }
-      return name->get_scope() != nullptr
-                 ? name->get_scope()->find_symbol_from_declaration(name)
-                 : nullptr;
+      return symbolOfFirstDeclaration(variable_decl->get_variables().front());
     }
     if (SgInitializedName *name = isSgInitializedName(translated)) {
-      if (SgSymbol *symbol = name->get_symbol_from_symbol_table()) {
-        return symbol;
-      }
-      return name->get_scope() != nullptr
-                 ? name->get_scope()->find_symbol_from_declaration(name)
-                 : nullptr;
+      return symbolOfFirstDeclaration(name);
     }
     if (SgDeclarationStatement *declaration =
             isSgDeclarationStatement(translated)) {

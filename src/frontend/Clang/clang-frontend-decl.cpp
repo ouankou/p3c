@@ -7704,9 +7704,12 @@ is_template_instantiation_kind(clang::TemplateSpecializationKind kind) {
 static bool declaration_is_within_function_template_instantiation(
     const clang::Decl *declaration) {
   clang::Decl *mutable_declaration = const_cast<clang::Decl *>(declaration);
-  clang::DeclContext *context = mutable_declaration != nullptr
-                                    ? mutable_declaration->getDeclContext()
-                                    : nullptr;
+  // An extern declaration in a block belongs to the namespace around it.
+  clang::DeclContext *context =
+      mutable_declaration == nullptr ? nullptr
+      : mutable_declaration->isLocalExternDecl()
+          ? mutable_declaration->getLexicalDeclContext()
+          : mutable_declaration->getDeclContext();
   std::set<clang::DeclContext *> visited;
   for (; context != nullptr && visited.insert(context).second;
        context = context->getParent()) {
@@ -79149,7 +79152,26 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   SgVariableDeclaration *sg_var_decl = nullptr;
   // Preserve Clang's exact redeclaration identity; no spelling lookup is
   // permitted when linking a static data-member definition to its declaration.
+  // An extern declaration in a block can only be translated with its function,
+  // which can still wait for its body. So such a predecessor is left out, and
+  // continues later from the declarations that are translated by then.
+  auto is_translated = [&](clang::VarDecl *declaration) {
+    return p_decl_translation_map.find(declaration) !=
+           p_decl_translation_map.end();
+  };
   clang::VarDecl *previous_variable_decl = var_decl->getPreviousDecl();
+  while (previous_variable_decl != nullptr &&
+         previous_variable_decl->isLocalExternDecl() &&
+         !is_translated(previous_variable_decl))
+    previous_variable_decl = previous_variable_decl->getPreviousDecl();
+  if (previous_variable_decl == nullptr && var_decl->isLocalExternDecl()) {
+    for (clang::VarDecl *declaration : var_decl->redecls()) {
+      if (declaration != var_decl && is_translated(declaration)) {
+        previous_variable_decl = declaration;
+        break;
+      }
+    }
+  }
   SgInitializedName *exact_previous_init = nullptr;
   if (previous_variable_decl != nullptr) {
     auto it_prev = p_decl_translation_map.find(previous_variable_decl);
@@ -79285,6 +79307,15 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     } else if (!isStaticDataMember && var_is_file_var_decl) {
       decl_scope = resolveScopeFromDeclContext(defined_var_decl_context());
       lexical_scope = resolve_exact_variable_lexical_scope();
+    } else if (var_decl->isLocalExternDecl() &&
+               !var_decl->getFirstDecl()
+                    ->getDeclContext()
+                    ->isDependentContext() &&
+               embedded_variable_definition == nullptr) {
+      // The declaration in a block names a variable of the namespace around
+      // it, unless its type exists only in the block.
+      decl_scope = resolveScopeFromDeclContext(
+          var_decl->getDeclContext()->getEnclosingNamespaceContext());
     }
     if (static_member_owner_scope != nullptr) {
       // Out-of-line static-member declarations are lexically emitted in the

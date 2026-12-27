@@ -504,7 +504,7 @@ bool isExactlySourceLessStructuralNode(SgStatement *statement,
         definition->get_parent() != name ||
         name->get_variable_definition() != definition ||
         name->get_declptr() != owner ||
-        name->get_scope() != owner->get_scope() ||
+        !SageInterface::belongsToScopeOfDeclaration(name, owner) ||
         std::count(owner->get_variables().begin(), owner->get_variables().end(),
                    name) != 1 ||
         std::count(nameSuccessors.begin(), nameSuccessors.end(), definition) !=

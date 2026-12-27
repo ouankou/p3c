@@ -48,6 +48,7 @@ endif()
 set(C_TESTCODES
   rex_frontend_declarator_tag_owner.c
   rex_frontend_aarch64_wide_literal_semantic_type.c
+  rex_frontend_block_scope_variables.c
   rex_frontend_body_head_preprocessing.c
   rex_frontend_compatible_function_redeclaration.c
   rex_frontend_declaration_group_function_redeclaration.c
@@ -1813,8 +1814,8 @@ set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
-foreach(_source rex_frontend_bit_int rex_frontend_gnu_auto_type
-    rex_frontend_variadic_functions)
+foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
+    rex_frontend_gnu_auto_type rex_frontend_variadic_functions)
   add_test(
     NAME C_tests_${_source}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
