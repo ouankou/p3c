@@ -3525,14 +3525,6 @@ protected:
   // has consumed its exact Clang range, wrapper visitors and generic statement
   // handling may validate that publication but may not widen or replace it.
   std::unordered_map<SgNode *, clang::SourceRange> p_lexical_source_nodes;
-  // A qualified namespace definition can be written in an enclosing namespace
-  // while retaining a nested namespace as its semantic owner, for example
-  // `namespace outer { class inner::name { ... }; }`.  Only the declaration
-  // producer can prove that surface from the exact Clang qualifier and context
-  // ancestry.  Later generic attachment paths consult this set instead of
-  // inferring permission from mutable Sage scope or spelling state.
-  std::unordered_set<SgDeclarationStatement *>
-      p_exact_qualified_namespace_source_declarations;
   // An implicit conversion call owns no call/operator spelling. Classify its
   // exact Clang MemberExpr callee before traversing it so VisitMemberExpr can
   // assign synthesized provenance to the semantic member-reference wrappers

@@ -52,6 +52,12 @@ public:
   void retire(DeclarationList *declarations);
   void validateAll();
   void clear();
+  //! Declarations of a namespace that are written in another one, such as
+  //! `template <> struct inner::name<int> {};` in the namespace around `inner`,
+  //! or a specialization of a member of an inline namespace.
+  std::unordered_set<const SgDeclarationStatement *>
+      declarations_written_in_other_namespaces;
+
   const std::vector<SgDeclarationStatement *> *
   lookupDeclarationsOnSameSourceLine(DeclarationList *declarations,
                                      const Sg_File_Info *location);

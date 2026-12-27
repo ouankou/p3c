@@ -722,6 +722,11 @@ bool isPrototypeInScope(SgScopeStatement *scope,
 //! check if node1 is a strict ancestor of node 2. (a node is not considered its
 //! own ancestor)
 bool ROSE_DLL_API isAncestor(SgNode *node1, SgNode *node2);
+
+//! Whether `scope` is an inline namespace of `enclosing`, directly or through
+//! other inline namespaces.  Its members count as members of `enclosing`.
+ROSE_DLL_API bool isInlineNamespaceOf(SgScopeStatement *scope,
+                                      SgScopeStatement *enclosing);
 //@}
 //------------------------------------------------------------------------
 //@{
