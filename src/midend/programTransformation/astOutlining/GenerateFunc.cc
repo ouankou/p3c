@@ -2120,16 +2120,6 @@ struct CheckedCastSnapshot {
   SgTypePtrList base_path;
 };
 
-// A type that spells a function prototype in source has exactly one owner, so
-// an outlined declaration holds an equivalent copy of such a captured type
-// rather than the captured type itself.
-static bool isCapturedType(SgType *captured, SgType *type) {
-  return captured != NULL && type != NULL &&
-         (captured == type ||
-          (captured->has_source_prototype() && type->has_source_prototype() &&
-           SageInterface::isEquivalentType(captured, type)));
-}
-
 static SgType *removeExactReferenceLayer(SgType *type) {
   if (SgReferenceType *reference = isSgReferenceType(type))
     return reference->get_base_type();
@@ -2237,8 +2227,9 @@ static void requireExactVarRefRetargetTypes(
       original_reference_type != original_declared_type ||
       replacement->get_type() != replacement_declared_type ||
       (!exact_c_array_parameter_decay && !exact_local_type_template_retarget &&
-       !isCapturedType(removeExactReferenceLayer(original_reference_type),
-                       removeExactReferenceLayer(replacement_declared_type)) &&
+       !SageInterface::isTypeOrCopy(
+           removeExactReferenceLayer(original_reference_type),
+           removeExactReferenceLayer(replacement_declared_type)) &&
        removeExactReferenceLayer(SageInterface::materializeTypeWithCopyMap(
            original_reference_type, type_bindings)) !=
            removeExactReferenceLayer(replacement_declared_type))) {
@@ -2652,7 +2643,8 @@ static void remapVarSyms(
     SgType *original_value_type =
         removeExactReferenceLayer(ref_orig->get_type());
     if (replacement_pointer_type == NULL || replacement_pointee_type == NULL ||
-        replacement_pointee_type != original_value_type) {
+        !SageInterface::isTypeOrCopy(original_value_type,
+                                     replacement_pointee_type)) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[pointer-deref-remap-type]: reference=%p "
               "replacement-symbol=%p does not preserve one exact pointee/value "
@@ -2676,7 +2668,8 @@ static void remapVarSyms(
     }
     SgPointerDerefExp *deref_exp = SageBuilder::buildPointerDerefExp(
         replacement_reference, replacement_pointee_type);
-    if (deref_exp == NULL || deref_exp->get_type() != original_value_type) {
+    if (deref_exp == NULL ||
+        deref_exp->get_type() != replacement_pointee_type) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[pointer-deref-remap-type]: generated "
               "dereference has no exact original value type\n");
@@ -2779,7 +2772,8 @@ static void remapVarSyms(
               : NULL;
       if (exact_local_type_template_retarget) {
         retargetVarRefToSymbol(ref_orig, sym_new);
-      } else if (isCapturedType(original_value_type, replacement_value_type) ||
+      } else if (SageInterface::isTypeOrCopy(original_value_type,
+                                             replacement_value_type) ||
                  (bound_value_type != NULL &&
                   bound_value_type == replacement_value_type)) {
         retargetVarRefToSymbol(ref_orig, sym_new);
@@ -2790,8 +2784,9 @@ static void remapVarSyms(
         // dereference would change the original array expression semantics.
         retargetVarRefToSymbol(ref_orig, sym_new);
       } else if (replacement_pointer != NULL &&
-                 isCapturedType(original_value_type,
-                                replacement_pointer->get_base_type())) {
+                 SageInterface::isTypeOrCopy(
+                     original_value_type,
+                     replacement_pointer->get_base_type())) {
         remapToPointerDeref(ref_orig, sym_new);
       } else {
         fprintf(stderr,
@@ -2932,14 +2927,15 @@ static void variableHandling(
           planned_syntax_parameter->second->get_parent() !=
               parameter_plan.syntax_parameters ||
           p_init_name->get_name() != SgName(expected_parameter.name) ||
-          !isCapturedType(expected_parameter.semantic_type,
-                          p_init_name->get_type()) ||
+          !SageInterface::isTypeOrCopy(expected_parameter.semantic_type,
+                                       p_init_name->get_type()) ||
           planned_syntax_parameter->second->get_name() !=
               SgName(expected_parameter.name) ||
-          !isCapturedType(expected_parameter.source_type != NULL
-                              ? expected_parameter.source_type
-                              : expected_parameter.semantic_type,
-                          planned_syntax_parameter->second->get_type())) {
+          !SageInterface::isTypeOrCopy(
+              expected_parameter.source_type != NULL
+                  ? expected_parameter.source_type
+                  : expected_parameter.semantic_type,
+              planned_syntax_parameter->second->get_type())) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[function-signature-use]: captured "
                 "symbol does not match its published exact parameter\n");

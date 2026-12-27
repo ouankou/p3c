@@ -42,6 +42,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_labels.c
     rex_omp_lowering_labels.cpp
     rex_omp_lowering_lambdas.cpp
+    rex_omp_lowering_function_pointers.c
     rex_omp_lowering_integer_constants.cpp
     rex_omp_lowering_lastprivate.c
     rex_omp_lowering_lastprivate.cpp

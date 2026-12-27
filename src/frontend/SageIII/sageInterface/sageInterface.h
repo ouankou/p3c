@@ -1148,6 +1148,9 @@ ROSE_DLL_API bool cxxSourceTypeMatchesObjectType(const SgType *source,
 //! another node already owns it.
 ROSE_DLL_API SgType *typeForNewOwner(SgType *type);
 
+//! Return whether a type is another one, or a copy of it for a new owner.
+ROSE_DLL_API bool isTypeOrCopy(SgType *original, SgType *type);
+
 //! Match a compound literal's initializer value and object types, whose
 //! top-level cv qualifications may differ.
 ROSE_DLL_API bool

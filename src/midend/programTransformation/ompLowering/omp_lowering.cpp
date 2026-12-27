@@ -73,7 +73,7 @@ SgAddressOfOp *buildExactAddressOfOp(SgExpression *operand) {
   if (operand == nullptr || operand->get_parent() != nullptr ||
       operand_type == nullptr || addressed_type == nullptr ||
       result_type == nullptr ||
-      result_type->get_base_type() != addressed_type) {
+      !isTypeOrCopy(addressed_type, result_type->get_base_type())) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[address-of-type]: operand=%p "
             "parent=%p type=%p result=%p base=%p does not identify one exact "
@@ -8751,8 +8751,8 @@ static SgBasicBlock *generateArrayAssignmentStatements(
 
   ROSE_ASSERT(left_array_type != NULL);
   ROSE_ASSERT(right_array_type != NULL);
-  ROSE_ASSERT(getElementType(left_array_type) ==
-              getElementType(right_array_type));
+  ROSE_ASSERT(isTypeOrCopy(getElementType(left_array_type),
+                           getElementType(right_array_type)));
   int dim_count = getDimensionCount(left_array_type);
   ROSE_ASSERT(dim_count == getDimensionCount(right_array_type));
   const size_t array_element_count = getArrayElementCount(left_array_type);
@@ -11395,7 +11395,9 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   // expression result types pointing into the source translation unit.
   SgTreeCopy type_copy;
   for (const auto &mapping : identityMap)
-    type_copy.insertCopiedNodePair(mapping.first, mapping.second);
+    // A type that the copy left as it is still belongs to the source file.
+    if (mapping.first != mapping.second)
+      type_copy.insertCopiedNodePair(mapping.first, mapping.second);
   const auto &source_parameters =
       outlined_func->get_parameterList()->get_args();
   const auto &target_parameters =
@@ -11406,6 +11408,8 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
                                    target_parameters[index]->get_type());
   type_copy.assignCopiedNodePair(outlined_func->get_type()->get_return_type(),
                                  target_return_type);
+  // The types of the source file that types of the target file still name
+  SgTreeCopy named_types;
   auto projectSourceType = [&](SgType *source_type,
                                SgScopeStatement *target_scope,
                                const SgNode *source_owner,
@@ -11414,13 +11418,19 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     for (SgType *type : source_type->getInternalTypes()) {
       if (isSgClassType(type) != nullptr || isSgEnumType(type) != nullptr ||
           isSgTypedefType(type) != nullptr) {
-        type_copy.assignCopiedNodePair(
-            type,
+        SgType *target =
             translateCrossOutputType(type, target_scope, source_owner,
-                                     target_owner, "source-type-dependency"));
+                                     target_owner, "source-type-dependency");
+        type_copy.assignCopiedNodePair(type, target);
+        named_types.assignCopiedNodePair(type, target);
       }
     }
-    return SageInterface::materializeTypeWithCopyMap(source_type, type_copy);
+    SgType *target_type =
+        SageInterface::materializeTypeWithCopyMap(source_type, type_copy);
+    // A prototype that was copied with the function still names the types of
+    // the source file.
+    return SageInterface::materializeTypeWithCopyMap(target_type, named_types,
+                                                     false);
   };
   for (const auto &mapped_node : identityMap) {
     const SgNode *source_node = mapped_node.first;
@@ -11519,6 +11529,11 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     const SgInitializedName *source_name =
         isSgInitializedName(const_cast<SgNode *>(source_node));
     if (source_name != NULL) {
+      // The parameters that a type names are not a part of the target type.
+      if (auto *scope = isSgFunctionParameterScope(source_name->get_scope());
+          scope != nullptr &&
+          isSgFunctionParameterTypeList(scope->get_parent()) != nullptr)
+        continue;
       SgInitializedName *target_name = isSgInitializedName(target_node);
       auto *source_parameters =
           isSgFunctionParameterList(source_name->get_parent());
@@ -11623,14 +11638,14 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     SgCastExp *target_cast = isSgCastExp(target_expression);
     if (source_cast != NULL && target_cast != NULL &&
         source_cast->get_semantic_conversion_kind() ==
-            SgCastExp::e_semantic_conversion_FunctionToPointerDecay) {
+            SgCastExp::e_semantic_conversion_FunctionToPointerDecay &&
+        isSgFunctionRefExp(source_cast->get_operand()) != nullptr) {
       SgFunctionRefExp *source_function_reference =
           isSgFunctionRefExp(source_cast->get_operand());
       SgFunctionRefExp *target_function_reference =
           isSgFunctionRefExp(target_cast->get_operand());
       SgPointerType *source_pointer = isSgPointerType(source_expression_type);
-      if (source_function_reference == NULL ||
-          target_function_reference == NULL || source_pointer == NULL ||
+      if (target_function_reference == NULL || source_pointer == NULL ||
           source_pointer->get_base_type() !=
               source_function_reference->get_type() ||
           source_cast->get_cast_type() != target_cast->get_cast_type() ||
