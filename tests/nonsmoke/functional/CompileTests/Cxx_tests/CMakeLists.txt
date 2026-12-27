@@ -87,6 +87,7 @@ set(CXX_TESTCODES
   rex_frontend_linkage_container_contract.cpp
   rex_frontend_variable_declarator_identity.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
+  rex_frontend_written_temporaries.cpp
   rex_frontend_explicit_instantiation_identity.cpp
   rex_frontend_function_explicit_instantiation_identity.cpp
   rex_frontend_initializer_destination_type.cpp
@@ -9479,6 +9480,7 @@ foreach(_source
   rex_frontend_reopened_namespaces
   rex_frontend_template_name_scopes
   rex_frontend_user_defined_literal_classes
+  rex_frontend_written_temporaries
   )
   rex_add_header_roundtrip_test(${_source} c++17 Cxx_tests)
 endforeach()

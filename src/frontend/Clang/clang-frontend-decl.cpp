@@ -4503,6 +4503,17 @@ static bool macroDeclarationSpellingOwnsTrailingSemicolon(
                                 sm.getFileLoc(following->getLocation()));
 }
 
+// Clang's range of a variable such as `int value((2, 3))` can end at the last
+// token of the expression, ahead of the `)` that belongs to the declarator.
+static bool
+closesDirectInitializer(const clang::Decl *declaration,
+                        const std::optional<clang::Token> &following) {
+  auto *variable = llvm::dyn_cast_or_null<clang::VarDecl>(declaration);
+  return variable != nullptr &&
+         variable->getInitStyle() == clang::VarDecl::CallInit &&
+         following.has_value() && following->is(clang::tok::r_paren);
+}
+
 static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     clang::SourceRange range, clang::SourceManager &sm,
     const clang::LangOptions &lang_opts, const SagePreprocessorRecord &record,
@@ -5018,15 +5029,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     ROSE_ABORT();
   }
 
-  // For direct initialization, Clang's VarDecl endpoint can identify the
-  // initializer expression's last token instead of the outer ')' owned by
-  // the declarator (for example, `int value((2, 3));`).  CallInit is the
-  // typed proof that exactly one such delimiter belongs to this declaration.
-  if (const clang::VarDecl *variable =
-          llvm::dyn_cast_or_null<clang::VarDecl>(decl);
-      variable != nullptr &&
-      variable->getInitStyle() == clang::VarDecl::CallInit &&
-      following.has_value() && following->is(clang::tok::r_paren)) {
+  if (closesDirectInitializer(decl, following)) {
     const clang::SourceLocation direct_initializer_end =
         sm.getFileLoc(following->getLocation());
     if (!direct_initializer_end.isValid() ||
@@ -5386,6 +5389,9 @@ static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
   }
 
   clang::SourceLocation cursor = sm.getFileLoc(range.getEnd());
+  if (const auto next = record.findNextParsedToken(cursor);
+      closesDirectInitializer(last_member, next))
+    cursor = next->getLocation();
   unsigned paren_depth = 0;
   unsigned bracket_depth = 0;
   unsigned brace_depth = 0;
@@ -76543,6 +76549,17 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
         return prepareExpressionForAttachment(translated_expression);
       };
 
+      // `member(type(...))` and `member((type(...)))` write a temporary object.
+      // It is an argument of the initializer, not the initializer itself.
+      auto exact_ctor_initializer = [](SgExpression *translated,
+                                       clang::Expr *clang_init) {
+        const bool is_argument =
+            llvm::isa<clang::ParenExpr, clang::CXXTemporaryObjectExpr,
+                      clang::CXXScalarValueInitExpr>(
+                clang_init->IgnoreImplicit());
+        return is_argument ? nullptr : isSgInitializer(translated);
+      };
+
       auto publish_ctor_initializer_expression_provenance =
           [&](SgExpression *sage_initializer, clang::Expr *clang_init,
               const char *context) {
@@ -76739,7 +76756,8 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
           }
 
           SgExpression *initExpr = translate_ctor_initializer_args(clang_init);
-          SgInitializer *sgCtorInitializer = isSgInitializer(initExpr);
+          SgInitializer *sgCtorInitializer =
+              exact_ctor_initializer(initExpr, clang_init);
           if (auto *default_use = isSgCxxDefaultInitExp(initExpr)) {
             // A default member initializer belongs to the physical field.  An
             // injected anonymous member's initializer targets the
@@ -76850,7 +76868,8 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
             ROSE_ABORT();
           }
 
-          SgInitializer *sgCtorInitializer = isSgInitializer(initExpr);
+          SgInitializer *sgCtorInitializer =
+              exact_ctor_initializer(initExpr, clang_init);
           if (sgCtorInitializer == nullptr) {
             SgExprListExp *ctorArgs = isSgExprListExp(initExpr);
             if (ctorArgs != nullptr &&
@@ -77335,22 +77354,24 @@ SgInitializer *ClangToSageTranslator::buildDeclaratorInitializer(
           SgAggregateInitializer::e_aggregate_initializer_source_braced);
     return construct(list, style == clang::VarDecl::ListInit);
   }
-  if (auto *constructor = isSgConstructorInitializer(expression)) {
-    if (style == clang::VarDecl::CInit)
-      return SageBuilder::buildAssignInitializer_nfi(constructor, type);
-    if (style == clang::VarDecl::CallInit && constructor->get_need_name())
-      constructor->set_need_paren(true);
-    return constructor;
+  auto *constructor = isSgConstructorInitializer(expression);
+  if (constructor != nullptr && style == clang::VarDecl::CInit)
+    return SageBuilder::buildAssignInitializer_nfi(constructor, type);
+  // The temporary object in `type name(type(...))` is an argument of the
+  // initializer, not the initializer itself.
+  const bool is_temporary =
+      constructor != nullptr && constructor->get_need_name();
+  if (!is_temporary) {
+    if (auto *initializer = isSgInitializer(expression))
+      return initializer;
+    if (!p_compiler_instance->getLangOpts().CPlusPlus ||
+        style == clang::VarDecl::CInit || style == clang::VarDecl::ListInit)
+      return SageBuilder::buildAssignInitializer_nfi(expression, type);
   }
-  if (auto *initializer = isSgInitializer(expression))
-    return initializer;
-  if (!p_compiler_instance->getLangOpts().CPlusPlus ||
-      style == clang::VarDecl::CInit || style == clang::VarDecl::ListInit)
-    return SageBuilder::buildAssignInitializer_nfi(expression, type);
   auto *arguments = SageBuilder::buildExprListExp_nfi();
   arguments->append_expression(expression);
   applySourceRange(arguments, range);
-  return construct(arguments, /*braced=*/false);
+  return construct(arguments, style == clang::VarDecl::ListInit);
 }
 
 bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,

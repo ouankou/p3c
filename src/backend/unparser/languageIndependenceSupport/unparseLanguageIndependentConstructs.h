@@ -86,7 +86,6 @@ protected:
   struct ExpressionListSeparatorPlacement {
     bool afterLeadingPreprocessing = false;
     bool beforeTrailingPreprocessing = false;
-    bool surroundElementWithParentheses = false;
   };
   bool locatedNodeHasConditionalRegionOpening(
       const SgLocatedNode *node,

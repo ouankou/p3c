@@ -130,7 +130,6 @@ void Unparse_ExprStmt::unparseCtorInit(SgExpression *expr,
 
   const bool need_paren = use_braces || use_parentheses;
 
-  info_for_args.set_context_for_added_parentheses(need_paren && !use_braces);
   if (need_paren)
     curprint(use_braces ? "{" : "(");
   unparseExpression(ctor_args, info_for_args);

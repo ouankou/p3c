@@ -12059,10 +12059,6 @@ SgUnparse_Info &SgUnparse_Info::operator=(const SgUnparse_Info &X) {
 
   p_use_generated_name_for_template_arguments =
       X.p_use_generated_name_for_template_arguments;
-
-  // DQ (8/24/2020): debugging Cxx_tests/test2020_44.C need to communicate when
-  // to suppress extra parenthesis use around SgFunctionType arguments.
-  p_context_for_added_parentheses = X.p_context_for_added_parentheses;
   return *this;
 }
 
@@ -12124,10 +12120,6 @@ void SgUnparse_Info::post_construction_initialization() {
   // DQ (4/28/2017): Added information required for use of generated names in
   // the output of types for template arguments as used in symbol table lookup.
   p_use_generated_name_for_template_arguments = false;
-
-  // DQ (8/24/2020): debugging Cxx_tests/test2020_44.C need to communicate when
-  // to suppress extra parenthesis use around SgFunctionType arguments.
-  p_context_for_added_parentheses = false;
 }
 
 bool SgUnparse_Info::isUnsetAccess() const {

@@ -4519,9 +4519,6 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
       }
       curprint(", ");
     }
-    if (separators.surroundElementWithParentheses) {
-      curprint("(");
-    }
 
     bool printParen = requiresParentheses(expr, info);
 
@@ -4597,9 +4594,6 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
       curprint(")");
     }
 
-    if (separators.surroundElementWithParentheses) {
-      curprint(")");
-    }
     if (separators.beforeTrailingPreprocessing) {
       curprint(", ");
     }
@@ -6394,43 +6388,14 @@ void UnparseLanguageIndependentConstructs::unparseExprList(
       ++i;
       continue;
     }
-    SgType *argument_type = nullptr;
-    if (argument_expr->has_semantic_value_type()) {
-      argument_type = argument_expr->get_type();
-      if (argument_type == nullptr) {
-        fprintf(stderr,
-                "REX_UNPARSER_INVARIANT[expression-list-argument-type]: "
-                "semantic argument=%p/%s has no exact value type\n",
-                static_cast<void *>(argument_expr),
-                argument_expr->class_name().c_str());
-        ROSE_ABORT();
-      }
-    }
-    bool context_for_added_parentheses =
-        info.get_context_for_added_parentheses();
-    bool needParen =
-        isSgFunctionType(argument_type) && !context_for_added_parentheses;
-    SgConstructorInitializer *ctor_init = isSgConstructorInitializer(
-        sourceExpressionForSemanticConstruction(argument_expr));
-    if (ctor_init != NULL) {
-      SgNode *p_expr_list = expr_list->get_parent();
-      SgNode *pp_expr_list = p_expr_list ? p_expr_list->get_parent() : nullptr;
-      SgInitializedName *ctor_init_parent_iname =
-          isSgConstructorInitializer(p_expr_list)
-              ? isSgInitializedName(pp_expr_list)
-              : nullptr;
-      bool iname_use_cpy_syntax =
-          ctor_init_parent_iname
-              ? ctor_init_parent_iname
-                    ->get_using_assignment_copy_constructor_syntax()
-              : false;
-      needParen |= ctor_init_parent_iname && !iname_use_cpy_syntax;
-
-      // Braced construction is represented explicitly in the AST.  A
-      // constructor merely named "initializer_list" has no bearing on
-      // whether parentheses are required here.
-      if (ctor_init->get_is_braced_initialized())
-        needParen = false;
+    if (argument_expr->has_semantic_value_type() &&
+        argument_expr->get_type() == nullptr) {
+      fprintf(stderr,
+              "REX_UNPARSER_INVARIANT[expression-list-argument-type]: "
+              "semantic argument=%p/%s has no exact value type\n",
+              static_cast<void *>(argument_expr),
+              argument_expr->class_name().c_str());
+      ROSE_ABORT();
     }
     SgUnparse_Info newinfo(info);
     // An expression-list element starts an independent expression grammar.
@@ -6479,7 +6444,6 @@ void UnparseLanguageIndependentConstructs::unparseExprList(
     separators.beforeTrailingPreprocessing =
         next != expr_list->get_expressions().end() &&
         !separatorBelongsToNextExpression;
-    separators.surroundElementWithParentheses = needParen;
     unparseExpressionWithListSeparators(argument_expr, newinfo, separators);
 
     separatorBelongsToCurrentExpression = separatorBelongsToNextExpression;
