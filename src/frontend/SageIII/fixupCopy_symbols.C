@@ -1374,6 +1374,10 @@ void SgLabelStatement::fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const {
   ROSE_ASSERT(labelStatement_copy != NULL);
 
   SgStatement::fixupCopy_symbols(copy, help);
+
+  if (get_statement() != nullptr)
+    get_statement()->fixupCopy_symbols(labelStatement_copy->get_statement(),
+                                       help);
 }
 
 void SgGotoStatement::fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const {

@@ -1491,6 +1491,10 @@ void SgLabelStatement::fixupCopy_references(SgNode *copy,
                                             SgCopyHelp &help) const {
 
   SgStatement::fixupCopy_references(copy, help);
+
+  if (get_statement() != nullptr)
+    get_statement()->fixupCopy_references(
+        isSgLabelStatement(copy)->get_statement(), help);
 }
 
 void SgGotoStatement::fixupCopy_references(SgNode *copy,

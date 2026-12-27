@@ -38,6 +38,7 @@ target_link_libraries(copyFunctionDefinitions ROSE_DLL ${CMAKE_THREAD_LIBS_INIT}
 install(TARGETS copyExample copyLoops copyBlocks copyFunctionDefinitions DESTINATION bin)
 
   set(COPYAST_LOCAL_TESTCODES
+    rex_copy_labeled_statements.C
     copytest2007_01.C copytest2007_02.C copytest2007_03.C copytest2007_04.C
     copytest2007_05.C copytest2007_06.C copytest2007_07.C copytest2007_08.C
     copytest2007_09.C copytest2007_10.C copytest2007_11.C copytest2007_12.C
