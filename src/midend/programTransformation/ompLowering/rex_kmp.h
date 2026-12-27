@@ -346,6 +346,41 @@ rex_direct___tgt_target_data_update(int64_t DeviceId, int32_t ArgNum,
                                       ArgSizes, ArgTypes);
 }
 
+int __rex_real_omp_get_default_device(void) __asm__("omp_get_default_device");
+int __rex_real_omp_get_initial_device(void) __asm__("omp_get_initial_device");
+void *
+__rex_real_omp_get_mapped_ptr(const void *ptr,
+                              int device_num) __asm__("omp_get_mapped_ptr");
+int __rex_real_omp_target_memcpy(
+    void *dst, const void *src, size_t length, size_t dst_offset,
+    size_t src_offset, int dst_device_num,
+    int src_device_num) __asm__("omp_target_memcpy");
+
+// The host adds the results of the blocks of a kernel to a reduction variable.
+// If the variable is on the device, the host has the value from there while it
+// does so, and its own value again afterwards.
+static inline void rex_omp_begin_reduction(int64_t device_id, void *variable,
+                                           size_t size) {
+  int device =
+      device_id < 0 ? __rex_real_omp_get_default_device() : (int)device_id;
+  void *mapped = __rex_real_omp_get_mapped_ptr(variable, device);
+  if (mapped != NULL)
+    __rex_real_omp_target_memcpy(variable, mapped, size, 0, 0,
+                                 __rex_real_omp_get_initial_device(), device);
+}
+
+static inline void rex_omp_end_reduction(int64_t device_id, void *variable,
+                                         const void *host_value, size_t size) {
+  int device =
+      device_id < 0 ? __rex_real_omp_get_default_device() : (int)device_id;
+  int host = __rex_real_omp_get_initial_device();
+  void *mapped = __rex_real_omp_get_mapped_ptr(variable, device);
+  if (mapped == NULL)
+    return;
+  __rex_real_omp_target_memcpy(mapped, variable, size, 0, 0, device, host);
+  __rex_real_omp_target_memcpy(variable, host_value, size, 0, 0, host, host);
+}
+
 #ifndef REX_KMP_INTERNAL
 #define __tgt_target rex_direct___tgt_target
 #define __tgt_target_teams rex_direct___tgt_target_teams
