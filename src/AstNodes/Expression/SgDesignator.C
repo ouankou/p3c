@@ -13,10 +13,13 @@ void SgDesignator::validate_designator() const {
 
   switch (get_kind()) {
   case e_designator_field:
-    if (isSgVarRefExp(first) == nullptr || second != nullptr) {
+    // A member of a dependent class has no declaration.
+    if ((isSgVarRefExp(first) == nullptr &&
+         isSgNonrealRefExp(first) == nullptr) ||
+        second != nullptr) {
       fprintf(stderr,
               "REX_AST_INVARIANT[designator-field]: field designator requires "
-              "one exact SgVarRefExp payload\n");
+              "one exact SgVarRefExp or SgNonrealRefExp payload\n");
       ROSE_ABORT();
     }
     break;

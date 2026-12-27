@@ -66,6 +66,11 @@ void Unparse_ExprStmt::unparseDesignator(SgExpression *expr,
   SgExpression *first = designator->get_first_expression();
   switch (designator->get_kind()) {
   case SgDesignator::e_designator_field: {
+    if (SgNonrealRefExp *member = isSgNonrealRefExp(first)) {
+      curprint(".");
+      curprint(member->get_symbol()->get_name().str());
+      break;
+    }
     SgVarRefExp *field = isSgVarRefExp(first);
     SgVariableSymbol *field_symbol =
         field != nullptr ? field->get_symbol() : nullptr;

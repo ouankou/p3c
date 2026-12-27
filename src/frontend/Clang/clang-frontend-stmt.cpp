@@ -14104,26 +14104,27 @@ bool ClangToSageTranslator::VisitDesignatedInitExpr(
       ROSE_ABORT();
     }
     if (D->isFieldDesignator()) {
-      clang::FieldDecl *field_decl = D->getFieldDecl();
-      if (field_decl == nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[designated-field]: field "
-                     "designator has no exact Clang field declaration"
-                  << std::endl;
-        ROSE_ABORT();
+      if (clang::FieldDecl *field_decl = D->getFieldDecl()) {
+        // Clang adds the unnamed members that enclose the member written here.
+        if (field_decl->isAnonymousStructOrUnion() &&
+            D->getFieldLoc().isInvalid() && index + 1 < designator_count)
+          continue;
+        SgSymbol *symbol = GetSymbolFromSymbolTable(field_decl);
+        SgVariableSymbol *var_sym = isSgVariableSymbol(symbol);
+        if (var_sym == nullptr) {
+          std::cerr << "REX_FRONTEND_INVARIANT[designated-field]: exact field "
+                       "translation has a non-variable symbol"
+                    << std::endl;
+          ROSE_ABORT();
+        }
+        first = SageBuilder::buildVarRefExp_nfi(var_sym);
+      } else {
+        // The class is dependent.
+        ROSE_ASSERT(D->getFieldName() != nullptr);
+        first = buildNonrealRefExpFromNestedNameSpecifier(
+            std::nullopt, SageBuilder::topScopeStack(),
+            D->getFieldName()->getName().str(), false, nullptr, nullptr);
       }
-      // Clang adds the unnamed members that enclose the member written here.
-      if (field_decl->isAnonymousStructOrUnion() &&
-          D->getFieldLoc().isInvalid() && index + 1 < designator_count)
-        continue;
-      SgSymbol *symbol = GetSymbolFromSymbolTable(field_decl);
-      SgVariableSymbol *var_sym = isSgVariableSymbol(symbol);
-      if (var_sym == nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[designated-field]: exact field "
-                     "translation has a non-variable symbol"
-                  << std::endl;
-        ROSE_ABORT();
-      }
-      first = SageBuilder::buildVarRefExp_nfi(var_sym);
       const clang::SourceLocation field_location = D->getFieldLoc();
       if (first == nullptr || !field_location.isValid()) {
         std::cerr << "REX_FRONTEND_INVARIANT[designated-field-provenance]: "

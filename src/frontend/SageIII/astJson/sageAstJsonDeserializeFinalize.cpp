@@ -4395,7 +4395,8 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
           throw std::runtime_error(
               "AST JSON designator has invalid operand kind or ownership");
       if (input.kind == SgDesignator::e_designator_field &&
-          ast.node(input.first).kind != "SgVarRefExp")
+          ast.node(input.first).kind != "SgVarRefExp" &&
+          ast.node(input.first).kind != "SgNonrealRefExp")
         throw std::runtime_error(
             "AST JSON field designator requires a variable reference");
     }
@@ -5314,6 +5315,8 @@ static void validateDesignatorFieldReferenceConstructionDependencies(
     const uint64_t reference_id =
         requiredSingleEdgeTarget(designator_record, "first_expression");
     const NodeRecord &reference_record = ast.node(reference_id);
+    if (reference_record.kind == "SgNonrealRefExp")
+      continue;
     SgVarRefExp *reference = nodeByIdAs<SgVarRefExp>(nodes, reference_id);
     const JsonValue *symbol_json = reference_record.properties.find("symbol");
     if (symbol_json == nullptr ||
@@ -5371,7 +5374,13 @@ static void validateDesignatorFieldReferenceConstructionDependencies(
 
     const uint64_t scope_id = requiredSingleEdgeTarget(basis_record, "scope");
     SgScopeStatement *scope = nodeByIdAs<SgScopeStatement>(nodes, scope_id);
-    if (basis->get_scope() != scope || owner->get_parent() != scope) {
+    // A field can be in a declaration group, and the fields of an instantiated
+    // class are in its auxiliary declarations.
+    SgNode *structural_owner = owner->get_parent();
+    while (isSgDeclarationGroupStatement(structural_owner) != nullptr ||
+           isSgAuxiliaryDeclarationList(structural_owner) != nullptr)
+      structural_owner = structural_owner->get_parent();
+    if (basis->get_scope() != scope || structural_owner != scope) {
       throw std::runtime_error(
           "AST JSON field designator named basis has an inconsistent exact "
           "semantic scope");
@@ -11084,7 +11093,8 @@ static void constructRecordedNodes(
                 : nullptr;
         if (first == nullptr || (input->second != 0 && second == nullptr) ||
             (input->kind == SgDesignator::e_designator_field &&
-             isSgVarRefExp(first) == nullptr))
+             isSgVarRefExp(first) == nullptr &&
+             isSgNonrealRefExp(first) == nullptr))
           throw std::runtime_error(
               "AST JSON designator has invalid typed expressions");
         auto *designator = new SgDesignator(input->kind, first, second);
