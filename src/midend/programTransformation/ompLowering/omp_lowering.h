@@ -78,6 +78,25 @@ void waitForDependences(SgStatement *directive);
 //! the same representation: 0.0 and -0.0 differ, and a NaN is equal to itself.
 void compareRepresentations(SgStatement *body);
 
+//! Return the operand of the implicit conversions around an expression.
+SgExpression *withoutConversions(SgExpression *expression);
+
+//! Declare each member of a group by itself.
+void separateDeclarations(SgDeclarationGroupStatement *group);
+
+//! Return the group that shares the storage class of a variable, if any.
+//! Functions keep their own, so a group that has one is separated first:
+//!   static int counter, helper(void);
+SgDeclarationGroupStatement *
+getVariableGroup(SgVariableDeclaration *declaration);
+
+//! Turn the definition of a global variable into a declaration.
+void declareExternally(SgVariableDeclaration *declaration);
+
+//! Let a C source file and the file with its outlined functions use the same
+//! static variables.
+void shareStatics(SgSourceFile *source, SgSourceFile *outlined);
+
 //! Lower an atomic construct of a target region.
 void lowerKernelAtomic(SgOmpAtomicStatement *directive);
 
