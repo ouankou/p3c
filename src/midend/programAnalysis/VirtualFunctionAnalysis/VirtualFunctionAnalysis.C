@@ -11,23 +11,15 @@ void VirtualFunctionAnalysis::run() {
   isExecuted = false;
   resolver.clear();
   initializeAnalysis();
-  Rose_STL_Container<SgNode *> call_nodes =
-      NodeQuery::querySubTree(project, V_SgFunctionCallExp);
-  Rose_STL_Container<SgNode *> ctor_nodes =
-      NodeQuery::querySubTree(project, V_SgConstructorInitializer);
+  // The call graph also has functions that the traversal does not reach: the
+  // lambdas in the written parameter list of a function, for example.
+  VariantVector kinds;
+  kinds.push_back(V_SgFunctionCallExp);
+  kinds.push_back(V_SgConstructorInitializer);
   std::vector<SgExpression *> callSites;
-  callSites.reserve(call_nodes.size() + ctor_nodes.size());
-  for (SgNode *node : call_nodes) {
-    auto *call = isSgFunctionCallExp(node);
-    ASSERT_not_null(call);
-    callSites.push_back(call);
-  }
-
-  for (SgNode *node : ctor_nodes) {
-    auto *constructor = isSgConstructorInitializer(node);
-    ASSERT_not_null(constructor);
-    callSites.push_back(constructor);
-  }
+  for (SgNode *node : NodeQuery::queryMemoryPool(kinds))
+    if (callGraphNodeBelongsToProject(node, project))
+      callSites.push_back(isSgExpression(node));
 
   callSites.erase(
       std::remove_if(
