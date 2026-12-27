@@ -3594,6 +3594,9 @@ protected:
       p_canonical_template_argument_context;
   clang::NonTypeTemplateParmDecl *resolveCanonicalNonTypeTemplateParameterUse(
       clang::NonTypeTemplateParmDecl *parameter);
+  // The same for a function parameter.
+  clang::ParmVarDecl *
+  resolveCanonicalFunctionParameterUse(clang::ParmVarDecl *parameter) const;
   // A canonical type names a template template parameter through a
   // stand-in that no template declares.  Return the declared parameter at its
   // depth and index in the use's template context; any other parameter is
@@ -5285,6 +5288,11 @@ public:
   SgNonrealRefExp *buildConceptReference(
       const clang::ConceptReference &reference,
       const clang::ConceptSpecializationExpr *specialization = nullptr);
+  // A reference without source position and qualifier.
+  SgNonrealRefExp *
+  buildConceptReference(clang::TemplateDecl *concept_decl,
+                        const SgTemplateArgumentPtrList &arguments,
+                        bool explicit_arguments);
   SgTypePtrList translateCastBasePath(const clang::CastExpr &cast);
   virtual bool VisitConceptSpecializationExpr(
       clang::ConceptSpecializationExpr *concept_specialization_expr,

@@ -36865,6 +36865,19 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
            operands(X_operand, Y_operand);
   }
 
+  const auto *X_transform = isSgUnaryTransformType(X_element_type);
+  const auto *Y_transform = isSgUnaryTransformType(Y_element_type);
+  if (X_transform != nullptr && Y_transform != nullptr)
+    return X_transform->get_operation() == Y_transform->get_operation() &&
+           equivalentType(X_transform->get_operand_type(),
+                          Y_transform->get_operand_type(), comparison);
+
+  const auto *X_complex = isSgTypeComplex(X_element_type);
+  const auto *Y_complex = isSgTypeComplex(Y_element_type);
+  if (X_complex != nullptr && Y_complex != nullptr)
+    return equivalentType(X_complex->get_base_type(),
+                          Y_complex->get_base_type(), comparison);
+
   SgModifierType *X_modifierType = isSgModifierType(X_element_type);
   SgModifierType *Y_modifierType = isSgModifierType(Y_element_type);
 
