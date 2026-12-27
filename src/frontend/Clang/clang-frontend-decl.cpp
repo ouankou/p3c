@@ -35797,11 +35797,18 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
       ROSE_ABORT();
     }
 
+    // A declaration with a qualified name belongs to another scope than the one
+    // around the linkage block.
+    const bool declared_elsewhere = !declContextsEquivalentIgnoringLinkage(
+        clang_decl->getDeclContext(), clang_decl->getLexicalDeclContext());
+    SgScopeStatement *semantic_scope =
+        declared_elsewhere ? normalizeNamespaceScope(decl_stmt->get_scope())
+                           : current_scope;
     if (SgAuxiliaryDeclarationList *auxiliary_owner =
             isSgAuxiliaryDeclarationList(decl_stmt->get_parent())) {
-      if (auxiliary_owner->get_parent() != current_scope ||
-          current_scope->get_auxiliary_declarations() != auxiliary_owner ||
-          decl_stmt->get_scope() != current_scope ||
+      if (auxiliary_owner->get_parent() != semantic_scope ||
+          semantic_scope->get_auxiliary_declarations() != auxiliary_owner ||
+          decl_stmt->get_scope() != semantic_scope ||
           std::count(auxiliary_owner->get_declarations().begin(),
                      auxiliary_owner->get_declarations().end(),
                      decl_stmt) != 1) {
@@ -35811,8 +35818,8 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
                 "ownership edge in scope=%p/%s\n",
                 static_cast<void *>(linkage_spec_decl),
                 static_cast<void *>(decl_stmt), decl_stmt->class_name().c_str(),
-                static_cast<void *>(current_scope),
-                current_scope->class_name().c_str());
+                static_cast<void *>(semantic_scope),
+                semantic_scope->class_name().c_str());
         ROSE_ABORT();
       }
       if (semantic_container) {
@@ -35830,7 +35837,7 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
           shouldSuppressDeclNotWrittenInMainFile(
               clang_decl, p_compiler_instance->getSourceManager()) &&
           declaration_has_exact_source_surface_ownership(decl_stmt) &&
-          decl_stmt->get_scope() == current_scope &&
+          decl_stmt->get_scope() == semantic_scope &&
           decl_stmt->get_parent() == current_scope &&
           is_decl_attached_to_scope_child_list(p_decl_attachment_session,
                                                current_scope, decl_stmt);
@@ -35922,9 +35929,14 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
             isSgTemplateInstantiationDirectiveStatement(surface)) {
       attachment = directive;
     }
-    ensure_decl_in_scope_child_list(p_decl_attachment_session, attachment,
-                                    current_scope,
-                                    "VisitLinkageSpecDecl(child)");
+    if (declared_elsewhere)
+      insert_decl_in_scope_child_list_by_source_position_preserve_scope(
+          p_decl_attachment_session, attachment, current_scope,
+          "VisitLinkageSpecDecl(child)");
+    else
+      ensure_decl_in_scope_child_list(p_decl_attachment_session, attachment,
+                                      current_scope,
+                                      "VisitLinkageSpecDecl(child)");
   };
 
   std::vector<clang::Decl *> linkage_children;
