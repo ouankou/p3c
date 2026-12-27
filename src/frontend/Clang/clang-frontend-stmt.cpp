@@ -8502,8 +8502,6 @@ bool ClangToSageTranslator::VisitCXXOperatorCallExpr(
       // typed reference is therefore part of the semantic dot/arrow scaffold
       // and must receive provenance at construction, just like an ordinary
       // semantic member-function reference.
-      SageBuilder::initializeSemanticExpressionSourceProvenance(
-          template_reference);
       SgMemberFunctionDeclaration *semantic_function =
           isSgMemberFunctionDeclaration(
               requireSelectedFunctionDeclaration(direct_callee));
@@ -8515,6 +8513,8 @@ bool ClangToSageTranslator::VisitCXXOperatorCallExpr(
       member_ref = SageBuilder::buildSemanticMemberFunctionRefExp(
           member_sym, virtual_dispatch, false);
     }
+    publishCanonicalSemanticExpressionSourceProvenance(
+        member_ref, "overloaded-operator-member");
     SgExpression *callee = nullptr;
     if (SageInterface::isPointerType(base->get_type())) {
       SgArrowExp *arrow = SageBuilder::buildArrowExp_nfi(
@@ -8530,7 +8530,8 @@ bool ClangToSageTranslator::VisitCXXOperatorCallExpr(
     // call owns the physical operator range; publish the typed dot/arrow
     // scaffold as semantic at construction instead of leaving transformation
     // file information for a later function-boundary pass to repair.
-    SageBuilder::initializeSemanticExpressionSourceProvenance(callee);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        callee, "overloaded-operator-callee");
 
     SgExprListExp *param_list = SageBuilder::buildExprListExp_nfi();
     applySourceRange(param_list, cxx_operator_call_expr->getSourceRange());
@@ -8627,7 +8628,8 @@ bool ClangToSageTranslator::VisitCXXOperatorCallExpr(
     // A nonmember operator's function name is likewise absent from operator
     // syntax.  Preserve the exact function symbol while classifying the
     // synthesized reference as semantic from birth.
-    SageBuilder::initializeSemanticExpressionSourceProvenance(callee);
+    publishCanonicalSemanticExpressionSourceProvenance(
+        callee, "overloaded-operator-callee");
 
     SgExprListExp *param_list = SageBuilder::buildExprListExp_nfi();
     applySourceRange(param_list, cxx_operator_call_expr->getSourceRange());
@@ -11259,7 +11261,8 @@ void ClangToSageTranslator::buildConversionFunctionId(
         SgNonrealDecl::e_source_elaboration_none);
     applySourceRange(type_id, type_info->getTypeLoc().getSourceRange());
   } else {
-    SageBuilder::initializeSemanticExpressionSourceProvenance(type_id);
+    publishCanonicalSemanticExpressionSourceProvenance(type_id,
+                                                       "conversion-type-id");
   }
   if (auto *nonreal = isSgNonrealRefExp(reference)) {
     ROSE_ASSERT(nonreal->get_name_kind() == SgNonrealRefExp::e_ordinary_name);
@@ -11643,7 +11646,8 @@ bool ClangToSageTranslator::VisitCXXNewExpr(clang::CXXNewExpr *cxx_new_expr,
       placementArgs->append_expression(expr);
     }
     if (num_written_args == 0) {
-      SageBuilder::initializeSemanticExpressionSourceProvenance(placementArgs);
+      publishCanonicalSemanticExpressionSourceProvenance(
+          placementArgs, "new-placement-arguments");
     } else {
       clang::SourceManager &source_manager =
           p_compiler_instance->getSourceManager();
@@ -18118,6 +18122,7 @@ bool ClangToSageTranslator::VisitShuffleVectorExpr(
               << std::endl;
     ROSE_ABORT();
   }
+  setSynthesizedFileInfo(builtin_reference);
   SageBuilder::initializeSemanticExpressionSourceProvenance(builtin_reference);
   *node = call;
   applySourceRange(*node, shuffle_vector_expr->getSourceRange());

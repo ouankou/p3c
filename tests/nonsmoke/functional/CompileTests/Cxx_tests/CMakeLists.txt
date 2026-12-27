@@ -63,6 +63,7 @@ set(CXX_TESTCODES
   rex_frontend_new_initializer_source_form.cpp
   rex_frontend_gnu_binary_conditional.cpp
   rex_frontend_noexcept_calls.cpp
+  rex_frontend_noexcept_operators.cpp
   rex_frontend_pragma_attributes.cpp
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
@@ -9462,6 +9463,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_late_specializations
   rex_frontend_noexcept_calls
+  rex_frontend_noexcept_operators
   rex_frontend_partial_specialization_members
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
