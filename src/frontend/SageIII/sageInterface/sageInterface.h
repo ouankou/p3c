@@ -2233,6 +2233,31 @@ deleteAST(const std::vector<SgNode *> &roots, DeleteAstMode mode,
           const std::function<void(const std::unordered_set<SgNode *> &)>
               &before_delete);
 
+//! Deletes the subtrees together that a transformation discards.
+//!
+//! deleteAST searches all nodes for references to the deleted ones, so each
+//! call takes time in proportion to the whole program. While an object of this
+//! class exists, discardAST only collects the subtrees. The end of the
+//! outermost object deletes them after one search, and aborts if the AST still
+//! refers to one of them.
+class ROSE_DLL_API DeletionBatch {
+public:
+  DeletionBatch();
+  ~DeletionBatch();
+  DeletionBatch(const DeletionBatch &) = delete;
+  DeletionBatch &operator=(const DeletionBatch &) = delete;
+
+private:
+  friend ROSE_DLL_API void discardAST(SgNode *root);
+  static DeletionBatch *current;
+
+  std::vector<SgNode *> roots;
+};
+
+//! Deletes a subtree that has no parent and no references from the AST any
+//! more: with the current DeletionBatch, or at once if there is none.
+ROSE_DLL_API void discardAST(SgNode *root);
+
 //! Explicitly tear down an AST and release global caches and memory pools.
 //! AST pointers are invalid after this call.
 ROSE_DLL_API void tearDownAst(SgProject *project);
