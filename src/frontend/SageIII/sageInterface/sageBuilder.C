@@ -617,13 +617,18 @@ void markSemanticLocatedNode(SgLocatedNode *node) {
     ROSE_ABORT();
   }
 
-  auto make_semantic_info = [node]() {
+  auto *cast = isSgCastExp(node);
+  const bool implicit_cast =
+      cast != nullptr && cast->get_cast_type() == SgCastExp::e_implicit_cast;
+  auto make_semantic_info = [node, implicit_cast]() {
     Sg_File_Info *file_info =
         Sg_File_Info::generateDefaultFileInfoForCompilerGeneratedNode();
     ASSERT_not_null(file_info);
     file_info->setCompilerGenerated();
     file_info->setFrontendSpecific();
     file_info->setOutputInCodeGeneration();
+    if (implicit_cast)
+      file_info->setImplicitCast();
     file_info->set_file_id(Sg_File_Info::COMPILER_GENERATED_FILE_ID);
     file_info->set_physical_file_id(Sg_File_Info::COMPILER_GENERATED_FILE_ID);
     file_info->set_parent(node);

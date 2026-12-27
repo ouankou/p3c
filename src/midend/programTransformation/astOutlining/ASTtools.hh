@@ -58,6 +58,16 @@ ROSE_DLL_API std::vector<SgNode *> writtenNodes(SgNode *root);
 //! Returns 'true' if the specified type is a 'const' object.
 bool isConstObj(const SgType *type);
 
+//! The names of the template parameters that the code under a node uses, also in
+//! its types
+std::set<std::string> namedTemplateParameters(SgNode *root);
+
+//! A new use of a template parameter's type, without the ellipsis of a pack
+SgTemplateType *templateParameterUse(const SgTemplateType *type);
+
+//! The name of a template parameter, or an empty string
+std::string templateParameterName(const SgTemplateParameter *param);
+
 //! Publish the exact use-site pack-expansion surface for an argument that
 //! references a template parameter.  A type parameter's SgTemplateType owns
 //! the ellipsis in its declaration; the SgTemplateArgument owns the ellipsis

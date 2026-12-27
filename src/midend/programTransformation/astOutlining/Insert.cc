@@ -45,41 +45,11 @@ using namespace Outliner;
 
 // =====================================================================
 
-//! Creates a 'prototype' (forward declaration) for a function.
-static std::string getTemplateParameterName(SgTemplateParameter *param) {
-  if (param == NULL)
-    return "";
-
-  if (SgTemplateType *template_type = isSgTemplateType(param->get_type())) {
-    std::string name = template_type->get_name().getString();
-    if (!name.empty())
-      return name;
-  }
-  if (SgNonrealType *nonreal_type = isSgNonrealType(param->get_type())) {
-    std::string name = nonreal_type->get_name().getString();
-    if (!name.empty())
-      return name;
-  }
-  if (SgInitializedName *init_name = param->get_initializedName()) {
-    std::string name = init_name->get_name().getString();
-    if (!name.empty())
-      return name;
-  }
-  if (SgNonrealDecl *nonreal_decl =
-          isSgNonrealDecl(param->get_templateDeclaration())) {
-    std::string name = nonreal_decl->get_name().getString();
-    if (!name.empty())
-      return name;
-  }
-
-  return "";
-}
-
 static void
 collectTemplateParameterNames(const SgTemplateParameterPtrList &params,
                               std::set<std::string> &names) {
   for (SgTemplateParameter *param : params) {
-    std::string name = getTemplateParameterName(param);
+    std::string name = ASTtools::templateParameterName(param);
     if (!name.empty())
       names.insert(name);
   }
@@ -242,7 +212,7 @@ copyTemplateParameterForPrototype(SgTemplateParameter *source,
                                   size_t index) {
   ROSE_ASSERT(source != NULL);
 
-  std::string source_name = getTemplateParameterName(source);
+  std::string source_name = ASTtools::templateParameterName(source);
   if (unavailable != NULL && !source_name.empty() &&
       unavailable->count(source_name) != 0) {
     std::string replacement_name =

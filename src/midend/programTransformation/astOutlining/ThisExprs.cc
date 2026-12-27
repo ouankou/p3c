@@ -258,151 +258,6 @@ static SgSymbol *getPublishedSymbolForThisPointerType(SgType *pointer_type) {
   return NULL;
 }
 
-static SgTemplateClassDeclaration *
-getTemplateClassDeclarationFromSymbol(SgClassSymbol *sym) {
-  if (sym == NULL)
-    return NULL;
-
-  SgClassDeclaration *class_decl = isSgClassDeclaration(sym->get_declaration());
-  if (class_decl == NULL)
-    return NULL;
-
-  if (SgTemplateClassDeclaration *template_decl =
-          isSgTemplateClassDeclaration(class_decl))
-    return template_decl;
-
-  // An instantiated class already has an exact concrete class type.  Reusing
-  // the primary template parameters here would incorrectly turn Class<int>
-  // back into the dependent current instantiation Class<T>.
-  if (isSgTemplateInstantiationDecl(class_decl) != NULL)
-    return NULL;
-
-  if (SgTemplateClassDeclaration *template_decl = isSgTemplateClassDeclaration(
-          class_decl->get_firstNondefiningDeclaration()))
-    return template_decl;
-
-  if (SgTemplateClassDeclaration *template_decl =
-          isSgTemplateClassDeclaration(class_decl->get_definingDeclaration()))
-    return template_decl;
-
-  return NULL;
-}
-
-static SgTemplateArgument *
-buildTemplateArgumentFromParameter(SgTemplateParameter *param,
-                                   size_t position) {
-  if (param == NULL) {
-    cerr << "REX_TRANSFORM_INVARIANT[current-instantiation-parameter]: "
-            "template parameter is null"
-         << endl;
-    ROSE_ABORT();
-  }
-
-  SgTemplateArgument *argument = NULL;
-  switch (param->get_parameterType()) {
-  case SgTemplateParameter::type_parameter: {
-    if (SgType *param_type = param->get_type()) {
-      // This argument belongs to the generated declaration of the outlined
-      // function's explicit this pointer.  It is therefore a written use-site
-      // argument, not an implicit/defaulted semantic argument.
-      argument = new SgTemplateArgument(param_type, true);
-    }
-    break;
-  }
-
-  case SgTemplateParameter::nontype_parameter: {
-    SgInitializedName *init_name = param->get_initializedName();
-    if (init_name == NULL || init_name->get_name().is_null() ||
-        position > static_cast<size_t>(std::numeric_limits<int>::max())) {
-      break;
-    }
-    SgTemplateParameterVal *param_value =
-        SageBuilder::buildTemplateParameterVal_nfi(static_cast<int>(position),
-                                                   param);
-    ROSE_ASSERT(param_value != NULL);
-
-    argument = new SgTemplateArgument(SgTemplateArgument::nontype_argument,
-                                      false /*isArrayBoundUnknownType*/,
-                                      param_value->get_type(), param_value,
-                                      NULL, true /*explicitlySpecified*/);
-    break;
-  }
-
-  case SgTemplateParameter::template_parameter:
-    if (SgDeclarationStatement *template_decl =
-            param->get_templateDeclaration()) {
-      argument = new SgTemplateArgument(
-          SgTemplateArgument::template_template_argument,
-          false /*isArrayBoundUnknownType*/, NULL /*type*/, NULL /*expression*/,
-          template_decl, true /*explicitlySpecified*/);
-    }
-    break;
-
-  case SgTemplateParameter::parameter_undefined:
-    break;
-  }
-
-  if (argument == NULL) {
-    cerr << "REX_TRANSFORM_INVARIANT[current-instantiation-parameter]: "
-            "template parameter at position "
-         << position << " has no exact semantic argument" << endl;
-    ROSE_ABORT();
-  }
-
-  ASTtools::publishTemplateParameterPackExpansion(param, argument);
-  return argument;
-}
-
-static SgType *buildCurrentInstantiationThisBaseType(SgClassSymbol *sym) {
-  SgTemplateClassDeclaration *template_decl =
-      getTemplateClassDeclarationFromSymbol(sym);
-  if (template_decl == NULL || template_decl->get_templateParameters().empty())
-    return NULL;
-
-  SgTemplateArgumentPtrList template_args;
-  SgTemplateParameterPtrList &template_params =
-      template_decl->get_templateParameters();
-  for (size_t i = 0; i < template_params.size(); ++i) {
-    SgTemplateArgument *arg =
-        buildTemplateArgumentFromParameter(template_params[i], i);
-    ROSE_ASSERT(arg != NULL);
-    template_args.push_back(arg);
-  }
-
-  SgName template_name = template_decl->get_templateName();
-  if (template_name.is_null() || template_name.getString().empty())
-    template_name = template_decl->get_name();
-  ROSE_ASSERT(!template_name.is_null());
-
-  SgScopeStatement *scope = template_decl->get_scope();
-  if (scope == NULL) {
-    cerr << "REX_TRANSFORM_INVARIANT[current-instantiation-scope]: template "
-            "class declaration has no exact semantic scope"
-         << endl;
-    ROSE_ABORT();
-  }
-
-  SgNonrealType *current_instantiation_type =
-      SageBuilder::buildSemanticNonrealType(template_name, scope,
-                                            &template_args, template_decl);
-  SgNonrealDecl *current_instantiation_declaration =
-      current_instantiation_type != NULL
-          ? isSgNonrealDecl(current_instantiation_type->get_declaration())
-          : NULL;
-  if (current_instantiation_declaration == NULL ||
-      current_instantiation_declaration->get_nonreal_template_role() !=
-          SgNonrealDecl::e_nonreal_template_id ||
-      current_instantiation_declaration->get_templateDeclaration() !=
-          template_decl) {
-    cerr << "REX_TRANSFORM_INVARIANT[current-instantiation-declaration]: "
-            "generated dependent type does not have one exact typed "
-            "declaration"
-         << endl;
-    ROSE_ABORT();
-  }
-  return current_instantiation_type;
-}
-
 static SgType *
 buildImplicitThisPointerType(SgClassSymbol *sym,
                              const SgMemberFunctionDeclaration *member_decl) {
@@ -417,9 +272,11 @@ buildImplicitThisPointerType(SgClassSymbol *sym,
     ROSE_ABORT();
   }
 
-  SgType *base_type = buildCurrentInstantiationThisBaseType(sym);
-  if (base_type == NULL)
-    base_type = sym->get_type();
+  SgType *base_type = sym->get_type();
+  if (SgNonrealDecl *instantiation = Outliner::buildDependentName(
+          sym->get_declaration(),
+          const_cast<SgMemberFunctionDeclaration *>(member_decl)))
+    base_type = instantiation->get_type();
   if (base_type == NULL) {
     cerr << "REX_AST_INVARIANT[outliner-this-result-type]: class symbol has "
             "no exact semantic type"
@@ -707,9 +564,13 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
       func_def != NULL
           ? isSgMemberFunctionDeclaration(func_def->get_declaration())
           : NULL;
-  if (!this_exprs.empty()) {
+  if (!this_exprs.empty())
     sym = getThisSymbolAndVerify(this_exprs, &this_pointer_type);
-  } else {
+  // The type of `this` can have the names that the parameters of the templates
+  // have in the class.
+  if (this_exprs.empty() ||
+      (isSgTemplateMemberFunctionDeclaration(member_decl) != NULL &&
+       isSgClassDefinition(member_decl->get_parent()) == NULL)) {
     SgClassSymbol *class_symbol =
         getClassSymbolFromMemberFunctionDecl(member_decl);
     this_pointer_type = buildImplicitThisPointerType(class_symbol, member_decl);
