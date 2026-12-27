@@ -44,7 +44,6 @@ bool isOmpContextSelectorMetadataDirective(const SgNode *);
 std::string getKmpcRuntimeFunctionName(const std::string &abiName);
 
 //! Insert #include "xxx.h", the interface of a runtime library to the compiler
-void insertRTLHeaders(SgSourceFile *);
 
 void insertAcceleratorInit(SgSourceFile *);
 
@@ -189,7 +188,7 @@ void transOmpSimd(SgNode *node);
 void transOmpUnroll(SgNode *node);
 
 //! Analysis helpers
-void createOmpStatementTree(SgSourceFile *file);
+void createOmpStatementTree(const std::vector<SgNode *> &directives);
 SgStatement *getOmpParent(SgStatement *node);
 void setOmpRelationship(SgStatement *parent, SgStatement *child);
 

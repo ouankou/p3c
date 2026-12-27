@@ -1211,20 +1211,12 @@ SgStatement *getOmpParent(SgStatement *node) {
 
 // traverse the SgNode AST and fill the information of OpenMP executable
 // directive parent and children.
-void createOmpStatementTree(SgSourceFile *file) {
-  if (file == NULL) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[statement-tree-root]: null source file\n");
-    ROSE_ABORT();
-  }
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, V_SgOmpExecStatement);
-  node_list.erase(std::remove_if(node_list.begin(), node_list.end(),
-                                 [](const SgNode *node) {
-                                   return isOmpContextSelectorMetadataDirective(
-                                       node);
-                                 }),
-                  node_list.end());
+void createOmpStatementTree(const std::vector<SgNode *> &directives) {
+  std::vector<SgNode *> node_list;
+  for (SgNode *node : directives)
+    if (isSgOmpExecStatement(node) != nullptr &&
+        !isOmpContextSelectorMetadataDirective(node))
+      node_list.push_back(node);
 
   // This routine is the sole producer of the semantic OpenMP tree. Detach both
   // sides of every prior relationship before rebuilding from structural
@@ -1479,7 +1471,8 @@ void analyze_omp(SgSourceFile *file) {
   }
 
   // Add the information of OpenMP directive parent and children.
-  OmpSupport::createOmpStatementTree(file);
+  OmpSupport::createOmpStatementTree(
+      NodeQuery::querySubTree(file, V_SgOmpExecStatement));
   // Normalize num_teams and num_threads in the target region.
   OmpSupport::normalizeOmpTargetOffloadingUnits(file);
 }
