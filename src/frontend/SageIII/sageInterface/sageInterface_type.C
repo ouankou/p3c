@@ -546,7 +546,8 @@ size_t getArrayElementCount(SgArrayType *t) {
     result = static_cast<size_t>(valExpLongLong->get_value());
   }
 
-  SgArrayType *arraybase = isSgArrayType(t->get_base_type());
+  SgArrayType *arraybase =
+      isSgArrayType(t->get_base_type()->stripTypedefsAndModifiers());
   if (arraybase) {
     const size_t innerCount = getArrayElementCount(arraybase);
     ROSE_ASSERT(innerCount == 0 ||

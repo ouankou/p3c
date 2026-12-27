@@ -276,6 +276,7 @@ set(_omp_unsupported_clause_cases
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"
+  "reduction_through_pointers|line 2: a reduction through several pointers"
   "task_detach|line 5: a detach clause"
   "template_pack_type|line 7: a template parameter that depends on a parameter pack|cpp"
   "template_pack_values|line 4: a function parameter pack from outside of the region|cpp"
@@ -432,6 +433,7 @@ set(OMP_C_COMPILE_BASE_CASES
   parallel_pragma.c
   private-duplicate.c
   rex_omp_lowering_host_file.c
+  rex_omp_lowering_large_array_reduction.c
   rex_omp_lowering_loop_transform_ownership.c
   rex_openmp_ordered_map_sections.c
   single2.c
