@@ -8744,6 +8744,9 @@ bool equivalentType(const SgType *, const SgType *,
                     const TemplateExpressionComparison *);
 bool equivalentFunctionType(const SgFunctionType *, const SgFunctionType *,
                             const TemplateExpressionComparison *);
+// Compare the operands of two types; a type can have none.
+bool equivalentTypeOperand(const SgExpression *, const SgExpression *,
+                           const TemplateExpressionComparison *);
 
 const SgExpression *unqualifiedNonrealMemberReceiver(const SgExpression *expr) {
   const auto *reference = isSgNonrealRefExp(expr);
@@ -36285,6 +36288,9 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
     return semanticModifier != nullptr &&
            sourceModifier->get_typeModifier() ==
                semanticModifier->get_typeModifier() &&
+           equivalentTypeOperand(sourceModifier->get_vector_size_expression(),
+                                 semanticModifier->get_vector_size_expression(),
+                                 nullptr) &&
            cxxSourceTypeMatchesSemanticType(sourceModifier->get_base_type(),
                                             semanticModifier->get_base_type());
   }
@@ -36730,6 +36736,15 @@ SgType *namedClassSpecialization(SgType *type) {
              : type;
 }
 
+bool equivalentTypeOperand(const SgExpression *lhs, const SgExpression *rhs,
+                           const TemplateExpressionComparison *comparison) {
+  if (lhs == nullptr || rhs == nullptr)
+    return lhs == rhs;
+  return comparison != nullptr
+             ? (*comparison)(lhs, rhs)
+             : SageInterface::templateExpressionEquivalence(lhs, rhs);
+}
+
 bool equivalentType(const SgType *lhs, const SgType *rhs,
                     const TemplateExpressionComparison *comparison) {
   ROSE_ASSERT(lhs != NULL);
@@ -36889,18 +36904,11 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
 
   const auto *X_bit_int = isSgTypeBitInt(X_element_type);
   const auto *Y_bit_int = isSgTypeBitInt(Y_element_type);
-  if (X_bit_int != nullptr && Y_bit_int != nullptr) {
-    const auto *X_width = X_bit_int->get_width_expression();
-    const auto *Y_width = Y_bit_int->get_width_expression();
-    if (X_bit_int->get_is_unsigned() != Y_bit_int->get_is_unsigned() ||
-        X_bit_int->get_width() != Y_bit_int->get_width())
-      return false;
-    if (X_width == nullptr)
-      return true;
-    return comparison != nullptr
-               ? (*comparison)(X_width, Y_width)
-               : SageInterface::templateExpressionEquivalence(X_width, Y_width);
-  }
+  if (X_bit_int != nullptr && Y_bit_int != nullptr)
+    return X_bit_int->get_is_unsigned() == Y_bit_int->get_is_unsigned() &&
+           X_bit_int->get_width() == Y_bit_int->get_width() &&
+           equivalentTypeOperand(X_bit_int->get_width_expression(),
+                                 Y_bit_int->get_width_expression(), comparison);
 
   const auto *X_transform = isSgUnaryTransformType(X_element_type);
   const auto *Y_transform = isSgUnaryTransformType(Y_element_type);
@@ -36922,7 +36930,10 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
     if (X_modifierType == Y_modifierType && comparison == nullptr)
       return true;
     if (X_modifierType->get_typeModifier() ==
-        Y_modifierType->get_typeModifier())
+            Y_modifierType->get_typeModifier() &&
+        equivalentTypeOperand(X_modifierType->get_vector_size_expression(),
+                              Y_modifierType->get_vector_size_expression(),
+                              comparison))
       return equivalentType(X_modifierType->get_base_type(),
                             Y_modifierType->get_base_type(), comparison);
   }

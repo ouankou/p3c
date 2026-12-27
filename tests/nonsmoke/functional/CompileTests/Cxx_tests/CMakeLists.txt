@@ -108,6 +108,7 @@ set(CXX_TESTCODES
   rex_frontend_function_references.cpp
   rex_frontend_nested_friend_signature_parameter_identity.cpp
   rex_frontend_dependent_type_qualification.cpp
+  rex_frontend_dependent_vectors.cpp
   rex_frontend_dependent_alias_projection.cpp
   rex_frontend_deleted_functions.cpp
   rex_frontend_late_specializations.cpp
@@ -9045,18 +9046,6 @@ function(rex_add_unsupported_clang_surface_death_test
 endfunction()
 
 rex_add_unsupported_clang_surface_death_test(
-  Cxx_tests_rex_frontend_dependent_ext_vector_rejected
-  rex_frontend_dependent_ext_vector_rejected.cpp
-  "REX_FRONTEND_INVARIANT[unsupported-dependent-vector-type]: exact type translation failed for Clang DependentSizedExtVector"
-  -std=c++17)
-
-rex_add_unsupported_clang_surface_death_test(
-  Cxx_tests_rex_frontend_dependent_vector_rejected
-  rex_frontend_dependent_vector_rejected.cpp
-  "REX_FRONTEND_INVARIANT[unsupported-dependent-vector-type]: exact type translation failed for Clang DependentVector"
-  -std=c++17)
-
-rex_add_unsupported_clang_surface_death_test(
   Cxx_tests_rex_frontend_block_pointer_rejected
   rex_frontend_block_pointer_rejected.cpp
   "REX_FRONTEND_INVARIANT[unsupported-block-pointer-type]: exact type translation failed for Clang BlockPointer"
@@ -9465,6 +9454,7 @@ foreach(_source
   rex_frontend_dependent_offsetof
   rex_frontend_dependent_specialization_instances
   rex_frontend_dependent_type_spelling
+  rex_frontend_dependent_vectors
   rex_frontend_early_declarations
   rex_frontend_early_local_types
   rex_frontend_enumerator_scopes

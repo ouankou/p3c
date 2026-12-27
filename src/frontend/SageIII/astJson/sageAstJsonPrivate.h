@@ -1763,6 +1763,8 @@ inline bool typeOwnsSourceJsonIdentity(const SgType *type) {
          (isSgAutoType(type) ||
           (isSgTypeBitInt(type) &&
            isSgTypeBitInt(type)->get_width_expression() != nullptr) ||
+          (isSgModifierType(type) &&
+           isSgModifierType(type)->get_vector_size_expression() != nullptr) ||
           (((isSgPointerType(type) && !isSgPointerMemberType(type)) ||
             isSgReferenceType(type) || isSgRvalueReferenceType(type) ||
             isSgModifierType(type)) &&
@@ -2279,7 +2281,8 @@ struct TypeModifierFields {
 };
 TypeModifierFields
 typeModifierFieldsFromJson(const JsonValue &json, const std::string &context,
-                           const std::string &prefix = "declaration_type");
+                           const std::string &prefix = "declaration_type",
+                           bool has_dependent_vector_size = false);
 struct DeclarationFields {
   DeclarationSourceFields source;
   std::optional<DeclarationNameQualificationFields> qualification;

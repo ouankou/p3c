@@ -178,26 +178,28 @@ bool function_return_type_has_exact_nonreal_source_spelling(
   return true;
 }
 
+// The type that a declarator operator or a modifier is applied to
+SgType *declarator_base(SgType *type) {
+  if (SgModifierType *modifier = isSgModifierType(type))
+    return modifier->get_base_type();
+  if (SgReferenceType *reference = isSgReferenceType(type))
+    return reference->get_base_type();
+  if (SgRvalueReferenceType *reference = isSgRvalueReferenceType(type))
+    return reference->get_base_type();
+  if (SgPointerType *pointer = isSgPointerType(type))
+    return pointer->get_base_type();
+  if (SgArrayType *array = isSgArrayType(type))
+    return array->get_base_type();
+  return nullptr;
+}
+
 SgPointerMemberType *find_pointer_member_type(SgType *type) {
   std::set<SgType *> visited;
   while (type != nullptr && visited.insert(type).second) {
     if (SgPointerMemberType *pointerMember = isSgPointerMemberType(type)) {
       return pointerMember;
     }
-    if (SgModifierType *modifier = isSgModifierType(type)) {
-      type = modifier->get_base_type();
-    } else if (SgReferenceType *reference = isSgReferenceType(type)) {
-      type = reference->get_base_type();
-    } else if (SgRvalueReferenceType *reference =
-                   isSgRvalueReferenceType(type)) {
-      type = reference->get_base_type();
-    } else if (SgPointerType *pointer = isSgPointerType(type)) {
-      type = pointer->get_base_type();
-    } else if (SgArrayType *array = isSgArrayType(type)) {
-      type = array->get_base_type();
-    } else {
-      return nullptr;
-    }
+    type = declarator_base(type);
   }
   if (type != nullptr) {
     fprintf(stderr,
@@ -9373,6 +9375,13 @@ void NameQualificationTraversal::traverseType(SgType *type,
   // use-site qualification coverage as named types.
   processNameQualificationForPossibleArrayType(type, currentScope,
                                                positionStatement);
+
+  // So are the sizes of vector types.
+  for (SgType *layer = type; layer != nullptr; layer = declarator_base(layer))
+    if (auto *modifier = isSgModifierType(layer))
+      if (SgExpression *size = modifier->get_vector_size_expression())
+        generateNestedTraversalWithExplicitScope(
+            size, currentScope, positionStatement, nodeReferenceToType);
 
   // DQ (4/27/2019): If this is an un-named type then it can't be name
   // qualified, so we can exit directly. We don't want to generate strings to

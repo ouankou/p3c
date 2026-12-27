@@ -2261,7 +2261,17 @@ void Unparse_Type::unparseModifierType(SgType *type, SgUnparse_Info &info) {
              << mod_type->get_typeModifier().get_address_space_value() << ")))";
       curprint(outstr.str().c_str());
     }
-    if (mod_type->get_typeModifier().isExtendedVectorType()) {
+    if (SgExpression *size = mod_type->get_vector_size_expression()) {
+      curprint(mod_type->get_typeModifier().isExtendedVectorType()
+                   ? "__attribute__((ext_vector_type("
+                   : "__attribute__((__vector_size__(");
+      SgUnparse_Info size_info(info);
+      size_info.unset_isTypeFirstPart();
+      size_info.unset_isTypeSecondPart();
+      size_info.unset_SkipBaseType();
+      unp->u_exprStmt->unparseExpression(size, size_info);
+      curprint("))) ");
+    } else if (mod_type->get_typeModifier().isExtendedVectorType()) {
       curprint("__attribute__((ext_vector_type(");
       curprint(std::to_string(mod_type->get_typeModifier().get_vector_size()));
       curprint("))) ");

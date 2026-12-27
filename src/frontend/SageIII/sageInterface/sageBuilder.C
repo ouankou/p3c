@@ -14815,6 +14815,22 @@ SgModifierType *SageBuilder::buildModifierType(SgType *base_type,
   return result2;
 }
 
+SgModifierType *SageBuilder::buildDependentVectorType(SgType *element_type,
+                                                      SgExpression *size,
+                                                      bool extended) {
+  ASSERT_not_null(element_type);
+  ROSE_ASSERT(size != nullptr && size->get_parent() == nullptr);
+  auto *result = new SgModifierType(element_type);
+  if (extended)
+    result->get_typeModifier().setExtendedVectorType();
+  else
+    result->get_typeModifier().setVectorType();
+  result->get_typeModifier().set_vector_size(0);
+  result->set_vector_size_expression(size);
+  size->set_parent(result);
+  return result;
+}
+
 //! Build a constant type.
 SgModifierType *SageBuilder::buildConstType(SgType *base_type /*=NULL*/) {
   ROSE_ASSERT(base_type != NULL);
