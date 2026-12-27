@@ -715,6 +715,13 @@ SgNamespaceDefinitionStatement *
 enclosingNamespaceScope(SgDeclarationStatement *declaration);
 //  SgNamespaceDefinitionStatement * getEnclosingNamespaceScope (SgNode * node);
 
+//! Does a variable belong to the scope that the place of its declaration gives
+//! it? An extern declaration in a block declares a variable of the namespace
+//! around it.
+ROSE_DLL_API bool
+belongsToScopeOfDeclaration(const SgInitializedName *variable,
+                            const SgVariableDeclaration *declaration);
+
 bool isPrototypeInScope(SgScopeStatement *scope,
                         SgFunctionDeclaration *functionDeclaration,
                         SgDeclarationStatement *startingAtDeclaration);

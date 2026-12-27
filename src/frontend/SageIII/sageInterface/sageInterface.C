@@ -224,6 +224,23 @@ void SageInterface::whereAmI(SgNode *node) {
   }
 }
 
+bool SageInterface::belongsToScopeOfDeclaration(
+    const SgInitializedName *variable,
+    const SgVariableDeclaration *declaration) {
+  ROSE_ASSERT(variable != nullptr && declaration != nullptr);
+  SgScopeStatement *scope = declaration->get_scope();
+  if (variable->get_scope() == scope)
+    return true;
+  if (variable->get_scope() == nullptr || isSgBasicBlock(scope) == nullptr ||
+      !declaration->get_declarationModifier().get_storageModifier().isExtern())
+    return false;
+  while (scope != nullptr && !isSgGlobal(scope) &&
+         !isSgNamespaceDefinitionStatement(scope))
+    scope = scope->get_scope();
+  return scope != nullptr &&
+         SgScopeStatement::isEquivalentScope(scope, variable->get_scope());
+}
+
 SgNamespaceDefinitionStatement *
 SageInterface::enclosingNamespaceScope(SgDeclarationStatement *declaration) {
   // This function returns the namespace associated with any declaration.
