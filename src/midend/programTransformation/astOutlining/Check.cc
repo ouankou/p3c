@@ -186,6 +186,17 @@ static bool isForInitOrTest(const SgStatement *s) {
  *  \brief Check whether the candidate statement satisfies the
  *  conditions of an outlineable statement.
  */
+const SgThisExp *Outliner::copiedThis(const SgStatement *statement) {
+  for (SgNode *node : NodeQuery::querySubTree(
+           const_cast<SgStatement *>(statement), V_SgThisExp)) {
+    auto *capture = isSgLambdaCapture(node->get_parent());
+    if (capture != nullptr && capture->get_capture_variable() == node &&
+        !capture->get_capture_by_reference())
+      return isSgThisExp(node);
+  }
+  return nullptr;
+}
+
 bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
   if (verbose) {
     cerr << "=== Checking Outliner preconditions for " << (const void *)s;
@@ -266,6 +277,12 @@ bool Outliner::isOutlineable(const SgStatement *s, bool verbose) {
       cerr << "*** Function-local types require the exact C++ template "
               "parameter wrapper channel. ***"
            << endl;
+    return false;
+  }
+
+  if (copiedThis(s) != nullptr) {
+    if (verbose)
+      cerr << "*** Can't outline a lambda that captures `*this`. ***" << endl;
     return false;
   }
 

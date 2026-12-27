@@ -249,6 +249,12 @@ ROSE_DLL_API void commandLineProcessing(std::vector<std::string> &argvList);
 //
 //! Returns true iff the statement is "outlineable."
 ROSE_DLL_API bool isOutlineable(const SgStatement *s, bool verbose = false);
+/*!
+ *  \brief Returns the `*this` that a lambda in the statement captures, or null.
+ *  Nothing means the copy that such a lambda has outside of the class, so the
+ *  statement can't be outlined.
+ */
+ROSE_DLL_API const SgThisExp *copiedThis(const SgStatement *statement);
 
 /*!
  *  \brief Create a unique outlined-function name for the specified

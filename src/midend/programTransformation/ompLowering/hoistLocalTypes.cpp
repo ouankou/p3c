@@ -600,6 +600,8 @@ void OmpSupport::hoistLocalTypes(SgSourceFile *file) {
     auto *directive = isSgStatement(node);
     if (!isOutlined(directive) || !directive->isOutputInCodeGeneration())
       continue;
+    if (Outliner::copiedThis(directive) != nullptr)
+      failUnsupportedClause(directive, "a lambda that captures `*this`");
     LocalTypes types(directive);
     // The outliner reports a region that needs a type which can't move.
     if (types.dependsOnFunction())
