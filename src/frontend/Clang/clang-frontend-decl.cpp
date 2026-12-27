@@ -59591,16 +59591,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool exact_function_template_source_wrapper =
       templateDecl != nullptr &&
       templateDecl->getTemplatedDecl() == function_decl;
-  const bool on_demand_translation =
-      p_decl_translation_on_demand.find(function_decl) !=
-          p_decl_translation_on_demand.end() ||
-      (exact_function_template_source_wrapper &&
-       p_decl_translation_on_demand.find(templateDecl) !=
-           p_decl_translation_on_demand.end()) ||
-      enclosing_declaration_context_is_on_demand();
-  const bool current_decl_has_real_source_location =
-      !function_decl->isImplicit() &&
-      clangDeclHasNonBuiltinSourceLocation(p_compiler_instance, function_decl);
   const bool active_source_function_body_local_declaration = [&]() {
     if (p_semantic_function_body_traversal_depth != 0 ||
         p_function_body_translation_owner_stack.empty()) {
@@ -59633,6 +59623,17 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     return false;
   }();
+  const bool on_demand_translation =
+      p_decl_translation_on_demand.find(function_decl) !=
+          p_decl_translation_on_demand.end() ||
+      (exact_function_template_source_wrapper &&
+       p_decl_translation_on_demand.find(templateDecl) !=
+           p_decl_translation_on_demand.end()) ||
+      (!active_source_function_body_local_declaration &&
+       enclosing_declaration_context_is_on_demand());
+  const bool current_decl_has_real_source_location =
+      !function_decl->isImplicit() &&
+      clangDeclHasNonBuiltinSourceLocation(p_compiler_instance, function_decl);
   const bool semantic_only_on_demand_translation = [&]() {
     if (!on_demand_translation || p_compiler_instance == nullptr) {
       return false;
@@ -59701,6 +59702,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (!current_decl_has_real_source_location) {
       return true;
     }
+
+    // The body that a block-scope declaration is written in can be translated
+    // later, also in a header that is not written.
+    if (function_decl->isLocalExternDecl())
+      return false;
 
     // A local class is walked once.  Its member has a later visit only if the
     // member itself was requested ahead of that walk.
@@ -62473,14 +62479,17 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // design.  The declaration is nevertheless required as the semantic family
   // identity.  Construct that exact semantic auxiliary in the namespace scope;
   // a source-emitted block-scope redeclaration must still resolve and use its
-  // real basic-block owner below.
+  // real basic-block owner below.  The same holds for a declaration that is
+  // requested ahead of its body.
   const bool semantic_only_cross_context_function_redeclaration =
       source_group_owner == nullptr && !isMethodDecl &&
       llvm::isa<clang::FunctionDecl>(lexical_context) &&
       lexical_context != semantic_context &&
       (semantic_context->isNamespace() ||
        semantic_context->isTranslationUnit()) &&
-      !source_location_is_emission_surface;
+      !active_source_function_body_local_declaration &&
+      (!source_location_is_emission_surface ||
+       p_decl_translation_on_demand.count(function_decl) != 0);
 
   // Namespace decls are re-entrant in ROSE; for symbol-table insertion use the
   // canonical namespace scope so declarations across reopenings share a single
@@ -62739,10 +62748,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       specialization_kind == clang::TSK_Undeclared &&
       current_decl_has_real_source_location &&
       class_like_scope_is_visible_for_unparse(lexical_scope);
-  const bool on_demand_local_function_has_exact_source_owner =
-      on_demand_translation && active_source_function_body_local_declaration &&
-      current_decl_has_real_source_location &&
-      isSgBasicBlock(lexical_scope) != nullptr;
   const bool direct_source_function_body_local_declaration =
       activeSourceFunctionBodyDeclStmtOwnsDeclaration(
           function_decl, SageBuilder::topScopeStack());
@@ -62778,8 +62783,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                  direct_source_function_body_local_declaration ||
                  (source_location_is_emission_surface &&
                   (!on_demand_translation ||
-                   on_demand_member_has_exact_source_owner ||
-                   on_demand_local_function_has_exact_source_owner)) ||
+                   on_demand_member_has_exact_source_owner)) ||
                  explicit_instantiation_point_is_emission_surface) &&
       !imported_external_semantic_function && !function_decl->isImplicit() &&
       !builtin_support_is_semantic_only && !is_semantic_support_function &&
@@ -64249,7 +64253,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 static_cast<void *>(clang_first));
         ROSE_ABORT();
       }
-      SgNode *translated = Traverse(clang_first);
+      // The function body that contains the first declaration can be
+      // translated later.
+      SgNode *translated = clang_first->isLocalExternDecl()
+                               ? TraverseOnDemand(clang_first)
+                               : Traverse(clang_first);
       mapped = p_decl_translation_map.find(clang_first);
       if (mapped == p_decl_translation_map.end() || mapped->second == nullptr ||
           (translated != nullptr && translated != mapped->second)) {
@@ -71436,6 +71444,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (canonical_defining != nullptr) {
       published_family.insert(canonical_defining);
     }
+    std::vector<SgFunctionDeclaration *> &replaced =
+        p_replaced_semantic_functions[canonical];
+    if (auto earlier =
+            p_replaced_semantic_functions.extract(replacement_target))
+      replaced = std::move(earlier.mapped());
+    if (semantic_source_replacement_target != nullptr)
+      replaced.push_back(semantic_source_replacement_target);
+    published_family.insert(replaced.begin(), replaced.end());
     for (clang::FunctionDecl *clang_redecl :
          collect_function_redecls(function_decl)) {
       auto mapped = p_decl_translation_map.find(clang_redecl);
@@ -84611,6 +84627,35 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     p_decl_translation_map.validate("Phase C function body completion");
     roseClangPhaseTrace(
         "clang_main.HandleTranslationUnit.tuDecl.phaseCFunctionBodies.end");
+  }
+  // The body that a block-scope declaration is written in is only translated if
+  // something needs it.  Otherwise the declaration stays a semantic one.
+  auto stays_semantic = [&](const auto &publication) {
+    auto *function = llvm::dyn_cast<clang::FunctionDecl>(publication.first);
+    if (function == nullptr || !function->isLocalExternDecl() ||
+        publication.second !=
+            OnDemandSourcePublicationState::e_semantic_publication_complete) {
+      return false;
+    }
+    auto *enclosing_function =
+        llvm::dyn_cast<clang::FunctionDecl>(function->getLexicalDeclContext());
+    if (enclosing_function == nullptr)
+      return false;
+    auto translated = p_decl_translation_map.find(enclosing_function);
+    if (translated == p_decl_translation_map.end())
+      return true;
+    auto *declaration = isSgFunctionDeclaration(translated->second);
+    ROSE_ASSERT(declaration != nullptr);
+    auto *definition =
+        isSgFunctionDeclaration(declaration->get_definingDeclaration());
+    return definition == nullptr || definition->get_definition() == nullptr;
+  };
+  for (auto publication = p_on_demand_source_publication_state.begin();
+       publication != p_on_demand_source_publication_state.end();) {
+    if (stays_semantic(*publication))
+      publication = p_on_demand_source_publication_state.erase(publication);
+    else
+      ++publication;
   }
   if (!p_on_demand_source_publication_state.empty()) {
     const auto &pending = *p_on_demand_source_publication_state.begin();
