@@ -49,6 +49,7 @@ using namespace SageBuilder;
 
 static std::map<const SgInitializedName *, size_t> captured_value_depths;
 static std::set<const SgInitializedName *> this_pointers;
+static std::set<const SgInitializedName *> array_bounds;
 
 size_t Outliner::capturedValueDepth(const SgInitializedName *variable) {
   const auto depth = captured_value_depths.find(variable);
@@ -63,21 +64,69 @@ void Outliner::addThisPointer(const SgInitializedName *variable) {
   this_pointers.insert(variable);
 }
 
-void Outliner::moveCapturedValueDepths(
-    SgFunctionDeclaration *function,
-    const SgCopyHelp::copiedNodeMapType &copies) {
-  for (SgNode *node : NodeQuery::querySubTree(function, V_SgInitializedName)) {
-    const auto depth = captured_value_depths.find(isSgInitializedName(node));
-    if (depth == captured_value_depths.end())
+void Outliner::addArrayBound(const SgInitializedName *variable) {
+  array_bounds.insert(variable);
+}
+
+bool Outliner::isArrayBound(const SgInitializedName *variable) {
+  return array_bounds.count(variable) != 0;
+}
+
+bool Outliner::namesArrayBound(SgType *type) {
+  for (SgType *part : type->getInternalTypes()) {
+    auto *array = isSgArrayType(part);
+    auto *bound =
+        array != nullptr ? isSgVarRefExp(array->get_index()) : nullptr;
+    if (bound != nullptr &&
+        isArrayBound(bound->get_symbol()->get_declaration()))
+      return true;
+  }
+  return false;
+}
+
+void Outliner::copyCaptures(const SgCopyHelp::copiedNodeMapType &copies,
+                            bool replace) {
+  const auto copyOf = [&](const SgInitializedName *variable) {
+    const auto copy = copies.find(variable);
+    return copy != copies.end() && copy->second != variable
+               ? isSgInitializedName(copy->second)
+               : nullptr;
+  };
+  const auto depths = captured_value_depths;
+  for (const auto &[variable, depth] : depths) {
+    SgInitializedName *copy = copyOf(variable);
+    if (copy == nullptr)
       continue;
-    captured_value_depths[isSgInitializedName(copies.at(node))] = depth->second;
-    captured_value_depths.erase(depth);
+    captured_value_depths[copy] = depth;
+    if (replace)
+      captured_value_depths.erase(variable);
+  }
+  for (auto *variables : {&this_pointers, &array_bounds}) {
+    const std::set<const SgInitializedName *> originals = *variables;
+    for (const SgInitializedName *variable : originals) {
+      SgInitializedName *copy = copyOf(variable);
+      if (copy == nullptr)
+        continue;
+      variables->insert(copy);
+      if (replace)
+        variables->erase(variable);
+    }
   }
 }
 
-void Outliner::clearCapturedValueDepths() {
+void Outliner::forgetCaptures(SgNode *root) {
+  for (SgNode *node : NodeQuery::querySubTree(root, V_SgInitializedName)) {
+    const auto *variable = isSgInitializedName(node);
+    captured_value_depths.erase(variable);
+    this_pointers.erase(variable);
+    array_bounds.erase(variable);
+  }
+}
+
+void Outliner::clearCaptures() {
   captured_value_depths.clear();
   this_pointers.clear();
+  array_bounds.clear();
 }
 
 bool Outliner::isClauseVariableName(const SgVarRefExp *reference) {
@@ -1217,7 +1266,9 @@ createParam(const SgInitializedName
   // generate a pointer to the original type
   SgType *param_base_type = 0;
   SgType *source_param_base_type = NULL;
-  if (isBaseTypePrimitive(init_type) || Outliner::enable_classic)
+  if ((isBaseTypePrimitive(init_type) &&
+       !Outliner::namesArrayBound(init_type)) ||
+      Outliner::enable_classic)
   // for classic translation, there is no additional unpacking statement to
   // convert void* type to non-primitive type of the parameter
   // So we don't convert the type to void* here
@@ -1609,6 +1660,64 @@ void Outliner::bindMemberTypes(SgBasicBlock *source_body,
   bindRenamedParameters(types, user, type_bindings);
 }
 
+void Outliner::addArrayBounds(const SgStatement *region,
+                              ASTtools::VarSymSet_t &symbols) {
+  if (array_bounds.empty())
+    return;
+  std::set<SgType *> types;
+  for (const SgVariableSymbol *symbol : symbols)
+    collectTypes(symbol->get_declaration()->get_type(), types);
+  for (SgNode *node : NodeQuery::querySubTree(const_cast<SgStatement *>(region),
+                                              V_SgLocatedNode))
+    for (const auto &member : node->returnDataMemberPointers())
+      if (SgType *type = isSgType(member.first))
+        collectTypes(type, types);
+  for (SgType *type : types) {
+    auto *array = isSgArrayType(type);
+    if (array == nullptr || array->get_index() == nullptr)
+      continue;
+    for (SgNode *node :
+         NodeQuery::querySubTree(array->get_index(), V_SgVarRefExp)) {
+      SgVariableSymbol *symbol = isSgVarRefExp(node)->get_symbol();
+      if (isArrayBound(symbol->get_declaration()) &&
+          !SageInterface::isAncestor(const_cast<SgStatement *>(region),
+                                     symbol->get_declaration()))
+        symbols.insert(symbol);
+    }
+  }
+}
+
+// The values of array bounds come first, since the types of the other variables
+// name them:
+//   long a__bound1 = *a__bound1p__;
+static SgVariableDeclaration *unpackArrayBound(SgInitializedName *parameter,
+                                               const SgVariableSymbol *bound,
+                                               SgClassDeclaration *wrapper,
+                                               SgBasicBlock *body,
+                                               SgCopyHelp &type_bindings) {
+  const SgInitializedName *name = bound->get_declaration();
+  SgExpression *value = buildVarRefExp(parameter, body);
+  if (wrapper != nullptr) {
+    SgClassDefinition *members =
+        isSgClassDeclaration(wrapper->get_definingDeclaration())
+            ->get_definition();
+    SgVarRefExp *member = buildVarRefExp(name->get_name(), members);
+    value = buildArrowExp(
+        buildCastExp(value, buildPointerType(Outliner::wrapperType(wrapper))),
+        member, member->get_type());
+  } else {
+    value = buildPointerDerefExp(value, name->get_type());
+  }
+  SgVariableDeclaration *declaration = buildVariableDeclaration(
+      allocateExactUnpackLocalName(name->get_name(), body), name->get_type(),
+      buildAssignInitializer(value, name->get_type()), body);
+  SgInitializedName *copy = getFirstInitializedName(declaration);
+  Outliner::addArrayBound(copy);
+  type_bindings.insertCopiedNodePair(bound,
+                                     copy->get_symbol_from_symbol_table());
+  return declaration;
+}
+
 static SgVariableDeclaration *createUnpackDecl(
     SgInitializedName *param, // the function parameter
     int index,                // the index to the array of pointers type
@@ -1630,8 +1739,10 @@ static SgVariableDeclaration *createUnpackDecl(
   // the original data type of the variable passed via parameter
   SgType *orig_var_type = SageInterface::materializeTypeWithCopyMap(
       i_name->get_type(), type_bindings);
+  const bool names_array_bound = Outliner::namesArrayBound(orig_var_type);
   SgType *orig_var_source_type =
-      Outliner::exactCapturedVariableSourceType(i_name);
+      names_array_bound ? nullptr
+                        : Outliner::exactCapturedVariableSourceType(i_name);
   if (orig_var_source_type != nullptr)
     orig_var_source_type = SageInterface::materializeTypeWithCopyMap(
         orig_var_source_type, type_bindings);
@@ -1657,7 +1768,8 @@ static SgVariableDeclaration *createUnpackDecl(
       isPointerDeref && global_array_type == NULL;
   const bool use_cxx_capture_reference =
       SageInterface::is_Cxx_language() && Outliner::useStructureWrapper &&
-      !isPointerDeref && !Outliner::isCapturePointer(i_name);
+      !isPointerDeref && !Outliner::isCapturePointer(i_name) &&
+      !names_array_bound;
 
   SgType *local_type = NULL;
   SgType *local_source_type = NULL;
@@ -1980,6 +2092,11 @@ static SgVariableDeclaration *createUnpackDecl(
   } else {
     decl = buildVariableDeclaration(local_name, local_type, local_val, scope,
                                     local_source_type);
+    // In C++ two array types with the same variable bound are different types:
+    //   auto &a = *((int(*)[a__bound1])ap__);
+    if (names_array_bound && isSgReferenceType(local_type) != nullptr)
+      getFirstInitializedName(decl)->set_auto_decltype(
+          buildReferenceType(buildAutoType()));
   }
 
   return decl;
@@ -2635,8 +2752,11 @@ static void remapVarSyms(
     SgType *original_value_type =
         removeExactReferenceLayer(ref_orig->get_type());
     if (replacement_pointer_type == NULL || replacement_pointee_type == NULL ||
-        !SageInterface::isTypeOrCopy(original_value_type,
-                                     replacement_pointee_type)) {
+        (!SageInterface::isTypeOrCopy(original_value_type,
+                                      replacement_pointee_type) &&
+         removeExactReferenceLayer(SageInterface::materializeTypeWithCopyMap(
+             ref_orig->get_type(), type_bindings, false)) !=
+             replacement_pointee_type)) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[pointer-deref-remap-type]: reference=%p "
               "replacement-symbol=%p does not preserve one exact pointee/value "
@@ -2776,9 +2896,10 @@ static void remapVarSyms(
         // dereference would change the original array expression semantics.
         retargetVarRefToSymbol(ref_orig, sym_new);
       } else if (replacement_pointer != NULL &&
-                 SageInterface::isTypeOrCopy(
-                     original_value_type,
-                     replacement_pointer->get_base_type())) {
+                 (SageInterface::isTypeOrCopy(
+                      original_value_type,
+                      replacement_pointer->get_base_type()) ||
+                  bound_value_type == replacement_pointer->get_base_type())) {
         remapToPointerDeref(ref_orig, sym_new);
       } else {
         fprintf(stderr,
@@ -2954,6 +3075,12 @@ static void variableHandling(
     }
     const bool isPointerDeref = pdSyms.find(i_sym) != pdSyms.end();
 
+    if (Outliner::isArrayBound(i_name)) {
+      auto *copy = isSgVariableSymbol(type_bindings.get_copiedNodeMap().at(
+          const_cast<SgVariableSymbol *>(i_sym)));
+      recordSymRemap(*i, copy->get_declaration(), args_scope, sym_remap);
+      continue;
+    }
     if (Outliner::enable_classic)
     // classic methods use parameters directly, no unpacking is needed
     {
@@ -3069,6 +3196,18 @@ public:
 private:
   SgCopyHelp &bindings;
 };
+
+void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
+  OutliningTypeEdgeProjector project(bindings);
+  const auto &types = bindings.get_copiedNodeMap();
+  for (SgNode *node : RoseAst(root)) {
+    // The declaration of a type that is replaced stays as it is.
+    auto *alias = isSgTypedefDeclaration(node);
+    if (isSgType(node) == nullptr &&
+        (alias == nullptr || types.count(alias->get_type()) == 0))
+      node->processDataMemberReferenceToPointers(&project);
+  }
+}
 
 // A type can stand for the way in which the source names a declaration.
 // Replaces it with the type of the declaration.
@@ -3631,14 +3770,21 @@ SgFunctionDeclaration *Outliner::generateFunction(
   SgTreeCopy type_bindings;
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
+  for (const SgVariableSymbol *symbol : syms) {
+    if (!Outliner::isArrayBound(symbol->get_declaration()))
+      continue;
+    SgInitializedName *parameter =
+        parameter_plan.wrapper_parameter != nullptr
+            ? parameter_plan.wrapper_parameter
+            : parameter_plan.direct_parameters.at(symbol);
+    appendStatement(unpackArrayBound(parameter, symbol, struct_decl, func_body,
+                                     type_bindings),
+                    func_body);
+  }
   SgStatement *type_dependency_tail = func_body->get_statements().empty()
                                           ? nullptr
                                           : func_body->get_statements().back();
-  OutliningTypeEdgeProjector bind_body_types(type_bindings);
-  RoseAst source_body(s);
-  for (SgNode *node : source_body)
-    if (isSgType(node) == nullptr)
-      node->processDataMemberReferenceToPointers(&bind_body_types);
+  Outliner::projectTypes(s, type_bindings);
   const SgStatementPtrList moved_statements = s->get_statements();
   AttachedPreprocessingInfoType moved_inside_preprocessing;
   SageInterface::cutPreprocessingInfo(s, PreprocessingInfo::inside,

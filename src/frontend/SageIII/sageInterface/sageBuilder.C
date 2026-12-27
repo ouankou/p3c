@@ -19801,6 +19801,23 @@ static SgType *getTargetNamedType(SgNamedType *namedType,
   return returnType;
 }
 
+// The copy of the variable that is the bound of an array, or null if the bound
+// is something else or the variable was not copied
+static SgVariableSymbol *
+copiedArrayBound(SgType *type,
+                 const SgCopyHelp::copiedNodeMapType *identities) {
+  auto *array = isSgArrayType(type);
+  auto *bound = array != nullptr ? isSgVarRefExp(array->get_index()) : nullptr;
+  if (bound == nullptr || identities == nullptr)
+    return nullptr;
+  SgInitializedName *variable = bound->get_symbol()->get_declaration();
+  const auto copy = identities->find(variable);
+  return copy != identities->end() && copy->second != variable
+             ? isSgVariableSymbol(isSgInitializedName(copy->second)
+                                      ->get_symbol_from_symbol_table())
+             : nullptr;
+}
+
 static SgType *
 getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
                       const SgCopyHelp::copiedNodeMapType *identities) {
@@ -20170,7 +20187,11 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     // Built-in scalar identities are process-global canonical nodes.  The
     // exact target-file type is therefore the source pointer itself; this is a
     // typed shared-identity case, not a missing-translation fallback.
-    return snippet_type;
+    if (std::none_of(wrappers.begin(), wrappers.end(), [&](SgType *wrapper) {
+          return copiedArrayBound(wrapper, identities) != nullptr;
+        }))
+      return snippet_type;
+    targetType = namedCore;
   } else {
     targetType = getTargetNamedType(sourceNamed, targetScope);
     SgNamedType *sourceNamedType = isSgNamedType(namedCore);
@@ -20374,7 +20395,9 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
                isSgCharVal(expression) != NULL ||
                isSgUnsignedCharVal(expression) != NULL;
       };
-      if (sourceIndex != NULL && !isIndependentIntegerLiteral(sourceIndex)) {
+      SgVariableSymbol *copiedBound = copiedArrayBound(sourceArray, identities);
+      if (sourceIndex != NULL && copiedBound == nullptr &&
+          !isIndependentIntegerLiteral(sourceIndex)) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[copy-fixup-array-bound]: source=%p "
                 "index=%p/%s is not a declaration-independent integer "
@@ -20385,8 +20408,9 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
         ROSE_ABORT();
       }
       SgExpression *targetIndex =
-          sourceIndex != NULL ? SageInterface::copyExpression(sourceIndex)
-                              : NULL;
+          copiedBound != nullptr ? buildVarRefExp(copiedBound)
+          : sourceIndex != NULL  ? SageInterface::copyExpression(sourceIndex)
+                                 : NULL;
       if ((sourceIndex == NULL) != (targetIndex == NULL) ||
           (targetIndex != NULL &&
            (targetIndex == sourceIndex || targetIndex->get_parent() != NULL ||
