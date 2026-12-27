@@ -15941,9 +15941,16 @@ NameQualificationTraversal::evaluateInheritedAttribute(
 
     int amountOfNameQualificationRequired =
         nameQualificationDepth(enumDeclaration, currentScope, currentStatement);
-    if (amountOfNameQualificationRequired == 0 && symbolFromParents != NULL &&
-        symbolFromEnumDeclarationScope != NULL &&
-        symbolFromParents != symbolFromEnumDeclarationScope) {
+    auto *currentEnum = isSgEnumDeclaration(currentStatement);
+    if (currentEnum != nullptr &&
+        currentEnum->get_firstNondefiningDeclaration() ==
+            enumDeclaration->get_firstNondefiningDeclaration()) {
+      // The enumerators ahead of this one hide the names around the enum.
+      amountOfNameQualificationRequired = 0;
+    } else if (amountOfNameQualificationRequired == 0 &&
+               symbolFromParents != NULL &&
+               symbolFromEnumDeclarationScope != NULL &&
+               symbolFromParents != symbolFromEnumDeclarationScope) {
       amountOfNameQualificationRequired = 1;
     }
     setNameQualification(enumVal, enumDeclaration,
