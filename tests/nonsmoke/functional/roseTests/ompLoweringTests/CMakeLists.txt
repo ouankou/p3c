@@ -490,6 +490,7 @@ set(OMP_C_RUNTIME_BASE_CASES
 set(OMP_CXX_COMPILE_BASE_CASES
   memberFunction.cpp
   memberFunction2.cpp
+  rex_omp_lowering_target_after_headers.cpp
   rex_test2026_mapper_template_reachable_scope.cpp
   referenceType.cpp)
 
