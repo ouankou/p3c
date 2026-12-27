@@ -9918,11 +9918,14 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   }
   Outliner::moveCapturedValueDepths(outlined_func, identityMap);
 
+  // Array types own their bounds, so a translation is a new type. All uses of a
+  // type share one translation: function types compare the types of parameters.
+  std::map<std::pair<SgType *, SgScopeStatement *>, SgType *> translated_types;
   auto translateCrossOutputType =
-      [new_file,
-       &identityMap](SgType *source_type, SgScopeStatement *target_scope,
-                     const SgNode *source_owner, const SgNode *target_owner,
-                     const char *role) -> SgType * {
+      [new_file, &identityMap, &translated_types](
+          SgType *source_type, SgScopeStatement *target_scope,
+          const SgNode *source_owner, const SgNode *target_owner,
+          const char *role) -> SgType * {
     SgSourceFile *target_file =
         target_scope != NULL
             ? SageInterface::getEnclosingSourceFile(target_scope)
@@ -9956,8 +9959,11 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
           static_cast<void *>(target_file), static_cast<void *>(new_file));
       ROSE_ABORT();
     }
-    SgType *target_type = SageInterface::getTargetFileTypeWithCopyMap(
-        source_type, target_scope, identityMap);
+    SgType *&target_type =
+        translated_types[std::make_pair(source_type, target_scope)];
+    if (target_type == nullptr)
+      target_type = SageInterface::getTargetFileTypeWithCopyMap(
+          source_type, target_scope, identityMap);
     if (target_type == NULL) {
       fprintf(stderr,
               "REX_OMP_LOWERING_INVARIANT[cross-output-type]: role=%s "
@@ -10042,7 +10048,17 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
           outlined_func->get_name(), new_outlined_function->get_type(), NULL);
   SgFunctionDeclaration *new_first_nondefining = nullptr;
   if (target_symbol != nullptr) {
+    // The file declares the function already. The definition uses the types of
+    // that declaration, which has its own array types.
     new_first_nondefining = target_symbol->get_declaration();
+    const SgInitializedNamePtrList &declared =
+        new_first_nondefining->get_parameterList()->get_args();
+    const SgInitializedNamePtrList &defined =
+        new_outlined_function->get_parameterList()->get_args();
+    ROSE_ASSERT(declared.size() == defined.size());
+    for (size_t i = 0; i < defined.size(); ++i)
+      defined[i]->set_type(declared[i]->get_type());
+    new_outlined_function->set_type(new_first_nondefining->get_type());
   } else {
     SgFunctionParameterList *new_prototype_params =
         SageBuilder::buildSemanticFunctionParameterList(
