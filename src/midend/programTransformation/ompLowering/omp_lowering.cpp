@@ -4194,21 +4194,21 @@ static LinearVariables appendLinearStarts(SgOmpClauseBodyStatement *target,
   return result;
 }
 
-// Set the linear variables at the start of an iteration, and at its end to the
-// value for the next one:
+// Set the linear variables at the start of an iteration:
 //   for (...) {
 //     k = start + (index - lower) / stride * step;
 //     ...
-//     k = start + ((index - lower) / stride + 1) * step;
 //   }
-// A loop that counts down uses lower - index. The distance is unsigned, so that
-// it is exact for every type of the index and its bound.
-static void appendLinearValues(const LinearVariables &linear_variables,
+// The original variable gets the value that the last iteration leaves.  A loop
+// that counts down uses lower - index. The distance is unsigned, so that it is
+// exact for every type of the index and its bound.
+static void setLinearVariables(const LinearVariables &linear_variables,
                                SgForStatement *loop,
                                SgVariableDeclaration *index_decl) {
   SgType *count_type = buildLongLongType();
   SgType *distance_type = buildUnsignedLongLongType();
-  auto build_value = [&](const LinearVariable &linear, bool next) {
+  SgStatementPtrList values;
+  for (const LinearVariable &linear : linear_variables.variables) {
     SgExpression *index =
         buildCastExp(buildVarRefExp(index_decl), distance_type);
     SgExpression *lower =
@@ -4223,22 +4223,14 @@ static void appendLinearValues(const LinearVariables &linear_variables,
                                    distance_type),
                       distance_type),
         count_type);
-    if (next)
-      count = buildAddOp(count, buildIntVal(1), count_type);
     if (linear.step != nullptr)
       count = buildMultiplyOp(
           count, buildCastExp(copyExpression(linear.step), count_type),
           count_type);
     SgExpression *start = buildVarRefExp(linear.start);
-    SgType *type = start->get_type();
-    return buildAssignStatement(buildClauseVariableValue(linear.symbol),
-                                buildAddOp(start, count, type));
-  };
-  SgStatementPtrList values;
-  for (const LinearVariable &linear : linear_variables.variables) {
-    values.push_back(build_value(linear, false));
-    appendToIterations(
-        loop, [&](SgBasicBlock *) { return build_value(linear, true); });
+    values.push_back(
+        buildAssignStatement(buildClauseVariableValue(linear.symbol),
+                             buildAddOp(start, count, start->get_type())));
   }
   if (!values.empty())
     prependStatementList(values, ensureBasicBlockAsBodyOfFor(loop));
@@ -4503,7 +4495,7 @@ void transOmpLoop(SgNode *node) {
   SageInterface::setCanonicalForLoopInclusiveComparison(for_loop,
                                                         isIncremental);
   SageInterface::setLoopUpperBound(for_loop, buildVarRefExp(upper_decl));
-  appendLinearValues(linear_variables, for_loop, index_decl);
+  setLinearVariables(linear_variables, for_loop, index_decl);
   if (schedule.is_ordered) {
     appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
       return buildThreadCallStmt(use_64_runtime ? "__kmpc_dispatch_fini_8"

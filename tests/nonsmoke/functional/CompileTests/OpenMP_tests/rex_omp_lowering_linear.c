@@ -46,5 +46,11 @@ int main(void) {
     k += 3;
   }
   printf("%d %ld\n", k, s);
+  /* The value of the last iteration, if the loop doesn't change the variable */
+  int line = 100;
+#pragma omp parallel for num_threads(2) linear(line : 2) reduction(+ : s)
+  for (int i = 0; i < 6; i++)
+    s += line;
+  printf("%d %ld\n", line, s);
   return 0;
 }
