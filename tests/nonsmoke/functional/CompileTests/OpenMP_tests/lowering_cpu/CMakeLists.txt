@@ -8,6 +8,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     parallel-reduction2.c
     parallelfor2.c
     rex_omp_lowering_clause_pointers.c
+    rex_omp_lowering_bit_int.c
     rex_omp_lowering_clause_types.cpp
     rex_omp_collapse_constant_expression.c
     rex_omp_lowering_collapse.c

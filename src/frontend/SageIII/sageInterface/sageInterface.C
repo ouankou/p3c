@@ -16354,6 +16354,7 @@ bool SageInterface::isCanonicalForLoop(
   case V_SgTypeChar:
   case V_SgTypeSignedChar:
   case V_SgTypeUnsignedChar:
+  case V_SgTypeBitInt:
     break;
   default:
     if (!isStrictIntegerType(ivarname->get_type()))
