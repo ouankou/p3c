@@ -62,6 +62,10 @@ void retireConsumedOmpDirective(SgStatement *directive);
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);
 
+//! Record the source line of a directive for the runtime. Copies of the
+//! directive have no source position, but keep the record.
+void preserveSourceContext(SgOmpExecStatement *directive);
+
 //! Wait for the tasks that a directive depends on.  The directive itself then
 //! runs at once, also if it has a nowait clause.
 void waitForDependences(SgStatement *directive);
