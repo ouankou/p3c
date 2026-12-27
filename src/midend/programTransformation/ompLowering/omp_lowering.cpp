@@ -1780,51 +1780,6 @@ bool isArraySectionReference(SgExpression *expr) {
   return collectEffectiveArraySectionDimensions(expr, dims) && !dims.empty();
 }
 
-struct OmpMapItemLoweringRecord {
-  SgOmpMapClause *clause = nullptr;
-  SgOmpMapItem *item = nullptr;
-  size_t clause_item_index = 0;
-  size_t directive_item_index = 0;
-  SgVariableSymbol *symbol = nullptr;
-  SgOmpClause::omp_map_operator_enum operation = SgOmpClause::e_omp_map_unknown;
-  std::vector<OmpArraySectionDimension> dimensions;
-};
-
-void appendOwnedMapItemLoweringRecords(
-    SgOmpMapClause *clause, std::vector<OmpMapItemLoweringRecord> &records) {
-  if (clause == nullptr || clause->get_variables() == nullptr ||
-      clause->get_variables()->get_parent() != clause) {
-    failMapperLoweringIdentity(
-        "map clause has no exactly owned semantic variable list");
-  }
-
-  SgExprListExp *variables = clause->get_variables();
-  const SgExpressionPtrList &expressions = variables->get_expressions();
-  for (size_t item_index = 0; item_index < expressions.size(); ++item_index) {
-    SgOmpMapItem *item = isSgOmpMapItem(expressions[item_index]);
-    if (item == nullptr || item->get_parent() != variables ||
-        item->get_expression() == nullptr ||
-        item->get_expression()->get_parent() != item) {
-      failMapperLoweringIdentity(
-          "map clause contains a malformed or unowned typed map item");
-    }
-
-    OmpMapItemLoweringRecord record;
-    record.clause = clause;
-    record.item = item;
-    record.clause_item_index = item_index;
-    record.directive_item_index = records.size();
-    record.symbol = extractClauseVariableSymbol(item);
-    record.operation = clause->get_operation();
-    if (record.symbol == nullptr) {
-      failMapperLoweringIdentity(
-          "map clause item has no exact semantic base symbol");
-    }
-    collectEffectiveArraySectionDimensions(item, record.dimensions);
-    records.push_back(std::move(record));
-  }
-}
-
 SgExpression *getArraySectionBaseExpression(SgExpression *expr) {
   ROSE_ASSERT(expr != nullptr);
 
@@ -3494,14 +3449,19 @@ bool hasDirective(SgSourceFile *file, std::initializer_list<VariantT> kinds) {
   return false;
 }
 
+// The directives that call the offloading runtime
+const std::initializer_list<VariantT> kOffloadDirectives = {
+    V_SgOmpTargetStatement,
+    V_SgOmpTargetTeamsStatement,
+    V_SgOmpTargetParallelStatement,
+    V_SgOmpTargetDataStatement,
+    V_SgOmpTargetUpdateStatement,
+    V_SgOmpTargetTeamsDistributeStatement,
+    V_SgOmpTargetParallelForStatement,
+    V_SgOmpTargetTeamsDistributeParallelForStatement};
+
 bool hasTargetOffloadConstructs(SgSourceFile *file) {
-  return hasDirective(file,
-                      {V_SgOmpTargetStatement, V_SgOmpTargetTeamsStatement,
-                       V_SgOmpTargetParallelStatement,
-                       V_SgOmpTargetDataStatement, V_SgOmpTargetUpdateStatement,
-                       V_SgOmpTargetTeamsDistributeStatement,
-                       V_SgOmpTargetParallelForStatement,
-                       V_SgOmpTargetTeamsDistributeParallelForStatement});
+  return hasDirective(file, kOffloadDirectives);
 }
 
 bool hasOpenMPRuntimeConstructs(SgSourceFile *file) {
@@ -3523,14 +3483,11 @@ bool canUseLiteralTargetParam(const SgOmpClauseBodyStatement *target,
     return false;
   }
 
-  const bool is_implicit = isImplicitTargetMapVariable(target, var_sym);
   const SgOmpClause::omp_map_operator_enum normalized_op =
       normalizeMapperMapOperator(map_operator);
-  const bool need_copy_from = normalized_op == SgOmpClause::e_omp_map_from ||
-                              normalized_op == SgOmpClause::e_omp_map_tofrom;
-  if (need_copy_from && !is_implicit) {
+  if (normalized_op == SgOmpClause::e_omp_map_from ||
+      normalized_op == SgOmpClause::e_omp_map_tofrom)
     return false;
-  }
 
   const unsigned pointer_bits = requireTargetDefaultPointerSizeBits(target);
   return SageInterface::requireTargetScalarSizeBits(type, target) <=
@@ -5870,183 +5827,156 @@ void transOmpParallel(SgNode *node) {
   }
 }
 
-//! Categorize exact ordered map items without collapsing repeated base symbols.
-void categorizeMapClauseItems(
-    const std::vector<OmpMapItemLoweringRecord> &records,
-    std::set<SgSymbol *> &array_syms, std::set<SgSymbol *> &direct_syms) {
-  for (const OmpMapItemLoweringRecord &record : records) {
-    SgSymbol *sym = record.symbol;
-    if (sym == nullptr || record.item == nullptr || record.clause == nullptr) {
-      failMapperLoweringIdentity(
-          "ordered map-item record lost its exact AST identity");
-    }
-    SgType *type = stripTypeAliasesAndReferences(sym->get_type());
-    ROSE_ASSERT(type != nullptr);
-    if (isSgArrayType(type))
-      array_syms.insert(sym);
-    else if (isSgPointerType(type)) {
-      if (!record.dimensions.empty())
-        array_syms.insert(sym);
-      else // otherwise a pointer pointing to non-array types
-        direct_syms.insert(sym);
-    } else if (isScalarType(type) || isSgClassType(type)) {
-      direct_syms.insert(sym);
-    } else {
-      cerr << "Error. transOmpMapVariables() of omp_lowering.cpp: unhandled "
-              "map clause variable type:"
-           << type->class_name() << endl;
-      ROSE_ABORT();
-    }
-  }
-  for (SgSymbol *symbol : array_syms) {
-    direct_syms.erase(symbol);
-  }
+void failUnsupportedClause(SgStatement *directive, const char *unsupported) {
+  int line = 0;
+  // The inner parts of a combined directive have no position of their own.
+  for (; directive != nullptr && line <= 0;
+       directive = isSgStatement(directive->get_parent()))
+    line = directive->get_startOfConstruct()->get_line();
+  std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
+            << unsupported << " cannot be lowered yet" << std::endl;
+  ROSE_ABORT();
 }
 
-static int replaceVariableReferences(
-    SgNode *subtree,
-    const std::map<SgVariableSymbol *, SgVariableSymbol *> &symbol_map) {
-  int result = 0;
-  Rose_STL_Container<SgNode *> nodeList =
-      NodeQuery::querySubTree(subtree, V_SgVarRefExp);
-  for (SgNode *node : nodeList) {
-    SgVarRefExp *reference = isSgVarRefExp(node);
-    ROSE_ASSERT(reference != nullptr);
-    if (shouldSkipOpenMPClauseVarRefRewrite(reference)) {
-      continue;
-    }
-    SgVariableSymbol *original = reference->get_symbol();
-    ROSE_ASSERT(original != nullptr);
-    auto mapped = symbol_map.find(original);
-    if (mapped == symbol_map.end())
-      continue;
-    ROSE_ASSERT(mapped->second != nullptr);
-    rebindTransformedVariableReference(reference, original, mapped->second,
-                                       "accelerator-variable-substitution");
-    ++result;
-  }
-  return result;
+// The dimensions of a mapped array that a kernel addresses as one. Kernels are
+// C++, where the arrays that a pointer points to have constant bounds.
+static size_t flatDimensions(SgType *type) {
+  const std::vector<SgExpression *> extents =
+      getDeclaredArrayDimensionExtents(type, 1);
+  ROSE_ASSERT(!extents.empty());
+  const bool is_constant =
+      std::all_of(extents.begin() + 1, extents.end(),
+                  SageInterface::isIntegralConstantExpression);
+  return is_constant ? 1 : extents.size();
 }
 
-static void getArrayDimensionSizes(const SgArrayType *array_type,
-                                   std::vector<SgExpression *> &result) {
-  ROSE_ASSERT(array_type != NULL);
-  const SgArrayType *current = array_type;
-  while (current != nullptr) {
-    result.push_back(current->get_index());
-    SgType *base_type = current->get_base_type();
-    ROSE_ASSERT(base_type != nullptr);
-    current = isSgArrayType(base_type->stripTypedefsAndModifiers());
-  }
+// The type of an array with the values of its bounds instead of the names of
+// the source, which the declaration of a kernel can precede
+static SgType *buildTypeWithBoundValues(SgType *type) {
+  SgArrayType *array = isSgArrayType(type);
+  if (array == nullptr)
+    return type;
+  const auto bound =
+      SageInterface::positiveIntegralConstant(array->get_index());
+  ROSE_ASSERT(bound);
+  return buildArrayType(buildTypeWithBoundValues(array->get_base_type()),
+                        buildUnsignedLongVal(*bound));
 }
 
-// Linearize a top-level multidimensional array reference.
-static void linearizeArrayAccess(SgPntrArrRefExp *top_array_ref) {
-  ROSE_ASSERT(top_array_ref != NULL);
-  ROSE_ASSERT(top_array_ref->get_parent() != NULL);
+// Declare the pointer that replaces a mapped array or pointer in a kernel.
+//
+// The device pointer is a semantic placeholder consumed by the outlining
+// transaction.  It must participate in symbol lookup and copy/remapping, but it
+// is not a lexical declaration in either the host driver or the outlined
+// kernel.  Keep it under the scope's explicit non-output owner until every
+// rewritten reference has been remapped to a kernel parameter.
+static SgVariableSymbol *
+declareDevicePointer(SgVariableSymbol *variable, SgBasicBlock *body,
+                     GpuOffloadLoweringContext &offload_ctx) {
+  const size_t dimensions = flatDimensions(variable->get_type());
+  SgType *element_type = getOmpArraySectionElementType(
+      variable->get_type(), dimensions, "device-placeholder");
+  SgType *source_element_type = getOmpArraySectionSourceElementType(
+      getExactCxxSourceType(variable->get_declaration(),
+                            "device-placeholder-source"),
+      element_type, dimensions, "device-placeholder-source");
+  if (mappedArrayUsesAreReadOnlyInScope(body, variable)) {
+    element_type = buildConstType(element_type);
+    source_element_type = buildConstType(source_element_type);
+  }
+  SgType *type = buildPointerType(buildTypeWithBoundValues(element_type));
+  SgType *source_type =
+      buildPointerType(buildTypeWithBoundValues(source_element_type));
   ROSE_ASSERT(
-      isSgPntrArrRefExp(top_array_ref->get_parent()) ==
-      NULL); // top ==> must not be a child of a higher level array ref exp
+      SageInterface::cxxSourceTypeMatchesSemanticType(source_type, type));
 
-  // must be a canonical array reference, not like (a+10)[10]
-  SgExpression *arrayNameExp = NULL;
-  std::vector<SgExpression *> subscripts;
-  std::vector<SgExpression *> *subscript_output = &subscripts;
-  bool is_array_ref =
-      isArrayReference(top_array_ref, &arrayNameExp, &subscript_output);
-  ROSE_ASSERT(is_array_ref);
-  SgInitializedName *i_name = convertRefToInitializedName(arrayNameExp);
-  ROSE_ASSERT(i_name != NULL);
-  SgType *var_type = i_name->get_type();
-  ROSE_ASSERT(var_type != nullptr);
-  SgType *base_type = var_type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                          SgType::STRIP_TYPEDEF_TYPE |
-                                          SgType::STRIP_REFERENCE_TYPE);
-  SgArrayType *array_type = isSgArrayType(base_type);
-  SgPointerType *pointer_type = isSgPointerType(base_type);
-  // Pointer subscripts already address linear storage.
-  if (pointer_type != NULL)
-    return;
-  if (array_type == NULL) {
-    cerr << "Error. linearizeArrayAccess() found unhandled variable type:"
-         << var_type->class_name() << endl;
-  }
-
-  ROSE_ASSERT(array_type != NULL);
-
-  std::vector<SgExpression *> dimensions;
-  getArrayDimensionSizes(array_type, dimensions);
-
-  ROSE_ASSERT(subscripts.size() == dimensions.size());
-  ROSE_ASSERT(subscripts.size() > 1);
-  for (size_t i = 0; i < subscripts.size(); ++i) {
-    ROSE_ASSERT(subscripts[i] != nullptr);
-    if (i > 0)
-      ROSE_ASSERT(dimensions[i] != nullptr &&
-                  isSgNullExpression(dimensions[i]) == nullptr);
-  }
-
-  // left hand operand
-  SgExpression *new_lhs = buildVarRefExp(i_name);
-  SgExpression *new_rhs = deepCopy(subscripts[0]);
-
-  // build rhs, like (i*col_size + j)*K_size +k
-  for (size_t i = 1; i < dimensions.size();
-       i++) // only repeat dimension count -1 times
-  {
-    SgType *index_type = new_rhs->get_type();
-    ROSE_ASSERT(index_type != nullptr);
-    new_rhs = buildAddOp(
-        buildMultiplyOp(new_rhs, deepCopy(dimensions[i]), index_type),
-        deepCopy(subscripts[i]), index_type);
-  }
-
-  // set new lhs and rhs for the top ref
-  deepDelete(top_array_ref->get_lhs_operand_i());
-  deepDelete(top_array_ref->get_rhs_operand_i());
-
-  top_array_ref->set_lhs_operand_i(new_lhs);
-  new_lhs->set_parent(top_array_ref);
-
-  top_array_ref->set_rhs_operand_i(new_rhs);
-  new_rhs->set_parent(top_array_ref);
+  SgVariableDeclaration *declaration =
+      buildSemanticAuxiliaryVariableDeclaration(
+          "_dev_" + variable->get_name().getString(), type, NULL, body);
+  SgInitializedName *name = SageInterface::getFirstInitializedName(declaration);
+  ROSE_ASSERT(name != nullptr && name->get_type() == type);
+  if (source_type != type)
+    name->set_cxx_source_type(source_type);
+  offload_ctx.semantic_device_placeholders.push_back(declaration);
+  return getFirstVarSym(declaration);
 }
 
-// Rewrite top-level references to mapped multidimensional arrays.
-static void
-rewriteArraySubscripts(SgBasicBlock *body_block,
-                       const std::set<SgSymbol *> &mapped_array_syms) {
-  std::vector<SgPntrArrRefExp *> candidate_refs;
-  Rose_STL_Container<SgNode *> nodeList =
-      NodeQuery::querySubTree(body_block, V_SgPntrArrRefExp);
-  for (Rose_STL_Container<SgNode *>::iterator i = nodeList.begin();
-       i != nodeList.end(); i++) {
-    SgPntrArrRefExp *vRef = isSgPntrArrRefExp((*i));
-    ROSE_ASSERT(vRef != NULL);
-    SgNode *parent = vRef->get_parent();
-    if (isSgPntrArrRefExp(parent))
-      continue;
-    SgExpression *array_name_exp = NULL;
-    isArrayReference(vRef, &array_name_exp);
-    SgInitializedName *a_name = convertRefToInitializedName(array_name_exp);
-    if (a_name == NULL)
-      continue;
-    SgSymbol *array_sym = a_name->get_symbol_from_symbol_table();
-    ROSE_ASSERT(array_sym != NULL);
-
-    if (mapped_array_syms.find(array_sym) != mapped_array_syms.end())
-      candidate_refs.push_back(vRef);
+// Replace an element of a mapped array whose dimensions are one dimension on
+// the device.
+static void replaceFlatArrayElement(SgVarRefExp *reference,
+                                    SgVariableSymbol *device_pointer) {
+  const std::vector<SgExpression *> extents =
+      getDeclaredArrayDimensionExtents(reference->get_type(), 1);
+  std::vector<SgExpression *> subscripts;
+  SgExpression *element = reference;
+  while (subscripts.size() < extents.size()) {
+    SgExpression *parent = isSgExpression(element->get_parent());
+    if (auto *subscript = isSgPntrArrRefExp(parent);
+        subscript != nullptr && subscript->get_lhs_operand() == element)
+      subscripts.push_back(subscript->get_rhs_operand());
+    else if (auto *cast = isSgCastExp(parent);
+             cast == nullptr ||
+             cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      break;
+    element = parent;
   }
+  if (subscripts.size() != extents.size())
+    failUnsupportedClause(
+        getEnclosingStatement(reference),
+        "a part of an array with variable bounds in a target region");
 
-  // To be safe, we use reverse order iteration when changing them
-  for (std::vector<SgPntrArrRefExp *>::reverse_iterator riter =
-           candidate_refs.rbegin();
-       riter != candidate_refs.rend(); riter++) {
-    std::vector<SgExpression *> subscripts;
-    std::vector<SgExpression *> *subscript_ptr = &subscripts;
-    ROSE_ASSERT(isArrayReference(*riter, nullptr, &subscript_ptr));
-    if (subscripts.size() > 1)
-      linearizeArrayAccess(*riter);
+  SgType *index_type = buildLongLongType();
+  SgExpression *index =
+      buildCastExp(copyExpression(subscripts.front()), index_type);
+  for (size_t i = 1; i < extents.size(); ++i)
+    index = buildAddOp(
+        buildMultiplyOp(index, copyExpression(extents[i]), index_type),
+        copyExpression(subscripts[i]), index_type);
+  replaceExpression(element, buildPntrArrRefExp(buildVarRefExp(device_pointer),
+                                                index, element->get_type()));
+}
+
+// Replace the uses of a mapped array or pointer in a kernel.
+static void replaceByDevicePointer(SgVariableSymbol *variable,
+                                   SgVariableSymbol *device_pointer,
+                                   SgBasicBlock *body) {
+  SgType *array_type =
+      isSgArrayType(stripTypeAliasesAndReferences(variable->get_type()));
+  const bool is_flat = flatDimensions(variable->get_type()) > 1;
+  const std::vector<SgVarRefExp *> references =
+      SageInterface::querySubTree<SgVarRefExp>(body, V_SgVarRefExp);
+  // Subscripts can have uses too, which come later in the list.
+  for (auto it = references.rbegin(); it != references.rend(); ++it) {
+    SgVarRefExp *reference = *it;
+    if (reference->get_symbol() != variable ||
+        shouldSkipOpenMPClauseVarRefRewrite(reference))
+      continue;
+    if (is_flat) {
+      replaceFlatArrayElement(reference, device_pointer);
+      continue;
+    }
+    rebindTransformedVariableReference(reference, variable, device_pointer,
+                                       "accelerator-variable-substitution");
+    if (array_type == nullptr)
+      continue;
+    // Most uses of an array are uses of the address of its first element.
+    SgNode *parent = reference->get_parent();
+    if (auto *subscript = isSgPntrArrRefExp(parent);
+        subscript != nullptr && subscript->get_lhs_operand() == reference)
+      continue;
+    if (auto *cast = isSgCastExp(parent);
+        cast != nullptr &&
+        cast->get_semantic_conversion_kind() ==
+            SgCastExp::e_semantic_conversion_ArrayToPointerDecay) {
+      cast->set_semantic_conversion_kind(
+          SgCastExp::e_semantic_conversion_LValueToRValue);
+      continue;
+    }
+    replaceExpression(
+        reference,
+        buildPointerDerefExp(buildCastExp(buildVarRefExp(device_pointer),
+                                          buildPointerType(array_type)),
+                             array_type));
   }
 }
 
@@ -6063,294 +5993,94 @@ static std::set<SgVariableSymbol *> collectVariableAppearance(SgNode *root) {
   return result;
 }
 
-// Preserve exact directive/clause/item order while classifying map operations.
-static void
-extractMapClauses(const Rose_STL_Container<SgOmpClause *> &map_clauses,
-                  std::vector<OmpMapItemLoweringRecord> &item_records) {
-  for (SgOmpClause *clause : map_clauses) {
-    SgOmpMapClause *m_cls = isSgOmpMapClause(clause);
-    ROSE_ASSERT(m_cls != NULL);
-    appendOwnedMapItemLoweringRecords(m_cls, item_records);
-
-    SgOmpClause::omp_map_operator_enum map_operator = m_cls->get_operation();
-    switch (map_operator) {
-    case SgOmpClause::e_omp_map_alloc:
-    case SgOmpClause::e_omp_map_storage:
-    case SgOmpClause::e_omp_map_release:
-    case SgOmpClause::e_omp_map_delete:
-    case SgOmpClause::e_omp_map_to:
-    case SgOmpClause::e_omp_map_from:
-    case SgOmpClause::e_omp_map_tofrom:
-    case SgOmpClause::e_omp_map_present:
-    case SgOmpClause::e_omp_map_self:
-    case SgOmpClause::e_omp_map_unknown:
-      break;
-    default:
-      cerr << "Error. transOmpMapVariables() from omp_lowering.cpp: found "
-              "unacceptable map operator type:"
-           << map_operator << endl;
-      ROSE_ABORT();
-    }
-  } // end for
+static std::vector<ExpandedMapEntry>
+collectExpandedMapItems(SgStatement *target,
+                        MapperExpressionStorage &mapper_expressions) {
+  std::vector<ExpandedMapEntry> entries;
+  for (SgOmpClause *clause : getClause(target, V_SgOmpMapClause)) {
+    const std::vector<ExpandedMapEntry> items =
+        collectExpandedMapItemsForClause(target, isSgOmpMapClause(clause),
+                                         mapper_expressions);
+    entries.insert(entries.end(), items.begin(), items.end());
+  }
+  return entries;
 }
 
-ASTtools::VarSymSet_t
-transOmpMapVariables(SgStatement *node, MapArguments &arguments,
-                     MapperExpressionStorage &mapper_expressions,
-                     GpuOffloadLoweringContext *offload_ctx) {
-  ASTtools::VarSymSet_t all_syms;
-  ROSE_ASSERT(all_syms.size() == 0); // it should be empty
+// Find the arguments for the launch of a kernel and the variables that the
+// kernel gets for them. Pointers to the copies on the device replace arrays.
+static ASTtools::VarSymSet_t
+mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
+                   MapperExpressionStorage &mapper_expressions,
+                   GpuOffloadLoweringContext &offload_ctx) {
+  std::vector<ExpandedMapEntry> entries =
+      collectExpandedMapItems(target, mapper_expressions);
+  // Implicit base pointers come first.
+  if (!hasDynamicExpandedMapEntries(entries))
+    std::stable_sort(
+        entries.begin(), entries.end(),
+        [](const ExpandedMapEntry &lhs, const ExpandedMapEntry &rhs) {
+          return lhs.direct_item.is_implicit_base_pointer &&
+                 !rhs.direct_item.is_implicit_base_pointer;
+        });
 
-  SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  // collect map clauses and their variables
-  // ----------------------------------------------------------
-  // Some notes for the relevant AST input:
-  // we store a map clause for each variant/operator (alloc, to, from, and
-  // tofrom), so there should be up to 4 SgOmpMapClause.
-  //    SgOmpClause::omp_map_operator_enum
-  // each map clause has
-  //   an owned list of SgOmpMapItem expressions. Array-section bounds are
-  //   structural children of each item's locator expression.
-
-  Rose_STL_Container<SgOmpClause *> map_clauses =
-      getClause(target, V_SgOmpMapClause);
-
-  if (map_clauses.size() == 0)
-    return all_syms; // stop if no map clauses at all
-
-  std::vector<OmpMapItemLoweringRecord> map_item_records;
-
-  // a map between original symbol and its device version : used for variable
-  // replacement
-  std::map<SgVariableSymbol *, SgVariableSymbol *> cpu_gpu_var_map;
-
-  extractMapClauses(map_clauses, map_item_records);
-  std::set<SgSymbol *> array_syms;
-  std::set<SgSymbol *> direct_syms;
-  categorizeMapClauseItems(map_item_records, array_syms, direct_syms);
-
-  // set the scope and anchor statement we will focus on based on the
-  // availability of an enclosing target data region
-  SgBasicBlock *insertion_scope = NULL; // the body
-  SgStatement *insertion_anchor_stmt =
-      NULL; // the single statement within the body
-
-  // at this point, the body should already be normalized to be a BB
-  SgBasicBlock *body_block = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
-  ROSE_ASSERT(body_block != NULL);
-
-  SgStatement *target_child_stmt = NULL;
-  // We cannot assert this since the body of "omp target data" may already be
-  // expanded as part of a previous translation
-  target_child_stmt = (body_block->get_statements())[0];
-
-  insertion_scope = body_block;
-  insertion_anchor_stmt = target_child_stmt;
-  ROSE_ASSERT(insertion_scope != NULL);
-  ROSE_ASSERT(insertion_anchor_stmt != NULL);
-
-  // collect used variables in the insertion scope
+  auto is_direct = [](const ExpandedMapEntry &entry) {
+    return entry.kind == ExpandedMapEntryKind::direct_item;
+  };
+  auto mapped_variable = [&](const ExpandedMapEntry &entry) {
+    return extractClauseVariableSymbol(is_direct(entry)
+                                           ? entry.direct_item.expression
+                                           : entry.section_base_expression);
+  };
+  SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
   const std::set<SgVariableSymbol *> used_variables =
-      collectVariableAppearance(insertion_scope);
+      collectVariableAppearance(body);
 
-  // handle array variables showing up in the map clauses:
-  for (std::set<SgSymbol *>::const_iterator iter = array_syms.begin();
-       iter != array_syms.end(); iter++) {
-    SgSymbol *sym = *iter;
-    ROSE_ASSERT(sym != NULL);
-    SgType *orig_type = sym->get_type();
-
-    SgVariableSymbol *orig_sym = isSgVariableSymbol(sym);
-    ROSE_ASSERT(orig_sym != nullptr);
-    SgInitializedName *orig_name_decl = orig_sym->get_declaration();
-    SgType *source_orig_type =
-        getExactCxxSourceType(orig_name_decl, "device-placeholder-source-type");
-    SgType *element_type = nullptr;
-    SgType *source_element_type = nullptr;
-    for (const OmpMapItemLoweringRecord &record : map_item_records) {
-      if (record.symbol != sym) {
-        continue;
-      }
-      const std::vector<ResolvedOmpArraySectionDimension> effective_dimensions =
-          resolveOmpArraySectionDimensions(record.dimensions, orig_type,
-                                           "device-placeholder-section");
-      SgType *record_element_type = getOmpArraySectionElementType(
-          orig_type, effective_dimensions.size(), "device-placeholder-section");
-      SgType *record_source_element_type = getOmpArraySectionSourceElementType(
-          source_orig_type, record_element_type, effective_dimensions.size(),
-          "device-placeholder-source-section");
-      if ((element_type != nullptr && !SageInterface::isEquivalentType(
-                                          element_type, record_element_type)) ||
-          (source_element_type != nullptr &&
-           !SageInterface::isEquivalentType(source_element_type,
-                                            record_source_element_type))) {
-        std::cerr << "REX_OMP_LOWERING_INVARIANT[device-placeholder-section]: "
-                     "mapped symbol "
-                  << sym->get_name()
-                  << " has incompatible element types across exact map items"
-                  << std::endl;
-        ROSE_ABORT();
-      }
-      element_type = record_element_type;
-      source_element_type = record_source_element_type;
-    }
-    if (element_type == nullptr || source_element_type == nullptr) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[device-placeholder-section]: "
-                   "mapped symbol "
-                << sym->get_name() << " has no exact mapped element type"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    string orig_name = (sym->get_name()).getString();
-    string dev_var_name = "_dev_" + orig_name;
-
-    const bool use_const_device_pointer =
-        mappedArrayUsesAreReadOnlyInScope(insertion_scope, orig_sym);
-    SgType *dev_var_type = buildPointerType(
-        use_const_device_pointer ? buildConstType(element_type) : element_type);
-    SgType *source_dev_var_type = buildPointerType(
-        use_const_device_pointer ? buildConstType(source_element_type)
-                                 : source_element_type);
-    if (!SageInterface::cxxSourceTypeMatchesSemanticType(source_dev_var_type,
-                                                         dev_var_type)) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[device-placeholder-source-"
-                   "type]: mapped symbol "
-                << sym->get_name()
-                << " produced inequivalent semantic and source device types"
-                << std::endl;
-      ROSE_ABORT();
-    }
-
-    // The device pointer is a semantic placeholder consumed by the outlining
-    // transaction.  It must participate in symbol lookup and copy/remapping,
-    // but it is not a lexical declaration in either the host driver or the
-    // outlined kernel.  Keep it under the scope's explicit non-output owner
-    // until every rewritten reference has been remapped to a kernel parameter.
-    SgVariableDeclaration *dev_var_decl =
-        buildSemanticAuxiliaryVariableDeclaration(dev_var_name, dev_var_type,
-                                                  NULL, insertion_scope);
-    ROSE_ASSERT(dev_var_decl != NULL);
-    SgInitializedName *dev_var_name_decl =
-        SageInterface::getFirstInitializedName(dev_var_decl);
-    if (dev_var_name_decl == nullptr ||
-        dev_var_name_decl->get_type() != dev_var_type) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[device-placeholder-source-"
-                   "type]: device placeholder has no exact semantic "
-                   "declarator"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    if (source_dev_var_type != dev_var_type) {
-      dev_var_name_decl->set_cxx_source_type(source_dev_var_type);
-      if (dev_var_name_decl->get_cxx_source_type() != source_dev_var_type) {
-        ROSE_ABORT();
-      }
-    }
-    if (!isSgOmpTargetDataStatement(node)) {
-      if (offload_ctx == NULL) {
-        fprintf(stderr,
-                "REX_OMP_INVARIANT[device-placeholder-transaction]: target "
-                "placeholder=%p has no exact offload transaction\n",
-                static_cast<void *>(dev_var_decl));
-        ROSE_ABORT();
-      }
-      offload_ctx->semantic_device_placeholders.push_back(dev_var_decl);
-    }
-
-    SgVariableSymbol *new_sym = getFirstVarSym(dev_var_decl);
-    ROSE_ASSERT(new_sym != nullptr);
-    cpu_gpu_var_map[orig_sym] = new_sym;
-
-    if (used_variables.count(orig_sym) != 0)
-      all_syms.insert(new_sym);
-  } // end for
-
-  // Step 5. TODO  replace indexing element access with address calculation
-  // (only needed for 2/3 -D) We switch the order of 4 and 5 since we want to
-  // rewrite the subscripts before the arrays are replaced
-  rewriteArraySubscripts(insertion_scope, array_syms);
-
-  // Step 4. replace references to old with new variables,
-  // The omp target data region is still executed on the host. We don't need to
-  // outline it or rename its variables. Thus, the original body should be
-  // preserved.
-  if (!isSgOmpTargetDataStatement(node))
-    replaceVariableReferences(insertion_scope, cpu_gpu_var_map);
-
-  for (SgSymbol *symbol : direct_syms) {
-    SgVariableSymbol *var_sym = isSgVariableSymbol(symbol);
-    ROSE_ASSERT(var_sym != nullptr);
-    if (used_variables.count(var_sym) != 0)
-      all_syms.insert(var_sym);
-  }
-
-  std::vector<ExpandedMapEntry> expanded_entries;
-  for (SgOmpClause *clause : map_clauses) {
-    SgOmpMapClause *map_clause = isSgOmpMapClause(clause);
-    if (map_clause == NULL)
+  // What the kernel gets for a variable
+  std::map<SgVariableSymbol *, SgVariableSymbol *> captures;
+  for (const ExpandedMapEntry &entry : entries) {
+    SgVariableSymbol *variable = mapped_variable(entry);
+    if (used_variables.count(variable) == 0)
       continue;
-    std::vector<ExpandedMapEntry> clause_items =
-        collectExpandedMapItemsForClause(target, map_clause,
-                                         mapper_expressions);
-    expanded_entries.insert(expanded_entries.end(), clause_items.begin(),
-                            clause_items.end());
+    SgType *type = stripTypeAliasesAndReferences(variable->get_type());
+    const bool is_array =
+        isSgArrayType(type) != nullptr ||
+        (isSgPointerType(type) != nullptr &&
+         (!is_direct(entry) ||
+          isArraySectionReference(entry.direct_item.expression)));
+    SgVariableSymbol *&capture = captures[variable];
+    if (capture == nullptr)
+      capture = variable;
+    if (is_array && capture == variable) {
+      capture = declareDevicePointer(variable, body, offload_ctx);
+      replaceByDevicePointer(variable, capture, body);
+    }
   }
-  if (!isSgOmpTargetDataStatement(node) && offload_ctx != NULL) {
-    for (ExpandedMapEntry &entry : expanded_entries) {
-      if (entry.kind != ExpandedMapEntryKind::direct_item) {
-        continue;
-      }
-      ResolvedMapItem &item = entry.direct_item;
-      if (item.direct_variable_symbol == NULL ||
-          used_variables.count(item.direct_variable_symbol) == 0) {
-        continue;
-      }
 
+  ASTtools::VarSymSet_t symbols;
+  for (ExpandedMapEntry &entry : entries) {
+    const auto capture = captures.find(mapped_variable(entry));
+    if (capture == captures.end())
+      continue;
+    ResolvedMapItem &item = entry.direct_item;
+    if (is_direct(entry) && item.direct_variable_symbol != nullptr) {
       item.is_implicit_target_variable =
           isImplicitTargetMapVariable(target, item.direct_variable_symbol);
-      if (!canUseLiteralTargetParam(target, item.direct_variable_symbol,
-                                    item.map_operator)) {
-        continue;
-      }
-
-      item.use_literal_target_param = true;
-      offload_ctx->literal_target_param_syms.insert(
-          item.direct_variable_symbol);
+      item.use_literal_target_param = canUseLiteralTargetParam(
+          target, item.direct_variable_symbol, item.map_operator);
+      if (item.use_literal_target_param)
+        offload_ctx.literal_target_param_syms.insert(
+            item.direct_variable_symbol);
     }
-
-    // Implicit base pointers come first.
-    if (!hasDynamicExpandedMapEntries(expanded_entries))
-      std::stable_sort(
-          expanded_entries.begin(), expanded_entries.end(),
-          [](const ExpandedMapEntry &lhs, const ExpandedMapEntry &rhs) {
-            return lhs.direct_item.is_implicit_base_pointer &&
-                   !rhs.direct_item.is_implicit_base_pointer;
-          });
     // The first argument for a variable is the one that the kernel gets.
-    std::vector<const SgVariableSymbol *> &captures =
-        offload_ctx->argument_captures;
-    for (ExpandedMapEntry &entry : expanded_entries) {
-      const bool is_direct = entry.kind == ExpandedMapEntryKind::direct_item;
-      SgVariableSymbol *capture = extractClauseVariableSymbol(
-          is_direct ? entry.direct_item.expression
-                    : entry.section_base_expression);
-      const auto device_variable = cpu_gpu_var_map.find(capture);
-      if (device_variable != cpu_gpu_var_map.end())
-        capture = device_variable->second;
-      if (all_syms.count(capture) == 0 ||
-          std::find(captures.begin(), captures.end(), capture) !=
-              captures.end())
-        continue;
-      captures.push_back(capture);
-      (is_direct ? entry.direct_item.is_kernel_argument
-                 : entry.is_kernel_argument) = true;
-    }
+    if (!symbols.insert(capture->second).second)
+      continue;
+    offload_ctx.argument_captures.push_back(capture->second);
+    (is_direct(entry) ? item.is_kernel_argument : entry.is_kernel_argument) =
+        true;
   }
-  arguments = buildMapArguments(expanded_entries, target->get_scope());
-  return all_syms;
-} // end transOmpMapVariables() for omp target data's map clauses for now
+  arguments = buildMapArguments(entries, target->get_scope());
+  return symbols;
+}
 
 // Collect mapping variables information in from/to clauses.
 MapArguments
@@ -7590,8 +7320,8 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
 
   MapArguments map_arguments;
   MapperExpressionStorage mapper_expressions;
-  all_syms = transOmpMapVariables(target, map_arguments, mapper_expressions,
-                                  &offload_ctx);
+  all_syms = mapKernelVariables(target, map_arguments, mapper_expressions,
+                                offload_ctx);
 
   for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
     ROSE_ASSERT(reduction.buffer != nullptr && reduction.source != nullptr);
@@ -8286,10 +8016,9 @@ void transOmpFlush(SgNode *node) {
 void transOmpTargetData(SgNode *node) {
   SgOmpTargetDataStatement *target = isSgOmpTargetDataStatement(node);
   ROSE_ASSERT(target != NULL);
-  GpuOffloadLoweringContext offload_ctx;
-  MapArguments arguments;
   MapperExpressionStorage mapper_expressions;
-  transOmpMapVariables(target, arguments, mapper_expressions, &offload_ctx);
+  MapArguments arguments = buildMapArguments(
+      collectExpandedMapItems(target, mapper_expressions), target->get_scope());
 
   SgBasicBlock *body = isSgBasicBlock(target->get_body());
   ROSE_ASSERT(body != NULL);
@@ -10118,17 +9847,6 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
   }
 }
 
-void failUnsupportedClause(SgStatement *directive, const char *unsupported) {
-  int line = 0;
-  // The inner parts of a combined directive have no position of their own.
-  for (; directive != nullptr && line <= 0;
-       directive = isSgStatement(directive->get_parent()))
-    line = directive->get_startOfConstruct()->get_line();
-  std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[clause]: line " << line << ": "
-            << unsupported << " cannot be lowered yet" << std::endl;
-  ROSE_ABORT();
-}
-
 // The analysis needs the loops that a directive gets from a directive inside
 // it. A partially unrolled loop is a loop over blocks of iterations then, and
 // the compiler can unroll the loop in the block. An unroll directive that no
@@ -10582,6 +10300,23 @@ findOutermostDirectives(const std::vector<SgNode *> &directives) {
   return outermost;
 }
 
+// The outermost offloading directives. They come ahead of the directives around
+// them, which turn the variables of their regions into pointers that a kernel
+// could not use. The call of a kernel is host code that later steps can move.
+static Rose_STL_Container<SgNode *>
+findOffloadDirectives(const std::vector<SgNode *> &directives) {
+  const std::set<VariantT> kinds(kOffloadDirectives);
+  Rose_STL_Container<SgNode *> found;
+  for (SgNode *node : directives) {
+    const SgNode *ancestor = node->get_parent();
+    while (ancestor != nullptr && kinds.count(ancestor->variantT()) == 0)
+      ancestor = ancestor->get_parent();
+    if (ancestor == nullptr && kinds.count(node->variantT()) != 0)
+      found.push_back(node);
+  }
+  return found;
+}
+
 // Lowers simd and unroll directives that are applied to each other, the inner
 // ones first.
 static void lowerLoopTransformations(SgStatement *node) {
@@ -10693,7 +10428,7 @@ static void lowerDirective(SgStatement *node) {
 }
 
 //! Translate all OpenMP constructs of a file, the major interface of
-//! omp_lowering. The outer regions come first.
+//! omp_lowering. The outer regions come first, after those for the device.
 void lower_omp(SgSourceFile *file) {
   ROSE_ASSERT(file != NULL);
 
@@ -10748,7 +10483,9 @@ void lower_omp(SgSourceFile *file) {
     for (SgNode *node : directives)
       if (SgOmpExecStatement *directive = isSgOmpExecStatement(node))
         preserve_kmpc_source_context(directive);
-    outermost = findOutermostDirectives(directives);
+    outermost = findOffloadDirectives(directives);
+    if (outermost.empty())
+      outermost = findOutermostDirectives(directives);
     sortOpenMpRootsForLowering(outermost, file, cpu_outlined_file);
     for (SgNode *node : outermost)
       lowerDirective(isSgStatement(node));

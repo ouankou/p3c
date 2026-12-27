@@ -33914,130 +33914,13 @@ set<unsigned int> SageInterface::collectSourceSequenceNumbers(SgNode *astNode) {
 // identify generated variables that OpenMP target lowering must map.
 
 #ifndef USE_ROSE
-static void
-promoteCollapsedLoopInductionDeclaration(SgForStatement *loop,
-                                         SgStatement *insertion_anchor,
-                                         SgScopeStatement *destination_scope) {
-  const auto active =
-      SageInterface::trans_records.forLoopInitNormalizationTable.find(loop);
-  const auto stored =
-      SageInterface::trans_records.forLoopInitNormalizationRecord.find(loop);
-  if (active ==
-          SageInterface::trans_records.forLoopInitNormalizationTable.end() &&
-      stored ==
-          SageInterface::trans_records.forLoopInitNormalizationRecord.end())
-    return;
-  if (active ==
-          SageInterface::trans_records.forLoopInitNormalizationTable.end() ||
-      stored ==
-          SageInterface::trans_records.forLoopInitNormalizationRecord.end() ||
-      !active->second || insertion_anchor == nullptr ||
-      destination_scope == nullptr ||
-      insertion_anchor->get_parent() != destination_scope ||
-      !destination_scope->statementExistsInScope(insertion_anchor)) {
-    fprintf(stderr,
-            "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-            "anchor=%p destination=%p has no exact active normalization or "
-            "setup owner\n",
-            static_cast<void *>(loop), static_cast<void *>(insertion_anchor),
-            static_cast<void *>(destination_scope));
-    ROSE_ABORT();
-  }
-
-  SageInterface::Transformation_Record::ForLoopInitNormalizationRecord &record =
-      stored->second;
-  SgVariableDeclaration *declaration = record.normalizedDeclaration;
-  SgVariableSymbol *symbol = record.normalizedSymbol;
-  SgScopeStatement *source_scope = record.normalizedScope;
-  SgInitializedName *name =
-      declaration != nullptr && declaration->get_variables().size() == 1
-          ? declaration->get_variables().front()
-          : nullptr;
-  SgSymbolTable *source_table =
-      source_scope != nullptr ? source_scope->get_symbol_table() : nullptr;
-  if (declaration == nullptr || declaration == insertion_anchor ||
-      declaration->get_parent() != source_scope || name == nullptr ||
-      name->get_parent() != declaration || name->get_scope() != source_scope ||
-      symbol == nullptr || symbol->get_declaration() != name ||
-      source_table == nullptr || symbol->get_parent() != source_table ||
-      !source_table->exists(symbol) ||
-      source_scope->find_symbol_from_declaration(name) != symbol ||
-      std::count(source_scope->getStatementList().begin(),
-                 source_scope->getStatementList().end(), declaration) != 1) {
-    fprintf(stderr,
-            "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-            "declaration=%p symbol=%p source=%p lost its exact normalized "
-            "identity\n",
-            static_cast<void *>(loop), static_cast<void *>(declaration),
-            static_cast<void *>(symbol), static_cast<void *>(source_scope));
-    ROSE_ABORT();
-  }
-
-  if (source_scope != destination_scope ||
-      SageInterface::getNextStatement(declaration) != insertion_anchor) {
-    SageInterface::removeStatement(declaration, false);
-    if (declaration->get_parent() != nullptr ||
-        std::count(source_scope->getStatementList().begin(),
-                   source_scope->getStatementList().end(), declaration) != 0) {
-      fprintf(stderr,
-              "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-              "declaration=%p did not detach exactly once\n",
-              static_cast<void *>(loop), static_cast<void *>(declaration));
-      ROSE_ABORT();
-    }
-    if (source_scope != destination_scope) {
-      SgVariableSymbol *destination_name_symbol =
-          destination_scope->lookup_variable_symbol(name->get_name());
-      if (destination_name_symbol != nullptr) {
-        fprintf(stderr,
-                "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-                "declaration=%p name=%s conflicts with destination symbol=%p\n",
-                static_cast<void *>(loop), static_cast<void *>(declaration),
-                name->get_name().str(),
-                static_cast<void *>(destination_name_symbol));
-        ROSE_ABORT();
-      }
-      source_scope->remove_symbol(symbol);
-      name->set_prev_decl_item(nullptr);
-      name->set_scope(destination_scope);
-      destination_scope->insert_symbol(name->get_name(), symbol);
-      if (symbol->get_parent() != destination_scope->get_symbol_table() ||
-          !destination_scope->get_symbol_table()->exists(symbol) ||
-          source_table->exists(symbol) ||
-          destination_scope->find_symbol_from_declaration(name) != symbol) {
-        fprintf(stderr,
-                "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-                "declaration=%p symbol=%p did not transfer its exact semantic "
-                "publication\n",
-                static_cast<void *>(loop), static_cast<void *>(declaration),
-                static_cast<void *>(symbol));
-        ROSE_ABORT();
-      }
-    }
-    SageInterface::insertStatementBefore(insertion_anchor, declaration, false);
-  }
-
-  SgSymbolTable *destination_table = destination_scope->get_symbol_table();
-  if (declaration->get_parent() != destination_scope ||
-      declaration->get_scope() != destination_scope ||
-      name->get_scope() != destination_scope || destination_table == nullptr ||
-      symbol->get_parent() != destination_table ||
-      !destination_table->exists(symbol) ||
-      destination_scope->find_symbol_from_declaration(name) != symbol ||
-      SageInterface::getNextStatement(declaration) != insertion_anchor ||
-      std::count(destination_scope->getStatementList().begin(),
-                 destination_scope->getStatementList().end(),
-                 declaration) != 1 ||
-      (source_scope != destination_scope && source_table->exists(symbol))) {
-    fprintf(stderr,
-            "REX_LOOP_INVARIANT[collapse-induction-publication]: loop=%p "
-            "declaration=%p symbol=%p did not complete one exact setup "
-            "publication\n",
-            static_cast<void *>(loop), static_cast<void *>(declaration),
-            static_cast<void *>(symbol));
-    ROSE_ABORT();
-  }
-  record.normalizedScope = destination_scope;
+// The declaration that normalization moved out of the header of a loop
+static SgVariableDeclaration *movedIndexDeclaration(SgForStatement *loop) {
+  const auto &records =
+      SageInterface::trans_records.forLoopInitNormalizationRecord;
+  const auto record = records.find(loop);
+  return record != records.end() ? record->second.normalizedDeclaration
+                                 : nullptr;
 }
 
 SgExprListExp *
@@ -34107,12 +33990,14 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
     ROSE_ABORT();
   }
 
+  std::vector<SgVariableDeclaration *> index_declarations;
   for (size_t i = 0; i < collapsing_factor; i++) {
     SgForStatement *current_loop = loops[i];
 
     forLoopNormalization(current_loop);
-    promoteCollapsedLoopInductionDeclaration(current_loop, insert_target,
-                                             scope);
+    if (SgVariableDeclaration *declaration =
+            movedIndexDeclaration(current_loop))
+      index_declarations.push_back(declaration);
 
     if (!isCanonicalForLoop(current_loop, headers[i])) {
       fprintf(stderr,
@@ -34329,14 +34214,18 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
             static_cast<void *>(replaced_loop->get_parent()));
     ROSE_ABORT();
   }
-  // The body has moved to the new loop, and the expressions that the new loop
-  // needs were copied. Retire the rest of the old nest now, so that its local
-  // declarations and scopes don't stay in the memory pools.
-  deleteAST(replaced_loop, DeleteAstMode::kRequireIsolated);
   // The replacement transaction publishes the moved body against the exact
   // attached output owner. Only then may the generated iterator statements
   // use that body as their mutation boundary.
   prependStatementList(new_stmt_list, body);
+  // An index that a loop declared is still local to an iteration.
+  for (auto it = index_declarations.rbegin(); it != index_declarations.rend();
+       ++it)
+    moveVariableDeclaration(*it, body);
+  // The body has moved to the new loop, and the expressions that the new loop
+  // needs were copied. Retire the rest of the old nest now, so that its local
+  // declarations and scopes don't stay in the memory pools.
+  deleteAST(replaced_loop, DeleteAstMode::kRequireIsolated);
 
   ConstantFolding::constantFoldingOptimization(scope->get_parent());
 
