@@ -3373,6 +3373,8 @@ public:
   unsigned int requireExpandedTokenSourceOrder(
       clang::SourceLocation location, const char *context,
       ExpandedTokenBoundary boundary = ExpandedTokenBoundary::unique) const;
+  clang::SourceLocation
+  requireEllipsisLocation(const clang::FunctionDecl *function) const;
   clang::SourceRange
   requireParsedDeclarationSemicolon(clang::SourceRange range,
                                     const char *context) const;

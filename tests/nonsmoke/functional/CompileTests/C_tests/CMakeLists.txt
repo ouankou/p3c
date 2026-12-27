@@ -59,6 +59,7 @@ set(C_TESTCODES
   rex_frontend_if_asm_source_provenance.c
   rex_frontend_bit_int.c
   rex_frontend_gnu_auto_type.c
+  rex_frontend_variadic_functions.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
   rex_frontend_library_function_declarations.c
@@ -1811,7 +1812,8 @@ set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
-foreach(_source rex_frontend_bit_int rex_frontend_gnu_auto_type)
+foreach(_source rex_frontend_bit_int rex_frontend_gnu_auto_type
+    rex_frontend_variadic_functions)
   add_test(
     NAME C_tests_${_source}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
