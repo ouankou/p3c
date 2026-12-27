@@ -448,7 +448,7 @@ NodeQuery::querySubTree(SgNode *subTree,
   AstQueryNamespace::querySubTree(
       subTree,
       std::bind(querySolverGrammarElementFromVariantVector,
-                std::placeholders::_1, std::cref(targetVariantVector),
+                std::placeholders::_1, VariantFilter(targetVariantVector),
                 &returnList),
       defineQueryType);
 
@@ -469,7 +469,7 @@ NodeQuery::queryNodeList(NodeQuerySynthesizedAttributeType nodeList,
   AstQueryNamespace::queryRange(
       nodeList.begin(), nodeList.end(),
       std::bind(querySolverGrammarElementFromVariantVector,
-                std::placeholders::_1, std::cref(targetVariantVector),
+                std::placeholders::_1, VariantFilter(targetVariantVector),
                 &returnList));
   return returnList;
 }
