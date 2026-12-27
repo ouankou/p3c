@@ -5159,7 +5159,38 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     following = record.findNextParsedToken(end);
   }
 
+  auto closing_parenthesis = [&](const clang::Token &opening,
+                                 const std::string &suffix) {
+    ROSE_ASSERT(opening.is(clang::tok::l_paren));
+    unsigned depth = 0;
+    for (std::optional<clang::Token> token = opening; token.has_value();
+         token = record.findNextParsedToken(token->getLocation())) {
+      if (token->is(clang::tok::l_paren))
+        ++depth;
+      else if (token->is(clang::tok::r_paren) && --depth == 0)
+        return token->getLocation();
+    }
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
+            "kind=%s trailing suffix=%s has no exact closing parenthesis\n",
+            decl_kind, suffix.c_str());
+    ROSE_ABORT();
+  };
+
   clang::Preprocessor &preprocessor = record.getPreprocessor();
+  // The source range of `_BitInt(N)` only has the keyword.
+  clang::Token last_token;
+  if (following.has_value() && following->is(clang::tok::l_paren) &&
+      declaration_end.isValid() &&
+      !clang::Lexer::getRawToken(sm.getSpellingLoc(declaration_end), last_token,
+                                 sm, lang_opts) &&
+      last_token.is(clang::tok::raw_identifier) &&
+      preprocessor.getIdentifierInfo(last_token.getRawIdentifier())
+              ->getTokenID() == clang::tok::kw__BitInt) {
+    end = closing_parenthesis(*following, "_BitInt");
+    following = record.findNextParsedToken(end);
+  }
+
   constexpr size_t kMaximumTrailingEmptyMacros = 256;
   size_t empty_macro_count = 0;
   while (following.has_value() && following->getLocation().isValid() &&
@@ -5194,50 +5225,14 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     }
     clang::SourceLocation macro_end = following->getLocation();
     if (explicit_gnu_attribute || macro->isFunctionLike()) {
-      std::optional<clang::Token> argument_token =
+      const std::optional<clang::Token> opening =
           record.findNextParsedToken(macro_end);
-      if (!argument_token.has_value() ||
-          !argument_token->is(clang::tok::l_paren)) {
+      if (!opening.has_value() || !opening->is(clang::tok::l_paren)) {
         // A function-like macro identifier without an argument list is not a
         // macro invocation and therefore remains a real trailing token.
         break;
       }
-      unsigned argument_depth = 0;
-      constexpr size_t kMaximumMacroArgumentTokens = 1'000'000;
-      bool found_argument_end = false;
-      for (size_t count = 0; count < kMaximumMacroArgumentTokens; ++count) {
-        if (argument_token->is(clang::tok::l_paren)) {
-          ++argument_depth;
-        } else if (argument_token->is(clang::tok::r_paren)) {
-          if (argument_depth == 0) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[declaration-terminator]: "
-                    "declaration kind=%s trailing suffix=%s has an "
-                    "unmatched closing parenthesis\n",
-                    decl_kind, spelling.c_str());
-            ROSE_ABORT();
-          }
-          --argument_depth;
-          if (argument_depth == 0) {
-            macro_end = argument_token->getLocation();
-            found_argument_end = true;
-            break;
-          }
-        }
-        argument_token =
-            record.findNextParsedToken(argument_token->getLocation());
-        if (!argument_token.has_value()) {
-          break;
-        }
-      }
-      if (!found_argument_end) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
-                "kind=%s trailing suffix=%s has no exact closing "
-                "parenthesis\n",
-                decl_kind, spelling.c_str());
-        ROSE_ABORT();
-      }
+      macro_end = closing_parenthesis(*opening, spelling);
     }
     following = record.findNextParsedToken(macro_end);
   }
