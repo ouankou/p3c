@@ -17,6 +17,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_copyin.cpp
     rex_omp_lowering_copyprivate.c
     rex_omp_lowering_copyprivate.cpp
+    rex_omp_lowering_critical_locks.c
     rex_omp_lowering_declaration_groups.c
     rex_omp_lowering_default_clause.c
     rex_omp_lowering_device_arguments.c
