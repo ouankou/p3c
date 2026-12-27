@@ -62,6 +62,10 @@ void retireConsumedOmpDirective(SgStatement *directive);
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);
 
+//! Address the elements of arrays with variable bounds in a target region
+//! through one dimension.
+void flattenVariableArrays(SgOmpClauseBodyStatement *target);
+
 //! Record the source line of a directive for the runtime. Copies of the
 //! directive have no source position, but keep the record.
 void preserveSourceContext(SgOmpExecStatement *directive);
