@@ -64,6 +64,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
   rex_analysis_spelled_pointer_types.cpp
+  rex_frontend_dependent_offsetof.cpp
   rex_frontend_expression_tags.cpp
   rex_frontend_function_specifications.cpp
   rex_frontend_generic_lambda_types.cpp
@@ -9436,6 +9437,7 @@ foreach(_source
   rex_frontend_decltype_specifiers
   rex_frontend_deduced_types
   rex_frontend_dependent_alias_parameters
+  rex_frontend_dependent_offsetof
   rex_frontend_dependent_type_spelling
   rex_frontend_early_declarations
   rex_frontend_early_local_types

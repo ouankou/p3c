@@ -16931,7 +16931,7 @@ bool ClangToSageTranslator::VisitOffsetOfExpr(
       symbol = new SgVariableSymbol(initialized_name);
       attachSymbolToExactScope(symbol, scope);
     }
-    return SageBuilder::buildVarRefExp(symbol);
+    return SageBuilder::buildVarRefExp_nfi(symbol);
   };
 
   auto append_designator = [&](SgExpression *component,
@@ -16956,7 +16956,7 @@ bool ClangToSageTranslator::VisitOffsetOfExpr(
         ROSE_ABORT();
       }
       applySourceRange(component, component_range);
-      topExp = SageBuilder::buildDotExp(topExp, component, component_type);
+      topExp = SageBuilder::buildDotExp_nfi(topExp, component, component_type);
       applySourceRange(topExp, clang::SourceRange(designator_begin,
                                                   component_range.getEnd()));
     }
@@ -16981,21 +16981,20 @@ bool ClangToSageTranslator::VisitOffsetOfExpr(
                   << std::endl;
         ROSE_ABORT();
       }
-      SgType *element_type = SageInterface::getElementType(topExp->get_type());
+      const auto &context = p_compiler_instance->getASTContext();
+      const clang::QualType base_type = component_type;
+      const auto *array = context.getAsArrayType(base_type);
+      ROSE_ASSERT(array != nullptr || base_type->isDependentType());
+      component_type =
+          array != nullptr ? array->getElementType() : context.DependentTy;
+      const SubscriptLayout layout =
+          measureSubscriptLayout(context, component_type, base_type);
+      SgType *element_type = buildTypeFromQualifiedType(component_type);
       if (SageInterface::containsUnknownType(element_type)) {
         std::cerr << "REX_FRONTEND_INVARIANT[offsetof-component-type]: "
                      "array designator has no exact element type"
                   << std::endl;
         ROSE_ABORT();
-      }
-      const auto &context = p_compiler_instance->getASTContext();
-      SubscriptLayout layout;
-      if (const auto *array = context.getAsArrayType(component_type)) {
-        const auto base_type = component_type;
-        component_type = array->getElementType();
-        layout = measureSubscriptLayout(context, component_type, base_type);
-      } else {
-        ROSE_ASSERT(component_type->isDependentType());
       }
       SgPntrArrRefExp *pntrArrRefExp = SageBuilder::buildPntrArrRefExp_nfi(
           topExp, arrayIdx, element_type, layout.result_storage_size_bytes,
@@ -17024,9 +17023,9 @@ bool ClangToSageTranslator::VisitOffsetOfExpr(
       SgScopeStatement *scope = SageBuilder::topScopeStack();
       ASSERT_not_null(scope);
       SgNonrealRefExp *field_ref = buildNonrealRefExpFromNestedNameSpecifier(
-          clang::NestedNameSpecifier(), scope, fieldName, false, nullptr,
-          nullptr);
+          std::nullopt, scope, fieldName, false, nullptr, nullptr);
       append_designator(field_ref, ON.getSourceRange());
+      component_type = p_compiler_instance->getASTContext().DependentTy;
       break;
     }
     case clang::OffsetOfNode::Base:
