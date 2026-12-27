@@ -6991,7 +6991,12 @@ bool ClangToSageTranslator::VisitRecordType(clang::RecordType *record_type,
           primary != nullptr ? llvm::cast_or_null<clang::CXXRecordDecl>(
                                    primary->getTemplatedDecl())
                              : nullptr;
+      auto *partial =
+          specialization->getSpecializedTemplateOrPartial()
+              .dyn_cast<clang::ClassTemplatePartialSpecializationDecl *>();
       defer_specialization_population =
+          (partial != nullptr &&
+           p_decl_translation_in_progress.count(partial) != 0) ||
           (primary != nullptr &&
            p_decl_translation_in_progress.count(primary) != 0) ||
           (pattern != nullptr &&

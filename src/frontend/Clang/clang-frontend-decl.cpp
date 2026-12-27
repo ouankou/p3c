@@ -9920,8 +9920,7 @@ void ClangToSageTranslator::queuePendingImplicitClassTemplateSpecialization(
 
 void ClangToSageTranslator::queuePendingClassTemplateSpecializationPopulation(
     clang::ClassTemplateSpecializationDecl *spec) {
-  ROSE_ASSERT(spec != nullptr &&
-              !llvm::isa<clang::ClassTemplatePartialSpecializationDecl>(spec));
+  ROSE_ASSERT(spec != nullptr);
   if (p_pending_implicit_class_template_specializations_set.insert(spec)
           .second) {
     p_pending_implicit_class_template_specializations.push_back(spec);
@@ -45709,6 +45708,9 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
   if (auto *partial =
           specialized_or_partial
               .dyn_cast<clang::ClassTemplatePartialSpecializationDecl *>()) {
+    // The members can name this specialization, which has no declaration yet.
+    TemplateArgumentRecordPopulationGuard guard(
+        p_defer_on_demand_cxx_record_population_depth);
     specialized_template_decl = isSgTemplateClassDeclaration(
         lookupSgDeclarationForClangDecl(partial, /*allow_on_demand=*/true));
   } else if (auto *primary = specialized_or_partial
@@ -47308,6 +47310,15 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
     }
   }
 
+  if (auto *partial =
+          specialized_or_partial
+              .dyn_cast<clang::ClassTemplatePartialSpecializationDecl *>();
+      partial != nullptr &&
+      p_defer_on_demand_cxx_record_population_depth == 0 &&
+      p_unpopulated_partial_specializations.count(partial) != 0) {
+    (void)TraverseOnDemand(partial);
+  }
+
   SgTemplateInstantiationDecl *instantiationDeclChecked =
       isSgTemplateInstantiationDecl(node_decl);
   ROSE_ASSERT(instantiationDeclChecked != nullptr);
@@ -47373,6 +47384,34 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
         class_tpl_spec_decl);
   }
   return true;
+}
+
+void ClangToSageTranslator::populatePartialSpecialization(
+    clang::ClassTemplatePartialSpecializationDecl *partial,
+    SgClassDefinition *definition) {
+  auto unpopulated = p_unpopulated_partial_specializations.find(partial);
+  if (unpopulated == p_unpopulated_partial_specializations.end() ||
+      p_defer_on_demand_cxx_record_population_depth > 0)
+    return;
+  const TemplateParameterSurfaceFrame parameters = unpopulated->second;
+  p_unpopulated_partial_specializations.erase(unpopulated);
+  (void)TraverseOnDemand(partial->getSpecializedTemplate());
+  ROSE_ASSERT(p_record_definitions_populated.insert(definition).second);
+
+  p_template_parameter_decl_context_stack.push_back(partial);
+  ClangTemplateParameterMap names = collectExactTemplateParameters(
+      partial->getTemplateParameters(), "partial specialization body");
+  const bool has_names = !names.empty();
+  if (has_names)
+    p_exact_template_parameter_stack.push_back(std::move(names));
+  p_template_parameter_surface_stack.push_back(parameters);
+  SageBuilder::pushScopeStack(definition);
+  populateClassDefinition(partial, definition);
+  SageBuilder::popScopeStack();
+  p_template_parameter_surface_stack.pop_back();
+  if (has_names)
+    p_exact_template_parameter_stack.pop_back();
+  p_template_parameter_decl_context_stack.pop_back();
 }
 
 bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
@@ -47534,8 +47573,16 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
             class_tpl_part_spec_decl->getQualifiedNameAsString().c_str());
     ROSE_ABORT();
   }
-  SgTemplateClassDeclaration *selected_primary = isSgTemplateClassDeclaration(
-      lookupSgDeclarationForClangDecl(access_owner, /*allow_on_demand=*/true));
+  SgTemplateClassDeclaration *selected_primary = nullptr;
+  {
+    // The members can name this specialization, which has no declaration yet.
+    llvm::SaveAndRestore<unsigned> guard(
+        p_defer_on_demand_cxx_record_population_depth,
+        p_defer_on_demand_cxx_record_population_depth + 1);
+    selected_primary = isSgTemplateClassDeclaration(
+        lookupSgDeclarationForClangDecl(access_owner,
+                                        /*allow_on_demand=*/true));
+  }
   SgTemplateClassDeclaration *canonical_primary =
       selected_primary != nullptr
           ? isSgTemplateClassDeclaration(
@@ -47596,6 +47643,8 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
       *node = publish_partial_access(
           existing_def,
           "VisitClassTemplatePartialSpecializationDecl:definition-reuse");
+      populatePartialSpecialization(class_tpl_part_spec_decl,
+                                    existing_def->get_definition());
       return true;
     }
   } else if (existing_partial_translation != nullptr) {
@@ -47689,6 +47738,13 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
               << std::endl;
     ROSE_ABORT();
   }
+  // A request can come from any scope, but the parameters and the arguments
+  // belong to the scope of the declaration.
+  SageBuilder::pushScopeStack(lexical_scope);
+  llvm::scope_exit leave_scope([declaration_scope = lexical_scope]() {
+    ROSE_ASSERT(SageBuilder::topScopeStack() == declaration_scope);
+    SageBuilder::popScopeStack();
+  });
   SgScopeStatement *symbol_scope = semantic_scope;
   const bool partial_owns_lexical_source_surface = [&]() {
     const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
@@ -48182,10 +48238,23 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
         p_compiler_instance);
   finalize_attached_template_parameters(node_decl);
   cache_partial_translation(node_decl);
+  if (p_defer_on_demand_cxx_record_population_depth == 0)
+    (void)TraverseOnDemand(access_owner);
 
   if (definingDecl != nullptr) {
     if (SgClassDefinition *def = definingDecl->get_definition()) {
-      if (p_record_definitions_populated.insert(def).second) {
+      if (p_defer_on_demand_cxx_record_population_depth > 0) {
+        p_unpopulated_partial_specializations.emplace(
+            class_tpl_part_spec_decl,
+            TemplateParameterSurfaceFrame{partial_template_parameters,
+                                          &(reuse_standalone_forward_declaration
+                                                ? definingDecl
+                                                : nonDefiningDecl)
+                                               ->get_templateParameters(),
+                                          nonDefiningDecl});
+        queuePendingClassTemplateSpecializationPopulation(
+            class_tpl_part_spec_decl);
+      } else if (p_record_definitions_populated.insert(def).second) {
         SageBuilder::pushScopeStack(def);
         populateClassDefinition(class_tpl_part_spec_decl, def);
         SageBuilder::popScopeStack();

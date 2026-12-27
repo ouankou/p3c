@@ -4249,6 +4249,14 @@ protected:
     SgDeclarationScope *construction_scope = nullptr;
   };
   std::vector<TemplateParameterSurfaceFrame> p_template_parameter_surface_stack;
+  // Partial specializations whose members still have to be translated, with
+  // the parameters that the members name.
+  std::map<clang::ClassTemplatePartialSpecializationDecl *,
+           TemplateParameterSurfaceFrame>
+      p_unpopulated_partial_specializations;
+  void populatePartialSpecialization(
+      clang::ClassTemplatePartialSpecializationDecl *partial,
+      SgClassDefinition *definition);
   // Constructor initializers are translated by VisitCXXConstructorDecl after
   // the common function producer has completed.  Preserve the exact
   // source-written Clang/Sage template-parameter pairs across that one typed
