@@ -9989,10 +9989,19 @@ bool ClangToSageTranslator::VisitImplicitCastExpr(
   bool saw_located_operand = false;
   bool operand_is_exact_semantic_subtree = true;
   SgLocatedNode *first_nonsemantic_operand = nullptr;
-  for (SgNode *candidate : RoseAst(expr)) {
+  RoseAst operand(expr);
+  for (auto position = operand.begin(); position != operand.end(); ++position) {
+    SgNode *candidate = *position;
     if (SgAuxiliaryDeclarationList *auxiliary =
             isSgAuxiliaryDeclarationList(candidate)) {
       auxiliary->validate_semantic_non_output_role();
+      continue;
+    }
+    // The body of a lambda expression keeps its own source positions, also in
+    // a semantic expression.
+    if (isSgBasicBlock(candidate) != nullptr &&
+        isSgFunctionDefinition(candidate->get_parent()) != nullptr) {
+      position.skipChildrenOnForward();
       continue;
     }
     SgLocatedNode *located = isSgLocatedNode(candidate);
