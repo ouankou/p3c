@@ -2580,7 +2580,17 @@ void Unparse_Type::unparseAutoType(SgType *type, SgUnparse_Info &info) {
       unp->u_exprStmt->unparseExpression(constraint, info);
       curprint(" ");
     }
-    curprint("auto");
+    switch (auto_type->get_keyword()) {
+    case SgAutoType::e_auto:
+      curprint("auto");
+      break;
+    case SgAutoType::e_decltype_auto:
+      curprint("decltype(auto)");
+      break;
+    case SgAutoType::e_gnu_auto_type:
+      curprint("__auto_type");
+      break;
+    }
     printTrailingTypeSeparator(this, info);
   }
 }

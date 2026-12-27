@@ -5596,6 +5596,10 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
   }
   if (kind == "SgAutoType") {
     const bool constrained = json.requiredBool("is_constrained");
+    const auto keyword = requiredEnum<SgAutoType::keyword_enum>(
+        json, "keyword", "auto type",
+        {SgAutoType::e_auto, SgAutoType::e_decltype_auto,
+         SgAutoType::e_gnu_auto_type});
     auto operands = std::make_shared<InlineExpressionConstruction>();
     SgExpression *expression =
         expressionFromRef(json.at("type_constraint"), nodes, *operands);
@@ -5607,17 +5611,19 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
           !constraint->get_symbol()->get_declaration()->get_is_concept())))
       throw std::runtime_error(
           "AST JSON SgAutoType requires an exact concept reference");
-    return recipe([constrained, constraint, operands] {
+    return recipe([constrained, keyword, constraint, operands] {
       if (constraint != nullptr && constraint->get_parent() != nullptr) {
         auto *type = isSgAutoType(constraint->get_parent());
         if (type == nullptr || type->get_type_constraint() != constraint ||
-            type->get_is_constrained() != constrained)
+            type->get_is_constrained() != constrained ||
+            type->get_keyword() != keyword)
           throw std::runtime_error(
               "AST JSON auto constraint already has a different lexical owner");
         operands->publish();
         return type;
       }
       auto *type = new SgAutoType(constrained, constraint);
+      type->set_keyword(keyword);
       operands->own(type);
       SourceTypeConstruction::current()->take(*operands);
       return type;

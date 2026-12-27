@@ -1069,6 +1069,18 @@ sourceElaborationKind(clang::TypeLoc type_loc,
       type_loc, type_loc.getSourceRange(), compiler_instance));
 }
 
+SgAutoType::keyword_enum autoTypeKeyword(const clang::AutoType *type) {
+  switch (type->getKeyword()) {
+  case clang::AutoTypeKeyword::Auto:
+    return SgAutoType::e_auto;
+  case clang::AutoTypeKeyword::DecltypeAuto:
+    return SgAutoType::e_decltype_auto;
+  case clang::AutoTypeKeyword::GNUAutoType:
+    return SgAutoType::e_gnu_auto_type;
+  }
+  ROSE_ABORT();
+}
+
 void publishSourceElaborationKind(
     SgType *result, clang::TypeLoc type_loc,
     const clang::CompilerInstance *compiler_instance) {
@@ -3466,6 +3478,7 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     }
     SgAutoType *source_auto =
         new SgAutoType(auto_loc.isConstrained(), constraint);
+    source_auto->set_keyword(autoTypeKeyword(auto_loc.getTypePtr()));
     return finalize_spelled_type(source_auto);
   }
 
@@ -6438,7 +6451,9 @@ bool ClangToSageTranslator::VisitAutoType(clang::AutoType *auto_type,
     return VisitDeducedType(auto_type, node);
   }
   if (!auto_type->isConstrained()) {
-    *node = SageBuilder::buildAutoType();
+    SgAutoType *result = SageBuilder::buildAutoType();
+    result->set_keyword(autoTypeKeyword(auto_type));
+    *node = result;
     return VisitType(auto_type, node);
   }
 
@@ -6460,7 +6475,9 @@ bool ClangToSageTranslator::VisitAutoType(clang::AutoType *auto_type,
   publishSemanticExpressionSourceProvenance(
       constraint, auto_type->getTypeConstraintConcept()->getSourceRange(),
       "semantic-type-constraint");
-  *node = new SgAutoType(true, constraint);
+  auto *result = new SgAutoType(true, constraint);
+  result->set_keyword(autoTypeKeyword(auto_type));
+  *node = result;
   return VisitType(auto_type, node);
 }
 

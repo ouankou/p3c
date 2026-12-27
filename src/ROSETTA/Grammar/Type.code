@@ -185,6 +185,14 @@ void post_construction_initialization() override;
 HEADER_NONREAL_TYPE_END
 
 HEADER_AUTO_TYPE_START
+//! How the type is written.  The declared type of a variable or a function can
+//! depend on it.
+enum keyword_enum {
+  e_auto,
+  e_decltype_auto,
+  //! The extension `__auto_type`
+  e_gnu_auto_type
+};
 SgAutoType(const SgAutoType &) = delete;
 void post_construction_initialization() override;
 HEADER_AUTO_TYPE_END

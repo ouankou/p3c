@@ -57,6 +57,7 @@ set(C_TESTCODES
   rex_frontend_expression_tag_ownership.c
   rex_frontend_function_layer_declarator_tag_owner.c
   rex_frontend_if_asm_source_provenance.c
+  rex_frontend_gnu_auto_type.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
   rex_frontend_library_function_declarations.c
@@ -1808,6 +1809,23 @@ add_test(
 set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
+
+foreach(_source rex_frontend_gnu_auto_type)
+  add_test(
+    NAME C_tests_${_source}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; name=${_source}.c; rm -rf ${_source}; mkdir ${_source}; \
+       cd ${_source}; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
+       for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
+         ./program; \
+         rm program; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(C_tests_${_source}_roundtrip PROPERTIES
+    LABELS "rex;CFE;UNPARSER;C_tests")
+endforeach()
 
 # The preprocessed output has the same pragmas in the same order. The ones
 # without a directive have no effect, and the compiler ignores them.
