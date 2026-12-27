@@ -2288,8 +2288,9 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
     }
     if (record.kind == "SgLambdaExp") {
       const JsonValue &properties = record.properties;
-      for (const char *field : {"is_mutable", "explicit_return_type",
-                                "has_parameter_decl", "is_device"})
+      for (const char *field :
+           {"is_mutable", "has_constexpr_specifier", "explicit_return_type",
+            "has_parameter_decl", "is_device"})
         (void)properties.requiredBool(field);
       const bool capture_default = properties.requiredBool("capture_default");
       const bool default_is_by_reference =
@@ -8423,6 +8424,8 @@ static void constructRecordedNodes(
               : nullptr);
       const JsonValue &p = record.properties;
       lambda->set_is_mutable(p.requiredBool("is_mutable"));
+      lambda->set_has_constexpr_specifier(
+          p.requiredBool("has_constexpr_specifier"));
       lambda->set_capture_default(p.requiredBool("capture_default"));
       lambda->set_default_is_by_reference(
           p.requiredBool("default_is_by_reference"));

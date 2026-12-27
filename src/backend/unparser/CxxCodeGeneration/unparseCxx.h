@@ -77,6 +77,10 @@ public:
 
   // DQ (9/13/2014): Added as part of refactoring support for name
   // qualification.
+  // The parameters of a template parameter list. The others belong to function
+  // parameters that are declared with auto.
+  static SgTemplateParameterPtrList
+  writtenTemplateParameters(const SgTemplateParameterPtrList &parameters);
   void unparseTemplateParameterList(
       const SgTemplateParameterPtrList &templateParameterList,
       SgUnparse_Info &info, bool is_template_header = false,
@@ -450,6 +454,8 @@ public:
       SgNamespaceDefinitionStatement *&namespaceDefn, int debugSupport = 0);
 
   //! Support for exception specification for functions and member functions
+  void unparseRequiresClause(SgExpression *requires_clause,
+                             const SgUnparse_Info &info);
   virtual void unparseExceptionSpecification(SgFunctionType *type,
                                              SgUnparse_Info &info);
   virtual void unparseExceptionSpecification(SgFunctionDeclaration *declaration,

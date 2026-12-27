@@ -4728,6 +4728,8 @@ rawNodeProperties(SgNode *node,
           "AST JSON cannot serialize incomplete SgLambdaExp");
     }
     fields.push_back(rawBoolField("is_mutable", lambda->get_is_mutable()));
+    fields.push_back(rawBoolField("has_constexpr_specifier",
+                                  lambda->get_has_constexpr_specifier()));
     fields.push_back(
         rawBoolField("capture_default", lambda->get_capture_default()));
     fields.push_back(rawBoolField("default_is_by_reference",

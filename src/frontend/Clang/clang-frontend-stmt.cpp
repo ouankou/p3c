@@ -14834,6 +14834,54 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
   return visit_ok;
 }
 
+// Clang makes the call operator constexpr if that is possible, and doesn't
+// record whether the specifier is written.  Only the tokens between the
+// parameters and the body tell.
+bool ClangToSageTranslator::lambdaHasConstexprSpecifier(
+    const clang::LambdaExpr *lambda) const {
+  const clang::CXXMethodDecl *function = lambda->getCallOperator();
+  if (function->getConstexprKind() != clang::ConstexprSpecKind::Constexpr ||
+      function->isFromASTFile())
+    return false;
+  clang::SourceLocation begin = lambda->getIntroducerRange().getEnd();
+  if (lambda->hasExplicitParameters())
+    begin = function->getTypeSourceInfo()
+                ->getTypeLoc()
+                .getAsAdjusted<clang::FunctionTypeLoc>()
+                .getRParenLoc();
+  else if (!lambda->getExplicitTemplateParameters().empty())
+    begin = lambda->getTemplateParameterList()->getRAngleLoc();
+  // The order of a token is its index plus one.
+  const unsigned first = requireExpandedTokenSourceOrder(
+      begin, "lambda-specifiers:begin", ExpandedTokenBoundary::last);
+  const unsigned last = requireExpandedTokenSourceOrder(
+      lambda->getBody()->getBeginLoc(), "lambda-specifiers:end",
+      ExpandedTokenBoundary::first);
+  unsigned depth = 0;
+  for (unsigned index = first; index + 1 < last; ++index) {
+    switch (p_expanded_tokens.at(index).kind) {
+    case clang::tok::l_paren:
+    case clang::tok::l_square:
+    case clang::tok::l_brace:
+      ++depth;
+      break;
+    case clang::tok::r_paren:
+    case clang::tok::r_square:
+    case clang::tok::r_brace:
+      ROSE_ASSERT(depth > 0);
+      --depth;
+      break;
+    case clang::tok::kw_constexpr:
+      if (depth == 0)
+        return true;
+      break;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
 bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
                                             SgNode **node) {
   (void)hasExactSemanticExpressionConstructionRole("VisitLambdaExpr");
@@ -15864,7 +15912,11 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
   built_lambda->set_default_is_by_reference(capture_default ==
                                             clang::LCD_ByRef);
   built_lambda->set_has_parameter_decl(lambda_expr->hasExplicitParameters());
-  built_lambda->set_is_mutable(lambda_expr->isMutable());
+  // A static call operator isn't const either.
+  built_lambda->set_is_mutable(lambda_expr->isMutable() &&
+                               !clang_call_operator->isStatic());
+  built_lambda->set_has_constexpr_specifier(
+      lambdaHasConstexprSpecifier(lambda_expr));
   const bool has_explicit_result_type = lambda_expr->hasExplicitResultType();
   built_lambda->set_explicit_return_type(has_explicit_result_type);
   if (has_explicit_result_type) {

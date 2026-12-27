@@ -1432,6 +1432,17 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
                   SgFunctionDeclaration::e_constexpr_unspecified &&
               constexprSpecifier <= SgFunctionDeclaration::e_consteval);
 
+  if (auto *callTemplate =
+          isSgTemplateMemberFunctionDeclaration(lambdaFunction)) {
+    const SgTemplateParameterPtrList parameters =
+        writtenTemplateParameters(callTemplate->get_templateParameters());
+    if (!parameters.empty()) {
+      unparseTemplateParameterList(parameters, lambdaInfo, true);
+      unparseRequiresClause(callTemplate->get_requiresClause(), lambdaInfo);
+      curprint(" ");
+    }
+  }
+
   if (lambdaFunction->get_functionModifier().isCudaHost()) {
     curprint("__host__ ");
   }
@@ -1450,12 +1461,24 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
     curprint(")");
   }
 
+  unp->u_sage->printAttributes(lambdaFunction, lambdaInfo);
+  unp->u_sage->printAttributesForType(lambdaFunction, lambdaInfo);
+
   if (lambdaExp->get_is_mutable() == true) {
     curprint(" mutable ");
   }
 
+  if (lambdaFunction->get_declarationModifier()
+          .get_storageModifier()
+          .isStatic())
+    curprint(" static ");
+
   if (constexprSpecifier == SgFunctionDeclaration::e_consteval)
     curprint(" consteval ");
+  else if (lambdaExp->get_has_constexpr_specifier())
+    curprint(" constexpr ");
+
+  unparseExceptionSpecification(lambdaFunction, lambdaInfo);
 
   if (lambdaExp->get_explicit_return_type() == true) {
     curprint(" -> ");
@@ -1479,6 +1502,8 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
     }
     unp->u_type->unparseType(returnType, returnTypeInfo);
   }
+  unparseRequiresClause(lambdaFunction->get_trailingRequiresClause(),
+                        lambdaInfo);
 
   // Use a new SgUnparse_Info object to support supression of the SgThisExp
   // where compiler generated. This is required because the function is

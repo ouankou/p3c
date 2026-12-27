@@ -1924,10 +1924,6 @@ SgTryStmt *getFunctionTryStmt(SgFunctionDefinition *definition) {
   return try_stmt;
 }
 
-void unparseRequiresClauseExpression(Unparse_ExprStmt *expr_unparser,
-                                     SgExpression *requires_clause,
-                                     SgUnparse_Info &info);
-
 std::vector<SgTemplateClassDeclaration *>
 collectTemplateClassChain(SgDeclarationStatement *associated_decl) {
   std::vector<SgTemplateClassDeclaration *> chain;
@@ -1959,35 +1955,6 @@ collectTemplateClassChain(SgDeclarationStatement *associated_decl) {
   }
 
   return chain;
-}
-
-void unparseTrailingRequiresClauseIfPresent(
-    Unparse_ExprStmt *expr_unparser, SgFunctionDeclaration *funcdecl_stmt,
-    SgUnparse_Info &info) {
-  ASSERT_not_null(expr_unparser);
-  ASSERT_not_null(funcdecl_stmt);
-
-  if (SgExpression *requires_clause =
-          funcdecl_stmt->get_trailingRequiresClause()) {
-    SgUnparse_Info rinfo(info);
-    rinfo.set_SkipClassDefinition();
-    rinfo.set_SkipEnumDefinition();
-    expr_unparser->curprint(" requires ");
-    unparseRequiresClauseExpression(expr_unparser, requires_clause, rinfo);
-  }
-}
-
-void unparseRequiresClauseExpression(Unparse_ExprStmt *expr_unparser,
-                                     SgExpression *requires_clause,
-                                     SgUnparse_Info &info) {
-  ASSERT_not_null(expr_unparser);
-  ASSERT_not_null(requires_clause);
-
-  // Parenthesizing an exact typed constraint is always valid and avoids any
-  // need to inspect or repair source text in the backend.
-  expr_unparser->curprint("(");
-  expr_unparser->unparseExpression(requires_clause, info);
-  expr_unparser->curprint(")");
 }
 
 bool functionUsesTrailingReturnTypeSyntax(
@@ -4710,6 +4677,20 @@ void Unparse_ExprStmt::unparseRangeBasedForStmt(SgStatement *stmt,
   }
 }
 
+void Unparse_ExprStmt::unparseRequiresClause(SgExpression *requires_clause,
+                                             const SgUnparse_Info &info) {
+  if (requires_clause == nullptr)
+    return;
+  SgUnparse_Info clause_info(info);
+  clause_info.set_SkipClassDefinition();
+  clause_info.set_SkipEnumDefinition();
+  // Parenthesizing an exact typed constraint is always valid and avoids any
+  // need to inspect or repair source text in the backend.
+  curprint(" requires (");
+  unparseExpression(requires_clause, clause_info);
+  curprint(")");
+}
+
 void Unparse_ExprStmt::unparseExceptionSpecification(SgFunctionType *type,
                                                      SgUnparse_Info &info) {
   ASSERT_not_null(type);
@@ -4978,7 +4959,7 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
       curprint(string("\")"));
     }
 
-    unparseTrailingRequiresClauseIfPresent(this, funcdecl_stmt, info);
+    unparseRequiresClause(funcdecl_stmt->get_trailingRequiresClause(), info);
 
     if (function_modifier.isMarkedDefault()) {
       curprint(" = default");
@@ -5642,14 +5623,7 @@ void Unparse_ExprStmt::unparseMemberFunctionParametersAndQualifiers(
 
 void Unparse_ExprStmt::unparseMemberFunctionPostDeclaratorModifiers(
     SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info) {
-  if (SgExpression *requires_clause =
-          mfuncdecl_stmt->get_trailingRequiresClause()) {
-    SgUnparse_Info rinfo(info);
-    rinfo.set_SkipClassDefinition();
-    rinfo.set_SkipEnumDefinition();
-    curprint(" requires ");
-    unparseRequiresClauseExpression(this, requires_clause, rinfo);
-  }
+  unparseRequiresClause(mfuncdecl_stmt->get_trailingRequiresClause(), info);
 
   if (mfuncdecl_stmt->get_source_pure_specifier_written()) {
     curprint(" = 0");
@@ -8343,14 +8317,19 @@ void Unparse_ExprStmt::unparseSourceSpelledTemplateHeaders(
   }
 }
 
+SgTemplateParameterPtrList Unparse_ExprStmt::writtenTemplateParameters(
+    const SgTemplateParameterPtrList &parameters) {
+  SgTemplateParameterPtrList written;
+  for (SgTemplateParameter *parameter : parameters)
+    if (!SageInterface::isAbbreviatedFunctionTemplateParameter(parameter))
+      written.push_back(parameter);
+  return written;
+}
+
 template <class T>
 void Unparse_ExprStmt::unparseTemplateHeader(T *decl, SgUnparse_Info &info) {
-  SgTemplateParameterPtrList tlist;
-  for (SgTemplateParameter *param : decl->get_templateParameters()) {
-    if (!SageInterface::isAbbreviatedFunctionTemplateParameter(param)) {
-      tlist.push_back(param);
-    }
-  }
+  const SgTemplateParameterPtrList tlist =
+      writtenTemplateParameters(decl->get_templateParameters());
 
   if (!tlist.empty()) {
     curprint("template ");
@@ -8358,14 +8337,7 @@ void Unparse_ExprStmt::unparseTemplateHeader(T *decl, SgUnparse_Info &info) {
     SgUnparse_Info tinfo(info);
     tinfo.set_declstatement_ptr(decl);
     Unparse_ExprStmt::unparseTemplateParameterList(tlist, tinfo, true, decl);
-    if (SgExpression *requires_clause = decl->get_requiresClause()) {
-      curprint("requires ");
-      SgUnparse_Info rinfo(info);
-      rinfo.set_SkipClassDefinition();
-      rinfo.set_SkipEnumDefinition();
-      unparseRequiresClauseExpression(this, requires_clause, rinfo);
-      curprint(" ");
-    }
+    unparseRequiresClause(decl->get_requiresClause(), info);
     const bool wrap_before_declaration =
         unp->cur.current_line() != template_header_start_line;
     if (wrap_before_declaration) {
@@ -8855,8 +8827,8 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
           curprint(functionDeclaration->get_asm_name());
           curprint(string("\")"));
         }
-        unparseTrailingRequiresClauseIfPresent(this, functionDeclaration,
-                                               ninfo);
+        unparseRequiresClause(functionDeclaration->get_trailingRequiresClause(),
+                              ninfo);
       }
 
       SgFunctionDefinition *functionDefn =

@@ -1120,7 +1120,7 @@ int main(int argc, char **argv) {
   };
   if (mode == "lambda-constructor-preflight") {
     for (const char *field :
-         {"is_mutable", "capture_default", "default_is_by_reference",
+         {"is_mutable", "has_constexpr_specifier", "capture_default", "default_is_by_reference",
           "explicit_return_type", "has_parameter_decl", "is_device"}) {
       auto invalid = ast;
       firstRecord(invalid, "SgLambdaExp").properties.object.erase(field);
