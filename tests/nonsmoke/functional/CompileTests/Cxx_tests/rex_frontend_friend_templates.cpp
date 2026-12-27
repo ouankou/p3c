@@ -16,8 +16,7 @@ public:
   buffer(C *d, int s) : data(d), size(s) {}
 };
 
-template <typename C>
-int copy_all(buffer<C> *from, buffer<C> *to, bool &end) {
+template <typename C> int copy_all(buffer<C> *from, buffer<C> *to, bool &end) {
   int n = 0;
   for (; n < from->size && n < to->size; ++n)
     to->data[n] = from->data[n];
@@ -189,6 +188,39 @@ inline bool test() {
 }
 } // namespace views
 
+// Friends that are specializations of a member template
+namespace members {
+struct outer {
+  template <class U> struct inner {
+    template <class W> int read(const W &w) { return w.n; }
+  };
+};
+template <class T> struct holder {
+  template <class U> struct inner {
+    template <class W> int read(const W &w) { return w.n; }
+  };
+};
+template <class T> class user {
+  friend struct outer::inner<int>;
+  friend struct holder<char>::inner<T>;
+  int n = 1;
+};
+class plain {
+  friend struct outer::inner<long>;
+  template <class U> friend struct outer::inner;
+  friend struct holder<int>::inner<int>;
+  int n = 2;
+};
+inline bool test() {
+  user<int> u;
+  plain p;
+  return outer::inner<int>().read(u) == 1 &&
+         outer::inner<long>().read(p) == 2 &&
+         holder<char>::inner<int>().read(u) == 1 &&
+         holder<int>::inner<int>().read(p) == 2;
+}
+} // namespace members
+
 int main() {
   if (!streams::test())
     return 1;
@@ -196,5 +228,7 @@ int main() {
     return 2;
   if (!pointers::test())
     return 3;
+  if (!members::test())
+    return 5;
   return views::test() ? 0 : 4;
 }
