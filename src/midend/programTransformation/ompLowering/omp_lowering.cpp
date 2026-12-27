@@ -10020,10 +10020,30 @@ static const char *unsupportedClause(SgOmpClause *clause) {
   return nullptr;
 }
 
+static bool hasVariableBounds(const SgInitializedName *variable) {
+  for (auto *array =
+           isSgArrayType(stripTypeAliasesAndReferences(variable->get_type()));
+       array != nullptr;
+       array =
+           isSgArrayType(stripTypeAliasesAndReferences(array->get_base_type())))
+    if (array->get_is_variable_length_array())
+      return true;
+  return false;
+}
+
 // The same for a clause of a target region
 static const char *unsupportedKernelClause(SgOmpClause *clause) {
   if (isSgOmpLinearClause(clause) != nullptr)
     return "a linear clause in a target region";
+  if (isSgOmpPrivateClause(clause) != nullptr ||
+      isSgOmpFirstprivateClause(clause) != nullptr ||
+      isSgOmpLastprivateClause(clause) != nullptr)
+    for (SgExpression *item :
+         isSgOmpVariablesClause(clause)->get_variables()->get_expressions())
+      if (auto *reference = isSgVarRefExp(item))
+        if (hasVariableBounds(reference->get_symbol()->get_declaration()))
+          return "a private copy of an array with variable bounds in a target "
+                 "region";
   auto *reduction = isSgOmpReductionClause(clause);
   if (reduction == nullptr)
     return nullptr;
@@ -10134,13 +10154,8 @@ static void requireDeviceCode(SgSourceFile *file) {
       refuse(node, "a use of the object of a member function");
   }
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgInitializedName)) {
-    SgInitializedName *variable = isSgInitializedName(node);
-    for (auto *array =
-             isSgArrayType(stripTypeAliasesAndReferences(variable->get_type()));
-         array != nullptr; array = isSgArrayType(stripTypeAliasesAndReferences(
-                               array->get_base_type())))
-      if (array->get_is_variable_length_array())
-        refuse(node, "an array with variable bounds that is declared");
+    if (hasVariableBounds(isSgInitializedName(node)))
+      refuse(node, "an array with variable bounds that is declared");
   }
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
     SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(node);
@@ -10160,7 +10175,8 @@ static void requireLowerableClauses(SgSourceFile *file) {
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
     SgStatement *directive = getEnclosingStatement(node);
     const char *unsupported = unsupportedClause(isSgOmpClause(node));
-    if (unsupported == nullptr && (leafConstructs(directive) & kTarget) != 0)
+    if (unsupported == nullptr && ((leafConstructs(directive) & kTarget) != 0 ||
+                                   findTargetRegion(directive) != nullptr))
       unsupported = unsupportedKernelClause(isSgOmpClause(node));
     if (unsupported != nullptr && directive->isOutputInCodeGeneration())
       failUnsupportedClause(directive, unsupported);
