@@ -1809,8 +1809,14 @@ void SgFunctionType::post_construction_initialization() {
   ROSE_ASSERT(p_has_prototype ||
               (p_argument_list->get_arguments().empty() &&
                p_exception_specification_kind == e_exception_none));
+  // A written type owns the decltype that it returns; the return type of a
+  // declaration that only repeats its signature belongs to nobody.
+  const bool writes_return_type =
+      p_argument_list->get_source_parameters() != nullptr ||
+      (p_semantic_signature != nullptr &&
+       p_semantic_signature->get_return_type() != p_return_type);
   if (p_return_type->has_source_prototype() ||
-      (p_argument_list->get_source_parameters() != nullptr &&
+      (writes_return_type &&
        (isSgDeclType(p_return_type) || isSgTypeOfType(p_return_type)))) {
     ROSE_ASSERT(p_return_type->get_parent() == nullptr);
     p_return_type->set_parent(this);

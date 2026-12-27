@@ -1780,6 +1780,15 @@ string mangleExpression(const SgExpression *expr) {
       mangled_name << "_eDesignator_";
       break;
     }
+    case V_SgLambdaExp: {
+      // Every lambda expression has a class of its own.
+      const SgClassDeclaration *closure =
+          isSgLambdaExp(expr)->get_lambda_closure_class();
+      ASSERT_not_null(closure);
+      mangled_name << "_bLambdaExp_" << closure->get_mangled_name()
+                   << "_eLambdaExp_";
+      break;
+    }
     case V_SgSourceLocationBuiltinExp:
       mangled_name << "_bSourceLocation_"
                    << isSgSourceLocationBuiltinExp(expr)->get_kind()

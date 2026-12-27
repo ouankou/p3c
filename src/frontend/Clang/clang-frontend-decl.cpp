@@ -63533,6 +63533,18 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                        ? canonical_function_signature->get_return_type()
                        : build_semantic_return_type();
         ret_type_syntax = nullptr;
+        // The call operator of a lambda is semantic, but its return type can
+        // be written.  Clang gives an unwritten one no location.
+        if (is_written_lambda_call_operator(function_decl) &&
+            !written_function_type_loc.isNull() &&
+            written_function_type_loc.getReturnLoc().getBeginLoc().isValid()) {
+          llvm::SaveAndRestore written_arguments(
+              p_force_written_template_specialization_depth,
+              p_force_written_template_specialization_depth + 1);
+          ret_type_syntax =
+              buildTypeFromTypeLoc(written_function_type_loc.getReturnLoc());
+          ASSERT_not_null(ret_type_syntax);
+        }
       } else {
         if (!written_function_type_loc.isNull()) {
           clang::TypeLoc return_loc = written_function_type_loc.getReturnLoc();
@@ -65054,7 +65066,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     owned_arguments.release();
     exception_specification.expression.release();
     std::unique_ptr<SgFunctionType> owned_syntax_type(syntax_type);
-    const bool owns_return_type = syntax_return_type->has_source_prototype();
+    const bool owns_return_type =
+        syntax_return_type->has_source_prototype() ||
+        (syntax_return_type != existing_type->get_return_type() &&
+         (isSgDeclType(syntax_return_type) != nullptr ||
+          isSgTypeOfType(syntax_return_type) != nullptr));
     if (syntax_type->get_return_type() != syntax_return_type ||
         syntax_type->get_argument_list() != arguments ||
         arguments->get_parent() != syntax_type ||
