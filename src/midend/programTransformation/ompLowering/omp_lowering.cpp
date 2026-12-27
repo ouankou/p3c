@@ -3002,7 +3002,7 @@ static void attach_kmpc_source_context(
                                                source.source_line, origin);
 }
 
-static void preserve_kmpc_source_context(SgOmpExecStatement *directive) {
+void OmpSupport::preserveSourceContext(SgOmpExecStatement *directive) {
   if (directive == nullptr) {
     fprintf(stderr,
             "REX_OMP_LOWERING_INVARIANT[kmpc-source-context]: cannot preserve "
@@ -9738,7 +9738,7 @@ void lower_omp(SgSourceFile *file) {
     const std::vector<SgNode *> directives = collectVisibleDirectives(files);
     for (SgNode *node : directives)
       if (SgOmpExecStatement *directive = isSgOmpExecStatement(node))
-        preserve_kmpc_source_context(directive);
+        preserveSourceContext(directive);
     outermost = findOffloadDirectives(directives);
     if (outermost.empty())
       outermost = findOutermostDirectives(directives);

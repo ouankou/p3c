@@ -453,6 +453,12 @@ defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
   return SgOmpClause::e_omp_defaultmap_behavior_default;
 }
 
+// Whether a target region gets a copy of a variable of this type if no clause
+// says something else.  Other variables are copied back, too.
+static bool isCopiedIntoTarget(SgType *type) {
+  return isPointerType(type) || SageInterface::isScalarType(type);
+}
+
 unsigned leafConstructs(const SgNode *directive) {
   switch (directive->variantT()) {
   case V_SgOmpTargetStatement:
@@ -552,8 +558,30 @@ static void moveClauses(SgOmpClauseBodyStatement *source,
   }
 }
 
-// Return whether a map or defaultmap clause of a target directive copies a
-// variable back.
+// Create a directive for the region of another one, at its source position.
+static void initializeDirective(SgOmpClauseBodyStatement *directive,
+                                SgStatement *body,
+                                const SgOmpClauseBodyStatement *source) {
+  directive->set_body(body);
+  body->set_parent(directive);
+  getOmpClauseList(directive)->set_parent(directive);
+  Sg_File_Info *start = new Sg_File_Info(*source->get_startOfConstruct());
+  Sg_File_Info *end = new Sg_File_Info(*source->get_endOfConstruct());
+  directive->set_startOfConstruct(start);
+  directive->set_file_info(start);
+  directive->set_endOfConstruct(end);
+  start->set_parent(directive);
+  end->set_parent(directive);
+}
+
+static SgStatement *takeBody(SgOmpClauseBodyStatement *directive) {
+  SgStatement *body = directive->get_body();
+  directive->set_body(nullptr);
+  body->set_parent(nullptr);
+  return body;
+}
+
+// Return whether a target directive copies a variable back.
 static bool isMappedBack(SgOmpClauseBodyStatement *target,
                          SgInitializedName *variable) {
   auto copies_back = [](SgOmpClause::omp_map_operator_enum map_type) {
@@ -571,12 +599,14 @@ static bool isMappedBack(SgOmpClauseBodyStatement *target,
         return copies_back(map->get_operation());
     }
   }
-  const auto behavior = defaultmapBehavior(
-      target, variable->get_type()->stripType(SgType::STRIP_MODIFIER_TYPE |
-                                              SgType::STRIP_TYPEDEF_TYPE |
-                                              SgType::STRIP_REFERENCE_TYPE));
+  SgType *type = variable->get_type()->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                                 SgType::STRIP_TYPEDEF_TYPE |
+                                                 SgType::STRIP_REFERENCE_TYPE);
+  const auto behavior = defaultmapBehavior(target, type);
   return behavior == SgOmpClause::e_omp_defaultmap_behavior_from ||
-         behavior == SgOmpClause::e_omp_defaultmap_behavior_tofrom;
+         behavior == SgOmpClause::e_omp_defaultmap_behavior_tofrom ||
+         (behavior == SgOmpClause::e_omp_defaultmap_behavior_default &&
+          !isCopiedIntoTarget(type));
 }
 
 // Give the program a copy of a variable for a target directive.
@@ -675,21 +705,9 @@ static void combineTargetDirectives(SgSourceFile *file) {
                               V_SgOmpSharedClause, V_SgOmpReductionClause})
           removeClauseVariable(target, kind, variable);
 
-      getOmpClauseList(combined)->set_parent(combined);
+      initializeDirective(combined, takeBody(nested), target);
       moveClauses(target, combined);
       moveClauses(nested, combined);
-      SgStatement *body = nested->get_body();
-      nested->set_body(nullptr);
-      body->set_parent(nullptr);
-      combined->set_body(body);
-      body->set_parent(combined);
-      Sg_File_Info *start = new Sg_File_Info(*target->get_startOfConstruct());
-      Sg_File_Info *end = new Sg_File_Info(*target->get_endOfConstruct());
-      combined->set_startOfConstruct(start);
-      combined->set_file_info(start);
-      combined->set_endOfConstruct(end);
-      start->set_parent(combined);
-      end->set_parent(combined);
       SageInterface::movePreprocessingInfo(nested, target);
       replaceStatement(target, combined, true);
       retireConsumedOmpDirective(target);
@@ -705,6 +723,139 @@ static void combineTargetDirectives(SgSourceFile *file) {
   }
 }
 
+// Turn a target region into code for the host. It has one team, and one thread
+// since its condition does not hold for a parallel construct either:
+//   #pragma omp parallel for num_threads(1) ...
+// Regions without a parallel construct need this team of one thread, too:
+// otherwise a barrier inside of them would wait for the threads of a parallel
+// region around the target region.
+static void buildHostVersion(SgOmpClauseBodyStatement *target,
+                             const SgOmpClauseBodyStatement *source,
+                             bool is_parallel) {
+  const bool is_loop = (leafConstructs(target) & (kDistribute | kFor)) != 0;
+  if (!is_parallel) {
+    removeClause(target, V_SgOmpNumThreadsClause);
+    SgOmpNumThreadsClause *threads = new SgOmpNumThreadsClause(buildIntVal(1));
+    threads->get_expression()->set_parent(threads);
+    setOneSourcePositionForTransformation(threads);
+    addGeneratedOmpClause(target, threads);
+  }
+  auto *region =
+      new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
+  SgOmpForStatement *loop =
+      is_loop ? new SgOmpForStatement(nullptr, nullptr, new SgOmpClauseList())
+              : nullptr;
+  SgStatement *body = takeBody(target);
+  if (loop != nullptr) {
+    initializeDirective(loop, body, source);
+    body = buildBasicBlock(loop);
+    // The loop reads or updates these variables of the region.
+    for (SgInitializedName *variable : collectClauseVariables(
+             target,
+             toVariantVector({V_SgOmpFirstprivateClause, V_SgOmpReductionClause,
+                              V_SgOmpLastprivateClause, V_SgOmpLinearClause})))
+      addClauseVariable(variable, target, V_SgOmpSharedClause);
+  }
+  initializeDirective(region, body, source);
+  for (SgOmpClause *clause :
+       SgOmpClausePtrList(getOmpClauseList(target)->get_clauses())) {
+    SgOmpClauseBodyStatement *owner = nullptr;
+    switch (clause->variantT()) {
+    case V_SgOmpPrivateClause:
+    case V_SgOmpFirstprivateClause:
+    case V_SgOmpLastprivateClause:
+    case V_SgOmpLinearClause:
+    case V_SgOmpReductionClause:
+    case V_SgOmpCollapseClause:
+    case V_SgOmpScheduleClause:
+    case V_SgOmpOrderClause:
+      owner = region;
+      if (loop != nullptr)
+        owner = loop;
+      break;
+    case V_SgOmpNumThreadsClause:
+    case V_SgOmpIfClause:
+    case V_SgOmpProcBindClause:
+    case V_SgOmpDefaultClause:
+    case V_SgOmpSharedClause:
+      owner = region;
+      break;
+    default:
+      // The others are about devices and teams.
+      continue;
+    }
+    getOmpClauseList(target)->remove_clause(clause);
+    getOmpClauseList(owner)->append_clause(clause);
+  }
+  replaceStatement(target, region);
+  retireConsumedOmpDirective(target);
+}
+
+// Choose between two versions of a target region that has a condition:
+//   if (condition)
+//     #pragma omp target ...
+//   else
+//     <version for the host>
+static void lowerTargetConditions(SgSourceFile *file) {
+  // The directives for the host, the ones for the device, and whether a team of
+  // threads runs the version for the host
+  std::map<SgOmpClauseBodyStatement *,
+           std::pair<SgOmpClauseBodyStatement *, bool>>
+      host_versions;
+  for (SgOmpClauseBodyStatement *target :
+       collectDirectives(file, target_directives)) {
+    SgExpression *condition = nullptr;
+    bool is_parallel = (leafConstructs(target) & kParallel) != 0;
+    for (SgOmpClause *clause : getClause(target, V_SgOmpIfClause)) {
+      SgOmpIfClause *if_clause = isSgOmpIfClause(clause);
+      if (if_clause->get_modifier() == SgOmpClause::e_omp_if_parallel)
+        continue;
+      condition = copyExpression(if_clause->get_expression());
+      is_parallel = is_parallel &&
+                    if_clause->get_modifier() == SgOmpClause::e_omp_if_target;
+      getOmpClauseList(target)->remove_clause(clause);
+      SageInterface::deleteAST(clause);
+    }
+    if (condition == nullptr)
+      continue;
+    waitForDependences(target);
+    removeClause(target, V_SgOmpDependClause);
+    for (SgNode *node :
+         NodeQuery::querySubTree(target->get_body(), V_SgOmpExecStatement))
+      preserveSourceContext(isSgOmpExecStatement(node));
+    SgOmpClauseBodyStatement *host =
+        isSgOmpClauseBodyStatement(copyStatement(target));
+    SgBasicBlock *device_block = buildBasicBlock();
+    SgIfStmt *choice = buildIfStmt(buildExprStatement(condition), device_block,
+                                   buildBasicBlock(host));
+    replaceStatement(target, choice, true);
+    appendStatement(target, device_block);
+    host_versions[host] = {target, is_parallel};
+  }
+
+  // A target region has its own copies of these variables.
+  auto add_copies = [&](SgOmpClauseBodyStatement *target,
+                        SgVariableSymbol *symbol) {
+    SgType *type = symbol->get_type()->stripType(SgType::STRIP_MODIFIER_TYPE |
+                                                 SgType::STRIP_TYPEDEF_TYPE |
+                                                 SgType::STRIP_REFERENCE_TYPE);
+    const auto behavior = defaultmapBehavior(target, type);
+    if (host_versions.count(target) != 0 &&
+        (behavior == SgOmpClause::e_omp_defaultmap_behavior_firstprivate ||
+         (behavior == SgOmpClause::e_omp_defaultmap_behavior_default &&
+          isCopiedIntoTarget(type))))
+      addClauseVariable(symbol->get_declaration(), target,
+                        V_SgOmpFirstprivateClause);
+  };
+  visitImplicitVariables(file, target_directives,
+                         {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
+                          V_SgOmpReductionClause, V_SgOmpLastprivateClause,
+                          V_SgOmpLinearClause, V_SgOmpMapClause},
+                         add_copies);
+  for (const auto &[host, version] : host_versions)
+    buildHostVersion(host, version.first, version.second);
+}
+
 // Map the variables that a target region uses although the directive has no
 // clause for them.
 static void patchUpImplicitMappingVariables(SgFile *file,
@@ -718,7 +869,7 @@ static void patchUpImplicitMappingVariables(SgFile *file,
     SgArrayType *array_type = isSgArrayType(type);
     // Scalars and pointers are copied to the device, aggregates back too.
     SgOmpClause::omp_map_operator_enum map_type =
-        isPointerType(type) || SageInterface::isScalarType(type) ||
+        isCopiedIntoTarget(type) ||
                 isConstType(array_type != nullptr
                                 ? SageInterface::getArrayElementType(array_type)
                                 : symbol->get_type())
@@ -1141,6 +1292,8 @@ void analyze_omp(SgSourceFile *file) {
   }
 
   combineTargetDirectives(file);
+
+  lowerTargetConditions(file);
 
   normalizeAssociatedLoops(file);
 
