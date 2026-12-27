@@ -2144,7 +2144,8 @@ void Grammar::setUpStatements() {
   WhileStmt.setDataPrototype("SgStatement*", "condition", "= NULL",
                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
+                             OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+                             COPY_AFTER_OWNER_CONSTRUCTION);
   WhileStmt.setDataPrototype("SgExpression*", "condition_value", "= NULL",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
@@ -2152,20 +2153,23 @@ void Grammar::setUpStatements() {
   WhileStmt.setDataPrototype("SgStatement*", "body", "= NULL",
                              CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                             OPTIONAL_TRAVERSAL_MEMBER);
+                             OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+                             COPY_AFTER_OWNER_CONSTRUCTION);
 
   DoWhileStmt.setFunctionPrototype("HEADER_DO_WHILE_STATEMENT",
                                    "../Grammar/Statement.code");
   // DQ (11/17/2005): Swapped order to force order of traversal to reflect
   // structure.
-  DoWhileStmt.setDataPrototype("SgStatement*", "body", "= NULL",
-                               CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
-  DoWhileStmt.setDataPrototype("SgStatement*", "condition", "= NULL",
-                               CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                               DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-                               OPTIONAL_TRAVERSAL_MEMBER);
+  DoWhileStmt.setDataPrototype(
+      "SgStatement*", "body", "= NULL", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
+      OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+      COPY_AFTER_OWNER_CONSTRUCTION);
+  DoWhileStmt.setDataPrototype(
+      "SgStatement*", "condition", "= NULL", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
+      OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+      COPY_AFTER_OWNER_CONSTRUCTION);
 
   SwitchStatement.setFunctionPrototype("HEADER_SWITCH_STATEMENT",
                                        "../Grammar/Statement.code");
@@ -2173,7 +2177,8 @@ void Grammar::setUpStatements() {
   SwitchStatement.setDataPrototype(
       "SgStatement*", "item_selector", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
+      OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+      COPY_AFTER_OWNER_CONSTRUCTION);
 
   SwitchStatement.setDataPrototype(
       "SgExpression*", "condition_value", "= NULL", NO_CONSTRUCTOR_PARAMETER,
@@ -2184,7 +2189,8 @@ void Grammar::setUpStatements() {
   SwitchStatement.setDataPrototype(
       "SgStatement*", "body", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
-      OPTIONAL_TRAVERSAL_MEMBER);
+      OPTIONAL_TRAVERSAL_MEMBER, DIRECT_TRAVERSAL_ACCESS,
+      COPY_AFTER_OWNER_CONSTRUCTION);
 
   CaseOptionStmt.setFunctionPrototype("HEADER_CASE_OPTION_STATEMENT",
                                       "../Grammar/Statement.code");
