@@ -12031,6 +12031,53 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
   return new_file;
 }
 
+void OmpSupport::separateDeclarations(SgDeclarationGroupStatement *group) {
+  SgEmptyDeclaration *place = buildEmptyDeclaration(
+      SgEmptyDeclaration::e_empty_declaration_source_semicolon);
+  replaceStatement(group, place, true);
+  bool is_first = true;
+  for (SgDeclarationStatement *member :
+       group->release_declarations_after_surface_removal()) {
+    insertStatementBefore(place, member);
+    // Only the first member can define a type for all of them.
+    if (auto *function = isSgFunctionDeclaration(member); !is_first && function)
+      function->set_needs_definitions_for_return_type(false);
+    is_first = false;
+  }
+  removeStatement(place, true);
+}
+
+SgDeclarationGroupStatement *
+OmpSupport::getVariableGroup(SgVariableDeclaration *declaration) {
+  auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
+  if (group == nullptr)
+    return nullptr;
+  group->validate();
+  const auto &members = group->get_declarations();
+  if (std::none_of(members.begin(), members.end(),
+                   [](SgDeclarationStatement *member) {
+                     return isSgFunctionDeclaration(member) != nullptr;
+                   }))
+    return group;
+  separateDeclarations(group);
+  return nullptr;
+}
+
+void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
+  setExtern(declaration);
+  if (SgDeclarationGroupStatement *group = getVariableGroup(declaration))
+    setExtern(group);
+  for (SgInitializedName *name : declaration->get_variables()) {
+    SgInitializer *initializer = name->get_initializer();
+    if (initializer == nullptr)
+      continue;
+    ROSE_ASSERT(initializer->get_parent() == name);
+    name->set_initializer(nullptr);
+    deleteAST(initializer, DeleteAstMode::kRequireIsolated);
+    ROSE_ASSERT(!SgNode::isLiveNode(initializer));
+  }
+}
+
 static void fix_storage_modifier(SgSourceFile *new_file,
                                  SgGlobal *source_scope) {
   SgGlobal *target_scope =
@@ -12088,26 +12135,8 @@ static void fix_storage_modifier(SgSourceFile *new_file,
           ROSE_ABORT();
         }
       }
-      SgStorageModifier &variable_modifier =
-          global_variable->get_declarationModifier().get_storageModifier();
-      if (!variable_modifier.isStatic()) {
-        variable_modifier.setExtern();
-        if (SgDeclarationGroupStatement *group =
-                isSgDeclarationGroupStatement(global_variable->get_parent())) {
-          group->validate();
-          group->get_declarationModifier().get_storageModifier().setExtern();
-        }
-        for (auto *name : global_variable->get_variables()) {
-          auto *initializer = name->get_initializer();
-          if (initializer == nullptr)
-            continue;
-          ROSE_ASSERT(initializer->get_parent() == name);
-          name->set_initializer(nullptr);
-          SageInterface::deleteAST(
-              initializer, SageInterface::DeleteAstMode::kRequireIsolated);
-          ROSE_ASSERT(!SgNode::isLiveNode(initializer));
-        }
-      }
+      if (!isStatic(global_variable))
+        declareExternally(global_variable);
     }
   }
 }
@@ -12286,6 +12315,9 @@ static void post_processing(SgSourceFile *file) {
       appendStatement(c_linkage_end, new_scope);
     }
   };
+
+  if (cpu_outlined_file != nullptr)
+    OmpSupport::shareStatics(file, cpu_outlined_file);
 
   if (new_file != NULL) {
     removeOpenMPPragmaDeclarations(new_file);

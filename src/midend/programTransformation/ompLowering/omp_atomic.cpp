@@ -17,6 +17,7 @@
 
 using namespace SageInterface;
 using namespace SageBuilder;
+using OmpSupport::withoutConversions;
 
 namespace {
 
@@ -32,15 +33,6 @@ struct AtomicOperation {
   SgExpression *captured_value = nullptr;
   bool captures_old_value = false;
 };
-
-SgExpression *withoutConversions(SgExpression *expression) {
-  while (SgCastExp *cast = isSgCastExp(expression)) {
-    if (cast->get_cast_type() != SgCastExp::e_implicit_cast)
-      break;
-    expression = cast->get_operand();
-  }
-  return expression;
-}
 
 SgExpression *getExpression(SgStatement *statement) {
   SgExprStatement *expression = isSgExprStatement(statement);
@@ -258,6 +250,15 @@ void compareRepresentations(SgStatement *body) {
                                                          copyExpression(right)),
                                         body->get_scope()));
   }
+}
+
+SgExpression *withoutConversions(SgExpression *expression) {
+  while (SgCastExp *cast = isSgCastExp(expression)) {
+    if (cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      break;
+    expression = cast->get_operand();
+  }
+  return expression;
 }
 
 bool isSupportedKernelAtomic(SgOmpAtomicStatement *directive) {
