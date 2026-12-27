@@ -1,7 +1,7 @@
 // Outlining moves a region into a function of its own, which can't see the
-// types that the function around the region declares.  Before anything is
-// outlined, the declarations of such types move to the scope around that
-// function, under names that nothing else uses.
+// types and functions that the function around the region declares.  Before
+// anything is outlined, the declarations of such types move to the scope around
+// that function, under names that nothing else uses, and so do the prototypes.
 #include "sage3basic.h"
 
 #include "ASTtools.hh"
@@ -9,6 +9,7 @@
 #include "RoseAst.h"
 #include "omp_lowering.h"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
@@ -57,103 +58,99 @@ movableDeclaration(SgDeclarationStatement *declaration) {
   return declaration;
 }
 
-// Can the code ahead of a function use a function that the code in it uses?
-// The function itself, and one with a prototype in a block, may be unknown
-// there.
-bool declaredAhead(SgFunctionDeclaration *used, SgFunctionDeclaration *place) {
-  SgDeclarationStatement *first = used->get_firstNondefiningDeclaration();
-  if (first != place->get_firstNondefiningDeclaration() &&
-      SageInterface::getEnclosingFunctionDefinition(first) == nullptr)
-    return true;
-  for (SgNode *node = place; !isSgGlobal(node); node = node->get_parent()) {
+// The statement of a block that declares only functions, one of them this one
+SgDeclarationStatement *prototypeStatement(SgFunctionDeclaration *function) {
+  SgDeclarationStatement *statement = function;
+  if (auto *group = isSgDeclarationGroupStatement(function->get_parent())) {
+    for (SgDeclarationStatement *member : group->get_declarations())
+      if (isSgFunctionDeclaration(member) == nullptr)
+        return nullptr;
+    statement = group;
+  }
+  return isSgBasicBlock(statement->get_parent()) != nullptr ? statement
+                                                            : nullptr;
+}
+
+// The functions that such a statement declares
+std::vector<SgFunctionDeclaration *>
+declaredFunctions(SgDeclarationStatement *statement) {
+  std::vector<SgFunctionDeclaration *> result;
+  if (auto *function = isSgFunctionDeclaration(statement))
+    result.push_back(function);
+  if (auto *group = isSgDeclarationGroupStatement(statement))
+    for (SgDeclarationStatement *member : group->get_declarations())
+      if (auto *function = isSgFunctionDeclaration(member))
+        result.push_back(function);
+  return result;
+}
+
+// Does the source declare a function ahead of its definition?
+bool hasPrototypeAhead(SgFunctionDeclaration *function) {
+  for (SgNode *node = function; !isSgGlobal(node); node = node->get_parent()) {
     auto *scope = isSgScopeStatement(node->get_parent());
     if (scope == nullptr)
       continue;
     for (SgStatement *statement : scope->generateStatementList()) {
       if (statement == node)
         break;
-      auto *function = isSgFunctionDeclaration(statement);
-      if (function != nullptr &&
-          function->get_firstNondefiningDeclaration() == first)
+      auto *prototype = isSgFunctionDeclaration(statement);
+      if (prototype != nullptr &&
+          prototype->get_firstNondefiningDeclaration() ==
+              function->get_firstNondefiningDeclaration())
         return true;
     }
   }
   return false;
 }
 
-// Collects the declarations around a function's region that the region's types
-// come from.
-class LocalTypes {
-public:
-  explicit LocalTypes(SgStatement *region) : region(region) { visit(region); }
-
-  const std::vector<SgDeclarationStatement *> &declarations() const {
-    return found;
-  }
-  bool dependsOnFunction() const { return depends_on_function; }
-
-private:
-  void visit(SgNode *root) {
-    for (SgNode *node : ASTtools::writtenNodes(root)) {
-      if (auto *enumerator = isSgEnumVal(node))
-        visitDeclaration(enumerator->get_declaration());
-      if (auto *reference = isSgVarRefExp(node)) {
-        SgInitializedName *variable =
-            reference->get_symbol()->get_declaration();
-        visitType(variable->get_type());
-        // A moved declaration can't use a variable of the function.
-        if (root != region && !SageInterface::isAncestor(root, variable) &&
-            SageInterface::getEnclosingFunctionDefinition(variable, true))
-          depends_on_function = true;
+// Would other code call another function, or would there be two default
+// arguments, if a prototype moved from its block to the scope of its function?
+// Only C++ has either.
+bool isOnlyForBlock(SgDeclarationStatement *statement) {
+  if (!SageInterface::is_Cxx_language())
+    return false;
+  const auto has_default = [](SgFunctionDeclaration *declaration) {
+    const auto &parameters = declaration->get_parameterList()->get_args();
+    return std::any_of(parameters.begin(), parameters.end(),
+                       [](SgInitializedName *parameter) {
+                         return parameter->get_initializer() != nullptr;
+                       });
+  };
+  std::unordered_set<SgNode *> in_block;
+  for (SgStatement *neighbor :
+       isSgBasicBlock(statement->get_parent())->get_statements())
+    if (auto *declaration = isSgDeclarationStatement(neighbor))
+      for (SgFunctionDeclaration *function : declaredFunctions(declaration))
+        in_block.insert(function->get_firstNondefiningDeclaration());
+  for (SgFunctionDeclaration *prototype : declaredFunctions(statement)) {
+    for (SgScopeStatement *scope = prototype->get_scope();;
+         scope = scope->get_scope()) {
+      for (SgNode *node : scope->get_symbol_table()->get_symbolSet()) {
+        auto *other = isSgFunctionSymbol(node);
+        if (other != nullptr && other->get_name() == prototype->get_name() &&
+            in_block.count(
+                other->get_declaration()->get_firstNondefiningDeclaration()) ==
+                0)
+          return true;
       }
-      if (auto *reference = isSgFunctionRefExp(node))
-        if (root != region &&
-            !declaredAhead(
-                reference->get_symbol()->get_declaration(),
-                SageInterface::getEnclosingFunctionDeclaration(region)))
-          depends_on_function = true;
-      for (const auto &member : node->returnDataMemberPointers())
-        if (auto *type = isSgType(member.first))
-          visitType(type);
+      if (isSgGlobal(scope))
+        break;
+    }
+    if (!has_default(prototype))
+      continue;
+    for (SgNode *node : NodeQuery::querySubTree(
+             SageInterface::getEnclosingSourceFile(prototype),
+             V_SgFunctionDeclaration)) {
+      auto *other = isSgFunctionDeclaration(node);
+      if (other != prototype &&
+          other->get_firstNondefiningDeclaration() ==
+              prototype->get_firstNondefiningDeclaration() &&
+          has_default(other))
+        return true;
     }
   }
-
-  void visitType(SgType *type) {
-    if (type == nullptr || !visited.insert(type).second)
-      return;
-    if (auto *array = isSgArrayType(type))
-      if (array->get_index() != nullptr)
-        visit(array->get_index());
-    if (auto *named = isSgNamedType(type))
-      visitDeclaration(named->get_declaration());
-    for (SgType *inner : type->getInternalTypes())
-      visitType(inner);
-  }
-
-  void visitDeclaration(SgDeclarationStatement *declaration) {
-    // A dependent name declares nothing.
-    if (declaration == nullptr || isSgNonrealDecl(declaration))
-      return;
-    // The class of a lambda stays with it.
-    if (auto *record = isSgClassDeclaration(declaration))
-      if (record->get_class_type() == SgClassDeclaration::e_lambda_closure) {
-        depends_on_function |= !SageInterface::isAncestor(region, declaration);
-        return;
-      }
-    declaration = movableDeclaration(declaration);
-    if (SageInterface::isAncestor(region, declaration) ||
-        SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr ||
-        !visited.insert(declaration).second)
-      return;
-    visit(declaration);
-    found.push_back(declaration);
-  }
-
-  SgStatement *region;
-  std::vector<SgDeclarationStatement *> found;
-  std::unordered_set<SgNode *> visited;
-  bool depends_on_function = false;
-};
+  return false;
+}
 
 bool derivesFrom(SgClassDefinition *derived, SgClassDeclaration *base) {
   for (SgBaseClass *parent : derived->get_inheritances()) {
@@ -278,6 +275,168 @@ private:
   }
 
   SgDeclarationStatement *local;
+};
+
+// Collects the declarations in a function that a region of the function uses,
+// and those that these need.
+class LocalDeclarations {
+public:
+  explicit LocalDeclarations(SgStatement *region) : region(region) {
+    // A lambda can use what the functions around it declare.
+    SgFunctionDeclaration *function = nullptr;
+    for (SgNode *node = region; node != nullptr; node = function)
+      if (auto *outer = SageInterface::getEnclosingFunctionDeclaration(node))
+        function = outer;
+      else
+        break;
+    for (SgNode *node : NodeQuery::querySubTree(function->get_definition(),
+                                                V_SgFunctionDeclaration)) {
+      auto *prototype = isSgFunctionDeclaration(node);
+      if (isSgClassDefinition(prototype->get_scope()) == nullptr)
+        prototypes[prototype->get_firstNondefiningDeclaration()].push_back(
+            prototype);
+    }
+    visit(region);
+    // The outlined function can't declare a function of the source by itself.
+    for (const auto &family : prototypes)
+      for (SgFunctionDeclaration *prototype : family.second)
+        if (SageInterface::isAncestor(region, prototype))
+          visitPrototype(prototype);
+  }
+
+  // The prototypes that stay in their block
+  const std::vector<SgFunctionDeclaration *> &remainingPrototypes() const {
+    return remaining;
+  }
+
+  // The declarations that can move out of the function
+  std::vector<SgDeclarationStatement *> movable() {
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (auto &entry : found) {
+        Needs &needs = entry.second;
+        if (needs.function)
+          continue;
+        for (SgDeclarationStatement *other : needs.declarations)
+          needs.function |= found.at(other).function;
+        changed |= needs.function;
+      }
+    }
+    std::vector<SgDeclarationStatement *> result;
+    for (const auto &entry : found)
+      if (!entry.second.function)
+        result.push_back(entry.first);
+    return result;
+  }
+
+private:
+  struct Needs {
+    std::vector<SgDeclarationStatement *> declarations;
+    // Something that only the function has, such as a variable
+    bool function = false;
+  };
+
+  void visit(SgNode *root) {
+    for (SgNode *node : ASTtools::writtenNodes(root)) {
+      if (auto *enumerator = isSgEnumVal(node))
+        visitType(enumerator->get_declaration());
+      if (auto *reference = isSgVarRefExp(node)) {
+        SgInitializedName *variable =
+            reference->get_symbol()->get_declaration();
+        visitType(variable->get_type());
+        if (current != nullptr &&
+            !SageInterface::isAncestor(current, variable) &&
+            SageInterface::getEnclosingFunctionDefinition(variable, true))
+          found[current].function = true;
+      }
+      if (auto *reference = isSgFunctionRefExp(node))
+        visitFunction(reference->get_symbol()->get_declaration());
+      for (const auto &member : node->returnDataMemberPointers())
+        if (auto *type = isSgType(member.first))
+          visitType(type);
+    }
+  }
+
+  void visitType(SgType *type) {
+    if (type == nullptr || !types.insert(type).second)
+      return;
+    if (auto *array = isSgArrayType(type))
+      if (array->get_index() != nullptr)
+        visit(array->get_index());
+    if (auto *named = isSgNamedType(type))
+      visitType(named->get_declaration());
+    for (SgType *inner : type->getInternalTypes())
+      visitType(inner);
+  }
+
+  void visitType(SgDeclarationStatement *declaration) {
+    // A dependent name declares nothing.
+    if (declaration == nullptr || isSgNonrealDecl(declaration))
+      return;
+    // The class of a lambda stays with it.
+    if (auto *record = isSgClassDeclaration(declaration))
+      if (record->get_class_type() == SgClassDeclaration::e_lambda_closure) {
+        if (current != nullptr &&
+            !SageInterface::isAncestor(current, declaration))
+          found[current].function = true;
+        return;
+      }
+    declaration = movableDeclaration(declaration);
+    // The types of the region move with it.
+    if (SageInterface::getEnclosingFunctionDefinition(declaration) != nullptr &&
+        (current != nullptr || !SageInterface::isAncestor(region, declaration)))
+      visitDeclaration(declaration);
+  }
+
+  void visitFunction(SgFunctionDeclaration *used) {
+    SgDeclarationStatement *first = used->get_firstNondefiningDeclaration();
+    auto family = prototypes.find(first);
+    if (family != prototypes.end()) {
+      for (SgFunctionDeclaration *prototype : family->second)
+        visitPrototype(prototype);
+    } else if (current != nullptr) {
+      auto *around = SageInterface::getEnclosingFunctionDeclaration(current);
+      if (around->get_firstNondefiningDeclaration() == first &&
+          !hasPrototypeAhead(around))
+        found[current].function = true;
+    }
+  }
+
+  void visitPrototype(SgFunctionDeclaration *prototype) {
+    SgDeclarationStatement *statement = prototypeStatement(prototype);
+    if (statement != nullptr && !RestrictedMembers(statement).used() &&
+        !isOnlyForBlock(statement))
+      visitDeclaration(statement);
+    else if (current != nullptr)
+      found[current].function = true;
+    else
+      remaining.push_back(prototype);
+  }
+
+  void visitDeclaration(SgDeclarationStatement *declaration) {
+    if (declaration == current)
+      return;
+    if (current != nullptr)
+      found[current].declarations.push_back(declaration);
+    if (!found.emplace(declaration, Needs()).second)
+      return;
+    std::unordered_set<SgNode *> outer_types;
+    outer_types.swap(types);
+    SgDeclarationStatement *outer = current;
+    current = declaration;
+    visit(declaration);
+    current = outer;
+    outer_types.swap(types);
+  }
+
+  SgStatement *region;
+  std::map<SgDeclarationStatement *, std::vector<SgFunctionDeclaration *>>
+      prototypes;
+  std::vector<SgFunctionDeclaration *> remaining;
+  std::map<SgDeclarationStatement *, Needs> found;
+  // The declaration that is visited, or null for the region, and its types
+  SgDeclarationStatement *current = nullptr;
+  std::unordered_set<SgNode *> types;
 };
 
 // Calls visit(tokens) for each qualifier that the source writes in a node;
@@ -591,9 +750,19 @@ private:
   std::unordered_set<SgNode *> visited;
 };
 
+// Can the declarations of a function's body move ahead of the function?
+bool canMoveAhead(SgFunctionDeclaration *function) {
+  return !isSgTemplateFunctionDeclaration(function) &&
+         !isSgTemplateMemberFunctionDeclaration(function) &&
+         !isSgTemplateInstantiationFunctionDecl(function) &&
+         !isSgTemplateInstantiationMemberFunctionDecl(function) &&
+         (isSgGlobal(function->get_parent()) ||
+          isSgNamespaceDefinitionStatement(function->get_parent()));
+}
+
 } // namespace
 
-void OmpSupport::hoistLocalTypes(SgSourceFile *file) {
+void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
   std::map<SgFunctionDeclaration *, std::unordered_set<SgNode *>> declarations;
   std::vector<SgFunctionDeclaration *> functions;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
@@ -602,22 +771,17 @@ void OmpSupport::hoistLocalTypes(SgSourceFile *file) {
       continue;
     if (const char *unsupported = Outliner::unsupportedCode(directive))
       failUnsupportedClause(directive, unsupported);
-    LocalTypes types(directive);
     // The outliner reports a region that needs a type which can't move.
-    if (types.dependsOnFunction())
-      continue;
-    for (SgDeclarationStatement *declaration : types.declarations()) {
+    LocalDeclarations used(directive);
+    std::vector<SgFunctionDeclaration *> remaining = used.remainingPrototypes();
+    for (SgDeclarationStatement *declaration : used.movable()) {
       auto *function =
           SageInterface::getEnclosingFunctionDeclaration(declaration);
-      const bool from_template =
-          isSgTemplateFunctionDeclaration(function) ||
-          isSgTemplateMemberFunctionDeclaration(function) ||
-          isSgTemplateInstantiationFunctionDecl(function) ||
-          isSgTemplateInstantiationMemberFunctionDecl(function);
-      if (from_template ||
-          (!isSgGlobal(function->get_parent()) &&
-           !isSgNamespaceDefinitionStatement(function->get_parent())))
+      if (!canMoveAhead(function)) {
+        for (SgFunctionDeclaration *prototype : declaredFunctions(declaration))
+          remaining.push_back(prototype);
         continue;
+      }
       if (declarations.count(function) == 0)
         functions.push_back(function);
       if (declarations[function].insert(declaration).second &&
@@ -625,6 +789,12 @@ void OmpSupport::hoistLocalTypes(SgSourceFile *file) {
         failUnsupportedClause(
             directive, "a local type that uses private or protected members");
     }
+    // The outlined function, which is global, declares these functions again.
+    for (SgFunctionDeclaration *prototype : remaining)
+      if (SageInterface::is_Cxx_language() &&
+          !isSgGlobal(prototype->get_scope()))
+        failUnsupportedClause(
+            directive, "a function of a namespace that a block declares");
   }
   for (SgFunctionDeclaration *function : functions)
     Hoist(function, declarations[function]).run();

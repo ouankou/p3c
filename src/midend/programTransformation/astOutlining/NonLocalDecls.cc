@@ -6,36 +6,88 @@
  */
 #include "sage3basic.h"
 
-#include <map>
+#include <algorithm>
+#include <set>
 
 #include "Preprocess.hh"
+#include "sageBuilder.h"
+
+using Ownership = SageBuilder::function_declaration_ownership;
+
+// Declares a function of another block again, with its default arguments. A
+// function whose scope is that block doesn't exist outside of it, so it gets a
+// new declaration here.
+static void redeclare(SgFunctionDeclaration *prototype,
+                      const SgBasicBlock *owner, SgBasicBlock *block) {
+  auto *function =
+      isSgFunctionDeclaration(prototype->get_firstNondefiningDeclaration());
+  SgFunctionDeclaration *declaration = nullptr;
+  if (function->get_scope() != owner) {
+    declaration = SageBuilder::buildNondefiningFunctionDeclaration(
+        Ownership::sourceLexicalRedeclarationIn(block, function), function,
+        function->get_scope());
+    const auto &written = prototype->get_parameterList()->get_args();
+    const auto &parameters = declaration->get_parameterList()->get_args();
+    ROSE_ASSERT(written.size() == parameters.size());
+    for (size_t i = 0; i < written.size(); ++i) {
+      if (written[i]->get_initializer() == nullptr ||
+          parameters[i]->get_initializer() != nullptr)
+        continue;
+      auto *value = isSgInitializer(
+          SageInterface::copyExpression(written[i]->get_initializer()));
+      parameters[i]->set_initializer(value);
+      value->set_parent(parameters[i]);
+    }
+  } else {
+    declaration = SageBuilder::buildNondefiningFunctionDeclaration(
+        Ownership::sourceLexicalIn(block), function->get_name(),
+        function->get_type()->get_return_type(),
+        SageInterface::deepCopy(function->get_parameterList()), block);
+    auto *symbol =
+        isSgFunctionSymbol(declaration->get_symbol_from_symbol_table());
+    ROSE_ASSERT(symbol != nullptr);
+    for (SgNode *node : NodeQuery::querySubTree(block, V_SgFunctionRefExp)) {
+      SgFunctionRefExp *reference = isSgFunctionRefExp(node);
+      if (reference->get_symbol()->get_declaration() == function)
+        reference->set_symbol(symbol);
+    }
+  }
+  declaration->set_asm_name(function->get_asm_name());
+  // A caller has to know attributes that change how the function is called.
+  declaration->get_declarationModifier() = prototype->get_declarationModifier();
+  declaration->get_functionModifier() = prototype->get_functionModifier();
+  declaration->set_gnu_regparm_attribute(
+      prototype->get_gnu_regparm_attribute());
+  SgStatementPtrList &statements = block->get_statements();
+  ROSE_ASSERT(statements.back() == declaration);
+  std::rotate(statements.begin(), statements.end() - 1, statements.end());
+}
 
 void Outliner::Preprocess::gatherNonLocalDecls(SgBasicBlock *b) {
   ROSE_ASSERT(b != nullptr);
-  std::map<SgFunctionSymbol *, SgFunctionSymbol *> bindings;
-  for (SgNode *node : NodeQuery::querySubTree(b, V_SgFunctionRefExp)) {
-    SgFunctionRefExp *ref = isSgFunctionRefExp(node);
-    ROSE_ASSERT(ref);
-    SgFunctionSymbol *sym = ref->get_symbol();
-    ROSE_ASSERT(sym);
-    SgFunctionDeclaration *decl = sym->get_declaration();
-    ROSE_ASSERT(decl);
-
-    SgBasicBlock *owner = isSgBasicBlock(decl->get_parent());
-    if (owner == nullptr || owner == b)
+  std::set<SgDeclarationStatement *> used;
+  for (SgNode *node : NodeQuery::querySubTree(b, V_SgFunctionRefExp))
+    used.insert(isSgFunctionRefExp(node)
+                    ->get_symbol()
+                    ->get_declaration()
+                    ->get_firstNondefiningDeclaration());
+  // An outlined block loses the prototypes in the blocks around it.
+  for (SgNode *node = b->get_parent(); node != nullptr;
+       node = node->get_parent()) {
+    auto *around = isSgBasicBlock(node);
+    if (around == nullptr)
       continue;
-    auto binding = bindings.find(sym);
-    if (binding == bindings.end()) {
-      auto *anchor =
-          b->get_statements().empty() ? nullptr : b->get_statements().front();
-      auto *copy = copyNonLocalFunctionDeclaration(decl, b, anchor);
-      auto *copiedSymbol =
-          isSgFunctionSymbol(copy->get_symbol_from_symbol_table());
-      ROSE_ASSERT(copiedSymbol != nullptr && copiedSymbol != sym &&
-                  copiedSymbol->get_declaration() == copy &&
-                  copiedSymbol->get_parent() == b->get_symbol_table());
-      binding = bindings.emplace(sym, copiedSymbol).first;
+    const auto visit = [&](SgStatement *statement) {
+      auto *function = isSgFunctionDeclaration(statement);
+      if (function != nullptr &&
+          used.erase(function->get_firstNondefiningDeclaration()) != 0)
+        redeclare(function, around, b);
+    };
+    for (SgStatement *statement : around->get_statements()) {
+      visit(statement);
+      if (auto *group = isSgDeclarationGroupStatement(statement))
+        for (SgDeclarationStatement *member : group->get_declarations())
+          visit(member);
     }
-    ref->set_symbol(binding->second);
   }
 }

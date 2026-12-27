@@ -22174,7 +22174,6 @@ unsigned long long SageInterface::getIntegerConstantValue(SgValueExp *expr) {
 class CollectDependentDeclarationsCopyType : public SgTreeCopy {
   const SgDeclarationStatement *plannedRoot_ = NULL;
   SgScopeStatement *plannedScope_ = NULL;
-  SgStatement *plannedAnchor_ = NULL;
   bool plannedAuxiliaryPublication_ = false;
   // SgCopyHelp deliberately retains its copied-node map across the sequence of
   // dependent roots so later declarations reuse already-copied semantic
@@ -24531,25 +24530,17 @@ public:
   }
 
   void planRootPublication(const SgDeclarationStatement *originalRoot,
-                           SgScopeStatement *targetScope,
-                           SgStatement *insertionAnchor) {
+                           SgScopeStatement *targetScope) {
     if (plannedRoot_ != NULL || originalRoot == NULL || targetScope == NULL ||
-        originalRoot->get_scope() == NULL ||
-        (insertionAnchor != NULL &&
-         insertionAnchor->get_parent() != targetScope)) {
+        originalRoot->get_scope() == NULL) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[dependent-copy-publication-plan]: "
-              "active=%p original=%p source-scope=%p target=%p anchor=%p "
-              "anchor-parent=%p\n",
+              "active=%p original=%p source-scope=%p target=%p\n",
               static_cast<const void *>(plannedRoot_),
               static_cast<const void *>(originalRoot),
               static_cast<void *>(
                   originalRoot != NULL ? originalRoot->get_scope() : NULL),
-              static_cast<void *>(targetScope),
-              static_cast<void *>(insertionAnchor),
-              static_cast<void *>(insertionAnchor != NULL
-                                      ? insertionAnchor->get_parent()
-                                      : NULL));
+              static_cast<void *>(targetScope));
       ROSE_ABORT();
     }
 
@@ -24591,7 +24582,6 @@ public:
 
     plannedRoot_ = originalRoot;
     plannedScope_ = targetScope;
-    plannedAnchor_ = insertionAnchor;
     plannedAuxiliaryPublication_ = false;
   }
 
@@ -24636,7 +24626,6 @@ public:
 
     plannedRoot_ = originalRoot;
     plannedScope_ = targetScope;
-    plannedAnchor_ = NULL;
     plannedAuxiliaryPublication_ = true;
   }
 
@@ -24678,9 +24667,6 @@ public:
     }
     if (plannedAuxiliaryPublication_) {
       SageBuilder::attachAuxiliaryDeclaration(plannedScope_, copiedRoot);
-    } else if (plannedAnchor_ != NULL) {
-      plannedScope_->insert_statement(plannedAnchor_, copiedRoot,
-                                      /*inFront=*/true);
     } else {
       plannedScope_->insertStatementInScope(copiedRoot, false);
     }
@@ -24847,13 +24833,11 @@ public:
     validateRootCopyPublication();
     plannedRoot_ = NULL;
     plannedScope_ = NULL;
-    plannedAnchor_ = NULL;
     plannedAuxiliaryPublication_ = false;
   }
 
   SgDeclarationStatement *copyDeclaration(SgDeclarationStatement *source,
-                                          SgScopeStatement *scope,
-                                          SgStatement *anchor) {
+                                          SgScopeStatement *scope) {
     ROSE_ASSERT(source != nullptr && get_depth() == 0 &&
                 plannedRoot_ == nullptr);
     SgCopyHelp::ConstructionScope construction(*this, source);
@@ -24881,7 +24865,7 @@ public:
       if (root.auxiliary)
         planAuxiliaryRootPublication(root.source, scope);
       else
-        planRootPublication(root.source, scope, anchor);
+        planRootPublication(root.source, scope);
       root.source->copy(*this);
       plannedRoot_ = nullptr;
     }
@@ -24890,7 +24874,6 @@ public:
     auto selectRoot = [&](const Publication &root) {
       plannedRoot_ = root.source;
       plannedScope_ = scope;
-      plannedAnchor_ = root.auxiliary ? nullptr : anchor;
       plannedAuxiliaryPublication_ = root.auxiliary;
     };
     for (const auto &root : roots) {
@@ -24913,32 +24896,10 @@ public:
     }
     plannedRoot_ = nullptr;
     plannedScope_ = nullptr;
-    plannedAnchor_ = nullptr;
     plannedAuxiliaryPublication_ = false;
     return isSgDeclarationStatement(get_copiedNodeMap().at(source));
   }
 };
-
-SgFunctionDeclaration *Outliner::Preprocess::copyNonLocalFunctionDeclaration(
-    SgFunctionDeclaration *source, SgScopeStatement *scope,
-    SgStatement *insertionAnchor) {
-  ROSE_ASSERT(source != nullptr && scope != nullptr &&
-              source->get_firstNondefiningDeclaration() == source &&
-              source->get_definition() == nullptr &&
-              source->get_scope() != nullptr);
-  auto *symbol = isSgFunctionSymbol(source->get_symbol_from_symbol_table());
-  ROSE_ASSERT(symbol != nullptr && symbol->get_declaration() == source &&
-              symbol->get_parent() == source->get_scope()->get_symbol_table() &&
-              source->get_scope()->find_symbol_from_declaration(source) ==
-                  symbol);
-  CollectDependentDeclarationsCopyType copyHelp;
-  auto *copy = isSgFunctionDeclaration(
-      copyHelp.copyDeclaration(source, scope, insertionAnchor));
-  ROSE_ASSERT(copy != nullptr && copy != source &&
-              copy->get_firstNondefiningDeclaration() == copy &&
-              copy->get_scope() == scope);
-  return copy;
-}
 
 class OutlinedClassTypeEdgeCollector : public SimpleReferenceToPointerHandler {
 public:
@@ -26912,8 +26873,8 @@ vector<SgDeclarationStatement *> generateCopiesOfDependentDeclarations(
             tdecl->get_base_type() != nullptr &&
             copyScope->get_symbol_table()->find_typedef(tdecl->get_name()) ==
                 nullptr);
-        auto *copy = isSgTypedefDeclaration(
-            copyHelp.copyDeclaration(tdecl, copyScope, nullptr));
+        auto *copy =
+            isSgTypedefDeclaration(copyHelp.copyDeclaration(tdecl, copyScope));
         auto *copiedSymbol =
             copy != nullptr
                 ? isSgTypedefSymbol(copy->get_symbol_from_symbol_table())
@@ -26941,8 +26902,7 @@ vector<SgDeclarationStatement *> generateCopiesOfDependentDeclarations(
                   tdecl->get_baseTypeDefiningDeclaration()) == definition);
         }
       } else {
-        copy_node =
-            copyHelp.copyDeclaration(originalDeclaration, copyScope, nullptr);
+        copy_node = copyHelp.copyDeclaration(originalDeclaration, copyScope);
       }
 
       SgDeclarationStatement *copy_declaration =

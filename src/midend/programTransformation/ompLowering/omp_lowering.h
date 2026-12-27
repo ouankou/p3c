@@ -28,9 +28,9 @@ void transformAssociatedLoops(SgSourceFile *);
 [[noreturn]] void failUnsupportedClause(SgStatement *directive,
                                         const char *unsupported);
 
-//! Moves the types that a function declares, and that a region to be outlined
-//! needs, to the scope around the function.
-void hoistLocalTypes(SgSourceFile *);
+//! Moves the types and prototypes that a function declares, and that a region
+//! to be outlined needs, to the scope around the function.
+void hoistLocalDeclarations(SgSourceFile *);
 
 void analyze_omp(SgSourceFile *);
 

@@ -10418,7 +10418,7 @@ void lower_omp(SgSourceFile *file) {
 
   const bool has_target_offload = hasTargetOffloadConstructs(file);
 
-  hoistLocalTypes(file);
+  hoistLocalDeclarations(file);
   insertRTLHeaders(file);
   if (!enable_accelerator && has_target_offload)
     insertAcceleratorInit(file);

@@ -225,11 +225,6 @@ void preparePrototypeParameterDeclarations(
 void moveLeadingPreprocessorPrefixForPrototype(SgStatement *source,
                                                SgStatement *destination);
 
-SgFunctionDeclaration *
-copyNonLocalFunctionDeclaration(SgFunctionDeclaration *source,
-                                SgScopeStatement *scope,
-                                SgStatement *insertionAnchor);
-
 } /* namespace Preprocess */
 } /* namespace Outliner */
 
