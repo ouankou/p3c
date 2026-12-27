@@ -650,6 +650,9 @@ struct ResolvedOmpArraySectionDimension {
   SgExpression *declared_extent = nullptr;
   bool lower_omitted = false;
   bool length_omitted = false;
+  // The array or pointer that the section belongs to, and the dimension
+  SgExpression *array = nullptr;
+  size_t index = 0;
 };
 
 struct ExpandedMapEntry {
@@ -1104,11 +1107,33 @@ SgType *getOmpArraySectionSourceElementType(SgType *source_type,
   return current;
 }
 
+// The bound of one dimension of an array. The variables of a bound that is not
+// constant can have other values by now, but the array keeps its size:
+//   sizeof(a[0]) / sizeof(a[0][0])
+SgExpression *buildArrayExtent(SgExpression *array, size_t dimension,
+                               SgExpression *bound) {
+  if (SageInterface::isIntegralConstantExpression(bound))
+    return copyExpression(bound);
+  SgType *size_type =
+      SageInterface::requireTargetSizeType(getEnclosingStatement(array));
+  auto build_size = [&](size_t subscripts) {
+    SgExpression *part = copyExpression(array);
+    for (size_t i = 1; i <= subscripts; ++i)
+      part = buildPntrArrRefExp(
+          part, buildIntVal(0),
+          getOmpArraySectionElementType(array->get_type(), i, "array-extent"));
+    return buildSizeOfOp(part, size_type);
+  };
+  return buildDivideOp(build_size(dimension), build_size(dimension + 1),
+                       size_type);
+}
+
 std::vector<ResolvedOmpArraySectionDimension> resolveOmpArraySectionDimensions(
     const std::vector<OmpArraySectionDimension> &syntax_dimensions,
-    SgType *base_type, const char *contract) {
+    SgExpression *array, const char *contract) {
   const std::vector<SgExpression *> declared_extents =
-      getDeclaredArrayDimensionExtents(base_type, syntax_dimensions.size());
+      getDeclaredArrayDimensionExtents(array->get_type(),
+                                       syntax_dimensions.size());
   std::vector<ResolvedOmpArraySectionDimension> result;
   result.reserve(std::max(syntax_dimensions.size(), declared_extents.size()));
 
@@ -1138,6 +1163,8 @@ std::vector<ResolvedOmpArraySectionDimension> resolveOmpArraySectionDimensions(
     resolved.declared_extent = declared_extent;
     resolved.lower_omitted = omitted_lower;
     resolved.length_omitted = omitted_length;
+    resolved.array = array;
+    resolved.index = index;
     if (omitted_length && declared_extent == nullptr) {
       std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
                 << "]: section dimension " << index
@@ -1158,7 +1185,8 @@ std::vector<ResolvedOmpArraySectionDimension> resolveOmpArraySectionDimensions(
                 << " has no declared extent" << std::endl;
       ROSE_ABORT();
     }
-    result.push_back({nullptr, nullptr, declared_extent, true, true});
+    result.push_back(
+        {nullptr, nullptr, declared_extent, true, true, array, index});
   }
   return result;
 }
@@ -1175,6 +1203,12 @@ SgExpression *buildOmpArraySectionLowerExpression(
   return copyExpression(dimension.lower);
 }
 
+SgExpression *
+buildDeclaredExtent(const ResolvedOmpArraySectionDimension &dimension) {
+  return buildArrayExtent(dimension.array, dimension.index,
+                          dimension.declared_extent);
+}
+
 SgExpression *buildOmpArraySectionLengthExpression(
     const ResolvedOmpArraySectionDimension &dimension) {
   if (!dimension.length_omitted) {
@@ -1189,9 +1223,9 @@ SgExpression *buildOmpArraySectionLengthExpression(
         "resolved omitted section length has no declared extent");
   }
   if (dimension.lower_omitted) {
-    return copyExpression(dimension.declared_extent);
+    return buildDeclaredExtent(dimension);
   }
-  SgExpression *extent = copyExpression(dimension.declared_extent);
+  SgExpression *extent = buildDeclaredExtent(dimension);
   return buildSubtractOp(extent, buildOmpArraySectionLowerExpression(dimension),
                          extent->get_type());
 }
@@ -1199,7 +1233,7 @@ SgExpression *buildOmpArraySectionLengthExpression(
 SgExpression *buildOmpArraySectionStorageExtentExpression(
     const ResolvedOmpArraySectionDimension &dimension) {
   return dimension.declared_extent != nullptr
-             ? copyExpression(dimension.declared_extent)
+             ? buildDeclaredExtent(dimension)
              : buildOmpArraySectionLengthExpression(dimension);
 }
 
@@ -1780,8 +1814,7 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
           : getArraySectionBaseExpression(item.expression);
   ROSE_ASSERT(base_expression != nullptr);
   const std::vector<ResolvedOmpArraySectionDimension> dimensions =
-      resolveOmpArraySectionDimensions(syntax_dimensions,
-                                       base_expression->get_type(),
+      resolveOmpArraySectionDimensions(syntax_dimensions, base_expression,
                                        "resolved-map-item-section");
 
   MapArgumentExpressions result;
@@ -4970,6 +5003,11 @@ void failUnsupportedClause(SgStatement *directive, const char *unsupported) {
   ROSE_ABORT();
 }
 
+static bool isPointerOrArray(SgType *type) {
+  type = stripTypeAliasesAndReferences(type);
+  return isSgPointerType(type) != nullptr || isSgArrayType(type) != nullptr;
+}
+
 // The dimensions of a mapped array that a kernel addresses as one. Kernels are
 // C++, where the arrays that a pointer points to have constant bounds.
 static size_t flatDimensions(SgType *type) {
@@ -5029,26 +5067,36 @@ declareDevicePointer(SgVariableSymbol *variable, SgBasicBlock *body,
   return getFirstVarSym(declaration);
 }
 
-// Replace an element of a mapped array whose dimensions are one dimension on
-// the device.
-static void replaceFlatArrayElement(SgVarRefExp *reference,
-                                    SgVariableSymbol *device_pointer) {
-  const std::vector<SgExpression *> extents =
-      getDeclaredArrayDimensionExtents(reference->get_type(), 1);
+// Address an element of an array with variable bounds through one dimension.
+// extents are the sizes of the inner dimensions.
+static void
+flattenArrayElement(SgVarRefExp *reference, SgType *element_type,
+                    const std::vector<SgVariableDeclaration *> &extents) {
   std::vector<SgExpression *> subscripts;
   SgExpression *element = reference;
-  while (subscripts.size() < extents.size()) {
+  SgCastExp *decay = nullptr;
+  while (subscripts.size() <= extents.size()) {
     SgExpression *parent = isSgExpression(element->get_parent());
-    if (auto *subscript = isSgPntrArrRefExp(parent);
-        subscript != nullptr && subscript->get_lhs_operand() == element)
-      subscripts.push_back(subscript->get_rhs_operand());
-    else if (auto *cast = isSgCastExp(parent);
-             cast == nullptr ||
-             cast->get_cast_type() != SgCastExp::e_implicit_cast)
+    // An array is used through its address, a pointer through its value.
+    if (auto *cast = isSgCastExp(parent);
+        cast != nullptr &&
+        cast->get_cast_type() == SgCastExp::e_implicit_cast) {
+      decay = cast;
+      parent = isSgExpression(cast->get_parent());
+      if (isSgPntrArrRefExp(parent) == nullptr)
+        break;
+    }
+    auto *subscript = isSgPntrArrRefExp(parent);
+    if (subscript == nullptr || (subscript->get_lhs_operand() != element &&
+                                 subscript->get_lhs_operand() != decay))
       break;
-    element = parent;
+    subscripts.push_back(subscript->get_rhs_operand());
+    element = subscript;
+    decay = nullptr;
   }
-  if (subscripts.size() != extents.size())
+  // The address of the first element of a row is a pointer to an element, too.
+  const bool is_row = subscripts.size() == extents.size() && decay != nullptr;
+  if (subscripts.size() != extents.size() + 1 && !is_row)
     failUnsupportedClause(
         getEnclosingStatement(reference),
         "a part of an array with variable bounds in a target region");
@@ -5056,12 +5104,72 @@ static void replaceFlatArrayElement(SgVarRefExp *reference,
   SgType *index_type = buildLongLongType();
   SgExpression *index =
       buildCastExp(copyExpression(subscripts.front()), index_type);
-  for (size_t i = 1; i < extents.size(); ++i)
-    index = buildAddOp(
-        buildMultiplyOp(index, copyExpression(extents[i]), index_type),
-        copyExpression(subscripts[i]), index_type);
-  replaceExpression(element, buildPntrArrRefExp(buildVarRefExp(device_pointer),
-                                                index, element->get_type()));
+  for (size_t i = 0; i < extents.size(); ++i) {
+    index = buildMultiplyOp(index, buildVarRefExp(extents[i]), index_type);
+    if (i + 1 < subscripts.size())
+      index = buildAddOp(index, copyExpression(subscripts[i + 1]), index_type);
+  }
+  SgType *pointer_type = buildPointerType(element_type);
+  SgExpression *start =
+      buildCastExp(buildVarRefExp(reference->get_symbol()), pointer_type);
+  if (is_row)
+    replaceExpression(decay, buildAddOp(start, index, pointer_type));
+  else
+    replaceExpression(element, buildPntrArrRefExp(start, index, element_type));
+}
+
+// Kernels are C++, where the arrays that a pointer points to have constant
+// bounds. The bounds of other arrays are computed ahead of the directive:
+//   long long __a_extent_1 = sizeof(a[0]) / sizeof(a[0][0]);
+void flattenVariableArrays(SgOmpClauseBodyStatement *target) {
+  struct FlatArray {
+    SgType *element_type;
+    std::vector<SgVariableDeclaration *> extents;
+  };
+  std::map<SgVariableSymbol *, FlatArray> arrays;
+  std::vector<SgVarRefExp *> references;
+  for (SgVarRefExp *reference : SageInterface::querySubTree<SgVarRefExp>(
+           target->get_body(), V_SgVarRefExp)) {
+    SgVariableSymbol *variable = reference->get_symbol();
+    SgScopeStatement *scope = variable->get_declaration()->get_scope();
+    if (isPointerOrArray(variable->get_type()) &&
+        flatDimensions(variable->get_type()) > 1 &&
+        !isAncestor(target, scope) &&
+        !shouldSkipOpenMPClauseVarRefRewrite(reference))
+      references.push_back(reference);
+  }
+  if (references.empty())
+    return;
+
+  SgBasicBlock *block = replaceByBlock(target);
+  SgType *extent_type = buildLongLongType();
+  for (SgVarRefExp *reference : references) {
+    SgVariableSymbol *variable = reference->get_symbol();
+    const auto known = arrays.emplace(variable, FlatArray());
+    if (!known.second)
+      continue;
+    FlatArray &array = known.first->second;
+    const size_t dimensions = flatDimensions(variable->get_type());
+    const std::vector<SgExpression *> bounds =
+        getDeclaredArrayDimensionExtents(variable->get_type(), 1);
+    for (size_t i = 1; i < dimensions; ++i) {
+      array.extents.push_back(buildVariableDeclaration(
+          "__" + variable->get_name().getString() + "_extent_" +
+              std::to_string(i),
+          extent_type,
+          buildAssignInitializer(buildArrayExtent(reference, i, bounds[i]),
+                                 extent_type),
+          block));
+      insertStatementBefore(target, array.extents.back());
+    }
+    array.element_type = getOmpArraySectionElementType(
+        variable->get_type(), dimensions, "variable-array-element");
+  }
+  // Subscripts can have uses too, which come later in the list.
+  for (auto it = references.rbegin(); it != references.rend(); ++it) {
+    const FlatArray &array = arrays.at((*it)->get_symbol());
+    flattenArrayElement(*it, array.element_type, array.extents);
+  }
 }
 
 // Replace the uses of a mapped array or pointer in a kernel.
@@ -5070,7 +5178,6 @@ static void replaceByDevicePointer(SgVariableSymbol *variable,
                                    SgBasicBlock *body) {
   SgType *array_type =
       isSgArrayType(stripTypeAliasesAndReferences(variable->get_type()));
-  const bool is_flat = flatDimensions(variable->get_type()) > 1;
   const std::vector<SgVarRefExp *> references =
       SageInterface::querySubTree<SgVarRefExp>(body, V_SgVarRefExp);
   // Subscripts can have uses too, which come later in the list.
@@ -5079,10 +5186,6 @@ static void replaceByDevicePointer(SgVariableSymbol *variable,
     if (reference->get_symbol() != variable ||
         shouldSkipOpenMPClauseVarRefRewrite(reference))
       continue;
-    if (is_flat) {
-      replaceFlatArrayElement(reference, device_pointer);
-      continue;
-    }
     rebindTransformedVariableReference(reference, variable, device_pointer,
                                        "accelerator-variable-substitution");
     if (array_type == nullptr)
@@ -5405,9 +5508,9 @@ void appendExpandedMapEntryDynamicPass(const ExpandedMapEntry &entry,
   ROSE_ASSERT(!entry.section_dimensions.empty());
   ROSE_ASSERT(entry.resolved_mapper.declaration != nullptr);
   const std::vector<ResolvedOmpArraySectionDimension> section_dimensions =
-      resolveOmpArraySectionDimensions(
-          entry.section_dimensions, entry.section_base_expression->get_type(),
-          "dynamic-mapper-section");
+      resolveOmpArraySectionDimensions(entry.section_dimensions,
+                                       entry.section_base_expression,
+                                       "dynamic-mapper-section");
   if (section_dimensions.empty()) {
     failMapperLoweringIdentity(
         "dynamic mapper section has no resolved dimensions");

@@ -914,7 +914,12 @@ static void patchUpImplicitMappingVariables(SgFile *file,
       locator = buildPntrArrRefExp(
           locator,
           buildSubscriptExpression_nfi(
-              buildIntVal(0), copyExpression(array_length), buildIntVal(1)),
+              buildIntVal(0),
+              SageInterface::isIntegralConstantExpression(array_length)
+                  ? copyExpression(array_length)
+                  : buildNullExpression(
+                        SgNullExpression::e_null_expression_syntactic_absence),
+              buildIntVal(1)),
           array_type->get_base_type());
     }
     map_clauses.add(target, variable, locator, map_type);
@@ -1294,6 +1299,10 @@ void analyze_omp(SgSourceFile *file) {
   combineTargetDirectives(file);
 
   lowerTargetConditions(file);
+
+  for (SgOmpClauseBodyStatement *target :
+       collectDirectives(file, target_directives))
+    flattenVariableArrays(target);
 
   normalizeAssociatedLoops(file);
 
