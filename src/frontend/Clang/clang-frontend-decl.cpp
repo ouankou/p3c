@@ -33854,11 +33854,12 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
                 normalizeNamespaceScope(friend_template_identity->get_scope());
             if (template_scope == nullptr ||
                 (isSgGlobal(template_scope) == nullptr &&
-                 isSgNamespaceDefinitionStatement(template_scope) == nullptr)) {
+                 isSgNamespaceDefinitionStatement(template_scope) == nullptr &&
+                 !is_class_like_scope(template_scope))) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[friend-template-owner]: "
                       "friend=%p name=%s primary template=%p has no exact "
-                      "namespace or translation-unit semantic scope\n",
+                      "namespace, class or translation-unit semantic scope\n",
                       static_cast<void *>(friend_decl),
                       friend_base_name.getString().c_str(),
                       static_cast<void *>(friend_template_identity));
