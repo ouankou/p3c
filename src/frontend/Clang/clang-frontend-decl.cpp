@@ -5267,7 +5267,7 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
   }
 
   if (const clang::FunctionDecl *function_decl =
-          llvm::dyn_cast_or_null<clang::FunctionDecl>(decl)) {
+          decl != nullptr ? decl->getAsFunction() : nullptr) {
     const bool deleted = function_decl->isDeletedAsWritten();
     const bool defaulted = function_decl->isExplicitlyDefaulted();
     if ((deleted || defaulted) && following.has_value() &&

@@ -4917,8 +4917,13 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
     unparseCudaLaunchBounds(funcdecl_stmt, ninfo);
 
-    if (funcdecl_stmt->isForward() == false) {
+    // Attributes can follow the declarator only if nothing else does.
+    const bool attributes_follow_declarator =
+        funcdecl_stmt->isForward() && !is_defaulted_or_deleted;
+    if (!attributes_follow_declarator) {
       unp->u_sage->printAttributes(funcdecl_stmt, info);
+      if (funcdecl_stmt->isForward())
+        unp->u_sage->printAttributesForType(funcdecl_stmt, info);
     }
     ninfo.set_declstatement_ptr(funcdecl_stmt);
 
@@ -4961,12 +4966,7 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
 
     unparseRequiresClause(funcdecl_stmt->get_trailingRequiresClause(), info);
-
-    if (function_modifier.isMarkedDefault()) {
-      curprint(" = default");
-    } else if (function_modifier.isMarkedDelete()) {
-      curprint(" = delete");
-    }
+    unparseDefaultedOrDeleted(funcdecl_stmt);
 
     const bool is_function_try_block =
         info.SkipFunctionDefinition() && !funcdecl_stmt->isForward() &&
@@ -4977,9 +4977,10 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
 
     if (funcdecl_stmt->isForward()) {
-      unp->u_sage->printAttributes(funcdecl_stmt, info);
-      unp->u_sage->printAttributesForType(funcdecl_stmt, info);
-
+      if (attributes_follow_declarator) {
+        unp->u_sage->printAttributes(funcdecl_stmt, info);
+        unp->u_sage->printAttributesForType(funcdecl_stmt, info);
+      }
       if (!ninfo.SkipSemiColon()) {
         curprint(";");
       }
@@ -5636,13 +5637,16 @@ void Unparse_ExprStmt::unparseMemberFunctionPostDeclaratorModifiers(
     curprint(" override");
   }
 
-  if (mfuncdecl_stmt->get_functionModifier().isMarkedDefault() == true) {
-    curprint(" = default");
-  }
+  unparseDefaultedOrDeleted(mfuncdecl_stmt);
+}
 
-  if (mfuncdecl_stmt->get_functionModifier().isMarkedDelete() == true) {
+void Unparse_ExprStmt::unparseDefaultedOrDeleted(
+    SgFunctionDeclaration *function) {
+  const SgFunctionModifier &modifier = function->get_functionModifier();
+  if (modifier.isMarkedDefault())
+    curprint(" = default");
+  else if (modifier.isMarkedDelete())
     curprint(" = delete");
-  }
 }
 
 void Unparse_ExprStmt::unparseVarDefnStmt(SgStatement *stmt,
@@ -8830,6 +8834,7 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
         }
         unparseRequiresClause(functionDeclaration->get_trailingRequiresClause(),
                               ninfo);
+        unparseDefaultedOrDeleted(functionDeclaration);
       }
 
       SgFunctionDefinition *functionDefn =
