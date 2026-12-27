@@ -12319,6 +12319,11 @@ void NameQualificationTraversal::
                   SageInterface::get_name(linkedTemplate), currentScope,
                   linkedTemplateSymbol->variantT(), visibleAliasCausalNodes))
             : nullptr;
+    // A redeclaration in another part of a namespace has its own symbol.
+    const bool linkedTemplateIsVisible =
+        visibleLinkedTemplate != nullptr &&
+        canonical_type_declaration_identity(isSgDeclarationStatement(
+            visibleLinkedTemplate->get_symbol_basis())) == linkedTemplate;
     const bool exactTemplateLink =
         templateDeclaration == nullptr ||
         canonical_type_declaration_identity(templateDeclaration) != nullptr;
@@ -12350,8 +12355,7 @@ void NameQualificationTraversal::
     // proven by the exact canonical template declaration it denotes.
     const bool exactVisibility =
         qualificationDepth != 0 || visible == symbol ||
-        (linkedTemplate != nullptr && linkedTemplateSymbol != nullptr &&
-         visibleLinkedTemplate == linkedTemplateSymbol) ||
+        linkedTemplateIsVisible ||
         names_parameter_of_enclosing_template(
             nonrealDeclaration, initializedName, currentStatement);
     if (!exactOwner || !exactDeclaration || !exactSymbol || !exactVisibility) {

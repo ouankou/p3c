@@ -39635,6 +39635,12 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
   }
   publishExactEffectiveDeclarationAccess(
       type_alias_template_decl, template_typedef, "VisitTypeAliasTemplateDecl");
+  if (auto *first = type_alias_template_decl->getCanonicalDecl();
+      first != type_alias_template_decl) {
+    auto *translated = isSgTemplateTypedefDeclaration(TraverseOnDemand(first));
+    ROSE_ASSERT(translated != nullptr);
+    template_typedef->set_firstNondefiningDeclaration(translated);
+  }
   // Alias templates do not have a separate token-preserving path like the
   // other template declaration kinds; they must always unparse from the AST.
   template_typedef->set_unparse_template_ast(!semantic_alias_template);
@@ -48264,6 +48270,11 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
     preserveExplicitDeclarationQualifier(
         node_decl, writtenTagQualifierLoc(class_tpl_part_spec_decl),
         p_compiler_instance);
+  // The members of a definition that follows a declaration name its parameters.
+  if (definingDecl != nullptr)
+    publishTemplateParameterList(partial_template_parameters,
+                                 definingDecl->get_templateParameters(),
+                                 definingDecl);
   finalize_attached_template_parameters(node_decl);
   cache_partial_translation(node_decl);
   if (p_defer_on_demand_cxx_record_population_depth == 0)
