@@ -5117,6 +5117,22 @@ flattenArrayElement(SgVarRefExp *reference, SgType *element_type,
     element = subscript;
     decay = nullptr;
   }
+  if (SgSizeOfOp *size = isSgSizeOfOp(element->get_parent());
+      size != nullptr && !subscripts.empty()) {
+    SgExpression *value = buildSizeOfOp(element_type, size->get_type());
+    for (size_t i = subscripts.size() - 1; i < extents.size(); ++i)
+      value =
+          buildMultiplyOp(value, buildVarRefExp(extents[i]), size->get_type());
+    // The operand is evaluated if its size varies: sizeof(a[i++])
+    if (auto *part =
+            isSgArrayType(stripTypeAliasesAndReferences(element->get_type()));
+        part != nullptr && part->get_is_variable_length_array())
+      for (SgExpression *subscript : subscripts)
+        value =
+            buildCommaOpExp(copyExpression(subscript), value, size->get_type());
+    replaceExpression(size, value);
+    return;
+  }
   // The address of the first element of a row is a pointer to an element, too.
   const bool is_row = subscripts.size() == extents.size() && decay != nullptr;
   if (subscripts.size() != extents.size() + 1 && !is_row)
@@ -5686,6 +5702,19 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
   SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
   const std::vector<SgVarRefExp *> uses =
       SageInterface::querySubTree<SgVarRefExp>(body, V_SgVarRefExp);
+  // Collapsed loops use some variables only ahead of the kernel.
+  entries.erase(
+      std::remove_if(entries.begin(), entries.end(),
+                     [&](const ExpandedMapEntry &entry) {
+                       SgVariableSymbol *variable = mappedVariable(entry);
+                       return isImplicitTargetMapVariable(target, variable) &&
+                              std::none_of(uses.begin(), uses.end(),
+                                           [&](SgVarRefExp *use) {
+                                             return use->get_symbol() ==
+                                                    variable;
+                                           });
+                     }),
+      entries.end());
   entries = completeMapEntries(entries, target, uses, mapper_expressions);
 
   // What the kernel gets for a variable
@@ -5716,6 +5745,10 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
   ASTtools::VarSymSet_t symbols;
   for (ExpandedMapEntry &entry : entries) {
     ResolvedMapItem &item = entry.direct_item;
+    // An implicit list item can be larger than what is on the device already.
+    if (item.address == nullptr &&
+        isImplicitTargetMapVariable(target, mappedVariable(entry)))
+      item.runtime_flag_bits |= OMP_TGT_MAPTYPE_IMPLICIT;
     if (item.direct_variable_symbol != nullptr && item.address == nullptr &&
         captures.count(item.direct_variable_symbol) != 0) {
       item.is_implicit_target_variable =
@@ -9954,10 +9987,10 @@ static const char *unsupportedClause(SgOmpClause *clause) {
   return nullptr;
 }
 
-// Checked before anything is lowered, while the directives still have their
-// source positions.
 // The same for a clause of a target region
 static const char *unsupportedKernelClause(SgOmpClause *clause) {
+  if (isSgOmpLinearClause(clause) != nullptr)
+    return "a linear clause in a target region";
   auto *reduction = isSgOmpReductionClause(clause);
   if (reduction == nullptr)
     return nullptr;
@@ -9988,6 +10021,9 @@ static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
                                      (constructs & kFor) == 0;
   switch (directive->variantT()) {
   case V_SgOmpSimdStatement:
+    return hasClause(directive, V_SgOmpLinearClause)
+               ? "a linear clause in a target region"
+               : nullptr;
   case V_SgOmpTileStatement:
   case V_SgOmpUnrollStatement:
     return nullptr;
@@ -10014,46 +10050,80 @@ static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
   return "an OpenMP construct in this place of a target region";
 }
 
-// The device file has the definitions of kernels, but not of other functions.
-// The libraries of the device have the functions of system headers.
-static void requireDeviceFunctions(SgSourceFile *file) {
+// The target region that a node is in
+static SgStatement *findTargetRegion(SgNode *node) {
+  if (getEnclosingNode<SgOmpClause>(node) != nullptr)
+    return nullptr;
+  SgStatement *directive = getEnclosingNode<SgOmpExecStatement>(node);
+  while (directive != nullptr && (leafConstructs(directive) & kTarget) == 0)
+    directive = getEnclosingNode<SgOmpExecStatement>(directive);
+  return directive != nullptr && directive->isOutputInCodeGeneration()
+             ? directive
+             : nullptr;
+}
+
+// The function that an expression calls if the program defines it
+static SgFunctionDeclaration *findProgramFunction(SgNode *expression) {
+  SgFunctionDeclaration *function = nullptr;
+  if (auto *reference = isSgFunctionRefExp(expression))
+    function = reference->get_symbol()->get_declaration();
+  else if (auto *member = isSgMemberFunctionRefExp(expression))
+    function = member->get_symbol()->get_declaration();
+  else if (auto *constructor = isSgConstructorInitializer(expression))
+    function = constructor->get_declaration();
+  if (auto *instantiation = isSgTemplateInstantiationFunctionDecl(function))
+    function = instantiation->get_templateDeclaration();
+  else if (auto *member = isSgTemplateInstantiationMemberFunctionDecl(function))
+    function = member->get_templateDeclaration();
+  auto *definition =
+      function != nullptr
+          ? isSgFunctionDeclaration(function->get_definingDeclaration())
+          : nullptr;
+  return definition != nullptr && !definition->isCompilerGenerated() &&
+                 !insideSystemHeader(definition)
+             ? definition
+             : nullptr;
+}
+
+// Refuse the code in target regions that the device file cannot have. It has
+// the definitions of kernels, but not of other functions. The libraries of the
+// device have the functions of system headers.
+static void requireDeviceCode(SgSourceFile *file) {
+  auto refuse = [](SgNode *node, const std::string &code) {
+    if (SgStatement *directive = findTargetRegion(node))
+      failUnsupportedClause(directive, (code + " in a target region").c_str());
+  };
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgExpression)) {
-    SgFunctionDeclaration *function = nullptr;
-    if (auto *reference = isSgFunctionRefExp(node))
-      function = reference->get_symbol()->get_declaration();
-    else if (auto *member = isSgMemberFunctionRefExp(node))
-      function = member->get_symbol()->get_declaration();
-    else if (auto *constructor = isSgConstructorInitializer(node))
-      function = constructor->get_declaration();
-    if (function == nullptr)
-      continue;
-    if (auto *instantiation = isSgTemplateInstantiationFunctionDecl(function))
-      function = instantiation->get_templateDeclaration();
-    else if (auto *member =
-                 isSgTemplateInstantiationMemberFunctionDecl(function))
-      function = member->get_templateDeclaration();
-    auto *definition =
-        function != nullptr
-            ? isSgFunctionDeclaration(function->get_definingDeclaration())
-            : nullptr;
-    if (definition == nullptr || definition->isCompilerGenerated() ||
-        insideSystemHeader(definition))
-      continue;
-    SgStatement *directive = getEnclosingNode<SgOmpExecStatement>(node);
-    while (directive != nullptr && (leafConstructs(directive) & kTarget) == 0)
-      directive = getEnclosingNode<SgOmpExecStatement>(directive);
-    if (directive == nullptr || !directive->isOutputInCodeGeneration() ||
-        getEnclosingNode<SgOmpClause>(node) != nullptr)
-      continue;
-    const std::string message = "a call of the function " +
-                                function->get_name().getString() +
-                                " in a target region";
-    failUnsupportedClause(directive, message.c_str());
+    if (SgFunctionDeclaration *function = findProgramFunction(node))
+      refuse(node,
+             "a call of the function " + function->get_name().getString());
+    else if (isSgThisExp(node) != nullptr)
+      refuse(node, "a use of the object of a member function");
+  }
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgInitializedName)) {
+    SgInitializedName *variable = isSgInitializedName(node);
+    for (auto *array =
+             isSgArrayType(stripTypeAliasesAndReferences(variable->get_type()));
+         array != nullptr; array = isSgArrayType(stripTypeAliasesAndReferences(
+                               array->get_base_type())))
+      if (array->get_is_variable_length_array())
+        refuse(node, "an array with variable bounds that is declared");
+  }
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
+    SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(node);
+    if ((leafConstructs(node) & kTarget) != 0 &&
+        isSgStatement(node)->isOutputInCodeGeneration() &&
+        (isSgTemplateFunctionDeclaration(function) != nullptr ||
+         isSgTemplateMemberFunctionDeclaration(function) != nullptr))
+      failUnsupportedClause(isSgStatement(node),
+                            "a target region in a template");
   }
 }
 
+// Checked before anything is lowered, while the directives still have their
+// source positions.
 static void requireLowerableClauses(SgSourceFile *file) {
-  requireDeviceFunctions(file);
+  requireDeviceCode(file);
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
     SgStatement *directive = getEnclosingStatement(node);
     const char *unsupported = unsupportedClause(isSgOmpClause(node));
