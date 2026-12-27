@@ -2260,7 +2260,7 @@ void collectWrittenTypedefDependenciesFromTypeLoc(
         &seen_dependencies) {
 
   for (clang::TypeLoc current = type_loc; !current.isNull();
-       current = current.getNextTypeLoc()) {
+       current = nextWrittenTypeLoc(current)) {
 
     if (clang::TypedefTypeLoc typedef_loc =
             current.getAs<clang::TypedefTypeLoc>()) {
@@ -2358,7 +2358,7 @@ clang::SourceLocation typeLocTerminalNameLoc(clang::TypeLoc type_loc) {
     if (auto loc = current.getAs<clang::TemplateTypeParmTypeLoc>()) {
       return loc.getNameLoc();
     }
-    current = current.getNextTypeLoc();
+    current = nextWrittenTypeLoc(current);
   }
   return clang::SourceLocation();
 }

@@ -24,6 +24,7 @@ set(CXX_TESTCODES
   rex_frontend_member_specifier_written.cpp
   rex_frontend_dependent_alias_parameters.cpp
   rex_frontend_dependent_type_spelling.cpp
+  rex_frontend_type_transforms.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_unneeded_exception_specification.cpp
   rex_frontend_renamed_template_parameter_member.cpp
@@ -9487,6 +9488,7 @@ foreach(_source
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
   rex_frontend_template_name_scopes
+  rex_frontend_type_transforms
   rex_frontend_user_defined_literal_classes
   rex_frontend_written_temporaries
   )
