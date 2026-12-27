@@ -362,11 +362,6 @@ void Grammar::setUpSupport() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
 
-  Unparse_Info.setDataPrototype("bool", "context_for_added_parentheses",
-                                "= false", NO_CONSTRUCTOR_PARAMETER,
-                                BUILD_FLAG_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-                                NO_DELETE);
-
   BaseClass.setFunctionPrototype("HEADER_BASECLASS", "../Grammar/Support.code");
   ExpBaseClass.setFunctionPrototype("HEADER_EXP_BASE_CLASS",
                                     "../Grammar/Support.code");

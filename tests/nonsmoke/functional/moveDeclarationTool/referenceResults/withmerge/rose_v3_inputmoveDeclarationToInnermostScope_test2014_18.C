@@ -874,7 +874,7 @@ public:
   typedef typename iterator_traits<_Iterator>::difference_type difference_type;
   typedef typename iterator_traits<_Iterator>::reference reference;
   typedef typename iterator_traits<_Iterator>::pointer pointer;
-  __normal_iterator() : _M_current((_Iterator())) {}
+  __normal_iterator() : _M_current(_Iterator()) {}
   explicit __normal_iterator(const _Iterator &__i) : _M_current(__i) {}
   template <typename _Iter> __normal_iterator(const __normal_iterator<_Iter, typename __enable_if<
               (std::__are_same<_Iter, typename _Container::pointer>::__value),
@@ -3034,7 +3034,7 @@ public:
   int compare(size_type __pos, size_type __n1, const _CharT *__s) const;
   int compare(size_type __pos, size_type __n1, const _CharT *__s, size_type __n2) const;
 };
-template <typename _CharT, typename _Traits, typename _Alloc> inline basic_string<_CharT, _Traits, _Alloc>::basic_string() : _M_dataplus(_S_empty_rep()._M_refdata(), (_Alloc())) {}
+template <typename _CharT, typename _Traits, typename _Alloc> inline basic_string<_CharT, _Traits, _Alloc>::basic_string() : _M_dataplus(_S_empty_rep()._M_refdata(), _Alloc()) {}
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc> operator+(const basic_string<_CharT, _Traits, _Alloc> &__lhs, const basic_string<_CharT, _Traits, _Alloc> &__rhs) {
   basic_string<_CharT, _Traits, _Alloc> __str(__lhs);
   __str.append(__rhs);
@@ -3155,7 +3155,7 @@ template <typename _CharT, typename _Traits, typename _Alloc> _CharT *basic_stri
 }
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const basic_string &__str) : _M_dataplus(__str._M_rep()->_M_grab(_Alloc(__str.get_allocator()), __str.get_allocator()), __str.get_allocator()) {}
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const _Alloc &__a) : _M_dataplus(_S_construct(size_type(), _CharT(), __a), __a) {}
-template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const basic_string &__str, size_type __pos, size_type __n) : _M_dataplus(_S_construct(__str._M_data() + __str._M_check(__pos, "basic_string::basic_string"), __str._M_data() + __str._M_limit(__pos, __n) + __pos, _Alloc()), (_Alloc())) {}
+template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const basic_string &__str, size_type __pos, size_type __n) : _M_dataplus(_S_construct(__str._M_data() + __str._M_check(__pos, "basic_string::basic_string"), __str._M_data() + __str._M_limit(__pos, __n) + __pos, _Alloc()), _Alloc()) {}
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const basic_string &__str, size_type __pos, size_type __n, const _Alloc &__a) : _M_dataplus(_S_construct(__str._M_data() + __str._M_check(__pos, "basic_string::basic_string"), __str._M_data() + __str._M_limit(__pos, __n) + __pos, __a), __a) {}
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const _CharT *__s, size_type __n, const _Alloc &__a) : _M_dataplus(_S_construct(__s, __s + __n, __a), __a) {}
 template <typename _CharT, typename _Traits, typename _Alloc> basic_string<_CharT, _Traits, _Alloc>::basic_string(const _CharT *__s, const _Alloc &__a) : _M_dataplus(_S_construct(__s, __s?__s + traits_type::length(__s) : __s + npos, __a), __a) {}
@@ -5103,7 +5103,7 @@ template <typename _CharT> struct __numpunct_cache : public locale::facet  {
   _CharT _M_atoms_out[__num_base::_S_oend];
   _CharT _M_atoms_in[__num_base::_S_iend];
   bool _M_allocated;
-  __numpunct_cache(size_t __refs = 0) : facet (__refs), _M_grouping(__null), _M_grouping_size(0), _M_use_grouping(false), _M_truename(__null), _M_truename_size(0), _M_falsename(__null), _M_falsename_size(0), _M_decimal_point((_CharT())), _M_thousands_sep((_CharT())), _M_allocated(false) {}
+  __numpunct_cache(size_t __refs = 0) : facet (__refs), _M_grouping(__null), _M_grouping_size(0), _M_use_grouping(false), _M_truename(__null), _M_truename_size(0), _M_falsename(__null), _M_falsename_size(0), _M_decimal_point(_CharT()), _M_thousands_sep(_CharT()), _M_allocated(false) {}
   ~__numpunct_cache();
   void _M_cache(const locale &__loc);
 
@@ -6028,7 +6028,7 @@ public:
   char_type widen(char __c) const { return __check_facet(_M_ctype).widen(__c); }
 
 protected:
-  basic_ios() : ios_base (), _M_tie(0), _M_fill((char_type())), _M_fill_init(false), _M_streambuf(0), _M_ctype(0), _M_num_put(0), _M_num_get(0) {}
+  basic_ios() : ios_base (), _M_tie(0), _M_fill(char_type()), _M_fill_init(false), _M_streambuf(0), _M_ctype(0), _M_num_put(0), _M_num_get(0) {}
   void init(basic_streambuf<_CharT, _Traits> *__sb);
   void _M_cache_locale(const locale &__loc);
 };

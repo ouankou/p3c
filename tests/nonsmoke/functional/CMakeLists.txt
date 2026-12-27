@@ -39,6 +39,7 @@ set(CXX_TESTCODES_GNUXX17
   rex_frontend_deduced_types.cpp
   rex_frontend_dependent_specialization_instances.cpp
   rex_frontend_dependent_type_spelling.cpp
+  rex_frontend_written_temporaries.cpp
   rex_frontend_explicit_member_instantiations.cpp
   rex_frontend_friend_templates.cpp
   rex_frontend_function_specifications.cpp
