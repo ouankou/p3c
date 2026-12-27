@@ -66,6 +66,7 @@ set(C_TESTCODES
   rex_frontend_old_style_promoted_parameters.c
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c
+  rex_frontend_loop_pragmas.c
   rex_frontend_pragma_operator.c
   rex_frontend_promoted_anonymous_member_provenance.c
   rex_frontend_prototype_anonymous_tag.c
@@ -1827,6 +1828,23 @@ foreach(_source rex_frontend_bit_int rex_frontend_gnu_auto_type)
   set_tests_properties(C_tests_${_source}_roundtrip PROPERTIES
     LABELS "rex;CFE;UNPARSER;C_tests")
 endforeach()
+
+add_test(
+  NAME C_tests_rex_frontend_loop_pragmas_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_loop_pragmas.c; \
+     rm -rf rex_frontend_loop_pragmas; mkdir rex_frontend_loop_pragmas; \
+     cd rex_frontend_loop_pragmas; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
+     grep -o '#pragma.*' \$name > expected; \
+     for mode in '' -rose:unparse_tokens; do \
+       $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
+       ./program; rm program; \
+       grep -o '#pragma.*' rose_\$name > actual; diff expected actual; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(C_tests_rex_frontend_loop_pragmas_roundtrip PROPERTIES
+  LABELS "rex;CFE;UNPARSER;C_tests")
 
 # The preprocessed output has the same pragmas in the same order. The ones
 # without a directive have no effect, and the compiler ignores them.

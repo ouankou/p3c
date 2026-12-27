@@ -12753,6 +12753,7 @@ enum statement_attribute_spelling_enum {
   e_statement_attribute_spelling_c23_gnu,
   e_statement_attribute_spelling_pragma_clang_loop,
   e_statement_attribute_spelling_pragma_unroll,
+  e_statement_attribute_spelling_pragma_gcc_unroll,
   e_statement_attribute_spelling_pragma_nounroll,
   e_statement_attribute_spelling_pragma_unroll_and_jam,
   e_statement_attribute_spelling_pragma_nounroll_and_jam,
@@ -12921,7 +12922,12 @@ bool $CLASSNAME::fields_are_valid(statement_attribute_kind_enum kind,
 
   const bool is_assume = kind == e_statement_attribute_assume;
   const bool is_loop_hint = kind == e_statement_attribute_loop_hint;
+  // `#pragma unroll 1` disables the unrolling.
+  const bool is_unroll_pragma =
+      spelling == e_statement_attribute_spelling_pragma_unroll ||
+      spelling == e_statement_attribute_spelling_pragma_gcc_unroll;
   const bool loop_state_can_have_expression =
+      (is_unroll_pragma && loop_hint_state == e_loop_hint_state_disable) ||
       loop_hint_state == e_loop_hint_state_numeric ||
       loop_hint_state == e_loop_hint_state_fixed_width ||
       loop_hint_state == e_loop_hint_state_scalable_width;
@@ -12954,9 +12960,13 @@ bool $CLASSNAME::fields_are_valid(statement_attribute_kind_enum kind,
       spelling_payload_is_valid = true;
       break;
     case e_statement_attribute_spelling_pragma_unroll:
+    case e_statement_attribute_spelling_pragma_gcc_unroll:
       spelling_payload_is_valid =
-          (loop_hint_option == e_loop_hint_option_unroll &&
+          (spelling == e_statement_attribute_spelling_pragma_unroll &&
+           loop_hint_option == e_loop_hint_option_unroll &&
            loop_hint_state == e_loop_hint_state_enable && !has_expression) ||
+          (loop_hint_option == e_loop_hint_option_unroll &&
+           loop_hint_state == e_loop_hint_state_disable && has_expression) ||
           (loop_hint_option == e_loop_hint_option_unroll_count &&
            loop_hint_state == e_loop_hint_state_numeric && has_expression);
       break;

@@ -6610,6 +6610,28 @@ void Unparse_ExprStmt::unparseAttributedStatement(SgStatement *stmt,
     }
   };
 
+  auto loop_pragma_name =
+      [](Attribute::statement_attribute_spelling_enum spelling) {
+        switch (spelling) {
+        case Attribute::e_statement_attribute_spelling_pragma_unroll:
+          return "unroll";
+        case Attribute::e_statement_attribute_spelling_pragma_gcc_unroll:
+          return "GCC unroll";
+        case Attribute::e_statement_attribute_spelling_pragma_nounroll:
+          return "nounroll";
+        case Attribute::e_statement_attribute_spelling_pragma_unroll_and_jam:
+          return "unroll_and_jam";
+        case Attribute::e_statement_attribute_spelling_pragma_nounroll_and_jam:
+          return "nounroll_and_jam";
+        default:
+          fprintf(stderr,
+                  "REX_UNPARSE_INVARIANT[statement-loop-hint]: invalid "
+                  "spelling=%d\n",
+                  static_cast<int>(spelling));
+          ROSE_ABORT();
+        }
+      };
+
   auto unparse_loop_value = [&](const Attribute *attribute) {
     ASSERT_not_null(attribute);
     curprint("(");
@@ -6666,70 +6688,18 @@ void Unparse_ExprStmt::unparseAttributedStatement(SgStatement *stmt,
     if (unp->cur.get_compact_output()) {
       unp->cur.begin_compact_directive();
     }
-    switch (attribute->get_spelling()) {
-    case Attribute::e_statement_attribute_spelling_pragma_clang_loop:
+    if (attribute->get_spelling() ==
+        Attribute::e_statement_attribute_spelling_pragma_clang_loop) {
       curprint("#pragma clang loop ");
       curprint(loop_option_name(attribute->get_loop_hint_option()));
       unparse_loop_value(attribute);
-      break;
-    case Attribute::e_statement_attribute_spelling_pragma_unroll:
-      curprint("#pragma unroll");
-      if (attribute->get_loop_hint_state() ==
-          Attribute::e_loop_hint_state_numeric) {
+    } else {
+      curprint("#pragma ");
+      curprint(loop_pragma_name(attribute->get_spelling()));
+      if (attribute->get_expression_argument() != nullptr) {
         curprint(" ");
         unparse_argument(attribute->get_expression_argument());
-      } else if (attribute->get_loop_hint_state() !=
-                 Attribute::e_loop_hint_state_enable) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[statement-loop-hint]: pragma unroll "
-                "has state=%d\n",
-                static_cast<int>(attribute->get_loop_hint_state()));
-        ROSE_ABORT();
       }
-      break;
-    case Attribute::e_statement_attribute_spelling_pragma_nounroll:
-      if (attribute->get_loop_hint_state() !=
-          Attribute::e_loop_hint_state_disable) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[statement-loop-hint]: pragma nounroll "
-                "has state=%d\n",
-                static_cast<int>(attribute->get_loop_hint_state()));
-        ROSE_ABORT();
-      }
-      curprint("#pragma nounroll");
-      break;
-    case Attribute::e_statement_attribute_spelling_pragma_unroll_and_jam:
-      curprint("#pragma unroll_and_jam");
-      if (attribute->get_loop_hint_state() ==
-          Attribute::e_loop_hint_state_numeric) {
-        curprint(" ");
-        unparse_argument(attribute->get_expression_argument());
-      } else if (attribute->get_loop_hint_state() !=
-                 Attribute::e_loop_hint_state_enable) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[statement-loop-hint]: pragma "
-                "unroll_and_jam has state=%d\n",
-                static_cast<int>(attribute->get_loop_hint_state()));
-        ROSE_ABORT();
-      }
-      break;
-    case Attribute::e_statement_attribute_spelling_pragma_nounroll_and_jam:
-      if (attribute->get_loop_hint_state() !=
-          Attribute::e_loop_hint_state_disable) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[statement-loop-hint]: pragma "
-                "nounroll_and_jam has state=%d\n",
-                static_cast<int>(attribute->get_loop_hint_state()));
-        ROSE_ABORT();
-      }
-      curprint("#pragma nounroll_and_jam");
-      break;
-    default:
-      fprintf(
-          stderr,
-          "REX_UNPARSE_INVARIANT[statement-loop-hint]: invalid spelling=%d\n",
-          static_cast<int>(attribute->get_spelling()));
-      ROSE_ABORT();
     }
     unp->cur.insert_newline(1, unp->cur.statement_indent());
   }
