@@ -7522,9 +7522,9 @@ void transOmpLoopInTargetRegion(SgNode *node) {
     insertStatementAfter(body, buildKernelBarrier(body->get_scope()));
 }
 
-// A kernel has no vectors. Its threads run the iterations in order, so that the
-// copies of the lastprivate variables have the results if there was one.
-static void transOmpSimdInTargetRegion(SgOmpClauseBodyStatement *target) {
+// Run the iterations of a simd construct in order. The copies of the
+// lastprivate variables have the results then if there was an iteration.
+static void transOmpSimdWithoutVectors(SgOmpClauseBodyStatement *target) {
   SgBasicBlock *body =
       isSgBasicBlock(ensureBasicBlockAsBodyOfOmpBodyStmt(target));
   ROSE_ASSERT(body != nullptr);
@@ -7539,7 +7539,56 @@ static void transOmpSimdInTargetRegion(SgOmpClauseBodyStatement *target) {
         ensureBasicBlockAsBodyOfFor(getAffectedForLoops(target).back()));
   }
   transOmpVariables(target, body, has_results);
-  replaceOmpDirectiveWithBody(target, "kernel-simd");
+  replaceOmpDirectiveWithBody(target, "simd-without-vectors");
+}
+
+// Lower the clauses of a simd construct that say when or how well it can use
+// vectors.  Only the condition changes the program:
+//   if (condition)
+//     #pragma omp simd ...
+//   else
+//     the iterations in order
+static void transOmpSimdHints(SgOmpClauseBodyStatement *target) {
+  for (VariantT kind :
+       {V_SgOmpOrderClause, V_SgOmpAlignedClause, V_SgOmpNontemporalClause})
+    removeClause(target, kind);
+  const auto conditions = getClause(target, V_SgOmpIfClause);
+  if (conditions.empty())
+    return;
+  ROSE_ASSERT(conditions.size() == 1);
+  SgExpression *condition =
+      copyExpression(isSgOmpIfClause(conditions.front())->get_expression());
+  removeClause(target, V_SgOmpIfClause);
+  auto *in_order = isSgOmpClauseBodyStatement(copyStatement(target));
+  SgBasicBlock *vector_block = buildBasicBlock();
+  replaceStatement(target,
+                   buildIfStmt(buildExprStatement(condition), vector_block,
+                               buildBasicBlock(in_order)),
+                   true);
+  appendStatement(target, vector_block);
+  transOmpSimdWithoutVectors(in_order);
+}
+
+// The outer loops of a simd construct can run in order.  Only the innermost
+// loop needs vectors, so that no index has to be computed from another one.
+static void moveSimdToInnermostLoop(SgOmpClauseBodyStatement *target) {
+  const std::vector<size_t> tiles(requireExactCollapseFactor(target), 1);
+  const auto plan = SageInterface::requireCheckedLoopTilingPlan(
+      requireExactAssociatedForLoop(target, target->get_body(),
+                                    AssociatedLoopPathContract::Simd,
+                                    "simd-collapse-loop"),
+      tiles, "simd-collapse", SageInterface::LoopInvariance::guaranteed);
+  SgForStatement *loop = &plan.loops().back().loop();
+  removeClause(target, V_SgOmpCollapseClause);
+  if (tiles.size() == 1)
+    return;
+  SgStatement *body = target->get_body();
+  target->set_body(nullptr);
+  body->set_parent(nullptr);
+  replaceStatement(target, body, true);
+  replaceStatement(loop, target);
+  target->set_body(loop);
+  loop->set_parent(target);
 }
 
 /*
@@ -10699,11 +10748,12 @@ static void lowerLoopTransformations(SgStatement *node) {
       continue;
     }
     if (isInOmpTargetOffloadingFunc(*it)) {
-      transOmpSimdInTargetRegion(isSgOmpClauseBodyStatement(*it));
+      transOmpSimdWithoutVectors(isSgOmpClauseBodyStatement(*it));
       continue;
     }
+    transOmpSimdHints(isSgOmpClauseBodyStatement(*it));
     if (hasClause(*it, V_SgOmpCollapseClause))
-      transOmpCollapse(*it);
+      moveSimdToInnermostLoop(isSgOmpClauseBodyStatement(*it));
     if (SageInterface::isBodyStatement(*it))
       SageInterface::makeSingleStatementBodyToBlock(*it);
     transOmpSimd(*it);

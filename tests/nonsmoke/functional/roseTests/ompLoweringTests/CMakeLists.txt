@@ -754,6 +754,14 @@ if(ENABLE-C AND
     c
     simd_addr3/rex_omp_simd_ordered_runtime_c)
   add_omp_semantic_test(
+    omp_lowering_c_semantic_rex_omp_simd_clauses_c
+    $<TARGET_FILE:rex_omp_simd_addr3_translator>
+    ${ROSE_LLVM_CLANG_C_DRIVER}
+    rex_omp_simd_clauses.c
+    exact
+    c
+    simd_addr3/rex_omp_simd_clauses_c)
+  add_omp_semantic_test(
     omp_lowering_c_semantic_rex_omp_simd_nested_blocks_c
     $<TARGET_FILE:rex_omp_simd_addr3_translator>
     ${ROSE_LLVM_CLANG_C_DRIVER}
