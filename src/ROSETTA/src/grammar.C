@@ -2358,7 +2358,10 @@ void prepareConstructorReference(SgNode *reference, SgCopyHelp &help) {
         continue;
       if (auto *using_declaration = isSgUsingDeclarationStatement(declaration))
         prepareConstructorReference(using_declaration->get_declaration(), help);
-      ROSE_ASSERT(!help.isCopyingOriginal(declaration));
+      // The copy of an alias waits for the class that it names, and a member
+      // of that class can use an instance of the alias.  The class itself is
+      // known by then, so this second copy completes and the first one uses it.
+      ROSE_ASSERT(help.numberOfUnfinishedCopies(declaration) < 2);
       auto *copy = isSgDeclarationStatement(
           help.copyOrLookupOwnedAst(declaration));
       ROSE_ASSERT(copy != nullptr && copy != declaration &&
