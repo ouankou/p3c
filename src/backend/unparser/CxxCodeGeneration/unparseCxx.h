@@ -382,6 +382,7 @@ public:
   // they can be used to unparse template membr functions).
   virtual void unparseMemberFunctionParametersAndQualifiers(
       SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info);
+  void unparseDefaultedOrDeleted(SgFunctionDeclaration *function);
   virtual void unparseMemberFunctionPostDeclaratorModifiers(
       SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info);
 

@@ -106,6 +106,7 @@ set(CXX_TESTCODES
   rex_frontend_nested_friend_signature_parameter_identity.cpp
   rex_frontend_dependent_type_qualification.cpp
   rex_frontend_dependent_alias_projection.cpp
+  rex_frontend_deleted_functions.cpp
   rex_frontend_late_specializations.cpp
   rex_frontend_lambda_default_arguments.cpp
   rex_frontend_lambda_namespaces.cpp
@@ -9470,6 +9471,7 @@ foreach(_source
   rex_frontend_generic_lambda_types
   rex_frontend_inline_namespace_members
   rex_frontend_instantiation_attributes
+  rex_frontend_deleted_functions
   rex_frontend_late_member_types
   rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
