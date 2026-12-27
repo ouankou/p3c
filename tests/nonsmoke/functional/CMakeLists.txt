@@ -33,6 +33,7 @@ set(CXX_TESTCODES_GNUXX17
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_access_label_lexical_ownership.cpp
   rex_frontend_structured_binding_template_body.cpp
+  rex_frontend_auto_keywords.cpp
   rex_frontend_declaration_directives.cpp
   rex_frontend_deduced_types.cpp
   rex_frontend_dependent_specialization_instances.cpp

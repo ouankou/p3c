@@ -366,7 +366,8 @@ bool cxxSourceGroupDeclarationSpecifierTypesMatch(SgType *lhs, SgType *rhs) {
   SgAutoType *rhsAuto = isSgAutoType(rhs);
   if (lhsAuto != nullptr || rhsAuto != nullptr) {
     if (lhsAuto == nullptr || rhsAuto == nullptr ||
-        lhsAuto->get_is_constrained() != rhsAuto->get_is_constrained())
+        lhsAuto->get_is_constrained() != rhsAuto->get_is_constrained() ||
+        lhsAuto->get_keyword() != rhsAuto->get_keyword())
       return false;
     SgNonrealRefExp *lhsConstraint = lhsAuto->get_type_constraint();
     SgNonrealRefExp *rhsConstraint = rhsAuto->get_type_constraint();

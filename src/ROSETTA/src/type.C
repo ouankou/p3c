@@ -456,6 +456,9 @@ void Grammar::setUpTypes() {
                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                             DEF_TRAVERSAL, DEF_DELETE, COPY_DATA,
                             OPTIONAL_TRAVERSAL_MEMBER);
+  AutoType.setDataPrototype("SgAutoType::keyword_enum", "keyword", "= e_auto",
+                            NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                            NO_TRAVERSAL, NO_DELETE);
 
   TemplateType.setFunctionPrototype("HEADER_TEMPLATE_TYPE",
                                     "../Grammar/Type.code");

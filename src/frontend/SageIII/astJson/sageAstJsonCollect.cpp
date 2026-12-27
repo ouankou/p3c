@@ -405,6 +405,8 @@ rawTypeJson(SgType *type,
             "AST JSON SgAutoType requires an exact owned concept reference");
       }
       fields.push_back(rawBoolField("is_constrained", is_constrained));
+      fields.push_back(rawIntegerField(
+          "keyword", static_cast<int64_t>(auto_type->get_keyword())));
       fields.push_back(jsonString("type_constraint") + ": " +
                        rawTypeOwnedExpressionRef(constraint, ids));
     } else if (SgPointerMemberType *member_pointer =
