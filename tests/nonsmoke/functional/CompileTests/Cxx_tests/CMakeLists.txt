@@ -85,6 +85,7 @@ set(CXX_TESTCODES
   rex_frontend_function_explicit_instantiation_identity.cpp
   rex_frontend_initializer_destination_type.cpp
   rex_frontend_constructor_target_source_type.cpp
+  rex_frontend_constructor_lambdas.cpp
   rex_frontend_late_member_types.cpp
   rex_frontend_header_member_initializer_ownership.cpp
   rex_frontend_hidden_variable_semantic_scope.cpp
@@ -9436,6 +9437,7 @@ endforeach()
 foreach(_source
   rex_frontend_anonymous_union_members
   rex_frontend_constexpr_variables
+  rex_frontend_constructor_lambdas
   rex_frontend_declaration_directives
   rex_frontend_decltype_bases
   rex_frontend_decltype_specifiers

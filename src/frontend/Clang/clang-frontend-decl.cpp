@@ -76343,6 +76343,27 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
           return nullptr;
         }
 
+        // The initializers are in the scope of the constructor's definition,
+        // which owns the closure types of the lambda expressions in them.
+        SgFunctionDefinition *constructor_definition =
+            cxxCtorInitializerOwner != nullptr
+                ? cxxCtorInitializerOwner->get_definition()
+                : nullptr;
+        struct ConstructorScope {
+          SgFunctionDefinition *definition;
+          explicit ConstructorScope(SgFunctionDefinition *definition)
+              : definition(definition) {
+            if (definition != nullptr)
+              SageBuilder::pushScopeStack(definition);
+          }
+          ~ConstructorScope() {
+            if (definition != nullptr) {
+              ROSE_ASSERT(SageBuilder::topScopeStack() == definition);
+              SageBuilder::popScopeStack();
+            }
+          }
+        } constructor_scope(constructor_definition);
+
         if (auto *inherited =
                 llvm::dyn_cast<clang::CXXInheritedCtorInitExpr>(clang_init)) {
           ROSE_ASSERT(cxx_constructor_decl->getInheritedConstructor());
