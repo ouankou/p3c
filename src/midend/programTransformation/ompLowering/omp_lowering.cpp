@@ -8520,28 +8520,40 @@ bool isInClauseVariableList(SgInitializedName *var,
   return find(var_list.begin(), var_list.end(), var) != var_list.end();
 }
 
-//! Return a reduction variable's reduction operation type
-SgOmpClause::omp_reduction_identifier_enum
-getReductionOperationType(SgInitializedName *init_name,
-                          SgOmpClauseBodyStatement *clause_stmt) {
-  ROSE_ASSERT(init_name != NULL);
-  ROSE_ASSERT(clause_stmt != NULL);
-  const auto p_clause = getClause(clause_stmt, V_SgOmpReductionClause);
-  ROSE_ASSERT(!p_clause.empty());
-
-  for (SgOmpClause *clause : p_clause) {
-    SgOmpReductionClause *r_clause = isSgOmpReductionClause(clause);
-    ROSE_ASSERT(r_clause != NULL);
-    SgExprListExp *variables = r_clause->get_variables();
-    ROSE_ASSERT(variables != NULL);
-    for (SgExpression *reference : variables->get_expressions()) {
-      SgVariableSymbol *symbol = extractClauseVariableSymbol(reference);
-      ROSE_ASSERT(symbol != NULL);
-      if (symbol->get_declaration() == init_name)
-        return r_clause->get_identifier();
+// The item of a reduction clause for a variable, and the operation
+static SgExpression *
+findReductionItem(SgInitializedName *variable,
+                  SgOmpClauseBodyStatement *clause_stmt,
+                  SgOmpClause::omp_reduction_identifier_enum &operation) {
+  for (SgOmpClause *clause : getClause(clause_stmt, V_SgOmpReductionClause)) {
+    auto *reduction = isSgOmpReductionClause(clause);
+    ROSE_ASSERT(reduction != nullptr);
+    for (SgExpression *item : reduction->get_variables()->get_expressions()) {
+      SgVariableSymbol *symbol = extractClauseVariableSymbol(item);
+      ROSE_ASSERT(symbol != nullptr);
+      if (symbol->get_declaration() == variable) {
+        operation = reduction->get_identifier();
+        return item;
+      }
     }
   }
-  ROSE_ABORT();
+  return nullptr;
+}
+
+// The variable of a part of an array, and the subscripts from the first
+// dimension on
+static SgVarRefExp *findArrayPart(SgExpression *part,
+                                  std::vector<SgPntrArrRefExp *> &subscripts) {
+  while (true) {
+    if (auto *cast = isSgCastExp(part)) {
+      part = cast->get_operand();
+    } else if (auto *subscript = isSgPntrArrRefExp(part)) {
+      subscripts.insert(subscripts.begin(), subscript);
+      part = subscript->get_lhs_operand();
+    } else {
+      return isSgVarRefExp(part);
+    }
+  }
 }
 
 // The largest or the lowest value of an arithmetic type
@@ -8608,6 +8620,120 @@ bool isInClauseVariableList(SgInitializedName *var,
 }
 
 // lastprivate can be used with loop constructs or sections.
+using ExpressionBuilder = std::function<SgExpression *()>;
+
+// Run a statement for each element of arrays of the same shape:
+//   {
+//     T *a_ap = (T *)a;
+//     int _p_i;
+//     for (_p_i = 0; _p_i < count; _p_i++)
+//       ... *(a_ap + _p_i) ...;
+//   }
+static SgBasicBlock *buildElementLoop(
+    const std::vector<std::pair<std::string, SgExpression *>> &arrays,
+    SgType *element_type, SgExpression *count, SgType *index_type,
+    const std::function<SgStatement *(const std::vector<ExpressionBuilder> &)>
+        &build_body,
+    SgScopeStatement *scope) {
+  // The variables of the block must not hide those that its expressions name.
+  std::set<std::string> used_names;
+  const auto collect_names = [&](SgExpression *expression) {
+    for (SgNode *node : NodeQuery::querySubTree(expression, V_SgVarRefExp))
+      used_names.insert(isSgVarRefExp(node)->get_symbol()->get_name());
+  };
+  collect_names(count);
+  for (const auto &array : arrays)
+    collect_names(array.second);
+  const auto unused_name = [&](std::string name) {
+    while (!used_names.insert(name).second)
+      name += "_";
+    return name;
+  };
+
+  SgBasicBlock *bb = buildBasicBlock();
+  SgType *pointer_type = buildPointerType(element_type);
+  std::vector<SgVariableDeclaration *> pointers;
+  for (const auto &[name, array] : arrays) {
+    pointers.push_back(buildVariableDeclaration(
+        unused_name(name + "_ap"), pointer_type,
+        buildAssignInitializer(buildCastExp(array, pointer_type), pointer_type),
+        bb));
+    bb->append_statement(pointers.back());
+  }
+  SgVariableDeclaration *index =
+      buildVariableDeclaration(unused_name("_p_i"), index_type, NULL, bb);
+  bb->append_statement(index);
+
+  std::vector<ExpressionBuilder> elements;
+  for (SgVariableDeclaration *pointer : pointers)
+    elements.push_back([=]() -> SgExpression * {
+      return buildPointerDerefExp(buildAddOp(buildVarRefExp(pointer),
+                                             buildVarRefExp(index),
+                                             pointer_type),
+                                  element_type);
+    });
+  bb->append_statement(buildForStatement(
+      buildAssignStatement(buildVarRefExp(index), buildIntVal(0)),
+      buildExprStatement(buildLessThanOp(buildVarRefExp(index), count,
+                                         exactLogicalResultType())),
+      buildPlusPlusOp(buildVarRefExp(index), index_type, SgUnaryOp::postfix),
+      build_body(elements)));
+
+  // The block is intentionally assembled off-tree so private-variable
+  // rewriting cannot visit its generated references.  Publish the completed
+  // transaction against the caller's attached output boundary before placing
+  // it in the deferred insertion list.
+  SageInterface::publishGeneratedSubtreeOutputOwner(bb, scope);
+  return bb;
+}
+
+static SgType *findArrayElementType(SgType *type) {
+  while (auto *array = isSgArrayType(stripTypeAliasesAndReferences(type)))
+    type = array->get_base_type();
+  return type;
+}
+
+// The type of an index for the elements of an array. Their number is not known
+// here if a bound is variable or depends on a template.
+static SgType *findIndexType(SgExpression *array, SgScopeStatement *scope) {
+  unsigned long long count = 1;
+  for (auto *type =
+           isSgArrayType(stripTypeAliasesAndReferences(array->get_type()));
+       type != nullptr; type = isSgArrayType(stripTypeAliasesAndReferences(
+                            type->get_base_type()))) {
+    SgExpression *bound = type->get_index();
+    if (isSgIntVal(bound) == nullptr && isSgUnsignedLongVal(bound) == nullptr &&
+        isSgUnsignedLongLongIntVal(bound) == nullptr)
+      return SageInterface::requireTargetSizeType(scope);
+    count *= SageInterface::positiveIntegralConstant(bound).value_or(0);
+    if (count > static_cast<unsigned int>(std::numeric_limits<int>::max()))
+      return SageInterface::requireTargetSizeType(scope);
+  }
+  return buildIntType();
+}
+
+static SgExpression *buildElementCount(SgExpression *array,
+                                       SgType *index_type) {
+  auto *type = isSgArrayType(stripTypeAliasesAndReferences(array->get_type()));
+  ROSE_ASSERT(type != nullptr);
+  if (isSgTypeInt(index_type) == nullptr)
+    return buildDivideOp(buildSizeOfOp(copyExpression(array), index_type),
+                         buildSizeOfOp(findArrayElementType(type), index_type),
+                         index_type);
+  const size_t count = getArrayElementCount(type);
+  ROSE_ASSERT(count <= static_cast<size_t>(std::numeric_limits<int>::max()));
+  return buildIntVal(static_cast<int>(count));
+}
+
+// The elements of an array that a reduction combines
+struct ReducedElements {
+  SgType *type = nullptr;
+  SgType *index_type = nullptr;
+  ExpressionBuilder original;
+  ExpressionBuilder copy;
+  ExpressionBuilder count;
+};
+
 //! Generate copy-back statements for reduction variables
 // end_stmt_list: the statement lists to be appended
 // bb1: the affected code block by the reduction clause
@@ -8617,18 +8743,132 @@ static void insertOmpReductionCopyBackStmts(
     SgOmpClause::omp_reduction_identifier_enum r_operator,
     vector<SgStatement *> &end_stmt_list, SgBasicBlock *bb1,
     SgInitializedName *orig_var, SgVariableDeclaration *local_decl,
-    SgStatement *node) {
+    const ReducedElements &elements, SgStatement *directive) {
   // One thread executes a simd construct.
-  const bool needs_lock = isSgOmpSimdStatement(node) == nullptr;
+  const bool needs_lock = isSgOmpSimdStatement(directive) == nullptr;
   if (needs_lock)
     end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_start", bb1));
-  auto *orig_var_symbol =
-      isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
-  end_stmt_list.push_back(buildReductionStatement(
-      r_operator, [&] { return buildClauseVariableValue(orig_var_symbol); },
-      buildVarRefExp(local_decl)));
+  if (elements.type != nullptr) {
+    const std::string name = orig_var->get_name().getString();
+    end_stmt_list.push_back(buildElementLoop(
+        {{name, elements.original()}, {name + "_copy", elements.copy()}},
+        elements.type, elements.count(), elements.index_type,
+        [&](const std::vector<ExpressionBuilder> &element) {
+          return buildReductionStatement(r_operator, element[0], element[1]());
+        },
+        bb1));
+  } else {
+    auto *orig_var_symbol =
+        isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
+    end_stmt_list.push_back(buildReductionStatement(
+        r_operator, [&] { return buildClauseVariableValue(orig_var_symbol); },
+        buildVarRefExp(local_decl)));
+  }
   if (needs_lock)
     end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_end", bb1));
+}
+
+// Declare the copy of a variable for a reduction of a part of an array, and the
+// elements. The bounds of the part are evaluated once. The names below are
+// simplified.
+//   T *_p_a__first = &a[lower];
+//   size_t _p_a__count = length;
+// The thread's copy of an array has all of its elements:
+//   T _p_a[N];
+//   T *_p_a__copy = (T *)((char *)_p_a + ((char *)_p_a__first - (char *)a));
+// If the variable is a pointer, the thread has the elements of the part only:
+//   T _p_a__copy[_p_a__count];
+//   T *_p_a = (T *)((char *)_p_a__copy - ((char *)_p_a__first - (char *)a));
+static SgVariableDeclaration *declareReducedPart(
+    const std::vector<SgPntrArrRefExp *> &subscripts, SgExpression *variable,
+    const std::string &name, SgType *type, SgBasicBlock *block,
+    vector<SgStatement *> &declarations, ReducedElements &elements) {
+  auto declare = [&](const std::string &suffix, SgType *type,
+                     SgExpression *value) {
+    SgVariableDeclaration *declaration = buildVariableDeclaration(
+        suffix.empty() ? name
+                       : generateUniqueVariableName(block, name + suffix),
+        type, value != nullptr ? buildAssignInitializer(value, type) : nullptr,
+        block);
+    declarations.push_back(declaration);
+    return declaration;
+  };
+
+  elements.index_type = SageInterface::requireTargetSizeType(block);
+  SgExpression *first = copyExpression(variable);
+  SgExpression *count = nullptr;
+  auto multiply = [&](SgExpression *length) {
+    count = count == nullptr
+                ? length
+                : buildMultiplyOp(buildCastExp(count, elements.index_type),
+                                  length, elements.index_type);
+  };
+  for (SgPntrArrRefExp *subscript : subscripts) {
+    SgType *part_type = stripTypeAliasesAndReferences(first->get_type());
+    SgExpression *lower = subscript->get_rhs_operand();
+    if (auto *section = isSgSubscriptExpression(lower)) {
+      lower = section->get_lowerBound();
+      SgExpression *length = section->get_upperBound();
+      if (isSgNullExpression(length) == nullptr) {
+        length = copyExpression(length);
+      } else {
+        auto *array = isSgArrayType(part_type);
+        ROSE_ASSERT(array != nullptr);
+        length = copyExpression(array->get_index());
+        if (isSgNullExpression(lower) == nullptr)
+          length = buildSubtractOp(length, copyExpression(lower),
+                                   elements.index_type);
+      }
+      multiply(length);
+    }
+    first = buildPntrArrRefExp(first,
+                               isSgNullExpression(lower) != nullptr
+                                   ? buildIntVal(0)
+                                   : copyExpression(lower),
+                               SageInterface::getElementType(part_type));
+  }
+  elements.type = findArrayElementType(first->get_type());
+  if (isSgArrayType(stripTypeAliasesAndReferences(first->get_type())))
+    multiply(buildElementCount(first, findIndexType(first, block)));
+  if (count == nullptr)
+    count = buildIntVal(1);
+
+  SgType *element_pointer = buildPointerType(elements.type);
+  SgType *byte_pointer = buildPointerType(buildCharType());
+  SgVariableDeclaration *first_element =
+      declare("__first", element_pointer,
+              buildCastExp(buildExactAddressOfOp(first), element_pointer));
+  SgVariableDeclaration *length =
+      declare("__count", elements.index_type, count);
+  auto build_bytes = [&](SgExpression *address) {
+    return buildCastExp(address, byte_pointer);
+  };
+  SgExpression *distance =
+      buildSubtractOp(build_bytes(buildVarRefExp(first_element)),
+                      build_bytes(copyExpression(variable)), buildLongType());
+  SgVariableDeclaration *result = nullptr;
+  SgVariableDeclaration *copy = nullptr;
+  if (isSgArrayType(stripTypeAliases(type))) {
+    result = declare("", type, nullptr);
+    copy = declare("__copy", element_pointer,
+                   buildCastExp(buildAddOp(build_bytes(buildVarRefExp(result)),
+                                           distance, byte_pointer),
+                                element_pointer));
+  } else {
+    SgArrayType *storage =
+        buildArrayType(elements.type, buildVarRefExp(length));
+    storage->set_is_variable_length_array(true);
+    copy = declare("__copy", storage, nullptr);
+    result =
+        declare("", type,
+                buildCastExp(buildSubtractOp(build_bytes(buildVarRefExp(copy)),
+                                             distance, byte_pointer),
+                             type));
+  }
+  elements.original = [=] { return buildVarRefExp(first_element); };
+  elements.copy = [=] { return buildVarRefExp(copy); };
+  elements.count = [=] { return buildVarRefExp(length); };
+  return result;
 }
 
 // The name of a type in the functions that reduce the values of a block of
@@ -8743,85 +8983,28 @@ static SgBasicBlock *generateArrayAssignmentStatements(
   ROSE_ASSERT(left_operand != NULL);
   ROSE_ASSERT(right_operand != NULL);
 
-  SgType *left_type = stripTypeAliasesAndReferences(left_operand->get_type());
-  SgType *right_type = stripTypeAliasesAndReferences(right_operand->get_type());
-  SgArrayType *left_array_type = isSgArrayType(left_type);
-  SgArrayType *right_array_type = isSgArrayType(right_type);
+  SgArrayType *left_type =
+      isSgArrayType(stripTypeAliasesAndReferences(left_operand->get_type()));
+  SgArrayType *right_type =
+      isSgArrayType(stripTypeAliasesAndReferences(right_operand->get_type()));
+  ROSE_ASSERT(left_type != NULL);
+  ROSE_ASSERT(right_type != NULL);
+  ROSE_ASSERT(
+      isTypeOrCopy(getElementType(left_type), getElementType(right_type)));
+  ROSE_ASSERT(getDimensionCount(left_type) == getDimensionCount(right_type));
 
-  ROSE_ASSERT(left_array_type != NULL);
-  ROSE_ASSERT(right_array_type != NULL);
-  ROSE_ASSERT(isTypeOrCopy(getElementType(left_array_type),
-                           getElementType(right_array_type)));
-  int dim_count = getDimensionCount(left_array_type);
-  ROSE_ASSERT(dim_count == getDimensionCount(right_array_type));
-  SgType *storage_element_type = left_array_type;
-  bool has_variable_bounds = false;
-  while (auto *array_type = isSgArrayType(storage_element_type)) {
-    has_variable_bounds |= array_type->get_is_variable_length_array();
-    storage_element_type = array_type->get_base_type();
-  }
-  ROSE_ASSERT(storage_element_type != nullptr);
-  SgType *index_type = buildIntType();
-  SgExpression *element_count = nullptr;
-  if (has_variable_bounds) {
-    index_type = SageInterface::requireTargetSizeType(scope);
-    element_count = buildDivideOp(
-        buildSizeOfOp(copyExpression(left_operand), index_type),
-        buildSizeOfOp(storage_element_type, index_type), index_type);
-  } else {
-    const size_t count = getArrayElementCount(left_array_type);
-    ROSE_ASSERT(count == getArrayElementCount(right_array_type));
-    ROSE_ASSERT(count <= static_cast<size_t>(std::numeric_limits<int>::max()));
-    element_count = buildIntVal(static_cast<int>(count));
-  }
-
-  SgBasicBlock *bb = buildBasicBlock();
-
-  string right_name_p = right_name + "_ap"; // array pointer (ap)
-  SgType *elementPointerType = buildPointerType(storage_element_type);
-  SgAssignInitializer *initor = buildAssignInitializer(
-      buildCastExp(right_operand, elementPointerType), elementPointerType);
-  SgVariableDeclaration *decl_right =
-      buildVariableDeclaration(right_name_p, elementPointerType, initor, bb);
-  bb->append_statement(decl_right);
-
-  string left_name_p = left_name + "_ap";
-  SgAssignInitializer *initor2 = buildAssignInitializer(
-      buildCastExp(left_operand, elementPointerType), elementPointerType);
-  SgVariableDeclaration *decl_left =
-      buildVariableDeclaration(left_name_p, elementPointerType, initor2, bb);
-  bb->append_statement(decl_left);
-
-  SgVariableDeclaration *decl_i =
-      buildVariableDeclaration("_p_i", index_type, NULL, bb);
-  bb->append_statement(decl_i);
-
-  SgStatement *init_stmt =
-      buildAssignStatement(buildVarRefExp(decl_i), buildIntVal(0));
-  SgStatement *test_stmt = buildExprStatement(buildLessThanOp(
-      buildVarRefExp(decl_i), element_count, exactLogicalResultType()));
-  SgExpression *incr_exp =
-      buildPlusPlusOp(buildVarRefExp(decl_i), index_type, SgUnaryOp::postfix);
-  SgStatement *loop_body = buildAssignStatement(
-      buildPointerDerefExp(buildAddOp(buildVarRefExp(decl_left),
-                                      buildVarRefExp(decl_i),
-                                      elementPointerType),
-                           storage_element_type),
-      buildPointerDerefExp(buildAddOp(buildVarRefExp(decl_right),
-                                      buildVarRefExp(decl_i),
-                                      elementPointerType),
-                           storage_element_type));
-  SgForStatement *for_stmt =
-      buildForStatement(init_stmt, test_stmt, incr_exp, loop_body);
-  bb->append_statement(for_stmt);
-
-  // The block is intentionally assembled off-tree so private-variable
-  // rewriting cannot visit its generated references.  Publish the completed
-  // transaction against the caller's attached output boundary before placing
-  // it in the deferred insertion list.
-  SageInterface::publishGeneratedSubtreeOutputOwner(bb, scope);
-
-  return bb;
+  SgType *index_type = findIndexType(left_operand, scope);
+  SgExpression *count = buildElementCount(left_operand, index_type);
+  ROSE_ASSERT(isSgIntVal(count) == nullptr ||
+              getArrayElementCount(left_type) ==
+                  getArrayElementCount(right_type));
+  return buildElementLoop(
+      {{right_name, right_operand}, {left_name, left_operand}},
+      findArrayElementType(left_type), count, index_type,
+      [](const std::vector<ExpressionBuilder> &elements) {
+        return buildAssignStatement(elements[1](), elements[0]());
+      },
+      scope);
 }
 
 // The thread that ran the last iteration or section assigns its copy of a
@@ -9103,8 +9286,13 @@ static void transOmpVariablesWithContext(
     SgVariableDeclaration *local_decl = NULL;
     SgOmpClause::omp_reduction_identifier_enum r_operator =
         SgOmpClause::e_omp_reduction_unknown;
-    bool isReductionVar =
-        isInClauseVariableList(orig_var, clause_stmt, V_SgOmpReductionClause);
+    SgExpression *reduction_item =
+        findReductionItem(orig_var, clause_stmt, r_operator);
+    const bool isReductionVar = reduction_item != nullptr;
+    std::vector<SgPntrArrRefExp *> subscripts;
+    if (isReductionVar)
+      findArrayPart(reduction_item, subscripts);
+    ReducedElements elements;
 
     // step 1. Insert local declaration for private, firstprivate, lastprivate
     // and reduction Sara, 5/31/2013: if variable is in Function Scope ( a
@@ -9157,24 +9345,37 @@ static void transOmpVariablesWithContext(
         ROSE_ABORT();
       }
 
-      if (!is_function_scope_array) {
-        SgInitializer *init = NULL;
-        // use copy constructor for firstprivate on C++ class object variables
-        // For simplicity, we handle C and C++ scalar variables the same way
-        //
-        // But here is one exception: an array type firstprivate variable should
-        // be initialized element-by-element
-        // Liao, 4/12/2010
-        if (is_firstprivate && !isSgArrayType(effective_type)) {
-          init = buildAssignInitializer(copyExpression(orig_var_exp),
-                                        effective_type);
-        }
-
+      if (!is_function_scope_array || is_firstprivate || !subscripts.empty()) {
+        // C/C++ function parameters declared as arrays decay to pointers. For
+        // firstprivate, create a local pointer copy instead of rewriting uses
+        // with an extra dereference, which can create invalid forms such as
+        // *(*M) or *(*v2) after outlining.
+        SgType *local_type = effective_type;
+        if (is_function_scope_array)
+          local_type =
+              buildPointerType(isSgArrayType(effective_type)->get_base_type());
         string private_name = allocateExactOmpPrivateName(
             active_symbol, bb1, private_name_reservations);
-        local_decl =
-            buildVariableDeclaration(private_name, effective_type, init, bb1);
-        front_stmt_list.push_back(local_decl);
+        if (!subscripts.empty()) {
+          local_decl =
+              declareReducedPart(subscripts, orig_var_exp, private_name,
+                                 local_type, bb1, front_stmt_list, elements);
+        } else {
+          SgInitializer *init = NULL;
+          // use copy constructor for firstprivate on C++ class object variables
+          // For simplicity, we handle C and C++ scalar variables the same way
+          //
+          // But here is one exception: an array type firstprivate variable
+          // should be initialized element-by-element
+          // Liao, 4/12/2010
+          if (is_firstprivate && !isSgArrayType(local_type)) {
+            init = buildAssignInitializer(copyExpression(orig_var_exp),
+                                          local_type);
+          }
+          local_decl =
+              buildVariableDeclaration(private_name, local_type, init, bb1);
+          front_stmt_list.push_back(local_decl);
+        }
         // record the map from old to new symbol
         SgVariableSymbol *local_symbol = getFirstVarSym(local_decl);
         ROSE_ASSERT(local_symbol != NULL);
@@ -9195,28 +9396,6 @@ static void transOmpVariablesWithContext(
         recordExactOmpPrivateSymbolMapping(var_map, active_symbol, local_symbol,
                                            local_symbol_scope,
                                            generated_private_symbols, true);
-      } else if (is_firstprivate) {
-        // C/C++ function parameters declared as arrays decay to pointers. For
-        // firstprivate, create a local pointer copy instead of rewriting uses
-        // with an extra dereference, which can create invalid forms such as
-        // *(*M) or *(*v2) after outlining.
-        SgArrayType *array_type = isSgArrayType(effective_type);
-        ROSE_ASSERT(array_type != NULL);
-        SgType *local_type = buildPointerType(array_type->get_base_type());
-        SgInitializer *init =
-            buildAssignInitializer(copyExpression(orig_var_exp), local_type);
-        string private_name = allocateExactOmpPrivateName(
-            active_symbol, bb1, private_name_reservations);
-        local_decl =
-            buildVariableDeclaration(private_name, local_type, init, bb1);
-        front_stmt_list.push_back(local_decl);
-        SgVariableSymbol *local_symbol = getFirstVarSym(local_decl);
-        ROSE_ASSERT(local_symbol != NULL);
-        requireExactOmpPrivateNamePublication(private_name_reservations,
-                                              active_symbol, local_symbol, bb1);
-        recordExactOmpPrivateSymbolMapping(var_map, active_symbol, local_symbol,
-                                           bb1, generated_private_symbols,
-                                           true);
       } else {
         var_set.insert(active_symbol);
       }
@@ -9236,11 +9415,32 @@ static void transOmpVariablesWithContext(
     if (isReductionVar) // create initial value assignment for the local
                         // reduction variable
     {
-      r_operator = getReductionOperationType(orig_var, clause_stmt);
-      SgVarRefExp *local = buildVarRefExp(local_decl);
-      SgExprStatement *init_stmt = buildAssignStatement(
-          local, createInitialValueExp(r_operator, local->get_type(), bb1));
-      front_stmt_list.push_back(init_stmt);
+      if (subscripts.empty() && isSgArrayType(stripTypeAliasesAndReferences(
+                                    orig_var_exp->get_type()))) {
+        elements.type = findArrayElementType(orig_var_exp->get_type());
+        SgType *index_type = findIndexType(orig_var_exp, bb1);
+        elements.index_type = index_type;
+        elements.original = [=] { return copyExpression(orig_var_exp); };
+        elements.copy = [=] { return buildVarRefExp(local_decl); };
+        elements.count = [=] {
+          return buildElementCount(orig_var_exp, index_type);
+        };
+      }
+      if (elements.type != nullptr) {
+        front_stmt_list.push_back(buildElementLoop(
+            {{orig_name, elements.copy()}}, elements.type, elements.count(),
+            elements.index_type,
+            [&](const std::vector<ExpressionBuilder> &element) {
+              return buildAssignStatement(
+                  element[0](),
+                  createInitialValueExp(r_operator, elements.type, bb1));
+            },
+            bb1));
+      } else {
+        SgVarRefExp *local = buildVarRefExp(local_decl);
+        front_stmt_list.push_back(buildAssignStatement(
+            local, createInitialValueExp(r_operator, local->get_type(), bb1)));
+      }
     }
 
     SgVariableDeclaration *per_block_decl = NULL;
@@ -9285,7 +9485,8 @@ static void transOmpVariablesWithContext(
                                         offload_ctx);
       else
         insertOmpReductionCopyBackStmts(r_operator, end_stmt_list, bb1,
-                                        orig_var, local_decl, ompStmt);
+                                        orig_var, local_decl, elements,
+                                        ompStmt);
     }
 
     if (orig_var_exp != NULL) {
@@ -10009,6 +10210,19 @@ static const char *unsupportedClause(SgOmpClause *clause) {
       return "a reduction clause for scans";
     if (reduction->get_modifier() == SgOmpClause::e_omp_reduction_task)
       return "a reduction clause for tasks";
+    for (SgExpression *item : reduction->get_variables()->get_expressions()) {
+      std::vector<SgPntrArrRefExp *> subscripts;
+      SgVarRefExp *variable = findArrayPart(item, subscripts);
+      if (variable == nullptr)
+        return "a reduction of a member";
+      for (size_t i = 1; i < subscripts.size(); ++i) {
+        SgExpression *array = subscripts[i]->get_lhs_operand();
+        while (auto *cast = isSgCastExp(array))
+          array = cast->get_operand();
+        if (!isSgArrayType(stripTypeAliasesAndReferences(array->get_type())))
+          return "a reduction through several pointers";
+      }
+    }
   } else if (auto *device = isSgOmpDeviceClause(clause)) {
     if (device->get_modifier() == SgOmpClause::e_omp_device_modifier_ancestor)
       return "a device clause for the ancestor device";

@@ -293,11 +293,6 @@ ROSE_DLL_API bool hasClause(SgStatement *clause_stmt, const VariantT &vt);
 ROSE_DLL_API Rose_STL_Container<SgOmpClause *>
 getClause(SgStatement *clause_stmt, const VariantT &vt);
 
-//! Return a reduction variable's reduction operation type
-ROSE_DLL_API SgOmpClause::omp_reduction_identifier_enum
-getReductionOperationType(SgInitializedName *init_name,
-                          SgOmpClauseBodyStatement *clause_stmt);
-
 //! The value of a type that a reduction operator starts from: it changes no
 //! other value.
 ROSE_DLL_API SgExpression *
