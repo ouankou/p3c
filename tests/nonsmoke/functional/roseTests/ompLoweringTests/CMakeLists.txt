@@ -260,6 +260,15 @@ set_tests_properties(omp_lowering_rex_inline_function_types
 # program computes.
 set(_omp_unsupported_clause_cases
   "lambda_this_copy|line 5: a lambda that captures `*this`|cpp"
+# Lowering stops at what it does not implement if the program would compute
+# something else without it.
+  "device_call|line 7: a call of the function twice in a target region"
+  "device_critical|line 5: an OpenMP construct in this place of a target region"
+  "device_linear|line 4: a linear clause in a target region"
+  "device_nested_loop|line 6: an OpenMP construct in this place of a target region"
+  "device_template|line 2: a target region in a template|cpp"
+  "device_this|line 4: a use of the object of a member function in a target region|cpp"
+  "device_variable_array|line 3: an array with variable bounds that is declared in a target region"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"
