@@ -278,6 +278,7 @@ set(_omp_unsupported_clause_cases
   "reduction_inscan|line 3: a reduction clause for scans"
   "reduction_through_pointers|line 2: a reduction through several pointers"
   "task_detach|line 5: a detach clause"
+  "teams|line 3: a teams construct outside of a target region"
   "template_pack_type|line 7: a template parameter that depends on a parameter pack|cpp"
   "template_pack_values|line 4: a function parameter pack from outside of the region|cpp"
   "template_template_parameter|line 8: a variable with the type of a template template parameter that is declared|cpp"

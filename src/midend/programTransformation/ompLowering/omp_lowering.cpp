@@ -9717,6 +9717,40 @@ void transOmpSingle(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
+// Run the host version of a target region, which has one team of one thread.
+// The thread that reaches it already is such a team, except in an active
+// parallel region: a barrier would wait for the threads of that one.
+static void transOmpTeams(SgNode *node) {
+  auto *target = isSgOmpTeamsStatement(node);
+  ROSE_ASSERT(target != nullptr);
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  SgStatement *body = target->get_body();
+  target->set_body(nullptr);
+  SgBasicBlock *region = buildBasicBlock(body);
+  SgBasicBlock *block = buildBasicBlock();
+  replaceStatement(target, block, true);
+  SgVariableDeclaration *is_nested = buildVariableDeclaration(
+      generateUniqueVariableName(block, "is_nested"), buildIntType(),
+      buildAssignInitializer(
+          buildFunctionCallExp(getKmpcRuntimeFunctionName("__kmpc_in_parallel"),
+                               buildIntType(), buildExprListExp(buildIntVal(0)),
+                               block),
+          buildIntType()),
+      block);
+  appendStatement(is_nested, block);
+  auto append_call = [&](const char *name) {
+    appendStatement(buildIfStmt(buildVarRefExp(is_nested),
+                                buildThreadCallStmt(name, global_tid, block),
+                                nullptr),
+                    block);
+  };
+  append_call("__kmpc_serialized_parallel");
+  appendStatement(region, block);
+  transOmpVariables(target, region);
+  append_call("__kmpc_end_serialized_parallel");
+  retireConsumedOmpDirective(target);
+}
+
 //! Build a non-reduction variable clause for a given OpenMP directive. It
 //! directly returns the clause if the clause already exists
 SgOmpVariablesClause *
@@ -10560,6 +10594,8 @@ static void lowerDirective(SgStatement *node) {
     return transOmpSingle(node);
   case V_SgOmpMasterStatement:
     return transOmpMaster(node);
+  case V_SgOmpTeamsStatement:
+    return transOmpTeams(node);
   case V_SgOmpAtomicStatement:
     return transOmpAtomic(node);
   case V_SgOmpOrderedStatement:
