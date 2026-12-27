@@ -10,7 +10,12 @@ struct packed {
 
 static unsigned _BitInt(4) wrap(unsigned _BitInt(4) x) { return x + 1uwb; }
 
+/* Some targets have at most 128 bits. */
+#if __BITINT_MAXWIDTH__ >= 200
 static _BitInt(200) widen(sample x) { return x; }
+#else
+static _BitInt(128) widen(sample x) { return x; }
+#endif
 
 int main(void) {
   _BitInt(8 * 4) word = -5;
