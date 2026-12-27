@@ -61,6 +61,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_reduction_limits.c
     rex_omp_lowering_reduction_operators.c
     rex_omp_lowering_section_directives.c
+    rex_omp_lowering_serialized_regions.c
     rex_omp_lowering_shared_statics.c
     rex_omp_lowering_static_definitions.c
     rex_omp_lowering_task_captures.c
