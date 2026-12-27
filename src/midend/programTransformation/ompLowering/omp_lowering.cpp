@@ -7311,10 +7311,32 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
   for (const GpuReductionBinding &reduction : offload_ctx.reductions) {
     SgVariableSymbol *current_symbol = getFirstVarSym(reduction.buffer);
     ROSE_ASSERT(current_symbol != nullptr && reduction.source != nullptr);
-    SgStatement *reduce_on_cpu_stmt = generateTargetReduceOnCPU(
-        reduction.source, current_symbol, num_blocks_decl, reduction.operation,
+    SgType *type = isSgPointerType(current_symbol->get_type())->get_base_type();
+    SgVariableDeclaration *host_value = buildVariableDeclaration(
+        "__reduction_host_" + reduction.source->get_name().getString(), type,
+        buildAssignInitializer(buildVarRefExp(reduction.source), type),
         outlined_driver_body);
-    appendStatement(reduce_on_cpu_stmt, outlined_driver_body);
+    appendStatement(host_value, outlined_driver_body);
+    auto append_call = [&](const char *function, SgExprListExp *arguments) {
+      arguments->append_expression(buildSizeOfOp(
+          type, SageInterface::requireTargetSizeType(outlined_driver_body)));
+      appendStatement(buildFunctionCallStmt(function, buildVoidType(),
+                                            arguments, outlined_driver_body),
+                      outlined_driver_body);
+    };
+    append_call("rex_omp_begin_reduction",
+                buildExprListExp(
+                    buildVarRefExp(device_id_decl),
+                    buildExactAddressOfOp(buildVarRefExp(reduction.source))));
+    appendStatement(generateTargetReduceOnCPU(
+                        reduction.source, current_symbol, num_blocks_decl,
+                        reduction.operation, outlined_driver_body),
+                    outlined_driver_body);
+    append_call("rex_omp_end_reduction",
+                buildExprListExp(
+                    buildVarRefExp(device_id_decl),
+                    buildExactAddressOfOp(buildVarRefExp(reduction.source)),
+                    buildExactAddressOfOp(buildVarRefExp(host_value))));
 
     // The host owns and releases its per-block result buffer.
     SgFunctionCallExp *func_call_exp2 = buildFunctionCallExp(
