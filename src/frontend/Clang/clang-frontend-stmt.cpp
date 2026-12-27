@@ -17496,11 +17496,12 @@ bool ClangToSageTranslator::VisitUnresolvedLookupExpr(
         return nullptr;
       }
 
+      // The definition owns the members.  The first declaration of the class
+      // can be a friend declaration that is still being translated.
       if (const clang::CXXRecordDecl *definition =
               candidate_record->getDefinition()) {
         candidate_record = definition;
       }
-      candidate_record = candidate_record->getCanonicalDecl();
 
       if (member_record == nullptr) {
         member_record = candidate_record;
