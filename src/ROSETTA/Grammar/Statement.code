@@ -2859,8 +2859,11 @@ SgScopeStatement *SgStatement::get_scope(void) const {
       stmt = isSgStatement(stmtTemp);
 
       if (stmt != NULL) {
-        // A declaration's explicit scope takes precedence over its parent.
-        if (stmt->hasExplicitScope() == true) {
+        // A declaration's explicit scope takes precedence over its parent.  The
+        // scope of a label is the function, but its statement stays in the
+        // block that has the label.
+        if (stmt->hasExplicitScope() == true &&
+            isSgLabelStatement(stmt) == NULL) {
           ROSE_ASSERT(isSgScopeStatement(stmt) == NULL);
           return stmt->get_scope();
         }

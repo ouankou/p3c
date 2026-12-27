@@ -8127,6 +8127,10 @@ void SgLabelStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
               this->get_scope()->variantT());
 
   SgStatement::fixupCopy_scopes(copy, help);
+
+  if (get_statement() != nullptr)
+    get_statement()->fixupCopy_scopes(labelStatement_copy->get_statement(),
+                                      help);
 }
 
 void SgGotoStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
