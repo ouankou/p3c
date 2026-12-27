@@ -6016,6 +6016,27 @@ clang::SourceRange ClangToSageTranslator::requireParsedDeclarationSemicolon(
   return range;
 }
 
+// Clang keeps the location of an ellipsis in the type of the function.  Other
+// functions share the type, so the location comes from the tokens.
+clang::SourceLocation ClangToSageTranslator::requireEllipsisLocation(
+    const clang::FunctionDecl *function) const {
+  ASSERT_require(function->isVariadic());
+  if (const auto *type_info = function->getTypeSourceInfo()) {
+    for (auto type = type_info->getTypeLoc(); !type.isNull();
+         type = type.getNextTypeLoc()) {
+      if (const auto written = type.getAs<clang::FunctionProtoTypeLoc>()) {
+        const unsigned close_order = requireExpandedTokenSourceOrder(
+            written.getRParenLoc(), "requireEllipsisLocation");
+        const auto &ellipsis = p_expanded_tokens.at(close_order - 2);
+        ASSERT_require(ellipsis.kind == clang::tok::ellipsis);
+        return ellipsis.location;
+      }
+    }
+  }
+  // Declared with the name of a function type, like the other parameters
+  return function->getLocation();
+}
+
 static bool symbol_present_in_scope(SgScopeStatement *scope, SgSymbol *sym) {
   if (scope == nullptr || sym == nullptr) {
     return false;
@@ -31303,11 +31324,9 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     ASSERT_require(parameters->get_args().size() == function->getNumParams());
     if (!function->isVariadic())
       return;
-    const auto location = function->getEllipsisLoc();
-    ASSERT_require(location.isValid());
     auto *ellipsis = SageBuilder::buildInitializedName_nfi(
         SgName(), SgTypeEllipse::createType(), nullptr);
-    applySourceRange(ellipsis, clang::SourceRange(location, location));
+    applySourceRange(ellipsis, requireEllipsisLocation(function));
     parameters->append_arg(ellipsis);
   };
 
@@ -64068,47 +64087,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                                                           nullptr)
               : SageBuilder::buildInitializedName_nfi(empty, ellipses_type,
                                                       nullptr);
-      clang::SourceLocation ellipsis_loc = function_decl->getEllipsisLoc();
-      if (!ellipsis_loc.isValid()) {
-        clang::TypeSourceInfo *type_info = function_decl->getTypeSourceInfo();
-        if (type_info != nullptr) {
-          for (clang::TypeLoc current = type_info->getTypeLoc();
-               !current.isNull(); current = current.getNextTypeLoc()) {
-
-            clang::FunctionProtoTypeLoc proto_loc =
-                current.getAs<clang::FunctionProtoTypeLoc>();
-            if (!proto_loc) {
-              continue;
-            }
-
-            const clang::FunctionProtoType *proto_type =
-                llvm::dyn_cast_or_null<clang::FunctionProtoType>(
-                    proto_loc.getTypePtr());
-            if (proto_type == nullptr || !proto_type->isVariadic()) {
-              fprintf(stderr,
-                      "REX_FRONTEND_INVARIANT[variadic-ellipsis-source]: "
-                      "function=%s has a non-variadic FunctionProtoTypeLoc\n",
-                      function_decl->getQualifiedNameAsString().c_str());
-              ROSE_ABORT();
-            }
-            ellipsis_loc = proto_type->getEllipsisLoc();
-            break;
-          }
-        }
-      }
       if (build_semantic_parameters) {
         validate_exact_semantic_function_provenance(
             ellipses_param,
             "translateFunctionDeclCommon:semantic-ellipsis-parameter");
-      } else if (ellipsis_loc.isValid()) {
-        applySourceRange(ellipses_param,
-                         clang::SourceRange(ellipsis_loc, ellipsis_loc));
       } else {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variadic-ellipsis-source]: "
-                "source function=%s has no exact ellipsis location\n",
-                function_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
+        applySourceRange(ellipses_param,
+                         requireEllipsisLocation(function_decl));
       }
       // The parameter list adopts the ellipsis physically; the active
       // signature scope is its semantic lookup owner.
@@ -64126,16 +64111,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         SgInitializedName *syntax_ellipses =
             SageBuilder::buildInitializedName_nfi(empty, ellipses_type,
                                                   nullptr);
-        if (!ellipsis_loc.isValid()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[variadic-ellipsis-source]: "
-                  "function=%s cannot publish an exact written ellipsis "
-                  "parameter\n",
-                  function_decl->getQualifiedNameAsString().c_str());
-          ROSE_ABORT();
-        }
         applySourceRange(syntax_ellipses,
-                         clang::SourceRange(ellipsis_loc, ellipsis_loc));
+                         requireEllipsisLocation(function_decl));
         syntax_ellipses->set_scope(declScope);
         param_list_syntax->append_arg(syntax_ellipses);
       }
