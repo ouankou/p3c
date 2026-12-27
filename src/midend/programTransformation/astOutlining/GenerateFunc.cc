@@ -1585,9 +1585,9 @@ static SgVariableDeclaration *createUnpackDecl(
   }
 
   const bool use_cxx_reference_for_pointer_deref =
-      SageInterface::is_Cxx_language() && Outliner::temp_variable &&
-      !Outliner::useStructureWrapper && isPointerDeref &&
-      global_array_type == NULL;
+      SageInterface::is_Cxx_language() &&
+      (Outliner::temp_variable || Outliner::useStructureWrapper) &&
+      isPointerDeref && global_array_type == NULL;
   const bool use_cxx_capture_reference =
       SageInterface::is_Cxx_language() && Outliner::useStructureWrapper &&
       !isPointerDeref && !Outliner::isCapturePointer(i_name);
@@ -1774,8 +1774,14 @@ static SgVariableDeclaration *createUnpackDecl(
             buildCastExp(buildVarRefExp(param, scope),
                          buildPointerType(Outliner::wrapperType(struct_decl))),
             field_ref, field_ref->get_type());
-        if (!use_cxx_capture_reference && !isSgArrayType(local_type))
+        if (use_cxx_reference_for_pointer_deref) {
+          SgType *object_type = isSgReferenceType(local_type)->get_base_type();
+          param_ref = buildPointerDerefExp(
+              buildCastExp(param_ref, buildPointerType(object_type)),
+              local_type);
+        } else if (!use_cxx_capture_reference && !isSgArrayType(local_type)) {
           param_ref = buildCastExp(param_ref, local_type);
+        }
       } else {
         cerr << "Outliner::createUnpackDecl(): no need to unpack anything "
                 "since struct_decl is NULL."
@@ -2268,9 +2274,17 @@ static void remapVarSyms(
 
   auto propagateTransformationToStatementAncestors = [&markLocatedRewrite](
                                                          SgStatement *stmt) {
+    // The source of a lambda is its expression and its body, and not the class
+    // and the function in between.
+    bool in_closure = false;
     for (SgNode *node = stmt; node != NULL; node = node->get_parent()) {
+      if (auto *definition = isSgFunctionDefinition(node))
+        in_closure =
+            SageInterface::isLambdaFunction(definition->get_declaration());
+      if (isSgLambdaExp(node))
+        in_closure = false;
       SgStatement *ancestor = isSgStatement(node);
-      if (ancestor == NULL)
+      if (ancestor == NULL || in_closure)
         continue;
 
       AttachedPreprocessingInfoType *records =

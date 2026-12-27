@@ -259,6 +259,7 @@ set_tests_properties(omp_lowering_rex_inline_function_types
 # Lowering stops at clauses that it does not implement and that change what the
 # program computes.
 set(_omp_unsupported_clause_cases
+  "lambda_this_copy|line 5: a lambda that captures `*this`|cpp"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "reduction_inscan|line 3: a reduction clause for scans"

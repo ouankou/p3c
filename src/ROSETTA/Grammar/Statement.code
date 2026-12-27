@@ -1064,6 +1064,8 @@ SgDeclarationScope()
 SgScopeStatement *get_semantic_outer_scope() const {
   return p_semantic_outer_scope;
 }
+//! For a scope that moves with the declaration or expression that it is for.
+void set_semantic_outer_scope(SgScopeStatement *scope);
 SgScopeStatement *get_scope() const override;
 
 virtual SgName get_mangled_name(void) const override;
@@ -6266,6 +6268,13 @@ void SgDeclarationScope::post_construction_initialization() {
   ROSE_ASSERT(p_semantic_outer_scope == nullptr ||
               (p_semantic_outer_scope != this &&
                SgNode::isLiveNode(p_semantic_outer_scope)));
+}
+
+void SgDeclarationScope::set_semantic_outer_scope(SgScopeStatement *scope) {
+  ROSE_ASSERT(p_semantic_outer_scope != nullptr && scope != nullptr &&
+              scope != this);
+  p_semantic_outer_scope = scope;
+  markAsModified();
 }
 
 SgScopeStatement *SgDeclarationScope::get_scope() const {

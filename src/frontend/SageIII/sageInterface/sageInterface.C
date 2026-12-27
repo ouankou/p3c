@@ -12864,7 +12864,7 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
       ROSE_ABORT();
     }
   } else if (isSgStatement(parent) || isSgExpression(parent) ||
-             isSgOmpClause(parent)) {
+             isSgOmpClause(parent) || isSgLambdaCapture(parent)) {
     DirectExpressionEdgeReplacer replacer(oldExp, newExp);
     parent->processDataMemberReferenceToPointers(&replacer);
     if (replacer.replacements() != 1) {
@@ -19864,8 +19864,13 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
     if (!nonlocal_symbol && isNodeWithinSubtree(initname, root) &&
         isSgFunctionParameterList(initname->get_parent()) == nullptr) {
       SgScopeStatement *moved_decl_scope = findScopeForNode(initname);
+      // An init-capture declares its variable for the body of the lambda.
+      auto *capture = isSgLambdaCapture(varRef->get_parent());
+      const bool declares = capture != nullptr &&
+                            capture->get_is_init_capture() &&
+                            capture->get_capture_variable() == varRef;
       if (moved_decl_scope == nullptr ||
-          !isNodeWithinScope(varRef, moved_decl_scope)) {
+          (!declares && !isNodeWithinScope(varRef, moved_decl_scope))) {
         SgFunctionDeclaration *declaration_function =
             getEnclosingFunctionDeclaration(initname);
         SgFunctionDeclaration *reference_function =
@@ -32541,6 +32546,17 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
   } // end if
 }
 
+// The classes of the lambdas in a statement belong to the scope around it.
+static void moveClosureScopes(SgScopeStatement *sourceBlock,
+                              SgScopeStatement *targetBlock,
+                              SgStatement *statement) {
+  for (SgNode *node : NodeQuery::querySubTree(statement, V_SgLambdaExp)) {
+    SgDeclarationScope *scope = isSgLambdaExp(node)->get_closure_scope();
+    if (scope->get_semantic_outer_scope() == sourceBlock)
+      scope->set_semantic_outer_scope(targetBlock);
+  }
+}
+
 // different handling for scopes with declarations only
 template <class T1, class T2>
 void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
@@ -32574,6 +32590,7 @@ void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     // making a later cross-file relocation unable to prove its prior owner.
     SageInterface::publishGeneratedSubtreeOutputOwner(*i, sourceBlock);
     moveOneStatement(sourceBlock, targetBlock, *i);
+    moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
 
   // Remove the statements in the sourceBlock
@@ -32628,6 +32645,7 @@ void moveStatementsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     // reconstruct, every generated descendant's exact owner.
     SageInterface::publishGeneratedSubtreeOutputOwner(*i, sourceBlock);
     moveOneStatement(sourceBlock, targetBlock, *i);
+    moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
 
   // Remove the statements in the sourceBlock
@@ -32705,24 +32723,24 @@ bool SageInterface::isDefinitionOfDefaultedFunction(const SgNode *node) {
          hasSemanticOnlyFrontendSourcePosition(definition);
 }
 
+// Is this expression the closure object of a lambda, seen from its body?
+static bool isClosureObject(SgExpression *expression) {
+  auto *object = isSgThisExp(expression);
+  if (object == nullptr)
+    return false;
+  SgClassSymbol *symbol = object->get_class_symbol();
+  ASSERT_not_null(symbol);
+  SgClassDeclaration *declaration = symbol->get_declaration();
+  ASSERT_not_null(declaration);
+  return declaration->get_class_type() == SgClassDeclaration::e_lambda_closure;
+}
+
 // check if a variable reference is this->a[i] inside of a lambda function
 // SgArrowExp <SgThisExp,  SgVarRefExp>, both are compiler generated nodes
 bool SageInterface::isLambdaCapturedVariable(SgVarRefExp *varRef) {
-  bool rt = false;
-  ROSE_ASSERT(varRef != NULL);
-  SgNode *parent = varRef->get_parent();
-  if (SgArrowExp *p = isSgArrowExp(parent)) {
-    SgThisExp *te = isSgThisExp(p->get_lhs_operand_i());
-    if (te != NULL) {
-      SgClassSymbol *csym = te->get_class_symbol();
-      ROSE_ASSERT(csym != NULL);
-      SgClassDeclaration *xdecl = isSgClassDeclaration(csym->get_declaration());
-      // each this exp should have a class decl
-      ROSE_ASSERT(xdecl != NULL);
-      rt = xdecl->get_class_type() == SgClassDeclaration::e_lambda_closure;
-    }
-  }
-  return rt;
+  ASSERT_not_null(varRef);
+  auto *access = isSgArrowExp(varRef->get_parent());
+  return access != nullptr && isClosureObject(access->get_lhs_operand_i());
 }
 
 //! Variable references can be introduced by SgVarRef, SgPntrArrRefExp,
@@ -32790,19 +32808,11 @@ SageInterface::convertRefToInitializedName(SgNode *current,
   } else if (isSgArrowExp(current)) {
     SgExpression *child = NULL;
     if (coarseGrain) {
-      SgExpression *lhs = isSgArrowExp(current)->get_lhs_operand();
-      ROSE_ASSERT(lhs);
-      // Liao 9/12/2016, special handling for variables inside of C++11 lambda
-      // functions They capture variables outside of the lambda function. They
-      // are represented as a class variable of an anonymous class, this->a[i]
-      // So, we have to recognize this pattern, and pass the rhs variable to
-      // obtain initialized name. has to resolve this recursively
-      SgFunctionDeclaration *efunc = getEnclosingFunctionDeclaration(current);
-
-      if (isLambdaFunction(efunc))
+      // A captured variable can be a member of the closure object, and stands
+      // for itself then.
+      child = isSgArrowExp(current)->get_lhs_operand();
+      if (isClosureObject(child))
         child = isSgArrowExp(current)->get_rhs_operand();
-      else
-        child = lhs;
     } else
       child = isSgArrowExp(current)->get_rhs_operand();
     ROSE_ASSERT(child);

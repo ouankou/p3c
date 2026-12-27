@@ -24,7 +24,8 @@ static bool belongsToNestedClass(const SgThisExp *expression,
        node = node->get_parent()) {
     ASSERT_not_null(node);
     if (auto *record = isSgClassDefinition(node))
-      if (!isSgLambdaExp(record->get_declaration()->get_parent()))
+      if (record->get_declaration()->get_class_type() !=
+          SgClassDeclaration::e_lambda_closure)
         return true;
   }
   return false;

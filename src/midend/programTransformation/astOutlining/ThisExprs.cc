@@ -63,7 +63,11 @@ static SgSymbol *getThisSymbolAndVerify(const ASTtools::ThisExprSet_t &E,
                                   : static_cast<SgSymbol *>(nonreal_symbol);
       if (sym == NULL)
         sym = this_symbol;
-      else if (sym != this_symbol) {
+      else if (sym != this_symbol &&
+               // Each use names the current instantiation by itself.  The
+               // comparison of the types below tells whether it is the same.
+               (this_pointer_type == NULL || isSgNonrealSymbol(sym) == NULL ||
+                nonreal_symbol == NULL)) {
         cerr << "REX_AST_INVARIANT[outliner-this-symbol]: outlined 'this' "
                 "expressions use different exact receiver symbols"
              << endl;
@@ -190,6 +194,9 @@ static void replaceThisExprs(ASTtools::ThisExprSet_t &this_exprs,
     if (access != nullptr && access->get_lhs_operand() == receiver &&
         access->get_emission_role() == SgArrowExp::e_implicit_object_access)
       access->set_emission_role(SgArrowExp::e_emit_arrow_operator);
+    // A lambda that captures `this` has a copy of the pointer.
+    if (auto *capture = isSgLambdaCapture(e_this->get_parent()))
+      capture->set_capture_by_reference(false);
     SageInterface::replaceExpression(e_this, e_repl);
   }
 }
