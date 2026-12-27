@@ -75723,6 +75723,22 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
               << std::endl;
     ROSE_ABORT();
   }
+  if (auto *directive = isSgTemplateInstantiationDirectiveStatement(*node)) {
+    // The definition is completed later, together with its initializers
+    ROSE_ASSERT(
+        !cxx_constructor_decl->doesThisDeclarationHaveABody() ||
+        p_pending_function_body_completions_set.count(cxx_constructor_decl));
+    auto *constructor =
+        isSgMemberFunctionDeclaration(directive->get_declaration());
+    ROSE_ASSERT(constructor != nullptr && constructor->get_ctors().empty());
+    SgCtorInitializerList *initializers =
+        constructor->get_CtorInitializerList();
+    if (initializers->get_file_info() == nullptr) {
+      setSynthesizedFileInfo(initializers);
+      mark_compiler_generated_frontend_specific(initializers);
+    }
+    return true;
+  }
   SgMemberFunctionDeclaration *cxxConstructorDecl =
       isSgMemberFunctionDeclaration(*node);
   if (cxxConstructorDecl == nullptr) {

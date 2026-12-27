@@ -10754,9 +10754,10 @@ bool ClangToSageTranslator::VisitCXXBindTemporaryExpr(
               << " instead of SgExpression" << std::endl;
     ROSE_ABORT();
   }
-  auto *destructor = isSgMemberFunctionDeclaration(
-      Traverse(const_cast<clang::CXXDestructorDecl *>(
-          cxx_bind_temporary_expr->getTemporary()->getDestructor())));
+  auto *destructor =
+      isSgMemberFunctionDeclaration(explicitlyInstantiatedDeclaration(
+          Traverse(const_cast<clang::CXXDestructorDecl *>(
+              cxx_bind_temporary_expr->getTemporary()->getDestructor()))));
   ROSE_ASSERT(SgExpression::is_valid_bound_temporary_destructor(
       expression->get_type(), destructor));
   expression->set_semantic_wrapper_mask(
@@ -11041,8 +11042,8 @@ bool ClangToSageTranslator::VisitCXXConstructExpr(
 
     const bool class_unknown =
         constructorInitializerAssociatedClassUnknown(constructed_type);
-    SgMemberFunctionDeclaration *sg_ctor_decl =
-        isSgMemberFunctionDeclaration(TraverseOnDemand(ctor_decl));
+    SgMemberFunctionDeclaration *sg_ctor_decl = isSgMemberFunctionDeclaration(
+        explicitlyInstantiatedDeclaration(TraverseOnDemand(ctor_decl)));
     if (sg_ctor_decl == nullptr) {
       failExactExpressionTranslation("constructor-declaration",
                                      cxx_construct_expr);
