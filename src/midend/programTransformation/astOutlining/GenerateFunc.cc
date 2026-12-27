@@ -2429,6 +2429,10 @@ static void remapVarSyms(
   auto markLocatedRewrite = [b](SgLocatedNode *node) {
     ROSE_ASSERT(node != NULL);
     node->markAsModified();
+    // The variable that holds a compound literal is not a part of the source.
+    if (isSgVariableDeclaration(node) &&
+        isSgAuxiliaryDeclarationList(node->get_parent()))
+      return;
     // Rewriting semantic-only frontend structure turns that exact node into a
     // lexical part of the outlined function. Promote it at this producer
     // boundary against the destination body; untouched semantic descendants
@@ -3443,10 +3447,15 @@ void Outliner::forgetWrittenNames(SgNode *root) {
       variable->set_source_type_qualification_present(false);
       variable->set_source_type_global_qualification(false);
       variable->get_source_type_qualification_tokens().clear();
-      // Only what a constructor's initializer names keeps a written type that
-      // is the actual one.
+      // Only what a constructor's initializer names and compound literals keep
+      // a written type that is the actual one.
+      auto *aggregate = isSgAggregateInitializer(variable->get_initializer());
       if (variable->get_cxx_source_type() == variable->get_type() &&
-          !isSgCtorInitializerList(variable->get_parent()))
+          !isSgCtorInitializerList(variable->get_parent()) &&
+          (aggregate == nullptr ||
+           aggregate->get_source_form() !=
+               SgAggregateInitializer::
+                   e_aggregate_initializer_source_compound_literal))
         variable->set_cxx_source_type(nullptr);
     }
     if (auto *alias = isSgTypedefDeclaration(node)) {

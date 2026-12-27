@@ -21227,6 +21227,42 @@ void SageInterface::pastePreprocessingInfo(
   }
 }
 
+// The hidden variables of the compound literals in a statement.  The
+// initializer of one can have others.
+static void collectLiteralVariables(SgNode *root,
+                                    std::set<SgNode *> &variables) {
+  for (SgNode *node : NodeQuery::querySubTree(root, V_SgCompoundLiteralExp)) {
+    SgNode *variable = isSgCompoundLiteralExp(node)
+                           ->get_symbol()
+                           ->get_declaration()
+                           ->get_parent();
+    if (variables.insert(variable).second)
+      collectLiteralVariables(variable, variables);
+  }
+}
+
+// A compound literal belongs to the scope around it, which is a new block.
+static void moveLiteralVariables(SgStatement *statement, SgBasicBlock *block) {
+  std::set<SgNode *> variables;
+  collectLiteralVariables(statement, variables);
+  for (SgNode *node : variables) {
+    auto *variable = isSgVariableDeclaration(node);
+    SgScopeStatement *scope = variable->get_scope();
+    if (!SageInterface::isAncestor(scope, block))
+      continue;
+    SgInitializedName *name = SageInterface::getFirstInitializedName(variable);
+    SgSymbol *symbol = scope->find_symbol_from_declaration(name);
+    ROSE_ASSERT(symbol != nullptr);
+    scope->remove_symbol(symbol);
+    const bool detached =
+        SageBuilder::detachAuxiliaryDeclaration(scope, variable);
+    ROSE_ASSERT(detached);
+    name->set_scope(block);
+    SageBuilder::attachAuxiliaryDeclaration(block, variable);
+    block->insert_symbol(name->get_name(), symbol);
+  }
+}
+
 /// \brief             helper function that ensures that a certain child node
 ///                    of a statement is a basic block.
 /// \tparam ParentNode the type of the statement
@@ -21301,6 +21337,8 @@ static SgBasicBlock *ensureBasicBlock_aux(
       ROSE_ABORT();
     }
 
+    if (body_stmt != nullptr)
+      moveLiteralVariables(body_stmt, basicblock);
     SageInterface::rebindVariableReferencesAfterMove(basicblock);
     SageInterface::publishGeneratedSubtreeOutputOwner(basicblock, &stmt);
     if (recordNormalization) {
@@ -31888,6 +31926,9 @@ partitionAuxiliaryDeclarationsInSourceScope(SgScopeStatement *sourceBlock) {
     ROSE_ABORT();
   }
 
+  std::set<SgNode *> literals;
+  for (SgStatement *statement : sourceBlock->generateStatementList())
+    collectLiteralVariables(statement, literals);
   for (SgDeclarationStatement *declaration : declarations) {
     if (declaration == NULL || declaration->get_parent() != sourceContainer ||
         std::count(sourceContainer->get_declarations().begin(),
@@ -31899,6 +31940,10 @@ partitionAuxiliaryDeclarationsInSourceScope(SgScopeStatement *sourceBlock) {
               static_cast<void *>(sourceBlock),
               static_cast<void *>(declaration));
       ROSE_ABORT();
+    }
+    if (literals.count(declaration) != 0) {
+      partition.movedDeclarations.push_back(declaration);
+      continue;
     }
     if (isSgEnumDeclaration(declaration) != nullptr ||
         isSgClassDeclaration(declaration) != nullptr ||
@@ -32042,8 +32087,12 @@ static ScopeSymbolMove requireCompatibleScopeSymbolTables(
       }
     }
   }
-  move.declarations.insert(auxiliary.movedDeclarations.begin(),
-                           auxiliary.movedDeclarations.end());
+  for (auto *declaration : auxiliary.movedDeclarations) {
+    if (auto *variable = isSgVariableDeclaration(declaration))
+      variables.push_back(variable);
+    else
+      move.declarations.insert(declaration);
+  }
   // A declaration's canonical and defining declarations move with it when
   // they are declared in this scope.  Only a function family reaches beyond
   // it: a block-scope function declaration redeclares a namespace function,
@@ -32146,8 +32195,12 @@ static void moveSymbolTableBetweenBlocks(
       for (auto *field : enumeration->get_enumerators())
         field->set_scope(targetBlock);
   }
-  for (auto *declaration : auxiliaryPartition.movedDeclarations)
+  for (auto *declaration : auxiliaryPartition.movedDeclarations) {
+    if (auto *variable = isSgVariableDeclaration(declaration))
+      for (auto *name : variable->get_variables())
+        name->set_scope(targetBlock);
     SageBuilder::attachAuxiliaryDeclaration(targetBlock, declaration);
+  }
   const auto requireVariableIdentities = [&]() {
     for (const auto &variable : move.variables)
       ROSE_ASSERT(variable.name->get_scope() == targetBlock &&
@@ -32821,6 +32874,10 @@ SageInterface::convertRefToInitializedName(SgNode *current,
   } else if (isSgValueExp(current)) {
     // It is very rare, but sometimes a constant is treated as a
     // variable.  In which case we don't need an SgInitializdName
+    return NULL;
+  } else if (isSgCompoundLiteralExp(current) ||
+             isSgAggregateInitializer(current)) {
+    // The object is a temporary: (struct point){1, 2}.x
     return NULL;
   }
 
