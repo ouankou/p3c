@@ -95,6 +95,7 @@ set(CXX_TESTCODES
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
   rex_frontend_written_temporaries.cpp
   rex_frontend_explicit_instantiation_identity.cpp
+  rex_frontend_linkage_block_scopes.cpp
   rex_frontend_function_explicit_instantiation_identity.cpp
   rex_frontend_initializer_destination_type.cpp
   rex_frontend_constructor_target_source_type.cpp
@@ -9476,6 +9477,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
+  rex_frontend_linkage_block_scopes
   rex_frontend_template_redeclarations
   rex_frontend_late_specializations
   rex_frontend_noexcept_calls
