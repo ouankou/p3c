@@ -4365,6 +4365,10 @@ protected:
       p_pending_implicit_class_template_specializations;
   std::set<clang::ClassTemplateSpecializationDecl *>
       p_pending_implicit_class_template_specializations_set;
+  // Implicit specializations of variable templates that the walk of a
+  // namespace has passed
+  std::vector<clang::VarTemplateSpecializationDecl *>
+      p_pending_implicit_variable_template_specializations;
   clang::CompilerInstance *const p_compiler_instance;
   clang::Parser *p_active_parser = nullptr;
   SagePreprocessorRecord *p_sage_preprocessor_recorder;

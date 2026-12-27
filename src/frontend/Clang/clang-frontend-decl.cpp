@@ -24082,6 +24082,8 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
       p_user_defined_literal_semantic_expression_depth, decl);
   ScopedOnDemandDeclarationExpressionRole literal_call_role(
       p_user_defined_literal_semantic_call_depth, decl);
+  ScopedOnDemandDeclarationExpressionRole canonical_literal_role(
+      p_canonical_generated_literal_depth, decl);
   ScopedOnDemandDeclarationTypeSurfaceRole type_surface_role(
       p_explicit_template_id_type_use_depth,
       p_reconstructed_template_argument_surface_depth,
@@ -29307,6 +29309,20 @@ bool ClangToSageTranslator::TraverseForDeclContext(
           !eager_non_main_file_leaf_decl) {
         continue;
       }
+    }
+
+    // Clang lists an implicit specialization in the namespace part of its
+    // template, ahead of declarations that its arguments and its initializer
+    // name.  Nothing of it is written there.
+    if (auto *specialization =
+            llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(decl);
+        specialization != nullptr &&
+        (global_scope != nullptr || namespace_scope != nullptr) &&
+        !clang::isTemplateExplicitInstantiationOrSpecialization(
+            specialization->getTemplateSpecializationKind())) {
+      p_pending_implicit_variable_template_specializations.push_back(
+          specialization);
+      continue;
     }
 
     SgDeclarationGroupStatement *source_group_construction =
@@ -52883,6 +52899,8 @@ ClangToSageTranslator::ensureNamespaceDeclaration(
       p_user_defined_literal_semantic_expression_depth, ns_decl);
   ScopedOnDemandDeclarationExpressionRole literal_call_role(
       p_user_defined_literal_semantic_call_depth, ns_decl);
+  ScopedOnDemandDeclarationExpressionRole canonical_literal_role(
+      p_canonical_generated_literal_depth, ns_decl);
   ScopedOnDemandDeclarationTypeSurfaceRole type_surface_role(
       p_explicit_template_id_type_use_depth,
       p_reconstructed_template_argument_surface_depth,
@@ -70390,7 +70408,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             declaration_has_exact_auxiliary_ownership(ownership_target) ||
             declaration_has_exact_source_surface_ownership(ownership_target);
         if (phase_c_exact_declaration_shell != nullptr ||
-            !current_matches_first_source_decl ||
             current_declaration_ownership.getKind() !=
                 ownership_kind::source_lexical_canonical_replacement ||
             canonical_semantic_target != ownership_target ||
@@ -84433,6 +84450,12 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     roseClangPhaseTrace(
         "clang_main.HandleTranslationUnit.tuDecl.phaseCClassSpecs.end");
   };
+  for (clang::VarTemplateSpecializationDecl *specialization :
+       p_pending_implicit_variable_template_specializations) {
+    SgNode *translated = TraverseOnDemand(specialization);
+    ASSERT_not_null(translated);
+  }
+  p_pending_implicit_variable_template_specializations.clear();
   complete_pending_class_specializations();
   // Phase C (Issue 115): Complete queued semantic function bodies after the
   // TU declaration pass.  Queue membership publishes declaration identities
