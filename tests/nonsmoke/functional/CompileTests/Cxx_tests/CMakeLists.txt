@@ -67,6 +67,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
   rex_analysis_spelled_pointer_types.cpp
+  rex_analysis_variable_templates.cpp
   rex_frontend_decltype_bases.cpp
   rex_frontend_dependent_offsetof.cpp
   rex_frontend_dependent_specialization_instances.cpp

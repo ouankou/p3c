@@ -1711,6 +1711,23 @@ void CallTargetSet::getDefinitionsForExpression(
   }
 }
 
+// Whether a variable is a template or the member of one.  Only the instances
+// of it are executed.
+static bool isPatternOfInstances(SgInitializedName *variable) {
+  auto *variable_template =
+      isSgTemplateVariableDeclaration(variable->get_parent());
+  if (variable_template != nullptr &&
+      !variable_template->get_templateParameters().empty())
+    return true;
+  for (auto *owner = isSgClassDefinition(variable->get_scope());
+       owner != nullptr;
+       owner = isSgClassDefinition(owner->get_declaration()->get_scope())) {
+    if (isSgTemplateClassDefinition(owner) != nullptr)
+      return true;
+  }
+  return false;
+}
+
 bool CallTargetSet::isNonExecutableCallExpression(SgExpression *expression) {
   ASSERT_not_null(expression);
   for (SgNode *child = expression, *owner = child->get_parent();
@@ -1739,6 +1756,8 @@ bool CallTargetSet::isNonExecutableCallExpression(SgExpression *expression) {
       if (isSgFunctionParameterList(declaration->get_parent()) != NULL)
         return true;
       if (auto *variable = isSgVariableDeclaration(declaration->get_parent())) {
+        if (isPatternOfInstances(declaration))
+          return true;
         if (isSgClassDefinition(variable->get_scope()) != NULL &&
             !variable->get_declarationModifier()
                  .get_storageModifier()
