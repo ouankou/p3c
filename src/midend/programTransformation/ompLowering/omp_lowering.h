@@ -320,6 +320,10 @@ isImplicitTargetMapVariable(const SgOmpClauseBodyStatement *target,
                             const SgSymbol *sym);
 ROSE_DLL_API void clearImplicitTargetMapVariables();
 void transOmpCollapse(SgStatement *node);
+
+// Return whether a region can change a variable.  The index of a loop doesn't
+// count because every thread has its own one.
+bool mayChange(SgStatement *region, SgInitializedName *variable);
 } // end namespace OmpSupport
 
 #endif // OMP_LOWERING_H
