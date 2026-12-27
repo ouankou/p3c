@@ -2,6 +2,7 @@
 // $Id: AstConsistencyTests.C,v 1.8 2008/01/25 02:25:46 dquinlan Exp $
 
 // tps (01/14/2010) : Switching from rose.h to sage3.
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
 #include "sage3basic.h"
 
@@ -1858,7 +1859,8 @@ void TestAstTemplateProperties::visit(SgNode *astNode) {
                    !(*i)->get_source_type_qualification_tokens().empty()));
 
       if (isSgExpBaseClass(*i)) {
-        SgDeclType *sourceType = isSgDeclType((*i)->get_source_type());
+        SgDeclType *sourceType =
+            Rose::AST::writtenDecltype((*i)->get_source_type());
         ROSE_ASSERT(sourceType != nullptr);
         ROSE_ASSERT(sourceType->get_base_expression() != nullptr);
         ROSE_ASSERT((*i)->get_base_class() == nullptr);

@@ -20875,10 +20875,14 @@ void ClangToSageTranslator::populateClassDefinition(
                       << std::endl;
             ROSE_ABORT();
           }
+        } else if (auto *alias = isSgNonrealType(
+                       source_type->stripType(SgType::STRIP_MODIFIER_TYPE))) {
+          // An alias template of a decltype.
+          ROSE_ASSERT(alias->get_aliased_type() != nullptr);
+          nonreal_decl = isSgNonrealDecl(alias->get_declaration());
         } else if (isSgTypeDependent(stripped)) {
-          SgDeclType *decl_type = isSgDeclType(source_type);
-          ROSE_ASSERT(decl_type != nullptr);
-          ROSE_ASSERT(decl_type->get_base_expression() != nullptr);
+          // A decltype or a typedef of one.
+          ROSE_ASSERT(Rose::AST::writtenDecltype(source_type) != nullptr);
           ROSE_ASSERT(semantic_lookup_type->isDependentType());
           for (SgBaseClass *existing : class_def->get_inheritances()) {
             if (isSgExpBaseClass(existing) &&

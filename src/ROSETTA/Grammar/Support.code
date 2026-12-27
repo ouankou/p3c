@@ -8019,9 +8019,11 @@ void SgBaseClass::set_global_qualification_required(
 SOURCE_BASECLASS_END
 
 SOURCE_EXP_BASE_CLASS_START
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 void SgExpBaseClass::post_construction_initialization() {
   ROSE_ASSERT(get_base_class() == nullptr);
-  auto *type = isSgDeclType(get_source_type());
+  SgDeclType *type = Rose::AST::writtenDecltype(get_source_type());
   ASSERT_not_null(type);
   ASSERT_not_null(type->get_base_expression());
 }
