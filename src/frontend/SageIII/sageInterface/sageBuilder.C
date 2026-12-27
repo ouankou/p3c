@@ -21417,31 +21417,27 @@ void SageBuilder::fixupCopyOfNodeFromSeparateFileInNewTargetAst(
               V_SgFunctionSymbol, memberFunctionSymbol_copy->get_type()));
 
       if (memberFunctionSymbolInTargetAST == NULL) {
-        SgBinaryOp *parentBinaryOp =
-            isSgBinaryOp(memberFunctionRefExp_copy->get_parent());
-        if ((isSgDotExp(parentBinaryOp) != NULL ||
-             isSgArrowExp(parentBinaryOp) != NULL) &&
-            parentBinaryOp->get_rhs_operand() == memberFunctionRefExp_copy) {
-          SgExpression *lhs = parentBinaryOp->get_lhs_operand();
-          ROSE_ASSERT(lhs != NULL);
-          SgType *type = lhs->get_type();
-          ROSE_ASSERT(type != NULL);
-          SgNamedType *namedType = isSgNamedType(type->stripType());
-          ROSE_ASSERT(namedType != NULL);
-          SgClassDeclaration *classDeclaration =
-              isSgClassDeclaration(namedType->get_declaration());
-          ROSE_ASSERT(classDeclaration != NULL);
-          SgClassDeclaration *definingClassDeclaration =
-              isSgClassDeclaration(classDeclaration->get_definingDeclaration());
-          ROSE_ASSERT(definingClassDeclaration != NULL);
-          SgClassDefinition *classDefinition =
-              definingClassDeclaration->get_definition();
-          ROSE_ASSERT(classDefinition != NULL);
-          memberFunctionSymbolInTargetAST =
-              isSgMemberFunctionSymbol(lookupAstCopyFixupSymbol(
-                  classDefinition, memberFunctionSymbol_copy->get_name(),
-                  V_SgFunctionSymbol, memberFunctionSymbol_copy->get_type()));
-        }
+        // The class of the function in the target file. The type of the object
+        // can be a derived class, or not be translated yet.
+        const auto *function = isSgMemberFunctionDeclaration(
+            memberFunctionSymbol_copy->get_declaration());
+        ASSERT_not_null(function);
+        const auto *classDeclaration =
+            isSgClassDeclaration(function->get_associatedClassDeclaration());
+        ASSERT_not_null(classDeclaration);
+        const SgClassType *classType = isSgClassType(
+            getTargetFileType(classDeclaration->get_type(), targetScope));
+        ASSERT_not_null(classType);
+        const SgClassDeclaration *definingClassDeclaration =
+            isSgClassDeclaration(
+                classType->get_declaration()->get_definingDeclaration());
+        ASSERT_not_null(definingClassDeclaration);
+        memberFunctionSymbolInTargetAST =
+            isSgMemberFunctionSymbol(lookupAstCopyFixupSymbol(
+                definingClassDeclaration->get_definition(),
+                memberFunctionSymbol_copy->get_name(), V_SgFunctionSymbol,
+                getTargetFileType(memberFunctionSymbol_copy->get_type(),
+                                  targetScope)));
       }
       if (memberFunctionSymbolInTargetAST == NULL) {
         fprintf(stderr,
