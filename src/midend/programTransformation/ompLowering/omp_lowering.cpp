@@ -3558,19 +3558,23 @@ void prependGlobalDeclPreservingLeadingPreproc(SgStatement *decl,
   SgDeclarationStatementPtrList &declarations =
       global_scope->get_declarations();
   SgEmptyDeclaration *last_preprocessing_anchor = nullptr;
-  bool passed_preprocessing_anchors = false;
+  // The anchors of a file come first among its own declarations. Those of the
+  // included headers are ahead of them.
+  std::set<int> files_with_declarations;
   for (SgDeclarationStatement *declaration : declarations) {
+    const int file = declaration->get_file_info()->get_physical_file_id();
     SgEmptyDeclaration *anchor = isSgEmptyDeclaration(declaration);
     const bool is_preprocessing_anchor =
         anchor != nullptr &&
         anchor->get_lexical_role() ==
             SgEmptyDeclaration::e_empty_declaration_preprocessing_anchor;
     if (!is_preprocessing_anchor) {
-      passed_preprocessing_anchors = true;
+      files_with_declarations.insert(file);
       continue;
     }
     anchor->validate_lexical_role();
-    if (passed_preprocessing_anchors || anchor->get_parent() != global_scope ||
+    if (files_with_declarations.count(file) != 0 ||
+        anchor->get_parent() != global_scope ||
         anchor->get_scope() != global_scope ||
         std::count(declarations.begin(), declarations.end(), anchor) != 1) {
       fprintf(stderr,
