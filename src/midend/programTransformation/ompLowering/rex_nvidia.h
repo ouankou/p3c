@@ -35,6 +35,17 @@ XOMP_INNER_BLOCK_REDUCTION_DECL(double, double)
 
 #undef XOMP_INNER_BLOCK_REDUCTION_DECL
 
+// The OpenMP functions for the code in kernels. A team is a block, and target
+// regions without a parallel construct have one thread in each block.
+extern "C" {
+inline __device__ int omp_is_initial_device(void) { return 0; }
+inline __device__ int omp_get_num_teams(void) { return gridDim.x; }
+inline __device__ int omp_get_team_num(void) { return blockIdx.x; }
+inline __device__ int omp_get_num_threads(void) { return blockDim.x; }
+inline __device__ int omp_get_thread_num(void) { return threadIdx.x; }
+inline __device__ int omp_in_parallel(void) { return blockDim.x > 1; }
+}
+
 struct DeviceEnvironmentTy {
   uint32_t DebugKind;
   uint32_t NumDevices;
