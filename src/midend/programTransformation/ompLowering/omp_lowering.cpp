@@ -5753,8 +5753,12 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
         captures.count(item.direct_variable_symbol) != 0) {
       item.is_implicit_target_variable =
           isImplicitTargetMapVariable(target, item.direct_variable_symbol);
-      item.use_literal_target_param = canUseLiteralTargetParam(
-          target, item.direct_variable_symbol, item.map_operator);
+      // The threads share the variable of a map clause.
+      item.use_literal_target_param =
+          canUseLiteralTargetParam(target, item.direct_variable_symbol,
+                                   item.map_operator) &&
+          (item.is_implicit_target_variable ||
+           !mayChange(body, item.direct_variable_symbol->get_declaration()));
       if (item.use_literal_target_param)
         offload_ctx.literal_target_param_syms.insert(
             item.direct_variable_symbol);

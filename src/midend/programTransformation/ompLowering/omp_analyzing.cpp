@@ -371,46 +371,61 @@ void patchUpPrivateVariables(SgFile *file) {
 
 // Visit the uses of variables that a directive has no clause for although they
 // are declared outside of its region.
+static void
+visitImplicitVariables(SgOmpClauseBodyStatement *target,
+                       const std::vector<VariantT> &clauses,
+                       const std::function<void(SgVariableSymbol *)> &visit) {
+  const VariantVector explicit_clauses = toVariantVector(clauses);
+  SgScopeStatement *directive_scope = target->get_scope();
+  ROSE_ASSERT(target->get_body() != NULL);
+  for (SgNode *node :
+       NodeQuery::querySubTree(target->get_body(), V_SgVarRefExp)) {
+    SgVariableSymbol *symbol = isSgVarRefExp(node)->get_symbol();
+    ROSE_ASSERT(symbol != NULL);
+    SgInitializedName *variable = symbol->get_declaration();
+    ROSE_ASSERT(variable != NULL);
+    if (shouldSkipImplicitDataSharingVar(variable))
+      continue;
+    SgScopeStatement *scope = variable->get_scope();
+    ROSE_ASSERT(scope != NULL);
+
+    // Variables with automatic storage duration that are declared in
+    // a scope inside the construct are private.
+    if (isAncestor(directive_scope, scope))
+      continue;
+    if (isInClauseVariableList(variable, target, explicit_clauses))
+      continue;
+    // Members of a class or structure are part of another variable.
+    if (isSgClassDefinition(scope))
+      continue;
+    visit(symbol);
+  }
+}
+
 static void visitImplicitVariables(
     SgFile *file, const std::vector<VariantT> &directives,
     const std::vector<VariantT> &clauses,
     const std::function<void(SgOmpClauseBodyStatement *, SgVariableSymbol *)>
         &visit) {
-  const VariantVector explicit_clauses = toVariantVector(clauses);
-  for (SgOmpClauseBodyStatement *target : collectDirectives(file, directives)) {
-    SgScopeStatement *directive_scope = target->get_scope();
-    ROSE_ASSERT(target->get_body() != NULL);
-    for (SgNode *node :
-         NodeQuery::querySubTree(target->get_body(), V_SgVarRefExp)) {
-      SgVariableSymbol *symbol = isSgVarRefExp(node)->get_symbol();
-      ROSE_ASSERT(symbol != NULL);
-      SgInitializedName *variable = symbol->get_declaration();
-      ROSE_ASSERT(variable != NULL);
-      if (shouldSkipImplicitDataSharingVar(variable))
-        continue;
-      SgScopeStatement *scope = variable->get_scope();
-      ROSE_ASSERT(scope != NULL);
-
-      // Variables with automatic storage duration that are declared in
-      // a scope inside the construct are private.
-      if (isAncestor(directive_scope, scope))
-        continue;
-      if (isInClauseVariableList(variable, target, explicit_clauses))
-        continue;
-      // Members of a class or structure are part of another variable.
-      if (isSgClassDefinition(scope))
-        continue;
+  for (SgOmpClauseBodyStatement *target : collectDirectives(file, directives))
+    visitImplicitVariables(target, clauses, [&](SgVariableSymbol *symbol) {
       visit(target, symbol);
-    }
-  }
+    });
 }
 
 // Adds variables to clauses of target directives that map them in one way. The
 // clauses of the source keep their variables, since they can have modifiers.
 class ImplicitMapClauses {
 public:
+  // A variable without a clause
   void add(SgOmpClauseBodyStatement *target, SgInitializedName *variable,
            SgExpression *locator, SgOmpClause::omp_map_operator_enum map_type) {
+    addItem(target, locator, map_type);
+    markImplicitTargetMapVariable(target, variable);
+  }
+
+  void addItem(SgOmpClauseBodyStatement *target, SgExpression *locator,
+               SgOmpClause::omp_map_operator_enum map_type) {
     SgOmpMapClause *&clause = clauses[{target, map_type}];
     if (clause == nullptr) {
       SgExprListExp *items = buildExprListExp();
@@ -425,7 +440,6 @@ public:
     locator->set_parent(item);
     setOneSourcePositionForTransformation(item);
     clause->get_variables()->append_expression(item);
-    markImplicitTargetMapVariable(target, variable);
   }
 
 private:
@@ -609,6 +623,90 @@ static bool isMappedBack(SgOmpClauseBodyStatement *target,
           !isCopiedIntoTarget(type));
 }
 
+// The clause for a variable that a parallel or teams region uses without naming
+// it in a clause
+static VariantT implicitDataSharingClause(SgOmpClauseBodyStatement *target,
+                                          SgInitializedName *variable) {
+  const auto defaults = getClause(target, V_SgOmpDefaultClause);
+  if (defaults.empty())
+    return V_SgOmpSharedClause;
+  VariantT clause = V_SgOmpSharedClause;
+  switch (isSgOmpDefaultClause(defaults.front())->get_data_sharing()) {
+  case SgOmpClause::e_omp_default_firstprivate:
+    clause = V_SgOmpFirstprivateClause;
+    break;
+  case SgOmpClause::e_omp_default_private:
+    clause = V_SgOmpPrivateClause;
+    break;
+  default:
+    return clause;
+  }
+  // The other parts of a combined directive update the variable of the region
+  // with these clauses.
+  VariantVector updates(V_SgOmpLastprivateClause);
+  updates.push_back(V_SgOmpReductionClause);
+  updates.push_back(V_SgOmpLinearClause);
+  for (SgOmpClauseBodyStatement *part = target;
+       part != nullptr && part->get_source_form_is_combined();) {
+    part = isSgOmpClauseBodyStatement(part->get_body());
+    if (part != nullptr && isInClauseVariableList(variable, part, updates))
+      return V_SgOmpSharedClause;
+  }
+  return clause;
+}
+
+bool mayChange(SgStatement *region, SgInitializedName *variable) {
+  // The indices of the loops that a directive divides are private.
+  std::set<SgNode *> private_regions;
+  for (SgNode *loop : NodeQuery::querySubTree(region, V_SgForStatement)) {
+    if (SageInterface::getLoopIndexVariable(loop) != variable)
+      continue;
+    SgNode *const outermost =
+        region->get_parent() != nullptr ? region->get_parent() : region;
+    for (SgNode *node = loop; node != outermost;) {
+      node = node->get_parent();
+      if (isSgOmpSimdStatement(node) != nullptr ||
+          (leafConstructs(node) & (kDistribute | kFor)) != 0)
+        private_regions.insert(node);
+    }
+  }
+  const VariantVector updates = toVariantVector(
+      {V_SgOmpReductionClause, V_SgOmpLastprivateClause, V_SgOmpLinearClause});
+  for (SgNode *node : NodeQuery::querySubTree(region, V_SgVarRefExp)) {
+    auto *reference = isSgVarRefExp(node);
+    if (reference->get_symbol()->get_declaration() != variable ||
+        std::any_of(private_regions.begin(), private_regions.end(),
+                    [&](SgNode *directive) {
+                      return SageInterface::isAncestor(directive, reference);
+                    }))
+      continue;
+    if (SageInterface::isUseByAddressVariableRef(reference))
+      return true;
+    if (auto *clause = SageInterface::getEnclosingNode<SgOmpClause>(reference))
+      if (std::find(updates.begin(), updates.end(), clause->variantT()) !=
+          updates.end())
+        return true;
+    // Look at the part of the variable that the program uses.
+    SgExpression *object = reference;
+    while (auto *access = isSgBinaryOp(object->get_parent())) {
+      const bool is_part =
+          access->get_lhs_operand() == object &&
+          (isSgDotExp(access) != nullptr ||
+           (isSgPntrArrRefExp(access) != nullptr &&
+            isSgArrayType(Rose::AST::referencedType(object->get_type())
+                              ->stripTypedefsAndModifiers()) != nullptr));
+      if (!is_part)
+        break;
+      object = access;
+    }
+    if (object->isUsedAsLValue() ||
+        isSgArrayType(Rose::AST::referencedType(object->get_type())
+                          ->stripTypedefsAndModifiers()) != nullptr)
+      return true;
+  }
+  return false;
+}
+
 // Give the program a copy of a variable for a target directive.
 static SgInitializedName *copyForTarget(SgOmpClauseBodyStatement *target,
                                         SgBasicBlock *block,
@@ -642,6 +740,51 @@ static SgInitializedName *copyForTarget(SgOmpClauseBodyStatement *target,
   return getFirstVarSym(copy)->get_declaration();
 }
 
+// The clauses that give a construct its own copy of a variable
+static const VariantVector own_variable_clauses = toVariantVector(
+    {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause, V_SgOmpReductionClause,
+     V_SgOmpLastprivateClause, V_SgOmpLinearClause});
+
+// The variables that threads or teams of a nested construct share and can
+// change although they are private to the target region:
+//   #pragma omp target firstprivate(x)
+//   #pragma omp parallel
+//   #pragma omp atomic
+//   x++;
+static std::vector<SgInitializedName *>
+findChangedCopies(SgOmpClauseBodyStatement *target,
+                  SgOmpClauseBodyStatement *nested) {
+  std::vector<SgInitializedName *> copies = collectClauseVariables(
+      target,
+      toVariantVector({V_SgOmpPrivateClause, V_SgOmpFirstprivateClause}));
+  visitImplicitVariables(
+      target,
+      {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause, V_SgOmpReductionClause,
+       V_SgOmpMapClause},
+      [&](SgVariableSymbol *symbol) {
+        SgInitializedName *variable = symbol->get_declaration();
+        SgType *type = Rose::AST::referencedType(variable->get_type())
+                           ->stripTypedefsAndModifiers();
+        const auto behavior = defaultmapBehavior(target, type);
+        if (std::find(copies.begin(), copies.end(), variable) == copies.end() &&
+            (behavior == SgOmpClause::e_omp_defaultmap_behavior_firstprivate ||
+             (behavior == SgOmpClause::e_omp_defaultmap_behavior_default &&
+              isCopiedIntoTarget(type))))
+          copies.push_back(variable);
+      });
+  copies.erase(
+      std::remove_if(copies.begin(), copies.end(),
+                     [&](SgInitializedName *variable) {
+                       return isInClauseVariableList(variable, nested,
+                                                     own_variable_clauses) ||
+                              implicitDataSharingClause(nested, variable) !=
+                                  V_SgOmpSharedClause ||
+                              !mayChange(nested->get_body(), variable);
+                     }),
+      copies.end());
+  return copies;
+}
+
 // Many programs nest the constructs that one kernel implements:
 //   #pragma omp target
 //   #pragma omp teams distribute parallel for
@@ -652,8 +795,11 @@ static void combineTargetDirectives(SgSourceFile *file) {
        collectDirectives(file, target_directives)) {
     // Variables that a nested construct updates, but not for the host
     std::vector<SgInitializedName *> local_results;
-    // Those that have no value at the beginning
-    std::set<SgInitializedName *> private_results;
+    // Copies in the target region that the threads of a nested construct share
+    // and can change
+    std::vector<SgInitializedName *> shared_copies;
+    // Those of both that have no value at the beginning
+    std::set<SgInitializedName *> private_copies;
     while (true) {
       SgStatement *region = target->get_body();
       while (SgBasicBlock *block = isSgBasicBlock(region)) {
@@ -668,9 +814,30 @@ static void combineTargetDirectives(SgSourceFile *file) {
       // one of the target directive.
       if (inner == 0 || (inner & (~inner + 1)) <= outer)
         break;
+
+      std::vector<SgInitializedName *> changed_copies;
+      if ((inner & (kTeams | kParallel)) != 0)
+        changed_copies = findChangedCopies(target, nested);
+      // There is no object for each team.
+      const VariantVector copies =
+          toVariantVector({V_SgOmpPrivateClause, V_SgOmpFirstprivateClause});
+      if (outer != kTarget &&
+          std::any_of(changed_copies.begin(), changed_copies.end(),
+                      [&](SgInitializedName *variable) {
+                        return isInClauseVariableList(variable, target, copies);
+                      }))
+        break;
       SgOmpClauseBodyStatement *combined = buildTargetDirective(outer | inner);
       if (combined == nullptr)
         break;
+
+      for (SgInitializedName *variable : changed_copies) {
+        if (isInClauseVariableList(variable, target, V_SgOmpPrivateClause))
+          private_copies.insert(variable);
+        for (VariantT kind : {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause})
+          removeClauseVariable(target, kind, variable);
+        shared_copies.push_back(variable);
+      }
 
       if ((inner & kParallel) != 0) {
         nameConstructOfIfClause(target, SgOmpClause::e_omp_if_target);
@@ -684,7 +851,9 @@ static void combineTargetDirectives(SgSourceFile *file) {
       for (SgInitializedName *variable :
            collectClauseVariables(nested, results)) {
         if (!isInClauseVariableList(variable, target, V_SgOmpReductionClause) &&
-            (isInClauseVariableList(variable, target, V_SgOmpPrivateClause) ||
+            (std::find(shared_copies.begin(), shared_copies.end(), variable) !=
+                 shared_copies.end() ||
+             isInClauseVariableList(variable, target, V_SgOmpPrivateClause) ||
              isInClauseVariableList(variable, target,
                                     V_SgOmpFirstprivateClause) ||
              !isMappedBack(target, variable))) {
@@ -692,18 +861,19 @@ static void combineTargetDirectives(SgSourceFile *file) {
               local_results.end())
             local_results.push_back(variable);
           if (isInClauseVariableList(variable, target, V_SgOmpPrivateClause))
-            private_results.insert(variable);
+            private_copies.insert(variable);
         }
       }
       // The clauses of the inner construct decide about its variables.
-      for (SgInitializedName *variable : collectClauseVariables(
-               nested, toVariantVector(
-                           {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
-                            V_SgOmpReductionClause, V_SgOmpLastprivateClause,
-                            V_SgOmpLinearClause})))
+      for (SgInitializedName *variable :
+           collectClauseVariables(nested, own_variable_clauses)) {
         for (VariantT kind : {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
                               V_SgOmpSharedClause, V_SgOmpReductionClause})
           removeClauseVariable(target, kind, variable);
+        shared_copies.erase(
+            std::remove(shared_copies.begin(), shared_copies.end(), variable),
+            shared_copies.end());
+      }
 
       initializeDirective(combined, takeBody(nested), target);
       moveClauses(target, combined);
@@ -714,12 +884,20 @@ static void combineTargetDirectives(SgSourceFile *file) {
       target = combined;
     }
 
-    if (local_results.empty())
+    if (local_results.empty() && shared_copies.empty())
       continue;
     SgBasicBlock *block = replaceByBlock(target);
     for (SgInitializedName *variable : local_results)
       copyForTarget(target, block, variable,
-                    private_results.count(variable) == 0);
+                    private_copies.count(variable) == 0);
+    ImplicitMapClauses map_clauses;
+    for (SgInitializedName *variable : shared_copies) {
+      const bool has_value = private_copies.count(variable) == 0;
+      map_clauses.addItem(
+          target,
+          buildVarRefExp(copyForTarget(target, block, variable, has_value)),
+          has_value ? SgOmpClause::e_omp_map_to : SgOmpClause::e_omp_map_alloc);
+    }
   }
 }
 
@@ -930,38 +1108,6 @@ static void patchUpImplicitMappingVariables(SgFile *file,
                           V_SgOmpReductionClause, V_SgOmpMapClause},
                          map_variable);
 } // end patchUpImplicitMappingVariables()
-
-// The clause for a variable that a parallel or teams region uses without naming
-// it in a clause
-static VariantT implicitDataSharingClause(SgOmpClauseBodyStatement *target,
-                                          SgInitializedName *variable) {
-  const auto defaults = getClause(target, V_SgOmpDefaultClause);
-  if (defaults.empty())
-    return V_SgOmpSharedClause;
-  VariantT clause = V_SgOmpSharedClause;
-  switch (isSgOmpDefaultClause(defaults.front())->get_data_sharing()) {
-  case SgOmpClause::e_omp_default_firstprivate:
-    clause = V_SgOmpFirstprivateClause;
-    break;
-  case SgOmpClause::e_omp_default_private:
-    clause = V_SgOmpPrivateClause;
-    break;
-  default:
-    return clause;
-  }
-  // The other parts of a combined directive update the variable of the region
-  // with these clauses.
-  VariantVector updates(V_SgOmpLastprivateClause);
-  updates.push_back(V_SgOmpReductionClause);
-  updates.push_back(V_SgOmpLinearClause);
-  for (SgOmpClauseBodyStatement *part = target;
-       part != nullptr && part->get_source_form_is_combined();) {
-    part = isSgOmpClauseBodyStatement(part->get_body());
-    if (part != nullptr && isInClauseVariableList(variable, part, updates))
-      return V_SgOmpSharedClause;
-  }
-  return clause;
-}
 
 static void patchUpImplicitSharedVariables(SgFile *file) {
   auto add_clause = [&](SgOmpClauseBodyStatement *target,
