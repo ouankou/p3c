@@ -32262,46 +32262,59 @@ static void moveSymbolTableBetweenBlocks(
   }
 }
 
-// helper function to move a single statement or declaration from a block to
-// another
-static void moveOneStatement(SgScopeStatement *sourceBlock,
-                             SgScopeStatement *targetBlock, SgStatement *stmt) {
-  SgLabelStatement *functionLabel = isSgLabelStatement(stmt);
-  SgFunctionDefinition *sourceLabelFunction = NULL;
-  SgFunctionDefinition *targetLabelFunction = NULL;
-  SgLabelSymbol *functionLabelSymbol = NULL;
-  if (functionLabel != NULL) {
-    sourceLabelFunction =
-        SageInterface::getEnclosingFunctionDefinition(sourceBlock, true);
-    targetLabelFunction =
-        SageInterface::getEnclosingFunctionDefinition(targetBlock, true);
-    functionLabelSymbol =
-        isSgLabelSymbol(functionLabel->get_symbol_from_symbol_table());
-    SgLabelSymbol *publishedSourceSymbol =
-        sourceLabelFunction != NULL ? sourceLabelFunction->lookup_label_symbol(
-                                          functionLabel->get_label())
-                                    : NULL;
-    if (sourceLabelFunction == NULL || targetLabelFunction == NULL ||
-        functionLabel->get_parent() != sourceBlock ||
-        functionLabel->get_scope() != sourceLabelFunction ||
-        functionLabelSymbol == NULL ||
-        functionLabelSymbol != publishedSourceSymbol ||
-        functionLabelSymbol->get_declaration() != functionLabel ||
-        functionLabelSymbol->get_parent() !=
-            sourceLabelFunction->get_symbol_table()) {
+// Give the labels in a statement to the function of the target.  The scope of a
+// label is its function, however deep in other statements the label is.
+static void moveLabels(SgScopeStatement *sourceBlock,
+                       SgScopeStatement *targetBlock, SgStatement *stmt) {
+  const std::vector<SgLabelStatement *> labels =
+      SageInterface::querySubTree<SgLabelStatement>(stmt, V_SgLabelStatement);
+  if (labels.empty())
+    return;
+  SgFunctionDefinition *source =
+      SageInterface::getEnclosingFunctionDefinition(sourceBlock, true);
+  SgFunctionDefinition *target =
+      SageInterface::getEnclosingFunctionDefinition(targetBlock, true);
+  for (SgLabelStatement *label : labels) {
+    // A lambda or a local class can have labels of its own.
+    if (SageInterface::getEnclosingFunctionDefinition(label) != source)
+      continue;
+    const SgName name = label->get_label();
+    SgLabelSymbol *symbol =
+        isSgLabelSymbol(label->get_symbol_from_symbol_table());
+    if (source == nullptr || target == nullptr ||
+        label->get_scope() != source || symbol == nullptr ||
+        source->lookup_label_symbol(name) != symbol ||
+        symbol->get_declaration() != label ||
+        symbol->get_parent() != source->get_symbol_table()) {
       fprintf(stderr,
               "REX_AST_INVARIANT[function-label-move]: label=%p symbol=%p "
               "source=%p function=%p target-function=%p has no exact "
               "source function ownership\n",
-              static_cast<void *>(functionLabel),
-              static_cast<void *>(functionLabelSymbol),
-              static_cast<void *>(sourceBlock),
-              static_cast<void *>(sourceLabelFunction),
-              static_cast<void *>(targetLabelFunction));
+              static_cast<void *>(label), static_cast<void *>(symbol),
+              static_cast<void *>(sourceBlock), static_cast<void *>(source),
+              static_cast<void *>(target));
       ROSE_ABORT();
     }
+    if (source == target)
+      continue;
+    if (SgLabelSymbol *collision = target->lookup_label_symbol(name)) {
+      fprintf(stderr,
+              "REX_AST_INVARIANT[function-label-move]: label=%p name=%s "
+              "collides with target symbol=%p\n",
+              static_cast<void *>(label), name.getString().c_str(),
+              static_cast<void *>(collision));
+      ROSE_ABORT();
+    }
+    source->remove_symbol(symbol);
+    label->set_scope(target);
+    target->insert_symbol(name, symbol);
   }
+}
 
+// helper function to move a single statement or declaration from a block to
+// another
+static void moveOneStatement(SgScopeStatement *sourceBlock,
+                             SgScopeStatement *targetBlock, SgStatement *stmt) {
   if (SgDeclarationGroupStatement *group =
           isSgDeclarationGroupStatement(stmt)) {
     group->validate();
@@ -32330,43 +32343,13 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
     }
   }
 
+  moveLabels(sourceBlock, targetBlock, stmt);
+
   // append statement to the target block
   targetBlock->append_statement(stmt);
 
   // Make sure that the parents are set.
   ASSERT_require(stmt->get_parent() == targetBlock);
-
-  if (functionLabel != NULL && sourceLabelFunction != targetLabelFunction) {
-    SgLabelSymbol *collision =
-        targetLabelFunction->lookup_label_symbol(functionLabel->get_label());
-    if (collision != NULL) {
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-label-move]: label=%p name=%s "
-              "collides with target symbol=%p\n",
-              static_cast<void *>(functionLabel),
-              functionLabel->get_label().getString().c_str(),
-              static_cast<void *>(collision));
-      ROSE_ABORT();
-    }
-    sourceLabelFunction->remove_symbol(functionLabelSymbol);
-    functionLabel->set_scope(targetLabelFunction);
-    targetLabelFunction->insert_symbol(functionLabel->get_label(),
-                                       functionLabelSymbol);
-  }
-  if (functionLabel != NULL &&
-      (functionLabel->get_scope() != targetLabelFunction ||
-       targetLabelFunction->lookup_label_symbol(functionLabel->get_label()) !=
-           functionLabelSymbol ||
-       functionLabelSymbol->get_declaration() != functionLabel ||
-       functionLabelSymbol->get_parent() !=
-           targetLabelFunction->get_symbol_table())) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-label-move]: label=%p symbol=%p did "
-            "not publish exact target function ownership\n",
-            static_cast<void *>(functionLabel),
-            static_cast<void *>(functionLabelSymbol));
-    ROSE_ABORT();
-  }
 
   // GNU statement-expression bodies carry an explicit semantic scope in
   // addition to their structural SgStatementExpression owner.  Moving an
@@ -32407,14 +32390,10 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
           isSgEnumDeclaration(stmt) || isSgClassDeclaration(stmt) ||
           isSgAccessLabelStatement(stmt) ||
           isSgDeclarationGroupStatement(stmt)) {
-      } else if (functionLabel != NULL) {
-        if (functionLabel->get_scope() != targetLabelFunction) {
-          fprintf(stderr,
-                  "REX_AST_INVARIANT[function-label-move]: label=%p does not "
-                  "retain its exact target function scope\n",
-                  static_cast<void *>(functionLabel));
-          ROSE_ABORT();
-        }
+      } else if (isSgLabelStatement(stmt)) {
+        ROSE_ASSERT(
+            stmt->get_scope() ==
+            SageInterface::getEnclosingFunctionDefinition(targetBlock, true));
       } else {
         fprintf(stderr,
                 "REX_AST_INVARIANT[statement-scope-move]: statement=%p/%s "
