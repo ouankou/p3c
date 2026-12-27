@@ -35961,6 +35961,11 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
     if (llvm::isa<clang::UsingShadowDecl>(inner_decl)) {
       continue;
     }
+    // The class of a lambda is translated with its expression.
+    if (const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(inner_decl);
+        record != nullptr && record->isLambda()) {
+      continue;
+    }
 
     clang::TagDecl *tag_decl = llvm::dyn_cast<clang::TagDecl>(inner_decl);
     if (tag_decl != nullptr) {
