@@ -753,6 +753,14 @@ if(ENABLE-C AND
     exact
     c
     simd_addr3/rex_omp_simd_ordered_runtime_c)
+  add_omp_semantic_test(
+    omp_lowering_c_semantic_rex_omp_simd_nested_blocks_c
+    $<TARGET_FILE:rex_omp_simd_addr3_translator>
+    ${ROSE_LLVM_CLANG_C_DRIVER}
+    rex_omp_simd_nested_blocks.c
+    exact
+    c
+    simd_addr3/rex_omp_simd_nested_blocks_c)
 
   set(_omp_simd_length_cases
     "absent|rex_omp_simd_length_absent.c|_mm512_loadu_ps"

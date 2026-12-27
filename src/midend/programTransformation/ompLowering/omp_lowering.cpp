@@ -10704,6 +10704,8 @@ static void lowerLoopTransformations(SgStatement *node) {
     }
     if (hasClause(*it, V_SgOmpCollapseClause))
       transOmpCollapse(*it);
+    if (SageInterface::isBodyStatement(*it))
+      SageInterface::makeSingleStatementBodyToBlock(*it);
     transOmpSimd(*it);
   }
 }

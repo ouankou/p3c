@@ -975,28 +975,10 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
   semantic_source->set_target_abi(target_abi);
   semantic_source->set_target_size_type(target_size_type);
 
-  SgFunctionDeclaration *source_function =
-      SageInterface::getEnclosingFunctionDeclaration(source_target, true);
-  SgFunctionParameterList *source_parameters =
-      source_function != nullptr ? source_function->get_parameterList()
-                                 : nullptr;
-  if (source_function == nullptr || source_parameters == nullptr ||
-      source_parameters->get_parent() != source_function)
-    failSimdContract("omp-simd-backend", source_target,
-                     "has no exact enclosing function parameter identity");
-
-  // The copied function body is normalized inside a private semantic
-  // translation unit before it is committed.  Publish an exact shadow of the
-  // enclosing parameter environment in that unit so ordinary lexical lookup
-  // remains valid while statements acquire new block scopes.  These identities
-  // are transaction-local and are remapped to their source counterparts before
-  // the transformed region leaves the sandbox.
-  SgFunctionParameterList *parameters =
-      buildSemanticFunctionParameterList(source_parameters);
   SgFunctionDeclaration *sandbox_function = buildDefiningFunctionDeclaration(
       function_declaration_ownership::sourceLexicalIn(semantic_global),
-      "__rex_detached_simd_backend", buildVoidType(), parameters,
-      semantic_global);
+      "__rex_detached_simd_backend", buildVoidType(),
+      buildFunctionParameterList(), semantic_global);
   SgFunctionDefinition *definition = sandbox_function != nullptr
                                          ? sandbox_function->get_definition()
                                          : nullptr;
@@ -1033,59 +1015,33 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
         entry.first != entry.second)
       original_by_copy.emplace(entry.second, entry.first);
   }
-  const SgInitializedNamePtrList &source_parameter_names =
-      source_parameters->get_args();
-  const SgInitializedNamePtrList &sandbox_parameter_names =
-      parameters->get_args();
-  if (source_parameter_names.size() != sandbox_parameter_names.size())
-    failSimdContract("omp-simd-backend", parameters,
-                     "did not preserve the exact parameter cardinality");
-  for (size_t index = 0; index < source_parameter_names.size(); ++index) {
-    SgInitializedName *source_name = source_parameter_names[index];
-    SgInitializedName *sandbox_name = sandbox_parameter_names[index];
-    SgVariableSymbol *source_symbol =
-        source_name != nullptr
-            ? isSgVariableSymbol(
-                  source_name->search_for_symbol_from_symbol_table())
-            : nullptr;
-    SgVariableSymbol *sandbox_symbol =
-        sandbox_name != nullptr
-            ? isSgVariableSymbol(
-                  sandbox_name->search_for_symbol_from_symbol_table())
-            : nullptr;
-    if (source_name == nullptr || sandbox_name == nullptr ||
-        source_name->get_name() != sandbox_name->get_name() ||
-        source_name->get_type() != sandbox_name->get_type() ||
-        source_symbol == nullptr || sandbox_symbol == nullptr ||
-        source_symbol->get_declaration() != source_name ||
-        sandbox_symbol->get_declaration() != sandbox_name)
-      failSimdContract("omp-simd-backend", sandbox_name,
-                       "did not publish one exact shadow parameter identity");
-    original_by_copy.emplace(sandbox_name, source_name);
-    original_by_copy.emplace(sandbox_symbol, source_symbol);
-  }
-
   // Normalization performs ordinary lexical lookup in the private translation
-  // unit. Publish exact shadows for referenced globals as well as parameters.
-  std::map<SgInitializedName *, SgVariableSymbol *> global_shadows;
+  // unit.  Publish a shadow of every variable that the copied scope uses and
+  // doesn't declare.  Several variables can have the same name (::x and x), but
+  // a name stands for only one of them here.  These identities are
+  // transaction-local and are remapped to their source counterparts before the
+  // transformed region leaves the sandbox.
+  std::set<SgName> names;
+  for (SgNode *node :
+       NodeQuery::querySubTree(copied_scope, V_SgInitializedName))
+    names.insert(isSgInitializedName(node)->get_name());
+  std::map<SgInitializedName *, SgVariableSymbol *> shadows;
   for (SgNode *node : NodeQuery::querySubTree(copied_scope, V_SgVarRefExp)) {
     SgVarRefExp *reference = isSgVarRefExp(node);
     ROSE_ASSERT(reference != nullptr && reference->get_symbol() != nullptr);
     SgVariableSymbol *source_symbol = reference->get_symbol();
     SgInitializedName *source_name = source_symbol->get_declaration();
     ROSE_ASSERT(source_name != nullptr);
-    if (isSgGlobal(source_name->get_scope()) == nullptr)
+    if (original_by_copy.count(source_name) != 0 ||
+        isSgClassDefinition(source_name->get_scope()) != nullptr)
       continue;
-    auto found = global_shadows.find(source_name);
-    if (found == global_shadows.end()) {
-      if (semantic_global->lookup_symbol(source_name->get_name()) != nullptr)
-        failSimdContract("omp-simd-global-shadow", source_name,
-                         "conflicts with a distinct sandbox declaration");
-      SgType *type = SageBuilder::getTargetFileType(source_name->get_type(),
-                                                    semantic_global);
-      ROSE_ASSERT(type != nullptr);
+    auto found = shadows.find(source_name);
+    if (found == shadows.end()) {
+      SgName name = source_name->get_name();
+      if (!names.insert(name).second)
+        name = generateUniqueVariableName(copied_scope, name.getString());
       SgVariableDeclaration *declaration = buildVariableDeclaration(
-          source_name->get_name(), type, nullptr, semantic_global);
+          name, source_name->get_type(), nullptr, semantic_global);
       declaration->get_declarationModifier().get_storageModifier().setExtern();
       appendStatement(declaration, semantic_global);
       ROSE_ASSERT(declaration->get_variables().size() == 1);
@@ -1096,7 +1052,7 @@ buildDetachedSimdBackendPlan(SgOmpSimdStatement *source_target) {
                   shadow->get_scope() == semantic_global);
       original_by_copy.emplace(shadow, source_name);
       original_by_copy.emplace(symbol, source_symbol);
-      found = global_shadows.emplace(source_name, symbol).first;
+      found = shadows.emplace(source_name, symbol).first;
     }
     reference->set_symbol(found->second);
   }

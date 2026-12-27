@@ -27,6 +27,13 @@ void accumulate(float *values, float __part0, int count) {
   }
 }
 
+// The loop uses two variables with the same name.
+void scale(float *values, float global_total, int count) {
+#pragma omp simd
+  for (int i = 0; i < count; ++i)
+    values[i] = values[i] * global_total + ::global_total;
+}
+
 int main() {
   float values[4] = {1, 2, 3, 4};
   accumulate(values, 10, 4);
@@ -35,9 +42,9 @@ int main() {
     return 1;
   accumulate(values, 10, 4);
   accumulate(values, 10, 0);
-  return left::total == 45 && right::total == 207 && left::product == 663552 &&
-                 right::product == 43200 && left::difference == -9 &&
-                 global_total == 43
-             ? 0
-             : 2;
+  if (left::total != 45 || right::total != 207 || left::product != 663552 ||
+      right::product != 43200 || left::difference != -9 || global_total != 43)
+    return 2;
+  scale(values, 2, 4);
+  return values[0] == 45 && values[3] == 51 ? 0 : 3;
 }
