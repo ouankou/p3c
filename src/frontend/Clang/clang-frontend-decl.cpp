@@ -30230,8 +30230,17 @@ bool declarationRangeIsMacroExpansionFragment(
 
 } // namespace
 
+bool ClangToSageTranslator::isPragmaAttribute(
+    const clang::Attr *attribute) const {
+  return p_pragma_attribute_locations.count(
+             attribute->getRange().getBegin().getRawEncoding()) != 0;
+}
+
 bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
-  const ClangDeclAttrSnapshot decl_attributes = clangDeclAttrs(decl);
+  ClangDeclAttrSnapshot decl_attributes = clangDeclAttrs(decl);
+  llvm::erase_if(decl_attributes, [this](const clang::Attr *attribute) {
+    return isPragmaAttribute(attribute);
+  });
   if (*node == nullptr) {
     return false;
   }
@@ -58021,33 +58030,33 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool has_stdcall_attr = function_decl->hasAttr<clang::StdCallAttr>();
   const bool has_cdecl_attr = function_decl->hasAttr<clang::CDeclAttr>();
   const bool has_noreturn_attr = func_ext_info.getNoReturn();
-  const bool has_constructor_attr =
-      function_decl->hasAttr<clang::ConstructorAttr>();
-  const bool has_destructor_attr =
-      function_decl->hasAttr<clang::DestructorAttr>();
   // Clang gives library functions attributes that the source does not have.
-  auto is_written = [](const clang::Attr *attr) { return !attr->isImplicit(); };
-  const bool has_pure_attr = llvm::any_of(
-      function_decl->specific_attrs<clang::PureAttr>(), is_written);
+  std::set<clang::attr::Kind> written_attributes;
+  for (const clang::Attr *attribute : function_decl->attrs())
+    if (!attribute->isImplicit() && !isPragmaAttribute(attribute))
+      written_attributes.insert(attribute->getKind());
+  auto has_written = [&](clang::attr::Kind kind) {
+    return written_attributes.count(kind) != 0;
+  };
+  const bool has_constructor_attr = has_written(clang::attr::Constructor);
+  const bool has_destructor_attr = has_written(clang::attr::Destructor);
+  const bool has_pure_attr = has_written(clang::attr::Pure);
   const clang::FunctionProtoType *function_proto_for_attributes =
       funcQualType->getAs<clang::FunctionProtoType>();
   const bool has_nothrow_attr =
       function_proto_for_attributes != nullptr &&
       function_proto_for_attributes->getExceptionSpecType() ==
           clang::EST_NoThrow;
-  const bool has_const_attr = llvm::any_of(
-      function_decl->specific_attrs<clang::ConstAttr>(), is_written);
-  const bool has_weak_attr = function_decl->hasAttr<clang::WeakAttr>();
-  const bool has_unused_attr = function_decl->hasAttr<clang::UnusedAttr>();
-  const bool has_used_attr = function_decl->hasAttr<clang::UsedAttr>();
-  const bool has_deprecated_attr =
-      function_decl->hasAttr<clang::DeprecatedAttr>();
+  const bool has_const_attr = has_written(clang::attr::Const);
+  const bool has_weak_attr = has_written(clang::attr::Weak);
+  const bool has_unused_attr = has_written(clang::attr::Unused);
+  const bool has_used_attr = has_written(clang::attr::Used);
+  const bool has_deprecated_attr = has_written(clang::attr::Deprecated);
   const bool has_malloc_attr = ([&]() {
     for (const clang::RestrictAttr *attr :
          function_decl->specific_attrs<clang::RestrictAttr>()) {
-      if (attr == nullptr) {
+      if (attr->isImplicit() || isPragmaAttribute(attr))
         continue;
-      }
       const clang::RestrictAttr::Spelling spelling =
           attr->getSemanticSpelling();
       if (spelling == clang::RestrictAttr::GNU_malloc ||
@@ -58058,13 +58067,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     return false;
   })();
-  const bool has_naked_attr = function_decl->hasAttr<clang::NakedAttr>();
-  const bool has_noinline_attr = function_decl->hasAttr<clang::NoInlineAttr>();
-  const bool has_always_inline_attr =
-      function_decl->hasAttr<clang::AlwaysInlineAttr>();
-  const bool has_weakref_attr = function_decl->hasAttr<clang::WeakRefAttr>();
+  const bool has_naked_attr = has_written(clang::attr::Naked);
+  const bool has_noinline_attr = has_written(clang::attr::NoInline);
+  const bool has_always_inline_attr = has_written(clang::attr::AlwaysInline);
+  const bool has_weakref_attr = has_written(clang::attr::WeakRef);
   const bool has_warn_unused_result_attr =
-      function_decl->hasAttr<clang::WarnUnusedResultAttr>();
+      has_written(clang::attr::WarnUnusedResult);
   typedef SgFunctionModifier::gnu_attribute_parameter_index_list_t
       GnuAttributeParameterIndexList;
   typedef SgFunctionModifier::gnu_attribute_parameter_index_list_list_t

@@ -1733,6 +1733,18 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
     translator->setOpenMPPragmaCallback(omp_callback);
   }
 
+  struct PragmaAttributeCallback : clang::PPCallbacks {
+    ClangToSageTranslator &translator;
+    explicit PragmaAttributeCallback(ClangToSageTranslator &translator)
+        : translator(translator) {}
+    void PragmaDirective(clang::SourceLocation,
+                         clang::PragmaIntroducerKind) override {
+      translator.recordPragmaAttributes();
+    }
+  };
+  compiler_instance->getPreprocessor().addPPCallbacks(
+      std::make_unique<PragmaAttributeCallback>(*translator));
+
   compiler_instance->setASTConsumer(std::move(translator_ptr));
 
   // FrontendAction eagerly loads every unnamed module file before Sema starts.
@@ -3560,6 +3572,15 @@ void ClangToSageTranslator::synchronizeOpenMPCVariantScope(
     ROSE_ASSERT(p_openmp_c_variant_scopes.empty() &&
                 p_openmp_variant_boundary_cursor == boundaries.size());
   }
+}
+
+void ClangToSageTranslator::recordPragmaAttributes() {
+  if (!p_compiler_instance->hasSema())
+    return;
+  for (const auto &group : p_compiler_instance->getSema().PragmaAttributeStack)
+    for (const auto &entry : group.Entries)
+      p_pragma_attribute_locations.insert(
+          entry.Attribute->getRange().getBegin().getRawEncoding());
 }
 
 void ClangToSageTranslator::recordExpandedToken(const clang::Token &token) {
