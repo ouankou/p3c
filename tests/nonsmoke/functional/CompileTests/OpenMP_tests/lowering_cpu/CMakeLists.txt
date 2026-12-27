@@ -13,6 +13,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_clause_types.cpp
     rex_omp_collapse_constant_expression.c
     rex_omp_lowering_collapse.c
+    rex_omp_lowering_compound_literals.c
+    rex_omp_lowering_compound_literals.cpp
     rex_omp_lowering_copyin.c
     rex_omp_lowering_copyin.cpp
     rex_omp_lowering_copyprivate.c

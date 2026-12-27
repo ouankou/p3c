@@ -388,7 +388,13 @@ static bool isImplicitMemberVarRef(const SgVarRefExp *var_ref) {
     return false;
   }
 
+  // {.field = value}
   SgNode *parent = var_ref->get_parent();
+  auto *designator = isSgDesignator(parent);
+  if (designator != nullptr &&
+      designator->get_kind() == SgDesignator::e_designator_field)
+    return false;
+
   SgBinaryOp *binary_parent = isSgBinaryOp(parent);
   if ((isSgDotExp(parent) != NULL || isSgArrowExp(parent) != NULL) &&
       binary_parent != NULL && binary_parent->get_rhs_operand() == var_ref) {

@@ -11540,7 +11540,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
       if (source_syntax_type != NULL) {
         target_name->set_cxx_source_type(projectSourceType(
             source_syntax_type, target_type_scope, source_name, target_name));
-        ROSE_ASSERT(SageInterface::cxxSourceTypeMatchesSemanticType(
+        ROSE_ASSERT(SageInterface::cxxSourceTypeMatchesObjectType(
             target_name->get_cxx_source_type(), target_type));
       }
     }
