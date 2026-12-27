@@ -1531,6 +1531,8 @@ struct ResolvedMapItem {
   bool is_implicit_base_pointer = false;
   bool is_implicit_target_variable = false;
   bool use_literal_target_param = false;
+  // Whether the kernel has a parameter that gets this argument
+  bool is_kernel_argument = false;
   SgVariableSymbol *direct_variable_symbol = nullptr;
 };
 
@@ -1560,6 +1562,8 @@ struct ExpandedMapEntry {
   SgOmpClause::omp_map_operator_enum use_map_op =
       SgOmpClause::e_omp_map_unknown;
   int runtime_flag_bits = 0;
+  // For a mapper: whether the kernel has a parameter for the mapped variable
+  bool is_kernel_argument = false;
   SgStatement *anchor_stmt = nullptr;
 };
 
@@ -2468,7 +2472,7 @@ int buildRuntimeMapTypeFlags(SgOmpClause::omp_map_operator_enum op,
                              int runtime_flag_bits) {
   const SgOmpClause::omp_map_operator_enum normalized_op =
       normalizeMapperMapOperator(op);
-  int flags = OMP_TGT_MAPTYPE_TARGET_PARAM | runtime_flag_bits;
+  int flags = runtime_flag_bits;
 
   switch (normalized_op) {
   case SgOmpClause::e_omp_map_alloc:
@@ -2691,21 +2695,6 @@ ResolvedMapperInfo resolveVisibleMapperForExpression(
   return result;
 }
 
-std::vector<const ResolvedMapItem *>
-getOrderedResolvedMapItems(const std::vector<ResolvedMapItem> &items) {
-  std::vector<const ResolvedMapItem *> ordered_items;
-  ordered_items.reserve(items.size());
-  for (const ResolvedMapItem &item : items) {
-    ordered_items.push_back(&item);
-  }
-  std::stable_sort(ordered_items.begin(), ordered_items.end(),
-                   [](const ResolvedMapItem *lhs, const ResolvedMapItem *rhs) {
-                     return lhs->is_implicit_base_pointer &&
-                            !rhs->is_implicit_base_pointer;
-                   });
-  return ordered_items;
-}
-
 struct MapArgumentExpressions {
   SgExpression *mapping_expression = nullptr;
   SgExpression *mapping_base_expression = nullptr;
@@ -2742,9 +2731,10 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
 
   MapArgumentExpressions result;
   int runtime_flag_bits = item.runtime_flag_bits;
-  if (item.is_implicit_base_pointer) {
+  if (item.is_implicit_base_pointer)
     runtime_flag_bits |= OMP_TGT_MAPTYPE_IMPLICIT;
-  }
+  if (item.is_kernel_argument)
+    runtime_flag_bits |= OMP_TGT_MAPTYPE_TARGET_PARAM;
 
   const bool treat_as_array =
       !dimensions.empty() ||
@@ -2833,8 +2823,7 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
     }
     result.mapping_type_expression = buildIntVal(literal_flags);
   } else if (is_implicit_pointer_map) {
-    result.mapping_type_expression =
-        buildIntVal(OMP_TGT_MAPTYPE_TARGET_PARAM | runtime_flag_bits);
+    result.mapping_type_expression = buildIntVal(runtime_flag_bits);
   } else {
     result.mapping_type_expression = buildIntVal(
         buildRuntimeMapTypeFlags(item.map_operator, runtime_flag_bits));
@@ -3038,15 +3027,6 @@ bool hasDynamicExpandedMapEntries(const std::vector<ExpandedMapEntry> &items) {
   return false;
 }
 
-void collectDirectResolvedMapItems(const std::vector<ExpandedMapEntry> &items,
-                                   std::vector<ResolvedMapItem> &direct_items) {
-  for (const ExpandedMapEntry &item : items) {
-    if (item.kind == ExpandedMapEntryKind::direct_item) {
-      direct_items.push_back(item.direct_item);
-    }
-  }
-}
-
 // Entries that expand to a number of arguments that is only known at run time
 // make all of them dynamic, since the order matters.
 MapArguments
@@ -3057,11 +3037,9 @@ buildMapArguments(const std::vector<ExpandedMapEntry> &expanded_entries,
     arguments.dynamic_entries = expanded_entries;
     return arguments;
   }
-  std::vector<ResolvedMapItem> items;
-  collectDirectResolvedMapItems(expanded_entries, items);
-  for (const ResolvedMapItem *item : getOrderedResolvedMapItems(items))
+  for (const ExpandedMapEntry &entry : expanded_entries)
     arguments.single.push_back(
-        buildResolvedMapItemArgumentExpressions(*item, scope));
+        buildResolvedMapItemArgumentExpressions(entry.direct_item, scope));
   return arguments;
 }
 
@@ -3675,8 +3653,11 @@ static void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
   }
 }
 
-static void lowerLiteralTargetKernelParameters(
+// The runtime passes the launch arguments by position. `argument_captures` are
+// the captured variables in this order.
+static void lowerTargetKernelParameters(
     SgFunctionDeclaration *outlined_func,
+    const std::vector<const SgVariableSymbol *> &argument_captures,
     const ASTtools::VarSymSet_t &literal_syms,
     const Outliner::OutlinedFunctionParameterBindings &parameter_bindings) {
   ROSE_ASSERT(outlined_func != NULL);
@@ -3732,6 +3713,32 @@ static void lowerLiteralTargetKernelParameters(
     ROSE_ASSERT(binding.second->get_parent() == params);
     ROSE_ASSERT(std::count(params->get_args().begin(), params->get_args().end(),
                            binding.second) == 1);
+  }
+
+  std::vector<size_t> positions;
+  for (const SgVariableSymbol *capture : argument_captures) {
+    const auto binding = parameter_bindings.find(capture);
+    ROSE_ASSERT(binding != parameter_bindings.end());
+    const SgInitializedNamePtrList &arguments = params->get_args();
+    positions.push_back(
+        std::find(arguments.begin(), arguments.end(), binding->second) -
+        arguments.begin());
+  }
+  if (positions.size() != params->get_args().size()) {
+    fprintf(stderr,
+            "REX_OMP_LOWERING_INVARIANT[kernel-arguments]: the kernel %s has "
+            "%zu parameters, but the launch has %zu arguments for them\n",
+            outlined_func->get_name().str(), params->get_args().size(),
+            positions.size());
+    ROSE_ABORT();
+  }
+  for (SgFunctionParameterList *surface : std::set<SgFunctionParameterList *>{
+           params, canonical_params, syntax_params}) {
+    if (surface == nullptr)
+      continue;
+    const SgInitializedNamePtrList sorted_by_name = surface->get_args();
+    for (size_t i = 0; i < positions.size(); ++i)
+      surface->get_args()[i] = sorted_by_name[positions[i]];
   }
 
   SgInitializedName *kernel_launch_env_param = buildInitializedName(
@@ -3986,6 +3993,8 @@ struct GpuReductionBinding {
 };
 
 struct GpuOffloadLoweringContext {
+  // The captured variables in the order of the launch arguments for them
+  std::vector<const SgVariableSymbol *> argument_captures;
   std::vector<GpuReductionBinding> reductions;
   SgVariableDeclaration *num_blocks = nullptr;
   ASTtools::VarSymSet_t literal_target_param_syms;
@@ -6310,6 +6319,34 @@ transOmpMapVariables(SgStatement *node, MapArguments &arguments,
       offload_ctx->literal_target_param_syms.insert(
           item.direct_variable_symbol);
     }
+
+    // Implicit base pointers come first.
+    if (!hasDynamicExpandedMapEntries(expanded_entries))
+      std::stable_sort(
+          expanded_entries.begin(), expanded_entries.end(),
+          [](const ExpandedMapEntry &lhs, const ExpandedMapEntry &rhs) {
+            return lhs.direct_item.is_implicit_base_pointer &&
+                   !rhs.direct_item.is_implicit_base_pointer;
+          });
+    // The first argument for a variable is the one that the kernel gets.
+    std::vector<const SgVariableSymbol *> &captures =
+        offload_ctx->argument_captures;
+    for (ExpandedMapEntry &entry : expanded_entries) {
+      const bool is_direct = entry.kind == ExpandedMapEntryKind::direct_item;
+      SgVariableSymbol *capture = extractClauseVariableSymbol(
+          is_direct ? entry.direct_item.expression
+                    : entry.section_base_expression);
+      const auto device_variable = cpu_gpu_var_map.find(capture);
+      if (device_variable != cpu_gpu_var_map.end())
+        capture = device_variable->second;
+      if (all_syms.count(capture) == 0 ||
+          std::find(captures.begin(), captures.end(), capture) !=
+              captures.end())
+        continue;
+      captures.push_back(capture);
+      (is_direct ? entry.direct_item.is_kernel_argument
+                 : entry.is_kernel_argument) = true;
+    }
   }
   arguments = buildMapArguments(expanded_entries, target->get_scope());
   return all_syms;
@@ -6534,6 +6571,9 @@ void appendExpandedMapEntryDynamicPass(const ExpandedMapEntry &entry,
           element_expr, entry.resolved_mapper, entry.use_kind, entry.use_map_op,
           entry.runtime_flag_bits, entry.anchor_stmt, nested_entries,
           active_mappers, mapper_expressions);
+      for (ExpandedMapEntry &nested : nested_entries)
+        nested.is_kernel_argument = nested.direct_item.is_kernel_argument =
+            entry.is_kernel_argument;
       appendExpandedMapEntriesDynamicPass(nested_entries, pass, current_block,
                                           scope, arrays, loop_counter,
                                           literal_counter);
@@ -7558,6 +7598,7 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
     SgVariableSymbol *buffer = getFirstVarSym(reduction.buffer);
     ROSE_ASSERT(buffer != nullptr);
     all_syms.insert(buffer);
+    offload_ctx.argument_captures.push_back(buffer);
   }
 
   SgFunctionDeclaration *enclosing_function =
@@ -7593,8 +7634,9 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
   SgFunctionDeclaration *result_decl =
       isSgFunctionDeclaration(result->get_firstNondefiningDeclaration());
   ROSE_ASSERT(result_decl != NULL);
-  lowerLiteralTargetKernelParameters(
-      result, offload_ctx.literal_target_param_syms, parameter_bindings);
+  lowerTargetKernelParameters(result, offload_ctx.argument_captures,
+                              offload_ctx.literal_target_param_syms,
+                              parameter_bindings);
   retireConsumedTargetDevicePlaceholders(offload_ctx);
   recordTargetKernelLaunchBounds(result, kernel_launch_bounds);
   result_decl->get_functionModifier()
