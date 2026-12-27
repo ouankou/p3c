@@ -9938,31 +9938,19 @@ SageInterface::getFirstInitializedName(SgVariableDeclaration *decl) {
     return NULL;
 }
 
-static void findBreakStmtsHelper(SgStatement *code,
-                                 vector<SgBreakStmt *> &breakStmts) {
-  if (isSgWhileStmt(code) || isSgDoWhileStmt(code) || isSgForStatement(code) ||
-      isSgRangeBasedForStatement(code) || isSgSwitchStatement(code)) {
-    // Outermost loop only
-    return;
-  }
-  if (isSgBreakStmt(code)) {
-    // Break matches closest construct
-    breakStmts.push_back(isSgBreakStmt(code));
-    return;
-  }
-  vector<SgNode *> children = code->get_traversalSuccessorContainer();
-  for (unsigned int i = 0; i < children.size(); ++i) {
-    if (isSgStatement(children[i])) {
-      findBreakStmtsHelper(isSgStatement(children[i]), breakStmts);
-    }
-  }
-}
-
 vector<SgBreakStmt *> SageInterface::findBreakStmts(SgStatement *code) {
   // Run this on the body of a loop or switch, because it stops at any
   // construct which defines a new scope for break statements
   vector<SgBreakStmt *> result;
-  findBreakStmtsHelper(code, result);
+  RoseAst ast(code);
+  for (auto node = ast.begin(); node != ast.end(); ++node) {
+    if (auto *break_statement = isSgBreakStmt(*node))
+      result.push_back(break_statement);
+    else if (isSgWhileStmt(*node) || isSgDoWhileStmt(*node) ||
+             isSgForStatement(*node) || isSgRangeBasedForStatement(*node) ||
+             isSgSwitchStatement(*node))
+      node.skipChildrenOnForward();
+  }
   return result;
 }
 
@@ -16311,22 +16299,6 @@ bool SageInterface::hasMultipleInitStatmentsOrExpressions(
 
   return false;
 }
-bool isStructuredBlock(SgStatement *s) {
-  ROSE_ASSERT(s != NULL);
-  // TODO: check goto, longjmp, and throws that leave this block.
-  RoseAst ast(s);
-  RoseAst::iterator node = ast.begin();
-  ++node;
-  for (; node != ast.end(); ++node) {
-    if (isSgBreakStmt(*node))
-      return false;
-    if (isSgForStatement(*node) || isSgWhileStmt(*node) ||
-        isSgDoWhileStmt(*node) || isSgSwitchStatement(*node))
-      node.skipChildrenOnForward();
-  }
-  return true;
-}
-
 //! Based on AstInterface::IsFortranLoop() and ASTtools::getLoopIndexVar()
 // TODO check the loop index is not being written in the loop body
 bool SageInterface::isCanonicalForLoop(
@@ -16481,7 +16453,8 @@ bool SageInterface::isCanonicalForLoop(
   if (stepast == nullptr && step != nullptr)
     stepast = buildIntVal(1);
 
-  if (!isStructuredBlock(fs->get_loop_body()))
+  // TODO: check goto, longjmp, and throws that leave the loop.
+  if (!findBreakStmts(fs->get_loop_body()).empty())
     return false;
 
   // return loop information if requested
