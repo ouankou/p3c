@@ -74,6 +74,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_template_tasks.cpp
     rex_omp_lowering_templates.cpp
     rex_omp_lowering_tile.c
+    rex_omp_lowering_variable_length_arrays.c
+    rex_omp_lowering_variable_length_arrays.cpp
     single.c
     omp_version.c)
 

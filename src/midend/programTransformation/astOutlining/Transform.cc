@@ -1043,6 +1043,11 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
           written_type = SageInterface::typeForNewOwner(written_type);
       }
     }
+    // The structure can't use the bounds, which are variables of the function.
+    if (namesArrayBound(member_type)) {
+      member_type = buildPointerType(buildVoidType());
+      written_type = NULL;
+    }
     // use pointer type or its original type?
     SgType *non_typef_type = member_type->stripType(SgType::STRIP_TYPEDEF_TYPE);
     if (symsUsingAddress.find(i_symbol) != symsUsingAddress.end()) {
@@ -2097,6 +2102,7 @@ SgSourceFile *Outliner::getLibSourceFile(
         SageInterface::deepCopySemanticSubtree(input_source_file, identities));
     ROSE_ASSERT(new_file != nullptr && new_file != input_source_file &&
                 new_file->get_parent() == nullptr);
+    copyCaptures(identities, false);
     std::set<SgFunctionDeclaration *> moving_copies;
     for (const SgFunctionDeclaration *declaration : moving_originals) {
       SgFunctionDeclaration *copy =
@@ -2106,6 +2112,8 @@ SgSourceFile *Outliner::getLibSourceFile(
                   copy->get_definition() != nullptr);
       const bool unique = moving_copies.insert(copy).second;
       ROSE_ASSERT(unique);
+      // The function itself replaces this copy.
+      forgetCaptures(copy);
     }
     identities.clear();
     SageBuilder::rebindCopiedSourceFilePhysicalIdentity(new_file,
@@ -2232,6 +2240,7 @@ SgSourceFile *Outliner::getLibSourceFile(
             ROSE_ABORT();
           }
         } else {
+          forgetCaptures(functionDeclaration);
           SgDeclarationStatement *source_replacement =
               replaceFunctionDefinitionWithDeclaration(functionDeclaration);
           if (source_replacement->get_parent() == NULL ||

@@ -32,6 +32,13 @@ void transformAssociatedLoops(SgSourceFile *);
 //! to be outlined needs, to the scope around the function.
 void hoistLocalDeclarations(SgSourceFile *);
 
+//! Gives the bounds of the variable-length arrays in functions that have
+//! regions to be outlined variables of their own.
+void nameArrayBounds(SgSourceFile *);
+
+//! Whether the lowering moves the region of a directive to another function.
+bool isOutlinedRegion(SgStatement *directive);
+
 void analyze_omp(SgSourceFile *);
 
 //! Return true when an OpenMP statement is a syntax-only construct selector

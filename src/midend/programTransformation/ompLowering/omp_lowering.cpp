@@ -4630,11 +4630,13 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
                  std::inserter(pdSyms2, pdSyms2.begin()),
                  ASTtools::VarSymLess());
   pdSyms3 = pdSyms2;
+  Outliner::addArrayBounds(body_block, syms);
   // A task can run after the end of the function that made these pointers, so
   // it takes the pointers and not their addresses.
   if (target1 != nullptr)
     for (const SgVariableSymbol *symbol : syms)
-      if (Outliner::isCapturePointer(symbol->get_declaration()))
+      if (Outliner::isCapturePointer(symbol->get_declaration()) ||
+          Outliner::isArrayBound(symbol->get_declaration()))
         pdSyms3.erase(symbol);
 
   // lastprivate and reduction variables cannot be excluded  since write access
@@ -8690,7 +8692,7 @@ static void insertInnerThreadBlockReduction(
       parameter_list, bb1);
   end_stmt_list.push_back(func_call_stmt);
 }
-// Generate element-by-element assignment between fixed-bound arrays.
+// Generate element-by-element assignment between arrays.
 static SgBasicBlock *generateArrayAssignmentStatements(
     const std::string &left_name, SgExpression *left_operand,
     const std::string &right_name, SgExpression *right_operand,
@@ -8710,15 +8712,26 @@ static SgBasicBlock *generateArrayAssignmentStatements(
                            getElementType(right_array_type)));
   int dim_count = getDimensionCount(left_array_type);
   ROSE_ASSERT(dim_count == getDimensionCount(right_array_type));
-  const size_t array_element_count = getArrayElementCount(left_array_type);
-  ROSE_ASSERT(array_element_count == getArrayElementCount(right_array_type));
-  ROSE_ASSERT(array_element_count <=
-              static_cast<size_t>(std::numeric_limits<int>::max()));
-  const int element_count = static_cast<int>(array_element_count);
   SgType *storage_element_type = left_array_type;
-  while (auto *array_type = isSgArrayType(storage_element_type))
+  bool has_variable_bounds = false;
+  while (auto *array_type = isSgArrayType(storage_element_type)) {
+    has_variable_bounds |= array_type->get_is_variable_length_array();
     storage_element_type = array_type->get_base_type();
+  }
   ROSE_ASSERT(storage_element_type != nullptr);
+  SgType *index_type = buildIntType();
+  SgExpression *element_count = nullptr;
+  if (has_variable_bounds) {
+    index_type = SageInterface::requireTargetSizeType(scope);
+    element_count = buildDivideOp(
+        buildSizeOfOp(copyExpression(left_operand), index_type),
+        buildSizeOfOp(storage_element_type, index_type), index_type);
+  } else {
+    const size_t count = getArrayElementCount(left_array_type);
+    ROSE_ASSERT(count == getArrayElementCount(right_array_type));
+    ROSE_ASSERT(count <= static_cast<size_t>(std::numeric_limits<int>::max()));
+    element_count = buildIntVal(static_cast<int>(count));
+  }
 
   SgBasicBlock *bb = buildBasicBlock();
 
@@ -8738,16 +8751,15 @@ static SgBasicBlock *generateArrayAssignmentStatements(
   bb->append_statement(decl_left);
 
   SgVariableDeclaration *decl_i =
-      buildVariableDeclaration("_p_i", buildIntType(), NULL, bb);
+      buildVariableDeclaration("_p_i", index_type, NULL, bb);
   bb->append_statement(decl_i);
 
   SgStatement *init_stmt =
       buildAssignStatement(buildVarRefExp(decl_i), buildIntVal(0));
-  SgStatement *test_stmt = buildExprStatement(
-      buildLessThanOp(buildVarRefExp(decl_i), buildIntVal(element_count),
-                      exactLogicalResultType()));
-  SgExpression *incr_exp = buildPlusPlusOp(buildVarRefExp(decl_i),
-                                           buildIntType(), SgUnaryOp::postfix);
+  SgStatement *test_stmt = buildExprStatement(buildLessThanOp(
+      buildVarRefExp(decl_i), element_count, exactLogicalResultType()));
+  SgExpression *incr_exp =
+      buildPlusPlusOp(buildVarRefExp(decl_i), index_type, SgUnaryOp::postfix);
   SgStatement *loop_body = buildAssignStatement(
       buildPointerDerefExp(buildAddOp(buildVarRefExp(decl_left),
                                       buildVarRefExp(decl_i),
@@ -10353,6 +10365,7 @@ void lower_omp(SgSourceFile *file) {
                isSgOmpThreadprivateStatement(node) != nullptr;
       });
 
+  nameArrayBounds(file);
   hoistLocalDeclarations(file);
   insertRTLHeaders(file, uses_runtime);
   if (!enable_accelerator && has_target_offload)
@@ -10404,7 +10417,7 @@ void lower_omp(SgSourceFile *file) {
 
   // post processing
   post_processing(file);
-  Outliner::clearCapturedValueDepths();
+  Outliner::clearCaptures();
   delete target_outlined_function_list;
   target_outlined_function_list = nullptr;
 }
@@ -10600,7 +10613,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
         "deep copy has no exact replaceable detached canonical prototype",
         new_outlined_function, obsolete_copied_canonical);
   }
-  Outliner::moveCapturedValueDepths(outlined_func, identityMap);
+  Outliner::copyCaptures(identityMap, true);
 
   // Array types own their bounds, so a translation is a new type. All uses of a
   // type share one translation: function types compare the types of parameters.
@@ -10828,6 +10841,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
   appendStatement(new_outlined_function, new_scope);
   if (previous_definition != nullptr) {
     retireOutlinedFunctionSyntaxType(previous_definition);
+    Outliner::forgetCaptures(previous_definition);
     SageInterface::discardAST(previous_definition);
   }
 
@@ -11776,6 +11790,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     family_member->set_definingDeclaration(NULL);
   }
   for (SgFunctionDeclaration *family_member : obsolete_source_family) {
+    Outliner::forgetCaptures(family_member);
     SageInterface::discardAST(family_member);
   }
 
@@ -11823,6 +11838,7 @@ static void removeDeviceFunctions(SgGlobal *host_scope) {
       if (!SageBuilder::detachAuxiliaryDeclaration(host_scope, declaration))
         SageInterface::removeStatement(declaration, false);
       ROSE_ASSERT(declaration->get_parent() == nullptr);
+      Outliner::forgetCaptures(declaration);
       copies.push_back(declaration);
     }
     host_scope->remove_symbol(symbol);
