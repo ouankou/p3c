@@ -54,6 +54,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_labels.c
     rex_omp_lowering_labels.cpp
     rex_omp_lowering_lambdas.cpp
+    rex_omp_lowering_for_simd.c
     rex_omp_lowering_function_pointers.c
     rex_omp_lowering_integer_constants.cpp
     rex_omp_lowering_lastprivate.c
@@ -66,6 +67,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_local_types.cpp
     rex_omp_lowering_loop_pragmas.c
     rex_omp_lowering_moved_names.cpp
+    rex_omp_lowering_masked_scope.cpp
     rex_omp_lowering_nested_clauses.c
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_pragma_operator.cpp

@@ -13449,18 +13449,14 @@ SgOmpParallelStatement *convertOmpParallelStatementFromCombinedDirectives(
     case OMPC_safelen:
     case OMPC_simdlen:
     case OMPC_num_threads: {
-      SgOmpClause *added_clause = NULL;
-      if (clause_kind == OMPC_collapse || clause_kind == OMPC_ordered) {
-        added_clause = convertExpressionClause(
-            second_stmt, current_OpenMPIR_to_SageIII, *citer);
-      } else if (clause_kind == OMPC_safelen || clause_kind == OMPC_simdlen) {
-        added_clause = convertExpressionClause(
-            second_stmt, current_OpenMPIR_to_SageIII, *citer);
-      } else {
-        added_clause =
-            convertExpressionClause(isSgOmpClauseBodyStatement(first_stmt),
-                                    current_OpenMPIR_to_SageIII, *citer);
-      };
+      auto *condition = dynamic_cast<OpenMPIfClause *>(*citer);
+      const bool is_for_parallel =
+          clause_kind == OMPC_num_threads ||
+          (condition != nullptr &&
+           condition->getModifier() != OMPC_IF_MODIFIER_simd);
+      SgOmpClause *added_clause =
+          convertExpressionClause(is_for_parallel ? first_stmt : second_stmt,
+                                  current_OpenMPIR_to_SageIII, *citer);
       record_clause_order(added_clause, *citer);
       break;
     }
