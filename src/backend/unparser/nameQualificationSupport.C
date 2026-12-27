@@ -1234,6 +1234,9 @@ std::optional<size_t> lookup_structural_statement_index(
               } else if (SgTypedefDeclaration *typedefDeclaration =
                              isSgTypedefDeclaration(parent)) {
                 exactEdge = typedefDeclaration->get_declaration() == child;
+              } else if (SgFunctionDeclaration *function =
+                             isSgFunctionDeclaration(parent)) {
+                exactEdge = function->get_parameterList_syntax() == child;
               } else if (SgCastExp *cast = isSgCastExp(parent)) {
                 exactEdge = cast->get_type_defining_declaration() == child;
               } else if (SgSizeOfOp *sizeOf = isSgSizeOfOp(parent)) {
@@ -1450,6 +1453,65 @@ SgDeclarationStatement *
 canonical_type_declaration_identity(SgDeclarationStatement *declaration) {
   return declaration != nullptr ? declaration->get_firstNondefiningDeclaration()
                                 : nullptr;
+}
+
+// The class or alias template that a dependent template-id names, or null if
+// it names something else
+SgDeclarationStatement *template_of_template_id(const SgNonrealDecl *name) {
+  SgDeclarationStatement *target = name->get_templateDeclaration();
+  if (auto *instantiation = isSgTemplateInstantiationDecl(target))
+    target = instantiation->get_templateDeclaration();
+  else if (auto *instantiation =
+               isSgTemplateInstantiationTypedefDeclaration(target))
+    target = instantiation->get_templateDeclaration();
+  return isSgTemplateClassDeclaration(target) != nullptr ||
+                 isSgTemplateTypedefDeclaration(target) != nullptr
+             ? target
+             : nullptr;
+}
+
+// Whether a node belongs to a declaration, also as a part of a member that is
+// defined outside of it
+bool belongs_to_declaration(SgNode *node,
+                            const SgDeclarationStatement *enclosing) {
+  const auto *family = enclosing->get_firstNondefiningDeclaration();
+  for (; node != nullptr; node = node->get_parent()) {
+    auto *declaration = isSgDeclarationStatement(node);
+    if (declaration == nullptr)
+      continue;
+    if (declaration == enclosing ||
+        (family != nullptr &&
+         declaration->get_firstNondefiningDeclaration() == family))
+      return true;
+    SgScopeStatement *scope = nullptr;
+    if (auto *variables = isSgVariableDeclaration(declaration))
+      scope = variables->get_variables().front()->get_scope();
+    else if (declaration->hasExplicitScope())
+      scope = declaration->get_scope();
+    if (scope != nullptr && !SageInterface::isAncestor(scope, declaration) &&
+        belongs_to_declaration(scope, enclosing))
+      return true;
+  }
+  return false;
+}
+
+// Whether a dependent template-id names a template template parameter of a
+// template around its use.  No symbol table on the way to the use lists it.
+bool names_parameter_of_enclosing_template(const SgNonrealDecl *name,
+                                           SgInitializedName *variable,
+                                           SgStatement *use) {
+  const auto *parameter =
+      isSgTemplateDeclaration(name->get_templateDeclaration());
+  auto *parameters = parameter != nullptr
+                         ? isSgDeclarationScope(parameter->get_scope())
+                         : nullptr;
+  if (parameters == nullptr)
+    return false;
+  const auto *owner = isSgDeclarationStatement(
+      SageBuilder::getDeclarationScopeOwner(parameters));
+  ROSE_ASSERT(owner != nullptr);
+  return belongs_to_declaration(variable, owner) ||
+         belongs_to_declaration(use, owner);
 }
 
 bool is_exact_lexical_friend_class_source_surface(
@@ -7137,6 +7199,22 @@ int NameQualificationTraversal::nameQualificationDepth(
     }
   }
 
+  // The name in a dependent template-id is the name of its template.  The name
+  // of a template template parameter can't be qualified.
+  if (SgNonrealDecl *templateId = isSgNonrealDecl(declaration)) {
+    SgDeclarationStatement *target = template_of_template_id(templateId);
+    if (target != nullptr ||
+        isSgTemplateDeclaration(templateId->get_templateDeclaration())) {
+      evaluateTemplateInstantiationDeclaration(templateId, currentScope,
+                                               positionStatement);
+      return target != nullptr
+                 ? nameQualificationDepth(target, currentScope,
+                                          positionStatement,
+                                          forceMoreNameQualification)
+                 : 0;
+    }
+  }
+
   if (SgUsingDeclarationStatement *usingDeclaration =
           isSgUsingDeclarationStatement(declaration)) {
     if (SgDeclarationStatement *associatedDeclaration =
@@ -12227,14 +12305,9 @@ void NameQualificationTraversal::
             &nonrealDeclaration->get_tpl_args()));
     SgDeclarationStatement *templateDeclaration =
         nonrealDeclaration->get_templateDeclaration();
-    SgDeclarationStatement *lookupDeclaration = templateDeclaration;
-    if (auto *instantiation =
-            isSgTemplateInstantiationDecl(templateDeclaration)) {
-      lookupDeclaration = instantiation->get_templateDeclaration();
-      ROSE_ASSERT(lookupDeclaration != nullptr);
-    }
-    SgTemplateClassDeclaration *linkedTemplate = isSgTemplateClassDeclaration(
-        canonical_type_declaration_identity(lookupDeclaration));
+    SgDeclarationStatement *linkedTemplate =
+        canonical_type_declaration_identity(
+            template_of_template_id(nonrealDeclaration));
     SgSymbol *linkedTemplateSymbol =
         linkedTemplate != nullptr
             ? canonical_qualification_symbol(
@@ -12243,7 +12316,7 @@ void NameQualificationTraversal::
     SgSymbol *visibleLinkedTemplate =
         linkedTemplateSymbol != nullptr
             ? canonical_qualification_symbol(lookup_qualification_symbol(
-                  linkedTemplate->get_name(), currentScope,
+                  SageInterface::get_name(linkedTemplate), currentScope,
                   linkedTemplateSymbol->variantT(), visibleAliasCausalNodes))
             : nullptr;
     const bool exactTemplateLink =
@@ -12278,7 +12351,9 @@ void NameQualificationTraversal::
     const bool exactVisibility =
         qualificationDepth != 0 || visible == symbol ||
         (linkedTemplate != nullptr && linkedTemplateSymbol != nullptr &&
-         visibleLinkedTemplate == linkedTemplateSymbol);
+         visibleLinkedTemplate == linkedTemplateSymbol) ||
+        names_parameter_of_enclosing_template(
+            nonrealDeclaration, initializedName, currentStatement);
     if (!exactOwner || !exactDeclaration || !exactSymbol || !exactVisibility) {
       fprintf(
           stderr,
@@ -16759,6 +16834,8 @@ traverseNonrealDeclForCorrectScope(SgDeclarationStatement *declaration) {
   ASSERT_not_null(scope);
 
   if (SgNonrealDecl *nonreal = isSgNonrealDecl(declaration)) {
+    if (SgDeclarationStatement *target = template_of_template_id(nonreal))
+      return target->get_scope();
     if (SgDeclarationScope *declarationScope = isSgDeclarationScope(scope)) {
       SgNode *owner = SageBuilder::getDeclarationScopeOwner(declarationScope);
       if (owner == nonreal) {
@@ -18979,6 +19056,15 @@ bool SgScopeStatement::hasAmbiguity(SgName &name, SgSymbol *symbol) {
         ambiguityDetected = true;
       }
     }
+    // The name of a class means the class, never its constructors
+    const auto range = get_symbol_table()->get_table()->equal_range(name);
+    numberOfSymbols -=
+        std::count_if(range.first, range.second, [](const auto &entry) {
+          const auto *function = isSgFunctionSymbol(entry.second);
+          return function != nullptr && function->get_declaration()
+                                            ->get_specialFunctionModifier()
+                                            .isConstructor();
+        });
     if (numberOfSymbols > 1) {
       ambiguityDetected = true;
     }

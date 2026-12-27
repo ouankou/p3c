@@ -141,6 +141,7 @@ set(CXX_TESTCODES
   rex_frontend_standard_template_specialization_transaction.cpp
   rex_frontend_static_member_publication.cpp
   rex_frontend_template_redeclaration_parameter_spelling.cpp
+  rex_frontend_template_name_scopes.cpp
   rex_frontend_namespace_source_fragments.cpp
   rex_frontend_pragmas_in_declarations.cpp
   rex_frontend_preprocessor_scope_gap.cpp
@@ -9476,6 +9477,7 @@ foreach(_source
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
+  rex_frontend_template_name_scopes
   rex_frontend_user_defined_literal_classes
   )
   rex_add_header_roundtrip_test(${_source} c++17 Cxx_tests)
