@@ -3852,45 +3852,52 @@ static SgExpression *buildKmpcLoopChunkArgument(SgExpression *chunk,
   return chunk;
 }
 
-// Combine two values of a reduction.
-static SgExpression *
-buildReductionResult(SgOmpClause::omp_reduction_identifier_enum operation,
-                     SgExpression *left, SgExpression *right) {
-  SgType *type = left->get_type();
-  ROSE_ASSERT(type != nullptr);
+// Combine a partial result of a reduction with the variable that gets the
+// result.
+static SgStatement *
+buildReductionStatement(SgOmpClause::omp_reduction_identifier_enum operation,
+                        const std::function<SgExpression *()> &build_result,
+                        SgExpression *value) {
+  SgExpression *result = build_result();
+  SgType *type = Rose::AST::referencedType(result->get_type());
+  SgType *logical_type = exactLogicalResultType();
+  SgExpression *expression = nullptr;
   switch (operation) {
   // The private copy for a subtraction already holds the negative sum.
   case SgOmpClause::e_omp_reduction_plus:
   case SgOmpClause::e_omp_reduction_minus:
-    return buildAddOp(left, right, type);
+    return buildExprStatement(buildPlusAssignOp(result, value, type));
   case SgOmpClause::e_omp_reduction_mul:
-    return buildMultiplyOp(left, right, type);
+    return buildExprStatement(buildMultAssignOp(result, value, type));
   case SgOmpClause::e_omp_reduction_bitand:
-    return buildBitAndOp(left, right, type);
+    return buildExprStatement(buildAndAssignOp(result, value, type));
   case SgOmpClause::e_omp_reduction_bitor:
-    return buildBitOrOp(left, right, type);
+    return buildExprStatement(buildIorAssignOp(result, value, type));
   case SgOmpClause::e_omp_reduction_bitxor:
-    return buildBitXorOp(left, right, type);
+    return buildExprStatement(buildXorAssignOp(result, value, type));
   case SgOmpClause::e_omp_reduction_logand:
-    return buildAndOp(left, right, exactLogicalResultType());
+    expression = buildAndOp(build_result(), value, logical_type);
+    break;
   case SgOmpClause::e_omp_reduction_logor:
-    return buildOrOp(left, right, exactLogicalResultType());
+    expression = buildOrOp(build_result(), value, logical_type);
+    break;
   case SgOmpClause::e_omp_reduction_max:
   case SgOmpClause::e_omp_reduction_min: {
-    SgExpression *value = copyExpression(left);
-    SgExpression *other = copyExpression(right);
-    SgType *logical_type = exactLogicalResultType();
+    SgExpression *left = build_result();
+    SgExpression *right = copyExpression(value);
     SgExpression *test = operation == SgOmpClause::e_omp_reduction_max
                              ? static_cast<SgExpression *>(buildGreaterThanOp(
-                                   value, other, logical_type))
-                             : buildLessThanOp(value, other, logical_type);
-    return buildConditionalExp(test, left, right, type);
+                                   left, right, logical_type))
+                             : buildLessThanOp(left, right, logical_type);
+    expression = buildConditionalExp(test, build_result(), value, type);
+    break;
   }
   default:
     cerr << "Illegal or unhandled reduction operator type:" << operation
          << endl;
     ROSE_ABORT();
   }
+  return buildAssignStatement(result, expression);
 }
 
 static SgStatement *
@@ -3919,10 +3926,8 @@ generateTargetReduceOnCPU(SgInitializedName *orig_var,
   SgExpression *buffer_element =
       buildPntrArrRefExp(buildVarRefExp(buffer_decl), buildVarRefExp(init_stmt),
                          buffer_type->get_base_type());
-  SgStatement *loop_body = buildAssignStatement(
-      buildVarRefExp(orig_var),
-      buildReductionResult(r_operator, buildVarRefExp(orig_var),
-                           buffer_element));
+  SgStatement *loop_body = buildReductionStatement(
+      r_operator, [&] { return buildVarRefExp(orig_var); }, buffer_element);
   SgForInitStatement *initialization = for_scope->get_for_init_stmt();
   ROSE_ASSERT(initialization != nullptr &&
               initialization->get_init_stmt().empty());
@@ -7973,12 +7978,9 @@ static void insertOmpReductionCopyBackStmts(
     end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_start", bb1));
   auto *orig_var_symbol =
       isSgVariableSymbol(orig_var->get_symbol_from_symbol_table());
-  SgExpression *orig_var_lhs_exp = buildClauseVariableValue(orig_var_symbol);
-  SgExpression *orig_var_rhs_exp = buildClauseVariableValue(orig_var_symbol);
-  SgExpression *r_exp = buildReductionResult(r_operator, orig_var_rhs_exp,
-                                             buildVarRefExp(local_decl));
-  SgStatement *reduction_stmt = buildAssignStatement(orig_var_lhs_exp, r_exp);
-  end_stmt_list.push_back(reduction_stmt);
+  end_stmt_list.push_back(buildReductionStatement(
+      r_operator, [&] { return buildClauseVariableValue(orig_var_symbol); },
+      buildVarRefExp(local_decl)));
   if (needs_lock)
     end_stmt_list.push_back(buildAtomicCall("__kmpc_atomic_end", bb1));
 }
@@ -9432,7 +9434,46 @@ static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
   return "an OpenMP construct in this place of a target region";
 }
 
+// The device file has the definitions of kernels, but not of other functions.
+// The libraries of the device have the functions of system headers.
+static void requireDeviceFunctions(SgSourceFile *file) {
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgExpression)) {
+    SgFunctionDeclaration *function = nullptr;
+    if (auto *reference = isSgFunctionRefExp(node))
+      function = reference->get_symbol()->get_declaration();
+    else if (auto *member = isSgMemberFunctionRefExp(node))
+      function = member->get_symbol()->get_declaration();
+    else if (auto *constructor = isSgConstructorInitializer(node))
+      function = constructor->get_declaration();
+    if (function == nullptr)
+      continue;
+    if (auto *instantiation = isSgTemplateInstantiationFunctionDecl(function))
+      function = instantiation->get_templateDeclaration();
+    else if (auto *member =
+                 isSgTemplateInstantiationMemberFunctionDecl(function))
+      function = member->get_templateDeclaration();
+    auto *definition =
+        function != nullptr
+            ? isSgFunctionDeclaration(function->get_definingDeclaration())
+            : nullptr;
+    if (definition == nullptr || definition->isCompilerGenerated() ||
+        insideSystemHeader(definition))
+      continue;
+    SgStatement *directive = getEnclosingNode<SgOmpExecStatement>(node);
+    while (directive != nullptr && (leafConstructs(directive) & kTarget) == 0)
+      directive = getEnclosingNode<SgOmpExecStatement>(directive);
+    if (directive == nullptr || !directive->isOutputInCodeGeneration() ||
+        getEnclosingNode<SgOmpClause>(node) != nullptr)
+      continue;
+    const std::string message = "a call of the function " +
+                                function->get_name().getString() +
+                                " in a target region";
+    failUnsupportedClause(directive, message.c_str());
+  }
+}
+
 static void requireLowerableClauses(SgSourceFile *file) {
+  requireDeviceFunctions(file);
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpClause)) {
     SgStatement *directive = getEnclosingStatement(node);
     const char *unsupported = unsupportedClause(isSgOmpClause(node));
