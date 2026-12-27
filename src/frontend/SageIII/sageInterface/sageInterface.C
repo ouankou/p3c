@@ -36538,6 +36538,10 @@ bool SageInterface::cxxNonTypeTemplateArgumentTypeConversionIsExact(
     return true;
   }
 
+  // The constructors of a class can take arguments of any type.
+  if (isSgClassType(parameter_base) != nullptr)
+    return true;
+
   if (const SgReferenceType *reference = isSgReferenceType(parameter_base)) {
     return exactCxxQualificationConversion(source, reference->get_base_type());
   }

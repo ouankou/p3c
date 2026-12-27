@@ -138,11 +138,7 @@ void requireOperatorSymbolBinding(SgFunctionDeclaration *declaration,
     ROSE_ABORT();
   }
 }
-
-struct SubscriptLayout {
-  std::optional<long long> result_storage_size_bytes;
-  std::optional<long long> stride_bits;
-};
+} // namespace
 
 SubscriptLayout measureSubscriptLayout(const clang::ASTContext &context,
                                        clang::QualType result,
@@ -162,7 +158,6 @@ SubscriptLayout measureSubscriptLayout(const clang::ASTContext &context,
     layout.stride_bits = context.getCharWidth();
   return layout;
 }
-} // namespace
 
 Rose::ClangFrontend::ChooseExprOperands
 Rose::ClangFrontend::requireChooseExprOperands(clang::ChooseExpr *expression) {
@@ -13010,6 +13005,13 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
     return ctx != nullptr && ctx->isRecord();
   };
 
+  // A parameter of a class type stands for an unnamed object.
+  if (auto *object =
+          llvm::dyn_cast<clang::TemplateParamObjectDecl>(decl_ref_decl)) {
+    *node = buildConstantReference(object);
+    return true;
+  }
+
   if (clang::NonTypeTemplateParmDecl *non_type_param =
           llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(decl_ref_decl)) {
     if (p_canonical_template_argument_context.has_value())
@@ -13291,80 +13293,8 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
         countExpandedTemplateArguments(argument_info);
     SgTemplateArgumentPtrList template_arguments;
     if (argument_info.size() != 0) {
-      std::vector<clang::TemplateArgument::ArgKind> semantic_argument_kinds;
-      if (reference_semantic_arguments != nullptr) {
-        auto append_semantic_kinds =
-            [&](auto &&self, const clang::TemplateArgument &argument) -> void {
-          const clang::TemplateArgument &defined = argument;
-          const clang::TemplateArgument::ArgKind kind = defined.getKind();
-          if (kind == clang::TemplateArgument::Pack) {
-            llvm::ArrayRef<clang::TemplateArgument> elements =
-                defined.pack_elements();
-            for (const clang::TemplateArgument &element : elements) {
-              self(self, element);
-            }
-            return;
-          }
-          semantic_argument_kinds.push_back(kind);
-        };
-        for (const clang::TemplateArgument &argument :
-             reference_semantic_arguments->asArray()) {
-          append_semantic_kinds(append_semantic_kinds, argument);
-        }
-        if (reference_explicit_argument_count >
-            semantic_argument_kinds.size()) {
-          fprintf(
-              stderr,
-              "REX_FRONTEND_INVARIANT[explicit-template-reference-"
-              "arguments]: reference=%s owns %zu expanded written arguments "
-              "but its selected specialization owns only %zu semantic "
-              "arguments\n",
-              decl_ref_decl->getQualifiedNameAsString().c_str(),
-              reference_explicit_argument_count,
-              semantic_argument_kinds.size());
-          ROSE_ABORT();
-        }
-      }
-      struct ResolvedReferenceArgumentContext {
-        ClangToSageTranslator &translator;
-        const clang::TemplateArgumentListInfo *prior_owner;
-        std::vector<clang::TemplateArgument::ArgKind> prior_kinds;
-        size_t prior_cursor;
-        std::optional<clang::TemplateArgument::ArgKind> prior_current;
-
-        ResolvedReferenceArgumentContext(
-            ClangToSageTranslator &translator,
-            const clang::TemplateArgumentListInfo *owner,
-            std::vector<clang::TemplateArgument::ArgKind> kinds)
-            : translator(translator),
-              prior_owner(
-                  translator.p_resolved_reference_written_argument_owner),
-              prior_kinds(std::move(
-                  translator.p_resolved_reference_semantic_argument_kinds)),
-              prior_cursor(
-                  translator.p_resolved_reference_semantic_argument_cursor),
-              prior_current(
-                  translator
-                      .p_resolved_reference_current_semantic_argument_kind) {
-          translator.p_resolved_reference_written_argument_owner = owner;
-          translator.p_resolved_reference_semantic_argument_kinds =
-              std::move(kinds);
-          translator.p_resolved_reference_semantic_argument_cursor = 0;
-          translator.p_resolved_reference_current_semantic_argument_kind
-              .reset();
-        }
-
-        ~ResolvedReferenceArgumentContext() {
-          translator.p_resolved_reference_written_argument_owner = prior_owner;
-          translator.p_resolved_reference_semantic_argument_kinds =
-              std::move(prior_kinds);
-          translator.p_resolved_reference_semantic_argument_cursor =
-              prior_cursor;
-          translator.p_resolved_reference_current_semantic_argument_kind =
-              prior_current;
-        }
-      } resolved_argument_context(*this, &argument_info,
-                                  std::move(semantic_argument_kinds));
+      if (reference_semantic_arguments != nullptr)
+        setConvertedArguments(argument_info, *reference_semantic_arguments);
       template_arguments =
           semantic_expression
               ? buildSemanticTemplateArguments(
@@ -14441,6 +14371,17 @@ bool ClangToSageTranslator::VisitFullExpr(clang::FullExpr *full_expr,
 
 bool ClangToSageTranslator::VisitConstantExpr(
     clang::ConstantExpr *constant_expr, SgNode **node) {
+  // A part of an object as the value of a template parameter has no expression.
+  auto *opaque =
+      llvm::dyn_cast<clang::OpaqueValueExpr>(constant_expr->getSubExpr());
+  if (opaque != nullptr && opaque->getSourceExpr() == nullptr) {
+    const clang::APValue value = constant_expr->getAPValueResult();
+    *node = constant_expr->isGLValue()
+                ? buildConstantObject(value)
+                : buildConstantExpression(value, constant_expr->getType());
+    return VisitExpr(constant_expr, node);
+  }
+
   const bool result = VisitFullExpr(constant_expr, node);
   SgExpression *expression = node == nullptr ? nullptr : isSgExpression(*node);
   if (expression == nullptr) {
@@ -16527,6 +16468,8 @@ bool ClangToSageTranslator::VisitMemberExpr(clang::MemberExpr *member_expr,
   if (has_explicit_template_id) {
     SgTemplateArgumentPtrList template_arguments;
     if (written_arguments.size() != 0) {
+      if (semantic_arguments != nullptr)
+        setConvertedArguments(written_arguments, *semantic_arguments);
       template_arguments = buildTemplateArguments(written_arguments, true);
     }
     if (template_arguments.size() != explicit_argument_count) {

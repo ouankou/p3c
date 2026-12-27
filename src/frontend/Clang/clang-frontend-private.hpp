@@ -3246,6 +3246,16 @@ struct PendingConditionDeclarationConstruction {
   SgScopeStatement *scope = nullptr;
 };
 
+// The sizes that a subscript needs
+struct SubscriptLayout {
+  std::optional<long long> result_storage_size_bytes;
+  std::optional<long long> stride_bits;
+};
+
+SubscriptLayout measureSubscriptLayout(const clang::ASTContext &context,
+                                       clang::QualType result,
+                                       clang::QualType base);
+
 /*! \brief Translator from Clang AST to SAGE III (ROSE Compiler AST)
  */
 class ClangToSageTranslator : public clang::ASTConsumer {
@@ -3677,20 +3687,11 @@ protected:
   // canonical identity in `type` and a separate per-use spelling in
   // `sourceSpelledType`.
   unsigned p_reconstructed_template_argument_surface_depth = 0;
-  // A resolved explicit reference provides both a written
-  // TemplateArgumentListInfo and the selected specialization's semantic
-  // TemplateArgumentList.  While translating that one exact written list,
-  // retain the flattened semantic kind for each argument so an expression
-  // glvalue is evaluated according to its resolved non-type parameter role
-  // (declaration identity versus converted value), not by value category
-  // alone.
-  const clang::TemplateArgumentListInfo
-      *p_resolved_reference_written_argument_owner = nullptr;
-  std::vector<clang::TemplateArgument::ArgKind>
-      p_resolved_reference_semantic_argument_kinds;
-  size_t p_resolved_reference_semantic_argument_cursor = 0;
-  std::optional<clang::TemplateArgument::ArgKind>
-      p_resolved_reference_current_semantic_argument_kind;
+  // A reference to a function or variable template has the expressions that are
+  // written as its arguments, before their conversion to the types of the
+  // parameters.  These are the converted arguments for them.
+  std::map<const clang::Expr *, clang::TemplateArgument>
+      p_converted_reference_arguments;
   // A source UDL owns one lexical token surface plus a distinct semantic call
   // path.  Keep both transactions explicit: VisitUserDefinedLiteral activates
   // the call role, and VisitCallExpr activates semantic construction only while
@@ -4705,7 +4706,14 @@ protected:
                                               SgType *parameter_type);
   SgExpression *buildConstantReference(clang::ValueDecl *decl);
   SgExpression *buildConstantValue(const clang::APValue &value,
-                                   SgType *value_type);
+                                   clang::QualType type);
+  void setConvertedArguments(const clang::TemplateArgumentListInfo &written,
+                             const clang::TemplateArgumentList &converted);
+  SgExpression *buildConstantExpression(const clang::APValue &value,
+                                        clang::QualType type);
+  SgExpression *buildConstantObject(const clang::APValue &pointer);
+  SgExprListExp *buildConstantMembers(const clang::APValue &value,
+                                      clang::QualType type);
   SgExpression *buildConstantAddress(SgExpression *operand,
                                      SgType *result_type);
   SgTemplateArgument *translateTemplateArgument(

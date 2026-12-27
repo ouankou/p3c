@@ -15633,6 +15633,11 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       SgNode *child = reference;
       for (SgNode *parent = child->get_parent(); parent != nullptr;
            parent = child->get_parent()) {
+        // The written form of a constant is not a part of a designator.
+        if (auto *constant = isSgExpression(parent);
+            constant != nullptr &&
+            constant->get_originalExpressionTree() == child)
+          return false;
         if (SgDotExp *dot = isSgDotExp(parent)) {
           if (dot->get_lhs_operand() != child &&
               dot->get_rhs_operand() != child) {
