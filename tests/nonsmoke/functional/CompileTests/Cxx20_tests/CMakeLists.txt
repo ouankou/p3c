@@ -142,6 +142,7 @@ set(CXX20_TESTCODES
   rex_frontend_defaulted_friend_comparisons.cpp
   rex_frontend_requires_expression_syntax.cpp
   rex_frontend_using_concepts.cpp
+  rex_frontend_concept_arguments.cpp
   rex_frontend_using_enum.cpp
   rex_frontend_interned_decltype_parameter.cpp
   rex_frontend_substituted_literal_template_argument.cpp
@@ -714,6 +715,7 @@ rex_add_cxx20_roundtrip_test(
   rex_frontend_requires_expression_syntax "typename common<T, U>")
 
 foreach(_source
+  rex_frontend_concept_arguments
   rex_frontend_constrained_return_types
   rex_frontend_constrained_templates
   rex_frontend_constraint_expressions

@@ -1800,6 +1800,8 @@ SgNonrealRefExp *nonrealReferenceFromProperties(const JsonValue &properties,
     type = function->get_type();
   else if (variable != nullptr)
     type = variable->get_variables().front()->get_type();
+  else if (declaration->get_is_concept())
+    type = SgTypeBool::createType();
   else
     type = symbol->get_type();
   requireExpressionType(properties, nodes, type, "nonreal reference");

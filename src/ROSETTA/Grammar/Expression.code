@@ -2530,6 +2530,9 @@ SgType *$CLASSNAME::get_type() const {
             static_cast<const void *>(this));
     ROSE_ABORT();
   }
+  // A concept with its arguments is a value of type bool.
+  if (symbol->get_declaration()->get_is_concept())
+    return SgTypeBool::createType();
   return symbol->get_type();
 }
 SOURCE_NONREAL_REFERENCE_GET_TYPE_END
