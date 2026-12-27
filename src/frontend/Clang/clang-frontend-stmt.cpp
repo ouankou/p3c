@@ -14968,10 +14968,18 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
     // The body of a statement expression has no parent while it is built, but
     // it has a scope.
     auto encloses_expression = [&](SgScopeStatement *candidate) {
+      // The closure can belong to another part of the same namespace.
+      auto *candidate_namespace = isSgNamespaceDefinitionStatement(candidate);
+      auto is_candidate = [&](SgScopeStatement *scope) {
+        auto *scope_namespace = isSgNamespaceDefinitionStatement(scope);
+        return scope == candidate ||
+               (scope_namespace != nullptr && candidate_namespace != nullptr &&
+                scope_namespace->isSameNamespace(candidate_namespace));
+      };
       SgScopeStatement *scope = lambda_expression_parent;
-      while (scope != nullptr && scope != candidate && !isSgGlobal(scope))
+      while (scope != nullptr && !is_candidate(scope) && !isSgGlobal(scope))
         scope = scope->get_scope();
-      return scope == candidate;
+      return is_candidate(scope);
     };
     if (outer == nullptr || (outer != lambda_closure_semantic_owner &&
                              (default_argument_function != nullptr ||
