@@ -3324,6 +3324,10 @@ public:
   // because Clang exposes only its first token and closing brace.
   void recordExpandedToken(const clang::Token &token);
 
+  // Remembers the attributes that `#pragma clang attribute` applies now.  A
+  // later pragma can remove them.
+  void recordPragmaAttributes();
+
   void
   synchronizeOpenMPCVariantScope(clang::Parser &parser,
                                  clang::DeclGroupRef previous_declarations);
@@ -3472,6 +3476,10 @@ protected:
     clang::SourceLocation location;
     std::string identifier_spelling;
   };
+  // The attributes that `#pragma clang attribute` applies to declarations.
+  std::unordered_set<unsigned> p_pragma_attribute_locations;
+  // Such an attribute is written by the pragma, not by the declaration.
+  bool isPragmaAttribute(const clang::Attr *attribute) const;
   std::vector<ExpandedTokenRecord> p_expanded_tokens;
   std::unordered_map<unsigned, ClangExpandedTokenOrder>
       p_expanded_token_order_by_raw_location;

@@ -59,6 +59,7 @@ set(CXX_TESTCODES
   rex_frontend_implicit_control_flow_scope.cpp
   rex_frontend_new_initializer_source_form.cpp
   rex_frontend_gnu_binary_conditional.cpp
+  rex_frontend_pragma_attributes.cpp
   rex_frontend_friend_after_definition.cpp
   rex_frontend_field_tag_introduction.cpp
   rex_analysis_spelled_pointer_types.cpp
@@ -9445,6 +9446,7 @@ foreach(_source
   rex_frontend_late_member_types
   rex_frontend_late_specializations
   rex_frontend_partial_specialization_members
+  rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
   rex_frontend_user_defined_literal_classes
