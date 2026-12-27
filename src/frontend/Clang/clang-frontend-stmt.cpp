@@ -6388,6 +6388,18 @@ bool ClangToSageTranslator::VisitValueStmt(clang::ValueStmt *value_stmt,
   return VisitStmt(value_stmt, node);
 }
 
+// Clang gives `#pragma GCC unroll 4` and `#pragma unroll 4` the same attribute,
+// at the position of `unroll`.
+static bool followsGccPragmaNamespace(const clang::LoopHintAttr &hint,
+                                      const clang::CompilerInstance *compiler) {
+  const clang::SourceManager &sources = compiler->getSourceManager();
+  const std::optional<clang::Token> previous = clang::Lexer::findPreviousToken(
+      sources.getSpellingLoc(hint.getLocation()), sources,
+      compiler->getLangOpts(), /*IncludeComments=*/false);
+  return previous && previous->is(clang::tok::raw_identifier) &&
+         previous->getRawIdentifier() == "GCC";
+}
+
 bool ClangToSageTranslator::VisitAttributedStmt(
     clang::AttributedStmt *attributed_stmt, SgNode **node) {
   if (attributed_stmt == nullptr || node == nullptr) {
@@ -6794,7 +6806,10 @@ bool ClangToSageTranslator::VisitAttributedStmt(
         break;
       case clang::LoopHintAttr::Pragma_unroll:
         exact_spelling =
-            SageAttribute::e_statement_attribute_spelling_pragma_unroll;
+            followsGccPragmaNamespace(*loop, p_compiler_instance)
+                ? SageAttribute::
+                      e_statement_attribute_spelling_pragma_gcc_unroll
+                : SageAttribute::e_statement_attribute_spelling_pragma_unroll;
         break;
       case clang::LoopHintAttr::Pragma_nounroll:
         exact_spelling =
