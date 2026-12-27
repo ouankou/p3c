@@ -3902,6 +3902,10 @@ protected:
   // implicitly complete merely because a later traversal might encounter it.
   std::unordered_map<clang::Decl *, OnDemandSourcePublicationState>
       p_on_demand_source_publication_state;
+  // The semantic declarations that source declarations of the same function,
+  // the last of which is the key, replaced.  No Clang declaration maps to them.
+  std::map<SgFunctionDeclaration *, std::vector<SgFunctionDeclaration *>>
+      p_replaced_semantic_functions;
   // A class specialization can be required through a QualType before the
   // source-order walk reaches its written explicit-instantiation declaration.
   // The first transaction publishes only the canonical semantic class; the
