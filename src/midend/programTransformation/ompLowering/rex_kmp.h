@@ -252,6 +252,37 @@ void rex_omp_task_owned(void (*fn)(void *), Capture *capture, bool if_clause,
 }
 #endif
 
+/* The comparisons of atomic compare constructs */
+#ifdef __CUDACC__
+#define REX_HOST_AND_DEVICE __host__ __device__
+#else
+#define REX_HOST_AND_DEVICE
+#endif
+static inline REX_HOST_AND_DEVICE int rex_same_float(float left, float right) {
+  union {
+    float value;
+    uint32_t bits;
+  } first, second;
+  first.value = left;
+  second.value = right;
+  return first.bits == second.bits;
+}
+static inline REX_HOST_AND_DEVICE int rex_same_double(double left,
+                                                      double right) {
+  union {
+    double value;
+    uint64_t bits;
+  } first, second;
+  first.value = left;
+  second.value = right;
+  return first.bits == second.bits;
+}
+static inline int rex_same_long_double(long double left, long double right) {
+  /* The format of x87 has 80 bits and padding. */
+  return __builtin_memcmp(&left, &right,
+                          __LDBL_MANT_DIG__ == 64 ? 10 : sizeof(left)) == 0;
+}
+
 static inline void *rex_pack_literal_arg_bytes(const void *src, size_t size) {
   assert(size <= sizeof(uintptr_t));
   if (size > sizeof(uintptr_t)) {

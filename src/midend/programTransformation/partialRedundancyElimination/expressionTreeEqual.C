@@ -4,35 +4,38 @@
 
 #include <cmath>
 
-bool expressionTreeEqualStar(const SgExpressionPtrList &as,
-                             const SgExpressionPtrList &bs) {
+static bool isEqual(SgExpression *a, SgExpression *b, bool compares_storage);
+
+static bool areEqual(const SgExpressionPtrList &as,
+                     const SgExpressionPtrList &bs, bool compares_storage) {
   SgExpressionPtrList::const_iterator i, j;
   for (i = as.begin(), j = bs.begin(); i != as.end() && j != bs.end(); ++i, ++j)
-    if (!expressionTreeEqual(*i, *j))
+    if (!isEqual(*i, *j, compares_storage))
       return false;
   if (i != as.end() || j != bs.end())
     return false; // Mismatched lengths
   return true;
 }
 
-bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
+static bool isEqual(SgExpression *a, SgExpression *b, bool compares_storage) {
   ROSE_ASSERT(a != nullptr && b != nullptr);
   if (a->variantT() != b->variantT())
     return false;
   // PRE cannot equate effects or reads whose storage may change through
   // aliases.
   if (isSgAssignOp(a) || isSgCompoundAssignOp(a) || isSgPlusPlusOp(a) ||
-      isSgMinusMinusOp(a) || isSgThrowOp(a) || isSgPointerDerefExp(a) ||
-      isSgPntrArrRefExp(a) || isSgMemberAccessExp(a))
+      isSgMinusMinusOp(a) || isSgThrowOp(a) ||
+      (!compares_storage && (isSgPointerDerefExp(a) || isSgPntrArrRefExp(a) ||
+                             isSgMemberAccessExp(a))))
     return false;
   if (isSgBinaryOp(a)) {
     ROSE_ASSERT(isSgBinaryOp(b));
     if (a->get_type() != b->get_type())
       return false;
-    return expressionTreeEqual(isSgBinaryOp(a)->get_lhs_operand(),
-                               isSgBinaryOp(b)->get_lhs_operand()) &&
-           expressionTreeEqual(isSgBinaryOp(a)->get_rhs_operand(),
-                               isSgBinaryOp(b)->get_rhs_operand());
+    return isEqual(isSgBinaryOp(a)->get_lhs_operand(),
+                   isSgBinaryOp(b)->get_lhs_operand(), compares_storage) &&
+           isEqual(isSgBinaryOp(a)->get_rhs_operand(),
+                   isSgBinaryOp(b)->get_rhs_operand(), compares_storage);
   }
   if (isSgUnaryOp(a)) {
     ROSE_ASSERT(isSgUnaryOp(b));
@@ -52,7 +55,8 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
     }
     return unary_a->get_type() == unary_b->get_type() &&
            unary_a->get_mode() == unary_b->get_mode() &&
-           expressionTreeEqual(unary_a->get_operand(), unary_b->get_operand());
+           isEqual(unary_a->get_operand(), unary_b->get_operand(),
+                   compares_storage);
   }
   if (isSgConditionalExp(a)) {
     ROSE_ASSERT(isSgConditionalExp(b));
@@ -63,14 +67,14 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
     if (conditional_a->get_operator_kind() !=
         conditional_b->get_operator_kind())
       return false;
-    return expressionTreeEqual(conditional_a->get_conditional_exp(),
-                               conditional_b->get_conditional_exp()) &&
+    return isEqual(conditional_a->get_conditional_exp(),
+                   conditional_b->get_conditional_exp(), compares_storage) &&
            (conditional_a->get_operator_kind() ==
                 SgConditionalExp::e_conditional_operator_gnu_binary ||
-            expressionTreeEqual(conditional_a->get_true_exp(),
-                                conditional_b->get_true_exp())) &&
-           expressionTreeEqual(conditional_a->get_false_exp(),
-                               conditional_b->get_false_exp());
+            isEqual(conditional_a->get_true_exp(),
+                    conditional_b->get_true_exp(), compares_storage)) &&
+           isEqual(conditional_a->get_false_exp(),
+                   conditional_b->get_false_exp(), compares_storage);
   }
   if (isSgDeleteExp(a)) {
     ROSE_ASSERT(isSgDeleteExp(b));
@@ -78,8 +82,8 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
   }
   if (isSgExprListExp(a)) {
     ROSE_ASSERT(isSgExprListExp(b));
-    return expressionTreeEqualStar(isSgExprListExp(a)->get_expressions(),
-                                   isSgExprListExp(b)->get_expressions());
+    return areEqual(isSgExprListExp(a)->get_expressions(),
+                    isSgExprListExp(b)->get_expressions(), compares_storage);
   }
   if (isSgFunctionCallExp(a)) {
     ROSE_ASSERT(isSgFunctionCallExp(b));
@@ -92,13 +96,14 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
   }
   if (isSgAssignInitializer(a)) {
     ROSE_ASSERT(isSgAssignInitializer(b));
-    return expressionTreeEqual(isSgAssignInitializer(a)->get_operand(),
-                               isSgAssignInitializer(b)->get_operand());
+    return isEqual(isSgAssignInitializer(a)->get_operand(),
+                   isSgAssignInitializer(b)->get_operand(), compares_storage);
   }
   if (isSgAggregateInitializer(a)) {
     ROSE_ASSERT(isSgAggregateInitializer(b));
-    return expressionTreeEqual(isSgAggregateInitializer(a)->get_initializers(),
-                               isSgAggregateInitializer(b)->get_initializers());
+    return isEqual(isSgAggregateInitializer(a)->get_initializers(),
+                   isSgAggregateInitializer(b)->get_initializers(),
+                   compares_storage);
   }
   if (isSgConstructorInitializer(a)) {
     ROSE_ASSERT(isSgConstructorInitializer(b));
@@ -122,8 +127,8 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
       return false;
     if (size_a->get_operand_type() || size_b->get_operand_type())
       return size_a->get_operand_type() == size_b->get_operand_type();
-    return expressionTreeEqual(size_a->get_operand_expr(),
-                               size_b->get_operand_expr());
+    return isEqual(size_a->get_operand_expr(), size_b->get_operand_expr(),
+                   compares_storage);
   }
   if (auto *align_a = isSgAlignOfOp(a)) {
     auto *align_b = isSgAlignOfOp(b);
@@ -133,8 +138,8 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
       return false;
     if (align_a->get_operand_type() || align_b->get_operand_type())
       return align_a->get_operand_type() == align_b->get_operand_type();
-    return expressionTreeEqual(align_a->get_operand_expr(),
-                               align_b->get_operand_expr());
+    return isEqual(align_a->get_operand_expr(), align_b->get_operand_expr(),
+                   compares_storage);
   }
   if (isSgThisExp(a)) {
     ROSE_ASSERT(isSgThisExp(b));
@@ -193,22 +198,37 @@ bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
   }
   if (isSgVarRefExp(a)) {
     ROSE_ASSERT(isSgVarRefExp(b));
-    SgType *type = a->get_type();
-    SgType *qualified = type->stripType(SgType::STRIP_TYPEDEF_TYPE);
-    while (auto *modifier = isSgModifierType(qualified)) {
-      if (modifier->get_typeModifier().isAtomic())
+    if (!compares_storage) {
+      SgType *type = a->get_type();
+      SgType *qualified = type->stripType(SgType::STRIP_TYPEDEF_TYPE);
+      while (auto *modifier = isSgModifierType(qualified)) {
+        if (modifier->get_typeModifier().isAtomic())
+          return false;
+        qualified =
+            modifier->get_base_type()->stripType(SgType::STRIP_TYPEDEF_TYPE);
+      }
+      SgType *semantic_type = type->stripTypedefsAndModifiers();
+      ROSE_ASSERT(semantic_type != nullptr);
+      if (SageInterface::isVolatileType(type) ||
+          isSgReferenceType(semantic_type) ||
+          isSgRvalueReferenceType(semantic_type))
         return false;
-      qualified =
-          modifier->get_base_type()->stripType(SgType::STRIP_TYPEDEF_TYPE);
     }
-    SgType *semantic_type = type->stripTypedefsAndModifiers();
-    ROSE_ASSERT(semantic_type != nullptr);
-    if (SageInterface::isVolatileType(type) ||
-        isSgReferenceType(semantic_type) ||
-        isSgRvalueReferenceType(semantic_type))
-      return false;
     return (isSgVarRefExp(a)->get_symbol()->get_declaration() ==
             isSgVarRefExp(b)->get_symbol()->get_declaration());
   }
   return false;
+}
+
+bool expressionTreeEqual(SgExpression *a, SgExpression *b) {
+  return isEqual(a, b, false);
+}
+
+bool expressionTreeEqualStar(const SgExpressionPtrList &as,
+                             const SgExpressionPtrList &bs) {
+  return areEqual(as, bs, false);
+}
+
+bool isSameStorage(SgExpression *a, SgExpression *b) {
+  return isEqual(a, b, true);
 }
