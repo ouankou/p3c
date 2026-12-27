@@ -129,10 +129,9 @@ static int results_of_loops(int count) {
 
 // The loop changes its own copy of a lastprivate variable.
 static int results_of_simd(int count) {
-  int x = 7, seen[4], result[2] = {5, 6};
-#pragma omp target map(from : seen) map(tofrom : x, result)
+  int x = 7, seen[4], pair[2] = {5, 6};
+#pragma omp target map(from : seen) map(tofrom : x, pair)
   {
-    int pair[2] = {result[0], result[1]};
     int *original = &x;
 #pragma omp simd lastprivate(x)
     for (int i = 0; i < 4; i++) {
@@ -143,17 +142,39 @@ static int results_of_simd(int count) {
     for (int i = 0; i < count; i++)
       for (int j = 0; j < 2; j++)
         pair[0] = pair[1] = i + j;
-    result[0] = pair[0];
-    result[1] = pair[1];
   }
-  return (seen[0] * 10 + seen[3]) * 1000 + x * 100 + result[0] * 10 +
-         result[1];
+  return (seen[0] * 10 + seen[3]) * 1000 + x * 100 + pair[0] * 10 + pair[1];
+}
+
+// A loop has its own copies of a mapped array and a mapped pointer.
+static int copies_of_mapped(int count) {
+  int a[2] = {1, 2}, sums[3] = {0, 0, 0}, *p = a;
+#pragma omp target parallel num_threads(2) map(tofrom : a, sums) map(p[0 : 2])
+  {
+#pragma omp for firstprivate(a)
+    for (int i = 0; i < count; i++) {
+      a[1]++;
+#pragma omp atomic
+      sums[0] += a[1] > 2;
+    }
+#pragma omp for private(a, p)
+    for (int i = 0; i < count; i++) {
+      p = a;
+      p[0] = 9;
+#pragma omp atomic
+      sums[1] += a[0];
+    }
+#pragma omp atomic
+    sums[2] += p[0] + a[1];
+  }
+  return ((sums[0] * 100 + sums[1]) * 10 + sums[2]) * 100 + a[0] * 10 + a[1];
 }
 
 int main(void) {
   printf("%d %d %d\n", nested(0), implicit(1, 3), implicit(1, 1));
   printf("%d %d %d %d\n", teams(3, 6), separate(9), both(1, 5), calls);
   printf("%d %d %d\n", serial_loop(9), arrays(5), results_of_loops(8));
-  printf("%d %d\n", results_of_simd(3), results_of_simd(0));
+  printf("%d %d %d\n", results_of_simd(3), results_of_simd(0),
+         copies_of_mapped(4));
   return 0;
 }

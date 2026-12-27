@@ -5643,6 +5643,36 @@ static std::vector<ExpandedMapEntry> completeMapEntries(
   return result;
 }
 
+static bool hasPrivateCopy(SgBasicBlock *body, SgInitializedName *variable) {
+  for (SgNode *node : NodeQuery::querySubTree(body, V_SgOmpClauseBodyStatement))
+    for (VariantT kind : {V_SgOmpPrivateClause, V_SgOmpFirstprivateClause,
+                          V_SgOmpLastprivateClause, V_SgOmpReductionClause})
+      if (isInClauseVariableList(variable, isSgOmpClauseBodyStatement(node),
+                                 kind))
+        return true;
+  return false;
+}
+
+// A directive in a kernel can have private copies of a mapped array. Then the
+// array itself needs a variable, too:
+//   int (&a_mapped)[2] = *(int (*)[2])_dev_a;
+static void declareOriginal(SgVariableSymbol *variable,
+                            SgVariableSymbol *device_pointer,
+                            SgBasicBlock *body) {
+  SgType *type = Rose::AST::referencedType(variable->get_type());
+  SgExpression *value = buildVarRefExp(device_pointer);
+  if (isSgArrayType(stripTypeAliasesAndReferences(type)) != nullptr)
+    value =
+        buildPointerDerefExp(buildCastExp(value, buildPointerType(type)), type);
+  type = buildReferenceType(type);
+  SgVariableDeclaration *original = buildVariableDeclaration(
+      generateUniqueVariableName(
+          body, variable->get_name().getString() + "_mapped"),
+      type, buildAssignInitializer(value, type), body);
+  replaceVariableReferences(body, {{variable, getFirstVarSym(original)}});
+  prependStatement(original, body);
+}
+
 // Find the arguments for the launch of a kernel and the variables that the
 // kernel gets for them. Pointers to the copies on the device replace arrays.
 static ASTtools::VarSymSet_t
@@ -5699,7 +5729,10 @@ mapKernelVariables(SgOmpClauseBodyStatement *target, MapArguments &arguments,
       capture = variable;
     if (is_array && capture == variable) {
       capture = declareDevicePointer(variable, body, offload_ctx);
-      replaceByDevicePointer(variable, capture, body);
+      if (hasPrivateCopy(body, variable->get_declaration()))
+        declareOriginal(variable, capture, body);
+      else
+        replaceByDevicePointer(variable, capture, body);
     }
   }
 
