@@ -4337,7 +4337,7 @@ void transOmpLoop(SgNode *node) {
   // dereferences (e.g., *i, *(*ip__)). Rewrite them to local scalar indices
   // before canonical normalization/analysis.
   SgAttributedStatement *attributes = takeLoopAttributes(for_loop);
-  rewritePointerBasedForIndices(for_loop);
+  rewritePointerBasedForIndex(for_loop);
   // Normalize the source loop before constructing runtime bounds.
   SageInterface::forLoopNormalization(for_loop);
 
@@ -10237,6 +10237,12 @@ void patchUpPrivateVariables(SgStatement *omp_loop) {
     if (auto *parallel = getEnclosingNode<SgOmpParallelStatement>(omp_loop))
       owner = parallel;
 
+  // The program needs the value that these clauses give to the index of an
+  // inner loop.
+  VariantVector results(V_SgOmpLastprivateClause);
+  results.push_back(V_SgOmpReductionClause);
+  results.push_back(V_SgOmpLinearClause);
+
   SgScopeStatement *directive_scope = directive->get_scope();
   ROSE_ASSERT(directive_scope != NULL);
   for (SgNode *loop :
@@ -10246,7 +10252,8 @@ void patchUpPrivateVariables(SgStatement *omp_loop) {
     ROSE_ASSERT(isSgVariableSymbol(index->get_symbol_from_symbol_table()));
     SgScopeStatement *scope = index->get_scope();
     if ((scope == directive_scope || isAncestor(scope, directive_scope)) &&
-        !isInClauseVariableList(index, owner, V_SgOmpPrivateClause))
+        !isInClauseVariableList(index, owner, V_SgOmpPrivateClause) &&
+        !isInClauseVariableList(index, directive, results))
       addClauseVariable(index, owner, V_SgOmpPrivateClause);
   }
 }
