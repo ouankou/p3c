@@ -1681,6 +1681,48 @@ ClangToSageTranslator::resolveCanonicalNonTypeTemplateParameterUse(
   return bound;
 }
 
+clang::ParmVarDecl *ClangToSageTranslator::resolveCanonicalFunctionParameterUse(
+    clang::ParmVarDecl *parameter) const {
+  ROSE_ASSERT(parameter != nullptr);
+  ROSE_ASSERT(p_canonical_template_argument_context.has_value());
+  // The parameters that the current expression can name, innermost first.
+  std::vector<const clang::ParmVarDecl *> visible;
+  for (const auto &frame :
+       llvm::reverse(p_requires_parameter_construction_stack))
+    visible.insert(visible.end(), frame.parameters.begin(),
+                   frame.parameters.end());
+  for (const auto &frame :
+       llvm::reverse(p_function_type_parameter_construction_stack))
+    for (const auto &translated : frame.parameters)
+      visible.push_back(translated.first);
+  const auto add_function = [&](const clang::FunctionDecl *function) {
+    if (function != nullptr)
+      visible.insert(visible.end(), function->param_begin(),
+                     function->param_end());
+  };
+  if (!p_function_parameter_construction_stack.empty())
+    add_function(p_function_parameter_construction_stack.back().declaration);
+  for (const auto &body :
+       llvm::reverse(p_function_body_translation_owner_stack))
+    add_function(body.clang_declaration);
+  if (llvm::is_contained(visible, parameter))
+    return parameter;
+
+  // Clang compares parameters of different functions by these properties.
+  const clang::ASTContext &context = p_compiler_instance->getASTContext();
+  const auto bound =
+      llvm::find_if(visible, [&](const clang::ParmVarDecl *candidate) {
+        return candidate->getFunctionScopeDepth() ==
+                   parameter->getFunctionScopeDepth() &&
+               candidate->getFunctionScopeIndex() ==
+                   parameter->getFunctionScopeIndex() &&
+               candidate->isParameterPack() == parameter->isParameterPack() &&
+               context.hasSameType(candidate->getType(), parameter->getType());
+      });
+  return bound != visible.end() ? const_cast<clang::ParmVarDecl *>(*bound)
+                                : parameter;
+}
+
 clang::TemplateTemplateParmDecl *
 ClangToSageTranslator::resolveCanonicalTemplateTemplateParameterUse(
     clang::TemplateTemplateParmDecl *parameter) {
@@ -6395,14 +6437,30 @@ bool ClangToSageTranslator::VisitAutoType(clang::AutoType *auto_type,
   if (!auto_type->getDeducedType().isNull()) {
     return VisitDeducedType(auto_type, node);
   }
-  if (auto_type->isConstrained()) {
-    std::cerr << "REX_FRONTEND_INVARIANT[constrained-auto-source]: semantic "
-                 "translation of an undeduced constrained auto requires its "
-                 "exact TypeLoc"
-              << std::endl;
-    ROSE_ABORT();
+  if (!auto_type->isConstrained()) {
+    *node = SageBuilder::buildAutoType();
+    return VisitType(auto_type, node);
   }
-  *node = SageBuilder::buildAutoType();
+
+  SemanticExpressionConstruction semantic_expression(
+      p_semantic_expression_subtree_depth, "semantic-type-constraint");
+  llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
+      canonical_context(p_canonical_template_argument_context,
+                        auto_type->isCanonicalUnqualified()
+                            ? std::optional<const clang::DeclContext *>(
+                                  currentTemplateParameterDeclContext())
+                            : p_canonical_template_argument_context);
+  SgTemplateArgumentPtrList arguments;
+  for (const clang::TemplateArgument &argument :
+       auto_type->getTypeConstraintArguments())
+    appendTemplateArguments(arguments, argument, true);
+  auto *constraint =
+      buildConceptReference(auto_type->getTypeConstraintConcept(), arguments,
+                            /*explicit_arguments=*/!arguments.empty());
+  publishSemanticExpressionSourceProvenance(
+      constraint, auto_type->getTypeConstraintConcept()->getSourceRange(),
+      "semantic-type-constraint");
+  *node = new SgAutoType(true, constraint);
   return VisitType(auto_type, node);
 }
 

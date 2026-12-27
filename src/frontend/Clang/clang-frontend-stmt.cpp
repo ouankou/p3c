@@ -10483,8 +10483,22 @@ SgNonrealRefExp *ClangToSageTranslator::buildConceptReference(
     }
   }
 
+  SgNonrealRefExp *ref = buildConceptReference(
+      reference.getNamedConcept(), template_args, explicit_arguments);
+  clang::NestedNameSpecifierLoc qualifier_loc =
+      reference.getNestedNameSpecifierLoc();
+  attachExplicitQualifierFromNestedName(
+      ref, qualifier_loc.getNestedNameSpecifier(),
+      qualifier_loc ? &qualifier_loc : nullptr, p_compiler_instance);
+
+  applySourceRange(ref, reference.getSourceRange());
+  return ref;
+}
+
+SgNonrealRefExp *ClangToSageTranslator::buildConceptReference(
+    clang::TemplateDecl *concept_decl,
+    const SgTemplateArgumentPtrList &arguments, bool explicit_arguments) {
   SgNonrealRefExp *ref = nullptr;
-  clang::TemplateDecl *concept_decl = reference.getNamedConcept();
   if (concept_decl != nullptr) {
     auto it = p_decl_translation_map.find(concept_decl);
     if (it == p_decl_translation_map.end() &&
@@ -10515,16 +10529,9 @@ SgNonrealRefExp *ClangToSageTranslator::buildConceptReference(
   }
 
   ROSE_ASSERT(ref->get_symbol()->get_declaration()->get_is_concept());
-  ref->get_templateArguments() = template_args;
+  ref->get_templateArguments() = arguments;
   SageBuilder::setTemplateArgumentParents(ref);
   ref->set_explicit_template_argument_list(explicit_arguments);
-  clang::NestedNameSpecifierLoc qualifier_loc =
-      reference.getNestedNameSpecifierLoc();
-  attachExplicitQualifierFromNestedName(
-      ref, qualifier_loc.getNestedNameSpecifier(),
-      qualifier_loc ? &qualifier_loc : nullptr, p_compiler_instance);
-
-  applySourceRange(ref, reference.getSourceRange());
   return ref;
 }
 
@@ -12845,6 +12852,9 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
   ROSE_ASSERT(decl_ref_decl != nullptr);
   if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl_ref_decl))
     decl_ref_decl = openMPVariantBase(function);
+  if (auto *parameter = llvm::dyn_cast<clang::ParmVarDecl>(decl_ref_decl);
+      parameter != nullptr && p_canonical_template_argument_context.has_value())
+    decl_ref_decl = resolveCanonicalFunctionParameterUse(parameter);
   const bool semantic_expression =
       hasExactSemanticExpressionConstructionRole("VisitDeclRefExpr");
 
@@ -18067,6 +18077,9 @@ bool ClangToSageTranslator::VisitSizeOfPackExpr(
           llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(pack_decl);
       parameter != nullptr && p_canonical_template_argument_context.has_value())
     pack_decl = resolveCanonicalNonTypeTemplateParameterUse(parameter);
+  if (auto *parameter = llvm::dyn_cast<clang::ParmVarDecl>(pack_decl);
+      parameter != nullptr && p_canonical_template_argument_context.has_value())
+    pack_decl = resolveCanonicalFunctionParameterUse(parameter);
   SgExpression *pack_expr = nullptr;
   SgType *pack_type = nullptr;
   if (auto *parameter = llvm::dyn_cast<clang::ParmVarDecl>(pack_decl)) {
