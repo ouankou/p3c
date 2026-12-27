@@ -4892,8 +4892,6 @@ void transOmpParallel(SgNode *node) {
   if (if_condition != NULL) {
     if (omp_num_threads == NULL)
       global_tid = insertGlobalTid(target);
-    SgExprStatement *else_stmt = NULL;
-    SgBasicBlock *false_body = buildBasicBlock();
     parameters = buildExprListExp(
         buildExactAddressOfOp(buildVarRefExp(global_tid)), buildIntVal(0));
     ASTtools::VarSymSet_t::iterator iter;
@@ -4904,10 +4902,15 @@ void transOmpParallel(SgNode *node) {
       ROSE_ASSERT(actual_arg != NULL);
       appendExpression(parameters, actual_arg);
     }
-    else_stmt = buildExprStatement(buildFunctionCallExp(
-        Outliner::buildFunctionReference(outlined_declaration, p_scope),
-        buildVoidType(), parameters));
-    false_body->append_statement(else_stmt);
+    // The team of one thread keeps the constructs of the region apart from a
+    // parallel region around it.
+    SgBasicBlock *false_body = buildBasicBlock(
+        buildThreadCallStmt("__kmpc_serialized_parallel", global_tid, p_scope),
+        buildExprStatement(buildFunctionCallExp(
+            Outliner::buildFunctionReference(outlined_declaration, p_scope),
+            buildVoidType(), parameters)),
+        buildThreadCallStmt("__kmpc_end_serialized_parallel", global_tid,
+                            p_scope));
     SgIfStmt *if_statement = buildIfStmt(if_condition, s1, false_body);
 
     // the head and tail are both changed to the if statement because all the
