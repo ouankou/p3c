@@ -35,8 +35,20 @@
 #include <limits>
 #include <unordered_set>
 
+clang::TypeLoc nextWrittenTypeLoc(clang::TypeLoc type_loc) {
+  const clang::TypeSourceInfo *operand = nullptr;
+  if (const auto type_of = type_loc.getAs<clang::TypeOfTypeLoc>())
+    operand = type_of.getUnmodifiedTInfo();
+  // The other transforms are replaced by their results
+  else if (const auto transform =
+               type_loc.getAs<clang::UnaryTransformTypeLoc>();
+           transform && transform.getTypePtr()->isDependentType())
+    operand = transform.getUnderlyingTInfo();
+  return operand != nullptr ? operand->getTypeLoc() : type_loc.getNextTypeLoc();
+}
+
 clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc) {
-  for (; !type_loc.isNull(); type_loc = type_loc.getNextTypeLoc())
+  for (; !type_loc.isNull(); type_loc = nextWrittenTypeLoc(type_loc))
     if (clang::NestedNameSpecifierLoc qualifier = type_loc.getPrefix())
       return qualifier;
   return clang::NestedNameSpecifierLoc();
@@ -90,6 +102,46 @@ SgTemplateType *buildUnexpandedTemplateParameterUse(SgTemplateType *parameter) {
   }
   std::cerr << std::endl;
   ROSE_ABORT();
+}
+
+static SgUnaryTransformType::operation_enum
+unaryTransformOperation(const clang::UnaryTransformType *type) {
+  switch (type->getUTTKind()) {
+  case clang::UnaryTransformType::AddLvalueReference:
+    return SgUnaryTransformType::e_add_lvalue_reference;
+  case clang::UnaryTransformType::AddPointer:
+    return SgUnaryTransformType::e_add_pointer;
+  case clang::UnaryTransformType::AddRvalueReference:
+    return SgUnaryTransformType::e_add_rvalue_reference;
+  case clang::UnaryTransformType::Decay:
+    return SgUnaryTransformType::e_decay;
+  case clang::UnaryTransformType::MakeSigned:
+    return SgUnaryTransformType::e_make_signed;
+  case clang::UnaryTransformType::MakeUnsigned:
+    return SgUnaryTransformType::e_make_unsigned;
+  case clang::UnaryTransformType::RemoveAllExtents:
+    return SgUnaryTransformType::e_remove_all_extents;
+  case clang::UnaryTransformType::RemoveConst:
+    return SgUnaryTransformType::e_remove_const;
+  case clang::UnaryTransformType::RemoveCV:
+    return SgUnaryTransformType::e_remove_cv;
+  case clang::UnaryTransformType::RemoveCVRef:
+    return SgUnaryTransformType::e_remove_cvref;
+  case clang::UnaryTransformType::RemoveExtent:
+    return SgUnaryTransformType::e_remove_extent;
+  case clang::UnaryTransformType::RemovePointer:
+    return SgUnaryTransformType::e_remove_pointer;
+  case clang::UnaryTransformType::RemoveReference:
+    return SgUnaryTransformType::e_remove_reference;
+  case clang::UnaryTransformType::RemoveRestrict:
+    return SgUnaryTransformType::e_remove_restrict;
+  case clang::UnaryTransformType::RemoveVolatile:
+    return SgUnaryTransformType::e_remove_volatile;
+  case clang::UnaryTransformType::EnumUnderlyingType:
+    return SgUnaryTransformType::e_enum_underlying_type;
+  default:
+    failExactTypeTranslation("unary-transform-operation", type);
+  }
 }
 
 SgType *requireExactType(SgType *type, const char *context,
@@ -446,7 +498,7 @@ clang::ElaboratedTypeKeyword exactWrittenElaboratedKeyword(
   // source range, typed keyword, and source token must all agree before REX may
   // publish an elaborated source use.
   for (clang::TypeLoc current = type_loc; !current.isNull();
-       current = current.getNextTypeLoc()) {
+       current = nextWrittenTypeLoc(current)) {
     if (auto injected_loc = current.getAs<clang::InjectedClassNameTypeLoc>()) {
       record(injected_loc.getElaboratedKeywordLoc(),
              injected_loc.getTypePtr()->getKeyword());
@@ -3773,6 +3825,16 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     SgType *qualified_function_type =
         apply_local_qualifiers(function_type, type_loc.getType());
     return qualified_function_type;
+  }
+
+  if (auto transform_loc = type_loc.getAs<clang::UnaryTransformTypeLoc>();
+      transform_loc && transform_loc.getTypePtr()->isDependentType()) {
+    const clang::UnaryTransformType *transform = transform_loc.getTypePtr();
+    SgType *operand = requireExactType(
+        buildTypeFromTypeLoc(transform_loc.getUnderlyingTInfo()->getTypeLoc()),
+        "unary-transform-operand", transform);
+    return finalize_spelled_type(SgUnaryTransformType::createType(
+        operand, unaryTransformOperation(transform)));
   }
 
   if (auto type_of_type_loc = type_loc.getAs<clang::TypeOfTypeLoc>()) {
@@ -11547,65 +11609,11 @@ bool ClangToSageTranslator::VisitDependentNameType(
 bool ClangToSageTranslator::VisitUnaryTransformType(
     clang::UnaryTransformType *unary_transform_type, SgNode **node) {
   if (unary_transform_type->isDependentType()) {
-    using Operation = SgUnaryTransformType;
-    Operation::operation_enum operation = Operation::e_invalid;
-    switch (unary_transform_type->getUTTKind()) {
-    case clang::UnaryTransformType::AddLvalueReference:
-      operation = Operation::e_add_lvalue_reference;
-      break;
-    case clang::UnaryTransformType::AddPointer:
-      operation = Operation::e_add_pointer;
-      break;
-    case clang::UnaryTransformType::AddRvalueReference:
-      operation = Operation::e_add_rvalue_reference;
-      break;
-    case clang::UnaryTransformType::Decay:
-      operation = Operation::e_decay;
-      break;
-    case clang::UnaryTransformType::MakeSigned:
-      operation = Operation::e_make_signed;
-      break;
-    case clang::UnaryTransformType::MakeUnsigned:
-      operation = Operation::e_make_unsigned;
-      break;
-    case clang::UnaryTransformType::RemoveAllExtents:
-      operation = Operation::e_remove_all_extents;
-      break;
-    case clang::UnaryTransformType::RemoveConst:
-      operation = Operation::e_remove_const;
-      break;
-    case clang::UnaryTransformType::RemoveCV:
-      operation = Operation::e_remove_cv;
-      break;
-    case clang::UnaryTransformType::RemoveCVRef:
-      operation = Operation::e_remove_cvref;
-      break;
-    case clang::UnaryTransformType::RemoveExtent:
-      operation = Operation::e_remove_extent;
-      break;
-    case clang::UnaryTransformType::RemovePointer:
-      operation = Operation::e_remove_pointer;
-      break;
-    case clang::UnaryTransformType::RemoveReference:
-      operation = Operation::e_remove_reference;
-      break;
-    case clang::UnaryTransformType::RemoveRestrict:
-      operation = Operation::e_remove_restrict;
-      break;
-    case clang::UnaryTransformType::RemoveVolatile:
-      operation = Operation::e_remove_volatile;
-      break;
-    case clang::UnaryTransformType::EnumUnderlyingType:
-      operation = Operation::e_enum_underlying_type;
-      break;
-    default:
-      failExactTypeTranslation("unary-transform-operation",
-                               unary_transform_type);
-    }
     SgType *operand = requireExactType(
         buildTypeFromQualifiedType(unary_transform_type->getBaseType()),
         "unary-transform-operand", unary_transform_type);
-    *node = SgUnaryTransformType::createType(operand, operation);
+    *node = SgUnaryTransformType::createType(
+        operand, unaryTransformOperation(unary_transform_type));
     return VisitType(unary_transform_type, node);
   }
   clang::QualType underlying = unary_transform_type->getUnderlyingType();

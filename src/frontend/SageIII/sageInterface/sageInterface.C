@@ -36258,6 +36258,13 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
   if (const auto *semanticTypeOf = isSgTypeOfType(semantic))
     return cxxSourceTypeMatchesSemanticType(source,
                                             semanticTypeOf->get_base_type());
+  if (const auto *sourceTransform = isSgUnaryTransformType(source))
+    if (const auto *semanticTransform = isSgUnaryTransformType(semantic))
+      return sourceTransform->get_operation() ==
+                 semanticTransform->get_operation() &&
+             cxxSourceTypeMatchesSemanticType(
+                 sourceTransform->get_operand_type(),
+                 semanticTransform->get_operand_type());
   if (const auto *function = isSgFunctionType(source))
     if (const auto *signature = function->get_semantic_signature())
       return cxxSourceTypeMatchesSemanticType(signature, semantic);

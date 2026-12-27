@@ -61,6 +61,9 @@ void copyClangFunctionArgumentTypes(const SgFunctionType *source,
                                     const char *context);
 
 bool clangDeclHasBuiltinAttr(const clang::Decl *decl);
+// The next type in a written type: what a pointer points to, for example, or
+// the operand of typeof
+clang::TypeLoc nextWrittenTypeLoc(clang::TypeLoc type_loc);
 // The qualifier that a type is written with, also inside a declarator.
 clang::NestedNameSpecifierLoc typeLocQualifierLoc(clang::TypeLoc type_loc);
 bool clangFunctionDeclIsBuiltinSupportForFrontend(
