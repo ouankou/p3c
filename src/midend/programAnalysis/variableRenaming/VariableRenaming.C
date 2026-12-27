@@ -894,6 +894,12 @@ VariableRenaming::UniqueNameTraversal::evaluateSynthesizedAttribute(
       ROSE_ABORT();
     }
 
+    // `sizeof...(pack)` counts the variables of a pack; it uses none of them.
+    if (SgSizeOfOp *size = isSgSizeOfOp(var->get_parent());
+        size != nullptr &&
+        size->get_operator_kind() == SgExpression::e_sizeof_pack)
+      return VariableRenaming::VarRefSynthAttr();
+
     // We want to assign this node its unique name, as well as adding it to the
     // defs.
     VarUniqueName *uName = new VarUniqueName(
