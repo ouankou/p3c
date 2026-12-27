@@ -737,6 +737,12 @@ void Grammar::setUpNodes() {
       "std::optional<unsigned int>", "ctor_initializer_source_order",
       "= std::nullopt", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
       NO_TRAVERSAL, NO_DELETE, COPY_DATA);
+  // The initializer of a pack of base classes ends with an ellipsis:
+  // `Bases(arguments)...`
+  InitializedName.setDataPrototype("bool", "ctor_initializer_pack_expansion",
+                                   "= false", NO_CONSTRUCTOR_PARAMETER,
+                                   BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+                                   NO_DELETE, COPY_DATA);
 
   InitializedName.setFunctionPrototype("HEADER_ATTRIBUTE_SUPPORT",
                                        "../Grammar/Support.code");

@@ -969,6 +969,8 @@ InitializedNameRoles initializedNameRolesFromJson(const JsonValue &properties) {
   (void)properties.requiredBool("deduction_guide_default_available");
   roles.ctor_source_order = requiredOptionalUnsignedInteger(
       properties, "ctor_initializer_source_order", "SgInitializedName");
+  roles.ctor_pack_expansion =
+      properties.requiredBool("ctor_initializer_pack_expansion");
   roles.ctor_field_target =
       properties.requiredNonnegativeNodeId("ctor_initializer_field_target");
   if ((roles.preinitialization == SgInitializedName::e_data_member) !=
@@ -978,6 +980,11 @@ InitializedNameRoles initializedNameRolesFromJson(const JsonValue &properties) {
        roles.ctor_source_order.has_value()))
     throw std::runtime_error("AST JSON initialized-name has invalid "
                              "constructor target or source order");
+  if (roles.ctor_pack_expansion &&
+      roles.preinitialization != SgInitializedName::e_virtual_base_class &&
+      roles.preinitialization != SgInitializedName::e_nonvirtual_base_class)
+    throw std::runtime_error("AST JSON initialized-name is a pack expansion "
+                             "but doesn't initialize a base class");
   if (roles.enum_value.has_value() !=
       (roles.ownership !=
        SgInitializedName::e_enum_constant_source_unclassified)) {

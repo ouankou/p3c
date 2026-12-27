@@ -6334,6 +6334,7 @@ ExternalInitializedNameFields externalInitializedNameFieldsFromJson(
       requiredOptionalUnsignedInteger(json, "ctor_initializer_source_order",
                                       context)
           .has_value() ||
+      json.requiredBool("ctor_initializer_pack_expansion") ||
       json.requiredNonnegativeNodeId("ctor_initializer_field_target") != 0)
     throw std::runtime_error(
         "AST JSON " + context +

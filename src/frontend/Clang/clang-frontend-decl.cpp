@@ -76986,6 +76986,8 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
               clang_ctor_initializer->isWritten())
             sgCtorInitializedName->set_ctor_initializer_source_order(
                 clang_ctor_initializer->getSourceOrder());
+          sgCtorInitializedName->set_ctor_initializer_pack_expansion(
+              clang_ctor_initializer->isPackExpansion());
           applySourceRange(sgCtorInitializedName,
                            clang_ctor_initializer->getSourceRange());
           publish_ctor_initializer_expression_provenance(

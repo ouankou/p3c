@@ -17006,15 +17006,15 @@ void requireExternalDeclarationProvenance() {
       require_loaded_rejection(malformed, std::string("missing key: ") + field);
       ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
     }
-    for (const char *field :
-         {"preinitialization", "ctor_initializer_source_order",
-          "ctor_initializer_field_target"}) {
+    for (const auto &[field, value] :
+         {std::pair{"preinitialization",
+                    std::to_string(SgInitializedName::e_virtual_base_class)},
+          std::pair{"ctor_initializer_source_order", std::string("1")},
+          std::pair{"ctor_initializer_pack_expansion", std::string("true")},
+          std::pair{"ctor_initializer_field_target", std::string("1")}}) {
       JsonValue malformed = serialized;
       auto &parameter = malformed.object.at("parameters").array.front();
-      parameter.object.at(field) = JsonValue::number(
-          std::string(field) == "preinitialization"
-              ? std::to_string(SgInitializedName::e_virtual_base_class)
-              : "1");
+      parameter.object.at(field) = parseJson(value);
       const auto sequence = SgNode::get_globalAstModificationSequence();
       require_loaded_rejection(malformed, "constructor preinitialization role");
       ROSE_ASSERT(SgNode::get_globalAstModificationSequence() == sequence);
@@ -19128,9 +19128,20 @@ int main() {
                                ",\"ctor_initializer_source_order\":" + ordinal +
                                ",\"ctor_initializer_field_target\":0}",
                            "ctor_initializer_source_order");
-  for (const std::string &roles : {"\"ctor_initializer_source_order\":0,\"ctor_"
-                                   "initializer_field_target\":0",
+  requireNodeEnumFailure("SgInitializedName",
+                         constructor_role_properties +
+                             ",\"ctor_initializer_source_order\":null}",
+                         "missing key: ctor_initializer_pack_expansion");
+  requireNodeEnumFailure("SgInitializedName",
+                         constructor_role_properties +
+                             ",\"ctor_initializer_source_order\":null,"
+                             "\"ctor_initializer_pack_expansion\":0}",
+                         "not a bool");
+  for (const std::string &roles : {"\"ctor_initializer_source_order\":0,"
+                                   "\"ctor_initializer_pack_expansion\":false,"
+                                   "\"ctor_initializer_field_target\":0",
                                    "\"ctor_initializer_source_order\":null,"
+                                   "\"ctor_initializer_pack_expansion\":false,"
                                    "\"ctor_initializer_field_target\":1"})
     requireNodeEnumFailure("SgInitializedName",
                            constructor_role_properties + "," + roles + "}",
