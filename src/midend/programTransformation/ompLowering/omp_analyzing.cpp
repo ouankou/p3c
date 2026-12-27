@@ -591,6 +591,36 @@ static SgStatement *takeBody(SgOmpClauseBodyStatement *directive) {
   return body;
 }
 
+// Replace a directive with simpler ones: `parallel masked` with a parallel
+// region that has a masked construct, and `for simd` with `for`. Vectorization
+// is left to the compiler of the generated program.
+static void simplifyDirective(SgOmpClauseBodyStatement *directive) {
+  SgOmpClauseBodyStatement *result = nullptr;
+  SgStatement *body = takeBody(directive);
+  if (isSgOmpForSimdStatement(directive)) {
+    for (VariantT kind :
+         {V_SgOmpIfClause, V_SgOmpSafelenClause, V_SgOmpSimdlenClause,
+          V_SgOmpAlignedClause, V_SgOmpNontemporalClause})
+      removeClause(directive, kind);
+    result = new SgOmpForStatement(nullptr, nullptr, new SgOmpClauseList());
+  } else {
+    auto *masked =
+        new SgOmpMaskedStatement(nullptr, nullptr, new SgOmpClauseList());
+    initializeDirective(masked, body, directive);
+    for (SgOmpClause *clause : getClause(directive, V_SgOmpFilterClause)) {
+      getOmpClauseList(directive)->remove_clause(clause);
+      getOmpClauseList(masked)->append_clause(clause);
+    }
+    body = masked;
+    result =
+        new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
+  }
+  initializeDirective(result, body, directive);
+  moveClauses(directive, result);
+  replaceStatement(directive, result, true);
+  retireConsumedOmpDirective(directive);
+}
+
 // Return whether a target directive copies a variable back.
 static bool isMappedBack(SgOmpClauseBodyStatement *target,
                          SgInitializedName *variable) {
@@ -1447,6 +1477,11 @@ void analyze_omp(SgSourceFile *file) {
   }
 
   requireTeamsInTargetRegions(file);
+
+  for (SgOmpClauseBodyStatement *directive : collectDirectives(
+           file, {V_SgOmpParallelMaskedStatement,
+                  V_SgOmpParallelMasterStatement, V_SgOmpForSimdStatement}))
+    simplifyDirective(directive);
 
   combineTargetDirectives(file);
 

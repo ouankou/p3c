@@ -126,6 +126,8 @@ void __kmpc_end_single(ident_t *, int);
 void *__kmpc_copyprivate_light(ident_t *, int, void *);
 int __kmpc_master(ident_t *, int);
 void __kmpc_end_master(ident_t *, int);
+int __kmpc_masked(ident_t *, int, int);
+void __kmpc_end_masked(ident_t *, int);
 void __kmpc_barrier(ident_t *, int);
 void __kmpc_ordered(ident_t *, int);
 void __kmpc_end_ordered(ident_t *, int);

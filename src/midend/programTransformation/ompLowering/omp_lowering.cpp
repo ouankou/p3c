@@ -3529,6 +3529,8 @@ static bool shouldInheritDataSharingAttributeFromParent(
          isSgOmpSectionsStatement(omp_clause_body_stmt) ||
          isSgOmpSectionStatement(omp_clause_body_stmt) ||
          isSgOmpMasterStatement(omp_clause_body_stmt) ||
+         isSgOmpMaskedStatement(omp_clause_body_stmt) ||
+         isSgOmpScopeStatement(omp_clause_body_stmt) ||
          isSgOmpOrderedStatement(omp_clause_body_stmt) ||
          isSgOmpCriticalStatement(omp_clause_body_stmt) ||
          isSgOmpAtomicStatement(omp_clause_body_stmt) ||
@@ -9681,14 +9683,23 @@ void transOmpVariables(SgStatement *ompStmt, SgBasicBlock *bb1,
                                NULL);
 }
 
-//  if (omp_get_thread_num () == 0)
-//     { ... }
-//  Or if (XOMP_master())
-//     { ...  }
+// A master or masked construct:
+//   if (__kmpc_masked(0, tid, filter)) {
+//     ...
+//     __kmpc_end_masked(0, tid);
+//   }
 void transOmpMaster(SgNode *node) {
   ROSE_ASSERT(node != NULL);
-  SgOmpMasterStatement *target = isSgOmpMasterStatement(node);
+  auto *target = isSgOmpBodyStatement(node);
   ROSE_ASSERT(target != NULL);
+  const std::string name =
+      isSgOmpMaskedStatement(target) != nullptr ? "masked" : "master";
+  std::vector<SgExpression *> filter;
+  if (name == "masked") {
+    SgExpression *thread = getClauseExpression(target, V_SgOmpFilterClause);
+    filter.push_back(thread != nullptr ? copyExpression(thread)
+                                       : buildIntVal(0));
+  }
   SgScopeStatement *scope = target->get_scope();
   ROSE_ASSERT(scope != NULL);
   bool isLast =
@@ -9696,14 +9707,16 @@ void transOmpMaster(SgNode *node) {
 
   SgStatement *body = target->get_body();
   ROSE_ASSERT(body != NULL);
+  target->set_body(nullptr);
 
   SgVariableDeclaration *global_tid = insertGlobalTid(target);
-  SgIfStmt *if_stmt = buildIfStmt(
-      buildThreadCall("__kmpc_master", buildIntType(), global_tid, scope), body,
-      NULL);
+  SgIfStmt *if_stmt =
+      buildIfStmt(buildThreadCall("__kmpc_" + name, buildIntType(), global_tid,
+                                  scope, filter),
+                  body, NULL);
   replaceStatement(target, if_stmt, true);
   SgBasicBlock *true_body = ensureBasicBlockAsTrueBodyOfIf(if_stmt);
-  appendStatement(buildThreadCallStmt("__kmpc_end_master", global_tid, scope),
+  appendStatement(buildThreadCallStmt("__kmpc_end_" + name, global_tid, scope),
                   true_body);
   movePreprocessingInfo(target, if_stmt, PreprocessingInfo::before);
   if (isLast) // the preprocessing info after the last statement may be attached
@@ -9713,6 +9726,24 @@ void transOmpMaster(SgNode *node) {
     movePreprocessingInfo(scope, if_stmt, PreprocessingInfo::inside,
                           PreprocessingInfo::after);
   }
+  retireConsumedOmpDirective(target);
+}
+
+// All threads run the region of a scope construct, with their own copies of the
+// variables in its clauses, and then wait for each other.
+void transOmpScope(SgNode *node) {
+  auto *target = isSgOmpScopeStatement(node);
+  ROSE_ASSERT(target != nullptr);
+  SgScopeStatement *scope = target->get_scope();
+  SgVariableDeclaration *global_tid = insertGlobalTid(target);
+  SgBasicBlock *body = ensureBasicBlockAsBodyOfOmpBodyStmt(target);
+  transOmpVariables(target, body);
+  target->set_body(nullptr);
+  body->set_parent(nullptr);
+  replaceStatement(target, body, true);
+  if (!hasClause(target, V_SgOmpNowaitClause))
+    insertStatementAfter(body, buildBarrierCall(global_tid, scope));
+  retireConsumedOmpDirective(target);
 }
 
 // The thread that ran the single region leaves the addresses of its copyprivate
@@ -10725,9 +10756,12 @@ static void lowerDirective(SgStatement *node) {
   case V_SgOmpSingleStatement:
     return transOmpSingle(node);
   case V_SgOmpMasterStatement:
+  case V_SgOmpMaskedStatement:
     return transOmpMaster(node);
   case V_SgOmpTeamsStatement:
     return transOmpTeams(node);
+  case V_SgOmpScopeStatement:
+    return transOmpScope(node);
   case V_SgOmpAtomicStatement:
     return transOmpAtomic(node);
   case V_SgOmpOrderedStatement:

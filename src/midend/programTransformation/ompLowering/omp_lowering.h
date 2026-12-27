@@ -219,6 +219,9 @@ void transOmpAtomic(SgNode *node);
 void transOmpCritical(SgNode *node);
 //! Translate omp master
 void transOmpMaster(SgNode *node);
+
+//! Translate omp scope
+void transOmpScope(SgNode *node);
 //! Translate omp single
 void transOmpSingle(SgNode *node);
 //! Check whether a SgNode is inside omp target
