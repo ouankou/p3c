@@ -552,6 +552,10 @@ public:
       SgNonrealDecl *declaration, SgScopeStatement *currentScope,
       SgStatement *positionStatement);
 
+  void qualifyExceptionSpecificationTypes(SgFunctionType *functionType,
+                                          SgScopeStatement *currentScope,
+                                          SgStatement *positionStatement);
+
   void traverseType(SgType *type, SgNode *nodeReferenceToType,
                     SgScopeStatement *currentScope,
                     SgStatement *positionStatement);

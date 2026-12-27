@@ -9225,6 +9225,31 @@ void NameQualificationTraversal::
   suppressNameQualificationAcrossWholeTranslationUnit = value;
 }
 
+// A dynamic exception specification is part of a function type's spelling: the
+// type unparser emits it wherever the type is written, with each exception type
+// as its own qualification reference node.
+void NameQualificationTraversal::qualifyExceptionSpecificationTypes(
+    SgFunctionType *functionType, SgScopeStatement *currentScope,
+    SgStatement *positionStatement) {
+  ASSERT_not_null(functionType);
+  for (SgType *exceptionType :
+       functionType->get_exception_specification_types()) {
+    ASSERT_not_null(exceptionType);
+    if (SgDeclarationStatement *declaration =
+            getDeclarationAssociatedWithType(exceptionType)) {
+      int length = 0;
+      bool global = false, elaboration = false;
+      const std::string qualifier = setNameQualificationSupport(
+          exceptionType, traverseNonrealDeclForCorrectScope(declaration),
+          nameQualificationDepth(declaration, currentScope, positionStatement),
+          length, global, elaboration);
+      recordTypeQualification(exceptionType, qualifier, length, global,
+                              elaboration, positionStatement);
+    }
+    traverseType(exceptionType, exceptionType, currentScope, positionStatement);
+  }
+}
+
 void NameQualificationTraversal::traverseType(SgType *type,
                                               SgNode *nodeReferenceToType,
                                               SgScopeStatement *currentScope,
@@ -9496,33 +9521,6 @@ void NameQualificationTraversal::traverseType(SgType *type,
     }
   };
 
-  // A dynamic exception specification is part of a function type's spelling:
-  // the type unparser emits it wherever the type is written, with each
-  // exception type as its own qualification reference node.  Record those
-  // types under the statement that emits this type, as a function
-  // declaration's declared exception signature is recorded.
-  auto traverseExceptionSpecificationTypes = [&](SgFunctionType *functionType) {
-    ASSERT_not_null(functionType);
-    for (SgType *exceptionType :
-         functionType->get_exception_specification_types()) {
-      ASSERT_not_null(exceptionType);
-      if (SgDeclarationStatement *declaration =
-              getDeclarationAssociatedWithType(exceptionType)) {
-        int length = 0;
-        bool global = false, elaboration = false;
-        const std::string qualifier = setNameQualificationSupport(
-            exceptionType, traverseNonrealDeclForCorrectScope(declaration),
-            nameQualificationDepth(declaration, currentScope,
-                                   positionStatement),
-            length, global, elaboration);
-        recordTypeQualification(exceptionType, qualifier, length, global,
-                                elaboration, positionStatement);
-      }
-      traverseType(exceptionType, exceptionType, currentScope,
-                   positionStatement);
-    }
-  };
-
   // Qualify the type that a function returns or a member pointer points to.
   auto qualifyDeclaratorBaseUse = [&](SgType *returnType) {
     ASSERT_not_null(returnType);
@@ -9579,7 +9577,8 @@ void NameQualificationTraversal::traverseType(SgType *type,
     traverseType(pointee, nodeReferenceToType, currentScope, positionStatement);
     if (memberFunctionType != nullptr) {
       traverseFunctionArgumentTypes(memberFunctionType);
-      traverseExceptionSpecificationTypes(memberFunctionType);
+      qualifyExceptionSpecificationTypes(memberFunctionType, currentScope,
+                                         positionStatement);
     }
     return;
   }
@@ -9592,7 +9591,8 @@ void NameQualificationTraversal::traverseType(SgType *type,
     traverseType(returnType, nodeReferenceToType, currentScope,
                  positionStatement);
     traverseFunctionArgumentTypes(memberFunctionType);
-    traverseExceptionSpecificationTypes(memberFunctionType);
+    qualifyExceptionSpecificationTypes(memberFunctionType, currentScope,
+                                       positionStatement);
     return;
   }
   if (SgFunctionType *functionType = isSgFunctionType(strippedType)) {
@@ -9602,7 +9602,8 @@ void NameQualificationTraversal::traverseType(SgType *type,
     traverseType(returnType, nodeReferenceToType, currentScope,
                  positionStatement);
     traverseFunctionArgumentTypes(functionType);
-    traverseExceptionSpecificationTypes(functionType);
+    qualifyExceptionSpecificationTypes(functionType, currentScope,
+                                       positionStatement);
     return;
   }
 
@@ -9614,6 +9615,14 @@ void NameQualificationTraversal::traverseType(SgType *type,
   if (SgTemplateType *templateType = isSgTemplateType(strippedType)) {
     evaluateNameQualificationForTemplateArgumentList(
         templateType->get_tpl_args(), currentScope, positionStatement);
+    // The placeholder of a function parameter is written with its constraint.
+    SgTemplateParameter *parameter = templateType->get_template_parameter();
+    if (parameter != nullptr &&
+        parameter->get_isAbbreviatedFunctionTemplateParameter() &&
+        parameter->get_sourceTypeConstraint() != nullptr)
+      generateNestedTraversalWithExplicitScope(
+          parameter->get_sourceTypeConstraint(), currentScope,
+          positionStatement);
   }
 
   // DQ (4/22/2019): Need to detect when this is part of a type from a paremter
@@ -12695,72 +12704,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                 emission_statement);
       };
 
-  // Canonical call operators have auxiliary ownership. Qualify their source
-  // signature and body through each lambda expression's emission context.
-  if (SgLambdaExp *lambdaExpression = isSgLambdaExp(n)) {
-    SgFunctionDeclaration *lambdaFunction =
-        lambdaExpression->get_lambda_function();
-    SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
-    SgStatement *emissionStatement = inheritedAttribute.get_currentStatement();
-    if (lambdaFunction == NULL ||
-        lambdaFunction->get_orig_return_type() == NULL ||
-        currentScope == NULL || emissionStatement == NULL) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[lambda-source-context]: lambda=%p "
-              "function=%p scope=%p statement=%p has incomplete source "
-              "qualification context\n",
-              static_cast<void *>(lambdaExpression),
-              static_cast<void *>(lambdaFunction),
-              static_cast<void *>(currentScope),
-              static_cast<void *>(emissionStatement));
-      ROSE_ABORT();
-    }
-
-    SgFunctionParameterList *parameters =
-        lambdaFunction->get_parameterList_syntax() != nullptr
-            ? lambdaFunction->get_parameterList_syntax()
-            : lambdaFunction->get_parameterList();
-    ASSERT_not_null(parameters);
-    if (lambdaExpression->get_has_parameter_decl() ||
-        lambdaFunction->get_constexpr_specifier() ==
-            SgFunctionDeclaration::e_consteval) {
-      for (SgInitializedName *parameter : parameters->get_args()) {
-        ASSERT_not_null(parameter);
-        ROSE_ASSERT(parameter->get_parent() == parameters);
-        generateNestedTraversalWithExplicitScope(parameter, currentScope,
-                                                 emissionStatement);
-      }
-    }
-    SgFunctionDefinition *definition = lambdaFunction->get_definition();
-    ASSERT_not_null(definition);
-    ASSERT_not_null(definition->get_body());
-    generateNestedTraversalWithExplicitScope(definition->get_body(), definition,
-                                             emissionStatement);
-
-    if (lambdaExpression->get_explicit_return_type()) {
-      SgType *returnType = lambdaFunction->get_orig_return_type();
-      if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
-          function_return_type_has_exact_nonreal_source_spelling(lambdaFunction,
-                                                                 returnType)) {
-        record_exact_nonreal_return_source_spelling(lambdaFunction, returnType,
-                                                    emissionStatement);
-      } else if (SgDeclarationStatement *declaration =
-                     getDeclarationAssociatedWithType(returnType)) {
-        const int qualificationDepth = nameQualificationDepth(
-            declaration, currentScope, emissionStatement);
-        setNameQualificationReturnType(lambdaFunction, declaration,
-                                       qualificationDepth, emissionStatement);
-      }
-
-      if (!nameQualifications.containsType(lambdaFunction, emissionStatement)) {
-        nameQualifications.recordType(lambdaFunction, emissionStatement,
-                                      {"", 0, false, false});
-      }
-
-      traverseType(returnType, lambdaFunction, currentScope, emissionStatement);
-    }
-  }
-
   if (SgOmpDeclareMapperStatement *mapper = isSgOmpDeclareMapperStatement(n)) {
     SgTypeExpression *mapperType =
         isSgTypeExpression(mapper->get_mapper_type());
@@ -13234,6 +13177,96 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       }
     }
   };
+  // Canonical call operators have auxiliary ownership. Qualify their source
+  // signature and body through each lambda expression's emission context.
+  if (SgLambdaExp *lambdaExpression = isSgLambdaExp(n)) {
+    SgFunctionDeclaration *lambdaFunction =
+        lambdaExpression->get_lambda_function();
+    SgScopeStatement *currentScope = inheritedAttribute.get_currentScope();
+    SgStatement *emissionStatement = inheritedAttribute.get_currentStatement();
+    if (lambdaFunction == NULL ||
+        lambdaFunction->get_orig_return_type() == NULL ||
+        currentScope == NULL || emissionStatement == NULL) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[lambda-source-context]: lambda=%p "
+              "function=%p scope=%p statement=%p has incomplete source "
+              "qualification context\n",
+              static_cast<void *>(lambdaExpression),
+              static_cast<void *>(lambdaFunction),
+              static_cast<void *>(currentScope),
+              static_cast<void *>(emissionStatement));
+      ROSE_ABORT();
+    }
+
+    if (auto *callTemplate =
+            isSgTemplateMemberFunctionDeclaration(lambdaFunction)) {
+      for (SgTemplateParameter *parameter :
+           callTemplate->get_templateParameters()) {
+        generateNestedTraversalWithExplicitScope(parameter, currentScope,
+                                                 emissionStatement);
+        qualifyTemplateParameter(parameter, currentScope, emissionStatement);
+      }
+      if (SgExpression *constraint = callTemplate->get_requiresClause())
+        generateNestedTraversalWithExplicitScope(constraint, currentScope,
+                                                 emissionStatement);
+    }
+    SgFunctionParameterList *parameters =
+        lambdaFunction->get_parameterList_syntax() != nullptr
+            ? lambdaFunction->get_parameterList_syntax()
+            : lambdaFunction->get_parameterList();
+    ASSERT_not_null(parameters);
+    if (lambdaExpression->get_has_parameter_decl() ||
+        lambdaFunction->get_constexpr_specifier() ==
+            SgFunctionDeclaration::e_consteval) {
+      for (SgInitializedName *parameter : parameters->get_args()) {
+        ASSERT_not_null(parameter);
+        ROSE_ASSERT(parameter->get_parent() == parameters);
+        generateNestedTraversalWithExplicitScope(parameter, currentScope,
+                                                 emissionStatement);
+      }
+    }
+    if (SgFunctionType *signature =
+            lambdaFunction->get_declared_exception_signature()) {
+      qualifyExceptionSpecificationTypes(signature, currentScope,
+                                         emissionStatement);
+      if (SgExpression *condition =
+              signature->get_exception_specification_expression())
+        generateNestedTraversalWithExplicitScope(condition, currentScope,
+                                                 emissionStatement);
+    }
+    if (SgExpression *constraint = lambdaFunction->get_trailingRequiresClause())
+      generateNestedTraversalWithExplicitScope(constraint, currentScope,
+                                               emissionStatement);
+    SgFunctionDefinition *definition = lambdaFunction->get_definition();
+    ASSERT_not_null(definition);
+    ASSERT_not_null(definition->get_body());
+    generateNestedTraversalWithExplicitScope(definition->get_body(), definition,
+                                             emissionStatement);
+
+    if (lambdaExpression->get_explicit_return_type()) {
+      SgType *returnType = lambdaFunction->get_orig_return_type();
+      if (si::typeCarriesIntrinsicNonrealQualification(returnType) ||
+          function_return_type_has_exact_nonreal_source_spelling(lambdaFunction,
+                                                                 returnType)) {
+        record_exact_nonreal_return_source_spelling(lambdaFunction, returnType,
+                                                    emissionStatement);
+      } else if (SgDeclarationStatement *declaration =
+                     getDeclarationAssociatedWithType(returnType)) {
+        const int qualificationDepth = nameQualificationDepth(
+            declaration, currentScope, emissionStatement);
+        setNameQualificationReturnType(lambdaFunction, declaration,
+                                       qualificationDepth, emissionStatement);
+      }
+
+      if (!nameQualifications.containsType(lambdaFunction, emissionStatement)) {
+        nameQualifications.recordType(lambdaFunction, emissionStatement,
+                                      {"", 0, false, false});
+      }
+
+      traverseType(returnType, lambdaFunction, currentScope, emissionStatement);
+    }
+  }
+
   if (templateDeclaration != nullptr) {
     SgScopeStatement *declarationScope = templateDeclaration->get_scope();
     ASSERT_not_null(declarationScope);
@@ -13789,24 +13822,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
                                 : functionUseSite.statement;
     if (functionHasEmittedSurface) {
       if (auto *signature =
-              functionDeclaration->get_declared_exception_signature()) {
-        for (SgType *type : signature->get_exception_specification_types()) {
-          ASSERT_not_null(type);
-          if (auto *declaration = getDeclarationAssociatedWithType(type)) {
-            int length = 0;
-            bool global = false, elaboration = false;
-            const std::string qualifier = setNameQualificationSupport(
-                type, traverseNonrealDeclForCorrectScope(declaration),
-                nameQualificationDepth(declaration, functionUseSite.scope,
-                                       functionUseSite.statement),
-                length, global, elaboration);
-            recordTypeQualification(type, qualifier, length, global,
-                                    elaboration, functionTypeStatement);
-          }
-          traverseType(type, type, functionUseSite.scope,
-                       functionTypeStatement);
-        }
-      }
+              functionDeclaration->get_declared_exception_signature())
+        qualifyExceptionSpecificationTypes(signature, functionUseSite.scope,
+                                           functionTypeStatement);
     }
   }
 

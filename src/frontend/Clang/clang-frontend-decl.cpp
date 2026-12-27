@@ -57752,6 +57752,16 @@ functionSemanticDeclContext(clang::FunctionDecl *function) {
   return context;
 }
 
+// Whether a function is the call operator of a lambda expression in the source,
+// and not in an instantiation
+static bool
+is_written_lambda_call_operator(const clang::FunctionDecl *function) {
+  return clang::isLambdaCallOperator(function) &&
+         function->getTemplateSpecializationKind() == clang::TSK_Undeclared &&
+         !is_instantiated_member_record_from_template_pattern(
+             llvm::cast<clang::CXXMethodDecl>(function)->getParent());
+}
+
 bool ClangToSageTranslator::translateFunctionDeclCommon(
     clang::FunctionDecl *function_decl,
     clang::FunctionTemplateDecl *template_decl, SgNode **node) {
@@ -63697,6 +63707,28 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return cloneParameter(source, param_decl, cloned_type, role);
     };
 
+    // The written form of a parameter of another declaration, or null if it is
+    // the parameter itself
+    auto written_parameter_of = [](SgInitializedName *parameter,
+                                   unsigned index) -> SgInitializedName * {
+      auto *parameters = isSgFunctionParameterList(parameter->get_parent());
+      ASSERT_not_null(parameters);
+      auto *owner = isSgFunctionDeclaration(parameters->get_parent());
+      ROSE_ASSERT(owner != nullptr &&
+                  owner->get_parameterList() == parameters &&
+                  parameters->get_args().at(index) == parameter);
+      auto *written_parameters = owner->get_parameterList_syntax();
+      if (written_parameters == nullptr)
+        return nullptr;
+      ROSE_ASSERT(written_parameters->get_args().size() ==
+                  parameters->get_args().size());
+      SgInitializedName *written = written_parameters->get_args()[index];
+      ROSE_ASSERT(written != nullptr &&
+                  written->get_parent() == written_parameters &&
+                  written->get_declptr() == owner);
+      return written;
+    };
+
     const unsigned function_num_params = function_decl->getNumParams();
     const unsigned prototype_num_params =
         funcProtoType != nullptr ? funcProtoType->getNumParams() : 0;
@@ -63822,25 +63854,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             // A cached parameter owned by another redeclaration or pattern
             // cannot acquire a second parent.  Clone only that external
             // identity and publish the clone in this declaration scope.
+            if (is_lambda_call_operator)
+              written_parameters[i] = written_parameter_of(init_name, i);
             init_name = clone_param_for_list(init_name, param_decl, false);
           }
         } else if (SgFunctionParameterList *existing_list =
                        isSgFunctionParameterList(init_name->get_parent())) {
           if (existing_list != param_list) {
-            auto *owner = isSgFunctionDeclaration(existing_list->get_parent());
-            ROSE_ASSERT(owner != nullptr &&
-                        owner->get_parameterList() == existing_list &&
-                        i < existing_list->get_args().size() &&
-                        existing_list->get_args()[i] == init_name);
-            auto *written_list = owner->get_parameterList_syntax();
-            if (written_list == nullptr)
-              written_list = existing_list;
-            ROSE_ASSERT(written_list->get_args().size() ==
-                        existing_list->get_args().size());
-            written_parameters[i] = written_list->get_args()[i];
-            ROSE_ASSERT(written_parameters[i] != nullptr &&
-                        written_parameters[i]->get_parent() == written_list &&
-                        written_parameters[i]->get_declptr() == owner);
+            written_parameters[i] = written_parameter_of(init_name, i);
+            if (written_parameters[i] == nullptr)
+              written_parameters[i] = init_name;
             init_name = clone_param_for_list(init_name, param_decl, false);
           }
         }
@@ -81365,11 +81388,7 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
       sourceRangeOwnsPhysicalSource(clangVarDeclSourceRange(param_var_decl));
   const bool has_written_lambda_parameter =
       semantic_parameter_has_exact_source_spelling &&
-      clang::isLambdaCallOperator(owning_function) &&
-      owning_function->getTemplateSpecializationKind() ==
-          clang::TSK_Undeclared &&
-      !is_instantiated_member_record_from_template_pattern(
-          llvm::cast<clang::CXXMethodDecl>(owning_function)->getParent());
+      is_written_lambda_call_operator(owning_function);
   if (semantic_parameter_has_exact_source_spelling) {
     clang::TypeLoc type_loc = parameter_type_info->getTypeLoc();
 

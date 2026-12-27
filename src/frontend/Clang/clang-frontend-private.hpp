@@ -5397,6 +5397,7 @@ public:
                                  SgNode **node);
   virtual bool VisitIntegerLiteral(clang::IntegerLiteral *integer_literal,
                                    SgNode **node);
+  bool lambdaHasConstexprSpecifier(const clang::LambdaExpr *lambda) const;
   virtual bool VisitLambdaExpr(clang::LambdaExpr *lambda_expr, SgNode **node);
   virtual bool VisitMaterializeTemporaryExpr(
       clang::MaterializeTemporaryExpr *materialize_temporary_expr,

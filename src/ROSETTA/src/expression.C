@@ -1108,6 +1108,11 @@ void Grammar::setUpExpressions() {
   LambdaExp.setDataPrototype("bool", "is_mutable", "= false",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
+  // Whether `constexpr` is written. The call operator of a lambda that could
+  // have the specifier is constexpr also without it.
+  LambdaExp.setDataPrototype("bool", "has_constexpr_specifier", "= false",
+                             NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                             NO_TRAVERSAL, NO_DELETE);
   LambdaExp.setDataPrototype("bool", "capture_default", "= false",
                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                              NO_TRAVERSAL, NO_DELETE);
