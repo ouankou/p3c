@@ -3287,6 +3287,11 @@ static SgFunctionSymbol *functionSymbolForCallee(SgExpression *functionExp) {
     break;
   }
 
+  // A parameter in the signature of its function.
+  case V_SgFunctionParameterRefExp: {
+    break;
+  }
+
   // A dependent non-type template parameter can be the callee of a valid
   // dependent call.  It deliberately has no concrete function declaration or
   // symbol until instantiation, just like a function-pointer variable.

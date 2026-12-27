@@ -1456,6 +1456,7 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
     case V_SgAddressOfOp:
     case V_SgPntrArrRefExp:
     case V_SgVarRefExp:
+    case V_SgFunctionParameterRefExp:
     case V_SgTemplateMemberFunctionRefExp:
     case V_SgPseudoDestructorRefExp:
     case V_SgLambdaExp:
