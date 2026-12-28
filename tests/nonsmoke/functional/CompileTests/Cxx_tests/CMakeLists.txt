@@ -89,6 +89,7 @@ set(CXX_TESTCODES
   rex_frontend_function_specifications.cpp
   rex_frontend_generic_lambda_types.cpp
   rex_frontend_header_member_tags.cpp
+  rex_frontend_outside_members.cpp
   rex_frontend_decltype_specifiers.cpp
   rex_frontend_early_declaration_groups.cpp
   rex_frontend_early_declarations.cpp
@@ -9428,7 +9429,8 @@ endforeach()
 # the same values.
 find_program(BASH_EXECUTABLE bash REQUIRED)
 foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
-                   rex_frontend_deduced_local_types)
+                   rex_frontend_deduced_local_types
+                   rex_frontend_outside_members)
   add_test(
     NAME Cxx_tests_${_roundtrip}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
