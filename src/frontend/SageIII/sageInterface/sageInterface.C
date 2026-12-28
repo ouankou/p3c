@@ -32542,8 +32542,13 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
       break;
     }
     case V_SgAccessLabelStatement:
+    case V_SgAsmStmt:
     case V_SgEmptyDeclaration:
+    case V_SgNamespaceAliasDeclarationStatement:
     case V_SgPragmaDeclaration:
+    case V_SgStaticAssertionDeclaration:
+    case V_SgUsingDeclarationStatement:
+    case V_SgUsingDirectiveStatement:
     case V_SgOmpThreadprivateStatement:
     case V_SgOmpRequiresStatement:
     case V_SgOmpDeclareSimdStatement:
