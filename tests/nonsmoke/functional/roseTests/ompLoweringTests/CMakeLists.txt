@@ -272,6 +272,7 @@ set(_omp_unsupported_clause_cases
   "device_this|line 4: a use of the object of a member function in a target region|cpp"
   "device_variable_array|line 3: an array with variable bounds that is declared in a target region"
   "device_variable_array_copy|line 5: a private copy of an array with variable bounds in a target region"
+  "function_variant|line 4: a declare variant directive"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
