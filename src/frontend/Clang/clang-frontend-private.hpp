@@ -3445,6 +3445,8 @@ protected:
   };
   std::vector<FieldInitializerConstruction> p_field_initializer_constructions;
   clang::NamedDecl *declarationIntroducingTag(const clang::TagDecl *tag_decl);
+  clang::NamedDecl *
+  declarationOwningTagDefinition(const clang::TagDecl *tag_decl);
   bool isStandaloneTagForwardDecl(const clang::TagDecl *tag_decl);
   bool
   nondefiningTagDeclHasStandaloneSourceSurface(const clang::TagDecl *tag_decl);

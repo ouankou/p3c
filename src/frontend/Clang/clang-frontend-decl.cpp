@@ -19317,6 +19317,25 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
   return owner != owners->second.end() ? owner->second : nullptr;
 }
 
+// The typedef, variable or field that owns the definition of the tag as its
+// type, or null.  What a module declares isn't written.
+clang::NamedDecl *ClangToSageTranslator::declarationOwningTagDefinition(
+    const clang::TagDecl *tag_decl) {
+  if (tag_decl->isFromASTFile())
+    return nullptr;
+  if (clang::NamedDecl *owner = tag_decl->getTypedefNameForAnonDecl())
+    return owner;
+  if (!tag_decl->isThisDeclarationADefinition() ||
+      tagIsSemanticTemplateInstantiation(tag_decl))
+    return nullptr;
+  clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
+  if (!llvm::isa_and_nonnull<clang::TypedefNameDecl, clang::VarDecl,
+                             clang::FieldDecl>(owner) ||
+      definingTagFromDirectTypeLoc(writtenDeclaratorTypeLoc(owner)) != tag_decl)
+    return nullptr;
+  return owner;
+}
+
 // Whether a declarator's written type defines the class or enum it names.
 bool ClangToSageTranslator::writtenTypeDefinesTag(
     const clang::TypeSourceInfo *written) {
@@ -23022,6 +23041,7 @@ void ClangToSageTranslator::materializeCapturedOpenMPReferencedEnumConstants(
       };
   collect(translation_unit);
 
+  SageBuilder::pushScopeStack(getGlobalScope());
   for (clang::EnumConstantDecl *declaration : declarations) {
     SgInitializedName *translated =
         isSgInitializedName(TraverseOnDemand(declaration));
@@ -23039,6 +23059,7 @@ void ClangToSageTranslator::materializeCapturedOpenMPReferencedEnumConstants(
       ROSE_ABORT();
     }
   }
+  SageBuilder::popScopeStack();
 }
 
 SgNode *
@@ -23056,7 +23077,21 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
   }
 
   if (auto *tag = llvm::dyn_cast<clang::TagDecl>(decl)) {
-    clang::TypedefNameDecl *owner = tag->getTypedefNameForAnonDecl();
+    // The typedef or variable that owns a class translates its members, too.
+    for (clang::DeclContext *context = tag->getDeclContext();
+         context->isRecord(); context = context->getParent()) {
+      auto *record = llvm::cast<clang::RecordDecl>(context);
+      if (declarationOwningTagDefinition(record) == nullptr ||
+          p_decl_translation_map.count(record) != 0 ||
+          p_decl_translation_in_progress.count(record) != 0)
+        continue;
+      TraverseOnDemand(record);
+      auto translated_tag = p_decl_translation_map.find(tag);
+      if (translated_tag != p_decl_translation_map.end())
+        return translated_tag->second;
+    }
+
+    clang::NamedDecl *owner = declarationOwningTagDefinition(tag);
     // A typedef in an instantiated class does not adopt its tag, which is a
     // semantic declaration of that class.  One in a function's body adopts it
     // when the body is translated.
@@ -23065,22 +23100,28 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
          !tagIsSemanticTemplateInstantiation(tag)) &&
         (functionOfLocalTag(tag) == nullptr ||
          activeFunctionBodyOwnerForDeclaration(tag) != nullptr);
-    if (owner != nullptr && owner_adopts_tag && !tag->isFromASTFile() &&
+    if (owner != nullptr && owner_adopts_tag &&
         activeTypedOwnerTagConstructionScope(tag) == nullptr &&
         p_decl_translation_in_progress.count(owner) == 0 &&
         p_decl_translation_on_demand.count(owner) == 0) {
-      // Canonical type queries can reach an anonymous tag before its typedef.
-      // Construct through that exact owner so the definition is adopted before
-      // returning it to the type consumer.
-      auto *translated_owner = isSgTypedefDeclaration(TraverseOnDemand(owner));
+      // A use of the tag can be reached before the typedef or variable whose
+      // type defines it.  Construct through that exact owner so the definition
+      // is adopted before returning it to the type consumer.
+      SgNode *translated_owner = TraverseOnDemand(owner);
       auto translated_tag = p_decl_translation_map.find(tag);
       ASSERT_not_null(translated_owner);
       ROSE_ASSERT(translated_tag != p_decl_translation_map.end());
       auto *definition = isSgDeclarationStatement(translated_tag->second);
       ASSERT_not_null(definition);
-      ROSE_ASSERT(translated_owner->get_baseTypeDefiningDeclaration() ==
-                      definition &&
-                  definition->get_parent() == translated_owner);
+      auto *typedef_owner = isSgTypedefDeclaration(definition->get_parent());
+      auto *variable_owner = isSgVariableDeclaration(definition->get_parent());
+      ROSE_ASSERT(typedef_owner != nullptr
+                      ? typedef_owner == translated_owner &&
+                            typedef_owner->get_baseTypeDefiningDeclaration() ==
+                                definition
+                      : variable_owner != nullptr &&
+                            variable_owner->get_baseTypeDefiningDeclaration() ==
+                                definition);
       return definition;
     }
 
@@ -75032,12 +75073,15 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
 
   auto is_inline_tag_definition = [&](clang::TagDecl *tag_decl) -> bool {
     if (tag_decl == nullptr || !tag_decl->isThisDeclarationADefinition() ||
-        !owns_source_declaration_specifier ||
-        !variable_owns_lexical_source_surface) {
+        !owns_source_declaration_specifier) {
       return false;
     }
     if (tagIsSemanticTemplateInstantiation(tag_decl)) {
       return false;
+    }
+    clang::NamedDecl *owner = declarationOwningTagDefinition(tag_decl);
+    if (owner != nullptr || !variable_owns_lexical_source_surface) {
+      return owner == var_decl;
     }
     clang::TypeSourceInfo *type_info = var_decl->getTypeSourceInfo();
     return type_info != nullptr &&
