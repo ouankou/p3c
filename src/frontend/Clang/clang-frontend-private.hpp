@@ -4651,6 +4651,7 @@ protected:
   bool declarationTextIsWritten(clang::Decl *declaration);
   bool sharesPreviousSourceDeclaration(clang::Decl *declaration);
   bool declarationOwnsTrailingSemicolon(clang::Decl *declaration);
+  clang::SourceRange rangeWithTrailingSemicolon(clang::Decl *declaration);
   bool declarationsShareSourceDeclaration(clang::Decl *previous,
                                           clang::Decl *current) const;
   SgDeclarationGroupStatement *

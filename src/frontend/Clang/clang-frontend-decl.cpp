@@ -27831,6 +27831,38 @@ bool ClangToSageTranslator::declarationOwnsTrailingSemicolon(
          !sharesPreviousSourceDeclaration(declaration);
 }
 
+// The text of a declaration with the semicolon that ends it, if the file itself
+// has one there.
+clang::SourceRange
+ClangToSageTranslator::rangeWithTrailingSemicolon(clang::Decl *declaration) {
+  ROSE_ASSERT(declaration != nullptr && p_compiler_instance != nullptr &&
+              p_sage_preprocessor_recorder != nullptr);
+  clang::SourceRange range = declaration->getSourceRange();
+  if (range.isInvalid() || declaration->isFromASTFile() ||
+      activeExactSourceDeclarationGroupOwner(declaration) != nullptr ||
+      !declarationOwnsTrailingSemicolon(declaration))
+    return range;
+  clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  clang::SourceLocation end = range.getEnd();
+  if (end.isMacroID()) {
+    if (macroDeclarationSpellingOwnsTrailingSemicolon(
+            declaration, source_manager, p_compiler_instance->getLangOpts()))
+      return range;
+    end = source_manager.getExpansionRange(end).getEnd();
+  }
+  std::optional<clang::Token> next =
+      p_sage_preprocessor_recorder->findNextParsedToken(end);
+  // The range of a pack doesn't have its ellipsis.
+  if (next.has_value() && next->is(clang::tok::ellipsis))
+    next =
+        p_sage_preprocessor_recorder->findNextParsedToken(next->getLocation());
+  if (next.has_value() && next->is(clang::tok::semi) &&
+      source_manager.isWrittenInSameFile(end, next->getLocation()))
+    range.setEnd(next->getLocation());
+  return range;
+}
+
 // Whether a declaration group can hold the declaration.
 static bool isDeclarationGroupSurface(SgDeclarationStatement *declaration) {
   return isSgVariableDeclaration(declaration) != nullptr ||
@@ -34583,7 +34615,7 @@ bool ClangToSageTranslator::VisitNamespaceAliasDecl(
                                  "VisitNamespaceAliasDecl:generated-statement");
   } else {
     applySourceRange(sgNamespaceAliasDeclStmt,
-                     namespace_alias_decl->getSourceRange());
+                     rangeWithTrailingSemicolon(namespace_alias_decl));
     SageBuilder::publishExactSourceLexicalDeclaration(sgNamespaceAliasDeclStmt,
                                                       current_scope);
   }
@@ -36220,7 +36252,7 @@ bool ClangToSageTranslator::VisitConceptDecl(clang::ConceptDecl *concept_decl,
   SgDeclarationScope *semantic_declaration_scope = nullptr;
   if (concept_owns_lexical_source_surface) {
     nrdecl->set_parent(concept_scope);
-    applySourceRange(nrdecl, concept_decl->getSourceRange());
+    applySourceRange(nrdecl, rangeWithTrailingSemicolon(concept_decl));
   } else {
     semantic_declaration_scope = SageBuilder::buildDeclarationScope();
     SageBuilder::attachSemanticDeclarationScope(concept_scope,
@@ -51546,8 +51578,8 @@ bool ClangToSageTranslator::VisitUnresolvedUsingTypenameDecl(
   } else {
     applySourceRange(target_name,
                      unresolved_using_type_name_decl->getSourceRange());
-    applySourceRange(using_statement,
-                     unresolved_using_type_name_decl->getSourceRange());
+    applySourceRange(using_statement, rangeWithTrailingSemicolon(
+                                          unresolved_using_type_name_decl));
     recordUsingDeclarationSpelling(
         using_statement,
         usingDeclarationSpelling(unresolved_using_type_name_decl),
@@ -52349,7 +52381,7 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
           "VisitUsingDecl:inheriting-generated-statement-owner");
     } else {
       applySourceRange(sg_ctor_name, using_decl->getSourceRange());
-      applySourceRange(using_stmt, using_decl->getSourceRange());
+      applySourceRange(using_stmt, rangeWithTrailingSemicolon(using_decl));
       recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
                                      p_compiler_instance);
       if (using_statement_construction != nullptr &&
@@ -52729,7 +52761,7 @@ bool ClangToSageTranslator::VisitUsingDecl(clang::BaseUsingDecl *using_decl,
       }
       applySourceRange(sg_init_name, resolved_target_decl->getSourceRange());
     }
-    applySourceRange(using_stmt, using_decl->getSourceRange());
+    applySourceRange(using_stmt, rangeWithTrailingSemicolon(using_decl));
     recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
                                    p_compiler_instance);
     if (using_statement_construction != nullptr &&
@@ -53121,7 +53153,8 @@ bool ClangToSageTranslator::VisitUsingDirectiveDecl(
     validate_semantic_provenance(using_dir_stmt, true,
                                  "VisitUsingDirectiveDecl:implicit-owner");
   } else {
-    applySourceRange(using_dir_stmt, using_directive_decl->getSourceRange());
+    applySourceRange(using_dir_stmt,
+                     rangeWithTrailingSemicolon(using_directive_decl));
     publish_fresh_decl_in_scope_child_list(
         p_decl_attachment_session, using_dir_stmt, using_scope,
         "VisitUsingDirectiveDecl:source-owner");
@@ -53289,7 +53322,7 @@ bool ClangToSageTranslator::VisitUsingShadowDecl(
             static_cast<void *>(source_using));
     ROSE_ABORT();
   }
-  applySourceRange(using_stmt, source_using->getSourceRange());
+  applySourceRange(using_stmt, rangeWithTrailingSemicolon(source_using));
   recordUsingDeclarationSpelling(using_stmt, spelling, source_terminal_name,
                                  p_compiler_instance);
   publishFreshUsingDeclarationSurface(
@@ -81290,7 +81323,8 @@ bool ClangToSageTranslator::VisitUnresolvedUsingValueDecl(
         init_name, true,
         "VisitUnresolvedUsingValueDecl:semantic-target-provenance");
   } else {
-    applySourceRange(using_stmt, unresolved_using_value_decl->getSourceRange());
+    applySourceRange(using_stmt,
+                     rangeWithTrailingSemicolon(unresolved_using_value_decl));
     recordUsingDeclarationSpelling(
         using_stmt, usingDeclarationSpelling(unresolved_using_value_decl),
         source_terminal_name, p_compiler_instance);
@@ -81462,7 +81496,7 @@ bool ClangToSageTranslator::VisitStaticAssertDecl(
             "VisitStaticAssertDecl:semantic-record-member");
       } else {
         applySourceRange(sg_static_assert,
-                         pragma_static_assert_decl->getSourceRange());
+                         rangeWithTrailingSemicolon(pragma_static_assert_decl));
       }
       if (!semantic_record_static_assert) {
         if (typed_body_adoption_pending) {

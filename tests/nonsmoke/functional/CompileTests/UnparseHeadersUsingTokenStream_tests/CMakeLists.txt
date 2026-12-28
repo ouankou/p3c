@@ -118,6 +118,25 @@ add_test(
 set_tests_properties(${_lambda_name} PROPERTIES
   LABELS "rex;UNPARSER;TOKEN_STREAM")
 
+# Declarations in front of changed statements keep their semicolons.
+set(_semicolons_name rex_unparser_declaration_semicolons)
+set(_semicolons_dir ${CMAKE_CURRENT_BINARY_DIR}/${_semicolons_name})
+add_test(
+  NAME ${_semicolons_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_semicolons_dir}; mkdir -p ${_semicolons_dir}; cd ${_semicolons_dir}; \
+     input=${CMAKE_CURRENT_SOURCE_DIR}/${_semicolons_name}; \
+     tool=\"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\"; \
+     for suffix in C h; do sed 's/[a-z]_rename_me/&_renamed/g' \$input.\$suffix > expected.\$suffix; done; \
+     \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input.C; \
+     \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input.C; \
+     same() { diff <(tr -d '[:space:]' < \$1) <(tr -d '[:space:]' < \$2); }; \
+     same expected.C source_only.C; same expected.C with_headers.C; \
+     same expected.h headers/${_semicolons_name}.h"
+)
+set_tests_properties(${_semicolons_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")
+
 # A changed header with implicit nodes and explicit instantiations.
 set(_implicit_name rex_unparser_implicit_header_nodes)
 set(_implicit_dir ${CMAKE_CURRENT_BINARY_DIR}/${_implicit_name})
