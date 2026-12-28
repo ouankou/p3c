@@ -126,6 +126,9 @@ private:
   TokenStreamHalfOpenInterval trailing_whitespace_interval_;
   TokenStreamHalfOpenInterval else_whitespace_interval_;
   bool published_;
+  // Mappings that come from another AST, by a copy or a file, are not in the
+  // pool.
+  bool interned_ = false;
 
   TokenStreamSequenceToNodeMapping(
       SgNode *n, const TokenStreamHalfOpenInterval &token_subsequence,
@@ -181,6 +184,15 @@ bool isExactEmptyTranslationUnitTokenMapping(
 // leaving the AST.  Generated/unmapped nodes are valid no-op inputs; a partial
 // map/reverse-map association is always malformed.
 void detachTokenMappingForRemovedNode(SgSourceFile *sourceFile, SgNode *node);
+
+// The tokens of a removed statement stay in the list of the file, but they
+// aren't a part of the program any more.
+void retireTokensOfRemovedStatement(SgSourceFile *sourceFile,
+                                    SgStatement *statement);
+
+// The same for a comment or a preprocessor line that moved to another node.
+void retireTokensOfMovedRecord(SgSourceFile *sourceFile,
+                               PreprocessingInfo *record);
 
 #include "frontierDetection.h"
 

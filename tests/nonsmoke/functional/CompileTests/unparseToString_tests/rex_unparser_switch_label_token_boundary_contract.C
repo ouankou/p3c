@@ -52,6 +52,7 @@ struct Fixture {
       SgToken *token = new SgToken(lexeme, 0);
       const int line = token_index < 5 ? 1 : 3;
       setSourcePosition(token, line, token_index + 1);
+      token->setOutputInCodeGeneration();
       token->set_parent(source_file);
       source_file->get_token_list().push_back(token);
       ++token_index;

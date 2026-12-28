@@ -398,7 +398,8 @@ bool inter_statement_boundary_contains_non_whitespace_token(
               source_file->getFileName().c_str(), idx);
       ROSE_ABORT();
     }
-    if (token->get_classification_code() != ROSE_token_ids::C_CXX_WHITESPACE) {
+    if (token->isOutputInCodeGeneration() &&
+        token->get_classification_code() != ROSE_token_ids::C_CXX_WHITESPACE) {
       return true;
     }
   }
@@ -2198,7 +2199,9 @@ bool UnparseLanguageIndependentConstructs::canBeUnparsedFromTokenStream(
     ROSE_ABORT();
   }
   ASSERT_not_null(stmt->get_file_info());
-  return true;
+  return core.empty() || sourceFile->get_token_list()
+                             .at(core.begin)
+                             ->isOutputInCodeGeneration();
 }
 
 bool UnparseLanguageIndependentConstructs::
@@ -2374,6 +2377,23 @@ bool UnparseLanguageIndependentConstructs::canPartiallyReplayStatementTokens(
   }
 
   return true;
+}
+
+void UnparseLanguageIndependentConstructs::unparseTokens(
+    SgSourceFile *sourceFile, int begin, int end) {
+  const SgTokenPtrList &tokens = sourceFile->get_token_list();
+  for (int index = begin; index < end; ++index) {
+    SgToken *token = tokens.at(index);
+    if (token == nullptr || token->get_lexeme_string().empty()) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[token-replay]: file=%s token=%d has no "
+              "exact lexeme\n",
+              sourceFile->getFileName().c_str(), index);
+      ROSE_ABORT();
+    }
+    if (token->isOutputInCodeGeneration())
+      unp->get_output_stream().emit_raw_text(token->get_lexeme_string());
+  }
 }
 
 int UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
@@ -2610,18 +2630,15 @@ int UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
               unp->get_output_stream().emit_raw_text("\n");
             }
 
-            for (int j = leading_interval.begin; j < leading_interval.end; j++)
-              unp->get_output_stream().emit_raw_text(
-                  tokenVector[j]->get_lexeme_string());
+            unparseTokens(sourceFile, leading_interval.begin,
+                          leading_interval.end);
           }
         } else if (!leadingBoundaryAlreadyEmitted) {
           unparseAttachedPreprocessingInfo(stmt, info,
                                            PreprocessingInfo::before);
         }
       }
-      for (int j = core_interval.begin; j < core_interval.end; j++)
-        unp->get_output_stream().emit_raw_text(
-            tokenVector[j]->get_lexeme_string());
+      unparseTokens(sourceFile, core_interval.begin, core_interval.end);
 
       // DQ (5/3/2021): Independent of if this is the global scope or not, we
       // need to output the trailing whitespace if this is the last statement.

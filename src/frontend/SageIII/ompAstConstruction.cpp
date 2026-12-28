@@ -7700,7 +7700,7 @@ ensureSingleStmtOrBasicBlock(SgPragmaDeclaration *begin_decl,
       // structured body.  Source tokens attached to those statements belong
       // to the moved lexical boundary; relocating them to a surrounding
       // statement would sever their order from the body they precede.
-      removeStatement(statement, false);
+      detachUnchangedStatement(statement);
     }
     insertStatementAfter(begin_decl, result, false);
     appendStatementList(stmt_vec, new_scope);
@@ -9300,7 +9300,7 @@ convertBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   if (directive_kind != OMPD_end) {
     body = getOpenMPBlockBody(current_OpenMPIR_to_SageIII);
     if (body != NULL) {
-      removeStatement(body, false);
+      detachUnchangedStatement(body);
     } else {
       return NULL;
     }
@@ -13360,7 +13360,7 @@ SgOmpParallelStatement *convertOmpParallelStatementFromCombinedDirectives(
   if (body == NULL) {
     return NULL;
   }
-  removeStatement(body, false);
+  detachUnchangedStatement(body);
 
   // build the 2nd directive node first
   SgStatement *second_stmt = NULL;

@@ -185,6 +185,67 @@ void detachTokenMappingForRemovedNode(SgSourceFile *sourceFile, SgNode *node) {
   detachExactTokenMappingAssociation(tokenMap, node, mappingEntry->second);
 }
 
+void retireTokensOfRemovedStatement(SgSourceFile *sourceFile,
+                                    SgStatement *statement) {
+  ROSE_ASSERT(sourceFile != nullptr && statement != nullptr);
+  const auto &tokenMap = sourceFile->get_tokenSubsequenceMap();
+  const auto entry = tokenMap.find(statement);
+  if (entry == tokenMap.end())
+    return;
+
+  // Statements that one declaration or one macro writes share their tokens.
+  for (SgNode *node : entry->second->nodeVector) {
+    auto *other = isSgStatement(node);
+    if (other != nullptr && other != statement && !other->isTransformation() &&
+        !SageInterface::isAncestor(other, statement) &&
+        !SageInterface::isAncestor(statement, other))
+      return;
+  }
+  const auto &interval = entry->second->halfOpenInterval(
+      TokenStreamIntervalKind::token_subsequence);
+  const SgTokenPtrList &tokens = sourceFile->get_token_list();
+  for (int index = interval.begin; index < interval.end; ++index)
+    tokens.at(index)->unsetOutputInCodeGeneration();
+}
+
+void retireTokensOfMovedRecord(SgSourceFile *sourceFile,
+                               PreprocessingInfo *record) {
+  ROSE_ASSERT(sourceFile != nullptr && record != nullptr);
+  const SgTokenPtrList &tokens = sourceFile->get_token_list();
+  const Sg_File_Info *position = record->get_file_info();
+  if (tokens.empty() || tokens.front()->get_file_info()->get_raw_file_id() !=
+                            position->get_raw_file_id())
+    return;
+
+  using Position = std::pair<int, int>;
+  const std::string text = record->getString();
+  const size_t last_line = text.rfind('\n');
+  const Position begin(position->get_physical_line(), position->get_raw_col());
+  const Position end =
+      last_line == std::string::npos
+          ? Position(begin.first, begin.second + static_cast<int>(text.size()))
+          : Position(begin.first + static_cast<int>(std::count(
+                                       text.begin(), text.end(), '\n')),
+                     static_cast<int>(text.size() - last_line));
+  auto isBefore = [](const SgToken *token, const Position &limit) {
+    const Sg_File_Info *start = token->get_startOfConstruct();
+    return Position(start->get_physical_line(), start->get_raw_col()) < limit;
+  };
+  auto token = std::lower_bound(tokens.begin(), tokens.end(), begin, isBefore);
+  // A comment is one token.  Its record can have a line break that isn't in the
+  // source.
+  if (record->getTypeOfDirective() == PreprocessingInfo::C_StyleComment ||
+      record->getTypeOfDirective() ==
+          PreprocessingInfo::CplusplusStyleComment) {
+    if (token != tokens.end() && !isBefore(*token, begin) &&
+        isBefore(*token, Position(begin.first, begin.second + 1)))
+      (*token)->unsetOutputInCodeGeneration();
+    return;
+  }
+  for (; token != tokens.end() && isBefore(*token, end); ++token)
+    (*token)->unsetOutputInCodeGeneration();
+}
+
 namespace {
 
 enum class TransparentTokenIntervalCarrierRole {
@@ -1431,6 +1492,7 @@ TokenStreamSequenceToNodeMapping::createTokenInterval(
     // TokenStreamSequenceToNodeMapping.
     newTokenSequence->nodeVector.push_back(n);
 
+    newTokenSequence->interned_ = true;
     // tokenSequencePool.insert(pair<size_t,TokenStreamSequenceToNodeMapping*>(key,newTokenSequence));
     tokenSequencePool.insert(
         pair<TokenStreamSequenceToNodeMapping_key,
@@ -1460,15 +1522,16 @@ void TokenStreamSequenceToNodeMapping::retireDetachedMapping(
       ++poolEntries;
     }
   }
-  if (poolEntries != 1) {
+  if (poolEntries != (mapping->interned_ ? 1 : 0)) {
     fprintf(stderr,
             "REX_TOKEN_INVARIANT[mapping-detachment]: retired mapping=%p "
-            "owned %zu token-pool entries instead of one\n",
-            static_cast<void *>(mapping), poolEntries);
+            "owned %zu token-pool entries, interned=%d\n",
+            static_cast<void *>(mapping), poolEntries, mapping->interned_);
     ROSE_ABORT();
   }
 
-  tokenSequencePool.erase(ownedEntry);
+  if (mapping->interned_)
+    tokenSequencePool.erase(ownedEntry);
   delete mapping;
 }
 
@@ -5356,6 +5419,18 @@ void finalizeStatementTokenMappingBoundaries(
   }
 }
 
+// A statement that moved has no tokens at its new place, like all of its parts.
+bool isPartOfMovedStatement(
+    SgStatement *statement,
+    const std::map<SgNode *, TokenStreamSequenceToNodeMapping *> &tokenMap) {
+  for (SgNode *node = statement; node != nullptr && tokenMap.count(node) == 0;
+       node = node->get_parent())
+    if (isSgStatement(node) &&
+        (node->get_isModified() || isSgStatement(node)->isTransformation()))
+      return true;
+  return false;
+}
+
 void validateDeclarationGroupTokenMappings(
     SgSourceFile *sourceFile,
     std::map<SgNode *, TokenStreamSequenceToNodeMapping *> &tokenMap,
@@ -5451,6 +5526,9 @@ void validateDeclarationGroupTokenMappings(
   const SgTokenPtrList &tokens = sourceFile->get_token_list();
   for (SgDeclarationGroupStatement *group : requiredGroups) {
     auto direct = tokenMap.find(group);
+    if (direct == tokenMap.end() && intervalsPublished &&
+        isPartOfMovedStatement(group, tokenMap))
+      continue;
     if (direct == tokenMap.end() || direct->second == nullptr) {
       fprintf(stderr,
               "REX_TOKEN_INVARIANT[declaration-mapping]: declaration=%p/%s "
@@ -5603,6 +5681,9 @@ void validateDeclarationTokenMappings(
         continue;
       }
       auto direct = tokenMap.find(declaration);
+      if (direct == tokenMap.end() && intervalsPublished &&
+          isPartOfMovedStatement(declaration, tokenMap))
+        continue;
       if (direct == tokenMap.end() || direct->second == nullptr) {
         fprintf(stderr,
                 "REX_TOKEN_INVARIANT[declaration-mapping]: declaration=%p/%s "
@@ -6382,6 +6463,7 @@ void buildTokenStreamMappingForRoot(SgSourceFile *sourceFile,
       roseToken->set_startOfConstruct(start);
       roseToken->set_endOfConstruct(finish);
       roseToken->set_parent(sourceFile);
+      roseToken->setOutputInCodeGeneration();
 
       roseTokenList.push_back(roseToken);
     }

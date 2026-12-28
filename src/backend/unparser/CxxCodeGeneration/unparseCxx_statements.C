@@ -2329,39 +2329,22 @@ void UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
     ROSE_ABORT();
   }
 
-  for (int index = static_cast<int>(replay_begin);
-       index < static_cast<int>(replay_end); ++index) {
-    SgToken *token = tokens[index];
-    if (token == nullptr) {
-      fprintf(
-          stderr,
-          "REX_UNPARSE_INVARIANT[token-replay]: file=%s interval=[%lld,%lld) "
-          "contains null token at index=%d\n",
-          source_file->getFileName().c_str(), replay_begin, replay_end, index);
-      ROSE_ABORT();
-    }
-    if (unparse_only_whitespace &&
-        token->get_classification_code() != ROSE_token_ids::C_CXX_WHITESPACE) {
+  const int begin = static_cast<int>(replay_begin);
+  const int end = static_cast<int>(replay_end);
+  for (int index = begin; unparse_only_whitespace && index < end; ++index) {
+    if (tokens[index]->get_classification_code() !=
+        ROSE_token_ids::C_CXX_WHITESPACE) {
       fprintf(
           stderr,
           "REX_UNPARSE_INVARIANT[token-replay]: file=%s interval=[%lld,%lld) "
           "requested whitespace-only replay but token=%d has "
           "classification=%d\n",
           source_file->getFileName().c_str(), replay_begin, replay_end, index,
-          token->get_classification_code());
+          tokens[index]->get_classification_code());
       ROSE_ABORT();
     }
-
-    const std::string &lexeme = token->get_lexeme_string();
-    if (lexeme.empty()) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[token-replay]: file=%s token=%d has an "
-              "empty exact lexeme\n",
-              source_file->getFileName().c_str(), index);
-      ROSE_ABORT();
-    }
-    unp->get_output_stream().emit_raw_text(lexeme);
   }
+  unparseTokens(source_file, begin, end);
 }
 
 void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
