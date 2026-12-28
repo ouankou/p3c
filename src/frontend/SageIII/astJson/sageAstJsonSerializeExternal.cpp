@@ -902,6 +902,8 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(rawIntegerField(
       "storage_modifier",
       static_cast<int>(name->get_storageModifier().get_modifier())));
+  fields.push_back(
+      rawStringField("register_name_string", name->get_register_name_string()));
   fields.push_back(rawStringField("gnu_attribute_section_name",
                                   name->get_gnu_attribute_section_name()));
   fields.push_back("\"gnu_attribute_modifier_vector\": " +
@@ -1981,6 +1983,8 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawIntegerField(
         "storage_modifier",
         static_cast<int>(name->get_storageModifier().get_modifier())));
+    fields.push_back(rawStringField("register_name_string",
+                                    name->get_register_name_string()));
     fields.push_back(rawStringField("gnu_attribute_section_name",
                                     name->get_gnu_attribute_section_name()));
     fields.push_back(

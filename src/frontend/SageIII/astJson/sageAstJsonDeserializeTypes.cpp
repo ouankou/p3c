@@ -4714,6 +4714,7 @@ void InitializedNameMetadata::initialize(SgInitializedName *name) const {
   name->set_needs_definitions(needs_definitions);
   name->set_generated_variable_role(generated_role);
   name->get_storageModifier().set_modifier(storage_modifier);
+  name->set_register_name_string(register_name);
   if (!section.empty())
     name->set_gnu_attribute_section_name(section);
   name->set_gnu_attribute_modifierVector(gnu_attributes);
