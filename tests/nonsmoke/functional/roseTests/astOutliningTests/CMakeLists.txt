@@ -977,6 +977,25 @@ unset(_rex_block_scope_flavor)
 unset(_rex_block_scope_specimen)
 unset(_rex_block_scope_flags)
 
+# Outlined blocks with lambdas and local classes, compiled and run
+set(_rex_nested_functions rex_outliner_nested_functions)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${_rex_nested_functions})
+add_test(NAME ${_rex_nested_functions}_compile
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${_rex_nested_functions}
+  COMMAND outline ${_outline_flags} -std=c++17
+    ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_nested_functions}.cpp
+    -o ${_rex_nested_functions})
+add_test(NAME ${_rex_nested_functions}_runtime
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${_rex_nested_functions}
+  COMMAND ${CMAKE_CURRENT_BINARY_DIR}/${_rex_nested_functions}/${_rex_nested_functions})
+set_tests_properties(${_rex_nested_functions}_compile
+  ${_rex_nested_functions}_runtime PROPERTIES LABELS "rex;OUTLINER;AST")
+set_tests_properties(${_rex_nested_functions}_compile
+  PROPERTIES FIXTURES_SETUP ${_rex_nested_functions})
+set_tests_properties(${_rex_nested_functions}_runtime
+  PROPERTIES FIXTURES_REQUIRED ${_rex_nested_functions})
+unset(_rex_nested_functions)
+
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)
   string(REPLACE "." "_" _name ${specimen})

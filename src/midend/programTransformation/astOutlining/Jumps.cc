@@ -25,16 +25,16 @@ using namespace std;
 struct MostRecentScope {
   const SgStatement *loop_;         // for, while, or do-while loops.
   const SgSwitchStatement *switch_; // switch statements.
+  const SgFunctionDefinition *function_; // lambdas and local classes.
 
   // Constructors
-  MostRecentScope(void) : loop_(0), switch_(0) {}
-  MostRecentScope(const MostRecentScope &x)
-      : loop_(x.loop_), switch_(x.switch_) {}
+  MostRecentScope(void) : loop_(0), switch_(0), function_(nullptr) {}
+  MostRecentScope(const MostRecentScope &x) = default;
   MostRecentScope &operator=(const MostRecentScope &) = default;
 
   // Constructor that simultaneously initializes and updates
   MostRecentScope(const MostRecentScope &x, const SgStatement *s)
-      : loop_(x.loop_), switch_(x.switch_) {
+      : MostRecentScope(x) {
     update(s);
   }
 
@@ -44,6 +44,7 @@ struct MostRecentScope {
     if (s)
       switch (s->variantT()) {
       case V_SgForStatement:
+      case V_SgRangeBasedForStatement:
       case V_SgWhileStmt:
       case V_SgDoWhileStmt:
         loop_ = s;
@@ -51,6 +52,10 @@ struct MostRecentScope {
         break;
       case V_SgSwitchStatement:
         switch_ = isSgSwitchStatement(s);
+        did_update = true;
+        break;
+      case V_SgFunctionDefinition:
+        function_ = isSgFunctionDefinition(s);
         did_update = true;
         break;
       default: // do nothing
@@ -89,7 +94,7 @@ public:
       do_collect = !s.loop_;
       break;
     case V_SgReturnStmt:
-      do_collect = true;
+      do_collect = !s.function_;
       break;
     default: // Do not collect
       break;

@@ -10,18 +10,17 @@
 
 #include "sage3basic.h"
 
+#include <algorithm>
+
 // ========================================================================
 
 using namespace std;
 
 // ========================================================================
 
-// Whether a class that `root` contains, other than the one of a lambda, has the
-// object that `expression` refers to.
-static bool belongsToNestedClass(const SgThisExp *expression,
-                                 const SgStatement *root) {
-  for (const SgNode *node = expression; node != root;
-       node = node->get_parent()) {
+bool ASTtools::belongsToNestedClass(const SgNode *node,
+                                    const SgStatement *root) {
+  for (; node != root; node = node->get_parent()) {
     ASSERT_not_null(node);
     if (auto *record = isSgClassDefinition(node))
       if (record->get_declaration()->get_class_type() !=
@@ -29,6 +28,18 @@ static bool belongsToNestedClass(const SgThisExp *expression,
         return true;
   }
   return false;
+}
+
+bool ASTtools::copiesObjectIntoLambda(const SgStatement *root) {
+  ThisExprSet_t expressions;
+  collectThisExpressions(root, expressions);
+  return std::any_of(
+      expressions.begin(), expressions.end(), [](const SgThisExp *expression) {
+        auto *capture = isSgLambdaCapture(expression->get_parent());
+        return capture != nullptr &&
+               capture->get_capture_variable() == expression &&
+               !capture->get_capture_by_reference();
+      });
 }
 
 void ASTtools::collectThisExpressions(const SgStatement *root,

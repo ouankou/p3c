@@ -13,6 +13,8 @@
 
 #include "Outliner.hh"
 
+#include "This.hh"
+
 using namespace std;
 
 static bool checkType(const SgStatement *s) {
@@ -188,13 +190,8 @@ static bool isForInitOrTest(const SgStatement *s) {
  */
 const char *Outliner::unsupportedCode(const SgStatement *statement) {
   auto *region = const_cast<SgStatement *>(statement);
-  // Outside of the class, nothing means the copy that such a lambda has.
-  for (SgNode *node : NodeQuery::querySubTree(region, V_SgThisExp)) {
-    auto *capture = isSgLambdaCapture(node->get_parent());
-    if (capture != nullptr && capture->get_capture_variable() == node &&
-        !capture->get_capture_by_reference())
-      return "a lambda that captures `*this`";
-  }
+  if (ASTtools::copiesObjectIntoLambda(region))
+    return "a lambda that captures `*this`";
   SgFunctionDeclaration *function =
       SageInterface::getEnclosingFunctionDeclaration(region);
   for (SgNode *node : NodeQuery::querySubTree(region, V_SgVarRefExp)) {
