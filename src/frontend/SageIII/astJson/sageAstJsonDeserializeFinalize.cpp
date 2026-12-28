@@ -5665,7 +5665,7 @@ void collectTypeDependencyIds(const JsonValue &json,
     harvest_id(json.find("bound_temporary_destructor"));
     harvest_id(json.find("materialized_lifetime_owner"));
     harvest_id(json.find("template_parameter"));
-    harvest_id(json.find("resolved_function_declaration"));
+    harvest_id(json.find("resolved_function_declaration"), true);
     harvest_id(json.find("resolved_variable_declaration"));
     if (const auto *specification = json.find("exception_specification")) {
       harvest_id(&specification->at("source"));
@@ -6921,6 +6921,10 @@ bool declarationConstructionDependencyReady(const AstFileRecord &ast,
              scope->find_symbol_from_declaration(name) != nullptr;
     }
     if (auto *declaration = isSgDeclarationStatement(found->second)) {
+      // The symbol of a function belongs to its first declaration.
+      if (isSgFunctionDeclaration(declaration) != nullptr &&
+          declaration->get_firstNondefiningDeclaration() != nullptr)
+        declaration = declaration->get_firstNondefiningDeclaration();
       // Other declarations can find their scope through their parent.
       if (declaration->get_parent() == nullptr && nonreal == nullptr)
         return false;
@@ -12208,7 +12212,13 @@ static bool constructSignatureDependency(
                         ast, nodes, id, needs_symbol, needs_type);
   }
   if (nodes.count(id) != 0 && isSgExprListExp(nodes.at(id)) == nullptr) {
-    SgNode *basis = nodes.at(id);
+    uint64_t basis_id = id;
+    if (isFunctionDeclarationRecordKind(record.kind))
+      if (uint64_t first =
+              singleEdgeTarget(record, "firstNondefiningDeclaration");
+          nodes.count(first) != 0)
+        basis_id = first;
+    SgNode *basis = nodes.at(basis_id);
     auto *name = isSgInitializedName(basis);
     auto *declaration = isSgDeclarationStatement(basis);
     SgScopeStatement *scope = nullptr;
@@ -12219,8 +12229,8 @@ static bool constructSignatureDependency(
     if (needs_symbol && scope != nullptr && basis->get_parent() != nullptr &&
         declarationConstructionDependencyReady(ast, nodes, id, false,
                                                needs_type) &&
-        constructed_symbol_bases.insert(id).second)
-      restoreConstructedBasisSymbols(bindings, id, nodes, construction);
+        constructed_symbol_bases.insert(basis_id).second)
+      restoreConstructedBasisSymbols(bindings, basis_id, nodes, construction);
     return declarationConstructionDependencyReady(ast, nodes, id, needs_symbol,
                                                   needs_type);
   }
