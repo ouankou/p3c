@@ -298,31 +298,24 @@ static bool isSharedInEnclosingConstructs(SgInitializedName *init_var,
   // its enclosing parallel region
   // ?? any other cases?? TODO
   {
-    SgFunctionDefinition *func_def = getEnclosingFunctionDefinition(start_stmt);
-    ROSE_ASSERT(func_def != NULL);
     if (isSharedByDefaultInOrphanedConstruct(init_var)) {
       set<SgInitializedName *> tp_vars = collectThreadprivateVariables();
       if (tp_vars.find(init_var) != tp_vars.end())
         result = false; // is threadprivate
       else
         result = true; // otherwise
-    } else if (isSgFunctionParameterList(init_var->get_parent())) {
-      // function parameters are private to its dynamically (non-lexically)
-      // nested parallel regions.
-      result = false;
-    } else if (isAncestor(func_def, var_scope)) {
-      // declared within an orphaned function, should be private
-      result = false;
     } else {
-      cerr << "Error: OmpSupport::isSharedInEnclosingConstructs() \n "
-              "Unhandled "
-              "variables within an orphaned construct:"
-           << endl;
-      cerr << "SgInitializedName name = " << init_var->get_name().getString()
-           << endl;
-      dumpInfo(init_var);
-      init_var->get_file_info()->display("tttt");
-      ROSE_ABORT();
+      // Parameters and variables of the function are private to its dynamically
+      // (non-lexically) nested parallel regions.  A lambda can also use those
+      // of the functions around it.
+      SgFunctionDefinition *function =
+          getEnclosingFunctionDefinition(start_stmt);
+      while (function != nullptr &&
+             !isSgFunctionParameterList(init_var->get_parent()) &&
+             !isAncestor(function, var_scope))
+        function = getEnclosingFunctionDefinition(function);
+      ROSE_ASSERT(function != nullptr);
+      result = false;
     }
   }
   return result;

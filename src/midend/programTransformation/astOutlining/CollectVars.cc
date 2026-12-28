@@ -111,9 +111,14 @@ void Outliner::collectVars(
 
   } else {
     // Q = {symbols defined within the function surrounding 's' that are visible
-    // at 's'}, including function parameters
-    ASTtools::collectLocalVisibleVarSyms(outer_func_s->get_declaration(),
-                                         outline_site, Q);
+    // at 's'}, including function parameters. A lambda can also use those of
+    // the functions around it.
+    for (const SgFunctionDefinition *function = outer_func_s;
+         function != nullptr;
+         function = SageInterface::getEnclosingFunctionDefinition(
+             const_cast<SgFunctionDefinition *>(function)))
+      ASTtools::collectLocalVisibleVarSyms(function->get_declaration(),
+                                           outline_site, Q);
     dump(Q, "Q (variables defined within the function surrounding s that are "
             "visible at s) = ");
 

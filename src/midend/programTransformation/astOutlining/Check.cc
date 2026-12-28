@@ -5,6 +5,7 @@
  */
 #include "sage3basic.h"
 
+#include <algorithm>
 #include <iostream>
 
 #include <string>
@@ -184,6 +185,37 @@ static bool isForInitOrTest(const SgStatement *s) {
   return false;
 }
 
+// Does a lambda around the region have no copy of a constant and no reference
+// to it?  The call of the outlined function would need the address.  Members of
+// an object have that of the object.
+static bool usesUncapturedConstant(SgStatement *region,
+                                   SgInitializedName *variable) {
+  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
+  if (!SageInterface::isConstType(variable->get_type()) ||
+      declaration == nullptr ||
+      declaration->get_declarationModifier().get_storageModifier().isStatic() ||
+      isSgClassDefinition(variable->get_scope()) != nullptr ||
+      SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr)
+    return false;
+  for (SgNode *function = SageInterface::getEnclosingFunctionDefinition(region);
+       function != nullptr && !SageInterface::isAncestor(function, variable);
+       function = SageInterface::getEnclosingFunctionDefinition(function)) {
+    auto *lambda = SageInterface::getEnclosingNode<SgLambdaExp>(function);
+    if (lambda == nullptr || lambda->get_capture_default())
+      continue;
+    const auto &captures =
+        lambda->get_lambda_capture_list()->get_capture_list();
+    if (std::none_of(
+            captures.begin(), captures.end(), [&](SgLambdaCapture *capture) {
+              auto *captured = isSgVarRefExp(capture->get_capture_variable());
+              return captured != nullptr &&
+                     captured->get_symbol()->get_declaration() == variable;
+            }))
+      return true;
+  }
+  return false;
+}
+
 /*!
  *  \brief Check whether the candidate statement satisfies the
  *  conditions of an outlineable statement.
@@ -197,10 +229,20 @@ const char *Outliner::unsupportedCode(const SgStatement *statement) {
   for (SgNode *node : NodeQuery::querySubTree(region, V_SgVarRefExp)) {
     SgInitializedName *variable =
         isSgVarRefExp(node)->get_symbol()->get_declaration();
-    if (variable->get_is_parameter_pack() &&
-        !SageInterface::isAncestor(region, variable))
+    if (SageInterface::isAncestor(region, variable))
+      continue;
+    if (variable->get_is_parameter_pack())
       return "a function parameter pack from outside of the region";
+    if (usesUncapturedConstant(region, variable))
+      return "a constant that a lambda uses without a capture";
   }
+  for (SgFunctionDeclaration *outer = function; outer != nullptr;
+       outer = SageInterface::getEnclosingFunctionDeclaration(outer))
+    for (SgInitializedName *parameter : outer->get_parameterList()->get_args())
+      // Such a parameter has a template parameter without a name.
+      if (auto *type = isSgTemplateType(parameter->get_type()->findBaseType());
+          type != nullptr && type->get_name().is_null())
+        return "a region in a function with a parameter of the type `auto`";
   // The type names the parameter of the function around the region.
   for (SgNode *node : NodeQuery::querySubTree(region, V_SgInitializedName)) {
     SgType *type = isSgInitializedName(node)->get_type()->stripType(
