@@ -190,6 +190,16 @@ void detachTokenMappingForRemovedNode(SgSourceFile *sourceFile, SgNode *node);
 void retireTokensOfRemovedStatement(SgSourceFile *sourceFile,
                                     SgStatement *statement);
 
+// Stops if a token of the file has no exact position in one source file.
+void requireExactTokenPositions(const SgSourceFile *sourceFile);
+
+// Whether the token is written, and is no white space, comment or directive
+bool isWrittenProgramText(const SgToken *token);
+
+// The tokens of a comment or directive
+TokenStreamHalfOpenInterval tokensOfRecord(SgSourceFile *sourceFile,
+                                           PreprocessingInfo *record);
+
 // The same for a comment or a preprocessor line that moved to another node.
 void retireTokensOfMovedRecord(SgSourceFile *sourceFile,
                                PreprocessingInfo *record);

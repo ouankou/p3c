@@ -2708,6 +2708,8 @@ void Unparse_ExprStmt::unparseLanguageSpecificStatement(SgStatement *stmt,
     }
   }
 
+  info.unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
+
   if (emitSourceDeclarationGroup) {
     SgUnparse_Info groupInfo(info);
     groupInfo.set_SkipSemiColon();
@@ -3053,29 +3055,23 @@ static SgStatement *lastTokenMappedChild(SgSourceFile *sourceFile,
 
 void Unparse_ExprStmt::unparseScopeSuffixFromTokenStream(
     SgStatement *scope, SgStatement *lastMappedChild, SgUnparse_Info &info) {
-  if (lastMappedChild != NULL) {
-    // Replay the exact suffix after the final direct child through the
-    // scope's closing brace.  This interval owns comments, inactive
-    // preprocessor branches and closing directives that have no AST statement
-    // of their own.
-    const bool childTrailingIntervalAlreadyEmitted =
-        statementsWithEmittedTrailingBoundary.erase(lastMappedChild) > 0;
-    if (childTrailingIntervalAlreadyEmitted) {
-      unparseStatementFromTokenStream(
-          lastMappedChild, scope, e_trailing_whitespace_end,
-          e_token_subsequence_end, info, false, 1, 0);
-    } else {
-      unparseStatementFromTokenStream(lastMappedChild, scope,
-                                      e_trailing_whitespace_start,
-                                      e_token_subsequence_end, info);
-    }
-  } else {
-    // An originally empty scope has no child anchor.  Skip its already
-    // emitted opening brace and replay the remainder of the exact scope
-    // surface, including any interior comments/directives and the closer.
-    unparseStatementFromTokenStream(scope, scope, e_token_subsequence_start,
-                                    e_token_subsequence_end, info, false, 1, 0);
-  }
+  SgSourceFile *source_file = info.get_current_source_file();
+  ASSERT_not_null(source_file);
+  auto core = [source_file](SgStatement *statement) {
+    auto *mapping =
+        lookup_token_subsequence_mapping_for_node(source_file, statement);
+    ASSERT_not_null(mapping);
+    return mapping->halfOpenInterval(
+        TokenStreamIntervalKind::token_subsequence);
+  };
+  // The last statement writes the comments that belong to it.  An empty scope
+  // has written its opening brace.
+  const TokenStreamHalfOpenInterval tokens = core(scope);
+  const int begin = lastMappedChild != nullptr
+                        ? unp->tokenUnparseFrontier(source_file)
+                              .beginOfGap(core(lastMappedChild).end)
+                        : tokens.begin + 1;
+  unparseTokens(source_file, std::min(begin, tokens.end), tokens.end);
 }
 
 void Unparse_ExprStmt::unparseNamespaceDeclarationStatement(
@@ -3289,19 +3285,10 @@ void Unparse_ExprStmt::unparseNamespaceDefinitionStatement(
     curprint("\n");
     unp->cur.format(namespaceDefinition, info, FORMAT_AFTER_BASIC_BLOCK2);
   } else {
-
-    if (last_stmt != NULL) {
-      // Unparse the trailing white space of the last statement.
-      unparseStatementFromTokenStream(last_stmt, stmt,
-                                      e_trailing_whitespace_start,
-                                      e_token_subsequence_end, info);
-      // Unparse the final "}" for the SgNamespaceDefinitionStatement.
-      unparseStatementFromTokenStream(stmt, e_token_subsequence_end,
-                                      e_token_subsequence_end, info);
-    } else {
-      unparseStatementFromTokenStream(stmt, e_token_subsequence_end,
-                                      e_token_subsequence_end, info);
-    }
+    unparseScopeSuffixFromTokenStream(
+        namespaceDefinition,
+        lastTokenMappedChild(info.get_current_source_file(), statementList),
+        info);
   }
 }
 
@@ -4054,7 +4041,6 @@ void Unparse_ExprStmt::unparseBasicBlockStmt(SgStatement *stmt,
 
   SgSourceFile *sourceFile = info.get_current_source_file();
 
-  info.unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
 
   SgStatementPtrList::iterator p = basic_stmt->get_statements().begin();
   while (p != basic_stmt->get_statements().end()) {
@@ -4674,8 +4660,6 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
                                       e_leading_whitespace_end, info);
       statementsWithTokenEmittedLeadingPreprocessing.insert(function_body);
       SgUnparse_Info bodyInfo(info);
-      bodyInfo
-          .unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
       unparseStatement(function_body, bodyInfo);
     } else {
       // We need to handle the case of a function prototype.
@@ -4863,7 +4847,6 @@ void Unparse_ExprStmt::unparseTemplateFunctionDefnStmt(SgStatement *stmt_,
     info.unset_SkipFunctionDefinition();
     SgUnparse_Info ninfo(info);
     ninfo.unset_unparsedPartiallyUsingTokenStream();
-    ninfo.unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
 
     // DQ (10/20/2012): Ouput the comments and CPP directives on the function
     // definition. Note must be outside of SkipFunctionDefinition to be output.
@@ -4965,7 +4948,6 @@ void Unparse_ExprStmt::unparseFuncDefnStmt(SgStatement *stmt,
   if (!saved_unparsedPartiallyUsingTokenStream) {
     ninfo.unset_unparsedPartiallyUsingTokenStream();
   }
-  ninfo.unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
 
   // DQ (10/20/2012): Ouput the comments and CPP directives on the function
   // definition. Note must be outside of SkipFunctionDefinition to be output.
@@ -5114,8 +5096,6 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
 
       SgUnparse_Info bodyInfo(info);
       bodyInfo.unset_unparsedPartiallyUsingTokenStream();
-      bodyInfo
-          .unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
       unparseStatement(function_body, bodyInfo);
     } else {
       printf("We need to handle the case of a function prototype \n");
@@ -5467,94 +5447,30 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
 
   requireDirectSourceSurfaceOwnership(classdecl_stmt, "class-declaration");
 
-  // DQ (6/2/2021): Adding support for partial token sequence unparsing.
   SgClassDefinition *class_definition = classdecl_stmt->get_definition();
-  bool saved_unparsedPartiallyUsingTokenStream =
+  const bool saved_unparsedPartiallyUsingTokenStream =
       info.unparsedPartiallyUsingTokenStream();
-  SgSourceFile *current_source_file = info.get_current_source_file();
-  if (saved_unparsedPartiallyUsingTokenStream == true) {
-    // unparseStatementFromTokenStream (stmt, e_token_subsequence_start,
-    // e_token_subsequence_start); unparseStatementFromTokenStream (stmt,
-    // e_token_subsequence_start, e_token_subsequence_end);
+  if (saved_unparsedPartiallyUsingTokenStream) {
     ASSERT_not_null(class_definition);
-
-    // unparseStatementFromTokenStream (stmt, function_body,
-    // e_token_subsequence_start, e_token_subsequence_start, info);
-    // unparseStatementFromTokenStream (stmt, function_body,
-    // e_token_subsequence_start, e_leading_whitespace_end, info);
-    // unparseStatementFromTokenStream (stmt, function_definition,
-    // e_token_subsequence_start, e_leading_whitespace_end, info);
-
-    if (class_definition != NULL) {
-      // Unparse the tokens from the start of the function declaration to just
-      // befor the opening "{". unparseStatementFromTokenStream (stmt,
-      // function_body, e_token_subsequence_start, e_token_subsequence_start,
-      // info); unparseStatementFromTokenStream (stmt, function_body,
-      // e_token_subsequence_start, e_leading_whitespace_end, info);
-      // unparseStatementFromTokenStream (stmt, function_definition,
-      // e_token_subsequence_start, e_leading_whitespace_end, info);
-      // I think that we may need to tigger the output of the opening "{" here,
-      // and then loop over the declarations in the class definition explicitly.
-      unparseStatementFromTokenStream(stmt, class_definition,
-                                      e_token_subsequence_start,
-                                      e_token_subsequence_start, info);
-
-      SgUnparse_Info ninfo(info);
-
-      SgStatement *last_member_statement = NULL;
-      SgStatement *previous_member_statement = NULL;
-      SgDeclarationStatementPtrList::iterator pp =
-          class_definition->get_members().begin();
-
-      while (pp != class_definition->get_members().end()) {
-        if (previous_member_statement != NULL && current_source_file != NULL &&
-            canBeUnparsedFromTokenStream(current_source_file,
-                                         previous_member_statement) &&
-            canBeUnparsedFromTokenStream(current_source_file, *pp)) {
-          bool unparseOnlyWhitespace = false;
-          int start_offset = 0;
-          int end_offset = -1;
-          unparseStatementFromTokenStream(
-              previous_member_statement, *pp, e_trailing_whitespace_start,
-              e_leading_whitespace_start, info, unparseOnlyWhitespace,
-              start_offset, end_offset);
-        }
-
-        const bool inherited_partial_token_state =
-            ninfo.unparsedPartiallyUsingTokenStream();
-        unparseStatement((*pp), ninfo);
-        restoreInheritedPartialTokenState(ninfo, inherited_partial_token_state);
-
-        SgStatement *previousStatement = *pp;
-        previous_member_statement = previousStatement;
-        last_member_statement = previousStatement;
-
-        pp++;
-      }
-      if (last_member_statement != NULL) {
-        // Keep the full interval from the final class member through the class
-        // body closer owned by the enclosing class. This preserves inactive
-        // preprocessor branches after the last member without letting the
-        // class closer interleave ahead of them.
-        unparseStatementFromTokenStream(last_member_statement, class_definition,
-                                        e_trailing_whitespace_start,
-                                        e_token_subsequence_end, info);
-        unparseStatementFromTokenStream(stmt, e_token_subsequence_end,
-                                        e_token_subsequence_end, info);
-      } else {
-        // Empty class definitions still need the synthesized `}` and trailing
-        // `;` taken directly from the original token stream.
-        unparseStatementFromTokenStream(class_definition, stmt,
-                                        e_token_subsequence_end,
-                                        e_token_subsequence_end, info);
-      }
-    } else {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[partial-class-definition]: modified "
-              "class declaration selected for partial token replay has no "
-              "definition\n");
-      ROSE_ABORT();
+    unparseStatementFromTokenStream(stmt, class_definition,
+                                    e_token_subsequence_start,
+                                    e_token_subsequence_start, info);
+    SgUnparse_Info ninfo(info);
+    for (SgDeclarationStatement *member : class_definition->get_members()) {
+      const bool inherited_partial_token_state =
+          ninfo.unparsedPartiallyUsingTokenStream();
+      unparseStatement(member, ninfo);
+      restoreInheritedPartialTokenState(ninfo, inherited_partial_token_state);
     }
+    unparseScopeSuffixFromTokenStream(
+        class_definition,
+        lastTokenMappedChild(info.get_current_source_file(),
+                             class_definition->get_members()),
+        info);
+    // The variables and the semicolon behind the closing brace
+    unparseStatementFromTokenStream(class_definition, stmt,
+                                    e_token_subsequence_end,
+                                    e_token_subsequence_end, info, false, 1, 0);
   }
 
   if (saved_unparsedPartiallyUsingTokenStream == false) {
@@ -6005,21 +5921,11 @@ void Unparse_ExprStmt::unparseClassDefnStmt(SgStatement *stmt,
         unp->cur.format(classdefn_stmt, info, FORMAT_BEFORE_BASIC_BLOCK2);
         curprint(string("}"));
       } else {
-        ASSERT_not_null(classdefn_stmt->get_declaration());
-        if (last_member_statement != NULL) {
-          // Preserve any inactive-branch tokens that appear after the final
-          // class member and before the class-closing brace.
-          unparseStatementFromTokenStream(last_member_statement, classdefn_stmt,
-                                          e_trailing_whitespace_start,
-                                          e_token_subsequence_end, info);
-          unparseStatementFromTokenStream(classdefn_stmt->get_declaration(),
-                                          e_token_subsequence_end,
-                                          e_token_subsequence_end, info);
-        } else {
-          unparseStatementFromTokenStream(
-              classdefn_stmt, classdefn_stmt->get_declaration(),
-              e_token_subsequence_end, e_token_subsequence_end, info);
-        }
+        unparseScopeSuffixFromTokenStream(
+            classdefn_stmt,
+            lastTokenMappedChild(info.get_current_source_file(),
+                                 classdefn_stmt->get_members()),
+            info);
       }
     }
 

@@ -208,42 +208,76 @@ void retireTokensOfRemovedStatement(SgSourceFile *sourceFile,
     tokens.at(index)->unsetOutputInCodeGeneration();
 }
 
-void retireTokensOfMovedRecord(SgSourceFile *sourceFile,
-                               PreprocessingInfo *record) {
+void requireExactTokenPositions(const SgSourceFile *sourceFile) {
+  ROSE_ASSERT(sourceFile != nullptr);
+  for (const SgToken *token : sourceFile->get_token_list()) {
+    if (token == nullptr) {
+      fprintf(stderr, "REX_UNPARSE_INVARIANT[token-source-range]: token stream "
+                      "contains a null token\n");
+      ROSE_ABORT();
+    }
+    const Sg_File_Info *start = token->get_startOfConstruct();
+    const Sg_File_Info *end = token->get_endOfConstruct();
+    if (start == nullptr || end == nullptr || start->get_line() <= 0 ||
+        end->get_line() <= 0 || start->get_col() < 0 || end->get_col() < 0 ||
+        start->get_physical_file_id() < 0 || end->get_physical_file_id() < 0 ||
+        !start->isSameFile(*end) || !(*start <= *end)) {
+      fprintf(stderr, "REX_UNPARSE_INVARIANT[token-source-range]: token has no "
+                      "complete exact physical source range\n");
+      ROSE_ABORT();
+    }
+  }
+}
+
+bool isWrittenProgramText(const SgToken *token) {
+  const int kind = token->get_classification_code();
+  return token->isOutputInCodeGeneration() &&
+         kind != ROSE_token_ids::C_CXX_WHITESPACE &&
+         kind != ROSE_token_ids::C_CXX_COMMENTS &&
+         kind != ROSE_token_ids::C_CXX_PREPROCESSING_INFO;
+}
+
+TokenStreamHalfOpenInterval tokensOfRecord(SgSourceFile *sourceFile,
+                                           PreprocessingInfo *record) {
   ROSE_ASSERT(sourceFile != nullptr && record != nullptr);
   const SgTokenPtrList &tokens = sourceFile->get_token_list();
   const Sg_File_Info *position = record->get_file_info();
   if (tokens.empty() || tokens.front()->get_file_info()->get_raw_file_id() !=
                             position->get_raw_file_id())
-    return;
+    return {0, 0};
 
   using Position = std::pair<int, int>;
   const std::string text = record->getString();
   const size_t last_line = text.rfind('\n');
   const Position begin(position->get_physical_line(), position->get_raw_col());
-  const Position end =
+  Position end =
       last_line == std::string::npos
           ? Position(begin.first, begin.second + static_cast<int>(text.size()))
           : Position(begin.first + static_cast<int>(std::count(
                                        text.begin(), text.end(), '\n')),
                      static_cast<int>(text.size() - last_line));
+  // A comment is one token.  Its record can have a line break that isn't in the
+  // source.
+  if (record->getTypeOfDirective() == PreprocessingInfo::C_StyleComment ||
+      record->getTypeOfDirective() == PreprocessingInfo::CplusplusStyleComment)
+    end = Position(begin.first, begin.second + 1);
   auto isBefore = [](const SgToken *token, const Position &limit) {
     const Sg_File_Info *start = token->get_startOfConstruct();
     return Position(start->get_physical_line(), start->get_raw_col()) < limit;
   };
-  auto token = std::lower_bound(tokens.begin(), tokens.end(), begin, isBefore);
-  // A comment is one token.  Its record can have a line break that isn't in the
-  // source.
-  if (record->getTypeOfDirective() == PreprocessingInfo::C_StyleComment ||
-      record->getTypeOfDirective() ==
-          PreprocessingInfo::CplusplusStyleComment) {
-    if (token != tokens.end() && !isBefore(*token, begin) &&
-        isBefore(*token, Position(begin.first, begin.second + 1)))
-      (*token)->unsetOutputInCodeGeneration();
-    return;
-  }
-  for (; token != tokens.end() && isBefore(*token, end); ++token)
-    (*token)->unsetOutputInCodeGeneration();
+  const auto first =
+      std::lower_bound(tokens.begin(), tokens.end(), begin, isBefore);
+  const auto last = std::lower_bound(first, tokens.end(), end, isBefore);
+  return {static_cast<int>(first - tokens.begin()),
+          static_cast<int>(last - tokens.begin())};
+}
+
+void retireTokensOfMovedRecord(SgSourceFile *sourceFile,
+                               PreprocessingInfo *record) {
+  const TokenStreamHalfOpenInterval interval =
+      tokensOfRecord(sourceFile, record);
+  for (int index = interval.begin; index < interval.end; ++index)
+    sourceFile->get_token_list().at(index)->unsetOutputInCodeGeneration();
 }
 
 namespace {

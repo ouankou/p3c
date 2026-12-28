@@ -120,6 +120,13 @@ struct TokenUnparseFrontierFileContext {
   std::set<SgStatement *> statementsToUnparseFromAst;
   std::set<SgStatement *> statementsContainingAstUnparse;
   std::vector<std::unique_ptr<FrontierNode>> ownedFrontierNodes;
+  // The comments and directives that belong to the statement in front of them.
+  // The key is the token behind the statement.
+  struct TrailingText {
+    int end;
+    SgStatement *owner;
+  };
+  std::map<int, TrailingText> trailingTexts;
   bool transformationAnalysisComplete = false;
 
   void adoptFrontierNode(SgStatement *statement, FrontierNode *frontierNode);
@@ -131,6 +138,9 @@ struct TokenUnparseFrontierFileContext {
   bool isInsideAstRegion(SgStatement *statement) const;
   StatementText textOf(SgStatement *statement) const;
   bool headHasChanged(SgDeclarationStatement *declaration) const;
+  void findTrailingTexts(SgSourceFile *sourceFile);
+  // Where does the text begin that belongs to the statement behind a gap?
+  int beginOfGap(int index) const;
   void finishTransformationAnalysis();
 };
 
@@ -146,11 +156,6 @@ public:
       includeFileOccurrencesByPath;
   std::map<SgIncludeFile *, std::pair<SgStatement *, SgStatement *>>
       includeFileStatementBounds;
-  std::map<SgSourceFile *, std::pair<SgStatement *, SgStatement *>>
-      sourceFileStatementBounds;
-  std::map<SgSourceFile *, std::map<SgScopeStatement *,
-                                    std::pair<SgStatement *, SgStatement *>>>
-      scopeStatementBoundsBySourceFile;
 
   TokenUnparseFrontierContext() = default;
   TokenUnparseFrontierContext(const TokenUnparseFrontierContext &) = delete;

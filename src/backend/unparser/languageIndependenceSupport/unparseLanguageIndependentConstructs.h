@@ -66,10 +66,9 @@ protected:
   Unparser *unp;
   std::string currentOutputFileName;
   std::set<const SgStatement *> statementsWithTokenEmittedLeadingPreprocessing;
-  // A scope's last statement whose trailing boundary, the text after it up to
-  // the scope's closing, was emitted from its tokens or its attached comments
-  // and directives; the scope's closing does not replay that boundary.
-  std::set<const SgStatement *> statementsWithEmittedTrailingBoundary;
+  // The last text is a statement that isn't in the source.  Tokens behind it
+  // start on their own line.
+  bool behindNewStatement = false;
   struct LineDirectiveLocation {
     std::string filename;
     unsigned int line;
@@ -134,15 +133,6 @@ public:
 
   // DQ (12/30/2014): Adding debugging information.
   std::string token_sequence_position_name(token_sequence_position_enum_type e);
-
-  enum unparsed_as_enum_type {
-    e_unparsed_as_error,
-    e_unparsed_as_AST,
-    e_unparsed_as_partial_token_sequence,
-    e_unparsed_as_token_stream,
-    e_unparsed_as_last
-  };
-
 
   UnparseLanguageIndependentConstructs(Unparser *unp, std::string fname)
       : unp(unp) {
@@ -453,9 +443,13 @@ public:
   // Writes the tokens in [begin, end) that are still a part of the program.
   void unparseTokens(SgSourceFile *sourceFile, int begin, int end);
 
-  int unparseStatementFromTokenStream(
-      SgSourceFile *sourceFile, SgStatement *stmt, SgUnparse_Info &info,
-      bool &lastStatementOfGlobalScopeUnparsedUsingTokenStream);
+  // Writes the tokens between a statement and the one in front of it.
+  void unparseGap(SgSourceFile *sourceFile, SgStatement *statement);
+
+  // Writes the tokens of the comments that belong to a statement, with_parts
+  // also those that belong to its last part.
+  void unparseTrailingText(SgSourceFile *sourceFile, SgStatement *statement,
+                           bool with_parts);
 
   bool canBeUnparsedFromTokenStream(SgSourceFile *sourceFile,
                                     SgStatement *stmt);
