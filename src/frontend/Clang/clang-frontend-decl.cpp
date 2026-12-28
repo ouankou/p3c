@@ -376,6 +376,26 @@ struct ScopedTranslationCacheRebuild {
   }
 };
 
+// Keeps a declaration in one of the sets of those that are being translated.
+class ActiveDeclaration {
+public:
+  ActiveDeclaration(std::set<clang::Decl *> &active, clang::Decl *declaration)
+      : inserted(declaration != nullptr && active.insert(declaration).second),
+        active(active), declaration(declaration) {}
+  ActiveDeclaration(const ActiveDeclaration &) = delete;
+  ActiveDeclaration &operator=(const ActiveDeclaration &) = delete;
+  ~ActiveDeclaration() {
+    if (inserted)
+      active.erase(declaration);
+  }
+
+  const bool inserted;
+
+private:
+  std::set<clang::Decl *> &active;
+  clang::Decl *const declaration;
+};
+
 class ScopedOnDemandDeclarationExpressionRole {
 public:
   ScopedOnDemandDeclarationExpressionRole(unsigned &semantic_depth,
@@ -23713,22 +23733,7 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
     // partially published AST to the caller.
   }
 
-  struct OnDemandGuard {
-    std::set<clang::Decl *> &set;
-    clang::Decl *decl;
-    bool inserted;
-    OnDemandGuard(std::set<clang::Decl *> &set, clang::Decl *decl)
-        : set(set), decl(decl), inserted(false) {
-
-      inserted = set.insert(decl).second;
-    }
-    ~OnDemandGuard() {
-      if (inserted) {
-
-        set.erase(decl);
-      }
-    }
-  } guard(p_decl_translation_on_demand, decl);
+  ActiveDeclaration guard(p_decl_translation_on_demand, decl);
   if (!guard.inserted) {
     if (SgNode *cached = lookup_cached_decl_family(decl)) {
       return cached;
@@ -36531,26 +36536,10 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
       llvm::cast_or_null<clang::ClassTemplateDecl>(
           class_template_decl->getCanonicalDecl());
 
-  struct DeclTranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::Decl *decl;
-    bool inserted;
-
-    DeclTranslationGuard(std::set<clang::Decl *> &set, clang::Decl *d)
-        : in_progress(set), decl(d), inserted(false) {
-      if (decl != nullptr) {
-        inserted = in_progress.insert(decl).second;
-      }
-    }
-
-    ~DeclTranslationGuard() {
-      if (inserted) {
-        in_progress.erase(decl);
-      }
-    }
-  } template_guard(p_decl_translation_in_progress, class_template_decl),
-      canonical_template_guard(p_decl_translation_in_progress,
-                               canonical_class_template_for_guard);
+  ActiveDeclaration template_guard(p_decl_translation_in_progress,
+                                   class_template_decl);
+  ActiveDeclaration canonical_template_guard(
+      p_decl_translation_in_progress, canonical_class_template_for_guard);
 
   // A friend declaration that is the first declaration of its template marks
   // the translation of the definition, too. It still needs a node of its own.
@@ -41465,20 +41454,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   const bool undeclared_friend_record =
       record_decl != nullptr &&
       record_decl->getFriendObjectKind() == clang::Decl::FOK_Undeclared;
-  struct DeclTranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::Decl *decl;
-    bool inserted;
-    DeclTranslationGuard(std::set<clang::Decl *> &set, clang::Decl *d)
-        : in_progress(set), decl(d), inserted(false) {
-      inserted = in_progress.insert(decl).second;
-    }
-    ~DeclTranslationGuard() {
-      if (inserted) {
-        in_progress.erase(decl);
-      }
-    }
-  } record_guard(p_decl_translation_in_progress, record_decl);
+  ActiveDeclaration record_guard(p_decl_translation_in_progress, record_decl);
   clang::CXXRecordDecl *cxx_record_decl =
       llvm::dyn_cast<clang::CXXRecordDecl>(record_decl);
   const bool is_lambda_record =
@@ -45348,27 +45324,13 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
   const bool imported_external_specialization =
       class_tpl_spec_decl->isFromASTFile();
 
-  struct DeclTranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::Decl *decl;
-    bool inserted;
-    DeclTranslationGuard(std::set<clang::Decl *> &set, clang::Decl *d)
-        : in_progress(set), decl(d), inserted(false) {
-      if (decl != nullptr) {
-        inserted = in_progress.insert(decl).second;
-      }
-    }
-    ~DeclTranslationGuard() {
-      if (inserted) {
-        in_progress.erase(decl);
-      }
-    }
-  } spec_guard(p_decl_translation_in_progress, class_tpl_spec_decl);
+  ActiveDeclaration spec_guard(p_decl_translation_in_progress,
+                               class_tpl_spec_decl);
   clang::ClassTemplateSpecializationDecl *canonical_spec_decl =
       llvm::cast_or_null<clang::ClassTemplateSpecializationDecl>(
           class_tpl_spec_decl->getCanonicalDecl());
-  DeclTranslationGuard canonical_guard(p_decl_translation_in_progress,
-                                       canonical_spec_decl);
+  ActiveDeclaration canonical_guard(p_decl_translation_in_progress,
+                                    canonical_spec_decl);
 
   // Ensure we handle partial specializations separately.
   if (auto *partial =
@@ -47554,20 +47516,8 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
     return false;
   }
 
-  struct DeclTranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::Decl *decl;
-    bool inserted;
-    DeclTranslationGuard(std::set<clang::Decl *> &set, clang::Decl *d)
-        : in_progress(set), decl(d), inserted(false) {
-      inserted = in_progress.insert(decl).second;
-    }
-    ~DeclTranslationGuard() {
-      if (inserted) {
-        in_progress.erase(decl);
-      }
-    }
-  } part_spec_guard(p_decl_translation_in_progress, class_tpl_part_spec_decl);
+  ActiveDeclaration part_spec_guard(p_decl_translation_in_progress,
+                                    class_tpl_part_spec_decl);
 
   clang::ClassTemplateSpecializationDecl *class_tpl_spec_decl =
       class_tpl_part_spec_decl;
@@ -58308,15 +58258,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
 
-  struct TranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::Decl *decl;
-    TranslationGuard(std::set<clang::Decl *> &set, clang::Decl *d)
-        : in_progress(set), decl(d) {
-      in_progress.insert(decl);
-    }
-    ~TranslationGuard() { in_progress.erase(decl); }
-  } translation_guard(p_decl_translation_in_progress, function_decl);
+  ActiveDeclaration translation_guard(p_decl_translation_in_progress,
+                                      function_decl);
 
   const clang::QualType funcQualType = function_decl->getType();
   const clang::FunctionType::ExtInfo func_ext_info =
@@ -73865,21 +73808,8 @@ bool ClangToSageTranslator::VisitCXXConstructorDecl(
   // Keep the exact Clang constructor active for that second typed phase so
   // source-written outer template headers stored on the declarator remain
   // resolvable without consulting an ambient Sage scope.
-  struct ConstructorPostTranslationGuard {
-    std::set<clang::Decl *> &in_progress;
-    clang::CXXConstructorDecl *constructor;
-    bool inserted;
-    ConstructorPostTranslationGuard(std::set<clang::Decl *> &set,
-                                    clang::CXXConstructorDecl *decl)
-        : in_progress(set), constructor(decl),
-          inserted(in_progress.insert(constructor).second) {}
-    ~ConstructorPostTranslationGuard() {
-      if (inserted) {
-        in_progress.erase(constructor);
-      }
-    }
-  } constructor_post_translation_guard(p_decl_translation_in_progress,
-                                       cxx_constructor_decl);
+  ActiveDeclaration constructor_post_translation_guard(
+      p_decl_translation_in_progress, cxx_constructor_decl);
 
   std::vector<PostTranslationTemplateParameterSurface>
       post_translation_template_parameter_surfaces;
