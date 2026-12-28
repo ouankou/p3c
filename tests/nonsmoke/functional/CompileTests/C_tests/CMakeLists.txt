@@ -69,6 +69,7 @@ set(C_TESTCODES
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c
   rex_frontend_loop_pragmas.c
+  rex_frontend_nested_loop_pragmas.c
   rex_frontend_pragma_operator.c
   rex_frontend_promoted_anonymous_member_provenance.c
   rex_frontend_prototype_anonymous_tag.c

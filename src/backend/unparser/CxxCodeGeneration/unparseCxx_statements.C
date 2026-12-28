@@ -6650,6 +6650,8 @@ void Unparse_ExprStmt::unparseAttributedStatement(SgStatement *stmt,
 
     if (unp->cur.get_compact_output()) {
       unp->cur.begin_compact_directive();
+    } else if (!unp->cur.line_is_empty()) {
+      unp->cur.insert_newline(1, unp->cur.statement_indent());
     }
     if (attribute->get_spelling() ==
         Attribute::e_statement_attribute_spelling_pragma_clang_loop) {

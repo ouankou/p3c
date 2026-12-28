@@ -6367,6 +6367,7 @@ bool ClangToSageTranslator::VisitSwitchStmt(clang::SwitchStmt *switch_stmt,
 
   SgStatement *body = translateControlledSubstatement(
       clang_body, sg_switch_stmt, "switch body");
+  body = wrapStatementWithPragmas(clang_body, body);
 
   SageBuilder::popScopeStack();
 
@@ -6434,14 +6435,11 @@ bool ClangToSageTranslator::VisitAttributedStmt(
   // that an AST edge already owns.
   if (SgNode *provisional_parent = sage_sub_statement->get_parent()) {
     SgScopeStatement *current_scope = SageBuilder::topScopeStack();
-    bool is_structural_child = false;
-    for (SgNode *successor :
-         provisional_parent->get_traversalSuccessorContainer()) {
-      if (successor == sage_sub_statement) {
-        is_structural_child = true;
-        break;
-      }
-    }
+    // A control statement around this one gets its body later.
+    const auto *block = isSgBasicBlock(provisional_parent);
+    const bool is_structural_child =
+        block != nullptr &&
+        llvm::is_contained(block->get_statements(), sage_sub_statement);
     if (provisional_parent != current_scope || is_structural_child) {
       std::cerr << "REX_FRONTEND_INVARIANT[attributed-statement-owner]: "
                    "wrapped statement="

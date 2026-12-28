@@ -1497,6 +1497,19 @@ void SgLabelStatement::fixupCopy_references(SgNode *copy,
         isSgLabelStatement(copy)->get_statement(), help);
 }
 
+void SgAttributedStatement::fixupCopy_references(SgNode *copy,
+                                                 SgCopyHelp &help) const {
+  auto *statement = isSgAttributedStatement(copy);
+  ROSE_ASSERT(statement != nullptr);
+  SgStatement::fixupCopy_references(copy, help);
+  const SgStatementAttributePtrList &attributes = get_attributes();
+  for (size_t i = 0; i < attributes.size(); ++i)
+    if (SgExpression *argument = attributes[i]->get_expression_argument())
+      argument->fixupCopy_references(
+          statement->get_attributes().at(i)->get_expression_argument(), help);
+  get_statement()->fixupCopy_references(statement->get_statement(), help);
+}
+
 void SgGotoStatement::fixupCopy_references(SgNode *copy,
                                            SgCopyHelp &help) const {
 

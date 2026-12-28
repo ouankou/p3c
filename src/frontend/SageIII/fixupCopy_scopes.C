@@ -8133,6 +8133,19 @@ void SgLabelStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
                                       help);
 }
 
+void SgAttributedStatement::fixupCopy_scopes(SgNode *copy,
+                                             SgCopyHelp &help) const {
+  auto *statement = isSgAttributedStatement(copy);
+  ROSE_ASSERT(statement != nullptr);
+  SgStatement::fixupCopy_scopes(copy, help);
+  const SgStatementAttributePtrList &attributes = get_attributes();
+  for (size_t i = 0; i < attributes.size(); ++i)
+    if (SgExpression *argument = attributes[i]->get_expression_argument())
+      argument->fixupCopy_scopes(
+          statement->get_attributes().at(i)->get_expression_argument(), help);
+  get_statement()->fixupCopy_scopes(statement->get_statement(), help);
+}
+
 void SgGotoStatement::fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const {
 
   SgGotoStatement *gotoStatement_copy = isSgGotoStatement(copy);
