@@ -3692,6 +3692,8 @@ protected:
   // parameters.  These are the converted arguments for them.
   std::map<const clang::Expr *, clang::TemplateArgument>
       p_converted_reference_arguments;
+  std::map<const clang::TemplateParamObjectDecl *, SgVariableSymbol *>
+      p_template_parameter_objects;
   // A source UDL owns one lexical token surface plus a distinct semantic call
   // path.  Keep both transactions explicit: VisitUserDefinedLiteral activates
   // the call role, and VisitCallExpr activates semantic construction only while
@@ -4704,6 +4706,12 @@ protected:
   // Helper: Translate a single template argument
   SgExpression *buildTemplateDeclarationValue(SgExpression *expression,
                                               SgType *parameter_type);
+  SgVariableSymbol *buildUnwrittenVariable(const SgName &name, SgType *type,
+                                           SgInitializer *initializer,
+                                           SgScopeStatement *scope,
+                                           SgType *source_type);
+  SgVariableSymbol *
+  templateParameterObject(clang::TemplateParamObjectDecl *object);
   SgExpression *buildConstantReference(clang::ValueDecl *decl);
   SgExpression *buildConstantValue(const clang::APValue &value,
                                    clang::QualType type);

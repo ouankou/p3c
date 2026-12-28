@@ -10275,6 +10275,43 @@ bool ClangToSageTranslator::VisitChooseExpr(clang::ChooseExpr *choose_expr,
   return VisitExpr(choose_expr, node);
 }
 
+// Declare a variable for an object that has no declaration in the source, such
+// as that of a compound literal.
+SgVariableSymbol *ClangToSageTranslator::buildUnwrittenVariable(
+    const SgName &name, SgType *type, SgInitializer *initializer,
+    SgScopeStatement *scope, SgType *source_type) {
+  auto *declaration = new SgVariableDeclaration(name, type, initializer);
+  declaration->set_firstNondefiningDeclaration(declaration);
+  declaration->set_definingDeclaration(nullptr);
+  ROSE_ASSERT(declaration->get_variables().size() == 1);
+  SgInitializedName *variable = declaration->get_variables().front();
+  ROSE_ASSERT(variable->get_name() == name && variable->get_type() == type &&
+              variable->get_initializer() == initializer &&
+              variable->get_parent() == declaration &&
+              initializer->get_parent() == variable);
+  variable->set_cxx_source_type(source_type);
+  variable->set_scope(scope);
+  SgVariableDefinition *definition = variable->get_definition();
+  ROSE_ASSERT(definition != nullptr && definition->get_vardefn() == variable &&
+              definition->get_parent() == variable);
+  for (SgLocatedNode *node : std::initializer_list<SgLocatedNode *>{
+           declaration, variable, definition}) {
+    setSynthesizedFileInfo(node);
+    mark_compiler_generated_frontend_specific(node);
+  }
+
+  SageBuilder::attachAuxiliaryDeclaration(scope, declaration);
+  ROSE_ASSERT(isSgAuxiliaryDeclarationList(declaration->get_parent()) !=
+                  nullptr &&
+              declaration->get_parent()->get_parent() == scope &&
+              declaration->get_scope() == scope);
+  auto *symbol = new SgVariableSymbol(variable);
+  attachSymbolToExactScope(symbol, scope);
+  ROSE_ASSERT(scope->lookup_variable_symbol(name) == symbol &&
+              scope->find_symbol_from_declaration(variable) == symbol);
+  return symbol;
+}
+
 bool ClangToSageTranslator::VisitCompoundLiteralExpr(
     clang::CompoundLiteralExpr *compound_literal, SgNode **node) {
   if (compound_literal == nullptr || node == nullptr) {
@@ -10375,75 +10412,14 @@ bool ClangToSageTranslator::VisitCompoundLiteralExpr(
     ROSE_ABORT();
   }
 
-  SgVariableDeclaration *var_decl =
-      new SgVariableDeclaration(name, type, initializer);
-  if (var_decl == nullptr || var_decl->get_variables().size() != 1) {
-    std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-owner]: hidden "
-                 "declaration did not produce exactly one initialized name"
-              << std::endl;
-    ROSE_ABORT();
-  }
-  var_decl->set_firstNondefiningDeclaration(var_decl);
-  var_decl->set_definingDeclaration(nullptr);
-  setSynthesizedFileInfo(var_decl);
-  mark_compiler_generated_frontend_specific(var_decl);
-
-  SgInitializedName *initialized_name = var_decl->get_variables().front();
-  if (initialized_name == nullptr || initialized_name->get_name() != name ||
-      initialized_name->get_type() != type ||
-      initialized_name->get_initializer() != initializer ||
-      initialized_name->get_parent() != var_decl ||
-      initializer->get_parent() != initialized_name) {
-    std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-owner]: hidden "
-                 "initialized name disagrees with its exact declaration, "
-                 "type, initializer, or parent edges"
-              << std::endl;
-    ROSE_ABORT();
-  }
-  initialized_name->set_cxx_source_type(source_type);
+  SgVariableSymbol *symbol =
+      buildUnwrittenVariable(name, type, initializer, scope, source_type);
+  auto *var_decl =
+      isSgVariableDeclaration(symbol->get_declaration()->get_parent());
   // The initializer writes the parenthesized type in front of its braces.
   initializer->set_type_elaboration_required_for_type(
       exactTypeLocSourceElaborationKind(type_loc) !=
       SgNonrealDecl::e_source_elaboration_none);
-  initialized_name->set_scope(scope);
-  setSynthesizedFileInfo(initialized_name);
-  mark_compiler_generated_frontend_specific(initialized_name);
-
-  SgVariableDefinition *variable_definition =
-      initialized_name->get_definition();
-  if (variable_definition == nullptr ||
-      variable_definition->get_vardefn() != initialized_name ||
-      variable_definition->get_parent() != initialized_name) {
-    std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-owner]: hidden "
-                 "initialized name has no exact structural variable "
-                 "definition"
-              << std::endl;
-    ROSE_ABORT();
-  }
-  setSynthesizedFileInfo(variable_definition);
-  mark_compiler_generated_frontend_specific(variable_definition);
-
-  SageBuilder::attachAuxiliaryDeclaration(scope, var_decl);
-  SgAuxiliaryDeclarationList *hidden_owner =
-      isSgAuxiliaryDeclarationList(var_decl->get_parent());
-  if (hidden_owner == nullptr || hidden_owner->get_parent() != scope ||
-      var_decl->get_scope() != scope) {
-    std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-owner]: hidden "
-                 "declaration has no exact auxiliary scope ownership"
-              << std::endl;
-    ROSE_ABORT();
-  }
-
-  SgVariableSymbol *symbol = new SgVariableSymbol(initialized_name);
-  attachSymbolToExactScope(symbol, scope);
-  if (scope->lookup_variable_symbol(name) != symbol ||
-      scope->find_symbol_from_declaration(initialized_name) != symbol ||
-      symbol->get_declaration() != initialized_name) {
-    std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-symbol]: hidden "
-                 "declaration has no exact Sage variable symbol"
-              << std::endl;
-    ROSE_ABORT();
-  }
 
   if (inline_tag_definition != nullptr) {
     SgDeclarationStatement *defining_tag = adopt_variable_owner_tag_definition(
