@@ -160,6 +160,8 @@ set(CXX_TESTCODES
   rex_frontend_local_class_template_constructor_field_identity.cpp
   rex_frontend_standard_template_specialization_transaction.cpp
   rex_frontend_static_member_publication.cpp
+  rex_frontend_symbol_labels.cpp
+  rex_frontend_trailing_macros.cpp
   rex_frontend_template_redeclaration_parameter_spelling.cpp
   rex_frontend_template_name_scopes.cpp
   rex_frontend_namespace_source_fragments.cpp
@@ -9482,6 +9484,8 @@ foreach(_source
   rex_frontend_reopened_namespaces
   rex_frontend_shared_typedefs
   rex_frontend_template_name_scopes
+  rex_frontend_symbol_labels
+  rex_frontend_trailing_macros
   rex_frontend_type_transforms
   rex_frontend_user_defined_literal_classes
   rex_frontend_written_temporaries

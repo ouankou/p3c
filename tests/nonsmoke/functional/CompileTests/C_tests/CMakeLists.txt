@@ -67,6 +67,7 @@ set(C_TESTCODES
   rex_frontend_library_function_declarations.c
   rex_frontend_directive_comments.c
   rex_frontend_old_style_promoted_parameters.c
+  rex_frontend_symbol_labels.c
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c
   rex_frontend_loop_pragmas.c
@@ -2415,7 +2416,8 @@ set_tests_properties(
 # The output, headers included, defines the same tags as the input and has the
 # same conditional directives, and it computes the same values.
 foreach(_roundtrip rex_frontend_signature_tags
-                   rex_frontend_directives_before_semicolon)
+                   rex_frontend_directives_before_semicolon
+                   rex_frontend_symbol_labels)
   add_test(
     NAME C_tests_${_roundtrip}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c

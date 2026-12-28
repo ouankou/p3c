@@ -4734,7 +4734,12 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
             }
             --depth;
             if (depth == 0) {
-              return sm.getFileLoc(argument_token->getLocation());
+              const clang::SourceLocation closing =
+                  sm.getFileLoc(argument_token->getLocation());
+              // The definition of a macro can be the one that was found.
+              if (sm.isBeforeInTranslationUnit(closing, attribute_begin))
+                break;
+              return closing;
             }
           }
           argument_token =
@@ -4887,6 +4892,37 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     ROSE_ABORT();
   };
 
+  auto closing_parenthesis = [&](const clang::Token &opening,
+                                 const std::string &suffix) {
+    ROSE_ASSERT(opening.is(clang::tok::l_paren));
+    unsigned depth = 0;
+    for (std::optional<clang::Token> token = opening; token.has_value();
+         token = record.findNextParsedToken(token->getLocation())) {
+      if (token->is(clang::tok::l_paren))
+        ++depth;
+      else if (token->is(clang::tok::r_paren) && --depth == 0)
+        return token->getLocation();
+    }
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
+            "kind=%s trailing suffix=%s has no exact closing parenthesis\n",
+            decl != nullptr ? decl->getDeclKindName() : "<unknown>",
+            suffix.c_str());
+    ROSE_ABORT();
+  };
+
+  // The position of a symbol's name is that of its first string. If a macro
+  // writes the whole label, no parenthesis is in front of it.
+  auto asm_label_end = [&](clang::SourceLocation string) {
+    if (string.isMacroID())
+      string = sm.getExpansionLoc(string);
+    const std::optional<clang::Token> opening = clang::Lexer::findPreviousToken(
+        sm.getFileLoc(string), sm, lang_opts, /*IncludeComments=*/false);
+    return opening.has_value() && opening->is(clang::tok::l_paren)
+               ? closing_parenthesis(*opening, "asm")
+               : clang::SourceLocation();
+  };
+
   // Clang declaration ranges can end before trailing GNU/C++ attributes even
   // though those attributes are typed children of the same declaration.  Use
   // the exact Attr source ranges to advance the semantic endpoint; do not
@@ -4921,7 +4957,9 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
         continue;
       }
       clang::SourceLocation attribute_end =
-          direct_gnu_attribute_invocation_end(attribute);
+          llvm::isa<clang::AsmLabelAttr>(attribute)
+              ? asm_label_end(attribute->getLocation())
+              : direct_gnu_attribute_invocation_end(attribute);
       if (!attribute_end.isValid()) {
         attribute_end = direct_standard_attribute_specifier_end(attribute);
       }
@@ -5162,24 +5200,6 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     following = record.findNextParsedToken(end);
   }
 
-  auto closing_parenthesis = [&](const clang::Token &opening,
-                                 const std::string &suffix) {
-    ROSE_ASSERT(opening.is(clang::tok::l_paren));
-    unsigned depth = 0;
-    for (std::optional<clang::Token> token = opening; token.has_value();
-         token = record.findNextParsedToken(token->getLocation())) {
-      if (token->is(clang::tok::l_paren))
-        ++depth;
-      else if (token->is(clang::tok::r_paren) && --depth == 0)
-        return token->getLocation();
-    }
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[declaration-terminator]: declaration "
-            "kind=%s trailing suffix=%s has no exact closing parenthesis\n",
-            decl_kind, suffix.c_str());
-    ROSE_ABORT();
-  };
-
   clang::Preprocessor &preprocessor = record.getPreprocessor();
   // The source range of `_BitInt(N)` only has the keyword.
   clang::Token last_token;
@@ -5376,6 +5396,29 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     }
   }
   ROSE_ABORT();
+}
+
+// A prototype can end with a macro, for example one for an attribute, while the
+// program itself writes the semicolon behind it.
+static clang::SourceRange
+functionRangeInFile(clang::SourceRange range, const clang::Decl *function,
+                    const SagePreprocessorRecord &record) {
+  const clang::ASTContext &context = function->getASTContext();
+  clang::SourceManager &sm =
+      const_cast<clang::SourceManager &>(context.getSourceManager());
+  if (range.isInvalid() || range.getBegin().isMacroID() ||
+      !range.getEnd().isMacroID() || !function->getEndLoc().isMacroID() ||
+      macroDeclarationSpellingOwnsTrailingSemicolon(function, sm,
+                                                    context.getLangOpts()))
+    return range;
+  const clang::SourceLocation end =
+      sm.getExpansionRange(range.getEnd()).getEnd();
+  if (!sm.isWrittenInSameFile(range.getBegin(), end))
+    return range;
+  const std::optional<clang::Token> next = record.findNextParsedToken(end);
+  if (next.has_value() && next->is(clang::tok::semi))
+    range.setEnd(end);
+  return range;
 }
 
 static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
@@ -30219,6 +30262,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
     } else {
       clang::SourceRange range = preferredDeclSourceRange(
           decl, *node, &p_compiler_instance->getSourceManager());
+      if (decl->getAsFunction() != nullptr && !decl->isFromASTFile())
+        range = functionRangeInFile(range, decl, *p_sage_preprocessor_recorder);
       if (!range.isValid()) {
         auto producer_classified_source_less_semantic_node = [](SgNode *sage) {
           SgLocatedNode *located = isSgLocatedNode(sage);
@@ -58858,6 +58903,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   clang::SourceRange declaration_source_range =
       exactFunctionDeclarationSourceRange(function_decl, templateDecl,
                                           p_compiler_instance);
+  if (!imported_external_semantic_function)
+    declaration_source_range = functionRangeInFile(
+        declaration_source_range, function_decl, *p_sage_preprocessor_recorder);
   if (declaration_source_range.isValid() && p_compiler_instance != nullptr &&
       !imported_external_semantic_function && source_group_owner == nullptr &&
       declarationOwnsTrailingSemicolon(function_decl) &&
