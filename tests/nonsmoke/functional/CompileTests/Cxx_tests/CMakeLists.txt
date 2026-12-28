@@ -109,6 +109,7 @@ set(CXX_TESTCODES
   rex_frontend_constructor_target_source_type.cpp
   rex_frontend_constructor_lambdas.cpp
   rex_frontend_initializer_packs.cpp
+  rex_frontend_early_member_class.cpp
   rex_frontend_late_member_types.cpp
   rex_frontend_header_member_initializer_ownership.cpp
   rex_frontend_hidden_variable_semantic_scope.cpp
@@ -9475,6 +9476,7 @@ foreach(_source
   rex_frontend_inline_namespace_members
   rex_frontend_instantiation_attributes
   rex_frontend_deleted_functions
+  rex_frontend_early_member_class
   rex_frontend_late_member_types
   rex_frontend_lambda_default_arguments
   rex_frontend_lambda_namespaces
