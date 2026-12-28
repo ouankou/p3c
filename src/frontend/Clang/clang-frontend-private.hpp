@@ -4891,7 +4891,9 @@ protected:
   buildCapturedPragmaDeclaration(const CapturedPragma &captured,
                                  SgScopeStatement *scope,
                                  bool source_file_only_owner = false);
-  void appendPragmasBefore(clang::Stmt *stmt, SgScopeStatement *scope);
+  std::vector<CapturedPragma>
+  appendPragmas(const std::vector<CapturedPragma> &pragmas,
+                SgBasicBlock *block);
   SgStatement *wrapStatementWithPragmas(clang::Stmt *stmt,
                                         SgStatement *statement);
   SgStatement *translateStatement(clang::Stmt *stmt, const char *context,

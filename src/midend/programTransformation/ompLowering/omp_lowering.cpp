@@ -3960,6 +3960,21 @@ generateTargetReduceOnCPU(SgInitializedName *orig_var,
 // Normalizing a declaration initializer publishes a declaration immediately
 // before the loop in a lexical block. Transfer the exact loop from that typed
 // ownership path; the consumed directive retains the declaration and wrappers.
+SgAttributedStatement *takeLoopAttributes(SgForStatement *loop) {
+  auto *attributes = isSgAttributedStatement(loop->get_parent());
+  if (attributes == nullptr)
+    return nullptr;
+  attributes->replace_statement(buildNullStatement());
+  replaceStatement(attributes, loop, true);
+  return attributes;
+}
+
+void returnLoopAttributes(SgForStatement *loop,
+                          SgAttributedStatement *attributes) {
+  replaceStatement(loop, attributes, true);
+  deleteAST(attributes->replace_statement(loop));
+}
+
 static void detachNormalizedWorksharingLoop(SgOmpClauseBodyStatement *target,
                                             SgStatement *loop) {
   ROSE_ASSERT(target != nullptr && loop != nullptr);
@@ -4257,6 +4272,7 @@ void transOmpLoop(SgNode *node) {
   // Outlined OpenMP regions can represent induction variables as pointer
   // dereferences (e.g., *i, *(*ip__)). Rewrite them to local scalar indices
   // before canonical normalization/analysis.
+  SgAttributedStatement *attributes = takeLoopAttributes(for_loop);
   rewritePointerBasedForIndices(for_loop);
   // Normalize the source loop before constructing runtime bounds.
   SageInterface::forLoopNormalization(for_loop);
@@ -4430,6 +4446,9 @@ void transOmpLoop(SgNode *node) {
                           loop_var_type)),
                       chunk_body);
   }
+
+  if (attributes != nullptr)
+    returnLoopAttributes(for_loop, attributes);
 
   // This should happen before the barrier is inserted.
   transOmpVariables(target, bb1, last_iter_decl);
@@ -7425,6 +7444,7 @@ void transOmpLoopInTargetRegion(SgNode *node) {
   SgForStatement *loop = requireExactAssociatedForLoop(
       target, target->get_body(), AssociatedLoopPathContract::Target,
       "target-region-loop");
+  deleteAST(takeLoopAttributes(loop));
   ensureBasicBlockAsBodyOfOmpBodyStmt(target);
   SgBasicBlock *body = isSgBasicBlock(target->get_body());
   ROSE_ASSERT(body != nullptr);
@@ -8035,12 +8055,7 @@ SgStatement *requireExactAssociatedLoop(
       next = statements.front();
     } else if (SgAttributedStatement *attributed =
                    isSgAttributedStatement(cursor)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[%s]: attributed statement=%p is "
-              "an explicit semantic/source wrapper and is not supported on "
-              "an associated-loop path\n",
-              contract, static_cast<void *>(attributed));
-      ROSE_ABORT();
+      next = attributed->get_statement();
     } else if (SgOmpBodyStatement *wrapper = isSgOmpBodyStatement(cursor)) {
       if (path_contract != AssociatedLoopPathContract::LoopTransformation ||
           !isAllowedLoopTransformationWrapper(wrapper)) {
@@ -9890,6 +9905,9 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
     }
     if (auto *tile = isSgOmpTileStatement(directive))
       depth = requireTileSizes(tile).size();
+    // Only a loop that stays the same loop can keep its pragmas.
+    const bool keeps_attributes =
+        depth == 1 && isSgOmpForStatement(directive) != nullptr;
     while (depth > 0 && body != nullptr) {
       if (auto *block = isSgBasicBlock(body)) {
         const SgStatementPtrList &statements = block->get_statements();
@@ -9898,6 +9916,10 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
         SageInterface::normalizeAssociatedForLoopTest(loop);
         body = loop->get_loop_body();
         --depth;
+      } else if (auto *attributed = isSgAttributedStatement(body)) {
+        body = attributed->get_statement();
+        if (isSgForStatement(body) != nullptr && !keeps_attributes)
+          deleteAST(takeLoopAttributes(isSgForStatement(body)));
       } else {
         break;
       }

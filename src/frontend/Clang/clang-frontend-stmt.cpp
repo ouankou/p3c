@@ -3576,34 +3576,32 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
   return pragma_decl;
 }
 
-void ClangToSageTranslator::appendPragmasBefore(clang::Stmt *stmt,
-                                                SgScopeStatement *scope) {
-  if (scope == nullptr) {
-    return;
-  }
-
-  std::vector<CapturedPragma> pragmas;
-  collectPragmas(stmt, pragmas);
-  collectOpenMPAttributePragmas(stmt, pragmas);
-  if (pragmas.empty()) {
-    return;
-  }
-
-  for (const auto &entry : pragmas) {
-    SgPragmaDeclaration *pragma_decl =
-        buildCapturedPragmaDeclaration(entry, scope);
-    if (pragma_decl == nullptr) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[construction]: captured pragma "
-                   "materialization returned null\n";
-      ROSE_ABORT();
+// Adds the pragmas in front of a statement to its block. The result are those
+// between a directive and the statement: they stay at the statement, since they
+// would be the statement of the directive otherwise.
+std::vector<ClangToSageTranslator::CapturedPragma>
+ClangToSageTranslator::appendPragmas(const std::vector<CapturedPragma> &pragmas,
+                                     SgBasicBlock *block) {
+  ASSERT_not_null(block);
+  bool follows_directive = false;
+  std::vector<CapturedPragma> pending;
+  for (const CapturedPragma &pragma : pragmas) {
+    const bool is_directive =
+        pragma.is_structured_directive || pragma.is_rose_semantic;
+    if (follows_directive && !is_directive) {
+      pending.push_back(pragma);
+      continue;
     }
-
-    if (SgBasicBlock *block = isSgBasicBlock(scope)) {
-      block->append_statement(pragma_decl);
-    } else {
-      SageInterface::appendStatement(pragma_decl, scope);
-    }
+    follows_directive |= is_directive;
+    SgPragmaDeclaration *declaration =
+        buildCapturedPragmaDeclaration(pragma, block);
+    ASSERT_not_null(declaration);
+    attachCapturedPragmas(declaration, pending, PreprocessingInfo::before,
+                          "attachment");
+    pending.clear();
+    block->append_statement(declaration);
   }
+  return pending;
 }
 
 SgStatement *
@@ -3637,17 +3635,8 @@ ClangToSageTranslator::wrapStatementWithPragmas(clang::Stmt *stmt,
     setSynthesizedFileInfo(wrapper_block);
   }
 
-  for (const auto &entry : pragmas) {
-    SgPragmaDeclaration *pragma_decl =
-        buildCapturedPragmaDeclaration(entry, wrapper_block);
-    if (pragma_decl == nullptr) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[construction]: captured pragma "
-                   "materialization returned null\n";
-      ROSE_ABORT();
-    }
-    wrapper_block->append_statement(pragma_decl);
-  }
-
+  attachCapturedPragmas(statement, appendPragmas(pragmas, wrapper_block),
+                        PreprocessingInfo::before, "attachment");
   wrapper_block->append_statement(statement);
   return wrapper_block;
 }
@@ -4195,10 +4184,15 @@ bool ClangToSageTranslator::VisitCompoundStmt(
       ROSE_ABORT();
     }
 
-    appendPragmasBefore(child_stmt, block);
+    std::vector<CapturedPragma> pragmas;
+    collectPragmas(child_stmt, pragmas);
+    collectOpenMPAttributePragmas(child_stmt, pragmas);
+    pragmas = appendPragmas(pragmas, block);
 
     SgStatement *stmt =
         translateStatement(child_stmt, "compound statement child");
+    attachCapturedPragmas(stmt, pragmas, PreprocessingInfo::before,
+                          "attachment");
 
     SgClassDeclaration *class_decl = isSgClassDeclaration(stmt);
     if (class_decl != nullptr &&

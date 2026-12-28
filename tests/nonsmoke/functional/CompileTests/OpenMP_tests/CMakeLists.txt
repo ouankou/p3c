@@ -483,6 +483,8 @@ endfunction()
 
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c ast)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c serial)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c ast)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c json)
 
 set(_rex_openmp_mapper_mangled_identity_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_mapper_mangled_identity.c)
