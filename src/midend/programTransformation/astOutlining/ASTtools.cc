@@ -13,6 +13,7 @@
 
 #include "RoseAst.h"
 
+#include <algorithm>
 #include <iostream>
 
 #include <sstream>
@@ -411,6 +412,59 @@ string ASTtools::toStringFileLoc(const SgLocatedNode *n) {
     s << "]";
   }
   return s.str();
+}
+
+void ASTtools::separateDeclarations(SgDeclarationGroupStatement *group) {
+  SgEmptyDeclaration *place = SageBuilder::buildEmptyDeclaration(
+      SgEmptyDeclaration::e_empty_declaration_source_semicolon);
+  SageInterface::replaceStatement(group, place, true);
+  bool is_first = true;
+  for (SgDeclarationStatement *member :
+       group->release_declarations_after_surface_removal()) {
+    SageInterface::insertStatementBefore(place, member);
+    // Only the first member can define a type for all of them.
+    if (auto *function = isSgFunctionDeclaration(member); !is_first && function)
+      function->set_needs_definitions_for_return_type(false);
+    is_first = false;
+  }
+  SageInterface::removeStatement(place, true);
+}
+
+void ASTtools::removeRegisterHint(SgInitializedName *variable) {
+  auto remove = [](SgStorageModifier &storage) {
+    if (storage.isRegister())
+      storage.setDefault();
+  };
+  auto names_register = [](SgInitializedName *variable) {
+    return !variable->get_register_name_string().empty();
+  };
+  if (names_register(variable))
+    return;
+  remove(variable->get_storageModifier());
+  auto *declaration = isSgVariableDeclaration(variable->get_parent());
+  if (declaration == nullptr)
+    return;
+  std::vector<SgDeclarationStatement *> declarations = {declaration};
+  // All declarations of a group have the same specifiers.
+  if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent())) {
+    const auto &members = group->get_declarations();
+    if (std::none_of(members.begin(), members.end(),
+                     [&](SgDeclarationStatement *member) {
+                       auto *other = isSgVariableDeclaration(member);
+                       return other != nullptr &&
+                              names_register(other->get_variables().front());
+                     })) {
+      declarations.assign(members.begin(), members.end());
+      declarations.push_back(group);
+    } else if (isSgForInitStatement(group->get_parent())) {
+      // It must stay one statement.
+      return;
+    } else {
+      separateDeclarations(group);
+    }
+  }
+  for (SgDeclarationStatement *member : declarations)
+    remove(member->get_declarationModifier().get_storageModifier());
 }
 
 // eof

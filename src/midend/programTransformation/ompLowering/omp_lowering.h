@@ -81,8 +81,7 @@ void compareRepresentations(SgStatement *body);
 //! Return the operand of the implicit conversions around an expression.
 SgExpression *withoutConversions(SgExpression *expression);
 
-//! Declare each member of a group by itself.
-void separateDeclarations(SgDeclarationGroupStatement *group);
+using ASTtools::separateDeclarations;
 
 //! Return the group that shares the storage class of a variable, if any.
 //! Functions keep their own, so a group that has one is separated first:

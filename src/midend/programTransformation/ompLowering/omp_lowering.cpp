@@ -12031,22 +12031,6 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
   return new_file;
 }
 
-void OmpSupport::separateDeclarations(SgDeclarationGroupStatement *group) {
-  SgEmptyDeclaration *place = buildEmptyDeclaration(
-      SgEmptyDeclaration::e_empty_declaration_source_semicolon);
-  replaceStatement(group, place, true);
-  bool is_first = true;
-  for (SgDeclarationStatement *member :
-       group->release_declarations_after_surface_removal()) {
-    insertStatementBefore(place, member);
-    // Only the first member can define a type for all of them.
-    if (auto *function = isSgFunctionDeclaration(member); !is_first && function)
-      function->set_needs_definitions_for_return_type(false);
-    is_first = false;
-  }
-  removeStatement(place, true);
-}
-
 SgDeclarationGroupStatement *
 OmpSupport::getVariableGroup(SgVariableDeclaration *declaration) {
   auto *group = isSgDeclarationGroupStatement(declaration->get_parent());

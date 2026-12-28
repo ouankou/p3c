@@ -98,6 +98,13 @@ bool isIfCond(const SgStatement *s);
  */
 bool isWhileCond(const SgStatement *s);
 
+//! Declares each member of a group by itself.
+void separateDeclarations(SgDeclarationGroupStatement *group);
+
+//! Lets C code take the address of a variable, which the storage class
+//! `register` forbids. Without the name of a register it is only a hint.
+void removeRegisterHint(SgInitializedName *variable);
+
 //! Convert a node's location to a string-friendly form.
 std::string toStringFileLoc(const SgLocatedNode *n);
 
