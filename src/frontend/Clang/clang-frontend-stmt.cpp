@@ -11136,13 +11136,17 @@ bool ClangToSageTranslator::VisitCXXDefaultArgExpr(
   SemanticExpressionConstruction semantic_argument(
       p_semantic_expression_subtree_depth, "default-argument-use");
   // The argument belongs to the declaration that writes it, not to the scope of
-  // the call.
+  // the call.  Each block can declare the function with its own argument.
   const clang::ParmVarDecl *writer = cxx_default_arg_expr->getParam();
   const unsigned index = writer->getFunctionScopeIndex();
-  for (const clang::FunctionDecl *declaration :
-       llvm::cast<clang::FunctionDecl>(writer->getDeclContext())->redecls()) {
+  for (const clang::FunctionDecl *declaration =
+           llvm::cast<clang::FunctionDecl>(writer->getDeclContext());
+       declaration != nullptr && writer->hasInheritedDefaultArg();
+       declaration = declaration->getPreviousDecl()) {
     const clang::ParmVarDecl *candidate = declaration->getParamDecl(index);
-    if (candidate->hasDefaultArg() && !candidate->hasInheritedDefaultArg())
+    if (candidate->hasDefaultArg() && !candidate->hasInheritedDefaultArg() &&
+        (!declaration->isLocalExternDecl() ||
+         candidate->getInit() == writer->getInit()))
       writer = candidate;
   }
   auto *function = SageInterface::getEnclosingFunctionDeclaration(

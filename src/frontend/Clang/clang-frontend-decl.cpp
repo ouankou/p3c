@@ -70918,14 +70918,20 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 canonical_params->get_args()[idx];
             ROSE_ASSERT(canonical_param != nullptr &&
                         canonical_param->get_parent() == canonical_params);
-            if (SgInitializer *canonical_default =
-                    canonical_param->get_initializer()) {
+            SgInitializer *canonical_default =
+                canonical_param->get_initializer();
+            // A written declaration can be in another block, with an argument
+            // of its own.
+            const bool is_written = declaration_has_real_source(canonical);
+            if (canonical_default != nullptr &&
+                (!is_written || clang_param->hasInheritedDefaultArg())) {
               ROSE_ASSERT(param->get_initializer() == nullptr &&
                           canonical_default->get_parent() == canonical_param &&
                           canonical_param->get_type() == param->get_type());
-              validate_semantic_owned_located_subtree(
-                  canonical_default,
-                  "translateFunctionDeclCommon:canonical-parameter-default");
+              if (!is_written)
+                validate_semantic_owned_located_subtree(
+                    canonical_default,
+                    "translateFunctionDeclCommon:canonical-parameter-default");
               continue;
             }
           }
