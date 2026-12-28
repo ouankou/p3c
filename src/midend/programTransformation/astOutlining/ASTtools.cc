@@ -430,6 +430,25 @@ void ASTtools::separateDeclarations(SgDeclarationGroupStatement *group) {
   SageInterface::removeStatement(place, true);
 }
 
+void ASTtools::separateDeclaration(SgDeclarationStatement *declaration) {
+  auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
+  SgNode *init =
+      group != nullptr ? group->get_parent() : declaration->get_parent();
+  if (isSgForInitStatement(init) != nullptr) {
+    auto *loop = isSgStatement(init->get_parent());
+    SgBasicBlock *block = SageBuilder::buildBasicBlock();
+    SageInterface::replaceStatement(loop, block, true);
+    SageInterface::appendStatement(loop, block);
+    if (group != nullptr)
+      SageInterface::moveVariableDeclarationGroup(group, block);
+    else
+      SageInterface::moveVariableDeclaration(
+          isSgVariableDeclaration(declaration), block);
+  }
+  if (group != nullptr)
+    separateDeclarations(group);
+}
+
 void ASTtools::removeRegisterHint(SgInitializedName *variable) {
   auto remove = [](SgStorageModifier &storage) {
     if (storage.isRegister())

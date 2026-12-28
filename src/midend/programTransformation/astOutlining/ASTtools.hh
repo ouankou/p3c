@@ -101,6 +101,10 @@ bool isWhileCond(const SgStatement *s);
 //! Declares each member of a group by itself.
 void separateDeclarations(SgDeclarationGroupStatement *group);
 
+//! Declares a variable or type by itself in a block, so that other statements
+//! can stand directly in front of it.  It moves out of the head of a `for`.
+void separateDeclaration(SgDeclarationStatement *declaration);
+
 //! Lets C code take the address of a variable, which the storage class
 //! `register` forbids. Without the name of a register it is only a hint.
 void removeRegisterHint(SgInitializedName *variable);
