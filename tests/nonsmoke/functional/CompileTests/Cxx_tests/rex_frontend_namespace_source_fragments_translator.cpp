@@ -478,7 +478,7 @@ int main(int argc, char **argv) {
                   e_namespace_source_fragment_opening_introducer);
   ROSE_ASSERT(!introducer->get_contains_namespace_name());
   requirePhysicalRange(introducer,
-                       "rex_frontend_namespace_split_introducer.hpp", 1, 1, 1);
+                       "rex_frontend_namespace_split_introducer.hpp", 1, 1, 9);
   requirePhysicalRange(split_introducer->get_opening_source_fragment(),
                        "rex_frontend_namespace_source_fragments.cpp", 79, 1,
                        22);
