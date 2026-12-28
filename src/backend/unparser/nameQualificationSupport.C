@@ -869,7 +869,8 @@ bool source_group_member_has_exact_scope_contract(
   SgFunctionDeclaration *function = isSgFunctionDeclaration(member);
   return function != nullptr
              ? function_source_has_exact_scope_contract(function, lexicalScope)
-             : member->get_scope() == lexicalScope;
+             : scopes_are_equivalent_for_name_qualification(member->get_scope(),
+                                                            lexicalScope);
 }
 
 SgMemberFunctionSymbol *require_exact_member_function_chain_symbol(
@@ -6982,7 +6983,8 @@ int NameQualificationTraversal::nameQualificationDepth(
       const bool exactLexicalSite =
           typedefSite.statement == sourceTypedef ||
           (sourceGroup != nullptr && typedefSite.statement == sourceGroup &&
-           sourceGroup->get_scope() == sourceTypedef->get_scope() &&
+           scopes_are_equivalent_for_name_qualification(
+               sourceGroup->get_scope(), sourceTypedef->get_scope()) &&
            sourceGroup->get_parent() == typedefSite.scope &&
            std::count(sourceGroup->get_declarations().begin(),
                       sourceGroup->get_declarations().end(),

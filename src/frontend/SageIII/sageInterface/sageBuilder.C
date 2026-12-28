@@ -5585,7 +5585,9 @@ static SgTypedefDeclaration *buildTypedefDeclarationImpl(
   case SageBuilder::typedef_declaration_ownership::kind::
       semantic_group_member: {
     SgDeclarationGroupStatement *group = ownership.getDeclarationGroupOwner();
-    if (group == nullptr || group->get_scope() != scope ||
+    // The group can stand in another part of the same namespace.
+    if (group == nullptr ||
+        !SgScopeStatement::isEquivalentScope(group->get_scope(), scope) ||
         group->get_parent() != nullptr ||
         countDirectScopeOwnershipEdges(group->get_scope(), group) != 0 ||
         std::find(group->get_declarations().begin(),
