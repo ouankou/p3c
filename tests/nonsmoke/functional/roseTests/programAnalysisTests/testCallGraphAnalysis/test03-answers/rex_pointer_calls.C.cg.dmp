@@ -1,0 +1,11 @@
+Record::method ->
+Record::other ->
+arrowWithPointer -> first second
+fieldOfPointers -> first second
+first ->
+memberFunction -> Record::method
+memberWithPointer -> first second
+pointerToPointer -> first second
+referenceToPointer -> Record::other
+second ->
+unrelated ->

@@ -554,6 +554,21 @@ CallTargetSet::solveFunctionPointerCall(SgPointerDerefExp *pointerDerefExp) {
   return functions;
 }
 
+// The type of the pointer in `object.*pointer`, and of the member it names.
+static SgPointerMemberType *memberPointerType(SgBinaryOp *access) {
+  ASSERT_not_null(access);
+  ASSERT_not_null(access->get_rhs_operand());
+  ASSERT_not_null(access->get_rhs_operand()->get_type());
+  auto *pointer = isSgPointerMemberType(AST::unspelledType(
+      AST::referencedType(access->get_rhs_operand()->get_type())));
+  ASSERT_not_null(pointer);
+  return pointer;
+}
+
+static SgType *pointedMemberType(SgBinaryOp *access) {
+  return AST::unspelledType(memberPointerType(access)->get_base_type());
+}
+
 std::vector<SgFunctionDeclaration *>
 CallTargetSet::solveMemberFunctionPointerCall(
     SgExpression *functionExp, ClassHierarchyWrapper *classHierarchy) {
@@ -566,13 +581,8 @@ CallTargetSet::solveMemberFunctionPointerCall(
   }
 
   auto *access = isSgBinaryOp(functionExp);
-  ASSERT_not_null(access->get_rhs_operand());
-  ASSERT_not_null(access->get_rhs_operand()->get_type());
-  auto *pointer = isSgPointerMemberType(
-      AST::unspelledType(access->get_rhs_operand()->get_type()));
-  ASSERT_not_null(pointer);
-  auto *signature =
-      isSgMemberFunctionType(AST::unspelledType(pointer->get_base_type()));
+  auto *pointer = memberPointerType(access);
+  auto *signature = isSgMemberFunctionType(pointedMemberType(access));
   ASSERT_not_null(signature);
   auto *owner = isSgClassType(AST::unspelledType(pointer->get_class_type()));
   ASSERT_not_null(owner);
@@ -1070,10 +1080,10 @@ std::vector<SgFunctionDeclaration *> CallTargetSet::solveMemberFunctionCall(
 }
 
 // The signature of a callee that is a function, a pointer to one, or a
-// reference to either.
+// reference to either.  The callee of `(**pointer)()` is `pointer`, too.
 static SgFunctionType *callableIndirectSignature(SgType *type) {
   type = AST::unspelledType(AST::referencedType(type));
-  if (SgPointerType *pointer = isSgPointerType(type))
+  while (SgPointerType *pointer = isSgPointerType(type))
     type = AST::unspelledType(pointer->get_base_type());
   return isSgFunctionType(type);
 }
@@ -1334,6 +1344,13 @@ void getPropertiesForSgFunctionCallExp(
   switch (functionExp->variantT()) {
   case V_SgArrowStarOp:
   case V_SgDotStarOp: {
+    if (isSgMemberFunctionType(pointedMemberType(isSgBinaryOp(functionExp))) ==
+        nullptr) {
+      // The member is an object that holds a pointer to a function.
+      appendFunctionPointerSignatureTargets(functionExp, "pointer to member",
+                                            functionList);
+      break;
+    }
     std::vector<SgFunctionDeclaration *> fD =
         CallTargetSet::solveMemberFunctionPointerCall(functionExp,
                                                       classHierarchy);
