@@ -842,6 +842,12 @@ void VariableRenaming::printToFilteredDOT(SgSourceFile *source,
   outFile << "}\n";
 }
 
+// Nothing in `requires(T x) { x + y; }` is evaluated: the parameters never have
+// a value, and the requirements use no variable.
+static bool isInRequiresExpression(SgNode *node) {
+  return SageInterface::getEnclosingNode<SgRequiresExpr>(node) != nullptr;
+}
+
 SgInitializedName *
 VariableRenaming::UniqueNameTraversal::resolveTemporaryInitNames(
     SgInitializedName *name) {
@@ -875,6 +881,8 @@ VariableRenaming::UniqueNameTraversal::evaluateSynthesizedAttribute(
   }
   // First we check if this is an initName
   if (isSgInitializedName(node)) {
+    if (isInRequiresExpression(node))
+      return VariableRenaming::VarRefSynthAttr();
     SgInitializedName *name =
         resolveTemporaryInitNames(isSgInitializedName(node));
 
@@ -893,6 +901,9 @@ VariableRenaming::UniqueNameTraversal::evaluateSynthesizedAttribute(
       cout << "Error: Found VarRef with children." << endl;
       ROSE_ABORT();
     }
+
+    if (isInRequiresExpression(var))
+      return VariableRenaming::VarRefSynthAttr();
 
     // `sizeof...(pack)` counts the variables of a pack; it uses none of them.
     if (SgSizeOfOp *size = isSgSizeOfOp(var->get_parent());
@@ -918,6 +929,9 @@ VariableRenaming::UniqueNameTraversal::evaluateSynthesizedAttribute(
       cout << "Error: Found ThisExp with children." << endl;
       ROSE_ABORT();
     }
+
+    if (isInRequiresExpression(thisExp))
+      return VariableRenaming::VarRefSynthAttr();
 
     return VariableRenaming::VarRefSynthAttr(thisExp);
   }
@@ -2778,6 +2792,8 @@ VariableRenaming::DefsAndUsesTraversal::evaluateSynthesizedAttribute(
   // We want to propagate the def/use information up from the varRefs to the
   // higher expressions.
   if (SgInitializedName *initName = isSgInitializedName(node)) {
+    if (isInRequiresExpression(initName))
+      return ChildUses();
     VarUniqueName *uName = VariableRenaming::getUniqueName(node);
     ROSE_ASSERT(uName);
 

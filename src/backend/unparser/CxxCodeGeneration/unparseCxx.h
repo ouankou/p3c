@@ -150,6 +150,7 @@ public:
   virtual void unparsePackExpansionExpression(SgExpression *expr,
                                               SgUnparse_Info &info);
   virtual void unparseRequiresExpr(SgExpression *expr, SgUnparse_Info &info);
+  void unparseRequirement(SgExpression *requirement, SgUnparse_Info &info);
 
   virtual void unparseIntVal(SgExpression *expr, SgUnparse_Info &info);
   virtual void unparseShortVal(SgExpression *expr, SgUnparse_Info &info);
