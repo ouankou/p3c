@@ -3518,6 +3518,84 @@ bool TokenUnparseFrontierFileContext::statementRequiresAstUnparse(
          isStatementMarkedForAstUnparse(statement);
 }
 
+bool TokenUnparseFrontierFileContext::isInsideAstRegion(
+    SgStatement *statement) const {
+  for (SgNode *node = statement; node != nullptr; node = node->get_parent()) {
+    SgStatement *owner = isSgStatement(node);
+    if (owner != nullptr &&
+        (owner->isTransformation() || isStatementMarkedForAstUnparse(owner)))
+      return true;
+  }
+  return false;
+}
+
+// Does the body of a control statement or a nested block have a statement that
+// isn't in the source?
+static bool hasNewStatement(SgStatement *statement) {
+  if (auto *option = isSgCaseOptionStmt(statement))
+    statement = option->get_body();
+  else if (auto *option = isSgDefaultOptionStmt(statement))
+    statement = option->get_body();
+  if (statement == nullptr || statement->isTransformation())
+    return statement != nullptr;
+  auto *block = isSgBasicBlock(statement);
+  if (block == nullptr || isSgFunctionDefinition(block->get_parent()))
+    return false;
+  const SgStatementPtrList &statements = block->get_statements();
+  return std::any_of(
+      statements.begin(), statements.end(),
+      [](const SgStatement *child) { return child->isTransformation(); });
+}
+
+// Has a declaration changed outside of its body?
+bool TokenUnparseFrontierFileContext::headHasChanged(
+    SgDeclarationStatement *declaration) const {
+  auto isFromAst = [this](SgStatement *statement) {
+    return statement != nullptr && (statement->isTransformation() ||
+                                    isStatementMarkedForAstUnparse(statement));
+  };
+  SgScopeStatement *definition = nullptr;
+  if (auto *function = isSgFunctionDeclaration(declaration)) {
+    definition = function->get_definition();
+    if (function->get_definition() != nullptr &&
+        isFromAst(function->get_definition()->get_body()))
+      return true;
+  } else if (auto *record = isSgClassDeclaration(declaration)) {
+    definition = record->get_definition();
+  } else if (auto *part = isSgNamespaceDeclarationStatement(declaration)) {
+    definition = part->get_definition();
+  }
+  if (isFromAst(definition))
+    return true;
+  for (SgNode *child : declaration->get_traversalSuccessorContainer()) {
+    SgStatement *statement = isSgStatement(child);
+    if (statement != nullptr && statement != definition &&
+        (isFromAst(statement) || statementContainsAstUnparse(statement)))
+      return true;
+  }
+  return false;
+}
+
+StatementText
+TokenUnparseFrontierFileContext::textOf(SgStatement *statement) const {
+  if (isInsideAstRegion(statement))
+    return StatementText::from_ast;
+  if (!statementContainsAstUnparse(statement))
+    return StatementText::from_tokens;
+  // The head of a control statement is written from the AST.  The statements in
+  // its body decide themselves.
+  if (isSgForStatement(statement) || isSgRangeBasedForStatement(statement) ||
+      isSgWhileStmt(statement) || isSgDoWhileStmt(statement) ||
+      isSgIfStmt(statement) || isSgSwitchStatement(statement) ||
+      isSgTryStmt(statement) || isSgCatchOptionStmt(statement) ||
+      hasNewStatement(statement))
+    return StatementText::from_ast;
+  if (auto *declaration = isSgDeclarationStatement(statement))
+    if (headHasChanged(declaration))
+      return StatementText::from_ast;
+  return StatementText::partly_from_tokens;
+}
+
 void TokenUnparseFrontierFileContext::finishTransformationAnalysis() {
   if (transformationAnalysisComplete) {
     fprintf(stderr,

@@ -1314,48 +1314,6 @@ void unparseCompactFunctionBodyStatement(Unparse_ExprStmt *unparser,
   }
 }
 
-bool functionCanKeepCompactPartialTokenHeader(
-    const SgFunctionDeclaration *function_decl, const SgUnparse_Info &info) {
-  if (function_decl == nullptr) {
-    return false;
-  }
-
-  SgSourceFile *sourcefile = info.get_current_source_file();
-  if (sourcefile == nullptr || !sourcefile->get_unparse_tokens()) {
-    return false;
-  }
-
-  if (function_decl->isTransformation() ||
-      function_decl->get_containsTransformationToSurroundingWhitespace()) {
-    return false;
-  }
-
-  if (function_decl->get_parameterList() != nullptr &&
-      nodeHasTransformation(function_decl->get_parameterList())) {
-    return false;
-  }
-
-  const SgFunctionDefinition *definition = function_decl->get_definition();
-  if (definition != nullptr) {
-    SgFunctionDefinition *mutable_definition =
-        const_cast<SgFunctionDefinition *>(definition);
-    if (mutable_definition->isTransformation() ||
-        mutable_definition
-            ->get_containsTransformationToSurroundingWhitespace()) {
-      return false;
-    }
-
-    SgBasicBlock *body = mutable_definition->get_body();
-    if (body != nullptr &&
-        (body->isTransformation() ||
-         body->get_containsTransformationToSurroundingWhitespace())) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 bool useStatementFormattingForStandaloneBasicBlock(
     const SgBasicBlock *basic_block) {
   if (basic_block == nullptr) {
@@ -4278,14 +4236,6 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
   SgIfStmt *if_stmt = isSgIfStmt(stmt);
   ASSERT_not_null(if_stmt);
 
-  // The if header is one punctuation-bearing syntax unit.  A transformed
-  // descendant invalidates replay of slices around the embedded condition;
-  // emit the complete header from the AST in that case while leaving each body
-  // free to select its own token mode.
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream() &&
-      !if_stmt->get_containsTransformation() && !if_stmt->get_isModified();
-
   while (if_stmt != NULL) {
     SgStatement *tmp_stmt = NULL;
     SgStatement *true_body = if_stmt->get_true_body();
@@ -4300,17 +4250,6 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
     const bool brace_true_body_for_outer_else =
         false_body != nullptr && isSgBasicBlock(true_body) == nullptr &&
         statementCanCaptureFollowingElse(true_body);
-    if (saved_unparsedPartiallyUsingTokenStream &&
-        brace_true_body_for_outer_else) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[token-replayed-dangling-else]: "
-              "if-statement=%p exact token surface conflicts with its AST "
-              "else ownership\n",
-              static_cast<void *>(if_stmt));
-      ROSE_ABORT();
-    }
-
-    if (saved_unparsedPartiallyUsingTokenStream == false) {
       if (if_stmt->get_is_if_consteval_statement()) {
         ROSE_ASSERT(if_stmt->get_conditional() == nullptr);
         ROSE_ASSERT(isSgBasicBlock(true_body) != nullptr);
@@ -4364,22 +4303,12 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
       }
 
       unparsePragmaAttribute(if_stmt);
-    } else {
-      SgStatement *true_body = if_stmt->get_true_body();
-      if (true_body != NULL) {
-        unparseStatementFromTokenStream(if_stmt, true_body,
-                                        e_token_subsequence_start,
-                                        e_leading_whitespace_start, info);
-      }
-    }
 
     if ((tmp_stmt = true_body)) {
-      if (saved_unparsedPartiallyUsingTokenStream == false) {
         unp->cur.format(tmp_stmt, info, FORMAT_BEFORE_NESTED_STATEMENT);
         if (brace_true_body_for_outer_else) {
           curprint("{");
         }
-      }
 
       // Use base dispatch for attached comments and directives.
       SgUnparse_Info nestedInfo(info);
@@ -4391,13 +4320,10 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
         curprint(" }");
       }
 
-      if (saved_unparsedPartiallyUsingTokenStream == false) {
-        unp->cur.format(tmp_stmt, info, FORMAT_AFTER_NESTED_STATEMENT);
-      }
+      unp->cur.format(tmp_stmt, info, FORMAT_AFTER_NESTED_STATEMENT);
     }
 
     if ((tmp_stmt = false_body)) {
-      if (saved_unparsedPartiallyUsingTokenStream == false) {
         if (!shouldEmitElseOnSameLine(if_stmt)) {
           unp->cur.format(if_stmt, info, FORMAT_BEFORE_STMT);
         }
@@ -4414,43 +4340,21 @@ void Unparse_ExprStmt::unparseIfStmt(SgStatement *stmt, SgUnparse_Info &info) {
         } else {
           curprint(std::string(" else") + separator);
         }
-      } else {
-        SgStatement *true_body = if_stmt->get_true_body();
-        SgStatement *false_body = if_stmt->get_false_body();
-        if (true_body != NULL && false_body != NULL) {
-          if (SgProject::get_verbose() > 0) {
-            curprint("/* syntax from AST (part 2) */ else ");
-          } else {
-            if (true_body->isTransformation() == true ||
-                false_body->isTransformation() == true) {
-              curprint(" else ");
-            } else {
-              unparseStatementFromTokenStream(true_body, false_body,
-                                              e_trailing_whitespace_start,
-                                              e_leading_whitespace_start, info);
-            }
-          }
-        }
-      }
       if_stmt = isSgIfStmt(tmp_stmt);
       if (if_stmt == NULL) {
-        if (saved_unparsedPartiallyUsingTokenStream == false) {
-          unp->cur.format(tmp_stmt, info, FORMAT_BEFORE_NESTED_STATEMENT);
-        }
+        unp->cur.format(tmp_stmt, info, FORMAT_BEFORE_NESTED_STATEMENT);
         // Use base dispatch for attached comments and directives.
         SgUnparse_Info nestedInfo(info);
         nestedInfo.unset_SkipSemiColon();
         UnparseLanguageIndependentConstructs::unparseStatement(tmp_stmt,
                                                                nestedInfo);
-        if (saved_unparsedPartiallyUsingTokenStream == false) {
-          unp->cur.format(tmp_stmt, info, FORMAT_AFTER_NESTED_STATEMENT);
-        }
+        unp->cur.format(tmp_stmt, info, FORMAT_AFTER_NESTED_STATEMENT);
       }
     } else {
       if_stmt = NULL;
     }
 
-    if (if_stmt != NULL && !saved_unparsedPartiallyUsingTokenStream)
+    if (if_stmt != NULL)
       unparseAttachedPreprocessingInfo(if_stmt, info,
                                        PreprocessingInfo::before);
   }
@@ -4493,31 +4397,10 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
   ASSERT_not_null(for_stmt);
   SgForInitStatement *for_init_stmt = requireExactForInitializer(for_stmt);
 
-  // A for-header is one punctuation-bearing syntactic unit.  Once its
-  // structure changes, replaying token slices for the test or increment next
-  // to an AST-emitted initializer can duplicate the original separators.
-  // Emit the complete header from its exact AST while still allowing the loop
-  // body to retain its independently selected token mode.
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream() &&
-      !for_stmt->get_containsTransformation() && !for_stmt->get_isModified();
-
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
-    curprint("for (");
-  } else {
-    // The initializer's leading-whitespace range belongs to the initializer,
-    // not to the `for (` header.  Replaying it here can inject a newline before
-    // an AST-emitted transformed initializer, producing `for (\nint ...`.
-    unparseStatementFromTokenStream(
-        for_stmt, for_init_stmt, e_token_subsequence_start,
-        e_leading_whitespace_start, info, false, 0, -1);
-  }
+  curprint("for (");
 
   {
     SgUnparse_Info newinfo(info);
-    if (!saved_unparsedPartiallyUsingTokenStream) {
-      newinfo.unset_unparsedPartiallyUsingTokenStream();
-    }
     newinfo.set_SkipSemiColon();
     newinfo.set_inConditional(); // set to prevent printing line and file
                                  // information
@@ -4540,33 +4423,23 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
       unparseForInitStmt(for_init_stmt, newinfo);
     }
 
-    if (saved_unparsedPartiallyUsingTokenStream == false) {
-      // DQ (11/4/2015): Change the unparsing semantics to for loop initializer
-      // statement to exclude the " " after the ";" so that we can more
-      // faithfully represent the unparsed code when using token-based
-      // unparsing.
       curprint(" ");
-    }
 
     newinfo.unset_inConditional();
 
     SgStatement *test_stmt = for_stmt->get_test();
     ASSERT_not_null(test_stmt);
     SgUnparse_Info testinfo(info);
-    if (!saved_unparsedPartiallyUsingTokenStream) {
-      testinfo.unset_unparsedPartiallyUsingTokenStream();
       // The test is embedded in the for-header.  Statement-level formatting
       // would replay the source separator that preceded it and create an
       // empty condition after an AST-emitted initializer.
       testinfo.set_SkipFormatting();
-    }
 
     // A declaration in the test uses conditional syntax rather than a
     // constructor-style initializer.
     testinfo.set_inConditional();
     testinfo.set_template_argument_qualification_context(test_stmt);
 
-    if (!saved_unparsedPartiallyUsingTokenStream) {
       // A for-test is embedded syntax, not an independent statement.  Calling
       // the statement wrapper here would replay statement-boundary source text
       // and can introduce a second separator after an AST-emitted initializer.
@@ -4582,42 +4455,17 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
                   << test_stmt->class_name() << "\n";
         ROSE_ABORT();
       }
-    } else {
-      unparseStatement(test_stmt, testinfo);
-    }
-    if (saved_unparsedPartiallyUsingTokenStream == false) {
       curprint(" ");
-    }
 
-    if (saved_unparsedPartiallyUsingTokenStream == false) {
       SgExpression *increment_expr = for_stmt->get_increment();
       ASSERT_not_null(increment_expr);
       if (increment_expr != NULL) {
         SgUnparse_Info increment_info(info);
-        increment_info.unset_unparsedPartiallyUsingTokenStream();
         unparseExpression(increment_expr, increment_info);
       }
       curprint(isSgBasicBlock(for_stmt->get_loop_body()) != NULL ? ")" : ") ");
 
       unparsePragmaAttribute(for_stmt);
-    } else {
-      SgStatement *body = for_stmt->get_loop_body();
-
-      ASSERT_not_null(test_stmt);
-      ASSERT_not_null(body);
-
-      // If this is compiler generated this this must be handled similarly as to
-      // the SgIfStmt with compiler generated body.
-      ROSE_ASSERT(body->isCompilerGenerated() == false);
-
-      bool unparseOnlyWhitespace = false;
-      int start_offset = 0;
-      int end_offset = -1;
-      unparseStatementFromTokenStream(
-          test_stmt, body, e_trailing_whitespace_start,
-          e_leading_whitespace_start, info, unparseOnlyWhitespace, start_offset,
-          end_offset);
-    }
 
     SgStatement *loopBody = for_stmt->get_loop_body();
     ASSERT_not_null(loopBody);
@@ -4814,11 +4662,6 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
   bool saved_unparsedPartiallyUsingTokenStream =
       info.unparsedPartiallyUsingTokenStream();
   SgUnparse_Info headerInfo(info);
-  if (saved_unparsedPartiallyUsingTokenStream &&
-      !functionCanKeepCompactPartialTokenHeader(funcdecl_stmt, info)) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    headerInfo.unset_unparsedPartiallyUsingTokenStream();
-  }
   if (saved_unparsedPartiallyUsingTokenStream == true) {
     SgFunctionDefinition *function_definition = funcdecl_stmt->get_definition();
     ASSERT_not_null(function_definition);
@@ -5089,12 +4932,6 @@ void Unparse_ExprStmt::unparseFuncDefnStmt(SgStatement *stmt,
   SgUnparse_Info headerInfo(info);
   headerInfo.set_template_argument_qualification_context(
       funcdefn_stmt->get_declaration());
-  if (saved_unparsedPartiallyUsingTokenStream &&
-      !functionCanKeepCompactPartialTokenHeader(
-          isSgFunctionDeclaration(declstmt), info)) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    headerInfo.unset_unparsedPartiallyUsingTokenStream();
-  }
   if (saved_unparsedPartiallyUsingTokenStream == false) {
     if (isSgMemberFunctionDeclaration(declstmt)) {
       unparseMFuncDeclStmt(declstmt, headerInfo);
@@ -5258,11 +5095,6 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
   bool saved_unparsedPartiallyUsingTokenStream =
       info.unparsedPartiallyUsingTokenStream();
   SgUnparse_Info headerInfo(info);
-  if (saved_unparsedPartiallyUsingTokenStream &&
-      !functionCanKeepCompactPartialTokenHeader(mfuncdecl_stmt, info)) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    headerInfo.unset_unparsedPartiallyUsingTokenStream();
-  }
   if (saved_unparsedPartiallyUsingTokenStream == true) {
     SgFunctionDefinition *function_definition =
         mfuncdecl_stmt->get_definition();
@@ -5639,40 +5471,7 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
   SgClassDefinition *class_definition = classdecl_stmt->get_definition();
   bool saved_unparsedPartiallyUsingTokenStream =
       info.unparsedPartiallyUsingTokenStream();
-  if (saved_unparsedPartiallyUsingTokenStream &&
-      (classdecl_stmt->isTransformation() ||
-       (class_definition != NULL && class_definition->isTransformation()))) {
-    // Partial token-sequence mode can be inherited from an enclosing frontier
-    // statement. Reused/transformed class declarations must unparse from the
-    // AST instead; otherwise the nested class-declaration path consumes the
-    // token-fragment mode directly and can degrade a defining declaration back
-    // into a forward declaration.
-    saved_unparsedPartiallyUsingTokenStream = false;
-  }
   SgSourceFile *current_source_file = info.get_current_source_file();
-  const bool canReplayWholeUntouchedClassDeclaration =
-      saved_unparsedPartiallyUsingTokenStream &&
-      info.SkipClassDefinition() == false && current_source_file != nullptr &&
-      (isSgNamespaceDefinitionStatement(classdecl_stmt->get_parent()) !=
-           nullptr ||
-       isSgClassDefinition(classdecl_stmt->get_parent()) != nullptr) &&
-      classdecl_stmt->isTransformation() == false &&
-      classdecl_stmt->get_containsTransformation() == false &&
-      classdecl_stmt->get_containsTransformationToSurroundingWhitespace() ==
-          false &&
-      (class_definition == nullptr ||
-       (class_definition->isTransformation() == false &&
-        class_definition->get_containsTransformation() == false &&
-        class_definition->get_containsTransformationToSurroundingWhitespace() ==
-            false)) &&
-      frontierRequiresPartialTokenUnparse(current_source_file,
-                                          classdecl_stmt) == false &&
-      canBeUnparsedFromTokenStream(current_source_file, classdecl_stmt);
-  if (canReplayWholeUntouchedClassDeclaration) {
-    unparseStatementFromTokenStream(classdecl_stmt, e_token_subsequence_start,
-                                    e_token_subsequence_end, info);
-    return;
-  }
   if (saved_unparsedPartiallyUsingTokenStream == true) {
     // unparseStatementFromTokenStream (stmt, e_token_subsequence_start,
     // e_token_subsequence_start); unparseStatementFromTokenStream (stmt,
@@ -6728,22 +6527,13 @@ void Unparse_ExprStmt::unparseWhileStmt(SgStatement *stmt,
   SgWhileStmt *while_stmt = isSgWhileStmt(stmt);
   ASSERT_not_null(while_stmt);
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
-    curprint("while (");
-  } else {
-    SgStatement *condition = while_stmt->get_condition();
-    unparseStatementFromTokenStream(stmt, condition, e_token_subsequence_start,
-                                    e_leading_whitespace_start, info);
-  }
+  curprint("while (");
 
   SgUnparse_Info ninfo(info);
   ninfo.set_inConditional();
   ninfo.set_SkipSemiColon();
   unparseStatement(while_stmt->get_condition(), ninfo);
 
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
     curprint(")");
     unparsePragmaAttribute(while_stmt);
 
@@ -6759,26 +6549,6 @@ void Unparse_ExprStmt::unparseWhileStmt(SgStatement *stmt,
         curprint(";");
       }
     }
-  } else {
-    SgStatement *condition = while_stmt->get_condition();
-    SgStatement *body = while_stmt->get_body();
-
-    ASSERT_not_null(condition);
-    ASSERT_not_null(body);
-
-    // unparseStatementFromTokenStream (condition, body,
-    // e_trailing_whitespace_start, e_token_subsequence_start);
-    // unparseStatementFromTokenStream (condition, body,
-    // e_trailing_whitespace_start, e_leading_whitespace_start);
-    unparseStatementFromTokenStream(condition, e_trailing_whitespace_start,
-                                    e_trailing_whitespace_end, info);
-
-    // Output syntax explicitly.
-    curprint(")");
-
-    SgUnparse_Info bodyInfo = nestedStatementInfo(info);
-    unparseStatement(while_stmt->get_body(), bodyInfo);
-  }
 }
 
 void Unparse_ExprStmt::unparseDoWhileStmt(SgStatement *stmt,
@@ -6838,73 +6608,24 @@ void Unparse_ExprStmt::unparseSwitchStmt(SgStatement *stmt,
     ROSE_ABORT();
   }
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
   SgStatement *switch_body = switch_stmt->get_body();
-  const bool switchBodyRequiresStructuralUnparse =
-      saved_unparsedPartiallyUsingTokenStream == true &&
-      ((switch_stmt->isTransformation() ||
-        switch_stmt->get_containsTransformation() ||
-        switch_stmt->get_containsTransformationToSurroundingWhitespace()) ||
-       (switch_body->isCompilerGenerated() || switch_body->isTransformation() ||
-        switch_body->get_containsTransformation() ||
-        switch_body->get_containsTransformationToSurroundingWhitespace()));
-  if (switchBodyRequiresStructuralUnparse) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    info.unset_unparsedPartiallyUsingTokenStream();
-  }
 
-  // DQ (12/28/2014): Test for if we have unparsed partially using the token
-  // stream.
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
-    curprint("switch (");
-  } else {
+  curprint("switch (");
+  SgUnparse_Info ninfo(info);
+  ninfo.set_SkipSemiColon();
+  ninfo.set_inConditional();
+  unparseStatement(switch_stmt->get_item_selector(), ninfo);
 
-    SgStatement *item_selector = switch_stmt->get_item_selector();
-    unparseStatementFromTokenStream(stmt, item_selector,
-                                    e_token_subsequence_start,
-                                    e_token_subsequence_end, info);
+  curprint(")");
 
-    // If there is whitespace here it will be output.
-    unparseStatementFromTokenStream(item_selector, e_trailing_whitespace_start,
-                                    e_trailing_whitespace_end, info);
+  // DQ (9/23/2020): Adding support to unparse attached pragmas.
+  unparsePragmaAttribute(switch_stmt);
 
-    // DQ (6/4/2021): Note that we need to output a single token of syntax,
-    // since there is no reference to this in the token stream mapping.
-    curprint(")");
-
-    unparseStatement(switch_stmt->get_body(), info);
-  }
-
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
-    SgUnparse_Info ninfo(info);
-    ninfo.set_SkipSemiColon();
-    ninfo.set_inConditional();
-    unparseStatement(switch_stmt->get_item_selector(), ninfo);
-
-    if (saved_unparsedPartiallyUsingTokenStream == false) {
-      curprint(")");
-
-      // DQ (9/23/2020): Adding support to unparse attached pragmas.
-      unparsePragmaAttribute(switch_stmt);
-    } else {
-      SgStatement *item_selector = switch_stmt->get_item_selector();
-      SgStatement *switch_body = switch_stmt->get_body();
-
-      unparseStatementFromTokenStream(item_selector, switch_body,
-                                      e_trailing_whitespace_start,
-                                      e_leading_whitespace_start, info);
-    }
-
-    // DQ (11/5/2003): Support for skipping basic block added to support
-    //                 prefix generation for AST Rewrite Mechanism
-    if (!info.SkipBasicBlock()) {
-      SgUnparse_Info bodyInfo = nestedStatementInfo(info);
-      unparseStatement(switch_body, bodyInfo);
-    }
-
-    // DQ (6/4/2021): end of if (saved_unparsedPartiallyUsingTokenStream ==
-    // false) (above)
+  // DQ (11/5/2003): Support for skipping basic block added to support
+  //                 prefix generation for AST Rewrite Mechanism
+  if (!info.SkipBasicBlock()) {
+    SgUnparse_Info bodyInfo = nestedStatementInfo(info);
+    unparseStatement(switch_body, bodyInfo);
   }
 }
 
@@ -6927,25 +6648,11 @@ void Unparse_ExprStmt::unparseCaseStmt(SgStatement *stmt,
     ROSE_ABORT();
   }
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
   SgStatement *case_body = case_stmt->get_body();
-  const bool caseHeaderRequiresStructuralUnparse =
-      saved_unparsedPartiallyUsingTokenStream == true &&
-      ((case_stmt->isTransformation() ||
-        case_stmt->get_containsTransformation() ||
-        case_stmt->get_containsTransformationToSurroundingWhitespace()) ||
-       (case_body->isTransformation() ||
-        case_body->get_containsTransformation() ||
-        case_body->get_containsTransformationToSurroundingWhitespace()));
-  if (caseHeaderRequiresStructuralUnparse) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    info.unset_unparsedPartiallyUsingTokenStream();
-  }
 
   // DQ (12/28/2014): Test for if we have unparsed partially using the token
   // stream.
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
+  if (!info.unparsedPartiallyUsingTokenStream()) {
     curprint("case ");
 
     unparseExpression(case_stmt->get_key(), info);
@@ -6983,79 +6690,13 @@ void Unparse_ExprStmt::unparseTryStmt(SgStatement *stmt, SgUnparse_Info &info) {
   SgTryStmt *try_stmt = isSgTryStmt(stmt);
   ASSERT_not_null(try_stmt);
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
   SgStatement *try_body = try_stmt->get_body();
   ASSERT_not_null(try_body);
 
-  const bool tryBodyRequiresStructuralUnparse =
-      saved_unparsedPartiallyUsingTokenStream == true &&
-      (try_stmt->isTransformation() ||
-       try_stmt->get_containsTransformationToSurroundingWhitespace());
-  if (tryBodyRequiresStructuralUnparse) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    info.unset_unparsedPartiallyUsingTokenStream();
-  }
-
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
     curprint("try ");
     unp->cur.format(try_body, info, FORMAT_BEFORE_NESTED_STATEMENT);
     unparseStatement(try_body, info);
     unp->cur.format(try_body, info, FORMAT_AFTER_NESTED_STATEMENT);
-  } else {
-    const bool inherited_partial_token_state =
-        info.unparsedPartiallyUsingTokenStream();
-    SgSourceFile *current_source_file = info.get_current_source_file();
-    SgStatement *first_catch =
-        try_stmt->get_catch_statement_seq().empty()
-            ? nullptr
-            : try_stmt->get_catch_statement_seq().front();
-    const bool replayTryRegionFromTokens =
-        current_source_file != nullptr && first_catch != nullptr &&
-        try_stmt->isTransformation() == false &&
-        try_body->isTransformation() == false &&
-        try_body->get_containsTransformation() == false &&
-        try_body->get_containsTransformationToSurroundingWhitespace() ==
-            false &&
-        canBeUnparsedFromTokenStream(current_source_file, try_stmt) &&
-        canBeUnparsedFromTokenStream(current_source_file, first_catch);
-    if (replayTryRegionFromTokens) {
-      // Preserve the original try-body token sequence exactly and stop just
-      // before the first catch block, which will be emitted separately.
-      unparseStatementFromTokenStream(
-          try_stmt, first_catch, e_token_subsequence_start,
-          e_leading_whitespace_start, info, false, 0, -1);
-    } else {
-      unparseStatementFromTokenStream(
-          try_stmt, try_body, e_token_subsequence_start,
-          e_leading_whitespace_start, info, false, 0, -1);
-    }
-
-    if (replayTryRegionFromTokens == false) {
-      SgUnparse_Info bodyInfo(info);
-      restoreInheritedPartialTokenState(bodyInfo,
-                                        inherited_partial_token_state);
-      bodyInfo.unset_SkipSemiColon();
-      const bool replayWholeBodyFromTokens =
-          isSgBasicBlock(try_body) != nullptr &&
-          try_body->isTransformation() == false &&
-          try_body->get_containsTransformation() == false &&
-          try_body->get_containsTransformationToSurroundingWhitespace() ==
-              false &&
-          current_source_file != nullptr &&
-          canBeUnparsedFromTokenStream(current_source_file, try_body);
-      if (replayWholeBodyFromTokens) {
-        // The enclosing partial replay already emitted the "try" header. For
-        // an untouched body block, replay the original "{...}" region
-        // directly so inherited frontier state does not degrade its formatting
-        // back to AST layout.
-        unparseStatementFromTokenStream(try_body, e_leading_whitespace_start,
-                                        e_token_subsequence_end, bodyInfo);
-      } else {
-        unparseStatement(try_body, bodyInfo);
-      }
-    }
-  }
 
   SgStatementPtrList::iterator i = try_stmt->get_catch_statement_seq().begin();
   while (i != try_stmt->get_catch_statement_seq().end()) {
@@ -7069,21 +6710,9 @@ void Unparse_ExprStmt::unparseCatchStmt(SgStatement *stmt,
   SgCatchOptionStmt *catch_statement = isSgCatchOptionStmt(stmt);
   ASSERT_not_null(catch_statement);
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
   SgStatement *catch_body = catch_statement->get_body();
   ASSERT_not_null(catch_body);
 
-  const bool catchHeaderRequiresStructuralUnparse =
-      saved_unparsedPartiallyUsingTokenStream == true &&
-      (catch_statement->isTransformation() ||
-       catch_statement->get_containsTransformationToSurroundingWhitespace());
-  if (catchHeaderRequiresStructuralUnparse) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    info.unset_unparsedPartiallyUsingTokenStream();
-  }
-
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
     curprint("catch (");
     if (catch_statement->get_condition()) {
       SgUnparse_Info ninfo(info);
@@ -7100,49 +6729,6 @@ void Unparse_ExprStmt::unparseCatchStmt(SgStatement *stmt,
     unp->cur.format(catch_body, info, FORMAT_BEFORE_NESTED_STATEMENT);
     unparseStatement(catch_body, info);
     unp->cur.format(catch_body, info, FORMAT_AFTER_NESTED_STATEMENT);
-  } else {
-    const bool inherited_partial_token_state =
-        info.unparsedPartiallyUsingTokenStream();
-    SgSourceFile *current_source_file = info.get_current_source_file();
-    const bool replayWholeCatchFromTokens =
-        current_source_file != nullptr &&
-        catch_statement->isTransformation() == false &&
-        catch_body->isTransformation() == false &&
-        canBeUnparsedFromTokenStream(current_source_file, catch_statement);
-    if (replayWholeCatchFromTokens) {
-      // The catch subtree is intact; preserve the original token spelling
-      // instead of reconstructing the header/body split around the body block.
-      unparseStatementFromTokenStream(catch_statement,
-                                      e_token_subsequence_start,
-                                      e_token_subsequence_end, info);
-      return;
-    }
-
-    unparseStatementFromTokenStream(
-        catch_statement, catch_body, e_token_subsequence_start,
-        e_leading_whitespace_start, info, false, 0, -1);
-
-    SgUnparse_Info bodyInfo(info);
-    restoreInheritedPartialTokenState(bodyInfo, inherited_partial_token_state);
-    bodyInfo.unset_SkipSemiColon();
-    const bool replayWholeBodyFromTokens =
-        isSgBasicBlock(catch_body) != nullptr &&
-        catch_body->isTransformation() == false &&
-        catch_body->get_containsTransformation() == false &&
-        catch_body->get_containsTransformationToSurroundingWhitespace() ==
-            false &&
-        info.get_current_source_file() != nullptr &&
-        canBeUnparsedFromTokenStream(info.get_current_source_file(),
-                                     catch_body);
-    if (replayWholeBodyFromTokens) {
-      // The catch header was already replayed above; preserve the original body
-      // block spelling when the block itself is untouched.
-      unparseStatementFromTokenStream(catch_body, e_leading_whitespace_start,
-                                      e_token_subsequence_end, bodyInfo);
-    } else {
-      unparseStatement(catch_body, bodyInfo);
-    }
-  }
 }
 
 void Unparse_ExprStmt::unparseDefaultStmt(SgStatement *stmt,
@@ -7153,25 +6739,11 @@ void Unparse_ExprStmt::unparseDefaultStmt(SgStatement *stmt,
   requireExactCxxStatementChild(default_stmt, default_stmt->get_body(),
                                 "default statement", "body");
 
-  bool saved_unparsedPartiallyUsingTokenStream =
-      info.unparsedPartiallyUsingTokenStream();
   SgStatement *default_body = default_stmt->get_body();
-  const bool defaultHeaderRequiresStructuralUnparse =
-      saved_unparsedPartiallyUsingTokenStream == true &&
-      ((default_stmt->isTransformation() ||
-        default_stmt->get_containsTransformation() ||
-        default_stmt->get_containsTransformationToSurroundingWhitespace()) ||
-       (default_body->isTransformation() ||
-        default_body->get_containsTransformation() ||
-        default_body->get_containsTransformationToSurroundingWhitespace()));
-  if (defaultHeaderRequiresStructuralUnparse) {
-    saved_unparsedPartiallyUsingTokenStream = false;
-    info.unset_unparsedPartiallyUsingTokenStream();
-  }
 
   // DQ (12/28/2014): Test for if we have unparsed partially using the token
   // stream.
-  if (saved_unparsedPartiallyUsingTokenStream == false) {
+  if (!info.unparsedPartiallyUsingTokenStream()) {
     curprint("default:");
   } else {
     requireExactSwitchLabelTokenBoundary(info.get_current_source_file(),

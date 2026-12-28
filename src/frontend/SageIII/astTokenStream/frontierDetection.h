@@ -105,6 +105,15 @@ public:
   FrontierNode operator=(const FrontierNode &X);
 };
 
+// Where the text of a statement comes from
+enum class StatementText {
+  from_ast,
+  from_tokens,
+  // A part has changed.  The text around the parts is still the one of the
+  // source.
+  partly_from_tokens
+};
+
 struct TokenUnparseFrontierFileContext {
   std::map<SgStatement *, FrontierNode *> frontierNodes;
   std::map<SgNode *, std::pair<SgNode *, SgNode *>> frontierAdjacency;
@@ -119,6 +128,9 @@ struct TokenUnparseFrontierFileContext {
   bool isStatementMarkedForAstUnparse(SgStatement *statement) const;
   bool statementContainsAstUnparse(SgStatement *statement) const;
   bool statementRequiresAstUnparse(SgStatement *statement) const;
+  bool isInsideAstRegion(SgStatement *statement) const;
+  StatementText textOf(SgStatement *statement) const;
+  bool headHasChanged(SgDeclarationStatement *declaration) const;
   void finishTransformationAnalysis();
 };
 
