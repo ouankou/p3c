@@ -5060,6 +5060,14 @@ bool preservesSemanticCatchSequenceRole(
     ROSE_ABORT();
   }
 
+  // A transformation that copies the statement generates its catch list, too.
+  if (!positions.empty() &&
+      std::all_of(positions.begin(), positions.end(),
+                  [](Sg_File_Info *position) {
+                    return position->isTransformation();
+                  }))
+    return false;
+
   const auto exactSemanticPosition = [sequence](Sg_File_Info *position) {
     return position != nullptr && position->get_parent() == sequence &&
            !position->isShared() && position->isCompilerGenerated() &&
