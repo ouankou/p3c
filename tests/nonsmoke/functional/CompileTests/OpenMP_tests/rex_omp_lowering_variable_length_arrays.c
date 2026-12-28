@@ -242,6 +242,15 @@ void similar_names(int n) {
     others[i] = others__bound2 + (int)sizeof(others);
   }
   printf("similar names %d %d %d\n", numbers[0], numbers[2], others[1]);
+  {
+    typedef int first__bound1;
+    struct second__bound1;
+    int first[n], second[n];
+#pragma omp parallel for num_threads(2) shared(first, second)
+    for (int i = 0; i < 5; i++)
+      first[i] = second[i] = i + (int)sizeof(first);
+    printf("similar names %d %d\n", first[2], second[4]);
+  }
 }
 
 int main(void) {
