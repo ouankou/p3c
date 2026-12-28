@@ -101,6 +101,7 @@ set(CXX_TESTCODES
   rex_frontend_closure_body_order.cpp
   rex_frontend_deduced_local_types.cpp
   rex_frontend_linkage_container_contract.cpp
+  rex_frontend_member_specializations.cpp
   rex_frontend_variable_declarator_identity.cpp
   rex_frontend_variable_specializations.cpp
   rex_frontend_virtual_base_ctor_initializer_comment.cpp
@@ -9508,6 +9509,7 @@ foreach(_source
   rex_frontend_late_specializations
   rex_frontend_local_type_arguments
   rex_frontend_member_pointer_declarators
+  rex_frontend_member_specializations
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
   rex_frontend_overloaded_names
