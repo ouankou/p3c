@@ -11386,6 +11386,28 @@ void NameQualificationTraversal::
     const bool exactCanonicalSourceOrder = classDeclaration != nullptr &&
                                            canonicalSourceOrder.has_value() &&
                                            *canonicalSourceOrder > 0;
+    const bool exactDefinitionChain =
+        exactCanonicalIdentity && classDeclaration != nullptr &&
+        definingDeclaration != nullptr &&
+        definingDeclaration != classDeclaration &&
+        classDeclaration->get_firstNondefiningDeclaration() ==
+            classDeclaration &&
+        classDeclaration->get_definingDeclaration() == definingDeclaration &&
+        classDeclaration->get_definition() == nullptr &&
+        classDeclaration->isForward() &&
+        definingDeclaration->get_firstNondefiningDeclaration() ==
+            classDeclaration &&
+        definingDeclaration->get_definingDeclaration() == definingDeclaration &&
+        definingDeclaration->get_definition() == definition &&
+        !definingDeclaration->isForward() && definition != nullptr &&
+        definition->get_declaration() == definingDeclaration &&
+        definition->get_parent() == definingDeclaration &&
+        definingDeclaration->variantT() == classDeclaration->variantT() &&
+        definingDeclaration->get_name() == classDeclaration->get_name() &&
+        definingDeclaration->get_class_type() ==
+            classDeclaration->get_class_type() &&
+        definingDeclaration->get_scope() == semanticScope &&
+        definingDeclaration->get_type() == classType;
     const bool exactTypeIdentity =
         classType != nullptr &&
         classType->get_declaration() == classDeclaration;
@@ -11400,12 +11422,15 @@ void NameQualificationTraversal::
         semanticScope->find_symbol_from_declaration(classDeclaration) == symbol;
     const bool exactVisibility = qualificationDepth != 0 || visible == symbol;
 
-    // A tag first introduced by a typedef in an exact frontend input retains
-    // that typedef as its one physical grammar owner even when the typedef is
-    // not emitted with the main source file.  Its symbol remains published in
-    // the semantic scope, while the typed owner (rather than the auxiliary
-    // declaration list) records the exact source introduction.  Keep this
-    // contract distinct from a compiler-generated semantic canonical shell.
+    // A tag first introduced by a typedef or a variable in an exact frontend
+    // input retains that declaration as its one physical grammar owner even
+    // when the owner is not emitted with the main source file.  Its symbol
+    // remains published in the semantic scope, while the typed owner (rather
+    // than the auxiliary declaration list) records the exact source
+    // introduction.  The type is available from there on, wherever its
+    // definition is.  In C, the owner can be a member of another class.  Keep
+    // this contract distinct from a compiler-generated semantic canonical
+    // shell.
     SgTypedefDeclaration *canonicalTypedTypedef =
         classDeclaration != nullptr
             ? isSgTypedefDeclaration(classDeclaration->get_parent())
@@ -11419,10 +11444,6 @@ void NameQualificationTraversal::
             ? static_cast<SgDeclarationStatement *>(canonicalTypedTypedef)
         : canonicalTypedVariable != nullptr
             ? static_cast<SgDeclarationStatement *>(canonicalTypedVariable)
-            : nullptr;
-    SgAuxiliaryDeclarationList *canonicalTypedOwnerAuxiliary =
-        canonicalTypedOwner != nullptr
-            ? isSgAuxiliaryDeclarationList(canonicalTypedOwner->get_parent())
             : nullptr;
     bool exactCanonicalTypedTypeEdge =
         canonicalTypedTypedef != nullptr &&
@@ -11447,19 +11468,9 @@ void NameQualificationTraversal::
                       });
     }
     const bool exactCanonicalTypedOwner =
-        canonicalTypedOwner != nullptr &&
-        canonicalTypedOwnerAuxiliary != nullptr && semanticScope != nullptr &&
-        canonicalTypedOwnerAuxiliary->get_parent() == semanticScope &&
-        semanticScope->get_auxiliary_declarations() ==
-            canonicalTypedOwnerAuxiliary &&
-        canonicalTypedOwner->get_scope() == semanticScope &&
-        useSite.scope == semanticScope &&
-        useSite.statement == canonicalTypedOwner && !useSite.emitted &&
-        std::count(canonicalTypedOwnerAuxiliary->get_declarations().begin(),
-                   canonicalTypedOwnerAuxiliary->get_declarations().end(),
-                   canonicalTypedOwner) == 1 &&
-        count_direct_declaration_occurrences(semanticScope,
-                                             canonicalTypedOwner) == 0 &&
+        canonicalTypedOwner != nullptr && semanticScope != nullptr &&
+        useSite.scope != nullptr && useSite.statement == canonicalTypedOwner &&
+        !useSite.emitted && canonicalTypedOwner->get_scope() == useSite.scope &&
         classDeclaration->get_scope() == semanticScope &&
         classDeclaration->get_parent() == canonicalTypedOwner &&
         !classDeclaration->get_isAutonomousDeclaration() &&
@@ -11479,7 +11490,8 @@ void NameQualificationTraversal::
         exactCanonicalSourceOrder && !canonicalPhysicalPath.empty() &&
         canonicalInputOwnership.isExact();
     const bool exactFrontendInputTypedForward =
-        exactCanonicalIdentity && exactForwardOnlyChain &&
+        exactCanonicalIdentity &&
+        (exactForwardOnlyChain || exactDefinitionChain) &&
         exactCanonicalTypedOwner && exactCanonicalTypedSource &&
         exactTypeIdentity && exactSymbol && exactVisibility;
     if (exactFrontendInputTypedForward) {
@@ -11533,28 +11545,6 @@ void NameQualificationTraversal::
         sourcePositionLessOrEqual(statementStart, canonicalStart) &&
         sourcePositionLessOrEqual(canonicalStart, canonicalEnd) &&
         sourcePositionLessOrEqual(canonicalEnd, statementEnd);
-    const bool exactDefinitionChain =
-        exactCanonicalIdentity && classDeclaration != nullptr &&
-        definingDeclaration != nullptr &&
-        definingDeclaration != classDeclaration &&
-        classDeclaration->get_firstNondefiningDeclaration() ==
-            classDeclaration &&
-        classDeclaration->get_definingDeclaration() == definingDeclaration &&
-        classDeclaration->get_definition() == nullptr &&
-        classDeclaration->isForward() &&
-        definingDeclaration->get_firstNondefiningDeclaration() ==
-            classDeclaration &&
-        definingDeclaration->get_definingDeclaration() == definingDeclaration &&
-        definingDeclaration->get_definition() == definition &&
-        !definingDeclaration->isForward() && definition != nullptr &&
-        definition->get_declaration() == definingDeclaration &&
-        definition->get_parent() == definingDeclaration &&
-        definingDeclaration->variantT() == classDeclaration->variantT() &&
-        definingDeclaration->get_name() == classDeclaration->get_name() &&
-        definingDeclaration->get_class_type() ==
-            classDeclaration->get_class_type() &&
-        definingDeclaration->get_scope() == semanticScope &&
-        definingDeclaration->get_type() == classType;
     const bool exactDefiningOwner =
         definingUseSite.emitted && definingUseSite.statement != nullptr &&
         scopes_are_equivalent_for_name_qualification(definingUseSite.scope,

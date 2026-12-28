@@ -61,6 +61,7 @@ set(C_TESTCODES
   rex_frontend_bit_int.c
   rex_frontend_gnu_auto_type.c
   rex_frontend_header_tags.c
+  rex_frontend_header_typedef_tags.c
   rex_frontend_variadic_functions.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
@@ -2415,7 +2416,8 @@ set_tests_properties(
 
 # The output, headers included, defines the same tags as the input and has the
 # same conditional directives, and it computes the same values.
-foreach(_roundtrip rex_frontend_signature_tags
+foreach(_roundtrip rex_frontend_header_typedef_tags
+                   rex_frontend_signature_tags
                    rex_frontend_directives_before_semicolon
                    rex_frontend_symbol_labels)
   add_test(
