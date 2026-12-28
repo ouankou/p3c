@@ -6706,6 +6706,16 @@ bool ClangToSageTranslator::VisitMemberPointerType(
   return VisitType(member_pointer_type, node);
 }
 
+// Equal types have to be one type: the type of a function that uses a pack is
+// found again with the types of its parameters.
+SgTemplateType *ClangToSageTranslator::unexpandedTemplateParameterUse(
+    SgTemplateType *parameter) {
+  SgTemplateType *&use = p_unexpanded_template_parameter_uses[parameter];
+  if (use == nullptr)
+    use = buildUnexpandedTemplateParameterUse(parameter);
+  return use;
+}
+
 bool ClangToSageTranslator::VisitPackExpansionType(
     clang::PackExpansionType *pack_expansion_type, SgNode **node) {
   clang::QualType pattern = pack_expansion_type->getPattern();
@@ -6716,7 +6726,7 @@ bool ClangToSageTranslator::VisitPackExpansionType(
   if (p_semantic_template_argument_expression_depth == 0) {
     if (SgTemplateType *parameter_type = isSgTemplateType(pattern_type);
         parameter_type != nullptr && parameter_type->get_packed())
-      pattern_type = buildUnexpandedTemplateParameterUse(parameter_type);
+      pattern_type = unexpandedTemplateParameterUse(parameter_type);
   }
   // A PackExpansionType is a use-site expansion.  The canonical pattern type
   // can be shared by non-expanding uses, so mutating it would leak an ellipsis
@@ -11608,7 +11618,7 @@ bool ClangToSageTranslator::VisitTemplateTypeParmType(
       ROSE_ABORT();
     }
     *node = mapped_type->get_packed()
-                ? buildUnexpandedTemplateParameterUse(mapped_type)
+                ? unexpandedTemplateParameterUse(mapped_type)
                 : mapped_type;
     return VisitType(template_type_parm_type, node);
   }

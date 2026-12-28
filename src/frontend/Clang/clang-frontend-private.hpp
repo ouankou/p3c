@@ -3818,6 +3818,10 @@ protected:
   std::map<ContextualTypeTranslationKey, SgNode *>
       p_contextual_type_translation_map;
   std::map<uintptr_t, SgType *> p_qualified_type_translation_map;
+  // The type of each parameter pack inside of an expansion, where the pack is
+  // written without its ellipsis.
+  std::unordered_map<SgTemplateType *, SgTemplateType *>
+      p_unexpanded_template_parameter_uses;
   std::map<clang::RecordDecl *, SgType *> p_record_decl_type_map;
   std::map<clang::RecordDecl *, SgClassDeclaration *>
       p_record_type_placeholder_decl_map;
@@ -5589,6 +5593,7 @@ public:
   virtual bool
   VisitMemberPointerType(clang::MemberPointerType *member_pointer_type,
                          SgNode **node);
+  SgTemplateType *unexpandedTemplateParameterUse(SgTemplateType *parameter);
   virtual bool
   VisitPackExpansionType(clang::PackExpansionType *pack_expansion_type,
                          SgNode **node);
