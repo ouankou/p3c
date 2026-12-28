@@ -763,6 +763,11 @@ bool canMoveAhead(SgFunctionDeclaration *function) {
 } // namespace
 
 void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
+  // The generated code takes the addresses of variables that clauses name or
+  // that several threads use.
+  for (SgNode *variable : NodeQuery::querySubTree(file, V_SgInitializedName))
+    ASTtools::removeRegisterHint(isSgInitializedName(variable));
+
   std::map<SgFunctionDeclaration *, std::unordered_set<SgNode *>> declarations;
   std::vector<SgFunctionDeclaration *> functions;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {

@@ -76399,6 +76399,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
          !isOutOfLineStaticMember) ||
         (isStaticDataMember && var_decl->getPreviousDecl() == nullptr))
       storage.setStatic();
+    if (storage_source->getStorageClass() == clang::SC_Register)
+      storage.setRegister();
     initializeVariableThreadStorage(*storage_source, *declaration);
     ROSE_ASSERT(declaration->get_variables().size() == 1);
     SgInitializedName *initialized_name = declaration->get_variables().front();
@@ -79440,6 +79442,9 @@ bool ClangToSageTranslator::VisitParmVarDecl(clang::ParmVarDecl *param_var_decl,
             ? SageBuilder::buildSemanticInitializedName(name, parameter_type,
                                                         init)
             : SageBuilder::buildInitializedName(name, parameter_type, init);
+    if (!semantic_parameter &&
+        param_var_decl->getStorageClass() == clang::SC_Register)
+      parameter->get_storageModifier().setRegister();
     const bool owns_written_type = parameter_type == type;
     // Ellipsis ownership belongs to the written declarator.
     if (!semantic_parameter && owns_written_type &&

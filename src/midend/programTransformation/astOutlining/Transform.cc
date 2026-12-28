@@ -1290,6 +1290,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
     pdSyms.clear();
     calculateVariableUsingAddressOf(syms, readOnlyVars, pdSyms);
   }
+  for (const SgVariableSymbol *symbol : syms)
+    ASTtools::removeRegisterHint(symbol->get_declaration());
 
   OutlinedLocalTypeTemplatePlan local_type_template_plan;
   OutlinedFunctionParameterBindings parameter_bindings;
