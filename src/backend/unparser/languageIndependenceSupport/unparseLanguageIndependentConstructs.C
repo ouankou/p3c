@@ -3124,106 +3124,19 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
           !source_supports_partial_token_replay(current_source_file) &&
           is_declaration_owned_scope_statement(stmt) &&
           has_token_subsequence_mapping(current_source_file, stmt);
-      auto function_declaration_body_contains_transformation =
-          [&](SgStatement *candidate) -> bool {
-        SgFunctionDeclaration *function_decl =
-            isSgFunctionDeclaration(candidate);
-        if (function_decl == NULL) {
-          return false;
-        }
-
-        SgFunctionDefinition *definition = function_decl->get_definition();
-        if (definition == NULL) {
-          return false;
-        }
-
-        if (function_decl->get_parameterList() != NULL &&
-            (function_decl->get_parameterList()->isTransformation() ||
-             function_decl->get_parameterList()
-                 ->get_containsTransformationToSurroundingWhitespace())) {
-          return true;
-        }
-
-        SgBasicBlock *body = definition->get_body();
-        if (body == NULL) {
-          return false;
-        }
-
-        auto statement_requires_function_body_ast_replay =
-            [&](SgStatement *statement) -> bool {
-          if (statement == NULL || statement == body ||
-              statement == definition) {
-            return false;
-          }
-
-          if (isSgForInitStatement(statement) != NULL) {
-            return false;
-          }
-
-          const bool requires_direct_partial_replay =
-              statement_requires_direct_partial_token_unparse(statement);
-          const bool requires_frontier_partial_replay =
-              frontierRequiresPartialTokenUnparse(current_source_file,
-                                                  statement);
-          const bool requires_ast_boundary_replay =
-              inherited_partial_token_replay_requires_ast_boundary(
-                  current_source_file, statement);
-          if (statement->isTransformation()) {
-            return true;
-          }
-
-          if (statement->get_containsTransformationToSurroundingWhitespace()) {
-            return true;
-          }
-
-          if (requires_direct_partial_replay) {
-            return true;
-          }
-
-          if (requires_frontier_partial_replay) {
-            return true;
-          }
-
-          if (requires_ast_boundary_replay) {
-            return true;
-          }
-
-          return false;
-        };
-
-        Rose_STL_Container<SgNode *> body_statements =
-            NodeQuery::querySubTree(body, V_SgStatement);
-        for (SgNode *node : body_statements) {
-          if (statement_requires_function_body_ast_replay(
-                  isSgStatement(node))) {
-            return true;
-          }
-        }
-
-        return false;
-      };
       auto is_function_declaration_definition =
           [](SgStatement *candidate) -> bool {
         SgFunctionDeclaration *function_decl =
             isSgFunctionDeclaration(candidate);
         return function_decl != NULL && function_decl->get_definition() != NULL;
       };
-      const bool function_decl_can_ignore_broad_contains_transformation =
-          isSgFunctionDeclaration(stmt) != NULL &&
-          function_declaration_body_contains_transformation(stmt) == false &&
-          stmt->get_containsTransformationToSurroundingWhitespace() == false;
-      const bool statement_has_blocking_contains_transformation =
-          stmt->get_containsTransformation() == true &&
-          function_decl_can_ignore_broad_contains_transformation == false;
       bool canReplayInheritedPartialTokenStatement =
           info.unparsedPartiallyUsingTokenStream() == true &&
           frontierRequiresAtomicAst == false &&
-          stmt->isTransformation() == false &&
+          frontierContext.statementContainsAstUnparse(stmt) == false &&
           isSgFunctionDeclaration(stmt) == NULL &&
           is_declaration_owned_scope_statement(stmt) == false &&
-          statement_has_blocking_contains_transformation == false &&
           stmt->get_containsTransformationToSurroundingWhitespace() == false &&
-          function_declaration_body_contains_transformation(stmt) == false &&
           statement_requires_direct_partial_token_unparse(stmt) == false &&
           inherited_partial_token_replay_requires_ast_boundary(
               current_source_file, stmt) == false &&
@@ -3238,11 +3151,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       if (unparseViaTokenStream == true && canUseTokenStream == false) {
         unparseViaTokenStream = false;
       }
-      auto node_has_transformation = [](SgNode *node) -> bool {
-        SgLocatedNode *located = isSgLocatedNode(node);
-        return located != NULL && (located->isTransformation() ||
-                                   located->get_containsTransformation());
-      };
       auto declaration_participates_in_current_unparse =
           [&](SgDeclarationStatement *decl) -> bool {
         if (decl == NULL || decl->get_file_info() == NULL) {

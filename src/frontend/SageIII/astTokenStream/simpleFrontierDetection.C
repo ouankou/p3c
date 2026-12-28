@@ -313,8 +313,11 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
   // A lambda is part of the text of one statement.  The tokens around the
   // lambda cannot be combined with a changed body, so that statement is
   // unparsed from the AST as a whole.
-  const bool isChanged =
-      n->get_isModified() || contributesVisibleTransformation(isSgStatement(n));
+  // A directive has taken the place of its pragma, whose tokens are gone.
+  const bool isDirective = isSgOmpExecStatement(n) || isSgAccBodyStatement(n) ||
+                           isSgAccClauseStatement(n);
+  const bool isChanged = n->get_isModified() || isDirective ||
+                         contributesVisibleTransformation(isSgStatement(n));
   SgStatement *const lambdaHolder =
       isChanged ? SageInterface::getStatementHoldingLambda(n) : nullptr;
   // Auxiliary declarations are semantic lookup/type infrastructure.  They are
@@ -346,20 +349,38 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
               static_cast<void *>(n), static_cast<void *>(statement));
       ROSE_ABORT();
     }
-    // A function's parameter scope is a structural wrapper with no source of
-    // its own: a change to it is a change to its function declaration.
-    if (auto *parameterScope = isSgFunctionParameterScope(statement)) {
-      auto *owner = isSgFunctionDeclaration(parameterScope->get_parent());
+    // A declaration scope is only there for lookups.
+    if (lambdaHolder == nullptr &&
+        SageInterface::getEnclosingNode<SgDeclarationScope>(statement, true) !=
+            nullptr)
+      return returnAttribute;
+    // The parts of a function's declaration are structural wrappers: a change
+    // to them is a change to the declaration.
+    if (isSgFunctionParameterScope(statement) ||
+        isSgFunctionParameterList(statement) ||
+        isSgCtorInitializerList(statement)) {
+      auto *owner = isSgFunctionDeclaration(statement->get_parent());
+      auto *member = isSgMemberFunctionDeclaration(owner);
       if (owner == nullptr ||
-          owner->get_functionParameterScope() != parameterScope) {
+          (owner->get_functionParameterScope() != statement &&
+           owner->get_parameterList() != statement &&
+           (member == nullptr ||
+            member->get_CtorInitializerList() != statement))) {
         fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[token-frontier]: modified parameter "
-                "scope=%p has no exact function declaration owner\n",
-                static_cast<void *>(parameterScope));
+                "REX_UNPARSE_INVARIANT[token-frontier]: modified part=%p of a "
+                "function declaration has no exact owner\n",
+                static_cast<void *>(statement));
         ROSE_ABORT();
       }
       statement = owner;
     }
+    // The hidden variables of a range-based loop are a part of its header.
+    if (isSgRangeBasedForStatement(statement->get_parent()) &&
+        SageInterface::hasSemanticOnlyFrontendSourcePosition(statement))
+      statement = isSgStatement(statement->get_parent());
+    // The declarations of a group share their specifiers.
+    if (auto *group = isSgDeclarationGroupStatement(statement->get_parent()))
+      statement = group;
 
     Sg_File_Info *statementInfo = statement->get_file_info();
     if (statementInfo == nullptr) {
