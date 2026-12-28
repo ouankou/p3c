@@ -527,6 +527,9 @@ public:
         for (SgNode *node : RoseAst(declaration))
           if (isLocalType(node))
             chooseName(isSgDeclarationStatement(node));
+    // The tokens of the function have the old names.
+    if (!names.empty())
+      function->get_definition()->get_body()->set_isModified(true);
     if (!qualifiers.empty())
       for (SgNode *node : ASTtools::writtenNodes(function->get_definition()))
         renameQualifiers(node, node);
@@ -669,6 +672,8 @@ private:
         record->set_isAutonomousDeclaration(true);
       else
         isSgEnumDeclaration(declaration)->set_isAutonomousDeclaration(true);
+      // Its tokens belong to the variable's declaration.
+      declaration->set_isModified(true);
     } else {
       SageInterface::detachStatement(declaration);
     }

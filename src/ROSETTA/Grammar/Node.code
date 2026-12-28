@@ -825,11 +825,26 @@ public:
 
 private:
   friend class SgNode;
+  friend class SourceStateTransformation;
   static SourceStateConstruction *&current();
   static std::atomic<uint64_t> &latestEpoch();
   static bool contains(const SgNode *node);
   SourceStateConstruction *previous;
   uint64_t outermostEpoch;
+};
+
+// A transformation that runs before the construction of the source state ends,
+// like the OpenMP lowering. Its mutations of all nodes are edits.
+class SourceStateTransformation {
+public:
+  SourceStateTransformation();
+  ~SourceStateTransformation();
+  SourceStateTransformation(const SourceStateTransformation &) = delete;
+  SourceStateTransformation &
+  operator=(const SourceStateTransformation &) = delete;
+
+private:
+  SourceStateConstruction *construction;
 };
 
 bool isUnderConstruction() const;
@@ -1382,6 +1397,16 @@ SgNode::SourceStateConstruction::SourceStateConstruction()
 SgNode::SourceStateConstruction::~SourceStateConstruction() {
   ROSE_ASSERT(current() == this);
   current() = previous;
+}
+
+SgNode::SourceStateTransformation::SourceStateTransformation()
+    : construction(SourceStateConstruction::current()) {
+  SourceStateConstruction::current() = nullptr;
+}
+
+SgNode::SourceStateTransformation::~SourceStateTransformation() {
+  ROSE_ASSERT(SourceStateConstruction::current() == nullptr);
+  SourceStateConstruction::current() = construction;
 }
 
 bool SgNode::SourceStateConstruction::contains(const SgNode *node) {

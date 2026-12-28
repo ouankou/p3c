@@ -8053,6 +8053,9 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
   releaseOpenMPParseStateForSourceFile(sageFilePtr);
   conversion_session.reset();
 
+  // From here on the program is transformed.
+  const SgNode::SourceStateTransformation transformation;
+
   // Analyze OpenMP AST
   analyze_omp(sageFilePtr);
 

@@ -8169,6 +8169,7 @@ void transOmpThreadprivate(SgNode *node) {
     decl->get_declarationModifier()
         .get_storageModifier()
         .set_thread_local_storage(true);
+    decl->set_isModified(true);
   }
 
   AttachedPreprocessingInfoType *attached =
