@@ -3463,6 +3463,7 @@ protected:
   bool variablePreservesEagerNonMainLeafSurface(clang::VarDecl *var_decl);
   bool variableOwnsLexicalSourceSurface(clang::VarDecl *var_decl);
   static bool writtenTypeDefinesTag(const clang::TypeSourceInfo *written);
+  clang::NamedDecl *declarationOfTagType(const clang::TagDecl *tag_decl);
   bool isSemanticDeclaratorTag(clang::TagDecl *tag_decl);
   bool tagIsFirstDeclaredInExpression(const clang::TagDecl *tag_decl);
   bool tagHasPrototypeScope(const clang::TagDecl *tag_decl);

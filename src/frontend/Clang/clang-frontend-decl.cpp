@@ -7124,13 +7124,17 @@ class_declaration_chain_is_hidden_for_unparse(const SgClassDeclaration *decl) {
            fi_has_real_source(candidate->get_endOfConstruct());
   };
   auto decl_has_lexical_owner = [](const SgClassDeclaration *candidate) {
-    if (candidate == nullptr ||
-        isSgAuxiliaryDeclarationList(candidate->get_parent()) != nullptr ||
-        is_hidden_frontend_placeholder(candidate)) {
+    if (candidate == nullptr || is_hidden_frontend_placeholder(candidate)) {
       return false;
     }
-    return isSgScopeStatement(candidate->get_parent()) != nullptr ||
-           isSgDeclarationStatement(candidate->get_parent()) != nullptr;
+    // A typedef, variable or field that declares the class can be hidden, too.
+    SgNode *owner = candidate->get_parent();
+    while (isSgDeclarationStatement(owner) != nullptr &&
+           owner->get_parent() != nullptr) {
+      owner = owner->get_parent();
+    }
+    return isSgScopeStatement(owner) != nullptr ||
+           isSgDeclarationStatement(owner) != nullptr;
   };
 
   const SgClassDeclaration *first_nondef =
@@ -19604,6 +19608,40 @@ bool ClangToSageTranslator::tagIsFirstDeclaredInExpression(
          declarationIntroducingTag(tag_decl) == nullptr;
 }
 
+static bool isOfVariableTemplate(const clang::VarDecl *variable) {
+  return variable->getDescribedVarTemplate() != nullptr ||
+         llvm::isa<clang::VarTemplateSpecializationDecl>(variable);
+}
+
+// The field, variable or typedef that introduces the tag as its own type, or
+// null.  It owns the tag's declaration as its base type.  An alias and a
+// variable that isn't source own only its definition, and an alias, function
+// or variable template claims any tag that it introduces.
+clang::NamedDecl *
+ClangToSageTranslator::declarationOfTagType(const clang::TagDecl *tag_decl) {
+  clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
+  if (owner == nullptr || llvm::isa<clang::FunctionDecl>(owner)) {
+    return nullptr;
+  }
+  auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
+  if (variable != nullptr && isOfVariableTemplate(variable)) {
+    return nullptr;
+  }
+  if (!tag_decl->isThisDeclarationADefinition() &&
+      (llvm::isa<clang::TypeAliasDecl>(owner) ||
+       (variable != nullptr &&
+        !owner->getLexicalDeclContext()->isFunctionOrMethod() &&
+        !variableOwnsLexicalSourceSurface(variable)))) {
+    return nullptr;
+  }
+  const clang::TagDecl *base_tag =
+      typeLocSpellsDirectTagDecl(writtenDeclaratorTypeLoc(owner));
+  return base_tag != nullptr &&
+                 base_tag->getCanonicalDecl() == tag_decl->getCanonicalDecl()
+             ? owner
+             : nullptr;
+}
+
 // A tag first declared inside a declarator belongs to that declarator only
 // when the declarator is source.  A semantic one, such as a declaration in a
 // header that is not unparsed, claims no such tag: it is a semantic declaration
@@ -19616,22 +19654,7 @@ bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
   if (owner == nullptr) {
     return tagIsFirstDeclaredInExpression(tag_decl);
   }
-  // A field, variable or typedef owns the declaration of its own type as its
-  // base type, semantic or not, and an alias owns its definition.  An alias,
-  // function or variable template claims any other tag that it introduces.
-  auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
-  const bool variable_template =
-      variable != nullptr &&
-      (variable->getDescribedVarTemplate() != nullptr ||
-       llvm::isa<clang::VarTemplateSpecializationDecl>(variable));
-  const clang::TagDecl *base_tag =
-      !variable_template && !llvm::isa<clang::FunctionDecl>(owner) &&
-              (!llvm::isa<clang::TypeAliasDecl>(owner) ||
-               tag_decl->isThisDeclarationADefinition())
-          ? typeLocSpellsDirectTagDecl(writtenDeclaratorTypeLoc(owner))
-          : nullptr;
-  if (base_tag != nullptr &&
-      base_tag->getCanonicalDecl() == tag_decl->getCanonicalDecl()) {
+  if (declarationOfTagType(tag_decl) != nullptr) {
     return false;
   }
   // A local declaration's tag is translated only with the declaration, whose
@@ -19661,8 +19684,9 @@ bool ClangToSageTranslator::isSemanticDeclaratorTag(clang::TagDecl *tag_decl) {
                          p_sage_preprocessor_recorder,
                          p_openmp_pragma_callback);
   }
+  auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
   ROSE_ASSERT(variable != nullptr);
-  if (variable_template) {
+  if (isOfVariableTemplate(variable)) {
     // VisitVarTemplateDecl writes every variable template from its source
     // type, unless its class is semantic.
     return record_is_semantic;
@@ -23220,6 +23244,34 @@ SgNode *ClangToSageTranslator::TraverseOnDemand(clang::Decl *decl) {
                             variable_owner->get_baseTypeDefiningDeclaration() ==
                                 definition);
       return definition;
+    }
+
+    // A typedef, variable or field that only declares the class owns that
+    // declaration.  It comes before the definition.
+    clang::TagDecl *first = tag->getFirstDecl();
+    owner = tag->isFromASTFile() || tagIsSemanticTemplateInstantiation(tag) ||
+                    first->isThisDeclarationADefinition()
+                ? nullptr
+                : declarationOfTagType(first);
+    if (owner != nullptr &&
+        !owner->getLexicalDeclContext()->isFunctionOrMethod()) {
+      // A class translates its fields.
+      auto *record =
+          llvm::isa<clang::FieldDecl>(owner)
+              ? llvm::cast<clang::RecordDecl>(owner->getDeclContext())
+              : nullptr;
+      clang::Decl *translated = record != nullptr ? record : owner;
+      if (p_decl_translation_map.count(owner) == 0 &&
+          p_decl_translation_in_progress.count(translated) == 0 &&
+          p_decl_translation_on_demand.count(translated) == 0) {
+        if (record != nullptr)
+          TraverseMemberIdentityOwner(record);
+        else
+          TraverseOnDemand(owner);
+        auto translated_tag = p_decl_translation_map.find(tag);
+        if (translated_tag != p_decl_translation_map.end())
+          return translated_tag->second;
+      }
     }
 
     // A deduced return type names a class that the function's body declares.
@@ -49703,6 +49755,7 @@ bool ClangToSageTranslator::VisitTypedefNameDecl(
 bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
                                              SgNode **node) {
   ROSE_ASSERT(typedef_decl != nullptr);
+  ActiveDeclaration typedef_guard(p_decl_translation_in_progress, typedef_decl);
 
   SgScopeStatement *structural_scope = SageBuilder::topScopeStack();
   ASSERT_not_null(structural_scope);
@@ -75160,6 +75213,7 @@ SgInitializer *ClangToSageTranslator::buildDeclaratorInitializer(
 bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
                                          SgNode **node) {
   ROSE_ASSERT(var_decl != nullptr);
+  ActiveDeclaration variable_guard(p_decl_translation_in_progress, var_decl);
 
   if (clang::VarTemplateDecl *tmpl = var_decl->getDescribedVarTemplate()) {
     auto it_existing = p_decl_translation_map.find(var_decl);
