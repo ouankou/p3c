@@ -4606,7 +4606,7 @@ bool ClangToSageTranslator::VisitCXXForRangeStmt(
       ROSE_ABORT();
     }
     wrapper_block->set_parent(outer_owner);
-    applySourceRange(wrapper_block, cxx_for_range_stmt->getSourceRange());
+    applySourceRangeWithTrailingSemicolon(wrapper_block, cxx_for_range_stmt);
 
     SageBuilder::pushScopeStack(wrapper_block);
     init_stmt = translate_for_init_child(clang_init, "init statement", true);
@@ -4683,7 +4683,7 @@ bool ClangToSageTranslator::VisitCXXForRangeStmt(
     ROSE_ABORT();
   }
   sg_for_stmt->set_parent(range_for_parent);
-  applySourceRange(sg_for_stmt, cxx_for_range_stmt->getSourceRange());
+  applySourceRangeWithTrailingSemicolon(sg_for_stmt, cxx_for_range_stmt);
   SageBuilder::pushScopeStack(sg_for_stmt);
 
   auto translate_var_decl_child =
