@@ -33,6 +33,7 @@ set(CXX_TESTCODES
   rex_frontend_new_expression_written_elaboration.cpp
   rex_frontend_parenthesized_typedef_function_declarator.cpp
   rex_frontend_default_argument_later_member.cpp
+  rex_frontend_block_default_arguments.cpp
   rex_unparser_frontier_child_identity.cpp
   rex_frontend_static_assert_typed_message.cpp
   rex_frontend_scalar_value_init.cpp
@@ -9446,6 +9447,7 @@ foreach(_source
   rex_frontend_anonymous_union_members
   rex_frontend_auto_keywords
   rex_frontend_bit_int
+  rex_frontend_block_default_arguments
   rex_frontend_block_scope_first_declarations
   rex_frontend_block_scope_variables
   rex_frontend_closure_body_order
