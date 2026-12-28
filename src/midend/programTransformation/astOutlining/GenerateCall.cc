@@ -395,6 +395,26 @@ static SgNonrealDecl *buildCompleteName(SgNonrealDecl *use,
              : nullptr;
 }
 
+// Inside of a class template or of a partial specialization, the name of the
+// template without arguments means the class.
+static SgClassDeclaration *findEnclosingClass(SgTemplateClassDeclaration *name,
+                                              SgFunctionDeclaration *user) {
+  for (auto *scope = isSgClassDefinition(user->get_scope()); scope != nullptr;
+       scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
+    auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
+    if (record == nullptr)
+      continue;
+    SgTemplateClassDeclaration *primary =
+        record->get_specializedTemplateDeclaration();
+    for (SgTemplateClassDeclaration *declaration : {record, primary})
+      if (declaration != nullptr &&
+          declaration->get_firstNondefiningDeclaration() ==
+              name->get_firstNondefiningDeclaration())
+        return record;
+  }
+  return nullptr;
+}
+
 // The same for a name that is dependent already.
 static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
                                         SgFunctionDeclaration *user) {
@@ -408,6 +428,10 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
   if (!names_template &&
       (isSgClassDeclaration(target) || isSgEnumDeclaration(target)))
     return Outliner::buildDependentName(target, user);
+  if (isSgTemplateClassDeclaration(target) && use->get_tpl_args().empty())
+    if (SgClassDeclaration *record =
+            findEnclosingClass(isSgTemplateClassDeclaration(target), user))
+      return Outliner::buildDependentName(record, user);
   // What the qualifier names, or else the class that the name is found in.
   SgNode *owner = scopeOwner(use);
   if (isSgNonrealDecl(owner) == nullptr) {
@@ -480,6 +504,11 @@ SgNonrealDecl *Outliner::buildDependentName(SgDeclarationStatement *declaration,
   SgName name = class_template->get_templateName();
   if (name.is_null())
     name = class_template->get_name();
+  // It names the primary template.
+  if (SgTemplateClassDeclaration *primary =
+          class_template->get_specializedTemplateDeclaration())
+    class_template = isSgTemplateClassDeclaration(
+        primary->get_firstNondefiningDeclaration());
   SgNonrealDecl *result = buildName(name, scope, &arguments, class_template);
   result->set_has_template_keyword(owner != nullptr);
   return result;
