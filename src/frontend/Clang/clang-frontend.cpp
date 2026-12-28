@@ -344,6 +344,272 @@ static bool isSameLineTrailingComment(ClangToSageTranslator &translator,
 
 static bool hasExactPhysicalSourceInterval(SgLocatedNode *node);
 
+// Whether a statement is a part of the head of another one, like the test of a
+// loop.
+static bool isStatementInHead(SgLocatedNode *node) {
+  auto *statement = isSgStatement(node);
+  if (statement == nullptr)
+    return false;
+  SgNode *parent = statement->get_parent();
+  if (auto *loop = isSgForStatement(parent))
+    return loop->get_test() == statement;
+  if (auto *loop = isSgWhileStmt(parent))
+    return loop->get_condition() == statement;
+  if (auto *loop = isSgDoWhileStmt(parent))
+    return loop->get_condition() == statement;
+  if (auto *branch = isSgIfStmt(parent))
+    return branch->get_conditional() == statement;
+  if (auto *selection = isSgSwitchStatement(parent))
+    return selection->get_item_selector() == statement;
+  if (auto *loop = isSgRangeBasedForStatement(parent))
+    return loop->get_iterator_declaration() == statement;
+  return isSgForInitStatement(parent) != nullptr;
+}
+
+// Whether the source contains an expression, so that comments and directives
+// can stand next to it.
+static bool isWrittenExpression(SgExpression *expression) {
+  if (isSgExprListExp(expression) != nullptr)
+    return false;
+  if (auto *cast = isSgCastExp(expression);
+      cast != nullptr && cast->get_cast_type() == SgCastExp::e_implicit_cast)
+    return false;
+  // `T{1, 2}`: the list belongs to the cast.
+  if (auto *cast = isSgCastExp(expression->get_parent());
+      cast != nullptr && isSgInitializer(expression) != nullptr &&
+      (cast->get_cast_type() == SgCastExp::e_functional_cast ||
+       cast->get_cast_type() == SgCastExp::e_functional_list_cast))
+    return false;
+  // The construction of an object that is declared without an initializer
+  if (auto *call = isSgConstructorInitializer(expression);
+      call != nullptr && isSgInitializedName(call->get_parent()) != nullptr &&
+      call->get_args()->get_expressions().empty() &&
+      !call->get_is_braced_initialized() &&
+      !call->get_need_parenthesis_after_name())
+    return false;
+  // The call that gives the pointer in front of `->`
+  if (auto *call = isSgFunctionCallExp(expression);
+      call != nullptr && call->get_uses_operator_syntax() &&
+      call->get_source_operator_surface() ==
+          SgFunctionCallExp::e_arrow_operator_surface)
+    return false;
+  // The function that an operator calls
+  SgNode *callee = expression;
+  if (auto *member = isSgBinaryOp(callee->get_parent());
+      member != nullptr && member->get_rhs_operand() == callee &&
+      (isSgDotExp(member) != nullptr || isSgArrowExp(member) != nullptr))
+    callee = member;
+  for (auto *cast = isSgCastExp(callee->get_parent());
+       cast != nullptr && cast->get_cast_type() == SgCastExp::e_implicit_cast;
+       cast = isSgCastExp(callee->get_parent()))
+    callee = cast;
+  if (auto *call = isSgFunctionCallExp(callee->get_parent());
+      call != nullptr && call->get_function() == callee &&
+      call->get_uses_operator_syntax())
+    return false;
+  // The arguments of a partial specialization
+  if (isSgTemplateArgument(expression->get_parent()) != nullptr &&
+      isSgDeclarationStatement(expression->get_parent()->get_parent()) !=
+          nullptr)
+    return false;
+  // The name in a designator
+  if (auto *designator = isSgDesignator(expression->get_parent());
+      designator != nullptr &&
+      designator->get_kind() == SgDesignator::e_designator_field)
+    return false;
+  SgNode *node = expression;
+  while (SgNode *parent = node->get_parent()) {
+    // The calls of begin() and end() and the like
+    if (auto *loop = isSgRangeBasedForStatement(parent);
+        loop != nullptr && node != loop->get_range_declaration() &&
+        node != loop->get_loop_body())
+      return false;
+    node = parent;
+  }
+  return true;
+}
+
+static uint64_t source_coordinate(Sg_File_Info *info) {
+  if (info == nullptr || info->get_physical_line() <= 0 ||
+      info->get_col() <= 0) {
+    return 0;
+  }
+  const uint64_t line = static_cast<uint64_t>(info->get_physical_line());
+  const uint64_t column = static_cast<uint64_t>(info->get_col());
+  return (line << 32) | column;
+}
+
+using PhysicalSourceOccurrenceKey = std::pair<int, unsigned int>;
+
+static PhysicalSourceOccurrenceKey source_file_key(Sg_File_Info *info) {
+  if (info == nullptr || info->get_physical_file_id() < 0) {
+    return {-1, 0};
+  }
+  return {info->get_physical_file_id(),
+          info->get_physical_file_occurrence_id()};
+}
+
+namespace {
+
+// Finds the nodes next to the comments and directives inside of statements.
+// Such a record belongs to the expression that ends in front of it or starts
+// behind it, or to a part of the statement's head.
+class RecordNeighbors {
+public:
+  using Place =
+      std::pair<SgLocatedNode *, PreprocessingInfo::RelativePositionType>;
+
+  explicit RecordNeighbors(ClangToSageTranslator &translator)
+      : p_tokens(translator.findNeighborTokens()),
+        p_records(translator.preprocessor_remaining_records()) {
+    for (const auto &[location, record] : p_records) {
+      if (const auto tokens = p_tokens.find(record); tokens != p_tokens.end()) {
+        p_previous[previousToken(location, tokens->second)];
+        p_next[nextToken(location, tokens->second)];
+      }
+    }
+  }
+
+  // Expects each node behind the ones around it.
+  void visit(SgLocatedNode *node) {
+    auto *expression = isSgExpression(node);
+    const bool is_in_head = isStatementInHead(node);
+    const bool is_statement =
+        !is_in_head && isSgStatement(node) != nullptr &&
+        isSgForInitStatement(node) == nullptr &&
+        isSgStatement(node->get_parent()) != nullptr &&
+        isSgDeclarationStatement(node->get_parent()) == nullptr;
+    if ((expression == nullptr && !is_in_head && !is_statement) ||
+        !hasExactPhysicalSourceInterval(node))
+      return;
+    const PhysicalSourceOccurrenceKey file =
+        source_file_key(node->get_startOfConstruct());
+    for (auto [tokens, info] :
+         {std::pair(&p_next, node->get_startOfConstruct()),
+          std::pair(&p_previous, node->get_endOfConstruct())}) {
+      const auto found = tokens->find({file, source_coordinate(info)});
+      if (found == tokens->end())
+        continue;
+      // The body of a lambda ends together with the expression.
+      if (is_statement)
+        found->second.bounds_statement |= found->second.node == nullptr;
+      else if (expression != nullptr ? isWrittenExpression(expression)
+                                     : found->second.node == nullptr)
+        found->second.node = node;
+    }
+  }
+
+  // The records that have a neighbor.  A record without a position is a part
+  // of a macro call that the AST contains as text.
+  std::unordered_map<PreprocessingInfo *, Place> places() const {
+    std::unordered_map<PreprocessingInfo *, Place> places;
+    // The directives of a conditional stay together: they use their neighbors
+    // only if each of them has one or is between two statements.
+    struct Conditional {
+      std::vector<PreprocessingInfo *> directives;
+      bool is_complete = true;
+    };
+    std::map<PhysicalSourceOccurrenceKey, std::vector<Conditional>> open;
+    auto remove = [&](const Conditional &conditional) {
+      for (PreprocessingInfo *directive : conditional.directives)
+        places.erase(directive);
+    };
+    for (const auto &[location, record] : p_records) {
+      const PreprocessingInfo::DirectiveType type =
+          record->getTypeOfDirective();
+      const auto tokens = p_tokens.find(record);
+      if (tokens == p_tokens.end() ||
+          type == PreprocessingInfo::CpreprocessorIncludeDeclaration ||
+          type == PreprocessingInfo::CpreprocessorIncludeNextDeclaration)
+        continue;
+      const Place place = placeOf(location, tokens->second);
+      if (place.first != nullptr)
+        places.emplace(record, place);
+
+      auto &conditionals = open[source_file_key(location)];
+      switch (type) {
+      case PreprocessingInfo::CpreprocessorIfDeclaration:
+      case PreprocessingInfo::CpreprocessorDeadIfDeclaration:
+      case PreprocessingInfo::CpreprocessorIfdefDeclaration:
+      case PreprocessingInfo::CpreprocessorIfndefDeclaration:
+        conditionals.emplace_back();
+        break;
+      case PreprocessingInfo::CpreprocessorElifDeclaration:
+      case PreprocessingInfo::CpreprocessorElseDeclaration:
+      case PreprocessingInfo::CSkippedToken:
+      case PreprocessingInfo::CpreprocessorEndifDeclaration:
+        break;
+      default:
+        continue;
+      }
+      if (conditionals.empty()) {
+        // The first directive has found its owner before.
+        places.erase(record);
+        continue;
+      }
+      conditionals.back().directives.push_back(record);
+      if (place.first == nullptr &&
+          !p_previous.at(previousToken(location, tokens->second))
+               .bounds_statement &&
+          !p_next.at(nextToken(location, tokens->second)).bounds_statement)
+        conditionals.back().is_complete = false;
+      if (type == PreprocessingInfo::CpreprocessorEndifDeclaration) {
+        if (!conditionals.back().is_complete)
+          remove(conditionals.back());
+        conditionals.pop_back();
+      }
+    }
+    for (const auto &[file, conditionals] : open) {
+      (void)file;
+      std::for_each(conditionals.begin(), conditionals.end(), remove);
+    }
+    return places;
+  }
+
+private:
+  using NeighborTokens = ClangToSageTranslator::NeighborTokens;
+  // A file and the coordinate of a token's first or last character
+  using Position = std::pair<PhysicalSourceOccurrenceKey, uint64_t>;
+  struct Neighbor {
+    SgLocatedNode *node = nullptr;
+    bool bounds_statement = false;
+  };
+
+  static Position previousToken(Sg_File_Info *location,
+                                const NeighborTokens &tokens) {
+    return {source_file_key(location), tokens.end_of_previous};
+  }
+
+  static Position nextToken(Sg_File_Info *location,
+                            const NeighborTokens &tokens) {
+    return {source_file_key(location), tokens.begin_of_macro_call != 0
+                                           ? tokens.begin_of_macro_call
+                                           : tokens.begin_of_next};
+  }
+
+  Place placeOf(Sg_File_Info *location, const NeighborTokens &tokens) const {
+    const Neighbor &next = p_next.at(nextToken(location, tokens));
+    if (tokens.begin_of_macro_call != 0)
+      return {isSgMacroExpansionExp(next.node), PreprocessingInfo::undef};
+    // Between two statements it belongs to one of these.
+    const Neighbor &previous = p_previous.at(previousToken(location, tokens));
+    SgLocatedNode *node_ahead =
+        previous.bounds_statement ? nullptr : previous.node;
+    SgLocatedNode *node_behind = next.bounds_statement ? nullptr : next.node;
+    if (node_ahead != nullptr &&
+        (isSgExpression(node_ahead) != nullptr || node_behind == nullptr))
+      return {node_ahead, PreprocessingInfo::after};
+    return {node_behind, PreprocessingInfo::before};
+  }
+
+  const std::unordered_map<PreprocessingInfo *, NeighborTokens> p_tokens;
+  const std::vector<std::pair<Sg_File_Info *, PreprocessingInfo *>> p_records;
+  std::map<Position, Neighbor> p_previous;
+  std::map<Position, Neighbor> p_next;
+};
+
+} // namespace
+
 static SgLocatedNode *
 canonicalPreprocessingOwner(SgLocatedNode *candidate,
                             const PreprocessingInfo *info) {
@@ -1992,24 +2258,6 @@ void finishSageAST(ClangToSageTranslator &translator) {
       }
       return location_leq(start, cursor) && location_leq(cursor, end);
     };
-    auto source_coordinate = [](Sg_File_Info *info) -> uint64_t {
-      if (info == nullptr || info->get_physical_line() <= 0 ||
-          info->get_col() <= 0) {
-        return 0;
-      }
-      const uint64_t line = static_cast<uint64_t>(info->get_physical_line());
-      const uint64_t column = static_cast<uint64_t>(info->get_col());
-      return (line << 32) | column;
-    };
-    using PhysicalSourceOccurrenceKey = std::pair<int, unsigned int>;
-    auto source_file_key =
-        [](Sg_File_Info *info) -> PhysicalSourceOccurrenceKey {
-      if (info == nullptr || info->get_physical_file_id() < 0) {
-        return {-1, 0};
-      }
-      return {info->get_physical_file_id(),
-              info->get_physical_file_occurrence_id()};
-    };
     std::map<PhysicalSourceOccurrenceKey, std::vector<uint64_t>>
         preprocessing_positions;
     std::map<PhysicalSourceOccurrenceKey, std::vector<uint64_t>>
@@ -2065,6 +2313,7 @@ void finishSageAST(ClangToSageTranslator &translator) {
       std::vector<uint64_t> prefix_max_end;
     };
     std::map<PhysicalSourceOccurrenceKey, FileAnchorIndex> anchor_index;
+    RecordNeighbors record_neighbors(translator);
     std::unordered_set<SgNode *> indexed_nodes;
     std::unordered_set<SgNode *> active_nodes;
     size_t next_anchor_order = 0;
@@ -2110,6 +2359,8 @@ void finishSageAST(ClangToSageTranslator &translator) {
           isSgCatchStatementSeq(node) != nullptr ||
           is_unwritten_initializer_list();
       SgLocatedNode *located = isSgLocatedNode(node);
+      if (located != nullptr)
+        record_neighbors.visit(located);
       const bool is_statement_anchor = isSgStatement(node) != nullptr;
       auto expression_list_has_owner_file_boundary =
           [&](SgExprListExp *expression_list) {
@@ -2253,9 +2504,11 @@ void finishSageAST(ClangToSageTranslator &translator) {
               {anchor_candidate, start, end, depth, next_anchor_order++});
         }
       }
-      for (SgNode *child : node->get_traversalSuccessorContainer()) {
-        if (child->get_parent() == node) {
-          index_anchor_node(child, depth + 1);
+      // The macro call is written instead of its expansion.
+      if (isSgMacroExpansionExp(node) == nullptr) {
+        for (SgNode *child : node->get_traversalSuccessorContainer()) {
+          if (child->get_parent() == node)
+            index_anchor_node(child, depth + 1);
         }
       }
       if (SgLambdaExp *lambda = isSgLambdaExp(node);
@@ -2488,6 +2741,7 @@ void finishSageAST(ClangToSageTranslator &translator) {
       }
       return nullptr;
     };
+    const auto record_places = record_neighbors.places();
     auto is_comment_directive = [](const PreprocessingInfo *info) -> bool {
       if (info == nullptr) {
         return false;
@@ -2853,6 +3107,15 @@ void finishSageAST(ClangToSageTranslator &translator) {
           }
         };
 
+        if (const auto place = record_places.find(entry.second);
+            place != record_places.end()) {
+          const auto [node, position] = place->second;
+          if (position == PreprocessingInfo::undef)
+            goto inserted_preproc;
+          entry.second->setRelativePosition(position);
+          attach_preprocessor_record(node, entry.second);
+          goto inserted_preproc;
+        }
         if (!has_forced_anchor) {
           anchor = find_anchor_for_cursor(cursor);
         }
@@ -3116,6 +3379,10 @@ void finishSageAST(ClangToSageTranslator &translator) {
                 prior_initializer = initializer;
                 continue;
               }
+              if (is_comment_directive(entry.second)) {
+                following_initializer = initializer;
+                break;
+              }
               std::cerr
                   << "REX_FRONTEND_INVARIANT[preprocessing-ctor-initializer-"
                      "interior]: directive lies inside one constructor "
@@ -3280,7 +3547,10 @@ void finishSageAST(ClangToSageTranslator &translator) {
           } else if (isSgNamespaceDeclarationStatement(anchor) != nullptr ||
                      isSgClassDeclaration(anchor) != nullptr ||
                      isSgEnumDeclaration(anchor) != nullptr) {
-            if (start != nullptr && end != nullptr &&
+            const SgEnumDeclaration *enumeration = isSgEnumDeclaration(anchor);
+            const bool has_body =
+                enumeration == nullptr || !enumeration->isForward();
+            if (has_body && start != nullptr && end != nullptr &&
                 cursor_inside_node(anchor, entry.first) &&
                 !location_leq(entry.first, start) &&
                 !location_leq(end, entry.first)) {
@@ -5510,6 +5780,66 @@ bool ClangToSageTranslator::preprocessor_token_precedes(
   return p_sage_preprocessor_recorder->tokenPrecedes(comment, length);
 }
 
+std::unordered_map<PreprocessingInfo *, ClangToSageTranslator::NeighborTokens>
+ClangToSageTranslator::findNeighborTokens() const {
+  ROSE_ASSERT(p_sage_preprocessor_recorder != nullptr);
+  const clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const auto records = p_sage_preprocessor_recorder->remainingRecords();
+
+  // The offsets of the first and behind the last character of each token, for
+  // the files that have records.  A macro call is one token.
+  std::map<clang::FileID, std::vector<std::pair<unsigned, unsigned>>> files;
+  for (const auto &[location, record] : records) {
+    (void)location;
+    files[p_sage_preprocessor_recorder->recordedPosition(record).first];
+  }
+  for (const ExpandedTokenRecord &token : p_expanded_tokens) {
+    const clang::CharSourceRange range =
+        source_manager.getExpansionRange(token.location);
+    const auto [file_id, begin] =
+        source_manager.getDecomposedLoc(range.getBegin());
+    const auto file = files.find(file_id);
+    if (file == files.end() || token.kind == clang::tok::eof)
+      continue;
+    unsigned end = source_manager.getFileOffset(range.getEnd());
+    if (range.isTokenRange())
+      end += clang::Lexer::MeasureTokenLength(
+          range.getEnd(), source_manager, p_compiler_instance->getLangOpts());
+    file->second.emplace_back(begin, end);
+  }
+  for (auto &[file_id, tokens] : files) {
+    (void)file_id;
+    std::sort(tokens.begin(), tokens.end());
+  }
+
+  std::unordered_map<PreprocessingInfo *, NeighborTokens> neighbors;
+  for (const auto &[location, record] : records) {
+    (void)location;
+    const auto [file_id, offset] =
+        p_sage_preprocessor_recorder->recordedPosition(record);
+    const auto &tokens = files.at(file_id);
+    const auto next = std::lower_bound(
+        tokens.begin(), tokens.end(), std::pair<unsigned, unsigned>(offset, 0));
+    auto position = [&, file = file_id](unsigned character) {
+      return static_cast<uint64_t>(
+                 source_manager.getLineNumber(file, character))
+                 << 32 |
+             source_manager.getColumnNumber(file, character);
+    };
+    NeighborTokens &found = neighbors[record];
+    if (next != tokens.begin() && std::prev(next)->second > offset) {
+      found.begin_of_macro_call = position(std::prev(next)->first);
+      continue;
+    }
+    if (next != tokens.begin())
+      found.end_of_previous = position(std::prev(next)->second - 1);
+    if (next != tokens.end())
+      found.begin_of_next = position(next->first);
+  }
+  return neighbors;
+}
+
 std::vector<std::pair<Sg_File_Info *, PreprocessingInfo *>>
 ClangToSageTranslator::preprocessor_remaining_records() {
   ROSE_ASSERT(p_sage_preprocessor_recorder != nullptr);
@@ -6367,6 +6697,13 @@ std::optional<clang::Token> SagePreprocessorRecord::findNextParsedToken(
         lineDirectiveEndOffset(p_source_manager, file_id, directive, lang_opts),
         /*IsAtStartOfLine=*/true);
   }
+}
+
+std::pair<clang::FileID, unsigned>
+SagePreprocessorRecord::recordedPosition(PreprocessingInfo *record) const {
+  const auto position = p_preprocessor_record_positions.find(record);
+  ROSE_ASSERT(position != p_preprocessor_record_positions.end());
+  return {position->second.file_id, position->second.file_offset};
 }
 
 bool SagePreprocessorRecord::tokenPrecedes(PreprocessingInfo *comment,

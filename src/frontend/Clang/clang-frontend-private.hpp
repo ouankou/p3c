@@ -4080,6 +4080,16 @@ public:
 
   // Preprocessing access
   std::pair<Sg_File_Info *, PreprocessingInfo *> preprocessor_top();
+  // The tokens around a comment or directive that Clang has parsed.  A position
+  // is `line << 32 | column`; it is 0 if there is no such token.  What is
+  // written in a macro call only has the position of the call.
+  struct NeighborTokens {
+    uint64_t end_of_previous = 0;
+    uint64_t begin_of_next = 0;
+    uint64_t begin_of_macro_call = 0;
+  };
+  std::unordered_map<PreprocessingInfo *, NeighborTokens>
+  findNeighborTokens() const;
   bool preprocessor_token_precedes(PreprocessingInfo *comment,
                                    unsigned length) const;
   bool preprocessor_pop();
@@ -4283,6 +4293,9 @@ public:
   // and the branches that they exclude are passed over.
   std::optional<clang::Token>
   findNextParsedToken(clang::SourceLocation location) const;
+  // The file of a recorded comment or directive, and its offset there.
+  std::pair<clang::FileID, unsigned>
+  recordedPosition(PreprocessingInfo *record) const;
   // Whether the `length` characters in front of a comment have other tokens
   // than separators.
   bool tokenPrecedes(PreprocessingInfo *comment, unsigned length) const;

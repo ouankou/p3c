@@ -79,16 +79,9 @@ protected:
   };
   std::optional<LineDirectiveLocation> previousLineDirectiveLocation;
 
-  struct ExpressionListSeparatorPlacement {
-    bool afterLeadingPreprocessing = false;
-    bool beforeTrailingPreprocessing = false;
-  };
   bool locatedNodeHasConditionalRegionOpening(
       const SgLocatedNode *node,
       PreprocessingInfo::RelativePositionType relativePosition) const;
-  void unparseExpressionWithListSeparators(
-      SgExpression *expr, SgUnparse_Info &info,
-      const ExpressionListSeparatorPlacement &separators);
 
 public:
   enum namespace_source_fragment_state_enum {

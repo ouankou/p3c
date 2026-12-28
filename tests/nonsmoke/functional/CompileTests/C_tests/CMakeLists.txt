@@ -52,6 +52,7 @@ set(C_TESTCODES
   rex_frontend_block_scope_variables.c
   rex_frontend_body_head_preprocessing.c
   rex_frontend_compatible_function_redeclaration.c
+  rex_frontend_conditionals_in_statements.c
   rex_frontend_declaration_group_function_redeclaration.c
   rex_frontend_declaration_group_later_definition.c
   rex_frontend_declaration_group_shared_specifier.c
@@ -1826,6 +1827,8 @@ set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
+rex_add_program_text_test(rex_frontend_conditionals_in_statements.c gnu17
+  ${CMAKE_C_COMPILER} C_tests)
 rex_add_program_text_test(rex_frontend_macro_statement_ends.c gnu17
   ${CMAKE_C_COMPILER} C_tests -rose:unparse_tokens)
 

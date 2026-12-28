@@ -1259,7 +1259,7 @@ void Unparse_ExprStmt::unparseNonrealRefExpression(SgExpression *expr,
     ROSE_ASSERT(nr_refexp->get_templateArguments().empty() &&
                 !nr_refexp->get_explicit_template_argument_list());
     curprint("operator ");
-    unparseTypeExpression(type_id, info);
+    unparseExpression(type_id, info);
     return;
   }
   ROSE_ASSERT(
@@ -1397,7 +1397,7 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
         if (lambdaCapture->get_capture_by_reference() == false) {
           curprint("*");
         }
-        curprint("this");
+        unparseExpression(capt_var_expr, lambdaInfo);
         if (lambdaCapture->get_pack_expansion()) {
           curprint("...");
         }
@@ -2753,7 +2753,7 @@ void Unparse_ExprStmt::unparseMFuncRefSupport(SgExpression *expr,
     ASSERT_not_null(type_id);
     ROSE_ASSERT(type_id->get_parent() == mfunc_ref);
     curprint("operator ");
-    unparseTypeExpression(type_id, info);
+    unparseExpression(type_id, info);
     return;
   }
 
@@ -3127,28 +3127,11 @@ void Unparse_ExprStmt::unparseTypeTraitBuiltinOperator(SgExpression *expr,
 
   curprint(functionNameString);
 
-  SgExpressionPtrList::iterator operand = list.begin();
   curprint("(");
-  while (operand != list.end()) {
-    if (operand != list.begin()) {
+  for (SgExpression *operand : list) {
+    if (operand != list.front())
       curprint(",");
-    }
-
-    SgExpression *expression = *operand;
-    if (isTypeOperand(*operand)) {
-      // The SgTypeExpression is the typed occurrence identity for this
-      // builtin argument, not a parenthesized value expression.  Invoke its
-      // exact type emitter directly so generic expression precedence does not
-      // invent an extra pair of parentheses around the source type-id.
-      unparseTypeExpression(expression, info);
-    } else if (isTypePackExpansionOperand(expression)) {
-      unparseTypeExpression(
-          isSgPackExpansionExpr(expression)->get_pattern_expression(), info);
-      curprint("...");
-    } else {
-      unparseExpression(expression, info);
-    }
-    operand++;
+    unparseExpression(operand, info);
   }
   curprint(")");
 }
