@@ -56,15 +56,11 @@ public:
   void printAttributes(SgInitializedName *initializedName,
                        SgUnparse_Info &info);
 
-  // DQ (1/19/2014): Added support for prefixed attributes (it makes a
-  // difference where they go...).
-  void printPrefixAttributes(SgDeclarationStatement *decl_stmt,
-                             SgUnparse_Info &info);
-
-  // DQ (12/31/2013): Added support for missing attributes in unparsed code (on
-  // types in variable declarations).
-  void printAttributesForType(SgDeclarationStatement *decl_stmt,
-                              SgUnparse_Info &info);
+  // Writes the attributes that the source gives a declaration at one place.
+  void printAttributeSpecifiers(SgNode *owner, SgUnparse_Info &info,
+                                SgAttributeSpecifier::place_enum place);
+  // Writes what stands between the keyword of a class or enum and its name.
+  void printTagAttributes(SgDeclarationStatement *tag, SgUnparse_Info &info);
 
   void outputExternLinkageSpecifier(SgDeclarationStatement *decl_stmt,
                                     SgUnparse_Info &info);

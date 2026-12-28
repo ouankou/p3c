@@ -7278,8 +7278,9 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
       func_name + "omp_offload_entry__", offload_entry_type,
       buildAssignInitializer(offload_entry_initilization, offload_entry_type),
       g_scope);
-  offload_entry_decl->get_decl_item(SgName(func_name + "omp_offload_entry__"))
-      ->set_gnu_attribute_section_name("omp_offloading_entries");
+  addGnuAttribute(offload_entry_decl->get_decl_item(
+                      SgName(func_name + "omp_offload_entry__")),
+                  "section", {buildStringVal("omp_offloading_entries")});
 
   prependGlobalDeclPreservingLeadingPreproc(offload_entry_decl, g_scope);
   prependGlobalDeclPreservingLeadingPreproc(outlined_kernel_id_decl, g_scope);
@@ -7769,7 +7770,9 @@ void transOmpCritical(SgNode *node) {
     // The regions with this name in all files exclude each other.
     if (SgInitializedName *lock_decl = getFirstInitializedName(vardecl)) {
       lock_decl->set_gnu_attribute_alignment(kKmpCriticalNameAlignment);
-      lock_decl->setGnuAttributeWeak();
+      addGnuAttribute(lock_decl, "aligned",
+                      {buildIntVal(kKmpCriticalNameAlignment)});
+      addGnuAttribute(lock_decl, "weak");
     }
     prependGlobalDeclPreservingLeadingPreproc(vardecl, global);
     sym = getFirstVarSym(vardecl);

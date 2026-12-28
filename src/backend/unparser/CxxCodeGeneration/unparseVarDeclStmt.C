@@ -433,12 +433,6 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     }
 
     if (is_first_decl_item && !ninfo.SkipBaseType()) {
-      unp->u_sage->printAlignmentSpecifiers(
-          decl_item, ninfo, Unparse_MOD_SAGE::AlignmentPosition::Prefix);
-      SgVariableDefinition *definition = decl_item->get_definition();
-      if (definition != nullptr && definition->get_has_no_unique_address()) {
-        curprint("[[no_unique_address]] ");
-      }
       // A template variable's linkage precedes its template header, which
       // the template declaration printer writes before this declaration.
       if (isSgTemplateVariableDeclaration(vardecl_stmt) == nullptr) {
@@ -462,9 +456,6 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
                                            decl_type, is_list_continuation)) {
       unp->u_type->unparseType(decl_type, first_part_type_info);
     }
-
-    if (apply_vdecl_attr)
-      unp->u_sage->printAttributesForType(decl_item_owner, info);
 
     const bool parenthesized =
         decl_item->get_source_declarator_id_parenthesized();
@@ -543,6 +534,8 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     if (parenthesized) {
       curprint(")");
     }
+    unp->u_sage->printAttributeSpecifiers(decl_item, ninfo,
+                                          SgAttributeSpecifier::e_name);
 
     SgUnparse_Info second_part_type_info(ninfo);
     setup_decl_item_type_unparse_infos(unp, second_part_type_info,

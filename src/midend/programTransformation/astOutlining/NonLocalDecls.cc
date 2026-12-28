@@ -56,8 +56,7 @@ static void redeclare(SgFunctionDeclaration *prototype,
   // A caller has to know attributes that change how the function is called.
   declaration->get_declarationModifier() = prototype->get_declarationModifier();
   declaration->get_functionModifier() = prototype->get_functionModifier();
-  declaration->set_gnu_regparm_attribute(
-      prototype->get_gnu_regparm_attribute());
+  SageInterface::copyAttributes(prototype, declaration);
   SgStatementPtrList &statements = block->get_statements();
   ROSE_ASSERT(statements.back() == declaration);
   std::rotate(statements.begin(), statements.end() - 1, statements.end());

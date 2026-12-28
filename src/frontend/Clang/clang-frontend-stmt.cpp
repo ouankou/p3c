@@ -18983,6 +18983,7 @@ bool ClangToSageTranslator::VisitLabelStmt(clang::LabelStmt *label_stmt,
   if (sg_label_stmt == nullptr) {
     sg_label_stmt = SageBuilder::buildLabelStatement_nfi(
         name, nullptr, SageBuilder::topScopeStack());
+    addAttributeSpecifiers(label_decl, sg_label_stmt);
   }
   if (sg_label_stmt->get_label() != name ||
       sg_label_stmt->get_statement() != nullptr ||

@@ -48,6 +48,7 @@ endif()
 set(C_TESTCODES
   rex_frontend_declarator_tag_owner.c
   rex_frontend_aarch64_wide_literal_semantic_type.c
+  rex_frontend_attributes.c
   rex_frontend_block_scope_variables.c
   rex_frontend_body_head_preprocessing.c
   rex_frontend_compatible_function_redeclaration.c
@@ -2412,6 +2413,9 @@ set_tests_properties(
   C_tests_rex_frontend_designated_initializer_ordered_surface
   PROPERTIES LABELS "C_tests;rex"
 )
+
+rex_add_attribute_test(rex_frontend_attributes.c gnu17 ${CMAKE_C_COMPILER}
+                       C_tests)
 
 # The output, headers included, defines the same tags as the input and has the
 # same conditional directives, and it computes the same values.
