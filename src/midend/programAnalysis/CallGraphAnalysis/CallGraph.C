@@ -1628,6 +1628,12 @@ void getPropertiesForSgFunctionCallExp(
     break;
   }
 
+  case V_SgLambdaExp: {
+    // The call operator of a dependent lambda isn't looked up in a template.
+    functionList.push_back(isSgLambdaExp(functionExp)->get_lambda_function());
+    break;
+  }
+
   case V_SgFunctionCallExp: {
     appendFunctionPointerSignatureTargets(functionExp, "nested call result",
                                           functionList);
