@@ -1342,3 +1342,6 @@ add_test(
       ${CMAKE_CURRENT_SOURCE_DIR}/rex_ast_json_class_type_canonical_owner_input.cpp)
 set_tests_properties(ASTJSON_rex_class_type_canonical_owner
   PROPERTIES LABELS "ASTJSON;rex")
+
+rex_add_ast_json_roundtrip_test(
+  standard_library rex_ast_json_standard_library c++17)

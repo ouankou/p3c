@@ -167,6 +167,8 @@ public:
   int number() const { return zone->n * 10 + time.d; }
 };
 
+template <typename T> constexpr bool is_small = sizeof(T) <= sizeof(int);
+
 struct counted {
   int n;
 };
@@ -190,5 +192,11 @@ int main() {
   if (standard.number() != 10 || located.number() != 20 || at.number() != 13 ||
       both.number() != 23 || other.number() != 24)
     return 3;
+  auto small = [](auto a) requires is_small<decltype(a)> { return 1; };
+  auto doubled = []<typename T>(T a) requires requires(T b) { a + b; } {
+    return a + a;
+  };
+  if (small('c') != 1 || doubled(2) != 4)
+    return 4;
   return 0;
 }
