@@ -15466,6 +15466,18 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     SgStatement *emissionStatement = qualificationUseSite(
         compoundLiteral, inheritedAttribute.get_currentStatement());
     SgScopeStatement *emissionScope = inheritedAttribute.get_currentScope();
+    // The scope of a literal in the signature of a function is the one of its
+    // declarator, inside the scope of the function.
+    auto *declaratorScope = isSgDeclarationScope(semanticScope);
+    auto *declarator =
+        declaratorScope != nullptr
+            ? isSgDeclarationStatement(
+                  SageBuilder::getDeclarationScopeOwner(declaratorScope))
+            : nullptr;
+    const bool isInSignature =
+        declarator != nullptr && (declarator == emissionStatement ||
+                                  scopes_are_equivalent_for_name_qualification(
+                                      emissionScope, declarator->get_scope()));
     if (symbol == nullptr || initializedName == nullptr ||
         hiddenDeclaration == nullptr || auxiliary == nullptr ||
         semanticScope == nullptr || auxiliary->get_parent() != semanticScope ||
@@ -15491,8 +15503,8 @@ NameQualificationTraversal::evaluateInheritedAttribute(
             symbol ||
         emissionStatement == nullptr ||
         emissionStatement == hiddenDeclaration || emissionScope == nullptr ||
-        !scopes_are_equivalent_for_name_qualification(emissionScope,
-                                                      semanticScope) ||
+        (!isInSignature && !scopes_are_equivalent_for_name_qualification(
+                               emissionScope, semanticScope)) ||
         emissionStatement->get_file_info() == nullptr ||
         !emissionStatement->get_file_info()->isOutputInCodeGeneration()) {
       fprintf(stderr,

@@ -9301,6 +9301,16 @@ bool TemplateExpressionComparison::operator()(
     return left->get_firstNondefiningDeclaration() ==
            right->get_firstNondefiningDeclaration();
   }
+  case V_SgCompoundLiteralExp: {
+    // The value belongs to a hidden variable of each expression.
+    const auto *left = isSgCompoundLiteralExp(expression1)->get_symbol();
+    const auto *right = isSgCompoundLiteralExp(expression2)->get_symbol();
+    ASSERT_not_null(left);
+    ASSERT_not_null(right);
+    return sameType(expression1, expression2) &&
+           (*this)(left->get_declaration()->get_initptr(),
+                   right->get_declaration()->get_initptr());
+  }
   case V_SgCompoundRequirement: {
     const auto *left = isSgCompoundRequirement(expression1);
     const auto *right = isSgCompoundRequirement(expression2);
@@ -32702,6 +32712,15 @@ bool SageInterface::isLambdaFunction(SgFunctionDeclaration *func) {
          call_operator->get_firstNondefiningDeclaration();
 }
 
+bool SageInterface::isInLambda(SgNode *node) {
+  for (; node != nullptr; node = node->get_parent()) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (function != nullptr && isLambdaFunction(function))
+      return true;
+  }
+  return false;
+}
+
 SgStatement *SageInterface::getStatementHoldingLambda(SgNode *node) {
   SgStatement *holder = nullptr;
   for (SgNode *current = node; current != nullptr;
@@ -32714,8 +32733,13 @@ SgStatement *SageInterface::getStatementHoldingLambda(SgNode *node) {
     current = isSgClassDefinition(function->get_scope())
                   ->get_declaration()
                   ->get_lambda_expression();
-    holder = getEnclosingStatement(current);
-    ASSERT_not_null(holder);
+    while (isSgStatement(current) == nullptr && isSgType(current) == nullptr) {
+      current = current->get_parent();
+      ASSERT_not_null(current);
+    }
+    holder = isSgStatement(current);
+    if (holder == nullptr)
+      return nullptr;
   }
   return holder;
 }
