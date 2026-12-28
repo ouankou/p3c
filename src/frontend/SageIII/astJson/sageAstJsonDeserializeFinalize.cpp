@@ -5657,6 +5657,8 @@ void collectTypeDependencyIds(const JsonValue &json,
     harvest_id(json.find("symbol_declaration"), true);
     harvest_id(json.find("class_symbol_declaration"), true);
     harvest_id(json.find("nonreal_symbol_declaration"), true);
+    harvest_id(json.find("new_operator_declaration"));
+    harvest_id(json.find("delete_operator_declaration"));
     harvest_id(json.find("c_implicit_declaration"));
     harvest_id(json.find("semantic_function_declaration"));
     harvest_id(json.find("semantic_member_function_declaration"));
@@ -13001,6 +13003,42 @@ static void constructFunctionDefinitions(
   }
 }
 
+/** Whether a variable can't be built yet.  `int (*f)(struct tag *);` owns the
+    scope that has the declaration of `tag`.  This scope belongs to the scope
+    that encloses the variable, which must exist first. */
+static bool waitsForDeclaratorScope(const NodeRecord &record,
+                                    const NodeMap &nodes) {
+  const uint64_t scope = singleEdgeTarget(record, "source_declarator_scope");
+  return scope != 0 && nodes.count(scope) == 0;
+}
+
+/** Whether all declarations are there that the constructor of a template needs.
+ */
+static bool templateSourcesReady(const NodeRecord &record,
+                                 const NodeMap &nodes) {
+  for (const char *field :
+       {"specializedTemplateDeclaration", "instantiatedFromMemberTemplate"}) {
+    const uint64_t source = singleEdgeTarget(record, field);
+    if (source != 0 && nodes.count(source) == 0)
+      return false;
+  }
+  return true;
+}
+
+static void constructTemplate(const NodeRecord &record, NodeMap &nodes,
+                              SgProject *project) {
+  const uint64_t primary =
+      singleEdgeTarget(record, "specializedTemplateDeclaration");
+  SgDeclarationStatement *selected =
+      primary != 0 ? nodeByIdAs<SgDeclarationStatement>(nodes, primary)
+                   : nullptr;
+  SgNode *node =
+      createNodeFromRecord(record, project, nullptr, nullptr, nullptr, nullptr,
+                           selected, nullptr, nullptr, nodes);
+  requireRestoredKind(node, record);
+  nodes.emplace(record.id, node);
+}
+
 static void
 constructClassDefinitions(const AstFileRecord &ast, NodeMap &nodes,
                           SgProject *project,
@@ -13018,6 +13056,22 @@ constructClassDefinitions(const AstFileRecord &ast, NodeMap &nodes,
       SgNode *node = createNodeFromRecord(record, project, nodes);
       requireRestoredKind(node, record);
       nodes.emplace(record.id, node);
+      constructed = true;
+    }
+    for (const NodeRecord &record : ast.nodes) {
+      const bool is_template = record.kind == "SgTemplateVariableDeclaration";
+      if ((!is_template && record.kind != "SgVariableDeclaration") ||
+          nodes.count(record.id) != 0 ||
+          waitsForDeclaratorScope(record, nodes) ||
+          (is_template && !templateSourcesReady(record, nodes)))
+        continue;
+      if (is_template) {
+        constructTemplate(record, nodes, project);
+      } else {
+        SgNode *node = createNodeFromRecord(record, project, nodes);
+        requireRestoredKind(node, record);
+        nodes.emplace(record.id, node);
+      }
       constructed = true;
     }
     restoreAvailableParentsAndScopes(ast, nodes);
@@ -13366,30 +13420,26 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
     const size_t previous_size = pending_templates.size();
     for (size_t index = 0; index < pending_templates.size();) {
       const NodeRecord &record = *pending_templates[index];
-      const uint64_t primary =
-          singleEdgeTarget(record, "specializedTemplateDeclaration");
-      const uint64_t member_pattern =
-          singleEdgeTarget(record, "instantiatedFromMemberTemplate");
-      if ((primary != 0 && nodes.count(primary) == 0) ||
-          (member_pattern != 0 && nodes.count(member_pattern) == 0)) {
+      if (waitsForDeclaratorScope(record, nodes) ||
+          !templateSourcesReady(record, nodes)) {
         ++index;
         continue;
       }
-      SgDeclarationStatement *selected =
-          primary != 0 ? nodeByIdAs<SgDeclarationStatement>(nodes, primary)
-                       : nullptr;
-      SgNode *node =
-          createNodeFromRecord(record, project, nullptr, nullptr, nullptr,
-                               nullptr, selected, nullptr, nullptr, nodes);
-      requireRestoredKind(node, record);
-      nodes.emplace(record.id, node);
+      constructTemplate(record, nodes, project);
       pending_templates[index] = pending_templates.back();
       pending_templates.pop_back();
     }
-    if (pending_templates.size() == previous_size)
+    if (pending_templates.size() == previous_size) {
+      // Variable templates can wait for the scopes of their declarators.
+      if (std::any_of(pending_templates.begin(), pending_templates.end(),
+                      [&](const NodeRecord *record) {
+                        return waitsForDeclaratorScope(*record, nodes);
+                      }))
+        break;
       throw std::runtime_error(
           "AST JSON template declarations have missing or cyclic primary "
           "dependencies");
+    }
   }
   for (const NodeRecord &record : ast.nodes) {
     if (record.kind == "SgFunctionParameterTypeList")
@@ -13427,7 +13477,9 @@ SgSourceFile *reconstructSourceFile(const AstFileRecord &ast,
         record.kind == "SgUsingDirectiveStatement" ||
         record.kind == "SgUsingDeclarationStatement" ||
         record.kind == "SgTemplateInstantiationDirectiveStatement" ||
-        record.kind == "SgLambdaExp" || record.kind == "SgLambdaCapture") {
+        record.kind == "SgLambdaExp" || record.kind == "SgLambdaCapture" ||
+        (record.kind == "SgVariableDeclaration" &&
+         waitsForDeclaratorScope(record, nodes))) {
       continue;
     }
     SgNode *node = nullptr;
