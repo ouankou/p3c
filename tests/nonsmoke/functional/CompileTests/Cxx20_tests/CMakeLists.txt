@@ -136,6 +136,7 @@ set(CXX20_TESTCODES
   rex_frontend_constrained_overload_identity.cpp
   rex_frontend_explicit_specifier_written.cpp
   rex_frontend_range_init_declarator_identity.cpp
+  rex_frontend_signature_lambdas.cpp
   rex_frontend_init_captures.cpp
   rex_frontend_paren_list_array_unknown_bound.cpp
   rex_frontend_defaulted_comparison_owner.cpp
@@ -740,6 +741,7 @@ foreach(_source
   rex_frontend_dependent_designators
   rex_frontend_lambda_return_types
   rex_frontend_lambda_specifiers
+  rex_frontend_signature_lambdas
   rex_frontend_using_concepts
   )
   rex_add_header_roundtrip_test(${_source} c++20 Cxx20_tests)

@@ -10244,6 +10244,11 @@ bool ClangToSageTranslator::VisitCharacterLiteral(
   return VisitExpr(character_literal, node);
 }
 
+// The name of the hidden variable that holds the value of the literal.
+static SgName nameOfCompoundLiteral(const clang::CompoundLiteralExpr *literal) {
+  return "compound_literal_" + Rose::StringUtility::numberToString(literal);
+}
+
 bool ClangToSageTranslator::VisitChooseExpr(clang::ChooseExpr *choose_expr,
                                             SgNode **node) {
   const Rose::ClangFrontend::ChooseExprOperands operands =
@@ -10314,6 +10319,17 @@ bool ClangToSageTranslator::VisitCompoundLiteralExpr(
            "and Sage result slot are required"
         << std::endl;
     ROSE_ABORT();
+  }
+
+  // An expression in the signature of a function is translated for the source
+  // and for the function's type.
+  if (auto *declarator = isSgDeclarationScope(SageBuilder::topScopeStack())) {
+    SgVariableSymbol *translated = declarator->lookup_variable_symbol(
+        nameOfCompoundLiteral(compound_literal));
+    if (translated != nullptr) {
+      *node = SageBuilder::buildCompoundLiteralExp_nfi(translated);
+      return VisitExpr(compound_literal, node);
+    }
   }
 
   clang::TypeSourceInfo *type_info = compound_literal->getTypeSourceInfo();
@@ -10397,8 +10413,7 @@ bool ClangToSageTranslator::VisitCompoundLiteralExpr(
     ROSE_ABORT();
   }
 
-  SgName name = std::string("compound_literal_") +
-                Rose::StringUtility::numberToString(compound_literal);
+  const SgName name = nameOfCompoundLiteral(compound_literal);
   if (scope->lookup_variable_symbol(name) != nullptr) {
     std::cerr << "REX_FRONTEND_INVARIANT[compound-literal-symbol]: hidden "
                  "compound-literal name collides in its exact Sage scope"
@@ -14851,6 +14866,15 @@ bool ClangToSageTranslator::lambdaHasConstexprSpecifier(
   return false;
 }
 
+// The declaration in a template that shares its constraints with an instance.
+static clang::Decl *signaturePattern(const clang::FunctionDecl *function) {
+  if (function == nullptr)
+    return nullptr;
+  if (auto *function_template = function->getDescribedFunctionTemplate())
+    return function_template->getInstantiatedFromMemberTemplate();
+  return function->getTemplateInstantiationPattern(/*ForDefinition=*/false);
+}
+
 bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
                                             SgNode **node) {
   (void)hasExactSemanticExpressionConstructionRole("VisitLambdaExpr");
@@ -14890,6 +14914,11 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
     lambda_closure_semantic_owner = function_def->get_body();
   }
 
+  const clang::DeclContext *closure_context =
+      clang_lambda_class->getDeclContext();
+  const auto *context_function =
+      llvm::dyn_cast<clang::FunctionDecl>(closure_context);
+  const clang::FunctionDecl *signature_function = nullptr;
   const clang::ParmVarDecl *default_argument_parameter =
       defaultArgumentParameterForLambda(clang_lambda_class);
   const clang::FunctionDecl *default_argument_function =
@@ -14919,11 +14948,42 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
       ROSE_ABORT();
     }
     lambda_closure_semantic_owner = parameter_scope;
+  } else {
+    // Several declarations and instances share the closures in the signature
+    // of a function and in types.  Such a closure belongs to its context in
+    // the source, not to the scope that needs it first.
+    const auto signature = std::find_if(
+        p_function_parameter_construction_stack.begin(),
+        p_function_parameter_construction_stack.end(), [&](const auto &frame) {
+          return frame.declaration_scope == lambda_expression_parent;
+        });
+    if (signature != p_function_parameter_construction_stack.end())
+      signature_function = signature->declaration;
+    if (context_function == nullptr ||
+        (signature_function != nullptr &&
+         signature_function->getCanonicalDecl() !=
+             context_function->getCanonicalDecl())) {
+      lambda_closure_semantic_owner = resolveScopeFromDeclContext(
+          const_cast<clang::DeclContext *>(closure_context));
+      if (auto *function =
+              isSgFunctionDefinition(lambda_closure_semantic_owner))
+        lambda_closure_semantic_owner = function->get_body();
+      ASSERT_not_null(lambda_closure_semantic_owner);
+    }
   }
 
-  SgClassDeclaration *canonical_closure =
-      isSgClassDeclaration(lookupExactSgDeclarationForClangDecl(
-          const_cast<clang::CXXRecordDecl *>(clang_lambda_class), false));
+  auto find_canonical_closure = [&] {
+    return isSgClassDeclaration(lookupExactSgDeclarationForClangDecl(
+        const_cast<clang::CXXRecordDecl *>(clang_lambda_class), false));
+  };
+  SgClassDeclaration *canonical_closure = find_canonical_closure();
+  clang::Decl *pattern = signaturePattern(signature_function);
+  if (canonical_closure == nullptr && pattern != nullptr &&
+      p_decl_translation_in_progress.count(pattern) == 0) {
+    // The body of the lambda names the template parameters of the pattern.
+    lookupExactSgDeclarationForClangDecl(pattern, /*allow_on_demand=*/true);
+    canonical_closure = find_canonical_closure();
+  }
   if (canonical_closure != nullptr) {
     auto *canonical_scope =
         isSgDeclarationScope(canonical_closure->get_scope());
@@ -14946,9 +15006,30 @@ bool ClangToSageTranslator::VisitLambdaExpr(clang::LambdaExpr *lambda_expr,
         scope = scope->get_scope();
       return is_candidate(scope);
     };
+    // Clang can also give the closures in a signature the function as context.
+    auto belongs_to_function = [&](SgScopeStatement *candidate) {
+      if (context_function == nullptr ||
+          isSgDeclarationScope(lambda_expression_parent) == nullptr)
+        return false;
+      auto *definition = isSgFunctionDefinition(candidate->get_parent());
+      auto *declarator_scope = isSgDeclarationScope(candidate);
+      SgDeclarationStatement *owner =
+          definition != nullptr ? definition->get_declaration()
+          : declarator_scope != nullptr
+              ? isSgDeclarationStatement(
+                    SageBuilder::getDeclarationScopeOwner(declarator_scope))
+              : nullptr;
+      auto *function =
+          isSgDeclarationStatement(lookupExactSgDeclarationForClangDecl(
+              const_cast<clang::FunctionDecl *>(context_function), false));
+      return owner != nullptr && function != nullptr &&
+             owner->get_firstNondefiningDeclaration() ==
+                 function->get_firstNondefiningDeclaration();
+    };
     if (outer == nullptr || (outer != lambda_closure_semantic_owner &&
                              (default_argument_function != nullptr ||
-                              !encloses_expression(outer)))) {
+                              (!encloses_expression(outer) &&
+                               !belongs_to_function(outer))))) {
       std::cerr << "REX_FRONTEND_INVARIANT[lambda-closure-owner]: canonical "
                    "closure does not own the exact expression scope"
                 << std::endl;

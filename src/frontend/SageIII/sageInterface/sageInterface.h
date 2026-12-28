@@ -2293,8 +2293,12 @@ ROSE_DLL_API bool isLambdaFunction(SgFunctionDeclaration *func);
 //! A lambda's parameters and body belong to the call operator of its closure
 //! class, which is no source text itself.  For nested lambdas the result is the
 //! statement that holds the outermost one.  It is null for a node that has no
-//! text, such as the closure class or a declaration in an auxiliary list.
+//! text, such as the closure class or a declaration in an auxiliary list, and
+//! for a lambda in a type, which statements share.
 ROSE_DLL_API SgStatement *getStatementHoldingLambda(SgNode *node);
+
+//! Whether a node is a part of the parameters or the body of a lambda.
+ROSE_DLL_API bool isInLambda(SgNode *node);
 
 //! Whether the node is the definition that the frontend made for a function
 //! declared `= default`.  The source has no text for it.

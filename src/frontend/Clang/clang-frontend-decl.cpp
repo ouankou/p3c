@@ -6563,6 +6563,17 @@ static void validate_exact_semantic_function_provenance(SgNode *root,
   }
 }
 
+// The value of a compound literal in a written noexcept-specifier.  It belongs
+// to a hidden variable of the function's declarator.
+static bool isSourceCompoundLiteral(SgNode *node) {
+  auto *value = isSgAggregateInitializer(node);
+  return value != nullptr &&
+         value->get_source_form() ==
+             SgAggregateInitializer::
+                 e_aggregate_initializer_source_compound_literal &&
+         !SageInterface::hasSemanticOnlyFrontendSourcePosition(value);
+}
+
 static void validate_exact_function_source_subtree(SgNode *source_root,
                                                    const char *context) {
   if (source_root == nullptr || context == nullptr) {
@@ -6573,7 +6584,8 @@ static void validate_exact_function_source_subtree(SgNode *source_root,
             static_cast<void *>(source_root));
     ROSE_ABORT();
   }
-  if (auto *expression = isSgExpression(source_root)) {
+  auto *expression = isSgExpression(source_root);
+  if (expression != nullptr && !isSourceCompoundLiteral(expression)) {
     auto *signature = isSgFunctionType(expression->get_parent());
     auto *declaration = isSgFunctionDeclaration(
         signature != nullptr ? signature->get_parent() : nullptr);
@@ -6602,7 +6614,7 @@ static void validate_exact_function_source_subtree(SgNode *source_root,
                   written->get_mfunc_specifier() ==
                       member->get_mfunc_specifier());
     }
-  } else {
+  } else if (expression == nullptr) {
     ROSE_ASSERT(isSgBasicBlock(source_root) != nullptr);
   }
 
@@ -6826,6 +6838,17 @@ static void validate_exact_function_source_subtree(SgNode *source_root,
   }
 }
 
+// The body of a lambda is source text, also in the signature of a function that
+// is only declared for lookup.
+static bool isSourceBodyOfLambda(SgNode *node) {
+  auto *body = isSgBasicBlock(node);
+  auto *definition =
+      body != nullptr ? isSgFunctionDefinition(body->get_parent()) : nullptr;
+  return definition != nullptr && definition->get_body() == body &&
+         SageInterface::isLambdaFunction(definition->get_declaration()) &&
+         !SageInterface::hasSemanticOnlyFrontendSourcePosition(body);
+}
+
 static void mark_exact_semantic_function_owned_subtree(
     SgNode *root, SgBasicBlock *exact_source_body = nullptr,
     bool preserve_root_physical_source = false) {
@@ -6922,6 +6945,11 @@ static void mark_exact_semantic_function_owned_subtree(
     // Source bodies and declaration-local exception operands retain their
     // independently validated provenance under semantic function ownership.
     if (current == exact_source_body) {
+      continue;
+    }
+    if (isSourceBodyOfLambda(current) || isSourceCompoundLiteral(current)) {
+      validate_exact_function_source_subtree(
+          current, "mark_exact_semantic_function_owned_subtree:operand");
       continue;
     }
     if (auto *expression = isSgExpression(current)) {
@@ -17468,6 +17496,10 @@ static void validate_semantic_owned_located_subtree(
     }
     if (source_bodies.count(current) != 0) {
       require_exact_source_provenance(isSgBasicBlock(current), context);
+      validate_exact_function_source_subtree(current, context);
+      continue;
+    }
+    if (isSourceCompoundLiteral(current)) {
       validate_exact_function_source_subtree(current, context);
       continue;
     }
@@ -41173,7 +41205,8 @@ void ClangToSageTranslator::publishPendingLocalTag(
   }
 }
 
-// The closest block around the node in the function that contains it.
+// The closest block around the node in the function that contains it.  (The
+// uses of a default argument or initializer don't contain it.)
 const clang::CompoundStmt *ClangToSageTranslator::nearestCompoundStmt(
     const clang::DynTypedNode &node) const {
   if (p_compiler_instance == nullptr)
@@ -41190,7 +41223,9 @@ const clang::CompoundStmt *ClangToSageTranslator::nearestCompoundStmt(
           continue;
         if (const auto *block = parent.get<clang::CompoundStmt>())
           blocks.insert(block);
-        else if (parent.get<clang::FunctionDecl>() == nullptr)
+        else if (parent.get<clang::FunctionDecl>() == nullptr &&
+                 parent.get<clang::CXXDefaultArgExpr>() == nullptr &&
+                 parent.get<clang::CXXDefaultInitExpr>() == nullptr)
           next.push_back(parent);
       }
     }
@@ -63223,22 +63258,22 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           : nullptr;
   const clang::Expr *clang_trailing_requires_clause =
       function_decl->getTrailingRequiresClause().ConstraintExpr;
+  // Returns whether the function has template parameters.
+  auto push_template_parameters = [&]() {
+    if (translated_template_param_list == nullptr)
+      return false;
+    ClangTemplateParameterMap parameters = collectExactTemplateParameters(
+        translated_template_param_list, "function signature");
+    if (parameters.empty())
+      return false;
+    p_exact_template_parameter_stack.push_back(std::move(parameters));
+    return true;
+  };
   auto with_template_parameters = [&](auto &&construct) {
-    ClangTemplateParameterMap exact_parameter_names;
-    if (translated_template_param_list != nullptr) {
-      exact_parameter_names = collectExactTemplateParameters(
-          translated_template_param_list, "function signature expression");
-    }
-    const bool has_exact_parameter_names = !exact_parameter_names.empty();
-    if (has_exact_parameter_names) {
-      p_exact_template_parameter_stack.push_back(
-          std::move(exact_parameter_names));
-    }
+    const bool has_template_parameters = push_template_parameters();
     auto constructed = construct();
-    if (has_exact_parameter_names) {
-      ROSE_ASSERT(!p_exact_template_parameter_stack.empty());
+    if (has_template_parameters)
       p_exact_template_parameter_stack.pop_back();
-    }
     return constructed;
   };
   auto in_function_signature_context = [&](auto &&construct) {
@@ -63306,34 +63341,23 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     return nullptr;
   };
-  auto clone_published_constraint = [&](const clang::Expr *constraint,
-                                        SgExpression *published,
-                                        const char *role) -> SgExpression * {
-    if ((constraint == nullptr) != (published == nullptr)) {
+  // A copy of the published expression would have closures of its own.  The
+  // builder of the definition compares the constraints.
+  auto translate_published_expression =
+      [&](const clang::Expr *expression, SgExpression *published,
+          const char *role) -> SgExpression * {
+    ROSE_ASSERT(published == nullptr ||
+                published->get_parent() == phase_c_exact_canonical_shell);
+    if ((expression == nullptr) != (published == nullptr)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[function-body-phase-contract]: Phase-C "
-              "function=%s %s constraint disagrees with its published "
+              "function=%s %s expression disagrees with its published "
               "canonical signature\n",
               function_decl->getQualifiedNameAsString().c_str(), role);
       ROSE_ABORT();
     }
-    if (published == nullptr) {
-      return nullptr;
-    }
-    ROSE_ASSERT(published->get_parent() == phase_c_exact_canonical_shell);
-    SgExpression *translated = SageInterface::deepCopySemantic(published);
-    if (translated == nullptr || translated->get_parent() != nullptr ||
-        !SageInterface::constraintExpressionEquivalence(translated,
-                                                        published)) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[function-body-phase-contract]: Phase-C "
-              "function=%s could not clone its exact canonical %s constraint\n",
-              function_decl->getQualifiedNameAsString().c_str(), role);
-      ROSE_ABORT();
-    }
-    validate_semantic_owned_located_subtree(
-        translated, "translateFunctionDeclCommon:phase-c-canonical-constraint");
-    return translated;
+    return translate_function_signature_expression(
+        expression, /*force_semantic_expression=*/true);
   };
 
   auto require_semantic_function_identity = [&](SgFunctionDeclaration
@@ -63627,6 +63651,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
     ++p_preserve_current_class_qualifier_depth;
     p_template_parameter_decl_context_stack.push_back(function_decl);
+    const bool has_template_parameters = push_template_parameters();
 
     if (clang::TypeSourceInfo *type_info = function_type_source_info) {
       for (clang::TypeLoc type_loc = type_info->getTypeLoc();
@@ -64120,11 +64145,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
 
     if (phase_c_exact_declaration_shell != nullptr) {
-      translated_template_requires_clause = clone_published_constraint(
+      translated_template_requires_clause = translate_published_expression(
           clang_template_requires_clause,
           template_constraint_for_declaration(phase_c_exact_canonical_shell),
           "template");
-      translated_trailing_requires_clause = clone_published_constraint(
+      translated_trailing_requires_clause = translate_published_expression(
           clang_trailing_requires_clause,
           phase_c_exact_canonical_shell->get_trailingRequiresClause(),
           "trailing");
@@ -64146,7 +64171,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           (phase_c_exact_canonical_shell->get_explicit_specifier_expression() ==
            nullptr));
       if (!imported_definition_has_no_prior_declaration)
-        translated_explicit_condition = clone_published_constraint(
+        translated_explicit_condition = translate_published_expression(
             explicit_specifier.getExpr(),
             phase_c_exact_canonical_shell->get_explicit_specifier_expression(),
             "explicit specifier");
@@ -64277,6 +64302,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return SageBuilder::internFunctionType(std::move(candidate));
     });
 
+    if (has_template_parameters)
+      p_exact_template_parameter_stack.pop_back();
     ROSE_ASSERT(!p_template_parameter_decl_context_stack.empty());
     p_template_parameter_decl_context_stack.pop_back();
     ROSE_ASSERT(p_preserve_current_class_qualifier_depth > 0);

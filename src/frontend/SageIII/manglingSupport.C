@@ -1780,6 +1780,16 @@ string mangleExpression(const SgExpression *expr) {
       mangled_name << "_eDesignator_";
       break;
     }
+    case V_SgCompoundLiteralExp: {
+      const SgCompoundLiteralExp *literal = isSgCompoundLiteralExp(expr);
+      ASSERT_not_null(literal->get_symbol());
+      const SgInitializedName *value = literal->get_symbol()->get_declaration();
+      mangled_name << "_bCompoundLiteralExp_"
+                   << value->get_type()->get_mangled().getString() << "_"
+                   << mangleExpression(value->get_initptr())
+                   << "_eCompoundLiteralExp_";
+      break;
+    }
     case V_SgLambdaExp: {
       // Every lambda expression has a class of its own.
       const SgClassDeclaration *closure =

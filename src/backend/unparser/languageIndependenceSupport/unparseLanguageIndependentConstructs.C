@@ -2855,11 +2855,11 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
     info.unset_forceAstStatementEmission();
   }
 
-  // A statement in a lambda is part of the text of the statement that holds the
-  // lambda, which is written from the tokens or from the AST as a whole.
+  // A statement in a lambda is part of the text of the statement or type that
+  // holds the lambda, which is written from the tokens or the AST as a whole.
   const bool hasTokenFrontier =
       !usingUnparseToString && !forceAstStatementEmission &&
-      SageInterface::getStatementHoldingLambda(stmt) == nullptr;
+      !SageInterface::isInLambda(stmt);
 
   bool statementUnparsedUsingTokenStream = false;
 
