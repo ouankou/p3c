@@ -4381,6 +4381,10 @@ defaultArgumentParameterForLambda(const clang::CXXRecordDecl *declaration) {
   return owner;
 }
 
+static clang::SourceRange
+writtenDeclarationRange(const clang::Decl *declaration,
+                        const clang::SourceManager &source_manager);
+
 namespace {
 
 static unsigned countEnclosingClassTemplateSpecializationLevels(
@@ -4486,7 +4490,10 @@ static bool canLexTrailingDeclToken(clang::SourceLocation loc,
 static bool macroDeclarationSpellingOwnsTrailingSemicolon(
     const clang::Decl *decl, clang::SourceManager &sm,
     const clang::LangOptions &lang_opts) {
-  if (decl == nullptr || !decl->getEndLoc().isMacroID()) {
+  const clang::SourceLocation end =
+      decl != nullptr ? writtenDeclarationRange(decl, sm).getEnd()
+                      : clang::SourceLocation();
+  if (!end.isMacroID()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-terminator]: macro spelling "
             "classification requires an exact macro declaration endpoint\n");
@@ -4494,7 +4501,7 @@ static bool macroDeclarationSpellingOwnsTrailingSemicolon(
   }
 
   const clang::SourceLocation spelling_end =
-      sm.getFileLoc(sm.getSpellingLoc(decl->getEndLoc()));
+      sm.getFileLoc(sm.getSpellingLoc(end));
   if (!canLexTrailingDeclToken(spelling_end, sm)) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[declaration-terminator]: macro "
@@ -27750,7 +27757,9 @@ static const clang::FunctionDecl *
 friendSpecialization(const clang::FriendDecl *friend_decl) {
   const auto *function =
       llvm::dyn_cast_or_null<clang::FunctionDecl>(friend_decl->getFriendDecl());
-  return function != nullptr && function->getPrimaryTemplate() != nullptr
+  return function != nullptr &&
+                 (function->getPrimaryTemplate() != nullptr ||
+                  function->getInstantiatedFromMemberFunction() != nullptr)
              ? function
              : nullptr;
 }
@@ -27823,7 +27832,7 @@ static clang::Decl *listedDeclaration(clang::Decl *declaration) {
   if (function != nullptr && record != nullptr &&
       function->getFriendObjectKind() != clang::Decl::FOK_None) {
     for (clang::FriendDecl *friend_decl : record->friends()) {
-      if (declaratorOf(friend_decl) == function)
+      if (friend_decl->getFriendDecl() == function)
         return friend_decl;
     }
   }
@@ -28033,10 +28042,11 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   }
 
   auto supported_member = [](clang::Decl *member) {
-    if (auto *friend_decl = llvm::dyn_cast_or_null<clang::FriendDecl>(member))
+    if (is_semantic_template_instantiation_record_member(member))
+      return false;
+    if (auto *friend_decl = llvm::dyn_cast<clang::FriendDecl>(member))
       member = friend_decl->getFriendDecl();
     return member != nullptr &&
-           !is_semantic_template_instantiation_record_member(member) &&
            (llvm::isa<clang::VarDecl>(member) ||
             llvm::isa<clang::FieldDecl>(member) ||
             llvm::isa<clang::FunctionDecl>(member) ||
@@ -28672,8 +28682,11 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
     member_access.set_modifier(group_access.get_modifier());
     member_access.set_is_explicit(group_access.get_is_explicit());
 
-    clang::SourceRange member_range = preferredDeclSourceRange(
-        clang_declaration, member, &p_compiler_instance->getSourceManager());
+    const clang::SourceRange member_range =
+        llvm::isa<clang::FriendDecl>(clang_declaration)
+            ? writtenDeclarationRange(clang_declaration, source_manager)
+            : preferredDeclSourceRange(clang_declaration, member,
+                                       &source_manager);
     if (!member_range.isValid()) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[source-declaration-group-range]: "
@@ -28740,9 +28753,12 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
   }
 
   const clang::SourceLocation exact_begin =
-      construction.clang_members.front()->getBeginLoc();
+      writtenDeclarationRange(construction.clang_members.front(),
+                              source_manager)
+          .getBegin();
   const clang::SourceLocation exact_end =
-      construction.clang_members.back()->getEndLoc();
+      writtenDeclarationRange(construction.clang_members.back(), source_manager)
+          .getEnd();
   clang::SourceLocation begin = exact_begin;
   if (begin.isMacroID()) {
     begin = source_manager.getExpansionLoc(begin);
@@ -28766,7 +28782,7 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
 
   clang::SourceRange group_range(begin, end);
   bool macro_owns_terminator = false;
-  if (last_clang->getEndLoc().isMacroID()) {
+  if (exact_end.isMacroID()) {
     macro_owns_terminator = macroDeclarationSpellingOwnsTrailingSemicolon(
         last_clang, source_manager, p_compiler_instance->getLangOpts());
   }
@@ -28797,7 +28813,9 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
     for (size_t index = 1; index < construction.clang_members.size(); ++index) {
       clang::SourceLocation previous_end =
           source_manager.getFileLoc(source_manager.getExpansionLoc(
-              construction.clang_members[index - 1]->getEndLoc()));
+              writtenDeclarationRange(construction.clang_members[index - 1],
+                                      source_manager)
+                  .getEnd()));
       clang::SourceLocation current_name =
           source_manager.getFileLoc(source_manager.getExpansionLoc(
               construction.clang_members[index]->getLocation()));
@@ -28815,8 +28833,8 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
     if (!macro_owns_terminator) {
       p_sage_preprocessor_recorder
           ->transferDirectivesToDeclarationGroupTerminator(
-              clang::SourceRange(last_clang->getEndLoc(), group_range.getEnd()),
-              group, published_members.back());
+              clang::SourceRange(exact_end, group_range.getEnd()), group,
+              published_members.back());
     }
   }
   group->validate();
@@ -34045,9 +34063,24 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         writtenFunctionQualifierLoc(source_function);
     auto recorded = p_written_friend_function_qualifiers.find(source_function);
     if (recorded != p_written_friend_function_qualifiers.end()) {
+      const clang::NestedNameSpecifier current =
+          written_qualifier.getNestedNameSpecifier();
+      const clang::NestedNameSpecifier parsed =
+          recorded->second.getNestedNameSpecifier();
+      // The pattern of a member of a nested class names that class with the
+      // parameters of the template: A<T>::nested instead of A<int>::nested.
+      const clang::CXXRecordDecl *parsed_class = parsed.getAsRecordDecl();
+      const clang::CXXRecordDecl *pattern_class =
+          parsed_class != nullptr
+              ? parsed_class->getTemplateInstantiationPattern()
+              : nullptr;
+      const clang::CXXRecordDecl *current_class = current.getAsRecordDecl();
+      const bool names_pattern = pattern_class != nullptr &&
+                                 current_class != nullptr &&
+                                 pattern_class->getCanonicalDecl() ==
+                                     current_class->getCanonicalDecl();
       if (!written_qualifier ||
-          recorded->second.getNestedNameSpecifier().getCanonical() !=
-              written_qualifier.getNestedNameSpecifier().getCanonical()) {
+          (parsed.getCanonical() != current.getCanonical() && !names_pattern)) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[friend-source-qualification]: "
                 "FriendDecl=%p function=%p recorded a qualifier with a "
@@ -55692,8 +55725,9 @@ SgFunctionDeclaration *ClangToSageTranslator::publishHiddenFriendCallable(
                                  : nullptr;
   const bool surface_has_source_ownership =
       declaration_has_exact_source_surface_ownership(surface_decl) ||
-      activeExactSourceDeclarationGroupOwnsPublishedMember(clang_decl,
-                                                           surface_decl);
+      (isSgDeclarationGroupStatement(surface_decl->get_parent()) != nullptr &&
+       activeExactSourceDeclarationGroupOwnsPublishedMember(
+           listedDeclaration(clang_decl), surface_decl));
   if (is_class_like_scope(lexical_scope) && surface_has_source_ownership) {
     if (!surface_decl->get_declarationModifier().isFriend()) {
       fprintf(stderr,
@@ -73318,6 +73352,21 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         publish_family_access(isSgFunctionDeclaration(mapped->second));
       }
     }
+  }
+
+  for (clang::FunctionDecl *redeclaration :
+       collect_function_redecls(function_decl)) {
+    // Clang can give the definition to a friend's function, which is then
+    // translated apart from the friend.
+    auto *friend_decl =
+        llvm::dyn_cast<clang::FriendDecl>(listedDeclaration(redeclaration));
+    auto translated = p_decl_translation_map.find(friend_decl);
+    if (friend_decl == nullptr || translated == p_decl_translation_map.end())
+      continue;
+    auto *written = isSgFunctionDeclaration(translated->second);
+    ROSE_ASSERT(written != nullptr);
+    written->set_definingDeclaration(
+        sg_function_decl->get_definingDeclaration());
   }
 
   if (source_capable_body_has_no_emission_owner &&
