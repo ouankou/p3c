@@ -1233,6 +1233,23 @@ void Unparse_Type::unparseDeclType(SgType *type, SgUnparse_Info &info) {
   }
 }
 
+void Unparse_Type::unparseConstructedType(SgType *type,
+                                          const SgUnparse_Info &info) {
+  if (isSgTypeUnsignedInt(type) != nullptr) {
+    curprint("unsigned");
+    return;
+  }
+  SgUnparse_Info first_part(info);
+  first_part.unset_isTypeSecondPart();
+  first_part.set_isTypeFirstPart();
+  unparseType(type, first_part);
+
+  SgUnparse_Info second_part(info);
+  second_part.unset_isTypeFirstPart();
+  second_part.set_isTypeSecondPart();
+  unparseType(type, second_part);
+}
+
 void Unparse_Type::unparseTypeOfType(SgType *type, SgUnparse_Info &info) {
   SgTypeOfType *typeof_node = isSgTypeOfType(type);
   ASSERT_not_null(typeof_node);
