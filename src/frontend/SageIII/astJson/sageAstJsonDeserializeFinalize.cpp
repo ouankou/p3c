@@ -12248,6 +12248,20 @@ static bool constructSignatureDependency(
                         construction_fields, constructed_symbol_bases, visiting,
                         delayed_declarations, construction);
   }
+  // The constraint of an instance can name a parameter of its template.
+  if (record.kind == "SgInitializedName")
+    if (uint64_t function = singleEdgeTarget(record, "declptr");
+        function != 0 && nodes.count(function) == 0 &&
+        visiting.count(function) == 0 &&
+        isFunctionDeclarationRecordKind(ast.node(function).kind))
+      return constructSignatureDependency(ast, bindings, nodes, function, false,
+                                          false, construction_fields,
+                                          constructed_symbol_bases, visiting,
+                                          delayed_declarations, construction) &&
+             constructSignatureDependency(
+                 ast, bindings, nodes, id, needs_symbol, needs_type,
+                 construction_fields, constructed_symbol_bases, visiting,
+                 delayed_declarations, construction);
   static const VariantVector expression_variants(V_SgExpression);
   const bool template_argument = record.kind == "SgTemplateArgument";
   const bool base_class = record.kind == "SgBaseClass" ||
@@ -12259,26 +12273,53 @@ static bool constructSignatureDependency(
       record.kind == "SgTypedefDeclaration" ||
       record.kind == "SgTemplateTypedefDeclaration" ||
       record.kind == "SgTemplateInstantiationTypedefDeclaration";
+  const bool requirement_scope =
+      record.kind == "SgFunctionParameterScope" &&
+      ast.node(requiredSingleEdgeTarget(record, "parent")).kind ==
+          "SgRequiresExpr";
   if (!kindInVariants(record.kind, expression_variants) && !template_argument &&
-      !declaration && !base_class)
+      !declaration && !base_class && !requirement_scope)
     return false;
   if (!visiting.insert(id).second)
     throw std::runtime_error(
         "AST JSON function signature has cyclic operands: " +
         std::to_string(id));
   std::unordered_set<uint64_t> dependencies, symbols, types;
+  // A default argument needs the complete parameter list of the function.
+  const NodeRecord *parameters = nullptr;
+  if (record.kind == "SgCxxDefaultInitExp")
+    if (uint64_t parameter = singleEdgeTarget(record, "source_declaration")) {
+      parameters =
+          &ast.node(requiredSingleEdgeTarget(ast.node(parameter), "parent"));
+      if (parameters->kind != "SgFunctionParameterList")
+        parameters = nullptr;
+    }
   if (declaration)
     collectDelayedDeclarationDependencies(ast, record, nodes, dependencies,
                                           symbols, types);
+  else if (requirement_scope)
+    dependencies.insert(
+        requiredSingleEdgeTarget(record, "completed_semantic_scope"));
   else {
     collectTypeDependencyIds(record.properties, dependencies, symbols, types);
     for (const EdgeRecord &edge : record.edges)
       if (edge.field != "parent" && edge.target != 0)
         dependencies.insert(edge.target);
+    if (record.kind == "SgRequiresExpr")
+      for (const char *field :
+           {"local_parameter_list", "local_parameter_list_syntax"})
+        if (uint64_t list = singleEdgeTarget(record, field))
+          for (const EdgeRecord &edge : edgesFor(ast.node(list), "args"))
+            dependencies.insert(edge.target);
     if (record.kind == "SgCxxSubobjectDestruction")
       if (uint64_t member = singleEdgeTarget(record, "member_target"))
         dependencies.insert(
             requiredSingleEdgeTarget(ast.node(member), "parent"));
+    if (parameters != nullptr) {
+      dependencies.insert(requiredSingleEdgeTarget(*parameters, "parent"));
+      for (const EdgeRecord &edge : edgesFor(*parameters, "args"))
+        dependencies.insert(edge.target);
+    }
   }
   bool ready = true;
   for (uint64_t dependency : dependencies)
@@ -12323,8 +12364,11 @@ static bool constructSignatureDependency(
     constructed_symbol_bases.insert(id);
   } else {
     auto node_ids = mappedNodePointers(nodes);
-    constructRecordedNodes(ast, bindings, nodes, {&record}, node_ids, nullptr,
-                           {}, construction, &construction_fields);
+    std::vector<const NodeRecord *> records{&record};
+    if (parameters != nullptr)
+      records.push_back(parameters);
+    constructRecordedNodes(ast, bindings, nodes, records, node_ids, nullptr, {},
+                           construction, &construction_fields);
   }
   return declarationConstructionDependencyReady(ast, nodes, id, needs_symbol,
                                                 needs_type);
