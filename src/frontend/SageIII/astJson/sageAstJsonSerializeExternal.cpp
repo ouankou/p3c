@@ -2313,6 +2313,9 @@ rawNodeProperties(SgNode *node,
                      rawTypeJson(decl->get_field_type(), ids));
     fields.push_back(jsonString("promotion_type") + ": " +
                      rawTypeJson(decl->get_promotion_type(), ids));
+  } else if (auto *declaration = isSgFriendTypeDeclaration(node)) {
+    fields.push_back(jsonString("friend_type") + ": " +
+                     rawTypeJson(declaration->get_friend_type(), ids));
   } else if (auto *alias = isSgNamespaceAliasDeclarationStatement(node)) {
     fields.push_back(rawStringField("name", alias->get_name().getString()));
     fields.push_back(
