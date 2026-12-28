@@ -503,9 +503,13 @@ requireCxxSourceDeclarationGroup(SgDeclarationGroupStatement *owner) {
 
   Sg_File_Info *start = owner->get_startOfConstruct();
   Sg_File_Info *end = owner->get_endOfConstruct();
+  // A group in the body of an instantiated function isn't written anywhere.
+  const bool isSemantic = start != nullptr && start->isCompilerGenerated() &&
+                          end != nullptr && end->isCompilerGenerated();
   if (owner->get_parent() == nullptr || owner->get_scope() == nullptr ||
-      start == nullptr || end == nullptr || start->get_physical_line() <= 0 ||
-      end->get_physical_line() <= 0 ||
+      start == nullptr || end == nullptr ||
+      (!isSemantic &&
+       (start->get_physical_line() <= 0 || end->get_physical_line() <= 0)) ||
       start->get_physical_file_id() != end->get_physical_file_id()) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[source-declaration-group]: group=%p has "
