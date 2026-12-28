@@ -198,7 +198,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  if (mode == "--reject-attributed-wrapper") {
+  if (mode == "--accept-attributed-loop") {
     SgForStatement *loop = exactLoop(direct);
     direct->set_body(nullptr);
     loop->set_parent(nullptr);
@@ -207,8 +207,8 @@ int main(int argc, char **argv) {
       loop->set_parent(attributed);
     direct->set_body(attributed);
     attributed->set_parent(direct);
-    exactLoop(direct);
-    return 1;
+    ROSE_ASSERT(exactLoop(direct) == loop);
+    return 0;
   }
 
   if (mode == "--reject-cycle") {

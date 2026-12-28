@@ -140,6 +140,7 @@ set_tests_properties(
 
 foreach(_positive_mode IN ITEMS
     accept-direct
+    accept-attributed-loop
     accept-basic-block
     accept-transform-wrapper
     accept-cxx-constexpr-factor
@@ -174,7 +175,6 @@ set(_omp_associated_loop_death_cases
   "parallel_wrapper|reject-parallel-wrapper"
   "task_wrapper|reject-task-wrapper"
   "critical_wrapper|reject-critical-wrapper"
-  "attributed_wrapper|reject-attributed-wrapper"
   "cycle|reject-cycle"
   "continue|reject-continue"
   "stale_constant_symbol|reject-stale-constant-symbol")
@@ -203,9 +203,6 @@ foreach(_case IN LISTS _omp_associated_loop_death_cases)
   elseif(_name STREQUAL "critical_wrapper")
     set(_expected_diagnostic
       "^REX_OMP_LOWERING_INVARIANT\\[associated-loop-contract\\]: OpenMP wrapper=0x[[:xdigit:]]+ kind=SgOmpCriticalStatement is not admitted by associated-loop path contract=1$")
-  elseif(_name STREQUAL "attributed_wrapper")
-    set(_expected_diagnostic
-      "^REX_OMP_LOWERING_INVARIANT\\[associated-loop-contract\\]: attributed statement=0x[[:xdigit:]]+ is an explicit semantic/source wrapper and is not supported on an associated-loop path$")
   elseif(_name STREQUAL "cycle")
     set(_expected_diagnostic
       "^REX_OMP_LOWERING_INVARIANT\\[associated-loop-contract\\]: associated-loop owner chain is cyclic at node=0x[[:xdigit:]]+ kind=SgBasicBlock$")

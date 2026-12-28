@@ -193,9 +193,6 @@ void normalizeOmpLoop(SgStatement *node) {
 
   SgScopeStatement *p_scope = target->get_scope();
   ROSE_ASSERT(p_scope != NULL);
-  SgStatement *loop = target->get_body();
-  ROSE_ASSERT(loop != NULL);
-  ROSE_ASSERT(isSgForStatement(loop) != NULL);
 
   Rose_STL_Container<SgOmpClause *> clauses =
       getClause(target, V_SgOmpScheduleClause);

@@ -24,6 +24,12 @@ void removeConditionalsOfRegions(SgSourceFile *);
 //! Gives the loops of the directives the tests of canonical loops.
 void normalizeAssociatedLoops(SgSourceFile *);
 
+//! Takes the attributes of a loop, such as those of `#pragma unroll`, away. The
+//! result is null if the loop has none.
+SgAttributedStatement *takeLoopAttributes(SgForStatement *loop);
+void returnLoopAttributes(SgForStatement *loop,
+                          SgAttributedStatement *attributes);
+
 //! Rewrites the loops of the tile directives, and those of the unroll
 //! directives that are inside a directive which needs their loop.
 void transformAssociatedLoops(SgSourceFile *);
