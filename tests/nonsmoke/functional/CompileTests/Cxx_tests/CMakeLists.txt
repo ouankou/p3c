@@ -68,6 +68,7 @@ set(CXX_TESTCODES
   rex_frontend_implicit_control_flow_scope.cpp
   rex_frontend_header_tags.cpp
   rex_frontend_inline_namespace_members.cpp
+  rex_frontend_instance_uses.cpp
   rex_frontend_instantiation_attributes.cpp
   rex_frontend_macro_declaration_groups.cpp
   rex_frontend_new_initializer_source_form.cpp
@@ -9484,6 +9485,7 @@ foreach(_source
   rex_frontend_header_tags
   rex_frontend_initializer_packs
   rex_frontend_inline_namespace_members
+  rex_frontend_instance_uses
   rex_frontend_instantiation_attributes
   rex_frontend_deleted_functions
   rex_frontend_early_member_class
