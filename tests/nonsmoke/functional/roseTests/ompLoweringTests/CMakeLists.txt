@@ -272,6 +272,8 @@ set(_omp_unsupported_clause_cases
   "device_variable_array_copy|line 5: a private copy of an array with variable bounds in a target region"
   "name_of_typeof_array|line 5: a variable-length array type in this place"
   "function_variant|line 4: a declare variant directive"
+  "lambda_auto|line 5: a region in a function with a parameter of the type `auto`|cpp"
+  "lambda_constant|line 6: a constant that a lambda uses without a capture|cpp"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"

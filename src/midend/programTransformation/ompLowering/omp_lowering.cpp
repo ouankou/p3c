@@ -10420,12 +10420,20 @@ void transOmpCollapse(SgStatement *node) {
     SageInterface::discardAST(new_var_list);
 }
 
-// The file for the outlined functions keeps the definition of a function this
-// way when it only declares the function.
-bool hasAuxiliaryOwner(const SgNode *node) {
-  while (node != nullptr && !isSgAuxiliaryDeclarationList(node))
-    node = node->get_parent();
-  return node != nullptr;
+bool hasAuxiliaryOwner(const SgNode *directive) {
+  for (const SgNode *node = directive; node != nullptr;
+       node = node->get_parent()) {
+    if (!isSgAuxiliaryDeclarationList(node))
+      continue;
+    // The source writes the function of a lambda as a part of the lambda.
+    const auto *closure = isSgClassDefinition(node->get_parent());
+    if (closure == nullptr || closure->get_declaration()->get_class_type() !=
+                                  SgClassDeclaration::e_lambda_closure)
+      return true;
+    while (!isSgLambdaExp(node))
+      node = node->get_parent();
+  }
+  return false;
 }
 
 // What a clause asks for, if it changes what the program computes and lowering
@@ -10638,7 +10646,7 @@ static void requireLowerableClauses(const OpenMPNodes &openmp) {
 }
 
 // The directives that are in no other directive. The recorded OpenMP parent of
-// a directive must be its nearest structural OpenMP ancestor.
+// a directive must be its nearest structural OpenMP ancestor in the function.
 static Rose_STL_Container<SgNode *>
 findOutermostDirectives(const std::vector<SgNode *> &directives) {
   const std::unordered_set<SgNode *> visible(directives.begin(),
@@ -10654,7 +10662,11 @@ findOutermostDirectives(const std::vector<SgNode *> &directives) {
     while (ancestor != nullptr && isSgOmpExecStatement(ancestor) == nullptr)
       ancestor = ancestor->get_parent();
     SgStatement *recorded_parent = directive->get_omp_parent();
-    if (recorded_parent != ancestor) {
+    // The region of the ancestor can contain the lambda of the directive.
+    if (recorded_parent != ancestor &&
+        (recorded_parent != nullptr ||
+         getEnclosingFunctionDefinition(directive) ==
+             getEnclosingFunctionDefinition(ancestor))) {
       fprintf(stderr,
               "REX_OMP_LOWERING_INVARIANT[root-parentage]: node=%p "
               "kind=%s recorded-parent=%p structural-parent=%p\n",
@@ -10663,16 +10675,15 @@ findOutermostDirectives(const std::vector<SgNode *> &directives) {
               static_cast<void *>(ancestor));
       ROSE_ABORT();
     }
-    if (recorded_parent == nullptr) {
+    if (ancestor == nullptr) {
       outermost.push_back(directive);
-    } else if (visible.count(recorded_parent) == 0) {
+    } else if (visible.count(ancestor) == 0) {
       fprintf(stderr,
               "REX_OMP_LOWERING_INVARIANT[root-parentage]: visible "
               "node=%p kind=%s is owned by hidden OpenMP parent=%p "
               "kind=%s\n",
               static_cast<void *>(directive), directive->sage_class_name(),
-              static_cast<void *>(recorded_parent),
-              recorded_parent->sage_class_name());
+              static_cast<void *>(ancestor), ancestor->sage_class_name());
       ROSE_ABORT();
     }
   }

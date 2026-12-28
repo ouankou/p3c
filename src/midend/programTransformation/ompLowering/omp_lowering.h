@@ -196,6 +196,7 @@ void declareInstancesExternally(SgSourceFile *file);
 void completeArrays(SgSourceFile *source, SgSourceFile *outlined);
 
 //! Return whether a node belongs to a declaration that the file doesn't show.
+//! It shows the function of a lambda as a part of the lambda.
 bool hasAuxiliaryOwner(const SgNode *node);
 
 //! Let a C source file and the file with its outlined functions use the same

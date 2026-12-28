@@ -460,8 +460,21 @@ appendLexicalTemplateParameters(SgDeclarationStatement *declaration,
     ROSE_ABORT();
   }
 
-  if (SgClassDefinition *enclosing =
-          isSgClassDefinition(declaration->get_parent())) {
+  auto *enclosing = isSgClassDefinition(declaration->get_parent());
+  if (isSgClassDeclaration(declaration)) {
+    // A lambda and a local class can use the parameters of the function around
+    // them.
+    if (SgFunctionDeclaration *function =
+            SageInterface::getEnclosingFunctionDeclaration(declaration))
+      appendLexicalTemplateParameters(function, parameters);
+  } else if (auto *closure = isSgClassDefinition(declaration->get_scope())) {
+    // The function of a lambda is not a visible member of its class.
+    if (closure->get_declaration()->get_class_type() ==
+        SgClassDeclaration::e_lambda_closure)
+      enclosing = closure;
+  }
+
+  if (enclosing != nullptr) {
     if (!outer->empty()) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[template-header-owner]: declaration=%p "
