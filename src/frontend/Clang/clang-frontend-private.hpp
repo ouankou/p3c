@@ -4621,6 +4621,7 @@ protected:
   bool tagOwnerIsInDeclarationGroup(clang::FunctionDecl *function);
   bool declarationTextIsWritten(clang::Decl *declaration);
   bool declarationOwnsTrailingSemicolon(clang::Decl *declaration);
+  clang::SourceRange rangeWithTrailingSemicolon(clang::Decl *declaration);
   bool declarationsShareSourceDeclaration(clang::Decl *previous,
                                           clang::Decl *current) const;
   SgDeclarationGroupStatement *
