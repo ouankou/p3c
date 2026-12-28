@@ -216,6 +216,7 @@ private:
     modifier.get_storageModifier().setDefault();
     modifier.set_gnu_attribute_visibility(
         SgDeclarationModifier::e_hidden_visibility);
+    declaration->set_isModified(true);
   }
 
   void shareVariable(const SgName &name) {

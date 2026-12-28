@@ -35437,7 +35437,7 @@ bool ClangToSageTranslator::VisitLinkageSpecDecl(
     if (has_braces) {
       decl_stmt->setExternBrace();
     } else {
-      SageInterface::setExtern(decl_stmt);
+      decl_stmt->get_declarationModifier().get_storageModifier().setExtern();
     }
   };
   size_t semantic_linkage_surface_count = 0;

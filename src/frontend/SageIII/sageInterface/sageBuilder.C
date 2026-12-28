@@ -15514,6 +15514,22 @@ void classifySemanticContainer(SgLocatedNode *node) {
   classifySemanticFileInfo(node->get_endOfConstruct());
 }
 
+// The semantic declarations of a scope are never written, so the text of the
+// scope stays as it is.
+void setAuxiliaryDeclarations(SgScopeStatement *owner,
+                              SgAuxiliaryDeclarationList *declarations) {
+  const bool is_modified = owner->get_isModified();
+  owner->set_auxiliary_declarations(declarations);
+  owner->set_isModified(is_modified);
+}
+
+void setAuxiliaryDeclarationScopes(SgScopeStatement *owner,
+                                   SgDeclarationScopeList *scopes) {
+  const bool is_modified = owner->get_isModified();
+  owner->set_auxiliary_declaration_scopes(scopes);
+  owner->set_isModified(is_modified);
+}
+
 } // namespace
 
 //! Build a scope statement. Used to build SgNonrealDecl and SgNonrealType
@@ -15554,7 +15570,7 @@ void SageBuilder::attachSemanticDeclarationScope(SgScopeStatement *owner,
     SageInterface::setSourcePosition(container);
     classifySemanticContainer(container);
     container->set_parent(owner);
-    owner->set_auxiliary_declaration_scopes(container);
+    setAuxiliaryDeclarationScopes(owner, container);
     // Auxiliary declaration scopes and their container have no independently
     // written source surface, even when their structural owner does.  Keep the
     // producer's exact semantic-only provenance instead of making the
@@ -15632,7 +15648,7 @@ void SageBuilder::detachDeclarationScope(SgScopeStatement *owner,
   scopes.erase(first);
   scope->set_parent(nullptr);
   if (scopes.empty()) {
-    owner->set_auxiliary_declaration_scopes(nullptr);
+    setAuxiliaryDeclarationScopes(owner, nullptr);
     container->set_parent(nullptr);
     delete container;
   }
@@ -15807,7 +15823,7 @@ void SageBuilder::attachAuxiliaryDeclaration(
     container = new SgAuxiliaryDeclarationList();
     container->validate_semantic_non_output_role();
     container->set_parent(owner);
-    owner->set_auxiliary_declarations(container);
+    setAuxiliaryDeclarations(owner, container);
   }
   container->get_declarations().push_back(declaration);
   declaration->set_parent(container);
@@ -15861,7 +15877,7 @@ bool SageBuilder::detachAuxiliaryDeclaration(
   }
   declaration->set_parent(nullptr);
   if (declarations.empty()) {
-    owner->set_auxiliary_declarations(nullptr);
+    setAuxiliaryDeclarations(owner, nullptr);
     container->set_parent(nullptr);
     delete container;
   }

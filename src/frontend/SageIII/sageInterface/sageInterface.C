@@ -22148,7 +22148,8 @@ bool SageInterface::isStatic(SgDeclarationStatement *stmt) {
 //! Set a declaration as static
 void SageInterface::setStatic(SgDeclarationStatement *stmt) {
   ROSE_ASSERT(stmt);
-  return ((stmt->get_declarationModifier()).get_storageModifier()).setStatic();
+  stmt->get_declarationModifier().get_storageModifier().setStatic();
+  stmt->set_isModified(true);
 }
 
 bool SageInterface::isExtern(SgDeclarationStatement *stmt) {
@@ -22159,7 +22160,8 @@ bool SageInterface::isExtern(SgDeclarationStatement *stmt) {
 //! Set a declaration as extern
 void SageInterface::setExtern(SgDeclarationStatement *stmt) {
   ROSE_ASSERT(stmt);
-  return ((stmt->get_declarationModifier()).get_storageModifier()).setExtern();
+  stmt->get_declarationModifier().get_storageModifier().setExtern();
+  stmt->set_isModified(true);
 }
 
 // Check if an SgInitializedName is "mutable' (has storage modifier set)
