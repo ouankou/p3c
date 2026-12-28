@@ -6930,46 +6930,27 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
     return expanded_expression;
   }
   const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
+  // Whether nothing follows the expression in any of the macros around it. An
+  // argument of a macro has an expansion of its own inside that of the macro.
   auto ends_macro_expression_surface = [&](clang::SourceLocation end) {
-    if (!end.isMacroID()) {
-      return true;
-    }
-    if (clang::Lexer::isAtEndOfMacroExpansion(end, sm, lang_opts)) {
-      return true;
-    }
-
-    // A legacy expression macro can own a trailing semicolon, which Clang
-    // excludes from the Expr source range. Accept that exact non-expression
-    // tail, but no other replacement tokens.
-    clang::FileID expansion_file = sm.getFileID(end);
-    const unsigned expansion_size = sm.getFileIDSize(expansion_file);
-    const unsigned expression_offset = sm.getDecomposedLoc(end).second;
-    const unsigned token_length =
-        clang::Lexer::MeasureTokenLength(sm.getSpellingLoc(end), sm, lang_opts);
-    if (token_length == 0 ||
-        expression_offset + token_length > expansion_size) {
-      std::cerr << "REX_FRONTEND_INVARIANT[macro-expansion-expression]: "
-                   "cannot determine the exact macro replacement tail"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    for (unsigned offset = expression_offset + token_length;
-         offset < expansion_size; ++offset) {
-      clang::SourceLocation tail_loc =
-          end.getLocWithOffset(static_cast<int>(offset - expression_offset));
-      bool invalid = false;
-      const char *tail =
-          sm.getCharacterData(sm.getImmediateSpellingLoc(tail_loc), &invalid);
-      if (invalid || tail == nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[macro-expansion-expression]: "
-                     "macro replacement tail has no exact spelling"
-                  << std::endl;
-        ROSE_ABORT();
+    while (end.isMacroID()) {
+      const clang::FileID expansion = sm.getFileID(end);
+      clang::SourceLocation outer;
+      clang::SourceLocation tail = end.getLocWithOffset(
+          static_cast<int>(clang::Lexer::MeasureTokenLength(
+              sm.getSpellingLoc(end), sm, lang_opts)));
+      while (!sm.isAtEndOfImmediateMacroExpansion(tail, &outer)) {
+        // A legacy expression macro can own a trailing semicolon, which Clang
+        // excludes from the Expr source range. Accept that exact
+        // non-expression tail, but no other replacement tokens.
+        const char character = *sm.getCharacterData(tail);
+        tail = tail.getLocWithOffset(1);
+        if ((character != ';' && !clang::isWhitespace(character)) ||
+            sm.getFileID(tail) != expansion) {
+          return false;
+        }
       }
-      const unsigned char ch = static_cast<unsigned char>(*tail);
-      if (ch != ';' && std::isspace(ch) == 0) {
-        return false;
-      }
+      end = outer;
     }
     return true;
   };
