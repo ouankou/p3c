@@ -80,9 +80,6 @@ protected:
   };
   std::optional<LineDirectiveLocation> previousLineDirectiveLocation;
 
-  bool frontierRequiresPartialTokenUnparse(SgSourceFile *sourceFile,
-                                           SgStatement *candidate);
-
   struct ExpressionListSeparatorPlacement {
     bool afterLeadingPreprocessing = false;
     bool beforeTrailingPreprocessing = false;
@@ -460,23 +457,12 @@ public:
       SgSourceFile *sourceFile, SgStatement *stmt, SgUnparse_Info &info,
       bool &lastStatementOfGlobalScopeUnparsedUsingTokenStream);
 
-  // DQ (11/4/2014): Unparse a partial sequence of tokens up to the next AST
-  // node.
-  bool canPartiallyReplayStatementTokens(SgSourceFile *sourceFile,
-                                         SgStatement *stmt);
-
   bool canBeUnparsedFromTokenStream(SgSourceFile *sourceFile,
                                     SgStatement *stmt);
 
   // DQ (9/3/2014): Adding support to supress output of SgThisExp as part of
   // support for C++11 lambda functions code generation.
   bool suppressImplicitObjectAccess(SgExpression *expr);
-
-  // DQ (11/13/2014): Detect when to unparse the leading and trailing edge
-  // tokens for attached CPP directives and comments.
-  bool unparseAttachedPreprocessingInfoUsingTokenStream(
-      SgLocatedNode *stmt, SgUnparse_Info &info,
-      PreprocessingInfo::RelativePositionType whereToUnparse);
 };
 
 #endif
