@@ -5202,6 +5202,10 @@ public:
   buildDeclaratorInitializer(SgExpression *expression, clang::SourceRange range,
                              SgType *type,
                              clang::VarDecl::InitializationStyle style);
+  void translateTemplateInitializer(clang::VarDecl *variable,
+                                    SgVariableDeclaration *declaration,
+                                    SgType *type, bool semantic,
+                                    clang::SourceRange declaration_range);
   virtual bool
   VisitDecompositionDecl(clang::DecompositionDecl *decomposition_decl,
                          SgNode **node);

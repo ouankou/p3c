@@ -137,6 +137,7 @@ set(CXX_TESTCODES
   rex_frontend_coroutine_control_flow.cpp
   rex_frontend_requires_parameters.cpp
   rex_frontend_udl_structural_ownership.cpp
+  rex_frontend_variable_template_initializers.cpp
   rex_frontend_variable_template_specialization_scope.cpp
   rex_frontend_using_terminal_provenance.cpp
   rex_frontend_using_lists.cpp
@@ -9504,6 +9505,7 @@ foreach(_source
   rex_frontend_noexcept_operators
   rex_frontend_partial_specialization_members
   rex_frontend_macro_bodies
+  rex_frontend_variable_template_initializers
   rex_frontend_macro_declaration_groups
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures

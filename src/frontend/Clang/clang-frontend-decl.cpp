@@ -39864,6 +39864,44 @@ SgInitializedName *ClangToSageTranslator::requireVariableTemplatePredecessor(
   return predecessor;
 }
 
+// Gives the declaration of a variable template, or of one of its
+// specializations, the initializer of the variable.
+void ClangToSageTranslator::translateTemplateInitializer(
+    clang::VarDecl *variable, SgVariableDeclaration *declaration, SgType *type,
+    bool semantic, clang::SourceRange declaration_range) {
+  if (!variable->hasInit())
+    return;
+  clang::Expr *source = variable->getInit();
+  ASSERT_not_null(source);
+  SgExpression *expression =
+      isSgExpression(semantic ? translateSemanticExpressionSubtree(
+                                    source, "translateTemplateInitializer")
+                              : Traverse(source));
+  ASSERT_not_null(expression);
+  expression = prepareExpressionForAttachment(expression);
+  SgInitializer *initializer = buildDeclaratorInitializer(
+      expression, source->getSourceRange(), type, variable->getInitStyle());
+  if (semantic)
+    SageBuilder::initializeSemanticExpressionSourceProvenance(initializer);
+  declaration->reset_initializer(initializer);
+  ROSE_ASSERT(initializer->get_parent() ==
+              SageInterface::getFirstInitializedName(declaration));
+  if (semantic) {
+    validate_semantic_provenance(initializer, true,
+                                 "translateTemplateInitializer");
+    return;
+  }
+  // An initializer that the source writes, such as a braced list, got its
+  // range when it was translated.
+  if (initializer != expression)
+    applySourceRange(initializer,
+                     computeInitializerLexicalRange(
+                         p_compiler_instance->getSourceManager(),
+                         declaration_range, source->getSourceRange()));
+  require_complete_file_info_provenance(initializer,
+                                        "translateTemplateInitializer");
+}
+
 bool ClangToSageTranslator::VisitVarTemplateDecl(
     clang::VarTemplateDecl *var_template_decl, SgNode **node) {
 
@@ -40464,98 +40502,9 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   }
   registerDeclarationSymbol(var_decl);
 
-  SgInitializer *init = nullptr;
-  SgInitializer *translated_init = nullptr;
-  clang::Expr *source_init_expr = nullptr;
-  const clang::VarDecl::InitializationStyle init_style =
-      templated_decl->getInitStyle();
-  if (templated_decl->hasInit()) {
-    clang::Expr *init_expr = templated_decl->getInit();
-    if (init_expr != nullptr) {
-      source_init_expr = init_expr;
-      SgNode *tmp_init =
-          semantic_var_template
-              ? translateSemanticExpressionSubtree(
-                    init_expr, "VisitVarTemplateDecl:semantic-initializer")
-              : Traverse(init_expr);
-      if (SgExpression *translated_expr = isSgExpression(tmp_init)) {
-        tmp_init = prepareExpressionForAttachment(translated_expr);
-      }
-      translated_init = isSgInitializer(tmp_init);
-      if (SgExpression *expr = isSgExpression(tmp_init)) {
-        if (init_style == clang::VarDecl::CInit &&
-            isSgAssignInitializer(expr) == nullptr &&
-            isSgAggregateInitializer(expr) == nullptr) {
-          // Clang's initializer expression does not retain the declarator's
-          // leading '='. Represent copy initialization with its typed owner.
-          init = SageBuilder::buildAssignInitializer_nfi(expr, type);
-        } else if (SgInitializer *existing_init = isSgInitializer(expr)) {
-          init = existing_init;
-        } else {
-          init = SageBuilder::buildAssignInitializer_nfi(expr, type);
-        }
-      } else if (tmp_init != nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[variable-template-initializer]: "
-                     "initializer translated to "
-                  << tmp_init->class_name() << ")" << std::endl;
-        ROSE_ABORT();
-      }
-      if (init == nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[variable-template-initializer]: "
-                     "Clang initializer has no exact Sage initializer"
-                  << std::endl;
-        ROSE_ABORT();
-      }
-    }
-  }
-  if (init != nullptr) {
-    if (semantic_var_template) {
-      SageBuilder::initializeSemanticExpressionSourceProvenance(init);
-    }
-    var_decl->reset_initializer(init);
-    if (init->get_parent() != initialized_name) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-initializer-"
-                   "owner]: reset_initializer did not publish the exact "
-                   "initialized-name owner"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    if (semantic_var_template) {
-      if (source_init_expr == nullptr ||
-          init->get_parent() != initialized_name) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-initializer-owner]: "
-                "external semantic template=%s initializer=%p has no exact "
-                "Clang expression or initialized-name owner\n",
-                name.getString().c_str(), static_cast<void *>(init));
-        ROSE_ABORT();
-      }
-      validate_semantic_provenance(init, true,
-                                   "VisitVarTemplateDecl:semantic-initializer");
-    } else {
-      if (source_init_expr == nullptr ||
-          init->get_parent() != initialized_name) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-initializer-owner]: "
-                "template=%s initializer=%p has no exact source expression or "
-                "initialized-name owner\n",
-                name.getString().c_str(), static_cast<void *>(init));
-        ROSE_ABORT();
-      }
-      // An initializer that the source writes, such as a braced list, got its
-      // range when it was translated.
-      if (init != translated_init) {
-        const clang::SourceRange initializer_range =
-            computeInitializerLexicalRange(
-                p_compiler_instance->getSourceManager(),
-                templated_decl->getSourceRange(),
-                source_init_expr->getSourceRange());
-        applySourceRange(init, initializer_range);
-      }
-      require_complete_file_info_provenance(init,
-                                            "VisitVarTemplateDecl:initializer");
-    }
-  }
+  translateTemplateInitializer(templated_decl, var_decl, type,
+                               semantic_var_template,
+                               templated_decl->getSourceRange());
 
   *node = var_decl;
   return true;
@@ -80001,75 +79950,16 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   auto [identity, inserted] = p_decl_translation_map.emplace(
       var_template_specialization_decl, var_decl);
   ASSERT_require(inserted || identity->second == var_decl);
-  SgInitializer *init = nullptr;
-  SgInitializer *translated_init = nullptr;
-  clang::Expr *source_init_expr = nullptr;
-  if (var_template_specialization_decl->hasInit()) {
-    clang::Expr *init_expr = var_template_specialization_decl->getInit();
-    if (init_expr != nullptr) {
-      source_init_expr = init_expr;
-      // A use can request this declaration from any other scope.
-      SageBuilder::pushScopeStack(
-          explicit_specialization
-              ? resolveScopeFromDeclContext(
-                    var_template_specialization_decl->getLexicalDeclContext())
-              : scope);
-      SgNode *tmp_node =
-          explicit_specialization
-              ? Traverse(init_expr)
-              : translateSemanticExpressionSubtree(
-                    init_expr, "VisitVarTemplateSpecializationDecl:semantic-"
-                               "initializer-expression");
-      SageBuilder::popScopeStack();
-      SgExpression *sg_init_expr = isSgExpression(tmp_node);
-      if (sg_init_expr != nullptr) {
-        sg_init_expr = prepareExpressionForAttachment(sg_init_expr);
-        translated_init = isSgInitializer(sg_init_expr);
-        if (translated_init != nullptr) {
-          init = translated_init;
-        } else {
-          init = SageBuilder::buildAssignInitializer_nfi(sg_init_expr, type);
-          if (!explicit_specialization) {
-            setSynthesizedFileInfo(init);
-            mark_compiler_generated_frontend_specific(init);
-          }
-        }
-      } else {
-        std::cerr << "REX_FRONTEND_INVARIANT[variable-template-specialization-"
-                     "initializer]: Clang initializer translated to "
-                  << (tmp_node != nullptr ? tmp_node->class_name()
-                                          : std::string("<null>"))
-                  << " instead of SgExpression" << std::endl;
-        ROSE_ABORT();
-      }
-      var_decl->reset_initializer(init);
-    }
-  }
-  ROSE_ASSERT(init == nullptr || init->get_parent() == specialization_name);
-  if (init != nullptr && explicit_specialization) {
-    if (source_init_expr == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-specialization-"
-              "initializer-source]: specialization=%s has an initializer "
-              "without one exact Clang source expression\n",
-              name.getString().c_str());
-      ROSE_ABORT();
-    }
-    if (init != translated_init) {
-      const clang::SourceRange initializer_range =
-          computeInitializerLexicalRange(
-              p_compiler_instance->getSourceManager(),
-              var_template_specialization_range,
-              source_init_expr->getSourceRange());
-      applySourceRange(init, initializer_range);
-    }
-    require_complete_file_info_provenance(
-        init, "VisitVarTemplateSpecializationDecl:initializer");
-  }
-  if (init != nullptr && !explicit_specialization) {
-    validate_semantic_provenance(
-        init, true, "VisitVarTemplateSpecializationDecl:semantic-initializer");
-  }
+  // A use can request this declaration from any other scope.
+  SageBuilder::pushScopeStack(
+      explicit_specialization
+          ? resolveScopeFromDeclContext(
+                var_template_specialization_decl->getLexicalDeclContext())
+          : scope);
+  translateTemplateInitializer(var_template_specialization_decl, var_decl, type,
+                               !explicit_specialization,
+                               var_template_specialization_range);
+  SageBuilder::popScopeStack();
 
   SgNode *visited_declaration = var_decl;
   bool visit_res = false;
@@ -80357,47 +80247,10 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
   SgInitializedName *initialized_name = var_decl->get_variables().front();
   ASSERT_not_null(initialized_name);
 
-  SgInitializer *partial_initializer = nullptr;
-  SgInitializer *translated_partial_initializer = nullptr;
-  clang::Expr *partial_init_expr = nullptr;
-  if (var_template_partial_specialization_decl->hasInit()) {
-    clang::Expr *init_expr =
-        var_template_partial_specialization_decl->getInit();
-    if (init_expr == nullptr) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-partial-init]: "
-                   "declaration reports an initializer but has no expression"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    partial_init_expr = init_expr;
-    SgNode *tmp_node = semantic_partial
-                           ? translateSemanticExpressionSubtree(
-                                 init_expr, "VisitVarTemplatePartialSpecializat"
-                                            "ionDecl:semantic-initializer")
-                           : Traverse(init_expr);
-    if (SgExpression *translated_expr = isSgExpression(tmp_node)) {
-      tmp_node = prepareExpressionForAttachment(translated_expr);
-    }
-    translated_partial_initializer = isSgInitializer(tmp_node);
-    SgInitializer *init = translated_partial_initializer;
-    if (init == nullptr) {
-      if (SgExpression *expr = isSgExpression(tmp_node)) {
-        init = SageBuilder::buildAssignInitializer_nfi(expr, type);
-      }
-    }
-    if (init == nullptr) {
-      std::cerr << "REX_FRONTEND_INVARIANT[variable-template-partial-init]: "
-                   "initializer did not translate to an expression"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    if (semantic_partial) {
-      SageBuilder::initializeSemanticExpressionSourceProvenance(init);
-    }
-    var_decl->reset_initializer(init);
-    partial_initializer = init;
-    ASSERT_require(init->get_parent() == initialized_name);
-  }
+  translateTemplateInitializer(
+      var_template_partial_specialization_decl, var_decl, type,
+      semantic_partial,
+      var_template_partial_specialization_decl->getSourceRange());
 
   SgTemplateArgumentPtrList spec_args;
   if (!semantic_partial) {
@@ -80434,9 +80287,7 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       initialized_name->get_declptr() != var_decl ||
       partial_definition == nullptr ||
       partial_definition->get_vardefn() != initialized_name ||
-      partial_definition->get_parent() != initialized_name ||
-      (partial_initializer != nullptr &&
-       partial_initializer->get_parent() != initialized_name)) {
+      partial_definition->get_parent() != initialized_name) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[variable-template-partial-component-"
             "owner]: partial specialization=%s has malformed source "
@@ -80448,32 +80299,12 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
     applySourceRange(initialized_name, partial_declaration_range);
     applySourceRange(partial_definition, partial_declaration_range);
   }
-  if (!semantic_partial && partial_initializer != nullptr &&
-      partial_initializer != translated_partial_initializer) {
-    if (partial_init_expr == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-partial-initializer-"
-              "source]: partial specialization=%s has no exact initializer "
-              "expression\n",
-              name.getString().c_str());
-      ROSE_ABORT();
-    }
-    const clang::SourceRange initializer_range = computeInitializerLexicalRange(
-        p_compiler_instance->getSourceManager(), partial_declaration_range,
-        partial_init_expr->getSourceRange());
-    applySourceRange(partial_initializer, initializer_range);
-  }
   require_complete_file_info_provenance(
       initialized_name,
       "VisitVarTemplatePartialSpecializationDecl:initialized-name");
   require_complete_file_info_provenance(
       partial_definition,
       "VisitVarTemplatePartialSpecializationDecl:variable-definition");
-  if (partial_initializer != nullptr) {
-    require_complete_file_info_provenance(
-        partial_initializer,
-        "VisitVarTemplatePartialSpecializationDecl:initializer");
-  }
 
   if (semantic_partial) {
     SageBuilder::attachAuxiliaryDeclaration(scope, var_decl);
