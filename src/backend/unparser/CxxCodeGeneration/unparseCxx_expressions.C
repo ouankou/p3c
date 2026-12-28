@@ -1015,12 +1015,10 @@ void Unparse_ExprStmt::unparseLanguageSpecificExpression(SgExpression *expr,
   case SIMPLE_REQUIREMENT:
   case TYPE_REQUIREMENT:
   case COMPOUND_REQUIREMENT:
-  case NESTED_REQUIREMENT: {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[requirement-owner]: %s must be emitted by "
-            "its owning SgRequiresExpr\n",
-            expr->class_name().c_str());
-    ROSE_ABORT();
+  case NESTED_REQUIREMENT:
+  case REQUIREMENT_SUBSTITUTION_FAILURE: {
+    unparseRequirement(expr, info);
+    break;
   }
 
   case VOID_VAL: {
@@ -1142,86 +1140,89 @@ void Unparse_ExprStmt::unparseRequiresExpr(SgExpression *expr,
       ROSE_ABORT();
     }
 
-    SgUnparse_Info requirement_info(info);
-    requirement_info.set_SkipClassDefinition();
-    requirement_info.set_SkipEnumDefinition();
-    if (SgSimpleRequirement *simple = isSgSimpleRequirement(requirement)) {
-      if (simple->get_expression() == nullptr ||
-          simple->get_expression()->get_parent() != simple) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[simple-requirement]: missing exact "
-                "owned expression\n");
-        ROSE_ABORT();
-      }
-      unparseExpression(simple->get_expression(), requirement_info);
-      curprint("; ");
-    } else if (SgTypeRequirement *type_req = isSgTypeRequirement(requirement)) {
-      if (type_req->get_required_type() == nullptr) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[type-requirement]: missing exact "
-                "required type\n");
-        ROSE_ABORT();
-      }
-      requirement_info.set_reference_node_for_qualification(type_req);
-      applyTypeReferenceInfoFromExpression(unp, type_req, requirement_info);
-      // `typename` belongs to the type-requirement grammar, independently of
-      // whether the required type is qualified.  The nonreal type unparser
-      // recognizes this typed occurrence and must not emit a second keyword.
-      curprint("typename ");
-      unp->u_type->unparseType(type_req->get_required_type(), requirement_info);
-      curprint("; ");
-    } else if (SgCompoundRequirement *compound =
-                   isSgCompoundRequirement(requirement)) {
-      if (compound->get_expression() == nullptr ||
-          compound->get_expression()->get_parent() != compound ||
-          (compound->get_type_constraint() != nullptr &&
-           compound->get_type_constraint()->get_parent() != compound)) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[compound-requirement]: malformed "
-                "owned expression or type constraint\n");
-        ROSE_ABORT();
-      }
-      curprint("{ ");
-      unparseExpression(compound->get_expression(), requirement_info);
-      curprint(" }");
-      if (compound->get_noexcept_required()) {
-        curprint(" noexcept");
-      }
-      if (SgExpression *constraint = compound->get_type_constraint()) {
-        curprint(" -> ");
-        unparseExpression(constraint, requirement_info);
-      }
-      curprint("; ");
-    } else if (SgNestedRequirement *nested =
-                   isSgNestedRequirement(requirement)) {
-      if (nested->get_constraint() == nullptr ||
-          nested->get_constraint()->get_parent() != nested) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[nested-requirement]: missing exact "
-                "owned constraint\n");
-        ROSE_ABORT();
-      }
-      curprint("requires ");
-      unparseExpression(nested->get_constraint(), requirement_info);
-      curprint("; ");
-    } else if (SgRequirementSubstitutionFailure *failure =
-                   isSgRequirementSubstitutionFailure(requirement)) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[requirement-substitution-failure]: "
-              "semantic-only failure kind=%d entity=%s has no source "
-              "expression to emit\n",
-              static_cast<int>(failure->get_failure_kind()),
-              failure->get_substituted_entity().c_str());
-      ROSE_ABORT();
-    } else {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[requires-requirement]: unsupported "
-              "typed requirement=%s\n",
-              requirement->class_name().c_str());
-      ROSE_ABORT();
-    }
+    unparseExpression(requirement, info);
+    curprint(" ");
   }
   curprint("}");
+}
+
+void Unparse_ExprStmt::unparseRequirement(SgExpression *requirement,
+                                          SgUnparse_Info &info) {
+  SgUnparse_Info requirement_info(info);
+  requirement_info.set_SkipClassDefinition();
+  requirement_info.set_SkipEnumDefinition();
+  if (SgSimpleRequirement *simple = isSgSimpleRequirement(requirement)) {
+    if (simple->get_expression() == nullptr ||
+        simple->get_expression()->get_parent() != simple) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[simple-requirement]: missing exact "
+              "owned expression\n");
+      ROSE_ABORT();
+    }
+    unparseExpression(simple->get_expression(), requirement_info);
+    curprint(";");
+  } else if (SgTypeRequirement *type_req = isSgTypeRequirement(requirement)) {
+    if (type_req->get_required_type() == nullptr) {
+      fprintf(stderr, "REX_UNPARSE_INVARIANT[type-requirement]: missing exact "
+                      "required type\n");
+      ROSE_ABORT();
+    }
+    requirement_info.set_reference_node_for_qualification(type_req);
+    applyTypeReferenceInfoFromExpression(unp, type_req, requirement_info);
+    // `typename` belongs to the type-requirement grammar, independently of
+    // whether the required type is qualified.  The nonreal type unparser
+    // recognizes this typed occurrence and must not emit a second keyword.
+    curprint("typename ");
+    unp->u_type->unparseType(type_req->get_required_type(), requirement_info);
+    curprint(";");
+  } else if (SgCompoundRequirement *compound =
+                 isSgCompoundRequirement(requirement)) {
+    if (compound->get_expression() == nullptr ||
+        compound->get_expression()->get_parent() != compound ||
+        (compound->get_type_constraint() != nullptr &&
+         compound->get_type_constraint()->get_parent() != compound)) {
+      fprintf(stderr, "REX_UNPARSE_INVARIANT[compound-requirement]: malformed "
+                      "owned expression or type constraint\n");
+      ROSE_ABORT();
+    }
+    curprint("{ ");
+    unparseExpression(compound->get_expression(), requirement_info);
+    curprint(" }");
+    if (compound->get_noexcept_required()) {
+      curprint(" noexcept");
+    }
+    if (SgExpression *constraint = compound->get_type_constraint()) {
+      curprint(" -> ");
+      unparseExpression(constraint, requirement_info);
+    }
+    curprint(";");
+  } else if (SgNestedRequirement *nested = isSgNestedRequirement(requirement)) {
+    if (nested->get_constraint() == nullptr ||
+        nested->get_constraint()->get_parent() != nested) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[nested-requirement]: missing exact "
+              "owned constraint\n");
+      ROSE_ABORT();
+    }
+    curprint("requires ");
+    unparseExpression(nested->get_constraint(), requirement_info);
+    curprint(";");
+  } else if (SgRequirementSubstitutionFailure *failure =
+                 isSgRequirementSubstitutionFailure(requirement)) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[requirement-substitution-failure]: "
+            "semantic-only failure kind=%d entity=%s has no source "
+            "expression to emit\n",
+            static_cast<int>(failure->get_failure_kind()),
+            failure->get_substituted_entity().c_str());
+    ROSE_ABORT();
+  } else {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[requires-requirement]: unsupported "
+            "typed requirement=%s\n",
+            requirement->class_name().c_str());
+    ROSE_ABORT();
+  }
 }
 
 void Unparse_ExprStmt::unparseLabelRefExpression(SgExpression *expr,

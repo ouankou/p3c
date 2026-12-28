@@ -10,6 +10,11 @@ int main(int argc, char **argv) {
     AstTests::runAllTests(project);
     VariableRenaming var_renaming(project);
     var_renaming.run();
+    // Nothing in a requires-expression is evaluated.
+    for (SgNode *node : NodeQuery::querySubTree(project, V_SgRequiresExpr)) {
+      ASSERT_require(var_renaming.getUsesAtNode(node).empty());
+      ASSERT_require(var_renaming.getDefsAtNode(node).empty());
+    }
   }
   SageInterface::deleteAST(project,
                            SageInterface::DeleteAstMode::kRequireIsolated);

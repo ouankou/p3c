@@ -2438,6 +2438,10 @@ unsigned int SgExpression::cfgIndexForEnd() const {
   if (isSgCxxArrayInitReference(this)) {
     return 0;
   }
+  // The requirements are not evaluated.
+  if (isSgRequiresExpr(this)) {
+    return 0;
+  }
   if (const SgLambdaExp *lambda = isSgLambdaExp(this)) {
     return getFirstExecutableLambdaCaptureExpression(lambda) != nullptr ? 1 : 0;
   }
@@ -2590,6 +2594,12 @@ std::vector<CFGEdge> SgExpression::cfgOutEdges(unsigned int idx) {
     makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
     return result;
   }
+  if (isSgRequiresExpr(this)) {
+    ROSE_ASSERT(idx == 0);
+    std::vector<CFGEdge> result;
+    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
+    return result;
+  }
   if (auto *expansion = isSgPackExpansionExpr(this)) {
     ROSE_ASSERT(idx <= 1);
     SgExpression *pattern = expansion->get_pattern_expression();
@@ -2711,6 +2721,12 @@ std::vector<CFGEdge> SgExpression::cfgInEdges(unsigned int idx) {
   }
   if (auto *reference = isSgCxxArrayInitReference(this)) {
     reference->validate();
+    ROSE_ASSERT(idx == 0);
+    std::vector<CFGEdge> result;
+    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
+    return result;
+  }
+  if (isSgRequiresExpr(this)) {
     ROSE_ASSERT(idx == 0);
     std::vector<CFGEdge> result;
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);

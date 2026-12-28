@@ -13005,6 +13005,12 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
   case LONG_DOUBLE_VAL:
   case AGGREGATE_INIT:
   case NULLPTR_VAL:
+  // Requirements are the items of a requires-expression, not operands.
+  case SIMPLE_REQUIREMENT:
+  case TYPE_REQUIREMENT:
+  case COMPOUND_REQUIREMENT:
+  case NESTED_REQUIREMENT:
+  case REQUIREMENT_SUBSTITUTION_FAILURE:
   // Initializer nodes are syntax wrappers, not operators. Their operand is
   // checked separately against initializer precedence when it is emitted.
   case ASSIGN_INIT: {
