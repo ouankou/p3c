@@ -8839,6 +8839,17 @@ const SgExpression *unqualifiedNonrealMemberReceiver(const SgExpression *expr) {
   return access->get_lhs_operand();
 }
 
+// Whether the arguments of a call decide what an unqualified name means.  The
+// reference records its qualifier; its scope can still be without an owner
+// while a type is constructed.
+bool isUnqualifiedDependentName(const SgNonrealRefExp *reference) {
+  return reference->get_semantic_role() ==
+             SgNonrealRefExp::e_dependent_callable &&
+         reference->get_name_qualification_length() == 0 &&
+         reference->get_explicit_name_qualification_length() <= 0 &&
+         !reference->get_explicit_global_qualification();
+}
+
 struct TemplateExpressionComparison {
   std::map<const SgInitializedName *, const SgInitializedName *>
       boundParameters;
@@ -9496,6 +9507,15 @@ bool TemplateExpressionComparison::operator()(
               rightDeclaration->get_nonreal_template_role() &&
           !leftDeclaration->get_is_template_param() &&
           !rightDeclaration->get_is_template_param() &&
+          SageInterface::templateArgumentListEquivalence(
+              leftDeclaration->get_tpl_args(),
+              rightDeclaration->get_tpl_args());
+    } else if (isUnqualifiedDependentName(left) &&
+               isUnqualifiedDependentName(right)) {
+      // Only the name counts, not where it is or what its lookup finds there
+      // ([temp.over.link]).
+      sameIdentity =
+          leftDeclaration->get_name() == rightDeclaration->get_name() &&
           SageInterface::templateArgumentListEquivalence(
               leftDeclaration->get_tpl_args(),
               rightDeclaration->get_tpl_args());
