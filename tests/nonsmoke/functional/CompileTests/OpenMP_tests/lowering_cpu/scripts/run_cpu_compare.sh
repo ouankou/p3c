@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 13 ]]; then
-  echo "usage: $0 <parseOmp> <compiler> <input> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version> <lowering_runtime_library> <device_dir> <device_compiler>" >&2
+if [[ $# -lt 13 ]]; then
+  echo "usage: $0 <parseOmp> <compiler> <input> <workdir> <mode> <omp_header_dir> <omp_runtime_library> <lowering_inc> <case_name> <openmp_version> <lowering_runtime_library> <device_dir> <device_compiler> [<lowering_option>...]" >&2
   exit 2
 fi
 
@@ -20,6 +20,7 @@ openmp_version="${10}"
 lowering_runtime_library="${11}"
 device_dir="${12}"
 device_compiler="${13}"
+lowering_options=("${@:14}")
 
 if [[ "$mode" != "exact" && "$mode" != "sort" ]]; then
   echo "ERROR(${case_name}): invalid mode '$mode'" >&2
@@ -100,7 +101,7 @@ run_program() {
 # Lower and build transformed source.
 (
   cd "$workdir"
-  "$parse_omp" --rex-omp-lowering -rose:verbose 0 -rose:skipfinalCompileStep -c "$input_file" > lower.log 2>&1
+  "$parse_omp" --rex-omp-lowering -rose:verbose 0 -rose:skipfinalCompileStep "${lowering_options[@]}" -c "$input_file" > lower.log 2>&1
 )
 
 if [[ ! -f "$rose_file" ]]; then

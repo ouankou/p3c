@@ -124,6 +124,16 @@ if(ROSE_USE_SANITIZER AND ROSE_SANITIZERS)
        "ROSE_TEST_SANITIZER_FLAGS=-fsanitize=${_omp_cpu_sanitizer_test_list}")
 endif()
 
+# These also run with -rose:unparse_tokens.  Unchanged code is copied from the
+# source then, so a change that isn't recorded gets lost.
+set(OMP_LOWERING_CPU_TOKEN_CASES
+    rex_omp_lowering_device_mappers.c
+    rex_omp_lowering_pragma_operator.c
+    rex_omp_lowering_template_parameters.cpp
+    rex_omp_lowering_tokens.c
+    rex_omp_lowering_tokens.cpp)
+
+# Further arguments are options for the lowering.
 function(add_omp_lowering_cpu_compare_test input_file mode)
   string(REPLACE "." "_" _name "${input_file}")
   string(REPLACE "-" "_" _name "${_name}")
@@ -131,6 +141,9 @@ function(add_omp_lowering_cpu_compare_test input_file mode)
     set(_compiler "${_omp_cpu_cxx_compiler}")
   else()
     set(_compiler "${_omp_cpu_compiler}")
+  endif()
+  if("-rose:unparse_tokens" IN_LIST ARGN)
+    string(APPEND _name "_tokens")
   endif()
 
   add_test(
@@ -149,7 +162,8 @@ function(add_omp_lowering_cpu_compare_test input_file mode)
             "${ROSE_OPENMP_VERSION}"
             "$<TARGET_FILE:xomp>"
             "${CMAKE_CURRENT_SOURCE_DIR}/device"
-            "${_omp_cpu_cxx_compiler}")
+            "${_omp_cpu_cxx_compiler}"
+            ${ARGN})
 
   set_tests_properties(
     OMPLOWERING_CPU_${_name}
@@ -164,6 +178,10 @@ endfunction()
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_EXACT_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} exact)
+endforeach()
+
+foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_TOKEN_CASES)
+  add_omp_lowering_cpu_compare_test(${_cpu_case} exact -rose:unparse_tokens)
 endforeach()
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SORTED_CASES)
