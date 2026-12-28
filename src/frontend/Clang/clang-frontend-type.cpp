@@ -4520,6 +4520,10 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     raw_member_pointer_sg_type
         ->set_source_class_type_is_unqualified_injected_name(
             source_class_type_is_unqualified_injected_name);
+    raw_member_pointer_sg_type->set_source_declarator_is_parenthesized(
+        !member_pointer_loc.getPointeeLoc()
+             .getAs<clang::ParenTypeLoc>()
+             .isNull());
     if (source_class_type_qualification_present) {
       raw_member_pointer_sg_type->set_source_class_type_global_qualification(
           source_class_type_qualification.global);

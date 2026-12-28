@@ -889,6 +889,7 @@ SgNode *nodeById(const NodeMap &nodes, uint64_t id) {
 struct PointerMemberSourceFields {
   bool present;
   bool injected;
+  bool parenthesized;
   bool global;
   SgStringList tokens;
   bool canonical;
@@ -904,6 +905,8 @@ pointerMemberSourceFieldsFromJson(const JsonValue &json) {
       json.requiredBool("source_base_type_qualification_present");
   const bool source_class_type_is_unqualified_injected_name =
       json.requiredBool("source_class_type_is_unqualified_injected_name");
+  const bool parenthesized =
+      json.requiredBool("source_declarator_is_parenthesized");
   const bool global =
       json.requiredBool("source_base_type_global_qualification");
   const SgStringList tokens =
@@ -914,9 +917,10 @@ pointerMemberSourceFieldsFromJson(const JsonValue &json) {
         "AST JSON pointer-member source qualifier payload is present without "
         "its presence bit");
   }
-  if (canonical && source_class_type_is_unqualified_injected_name)
+  if (canonical &&
+      (source_class_type_is_unqualified_injected_name || parenthesized))
     throw std::runtime_error("AST JSON canonical semantic pointer-member type "
-                             "has source-injected class spelling");
+                             "has a source spelling");
   const bool class_present =
       json.requiredBool("source_class_type_qualification_present");
   const bool class_global =
@@ -932,10 +936,11 @@ pointerMemberSourceFieldsFromJson(const JsonValue &json) {
   if (canonical && (present || class_present))
     throw std::runtime_error("AST JSON pointer-member source qualifiers "
                              "changed its serialized semantic/source identity");
-  return {present,      source_class_type_is_unqualified_injected_name,
-          global,       tokens,
-          canonical,    class_present,
-          class_global, class_tokens};
+  return {present,       source_class_type_is_unqualified_injected_name,
+          parenthesized, global,
+          tokens,        canonical,
+          class_present, class_global,
+          class_tokens};
 }
 
 uint64_t requiredPointerMemberTypeSerializationIdentity(const JsonValue &json) {
@@ -983,6 +988,8 @@ restoredPointerMemberTypeIdentity(const JsonValue &json,
           fields.tokens ||
       member_pointer->get_source_class_type_is_unqualified_injected_name() !=
           fields.injected ||
+      member_pointer->get_source_declarator_is_parenthesized() !=
+          fields.parenthesized ||
       member_pointer->get_source_class_type_qualification_present() !=
           fields.class_present ||
       member_pointer->get_source_class_type_global_qualification() !=
@@ -2849,6 +2856,8 @@ restorePointerMemberTypeIdentity(SgType *base, SgType *class_type,
     member_pointer->set_source_base_type_qualification_present(fields.present);
     member_pointer->set_source_class_type_is_unqualified_injected_name(
         fields.injected);
+    member_pointer->set_source_declarator_is_parenthesized(
+        fields.parenthesized);
     member_pointer->set_source_class_type_global_qualification(
         fields.class_global);
     member_pointer->get_source_class_type_qualification_tokens() =
