@@ -2244,6 +2244,18 @@ static void requireExactVarRefRetargetTypes(
   }
 }
 
+// The handler list of a try block, the hidden variables of a range-based for
+// loop and auxiliary declarations, such as the variable that holds a compound
+// literal, are never written themselves. The body of a lambda is written.
+static bool hasNoText(SgLocatedNode *node) {
+  if (isSgCatchStatementSeq(node) ||
+      (isSgRangeBasedForStatement(node->get_parent()) &&
+       SageInterface::hasSemanticOnlyFrontendSourcePosition(node)))
+    return true;
+  return SageInterface::getEnclosingNode<SgAuxiliaryDeclarationList>(node) &&
+         !SageInterface::getStatementHoldingLambda(node);
+}
+
 // ===========================================================
 //! Fixes up references in a block to point to alternative symbols.
 // based on an existing symbol-to-symbol map
@@ -2317,7 +2329,8 @@ static void remapVarSyms(
     // boundary against the destination body; untouched semantic descendants
     // retain their non-lexical provenance.
     if (SageInterface::hasSemanticOnlyFrontendSourcePosition(node)) {
-      SageInterface::promoteSemanticOnlyNodeToGeneratedOutput(node, b);
+      if (!hasNoText(node))
+        SageInterface::promoteSemanticOnlyNodeToGeneratedOutput(node, b);
     } else {
       node->setTransformation();
     }
