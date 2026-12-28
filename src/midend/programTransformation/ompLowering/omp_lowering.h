@@ -48,6 +48,19 @@ void hoistLocalDeclarations(SgSourceFile *);
 //! regions to be outlined variables of their own.
 void nameArrayBounds(SgSourceFile *);
 
+//! Replaces the members of a class that the clauses of a directive in a member
+//! function name with references.
+void nameClauseMembers(SgSourceFile *);
+
+//! The variable of a part of an array, and the subscripts from the first
+//! dimension on.
+SgVarRefExp *findArrayPart(SgExpression *part,
+                           std::vector<SgPntrArrRefExp *> &subscripts);
+
+//! Replaces a variable in the data environments of the tasks below a node.
+void replaceTaskVariable(SgNode *root, SgInitializedName *variable,
+                         SgInitializedName *replacement);
+
 //! Whether the lowering moves the region of a directive to another function.
 bool isOutlinedRegion(SgStatement *directive);
 

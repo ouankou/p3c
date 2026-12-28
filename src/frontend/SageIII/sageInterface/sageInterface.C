@@ -32857,6 +32857,27 @@ static bool isClosureObject(SgExpression *expression) {
 
 // check if a variable reference is this->a[i] inside of a lambda function
 // SgArrowExp <SgThisExp,  SgVarRefExp>, both are compiler generated nodes
+SgArrowExp *SageInterface::getMemberOfThis(SgVarRefExp *reference) {
+  auto *arrow = isSgArrowExp(reference->get_parent());
+  if (arrow == nullptr || arrow->get_rhs_operand() != reference)
+    return nullptr;
+  SgExpression *object = arrow->get_lhs_operand();
+  for (auto *cast = isSgCastExp(object);
+       cast != nullptr && cast->cast_type() == SgCastExp::e_implicit_cast;
+       cast = isSgCastExp(object))
+    object = cast->get_operand();
+  return isSgThisExp(object) != nullptr ? arrow : nullptr;
+}
+
+bool SageInterface::isMemberOfAnotherObject(SgVarRefExp *reference) {
+  if (getMemberOfThis(reference) != nullptr)
+    return false;
+  SgNode *parent = reference->get_parent();
+  if (isSgDotExp(parent) != nullptr || isSgArrowExp(parent) != nullptr)
+    return isSgBinaryOp(parent)->get_rhs_operand() == reference;
+  return getEnclosingNode<SgOmpClause>(reference) == nullptr;
+}
+
 bool SageInterface::isLambdaCapturedVariable(SgVarRefExp *varRef) {
   ASSERT_not_null(varRef);
   auto *access = isSgArrowExp(varRef->get_parent());

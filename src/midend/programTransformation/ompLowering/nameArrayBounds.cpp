@@ -357,13 +357,7 @@ private:
       if (SgStatement *statement = SageInterface::getEnclosingStatement(use))
         statement->markAsModified();
     }
-    for (SgNode *node : NodeQuery::querySubTree(body, V_SgOmpTaskStatement)) {
-      auto *task = isSgOmpTaskStatement(node);
-      for (auto *variables : {&task->get_semantic_firstprivate_variables(),
-                              &task->get_semantic_private_variables()})
-        std::replace(variables->begin(), variables->end(), parameter,
-                     replacement);
-    }
+    OmpSupport::replaceTaskVariable(body, parameter, replacement);
   }
 
   // The copies of a type with the variables for its bounds.  The type itself
@@ -530,6 +524,16 @@ private:
 };
 
 } // namespace
+
+void OmpSupport::replaceTaskVariable(SgNode *root, SgInitializedName *variable,
+                                     SgInitializedName *replacement) {
+  for (SgNode *node : NodeQuery::querySubTree(root, V_SgOmpTaskStatement)) {
+    auto *task = isSgOmpTaskStatement(node);
+    for (auto *variables : {&task->get_semantic_firstprivate_variables(),
+                            &task->get_semantic_private_variables()})
+      std::replace(variables->begin(), variables->end(), variable, replacement);
+  }
+}
 
 void OmpSupport::nameArrayBounds(SgSourceFile *file) {
   std::vector<SgFunctionDefinition *> functions;

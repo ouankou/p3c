@@ -43,6 +43,7 @@ add_library(midend_pt OBJECT
   ompLowering/omp_lowering.cpp
   ompLowering/hoistLocalDeclarations.cpp
   ompLowering/nameArrayBounds.cpp
+  ompLowering/nameClauseMembers.cpp
   ompLowering/omp_simd.cpp
   ompLowering/omp_analyzing.cpp
   ompLowering/omp_conditionals.cpp

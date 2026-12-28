@@ -2304,6 +2304,14 @@ ROSE_DLL_API bool isInLambda(SgNode *node);
 //! declared `= default`.  The source has no text for it.
 ROSE_DLL_API bool isDefinitionOfDefaultedFunction(const SgNode *node);
 
+//! Returns `this->member` for a reference to a member, also if a base class has
+//! the member.  Returns null for other objects and if the source casts `this`.
+ROSE_DLL_API SgArrowExp *getMemberOfThis(SgVarRefExp *reference);
+
+//! Tells whether a reference to a member names one of another object, as in
+//! `other.member`.  OpenMP clauses name members of `this` without the object.
+ROSE_DLL_API bool isMemberOfAnotherObject(SgVarRefExp *reference);
+
 //! check if a variable reference is this->a[i] inside of a lambda function
 ROSE_DLL_API bool isLambdaCapturedVariable(SgVarRefExp *varRef);
 
