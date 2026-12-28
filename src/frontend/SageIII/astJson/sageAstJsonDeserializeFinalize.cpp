@@ -5591,6 +5591,26 @@ static bool nonrealDeclarationNeedsOperands(const NodeRecord &record) {
           isDecltypeSpecifierRecord(record));
 }
 
+// A dependent member, such as `traits<T>::type`, is identified by the names
+// around it, too.
+static void collectEnclosingNonrealNames(const AstFileRecord &ast,
+                                         std::unordered_set<uint64_t> &ids) {
+  std::vector<uint64_t> pending(ids.begin(), ids.end());
+  while (!pending.empty()) {
+    const uint64_t id = pending.back();
+    pending.pop_back();
+    if (ast.index_by_id.count(id) == 0 || ast.node(id).kind != "SgNonrealDecl")
+      continue;
+    const uint64_t scope = singleEdgeTarget(ast.node(id), "scope");
+    if (scope == 0 || ast.index_by_id.count(scope) == 0)
+      continue;
+    const uint64_t owner = singleEdgeTarget(ast.node(scope), "parent");
+    if (owner != 0 && ast.node(owner).kind == "SgNonrealDecl" &&
+        ids.insert(owner).second)
+      pending.push_back(owner);
+  }
+}
+
 // Collect construction dependencies, including references inside inline types.
 void collectTypeDependencyIds(const JsonValue &json,
                               std::unordered_set<uint64_t> &ids,
@@ -5804,6 +5824,7 @@ void collectDelayedDeclarationDependencies(
     for (const char *field : {"auto_decltype", "cxx_source_type"})
       collectTypeDependencyIds(record.properties.at(field), ids, symbol_ids,
                                type_ids);
+    collectEnclosingNonrealNames(ast, ids);
     if (uint64_t declaration = singleEdgeTarget(record, "declptr")) {
       // The owner backlink needs declaration identity, not its signature.
       // A function's VLA signature can itself depend on this parameter.
