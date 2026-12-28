@@ -1384,6 +1384,7 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgTemplateMemberFunctionRefExp" ||
          record.kind == "SgTypedefDeclaration" ||
          record.kind == "SgNamespaceAliasDeclarationStatement" ||
+         record.kind == "SgFriendTypeDeclaration" ||
          record.kind == "SgTemplateTypedefDeclaration" ||
          record.kind == "SgTemplateInstantiationTypedefDeclaration" ||
          record.kind == "SgAggregateInitializer" ||
@@ -2130,6 +2131,8 @@ const UnaryOpFactory unaryOpFactories[] = {
     REX_JSON_UNARY_OP(SgMinusMinusOp),
     REX_JSON_UNARY_OP(SgMinusOp),
     REX_JSON_UNARY_OP(SgUnaryAddOp),
+    REX_JSON_UNARY_OP(SgRealPartOp),
+    REX_JSON_UNARY_OP(SgImagPartOp),
     {"SgVectorElementExp",
      +[](SgExpression *operand, const UnaryConstructionFields &fields,
          SgType *result_type) -> SgUnaryOp * {

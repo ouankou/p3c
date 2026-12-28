@@ -5789,11 +5789,12 @@ void collectDelayedDeclarationDependencies(
     return;
   }
   const bool function = isFunctionDeclarationRecordKind(record.kind);
-  const JsonValue &type =
-      record.properties.at(function ? "function_type"
-                           : record.kind == "SgInitializedName" ? "type"
-                           : record.kind == "SgEnumDeclaration" ? "field_type"
-                                                                : "base_type");
+  const JsonValue &type = record.properties.at(
+      function                                   ? "function_type"
+      : record.kind == "SgInitializedName"       ? "type"
+      : record.kind == "SgEnumDeclaration"       ? "field_type"
+      : record.kind == "SgFriendTypeDeclaration" ? "friend_type"
+                                                 : "base_type");
   collectTypeDependencyIds(type, ids, symbol_ids, type_ids);
   if (record.kind == "SgTemplateInstantiationTypedefDeclaration" ||
       record.kind == "SgTemplateInstantiationFunctionDecl" ||
@@ -5905,6 +5906,8 @@ void validateDelayedDeclarationRecord(const NodeRecord &record) {
             "is_alias_for_another_namespace_alias") != (alias != 0)) {
       throw std::runtime_error("AST JSON namespace alias has invalid targets");
     }
+  } else if (record.kind == "SgFriendTypeDeclaration") {
+    (void)record.properties.at("friend_type");
   } else if (record.kind == "SgTemplateParameter") {
     const auto fields =
         templateParameterSourceFieldsFromJson(record.properties);
@@ -5976,6 +5979,7 @@ collectDelayedDeclarations(const AstFileRecord &ast, const NodeMap &nodes) {
         !nonrealDeclarationNeedsOperands(record) &&
         record.kind != "SgEnumDeclaration" &&
         record.kind != "SgNamespaceAliasDeclarationStatement" &&
+        record.kind != "SgFriendTypeDeclaration" &&
         record.kind != "SgUsingDeclarationStatement" &&
         record.kind != "SgTypedefDeclaration" &&
         record.kind != "SgTemplateTypedefDeclaration" &&
@@ -6339,6 +6343,27 @@ void buildDelayedDeclaration(
     declaration->set_namespaceAliasDeclaration(alias);
     declaration->set_is_alias_for_another_namespace_alias(alias != nullptr);
     publish_scope(declaration);
+    statement_fields.initialize(declaration);
+    fields.initialize(declaration);
+    publishConstructedDeclaration(ast, record, flags, declaration, nodes,
+                                  construction);
+    if (construction == nullptr)
+      ownership.publish();
+  } else if (record.kind == "SgFriendTypeDeclaration") {
+    SgType *type =
+        nullableTypeFromJson(record.properties.at("friend_type"), nodes);
+    if (type == nullptr || SageInterface::containsUnknownType(type))
+      throw std::runtime_error("AST JSON friend declaration has no exact type");
+    const auto statement_fields =
+        statementFieldsFromJson(record, V_SgFriendTypeDeclaration);
+    auto fields = declarationFieldsFromJson(
+        record.properties, V_SgFriendTypeDeclaration, record.kind);
+    RecordNodeConstruction local_ownership;
+    auto &ownership =
+        construction != nullptr ? construction->ownership : local_ownership;
+    auto *declaration = ownership.make<SgFriendTypeDeclaration>(type);
+    installSourcePositions(declaration, constructSourcePositions(positions),
+                           record.kind);
     statement_fields.initialize(declaration);
     fields.initialize(declaration);
     publishConstructedDeclaration(ast, record, flags, declaration, nodes,
