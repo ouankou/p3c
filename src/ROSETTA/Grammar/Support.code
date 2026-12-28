@@ -13924,3 +13924,41 @@ void $CLASSNAME::post_construction_initialization() {
     p_operand->set_parent(this);
 }
 SOURCE_ALIGNMENT_SPECIFIER_END
+
+HEADER_ATTRIBUTE_SPECIFIER_START
+public:
+  enum syntax_enum {
+    e_gnu,      // __attribute__((name))
+    e_standard, // [[name]]
+    e_declspec  // __declspec(name)
+  };
+  enum place_enum {
+    e_prefix,    // in front of the declaration
+    e_tag,       // behind the keyword of a class, enum or namespace
+    e_name,      // behind the declared name
+    e_declarator // behind the declarator, or behind the body of a class or enum
+  };
+  SgExprListExp *get_arguments() const;
+  void validate() const;
+  void post_construction_initialization() override;
+HEADER_ATTRIBUTE_SPECIFIER_END
+
+SOURCE_ATTRIBUTE_SPECIFIER_START
+SgExprListExp *$CLASSNAME::get_arguments() const { return p_arguments; }
+
+void $CLASSNAME::validate() const {
+  ROSE_ASSERT(p_syntax >= e_gnu && p_syntax <= e_declspec);
+  ROSE_ASSERT(p_place >= e_prefix && p_place <= e_declarator);
+  ROSE_ASSERT(!p_attribute_name.is_null());
+  ROSE_ASSERT(p_attribute_scope.is_null() || p_syntax == e_standard);
+  ROSE_ASSERT(p_keyword.is_null() || p_arguments != nullptr);
+  ROSE_ASSERT(p_arguments == nullptr || p_arguments->get_parent() == nullptr ||
+              p_arguments->get_parent() == this);
+}
+
+void $CLASSNAME::post_construction_initialization() {
+  validate();
+  if (p_arguments != nullptr)
+    p_arguments->set_parent(this);
+}
+SOURCE_ATTRIBUTE_SPECIFIER_END

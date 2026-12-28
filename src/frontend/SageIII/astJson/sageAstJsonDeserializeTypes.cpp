@@ -1370,7 +1370,8 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgAttributedStatement" ||
          record.kind == "SgStatementAttribute" ||
          record.kind == "SgStatementAttributeList" ||
-         record.kind == "SgAlignmentSpecifier" || record.kind == "SgNewExp" ||
+         record.kind == "SgAlignmentSpecifier" ||
+         record.kind == "SgAttributeSpecifier" || record.kind == "SgNewExp" ||
          record.kind == "SgDeleteExp" || record.kind == "SgBaseClass" ||
          record.kind == "SgExpBaseClass" ||
          record.kind == "SgNonrealBaseClass" ||
@@ -4639,30 +4640,43 @@ void ExternalDeclarationFields::initialize(SgDeclarationStatement *decl) {
   decl->set_definingDeclaration(defining_is_self ? decl : nullptr);
 }
 
-static SgAlignmentSpecifierPtrList
-alignmentSpecifiersFromJson(const JsonValue &json, const NodeMap &nodes,
-                            InlineExpressionConstruction &ownership) {
+template <class Specifier>
+static Rose_STL_Container<Specifier *>
+specifiersFromJson(const JsonValue &json, const NodeMap &nodes,
+                   InlineExpressionConstruction &ownership) {
+  constexpr bool is_alignment =
+      std::is_same<Specifier, SgAlignmentSpecifier>::value;
   if (json.kind != JsonValue::Kind::Array)
-    throw std::runtime_error("AST JSON alignment specifiers are not an array");
-  SgAlignmentSpecifierPtrList specifiers;
+    throw std::runtime_error("AST JSON specifiers are not an array");
+  Rose_STL_Container<Specifier *> specifiers;
   specifiers.reserve(json.array.size());
   SgNode::SourceStateConstruction construction;
   for (const JsonValue &entry : json.array) {
     NodeRecord record;
-    record.kind = "SgAlignmentSpecifier";
+    record.kind =
+        is_alignment ? "SgAlignmentSpecifier" : "SgAttributeSpecifier";
     record.flags = entry.at("flags");
     const auto flags = validateConstructionFlags(record);
     record.location = entry.at("location");
     record.properties = entry.at("properties");
     record.preprocessing = record.properties.at("preprocessing");
     const JsonValue &operand_json = entry.at("operand");
-    (void)alignmentSpellingFromProperties(
-        record.properties, operand_json.requiredInt("node") != 0 ||
-                               operand_json.find("owned_kind") != nullptr);
+    if (is_alignment)
+      (void)alignmentSpellingFromProperties(
+          record.properties, operand_json.requiredInt("node") != 0 ||
+                                 operand_json.find("owned_kind") != nullptr);
     auto positions = sourcePositionsFromJson(record.location, false);
     SgExpression *operand = expressionFromRef(operand_json, nodes, ownership);
-    auto *specifier =
-        alignmentSpecifierFromProperties(record.properties, operand);
+    Specifier *specifier = nullptr;
+    if constexpr (is_alignment) {
+      specifier = alignmentSpecifierFromProperties(record.properties, operand);
+    } else {
+      if (operand != nullptr && isSgExprListExp(operand) == nullptr)
+        throw std::runtime_error(
+            "AST JSON arguments of an attribute are not a list");
+      specifier = attributeSpecifierFromProperties(record.properties,
+                                                   isSgExprListExp(operand));
+    }
     ownership.own(specifier);
     installSourcePositions(specifier, std::move(positions), record.kind);
     attachPreprocessingInfo(specifier, record);
@@ -4673,26 +4687,39 @@ alignmentSpecifiersFromJson(const JsonValue &json, const NodeMap &nodes,
   return specifiers;
 }
 
+template <class Owner>
+static void adoptSpecifiers(Owner *owner,
+                            SgAlignmentSpecifierPtrList &alignments,
+                            SgAttributeSpecifierPtrList &attributes) {
+  owner->get_alignment_specifiers().swap(alignments);
+  for (auto *specifier : owner->get_alignment_specifiers())
+    specifier->set_parent(owner);
+  owner->get_attribute_specifiers().swap(attributes);
+  for (auto *specifier : owner->get_attribute_specifiers())
+    specifier->set_parent(owner);
+}
+
 void constructExternalFunctionOwnedAttributes(
     SgFunctionDeclaration *declaration, const JsonValue &json,
     const NodeMap &nodes) {
   ROSE_ASSERT(declaration != nullptr);
   ROSE_ASSERT(declaration->get_alignment_specifiers().empty());
+  ROSE_ASSERT(declaration->get_attribute_specifiers().empty());
   ROSE_ASSERT(declaration->get_cuda_launch_bounds_expression() == nullptr);
   InlineExpressionConstruction ownership;
   auto *launch_bounds = expressionFromRef(
       json.at("cuda_launch_bounds_expression"), nodes, ownership);
-  auto specifiers = alignmentSpecifiersFromJson(json.at("alignment_specifiers"),
-                                                nodes, ownership);
+  auto alignments = specifiersFromJson<SgAlignmentSpecifier>(
+      json.at("alignment_specifiers"), nodes, ownership);
+  auto attributes = specifiersFromJson<SgAttributeSpecifier>(
+      json.at("attribute_specifiers"), nodes, ownership);
   if (launch_bounds != nullptr &&
       (launch_bounds->get_parent() != nullptr ||
        !SgFunctionDeclaration::cuda_launch_bounds_operands_are_valid(
            launch_bounds)))
     throw std::runtime_error("AST JSON external CUDA launch bounds require an "
                              "unowned typed expression");
-  declaration->get_alignment_specifiers().swap(specifiers);
-  for (auto *specifier : declaration->get_alignment_specifiers())
-    specifier->set_parent(declaration);
+  adoptSpecifiers(declaration, alignments, attributes);
   declaration->set_cuda_launch_bounds_expression(launch_bounds);
   if (launch_bounds != nullptr)
     launch_bounds->set_parent(declaration);
@@ -4765,8 +4792,10 @@ SgInitializedName *constructExternalInitializedName(
                              "C++ source and semantic types");
   SourceTypeConstruction interface_types;
   InlineExpressionConstruction ownership;
-  auto alignments = alignmentSpecifiersFromJson(json.at("alignment_specifiers"),
-                                                nodes, ownership);
+  auto alignments = specifiersFromJson<SgAlignmentSpecifier>(
+      json.at("alignment_specifiers"), nodes, ownership);
+  auto attributes = specifiersFromJson<SgAttributeSpecifier>(
+      json.at("attribute_specifiers"), nodes, ownership);
   SgExpression *initializer_expression =
       expressionFromRef(json.at("initializer"), nodes, ownership);
   SgInitializer *initializer = isSgInitializer(initializer_expression);
@@ -4787,10 +4816,7 @@ SgInitializedName *constructExternalInitializedName(
   initialized_name->set_parent(parent);
   initialized_name->set_declptr(decl);
   initialized_name->set_scope(scope);
-  initialized_name->get_alignment_specifiers().swap(alignments);
-  for (SgAlignmentSpecifier *specifier :
-       initialized_name->get_alignment_specifiers())
-    specifier->set_parent(initialized_name);
+  adoptSpecifiers(initialized_name, alignments, attributes);
   interface_types.publish();
   ownership.publish();
   return initialized_name;
@@ -4826,9 +4852,11 @@ externalVariableDeclarationFromJson(const JsonValue &json, const NodeMap &nodes,
     variable_fields.push_back(
         externalInitializedNameFieldsFromJson(variable, nodes, context));
   auto positions = constructSourcePositions(position_fields);
-  InlineExpressionConstruction alignment_ownership;
-  auto alignments = alignmentSpecifiersFromJson(json.at("alignment_specifiers"),
-                                                nodes, alignment_ownership);
+  InlineExpressionConstruction specifier_ownership;
+  auto alignments = specifiersFromJson<SgAlignmentSpecifier>(
+      json.at("alignment_specifiers"), nodes, specifier_ownership);
+  auto attributes = specifiersFromJson<SgAttributeSpecifier>(
+      json.at("attribute_specifiers"), nodes, specifier_ownership);
   auto owner = std::make_unique<SgVariableDeclaration>();
   SgVariableDeclaration *decl = owner.get();
   installSourcePositions(decl, std::move(positions),
@@ -4861,10 +4889,8 @@ externalVariableDeclarationFromJson(const JsonValue &json, const NodeMap &nodes,
     names.push_back(std::move(initialized_name));
     decl->get_variables().push_back(names.back().get());
   }
-  decl->get_alignment_specifiers().swap(alignments);
-  for (SgAlignmentSpecifier *specifier : decl->get_alignment_specifiers())
-    specifier->set_parent(decl);
-  alignment_ownership.publish();
+  adoptSpecifiers(decl, alignments, attributes);
+  specifier_ownership.publish();
   for (auto &name : names)
     name.release();
   return owner.release();
@@ -6367,6 +6393,7 @@ ExternalInitializedNameFields externalInitializedNameFieldsFromJson(
   const SgName name = json.requiredName("name");
   const JsonValue &location = json.at("location");
   (void)json.at("alignment_specifiers");
+  (void)json.at("attribute_specifiers");
   (void)json.at("initializer");
   if (requiredPreinitialization(json, context + " initializedName") !=
           SgInitializedName::e_unknown_preinitialization ||

@@ -1465,6 +1465,27 @@ alignmentSpecifierFromProperties(const JsonValue &properties,
                        properties.requiredBool("alignment_pack_expansion"));
 }
 
+SgAttributeSpecifier *
+attributeSpecifierFromProperties(const JsonValue &properties,
+                                 SgExprListExp *arguments) {
+  using Attribute = SgAttributeSpecifier;
+  const auto syntax = requiredEnum<Attribute::syntax_enum>(
+      properties, "attribute_syntax", "SgAttributeSpecifier",
+      {Attribute::e_gnu, Attribute::e_standard, Attribute::e_declspec});
+  const auto place = requiredEnum<Attribute::place_enum>(
+      properties, "attribute_place", "SgAttributeSpecifier",
+      {Attribute::e_prefix, Attribute::e_tag, Attribute::e_name,
+       Attribute::e_declarator});
+  const SgName scope = properties.requiredName("attribute_scope");
+  const SgName name = properties.requiredName("attribute_name");
+  const SgName keyword = properties.requiredName("attribute_keyword");
+  if (name.is_null() || (!scope.is_null() && syntax != Attribute::e_standard) ||
+      (!keyword.is_null() && arguments == nullptr) ||
+      (arguments != nullptr && arguments->get_parent() != nullptr))
+    throw std::runtime_error("AST JSON attribute has contradictory parts");
+  return new Attribute(syntax, place, scope, name, keyword, arguments);
+}
+
 SgAggregateInitializer *
 constructAggregateInitializer(const AggregateConstructionFields &fields,
                               SgExprListExp *initializers,
@@ -6154,9 +6175,15 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
     appendEdgeList<SgAlignmentSpecifierPtrList, SgAlignmentSpecifier>(
         declaration->get_alignment_specifiers(), record, "alignment_specifiers",
         nodes, declaration, true, true);
+    appendEdgeList<SgAttributeSpecifierPtrList, SgAttributeSpecifier>(
+        declaration->get_attribute_specifiers(), record, "attribute_specifiers",
+        nodes, declaration, true, true);
   } else if (auto *name = isSgInitializedName(node)) {
     appendEdgeList<SgAlignmentSpecifierPtrList, SgAlignmentSpecifier>(
         name->get_alignment_specifiers(), record, "alignment_specifiers", nodes,
+        name, true, true);
+    appendEdgeList<SgAttributeSpecifierPtrList, SgAttributeSpecifier>(
+        name->get_attribute_specifiers(), record, "attribute_specifiers", nodes,
         name, true, true);
   }
   if (auto *alignment = isSgAlignmentSpecifier(node)) {
@@ -6167,6 +6194,13 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
         (operand != nullptr && operand->get_parent() != alignment))
       throw std::runtime_error(
           "AST JSON alignment lost its construction-time operand");
+  }
+  if (auto *attribute = isSgAttributeSpecifier(node)) {
+    const uint64_t id = singleEdgeTarget(record, "arguments");
+    auto *arguments = id == 0 ? nullptr : nodeByIdAs<SgExprListExp>(nodes, id);
+    if (attribute->get_arguments() != arguments ||
+        (arguments != nullptr && arguments->get_parent() != attribute))
+      throw std::runtime_error("AST JSON attribute lost its arguments");
   }
   if (auto *clause = isSgOmpUsesAllocatorsClause(node)) {
     appendEdgeList<SgOmpUsesAllocatorsDefinationPtrList,

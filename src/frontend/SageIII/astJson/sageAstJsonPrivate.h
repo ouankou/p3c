@@ -1853,6 +1853,12 @@ alignmentSpecifierFromProperties(const JsonValue &properties,
 void constructExternalFunctionOwnedAttributes(
     SgFunctionDeclaration *declaration, const JsonValue &json,
     const NodeMap &nodes);
+SgAttributeSpecifier *
+attributeSpecifierFromProperties(const JsonValue &properties,
+                                 SgExprListExp *arguments);
+std::string rawAttributeSpecifiersJson(
+    const SgAttributeSpecifierPtrList &specifiers, SgNode *owner,
+    const std::unordered_map<const SgNode *, uint64_t> &ids);
 std::string rawAlignmentSpecifiersJson(
     const SgAlignmentSpecifierPtrList &specifiers, SgNode *owner,
     const std::unordered_map<const SgNode *, uint64_t> &ids);

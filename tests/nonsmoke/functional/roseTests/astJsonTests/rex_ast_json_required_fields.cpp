@@ -8777,9 +8777,9 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   };
-  for (const char *field :
-       {"alignment_specifiers", "source_name_qualification_present",
-        "alignment_spelling", "alignment_pack_expansion"}) {
+  for (const char *field : {"alignment_specifiers", "attribute_specifiers",
+                            "source_name_qualification_present",
+                            "alignment_spelling", "alignment_pack_expansion"}) {
     JsonValue bad = external;
     if (std::string(field) == "alignment_spelling" ||
         std::string(field) == "alignment_pack_expansion") {
@@ -14417,10 +14417,10 @@ void requireExternalFunctionOwnedAttributes() {
     const auto source_integers = SgIntVal::numberOfNodes();
     const JsonValue valid = parseJson(
         std::string(
-            R"({"alignment_specifiers":[],"cuda_launch_bounds_expression":)") +
+            R"({"alignment_specifiers":[],"attribute_specifiers":[],"cuda_launch_bounds_expression":)") +
         rawTypeOwnedExpressionRef(operand, {}) + "}");
-    for (const char *field :
-         {"alignment_specifiers", "cuda_launch_bounds_expression"}) {
+    for (const char *field : {"alignment_specifiers", "attribute_specifiers",
+                              "cuda_launch_bounds_expression"}) {
       JsonValue invalid = valid;
       invalid.object.erase(field);
       auto target = privateExternalScopeOwner();
@@ -14478,7 +14478,7 @@ void requireExternalFunctionOwnedAttributes() {
     const auto source_integers = SgIntVal::numberOfNodes();
     const JsonValue serialized = parseJson(
         std::string(
-            R"({"alignment_specifiers":[],"cuda_launch_bounds_expression":)") +
+            R"({"alignment_specifiers":[],"attribute_specifiers":[],"cuda_launch_bounds_expression":)") +
         rawTypeOwnedExpressionRef(arguments, {}) + "}");
     auto target = privateExternalScopeOwner();
     bool rejected = false;
@@ -14556,6 +14556,7 @@ void requireGraphDeclarationAttributes() {
     function.edges = {{"parameterList", 2, 0},
                       {"cuda_launch_bounds_expression", 3, 0},
                       {"alignment_specifiers", 4, 0},
+                      {"attribute_specifiers", 8, 0},
                       {"firstNondefiningDeclaration", 1, 0}};
     NodeRecord parameters;
     parameters.id = 2;
@@ -14586,12 +14587,41 @@ void requireGraphDeclarationAttributes() {
     alignment_expression.id = 5;
     alignment_expression.kind = "SgIntVal";
     alignment_expression.edges = {{"parent", 4, 0}};
+    auto *attribute_specifier = new SgAttributeSpecifier(
+        SgAttributeSpecifier::e_standard, SgAttributeSpecifier::e_name, "gnu",
+        "format", "printf", SageBuilder::buildExprListExp());
+    SageInterface::setSourcePosition(attribute_specifier);
+    NodeRecord attribute;
+    attribute.id = 8;
+    attribute.kind = "SgAttributeSpecifier";
+    attribute.properties =
+        parseJson(rawNodeProperties(attribute_specifier, {}));
+    attribute.flags = parseJson(rawNodeFlagsJson(attribute_specifier));
+    attribute.location = parseJson(rawLocationJson(attribute_specifier));
+    attribute.edges = {{"parent", 1, 0}, {"arguments", 9, 0}};
+    SageInterface::deleteAST(attribute_specifier);
+    NodeRecord attribute_arguments;
+    attribute_arguments.id = 9;
+    attribute_arguments.kind = "SgExprListExp";
+    attribute_arguments.edges = {{"parent", 8, 0}, {"expressions", 10, 0}};
+    NodeRecord attribute_argument;
+    attribute_argument.id = 10;
+    attribute_argument.kind = "SgIntVal";
+    attribute_argument.edges = {{"parent", 9, 0}};
     NodeMap nodes{{1, owner.get()},
                   {2, owner->get_parameterList()},
                   {3, operand},
-                  {5, alignment_operand}};
-    std::vector<NodeRecord> records{bounds, function, parameters, alignment,
-                                    alignment_expression};
+                  {5, alignment_operand},
+                  {9, SageBuilder::buildExprListExp()},
+                  {10, SageBuilder::buildIntVal(1)}};
+    std::vector<NodeRecord> records{bounds,
+                                    function,
+                                    parameters,
+                                    alignment,
+                                    attribute,
+                                    alignment_expression,
+                                    attribute_arguments,
+                                    attribute_argument};
     if (list_bounds) {
       records.front().edges.push_back({"expressions", 6, 0});
       records.front().edges.push_back({"expressions", 7, 1});
@@ -14606,15 +14636,18 @@ void requireGraphDeclarationAttributes() {
     }
     const auto borrowed_nodes = nodes.size();
     const auto alignments = SgAlignmentSpecifier::numberOfNodes();
-    for (int corruption = 0; corruption < (list_bounds ? 4 : 2); ++corruption) {
+    const auto attributes = SgAttributeSpecifier::numberOfNodes();
+    for (int corruption = 0; corruption < (list_bounds ? 5 : 3); ++corruption) {
       NodeRecord malformed = function;
       NodeRecord malformed_bounds = records.front();
       auto malformed_records = records;
       if (corruption == 0)
         malformed.edges.push_back({"alignment_specifiers", 4, 1});
       else if (corruption == 1)
-        malformed_bounds.edges.front().target = 2;
+        malformed.edges.push_back({"attribute_specifiers", 8, 1});
       else if (corruption == 2)
+        malformed_bounds.edges.front().target = 2;
+      else if (corruption == 3)
         malformed_bounds.edges.back().target = 6;
       else
         malformed_records.back().edges.front().target = 2;
@@ -14630,7 +14663,9 @@ void requireGraphDeclarationAttributes() {
       }
       ROSE_ASSERT(rejected && nodes.size() == borrowed_nodes);
       ROSE_ASSERT(SgAlignmentSpecifier::numberOfNodes() == alignments);
+      ROSE_ASSERT(SgAttributeSpecifier::numberOfNodes() == attributes);
       ROSE_ASSERT(owner->get_alignment_specifiers().empty());
+      ROSE_ASSERT(owner->get_attribute_specifiers().empty());
       ROSE_ASSERT(owner->get_cuda_launch_bounds_expression() == nullptr);
       ROSE_ASSERT(operand->get_parent() == nullptr);
       ROSE_ASSERT(alignment_operand->get_parent() == nullptr);
@@ -14646,6 +14681,18 @@ void requireGraphDeclarationAttributes() {
     ROSE_ASSERT(owner->get_alignment_specifiers().size() == 1);
     ROSE_ASSERT(owner->get_alignment_specifiers().front() == nodes.at(4));
     ROSE_ASSERT(nodes.at(4)->get_parent() == owner.get());
+    ROSE_ASSERT(owner->get_attribute_specifiers().size() == 1);
+    auto *restored = owner->get_attribute_specifiers().front();
+    ROSE_ASSERT(restored == nodes.at(8) &&
+                restored->get_parent() == owner.get());
+    ROSE_ASSERT(restored->get_syntax() == SgAttributeSpecifier::e_standard);
+    ROSE_ASSERT(restored->get_place() == SgAttributeSpecifier::e_name);
+    ROSE_ASSERT(restored->get_attribute_scope() == "gnu");
+    ROSE_ASSERT(restored->get_attribute_name() == "format");
+    ROSE_ASSERT(restored->get_keyword() == "printf");
+    ROSE_ASSERT(restored->get_arguments() == nodes.at(9) &&
+                nodes.at(9)->get_parent() == restored);
+    ROSE_ASSERT(restored->get_arguments()->get_expressions().size() == 1);
     ROSE_ASSERT(owner->get_cuda_launch_bounds_expression() == operand);
     ROSE_ASSERT(operand->get_parent() == owner.get());
     if (list_bounds) {
@@ -16950,7 +16997,7 @@ void requireExternalDeclarationProvenance() {
     }
     for (const char *field :
          {"name", "location", "type", "auto_decltype", "cxx_source_type",
-          "alignment_specifiers", "initializer"}) {
+          "alignment_specifiers", "attribute_specifiers", "initializer"}) {
       JsonValue malformed = serialized;
       malformed.object.at("parameters").array.front().object.erase(field);
       const auto sequence = SgNode::get_globalAstModificationSequence();
