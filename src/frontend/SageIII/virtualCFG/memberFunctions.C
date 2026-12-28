@@ -2423,6 +2423,20 @@ getNextExecutableLambdaCaptureExpression(const SgLambdaCapture *capture) {
 
 } // namespace
 
+// The operand of an expression that evaluates it and then does its own part, or
+// null for expressions of other kinds.
+static SgExpression *getSingleOperand(const SgExpression *expression) {
+  SgExpression *operand = nullptr;
+  if (auto *expansion = isSgPackExpansionExpr(expression))
+    operand = expansion->get_pattern_expression();
+  else if (auto *await = isSgAwaitExpression(expression))
+    operand = await->get_value();
+  else
+    return nullptr;
+  ROSE_ASSERT(operand != nullptr && operand->get_parent() == expression);
+  return operand;
+}
+
 unsigned int SgExpression::cfgIndexForEnd() const {
   if (auto *choice = isSgChooseExpression(this)) {
     choice->validate();
@@ -2446,7 +2460,7 @@ unsigned int SgExpression::cfgIndexForEnd() const {
     return getFirstExecutableLambdaCaptureExpression(lambda) != nullptr ? 1 : 0;
   }
   if (isSgFoldExpression(this) != nullptr ||
-      isSgPackExpansionExpr(this) != nullptr) {
+      getSingleOperand(this) != nullptr) {
     return 1;
   }
   std::cerr << "Bad expression case " << this->class_name()
@@ -2499,8 +2513,8 @@ unsigned int SgExpression::cfgFindChildIndex(SgNode *n) {
     ROSE_ASSERT(n == loop->get_element_initializer());
     return 2;
   }
-  if (auto *expansion = isSgPackExpansionExpr(this)) {
-    ROSE_ASSERT(n == expansion->get_pattern_expression());
+  if (SgExpression *operand = getSingleOperand(this)) {
+    ROSE_ASSERT(n == operand);
     return 0;
   }
 
@@ -2600,13 +2614,11 @@ std::vector<CFGEdge> SgExpression::cfgOutEdges(unsigned int idx) {
     makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
     return result;
   }
-  if (auto *expansion = isSgPackExpansionExpr(this)) {
+  if (SgExpression *operand = getSingleOperand(this)) {
     ROSE_ASSERT(idx <= 1);
-    SgExpression *pattern = expansion->get_pattern_expression();
-    ROSE_ASSERT(pattern != nullptr && pattern->get_parent() == this);
     std::vector<CFGEdge> result;
     makeEdge(CFGNode(this, idx),
-             idx == 0 ? pattern->cfgForBeginning()
+             idx == 0 ? operand->cfgForBeginning()
                       : getNodeJustAfterInContainer(this),
              result);
     return result;
@@ -2732,13 +2744,11 @@ std::vector<CFGEdge> SgExpression::cfgInEdges(unsigned int idx) {
     makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
     return result;
   }
-  if (auto *expansion = isSgPackExpansionExpr(this)) {
+  if (SgExpression *operand = getSingleOperand(this)) {
     ROSE_ASSERT(idx <= 1);
-    SgExpression *pattern = expansion->get_pattern_expression();
-    ROSE_ASSERT(pattern != nullptr && pattern->get_parent() == this);
     std::vector<CFGEdge> result;
     makeEdge(idx == 0 ? getNodeJustBeforeInContainer(this)
-                      : pattern->cfgForEnd(),
+                      : operand->cfgForEnd(),
              CFGNode(this, idx), result);
     return result;
   }

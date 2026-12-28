@@ -54,6 +54,7 @@ set(CXX_TESTCODES_GNUXX20
   # These exercise C++20-only grammar such as the three-way comparison
   # operator and must use the same dialect in every shared test consumer.
   rex_frontend_operator_surface_contract.cpp
+  rex_frontend_coroutine_control_flow.cpp
   rex_frontend_requires_parameters.cpp
 )
 

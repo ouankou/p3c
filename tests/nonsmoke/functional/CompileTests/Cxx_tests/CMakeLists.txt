@@ -120,6 +120,7 @@ set(CXX_TESTCODES
   rex_frontend_template_redeclarations.cpp
   rex_frontend_operator_semantic_path.cpp
   rex_frontend_operator_surface_contract.cpp
+  rex_frontend_coroutine_control_flow.cpp
   rex_frontend_requires_parameters.cpp
   rex_frontend_udl_structural_ownership.cpp
   rex_frontend_variable_template_specialization_scope.cpp
