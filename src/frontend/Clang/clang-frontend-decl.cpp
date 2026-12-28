@@ -27726,7 +27726,26 @@ static clang::Decl *declaratorOf(clang::Decl *declaration) {
              : declaration;
 }
 
-// The specialization of a function template that a friend names, or null.
+// The specialization kind of a function.  A friend that names a member of an
+// instantiated class makes Clang call that member an explicit specialization,
+// although nothing in the source specializes it.
+static clang::TemplateSpecializationKind
+writtenSpecializationKind(const clang::FunctionDecl *function) {
+  const clang::TemplateSpecializationKind kind =
+      function->getTemplateSpecializationKind();
+  if (kind != clang::TSK_ExplicitSpecialization ||
+      function->getInstantiatedFromMemberFunction() == nullptr)
+    return kind;
+  for (const clang::FunctionDecl *redeclaration : function->redecls())
+    if (redeclaration->getLexicalDeclContext() !=
+            redeclaration->getDeclContext() &&
+        redeclaration->getFriendObjectKind() == clang::Decl::FOK_None)
+      return kind;
+  return clang::TSK_ImplicitInstantiation;
+}
+
+// The specialization of a function template, or the member of a class
+// template's specialization, that a friend names, or null.
 static const clang::FunctionDecl *
 friendSpecialization(const clang::FriendDecl *friend_decl) {
   const auto *function =
@@ -31936,8 +31955,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     }
     retireUnusedFunctionParameterList(lexical_decl, param_list);
 
-    lexical_decl->set_specialization(
-        SgDeclarationStatement::e_no_specialization);
+    lexical_decl->set_specialization(owner_first->get_specialization());
     lexical_decl->set_marked_as_frontend_normalization(true);
     lexical_decl->get_declarationModifier().get_storageModifier().set_modifier(
         SgStorageModifier::e_default);
@@ -57985,7 +58003,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   template_decl =
       llvm::dyn_cast_or_null<clang::FunctionTemplateDecl>(template_decl);
   const clang::TemplateSpecializationKind specialization_kind_early =
-      function_decl->getTemplateSpecializationKind();
+      writtenSpecializationKind(function_decl);
   const bool is_explicit_instantiation_early =
       specialization_kind_early == clang::TSK_ExplicitInstantiationDefinition ||
       specialization_kind_early == clang::TSK_ExplicitInstantiationDeclaration;
@@ -60635,7 +60653,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
   }
   const clang::TemplateSpecializationKind specialization_kind =
-      function_decl->getTemplateSpecializationKind();
+      writtenSpecializationKind(function_decl);
   const bool is_explicit_instantiation =
       specialization_kind == clang::TSK_ExplicitInstantiationDefinition ||
       specialization_kind == clang::TSK_ExplicitInstantiationDeclaration;
@@ -69082,14 +69100,16 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 isSgTemplateInstantiationFunctionDecl(decl)) {
           inst_func->set_template_argument_list_is_explicit(
               explicit_specialization_template_id_was_written);
-          inst_func->set_specialization(
-              SgDeclarationStatement::e_specialization);
+          if (is_explicit_specialization)
+            inst_func->set_specialization(
+                SgDeclarationStatement::e_specialization);
         } else if (SgTemplateInstantiationMemberFunctionDecl *inst_member =
                        isSgTemplateInstantiationMemberFunctionDecl(decl)) {
           inst_member->set_template_argument_list_is_explicit(
               explicit_specialization_template_id_was_written);
-          inst_member->set_specialization(
-              SgDeclarationStatement::e_specialization);
+          if (is_explicit_specialization)
+            inst_member->set_specialization(
+                SgDeclarationStatement::e_specialization);
           validate_specialized_member_function_template(inst_member);
         }
       };
@@ -69242,15 +69262,17 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                 isSgTemplateInstantiationFunctionDecl(sg_function_decl)) {
           inst_func->set_template_argument_list_is_explicit(
               explicit_specialization_template_id_was_written);
-          inst_func->set_specialization(
-              SgDeclarationStatement::e_specialization);
+          if (is_explicit_specialization)
+            inst_func->set_specialization(
+                SgDeclarationStatement::e_specialization);
         } else if (SgTemplateInstantiationMemberFunctionDecl *inst_member =
                        isSgTemplateInstantiationMemberFunctionDecl(
                            sg_function_decl)) {
           inst_member->set_template_argument_list_is_explicit(
               explicit_specialization_template_id_was_written);
-          inst_member->set_specialization(
-              SgDeclarationStatement::e_specialization);
+          if (is_explicit_specialization)
+            inst_member->set_specialization(
+                SgDeclarationStatement::e_specialization);
           validate_specialized_member_function_template(inst_member);
         }
       } else if (!built_template_member_pattern) {

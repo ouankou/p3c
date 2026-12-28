@@ -77,8 +77,12 @@ bool member_specialization_requires_own_header(
           canonical != nullptr
               ? isSgAuxiliaryDeclarationList(canonical->get_parent())
               : nullptr;
-      const bool canonicalOwnedBySemanticClass =
-          (canonicalScopeOwner == semanticClassScope &&
+      // The explicit specialization of a member stands outside of its class.
+      const bool canonicalHasExactOwner =
+          (canonicalScopeOwner != nullptr &&
+           (canonicalScopeOwner == semanticClassScope ||
+            canonical->get_specialization() ==
+                SgDeclarationStatement::e_specialization) &&
            std::count(canonicalScopeOwner->getDeclarationList().begin(),
                       canonicalScopeOwner->getDeclarationList().end(),
                       canonical) == 1) ||
@@ -101,7 +105,7 @@ bool member_specialization_requires_own_header(
           declaration->get_definingDeclaration() ==
               canonical->get_definingDeclaration() &&
           declaration->get_class_scope() == semanticClassScope &&
-          canonicalOwnedBySemanticClass;
+          canonicalHasExactOwner;
       if (exactQualifiedFriendFamily) {
         // A qualified friend is lexically written in the befriending class but
         // redeclares a member owned by another class.  It is not an in-class
