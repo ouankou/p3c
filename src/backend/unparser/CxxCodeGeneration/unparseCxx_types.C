@@ -1474,13 +1474,12 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
       curprint("::*");
     } else {
       if (info.isTypeSecondPart()) {
-        if (member_pointer_array_base != NULL) {
-          SgUnparse_Info ninfo(info);
-          ninfo.set_isPointerToSomething();
-          unparseType(member_pointer_array_base, ninfo);
-        } else if (info.inTypedefDecl() == true) {
+        if (info.inTypedefDecl() == true && member_pointer_array_base == NULL)
           curprint(")");
-        }
+        SgUnparse_Info ninfo(info);
+        if (member_pointer_array_base != NULL)
+          ninfo.set_isPointerToSomething();
+        unparseType(btype, ninfo);
       } else {
         SgUnparse_Info ninfo(info);
         ninfo.set_isTypeFirstPart();
