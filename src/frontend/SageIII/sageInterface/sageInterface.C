@@ -5659,6 +5659,19 @@ bool hasExactSemanticOutputIdentity(SgLocatedNode *located) {
       });
 }
 
+// The declaration of a template template parameter and the names in its own
+// parameter list: only the parameter itself is written.
+bool isPartOfUnwrittenTemplate(const SgNode *node) {
+  auto *located = isSgLocatedNode(const_cast<SgNode *>(node));
+  if (isSgInitializedName(located) != nullptr) {
+    const SgNode *parameter = isSgTemplateParameter(located->get_parent());
+    return parameter != nullptr && hasExactSemanticOutputIdentity(located) &&
+           isPartOfUnwrittenTemplate(parameter->get_parent());
+  }
+  return isSgTemplateDeclaration(located) != nullptr &&
+         hasExactSemanticOutputIdentity(located);
+}
+
 bool hasExactDetachedTransformationIdentity(SgLocatedNode *located) {
   if (located == nullptr) {
     return false;
@@ -6297,6 +6310,13 @@ SgTemplateParameter *SageInterface::cloneDetachedGeneratedTemplateParameter(
             worklist.push_back(child);
           }
         }
+        continue;
+      }
+
+      if (isPartOfUnwrittenTemplate(located)) {
+        for (SgNode *child : current->get_traversalSuccessorContainer())
+          if (child != nullptr && child->get_parent() == current)
+            worklist.push_back(child);
         continue;
       }
 
@@ -7977,9 +7997,18 @@ SgNode *deepCopyNodeWithIdentityMapImpl(
       const bool source_declaration_group_role =
           isSgDeclarationGroupStatement(const_cast<SgNode *>(original_node)) !=
           NULL;
+      // Nodes that aren't written themselves, for example the hidden variables
+      // of a range-based for loop.
+      const bool unwritten_role =
+          isPartOfUnwrittenTemplate(original_node) ||
+          (original_node != n &&
+           isSgExpression(const_cast<SgNode *>(original_node)) == NULL &&
+           hasExactSemanticOutputIdentity(
+               isSgLocatedNode(const_cast<SgNode *>(original_node))));
       if (preserve_exact_provenance ||
           (!auxiliary_semantic_owner && !original_is_implicit &&
-           !declaration_scope_role && !source_declaration_group_role)) {
+           !declaration_scope_role && !source_declaration_group_role &&
+           !unwritten_role)) {
         continue;
       }
       if (original_is_implicit) {
@@ -7991,7 +8020,8 @@ SgNode *deepCopyNodeWithIdentityMapImpl(
           : declaration_scope_role ? "declaration-scope-provenance"
           : source_declaration_group_role
               ? "source-declaration-group-provenance"
-              : "auxiliary-provenance";
+          : unwritten_role ? "unwritten-node-provenance"
+                           : "auxiliary-provenance";
 
       if (const SgLocatedNode *original_located =
               isSgLocatedNode(const_cast<SgNode *>(original_node))) {
