@@ -635,11 +635,6 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
              SgDeclarationStatement::e_specialization;
     }
 
-    if (SgFunctionDeclaration *function_decl = isSgFunctionDeclaration(decl)) {
-      return function_decl->get_specialization() ==
-             SgDeclarationStatement::e_specialization;
-    }
-
     if (SgVariableDeclaration *variable_decl = isSgVariableDeclaration(decl)) {
       return variable_decl->get_specialization() ==
              SgDeclarationStatement::e_specialization;
@@ -731,10 +726,6 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
                 headers.size(), emptyHeaderCount);
         ROSE_ABORT();
       }
-    } else {
-      // Explicit specializations of non-template declarations nested under
-      // class template specializations still require a leading `template<>`.
-      output_explicit_template_headers(1);
     }
   }
 }

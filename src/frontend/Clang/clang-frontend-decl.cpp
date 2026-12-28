@@ -65686,8 +65686,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   };
   const bool is_explicit_specialization =
       specialization_kind == clang::TSK_ExplicitSpecialization;
+  // A class that is a member of a class template is not a template itself, and
+  // neither are its member functions:  template <> void A<int>::B::f()
   const bool explicit_specialization_needs_template_instantiation_builder =
-      is_explicit_specialization;
+      is_explicit_specialization &&
+      (has_function_template || method_parent_is_class_specialization);
   const bool use_primary_template_function_builders =
       ((has_function_template &&
         function_decl->getTemplateSpecializationKind() ==
@@ -71311,7 +71314,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
 
   auto mark_explicit_function_specialization_semantics =
       [&](SgFunctionDeclaration *decl) {
-        if (!is_explicit_specialization || decl == nullptr) {
+        // A specialized function of a nested class is an ordinary function
+        // with the `template<>` that the source writes in front of it.
+        if (!is_explicit_specialization ||
+            (isSgTemplateInstantiationFunctionDecl(decl) == nullptr &&
+             isSgTemplateInstantiationMemberFunctionDecl(decl) == nullptr)) {
           return;
         }
         if (!current_function_has_exact_source_surface_ownership(decl)) {
