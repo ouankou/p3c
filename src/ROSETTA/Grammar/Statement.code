@@ -1954,6 +1954,11 @@ void append_attribute(SgStatementAttribute *attribute);
 SgStatement *get_statement() const;
 SgStatement *replace_statement(SgStatement *replacement);
 void validate() const;
+
+virtual void fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const override;
+virtual void fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const override;
+virtual void fixupCopy_references(SgNode *copy,
+                                  SgCopyHelp &help) const override;
 HEADER_ATTRIBUTED_STATEMENT_END
 
 HEADER_TYPEDEF_DECLARATION_STATEMENT_START
