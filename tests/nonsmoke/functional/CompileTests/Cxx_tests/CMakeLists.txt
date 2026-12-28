@@ -132,6 +132,7 @@ set(CXX_TESTCODES
   rex_frontend_local_type_arguments.cpp
   rex_frontend_overloaded_names.cpp
   rex_frontend_lambda_default_arguments.cpp
+  rex_frontend_label_declarations.cpp
   rex_frontend_lambda_namespaces.cpp
   rex_frontend_template_redeclarations.cpp
   rex_frontend_operator_semantic_path.cpp
@@ -9494,6 +9495,7 @@ foreach(_source
   rex_frontend_inline_namespace_members
   rex_frontend_instance_uses
   rex_frontend_instantiation_attributes
+  rex_frontend_label_declarations
   rex_frontend_deleted_functions
   rex_frontend_early_member_class
   rex_frontend_late_member_types

@@ -4533,6 +4533,12 @@ DirectDeclarationSequence directDeclarationSequence(SgNode *parent) {
     return result;
   }
 
+  if (SgStatement *labeled =
+          SageInterface::getLabeledStatement(isSgStatement(parent))) {
+    appendStatement(labeled);
+    return result;
+  }
+
   auto appendTypedExpressionTag =
       [&](SgDeclarationStatement *declaration,
           const char *ownerType) -> DirectDeclarationSequence {

@@ -3846,11 +3846,15 @@ ExactDeclarationUseSite require_exact_declaration_use_site(
       SgNode *nextOwner = structuralOwner->get_parent();
       if (SgScopeStatement *lexicalScope = isSgScopeStatement(nextOwner)) {
         SgScopeStatement *semanticScope = declaration->get_scope();
+        SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration);
         Sg_File_Info *declarationInfo = declaration->get_file_info();
         if (!is_exact_direct_typed_successor(lexicalScope, sourceAnchor) ||
             semanticScope == nullptr ||
-            !scopes_are_equivalent_for_name_qualification(semanticScope,
-                                                          lexicalScope) ||
+            !(function != nullptr
+                  ? function_source_has_exact_scope_contract(function,
+                                                             lexicalScope)
+                  : scopes_are_equivalent_for_name_qualification(
+                        semanticScope, lexicalScope)) ||
             declarationInfo == nullptr ||
             !declarationInfo->isOutputInCodeGeneration()) {
           fprintf(stderr,

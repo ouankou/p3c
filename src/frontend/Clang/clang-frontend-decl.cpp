@@ -15341,13 +15341,18 @@ exact_lexical_declaration_group_reference_count(SgScopeStatement *lexical_scope,
 // predicate distinct from declaration_has_exact_lexical_source_ownership:
 // callers that need a direct scope child (for example, a source-order anchor)
 // must continue to reject group members.
+template <typename IsLexicalChild>
 static bool declaration_has_exact_source_surface_ownership(
-    SgDeclarationStatement *declaration) {
-  if (declaration_has_exact_lexical_source_ownership(declaration)) {
+    SgDeclarationStatement *declaration, IsLexicalChild is_lexical_child) {
+  if (is_lexical_child(declaration)) {
     return true;
   }
   if (declaration == nullptr || !declaration_has_real_source(declaration)) {
     return false;
+  }
+  if (SageInterface::getLabeledStatement(
+          isSgStatement(declaration->get_parent())) == declaration) {
+    return true;
   }
 
   SgDeclarationGroupStatement *group =
@@ -15372,8 +15377,7 @@ static bool declaration_has_exact_source_surface_ownership(
 
   if (SgScopeStatement *direct_owner =
           isSgScopeStatement(group->get_parent())) {
-    return direct_owner == group->get_scope() &&
-           declaration_has_exact_lexical_source_ownership(group);
+    return direct_owner == group->get_scope() && is_lexical_child(group);
   }
 
   // A for-init list, rather than its SgForStatement scope, owns a completed
@@ -15393,6 +15397,14 @@ static bool declaration_has_exact_source_surface_ownership(
   // already-published member prefix.  Structural shape alone cannot
   // distinguish an in-flight group from an accidentally orphaned one.
   return false;
+}
+
+static bool declaration_has_exact_source_surface_ownership(
+    SgDeclarationStatement *declaration) {
+  return declaration_has_exact_source_surface_ownership(
+      declaration, [](SgDeclarationStatement *child) {
+        return declaration_has_exact_lexical_source_ownership(child);
+      });
 }
 
 } // namespace
@@ -15464,41 +15476,11 @@ SgScopeStatement *ClangToSageTranslator::validate_exact_auxiliary_owner(
 
 bool ClangToSageTranslator::declaration_has_exact_source_surface_ownership(
     SgDeclarationStatement *declaration) const {
-  if (declaration_has_exact_lexical_source_ownership(declaration)) {
-    return true;
-  }
-  if (declaration == nullptr || !declaration_has_real_source(declaration)) {
-    return false;
-  }
-
-  SgDeclarationGroupStatement *group =
-      isSgDeclarationGroupStatement(declaration->get_parent());
-  if (group == nullptr || group->get_scope() == nullptr ||
-      declaration->get_scope() == nullptr ||
-      std::count(group->get_declarations().begin(),
-                 group->get_declarations().end(), declaration) != 1) {
-    return false;
-  }
-  if (exact_lexical_declaration_group_reference_count(declaration->get_scope(),
-                                                      declaration) != 0 ||
-      exact_lexical_declaration_group_reference_count(group->get_scope(),
-                                                      declaration) != 0) {
-    return false;
-  }
-  if (SgScopeStatement *direct_owner =
-          isSgScopeStatement(group->get_parent())) {
-    return direct_owner == group->get_scope() &&
-           declaration_has_exact_lexical_source_ownership(group);
-  }
-  if (SgForInitStatement *for_init =
-          isSgForInitStatement(group->get_parent())) {
-    SgForStatement *for_statement = isSgForStatement(for_init->get_parent());
-    return for_statement != nullptr && group->get_scope() == for_statement &&
-           for_statement->get_for_init_stmt() == for_init &&
-           std::count(for_init->get_init_stmt().begin(),
-                      for_init->get_init_stmt().end(), group) == 1;
-  }
-  return false;
+  // The attachment session knows the children of a scope without a search.
+  return ::declaration_has_exact_source_surface_ownership(
+      declaration, [this](SgDeclarationStatement *child) {
+        return declaration_has_exact_lexical_source_ownership(child);
+      });
 }
 
 size_t ClangToSageTranslator::exact_direct_structural_successor_count(
@@ -56545,6 +56527,13 @@ void ClangToSageTranslator::ensureDeclInScopeChildList(
                                   context);
 }
 
+void ClangToSageTranslator::detachDeclFromScopeChildList(
+    SgDeclarationStatement *decl, SgScopeStatement *scope) {
+  const bool detached =
+      detach_decl_from_scope_child_list(p_decl_attachment_session, decl, scope);
+  ROSE_ASSERT(detached);
+}
+
 SgFunctionDeclaration *
 ClangToSageTranslator::requireSelectedFunctionDeclaration(
     clang::FunctionDecl *selected) {
@@ -71954,6 +71943,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     if (isSgMemberFunctionDeclaration(decl) != nullptr ||
         isSgTemplateMemberFunctionDeclaration(decl) != nullptr) {
+      return;
+    }
+    // An earlier declaration behind a label belongs to the label.
+    if (SageInterface::getLabeledStatement(isSgStatement(decl->get_parent())) ==
+        decl) {
       return;
     }
     if (SgTemplateInstantiationDirectiveStatement *directive =
