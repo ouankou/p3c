@@ -1025,10 +1025,97 @@ static void collectTypes(SgType *type, std::set<SgType *> &types) {
       collectTypes(inner, types);
 }
 
+// The qualifier for the members of a scope; tells whether it begins with the
+// global scope.
+static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
+  while (true) {
+    SgDeclarationStatement *owner = nullptr;
+    if (auto *space = isSgNamespaceDefinitionStatement(scope))
+      owner = space->get_namespaceDeclaration();
+    else if (auto *record = isSgClassDefinition(scope))
+      owner = record->get_declaration();
+    else
+      return isSgGlobal(scope) != nullptr;
+    auto *space = isSgNamespaceDeclarationStatement(owner);
+    if (space == nullptr || !space->get_isUnnamedNamespace())
+      tokens.insert(tokens.begin(), SageInterface::get_name(owner) + "::");
+    scope = owner->get_scope();
+  }
+}
+
+// The type that a declarator like `type (*name)(int)` begins with
+static SgNamedType *getReturnType(SgType *type) {
+  bool is_function = false;
+  while (type != nullptr) {
+    if (auto *function = isSgFunctionType(type)) {
+      is_function = true;
+      type = function->get_return_type();
+    } else if (auto *pointer = isSgPointerType(type)) {
+      type = pointer->get_base_type();
+    } else if (auto *reference = isSgReferenceType(type)) {
+      type = reference->get_base_type();
+    } else if (auto *reference = isSgRvalueReferenceType(type)) {
+      type = reference->get_base_type();
+    } else if (auto *array = isSgArrayType(type)) {
+      type = array->get_base_type();
+    } else if (auto *modified = isSgModifierType(type)) {
+      type = modified->get_base_type();
+    } else {
+      return is_function ? isSgNamedType(type) : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+// Name qualification doesn't look into function types.
+static void qualifyReturnType(SgInitializedName *variable) {
+  SgNamedType *type =
+      is_Cxx_language() ? getReturnType(variable->get_type()) : nullptr;
+  auto *declaration = isSgDeclarationStatement(
+      type != nullptr ? type->get_declaration() : nullptr);
+  SgStringList tokens;
+  if (declaration == nullptr || isSgNonrealDecl(declaration) ||
+      !qualifierForMembers(declaration->get_scope(), tokens))
+    return;
+  variable->set_source_type_qualification_present(true);
+  variable->set_source_type_global_qualification(true);
+  variable->get_source_type_qualification_tokens() = tokens;
+}
+
+static void forgetParameterNames(SgFunctionType *function) {
+  for (SgFunctionTypeArgument *argument :
+       function->get_argument_list()->get_argument_qualification_use_sites()) {
+    argument->set_source_type_qualification_present(false);
+    argument->set_source_type_global_qualification(false);
+    argument->get_source_type_qualification_tokens().clear();
+  }
+}
+
+// The function types of a declaration that is built from the types of a
+// variable elsewhere
+static void nameFunctionTypes(SgVariableDeclaration *declaration) {
+  std::set<SgType *> types;
+  for (SgNode *node : ASTtools::writtenNodes(declaration)) {
+    for (const auto &member : node->returnDataMemberPointers())
+      collectTypes(isSgType(member.first), types);
+    if (auto *variable = isSgInitializedName(node))
+      qualifyReturnType(variable);
+  }
+  for (SgType *type : types)
+    if (auto *function = isSgFunctionType(type))
+      forgetParameterNames(function);
+}
+
 //! Returns 'true' if the base type is a primitive type.
 static bool isBaseTypePrimitive(const SgType *type) {
   if (!type)
     return false;
+  // A pointer to a member names a class, also if the member is an int.
+  std::set<SgType *> types;
+  collectTypes(const_cast<SgType *>(type), types);
+  for (SgType *part : types)
+    if (isSgPointerMemberType(part) != nullptr)
+      return false;
   const SgType *base_type = type->findBaseType();
   if (base_type)
     switch (base_type->variantT()) {
@@ -2979,6 +3066,7 @@ static void variableHandling(
         insertStatementAfter(type_dependency_tail, local_var_decl);
       else
         prependStatement(local_var_decl, body);
+      nameFunctionTypes(local_var_decl);
 
       // regular and shared variables used the first local declaration
       recordSymRemap(*i, local_var_decl, args_scope, sym_remap);
@@ -3100,19 +3188,16 @@ public:
       return type;
     }
     if (auto *function = isSgFunctionType(type)) {
-      for (SgFunctionTypeArgument *argument :
-           function->get_argument_list()
-               ->get_argument_qualification_use_sites()) {
-        argument->set_source_type_qualification_present(false);
-        argument->set_source_type_global_qualification(false);
-        argument->get_source_type_qualification_tokens().clear();
-      }
+      forgetParameterNames(function);
       return type;
     }
     if (auto *written = isSgPointerMemberType(type)) {
-      auto *member =
-          SgPointerMemberType::createType(resolve(written->get_base_type()),
-                                          resolve(written->get_class_type()));
+      SgType *pointee = resolve(written->get_base_type());
+      SgType *owner = resolve(written->get_class_type());
+      auto *member = pointee == written->get_base_type() &&
+                             owner == written->get_class_type()
+                         ? written
+                         : SgPointerMemberType::createType(pointee, owner);
       member->set_source_base_type_qualification_present(false);
       member->set_source_base_type_global_qualification(false);
       member->get_source_base_type_qualification_tokens().clear();
@@ -3153,24 +3238,6 @@ public:
         resolved, isSgModifierType(type)->get_typeModifier());
   }
 };
-
-// The qualifier for the members of a scope; tells whether it begins with the
-// global scope.
-static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
-  while (true) {
-    SgDeclarationStatement *owner = nullptr;
-    if (auto *space = isSgNamespaceDefinitionStatement(scope))
-      owner = space->get_namespaceDeclaration();
-    else if (auto *record = isSgClassDefinition(scope))
-      owner = record->get_declaration();
-    else
-      return isSgGlobal(scope) != nullptr;
-    auto *space = isSgNamespaceDeclarationStatement(owner);
-    if (space == nullptr || !space->get_isUnnamedNamespace())
-      tokens.insert(tokens.begin(), SageInterface::get_name(owner) + "::");
-    scope = owner->get_scope();
-  }
-}
 
 // Outside of a class template, its static members and its enumerators are
 // dependent names, such as `Outer<T>::function`.
@@ -3320,6 +3387,8 @@ void Outliner::forgetWrittenNames(SgNode *root) {
           !alias->get_typedefBaseTypeContainsDefiningDeclaration())
         alias->set_declaration(named->get_declaration());
     }
+    if (auto *variable = isSgInitializedName(node))
+      qualifyReturnType(variable);
     if (auto *function = isSgFunctionDeclaration(node)) {
       function->set_source_return_type_qualification_present(false);
       function->set_source_return_type_global_qualification(false);
