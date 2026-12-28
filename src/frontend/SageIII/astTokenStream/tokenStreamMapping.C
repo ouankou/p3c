@@ -3841,45 +3841,6 @@ InheritedAttribute TokenMappingTraversal::evaluateInheritedAttribute(
             }
           }
 
-          if (isSgClassDefinition(n) != nullptr ||
-              isSgNamespaceDefinitionStatement(n) != nullptr) {
-            const int saved_start_of_token_subsequence =
-                start_of_token_subsequence;
-            const int saved_end_of_token_subsequence = end_of_token_subsequence;
-            const int token_stream_size = static_cast<int>(tokenStream.size());
-            const int safe_upper_bound =
-                std::min(original_end_of_token_subsequence, token_stream_size);
-
-            if (saved_start_of_token_subsequence >= 0 &&
-                saved_start_of_token_subsequence < token_stream_size &&
-                saved_end_of_token_subsequence >= 0 &&
-                saved_end_of_token_subsequence < token_stream_size) {
-              while ((start_of_token_subsequence < safe_upper_bound) &&
-                     (tokenStream[start_of_token_subsequence]
-                          ->p_tok_elem->token_lexeme != "{")) {
-                start_of_token_subsequence++;
-              }
-
-              if (start_of_token_subsequence >= token_stream_size ||
-                  tokenStream[start_of_token_subsequence]
-                          ->p_tok_elem->token_lexeme != "{") {
-                start_of_token_subsequence = saved_start_of_token_subsequence;
-              }
-
-              while ((end_of_token_subsequence >
-                      original_start_of_token_subsequence) &&
-                     (tokenStream[end_of_token_subsequence]
-                          ->p_tok_elem->token_lexeme != "}")) {
-                end_of_token_subsequence--;
-              }
-
-              if (tokenStream[end_of_token_subsequence]
-                      ->p_tok_elem->token_lexeme != "}") {
-                end_of_token_subsequence = saved_end_of_token_subsequence;
-              }
-            }
-          }
-
           SgForStatement *parent_is_forStatement =
               isSgForStatement(n->get_parent());
           if (parent_is_forStatement != NULL &&
