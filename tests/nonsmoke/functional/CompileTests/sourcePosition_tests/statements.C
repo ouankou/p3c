@@ -560,24 +560,51 @@ visitorTraversal::visit(SgNode* n)
           AttachedPreprocessingInfoType* comments = expression->getAttachedPreprocessingInfo();
           SgAssignInitializer* includeInitializer =
               isSgAssignInitializer(expression);
+          if (includeInitializer != NULL &&
+              includeInitializer->get_source_form() !=
+                  SgAssignInitializer::
+                      e_assignment_initializer_source_include_operand_expansion &&
+              includeInitializer->get_source_form() !=
+                  SgAssignInitializer::
+                      e_assignment_initializer_source_include_complete_expansion)
+               includeInitializer = NULL;
           if (comments != NULL && includeInitializer == NULL)
              {
-            // A directive between the operands of one expression has no
-            // statement boundary: it is attached before the operand that
-            // follows it in the same file.
+            // A comment or directive inside a statement has no statement
+            // boundary: it is attached after the expression that ends ahead of
+            // it, or before the one that follows it, in the same file.
                Sg_File_Info* expressionStart =
                    expression->get_startOfConstruct();
+               Sg_File_Info* expressionEnd = expression->get_endOfConstruct();
                ROSE_ASSERT(expressionStart != NULL);
+               ROSE_ASSERT(expressionEnd != NULL);
                for (PreprocessingInfo* info : *comments)
                   {
                     ROSE_ASSERT(info != NULL);
                     ROSE_ASSERT(info->getRelativePosition() ==
-                                PreprocessingInfo::before);
+                                    PreprocessingInfo::before ||
+                                info->getRelativePosition() ==
+                                    PreprocessingInfo::after);
                     Sg_File_Info* position = info->get_file_info();
                     ROSE_ASSERT(position != NULL);
                     ROSE_ASSERT(position->isSameFile(*expressionStart));
-                    ROSE_ASSERT(position->get_line() <
-                                expressionStart->get_line());
+                    ROSE_ASSERT(position->isSameFile(*expressionEnd));
+                    if (info->getRelativePosition() ==
+                        PreprocessingInfo::before)
+                         ROSE_ASSERT(
+                             position->get_line() <
+                                 expressionStart->get_line() ||
+                             (position->get_line() ==
+                                  expressionStart->get_line() &&
+                              position->get_col() <
+                                  expressionStart->get_col()));
+                    else
+                         ROSE_ASSERT(
+                             position->get_line() >
+                                 expressionEnd->get_line() ||
+                             (position->get_line() ==
+                                  expressionEnd->get_line() &&
+                              position->get_col() > expressionEnd->get_col()));
                   }
              }
           else if (comments != NULL)
@@ -587,13 +614,6 @@ visitorTraversal::visit(SgNode* n)
             // typed owner of the include boundary.
                SgAssignInitializer* initializer = includeInitializer;
                ROSE_ASSERT(initializer != NULL);
-               ROSE_ASSERT(
-                   initializer->get_source_form() ==
-                   SgAssignInitializer::
-                       e_assignment_initializer_source_include_operand_expansion ||
-                   initializer->get_source_form() ==
-                       SgAssignInitializer::
-                           e_assignment_initializer_source_include_complete_expansion);
                ROSE_ASSERT(comments->size() == 1);
                PreprocessingInfo* info = comments->front();
                ROSE_ASSERT(info != NULL);

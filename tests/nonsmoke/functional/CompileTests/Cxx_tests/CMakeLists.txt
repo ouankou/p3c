@@ -154,6 +154,9 @@ set(CXX_TESTCODES
   rex_frontend_variable_template_specialization_scope.cpp
   rex_frontend_using_terminal_provenance.cpp
   rex_frontend_using_lists.cpp
+  rex_frontend_comments_at_operators.cpp
+  rex_frontend_comments_in_declarations.cpp
+  rex_frontend_comments_in_statements.cpp
   rex_frontend_head_comments.cpp
   rex_frontend_lazy_bounded_system_header_fields.cpp
   rex_frontend_lazy_system_header_fields.cpp
@@ -7190,6 +7193,17 @@ rex_add_cxx_unparse_check_test(
 rex_add_cxx_unparse_check_test(
   "rex_frontend_head_comments"
   "awk '/head:/ { ++heads; if ($1 != \"//\" || before !~ /([{)]|else) *$/) { print; bad = 1 } } /end:/ { ++ends; if ($0 !~ \"[;}] *// end\") { print; bad = 1 } } { before = $0 } END { exit bad || heads != 14 || ends != 9 }' rose_rex_frontend_head_comments.cpp && ${CMAKE_CXX_COMPILER} -std=gnu++14 -fsyntax-only rose_rex_frontend_head_comments.cpp"
+)
+
+rex_add_program_text_test(rex_frontend_comments_at_operators.cpp gnu++17
+  ${CMAKE_CXX_COMPILER} Cxx_tests)
+rex_add_program_text_test(rex_frontend_comments_in_statements.cpp gnu++17
+  ${CMAKE_CXX_COMPILER} Cxx_tests)
+
+# Each of the numbered comments is written once.
+rex_add_cxx_unparse_check_test(
+  "rex_frontend_comments_in_declarations"
+  "awk '{ while (match($0, \"/[*] [0-9]+: \")) { ++found[substr($0, RSTART + 3, RLENGTH - 5)]; $0 = substr($0, RSTART + RLENGTH) } } END { for (i = 1; i <= 22; ++i) if (found[i] != 1) { print i, found[i] + 0; bad = 1 } exit bad }' rose_rex_frontend_comments_in_declarations.cpp && ${CMAKE_CXX_COMPILER} -std=gnu++17 -o rex_frontend_comments_in_declarations rose_rex_frontend_comments_in_declarations.cpp && ./rex_frontend_comments_in_declarations"
 )
 
 rex_add_cxx_unparse_check_test(

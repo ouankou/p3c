@@ -2367,12 +2367,6 @@ bool UnparseLanguageIndependentConstructs::
 
 void UnparseLanguageIndependentConstructs::unparseExpression(
     SgExpression *expr, SgUnparse_Info &info) {
-  unparseExpressionWithListSeparators(expr, info, {});
-}
-
-void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
-    SgExpression *expr, SgUnparse_Info &info,
-    const ExpressionListSeparatorPlacement &separators) {
   // directives(expr);
 
   // DQ (3/21/2004): This assertion should have been in place before now!
@@ -2419,25 +2413,8 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
       validatedOriginalExpressionSource(expr, "unparse-expression");
 
   if (source_expression != nullptr && !info.SkipConstantFoldedExpressions()) {
-    // Separator placement belongs to the exact expression syntax that is
-    // emitted.  Source-expression provenance is an owned syntax edge, so pass
-    // the placement through the semantic wrapper instead of printing a comma
-    // before the source node's opening directives.
-    unparseExpressionWithListSeparators(source_expression, info, separators);
+    unparseExpression(source_expression, info);
   } else {
-    if (separators.afterLeadingPreprocessing) {
-      if (!locatedNodeHasConditionalRegionOpening(expr,
-                                                  PreprocessingInfo::before)) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[expression-list-separator]: "
-                "expression=%p/%s requests a leading separator after "
-                "preprocessing without an exact conditional opening\n",
-                static_cast<void *>(expr), expr->class_name().c_str());
-        ROSE_ABORT();
-      }
-      curprint(", ");
-    }
-
     bool printParen = requiresParentheses(expr, info);
 
     if (printParen == true) {
@@ -2510,10 +2487,6 @@ void UnparseLanguageIndependentConstructs::unparseExpressionWithListSeparators(
     if (printParen) {
       // Output the right paren
       curprint(")");
-    }
-
-    if (separators.beforeTrailingPreprocessing) {
-      curprint(", ");
     }
 
     // calls the logical_unparse function in the sage files
@@ -3424,6 +3397,27 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
       preserve_inter_directive_blank_lines(last_unparsed_preprocessing_info,
                                            *i);
 
+      if (isSgExpression(stmt) != nullptr &&
+          is_preprocessing_comment_directive((*i)->getTypeOfDirective())) {
+        // A comment in an expression stays in the line.
+        if (!info.SkipComments()) {
+          if (whereToUnparse != PreprocessingInfo::before &&
+              !unp->cur.line_is_empty())
+            curprint(" ");
+          emit_preprocessing_comment(
+              strip_trailing_line_breaks((*i)->getString()));
+          if ((*i)->getTypeOfDirective() ==
+                  PreprocessingInfo::CplusplusStyleComment ||
+              standalone_comment_requires_following_newline(
+                  *i, /*keep_current_line=*/false))
+            emit_forced_newline(unp);
+          else if (whereToUnparse == PreprocessingInfo::before)
+            curprint(" ");
+        }
+        last_unparsed_preprocessing_info = *i;
+        continue;
+      }
+
       SgStatement *statement = isSgStatement(stmt);
       const bool statement_has_source_extent =
           located_node_has_real_source_extent(statement);
@@ -4286,7 +4280,6 @@ void UnparseLanguageIndependentConstructs::unparseExprList(
     curprint("{");
 
   SgExpressionPtrList::iterator i = expr_list->get_expressions().begin();
-  bool separatorBelongsToCurrentExpression = false;
 
   while (i != expr_list->get_expressions().end()) {
     SgExpression *argument_expr = *i;
@@ -4333,44 +4326,11 @@ void UnparseLanguageIndependentConstructs::unparseExprList(
       ROSE_ASSERT(use->get_parent() == expr_list);
       ++next;
     }
-    bool separatorBelongsToNextExpression = false;
-    if (next != expr_list->get_expressions().end()) {
-      SgExpression *next_expression = *next;
-      ASSERT_not_null(next_expression);
-      if (next_expression->get_parent() != expr_list) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[expression-list-owner]: list=%p "
-                "following element=%p/%s has parent=%p/%s\n",
-                static_cast<void *>(expr_list),
-                static_cast<void *>(next_expression),
-                next_expression->class_name().c_str(),
-                static_cast<void *>(next_expression->get_parent()),
-                next_expression->get_parent() != nullptr
-                    ? next_expression->get_parent()->class_name().c_str()
-                    : "<null>");
-        ROSE_ABORT();
-      }
-      SgExpression *next_separator_owner = next_expression;
-      SgExpression *next_source_expression = validatedOriginalExpressionSource(
-          next_expression, "expression-list-separator");
-      if (next_source_expression != nullptr &&
-          !newinfo.SkipConstantFoldedExpressions()) {
-        next_separator_owner = next_source_expression;
-      }
-      separatorBelongsToNextExpression = locatedNodeHasConditionalRegionOpening(
-          next_separator_owner, PreprocessingInfo::before);
-    }
-    ExpressionListSeparatorPlacement separators;
-    separators.afterLeadingPreprocessing = separatorBelongsToCurrentExpression;
-    separators.beforeTrailingPreprocessing =
-        next != expr_list->get_expressions().end() &&
-        !separatorBelongsToNextExpression;
-    unparseExpressionWithListSeparators(argument_expr, newinfo, separators);
-
-    separatorBelongsToCurrentExpression = separatorBelongsToNextExpression;
+    unparseExpression(argument_expr, newinfo);
+    if (next != expr_list->get_expressions().end())
+      curprint(", ");
     i = next;
   }
-  ROSE_ASSERT(separatorBelongsToCurrentExpression == false);
   if (braced)
     curprint("}");
 }
@@ -10768,6 +10728,9 @@ bool UnparseLanguageIndependentConstructs::requiresParentheses(
       isSgDesignator(parentExpr) != nullptr) {
     return false;
   }
+
+  if (isSgTypeExpression(expr) != nullptr)
+    return false;
 
   // Qualified names contain type/name components, not parenthesized operands.
   if (isSgScopeOp(parentExpr) != nullptr) {

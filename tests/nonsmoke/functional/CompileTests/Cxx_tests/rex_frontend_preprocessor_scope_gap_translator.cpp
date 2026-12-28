@@ -200,14 +200,15 @@ int main(int argc, char **argv) {
         conditionalArgumentIf = record;
         conditionalArgumentOwner = isSgIntVal(located);
         ROSE_ASSERT(conditionalArgumentOwner != nullptr);
-        ROSE_ASSERT(conditionalArgumentOwner->get_value() == 2);
+        // The directive is ahead of the comma.
+        ROSE_ASSERT(conditionalArgumentOwner->get_value() == 40);
         ROSE_ASSERT(record->getAttachedOwner() == conditionalArgumentOwner);
-        ROSE_ASSERT(record->getRelativePosition() == PreprocessingInfo::before);
+        ROSE_ASSERT(record->getRelativePosition() == PreprocessingInfo::after);
         SgExprListExp *arguments =
             isSgExprListExp(conditionalArgumentOwner->get_parent());
         ROSE_ASSERT(arguments != nullptr);
         ROSE_ASSERT(arguments->get_expressions().size() == 2);
-        ROSE_ASSERT(arguments->get_expressions()[1] ==
+        ROSE_ASSERT(arguments->get_expressions()[0] ==
                     conditionalArgumentOwner);
       }
       if (containsMarker(record, "REX_FRONTEND_CONDITIONAL_CTOR_ENABLED") &&

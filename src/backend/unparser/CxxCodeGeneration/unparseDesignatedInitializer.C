@@ -54,7 +54,7 @@ void Unparse_ExprStmt::unparseExprList(SgExpression *expr,
               index);
       ROSE_ABORT();
     }
-    unparseDesignator(designator, info);
+    unparseExpression(designator, info);
   }
 }
 

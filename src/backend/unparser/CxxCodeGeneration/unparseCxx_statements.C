@@ -4402,8 +4402,12 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
         SgUnparse_Info declaration_info(newinfo);
         declaration_info.set_template_argument_qualification_context(
             variable_decl);
+        unparseAttachedPreprocessingInfo(variable_decl, declaration_info,
+                                         PreprocessingInfo::before);
         unparseVarDeclStmt(variable_decl, declaration_info);
         curprint(";");
+        unparseAttachedPreprocessingInfo(variable_decl, declaration_info,
+                                         PreprocessingInfo::after);
       }
     } else {
       unparseForInitStmt(for_init_stmt, newinfo);
@@ -4429,6 +4433,8 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
       // A for-test is embedded syntax, not an independent statement.  Calling
       // the statement wrapper here would replay statement-boundary source text
       // and can introduce a second separator after an AST-emitted initializer.
+      unparseAttachedPreprocessingInfo(test_stmt, testinfo,
+                                       PreprocessingInfo::before);
       if (isSgExprStatement(test_stmt) != nullptr) {
         unparseExprStmt(test_stmt, testinfo);
       } else if (isSgVariableDeclaration(test_stmt) != nullptr) {
@@ -4441,6 +4447,8 @@ void Unparse_ExprStmt::unparseForStmt(SgStatement *stmt, SgUnparse_Info &info) {
                   << test_stmt->class_name() << "\n";
         ROSE_ABORT();
       }
+      unparseAttachedPreprocessingInfo(test_stmt, testinfo,
+                                       PreprocessingInfo::after);
       curprint(" ");
 
       SgExpression *increment_expr = for_stmt->get_increment();
