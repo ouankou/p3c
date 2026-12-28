@@ -10855,13 +10855,17 @@ void NameQualificationTraversal::
         definingPrimary->get_definition() == primaryDefinition &&
         primaryDefinition->get_declaration() == definingPrimary &&
         primaryDefinition->get_parent() == definingPrimary;
+    // The instance of a template isn't written anywhere, so it has no order.
     const bool exactPriorPrimaryDefinition =
         exactPrimaryDefinitionFamily && definingPrimaryUseSite.emitted &&
         primaryDefinitionEnd != nullptr && currentStatementStart != nullptr &&
         primaryDefinitionEnd->get_physical_file_id() >= 0 &&
-        primaryDefinitionEnd->get_physical_file_id() ==
-            currentStatementStart->get_physical_file_id() &&
-        sourcePositionLessOrEqual(primaryDefinitionEnd, currentStatementStart);
+        (SageInterface::hasSemanticOnlyFrontendSourcePosition(
+             currentStatement) ||
+         (primaryDefinitionEnd->get_physical_file_id() ==
+              currentStatementStart->get_physical_file_id() &&
+          sourcePositionLessOrEqual(primaryDefinitionEnd,
+                                    currentStatementStart)));
     SgSourceFile *currentSourceFile =
         SageInterface::getEnclosingSourceFile(currentStatement);
     const std::string primaryPhysicalPath =

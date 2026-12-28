@@ -2584,6 +2584,11 @@ SgStatement *structuralEmissionStatement(SgNode *node) {
   std::unordered_set<const SgNode *> visited;
   for (SgNode *cursor = node; cursor != nullptr;) {
     ROSE_ASSERT(visited.insert(cursor).second);
+    // The declaration of the variable writes the width of a bit-field.
+    if (expressionUse && isSgVariableDefinition(cursor) != nullptr) {
+      cursor = cursor->get_parent();
+      continue;
+    }
     if (SgStatement *statement = isSgStatement(cursor)) {
       SgDeclarationStatement *declaration = isSgDeclarationStatement(statement);
       SgAuxiliaryDeclarationList *auxiliary =
