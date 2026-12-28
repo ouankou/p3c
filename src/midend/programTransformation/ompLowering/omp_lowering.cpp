@@ -2618,7 +2618,8 @@ OpenMPNodes collectOpenMPNodes(SgSourceFile *file) {
       VariantVector(V_SgOmpExecStatement) + VariantVector(V_SgOmpClause) +
       V_SgOmpThreadprivateStatement + V_SgOmpAllocateStatement +
       V_SgOmpRequiresStatement + V_SgOmpTaskwaitStatement +
-      V_SgOmpDeclareSimdStatement + V_SgOmpDeclareVariantStatement;
+      V_SgOmpDeclareSimdStatement + V_SgOmpDeclareVariantStatement +
+      V_SgOmpBeginDeclareVariantStatement;
   for (SgNode *node : NodeQuery::querySubTree(file, kinds)) {
     if (SgOmpClause *clause = isSgOmpClause(node))
       result.clauses.push_back(clause);
@@ -10636,18 +10637,16 @@ void lower_omp(SgSourceFile *file) {
         openmp.directives.begin(), openmp.directives.end(),
         [&](SgNode *node) { return kinds.count(node->variantT()) != 0; });
   };
-  for (SgNode *node : openmp.directives) {
-    if (isSgOmpDeclareSimdStatement(node) == nullptr &&
-        isSgOmpDeclareVariantStatement(node) == nullptr)
-      continue;
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[unsupported-declarative]: "
-            "source contains %zu visible %s directives whose compile-time "
-            "semantics cannot be represented by runtime lowering\n",
-            static_cast<size_t>(count({node->variantT()})),
-            node->sage_class_name());
-    ROSE_ABORT();
-  }
+  // The compiler chooses a variant by the constructs around the call, which
+  // the lowering replaces.
+  const std::map<VariantT, const char *> unsupported = {
+      {V_SgOmpDeclareSimdStatement, "a declare simd directive"},
+      {V_SgOmpDeclareVariantStatement, "a declare variant directive"},
+      {V_SgOmpBeginDeclareVariantStatement, "a declare variant directive"}};
+  for (SgNode *node : openmp.directives)
+    if (auto entry = unsupported.find(node->variantT());
+        entry != unsupported.end())
+      failUnsupportedClause(isSgStatement(node), entry->second);
   requireLowerableClauses(openmp);
 
   const bool has_target_offload = count(kOffloadDirectives) != 0;
