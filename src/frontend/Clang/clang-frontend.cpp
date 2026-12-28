@@ -4342,7 +4342,6 @@ void ClangToSageTranslator::applySourceRange(SgNode *node,
 
       if (!file_begin.isInvalid() && !file_end.isInvalid()) {
         auto end_buffer = sm.getBufferDataOrNone(file_end);
-        const bool in_main_file = file_begin == sm.getMainFileID();
         bool inv_begin_line = false;
         bool inv_begin_col = false;
         bool inv_end_line = false;
@@ -4356,7 +4355,7 @@ void ClangToSageTranslator::applySourceRange(SgNode *node,
         // *start* of the last token; convert to the last character
         // of that token.
         clang::SourceLocation end_for_fi = end;
-        bool can_lex_end = end_for_fi.isFileID() && in_main_file && end_buffer;
+        bool can_lex_end = end_for_fi.isFileID() && end_buffer;
         if (can_lex_end) {
           unsigned end_offset = sm.getFileOffset(end_for_fi);
           if (end_offset >= end_buffer->size()) {
