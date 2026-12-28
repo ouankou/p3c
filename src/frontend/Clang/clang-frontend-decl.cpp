@@ -71092,7 +71092,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           llvm::cast<clang::FunctionDecl>(function_decl->getFirstDecl());
 
       const bool first_decl_is_distinct_lexical_friend =
-          current_decl_is_namespace_or_tu_free_function &&
+          (current_decl_is_namespace_or_tu_free_function ||
+           lexical_context->isFunctionOrMethod()) &&
           clang_function_decl_is_lexically_class_scoped(clang_first_decl);
       if (first_decl_is_distinct_lexical_friend) {
         clang_first_decl = nullptr;
