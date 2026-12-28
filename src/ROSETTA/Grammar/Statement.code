@@ -8608,8 +8608,13 @@ void SgEnumDeclaration::validate_enumerator_source_ownership() const {
       owner_start->get_physical_file_id() >= 0 &&
       owner_end->get_physical_file_id() >= 0 &&
       owner_start->isSameFile(*owner_end);
-  const SgAuxiliaryDeclarationList *auxiliary_owner =
-      isSgAuxiliaryDeclarationList(get_parent());
+  // An instantiation has enums that no source writes: in an auxiliary list, or
+  // in the body of an instantiated function.
+  const bool owner_is_semantic =
+      isSgAuxiliaryDeclarationList(get_parent()) != nullptr ||
+      (owner_start != nullptr && owner_end != nullptr &&
+       owner_start->isCompilerGenerated() && owner_start->isFrontendSpecific() &&
+       owner_end->isCompilerGenerated() && owner_end->isFrontendSpecific());
 
   const bool is_definition = get_definingDeclaration() == this;
   if (get_underlying_type_source_spelled() &&
@@ -8688,7 +8693,7 @@ void SgEnumDeclaration::validate_enumerator_source_ownership() const {
       break;
 
     case SgInitializedName::e_enum_constant_semantic_only:
-      if (auxiliary_owner == nullptr || !generated_field ||
+      if (!owner_is_semantic || !generated_field ||
           !field_start->isFrontendSpecific() ||
           !field_end->isFrontendSpecific()) {
         fprintf(stderr,
