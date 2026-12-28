@@ -265,14 +265,16 @@ private:
 
   // All references in the body, and in the bounds of its types:
   //   int b[a[0][0]];
-  // The bounds of parameters are not evaluated in the body.
+  // The bounds of parameters are not evaluated in the body, but a bound that is
+  // written there can look like one of them.
   void findReferences(const SgInitializedNamePtrList &parameters) {
     std::set<WrittenBound> evaluated;
     for (SgInitializedName *parameter : parameters)
       for (SgType *part = parameter->get_type(); part != nullptr;
            part = innerType(part))
         if (hasBound(part))
-          evaluated.insert(writtenBound(isSgArrayType(part), false));
+          for (bool with_places : {false, true})
+            evaluated.insert(writtenBound(isSgArrayType(part), with_places));
     std::set<SgNode *> found = {body};
     std::vector<SgNode *> trees = {body};
     while (!trees.empty()) {
@@ -287,7 +289,7 @@ private:
             if (!hasBound(part))
               continue;
             auto *array = isSgArrayType(part);
-            if (evaluated.count(writtenBound(array, false)) == 0 &&
+            if (evaluated.count(writtenBound(array, hasPlace(array))) == 0 &&
                 found.insert(array->get_index()).second)
               trees.push_back(array->get_index());
           }

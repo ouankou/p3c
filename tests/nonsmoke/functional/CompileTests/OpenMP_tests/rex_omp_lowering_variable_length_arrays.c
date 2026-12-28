@@ -196,6 +196,21 @@ static int in_loops(int n) {
   return r;
 }
 
+// A local array whose bound looks like the one of a parameter, but has another
+// value
+static int similar_bounds(int n, int a[][n], int b[][a[0][0]]) {
+  ++a;
+  int c[a[0][0]], sum = 0;
+  int d[2][a[0][0]];
+#pragma omp parallel for num_threads(2) reduction(+ : sum)
+  for (int i = 0; i < a[0][0]; i++) {
+    c[i] = i;
+    d[1][i] = b[1][0] + i;
+    sum += c[i] + d[1][i];
+  }
+  return sum * 1000 + sizeof(c) * 10 + sizeof(d[0]) + sizeof(b[0]) * 100;
+}
+
 // The bounds of local arrays can use a parameter after it has changed.
 static int bounds_from_parameters(int n, int a[][n]) {
   ++a;
@@ -259,5 +274,7 @@ int main(void) {
   printf("%d %d %d\n", bounds_from_parameters(3, rows),
          pointers_to_arrays(3, 0, 0), pointers_to_arrays(3, &first, all));
   similar_names(5);
+  int sizes[2][2] = {{2, 0}, {5, 0}}, items[2][2] = {{1, 2}, {3, 4}};
+  printf("%d\n", similar_bounds(2, sizes, items));
   return 0;
 }
