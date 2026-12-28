@@ -3417,9 +3417,11 @@ protected:
       const clang::DeclContext *,
       std::unordered_map<const clang::TagDecl *, clang::NamedDecl *>>
       p_decl_context_tag_owners;
-  // The functions among them that follow another declarator of the same
-  // declaration.
-  std::unordered_set<const clang::Decl *> p_later_declarator_tag_owners;
+  // The declarators of these contexts that share the specifiers of the one
+  // before, as b in `int a, b;`.
+  std::unordered_map<const clang::DeclContext *,
+                     std::unordered_set<const clang::Decl *>>
+      p_later_declarators;
   // The next declaration of the same statement.  The body of an instantiated
   // function doesn't list the functions that it declares.
   std::unordered_map<const clang::Decl *, clang::Decl *>
@@ -4626,6 +4628,7 @@ protected:
   clang::Decl *nextSourceDeclaration(clang::Decl *declaration);
   bool tagOwnerIsInDeclarationGroup(clang::FunctionDecl *function);
   bool declarationTextIsWritten(clang::Decl *declaration);
+  bool sharesPreviousSourceDeclaration(clang::Decl *declaration);
   bool declarationOwnsTrailingSemicolon(clang::Decl *declaration);
   bool declarationsShareSourceDeclaration(clang::Decl *previous,
                                           clang::Decl *current) const;
