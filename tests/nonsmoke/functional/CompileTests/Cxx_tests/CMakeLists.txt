@@ -85,6 +85,7 @@ set(CXX_TESTCODES
   rex_frontend_header_member_tags.cpp
   rex_frontend_decltype_specifiers.cpp
   rex_frontend_early_declarations.cpp
+  rex_frontend_shared_typedefs.cpp
   rex_frontend_early_local_types.cpp
   rex_frontend_enumerator_scopes.cpp
   rex_frontend_partial_specialization_members.cpp
@@ -9475,6 +9476,7 @@ foreach(_source
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
+  rex_frontend_shared_typedefs
   rex_frontend_template_name_scopes
   rex_frontend_type_transforms
   rex_frontend_user_defined_literal_classes

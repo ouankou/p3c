@@ -17135,7 +17135,8 @@ static void transfer_pending_source_typedef_to_lexical_owner(
 
   if (source_group != nullptr) {
     if (source_group->get_parent() != nullptr ||
-        source_group->get_scope() != semantic_scope ||
+        !SgScopeStatement::isEquivalentScope(source_group->get_scope(),
+                                             semantic_scope) ||
         std::find(source_group->get_declarations().begin(),
                   source_group->get_declarations().end(),
                   declaration) != source_group->get_declarations().end()) {
