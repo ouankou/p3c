@@ -404,6 +404,12 @@ void Grammar::setUpTypes() {
       "bool", "source_class_type_is_unqualified_injected_name", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
+  // `value (::owner::*member)`: a leading `::` needs the parentheses.  Those
+  // around pointers to functions and arrays follow from the type itself.
+  PointerMemberType.setDataPrototype(
+      "bool", "source_declarator_is_parenthesized", "= false",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
   PointerMemberType.setDataPrototype(
       "bool", "source_base_type_qualification_present", "= false",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,

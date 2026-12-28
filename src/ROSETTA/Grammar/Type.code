@@ -2175,6 +2175,7 @@ void requireExactPointerMemberSemanticIdentity(
   if (type == nullptr || type->get_base_type() != key.first ||
       type->get_class_type() != key.second ||
       type->get_source_class_type_is_unqualified_injected_name() ||
+      type->get_source_declarator_is_parenthesized() ||
       type->get_source_base_type_qualification_present() ||
       type->get_source_base_type_global_qualification() ||
       !type->get_source_base_type_qualification_tokens().empty() ||

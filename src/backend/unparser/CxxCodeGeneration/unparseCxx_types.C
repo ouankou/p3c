@@ -1468,6 +1468,9 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
     }
   } else {
     /* pointer to member data */
+    const bool is_parenthesized =
+        mpointer_type->get_source_declarator_is_parenthesized() &&
+        member_pointer_array_base == nullptr;
     if (info.isTypeFirstPart()) {
       SgUnparse_Info ninfo(info);
       if (member_pointer_array_base != NULL) {
@@ -1476,11 +1479,8 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
       if (shouldUnparseDeclaratorBase(btype, ninfo)) {
         unparseType(btype, ninfo);
       }
-      // DQ (2/3/2019): Suppress parenthesis (see Cxx11_tests/test2019_76.C)
-      // Not clear yet where this was required in the first place.
-      if (info.inTypedefDecl() == true && member_pointer_array_base == NULL) {
+      if (is_parenthesized)
         curprint("(");
-      }
 
       // DQ (3/31/2019): Need to unparse the name qualification for the class
       // used in the pointer member type.
@@ -1491,7 +1491,7 @@ void Unparse_Type::unparseMemberPointerType(SgType *type,
       curprint("::*");
     } else {
       if (info.isTypeSecondPart()) {
-        if (info.inTypedefDecl() == true && member_pointer_array_base == NULL)
+        if (is_parenthesized)
           curprint(")");
         SgUnparse_Info ninfo(info);
         if (member_pointer_array_base != NULL)

@@ -433,6 +433,9 @@ rawTypeJson(SgType *type,
           member_pointer
               ->get_source_class_type_is_unqualified_injected_name()));
       fields.push_back(rawBoolField(
+          "source_declarator_is_parenthesized",
+          member_pointer->get_source_declarator_is_parenthesized()));
+      fields.push_back(rawBoolField(
           "source_base_type_qualification_present",
           member_pointer->get_source_base_type_qualification_present()));
       fields.push_back(rawBoolField(

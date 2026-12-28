@@ -11740,6 +11740,26 @@ void requireRejectedInlineListOwnership() {
     ROSE_ASSERT(
         restored_member->get_source_class_type_is_unqualified_injected_name());
     restored_member->set_source_class_type_is_unqualified_injected_name(false);
+    ROSE_ASSERT(!restored_member->get_source_declarator_is_parenthesized());
+    JsonValue parenthesized = member_json;
+    parenthesized.object.at("source_declarator_is_parenthesized") =
+        parseJson("true");
+    parenthesized.object.at("pointer_member_identity") =
+        parseJson(std::to_string(
+            member_json.requiredInt("pointer_member_identity") + 1000));
+    std::unique_ptr<SgPointerMemberType, DeleteFixtureAst> restored(
+        isSgPointerMemberType(typeFromJson(parenthesized, member_nodes)));
+    ROSE_ASSERT(restored != nullptr && restored != restored_member &&
+                restored->get_source_declarator_is_parenthesized());
+    ROSE_ASSERT(typeFromJson(parenthesized, member_nodes) == restored.get());
+    restored->set_source_declarator_is_parenthesized(false);
+    rejected = false;
+    try {
+      (void)typeFromJson(parenthesized, member_nodes);
+    } catch (const std::runtime_error &) {
+      rejected = true;
+    }
+    ROSE_ASSERT(rejected);
   }
   restored_member.reset();
   canonical_member =

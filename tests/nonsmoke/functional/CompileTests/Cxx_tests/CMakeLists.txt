@@ -76,6 +76,7 @@ set(CXX_TESTCODES
   rex_frontend_macro_declaration_groups.cpp
   rex_frontend_new_initializer_source_form.cpp
   rex_frontend_gnu_binary_conditional.cpp
+  rex_frontend_member_pointer_parentheses.cpp
   rex_frontend_noexcept_calls.cpp
   rex_frontend_noexcept_operators.cpp
   rex_frontend_pragma_attributes.cpp
@@ -9512,6 +9513,7 @@ foreach(_source
   rex_frontend_label_declarations
   rex_frontend_deleted_functions
   rex_frontend_early_member_class
+  rex_frontend_member_pointer_parentheses
   rex_frontend_late_member_types
   rex_frontend_member_friends
   rex_frontend_lambda_default_arguments
