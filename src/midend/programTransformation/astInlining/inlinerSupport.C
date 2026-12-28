@@ -596,7 +596,10 @@ public:
       for (size_t i = 0; i < bb->get_statements().size();) {
         auto *declaration = isSgVariableDeclaration(bb->get_statements()[i]);
         bool removed = false;
-        if (declaration != nullptr) {
+        // A type that is defined with a variable can have other uses:
+        //   enum kind { one } unused = one;
+        if (declaration != nullptr &&
+            declaration->get_baseTypeDefiningDeclaration() == nullptr) {
           for (SgInitializedName *variable : declaration->get_variables()) {
             if (used_decls.count(variable) != 0 ||
                 SageInterface::isVolatileType(variable->get_type()))
