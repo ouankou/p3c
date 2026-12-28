@@ -14,6 +14,11 @@ target_link_libraries(whiteSpaceTransformation ROSE_DLL ${link_with_libraries} )
 add_executable(transformVariable transformVariable.C)
 target_link_libraries(transformVariable ROSE_DLL ${link_with_libraries})
 
+add_executable(rex_unparser_token_new_statements_translator
+  rex_unparser_token_new_statements_translator.C)
+target_link_libraries(rex_unparser_token_new_statements_translator
+  ROSE_DLL ${link_with_libraries})
+
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 set(_rose_switches "-w -rose:verbose 0 -rose:unparseHeaderFiles -rose:unparse_tokens")
 set(_hdr_root_switches "-rose:unparseHeaderFilesRootFolder unparsedHeaders")
@@ -130,9 +135,8 @@ add_test(
      for suffix in C h; do sed 's/[a-z]_rename_me/&_renamed/g' \$input.\$suffix > expected.\$suffix; done; \
      \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input.C; \
      \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input.C; \
-     same() { diff <(tr -d '[:space:]' < \$1) <(tr -d '[:space:]' < \$2); }; \
-     same expected.C source_only.C; same expected.C with_headers.C; \
-     same expected.h headers/${_semicolons_name}.h"
+     diff -bB expected.C source_only.C; diff -bB expected.C with_headers.C; \
+     diff -bB expected.h headers/${_semicolons_name}.h"
 )
 set_tests_properties(${_semicolons_name} PROPERTIES
   LABELS "rex;UNPARSER;TOKEN_STREAM")
@@ -158,4 +162,38 @@ add_test(
      done"
 )
 set_tests_properties(${_implicit_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")
+
+# Comments, directives and white space around changed statements stay as they
+# are: the output is the input with the new names, in the source file and in a
+# header.
+set(_gaps_name rex_unparser_token_gaps)
+set(_gaps_dir ${CMAKE_CURRENT_BINARY_DIR}/${_gaps_name})
+add_test(
+  NAME ${_gaps_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_gaps_dir}; mkdir -p ${_gaps_dir}; cd ${_gaps_dir}; \
+     input=${CMAKE_CURRENT_SOURCE_DIR}/${_gaps_name}; \
+     tool=\"$<TARGET_FILE:TestUnparseHeadersUsingTokens>\"; \
+     for suffix in C h; do sed 's/_rename_me/&_renamed/' \$input.\$suffix > expected.\$suffix; done; \
+     \$tool -w -rose:verbose 0 -rose:unparse_tokens -rose:output source_only.C -c \$input.C; \
+     \$tool ${_rose_switches} -rose:unparseHeaderFilesRootFolder headers -rose:output with_headers.C -c \$input.C; \
+     diff expected.C source_only.C; diff expected.C with_headers.C; \
+     diff expected.h headers/${_gaps_name}.h"
+)
+set_tests_properties(${_gaps_name} PROPERTIES
+  LABELS "rex;UNPARSER;TOKEN_STREAM")
+
+# New statements at the begin and the end of scopes that keep their tokens
+set(_new_name rex_unparser_token_new_statements)
+set(_new_dir ${CMAKE_CURRENT_BINARY_DIR}/${_new_name})
+add_test(
+  NAME ${_new_name}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf ${_new_dir}; mkdir -p ${_new_dir}; cd ${_new_dir}; \
+     input=${CMAKE_CURRENT_SOURCE_DIR}/${_new_name}; \
+     \"$<TARGET_FILE:rex_unparser_token_new_statements_translator>\" -w -rose:verbose 0 -rose:unparse_tokens -rose:output output.C -c \$input.C; \
+     diff \${input}_reference.C output.C"
+)
+set_tests_properties(${_new_name} PROPERTIES
   LABELS "rex;UNPARSER;TOKEN_STREAM")

@@ -128,15 +128,7 @@ int main(int argc, char **argv) {
 
   if (mode == "token-missing-end-range") {
     fixture.source_file->get_token_list().front()->set_endOfConstruct(nullptr);
-  }
-  if (mode == "token-missing-end-range") {
-    SgUnparse_Info info;
-    info.set_language(SgFile::e_Cxx_language);
-    info.set_current_source_file(fixture.source_file);
-    bool last_statement_unparsed_using_tokens = false;
-    unparser.u_exprStmt->unparseStatementFromTokenStream(
-        fixture.source_file, fixture.case_statement, info,
-        last_statement_unparsed_using_tokens);
+    requireExactTokenPositions(fixture.source_file);
     return 0;
   }
 

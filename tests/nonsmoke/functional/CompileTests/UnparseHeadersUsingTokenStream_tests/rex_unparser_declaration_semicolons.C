@@ -46,6 +46,13 @@ struct derived : public names::base<int> {
   int j_rename_me;
 };
 
+template <class T> struct dependent : public names::base<T> {
+  using names::base<T>::value;
+  int k_rename_me;
+  using typename names::base<T>::type;
+  int l_rename_me;
+};
+
 int main() {
   using names::first;
   int m_rename_me = 0;

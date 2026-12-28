@@ -3244,6 +3244,7 @@ void frontierDetectionForTokenStreamMapping(
   FrontierDetectionForTokenStreamMapping_InheritedAttribute inheritedAttribute(
       sourceFile);
   TokenUnparseFrontierFileContext &fileContext = context.file(sourceFile);
+  requireExactTokenPositions(sourceFile);
   FrontierDetectionForTokenStreamMapping fdTraversal(sourceFile, fileContext);
 
   FrontierDetectionForTokenStreamMapping_SynthesizedAttribute topAttribute;
@@ -3255,6 +3256,7 @@ void frontierDetectionForTokenStreamMapping(
   } else {
     topAttribute = fdTraversal.traverse(sourceFile, inheritedAttribute);
   }
+  fileContext.findTrailingTexts(sourceFile);
   ASSERT_require(fdTraversal.frontierNodes.size() > 0);
   const auto &tokenMappings = sourceFile->get_tokenSubsequenceMap();
 
@@ -3520,7 +3522,15 @@ bool TokenUnparseFrontierFileContext::statementRequiresAstUnparse(
 
 bool TokenUnparseFrontierFileContext::isInsideAstRegion(
     SgStatement *statement) const {
+  std::set<SgNode *> visited;
   for (SgNode *node = statement; node != nullptr; node = node->get_parent()) {
+    if (!visited.insert(node).second) {
+      fprintf(stderr,
+              "REX_UNPARSE_INVARIANT[atomic-ast-region]: statement=%p type=%s "
+              "encountered a parent cycle\n",
+              static_cast<void *>(statement), statement->class_name().c_str());
+      ROSE_ABORT();
+    }
     SgStatement *owner = isSgStatement(node);
     if (owner != nullptr &&
         (owner->isTransformation() || isStatementMarkedForAstUnparse(owner)))
@@ -3557,7 +3567,7 @@ bool TokenUnparseFrontierFileContext::headHasChanged(
   SgScopeStatement *definition = nullptr;
   if (auto *function = isSgFunctionDeclaration(declaration)) {
     definition = function->get_definition();
-    if (function->get_definition() != nullptr &&
+    if (definition != nullptr &&
         isFromAst(function->get_definition()->get_body()))
       return true;
   } else if (auto *record = isSgClassDeclaration(declaration)) {
@@ -3576,24 +3586,73 @@ bool TokenUnparseFrontierFileContext::headHasChanged(
   return false;
 }
 
+// Only a scope with a list of statements, and the head that belongs to it, can
+// be written partly from tokens.  The other statements that contain a change
+// are written from the AST, and the statements in their bodies decide
+// themselves.
+static bool holdsStatementList(SgStatement *statement) {
+  return isSgGlobal(statement) ||
+         isSgNamespaceDeclarationStatement(statement) ||
+         isSgNamespaceDefinitionStatement(statement) ||
+         isSgClassDeclaration(statement) || isSgClassDefinition(statement) ||
+         isSgFunctionDeclaration(statement) ||
+         isSgFunctionDefinition(statement) || isSgBasicBlock(statement) ||
+         isSgCaseOptionStmt(statement) || isSgDefaultOptionStmt(statement);
+}
+
 StatementText
 TokenUnparseFrontierFileContext::textOf(SgStatement *statement) const {
   if (isInsideAstRegion(statement))
     return StatementText::from_ast;
   if (!statementContainsAstUnparse(statement))
     return StatementText::from_tokens;
-  // The head of a control statement is written from the AST.  The statements in
-  // its body decide themselves.
-  if (isSgForStatement(statement) || isSgRangeBasedForStatement(statement) ||
-      isSgWhileStmt(statement) || isSgDoWhileStmt(statement) ||
-      isSgIfStmt(statement) || isSgSwitchStatement(statement) ||
-      isSgTryStmt(statement) || isSgCatchOptionStmt(statement) ||
-      hasNewStatement(statement))
+  if (!holdsStatementList(statement) || hasNewStatement(statement))
     return StatementText::from_ast;
   if (auto *declaration = isSgDeclarationStatement(statement))
     if (headHasChanged(declaration))
       return StatementText::from_ast;
   return StatementText::partly_from_tokens;
+}
+
+void TokenUnparseFrontierFileContext::findTrailingTexts(
+    SgSourceFile *sourceFile) {
+  const SgTokenPtrList &list = sourceFile->get_token_list();
+  for (const auto &[node, mapping] : sourceFile->get_tokenSubsequenceMap()) {
+    SgStatement *statement = isSgStatement(node);
+    AttachedPreprocessingInfoType *records =
+        statement != nullptr ? statement->getAttachedPreprocessingInfo()
+                             : nullptr;
+    if (records == nullptr)
+      continue;
+    const int begin =
+        mapping->halfOpenInterval(TokenStreamIntervalKind::token_subsequence)
+            .end;
+    int end = begin;
+    for (PreprocessingInfo *record : *records) {
+      if (record->getRelativePosition() != PreprocessingInfo::after ||
+          record->isTransformation())
+        continue;
+      const TokenStreamHalfOpenInterval tokens =
+          tokensOfRecord(sourceFile, record);
+      if (tokens.empty() || tokens.begin < begin)
+        continue;
+      // A comment behind other tokens, as in `int a, // comment`, belongs to
+      // the gap.
+      if (tokens.begin > end &&
+          std::any_of(list.begin() + end, list.begin() + tokens.begin,
+                      isWrittenProgramText))
+        break;
+      end = std::max(end, tokens.end);
+      auto entry = trailingTexts.try_emplace(begin, TrailingText{0, statement});
+      if (entry.first->second.end < tokens.end)
+        entry.first->second = {tokens.end, statement};
+    }
+  }
+}
+
+int TokenUnparseFrontierFileContext::beginOfGap(int index) const {
+  const auto text = trailingTexts.find(index);
+  return text == trailingTexts.end() ? index : text->second.end;
 }
 
 void TokenUnparseFrontierFileContext::finishTransformationAnalysis() {

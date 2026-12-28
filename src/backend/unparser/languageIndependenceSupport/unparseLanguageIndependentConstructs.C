@@ -259,44 +259,6 @@ bool located_node_has_preprocessing_info(
   return false;
 }
 
-bool preprocessing_directive_is_conditional_boundary(
-    PreprocessingInfo::DirectiveType directive_type) {
-  switch (directive_type) {
-  case PreprocessingInfo::CpreprocessorIfdefDeclaration:
-  case PreprocessingInfo::CpreprocessorIfndefDeclaration:
-  case PreprocessingInfo::CpreprocessorIfDeclaration:
-  case PreprocessingInfo::CpreprocessorDeadIfDeclaration:
-  case PreprocessingInfo::CpreprocessorElseDeclaration:
-  case PreprocessingInfo::CpreprocessorElifDeclaration:
-  case PreprocessingInfo::CpreprocessorEndifDeclaration:
-  case PreprocessingInfo::CpreprocessorEnd_ifDeclaration:
-    return true;
-
-  default:
-    return false;
-  }
-}
-
-bool attached_preprocessing_has_conditional_boundary(
-    const AttachedPreprocessingInfoType *attached,
-    PreprocessingInfo::RelativePositionType where_to_unparse) {
-  if (attached == nullptr) {
-    return false;
-  }
-
-  for (size_t index = 0; index < attached->size(); ++index) {
-    PreprocessingInfo *info =
-        requiredAttachedPreprocessingInfoEntry(*attached, index);
-    if (info->getRelativePosition() == where_to_unparse &&
-        preprocessing_directive_is_conditional_boundary(
-            info->getTypeOfDirective())) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 bool attached_preprocessing_has_transformation(
     const AttachedPreprocessingInfoType *attached,
     PreprocessingInfo::RelativePositionType where_to_unparse) {
@@ -314,73 +276,6 @@ bool attached_preprocessing_has_transformation(
     Sg_File_Info *file_info = info->get_file_info();
     if (info->isTransformation() ||
         (file_info != nullptr && file_info->isTransformation())) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool inter_statement_boundary_contains_non_whitespace_token(
-    SgSourceFile *source_file, SgStatement *previous_statement,
-    SgStatement *current_statement) {
-  if (source_file == nullptr || previous_statement == nullptr ||
-      current_statement == nullptr) {
-    return false;
-  }
-
-  SgStatement *mapped_previous = previous_statement;
-  TokenStreamSequenceToNodeMapping *previous_mapping =
-      lookup_statement_token_subsequence_mapping(
-          source_file, previous_statement, &mapped_previous);
-  SgStatement *mapped_current = current_statement;
-  TokenStreamSequenceToNodeMapping *current_mapping =
-      lookup_statement_token_subsequence_mapping(source_file, current_statement,
-                                                 &mapped_current);
-  if (previous_mapping == nullptr || current_mapping == nullptr) {
-    return false;
-  }
-
-  SgTokenPtrList &tokens = source_file->get_token_list();
-  const TokenStreamHalfOpenInterval &previous_core =
-      previous_mapping->halfOpenInterval(
-          TokenStreamIntervalKind::token_subsequence);
-  const TokenStreamHalfOpenInterval &current_core =
-      current_mapping->halfOpenInterval(
-          TokenStreamIntervalKind::token_subsequence);
-  const int start = previous_core.end;
-  const int end = current_core.begin;
-  if (end <= start) {
-    return false;
-  }
-  if (start < 0 || end > static_cast<int>(tokens.size())) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[token-boundary]: file=%s previous=%s@%d "
-            "current=%s@%d gap=[%d,%d) token-count=%zu\n",
-            source_file->getFileName().c_str(),
-            previous_statement->sage_class_name(),
-            previous_statement->get_file_info() != nullptr
-                ? previous_statement->get_file_info()->get_line()
-                : 0,
-            current_statement->sage_class_name(),
-            current_statement->get_file_info() != nullptr
-                ? current_statement->get_file_info()->get_line()
-                : 0,
-            start, end, tokens.size());
-    ROSE_ABORT();
-  }
-
-  for (int idx = start; idx < end; ++idx) {
-    SgToken *token = tokens[idx];
-    if (token == nullptr) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[token-boundary]: file=%s gap token=%d "
-              "is null\n",
-              source_file->getFileName().c_str(), idx);
-      ROSE_ABORT();
-    }
-    if (token->isOutputInCodeGeneration() &&
-        token->get_classification_code() != ROSE_token_ids::C_CXX_WHITESPACE) {
       return true;
     }
   }
@@ -626,9 +521,9 @@ TokenStreamSequenceToNodeMapping *lookup_statement_token_subsequence_mapping(
   return nullptr;
 }
 
-// Is there only white space, comments and directives between a statement and
-// the one in front of it?
-bool hasSeparateGap(SgSourceFile *source_file, const SgStatement *statement) {
+// Is there only white space, comments, directives and inactive code between a
+// statement and the one in front of it?
+bool hasSeparateGap(SgSourceFile *source_file, SgStatement *statement) {
   SgScopeStatement *scope = isSgScopeStatement(statement->get_parent());
   if (!isSgGlobal(scope) && !isSgNamespaceDefinitionStatement(scope) &&
       !isSgClassDefinition(scope) && !isSgDeclarationScope(scope) &&
@@ -638,14 +533,20 @@ bool hasSeparateGap(SgSourceFile *source_file, const SgStatement *statement) {
       lookup_statement_token_subsequence_mapping(source_file, statement);
   if (mapping == nullptr)
     return false;
+  std::vector<TokenStreamHalfOpenInterval> inactive_code;
+  if (auto *records = statement->getAttachedPreprocessingInfo())
+    for (PreprocessingInfo *record : *records)
+      if (record->getTypeOfDirective() == PreprocessingInfo::CSkippedToken)
+        inactive_code.push_back(tokensOfRecord(source_file, record));
   const TokenStreamHalfOpenInterval &gap =
       mapping->halfOpenInterval(TokenStreamIntervalKind::leading_whitespace);
   const SgTokenPtrList &tokens = source_file->get_token_list();
   for (int index = gap.begin; index < gap.end; ++index) {
-    const int kind = tokens.at(index)->get_classification_code();
-    if (kind != ROSE_token_ids::C_CXX_WHITESPACE &&
-        kind != ROSE_token_ids::C_CXX_COMMENTS &&
-        kind != ROSE_token_ids::C_CXX_PREPROCESSING_INFO)
+    if (isWrittenProgramText(tokens.at(index)) &&
+        std::none_of(inactive_code.begin(), inactive_code.end(),
+                     [index](const TokenStreamHalfOpenInterval &code) {
+                       return code.begin <= index && index < code.end;
+                     }))
       return false;
   }
   return !gap.empty();
@@ -1205,15 +1106,9 @@ UnparseLanguageIndependentConstructs::namespaceSourceFragmentState(
   return e_namespace_source_fragment_neither;
 }
 
-// DQ (12/5/2014): Adding support to track transitions between unparsing via the
-// AST and unparsing via the Token Stream.
-SgStatement *global_lastStatementUnparsed = NULL;
 // global flag for variant directive
 bool isVariant = false;
 bool isConstruct = false;
-
-UnparseLanguageIndependentConstructs::unparsed_as_enum_type global_unparsed_as =
-    UnparseLanguageIndependentConstructs::e_unparsed_as_error;
 
 std::string UnparseLanguageIndependentConstructs::resBool(bool val) const {
   return val ? "True" : "False";
@@ -1816,6 +1711,13 @@ bool UnparseLanguageIndependentConstructs::canBeUnparsedFromTokenStream(
 void UnparseLanguageIndependentConstructs::unparseTokens(
     SgSourceFile *sourceFile, int begin, int end) {
   const SgTokenPtrList &tokens = sourceFile->get_token_list();
+  if (begin < 0 || end < begin || end > static_cast<int>(tokens.size())) {
+    fprintf(stderr,
+            "REX_UNPARSE_INVARIANT[token-boundary]: file=%s interval=[%d,%d) "
+            "token-count=%zu\n",
+            sourceFile->getFileName().c_str(), begin, end, tokens.size());
+    ROSE_ABORT();
+  }
   for (int index = begin; index < end; ++index) {
     SgToken *token = tokens.at(index);
     if (token == nullptr || token->get_lexeme_string().empty()) {
@@ -1825,306 +1727,48 @@ void UnparseLanguageIndependentConstructs::unparseTokens(
               sourceFile->getFileName().c_str(), index);
       ROSE_ABORT();
     }
-    if (token->isOutputInCodeGeneration())
-      unp->get_output_stream().emit_raw_text(token->get_lexeme_string());
+    if (!token->isOutputInCodeGeneration())
+      continue;
+    const std::string text = token->get_lexeme_string();
+    if (behindNewStatement) {
+      if (text.find_first_not_of(" \t\r\f\v\n") != std::string::npos ||
+          text.find('\n') == std::string::npos)
+        emit_forced_newline(unp);
+      behindNewStatement = false;
+    }
+    unp->get_output_stream().emit_raw_text(text);
   }
 }
 
-int UnparseLanguageIndependentConstructs::unparseStatementFromTokenStream(
-    SgSourceFile *sourceFile, SgStatement *stmt, SgUnparse_Info &info,
-    bool &lastStatementOfGlobalScopeUnparsedUsingTokenStream) {
-  ASSERT_not_null(sourceFile);
-  ASSERT_not_null(stmt);
-  if (SgIncludeDirectiveStatement *include =
-          isSgIncludeDirectiveStatement(stmt)) {
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[include-directive-statement]: obsolete "
-            "SgIncludeDirectiveStatement reached token replay: %s\n",
-            include->get_directiveString().c_str());
-    ROSE_ABORT();
-  }
+void UnparseLanguageIndependentConstructs::unparseGap(SgSourceFile *sourceFile,
+                                                      SgStatement *statement) {
+  auto *mapping =
+      lookup_statement_token_subsequence_mapping(sourceFile, statement);
+  ASSERT_not_null(mapping);
+  const TokenStreamHalfOpenInterval &gap =
+      mapping->halfOpenInterval(TokenStreamIntervalKind::leading_whitespace);
+  const int begin = std::min(
+      unp->tokenUnparseFrontier(sourceFile).beginOfGap(gap.begin), gap.end);
+  unparseTokens(sourceFile, begin, gap.end);
+}
 
-  std::map<SgNode *, TokenStreamSequenceToNodeMapping *>
-      &tokenStreamSequenceMap = sourceFile->get_tokenSubsequenceMap();
-
-  SgTokenPtrList &tokenVector = sourceFile->get_token_list();
-  for (SgToken *token : tokenVector) {
-    if (token == nullptr) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[token-source-range]: token stream "
-                      "contains a null token\n");
-      ROSE_ABORT();
-    }
-    Sg_File_Info *start = token->get_startOfConstruct();
-    Sg_File_Info *end = token->get_endOfConstruct();
-    if (start == nullptr || end == nullptr || start->get_line() <= 0 ||
-        end->get_line() <= 0 || start->get_col() < 0 || end->get_col() < 0 ||
-        start->get_physical_file_id() < 0 || end->get_physical_file_id() < 0 ||
-        !start->isSameFile(*end) || !(*start <= *end)) {
-      fprintf(stderr, "REX_UNPARSE_INVARIANT[token-source-range]: token has no "
-                      "complete exact physical source range\n");
-      ROSE_ABORT();
-    }
-  }
-  bool unparseStatus = (canBeUnparsedFromTokenStream(sourceFile, stmt) == true);
-
-  if (unparseStatus == true) {
-    {
-      // Check for the leading token stream for this statement.  Unparse it if
-      // the previous statement was unparsed as a token stream.
-      const auto &previousAndNextFrontierDataMap =
-          unp->tokenUnparseFrontier(sourceFile).frontierAdjacency;
-
-      SgStatement *mapped_statement = stmt;
-      TokenStreamSequenceToNodeMapping *tokenSubsequence =
-          lookup_statement_token_subsequence_mapping(sourceFile, stmt,
-                                                     &mapped_statement);
-      ASSERT_not_null(tokenSubsequence);
-      const TokenStreamHalfOpenInterval &leading_interval =
-          tokenSubsequence->halfOpenInterval(
-              TokenStreamIntervalKind::leading_whitespace);
-      const TokenStreamHalfOpenInterval &core_interval =
-          tokenSubsequence->halfOpenInterval(
-              TokenStreamIntervalKind::token_subsequence);
-      if ((core_interval.empty() && !isExactEmptyTranslationUnitTokenMapping(
-                                        sourceFile, stmt, tokenSubsequence)) ||
-          core_interval.begin < 0 ||
-          core_interval.end > static_cast<int>(tokenVector.size())) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[token-map]: file=%s statement=%s@%d "
-                "core=[%d,%d) token-count=%zu\n",
-                sourceFile->getFileName().c_str(), stmt->sage_class_name(),
-                stmt->get_file_info() != nullptr
-                    ? stmt->get_file_info()->get_line()
-                    : 0,
-                core_interval.begin, core_interval.end, tokenVector.size());
-        ROSE_ABORT();
-      }
-      bool leadingBoundaryAlreadyEmitted =
-          statementsWithTokenEmittedLeadingPreprocessing.erase(stmt) > 0;
-      if (mapped_statement != stmt) {
-        leadingBoundaryAlreadyEmitted =
-            statementsWithTokenEmittedLeadingPreprocessing.erase(
-                mapped_statement) > 0 ||
-            leadingBoundaryAlreadyEmitted;
-      }
-      bool unparseStatus_previousStatement = false;
-      bool unparseLeadingTokenStream = false;
-
-      // DQ (2/22/2021): When the previous statement was unparsed from the AST,
-      // then the leading whitespace of the current statement may require an
-      // additional CR if it has a CPP directive.
-      bool checkLeadingTokenStreamForCppDirective = false;
-
-      if (previousAndNextFrontierDataMap.find(mapped_statement) !=
-          previousAndNextFrontierDataMap.end()) {
-        const auto &previousAndNextFrontierData =
-            previousAndNextFrontierDataMap.find(mapped_statement)->second;
-        ASSERT_not_null(previousAndNextFrontierData.first);
-        SgStatement *previousStatement =
-            isSgStatement(previousAndNextFrontierData.first);
-        ASSERT_not_null(previousStatement);
-
-        if (previousStatement->isTransformation() == true &&
-            previousStatement->get_file_info()->isOutputInCodeGeneration() ==
-                true) {
-          checkLeadingTokenStreamForCppDirective = true;
-        }
-
-        // DQ (12/1/2013): Not clear if this is helpful or not (but it
-        // communicates in the unparsed code what statements were unparse using
-        // either the AST or the token stream).
-        if (SgProject::get_verbose() > 0) {
-          string s = "/* Unparsing from the token stream stmt = " +
-                     stmt->class_name() + " */ ";
-          curprint(s);
-        }
-
-        unparseStatus_previousStatement =
-            (canBeUnparsedFromTokenStream(sourceFile, previousStatement) ==
-             true);
-        unparseLeadingTokenStream = true;
-
-      } else {
-        unparseLeadingTokenStream = true;
-      }
-      if (leadingBoundaryAlreadyEmitted) {
-        unparseLeadingTokenStream = false;
-      }
-
-      if (unparseStatus_previousStatement == true ||
-          unparseLeadingTokenStream == true) {
-        SgGlobal *globalScope = isSgGlobal(stmt);
-        if (globalScope != NULL) {
-          // DQ (4/11/2021): I think it is reasonable for this to be true in
-          // many cases. DQ (1/7/2015): I think this must be true if the
-          // SgGlobal is called using this function.
-          if (globalScope->get_containsTransformation() == true) {
-            printf("Note: globalScope->get_containsTransformation() == true "
-                   "(is this correct?) \n");
-          }
-          // This likely needs to be set to avoid redundant output of CPP
-          // directives at the end of a file. DQ (5/21/2021): I think we need to
-          // use the computed lastStatement value. DQ (3/10/2021): Need to
-          // figure out where the mark that this is the last statement when it
-          // is detected.
-          if (sourceFile->get_isHeaderFile() == true) {
-            SgStatement *lastStatement = NULL;
-            SgIncludeFile *associated_include_file =
-                sourceFile->get_associated_include_file();
-            if (associated_include_file != NULL) {
-              const auto &includeBounds =
-                  unp->tokenUnparseContext().includeFileStatementBounds;
-              auto includeBoundsEntry =
-                  includeBounds.find(associated_include_file);
-              if (includeBoundsEntry != includeBounds.end()) {
-                lastStatement = includeBoundsEntry->second.second;
-              }
-            }
-            if (lastStatement == NULL) {
-              const auto &sourceBounds =
-                  unp->tokenUnparseContext().sourceFileStatementBounds;
-              auto sourceBoundsEntry = sourceBounds.find(sourceFile);
-              if (sourceBoundsEntry != sourceBounds.end()) {
-                lastStatement = sourceBoundsEntry->second.second;
-              }
-            }
-            if (lastStatement != NULL && stmt == lastStatement) {
-              lastStatementOfGlobalScopeUnparsedUsingTokenStream = true;
-            }
-          } else {
-            // DQ (5/22/2021): This assertion fails for an empty file with a CR.
-            // DQ (5/21/2021): Added to use support just build for the
-            // sourceFile. ROSE_ASSERT(sourceFile->get_lastStatement() != NULL);
-
-            const auto &sourceBounds =
-                unp->tokenUnparseContext().sourceFileStatementBounds;
-            auto sourceBoundsEntry = sourceBounds.find(sourceFile);
-            if (sourceBoundsEntry != sourceBounds.end() &&
-                sourceBoundsEntry->second.second != NULL &&
-                stmt == sourceBoundsEntry->second.second) {
-              lastStatementOfGlobalScopeUnparsedUsingTokenStream = true;
-            }
-          }
-        }
-
-        // DQ (11/13/2015): We want to unparse the leading tokens for a
-        // statement if there is an associated comment or CPP directive, but
-        // even if NOT we want to unparse the associated whitespace.  This
-        // handles only the case where there is an associated comment or CPP
-        // directive. DQ (11/13/2015): I think this is the better code to use.
-        bool unparseLeadingTokenStream = !leadingBoundaryAlreadyEmitted;
-
-        // DQ (1/25/2021): If we have unparsed the surounding whitespace from
-        // the AST, then skip the output of the surrounding whilespace from the
-        // token stream.
-        if (stmt->get_containsTransformationToSurroundingWhitespace() == true) {
-          unparseLeadingTokenStream = false;
-        }
-
-        if (unparseLeadingTokenStream == true) {
-          if (!leading_interval.empty()) {
-            // DQ (2/22/2021): This might be the place to insert a CR, if the
-            // previous statement was a transformation (unparsed from the AST,
-            // and the next token of the whitespace between statements is a
-            // #include (or any CPP directive), or if there is only whitespace
-            // that does not include a CR before a CPP directive. Basically
-            // CPP directives must be on the next line, and not at the end of
-            // an unparsed statement.
-            bool foundLeadingCR = false;
-            bool leadingTokenStreamStartsWithDirectiveOrComment = false;
-            int j = leading_interval.begin;
-
-            // DQ (2/22/2021): For CPP directives the insertion of an extra
-            // CR is required, but for comments it just makes it look nicer.
-            while (j < leading_interval.end) {
-              const int classification =
-                  tokenVector[j]->get_classification_code();
-              const std::string &token_text =
-                  tokenVector[j]->get_lexeme_string();
-
-              if (classification == ROSE_token_ids::C_CXX_WHITESPACE) {
-                if (token_text.find('\n') != std::string::npos ||
-                    token_text.find('\r') != std::string::npos) {
-                  foundLeadingCR = true;
-                }
-                j++;
-                continue;
-              }
-
-              leadingTokenStreamStartsWithDirectiveOrComment =
-                  classification == ROSE_token_ids::C_CXX_PREPROCESSING_INFO ||
-                  classification == ROSE_token_ids::C_CXX_COMMENTS;
-              break;
-            }
-
-            if (!unp->cur.line_is_empty() &&
-                (checkLeadingTokenStreamForCppDirective == true ||
-                 leadingTokenStreamStartsWithDirectiveOrComment == true) &&
-                foundLeadingCR == false) {
-              unp->get_output_stream().emit_raw_text("\n");
-            }
-
-            unparseTokens(sourceFile, leading_interval.begin,
-                          leading_interval.end);
-          }
-        } else if (!leadingBoundaryAlreadyEmitted) {
-          unparseAttachedPreprocessingInfo(stmt, info,
-                                           PreprocessingInfo::before);
-        }
-      }
-      unparseTokens(sourceFile, core_interval.begin, core_interval.end);
-
-      // DQ (5/3/2021): Independent of if this is the global scope or not, we
-      // need to output the trailing whitespace if this is the last statement.
-
-      // DQ (1/6/2014): The code here is used to close off the global scope
-      // when the token stream unparsing is used, else the global scope will
-      // be closed off by the code in the unparseGlobalScope function.
-
-      // DQ (1/7/2015): We want the parent instead of the scope,
-      // because this is a structural issue. SgScopeStatement* scope
-      // = stmt->get_scope();
-      SgScopeStatement *scope = isSgScopeStatement(stmt->get_parent());
-      if (scope == NULL) {
-        if (SgCatchStatementSeq *catch_seq =
-                isSgCatchStatementSeq(stmt->get_parent())) {
-          if (SgTryStmt *try_stmt = isSgTryStmt(catch_seq->get_parent())) {
-            scope = isSgScopeStatement(try_stmt->get_parent());
-          }
-        }
-
-        // SgFunctionDefinition nodes are owned by their
-        // SgFunctionDeclaration, not directly by the enclosing
-        // scope statement.  For token-stream unparsing we still
-        // need the enclosing scope so we can correctly handle
-        // trailing tokens/whitespace between sibling statements in
-        // that scope.
-        if (SgFunctionDefinition *functionDefinition =
-                isSgFunctionDefinition(stmt)) {
-          if (SgFunctionDeclaration *functionDeclaration =
-                  functionDefinition->get_declaration()) {
-            scope = isSgScopeStatement(functionDeclaration->get_parent());
-          }
-        }
-      }
-
-      // Note that the parent of the global scope is not a scope, so
-      // we handle this as a special case.
-      SgGlobal *globalScope = isSgGlobal(stmt);
-      if (scope == NULL && globalScope == NULL) {
-        fprintf(stderr, "Error: parent of stmt = %p = %s is not a scope \n",
-                stmt, stmt->class_name().c_str());
-      }
-
-      ROSE_ASSERT(scope != NULL || globalScope != NULL);
-    }
-  }
-
-  // If we are directly operating on the ostream, then flush after each
-  // statement.
-  unp->get_output_stream().flush();
-
-  return (unparseStatus == true) ? 0 : 1;
+void UnparseLanguageIndependentConstructs::unparseTrailingText(
+    SgSourceFile *sourceFile, SgStatement *statement, bool with_parts) {
+  auto *mapping =
+      lookup_statement_token_subsequence_mapping(sourceFile, statement);
+  ASSERT_not_null(mapping);
+  const int begin =
+      mapping->halfOpenInterval(TokenStreamIntervalKind::token_subsequence).end;
+  const auto &texts = unp->tokenUnparseFrontier(sourceFile).trailingTexts;
+  const auto text = texts.find(begin);
+  if (text == texts.end())
+    return;
+  SgStatement *owner = text->second.owner;
+  if (owner == statement ||
+      lookup_statement_token_subsequence_mapping(sourceFile, owner) ==
+          mapping ||
+      (with_parts && SageInterface::isAncestor(statement, owner)))
+    unparseTokens(sourceFile, begin, text->second.end);
 }
 
 //-----------------------------------------------------------------------------------
@@ -2206,8 +1850,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       !usingUnparseToString && !forceAstStatementEmission &&
       !SageInterface::isInLambda(stmt);
 
-  bool statementUnparsedUsingTokenStream = false;
-
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
 
   ASSERT_not_null(stmt->get_file_info());
@@ -2254,34 +1896,11 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
   //    calling unparse for funcdefn_stmt->get_body()
   //   10) then trailing comments and CPP directives are output on the body,
   //   the function definition, and the function declaration (in that order).
-  bool skipOutputOfPreprocessingInfo = (isSgFunctionDefinition(stmt) != NULL);
-  const bool leading_preprocessing_emitted_from_file_prefix =
-      statementsWithTokenEmittedLeadingPreprocessing.find(stmt) !=
-      statementsWithTokenEmittedLeadingPreprocessing.end();
-  bool leading_preprocessing_emitted_in_partial_branch = false;
-  if (leading_preprocessing_emitted_from_file_prefix) {
-    skipOutputOfPreprocessingInfo = true;
-  }
-  // DQ (1/30/2004): We need this to permit knowing when to unparse the
-  // trialing CPP directives and comments from the AST.  If they were unparsed
-  // from the token steam (as part of unparsing the last statement from the
-  // token stream) then unparsing them from the AST would be redundant (though
-  // likely harmless).
-  bool lastStatementOfGlobalScopeUnparsedUsingTokenStream = false;
-
-  bool outputStatementAsTokens = false;
-
-  // DQ (12/5/2014): For statements that contain transformations, we need to
-  // uparse the leading and trailing parts of the statement from the token
-  // stream so that the diff is as small as possible. The records where
-  // unparsing the leading and trailing parts (or middle part in the case of a
-  // SgIfStmt) was sucessful.  In this case the unparsing of the AST should be
-  // skipped for these leading and trailing parts of the statement.
-  bool outputPartialStatementAsTokens = false;
-
-  global_lastStatementUnparsed = stmt;
-
-  unparsed_as_enum_type global_previous_unparsed_as = global_unparsed_as;
+  // The text in front of the statement is already written.
+  const bool prefix_is_written =
+      statementsWithTokenEmittedLeadingPreprocessing.erase(stmt) > 0;
+  const bool behind_tokens =
+      info.get_previousStatementUnparsedFromTokenStream();
 
   {
     // DQ (10/24/2018): This is a bug fix specific to supporting the header
@@ -2311,7 +1930,6 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
 
     const bool partial_token_replay_enabled =
         source_supports_partial_token_replay(current_source_file);
-    bool insideExplicitAstRegion = false;
     bool global_preprocessing_owned_by_file_prefix = false;
     if (SgGlobal *global_scope = isSgGlobal(stmt);
         global_scope != nullptr &&
@@ -2345,107 +1963,85 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
         break;
       }
     }
+    // The text of a statement and the text in front of it
     StatementText text = StatementText::from_ast;
+    bool is_in_place = false;
+    bool gap_from_tokens = false;
+    // A statement that isn't in the source, between statements that are
+    bool is_new_among_tokens = false;
     if (partial_token_replay_enabled) {
       const TokenUnparseFrontierFileContext &frontier =
           unp->tokenUnparseFrontier(current_source_file);
-      insideExplicitAstRegion = frontier.isInsideAstRegion(stmt);
       if (canBeUnparsedFromTokenStream(current_source_file, stmt))
         text = frontier.textOf(stmt);
+      SgStatement *parent = isSgStatement(stmt->get_parent());
+      const bool parent_from_tokens =
+          parent == nullptr || !frontier.isInsideAstRegion(parent);
+      is_in_place =
+          text == StatementText::from_tokens ||
+          (!stmt->isTransformation() &&
+           hasSeparateGap(current_source_file, stmt) &&
+           !(isSgBasicBlock(stmt) && isSgFunctionDefinition(parent)) &&
+           parent_from_tokens);
+      is_new_among_tokens =
+          text == StatementText::from_ast && !is_in_place &&
+          parent != nullptr && !isSgFunctionDefinition(parent) &&
+          frontier.textOf(parent) == StatementText::partly_from_tokens;
+      gap_from_tokens =
+          is_in_place && !prefix_is_written &&
+          !attached_preprocessing_has_transformation(
+              stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::before);
+      if (gap_from_tokens)
+        unparseGap(current_source_file, stmt);
+    }
+
+    const bool starts_at_source_position =
+        gap_from_tokens || prefix_is_written ||
+        info.parentStatementListBeingUnparsedUsingPartialTokenSequence();
+    info.unset_parentStatementListBeingUnparsedUsingPartialTokenSequence();
+
+    info.set_previousStatementUnparsedFromTokenStream(text !=
+                                                      StatementText::from_ast);
+    if (behindNewStatement) {
+      emit_forced_newline(unp);
+      behindNewStatement = false;
+    }
+    if (text == StatementText::partly_from_tokens)
+      info.set_unparsedPartiallyUsingTokenStream();
+    else
+      info.unset_unparsedPartiallyUsingTokenStream();
+
+    // Function and class definitions own an interstitial source position
+    // between their head (a declarator, or a class head) and their body.
+    // Their language-specific unparser is the sole emitter for attached
+    // preprocessing at that position; the generic statement prefix would
+    // emit it before the head and then claim the same exact record a second
+    // time.
+    const bool definition_owns_preprocessing =
+        isSgFunctionDefinition(stmt) != NULL ||
+        isSgClassDefinition(stmt) != NULL;
+    if (!gap_from_tokens && !prefix_is_written &&
+        !definition_owns_preprocessing &&
+        !global_preprocessing_owned_by_file_prefix) {
+      if (behind_tokens && partial_token_replay_enabled &&
+          !info.SkipFormatting() &&
+          located_node_has_preprocessing_info(stmt, PreprocessingInfo::before))
+        emit_forced_newline(unp);
+      unparseAttachedPreprocessingInfo(stmt, info, PreprocessingInfo::before);
     }
 
     if (text == StatementText::from_tokens) {
-      outputStatementAsTokens =
-          unparseStatementFromTokenStream(
-              current_source_file, stmt, info,
-              lastStatementOfGlobalScopeUnparsedUsingTokenStream) == 0;
-      statementUnparsedUsingTokenStream = outputStatementAsTokens;
-    } else if (text == StatementText::partly_from_tokens) {
-      outputPartialStatementAsTokens = true;
-      info.set_unparsedPartiallyUsingTokenStream();
-      statementUnparsedUsingTokenStream = true;
-      skipOutputOfPreprocessingInfo = true;
-
-      // The gap in front of a function body or a catch body is a part of the
-      // head that comes before it.
-      SgNode *parent = stmt->get_parent();
-      const bool head_owns_gap = isSgFunctionDefinition(stmt) != nullptr ||
-                                 (isSgBasicBlock(stmt) != nullptr &&
-                                  (isSgFunctionDefinition(parent) != nullptr ||
-                                   isSgCatchOptionStmt(parent) != nullptr));
-      const bool unparseLeadingTokenStream =
-          !leading_preprocessing_emitted_from_file_prefix && !head_owns_gap &&
-          hasSeparateGap(current_source_file, stmt) &&
-          !attached_preprocessing_has_transformation(
-              stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::before);
-      if (unparseLeadingTokenStream == true) {
-        unparseStatementFromTokenStream(stmt, e_leading_whitespace_start,
-                                        e_leading_whitespace_end, info);
-      } else if (!leading_preprocessing_emitted_from_file_prefix &&
-                 !global_preprocessing_owned_by_file_prefix) {
-        unparseAttachedPreprocessingInfo(stmt, info, PreprocessingInfo::before);
-        leading_preprocessing_emitted_in_partial_branch = true;
-      }
+      auto *mapping =
+          lookup_statement_token_subsequence_mapping(current_source_file, stmt);
+      ASSERT_not_null(mapping);
+      const TokenStreamHalfOpenInterval &core =
+          mapping->halfOpenInterval(TokenStreamIntervalKind::token_subsequence);
+      unparseTokens(current_source_file, core.begin, core.end);
     } else {
-      info.unset_unparsedPartiallyUsingTokenStream();
-    }
+      if (text == StatementText::from_ast && behind_tokens &&
+          !starts_at_source_position && !info.SkipFormatting())
+        unp->cur.format(stmt, info, FORMAT_BEFORE_STMT);
 
-    if (outputStatementAsTokens == true) {
-      global_unparsed_as = e_unparsed_as_token_stream;
-    } else {
-      if (outputPartialStatementAsTokens == true) {
-        global_unparsed_as = e_unparsed_as_partial_token_sequence;
-      } else {
-        global_unparsed_as = e_unparsed_as_AST;
-      }
-    }
-
-    // At this point we could test for a gap in the mapping of the current and
-    // previous statements being unparsed. Then unparse the leading white
-    // space for the current statement. Ignore the trailing white space for
-    // the previous statement; anything interesting should have been:
-    //   1) moved with any statements that were removed
-    //   2) been associated with the current statement if nothing was removed.
-    //   3) or be added as a result on a transformation being inserted.
-
-    if (global_previous_unparsed_as == e_unparsed_as_token_stream ||
-        global_previous_unparsed_as == e_unparsed_as_partial_token_sequence) {
-      if (global_unparsed_as == e_unparsed_as_AST) {
-        // Add format statement to output CR.
-
-        // DQ (11/14/2015): If we are unparsing statements in a SgBasicBlock,
-        // then we want to know if the SgBasicBlock is being unparsed using
-        // the partial_token_sequence so that we can supress the formatting
-        // that adds a CR to the start of the current statement being
-        // unparsed.
-        bool parentStatementListBeingUnparsedUsingPartialTokenSequence =
-            info.parentStatementListBeingUnparsedUsingPartialTokenSequence();
-
-        if (parentStatementListBeingUnparsedUsingPartialTokenSequence == true) {
-        } else if (!info.SkipFormatting()) {
-          // Token replay now keeps formatter line state in sync with the raw
-          // ostream. Resetting chars_on_line here discards the real boundary
-          // context and glues the first AST-emitted preprocessing directive
-          // onto the preceding token-replayed statement.
-          unp->cur.format(stmt, info, FORMAT_BEFORE_STMT);
-        }
-        if (info.unparsedPartiallyUsingTokenStream() == true) {
-          info.unset_unparsedPartiallyUsingTokenStream();
-        }
-        ROSE_ASSERT(info.unparsedPartiallyUsingTokenStream() == false);
-      }
-    }
-
-    if (global_unparsed_as == e_unparsed_as_AST) {
-      if (info.unparsedPartiallyUsingTokenStream() == true) {
-        info.unset_unparsedPartiallyUsingTokenStream();
-      }
-      ROSE_ASSERT(info.unparsedPartiallyUsingTokenStream() == false);
-    }
-
-    // Only unparse using the AST if this was not able to be unparsed from the
-    // token stream.
-    if (outputStatementAsTokens == false) {
       if (SgProject::get_verbose() > 0 &&
           (SageInterface::getProject()->get_C_only() == true ||
            SageInterface::getProject()->get_Cxx_only() == true)) {
@@ -2454,104 +2050,10 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
                    stmt->class_name() + " */ ";
         curprint(s);
       }
-      const bool atomic_region_owns_conditional_before =
-          insideExplicitAstRegion &&
-          attached_preprocessing_has_conditional_boundary(
-              stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::before);
-      const bool inherited_before_preprocessing_already_emitted =
-          !atomic_region_owns_conditional_before &&
-          skipOutputOfPreprocessingInfo == false &&
-          located_node_has_preprocessing_info(stmt,
-                                              PreprocessingInfo::before) &&
-          current_source_file != NULL &&
-          (global_previous_unparsed_as == e_unparsed_as_token_stream ||
-           global_previous_unparsed_as == e_unparsed_as_partial_token_sequence);
-      if (inherited_before_preprocessing_already_emitted) {
-        skipOutputOfPreprocessingInfo = true;
-      }
-      // A transformed preprocessing boundary is owned by this AST node.  It
-      // cannot have been emitted by the node's original token prefix, even if
-      // it is a conditional directive that used to belong to another node.
-      // Suppressing such a boundary loses the opening directives while a
-      // source-backed trailing #endif is still replayed.
-      const bool hasTransformedBeforePreprocessingInfo =
-          attached_preprocessing_has_transformation(
-              stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::before);
-      // Function and class definitions own an interstitial source position
-      // between their head (a declarator, or a class head) and their body.
-      // Their language-specific unparser is the sole emitter for attached
-      // preprocessing at that position; the generic statement prefix would
-      // emit it before the head and then claim the same exact record a second
-      // time.
-      const bool definition_owns_preprocessing =
-          isSgFunctionDefinition(stmt) != NULL ||
-          isSgClassDefinition(stmt) != NULL;
-      const bool skipBeforePreprocessingInfo =
-          definition_owns_preprocessing ||
-          leading_preprocessing_emitted_in_partial_branch ||
-          (!hasTransformedBeforePreprocessingInfo &&
-           !atomic_region_owns_conditional_before &&
-           (global_preprocessing_owned_by_file_prefix ||
-            (skipOutputOfPreprocessingInfo == true &&
-             (outputStatementAsTokens == true ||
-              leading_preprocessing_emitted_from_file_prefix == true ||
-              located_node_has_preprocessing_info(
-                  stmt, PreprocessingInfo::before) == false ||
-              attached_preprocessing_has_conditional_boundary(
-                  stmt->getAttachedPreprocessingInfo(),
-                  PreprocessingInfo::before)))));
-      if (skipBeforePreprocessingInfo == false) {
-        // DQ (8/5/2021): Force all transitions to unparst from the AST to
-        // start on a new line. DQ (1/15/2015): Check for comments or CPP
-        // directives associated with the statement. DQ (11/13/2014): Add a
-        // new line (CR) to address when we may have unparsed the previous
-        // statement from the token stream. bool unparseExtraNewLine =
-        // unparseAttachedPreprocessingInfoUsingTokenStream(stmt,info,PreprocessingInfo::before);
-        // bool unparseExtraNewLine = (stmt->getAttachedPreprocessingInfo() !=
-        // NULL);
-        bool unparseExtraNewLine = false;
-        if (global_previous_unparsed_as == e_unparsed_as_token_stream ||
-            global_previous_unparsed_as ==
-                e_unparsed_as_partial_token_sequence) {
-          unparseExtraNewLine = true;
-        }
-
-        if (partial_token_replay_enabled && unparseExtraNewLine == true &&
-            !info.SkipFormatting()) {
-          emit_forced_newline(unp);
-        }
-        // DQ (11/30/2013): Move from above to where we can better support the
-        // token unparsing.
-        unparseAttachedPreprocessingInfo(stmt, info, PreprocessingInfo::before);
-      }
 
       // DQ (12/4/2007): Added to ROSE (was removed at some point).
       unparseLineDirectives(stmt);
 
-      // DQ (6/5/2021): Adding some formatting support for the transitions.
-      if (info.get_previousStatementUnparsedFromTokenStream() == true) {
-        const bool current_statement_requires_direct_partial_spacing =
-            stmt->get_containsTransformation() ||
-            stmt->get_containsTransformationToSurroundingWhitespace();
-        if (statementUnparsedUsingTokenStream == false &&
-            outputPartialStatementAsTokens == false &&
-            info.unparsedPartiallyUsingTokenStream() == false &&
-            current_statement_requires_direct_partial_spacing == false) {
-          bool add_extra_CR = (isSgFunctionDeclaration(stmt) != NULL) ||
-                              (isSgVariableDeclaration(stmt) != NULL);
-          if (add_extra_CR == true) {
-            // DQ (6/5/2021): If the last statement unparsed was from the
-            // token stream, and the current statement will be unparsed from
-            // the AST, then we should add a CR and maybe later some
-            // indentation. curprint("\n/* added at CR and indentation */");
-            emit_forced_newline(unp);
-          } else {
-            info.unset_unparsedPartiallyUsingTokenStream();
-            statementUnparsedUsingTokenStream = false;
-            outputPartialStatementAsTokens = false;
-          }
-        }
-      }
       bool delegate_emitted_core = false;
       if (unp->delegate != nullptr) {
         const UnparseDelegate::StatementCoreEmission emission =
@@ -2769,6 +2271,9 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
           // unparseLanguageSpecificStatement(stmt,info);
           // unp->repl->unparseLanguageSpecificStatement(stmt,info);
           SgUnparse_Info language_info(info);
+          if (starts_at_source_position)
+            language_info
+                .set_parentStatementListBeingUnparsedUsingPartialTokenSequence();
           if (located_node_has_inline_leading_block_comment(stmt)) {
             // The leading block comment belongs on the statement's source line.
             // Suppress the second formatter pass inside the language-specific
@@ -2781,176 +2286,41 @@ void UnparseLanguageIndependentConstructs::unparseStatement(
       }
     }
 
-    SgSourceFile *sourceFile =
-        hasTokenFrontier ? info.get_current_source_file() : nullptr;
-
-    SgStatement *firstStatement = NULL;
-    SgStatement *lastStatement = NULL;
-    if (sourceFile != nullptr &&
-        source_supports_partial_token_replay(sourceFile)) {
-      const auto &scopeStatementBoundsBySourceFile =
-          unp->tokenUnparseContext().scopeStatementBoundsBySourceFile;
-      auto sourceBounds = scopeStatementBoundsBySourceFile.find(sourceFile);
-      if (sourceBounds == scopeStatementBoundsBySourceFile.end()) {
-        fprintf(stderr,
-                "REX_UNPARSE_INVARIANT[scope-token-boundary]: file=%s has "
-                "no invocation-owned scope boundary map\n",
-                sourceFile->getFileName().c_str());
-        ROSE_ABORT();
-      }
-      SgScopeStatement *parentScope = isSgScopeStatement(stmt->get_parent());
-      if (isSgFunctionDefinition(parentScope) != NULL) {
-        parentScope = NULL;
-      }
-
-      const bool statementHasSourceTokenBoundary =
-          lookup_statement_token_subsequence_mapping(sourceFile, stmt) != NULL;
-      if (parentScope != NULL && statementHasSourceTokenBoundary) {
-        auto scopeBounds = sourceBounds->second.find(parentScope);
-        if (scopeBounds == sourceBounds->second.end()) {
-          fprintf(stderr,
-                  "REX_UNPARSE_INVARIANT[scope-token-boundary]: file=%s "
-                  "statement=%p type=%s line=%d column=%d scope=%p "
-                  "scope-type=%s scope-parent=%p scope-parent-type=%s has no "
-                  "invocation-owned token boundary\n",
-                  sourceFile->getFileName().c_str(), static_cast<void *>(stmt),
-                  stmt->class_name().c_str(),
-                  stmt->get_startOfConstruct() != nullptr
-                      ? stmt->get_startOfConstruct()->get_line()
-                      : -1,
-                  stmt->get_startOfConstruct() != nullptr
-                      ? stmt->get_startOfConstruct()->get_col()
-                      : -1,
-                  static_cast<void *>(parentScope),
-                  parentScope->class_name().c_str(),
-                  static_cast<void *>(parentScope->get_parent()),
-                  parentScope->get_parent() != nullptr
-                      ? parentScope->get_parent()->class_name().c_str()
-                      : "<null>");
-          ROSE_ABORT();
-        }
-        firstStatement = scopeBounds->second.first;
-        lastStatement = scopeBounds->second.second;
-      }
-    }
-
-    if (partial_token_replay_enabled) {
-      // If this is the case then the last statement for the collection of
-      // statements was noticed and if this statement matches it then the
-      // trailing tokens were used to close off the scope.
-
-      ROSE_ASSERT(sourceFile != NULL);
-
-      if (stmt == lastStatement) {
-        // Output the trailing whitespace.
-        SgStatement *scope = isSgScopeStatement(stmt->get_parent());
-        ROSE_ASSERT(scope != NULL);
-
-        if (info.unparsedPartiallyUsingTokenStream() == true) {
-          TokenStreamSequenceToNodeMapping *lastMapping =
-              lookup_statement_token_subsequence_mapping(sourceFile,
-                                                         lastStatement);
-          if (lastMapping == nullptr) {
-            fprintf(stderr,
-                    "REX_UNPARSE_INVARIANT[block-suffix]: file=%s last "
-                    "statement=%s@%d has no token mapping\n",
-                    sourceFile->getFileName().c_str(),
-                    lastStatement->sage_class_name(),
-                    lastStatement->get_file_info() != nullptr
-                        ? lastStatement->get_file_info()->get_line()
-                        : 0);
-            ROSE_ABORT();
-          }
-          const bool hasTrailingInterval =
-              !lastMapping
-                   ->halfOpenInterval(
-                       TokenStreamIntervalKind::trailing_whitespace)
-                   .empty();
-          if (hasTrailingInterval) {
-            unparseStatementFromTokenStream(
-                lastStatement,
-                UnparseLanguageIndependentConstructs::
-                    e_trailing_whitespace_start,
-                UnparseLanguageIndependentConstructs::e_trailing_whitespace_end,
-                info);
-            statementsWithEmittedTrailingBoundary.insert(lastStatement);
-          }
-        } else {
-          // DQ (6/4/2021): We at least sometimes, must output a CR before we
-          // output the attached CPP and comments. For comments is it not
-          // required for correctness, but for CPP directives, they must start
-          // on a new line.  We could check if there is a CPP directive on the
-          // start of the list defined by PreprocessingInfo::after, and this
-          // would be more precise.
-          bool unparseExtraNewLine =
-              (stmt->getAttachedPreprocessingInfo() != NULL);
-          if (unparseExtraNewLine == true) {
-            emit_forced_newline(unp);
-          }
-
-          unparseAttachedPreprocessingInfo(lastStatement, info,
-                                           PreprocessingInfo::after);
-          // The comments and directives after the scope's last statement lie
-          // in its trailing token interval, which the scope's closing must
-          // not replay again.
-          if (located_node_has_preprocessing_info(lastStatement,
-                                                  PreprocessingInfo::after)) {
-            statementsWithEmittedTrailingBoundary.insert(lastStatement);
-          }
-        }
-
-        skipOutputOfPreprocessingInfo = true;
-      }
-
-    } else {
-      ROSE_ASSERT(!partial_token_replay_enabled);
-    }
-
-    // We only want to output formatting operations if we are not unparsing
-    // from the token stream. DQ (comments) This is where new lines are output
-    // after the statement. unp->cur.format(stmt, info, FORMAT_AFTER_STMT);
-    const bool format_after_statement = !info.SkipFormatting() &&
-                                        outputStatementAsTokens == false &&
-                                        outputPartialStatementAsTokens == false;
-    const bool defer_format_for_trailing_comment =
-        format_after_statement && statement_has_source_trailing_comment(stmt);
-    if (format_after_statement && !defer_format_for_trailing_comment) {
-      // DQ (comments) This is where new lines are output after the statement.
-      // I think this will only output a newline if the statement unparsed is
-      // long enough (beyond some specific threshhold).
-      unp->cur.format(stmt, info, FORMAT_AFTER_STMT);
-    }
-
+    // The comments and directives behind the statement
+    const bool trailing_text_from_tokens =
+        is_in_place &&
+        !attached_preprocessing_has_transformation(
+            stmt->getAttachedPreprocessingInfo(), PreprocessingInfo::after);
     // DQ (5/20/2021): I think this may apply to all global scopes, not just
     // those of header files.  Put it back. DQ (4/16/2021): As a rule, the
     // comments and CPP directives attached to global scope can't be unparsed
     // in the header files.
-    SgGlobal *globalScope = isSgGlobal(stmt);
-    SgSourceFile *contextSourceFile =
-        sourceFile != NULL ? sourceFile : info.get_current_source_file();
-    if (globalScope != NULL && contextSourceFile != NULL &&
-        contextSourceFile->get_isHeaderFile() == true) {
-      skipOutputOfPreprocessingInfo = true;
-    }
-
-    if (skipOutputOfPreprocessingInfo == false &&
-        outputStatementAsTokens == false) {
-      if (lastStatementOfGlobalScopeUnparsedUsingTokenStream == false) {
+    const SgSourceFile *output_file = info.get_current_source_file();
+    const bool is_header_scope = isSgGlobal(stmt) && output_file != nullptr &&
+                                 output_file->get_isHeaderFile();
+    if (trailing_text_from_tokens) {
+      unparseTrailingText(current_source_file, stmt,
+                          text == StatementText::from_tokens);
+    } else {
+      // DQ (comments) This is where new lines are output after the statement.
+      // I think this will only output a newline if the statement unparsed is
+      // long enough (beyond some specific threshhold).
+      const bool formats_end =
+          !info.SkipFormatting() && text == StatementText::from_ast;
+      const bool ends_behind_comment =
+          formats_end && statement_has_source_trailing_comment(stmt);
+      if (formats_end && !ends_behind_comment)
+        unp->cur.format(stmt, info, FORMAT_AFTER_STMT);
+      if (!is_header_scope && !isSgFunctionDefinition(stmt))
         unparseAttachedPreprocessingInfo(stmt, info, PreprocessingInfo::after);
-        if (defer_format_for_trailing_comment) {
-          unp->cur.format(stmt, info, FORMAT_AFTER_STMT);
-        }
-      }
+      if (ends_behind_comment)
+        unp->cur.format(stmt, info, FORMAT_AFTER_STMT);
     }
 
-    // DQ (5/25/2021): New end of scope, now includes the training whitespace
-    // handling.
+    info.set_previousStatementUnparsedFromTokenStream(text !=
+                                                      StatementText::from_ast);
+    behindNewStatement = is_new_among_tokens;
   }
-
-  // DQ (6/5/2021): Save the previous statement that was just unparsed.
-  info.set_previousStatementUnparsedFromTokenStream(
-      statementUnparsedUsingTokenStream);
-  statementsWithTokenEmittedLeadingPreprocessing.erase(stmt);
 
   // DQ (9/9/2016): These should have been setup to be the same.
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
@@ -3483,18 +2853,6 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
         // comment/directive already occupies that boundary.
         unp->cur.insert_newline(2);
       }
-      if (current_statement_will_be_emitted &&
-          source_supports_partial_token_replay(sourceFile) &&
-          last_emitted_token_backed_global_statement != NULL &&
-          inter_statement_boundary_contains_non_whitespace_token(
-              sourceFile, last_emitted_token_backed_global_statement,
-              currentStatement)) {
-        unparseStatementFromTokenStream(
-            last_emitted_token_backed_global_statement, currentStatement,
-            e_token_subsequence_end, e_token_subsequence_start, infoLocal,
-            false, 1, -1);
-        statementsWithTokenEmittedLeadingPreprocessing.insert(currentStatement);
-      }
       unparseStatement(currentStatement, infoLocal);
       if (current_statement_will_be_emitted) {
         first_emitted_global_statement_seen = true;
@@ -3523,12 +2881,17 @@ void UnparseLanguageIndependentConstructs::unparseGlobalStmt(
       // newline directly, but then figure out how to test if the last token
       // output was a newline.
       if (last_emitted_token_backed_global_statement != NULL) {
-        if (statementsWithEmittedTrailingBoundary.erase(
-                last_emitted_token_backed_global_statement) == 0) {
-          unparseStatementFromTokenStream(
-              last_emitted_token_backed_global_statement,
-              e_trailing_whitespace_start, e_trailing_whitespace_end, info);
-        }
+        auto *mapping = lookup_statement_token_subsequence_mapping(
+            sourceFile, last_emitted_token_backed_global_statement);
+        ASSERT_not_null(mapping);
+        unparseTokens(
+            sourceFile,
+            unp->tokenUnparseFrontier(sourceFile)
+                .beginOfGap(mapping
+                                ->halfOpenInterval(
+                                    TokenStreamIntervalKind::token_subsequence)
+                                .end),
+            static_cast<int>(sourceFile->get_token_list().size()));
       }
       emit_forced_newline(unp);
       // unparseStatementFromTokenStream (globalScope,
