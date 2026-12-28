@@ -360,6 +360,17 @@ static void replaceLambdaCaptureInitializer(SgLambdaCapture *capture,
                            SageInterface::DeleteAstMode::kRequireIsolated);
 }
 
+// Whether the body of a lambda names a variable of the function around it. The
+// lambda has captured this variable, but possibly not another one with the same
+// value.
+static bool isCapturedVariable(SgVarRefExp *reference) {
+  SgFunctionDefinition *function =
+      SageInterface::getEnclosingFunctionDefinition(
+          reference->get_symbol()->get_declaration());
+  return function != nullptr &&
+         function != SageInterface::getEnclosingFunctionDefinition(reference);
+}
+
 // Find all variables which are set as references to other variables and
 // replace uses of the reference variable with what it is a reference to.
 class FindReferenceVariablesVisitor : public AstSimpleProcessing {
@@ -372,6 +383,11 @@ public:
       assert(copy_vr->get_symbol());
       SgInitializedName *copy = copy_vr->get_symbol()->get_declaration();
       assert(copy);
+      // The value of a parameter is only its default argument, and constructors
+      // can give a member another value.
+      if (isSgFunctionParameterList(copy->get_parent()) ||
+          isMemberVariable(*copy))
+        return;
       if (!SageInterface::isReferenceType(copy->get_type()))
         return; // Fail if non-reference
 
@@ -388,7 +404,7 @@ public:
           SgNode *origscope = orig->get_parent()->get_parent();
           assert(origscope);
 #endif
-          shouldReplace = true;
+          shouldReplace = !isCapturedVariable(copy_vr);
         }
         if (shouldReplace) {
           assert(orig_expr);
@@ -420,6 +436,11 @@ public:
       assert(copy_vr->get_symbol());
       SgInitializedName *copy = copy_vr->get_symbol()->get_declaration();
       assert(copy);
+      // The value of a parameter is only its default argument, and constructors
+      // can give a member another value.
+      if (isSgFunctionParameterList(copy->get_parent()) ||
+          isMemberVariable(*copy))
+        return;
       if (SageInterface::isVolatileType(copy->get_type()))
         return;
       SgInitializer *copyinit = copy->get_initializer();
@@ -440,7 +461,8 @@ public:
               return;
             SgNode *origscope = orig->get_parent()->get_parent();
             assert(origscope);
-            if (!hasAddressTaken(orig_vr, origscope) &&
+            if (!isCapturedVariable(copy_vr) &&
+                !hasAddressTaken(orig_vr, origscope) &&
                 isSgBasicBlock(copyscope) &&
                 !isPotentiallyModifiedDuringLifeOf(isSgBasicBlock(copyscope),
                                                    orig, copy) &&

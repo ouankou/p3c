@@ -131,30 +131,32 @@ foreach(specimen IN LISTS INLINE_EVERYTHING_CPP11_SPECIMENS)
   )
 endforeach()
 
-# Inline into main, then compile and run the result.
-foreach(_rex_inliner_specimen IN ITEMS
-        rex_inliner_dependent_function_object
-        rex_inliner_template_id_lambda_call)
-  set(_rex_inliner_directory
-    ${CMAKE_CURRENT_BINARY_DIR}/${_rex_inliner_specimen})
-  file(MAKE_DIRECTORY ${_rex_inliner_directory})
-  add_test(NAME ${_rex_inliner_specimen}_compile
-    WORKING_DIRECTORY ${_rex_inliner_directory}
-    COMMAND inlineEverything -main-only -std=c++11
-      ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_inliner_specimen}.cpp
-      -o ${_rex_inliner_specimen})
-  add_test(NAME ${_rex_inliner_specimen}_runtime
-    WORKING_DIRECTORY ${_rex_inliner_directory}
-    COMMAND ${_rex_inliner_directory}/${_rex_inliner_specimen})
-  set_tests_properties(${_rex_inliner_specimen}_compile
-    ${_rex_inliner_specimen}_runtime PROPERTIES LABELS "rex;CFE")
-  set_tests_properties(${_rex_inliner_specimen}_compile
-    PROPERTIES FIXTURES_SETUP ${_rex_inliner_specimen})
-  set_tests_properties(${_rex_inliner_specimen}_runtime
-    PROPERTIES FIXTURES_REQUIRED ${_rex_inliner_specimen})
-endforeach()
-unset(_rex_inliner_specimen)
-unset(_rex_inliner_directory)
+# Inline into main, then compile and run the result.  Further arguments are
+# options of inlineEverything.
+function(rex_add_inliner_run_test specimen standard)
+  set(_directory ${CMAKE_CURRENT_BINARY_DIR}/${specimen})
+  file(MAKE_DIRECTORY ${_directory})
+  add_test(NAME ${specimen}_compile
+    WORKING_DIRECTORY ${_directory}
+    COMMAND inlineEverything -main-only ${ARGN} -std=${standard}
+      ${CMAKE_CURRENT_SOURCE_DIR}/${specimen}.cpp
+      -o ${specimen})
+  add_test(NAME ${specimen}_runtime
+    WORKING_DIRECTORY ${_directory}
+    COMMAND ${_directory}/${specimen})
+  set_tests_properties(${specimen}_compile ${specimen}_runtime
+    PROPERTIES LABELS "rex;CFE")
+  set_tests_properties(${specimen}_compile
+    PROPERTIES FIXTURES_SETUP ${specimen})
+  set_tests_properties(${specimen}_runtime
+    PROPERTIES FIXTURES_REQUIRED ${specimen})
+endfunction()
+
+rex_add_inliner_run_test(rex_inliner_dependent_function_object c++11)
+rex_add_inliner_run_test(rex_inliner_template_id_lambda_call c++11)
+rex_add_inliner_run_test(rex_inliner_members c++11 -expect-inlined-count 29)
+rex_add_inliner_run_test(rex_inliner_captures c++17 -expect-inlined-count 10)
+rex_add_inliner_run_test(rex_inliner_results c++11 -expect-inlined-count 11)
 
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 set(_test1_conf ${CMAKE_CURRENT_SOURCE_DIR}/test1.conf)
