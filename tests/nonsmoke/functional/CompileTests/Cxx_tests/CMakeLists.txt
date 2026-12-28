@@ -28,6 +28,7 @@ set(CXX_TESTCODES
   rex_frontend_dependent_type_spelling.cpp
   rex_frontend_type_transforms.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
+  rex_frontend_member_pointer_declarators.cpp
   rex_frontend_unneeded_exception_specification.cpp
   rex_frontend_renamed_template_parameter_member.cpp
   rex_frontend_new_expression_written_elaboration.cpp
@@ -9480,6 +9481,7 @@ foreach(_source
   rex_frontend_linkage_block_scopes
   rex_frontend_template_redeclarations
   rex_frontend_late_specializations
+  rex_frontend_member_pointer_declarators
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
   rex_frontend_partial_specialization_members
