@@ -147,6 +147,7 @@ struct link {
   const int *end;
 };
 template <link l> int inherited() { return l.parent->first + l.end[-1]; }
+template <const int *end> int last() { return end[-1]; }
 
 int parts() {
   if (get<&numbers[1]>() != 2 || get<&numbers[2]>() != 3 ||
@@ -157,9 +158,24 @@ int parts() {
       get<&object.list[1]>() != 22 || get<object.list>() != 21)
     return 13;
   return get<&object.first>() == 20 && twice<&pointer>() == 1 &&
-                 inherited<{&object, object.list + 2}>() == 42
+                 inherited<{&object, object.list + 2}>() == 42 &&
+                 inherited<{&object, &object.first + 1}>() == 40 &&
+                 last<&object.corner.x + 1>() == 23
              ? 0
              : 14;
+}
+
+// All uses of a parameter with the same value mean the same object
+template <point p> const point *address() { return &p; }
+template <point p> const point &refer_to() { return p; }
+template <point p> const int *member() { return &p.y; }
+
+int identities() {
+  const point *first = address<known>();
+  if (first != address<{1, 2}>() || first != &refer_to<point{1, 2}>() ||
+      member<known>() != &first->y)
+    return 18;
+  return address<{2, 1}>() != first && address<{2, 1}>()->x == 2 ? 0 : 19;
 }
 
 // Members that are templates, also of a class that depends on a parameter
@@ -188,8 +204,8 @@ int member_templates() {
 }
 
 int main() {
-  int (*tests[])() = {functions, classes, strings,
-                      members,   parts,   member_templates};
+  int (*tests[])() = {functions, classes,    strings,         members,
+                      parts,     identities, member_templates};
   for (auto test : tests)
     if (int result = test())
       return result;

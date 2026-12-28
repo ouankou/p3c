@@ -495,6 +495,21 @@ target_link_libraries(
   ${link_with_libraries}
 )
 
+add_executable(rex_frontend_template_parameter_object_translator
+  rex_frontend_template_parameter_object_translator.cpp)
+target_link_libraries(rex_frontend_template_parameter_object_translator
+  ROSE_DLL ${link_with_libraries})
+add_test(
+  NAME Cxx20_tests_rex_frontend_template_parameter_object
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND $<TARGET_FILE:rex_frontend_template_parameter_object_translator>
+    ${ROSE_FLAGS} -rose:skipfinalCompileStep -rose:skip_unparse
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_class_template_arguments.cpp)
+set_tests_properties(Cxx20_tests_rex_frontend_template_parameter_object
+  PROPERTIES LABELS "Cxx20_tests;rex;CFE")
+rex_lock_test_for_input(Cxx20_tests_rex_frontend_template_parameter_object
+  rex_frontend_class_template_arguments.cpp)
+
 add_executable(
   rex_frontend_requirement_substitution_failure_translator
   rex_frontend_requirement_substitution_failure_translator.cpp

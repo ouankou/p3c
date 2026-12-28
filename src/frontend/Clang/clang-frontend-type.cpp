@@ -20,6 +20,7 @@
 #include <cstring>
 
 #include <clang/AST/APValue.h>
+#include <clang/AST/Mangle.h>
 #include <clang/AST/TemplateBase.h>
 
 #include <clang/Basic/AttrKinds.h>
@@ -7251,7 +7252,9 @@ static bool templateArgumentNeedsExplicitAddressOf(SgType *param_type,
   SgType *expr_type =
       requireExactType(expr->get_type(), "template-address-value-type", nullptr)
           ->stripTypedefsAndModifiers();
-  if (isSgAddressOfOp(expr) != nullptr || isSgNullptrValExp(expr) != nullptr) {
+  // The pointer past an object is an addition.
+  if (isSgAddressOfOp(expr) != nullptr || isSgNullptrValExp(expr) != nullptr ||
+      isSgAddOp(expr) != nullptr) {
     return false;
   }
 
@@ -7409,17 +7412,38 @@ ClangToSageTranslator::buildTemplateDeclarationValue(SgExpression *expression,
   return expression;
 }
 
+// The object that all uses of a template parameter with this value share. It
+// has the name of its symbol in the program.
+SgVariableSymbol *ClangToSageTranslator::templateParameterObject(
+    clang::TemplateParamObjectDecl *object) {
+  SgVariableSymbol *&symbol = p_template_parameter_objects[object];
+  if (symbol == nullptr) {
+    std::string name;
+    llvm::raw_string_ostream stream(name);
+    std::unique_ptr<clang::MangleContext>(
+        p_compiler_instance->getASTContext().createMangleContext())
+        ->mangleName(clang::GlobalDecl(object), stream);
+    const clang::QualType type = object->getType();
+    symbol = buildUnwrittenVariable(
+        stream.str(),
+        requireExactType(buildTypeFromQualifiedType(type),
+                         "template-parameter-object", type.getTypePtr()),
+        isSgInitializer(
+            buildConstantValue(object->getValue(), type.getUnqualifiedType())),
+        getGlobalScope(), nullptr);
+  }
+  return symbol;
+}
+
 // The object, function or enumerator that a constant value names
 SgExpression *
 ClangToSageTranslator::buildConstantReference(clang::ValueDecl *decl) {
   if (decl == nullptr) {
     return nullptr;
   }
-  if (auto *object = llvm::dyn_cast<clang::TemplateParamObjectDecl>(decl))
-    return buildConstantValue(object->getValue(),
-                              object->getType().getUnqualifiedType());
-
-  SgSymbol *sym = GetSymbolFromSymbolTable(decl);
+  auto *object = llvm::dyn_cast<clang::TemplateParamObjectDecl>(decl);
+  SgSymbol *sym = object != nullptr ? templateParameterObject(object)
+                                    : GetSymbolFromSymbolTable(decl);
   if (sym == nullptr) {
     Traverse(decl);
     sym = GetSymbolFromSymbolTable(decl);
@@ -7542,7 +7566,7 @@ SgExpression *
 ClangToSageTranslator::buildConstantObject(const clang::APValue &pointer) {
   const clang::ValueDecl *variable =
       pointer.getLValueBase().dyn_cast<const clang::ValueDecl *>();
-  if (variable == nullptr || pointer.isLValueOnePastTheEnd()) {
+  if (variable == nullptr) {
     fprintf(stderr, "REX_FRONTEND_INVARIANT[semantic-template-argument]: a "
                     "constant pointer doesn't point to a declared object\n");
     ROSE_ABORT();
@@ -7686,7 +7710,15 @@ ClangToSageTranslator::buildConstantValue(const clang::APValue &value,
       }
       return null_pointer;
     }
-    return buildConstantObject(value);
+    SgExpression *object = buildConstantObject(value);
+    if (!value.isLValueOnePastTheEnd())
+      return object;
+    SgExpression *one = SageBuilder::buildIntVal_nfi(1, "");
+    publishCanonicalSemanticExpressionSourceProvenance(one, "constant-offset");
+    SgExpression *end = SageBuilder::buildAddOp_nfi(
+        buildConstantAddress(object, value_type), one, value_type);
+    publishCanonicalSemanticExpressionSourceProvenance(end, "constant-end");
+    return end;
   }
   if (value.isMemberPointer()) {
     const clang::ValueDecl *member = value.getMemberPointerDecl();
@@ -8009,7 +8041,13 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     SgType *param_type = requireExactType(
         buildTypeFromQualifiedType(param_qual_type),
         "template-argument-declaration", param_qual_type.getTypePtrOrNull());
-    SgExpression *decl_expr = buildConstantReference(decl);
+    // The object with the value of a class stands for the value.
+    auto *object = llvm::dyn_cast<clang::TemplateParamObjectDecl>(decl);
+    SgExpression *decl_expr =
+        object != nullptr && param_qual_type->isRecordType()
+            ? buildConstantValue(object->getValue(),
+                                 param_qual_type.getUnqualifiedType())
+            : buildConstantReference(decl);
     ASSERT_not_null(decl_expr);
     if (templateArgumentNeedsExplicitAddressOf(param_type, decl_expr)) {
       decl_expr = buildConstantAddress(decl_expr, param_type);
