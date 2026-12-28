@@ -2869,12 +2869,14 @@ void SageBuilder::function_declaration_ownership::validate() const {
       ownership_kind_ == kind::semantic_auxiliary_redeclaration ||
       ownership_kind_ == kind::source_group_redeclaration ||
       ownership_kind_ == kind::source_group_canonical_replacement ||
+      ownership_kind_ == kind::semantic_group_redeclaration ||
       ownership_kind_ == kind::semantic_auxiliary_canonical_replacement;
   const bool is_group_member =
       ownership_kind_ == kind::source_group_member ||
       ownership_kind_ == kind::source_group_redeclaration ||
       ownership_kind_ == kind::source_group_canonical_replacement ||
-      ownership_kind_ == kind::semantic_group_member;
+      ownership_kind_ == kind::semantic_group_member ||
+      ownership_kind_ == kind::semantic_group_redeclaration;
   const bool is_instantiation_member =
       ownership_kind_ == kind::source_instantiation_directive_member;
   const bool is_semantic_auxiliary =
@@ -2893,7 +2895,8 @@ void SageBuilder::function_declaration_ownership::validate() const {
       ownership_kind_ == kind::source_group_member ||
       ownership_kind_ == kind::source_group_redeclaration ||
       ownership_kind_ == kind::source_group_canonical_replacement ||
-      ownership_kind_ == kind::semantic_group_member;
+      ownership_kind_ == kind::semantic_group_member ||
+      ownership_kind_ == kind::semantic_group_redeclaration;
   if ((!is_source_lexical &&
        (lexical_owner_ != nullptr || insertion_anchor_ != nullptr ||
         insertion_at_top_)) ||
@@ -3257,6 +3260,15 @@ SageBuilder::function_declaration_ownership::semanticGroupMember(
                                         nullptr);
 }
 
+SageBuilder::function_declaration_ownership
+SageBuilder::function_declaration_ownership::semanticGroupRedeclaration(
+    SgDeclarationGroupStatement *owner, SgFunctionDeclaration *target) {
+  ROSE_ASSERT(owner != nullptr && target != nullptr);
+  return function_declaration_ownership(kind::semantic_group_redeclaration,
+                                        nullptr, nullptr, false, target, owner,
+                                        nullptr);
+}
+
 SageBuilder::function_declaration_ownership::kind
 SageBuilder::function_declaration_ownership::getKind() const {
   return ownership_kind_;
@@ -3511,7 +3523,8 @@ SageBuilder::function_declaration_ownership::withCanonicalFunctionTarget(
       ownership_kind_ == kind::semantic_auxiliary_redeclaration ||
       ownership_kind_ == kind::semantic_auxiliary_canonical_replacement ||
       ownership_kind_ == kind::source_group_redeclaration ||
-      ownership_kind_ == kind::source_group_canonical_replacement;
+      ownership_kind_ == kind::source_group_canonical_replacement ||
+      ownership_kind_ == kind::semantic_group_redeclaration;
   if (!owns_canonical_family || replacement_target_ == nullptr ||
       target == nullptr ||
       target->get_firstNondefiningDeclaration() != target) {
@@ -6576,7 +6589,9 @@ static bool isSemanticAuxiliaryFunctionOwnership(
          kind == SageBuilder::function_declaration_ownership::kind::
                      semantic_auxiliary_pending_exact_source ||
          kind == SageBuilder::function_declaration_ownership::kind::
-                     semantic_group_member;
+                     semantic_group_member ||
+         kind == SageBuilder::function_declaration_ownership::kind::
+                     semantic_group_redeclaration;
 }
 
 static bool isPendingExactSemanticAuxiliaryFunctionOwnership(
@@ -6969,8 +6984,9 @@ static void publishFunctionDeclarationOwnership(
       source_group_redeclaration:
   case SageBuilder::function_declaration_ownership::kind::
       source_group_canonical_replacement:
+  case SageBuilder::function_declaration_ownership::kind::semantic_group_member:
   case SageBuilder::function_declaration_ownership::kind::
-      semantic_group_member: {
+      semantic_group_redeclaration: {
     SgDeclarationGroupStatement *group = ownership.getDeclarationGroupOwner();
     if (group == nullptr || group->get_scope() == nullptr ||
         group->get_parent() != nullptr ||
@@ -8208,7 +8224,9 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
       ownership.getKind() == function_declaration_ownership::kind::
                                  semantic_auxiliary_redeclaration ||
       ownership.getKind() ==
-          function_declaration_ownership::kind::source_group_redeclaration;
+          function_declaration_ownership::kind::source_group_redeclaration ||
+      ownership.getKind() ==
+          function_declaration_ownership::kind::semantic_group_redeclaration;
   if (explicitCanonicalReplacement || explicitCanonicalRedeclaration) {
     SgFunctionDeclaration *replacementTarget =
         ownership.getSourceReplacementTarget();
