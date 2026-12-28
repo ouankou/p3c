@@ -124,6 +124,7 @@ set(CXX_TESTCODES
   rex_frontend_variable_template_specialization_scope.cpp
   rex_frontend_using_terminal_provenance.cpp
   rex_frontend_using_lists.cpp
+  rex_frontend_head_comments.cpp
   rex_frontend_lazy_bounded_system_header_fields.cpp
   rex_frontend_lazy_system_header_fields.cpp
   rex_frontend_system_member_signature_class_population.cpp
@@ -7144,6 +7145,13 @@ rex_add_cxx_unparse_check_test(
 rex_add_cxx_unparse_check_test(
   "rex_test2026_base_alias_skips_ctor_parameter"
   "${CMAKE_CXX_COMPILER} -std=gnu++14 -c rose_rex_test2026_base_alias_skips_ctor_parameter.cpp"
+)
+
+# Comments behind the head of a statement stand in front of its body's first
+# statement, the ones behind a statement stay in its line.
+rex_add_cxx_unparse_check_test(
+  "rex_frontend_head_comments"
+  "awk '/head:/ { ++heads; if ($1 != \"//\" || before !~ /([{)]|else) *$/) { print; bad = 1 } } /end:/ { ++ends; if ($0 !~ \"[;}] *// end\") { print; bad = 1 } } { before = $0 } END { exit bad || heads != 14 || ends != 9 }' rose_rex_frontend_head_comments.cpp && ${CMAKE_CXX_COMPILER} -std=gnu++14 -fsyntax-only rose_rex_frontend_head_comments.cpp"
 )
 
 rex_add_cxx_unparse_check_test(

@@ -5593,6 +5593,8 @@ public:
 
   // Preprocessing access
   std::pair<Sg_File_Info *, PreprocessingInfo *> preprocessor_top();
+  bool preprocessor_token_precedes(PreprocessingInfo *comment,
+                                   unsigned length) const;
   bool preprocessor_pop();
   size_t preprocessor_list_size();
   std::vector<std::pair<Sg_File_Info *, PreprocessingInfo *>>
@@ -5790,6 +5792,9 @@ public:
   // and the branches that they exclude are passed over.
   std::optional<clang::Token>
   findNextParsedToken(clang::SourceLocation location) const;
+  // Whether the `length` characters in front of a comment have other tokens
+  // than separators.
+  bool tokenPrecedes(PreprocessingInfo *comment, unsigned length) const;
   clang::Preprocessor &getPreprocessor() const { return *p_preprocessor; }
   bool containsConditionalDirective(clang::FileID file_id,
                                     unsigned begin_offset,

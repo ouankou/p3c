@@ -310,9 +310,11 @@ namespaceDeclarationSyntaxEnd(SgNamespaceDeclarationStatement *namespace_decl) {
   return closing->get_endOfConstruct();
 }
 
-static bool isSameLineTrailingComment(SgLocatedNode *node,
+// Whether a comment stands directly behind a node, in the same line.
+static bool isSameLineTrailingComment(ClangToSageTranslator &translator,
+                                      SgLocatedNode *node,
                                       Sg_File_Info *comment_location,
-                                      const PreprocessingInfo *info) {
+                                      PreprocessingInfo *info) {
   if (!isCommentPreprocessingInfo(info) || comment_location == nullptr) {
     return false;
   }
@@ -335,7 +337,9 @@ static bool isSameLineTrailingComment(SgLocatedNode *node,
   }
 
   return syntax_end->get_line() == comment_location->get_line() &&
-         syntax_end->get_col() < comment_location->get_col();
+         syntax_end->get_col() < comment_location->get_col() &&
+         !translator.preprocessor_token_precedes(
+             info, comment_location->get_col() - syntax_end->get_col() - 1);
 }
 
 static bool hasExactPhysicalSourceInterval(SgLocatedNode *node);
@@ -2405,7 +2409,7 @@ void finishSageAST(ClangToSageTranslator &translator) {
     auto find_file_boundary_anchor =
         [&](Sg_File_Info *cursor,
             PreprocessingInfo::RelativePositionType &relative_position,
-            const PreprocessingInfo *info) -> SgLocatedNode * {
+            PreprocessingInfo *info) -> SgLocatedNode * {
       if (cursor == nullptr || cursor->get_line() <= 0 ||
           global_scope == nullptr) {
         return nullptr;
@@ -2433,7 +2437,8 @@ void finishSageAST(ClangToSageTranslator &translator) {
             });
         prior = prior_begin->node;
       }
-      if (prior != nullptr && isSameLineTrailingComment(prior, cursor, info)) {
+      if (prior != nullptr &&
+          isSameLineTrailingComment(translator, prior, cursor, info)) {
         relative_position = isSgNamespaceDeclarationStatement(prior) != nullptr
                                 ? PreprocessingInfo::after_syntax
                                 : PreprocessingInfo::after;
@@ -3217,7 +3222,8 @@ void finishSageAST(ClangToSageTranslator &translator) {
           SgLocatedNode *gap_anchor =
               find_file_boundary_anchor(cursor, gap_position, entry.second);
           if (gap_anchor != nullptr &&
-              isSameLineTrailingComment(gap_anchor, cursor, entry.second) &&
+              isSameLineTrailingComment(translator, gap_anchor, cursor,
+                                        entry.second) &&
               (gap_position == PreprocessingInfo::after ||
                gap_position == PreprocessingInfo::after_syntax)) {
             anchor = gap_anchor;
@@ -3286,8 +3292,8 @@ void finishSageAST(ClangToSageTranslator &translator) {
               entry.second->setRelativePosition(PreprocessingInfo::inside);
             } else if (start != nullptr && location_leq(entry.first, start)) {
               entry.second->setRelativePosition(PreprocessingInfo::before);
-            } else if (isSameLineTrailingComment(anchor, entry.first,
-                                                 entry.second)) {
+            } else if (isSameLineTrailingComment(translator, anchor,
+                                                 entry.first, entry.second)) {
               entry.second->setRelativePosition(
                   isSgNamespaceDeclarationStatement(anchor) != nullptr
                       ? PreprocessingInfo::after_syntax
@@ -5497,6 +5503,12 @@ size_t ClangToSageTranslator::preprocessor_list_size() {
   return p_sage_preprocessor_recorder->size();
 }
 
+bool ClangToSageTranslator::preprocessor_token_precedes(
+    PreprocessingInfo *comment, unsigned length) const {
+  ROSE_ASSERT(p_sage_preprocessor_recorder != nullptr);
+  return p_sage_preprocessor_recorder->tokenPrecedes(comment, length);
+}
+
 std::vector<std::pair<Sg_File_Info *, PreprocessingInfo *>>
 ClangToSageTranslator::preprocessor_remaining_records() {
   ROSE_ASSERT(p_sage_preprocessor_recorder != nullptr);
@@ -6354,6 +6366,27 @@ std::optional<clang::Token> SagePreprocessorRecord::findNextParsedToken(
         lineDirectiveEndOffset(p_source_manager, file_id, directive, lang_opts),
         /*IsAtStartOfLine=*/true);
   }
+}
+
+bool SagePreprocessorRecord::tokenPrecedes(PreprocessingInfo *comment,
+                                           unsigned length) const {
+  const auto record = p_preprocessor_record_positions.find(comment);
+  ROSE_ASSERT(record != p_preprocessor_record_positions.end());
+  const RecordedDirectiveSourcePosition &position = record->second;
+  ROSE_ASSERT(length <= position.file_offset);
+  const auto buffer = p_source_manager->getBufferDataOrNone(position.file_id);
+  ROSE_ASSERT(buffer.has_value());
+
+  clang::Lexer lexer(p_source_manager->getLocForStartOfFile(position.file_id),
+                     p_preprocessor->getLangOpts(), buffer->begin(),
+                     buffer->begin() + position.file_offset - length,
+                     buffer->end());
+  clang::Token token;
+  do {
+    lexer.LexFromRawLexer(token);
+  } while (token.isOneOf(clang::tok::semi, clang::tok::comma));
+  return p_source_manager->getFileOffset(token.getLocation()) <
+         position.file_offset;
 }
 
 bool SagePreprocessorRecord::containsConditionalDirective(
