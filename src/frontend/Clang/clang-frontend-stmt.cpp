@@ -4210,6 +4210,10 @@ bool ClangToSageTranslator::VisitCompoundStmt(
       ROSE_ABORT();
     }
 
+    // The directive itself is before the next statement of the source.
+    if (p_clause_statements.count(child_stmt) != 0)
+      continue;
+
     std::vector<CapturedPragma> pragmas;
     collectPragmas(child_stmt, pragmas);
     collectOpenMPAttributePragmas(child_stmt, pragmas);

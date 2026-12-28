@@ -925,6 +925,13 @@ struct DirectiveEnd {
 DirectiveEnd findDirectiveEnd(llvm::StringRef contents, unsigned offset,
                               const clang::LangOptions &language);
 
+struct ExpandedTokenRecord {
+  clang::Token token;
+  clang::tok::TokenKind kind;
+  clang::SourceLocation location;
+  std::string identifier_spelling;
+};
+
 // Capture directives as REX-owned pragma text before ordinary C/C++ parsing.
 // REX owns directive parsing and AST construction.
 class RoseOpenMPPragmaCallback : public clang::PPCallbacks {
@@ -1032,7 +1039,7 @@ private:
   clang::Preprocessor &p_preprocessor;
   const bool p_structured_openmp_enabled;
   const bool p_structured_openacc_enabled;
-  std::function<unsigned()> p_expanded_token_count;
+  const std::vector<ExpandedTokenRecord> *p_expanded_tokens = nullptr;
   clang::Sema *p_sema = nullptr;
   static constexpr std::size_t kMaxExpandedPragmaSize =
       static_cast<std::size_t>(1) << 20;
@@ -2870,6 +2877,7 @@ private:
 
   // The tokens that give Clang the expressions of the directive's clauses; see
   // clang-clause-expressions.cpp
+  void requireStatementPosition(PragmaIndex pragma) const;
   std::vector<clang::Token> buildClauseAttribute(PragmaIndex pragma,
                                                  OpenMPDirective &directive);
   void enterClauseAttribute(std::vector<clang::Token> attribute);
@@ -2927,8 +2935,8 @@ public:
         p_structured_openmp_enabled(structured_openmp_enabled),
         p_structured_openacc_enabled(structured_openacc_enabled) {}
 
-  void setExpandedTokenCounter(std::function<unsigned()> counter) {
-    p_expanded_token_count = std::move(counter);
+  void setExpandedTokens(const std::vector<ExpandedTokenRecord> &tokens) {
+    p_expanded_tokens = &tokens;
   }
 
   void setSema(clang::Sema *sema) {
@@ -3128,9 +3136,9 @@ public:
     if (is_operator) {
       pragma_operators.emplace(Loc.getRawEncoding(), pragma);
     }
-    ROSE_ASSERT(p_expanded_token_count);
+    ROSE_ASSERT(p_expanded_tokens != nullptr);
     pragmas.push_back(
-        {Loc, p_expanded_token_count() + 1,
+        {Loc, static_cast<unsigned>(p_expanded_tokens->size()) + 1,
          clang::SourceRange(file_loc, end_loc), file_id, line, pragma_text,
          original_text, logical_filename, logical_line, logical_column,
          logical_end_line, logical_end_column,
@@ -3138,6 +3146,7 @@ public:
          structured_openacc, rose_semantic, has_top_level_macro_expansion,
          openmp_kind, is_macro_fragment});
     if (directive) {
+      requireStatementPosition(pragma);
       dispatch.tokens = buildClauseAttribute(pragma, *directive);
       pragmas.back().has_clause_attribute = !dispatch.tokens.empty();
     }
@@ -3534,12 +3543,6 @@ protected:
   // DeclContext has actually been traversed so a published shell never causes
   // its lexical declarations to be skipped.
   std::set<clang::NamespaceDecl *> p_namespace_decl_contexts_traversed;
-  struct ExpandedTokenRecord {
-    clang::Token token;
-    clang::tok::TokenKind kind;
-    clang::SourceLocation location;
-    std::string identifier_spelling;
-  };
   // The attributes that `#pragma clang attribute` applies to declarations.
   std::unordered_set<unsigned> p_pragma_attribute_locations;
   // Such an attribute is written by the pragma, not by the declaration.
@@ -3887,6 +3890,8 @@ protected:
   RoseOpenMPPragmaCallback *p_openmp_pragma_callback;
   using PragmaIndex = RoseOpenMPPragmaCallback::PragmaIndex;
   std::map<PragmaIndex, std::vector<clang::Expr *>> p_clause_expressions;
+  // The empty statements that p3c writes for directives without a statement
+  std::unordered_set<const clang::Stmt *> p_clause_statements;
   std::set<PragmaIndex> p_consumed_pragmas;
   // An expression, a parameter or an enumerator next to the pragma
   using PragmaNeighbor =
@@ -5105,8 +5110,7 @@ public:
 
   void setOpenMPPragmaCallback(RoseOpenMPPragmaCallback *callback) {
     p_openmp_pragma_callback = callback;
-    callback->setExpandedTokenCounter(
-        [this]() { return static_cast<unsigned>(p_expanded_tokens.size()); });
+    callback->setExpandedTokens(p_expanded_tokens);
   }
 
 
@@ -5122,7 +5126,7 @@ public:
   virtual void HandleTranslationUnit(clang::ASTContext &ast_context);
 
   // Keeps the expressions that Clang parsed for the clauses of a directive.
-  void recordClauseExpressions(PragmaIndex pragma,
+  void recordClauseExpressions(PragmaIndex pragma, clang::Stmt *statement,
                                std::vector<clang::Expr *> expressions);
   void materializeCapturedOpenMPReferencedEnumConstants(
       clang::TranslationUnitDecl *translation_unit);

@@ -13,6 +13,9 @@
 // and finds names, types, conversions and the captures of lambdas as in any
 // other expression. The number is the position of the directive among the
 // pragmas. The attribute leaves no trace in Clang's AST.
+//
+// A directive without a statement, such as `cancel`, gets an empty statement
+// for the attribute, which the translation leaves out.
 
 #include "clang-frontend-private.hpp"
 
@@ -34,7 +37,7 @@ struct ClauseAttribute : clang::ParsedAttrInfo {
     Spellings = spellings;
   }
 
-  AttrHandling handleStmtAttribute(clang::Sema &sema, clang::Stmt *,
+  AttrHandling handleStmtAttribute(clang::Sema &sema, clang::Stmt *statement,
                                    const clang::ParsedAttr &attribute,
                                    clang::Attr *&) const override {
     std::vector<clang::Expr *> expressions;
@@ -48,7 +51,7 @@ struct ClauseAttribute : clang::ParsedAttrInfo {
     const auto *pragma =
         llvm::cast<clang::IntegerLiteral>(attribute.getArgAsExpr(0));
     static_cast<ClangToSageTranslator &>(sema.getASTConsumer())
-        .recordClauseExpressions(pragma->getValue().getZExtValue(),
+        .recordClauseExpressions(pragma->getValue().getZExtValue(), statement,
                                  std::move(expressions));
     return AttributeApplied;
   }
@@ -56,6 +59,38 @@ struct ClauseAttribute : clang::ParsedAttrInfo {
 
 clang::ParsedAttrInfoRegistry::Add<ClauseAttribute>
     clause_attribute(kAttributeName, "the expressions of OpenMP clauses");
+
+// The name of an executable directive that has no statement
+const char *standaloneDirectiveName(OpenMPDirectiveKind kind) {
+  switch (kind) {
+  case OMPD_barrier:
+    return "barrier";
+  case OMPD_cancel:
+    return "cancel";
+  case OMPD_cancellation_point:
+    return "cancellation point";
+  case OMPD_depobj:
+    return "depobj";
+  case OMPD_flush:
+    return "flush";
+  case OMPD_interop:
+    return "interop";
+  case OMPD_scan:
+    return "scan";
+  case OMPD_target_enter_data:
+    return "target enter data";
+  case OMPD_target_exit_data:
+    return "target exit data";
+  case OMPD_target_update:
+    return "target update";
+  case OMPD_taskwait:
+    return "taskwait";
+  case OMPD_taskyield:
+    return "taskyield";
+  default:
+    return nullptr;
+  }
+}
 
 // The program doesn't have the attribute that p3c writes at this location, so
 // Clang must not say that the language doesn't have attributes.
@@ -77,6 +112,20 @@ void ignoreAttributeSyntax(clang::Preprocessor &preprocessor,
 
 } // namespace
 
+// An `if`, a loop or a label would get the statement behind the directive.
+void RoseOpenMPPragmaCallback::requireStatementPosition(
+    PragmaIndex pragma) const {
+  const char *name = standaloneDirectiveName(pragmas.at(pragma).openmp_kind);
+  if (name == nullptr || p_expanded_tokens->empty())
+    return;
+  const clang::tok::TokenKind previous = p_expanded_tokens->back().kind;
+  if (previous == clang::tok::r_paren || previous == clang::tok::colon ||
+      previous == clang::tok::kw_else || previous == clang::tok::kw_do)
+    p_preprocessor.Diag(pragmas.at(pragma).location,
+                        clang::diag::err_omp_immediate_directive)
+        << name << 0;
+}
+
 std::vector<clang::Token>
 RoseOpenMPPragmaCallback::buildClauseAttribute(PragmaIndex pragma,
                                                OpenMPDirective &directive) {
@@ -88,8 +137,10 @@ RoseOpenMPPragmaCallback::buildClauseAttribute(PragmaIndex pragma,
   std::vector<clang::Token> tokens;
   if (arguments.empty())
     return tokens;
+  const bool is_standalone = standaloneDirectiveName(directive.getKind());
   lexPragmaTokens("[[" + std::string(kAttributeName) + "(" +
-                      std::to_string(pragma) + arguments + ")]]",
+                      std::to_string(pragma) + arguments + ")]]" +
+                      (is_standalone ? ";" : ""),
                   &tokens, pragmas.at(pragma).location);
   return tokens;
 }
@@ -98,11 +149,6 @@ void RoseOpenMPPragmaCallback::enterClauseAttribute(
     std::vector<clang::Token> attribute) {
   if (attribute.empty())
     return;
-  // Clang accepts the attributes of a loop only after the loop's own pragmas.
-  std::vector<clang::Token> loop_pragmas;
-  clang::Token next;
-  while (p_preprocessor.Lex(next), next.is(clang::tok::annot_pragma_loop_hint))
-    loop_pragmas.push_back(next);
   auto enter = [&](llvm::ArrayRef<clang::Token> tokens, bool is_attribute) {
     auto stream = std::make_unique<clang::Token[]>(tokens.size());
     llvm::copy(tokens, stream.get());
@@ -110,6 +156,16 @@ void RoseOpenMPPragmaCallback::enterClauseAttribute(
                                     /*DisableMacroExpansion=*/!is_attribute,
                                     /*IsReinject=*/is_attribute);
   };
+  if (attribute.back().is(clang::tok::semi)) {
+    ignoreAttributeSyntax(p_preprocessor, attribute.front().getLocation());
+    enter(attribute, true);
+    return;
+  }
+  // Clang accepts the attributes of a loop only after the loop's own pragmas.
+  std::vector<clang::Token> loop_pragmas;
+  clang::Token next;
+  while (p_preprocessor.Lex(next), next.is(clang::tok::annot_pragma_loop_hint))
+    loop_pragmas.push_back(next);
   enter(next, false);
   // A statement that keeps other attributes starts where the source has them.
   const clang::SourceLocation begin = loop_pragmas.empty()
@@ -124,7 +180,11 @@ void RoseOpenMPPragmaCallback::enterClauseAttribute(
 }
 
 void ClangToSageTranslator::recordClauseExpressions(
-    PragmaIndex pragma, std::vector<clang::Expr *> expressions) {
+    PragmaIndex pragma, clang::Stmt *statement,
+    std::vector<clang::Expr *> expressions) {
+  if (standaloneDirectiveName(
+          p_openmp_pragma_callback->getPragmas().at(pragma).openmp_kind))
+    p_clause_statements.insert(statement);
   const bool inserted =
       p_clause_expressions.emplace(pragma, std::move(expressions)).second;
   ROSE_ASSERT(inserted);

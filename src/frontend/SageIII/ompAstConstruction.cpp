@@ -2228,41 +2228,29 @@ namespace OmpSupport {
 bool isParsedByClang(const OpenMPDirective &directive,
                      const ompparser::HostFragment &fragment) {
   switch (directive.getKind()) {
-  // These directives have no statement for the attribute.
+  // The attribute can only be at a statement.
   case OMPD_allocate:
   case OMPD_assumes:
-  case OMPD_barrier:
   case OMPD_begin_assumes:
   case OMPD_begin_declare_target:
   case OMPD_begin_declare_variant:
-  case OMPD_cancel:
-  case OMPD_cancellation_point:
   case OMPD_declare_induction:
   case OMPD_declare_mapper:
   case OMPD_declare_reduction:
   case OMPD_declare_simd:
   case OMPD_declare_target:
   case OMPD_declare_variant:
-  case OMPD_depobj:
   case OMPD_end:
   case OMPD_end_assume:
   case OMPD_end_assumes:
   case OMPD_end_declare_target:
   case OMPD_end_declare_variant:
   case OMPD_error:
-  case OMPD_flush:
   case OMPD_groupprivate:
-  case OMPD_interop:
   case OMPD_nothing:
   case OMPD_ompx:
   case OMPD_ordered:
   case OMPD_requires:
-  case OMPD_scan:
-  case OMPD_target_enter_data:
-  case OMPD_target_exit_data:
-  case OMPD_target_update:
-  case OMPD_taskwait:
-  case OMPD_taskyield:
   case OMPD_threadprivate:
   case OMPD_unknown:
   // The condition of a variant can be outside of the statement's scope.
