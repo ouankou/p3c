@@ -8067,6 +8067,7 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
     return;
   }
 
+  removeConditionalsOfRegions(sageFilePtr);
   lower_omp(sageFilePtr);
   if (Rose::AstJson::checkpointEnabled(
           sageFilePtr, Rose::AstJson::Checkpoint::PostOmpLowering))
@@ -8106,7 +8107,6 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   OpenMPDirectiveKind directive_kind =
       current_OpenMPIR_to_SageIII.second->getKind();
   SgStatement *result = NULL;
-  SgStatement *combined_body_preprocessing_source = NULL;
 
   switch (directive_kind) {
   case OMPD_metadirective:
@@ -8197,8 +8197,6 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   case OMPD_parallel_for:
   case OMPD_parallel_for_simd:
   case OMPD_parallel_sections: {
-    combined_body_preprocessing_source =
-        getOpenMPBlockBody(current_OpenMPIR_to_SageIII);
     result = convertCombinedBodyDirective(current_OpenMPIR_to_SageIII);
     break;
   }
@@ -8324,11 +8322,6 @@ convertDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
   // A detached destination has no valid output identity and must never be used
   // as a temporary preprocessing owner.
   replaceStatement(pdecl, result);
-  if (combined_body_preprocessing_source != NULL) {
-    movePreprocessingInfo(combined_body_preprocessing_source, result,
-                          PreprocessingInfo::before, PreprocessingInfo::after,
-                          true);
-  }
   moveInterveningPreprocessingInfoToOpenMPBody(pdecl, result);
   movePreprocessingInfo(pdecl, result);
   validateConvertedOpenMPStatementLocation(pdecl, result);
