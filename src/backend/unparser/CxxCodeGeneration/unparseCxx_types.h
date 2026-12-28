@@ -27,6 +27,8 @@ public:
 
   void curprint(std::string str);
   virtual void unparseType(SgType *type, SgUnparse_Info &info);
+  // The type in `T(x)` or `T{x}`, whose name has to be a single word
+  void unparseConstructedType(SgType *type, const SgUnparse_Info &info);
 
   //! unparse type functions implemented in unparse_type.C
   // DQ (4/25/2005): Made this virtual so that Gabriel could build a specialized

@@ -110,15 +110,7 @@ void Unparse_ExprStmt::unparseCtorInit(SgExpression *expr,
         con_init->get_type_elaboration_required());
     type_info.set_SkipClassDefinition();
     type_info.set_SkipEnumDefinition();
-    SgUnparse_Info type_first(type_info);
-    type_first.unset_isTypeSecondPart();
-    type_first.set_isTypeFirstPart();
-    unp->u_type->unparseType(ctor_type, type_first);
-
-    SgUnparse_Info type_second(type_info);
-    type_second.unset_isTypeFirstPart();
-    type_second.set_isTypeSecondPart();
-    unp->u_type->unparseType(ctor_type, type_second);
+    unp->u_type->unparseConstructedType(ctor_type, type_info);
   }
 
   if (con_init->get_is_used_in_conditional())

@@ -56,6 +56,7 @@ set(CXX_TESTCODES
   rex_frontend_semantic_lambda_parent.cpp
   rex_frontend_typedef_tag_owner.cpp
   rex_frontend_extern_template_functions.cpp
+  rex_frontend_unsigned_constructions.cpp
   rex_frontend_user_defined_literal_classes.cpp
   rex_frontend_friend_templates.cpp
   rex_frontend_auto_keywords.cpp
@@ -9505,6 +9506,7 @@ foreach(_source
   rex_frontend_symbol_labels
   rex_frontend_trailing_macros
   rex_frontend_type_transforms
+  rex_frontend_unsigned_constructions
   rex_frontend_user_defined_literal_classes
   rex_frontend_using_lists
   rex_frontend_written_temporaries

@@ -4395,7 +4395,8 @@ void Unparse_ExprStmt::unparseCastOp(SgExpression *expr, SgUnparse_Info &info) {
 
   if (cast_op->get_cast_type() == SgCastExp::e_functional_cast ||
       cast_op->get_cast_type() == SgCastExp::e_functional_list_cast) {
-    unparse_cast_type();
+    newinfo.unset_SkipSemiColon();
+    unp->u_type->unparseConstructedType(emitted_type, newinfo);
     const bool braced =
         cast_op->get_cast_type() == SgCastExp::e_functional_list_cast;
     curprint(braced ? "{" : "(");
