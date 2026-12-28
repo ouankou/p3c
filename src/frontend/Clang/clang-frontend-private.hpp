@@ -4439,6 +4439,8 @@ protected:
   ensureDeclInScopeChildList(SgDeclarationStatement *decl,
                              SgScopeStatement *scope,
                              const char *context = "ClangToSageTranslator");
+  void detachDeclFromScopeChildList(SgDeclarationStatement *decl,
+                                    SgScopeStatement *scope);
   SgScopeStatement *
   activeFunctionBodyOwnerForDeclaration(clang::Decl *decl) const;
   SgClassDefinition *

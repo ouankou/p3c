@@ -64,6 +64,7 @@ set(C_TESTCODES
   rex_frontend_variadic_functions.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
+  rex_frontend_label_declarations.c
   rex_frontend_library_function_declarations.c
   rex_frontend_directive_comments.c
   rex_frontend_old_style_promoted_parameters.c
@@ -1819,6 +1820,7 @@ set_tests_properties(
 
 # Each program is also split into a system header and main().
 foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
+    rex_frontend_label_declarations
     rex_frontend_gnu_auto_type rex_frontend_header_tags
     rex_frontend_variadic_functions)
   add_test(

@@ -3080,6 +3080,10 @@ ROSE_DLL_API int normalizeArrowExpWithAddressOfLeftOperand(
 //! such as For, Do-while, switch, If, Catch, OmpBodyStmt, etc
 bool isBodyStatement(SgStatement *s);
 
+//! The statement behind a label (`case`, `default` or a named one), or null if
+//! the given statement is no label.
+ROSE_DLL_API SgStatement *getLabeledStatement(const SgStatement *label);
+
 //! Fix up ifs, loops, while, switch, Catch, OmpBodyStatement, etc. to have
 //! blocks as body components. It also adds an empty else body to if statements
 //! that don't have them.

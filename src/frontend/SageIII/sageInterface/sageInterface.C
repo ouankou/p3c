@@ -21652,6 +21652,16 @@ SageInterface::ensureBasicBlockAsBodyOfOmpBodyStmt(SgOmpBodyStatement *fs) {
                               "omp-body-normalization", false, false);
 }
 
+SgStatement *SageInterface::getLabeledStatement(const SgStatement *label) {
+  if (const auto *case_label = isSgCaseOptionStmt(label))
+    return case_label->get_body();
+  if (const auto *default_label = isSgDefaultOptionStmt(label))
+    return default_label->get_body();
+  if (const auto *named_label = isSgLabelStatement(label))
+    return named_label->get_statement();
+  return nullptr;
+}
+
 bool SageInterface::isBodyStatement(SgStatement *s) {
   bool rt = false;
   ROSE_ASSERT(s);

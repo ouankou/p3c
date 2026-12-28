@@ -3684,17 +3684,29 @@ SgStatement *ClangToSageTranslator::translateControlledSubstatement(
     ROSE_ABORT();
   }
 
+  // A declaration has the scope of the substatement, also behind a label.
   clang::Stmt *scope_requiring_statement = stmt;
-  while (clang::AttributedStmt *attributed =
-             llvm::dyn_cast<clang::AttributedStmt>(scope_requiring_statement)) {
-    scope_requiring_statement = attributed->getSubStmt();
-    if (scope_requiring_statement == nullptr) {
+  while (true) {
+    clang::Stmt *child = nullptr;
+    if (auto *attributed =
+            llvm::dyn_cast<clang::AttributedStmt>(scope_requiring_statement))
+      child = attributed->getSubStmt();
+    else if (auto *label =
+                 llvm::dyn_cast<clang::LabelStmt>(scope_requiring_statement))
+      child = label->getSubStmt();
+    else if (auto *label =
+                 llvm::dyn_cast<clang::SwitchCase>(scope_requiring_statement))
+      child = label->getSubStmt();
+    else
+      break;
+    if (child == nullptr) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[controlled-substatement-scope]: "
-              "context=%s attributed statement has no exact child\n",
-              context);
+              "context=%s %s has no exact child\n",
+              context, scope_requiring_statement->getStmtClassName());
       ROSE_ABORT();
     }
+    scope_requiring_statement = child;
   }
   if (!llvm::isa<clang::DeclStmt>(scope_requiring_statement)) {
     return translateStatement(stmt, context);
@@ -3725,9 +3737,13 @@ SgStatement *ClangToSageTranslator::translateControlledSubstatement(
                 std::count(implicit_scope->get_statements().begin(),
                            implicit_scope->get_statements().end(), statement))
           : 0;
+  // A label knows its owner, which doesn't have it yet.
+  const bool is_label = isSgCaseOptionStmt(statement) != nullptr ||
+                        isSgDefaultOptionStmt(statement) != nullptr ||
+                        isSgLabelStatement(statement) != nullptr;
   if (statement == nullptr || statement == implicit_scope ||
       (statement->get_parent() == implicit_scope
-           ? occurrences != 1
+           ? occurrences != (is_label ? 0 : 1)
            : statement->get_parent() != nullptr || occurrences != 0)) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[controlled-substatement-scope]: "
@@ -3737,7 +3753,7 @@ SgStatement *ClangToSageTranslator::translateControlledSubstatement(
             statement != nullptr ? statement->class_name().c_str() : "<null>");
     ROSE_ABORT();
   }
-  if (statement->get_parent() == nullptr) {
+  if (occurrences == 0) {
     implicit_scope->append_statement(statement);
   }
   if (statement->get_parent() != implicit_scope ||
@@ -3836,6 +3852,14 @@ SgStatement *ClangToSageTranslator::translateTypedStatementChild(
               declaration->class_name().c_str());
       ROSE_ABORT();
     }
+    declaration->set_parent(typed_owner);
+  }
+  // A declaration behind a label belongs to the label, not to the statements of
+  // the block, whose scope it has.
+  if (SgScopeStatement *block = SageBuilder::topScopeStack();
+      declaration != nullptr && declaration->get_parent() == block &&
+      block != typed_owner) {
+    detachDeclFromScopeChildList(declaration, block);
     declaration->set_parent(typed_owner);
   }
   return translated;
@@ -4984,7 +5008,10 @@ ClangToSageTranslator::beginDeclStatementConstruction(
               static_cast<void *>(decl_stmt));
       ROSE_ABORT();
     }
-    construction.typed_child_owner = typed_child->owner;
+    // A declaration behind a label is one of its block, and
+    // translateTypedStatementChild moves it to the label.
+    if (isSgScopeStatement(typed_child->owner) != nullptr)
+      construction.typed_child_owner = typed_child->owner;
   }
   for (clang::Decl *decl : decl_stmt->decls()) {
     if (decl != nullptr && !llvm::isa<clang::BindingDecl>(decl)) {
