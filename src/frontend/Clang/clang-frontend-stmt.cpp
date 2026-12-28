@@ -18827,7 +18827,17 @@ bool ClangToSageTranslator::VisitUnaryOperator(
     ROSE_ABORT();
   }
 
-  SgType *result_type = buildTypeFromQualifiedType(unary_operator->getType());
+  // In a template, only the instances know which one of several functions the
+  // context of an address selects.
+  const bool selected_by_instances =
+      unary_operator->getType()->isSpecificPlaceholderType(
+          clang::BuiltinType::Overload);
+  ROSE_ASSERT(!selected_by_instances ||
+              unary_operator->getOpcode() == clang::UO_AddrOf);
+  SgType *result_type =
+      selected_by_instances
+          ? SgTypeDependent::createType()
+          : buildTypeFromQualifiedType(unary_operator->getType());
   if (SageInterface::containsUnknownType(result_type)) {
     std::cerr
         << "REX_FRONTEND_INVARIANT[unary-result-type]: Clang "
