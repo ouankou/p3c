@@ -17682,6 +17682,7 @@ void ClangToSageTranslator::publishExactEffectiveDeclarationAccess(
   SgAccessModifier &sage_access =
       sage_decl->get_declarationModifier().get_accessModifier();
   size_t exact_friend_owner_count = 0;
+  bool belongs_to_friend_family = false;
   bool exact_direct_lexical_member = false;
   RecordMemberAccessIndex *lexical_member_index = nullptr;
   if (lexical_record_context != nullptr) {
@@ -17836,11 +17837,11 @@ void ClangToSageTranslator::publishExactEffectiveDeclarationAccess(
           }
         }
       }
-      if (friend_target == clang_decl ||
-          friend_templated_target == clang_decl || exact_friend_type_family ||
-          exact_friend_function_family) {
+      if (friend_target == clang_decl || friend_templated_target == clang_decl)
         ++exact_friend_owner_count;
-      }
+      // Several friends can name one class, or specializations of one template.
+      belongs_to_friend_family |=
+          exact_friend_type_family || exact_friend_function_family;
     }
   }
   if (exact_friend_owner_count > 1) {
@@ -17851,7 +17852,7 @@ void ClangToSageTranslator::publishExactEffectiveDeclarationAccess(
             clang_decl->getDeclKindName(), exact_friend_owner_count);
     ROSE_ABORT();
   }
-  if (exact_friend_owner_count == 1) {
+  if (exact_friend_owner_count == 1 || belongs_to_friend_family) {
     publishExactFriendModifier(sage_decl);
     return;
   }
@@ -27587,6 +27588,44 @@ static clang::Decl *declaratorOf(clang::Decl *declaration) {
              : declaration;
 }
 
+// The specialization of a function template that a friend names, or null.
+static const clang::FunctionDecl *
+friendSpecialization(const clang::FriendDecl *friend_decl) {
+  const auto *function =
+      llvm::dyn_cast_or_null<clang::FunctionDecl>(friend_decl->getFriendDecl());
+  return function != nullptr && function->getPrimaryTemplate() != nullptr
+             ? function
+             : nullptr;
+}
+
+// The text of the friend declaration.  When Clang instantiates the body of a
+// specialization that a friend names, it gives that body to the friend's
+// function and moves the function to the text of the template.
+static clang::SourceRange
+friendSourceRange(const clang::FriendDecl *friend_decl,
+                  const clang::SourceManager &source_manager) {
+  const clang::FunctionDecl *function = friendSpecialization(friend_decl);
+  const clang::TypeSourceInfo *written =
+      function != nullptr ? function->getTypeSourceInfo() : nullptr;
+  if (written == nullptr)
+    return friend_decl->getSourceRange();
+  // The keyword can follow the return type.
+  const clang::SourceRange type = written->getTypeLoc().getSourceRange();
+  const clang::SourceLocation keyword = friend_decl->getFriendLoc();
+  return {source_manager.isBeforeInTranslationUnit(type.getBegin(), keyword)
+              ? type.getBegin()
+              : keyword,
+          type.getEnd()};
+}
+
+static clang::SourceRange
+writtenDeclarationRange(const clang::Decl *declaration,
+                        const clang::SourceManager &source_manager) {
+  auto *friend_decl = llvm::dyn_cast<clang::FriendDecl>(declaration);
+  return friend_decl != nullptr ? friendSourceRange(friend_decl, source_manager)
+                                : declaration->getSourceRange();
+}
+
 bool ClangToSageTranslator::declarationsShareSourceDeclaration(
     clang::Decl *previous, clang::Decl *current) const {
   if (previous == nullptr || current == nullptr ||
@@ -27608,9 +27647,14 @@ bool ClangToSageTranslator::declarationsShareSourceDeclaration(
     auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
     return function == nullptr || !function->isTemplateInstantiation();
   };
-  return is_declarator(previous) && is_declarator(current) &&
-         previous->getBeginLoc().isValid() &&
-         previous->getBeginLoc() == current->getBeginLoc();
+  if (!is_declarator(previous) || !is_declarator(current))
+    return false;
+  const clang::SourceManager &source_manager =
+      p_compiler_instance->getSourceManager();
+  const clang::SourceLocation begin =
+      writtenDeclarationRange(previous, source_manager).getBegin();
+  return begin.isValid() &&
+         begin == writtenDeclarationRange(current, source_manager).getBegin();
 }
 
 // The declaration that the context lists for this one: a class lists the
@@ -27659,11 +27703,13 @@ ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
   declaration = listedDeclaration(declaration);
   const clang::SourceManager &source_manager =
       p_compiler_instance->getSourceManager();
-  const clang::SourceRange written = declaration->getSourceRange();
+  const clang::SourceRange written =
+      writtenDeclarationRange(declaration, source_manager);
   auto is_other_declaration = [&](clang::Decl *candidate) {
     if (candidate->isImplicit())
       return true;
-    const clang::SourceLocation begin = candidate->getBeginLoc();
+    const clang::SourceLocation begin =
+        writtenDeclarationRange(candidate, source_manager).getBegin();
     if (written.isValid() && begin.isValid() &&
         source_manager.isBeforeInTranslationUnit(written.getBegin(), begin) &&
         !source_manager.isBeforeInTranslationUnit(written.getEnd(), begin)) {
@@ -27835,7 +27881,11 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
   // Whether a preprocessor branch that is not compiled declares more after the
   // declarator.
   auto owns_inactive_declarator_tail = [&](clang::Decl *member) {
-    const clang::SourceLocation member_end = member->getEndLoc();
+    clang::SourceManager &source_manager =
+        p_compiler_instance->getSourceManager();
+    const clang::SourceRange written =
+        writtenDeclarationRange(member, source_manager);
+    const clang::SourceLocation member_end = written.getEnd();
     auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaratorOf(member));
     if (requested_role != DeclarationGroupRole::source_lexical ||
         !supported_member(member) || !member_end.isValid() ||
@@ -27843,8 +27893,6 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
         (function != nullptr && function->doesThisDeclarationHaveABody())) {
       return false;
     }
-    clang::SourceManager &source_manager =
-        p_compiler_instance->getSourceManager();
     const clang::LangOptions &lang_opts = p_compiler_instance->getLangOpts();
     const clang::SourceLocation after_member =
         source_manager.getFileLoc(clang::Lexer::getLocForEndOfToken(
@@ -27859,7 +27907,7 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     const clang::SourceLocation end = source_manager.getFileLoc(member_end);
     const clang::SourceRange provisional_group =
         requireDeclarationGroupTrailingSemicolon(
-            clang::SourceRange(source_manager.getFileLoc(member->getBeginLoc()),
+            clang::SourceRange(source_manager.getFileLoc(written.getBegin()),
                                end),
             source_manager, *p_sage_preprocessor_recorder, member);
     return p_sage_preprocessor_recorder->sourceRangeContainsSkippedTokens(
@@ -30869,12 +30917,14 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
     ROSE_ABORT();
   }
   clang::Decl *friend_target = friend_decl->getFriendDecl();
-  clang::SourceRange exact_friend_source_range = friend_decl->getSourceRange();
+  clang::SourceRange exact_friend_source_range =
+      friendSourceRange(friend_decl, p_compiler_instance->getSourceManager());
   SgDeclarationGroupStatement *const friend_group =
       activeExactSourceDeclarationGroupOwner(friend_decl);
   const bool friend_owns_trailing_semicolon =
       friend_group == nullptr &&
       (friend_target == nullptr ||
+       friendSpecialization(friend_decl) != nullptr ||
        decl_range_should_consume_trailing_semicolon(
            friend_target, p_compiler_instance->getASTContext())) &&
       !declarationsShareSourceDeclaration(friend_decl,
@@ -31379,7 +31429,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
       ROSE_ASSERT(translated_decl->get_declarationModifier().isFriend());
       ROSE_ASSERT(
           translated_decl->get_translation_unit_source_order() ==
-          requireExpandedTokenSourceOrder(friend_decl->getBeginLoc(),
+          requireExpandedTokenSourceOrder(exact_friend_source_range.getBegin(),
                                           "FriendDeclMember:source-owner"));
       ROSE_ASSERT(translated_decl->get_firstNondefiningDeclaration() !=
                   translated_decl);
@@ -32201,8 +32251,9 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
         function_decl->getDescribedFunctionTemplate() != nullptr
             ? V_SgTemplateFunctionDeclaration
             : V_SgFunctionDeclaration;
-    const unsigned int source_order = requireExpandedTokenSourceOrder(
-        friend_decl->getBeginLoc(), "FriendDeclFunction:source-owner");
+    const unsigned int source_order =
+        requireExpandedTokenSourceOrder(exact_friend_source_range.getBegin(),
+                                        "FriendDeclFunction:source-owner");
     if (translated_decl == nullptr ||
         translated_decl->variantT() != expected_variant ||
         !friend_has_lexical_owner(translated_decl) ||
@@ -32576,7 +32627,7 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
           }
           const unsigned int expected_source_order =
               requireExpandedTokenSourceOrder(
-                  friend_decl->getBeginLoc(),
+                  exact_friend_source_range.getBegin(),
                   "VisitFriendDecl:hidden-friend-cache-identity");
           const std::optional<unsigned int> candidate_source_order =
               candidate->get_translation_unit_source_order();
