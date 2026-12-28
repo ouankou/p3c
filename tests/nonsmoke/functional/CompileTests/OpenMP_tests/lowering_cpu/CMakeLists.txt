@@ -105,6 +105,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_templates.cpp
     rex_omp_lowering_tile.c
     rex_omp_lowering_typeof.c
+    rex_omp_lowering_try_blocks.cpp
     rex_omp_lowering_variable_length_arrays.c
     rex_omp_lowering_member_pointers.cpp
     rex_omp_lowering_variable_length_arrays.cpp
