@@ -343,6 +343,11 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     // specializations and constrained/dependent spelling.
   };
 
+  // A linkage specification precedes every template header.  The template
+  // declaration printer writes that of a template variable.
+  if (isSgTemplateVariableDeclaration(vardecl_stmt) == nullptr &&
+      !ninfo.SkipBaseType())
+    unp->u_sage->outputExternLinkageSpecifier(vardecl_stmt, ninfo);
   unparse_enclosing_template_headers();
 
   SgUnparse_Info saved_ninfo(ninfo);
@@ -433,11 +438,6 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     }
 
     if (is_first_decl_item && !ninfo.SkipBaseType()) {
-      // A template variable's linkage precedes its template header, which
-      // the template declaration printer writes before this declaration.
-      if (isSgTemplateVariableDeclaration(vardecl_stmt) == nullptr) {
-        unp->u_sage->outputExternLinkageSpecifier(vardecl_stmt, saved_ninfo);
-      }
       unp->u_sage->printSpecifier2(vardecl_stmt, saved_ninfo);
       if (vardecl_stmt->get_is_thread_local()) {
         SgSourceFile *file =

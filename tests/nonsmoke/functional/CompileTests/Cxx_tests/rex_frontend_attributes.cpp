@@ -122,6 +122,10 @@ template <class T> alignas(64) T aligned_variable = T(8);
 [[maybe_unused]] static int unused_number = 1;
 thread_local int per_thread __attribute__((tls_model("initial-exec"))) = 7;
 [[gnu::section("p3c_numbers"), gnu::used]] int in_section = 5;
+template <typename T> struct linked_member {
+  static int count;
+};
+extern "C++" template <> [[gnu::aligned(64)]] int linked_member<int>::count = 8;
 extern int __start_p3c_numbers[];
 extern int __stop_p3c_numbers[];
 
@@ -191,6 +195,8 @@ int main() {
   failures += alignof(aligned_integer) != 16;
   failures += reinterpret_cast<size_type>(&aligned_variable<char>) % 64 != 0;
   failures += per_thread != 7;
+  failures += reinterpret_cast<size_type>(&linked_member<int>::count) % 64 != 0;
+  failures += linked_member<int>::count != 8;
   failures += *__start_p3c_numbers != 5;
   failures += __stop_p3c_numbers - __start_p3c_numbers != 1;
   failures += parameters(1, 2, 3) != 4;
