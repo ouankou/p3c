@@ -102,6 +102,8 @@ typedef Rose_STL_Container<SgStatementAttribute *> SgStatementAttributePtrList;
 
 class SgAlignmentSpecifier;
 typedef Rose_STL_Container<SgAlignmentSpecifier *> SgAlignmentSpecifierPtrList;
+class SgAttributeSpecifier;
+typedef Rose_STL_Container<SgAttributeSpecifier *> SgAttributeSpecifierPtrList;
 
 class SgOmpInductionItem;
 typedef Rose_STL_Container<SgOmpInductionItem *> SgOmpInductionItemPtrList;

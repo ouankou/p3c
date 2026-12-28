@@ -702,3 +702,4 @@ SgOpaqueValueReference
 SgPseudoObjectExp
 SgCxxDecompositionRefExp
 SgTypeBitInt
+SgAttributeSpecifier

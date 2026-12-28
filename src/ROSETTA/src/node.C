@@ -27,6 +27,8 @@ void Grammar::setUpNodes() {
                      "T_STATEMENT_ATTRIBUTE_LIST");
   NEW_TERMINAL_MACRO(AlignmentSpecifier, "AlignmentSpecifier",
                      "T_ALIGNMENT_SPECIFIER");
+  NEW_TERMINAL_MACRO(AttributeSpecifier, "AttributeSpecifier",
+                     "T_ATTRIBUTE_SPECIFIER");
   NEW_TERMINAL_MACRO(NamespaceSourceFragment, "NamespaceSourceFragment",
                      "T_NAMESPACE_SOURCE_FRAGMENT");
 
@@ -413,8 +415,9 @@ void Grammar::setUpNodes() {
           OmpClause | AccClause | LambdaCapture | LambdaCaptureList |
           DeclarationScopeList | AuxiliaryDeclarationList | OmpClauseList |
           StatementAttribute | StatementAttributeList | AlignmentSpecifier |
-          NamespaceSourceFragment | OmpContextSelectorProperty |
-          OmpContextSelector | OmpContextSelectorSet,
+          AttributeSpecifier | NamespaceSourceFragment |
+          OmpContextSelectorProperty | OmpContextSelector |
+          OmpContextSelectorSet,
       "LocatedNodeSupport", "LocatedNodeSupportTag", false);
 
   NEW_TERMINAL_MACRO(Token, "Token", "TOKEN");
@@ -601,6 +604,8 @@ void Grammar::setUpNodes() {
                                               "../Grammar/Support.code");
   AlignmentSpecifier.setFunctionPrototype("HEADER_ALIGNMENT_SPECIFIER",
                                           "../Grammar/Support.code");
+  AttributeSpecifier.setFunctionPrototype("HEADER_ATTRIBUTE_SPECIFIER",
+                                          "../Grammar/Support.code");
   NamespaceSourceFragment.setFunctionPrototype(
       "HEADER_NAMESPACE_SOURCE_FRAGMENT", "../Grammar/LocatedNode.code");
   NamespaceSourceFragment.setDataPrototype(
@@ -627,6 +632,10 @@ void Grammar::setUpNodes() {
                                    NO_TRAVERSAL, NO_DELETE);
   InitializedName.setDataPrototype(
       "SgAlignmentSpecifierPtrList", "alignment_specifiers", "",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
+      NO_DELETE, CLONE_TREE);
+  InitializedName.setDataPrototype(
+      "SgAttributeSpecifierPtrList", "attribute_specifiers", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
       NO_DELETE, CLONE_TREE);
 
@@ -977,6 +986,33 @@ void Grammar::setUpNodes() {
       "bool", "is_pack_expansion", "= false", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   AlignmentSpecifier.setFunctionSource("SOURCE_ALIGNMENT_SPECIFIER",
+                                       "../Grammar/Support.code");
+  AttributeSpecifier.setDataPrototype(
+      "SgAttributeSpecifier::syntax_enum", "syntax",
+      "= SgAttributeSpecifier::e_gnu", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  AttributeSpecifier.setDataPrototype(
+      "SgAttributeSpecifier::place_enum", "place",
+      "= SgAttributeSpecifier::e_prefix", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // The `gnu` of `[[gnu::cold]]`
+  AttributeSpecifier.setDataPrototype(
+      "SgName", "attribute_scope", "= \"\"", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  AttributeSpecifier.setDataPrototype(
+      "SgName", "attribute_name", "= \"\"", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // The first argument if it is a word of the attribute's own, such as the
+  // `printf` of `format(printf, 1, 2)`
+  AttributeSpecifier.setDataPrototype(
+      "SgName", "keyword", "= \"\"", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // The other arguments, or null for an attribute without parentheses
+  AttributeSpecifier.setDataPrototype(
+      "SgExprListExp*", "arguments", "= NULL", CONSTRUCTOR_PARAMETER,
+      NO_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
+      OPTIONAL_TRAVERSAL_MEMBER);
+  AttributeSpecifier.setFunctionSource("SOURCE_ATTRIBUTE_SPECIFIER",
                                        "../Grammar/Support.code");
 
   // ***********************************************************************

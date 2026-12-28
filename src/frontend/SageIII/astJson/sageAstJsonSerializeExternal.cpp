@@ -505,6 +505,9 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
     fields.push_back(jsonString("alignment_specifiers") + ": " +
                      rawAlignmentSpecifiersJson(
                          decl->get_alignment_specifiers(), decl, ids));
+    fields.push_back(jsonString("attribute_specifiers") + ": " +
+                     rawAttributeSpecifiersJson(
+                         decl->get_attribute_specifiers(), decl, ids));
     decl->validate_cuda_launch_bounds_expression();
     fields.push_back(jsonString("cuda_launch_bounds_expression") + ": " +
                      rawTypeOwnedExpressionRef(
@@ -800,15 +803,18 @@ std::string rawExternalDeclarationReferenceJson(
   return result;
 }
 
-std::string rawAlignmentSpecifiersJson(
-    const SgAlignmentSpecifierPtrList &specifiers, SgNode *owner,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
+template <class Specifier, class Operand>
+static std::string
+rawSpecifiersJson(const Rose_STL_Container<Specifier *> &specifiers,
+                  SgNode *owner,
+                  const std::unordered_map<const SgNode *, uint64_t> &ids,
+                  Operand *(Specifier::*operand)() const) {
   std::ostringstream out;
   out << "[";
   for (size_t i = 0; i < specifiers.size(); ++i) {
-    SgAlignmentSpecifier *specifier = specifiers[i];
+    Specifier *specifier = specifiers[i];
     if (specifier == nullptr || specifier->get_parent() != owner)
-      throw std::runtime_error("AST JSON alignment has a foreign owner");
+      throw std::runtime_error("AST JSON specifier has a foreign owner");
     specifier->validate();
     if (i != 0)
       out << ",";
@@ -818,11 +824,25 @@ std::string rawAlignmentSpecifiersJson(
          jsonString("location") + ": " + rawLocationJson(specifier),
          jsonString("properties") + ": " + rawNodeProperties(specifier, ids),
          jsonString("operand") + ": " +
-             rawTypeOwnedExpressionRef(specifier->get_operand(), ids)},
+             rawTypeOwnedExpressionRef((specifier->*operand)(), ids)},
         false);
   }
   out << "]";
   return out.str();
+}
+
+std::string rawAlignmentSpecifiersJson(
+    const SgAlignmentSpecifierPtrList &specifiers, SgNode *owner,
+    const std::unordered_map<const SgNode *, uint64_t> &ids) {
+  return rawSpecifiersJson(specifiers, owner, ids,
+                           &SgAlignmentSpecifier::get_operand);
+}
+
+std::string rawAttributeSpecifiersJson(
+    const SgAttributeSpecifierPtrList &specifiers, SgNode *owner,
+    const std::unordered_map<const SgNode *, uint64_t> &ids) {
+  return rawSpecifiersJson(specifiers, owner, ids,
+                           &SgAttributeSpecifier::get_arguments);
 }
 
 std::string rawExternalInitializedNameJson(
@@ -873,6 +893,9 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(
       jsonString("alignment_specifiers") + ": " +
       rawAlignmentSpecifiersJson(name->get_alignment_specifiers(), name, ids));
+  fields.push_back(
+      jsonString("attribute_specifiers") + ": " +
+      rawAttributeSpecifiersJson(name->get_attribute_specifiers(), name, ids));
   fields.push_back(rawBoolField("is_predefined_identifier",
                                 name->get_is_predefined_identifier()));
   fields.push_back(
@@ -987,6 +1010,9 @@ void appendRawExternalDeclarationStatementFields(
   fields.push_back(
       jsonString("alignment_specifiers") + ": " +
       rawAlignmentSpecifiersJson(decl->get_alignment_specifiers(), decl, ids));
+  fields.push_back(
+      jsonString("attribute_specifiers") + ": " +
+      rawAttributeSpecifiersJson(decl->get_attribute_specifiers(), decl, ids));
   SgDeclarationStatement *defining = decl->get_definingDeclaration();
   if (first_nondefining != nullptr && first_nondefining != decl) {
     throw std::runtime_error(
@@ -1661,6 +1687,19 @@ rawNodeProperties(SgNode *node,
         rawIntegerField("alignment_spelling", alignment->get_spelling()));
     fields.push_back(rawBoolField("alignment_pack_expansion",
                                   alignment->get_is_pack_expansion()));
+  }
+  if (auto *attribute = isSgAttributeSpecifier(node)) {
+    attribute->validate();
+    fields.push_back(
+        rawIntegerField("attribute_syntax", attribute->get_syntax()));
+    fields.push_back(
+        rawIntegerField("attribute_place", attribute->get_place()));
+    fields.push_back(rawStringField(
+        "attribute_scope", attribute->get_attribute_scope().getString()));
+    fields.push_back(rawStringField(
+        "attribute_name", attribute->get_attribute_name().getString()));
+    fields.push_back(rawStringField("attribute_keyword",
+                                    attribute->get_keyword().getString()));
   }
   if (SgNamespaceSourceFragment *fragment = isSgNamespaceSourceFragment(node)) {
     fragment->validate();

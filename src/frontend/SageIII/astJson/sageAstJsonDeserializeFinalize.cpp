@@ -2220,14 +2220,17 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
               "AST JSON SgAuxiliaryDeclarationList has malformed ownership");
       }
     }
-    std::unordered_set<uint64_t> alignments;
-    for (const auto &edge : edgesFor(record, "alignment_specifiers")) {
-      const NodeRecord &child = ast.node(edge.target);
-      if (!alignments.insert(edge.target).second ||
-          child.kind != "SgAlignmentSpecifier" ||
-          singleEdgeTarget(child, "parent") != record.id)
-        throw std::runtime_error(
-            "AST JSON alignment has invalid serialized ownership");
+    for (const auto &[role, kind] :
+         {std::pair{"alignment_specifiers", "SgAlignmentSpecifier"},
+          std::pair{"attribute_specifiers", "SgAttributeSpecifier"}}) {
+      std::unordered_set<uint64_t> specifiers;
+      for (const auto &edge : edgesFor(record, role)) {
+        const NodeRecord &child = ast.node(edge.target);
+        if (!specifiers.insert(edge.target).second || child.kind != kind ||
+            singleEdgeTarget(child, "parent") != record.id)
+          throw std::runtime_error(
+              "AST JSON specifier has invalid serialized ownership");
+      }
     }
     if (const uint64_t bounds =
             singleEdgeTarget(record, "cuda_launch_bounds_expression")) {
@@ -8911,8 +8914,12 @@ static void constructRecordedNodes(
   struct AlignmentInput {
     uint64_t operand;
   };
+  struct AttributeInput {
+    uint64_t arguments;
+  };
   struct DeclarationAttributesInput {
     std::vector<uint64_t> alignments;
+    std::vector<uint64_t> attributes;
     uint64_t launch_bounds;
     uint64_t explicit_condition;
   };
@@ -8949,8 +8956,9 @@ static void constructRecordedNodes(
         OmpItemInput, OmpMapPolicyInput, OmpListClauseInput, OmpApplyInput,
         AttributedStatementInput, StatementAttributeInput,
         StatementAttributeListInput, OperandStatementInput, AlignmentInput,
-        DeclarationAttributesInput, FunctionSyntaxInput, ParameterListInput,
-        PrototypeInput, InitializedNameInput, VariableListInput, OwnedListInput>
+        AttributeInput, DeclarationAttributesInput, FunctionSyntaxInput,
+        ParameterListInput, PrototypeInput, InitializedNameInput,
+        VariableListInput, OwnedListInput>
         input;
     SourcePositions positions;
     bool completed = false;
@@ -9101,18 +9109,25 @@ static void constructRecordedNodes(
           {&record, OmpApplyInput{singleEdgeTarget(record, "argument"),
                                   singleEdgeTarget(record, "nested_apply")}});
     } else if (!edgesFor(record, "alignment_specifiers").empty() ||
+               !edgesFor(record, "attribute_specifiers").empty() ||
                singleEdgeTarget(record, "cuda_launch_bounds_expression") != 0 ||
                singleEdgeTarget(record, "explicit_specifier_expression") != 0) {
       DeclarationAttributesInput input{
+          {},
           {},
           singleEdgeTarget(record, "cuda_launch_bounds_expression"),
           singleEdgeTarget(record, "explicit_specifier_expression")};
       for (const auto &edge : edgesFor(record, "alignment_specifiers"))
         input.alignments.push_back(edge.target);
+      for (const auto &edge : edgesFor(record, "attribute_specifiers"))
+        input.attributes.push_back(edge.target);
       expressions.push_back({&record, std::move(input)});
     } else if (record.kind == "SgAlignmentSpecifier") {
       expressions.push_back(
           {&record, AlignmentInput{singleEdgeTarget(record, "operand")}});
+    } else if (record.kind == "SgAttributeSpecifier") {
+      expressions.push_back(
+          {&record, AttributeInput{singleEdgeTarget(record, "arguments")}});
     } else if (record.kind == "SgAsmOp") {
       expressions.push_back(
           {&record,
@@ -10080,6 +10095,9 @@ static void constructRecordedNodes(
              nodes.count(attributes->launch_bounds) == 0) ||
             std::any_of(attributes->alignments.begin(),
                         attributes->alignments.end(),
+                        [&](uint64_t id) { return nodes.count(id) == 0; }) ||
+            std::any_of(attributes->attributes.begin(),
+                        attributes->attributes.end(),
                         [&](uint64_t id) { return nodes.count(id) == 0; }))
           continue;
         SgNode *owner = nodeById(nodes, record.id);
@@ -10091,14 +10109,25 @@ static void constructRecordedNodes(
         auto &list = declaration != nullptr
                          ? declaration->get_alignment_specifiers()
                          : name->get_alignment_specifiers();
-        SgAlignmentSpecifierPtrList specifiers;
-        for (uint64_t id : attributes->alignments) {
-          auto *specifier = nodeByIdAs<SgAlignmentSpecifier>(nodes, id);
+        auto &attribute_list = declaration != nullptr
+                                   ? declaration->get_attribute_specifiers()
+                                   : name->get_attribute_specifiers();
+        auto require_free = [&](SgNode *specifier) {
           if (specifier->get_parent() != nullptr &&
               specifier->get_parent() != owner)
             throw std::runtime_error(
-                "AST JSON alignment has conflicting construction ownership");
-          specifiers.push_back(specifier);
+                "AST JSON specifier has conflicting construction ownership");
+        };
+        SgAlignmentSpecifierPtrList specifiers;
+        for (uint64_t id : attributes->alignments) {
+          specifiers.push_back(nodeByIdAs<SgAlignmentSpecifier>(nodes, id));
+          require_free(specifiers.back());
+        }
+        SgAttributeSpecifierPtrList attribute_specifiers;
+        for (uint64_t id : attributes->attributes) {
+          attribute_specifiers.push_back(
+              nodeByIdAs<SgAttributeSpecifier>(nodes, id));
+          require_free(attribute_specifiers.back());
         }
         auto *function = isSgFunctionDeclaration(owner);
         auto *explicit_condition =
@@ -10117,7 +10146,7 @@ static void constructRecordedNodes(
             attributes->launch_bounds != 0
                 ? nodeByIdAs<SgExpression>(nodes, attributes->launch_bounds)
                 : nullptr;
-        if (!list.empty() ||
+        if (!list.empty() || !attribute_list.empty() ||
             (launch_bounds != nullptr &&
              (function == nullptr || (launch_bounds->get_parent() != nullptr &&
                                       launch_bounds->get_parent() != owner))) ||
@@ -10130,6 +10159,9 @@ static void constructRecordedNodes(
           throw std::runtime_error(
               "AST JSON CUDA launch bounds have no constructed semantic type");
         list.swap(specifiers);
+        attribute_list.swap(attribute_specifiers);
+        for (auto *specifier : attribute_list)
+          specifier->set_parent(owner);
         if (explicit_condition != nullptr) {
           function->set_explicit_specifier_expression(explicit_condition);
           explicit_condition->set_parent(function);
@@ -10155,6 +10187,21 @@ static void constructRecordedNodes(
         publish_delayed_node(
             record, std::move(positions),
             alignmentSpecifierFromProperties(record.properties, operand));
+      } else if (const auto *input =
+                     std::get_if<AttributeInput>(&pending.input)) {
+        if (input->arguments != 0 && nodes.count(input->arguments) == 0)
+          continue;
+        auto *arguments =
+            input->arguments != 0
+                ? isSgExprListExp(require_unowned_delayed_child(
+                      input->arguments, record, "attribute arguments"))
+                : nullptr;
+        if (input->arguments != 0 && arguments == nullptr)
+          throw std::runtime_error(
+              "AST JSON arguments of an attribute are not a list");
+        publish_delayed_node(
+            record, std::move(positions),
+            attributeSpecifierFromProperties(record.properties, arguments));
       } else if (const auto *input =
                      std::get_if<AsmOperandInput>(&pending.input)) {
         if (nodes.count(input->expression) == 0)
@@ -11232,6 +11279,7 @@ static void constructConstructorOnlyNodes(
         record.kind == "SgInitializedName" ||
         isFunctionDeclarationRecordKind(record.kind) ||
         !edgesFor(record, "alignment_specifiers").empty() ||
+        !edgesFor(record, "attribute_specifiers").empty() ||
         singleEdgeTarget(record, "cuda_launch_bounds_expression") != 0) {
       records.push_back(&record);
     }
@@ -11466,7 +11514,8 @@ void restoreDeclarationIdentityEdges(
     for (const char *field :
          {"function_type", "function_type_syntax",
           "declared_exception_signature", "parameters", "alignment_specifiers",
-          "cuda_launch_bounds_expression", "explicit_specifier_expression"})
+          "attribute_specifiers", "cuda_launch_bounds_expression",
+          "explicit_specifier_expression"})
       collectTypeDependencyIds(function->at(field), ids, symbols, types);
     if (const auto *syntax = function->find("syntax_parameters"))
       collectTypeDependencyIds(*syntax, ids, symbols, types);

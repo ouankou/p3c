@@ -656,6 +656,10 @@ void Grammar::setUpStatements() {
       "SgAlignmentSpecifierPtrList", "alignment_specifiers", "",
       NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
       NO_DELETE, CLONE_TREE);
+  DeclarationStatement.setDataPrototype(
+      "SgAttributeSpecifierPtrList", "attribute_specifiers", "",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
+      NO_DELETE, CLONE_TREE);
 
   DeclarationStatement.setPostdeclarationString(
       "HEADER_DECLARATION_STATEMENT_POSTDECLARATION",
