@@ -5102,6 +5102,8 @@ bool ClangToSageTranslator::VisitDeclStmt(clang::DeclStmt *decl_stmt,
     SgDeclarationGroupStatement *source_declaration_group = nullptr;
     const size_t initial_source_group_depth =
         p_source_declaration_group_constructions.size();
+    for (size_t i = 1; i < visible_decls.size(); ++i)
+      p_next_declaration_in_statement[visible_decls[i - 1]] = visible_decls[i];
 
     for (clang::Decl *decl : visible_decls) {
 

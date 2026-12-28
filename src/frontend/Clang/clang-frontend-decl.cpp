@@ -28143,7 +28143,10 @@ ClangToSageTranslator::nextSourceDeclaration(clang::Decl *declaration) {
     return tag != nullptr && declarationIntroducingTag(tag) != nullptr;
   };
   do {
-    declaration = declaration->getNextDeclInContext();
+    const auto next = p_next_declaration_in_statement.find(declaration);
+    declaration = next != p_next_declaration_in_statement.end()
+                      ? next->second
+                      : declaration->getNextDeclInContext();
   } while (declaration != nullptr && is_other_declaration(declaration));
   return declaration;
 }
@@ -63366,7 +63369,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                    semantic_body->get_statements().end(), declaration) == 1 &&
         (declaration->get_scope() == semantic_body ||
          !declaration->get_scope()->statementExistsInScope(declaration));
-    if (exact_auxiliary_owner == exact_semantic_body_owner) {
+    // A group in the body of an instance
+    auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
+    const bool exact_group_owner =
+        group != nullptr && group == source_group_owner &&
+        std::count(group->get_declarations().begin(),
+                   group->get_declarations().end(), declaration) == 1;
+    if (exact_auxiliary_owner + exact_semantic_body_owner + exact_group_owner !=
+        1) {
       fprintf(
           stderr,
           "REX_FRONTEND_INVARIANT[function-semantic-production]: "
@@ -64972,12 +64982,19 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                     sourceGroupRedeclaration(source_group_owner,
                                              canonical_target);
       break;
+    case ownership_kind::semantic_group_member:
+      ASSERT_not_null(source_group_owner);
+      current_declaration_ownership =
+          SageBuilder::function_declaration_ownership::
+              semanticGroupRedeclaration(source_group_owner, canonical_target);
+      break;
     case ownership_kind::source_lexical_pending_exact_source_redeclaration:
     case ownership_kind::source_lexical_canonical_replacement:
     case ownership_kind::semantic_auxiliary_redeclaration:
     case ownership_kind::semantic_auxiliary_canonical_replacement:
     case ownership_kind::source_group_redeclaration:
     case ownership_kind::source_group_canonical_replacement:
+    case ownership_kind::semantic_group_redeclaration:
       if (canonical_function_identity(
               current_declaration_ownership.getSourceReplacementTarget()) !=
           canonical_target) {
@@ -72533,7 +72550,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           group_owner->get_declarations();
       SgScopeStatement *group_scope = group_owner->get_scope();
       if (group_owner != source_group_owner || group_scope == nullptr ||
-          function_declaration_is_semantic_only(decl) ||
+          function_declaration_is_semantic_only(decl) !=
+              semantic_declaration_group ||
           std::count(members.begin(), members.end(), decl) != 1 ||
           exact_lexical_declaration_group_reference_count(group_scope,
                                                           group_owner) != 0 ||
