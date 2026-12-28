@@ -915,6 +915,7 @@ struct InitializedNameMetadata {
   SgStringList source_name_tokens;
   bool source_declarator_id_parenthesized;
   SgStorageModifier::storage_modifier_enum storage_modifier;
+  std::string register_name;
   std::string section;
   SgBitVector gnu_attributes;
   int gnu_alignment;
@@ -977,6 +978,7 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       properties.requiredBool("source_declarator_id_parenthesized"),
       requiredStorageModifier(properties, "storage_modifier",
                               "SgInitializedName"),
+      properties.requiredString("register_name_string"),
       properties.requiredString("gnu_attribute_section_name"),
       bitVectorFromJson(properties.at("gnu_attribute_modifier_vector"),
                         "SgInitializedName gnu_attribute_modifier_vector",

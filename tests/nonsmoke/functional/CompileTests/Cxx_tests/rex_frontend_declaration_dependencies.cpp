@@ -92,6 +92,11 @@ int complex_parts() {
   return __real__ z + __imag__ conjugate;
 }
 
+// A variable whose symbol has another name
+int named __asm__("rex_declaration_dependency") = 10;
+extern "C" int named_again __asm__("rex_declaration_dependency")
+    __attribute__((unused));
+
 int main() {
   view<int>::iterator<true> iterator{1};
   if (iterator.value != 1 || view<int>{2}.first != 2)
@@ -117,5 +122,7 @@ int main() {
     return 8;
   if (complex_parts() != -1)
     return 9;
+  if (named_again != 10)
+    return 10;
   return 0;
 }
