@@ -3420,6 +3420,10 @@ protected:
   // The functions among them that follow another declarator of the same
   // declaration.
   std::unordered_set<const clang::Decl *> p_later_declarator_tag_owners;
+  // The next declaration of the same statement.  The body of an instantiated
+  // function doesn't list the functions that it declares.
+  std::unordered_map<const clang::Decl *, clang::Decl *>
+      p_next_declaration_in_statement;
   // The tags among them that are introduced in a parameter of the written type.
   std::unordered_set<const clang::TagDecl *> p_parameter_type_tags;
   std::unordered_map<clang::RecordDecl *,

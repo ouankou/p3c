@@ -1449,6 +1449,7 @@ public:
     source_group_redeclaration,
     source_group_canonical_replacement,
     semantic_group_member,
+    semantic_group_redeclaration,
     source_instantiation_directive_member
   };
 
@@ -1543,6 +1544,10 @@ public:
                                   SgFunctionDeclaration *target);
   static function_declaration_ownership
   semanticGroupMember(SgDeclarationGroupStatement *owner);
+  //! The same for a function that has a canonical declaration already
+  static function_declaration_ownership
+  semanticGroupRedeclaration(SgDeclarationGroupStatement *owner,
+                             SgFunctionDeclaration *target);
   static function_declaration_ownership sourceInstantiationDirectiveMember(
       SgTemplateInstantiationDirectiveStatement *owner);
 
