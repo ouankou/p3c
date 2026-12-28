@@ -31086,16 +31086,25 @@ void SageInterface::deleteAST(
   // Keep nodes that are referenced from outside the deletion
   // subtree to avoid leaving dangling pointers when ASTs share
   // nodes.
-  std::unordered_set<SgNode *> delete_candidates =
-      deleteTree.node_deletions.seen;
-  for (SgNode *node : deleteTree.deferred_nodes) {
-    delete_candidates.insert(node);
-  }
-  for (SgSymbol *symbol : deleteTree.deferred_symbols) {
-    delete_candidates.insert(symbol);
-  }
-  delete_candidates.insert(deleteTree.destructor_owned_nodes.begin(),
-                           deleteTree.destructor_owned_nodes.end());
+  std::unordered_set<SgNode *> delete_candidates;
+  // Returns the nodes that the last traversals have added.
+  auto collect_candidates = [&]() {
+    std::vector<SgNode *> added;
+    auto add = [&](SgNode *node) {
+      if (delete_candidates.insert(node).second)
+        added.push_back(node);
+    };
+    for (SgNode *node : deleteTree.node_deletions.seen)
+      add(node);
+    for (SgNode *node : deleteTree.deferred_nodes)
+      add(node);
+    for (SgSymbol *symbol : deleteTree.deferred_symbols)
+      add(symbol);
+    for (SgNode *node : deleteTree.destructor_owned_nodes)
+      add(node);
+    return added;
+  };
+  collect_candidates();
 
   if (std::any_of(delete_candidates.begin(), delete_candidates.end(),
                   [](SgNode *candidate) {
@@ -31129,14 +31138,17 @@ void SageInterface::deleteAST(
             if (owner == type && isSgUnaryTransformType(child) != nullptr &&
                 isSgUnaryTransformType(child)->get_operand_type() == type)
               continue;
+            // (The scope of the closure of a lambda has a scope around it.)
             if (isSgSymbol(child) || isSgInitializedName(child) ||
-                isSgDeclarationStatement(child) || isSgTemplateParameter(child))
+                isSgScopeStatement(child) || isSgDeclarationStatement(child) ||
+                isSgTemplateParameter(child))
               dependents[child].push_back(type);
             if (isSgType(child) && child != type &&
                 child != type->get_ptr_to() && child != type->get_ref_to() &&
                 child != type->get_rvalue_ref_to())
               dependents[child].push_back(type);
             if ((isSgExpression(child) || isSgTemplateArgument(child) ||
+                 isSgDeclarationScope(child) ||
                  isSgFunctionParameterTypeList(child) ||
                  isSgFunctionTypeArgument(child)) &&
                 child->get_parent() == owner)
@@ -31168,19 +31180,20 @@ void SageInterface::deleteAST(
         }
       }
       const auto dependents = canonical_type_dependents.find(type);
-      if (dependents == canonical_type_dependents.end()) {
-        continue;
-      }
-      for (SgType *dependent : dependents->second) {
-        if (delete_candidates.insert(dependent).second) {
-          deleteTree.owned_source_syntax_nodes.insert(dependent);
-          deleteTree.traverse(dependent, postorder);
-          type_worklist.push_back(dependent);
+      if (dependents != canonical_type_dependents.end()) {
+        for (SgType *dependent : dependents->second) {
+          if (delete_candidates.insert(dependent).second) {
+            deleteTree.owned_source_syntax_nodes.insert(dependent);
+            deleteTree.traverse(dependent, postorder);
+            type_worklist.push_back(dependent);
+          }
         }
       }
+      // These types can own declarations, such as the class of a lambda, which
+      // other types depend on.
+      if (type_worklist.empty())
+        type_worklist = collect_candidates();
     }
-    delete_candidates.insert(deleteTree.node_deletions.seen.begin(),
-                             deleteTree.node_deletions.seen.end());
   }
 
   // Source locations, symbol tables, and other DEF_DELETE members are
