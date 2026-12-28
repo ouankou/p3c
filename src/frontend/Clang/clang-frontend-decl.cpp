@@ -21149,6 +21149,10 @@ void ClangToSageTranslator::populateClassDefinition(
                 static_cast<clang::Decl *>(record_decl)->getDeclKindName());
         ROSE_ABORT();
       }
+      // The hidden declaration for a name of a using-declaration stands in
+      // front of the next name.
+      if (llvm::isa<clang::UsingShadowDecl>(candidate))
+        continue;
       // A tag that a declarator introduces can stand between two declarators
       // of one declaration.
       if (clang::TagDecl *candidate_tag =

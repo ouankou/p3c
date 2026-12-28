@@ -46,6 +46,7 @@ set(CXX_TESTCODES_GNUXX17
   rex_frontend_late_member_types.cpp
   rex_frontend_late_specializations.cpp
   rex_frontend_reopened_namespaces.cpp
+  rex_frontend_using_lists.cpp
   test2010_02.C
   test2017_99.C
 )

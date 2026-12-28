@@ -123,6 +123,7 @@ set(CXX_TESTCODES
   rex_frontend_udl_structural_ownership.cpp
   rex_frontend_variable_template_specialization_scope.cpp
   rex_frontend_using_terminal_provenance.cpp
+  rex_frontend_using_lists.cpp
   rex_frontend_lazy_bounded_system_header_fields.cpp
   rex_frontend_lazy_system_header_fields.cpp
   rex_frontend_system_member_signature_class_population.cpp
@@ -9487,6 +9488,7 @@ foreach(_source
   rex_frontend_template_name_scopes
   rex_frontend_type_transforms
   rex_frontend_user_defined_literal_classes
+  rex_frontend_using_lists
   rex_frontend_written_temporaries
   rex_frontend_variable_specializations
   )
