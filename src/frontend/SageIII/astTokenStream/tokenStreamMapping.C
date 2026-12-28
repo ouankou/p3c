@@ -2054,8 +2054,6 @@ TokenMappingTraversal::evaluateSynthesizedAttribute(
             forStatement->get_childIndex(forStatement->get_for_init_stmt());
         const size_t testTraversalIndex =
             forStatement->get_childIndex(forStatement->get_test());
-        const size_t incrementTraversalIndex =
-            forStatement->get_childIndex(forStatement->get_increment());
         const auto for_mapping = tokenStreamSequenceMap.find(n);
         if (for_mapping != tokenStreamSequenceMap.end()) {
           TokenStreamSequenceToNodeMapping *for_mappingInfo =
@@ -2112,74 +2110,6 @@ TokenMappingTraversal::evaluateSynthesizedAttribute(
                       TokenStreamMappingConstructionAccess::key())
                   .replaceTokenSubsequence(
                       TokenStreamHalfOpenInterval(index, index + 1));
-            }
-          }
-
-          // DQ (1/27/2015): Adjust the the for loop increment expression
-          // mapping relative to the end of the for loop test to handle the case
-          // where this may be a prefix operator++() and compiler generated and
-          // thus not mapped accurately to the token start.
-          if ((tokenStreamSequenceMap.find(
-                   childAttributes[testTraversalIndex].node) !=
-               tokenStreamSequenceMap.end()) &&
-              (tokenStreamSequenceMap.find(
-                   childAttributes[incrementTraversalIndex].node) !=
-               tokenStreamSequenceMap.end())) {
-            TokenStreamSequenceToNodeMapping *for_test_mappingInfo =
-                tokenStreamSequenceMap[childAttributes[testTraversalIndex]
-                                           .node];
-            TokenStreamSequenceToNodeMapping *for_increment_mappingInfo =
-                tokenStreamSequenceMap[childAttributes[incrementTraversalIndex]
-                                           .node];
-
-            ROSE_ASSERT(for_test_mappingInfo != NULL);
-            ROSE_ASSERT(for_increment_mappingInfo != NULL);
-
-            // Exact token intervals are interned.  Components produced by one
-            // macro invocation therefore deliberately share a mapping object;
-            // changing that object to disambiguate the increment would also
-            // change the test (and every other component of the expansion).
-            // There is no distinct written increment interval to repair in
-            // that case.  Preserve the authoritative shared invocation
-            // interval and only refine an independently owned increment.
-            if (for_test_mappingInfo != for_increment_mappingInfo) {
-              int test_end =
-                  for_test_mappingInfo
-                      ->constructionState(
-                          TokenStreamMappingConstructionAccess::key())
-                      .tokenSubsequence()
-                      .end -
-                  1;
-              int increment_start =
-                  for_increment_mappingInfo
-                      ->constructionState(
-                          TokenStreamMappingConstructionAccess::key())
-                      .tokenSubsequence()
-                      .begin;
-
-              int better_start_of_token_subsequence = test_end + 1;
-
-              while (
-                  better_start_of_token_subsequence < increment_start &&
-                  (tokenStream[better_start_of_token_subsequence]
-                           ->p_tok_elem->token_id == C_CXX_PREPROCESSING_INFO ||
-                   tokenStream[better_start_of_token_subsequence]
-                           ->p_tok_elem->token_id == C_CXX_WHITESPACE ||
-                   tokenStream[better_start_of_token_subsequence]
-                           ->p_tok_elem->token_id == C_CXX_COMMENTS)) {
-                better_start_of_token_subsequence++;
-              }
-              const int increment_end =
-                  for_increment_mappingInfo
-                      ->constructionState(
-                          TokenStreamMappingConstructionAccess::key())
-                      .tokenSubsequence()
-                      .end;
-              for_increment_mappingInfo
-                  ->constructionState(
-                      TokenStreamMappingConstructionAccess::key())
-                  .replaceTokenSubsequence(TokenStreamHalfOpenInterval(
-                      better_start_of_token_subsequence, increment_end));
             }
           }
         }
@@ -4759,10 +4689,7 @@ bool statementTokenIntervalShouldClaimTrailingSemicolon(SgStatement *stmt) {
   if (isSgClassDeclaration(stmt) != nullptr ||
       isSgEnumDeclaration(stmt) != nullptr ||
       isSgVariableDeclaration(stmt) != nullptr ||
-      isSgTypedefDeclaration(stmt) != nullptr ||
-      isSgExprStatement(stmt) != nullptr || isSgReturnStmt(stmt) != nullptr ||
-      isSgBreakStmt(stmt) != nullptr || isSgContinueStmt(stmt) != nullptr ||
-      isSgGotoStatement(stmt) != nullptr || isSgAsmStmt(stmt) != nullptr) {
+      isSgTypedefDeclaration(stmt) != nullptr) {
     return true;
   }
   if (SgFunctionDeclaration *functionDecl = isSgFunctionDeclaration(stmt)) {

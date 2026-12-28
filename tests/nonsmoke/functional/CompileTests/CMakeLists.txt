@@ -909,6 +909,24 @@ function(compile_exact_negative_test input_file label expected_diagnostic)
                "ROSE_TEST_OUTPUT_DIR=${_test_output_dir}")
 endfunction()
 
+# The translated program has the text of the source apart from white space, and
+# it runs.  Further arguments are options of the translator.
+function(rex_add_program_text_test source standard compiler label)
+  get_filename_component(_name ${source} NAME_WE)
+  string(REPLACE ";" " " _options "${ARGN}")
+  add_test(
+    NAME ${label}_${_name}_text
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_name}; mkdir ${_name}; cd ${_name}; \
+       sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_program_text.sh \
+         ${CMAKE_CURRENT_SOURCE_DIR}/${source} -std=${standard} ${compiler} \
+         $<TARGET_FILE:testTranslator> ${_options}"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(${label}_${_name}_text PROPERTIES
+    LABELS "${label};rex;CFE;UNPARSER")
+endfunction()
+
 # The source gives the same program with every combination of writing the
 # headers and keeping the tokens: by itself, as a header, as a system header,
 # and with only its declarations in a system header.
