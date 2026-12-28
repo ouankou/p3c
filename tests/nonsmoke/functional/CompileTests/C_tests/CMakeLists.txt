@@ -72,6 +72,7 @@ set(C_TESTCODES
   rex_frontend_parenthesized_declarator_tag_owner.c
   rex_frontend_parenthesized_typedef_function_declarator.c
   rex_frontend_loop_pragmas.c
+  rex_frontend_macro_lists.c
   rex_frontend_nested_loop_pragmas.c
   rex_frontend_pragma_operator.c
   rex_frontend_promoted_anonymous_member_provenance.c
@@ -1821,6 +1822,7 @@ set_tests_properties(
 # Each program is also split into a system header and main().
 foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
     rex_frontend_gnu_auto_type rex_frontend_header_tags
+    rex_frontend_macro_lists
     rex_frontend_variadic_functions)
   add_test(
     NAME C_tests_${_source}_roundtrip
