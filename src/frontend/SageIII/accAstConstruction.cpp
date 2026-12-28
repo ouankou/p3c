@@ -690,7 +690,7 @@ buildBodyDirective(SgPragmaDeclaration *pragma,
                         "structured OpenACC conversion produced no node");
   }
 
-  SageInterface::removeStatement(body, false);
+  SageInterface::detachUnchangedStatement(body);
   body->set_parent(result);
   convertClauses(result, pragma, directive.defaultClauses);
   return result;

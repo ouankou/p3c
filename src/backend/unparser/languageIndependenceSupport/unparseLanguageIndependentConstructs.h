@@ -453,6 +453,9 @@ public:
   virtual PrecedenceSpecifier getPrecedence(SgExpression *exp);
   virtual AssociativitySpecifier getAssociativity(SgExpression *exp);
 
+  // Writes the tokens in [begin, end) that are still a part of the program.
+  void unparseTokens(SgSourceFile *sourceFile, int begin, int end);
+
   int unparseStatementFromTokenStream(
       SgSourceFile *sourceFile, SgStatement *stmt, SgUnparse_Info &info,
       bool &lastStatementOfGlobalScopeUnparsedUsingTokenStream);

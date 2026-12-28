@@ -5857,6 +5857,25 @@ void publishGeneratedSubtreeAtAttachedBoundary(SgNode *generatedSubtree,
 
 } // namespace
 
+// The record is written with its owner from now on, not at its position in the
+// source.
+static void
+moveRecordToOwner(PreprocessingInfo *record, SgLocatedNode *exactOwner,
+                  const ExactPhysicalOutputOwner &owner,
+                  PreprocessingInfo::OutputPlacementType placement) {
+  SgSourceFile *file = SageInterface::getEnclosingSourceFile(exactOwner);
+  if (record->getOutputPlacement() == PreprocessingInfo::source_position &&
+      file != nullptr && !file->get_tokenSubsequenceMap().empty()) {
+    retireTokensOfMovedRecord(file, record);
+    exactOwner->set_isModified(true);
+  }
+  Sg_File_Info *position = record->get_file_info();
+  position->set_physical_file_id(owner.physicalFileId);
+  position->set_physical_file_occurrence_id(owner.physicalFileOccurrence);
+  position->setOutputInCodeGeneration();
+  record->setOutputPlacement(placement);
+}
+
 static void publishGeneratedPreprocessingInfoAtPlacement(
     PreprocessingInfo *record, SgLocatedNode *exactOwner,
     PreprocessingInfo::OutputPlacementType outputPlacement) {
@@ -5945,11 +5964,8 @@ static void publishGeneratedPreprocessingInfoAtPlacement(
   // its source-position origin.  Publish only physical output ownership and
   // the output bit; never rewrite its logical spelling provenance or semantic
   // classification to make physical accessors report a concrete filename.
-  recordInfo->set_physical_file_id(owner.physicalFileId);
-  recordInfo->set_physical_file_occurrence_id(owner.physicalFileOccurrence);
-  recordInfo->setOutputInCodeGeneration();
+  moveRecordToOwner(record, exactOwner, owner, outputPlacement);
   record->setAsTransformation();
-  record->setOutputPlacement(outputPlacement);
 
   if (recordInfo->get_physical_file_id() != owner.physicalFileId ||
       recordInfo->get_physical_filename() != owner.filename ||
@@ -6113,10 +6129,8 @@ void SageInterface::publishPreprocessingInfoPhysicalOutputOwner(
 
   // Relocating source spelling changes its physical output translation unit,
   // not its logical spelling identity or its source/generated classification.
-  recordInfo->set_physical_file_id(owner.physicalFileId);
-  recordInfo->set_physical_file_occurrence_id(owner.physicalFileOccurrence);
-  recordInfo->setOutputInCodeGeneration();
-  record->setOutputPlacement(PreprocessingInfo::attached_output_boundary);
+  moveRecordToOwner(record, exactOwner, owner,
+                    PreprocessingInfo::attached_output_boundary);
 
   if (recordInfo->get_physical_file_id() != owner.physicalFileId ||
       recordInfo->get_physical_filename() != owner.filename ||
@@ -11873,7 +11887,8 @@ void severDefiningDeclarationChainForStatementMutation(
 //! Remove a statement: TODO consider side effects for symbol tables
 static void takeStatement(SgStatement *targetStmt,
                           bool autoRelocatePreprocessingInfo,
-                          bool keepDefiningDeclarationChain) {
+                          bool keepDefiningDeclarationChain,
+                          bool keepSourceRecords) {
   // This function removes the input statement.
   // If there are comments and/or CPP directives then those comments and/or CPP
   // directives will be moved to a new SgStatement.  The new SgStatement is
@@ -11944,7 +11959,8 @@ static void takeStatement(SgStatement *targetStmt,
 
     // DQ (12/1/2015): Adding support for fixup internal data struuctures that
     // have references to statements (e.g. macro expansions).
-    SageInterface::resetInternalMapsForTargetStatement(targetStmt, true);
+    if (!keepSourceRecords)
+      SageInterface::resetInternalMapsForTargetStatement(targetStmt, true);
 
     if (!keepDefiningDeclarationChain) {
       severDefiningDeclarationChainForStatementMutation(
@@ -11968,11 +11984,15 @@ static void takeStatement(SgStatement *targetStmt,
 
 void SageInterface::removeStatement(SgStatement *targetStmt,
                                     bool autoRelocatePreprocessingInfo) {
-  takeStatement(targetStmt, autoRelocatePreprocessingInfo, false);
+  takeStatement(targetStmt, autoRelocatePreprocessingInfo, false, false);
 }
 
 void SageInterface::detachStatement(SgStatement *targetStmt) {
-  takeStatement(targetStmt, true, true);
+  takeStatement(targetStmt, true, true, false);
+}
+
+void SageInterface::detachUnchangedStatement(SgStatement *targetStmt) {
+  takeStatement(targetStmt, false, false, true);
 }
 
 //! Reset internal data structures used for token-based unparsing and macro
@@ -12015,14 +12035,9 @@ void SageInterface::resetInternalMapsForTargetStatement(
           // the associatedStatementVector unless it was via memory recycling
           // through the mmory pool.
           if (statement->get_file_info() != NULL) {
-            // Mark each of the statements as a transformation.
-            statement->setTransformation();
-
-            // This is required, else the statement will not be output in the
-            // generated code. To understand this, consider that statements in
-            // header files could be transformed, but we would not want that to
-            // cause them to be unparse in the source file.
-            statement->setOutputInCodeGeneration();
+            // The statements that stay are written from the AST. They keep
+            // their positions.
+            statement->set_isModified(true);
 
             // Not clear if we should also remove the statement from the
             // associatedStatementVector. This would be important to do to avoid
@@ -12061,8 +12076,16 @@ void SageInterface::resetInternalMapsForTargetStatement(
       }
     }
 
-    if (statementWillBeDetached) {
-      detachTokenMappingForRemovedNode(sourceFile, sourceStatement);
+    if (statementWillBeDetached &&
+        !sourceFile->get_tokenSubsequenceMap().empty()) {
+      // The body of a directive isn't a part of the tokens of the directive.
+      for (SgNode *node : NodeQuery::querySubTree(sourceStatement, V_SgNode)) {
+        if (auto *statement = isSgStatement(node))
+          retireTokensOfRemovedStatement(sourceFile, statement);
+        detachTokenMappingForRemovedNode(sourceFile, node);
+      }
+      // Wherever it is inserted next, its tokens are not there.
+      sourceStatement->set_isModified(true);
     }
 
     // Other data strucutes that may have to be updated include:
@@ -12433,6 +12456,9 @@ void SageInterface::replaceStatement(
   SgStatement *p = isSgStatement(oldStmt->get_parent());
   ROSE_ASSERT(p);
   publishGeneratedSubtreeAtAttachedBoundary(newStmt, oldStmt);
+  resetInternalMapsForTargetStatement(oldStmt, true);
+  // The new statement has no tokens, even if it has a source position.
+  newStmt->set_isModified(true);
   p->replace_statement(oldStmt, newStmt);
 
   // The mutation boundary publishes generated ownership before replacement and
@@ -30196,14 +30222,8 @@ static void clearTokenSubsequenceMapsForProject(SgProject *project) {
 }
 
 static void removeDeletedStatementsFromMacroExpansionMap(
-    SgSourceFile *sourceFile,
+    std::map<SgStatement *, MacroExpansion *> &macroExpansionMap,
     const std::unordered_set<SgStatement *> &deletedStatements) {
-  if (sourceFile == nullptr || deletedStatements.empty()) {
-    return;
-  }
-
-  std::map<SgStatement *, MacroExpansion *> &macroExpansionMap =
-      sourceFile->get_macroExpansionMap();
   std::unordered_set<MacroExpansion *> affectedExpansions;
 
   for (auto it = macroExpansionMap.begin(); it != macroExpansionMap.end();) {
@@ -31102,13 +31122,10 @@ void SageInterface::deleteAST(
 
   std::unordered_set<SgNode *> protected_nodes;
 
-  std::unordered_set<SgSourceFile *> sourceFiles;
   DeleteAST deleteTree;
   for (SgNode *root : roots) {
     if (root == nullptr)
       continue;
-    if (auto *file = SageInterface::getEnclosingSourceFile(root, true))
-      sourceFiles.insert(file);
     // An explicit type root owns syntax children and borrows semantic bases.
     // The isolation proof also covers retirement of its derived caches.
     deleteTree.isolated_type_root =
@@ -31525,13 +31542,22 @@ void SageInterface::deleteAST(
   std::unordered_set<SgStatement *> deletedStatements =
       deleteTree.node_deletions.collectQueuedStatementsSkipping(
           protected_nodes.empty() ? nullptr : &protected_nodes);
-  for (SgSourceFile *file : sourceFiles)
-    removeDeletedStatementsFromMacroExpansionMap(file, deletedStatements);
-  if (before_delete) {
-    for (SgNode *node : protected_nodes)
-      deletion_boundary.erase(node);
+  for (SgNode *node : protected_nodes)
+    deletion_boundary.erase(node);
+  // The deleted subtrees can be detached from the files that have records of
+  // their tokens and macros.
+  for (const auto &entry : Rose::macroExpansionMapOfMaps)
+    removeDeletedStatementsFromMacroExpansionMap(*entry.second,
+                                                 deletedStatements);
+  for (const auto &entry : Rose::tokenSubsequenceMapOfMapsBySourceFile)
+    if (!entry.second->empty())
+      for (SgNode *node : deletion_boundary) {
+        if (auto *statement = isSgStatement(node))
+          retireTokensOfRemovedStatement(entry.first, statement);
+        detachTokenMappingForRemovedNode(entry.first, node);
+      }
+  if (before_delete)
     before_delete(deletion_boundary);
-  }
   deleteTree.deleteQueuedNodesSkipping(
       protected_nodes.empty() ? nullptr : &protected_nodes);
   deleteTree.deleteDeferredSymbols();
@@ -32344,6 +32370,7 @@ static void moveLabels(SgScopeStatement *sourceBlock,
 // another
 static void moveOneStatement(SgScopeStatement *sourceBlock,
                              SgScopeStatement *targetBlock, SgStatement *stmt) {
+  SageInterface::resetInternalMapsForTargetStatement(stmt, true);
   if (SgDeclarationGroupStatement *group =
           isSgDeclarationGroupStatement(stmt)) {
     group->validate();

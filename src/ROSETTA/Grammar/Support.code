@@ -10946,6 +10946,13 @@ void SgSourceFile::copy_frontendAssociations(const SgSourceFile &source,
                                              SgCopyHelp &help) {
   ROSE_ASSERT(get_tokenSubsequenceMap().empty());
   const auto &copies = help.get_copiedNodeMap();
+  // A transformation can take subtrees out of the file and delete them later.
+  // The copy doesn't have them.
+  auto isDetached = [&source](const SgNode *node) {
+    while (node != nullptr && node != &source)
+      node = node->get_parent();
+    return node == nullptr;
+  };
   auto copiedNode = [&](SgNode *node) -> SgNode * {
     auto entry = copies.find(node);
     if (node == nullptr || entry == copies.end() || entry->second == nullptr ||
@@ -10963,16 +10970,23 @@ void SgSourceFile::copy_frontendAssociations(const SgSourceFile &source,
       mappings;
   for (const auto &entry : source.get_tokenSubsequenceMap()) {
     ROSE_ASSERT(entry.second != nullptr);
+    if (isDetached(entry.first))
+      continue;
     auto copy = mappings.find(entry.second);
     if (copy == mappings.end()) {
       auto *original = entry.second;
       TokenStreamSequenceToNodeMapping::NodeAssociation association{
-          copiedNode(original->node),
+          nullptr,
           {},
           original->shared,
           original->constructedInEvaluationOfSynthesizedAttribute};
       for (SgNode *node : original->nodeVector)
-        association.nodes.push_back(copiedNode(node));
+        if (!isDetached(node))
+          association.nodes.push_back(copiedNode(node));
+      association.owner = isDetached(original->node)
+                              ? association.nodes.front()
+                              : copiedNode(original->node);
+      association.shared &= association.nodes.size() > 1;
       auto *mapping = TokenStreamSequenceToNodeMapping::createPublished(
           association,
           original->halfOpenInterval(
