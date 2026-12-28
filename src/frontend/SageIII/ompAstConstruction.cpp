@@ -5574,11 +5574,20 @@ class TaskDataEnvironmentConstruction {
                                        SageInterface::isExtern(declaration)));
   }
 
-  bool predeterminedShared(SgInitializedName *variable) const {
-    if (variable->get_is_predefined_identifier() ||
-        isSgClassDefinition(variable->get_scope()))
+  // A member of a class is a part of the shared object, unless a region around
+  // the use has its own copy of it.
+  bool predeterminedShared(SgInitializedName *variable,
+                           SgOmpClauseBodyStatement *region) const {
+    if (isSgClassDefinition(variable->get_scope())) {
+      while ((region = enclosingRegion(region)) != nullptr) {
+        const omp_construct_enum attribute =
+            explicitAttribute(variable, region);
+        if (attribute != e_unknown)
+          return attribute == e_shared;
+      }
       return true;
-    return false;
+    }
+    return variable->get_is_predefined_identifier();
   }
 
   static bool loopIndexInRegion(SgInitializedName *variable,
@@ -5603,7 +5612,7 @@ class TaskDataEnvironmentConstruction {
     if (threadprivate.count(variable) ||
         hasOpenMPThreadprivateStorage(identity))
       return e_threadprivate;
-    if (predeterminedShared(variable))
+    if (predeterminedShared(variable, region))
       return e_shared;
     SgStatement *body = bodyOf(region);
     ASSERT_not_null(body);
@@ -5716,6 +5725,11 @@ public:
     for (SgNode *node : NodeQuery::querySubTree(body, V_SgVarRefExp)) {
       auto *reference = isSgVarRefExp(node);
       ASSERT_not_null(reference->get_symbol());
+      SgInitializedName *variable = reference->get_symbol()->get_declaration();
+      const bool is_member = isSgClassDefinition(variable->get_scope()) &&
+                             !hasStaticStorage(variable);
+      if (is_member && SageInterface::isMemberOfAnotherObject(reference))
+        continue;
       if (refersToEnclosingStorage(reference, task, body))
         classify(reference->get_symbol()->get_declaration());
     }

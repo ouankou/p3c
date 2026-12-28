@@ -8557,10 +8557,8 @@ findReductionItem(SgInitializedName *variable,
   return nullptr;
 }
 
-// The variable of a part of an array, and the subscripts from the first
-// dimension on
-static SgVarRefExp *findArrayPart(SgExpression *part,
-                                  std::vector<SgPntrArrRefExp *> &subscripts) {
+SgVarRefExp *findArrayPart(SgExpression *part,
+                           std::vector<SgPntrArrRefExp *> &subscripts) {
   while (true) {
     if (auto *cast = isSgCastExp(part)) {
       part = cast->get_operand();
@@ -10707,6 +10705,7 @@ void lower_omp(SgSourceFile *file) {
                isSgOmpThreadprivateStatement(node) != nullptr;
       });
 
+  nameClauseMembers(file);
   nameArrayBounds(file);
   hoistLocalDeclarations(file);
   insertRTLHeaders(file, uses_runtime);

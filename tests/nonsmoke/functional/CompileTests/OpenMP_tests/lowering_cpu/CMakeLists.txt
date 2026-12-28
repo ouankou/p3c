@@ -10,6 +10,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_array_parameters.cpp
     rex_omp_lowering_array_reductions.c
     rex_omp_lowering_array_reductions.cpp
+    rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
     rex_omp_lowering_bit_int.c
     rex_omp_lowering_clause_types.cpp
