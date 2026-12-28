@@ -63,6 +63,7 @@ set(CXX_TESTCODES
   rex_frontend_declaration_scope_contract.cpp
   rex_ast_deletion_function_type_qualified_parameter.cpp
   rex_frontend_implicit_control_flow_scope.cpp
+  rex_frontend_header_tags.cpp
   rex_frontend_inline_namespace_members.cpp
   rex_frontend_instantiation_attributes.cpp
   rex_frontend_new_initializer_source_form.cpp
@@ -9469,6 +9470,7 @@ foreach(_source
   rex_frontend_friend_types
   rex_frontend_function_specifications
   rex_frontend_generic_lambda_types
+  rex_frontend_header_tags
   rex_frontend_initializer_packs
   rex_frontend_inline_namespace_members
   rex_frontend_instantiation_attributes

@@ -60,6 +60,7 @@ set(C_TESTCODES
   rex_frontend_if_asm_source_provenance.c
   rex_frontend_bit_int.c
   rex_frontend_gnu_auto_type.c
+  rex_frontend_header_tags.c
   rex_frontend_variadic_functions.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
@@ -1814,17 +1815,25 @@ set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
 
+# Each program is also split into a system header and main().
 foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
-    rex_frontend_gnu_auto_type rex_frontend_variadic_functions)
+    rex_frontend_gnu_auto_type rex_frontend_header_tags
+    rex_frontend_variadic_functions)
   add_test(
     NAME C_tests_${_source}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
-      "set -e; name=${_source}.c; rm -rf ${_source}; mkdir ${_source}; \
-       cd ${_source}; cp ${CMAKE_CURRENT_SOURCE_DIR}/\$name .; \
-       for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
-         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$mode \$name -o program; \
-         ./program; \
-         rm program; \
+      "set -e; rm -rf ${_source}; mkdir ${_source}; cd ${_source}; \
+       cp ${CMAKE_CURRENT_SOURCE_DIR}/${_source}.c source.c; \
+       sed '/^int main/,\$d' source.c > library.h; \
+       echo '#include <library.h>' > user.c; \
+       sed -n '/^int main/,\$p' source.c >> user.c; \
+       for input in source user; do \
+         for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+           $<TARGET_FILE:testTranslator> -w -rose:verbose 0 -isystem . \
+             \$mode \$input.c -o program; \
+           ./program; \
+           rm program; \
+         done; \
        done"
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
