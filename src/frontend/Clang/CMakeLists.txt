@@ -1,4 +1,5 @@
 add_library(libroseClangFrontend OBJECT
+  clang-attributes.cpp
   clang-integer-value.cpp
   clang-frontend.cpp
   clang-frontend-decl.cpp

@@ -4543,6 +4543,22 @@ closesDirectInitializer(const clang::Decl *declaration,
          following.has_value() && following->is(clang::tok::r_paren);
 }
 
+// The bracket behind the parameters or the bound that end a declarator
+static clang::SourceLocation lastBracketOfDeclarator(const clang::Decl *decl) {
+  const auto *declarator = llvm::dyn_cast_or_null<clang::DeclaratorDecl>(decl);
+  if (declarator == nullptr || declarator->getTypeSourceInfo() == nullptr)
+    return {};
+  clang::SourceLocation bracket;
+  clang::TypeLoc type = declarator->getTypeSourceInfo()->getTypeLoc();
+  for (; !type.isNull(); type = type.getNextTypeLoc()) {
+    if (auto function = type.getAs<clang::FunctionTypeLoc>())
+      bracket = function.getRParenLoc();
+    else if (auto array = type.getAs<clang::ArrayTypeLoc>())
+      bracket = array.getRBracketLoc();
+  }
+  return bracket;
+}
+
 static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
     clang::SourceRange range, clang::SourceManager &sm,
     const clang::LangOptions &lang_opts, const SagePreprocessorRecord &record,
@@ -5110,6 +5126,15 @@ static clang::SourceRange extendDeclSourceRangeWithTrailingSemicolon(
       ROSE_ABORT();
     }
     end = direct_initializer_end;
+    following = record.findNextParsedToken(end);
+  }
+
+  // For a declarator like `(__attribute__((ms_abi)) *p)(int)`, Clang's range
+  // ends at the name.
+  if (const clang::SourceLocation bracket = lastBracketOfDeclarator(decl);
+      bracket.isFileID() && bracket.isValid() &&
+      sm.isBeforeInTranslationUnit(end, bracket)) {
+    end = bracket;
     following = record.findNextParsedToken(end);
   }
 
@@ -30161,10 +30186,6 @@ bool ClangToSageTranslator::isPragmaAttribute(
 }
 
 bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
-  ClangDeclAttrSnapshot decl_attributes = clangDeclAttrs(decl);
-  llvm::erase_if(decl_attributes, [this](const clang::Attr *attribute) {
-    return isPragmaAttribute(attribute);
-  });
   if (*node == nullptr) {
     return false;
   }
@@ -30564,7 +30585,67 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
       }
       requireExactDeclarationAccess(declStmt, "VisitDecl");
     }
+  }
 
+  // A declaration reached while recursively populating an on-demand class or
+  // template is not itself necessarily entered through TraverseOnDemand.
+  // Builders must publish its lexical edge before VisitDecl can assign the
+  // exact expanded-token order, so append-at-construction can temporarily put
+  // an earlier declaration behind dependencies translated from later source.
+  // Commit the immutable source order here, at the common provenance boundary,
+  // for every directly owned global/namespace declaration.  Restricting this
+  // transaction to the outer on-demand caller leaves completed descendants in
+  // a malformed list until an unrelated namespace producer detects them.
+  if (SgDeclarationStatement *source_declaration =
+          isSgDeclarationStatement(*node)) {
+    SgScopeStatement *lexical_scope =
+        isSgScopeStatement(source_declaration->get_parent());
+    if (lexical_scope != nullptr &&
+        scope_prefers_source_ordering(lexical_scope) &&
+        p_lexical_source_nodes.count(source_declaration) == 1) {
+      SgScopeStatement *semantic_scope = source_declaration->get_scope();
+      if (semantic_scope == nullptr) {
+        fprintf(stderr,
+                "REX_FRONTEND_INVARIANT[declaration-source-order-commit]: "
+                "declaration=%p/%s has exact source provenance but no "
+                "semantic scope\n",
+                static_cast<void *>(source_declaration),
+                source_declaration->class_name().c_str());
+        ROSE_ABORT();
+      }
+      if (semantic_scope == lexical_scope) {
+        insert_decl_in_scope_child_list_by_source_position(
+            p_decl_attachment_session, source_declaration, lexical_scope,
+            "VisitDecl:source-order-commit");
+      } else {
+        const clang::FunctionDecl *source_function =
+            llvm::dyn_cast_or_null<clang::FunctionDecl>(decl);
+        const bool exact_c_language_linkage_surface =
+            source_function != nullptr && source_function->isExternC() &&
+            (isSgNamespaceDefinitionStatement(semantic_scope) != nullptr ||
+             isSgGlobal(semantic_scope) != nullptr) &&
+            (isSgNamespaceDefinitionStatement(lexical_scope) != nullptr ||
+             isSgGlobal(lexical_scope) != nullptr) &&
+            !scopeMatchesForDeclarationReuse(semantic_scope, lexical_scope);
+        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
+            p_decl_attachment_session, source_declaration, lexical_scope,
+            "VisitDecl:source-order-commit", exact_c_language_linkage_surface);
+      }
+    }
+  }
+
+  translateAttributes(decl, *node);
+  return true;
+}
+
+void ClangToSageTranslator::translateAttributes(
+    clang::Decl *decl, SgNode *node,
+    const ExplicitInstantiationSource *directive) {
+  ClangDeclAttrSnapshot decl_attributes = clangDeclAttrs(decl);
+  llvm::erase_if(decl_attributes, [this](const clang::Attr *attribute) {
+    return isPragmaAttribute(attribute);
+  });
+  if (SgDeclarationStatement *declStmt = isSgDeclarationStatement(node)) {
     using SageVisibility =
         SgDeclarationModifier::gnu_declaration_visibility_enum;
     auto exact_source_visibility =
@@ -30592,20 +30673,18 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
         }
         ROSE_ABORT();
       }
-      const clang::SourceRange range = attribute->getRange();
-      const size_t begin =
-          requireExpandedTokenSourceOrder(range.getBegin(), attribute_kind) - 1;
-      const size_t end =
-          requireExpandedTokenSourceOrder(range.getEnd(), attribute_kind) - 1;
-      ROSE_ASSERT(begin < end && end < p_expanded_tokens.size());
-      ROSE_ASSERT(p_expanded_tokens[begin + 1].kind == clang::tok::l_paren);
+      const size_t end = requireExpandedTokenSourceOrder(
+                             attribute->getRange().getEnd(), attribute_kind) -
+                         1;
+      ROSE_ASSERT(end < p_expanded_tokens.size());
       ROSE_ASSERT(p_expanded_tokens[end].kind == clang::tok::r_paren);
 
       std::vector<clang::Token> argument;
-      for (size_t index = begin + 2; index < end; ++index) {
+      size_t index = end;
+      while (p_expanded_tokens[--index].kind != clang::tok::l_paren) {
         const clang::Token &token = p_expanded_tokens[index].token;
         ROSE_ASSERT(token.is(clang::tok::string_literal));
-        argument.push_back(token);
+        argument.insert(argument.begin(), token);
       }
       ROSE_ASSERT(!argument.empty());
       clang::StringLiteralParser parser(
@@ -30700,8 +30779,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
     for (const clang::Attr *attribute : decl_attributes) {
       const clang::VisibilityAttr *visibility_attr =
           llvm::dyn_cast_or_null<clang::VisibilityAttr>(attribute);
-      if (visibility_attr == nullptr || visibility_attr->isInherited() ||
-          visibility_attr->isImplicit()) {
+      if (visibility_attr == nullptr ||
+          !isWrittenAttribute(decl, visibility_attr, directive)) {
         continue;
       }
       const SageVisibility mapped = exact_source_visibility(
@@ -30730,8 +30809,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
     for (const clang::Attr *attribute : decl_attributes) {
       const clang::TypeVisibilityAttr *visibility_attr =
           llvm::dyn_cast_or_null<clang::TypeVisibilityAttr>(attribute);
-      if (visibility_attr == nullptr || visibility_attr->isInherited() ||
-          visibility_attr->isImplicit()) {
+      if (visibility_attr == nullptr ||
+          !isWrittenAttribute(decl, visibility_attr, directive)) {
         continue;
       }
       const SageVisibility mapped = exact_source_visibility(
@@ -30757,53 +30836,15 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
     }
   }
 
-  // A declaration reached while recursively populating an on-demand class or
-  // template is not itself necessarily entered through TraverseOnDemand.
-  // Builders must publish its lexical edge before VisitDecl can assign the
-  // exact expanded-token order, so append-at-construction can temporarily put
-  // an earlier declaration behind dependencies translated from later source.
-  // Commit the immutable source order here, at the common provenance boundary,
-  // for every directly owned global/namespace declaration.  Restricting this
-  // transaction to the outer on-demand caller leaves completed descendants in
-  // a malformed list until an unrelated namespace producer detects them.
-  if (SgDeclarationStatement *source_declaration =
-          isSgDeclarationStatement(*node)) {
-    SgScopeStatement *lexical_scope =
-        isSgScopeStatement(source_declaration->get_parent());
-    if (lexical_scope != nullptr &&
-        scope_prefers_source_ordering(lexical_scope) &&
-        p_lexical_source_nodes.count(source_declaration) == 1) {
-      SgScopeStatement *semantic_scope = source_declaration->get_scope();
-      if (semantic_scope == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[declaration-source-order-commit]: "
-                "declaration=%p/%s has exact source provenance but no "
-                "semantic scope\n",
-                static_cast<void *>(source_declaration),
-                source_declaration->class_name().c_str());
-        ROSE_ABORT();
-      }
-      if (semantic_scope == lexical_scope) {
-        insert_decl_in_scope_child_list_by_source_position(
-            p_decl_attachment_session, source_declaration, lexical_scope,
-            "VisitDecl:source-order-commit");
-      } else {
-        const clang::FunctionDecl *source_function =
-            llvm::dyn_cast_or_null<clang::FunctionDecl>(decl);
-        const bool exact_c_language_linkage_surface =
-            source_function != nullptr && source_function->isExternC() &&
-            (isSgNamespaceDefinitionStatement(semantic_scope) != nullptr ||
-             isSgGlobal(semantic_scope) != nullptr) &&
-            (isSgNamespaceDefinitionStatement(lexical_scope) != nullptr ||
-             isSgGlobal(lexical_scope) != nullptr) &&
-            !scopeMatchesForDeclarationReuse(semantic_scope, lexical_scope);
-        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
-            p_decl_attachment_session, source_declaration, lexical_scope,
-            "VisitDecl:source-order-commit", exact_c_language_linkage_surface);
-      }
-    }
-  }
-
+  // The parameters of functions get theirs with the written parameter list.
+  auto *parameter = llvm::dyn_cast_or_null<clang::ParmVarDecl>(decl);
+  auto *function =
+      parameter != nullptr
+          ? llvm::dyn_cast<clang::FunctionDecl>(parameter->getDeclContext())
+          : nullptr;
+  if (function == nullptr ||
+      !llvm::is_contained(function->parameters(), parameter))
+    addAttributeSpecifiers(decl, node, directive);
   if (decl != nullptr) {
     int max_alignment = -1;
     bool has_aligned_attr = false;
@@ -30829,8 +30870,8 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
         clang::ASTContext &ast_context = p_compiler_instance->getASTContext();
 
         ROSE_ASSERT(!aligned_attr->isAlignmentErrorDependent());
-        if (!aligned_attr->isInherited() && !aligned_attr->isImplicit()) {
-          SgNode *owner = *node;
+        if (isWrittenAttribute(decl, aligned_attr, directive)) {
+          SgNode *owner = node;
           if (auto *variable = isSgVariableDeclaration(owner)) {
             ROSE_ASSERT(variable->get_variables().size() == 1);
             owner = variable->get_variables().front();
@@ -30928,7 +30969,7 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
         }
       }
     }
-    if (SgVariableDeclaration *var_decl = isSgVariableDeclaration(*node)) {
+    if (SgVariableDeclaration *var_decl = isSgVariableDeclaration(node)) {
       ROSE_ASSERT(var_decl->get_variables().size() == 1);
       SgInitializedName *init_name = var_decl->get_variables().front();
       ROSE_ASSERT(init_name != nullptr && init_name->get_parent() == var_decl);
@@ -30949,7 +30990,7 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
         init_name->set_gnu_attribute_alignment(max_alignment);
       }
     } else if (SgDeclarationStatement *declaration =
-                   isSgDeclarationStatement(*node)) {
+                   isSgDeclarationStatement(node)) {
       SgTypeModifier &type_mod =
           declaration->get_declarationModifier().get_typeModifier();
       if (decl->hasAttr<clang::PackedAttr>()) {
@@ -30960,8 +31001,6 @@ bool ClangToSageTranslator::VisitDecl(clang::Decl *decl, SgNode **node) {
       }
     }
   }
-
-  return true;
 }
 
 bool ClangToSageTranslator::VisitAccessSpecDecl(
@@ -39421,6 +39460,7 @@ ClangToSageTranslator::translateExplicitInstantiation(
   recordMacroSurface(*declaration, source.declaration_range);
   applySourceRange(declaration, source.declaration_range);
   preserveSourceNameQualification(declaration, source.qualification, context);
+  translateAttributes(member, declaration, &source);
 
   SgScopeStatement *scope =
       resolveScopeFromDeclContext(record.getLexicalDeclContext());
@@ -39861,6 +39901,7 @@ bool ClangToSageTranslator::VisitTypeAliasTemplateDecl(
   }
 
   *node = template_typedef;
+  translateAttributes(type_alias_decl, template_typedef);
   return true;
 }
 
@@ -40545,6 +40586,7 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
                                templated_decl->getSourceRange());
 
   *node = var_decl;
+  translateAttributes(templated_decl, var_decl);
   return true;
 }
 
@@ -47299,6 +47341,10 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
   // makes later symbol/name-qualification lookup dependent on source layout.
   *node = instantiation_directive != nullptr ? instantiation_directive
                                              : static_cast<SgNode *>(node_decl);
+  // The completion of a deferred definition comes here again.
+  if (node_decl->get_attribute_specifiers().empty() &&
+      node_decl->get_alignment_specifiers().empty())
+    translateAttributes(class_tpl_spec_decl, node_decl);
   if (instantiation_directive != nullptr) {
     // The exact Clang declaration denotes the source-level explicit
     // instantiation directive.  Earlier recursive type translation may have
@@ -48476,6 +48522,7 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   }
 
   *node = node_decl;
+  translateAttributes(class_tpl_part_spec_decl, node_decl);
   return true;
 }
 
@@ -58365,6 +58412,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     return sets;
   })();
+  const auto *noreturn_keyword =
+      function_decl->getAttr<clang::C11NoReturnAttr>();
+  const bool has_noreturn_keyword =
+      noreturn_keyword != nullptr && !noreturn_keyword->isInherited();
   const std::string asm_label = ([&]() -> std::string {
     for (const clang::AsmLabelAttr *attr :
          function_decl->specific_attrs<clang::AsmLabelAttr>()) {
@@ -58556,6 +58607,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
     if (include_decl_local_attrs && !asm_label.empty()) {
       decl->set_asm_name(asm_label);
+    }
+    if (include_decl_local_attrs && has_noreturn_keyword) {
+      decl->set_using_C11_Noreturn_keyword(true);
     }
     if (!nonnull_argument_sets.empty()) {
       type_mod.setGnuAttributeNonnull();
@@ -70915,14 +70969,19 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   } else {
     ROSE_ASSERT(!diffInProtoType && written_parameters == nullptr);
   }
-  if (current_declaration_has_source_surface) {
+  if (current_declaration_has_source_surface ||
+      lambda_call_operator_owns_source_surface) {
     const auto &parameters =
         (written_parameters != nullptr ? written_parameters
                                        : sg_function_decl->get_parameterList())
             ->get_args();
     ROSE_ASSERT(parameters.size() >= function_decl->getNumParams());
-    for (unsigned i = 0; i < function_decl->getNumParams(); ++i)
-      constructAttachedPragmas(function_decl->getParamDecl(i), parameters[i]);
+    for (unsigned i = 0; i < function_decl->getNumParams(); ++i) {
+      clang::ParmVarDecl *parameter = function_decl->getParamDecl(i);
+      if (current_declaration_has_source_surface)
+        constructAttachedPragmas(parameter, parameters[i]);
+      addAttributeSpecifiers(parameter, parameters[i]);
+    }
   }
 
   auto build_parameter_default_initializer =

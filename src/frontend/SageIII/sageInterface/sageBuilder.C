@@ -8845,6 +8845,7 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     func->get_declarationModifier() = target->get_declarationModifier();
     func->get_functionModifier() = target->get_functionModifier();
     func->get_specialFunctionModifier() = target->get_specialFunctionModifier();
+    SageInterface::copyAttributes(target, func);
     func->set_linkage(target->get_linkage());
     func->set_externBrace(target->get_externBrace());
   }

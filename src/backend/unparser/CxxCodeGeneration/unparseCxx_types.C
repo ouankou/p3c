@@ -1646,6 +1646,8 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
         ROSE_ABORT();
       }
       }
+      if (definition_context != nullptr)
+        unp->u_sage->printTagAttributes(definition_context, info);
     }
   }
 
@@ -1865,7 +1867,8 @@ void Unparse_Type::unparseClassType(SgType *type, SgUnparse_Info &info) {
           unp->cur.format(classdefn_stmt, info, FORMAT_BEFORE_BASIC_BLOCK2);
         }
         curprint("}");
-        unp->u_exprStmt->unparseTypeAttributes(cDefiningDecl);
+        unp->u_sage->printAttributeSpecifiers(
+            cDefiningDecl, info, SgAttributeSpecifier::e_declarator);
         if (decl != NULL && decl->get_isAutonomousDeclaration() == false) {
           printTrailingTypeSeparator(this, info);
         }
@@ -1954,6 +1957,12 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
       }
     }
 
+    SgEnumDeclaration *source_definition =
+        isSgEnumDeclaration(edecl->get_definingDeclaration());
+    if (source_definition == nullptr) {
+      source_definition = edecl;
+    }
+
     // DQ (9/14/2013): For C language we need to output the "enum" keyword (see
     // test2013_71.c).
     if ((info.isTypeFirstPart() == false) && !emitElaboratedEnumKeyword &&
@@ -1964,6 +1973,8 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
         curprint("class ");
       }
     }
+    if (emitDefinition)
+      unp->u_sage->printTagAttributes(source_definition, info);
 
     // As for a class, a name that was made up for an unnamed enum is never
     // printed.
@@ -1998,11 +2009,6 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
     // DQ (1/6/2020): When this is used as a argument we only want to unparse
     // the name (e.g. sizeof opterator). TV: Only unparse the base type when the
     // enum definition is emitted.
-    SgEnumDeclaration *source_definition =
-        isSgEnumDeclaration(edecl->get_definingDeclaration());
-    if (source_definition == nullptr) {
-      source_definition = edecl;
-    }
     if (!info.inArgList() && emitDefinition &&
         source_definition->get_underlying_type_source_spelled()) {
       if (source_definition->get_field_type() == nullptr) {
@@ -2096,6 +2102,10 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
           tmp_name = field->get_name();
           tmp_init = field->get_initializer();
           curprint(tmp_name.str());
+          unp->u_sage->printAttributeSpecifiers(field, info,
+                                                SgAttributeSpecifier::e_name);
+          unp->u_sage->printAttributeSpecifiers(
+              field, info, SgAttributeSpecifier::e_declarator);
           if (tmp_init) {
             curprint("=");
             unp->u_exprStmt->unparseExpression(tmp_init, ninfo);
@@ -2113,6 +2123,8 @@ void Unparse_Type::unparseEnumType(SgType *type, SgUnparse_Info &info) {
           edecl, info, PreprocessingInfo::inside);
 
       curprint("}");
+      unp->u_sage->printAttributeSpecifiers(edecl, info,
+                                            SgAttributeSpecifier::e_declarator);
 
       // GB (09/18/2007): If the enum definition is unparsed, also unparse its
       // attached preprocessing info.
@@ -3213,6 +3225,8 @@ void Unparse_Type::outputType(T *referenceNode, SgType *referenceNodeType,
                           ? *outputNameOverride
                           : initializedName->get_name();
     curprint(tmp_name.str());
+    unp->u_sage->printAttributeSpecifiers(initializedName, info,
+                                          SgAttributeSpecifier::e_name);
   }
 
   second_part_info.unset_isTypeFirstPart();

@@ -2394,6 +2394,9 @@ void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
           : parameter_list;
   ASSERT_not_null(qualificationContext);
 
+  if (!oldStyleDefinition || outputParameterDeclaration)
+    unp->u_sage->printAttributeSpecifiers(initializedName, info,
+                                          SgAttributeSpecifier::e_prefix);
   SgStorageModifier &storage = initializedName->get_storageModifier();
   if (storage.isExtern()) {
     curprint("extern ");
@@ -2479,6 +2482,9 @@ void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
   ninfo3.unset_inArgList();
   ninfo3.set_template_argument_qualification_context(qualificationContext);
 
+  if (!oldStyleDefinition || outputParameterDeclaration)
+    unp->u_sage->printAttributeSpecifiers(initializedName, ninfo3,
+                                          SgAttributeSpecifier::e_declarator);
   if (tmp_init != NULL) {
     // Cong (6/28/2011): When unparsing an initializer for a function parameter,
     // we should add a space before '='. Or else, foo(const int& = 1) will be
@@ -2488,12 +2494,6 @@ void Unparse_ExprStmt::unparseFunctionParameterDeclaration(
     unp->u_exprStmt->unparseExpression(tmp_init, ninfo3);
   }
 
-  // DQ (1/7/2014): Adding support for GNU specific noreturn attribute for
-  // function parameters (only applies to parameters that are of function
-  // pointer type).
-  if (initializedName->isGnuAttributeNoReturn() == true) {
-    curprint(" __attribute__((noreturn))");
-  }
 }
 
 void Unparse_ExprStmt::unparseFunctionArgs(SgFunctionDeclaration *funcdecl_stmt,
@@ -2689,6 +2689,8 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
   if (parenthesized) {
     curprint(")");
   }
+  unp->u_sage->printAttributeSpecifiers(funcdecl_stmt, info,
+                                        SgAttributeSpecifier::e_name);
 
   ROSE_ASSERT(info.SkipClassDefinition() == info.SkipEnumDefinition());
 
@@ -3215,11 +3217,17 @@ void Unparse_ExprStmt::unparseNamespaceDeclarationStatement(
       }
       curprint("namespace ");
     }
+    unp->u_sage->printAttributeSpecifiers(namespaceDeclaration, info,
+                                          SgAttributeSpecifier::e_tag);
     if (!namespaceDeclaration->get_isUnnamedNamespace() &&
         (opening_introducer == nullptr ||
          !opening_introducer->get_contains_namespace_name())) {
       curprint(namespaceDeclaration->get_name().str());
     }
+    unp->u_sage->printAttributeSpecifiers(namespaceDeclaration, info,
+                                          SgAttributeSpecifier::e_name);
+    unp->u_sage->printAttributeSpecifiers(namespaceDeclaration, info,
+                                          SgAttributeSpecifier::e_declarator);
   }
   unparseNamespaceDefinitionStatement(namespaceDefinition, fragment_info);
 }
@@ -4835,14 +4843,6 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     return;
   }
 
-  // DQ (1/19/2014): Adding support for attributes that must be prefixed to the
-  // function declarations (e.g. "__attribute__((regnum(3)))"). It is output
-  // here for non-defining declarations, but in unparseFuncDefnStmt() function
-  // for the attribute to be associated with the defining declaration.
-  if (funcdecl_stmt->isForward() == true && !headerInfo.SkipBaseType()) {
-    unp->u_sage->printPrefixAttributes(funcdecl_stmt, headerInfo);
-  }
-
   SgUnparse_Info ninfo(headerInfo);
 
   requireDeclarationSemanticScope(funcdecl_stmt);
@@ -4910,14 +4910,6 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
     unparseCudaLaunchBounds(funcdecl_stmt, ninfo);
 
-    // Attributes can follow the declarator only if nothing else does.
-    const bool attributes_follow_declarator =
-        funcdecl_stmt->isForward() && !is_defaulted_or_deleted;
-    if (!attributes_follow_declarator) {
-      unp->u_sage->printAttributes(funcdecl_stmt, info);
-      if (funcdecl_stmt->isForward())
-        unp->u_sage->printAttributesForType(funcdecl_stmt, info);
-    }
     ninfo.set_declstatement_ptr(funcdecl_stmt);
 
     if (funcdecl_stmt->get_firstNondefiningDeclaration() != NULL) {
@@ -4959,6 +4951,7 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
 
     unparseRequiresClause(funcdecl_stmt->get_trailingRequiresClause(), info);
+    unp->u_sage->printAttributes(funcdecl_stmt, info);
     unparseDefaultedOrDeleted(funcdecl_stmt);
 
     const bool is_function_try_block =
@@ -4970,10 +4963,6 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
 
     if (funcdecl_stmt->isForward()) {
-      if (attributes_follow_declarator) {
-        unp->u_sage->printAttributes(funcdecl_stmt, info);
-        unp->u_sage->printAttributesForType(funcdecl_stmt, info);
-      }
       if (!ninfo.SkipSemiColon()) {
         curprint(";");
       }
@@ -5017,8 +5006,6 @@ void Unparse_ExprStmt::unparseTemplateFunctionDefnStmt(SgStatement *stmt_,
 
     info.set_SkipFunctionDefinition();
     ASSERT_not_null(funcdefn_stmt->get_declaration());
-
-    unp->u_sage->printPrefixAttributes(funcdefn_stmt->get_declaration(), info);
 
     // DQ (10/15/2006): Mark that we are unparsing a function declaration (or
     // member function declaration) this will help us know when to trim the "::"
@@ -5087,8 +5074,6 @@ void Unparse_ExprStmt::unparseFuncDefnStmt(SgStatement *stmt,
   info.set_SkipFunctionDefinition();
   SgStatement *declstmt = funcdefn_stmt->get_declaration();
   ASSERT_not_null(funcdefn_stmt->get_declaration());
-
-  unp->u_sage->printPrefixAttributes(funcdefn_stmt->get_declaration(), info);
 
   // DQ (10/15/2006): Mark that we are unparsing a function declaration (or
   // member function declaration) this will help us know when to trim the "::"
@@ -5379,6 +5364,8 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
     if (parenthesized) {
       curprint(")");
     }
+    unp->u_sage->printAttributeSpecifiers(mfuncdecl_stmt, info,
+                                          SgAttributeSpecifier::e_name);
 
     SgUnparse_Info ninfo2(info);
     // A source declaration group may suppress this member's shared return
@@ -5583,16 +5570,16 @@ void Unparse_ExprStmt::unparseMemberFunctionPostDeclaratorModifiers(
     SgMemberFunctionDeclaration *mfuncdecl_stmt, SgUnparse_Info &info) {
   unparseRequiresClause(mfuncdecl_stmt->get_trailingRequiresClause(), info);
 
-  if (mfuncdecl_stmt->get_source_pure_specifier_written()) {
-    curprint(" = 0");
-  }
   if (mfuncdecl_stmt->get_source_final_written()) {
     curprint(" final");
   }
   if (mfuncdecl_stmt->get_source_override_written()) {
     curprint(" override");
   }
-
+  unp->u_sage->printAttributes(mfuncdecl_stmt, info);
+  if (mfuncdecl_stmt->get_source_pure_specifier_written()) {
+    curprint(" = 0");
+  }
   unparseDefaultedOrDeleted(mfuncdecl_stmt);
 }
 
@@ -5881,27 +5868,7 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
         ROSE_ABORT();
       }
       }
-      // GNU visibility/type_visibility attributes on a class belong in the
-      // decl-specifier sequence.  The typed modifier is declaration-local;
-      // emit it here before the class name rather than through the generic
-      // post-declarator attribute path.
-      unp->u_sage->printGnuVisibilityAttributes(classdecl_stmt,
-                                                /*leading_space=*/false);
-      // GNU class alignment is a decl-specifier attribute.  This position is
-      // valid for both forward declarations and definitions and is the one
-      // source-emission owner for SgClassDeclaration alignment; the generic
-      // post-name and post-body paths deliberately exclude class alignment.
-      const int alignmentValue = classdecl_stmt->get_declarationModifier()
-                                     .get_typeModifier()
-                                     .get_gnu_attribute_alignment();
-      unp->u_sage->printAlignmentSpecifiers(
-          classdecl_stmt, info, Unparse_MOD_SAGE::AlignmentPosition::TagHead);
-      if (alignmentValue >= 0 &&
-          classdecl_stmt->get_alignment_specifiers().empty()) {
-        curprint("__attribute__((aligned(");
-        curprint(StringUtility::numberToString(alignmentValue));
-        curprint("))) ");
-      }
+      unp->u_sage->printTagAttributes(classdecl_stmt, info);
 
       /* have to make sure if it needs qualifier or not */
 
@@ -5967,8 +5934,6 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
       if (classdecl_stmt->get_declarationModifier().isFinal()) {
         curprint(" final");
       }
-
-      unp->u_sage->printAttributes(classdecl_stmt, info);
 
       if (classdecl_stmt->isForward() && !info.SkipSemiColon()) {
         curprint(";");
@@ -6264,46 +6229,8 @@ void Unparse_ExprStmt::unparseClassDefnStmt(SgStatement *stmt,
     }
   }
 
-  unparseTypeAttributes(classdefn_stmt->get_declaration());
-}
-
-void Unparse_ExprStmt::unparseTypeAttributes(
-    SgDeclarationStatement *declaration) {
-  ASSERT_not_null(declaration);
-
-  bool isGnuAttributeTransparentUnion = declaration->get_declarationModifier()
-                                            .get_typeModifier()
-                                            .isGnuAttributeTransparentUnion();
-
-  // If this came from a type then declaration is the first nondefining
-  // declaration (see test2012_10_4.c).
-  bool definingDeclaration_isGnuAttributeTransparentUnion = false;
-  if (declaration->get_definingDeclaration() != NULL)
-    definingDeclaration_isGnuAttributeTransparentUnion =
-        declaration->get_definingDeclaration()
-            ->get_declarationModifier()
-            .get_typeModifier()
-            .isGnuAttributeTransparentUnion();
-
-  if (definingDeclaration_isGnuAttributeTransparentUnion == true)
-    isGnuAttributeTransparentUnion = true;
-
-  // This should only be set for unions.
-  if (isGnuAttributeTransparentUnion == true) {
-    curprint(" __attribute__((__transparent_union__))");
-  }
-
-  if (declaration->get_declarationModifier()
-          .get_typeModifier()
-          .isGnuAttributePacked() == true) {
-    curprint(" __attribute__((packed))");
-  }
-
-  // Alignment has one declaration-kind-specific emission owner.  A class
-  // emits it in the decl-specifier sequence before its name; a typedef emits
-  // it through printAttributes after its declarator.  Repeating it here after
-  // an embedded definition duplicates typedef alignment and previously also
-  // gave class definitions two competing attribute positions.
+  unp->u_sage->printAttributeSpecifiers(classdefn_stmt->get_declaration(), info,
+                                        SgAttributeSpecifier::e_declarator);
 }
 
 void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
@@ -6362,8 +6289,7 @@ void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
     unp->u_sage->printSpecifier(enum_stmt, info);
 
     curprint(enum_string);
-    unp->u_sage->printAlignmentSpecifiers(
-        enum_stmt, info, Unparse_MOD_SAGE::AlignmentPosition::TagHead);
+    unp->u_sage->printTagAttributes(enum_stmt, info);
 
     ASSERT_not_null(enum_stmt);
 
@@ -6386,8 +6312,6 @@ void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
             "declaration reached standalone enum emission\n");
     ROSE_ABORT();
   }
-
-  unp->u_sage->printAttributes(enum_stmt, info);
 
   if (enum_stmt->get_underlying_type_source_spelled()) {
     if (enum_stmt->get_field_type() == nullptr) {
@@ -6434,6 +6358,10 @@ void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
       tmp_name = field->get_name();
       tmp_init = field->get_initializer();
       curprint(tmp_name.str());
+      unp->u_sage->printAttributeSpecifiers(field, info,
+                                            SgAttributeSpecifier::e_name);
+      unp->u_sage->printAttributeSpecifiers(field, info,
+                                            SgAttributeSpecifier::e_declarator);
       if (tmp_init != NULL) {
         curprint(" = ");
         unparseExpression(tmp_init, ninfo);
@@ -6466,6 +6394,8 @@ void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
   if (enum_stmt == enum_stmt->get_definingDeclaration()) {
     curprint(source_enumerators.empty() ? "}" : " }");
   }
+  unp->u_sage->printAttributeSpecifiers(enum_stmt, info,
+                                        SgAttributeSpecifier::e_declarator);
 
   if (!info.SkipSemiColon()) {
     curprint(";");
@@ -7513,6 +7443,9 @@ void Unparse_ExprStmt::unparseTemplateTypedefDeclaration(SgStatement *stmt,
   curprint("\nusing ");
 
   curprint(templateTypedef_stmt->get_name().str());
+  unp->u_sage->printAttributeSpecifiers(templateTypedef_stmt, info,
+                                        SgAttributeSpecifier::e_name);
+  unp->u_sage->printAttributes(templateTypedef_stmt, info);
 
   curprint(" = ");
 
@@ -7711,6 +7644,9 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
 
     curprint("using ");
     curprint(typedef_stmt->get_name().str());
+    unp->u_sage->printAttributeSpecifiers(typedef_stmt, info,
+                                          SgAttributeSpecifier::e_name);
+    unp->u_sage->printAttributes(typedef_stmt, info);
     curprint(" = ");
 
     SgUnparse_Info ninfo_for_type(ninfo);
@@ -7737,12 +7673,6 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
         baseTypeQualification.typeElaboration);
 
     unp->u_type->unparseType(btype, ninfo_for_type);
-
-    if (outputTypeDefinition == true) {
-      unparseTypeAttributes(typedef_stmt);
-    }
-
-    unp->u_sage->printAttributes(typedef_stmt, info);
 
     if (!info.SkipSemiColon()) {
       curprint(";");
@@ -7778,6 +7708,8 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
       ROSE_ABORT();
     }
     curprint(typedef_stmt->get_name().str());
+    unp->u_sage->printAttributeSpecifiers(typedef_stmt, info,
+                                          SgAttributeSpecifier::e_name);
     unp->u_sage->printAttributes(typedef_stmt, info);
     if (!info.SkipSemiColon()) {
       curprint(";");
@@ -7961,6 +7893,8 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
     unp->u_type->unparseType(btype, ninfo_for_type);
 
     curprint(typedef_stmt->get_name().str());
+    unp->u_sage->printAttributeSpecifiers(typedef_stmt, info,
+                                          SgAttributeSpecifier::e_name);
 
     // Now unparse the second part of the typedef
 
@@ -8118,6 +8052,8 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
     // The name of the type (X, in the following example) has to appear after
     // the declaration. Example: struct { int a; } X;
     curprint(typedef_stmt->get_name().str());
+    unp->u_sage->printAttributeSpecifiers(typedef_stmt, info,
+                                          SgAttributeSpecifier::e_name);
 
     // The part of the declarator after the name, such as array bounds or a
     // parameter list, writes no definition: a definition the typedef owns is
@@ -8144,11 +8080,6 @@ void Unparse_ExprStmt::unparseTypeDefStmt(SgStatement *stmt,
     ninfo.unset_inTypedefDecl();
   }
 
-  if (outputTypeDefinition == true) {
-    unparseTypeAttributes(typedef_stmt);
-  }
-
-  // DQ (2/26/2013): Output any attributes.
   unp->u_sage->printAttributes(typedef_stmt, info);
 
   if (!info.SkipSemiColon()) {
@@ -8569,14 +8500,11 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
         }
         }
 
-        unp->u_sage->printAlignmentSpecifiers(
-            templateClassDeclaration, ninfo,
-            Unparse_MOD_SAGE::AlignmentPosition::TagHead);
+        unp->u_sage->printTagAttributes(templateClassDeclaration, ninfo);
         curprint(exactStatementNameQualification(unp, templateClassDeclaration,
                                                  ninfo)
                      .qualifier);
         unparseTemplateClassName(this, templateClassDeclaration, ninfo);
-        unp->u_sage->printAttributes(templateClassDeclaration, ninfo);
       }
 
       ninfo.set_declstatement_ptr(NULL);
@@ -8661,6 +8589,7 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
         }
         unparseRequiresClause(functionDeclaration->get_trailingRequiresClause(),
                               ninfo);
+        unp->u_sage->printAttributes(functionDeclaration, ninfo);
         unparseDefaultedOrDeleted(functionDeclaration);
       }
 

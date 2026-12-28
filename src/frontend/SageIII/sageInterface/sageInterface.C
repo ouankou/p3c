@@ -22218,6 +22218,33 @@ void SageInterface::setStatic(SgDeclarationStatement *stmt) {
   stmt->set_isModified(true);
 }
 
+void SageInterface::addGnuAttribute(
+    SgNode *declared, const std::string &name,
+    const std::vector<SgExpression *> &arguments) {
+  auto *variable = isSgInitializedName(declared);
+  auto *declaration = isSgDeclarationStatement(declared);
+  ROSE_ASSERT(variable != nullptr || declaration != nullptr);
+  auto *specifier = new SgAttributeSpecifier(
+      SgAttributeSpecifier::e_gnu, SgAttributeSpecifier::e_declarator, "", name,
+      "", arguments.empty() ? nullptr : buildExprListExp(arguments));
+  setSourcePositionForTransformation(specifier);
+  specifier->set_parent(declared);
+  (variable != nullptr ? variable->get_attribute_specifiers()
+                       : declaration->get_attribute_specifiers())
+      .push_back(specifier);
+}
+
+void SageInterface::copyAttributes(SgDeclarationStatement *from,
+                                   SgDeclarationStatement *to) {
+  ROSE_ASSERT(from != nullptr && to != nullptr && from != to);
+  for (SgAttributeSpecifier *attribute : from->get_attribute_specifiers()) {
+    auto *copy = isSgAttributeSpecifier(deepCopy(attribute));
+    setSourcePositionForTransformation(copy);
+    copy->set_parent(to);
+    to->get_attribute_specifiers().push_back(copy);
+  }
+}
+
 bool SageInterface::isExtern(SgDeclarationStatement *stmt) {
   ROSE_ASSERT(stmt);
   return ((stmt->get_declarationModifier()).get_storageModifier()).isExtern();

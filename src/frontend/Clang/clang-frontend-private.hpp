@@ -3525,6 +3525,27 @@ protected:
   std::unordered_set<unsigned> p_pragma_attribute_locations;
   // Such an attribute is written by the pragma, not by the declaration.
   bool isPragmaAttribute(const clang::Attr *attribute) const;
+  struct ExplicitInstantiationSource;
+  // Whether the attribute is a part of this very declaration in the source, or
+  // of a directive that instantiates it.
+  bool isWrittenAttribute(
+      const clang::Decl *decl, const clang::Attr *attribute,
+      const ExplicitInstantiationSource *directive = nullptr) const;
+  // Gives `node` the attributes that the source writes on `decl`, or on the
+  // directive that instantiates it.
+  void
+  translateAttributes(clang::Decl *decl, SgNode *node,
+                      const ExplicitInstantiationSource *directive = nullptr);
+  void addAttributeSpecifiers(
+      const clang::Decl *decl, SgNode *node,
+      const ExplicitInstantiationSource *directive = nullptr);
+  SgAttributeSpecifier::place_enum
+  placeOfAttribute(const clang::Decl *decl, const clang::Attr *attribute,
+                   const ExplicitInstantiationSource *directive) const;
+  std::string nameApartFromMacros(const std::string &name) const;
+  // Returns false if an argument has a form that isn't supported yet.
+  bool translateAttributeArguments(const clang::Attr *attribute,
+                                   SgName &keyword, SgExprListExp *&arguments);
   std::vector<ExpandedTokenRecord> p_expanded_tokens;
   std::unordered_map<unsigned, ClangExpandedTokenOrder>
       p_expanded_token_order_by_raw_location;

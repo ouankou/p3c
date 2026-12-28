@@ -734,10 +734,32 @@ void Unparse_MOD_SAGE::outputTemplateSpecializationSpecifier(
   }
 }
 
+// Not every compiler accepts attributes behind the declarator of a function
+// definition or of an explicit instantiation.
+static bool hasVisibilityInFront(const SgDeclarationStatement *declaration) {
+  const auto *function = isSgFunctionDeclaration(declaration);
+  return (function != nullptr && function->get_definition() != nullptr) ||
+         ((function != nullptr ||
+           isSgVariableDeclaration(declaration) != nullptr) &&
+          isSgTemplateInstantiationDirectiveStatement(
+              declaration->get_parent()) != nullptr);
+}
+
 void Unparse_MOD_SAGE::printSpecifier2(SgDeclarationStatement *decl_stmt,
                                        SgUnparse_Info &info) {
   ASSERT_not_null(decl_stmt);
   outputTemplateSpecializationSpecifier(decl_stmt, info);
+  if (hasVisibilityInFront(decl_stmt))
+    printGnuVisibilityAttributes(decl_stmt, /*leading_space=*/false);
+  printAttributeSpecifiers(decl_stmt, info, SgAttributeSpecifier::e_prefix);
+  if (auto *variables = isSgVariableDeclaration(decl_stmt)) {
+    SgInitializedName *variable = variables->get_variables().front();
+    printAttributeSpecifiers(variable, info, SgAttributeSpecifier::e_prefix);
+    printAlignmentSpecifiers(variable, info, AlignmentPosition::Prefix);
+    SgVariableDefinition *definition = variable->get_definition();
+    if (definition != nullptr && definition->get_has_no_unique_address())
+      curprint("[[no_unique_address]] ");
+  }
 
   if (isSgClassDeclaration(decl_stmt) == nullptr &&
       isSgEnumDeclaration(decl_stmt) == nullptr)
@@ -1018,143 +1040,58 @@ void Unparse_MOD_SAGE::printAlignmentSpecifiers(SgNode *owner,
   }
 }
 
-void Unparse_MOD_SAGE::printAttributes(SgInitializedName *initializedName,
-                                       SgUnparse_Info &info) {
-  // FIXME: __cleanup__ and __init_priority__ are not yet implemented.
-  if (initializedName->isGnuAttributeUsed() == true) {
-    curprint(" __attribute__((used)) ");
-  }
-
-  if (initializedName->isGnuAttributeUnused() == true) {
-    curprint(" __attribute__((unused)) ");
-  }
-
-  if (initializedName->isGnuAttributeWeak() == true) {
-    curprint(" __attribute__((weak)) ");
-  }
-
-  if (initializedName->isGnuAttributeDeprecated() == true) {
-    curprint(" __attribute__((deprecated)) ");
-  }
-
-  if (initializedName->isGnuAttributeNoCommon() == true) {
-    curprint(" __attribute__((noCommon)) ");
-  }
-
-  if (initializedName->isGnuAttributeTransparentUnion() == true) {
-    curprint(" __attribute__((transparent_union)) ");
-  }
-
-  if (initializedName->isGnuAttributeWeakReference() == true) {
-    curprint(" __attribute__((weak_reference)) ");
-  }
-
-  // GNU noreturn applies here to variables of function pointer type.
-  if (initializedName->isGnuAttributeNoReturn() == true) {
-    curprint(" __attribute__((noreturn)) ");
-  }
-
-  if (initializedName->isGnuAttributeNoReorder() == true) {
-    curprint(" __attribute__((no_reorder)) ");
-  }
-
-  if (initializedName->get_gnu_attribute_section_name().size() > 0) {
-    curprint(" __attribute__((section(\"");
-    curprint(initializedName->get_gnu_attribute_section_name());
-    curprint("\"))) ");
-  }
-
-  const int alignmentValue = initializedName->get_gnu_attribute_alignment();
-
-  printAlignmentSpecifiers(initializedName, info, AlignmentPosition::Suffix);
-  if (alignmentValue >= 0 &&
-      initializedName->get_alignment_specifiers().empty()) {
-    curprint(" __attribute__((aligned(");
-    curprint(StringUtility::numberToString(alignmentValue));
-    curprint("))) ");
+void Unparse_MOD_SAGE::printAttributeSpecifiers(
+    SgNode *owner, SgUnparse_Info &info,
+    SgAttributeSpecifier::place_enum place) {
+  auto *name = isSgInitializedName(owner);
+  auto *declaration = isSgDeclarationStatement(owner);
+  ROSE_ASSERT(name != nullptr || declaration != nullptr);
+  for (const auto *specifier : name != nullptr
+                                   ? name->get_attribute_specifiers()
+                                   : declaration->get_attribute_specifiers()) {
+    ASSERT_not_null(specifier);
+    ROSE_ASSERT(specifier->get_parent() == owner);
+    specifier->validate();
+    if (specifier->get_place() != place)
+      continue;
+    const bool is_suffix = place == SgAttributeSpecifier::e_name ||
+                           place == SgAttributeSpecifier::e_declarator;
+    if (is_suffix)
+      curprint(" ");
+    const auto syntax = specifier->get_syntax();
+    curprint(syntax == SgAttributeSpecifier::e_gnu        ? "__attribute__(("
+             : syntax == SgAttributeSpecifier::e_standard ? "[["
+                                                          : "__declspec(");
+    if (!specifier->get_attribute_scope().is_null())
+      curprint(specifier->get_attribute_scope().getString() + "::");
+    curprint(specifier->get_attribute_name().getString());
+    if (SgExprListExp *arguments = specifier->get_arguments()) {
+      curprint("(");
+      const char *separator = "";
+      if (!specifier->get_keyword().is_null()) {
+        curprint(specifier->get_keyword().getString());
+        separator = ", ";
+      }
+      for (SgExpression *argument : arguments->get_expressions()) {
+        curprint(separator);
+        unp->u_exprStmt->unparseExpression(argument, info);
+        separator = ", ";
+      }
+      curprint(")");
+    }
+    curprint(syntax == SgAttributeSpecifier::e_gnu        ? "))"
+             : syntax == SgAttributeSpecifier::e_standard ? "]]"
+                                                          : ")");
+    if (!is_suffix)
+      curprint(" ");
   }
 }
 
-void Unparse_MOD_SAGE::printAttributesForType(SgDeclarationStatement *decl_stmt,
-                                              SgUnparse_Info &info) {
-  ASSERT_not_null(decl_stmt);
-
-  SgVariableDeclaration *variableDeclaration =
-      isSgVariableDeclaration(decl_stmt);
-  if (variableDeclaration != NULL) {
-    if (decl_stmt->get_declarationModifier()
-            .get_typeModifier()
-            .isGnuAttributePacked() == true) {
-      curprint(" __attribute__((packed))");
-    }
-  }
-
-  // DQ (1/6/2014): Added support for specification of noreturn (function type)
-  // attribute. This is one of two place where the attribute may be used (after
-  // the function declaration) and after the function pointer function parameter
-  // in a function's parameter list.
-  SgFunctionDeclaration *functionDeclaration =
-      isSgFunctionDeclaration(decl_stmt);
-  if (functionDeclaration != NULL) {
-    if (functionDeclaration->get_declarationModifier()
-                .get_typeModifier()
-                .isGnuAttributeNoReturn() == true &&
-        functionDeclaration->get_using_C11_Noreturn_keyword() == false) {
-      curprint(" __attribute__((noreturn))");
-    }
-
-    if (functionDeclaration->get_declarationModifier()
-            .get_typeModifier()
-            .isGnuAttributeConst() == true) {
-      curprint(" __attribute__((const))");
-    }
-
-    if (functionDeclaration->get_declarationModifier()
-            .get_typeModifier()
-            .isGnuAttributeWarnUnusedResult() == true) {
-      curprint(" __attribute__((warn_unused_result))");
-    }
-
-    const SgFunctionModifier::gnu_attribute_parameter_index_list_list_t
-        &nonnullParameterIndexLists =
-            functionDeclaration->get_functionModifier()
-                .get_gnu_attribute_nonnull_parameter_index_lists();
-    if (nonnullParameterIndexLists.empty() == false) {
-      for (const SgFunctionModifier::gnu_attribute_parameter_index_list_t
-               &indices : nonnullParameterIndexLists) {
-        curprint(" __attribute__((nonnull");
-        if (indices.empty() == false) {
-          curprint("(");
-          for (size_t i = 0; i < indices.size(); ++i) {
-            if (i != 0) {
-              curprint(", ");
-            }
-            curprint(StringUtility::numberToString(indices[i]));
-          }
-          curprint(")");
-        }
-        curprint("))");
-      }
-    } else if (functionDeclaration->get_declarationModifier()
-                   .get_typeModifier()
-                   .isGnuAttributeNonnull() == true) {
-      curprint(" __attribute__((nonnull))");
-    }
-
-    // DQ (2/7/2014): attribute set using:
-    // decl->get_functionModifier().set_gnu_attribute_named_alias(alias_name);
-    if (functionDeclaration->get_functionModifier()
-                .get_gnu_attribute_named_alias()
-                .empty() == false &&
-        functionDeclaration->get_functionModifier()
-                .isGnuAttributeWeakReference() == false) {
-      string alias = functionDeclaration->get_functionModifier()
-                         .get_gnu_attribute_named_alias();
-      curprint(" __attribute__((alias(\"");
-      curprint(alias);
-      curprint("\")))");
-    }
-  }
+void Unparse_MOD_SAGE::printAttributes(SgInitializedName *initializedName,
+                                       SgUnparse_Info &info) {
+  printAlignmentSpecifiers(initializedName, info, AlignmentPosition::Suffix);
+  printAttributeSpecifiers(initializedName, info,
+                           SgAttributeSpecifier::e_declarator);
 }
 
 void Unparse_MOD_SAGE::printAttributes(SgDeclarationStatement *decl_stmt,
@@ -1165,137 +1102,22 @@ void Unparse_MOD_SAGE::printAttributes(SgDeclarationStatement *decl_stmt,
 
   ASSERT_not_null(decl_stmt);
 
-  const int alignmentValue = decl_stmt->get_declarationModifier()
-                                 .get_typeModifier()
-                                 .get_gnu_attribute_alignment();
+  // These have attributes in other places
+  if (isSgClassDeclaration(decl_stmt) != nullptr ||
+      isSgEnumDeclaration(decl_stmt) != nullptr)
+    return;
 
-  // A class declaration owns this attribute in its decl-specifier sequence,
-  // between the class-key and class name.  Emitting it through this generic
-  // post-declarator path produces invalid defining syntax
-  // (`struct Name __attribute__((aligned(N))) {}`).
-  if (isSgClassDeclaration(decl_stmt) == nullptr &&
-      isSgEnumDeclaration(decl_stmt) == nullptr)
-    printAlignmentSpecifiers(decl_stmt, info, AlignmentPosition::Suffix);
-  if (alignmentValue >= 0 && isSgClassDeclaration(decl_stmt) == nullptr &&
-      decl_stmt->get_alignment_specifiers().empty()) {
-    curprint(" __attribute__((aligned(");
-    curprint(StringUtility::numberToString(alignmentValue));
-    curprint(")))");
-  }
-
-  SgVariableDeclaration *variableDeclaration =
-      isSgVariableDeclaration(decl_stmt);
-  if (variableDeclaration != NULL) {
-    // DQ (12/18/2013): Added support for output of packed attribute (see
-    // test2013_104.c). DQ (12/31/2013): Note that we need to look at the
-    // SgInitializedName in the variable declaration, since we use the type
-    // modifier on the declaration to set the attributes for the type (not the
-    // variable).
-    SgInitializedName *initializedName =
-        SageInterface::getFirstInitializedName(variableDeclaration);
-    ASSERT_not_null(initializedName);
-    if (initializedName->isGnuAttributePacked() == true) {
-      curprint(" __attribute__((packed)) ");
-    }
-  }
-
-  SgFunctionDeclaration *functionDeclaration =
-      isSgFunctionDeclaration(decl_stmt);
-  if (functionDeclaration != NULL) {
-
-    // DQ (2/26/2013): Added noinline attribute code generation.
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeConstructor() == true) {
-      curprint(" __attribute__((constructor)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeDestructor() == true) {
-      curprint(" __attribute__((destructor)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributePure() ==
-        true) {
-      curprint(" __attribute__((pure)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeWeak() ==
-        true) {
-      curprint(" __attribute__((weak)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeUnused() ==
-        true) {
-      curprint(" __attribute__((unused)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeUsed() ==
-        true) {
-      curprint(" __attribute__((used)) ");
-    }
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeDeprecated() == true) {
-      curprint(" __attribute__((deprecated)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeMalloc() ==
-        true) {
-      curprint(" __attribute__((malloc)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeNaked() ==
-        true) {
-      curprint(" __attribute__((naked)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeNoInstrumentFunction() == true) {
-      curprint(" __attribute__((no_instrument_function)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeNoCheckMemoryUsage() == true) {
-      curprint(" __attribute__((no_check_memory_usage)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeNoInline() ==
-        true) {
-      curprint(" __attribute__((noinline)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeAlwaysInline() == true) {
-      // GNU attribute identifiers accept their reserved `__name__` spelling.
-      // Use it for reconstructed syntax so an application macro named
-      // `always_inline` cannot rewrite the attribute payload itself.
-      curprint(" __attribute__((__always_inline__)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier().isGnuAttributeNoThrow() ==
-        true) {
-      curprint(" __attribute__((no_throw)) ");
-    }
-
-    if (functionDeclaration->get_functionModifier()
-            .isGnuAttributeWeakReference() == true) {
-      const string alias = functionDeclaration->get_functionModifier()
-                               .get_gnu_attribute_named_alias();
-      if (alias.empty()) {
-        curprint(" __attribute__((weakref)) ");
-      } else {
-        curprint(" __attribute__((weakref(\"");
-        curprint(alias);
-        curprint("\"))) ");
-      }
-    }
-  }
-
-  // A class declaration emits these in its decl-specifier sequence, between
-  // the class-key and name.  Printing them here after the name produces an
-  // ill-formed class definition (`struct Name __attribute__(...) {}`).
-  if (isSgClassDeclaration(decl_stmt) == nullptr) {
+  printAlignmentSpecifiers(decl_stmt, info, AlignmentPosition::Suffix);
+  if (!hasVisibilityInFront(decl_stmt))
     printGnuVisibilityAttributes(decl_stmt, /*leading_space=*/true);
-  }
+  printAttributeSpecifiers(decl_stmt, info, SgAttributeSpecifier::e_declarator);
+}
+
+void Unparse_MOD_SAGE::printTagAttributes(SgDeclarationStatement *tag,
+                                          SgUnparse_Info &info) {
+  printAttributeSpecifiers(tag, info, SgAttributeSpecifier::e_tag);
+  printGnuVisibilityAttributes(tag, /*leading_space=*/false);
+  printAlignmentSpecifiers(tag, info, AlignmentPosition::TagHead);
 }
 
 void Unparse_MOD_SAGE::printGnuVisibilityAttributes(
@@ -1365,29 +1187,6 @@ void Unparse_MOD_SAGE::printGnuVisibilityAttributes(
                            "visibility", "visibility");
   printVisibilityAttribute(declarationModifier.get_gnu_type_visibility(),
                            "type_visibility", "type visibility");
-}
-
-void Unparse_MOD_SAGE::printPrefixAttributes(SgDeclarationStatement *decl_stmt,
-                                             SgUnparse_Info &info) {
-  SgFunctionDeclaration *functionDeclaration =
-      isSgFunctionDeclaration(decl_stmt);
-  if (functionDeclaration != NULL) {
-    // DQ (1/19/2014): Add support for prefix attributes.
-    // DQ (1/19/2014): Adding support for gnu attribute regnum to support use in
-    // Valgrind application.
-    int gnu_regparm_value = functionDeclaration->get_gnu_regparm_attribute();
-
-    // DQ (5/27/2015): Note that zero is a ligitimate value to use, so the
-    // default should be -1. if (gnu_regparm_value > 0)
-    if (gnu_regparm_value >= 0) {
-      string s = StringUtility::numberToString(gnu_regparm_value);
-      curprint(" __attribute__((regparm(");
-      curprint(s);
-
-      // Add trailing space since this is for a prefixed attribute.
-      curprint("))) ");
-    }
-  }
 }
 
 void Unparse_MOD_SAGE::setupColorCodes(

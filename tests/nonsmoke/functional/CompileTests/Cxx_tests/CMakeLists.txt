@@ -59,6 +59,7 @@ set(CXX_TESTCODES
   rex_frontend_unsigned_constructions.cpp
   rex_frontend_user_defined_literal_classes.cpp
   rex_frontend_friend_templates.cpp
+  rex_frontend_attributes.cpp
   rex_frontend_auto_keywords.cpp
   rex_frontend_bit_int.cpp
   rex_frontend_base_specifier_identity.cpp
@@ -9433,6 +9434,11 @@ foreach(_rex_declarator_tag_mode structure token_structure)
     rex_frontend_declarator_tag_owner.cpp)
 endforeach()
 
+foreach(_standard c++14 c++20)
+  rex_add_attribute_test(rex_frontend_attributes.cpp ${_standard}
+                         ${CMAKE_CXX_COMPILER} Cxx_tests)
+endforeach()
+
 # The output, headers included, defines the same types as the input and computes
 # the same values.
 find_program(BASH_EXECUTABLE bash REQUIRED)
@@ -9464,6 +9470,7 @@ endforeach()
 
 foreach(_source
   rex_frontend_anonymous_union_members
+  rex_frontend_attributes
   rex_frontend_auto_keywords
   rex_frontend_bit_int
   rex_frontend_block_default_arguments

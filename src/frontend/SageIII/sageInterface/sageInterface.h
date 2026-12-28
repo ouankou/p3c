@@ -556,6 +556,14 @@ bool ROSE_DLL_API isStatic(SgDeclarationStatement *stmt);
 //! Set a declaration as static
 ROSE_DLL_API void setStatic(SgDeclarationStatement *stmt);
 
+//! Writes `__attribute__((name(arguments)))` behind a variable or function.
+ROSE_DLL_API void
+addGnuAttribute(SgNode *declared, const std::string &name,
+                const std::vector<SgExpression *> &arguments = {});
+//! Gives `to` the attributes that the source writes on `from`.
+ROSE_DLL_API void copyAttributes(SgDeclarationStatement *from,
+                                 SgDeclarationStatement *to);
+
 //! Check if a declaration has an "extern" modifier
 ROSE_DLL_API bool isExtern(SgDeclarationStatement *stmt);
 

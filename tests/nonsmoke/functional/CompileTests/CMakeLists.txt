@@ -969,6 +969,26 @@ function(rex_lock_test_for_input test_name)
   endforeach()
 endfunction()
 
+# Clang finds the same attributes in the translated program as in the source, and
+# the program runs.
+function(rex_add_attribute_test source standard compiler label)
+  get_filename_component(_name ${source} NAME_WE)
+  string(MAKE_C_IDENTIFIER ${_name}_${standard} _name)
+  add_test(
+    NAME ${label}_${_name}_same
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_name}; mkdir ${_name}; cd ${_name}; \
+       for mode in '' -rose:unparse_tokens -rose:unparseHeaderFiles; do \
+         sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_attributes.sh \
+           ${CMAKE_CURRENT_SOURCE_DIR}/${source} -std=${standard} \
+           ${compiler} $<TARGET_FILE:testTranslator> \$mode; \
+       done"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(${label}_${_name}_same PROPERTIES
+    LABELS "${label};rex;CFE;UNPARSER")
+endfunction()
+
 # CTest permits duplicate names, which makes selection and result attribution
 # ambiguous even though every underlying command remains registered.  Imported
 # suites often reuse specimen basenames in different source directories, so

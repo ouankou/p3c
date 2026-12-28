@@ -1444,6 +1444,8 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
     }
   }
 
+  unp->u_sage->printAttributeSpecifiers(lambdaFunction, lambdaInfo,
+                                        SgAttributeSpecifier::e_name);
   if (lambdaFunction->get_functionModifier().isCudaHost()) {
     curprint("__host__ ");
   }
@@ -1462,8 +1464,9 @@ void Unparse_ExprStmt::unparseLambdaExpression(SgExpression *expr,
     curprint(")");
   }
 
+  unp->u_sage->printGnuVisibilityAttributes(lambdaFunction,
+                                            /*leading_space=*/true);
   unp->u_sage->printAttributes(lambdaFunction, lambdaInfo);
-  unp->u_sage->printAttributesForType(lambdaFunction, lambdaInfo);
 
   if (lambdaExp->get_is_mutable() == true) {
     curprint(" mutable ");
