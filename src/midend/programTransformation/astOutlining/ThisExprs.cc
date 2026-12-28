@@ -194,9 +194,15 @@ static void replaceThisExprs(ASTtools::ThisExprSet_t &this_exprs,
     if (access != nullptr && access->get_lhs_operand() == receiver &&
         access->get_emission_role() == SgArrowExp::e_implicit_object_access)
       access->set_emission_role(SgArrowExp::e_emit_arrow_operator);
-    // A lambda that captures `this` has a copy of the pointer.
-    if (auto *capture = isSgLambdaCapture(e_this->get_parent()))
+    // A lambda that captures `this` has a copy of the pointer, which only [=]
+    // makes without naming the variable.
+    if (auto *capture = isSgLambdaCapture(e_this->get_parent())) {
+      auto *lambda = isSgLambdaExp(capture->get_parent()->get_parent());
+      ASSERT_not_null(lambda);
       capture->set_capture_by_reference(false);
+      capture->set_implicit(lambda->get_capture_default() &&
+                            !lambda->get_default_is_by_reference());
+    }
     SageInterface::replaceExpression(e_this, e_repl);
   }
 }
@@ -258,6 +264,23 @@ static SgSymbol *getPublishedSymbolForThisPointerType(SgType *pointer_type) {
   return NULL;
 }
 
+SgPointerType *
+ASTtools::buildThisPointerType(SgType *object,
+                               const SgMemberFunctionType *function) {
+  if (function->isConstFunc() || function->isVolatileFunc() ||
+      function->isRestrictFunc()) {
+    SgTypeModifier modifier;
+    if (function->isConstFunc())
+      modifier.get_constVolatileModifier().setConst();
+    if (function->isVolatileFunc())
+      modifier.get_constVolatileModifier().setVolatile();
+    if (function->isRestrictFunc())
+      modifier.setRestrict();
+    object = SageBuilder::buildModifierType(object, modifier);
+  }
+  return SgPointerType::createType(object);
+}
+
 static SgType *
 buildImplicitThisPointerType(SgClassSymbol *sym,
                              const SgMemberFunctionDeclaration *member_decl) {
@@ -284,20 +307,7 @@ buildImplicitThisPointerType(SgClassSymbol *sym,
     ROSE_ABORT();
   }
 
-  if (member_type->isConstFunc() || member_type->isVolatileFunc() ||
-      member_type->isRestrictFunc()) {
-    SgTypeModifier modifier;
-    if (member_type->isConstFunc())
-      modifier.get_constVolatileModifier().setConst();
-    if (member_type->isVolatileFunc())
-      modifier.get_constVolatileModifier().setVolatile();
-    if (member_type->isRestrictFunc())
-      modifier.setRestrict();
-
-    base_type = SageBuilder::buildModifierType(base_type, modifier);
-  }
-
-  return SgPointerType::createType(base_type);
+  return ASTtools::buildThisPointerType(base_type, member_type);
 }
 
 static bool isNonStaticMemberFunctionDecl(const SgFunctionDeclaration *decl) {
@@ -374,17 +384,7 @@ static bool isImplicitMemberVarRef(const SgVarRefExp *var_ref) {
   if (sym == NULL)
     return false;
 
-  if (!isNonStaticMemberVariableDecl(sym->get_declaration()))
-    return false;
-
-  // A qualified member name denotes the member entity itself, most notably in
-  // a pointer-to-member expression such as `&C::field`.  It does not consume
-  // an implicit object.  The frontend records that written distinction
-  // directly on the reference; using only the surrounding dot/arrow shape
-  // mistakes qualified entity references for hidden `this` uses.
-  if (var_ref->get_explicit_name_qualification_length() > 0 ||
-      var_ref->get_explicit_global_qualification() ||
-      !var_ref->get_explicit_name_qualification_tokens().empty()) {
+  if (!isNonStaticMemberVariableDecl(sym->get_declaration())) {
     return false;
   }
 
@@ -408,22 +408,35 @@ static bool isImplicitMemberVarRef(const SgVarRefExp *var_ref) {
   return true;
 }
 
-static void replaceImplicitMemberFunctionCalls(SgBasicBlock *b,
-                                               SgVariableDeclaration *decl) {
-  if (b == NULL || decl == NULL)
-    return;
+// The calls of member functions and the data members that use the object of the
+// enclosing member function without writing `this`
+struct ImplicitThisUses {
+  std::vector<SgFunctionCallExp *> calls;
+  std::vector<SgVarRefExp *> members;
 
-  SgVariableSymbol *sym = SageInterface::getFirstVarSym(decl);
-  ROSE_ASSERT(sym != NULL);
+  bool empty() const { return calls.empty() && members.empty(); }
+};
 
-  typedef Rose_STL_Container<SgNode *> NodeList_t;
-  NodeList_t calls = NodeQuery::querySubTree(const_cast<SgBasicBlock *>(b),
-                                             V_SgFunctionCallExp);
-  for (NodeList_t::iterator i = calls.begin(); i != calls.end(); ++i) {
-    SgFunctionCallExp *call = isSgFunctionCallExp(*i);
-    if (call == NULL || !isImplicitMemberFunctionCall(call))
+static ImplicitThisUses collectImplicitThisUses(SgBasicBlock *body) {
+  ImplicitThisUses uses;
+  for (SgNode *node : NodeQuery::querySubTree(body, V_SgExpression)) {
+    auto *call = isSgFunctionCallExp(node);
+    auto *member = isSgVarRefExp(node);
+    if ((!isImplicitMemberFunctionCall(call) &&
+         !isImplicitMemberVarRef(member)) ||
+        ASTtools::belongsToNestedClass(node, body))
       continue;
+    if (call != nullptr)
+      uses.calls.push_back(call);
+    else
+      uses.members.push_back(member);
+  }
+  return uses;
+}
 
+static void replaceImplicitMemberFunctionCalls(
+    const std::vector<SgFunctionCallExp *> &calls, SgVariableSymbol *sym) {
+  for (SgFunctionCallExp *call : calls) {
     SgExpression *func_expr = call->get_function();
     if (func_expr == NULL || func_expr->get_parent() != call) {
       cerr << "REX_OUTLINER_INVARIANT[implicit-member-call-owner]: source "
@@ -473,27 +486,15 @@ static void replaceImplicitMemberFunctionCalls(SgBasicBlock *b,
   }
 }
 
-static void replaceImplicitMemberVarRefs(SgBasicBlock *b,
-                                         SgVariableDeclaration *decl) {
-  if (b == NULL || decl == NULL)
-    return;
-
-  SgVariableSymbol *sym = SageInterface::getFirstVarSym(decl);
-  ROSE_ASSERT(sym != NULL);
-
-  typedef Rose_STL_Container<SgNode *> NodeList_t;
-  NodeList_t vars =
-      NodeQuery::querySubTree(const_cast<SgBasicBlock *>(b), V_SgVarRefExp);
-  for (NodeList_t::iterator i = vars.begin(); i != vars.end(); ++i) {
-    SgVarRefExp *var_ref = isSgVarRefExp(*i);
-    if (!isImplicitMemberVarRef(var_ref))
-      continue;
-
+static void
+replaceImplicitMemberVarRefs(const std::vector<SgVarRefExp *> &members,
+                             SgVariableSymbol *sym) {
+  for (SgVarRefExp *var_ref : members) {
     SgVarRefExp *this_ref = SageBuilder::buildVarRefExp(sym);
     ROSE_ASSERT(this_ref != NULL);
 
-    SgVarRefExp *member_ref =
-        SageBuilder::buildVarRefExp(var_ref->get_symbol());
+    // `base::member` keeps its qualification.
+    SgExpression *member_ref = SageInterface::copyExpression(var_ref);
     ROSE_ASSERT(member_ref != NULL);
 
     SgArrowExp *arrow = SageBuilder::buildArrowExp(this_ref, member_ref,
@@ -501,8 +502,19 @@ static void replaceImplicitMemberVarRefs(SgBasicBlock *b,
     ROSE_ASSERT(arrow != NULL);
     SageInterface::publishGeneratedSubtreeOutputOwner(arrow, var_ref);
 
-    SageInterface::replaceExpression(var_ref, arrow, true);
+    SageInterface::replaceExpression(var_ref, arrow);
   }
+}
+
+void ASTtools::replaceThis(SgBasicBlock *body, SgVariableDeclaration *pointer) {
+  ThisExprSet_t this_exprs;
+  collectThisExpressions(body, this_exprs);
+  const ImplicitThisUses implicit_uses = collectImplicitThisUses(body);
+  SgVariableSymbol *symbol = SageInterface::getFirstVarSym(pointer);
+  ROSE_ASSERT(symbol != nullptr);
+  replaceThisExprs(this_exprs, pointer);
+  replaceImplicitMemberFunctionCalls(implicit_uses.calls, symbol);
+  replaceImplicitMemberVarRefs(implicit_uses.members, symbol);
 }
 
 SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
@@ -516,34 +528,8 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
   // Find all 'this' expressions.
   ASTtools::ThisExprSet_t this_exprs;
   ASTtools::collectThisExpressions(b, this_exprs);
-  bool has_implicit_calls = false;
-  bool has_implicit_member_refs = false;
-  {
-    typedef Rose_STL_Container<SgNode *> NodeList_t;
-    NodeList_t calls = NodeQuery::querySubTree(const_cast<SgBasicBlock *>(b),
-                                               V_SgFunctionCallExp);
-    for (NodeList_t::iterator i = calls.begin(); i != calls.end(); ++i) {
-      if (isImplicitMemberFunctionCall(isSgFunctionCallExp(*i))) {
-        has_implicit_calls = true;
-        break;
-      }
-    }
-  }
-  {
-    typedef Rose_STL_Container<SgNode *> NodeList_t;
-    NodeList_t vars =
-        NodeQuery::querySubTree(const_cast<SgBasicBlock *>(b), V_SgVarRefExp);
-    for (NodeList_t::iterator i = vars.begin(); i != vars.end(); ++i) {
-      if (isImplicitMemberVarRef(isSgVarRefExp(*i))) {
-        has_implicit_member_refs = true;
-        break;
-      }
-    }
-  }
-
-  if (this_exprs.empty() && !has_implicit_calls &&
-      !has_implicit_member_refs) // No transformation required.
-  {
+  // No transformation required.
+  if (this_exprs.empty() && collectImplicitThisUses(b).empty()) {
 #ifdef __linux__
     if (enable_debug)
       cout << "empty this expression set, exiting " << __PRETTY_FUNCTION__
@@ -604,11 +590,7 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
   Outliner::addThisPointer(decl->get_variables().front());
 
   // Replace instances of SgThisExp with the shadow variable.
-  replaceThisExprs(this_exprs, decl);
-  if (has_implicit_calls)
-    replaceImplicitMemberFunctionCalls(b, decl);
-  if (has_implicit_member_refs)
-    replaceImplicitMemberVarRefs(b, decl);
+  ASTtools::replaceThis(b, decl);
   if (enable_debug) {
     cout << "Debug Outliner::Preprocess::transformThisExprs() output BB is:"
          << b << endl;
