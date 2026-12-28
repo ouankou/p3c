@@ -5655,6 +5655,8 @@ void collectTypeDependencyIds(const JsonValue &json,
       }
     }
     harvest_id(json.find("symbol_declaration"), true);
+    harvest_id(json.find("class_symbol_declaration"), true);
+    harvest_id(json.find("nonreal_symbol_declaration"), true);
     harvest_id(json.find("c_implicit_declaration"));
     harvest_id(json.find("semantic_function_declaration"));
     harvest_id(json.find("semantic_member_function_declaration"));
@@ -6892,7 +6894,8 @@ bool declarationConstructionDependencyReady(const AstFileRecord &ast,
              scope->find_symbol_from_declaration(name) != nullptr;
     }
     if (auto *declaration = isSgDeclarationStatement(found->second)) {
-      if (declaration->get_parent() == nullptr)
+      // Other declarations can find their scope through their parent.
+      if (declaration->get_parent() == nullptr && nonreal == nullptr)
         return false;
       SgScopeStatement *scope = declaration->get_scope();
       return scope != nullptr &&
