@@ -112,7 +112,9 @@ SgFunctionType *referenceCallType(SgFunctionCallExp *call) {
     type = pointer->get_base_type()->stripType(strip);
   // A call through an object of dependent type, such as a function object
   // whose type is a template parameter, has no signature until instantiation.
-  if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr)
+  // Neither has a lambda in a template, whose call names no call operator.
+  if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr ||
+      isSgAutoType(type) != nullptr || isSgClassType(type) != nullptr)
     return nullptr;
   auto *functionType = isSgFunctionType(type);
   ROSE_ASSERT(functionType != nullptr);

@@ -2,6 +2,8 @@
 
 #include "sageBuilder.h"
 
+#include <algorithm>
+
 #include <iomanip>
 
 #include <iostream>
@@ -12,6 +14,8 @@
 
 #include "AstConsistencyTests.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 #include "RoseAst.h" // using AST Iterator
 #include "rose_config.h"
 
@@ -20,6 +24,8 @@
 #include "inlinerSupport.h"
 
 #include "replaceExpressionWithStatement.h"
+
+#include "../astOutlining/This.hh"
 
 using namespace std;
 using namespace Rose;
@@ -83,6 +89,108 @@ lambdaExpressionForFunctionDeclaration(SgFunctionDeclaration *functionDecl) {
              ? nullptr
              : lambdaExpressionForClassDeclaration(isSgClassDeclaration(
                    member->get_associatedClassDeclaration()));
+}
+
+// Whether a type names a class or an enumeration that a function declares, such
+// as the closure of a lambda. A copy of the function declares another one.
+bool namesDeclarationIn(SgType *type, SgFunctionDefinition *function) {
+  auto *named = isSgNamedType(type->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
+      SgType::STRIP_ARRAY_TYPE | SgType::STRIP_TYPEDEF_TYPE |
+      SgType::STRIP_DECLTYPE_TYPE));
+  if (named == nullptr)
+    return false;
+  SgDeclarationStatement *declaration = named->get_declaration();
+  if (SageInterface::isAncestor(function, declaration))
+    return true;
+  auto *instance = isSgTemplateInstantiationDecl(declaration);
+  if (instance == nullptr)
+    return false;
+  const SgTemplateArgumentPtrList &arguments =
+      instance->get_semanticTemplateArguments();
+  return std::any_of(
+      arguments.begin(), arguments.end(), [&](SgTemplateArgument *argument) {
+        return argument->get_type() != nullptr &&
+               namesDeclarationIn(argument->get_type(), function);
+      });
+}
+
+// Whether `object` is the closure that `lambda` creates in the same run of the
+// function, rather than one of an earlier run or a copy
+bool isClosureOf(SgLambdaExp *lambda, SgExpression *object) {
+  // The call operator is const unless the lambda is mutable.
+  while (auto *conversion = isSgCastExp(object)) {
+    if (conversion->get_cast_type() != SgCastExp::e_implicit_cast)
+      return false;
+    object = conversion->get_operand();
+  }
+  if (auto *reference = isSgVarRefExp(object)) {
+    SgInitializedName *variable = reference->get_symbol()->get_declaration();
+    auto *initializer = isSgAssignInitializer(variable->get_initializer());
+    if (initializer == nullptr ||
+        SageInterface::isStatic(variable->get_declaration()))
+      return false;
+    object = initializer->get_operand();
+    // Ahead of C++17, the variable is formally a copy of the new closure.
+    if (auto *copy = isSgConstructorInitializer(object)) {
+      const SgExpressionPtrList &arguments =
+          copy->get_args()->get_expressions();
+      if (arguments.size() != 1)
+        return false;
+      object = arguments.front();
+    }
+  }
+  return object == lambda;
+}
+
+// Whether another variable hides one of the enclosing function, which the body
+// of a lambda names, at a call of the lambda
+bool hidesVariableOf(SgLambdaExp *lambda, SgFunctionDefinition *function,
+                     SgFunctionCallExp *call) {
+  SgScopeStatement *scope = SageInterface::getEnclosingScope(call);
+  SgFunctionDeclaration *call_operator = lambda->get_lambda_function();
+  for (SgNode *node : NodeQuery::querySubTree(call_operator->get_definition(),
+                                              V_SgVarRefExp)) {
+    SgVariableSymbol *symbol = isSgVarRefExp(node)->get_symbol();
+    SgInitializedName *variable = symbol->get_declaration();
+    if (SageInterface::isAncestor(function, variable) &&
+        !SageInterface::isAncestor(call_operator, variable) &&
+        SageInterface::lookupVariableSymbolInParentScopes(symbol->get_name(),
+                                                          scope) != symbol)
+      return true;
+  }
+  return false;
+}
+
+// Whether the body of a lambda does the same in place of a call. The body names
+// the captured variables themselves, also if the closure has copies of them.
+bool canInlineLambda(SgLambdaExp *lambda, SgExpression *object,
+                     SgFunctionCallExp *call) {
+  const SgLambdaCapturePtrList &captures =
+      lambda->get_lambda_capture_list()->get_capture_list();
+  SgFunctionDefinition *function =
+      SageInterface::getEnclosingFunctionDefinition(lambda);
+  if (function == nullptr)
+    return captures.empty();
+  if (function != SageInterface::getEnclosingFunctionDefinition(call) ||
+      !isClosureOf(lambda, object) || hidesVariableOf(lambda, function, call))
+    return false;
+
+  return std::all_of(
+      captures.begin(), captures.end(), [&](SgLambdaCapture *capture) {
+        if (capture->get_is_init_capture() || capture->get_pack_expansion())
+          return false;
+        if (capture->get_capture_by_reference())
+          return true;
+        // [*this] has no variable.
+        auto *variable = isSgVarRefExp(capture->get_capture_variable());
+        if (variable == nullptr)
+          return false;
+        SgType *type = variable->get_type();
+        return Rose::AST::referencedType(type) == type &&
+               !isPotentiallyModified(variable->get_symbol(), function);
+      });
 }
 
 SgClassDefinition *classDefinitionForDeclaration(SgClassDeclaration *decl) {
@@ -399,8 +507,13 @@ public:
                   static_cast<void *>(return_expr->get_parent()));
           ROSE_ABORT();
         }
-        rs->set_expression(NULL);
-        return_expr->set_parent(NULL);
+        if (rs->get_nrvo_candidate() != nullptr) {
+          // This return statement always names its variable.
+          return_expr = SageInterface::copyExpression(return_expr);
+        } else {
+          rs->set_expression(NULL);
+          return_expr->set_parent(NULL);
+        }
       }
       SgBasicBlock *block = SageBuilder::buildBasicBlock();
       // The replacement scope must acquire its physical output identity before
@@ -498,66 +611,6 @@ public:
   }
 };
 
-class ReplaceCaptureVariableVisitor : public AstSimpleProcessing {
-public:
-  typedef std::map<SgVariableSymbol *, SgVariableSymbol *> captureVarMap;
-
-private:
-  const captureVarMap &varMap;
-  std::vector<SgBinaryOp *> retired;
-
-public:
-  ReplaceCaptureVariableVisitor(const captureVarMap &varMap) : varMap(varMap) {}
-
-  void atTraversalEnd() override {
-    for (SgBinaryOp *binaryOp : retired) {
-      ROSE_ASSERT(binaryOp->get_parent() == nullptr &&
-                  binaryOp->get_rhs_operand() == nullptr);
-      SageInterface::deepDelete(binaryOp);
-    }
-    retired.clear();
-  }
-
-  void visit(SgNode *n) override {
-    if (isSgDotExp(n) || isSgArrowExp(n)) {
-      SgBinaryOp *binaryOp = isSgBinaryOp(n);
-      SgExpression *replacement = binaryOp->get_rhs_operand();
-      ROSE_ASSERT(replacement != nullptr &&
-                  replacement->get_parent() == binaryOp);
-      binaryOp->set_rhs_operand(nullptr);
-      replacement->set_parent(nullptr);
-      SageInterface::replaceExpression(binaryOp, replacement, true);
-      retired.push_back(binaryOp);
-    }
-    if (isSgVarRefExp(n)) {
-      SgVarRefExp *vr = isSgVarRefExp(n);
-      SgVariableSymbol *sym = vr->get_symbol();
-      captureVarMap::const_iterator iter = varMap.find(sym);
-      if (iter == varMap.end())
-        return;
-      vr->set_symbol(iter->second);
-    }
-  }
-};
-
-// This class replaces all uses of this to references to a specified
-// variable.  Used as part of inlining non-static member functions.
-class ReplaceThisWithRefVisitor : public AstSimpleProcessing {
-  SgVariableSymbol *sym;
-
-public:
-  ReplaceThisWithRefVisitor(SgVariableSymbol *sym) : sym(sym) {}
-
-  virtual void visit(SgNode *n) {
-    if (isSgThisExp(n)) {
-      SgExpression *thisExpression = isSgExpression(n);
-      ROSE_ASSERT(thisExpression->get_parent() != NULL);
-      SgVarRefExp *vr = SageBuilder::buildVarRefExp(sym);
-      SageInterface::replaceExpression(thisExpression, vr);
-    }
-  }
-};
-
 // This class replaces all variable references to point to new symbols
 // based on a map.  It is used to replace references to the parameters
 // of an inlined procedure with new variables.
@@ -595,6 +648,123 @@ void removeRedundantCopyInConstruction(SgInitializedName *in) {
   ROSE_ASSERT(ai->release_operand() == realInit);
   in->set_initializer(realInit);
   delete ai;
+}
+
+// Visits the nodes of a function's body without the declarations that only give
+// it a meaning.
+template <typename Visitor>
+static void visitBody(SgBasicBlock *body, const Visitor &visit) {
+  RoseAst ast(body);
+  for (auto current = ast.begin(); current != ast.end(); ++current) {
+    if (isSgAuxiliaryDeclarationList(*current))
+      current.skipChildrenOnForward();
+    else if (auto *node = isSgLocatedNode(*current))
+      visit(node);
+  }
+}
+
+// Whether the frontend instantiated the body from a template, and the body has
+// statements with parts that are never written, such as the closure of a lambda
+// or the iterators of a range-based loop. Nothing tells these parts from the
+// other ones.
+static bool isInstanceWithHiddenParts(SgBasicBlock *body) {
+  if (!SageInterface::hasSemanticOnlyFrontendSourcePosition(body))
+    return false;
+  bool result = false;
+  visitBody(body, [&](SgLocatedNode *node) {
+    result |= isSgLambdaExp(node) || isSgRangeBasedForStatement(node) ||
+              isSgTryStmt(node) ||
+              (isSgDeclarationStatement(node) &&
+               !isSgVariableDeclaration(node) && !isSgVariableDefinition(node));
+  });
+  return result;
+}
+
+// Whether the function returns a braced list without a type, which can only be
+// converted to the result's type in a return statement.
+static bool returnsBracedList(SgFunctionDefinition *function) {
+  bool result = false;
+  visitBody(function->get_body(), [&](SgLocatedNode *node) {
+    auto *statement = isSgReturnStmt(node);
+    if (statement == nullptr || statement->get_expression() == nullptr ||
+        SageInterface::getEnclosingFunctionDefinition(statement) != function)
+      return;
+    SgExpression *value = statement->get_expression();
+    while (isSgCastExp(value) != nullptr &&
+           isSgCastExp(value)->get_cast_type() == SgCastExp::e_implicit_cast)
+      value = isSgCastExp(value)->get_operand();
+    auto *aggregate = isSgAggregateInitializer(value);
+    auto *construction = isSgConstructorInitializer(value);
+    result |=
+        isSgBracedInitializer(value) != nullptr ||
+        (aggregate != nullptr &&
+         aggregate->get_source_form() ==
+             SgAggregateInitializer::e_aggregate_initializer_source_braced) ||
+        (construction != nullptr && !construction->get_need_name() &&
+         construction->get_is_braced_initialized());
+  });
+  return result;
+}
+
+// `T(x)` and `T()` need a type with a single word as its name. A template
+// parameter `T` can stand for others, such as `unsigned long` or `int *`.
+static bool isConstructedByCast(SgType *type) {
+  return isSgTypedefType(type) == nullptr && isSgTypeVoid(type) == nullptr &&
+         (SageInterface::isScalarType(type) ||
+          isSgPointerType(type) != nullptr);
+}
+
+static void replaceConstructionsByCasts(SgBasicBlock *body) {
+  Rose_STL_Container<SgNode *> expressions =
+      NodeQuery::querySubTree(body, V_SgExpression);
+  // Operands first, because changing a construction can copy them
+  std::reverse(expressions.begin(), expressions.end());
+  for (SgNode *node : expressions) {
+    SgCastExp *cast = isSgCastExp(node);
+    auto *construction = isSgConstructorInitializer(node);
+    if (cast != nullptr &&
+        (cast->get_cast_type() == SgCastExp::e_functional_cast ||
+         cast->get_cast_type() == SgCastExp::e_functional_list_cast) &&
+        isConstructedByCast(cast->get_source_type())) {
+      cast->set_cast_type(SgCastExp::e_C_style_cast);
+      if (auto *braces = isSgAggregateInitializer(cast->get_operand())) {
+        const SgExpressionPtrList &values =
+            braces->get_initializers()->get_expressions();
+        ROSE_ASSERT(values.size() <= 1);
+        SgExpression *value =
+            values.empty() ? SageBuilder::buildIntVal(0)
+                           : SageInterface::copyExpression(values.front());
+        SageInterface::replaceExpression(braces, value);
+      }
+      SgExpression *operand = cast->get_operand();
+      if (isSgBinaryOp(operand) != nullptr ||
+          isSgConditionalExp(operand) != nullptr)
+        operand->set_need_paren(true);
+    } else if (construction != nullptr && construction->get_need_name() &&
+               construction->get_args()->get_expressions().empty() &&
+               isConstructedByCast(construction->get_expression_type())) {
+      cast = SageBuilder::buildCastExp(SageBuilder::buildIntVal(0),
+                                       construction->get_expression_type(),
+                                       SgCastExp::e_C_style_cast);
+      SageInterface::replaceExpression(construction, cast);
+    } else {
+      continue;
+    }
+    cast->set_need_paren(true);
+  }
+}
+
+// What the frontend instantiated from a template isn't written anywhere, but
+// its copy in place of `call` is.
+static void promoteToOutput(SgBasicBlock *body, SgFunctionCallExp *call) {
+  if (!SageInterface::hasSemanticOnlyFrontendSourcePosition(body))
+    return;
+  visitBody(body, [&](SgLocatedNode *node) {
+    auto *cast = isSgCastExp(node);
+    if (cast == nullptr || cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      SageInterface::promoteSemanticOnlyNodeToGeneratedOutput(node, call);
+  });
+  replaceConstructionsByCasts(body);
 }
 
 // Mark AST as being a transformation
@@ -758,6 +928,19 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
   SgExpression *thisptr = 0;
   if (dotexp || arrowexp) {
     func_ref_exp = isSgBinaryOp(funname)->get_rhs_operand();
+    if (auto *member = isSgMemberFunctionRefExp(func_ref_exp)) {
+      SgLambdaExp *lambda = lambdaExpressionForFunctionDeclaration(
+          member->get_symbol()->get_declaration());
+      if (lambda != nullptr &&
+          !canInlineLambda(lambda, isSgBinaryOp(funname)->get_lhs_operand(),
+                           funcall)) {
+        if (Inliner::verbose)
+          std::cout << "Inline returns false: the captures of a lambda can "
+                       "have other values at the call"
+                    << std::endl;
+        return false;
+      }
+    }
     if (dotexp) {
       SgExpression *lhs = dotexp->get_lhs_operand();
 
@@ -806,7 +989,8 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
                 static_cast<void *>(lhs), lhs->class_name().c_str());
         ROSE_ABORT();
       }
-      SgType *thisPointerType = SageBuilder::buildPointerType(lhsType);
+      SgType *thisPointerType =
+          SageBuilder::buildPointerType(Rose::AST::referencedType(lhsType));
       if (thisPointerType == NULL) {
         fprintf(stderr,
                 "REX_INLINE_INVARIANT[member-object-type]: expression=%p/%s "
@@ -901,6 +1085,48 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     return false;
   }
 
+  if (isInstanceWithHiddenParts(fundef->get_body())) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the instance of a template has "
+                   "statements with hidden parts"
+                << std::endl;
+    return false;
+  }
+
+  if (namesDeclarationIn(funcall->get_type(), fundef)) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the type of the result is declared "
+                   "in the function"
+                << std::endl;
+    return false;
+  }
+
+  SgType *result_type = funcall->get_type()->stripTypedefsAndModifiers();
+  if (returnsBracedList(fundef) ||
+      (isSgClassType(result_type) != nullptr &&
+       !SageInterface::isDefaultConstructible(result_type))) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the result can't be assigned to a "
+                   "new variable"
+                << std::endl;
+    return false;
+  }
+
+  if (SageInterface::getEnclosingFunctionDefinition(funcall) == nullptr) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the call isn't in a function"
+                << std::endl;
+    return false;
+  }
+
+  if (ASTtools::copiesObjectIntoLambda(fundef->get_body())) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: a lambda of the function has a copy "
+                   "of the object"
+                << std::endl;
+    return false;
+  }
+
   // check for direct recursion call
   // TODO: handle indirect recursive calls: funcA-> funcB , funcB->funcA
   // Need to build a call graph to answer this question.
@@ -927,7 +1153,6 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
   SgType *thisptrtype = NULL;
   // Pei-Hung (06/12/20) Need to check if this is a lambda function call
   bool isLambdaMemberFuncCall = false;
-  ReplaceCaptureVariableVisitor::captureVarMap varMap;
   // create a new variable declaration for member function call :
   //   TYPE*  this__ =  thisPtr; ??
   // static member functions cannot access this->data (non-static data). That is
@@ -935,55 +1160,18 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
   if (isSgMemberFunctionSymbol(funsym) &&
       !fundecl->get_declarationModifier().get_storageModifier().isStatic()) {
     assert(thisptr != NULL);
-    thisptrtype = thisptr->get_type();
-    const SgSpecialFunctionModifier &specialMod =
-        funsym->get_declaration()->get_specialFunctionModifier();
     SgFunctionType *ft = funsym->get_declaration()->get_type();
     ROSE_ASSERT(ft);
     SgMemberFunctionType *mft = isSgMemberFunctionType(ft);
     ROSE_ASSERT(mft);
     SgType *ct = mft->get_class_type();
-    if (specialMod.isConstructor()) {
-      thisptrtype = SageBuilder::buildPointerType(ct);
-    }
     SgClassDeclaration *classDecl =
         isSgClassDeclaration(isSgClassType(ct)->get_declaration());
     ROSE_ASSERT(classDecl);
-    if (SgLambdaExp *lambdaExp =
-            lambdaExpressionForClassDeclaration(classDecl)) {
+    if (lambdaExpressionForClassDeclaration(classDecl) != nullptr) {
       isLambdaMemberFuncCall = true;
-      SgLambdaCaptureList *lambdaCaptureList =
-          lambdaExp->get_lambda_capture_list();
-      SgLambdaCapturePtrList captureList =
-          lambdaCaptureList->get_capture_list();
-      for (SgLambdaCapture *capture : captureList) {
-        // get the capture variable
-        ROSE_ASSERT(capture != nullptr &&
-                    capture->get_capture_variable() != nullptr &&
-                    capture->get_capture_variable()->get_parent() == capture);
-        SgVarRefExp *captureVarRef =
-            isSgVarRefExp(capture->get_capture_variable());
-        if (captureVarRef == NULL) {
-          continue;
-        }
-        SgVariableSymbol *captureVarSym = captureVarRef->get_symbol();
-        // get the closure variable
-        SgVarRefExp *closureVarRef =
-            isSgVarRefExp(capture->get_closure_variable());
-        if (closureVarRef == NULL) {
-          continue;
-        }
-        SgVariableSymbol *closureVarSym = closureVarRef->get_symbol();
-        // Mapping closure and capture.
-        varMap[closureVarSym] = captureVarSym;
-      }
     } else {
-      SgConstVolatileModifier &thiscv = fundecl->get_declarationModifier()
-                                            .get_typeModifier()
-                                            .get_constVolatileModifier();
-      SgTypeModifier exact_modifier;
-      exact_modifier.get_constVolatileModifier() = thiscv;
-      thisptrtype = SageBuilder::buildModifierType(thisptrtype, exact_modifier);
+      thisptrtype = ASTtools::buildThisPointerType(ct, mft);
     }
   }
 
@@ -1154,6 +1342,7 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
             static_cast<void *>(funbody_copy->get_parent()));
     ROSE_ABORT();
   }
+  promoteToOutput(funbody_copy, funcall);
   if (!isLambdaMemberFuncCall && thisptr != NULL) {
     if (thisptrtype == NULL || thisptr->get_parent() != NULL) {
       fprintf(stderr,
@@ -1264,10 +1453,7 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
               static_cast<void *>(thisSym));
       ROSE_ABORT();
     }
-    ReplaceThisWithRefVisitor(thisSym).traverse(funbody_copy, postorder);
-  }
-  if (isLambdaMemberFuncCall) {
-    ReplaceCaptureVariableVisitor(varMap).traverse(funbody_copy, postorder);
+    ASTtools::replaceThis(funbody_copy, thisdecl);
   }
   ReplaceParameterUseVisitor(paramMap).traverse(funbody_copy, postorder);
 
