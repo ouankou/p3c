@@ -62878,7 +62878,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   // The class builds a declaration group where it stands.  A request before
   // that creates only the function's semantic declaration.
   const bool friend_has_exact_source_owner =
-      isFriendFreeFunction && friend_lexically_inside_class &&
+      (isFriendMemberFunction ||
+       (isFriendFreeFunction && friend_lexically_inside_class)) &&
       (!on_demand_translation ||
        !friendStandsInDeclarationGroup(function_decl)) &&
       specialization_kind == clang::TSK_Undeclared &&
