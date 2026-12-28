@@ -33017,6 +33017,11 @@ SageInterface::convertRefToInitializedName(SgNode *current,
     // has to resolve this recursively
 
     return convertRefToInitializedName(child, coarseGrain);
+  } else if (isSgDotStarOp(current) != nullptr ||
+             isSgArrowStarOp(current) != nullptr) {
+    // The object of `object.*member`.  The member itself isn't known.
+    return convertRefToInitializedName(isSgBinaryOp(current)->get_lhs_operand(),
+                                       coarseGrain);
   } // The following expression types are usually introduced by left hand
     // operands of DotExp, ArrowExp
   else if (isSgThisExp(current)) {
