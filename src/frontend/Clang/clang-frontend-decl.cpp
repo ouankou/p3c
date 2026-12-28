@@ -37217,9 +37217,11 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   // whether the parent record publishes member syntax.  Suppressed headers
   // retain their exact source coordinates for diagnostics and analysis, but
   // those coordinates do not create a second lexical surface for a nested
-  // class template.
+  // class template.  A definition outside of the record is a statement of its
+  // own file.
   const bool semantic_record_owner_without_source_surface =
       semantic_record_declaration != nullptr &&
+      !class_template_decl->isOutOfLine() &&
       declaration_has_exact_auxiliary_ownership(semantic_record_declaration);
   const bool semantic_member_template_decl =
       is_semantic_template_instantiation_record_member(class_template_decl) ||
@@ -39878,10 +39880,12 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   auto *record_owner = isSgClassDefinition(scope);
   const bool semantic_instantiated_member_template =
       is_semantic_template_instantiation_record_member(var_template_decl);
+  // A definition outside of the class is a statement of its own file.
   const bool semantic_var_template =
       imported_external_var_template || semantic_instantiated_member_template ||
-      (record_owner != nullptr && declaration_has_exact_auxiliary_ownership(
-                                      record_owner->get_declaration()));
+      (record_owner != nullptr && !var_template_decl->isOutOfLine() &&
+       declaration_has_exact_auxiliary_ownership(
+           record_owner->get_declaration()));
   const bool semantic_member_template =
       semantic_var_template && !semantic_instantiated_member_template &&
       record_owner != nullptr &&
@@ -78452,29 +78456,6 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
 
       return false;
     };
-    auto is_source_visible_static_member_specialization = [&]() -> bool {
-      if (!isStaticDataMember || !isOutOfLineStaticMember ||
-          var_specialization_kind != clang::TSK_ExplicitSpecialization) {
-        return false;
-      }
-
-      clang::SourceLocation member_loc = var_decl->getLocation();
-      if (member_loc.isMacroID()) {
-        member_loc = sm.getSpellingLoc(member_loc);
-      }
-      if (!member_loc.isValid()) {
-        return false;
-      }
-
-      if (shouldKeepTextualHeaderDeclForUnparse(var_decl, p_compiler_instance,
-                                                p_sage_source_file,
-                                                p_sage_preprocessor_recorder)) {
-        return true;
-      }
-
-      return !shouldSuppressDeclNotWrittenInMainFile(member_loc, sm);
-    };
-
     if (suppress_var && !semantic_static_member_instantiation &&
         !var_decl->isImplicit() && isStaticDataMember &&
         !static_member_parent_chain_is_hidden()) {
@@ -78679,8 +78660,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
       ROSE_ABORT();
     }
 
-    if (!suppress_var && static_member_parent_chain_is_hidden() &&
-        !is_source_visible_static_member_specialization()) {
+    // A definition outside of the class is a statement of its own file, also if
+    // the class is in a header that isn't written.
+    if (!suppress_var && !isOutOfLineStaticMember &&
+        static_member_parent_chain_is_hidden()) {
       suppress_var = true;
       apply_variable_semantic_provenance(
           true, "VisitVarDecl:hidden-static-member-owner");
@@ -80199,8 +80182,10 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       var_template_partial_specialization_decl->isFromASTFile() ||
       is_semantic_template_instantiation_record_member(
           var_template_partial_specialization_decl) ||
-      (record_owner != nullptr && declaration_has_exact_auxiliary_ownership(
-                                      record_owner->get_declaration()));
+      (record_owner != nullptr &&
+       !var_template_partial_specialization_decl->isOutOfLine() &&
+       declaration_has_exact_auxiliary_ownership(
+           record_owner->get_declaration()));
   SgScopeStatement *lexical_scope = nullptr;
   if (!semantic_partial) {
     auto *lexical_context =

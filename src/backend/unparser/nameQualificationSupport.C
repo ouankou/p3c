@@ -2163,8 +2163,9 @@ bool is_exact_out_of_line_member_enum_source_surface(
       canonical->get_firstNondefiningDeclaration() == canonical &&
       canonical->get_definingDeclaration() == memberEnum &&
       canonical->isForward() && canonical->get_scope() == semanticScope &&
-      canonical->get_parent() == semanticScope &&
-      count_direct_declaration_occurrences(semanticScope, canonical) == 1 &&
+      (SageInterface::hasExactSemanticAuxiliaryOwnership(canonical) ||
+       (canonical->get_parent() == semanticScope &&
+        count_direct_declaration_occurrences(semanticScope, canonical) == 1)) &&
       defining == memberEnum &&
       memberEnum->get_definingDeclaration() == memberEnum &&
       memberEnum->get_firstNondefiningDeclaration() == canonical &&
@@ -9964,10 +9965,19 @@ void NameQualificationTraversal::
           ? isSgScopeStatement(publishedOwner->get_parent())
           : nullptr;
   // A partial specialization that is defined without an earlier declaration
-  // has a semantic first declaration, like a function.
+  // has a semantic first declaration, like a function.  The first declaration
+  // of a member that is defined outside of its class is in the class, which can
+  // be in a header that isn't written.
   const auto *publishedClassTemplate =
       isSgTemplateClassDeclaration(publishedDeclaration);
+  const bool definesMemberOutsideOfClass =
+      publishedScope != nullptr &&
+      is_class_like_scope_for_name_qualification(publishedScope) &&
+      declarationSite.scope != nullptr &&
+      !scopes_are_equivalent_for_name_qualification(declarationSite.scope,
+                                                    publishedScope);
   const bool publishesItself =
+      definesMemberOutsideOfClass ||
       isSgFunctionDeclaration(publishedDeclaration) != nullptr ||
       (publishedClassTemplate != nullptr &&
        publishedClassTemplate->get_specialization() ==
