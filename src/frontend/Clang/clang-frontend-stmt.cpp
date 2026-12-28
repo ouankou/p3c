@@ -12581,7 +12581,13 @@ bool ClangToSageTranslator::VisitCXXScalarValueInitExpr(
               << std::endl;
     ROSE_ABORT();
   }
-  SgType *type = buildTypeFromTypeLoc(type_loc);
+  // The instance of a template has the type, not the name of the parameter.
+  SgType *type =
+      hasExactSemanticExpressionConstructionRole("VisitCXXScalarValueInitExpr")
+          ? buildSemanticTypeFromQualifiedType(
+                cxx_scalar_value_init_expr->getType().getCanonicalType(),
+                "scalar-value-init-semantic-type")
+          : buildTypeFromTypeLoc(type_loc);
   if (type == nullptr || SageInterface::containsUnknownType(type)) {
     std::cerr << "REX_FRONTEND_INVARIANT[scalar-value-init-type]: exact "
                  "source TypeLoc did not produce a semantic Sage type"
