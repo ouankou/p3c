@@ -4584,6 +4584,13 @@ void ClangToSageTranslator::deleteTransientAST(
         erase_retired_values(p_stmt_translation_map);
         erase_retired_values(p_type_translation_map);
         erase_retired_values(p_qualified_type_translation_map);
+        for (auto entry = p_unexpanded_template_parameter_uses.begin();
+             entry != p_unexpanded_template_parameter_uses.end();) {
+          if (nodes.count(entry->first) != 0 || nodes.count(entry->second) != 0)
+            entry = p_unexpanded_template_parameter_uses.erase(entry);
+          else
+            ++entry;
+        }
         erase_retired_values(p_record_decl_type_map);
         erase_retired_values(p_decl_translation_map);
         erase_retired_values(p_lambda_capture_declaration_map);
