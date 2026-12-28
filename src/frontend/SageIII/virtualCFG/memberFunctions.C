@@ -3430,47 +3430,15 @@ std::vector<CFGEdge> SgFunctionCallExp::cfgInEdges(unsigned int idx) {
   return result;
 }
 
-// DQ (7/13/2013): Added support for new IR node in CFG (similar to SgSizeOfOp).
+// Type traits don't evaluate their operands, not even expressions.
 unsigned int SgTypeTraitBuiltinOperator::cfgIndexForEnd() const { return 1; }
 
-// DQ (7/13/2013): Added support for new IR node in CFG (similar to SgSizeOfOp).
 std::vector<CFGEdge> SgTypeTraitBuiltinOperator::cfgOutEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-
-  switch (idx) {
-  case 0:
-    printf("In SgTypeTraitBuiltinFunctionCallExp::cfgOutEdges(%u): "
-           "Almost all of the type trait builtin functions take types as "
-           "arguments, but a few do not (not handled!) \n",
-           idx);
-    break;
-  case 1:
-    makeEdge(CFGNode(this, idx), getNodeJustAfterInContainer(this), result);
-    break;
-    break;
-  default:
-    ROSE_ASSERT(!"Bad index for SgTypeTraitBuiltinOperator");
-  }
-  return result;
+  return unevaluatedOperatorCfgOutEdges(this, idx);
 }
 
 std::vector<CFGEdge> SgTypeTraitBuiltinOperator::cfgInEdges(unsigned int idx) {
-  std::vector<CFGEdge> result;
-  switch (idx) {
-  case 0:
-    makeEdge(getNodeJustBeforeInContainer(this), CFGNode(this, idx), result);
-    break;
-  case 1:
-    printf("In SgTypeTraitBuiltinFunctionCallExp::cfgInEdges(%u): "
-           "Almost all of the type trait builtin functions take types as "
-           "arguments, but a few do not (not handled!) \n",
-           idx);
-    break;
-
-  default:
-    ROSE_ASSERT(!"Bad index for SgTypeTraitBuiltinOperator");
-  }
-  return result;
+  return unevaluatedOperatorCfgInEdges(this, idx);
 }
 
 bool SgAndOp::cfgIsIndexInteresting(unsigned int idx) const {
