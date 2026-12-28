@@ -159,7 +159,10 @@ public:
           nameBoundsOfParameter(parameter);
     }
     for (SgDeclarationStatement *declaration : declarations) {
-      separateFromOthers(declaration);
+      // The other declarations can change the bounds of an array:
+      //   int a[n], b[a[0]];
+      //   for (int i = f(&n), c[n];;)
+      ASTtools::separateDeclaration(declaration);
       nameBounds(declaration);
     }
     nameBoundsInExpressions();
@@ -204,26 +207,6 @@ private:
     if (isSgBasicBlock(statement->get_parent()) == nullptr)
       OmpSupport::replaceByBlock(statement);
     return statement;
-  }
-
-  // The other declarations can change the bounds of an array:
-  //   int a[n], b[a[0]];
-  //   for (int i = f(&n), c[n];;)
-  static void separateFromOthers(SgDeclarationStatement *declaration) {
-    auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
-    SgNode *init =
-        group != nullptr ? group->get_parent() : declaration->get_parent();
-    if (isSgForInitStatement(init) != nullptr) {
-      SgBasicBlock *block =
-          OmpSupport::replaceByBlock(isSgStatement(init->get_parent()));
-      if (group != nullptr)
-        SageInterface::moveVariableDeclarationGroup(group, block);
-      else
-        SageInterface::moveVariableDeclaration(
-            isSgVariableDeclaration(declaration), block);
-    }
-    if (group != nullptr)
-      OmpSupport::separateDeclarations(group);
   }
 
   // The bound stays where it is evaluated.  All uses of the type share it.

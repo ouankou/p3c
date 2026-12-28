@@ -157,6 +157,7 @@ rex_add_inliner_run_test(rex_inliner_template_id_lambda_call c++11)
 rex_add_inliner_run_test(rex_inliner_members c++11 -expect-inlined-count 29)
 rex_add_inliner_run_test(rex_inliner_captures c++17 -expect-inlined-count 10)
 rex_add_inliner_run_test(rex_inliner_results c++11 -expect-inlined-count 11)
+rex_add_inliner_run_test(rex_inliner_declaration_groups c++11 -expect-inlined-count 31)
 
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 set(_test1_conf ${CMAKE_CURRENT_SOURCE_DIR}/test1.conf)

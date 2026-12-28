@@ -25,6 +25,7 @@
 
 #include "replaceExpressionWithStatement.h"
 
+#include "../astOutlining/ASTtools.hh"
 #include "../astOutlining/This.hh"
 
 using namespace std;
@@ -887,6 +888,35 @@ static void markAsTransformation(SgNode *ast) {
   };
   FixFileInfo().traverse(ast, false);
 }
+
+static SgDeclarationGroupStatement *getDeclarationGroup(SgExpression *call) {
+  SgStatement *statement = SageInterface::getEnclosingStatement(call);
+  ROSE_ASSERT(statement != nullptr);
+  return isSgDeclarationGroupStatement(statement->get_parent());
+}
+
+// The declarations of a group can't be separated if only the first one can
+// write their type:
+//   struct { int value; } a = {f(1)}, b = {f(2)};
+static bool sharesUnnamedType(SgDeclarationGroupStatement *group) {
+  auto *first = isSgVariableDeclaration(group->get_declarations().front());
+  SgDeclarationStatement *type =
+      first != nullptr ? first->get_baseTypeDefiningDeclaration() : nullptr;
+  auto *record = isSgClassDeclaration(type);
+  auto *enumeration = isSgEnumDeclaration(type);
+  return (record != nullptr && record->get_isUnNamed()) ||
+         (enumeration != nullptr && enumeration->get_isUnNamed());
+}
+
+// The statements of a function that is called in a declaration stand in front
+// of it, but behind the declarations that it shares its specifiers with:
+//   int a = f(1), b = f(a);
+static void separateDeclarationOf(SgExpression *call) {
+  if (getDeclarationGroup(call) != nullptr)
+    ASTtools::separateDeclaration(
+        isSgDeclarationStatement(SageInterface::getEnclosingStatement(call)));
+}
+
 bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
 
   if (Inliner::verbose) {
@@ -898,6 +928,15 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
       (funcall->get_file_info()->isCompilerGenerated() ||
        SageInterface::insideHeader(funcall)))
     return false;
+
+  if (SgDeclarationGroupStatement *group = getDeclarationGroup(funcall);
+      group != nullptr && sharesUnnamedType(group)) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the call is in one of several "
+                   "declarations that share an unnamed type"
+                << std::endl;
+    return false;
+  }
 
   // Handle member function calls like a.foo() or aptr->foo()
   // Walk to its right-hand side to get the member function reference
@@ -972,6 +1011,7 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
         is_lvalue = false;
 
       if (!is_lvalue) {
+        separateDeclarationOf(funcall);
         SgAssignInitializer *ai = SageInterface::splitExpression(lhs);
         ROSE_ASSERT(ai);
         SgInitializedName *in = isSgInitializedName(ai->get_parent());
@@ -1145,6 +1185,8 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
       return false;
     }
   }
+
+  separateDeclarationOf(funcall);
 
   SgVariableDeclaration *thisdecl = 0;
   SgName thisname("this__");
