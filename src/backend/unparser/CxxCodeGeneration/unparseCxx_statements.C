@@ -8334,30 +8334,21 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
 
   SgSourceFile *sourcefile =
       requireExactCxxSourceFile(unp, info, "template-declaration");
-  const bool template_requires_ast_unparse =
-      nodeHasTransformation(template_stmt) ||
-      (templateClassDeclaration != NULL &&
-       nodeHasTransformation(templateClassDeclaration->get_definition()));
-  const bool inherited_partial_token_context =
-      info.unparsedPartiallyUsingTokenStream() &&
-      (sourcefile == NULL || sourcefile->get_unparse_tokens() == false);
+  const bool can_replay_template_tokens =
+      sourcefile != nullptr && sourcefile->get_unparse_tokens() &&
+      !template_stmt->get_containsTransformationToSurroundingWhitespace() &&
+      !unp->tokenUnparseFrontier(sourcefile)
+           .statementContainsAstUnparse(template_stmt);
 
   const bool class_scope_template =
       isSgClassDefinition(template_stmt->get_parent()) != NULL ||
       isSgTemplateClassDefinition(template_stmt->get_parent()) != NULL ||
       isSgTemplateInstantiationDefn(template_stmt->get_parent()) != NULL;
   TokenStreamSequenceToNodeMapping *template_token_mapping =
-      sourcefile != NULL
+      can_replay_template_tokens
           ? lookup_token_subsequence_mapping_for_node(sourcefile, template_stmt)
-          : NULL;
-  const bool unmodified_template_with_token_mapping =
-      sourcefile != NULL && !template_stmt->isTransformation() &&
-      !template_stmt->get_containsTransformation() &&
-      !template_stmt->get_containsTransformationToSurroundingWhitespace() &&
-      template_token_mapping != NULL;
-  if (!class_scope_template && !template_requires_ast_unparse &&
-      !inherited_partial_token_context &&
-      unmodified_template_with_token_mapping &&
+          : nullptr;
+  if (!class_scope_template && template_token_mapping != nullptr &&
       tokenIntervalContainsConditionalPreprocessingDirective(
           sourcefile, template_token_mapping)) {
     unparseStatementFromTokenStream(stmt, e_leading_whitespace_start,
@@ -8385,16 +8376,10 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
   unparse_template_from_ast |=
       template_stmt->get_unparse_template_ast() == true;
   unparse_template_from_ast |= class_scope_friend_template_class;
-  unparse_template_from_ast |= template_requires_ast_unparse;
-  unparse_template_from_ast |= inherited_partial_token_context;
   {
-    const bool can_replay_template_tokens =
-        sourcefile != NULL && !template_stmt->isTransformation() &&
-        !template_stmt->get_containsTransformation() &&
-        !template_stmt->get_containsTransformationToSurroundingWhitespace() &&
-        canBeUnparsedFromTokenStream(sourcefile, template_stmt);
     if (!unparse_template_from_ast) {
-      if (can_replay_template_tokens) {
+      if (can_replay_template_tokens &&
+          canBeUnparsedFromTokenStream(sourcefile, template_stmt)) {
         unparseStatementFromTokenStream(stmt, e_token_subsequence_start,
                                         e_token_subsequence_end, info);
         return;

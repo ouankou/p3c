@@ -1301,9 +1301,11 @@ static void requireExactForInitSourceSurface(SgLocatedNode *surface,
 
 static void requireExactForInitTransformationSurface(
     SgLocatedNode *surface, SgForStatement *owner, SgForInitStatement *wrapper,
-    SgDeclarationGroupStatement *group, int physicalFileId, const char *role) {
+    SgDeclarationGroupStatement *group, int physicalFileId, const char *role,
+    const TokenUnparseFrontierFileContext &frontierContext) {
   if (surface == nullptr || owner == nullptr || role == nullptr ||
-      !owner->get_containsTransformation() || physicalFileId < 0) {
+      !frontierContext.statementContainsAstUnparse(owner) ||
+      physicalFileId < 0) {
     rejectForInitDeclarationGroupFrontierOwnership(
         surface, wrapper, group,
         "generated payload has no exact structurally transformed loop owner");
@@ -1350,7 +1352,9 @@ static void requireExactForInitTransformationSurface(
 }
 
 static SgDeclarationGroupStatement *
-requireExactForInitDeclarationGroupFrontierOwner(SgForInitStatement *wrapper) {
+requireExactForInitDeclarationGroupFrontierOwner(
+    SgForInitStatement *wrapper,
+    const TokenUnparseFrontierFileContext &frontierContext) {
   if (wrapper == nullptr) {
     return nullptr;
   }
@@ -1396,11 +1400,19 @@ requireExactForInitDeclarationGroupFrontierOwner(SgForInitStatement *wrapper) {
       payload->get_file_info() != nullptr &&
       payload->get_file_info()->isTransformation();
   if (wrapperOwnsPhysicalSource) {
-    requireExactForInitSourceSurface(wrapper, wrapper, group, "wrapper");
+    // A transformation can create the whole loop or only its declaration.
+    if (wrapper->isTransformation())
+      requireExactForInitTransformationSurface(
+          wrapper, owner, wrapper, group,
+          wrapper->get_file_info()->get_physical_file_id(), "wrapper",
+          frontierContext);
+    else
+      requireExactForInitSourceSurface(wrapper, wrapper, group, "wrapper");
     if (payloadIsTransformation) {
       requireExactForInitTransformationSurface(
           payload, owner, wrapper, group,
-          wrapper->get_file_info()->get_physical_file_id(), "payload");
+          wrapper->get_file_info()->get_physical_file_id(), "payload",
+          frontierContext);
     } else {
       requireExactForInitSourceSurface(payload, wrapper, group, "payload");
     }
@@ -1464,14 +1476,27 @@ requireExactForInitDeclarationGroupFrontierOwner(SgForInitStatement *wrapper) {
   return group;
 }
 
+// The initializer of a generated loop is emitted from the AST, but as a part of
+// its loop.
+static bool isEmittedApartFromLoop(
+    SgForInitStatement *wrapper,
+    const FrontierDetectionForTokenStreamMapping_InheritedAttribute &attribute,
+    const TokenUnparseFrontierFileContext &frontierContext) {
+  if (wrapper->isTransformation())
+    return !attribute.unparseFromTheAST;
+  return frontierContext.statementRequiresAstUnparse(wrapper);
+}
+
 static bool requireForInitDeclarationGroupFrontierTraversalRole(
     SgNode *node,
     const FrontierDetectionForTokenStreamMapping_InheritedAttribute
-        &inheritedAttribute) {
+        &inheritedAttribute,
+    const TokenUnparseFrontierFileContext &frontierContext) {
   if (inheritedAttribute.isForInitDeclarationGroupWrapper) {
     SgForInitStatement *wrapper = isSgForInitStatement(inheritedAttribute.node);
     SgDeclarationGroupStatement *group =
-        requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+        requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                         frontierContext);
     const SgStatementPtrList &initializers = wrapper->get_init_stmt();
     SgStatement *payload =
         initializers.size() == 1 ? initializers.front() : nullptr;
@@ -1486,12 +1511,14 @@ static bool requireForInitDeclarationGroupFrontierTraversalRole(
   }
 
   if (SgForInitStatement *wrapper = isSgForInitStatement(node)) {
-    (void)requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+    (void)requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                           frontierContext);
     return true;
   }
   if (SgForInitStatement *wrapper = isSgForInitStatement(node->get_parent())) {
     SgDeclarationGroupStatement *group =
-        requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+        requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                         frontierContext);
     rejectForInitDeclarationGroupFrontierOwnership(
         node, wrapper, group,
         "initializer payload traversal is missing its typed wrapper role");
@@ -1502,7 +1529,8 @@ static bool requireForInitDeclarationGroupFrontierTraversalRole(
 static bool requireSourceLessStructuralPayloadTraversalRole(
     SgNode *node,
     const FrontierDetectionForTokenStreamMapping_InheritedAttribute
-        &inheritedAttribute) {
+        &inheritedAttribute,
+    const TokenUnparseFrontierFileContext &frontierContext) {
   SgNullStatement *payload = isSgNullStatement(node);
   SgForInitStatement *wrapper = nullptr;
   SgDeclarationGroupStatement *group = nullptr;
@@ -1510,7 +1538,8 @@ static bool requireSourceLessStructuralPayloadTraversalRole(
 
   if (inheritedAttribute.isForInitDeclarationGroupWrapper) {
     wrapper = isSgForInitStatement(inheritedAttribute.node);
-    group = requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+    group = requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                             frontierContext);
     const SgStatementPtrList &initializers = wrapper->get_init_stmt();
     SgStatement *initializer =
         initializers.size() == 1 ? initializers.front() : nullptr;
@@ -1845,6 +1874,25 @@ bool FrontierDetectionForTokenStreamMapping_InheritedAttribute::
   return return_value;
 }
 
+// An explicit specialization is ordinary source text, although it has the node
+// kinds of an instantiation.
+static bool isWrittenSpecialization(SgStatement *statement) {
+  auto *class_definition = isSgClassDefinition(statement);
+  auto *class_declaration = class_definition != nullptr
+                                ? class_definition->get_declaration()
+                                : isSgClassDeclaration(statement);
+  auto *function = isSgFunctionDeclaration(statement);
+  if (class_declaration == nullptr && function == nullptr)
+    return false;
+  const Sg_File_Info *position = statement->get_file_info();
+  return (class_declaration != nullptr ? class_declaration->get_specialization()
+                                       : function->get_specialization()) ==
+             SgDeclarationStatement::e_specialization &&
+         position->isOutputInCodeGeneration() &&
+         !position->isCompilerGenerated() && !position->isFrontendSpecific() &&
+         position->get_physical_file_id() >= 0;
+}
+
 FrontierDetectionForTokenStreamMapping_InheritedAttribute
 FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
     SgNode *n, FrontierDetectionForTokenStreamMapping_InheritedAttribute
@@ -1862,7 +1910,9 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
 
   bool isTemplateInstantiationNode = false;
   if (statement != nullptr) {
-    isTemplateInstantiationNode = SageInterface::isTemplateInstantiationNode(n);
+    isTemplateInstantiationNode =
+        SageInterface::isTemplateInstantiationNode(n) &&
+        !isWrittenSpecialization(statement);
   }
 
   ASSERT_not_null(inheritedAttribute.sourceFile);
@@ -1888,10 +1938,11 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
   returnAttribute.isImplicitControlFlowStructuralWrapper =
       requireImplicitControlFlowFrontierTraversalRole(n, inheritedAttribute);
   returnAttribute.isForInitDeclarationGroupWrapper =
-      requireForInitDeclarationGroupFrontierTraversalRole(n,
-                                                          inheritedAttribute);
+      requireForInitDeclarationGroupFrontierTraversalRole(n, inheritedAttribute,
+                                                          frontierContext);
   returnAttribute.isSourceLessForStructuralPayload =
-      requireSourceLessStructuralPayloadTraversalRole(n, inheritedAttribute);
+      requireSourceLessStructuralPayloadTraversalRole(n, inheritedAttribute,
+                                                      frontierContext);
 
   if (isTemplateInstantiationNode == true ||
       inheritedAttribute.isPartOfTemplateInstantiation == true) {
@@ -2115,9 +2166,10 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
   } else if (returnAttribute.isForInitDeclarationGroupWrapper) {
     SgForInitStatement *wrapper = isSgForInitStatement(n);
     SgDeclarationGroupStatement *group =
-        requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+        requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                         frontierContext);
     if (statement != wrapper ||
-        frontierContext.statementRequiresAstUnparse(wrapper)) {
+        isEmittedApartFromLoop(wrapper, inheritedAttribute, frontierContext)) {
       rejectForInitDeclarationGroupFrontierOwnership(
           n, wrapper, group,
           "structural wrapper acquired an independent AST-emission role");
@@ -2139,9 +2191,9 @@ FrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
     SgForInitStatement *wrapper =
         isSgForInitStatement(n != nullptr ? n->get_parent() : nullptr);
     SgDeclarationGroupStatement *group =
-        wrapper != nullptr
-            ? requireExactForInitDeclarationGroupFrontierOwner(wrapper)
-            : nullptr;
+        wrapper != nullptr ? requireExactForInitDeclarationGroupFrontierOwner(
+                                 wrapper, frontierContext)
+                           : nullptr;
     SgForStatement *forOwner =
         isSgForStatement(n != nullptr ? n->get_parent() : nullptr);
     const bool exactConditionEdge =
@@ -2654,6 +2706,9 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
             sequence, owner,
             "handler did not publish one exact synthesized source role");
       }
+      if (child.unparseUsingTokenStream)
+        addFrontierNode(handlers[index],
+                        new FrontierNode(handlers[index], true, false));
       containsAst = containsAst || child.unparseFromTheAST ||
                     child.containsNodesToBeUnparsedFromTheAST;
       containsTokens = containsTokens || child.unparseUsingTokenStream ||
@@ -2677,9 +2732,9 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
     SgForInitStatement *wrapper =
         isSgForInitStatement(n != nullptr ? n->get_parent() : nullptr);
     SgDeclarationGroupStatement *group =
-        wrapper != nullptr
-            ? requireExactForInitDeclarationGroupFrontierOwner(wrapper)
-            : nullptr;
+        wrapper != nullptr ? requireExactForInitDeclarationGroupFrontierOwner(
+                                 wrapper, frontierContext)
+                           : nullptr;
     SgForStatement *forOwner =
         isSgForStatement(n != nullptr ? n->get_parent() : nullptr);
     const bool exactConditionEdge =
@@ -2712,12 +2767,13 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
           "typed for-init wrapper role is not an SgForInitStatement");
     }
     SgDeclarationGroupStatement *group =
-        requireExactForInitDeclarationGroupFrontierOwner(wrapper);
+        requireExactForInitDeclarationGroupFrontierOwner(wrapper,
+                                                         frontierContext);
     const SgStatementPtrList &initializers = wrapper->get_init_stmt();
     SgStatement *payload =
         initializers.size() == 1 ? initializers.front() : nullptr;
     if (payload == nullptr || inheritedAttribute.isFrontier ||
-        frontierContext.statementRequiresAstUnparse(wrapper) ||
+        isEmittedApartFromLoop(wrapper, inheritedAttribute, frontierContext) ||
         inheritedAttribute.unparseUsingTokenStream ==
             inheritedAttribute.unparseFromTheAST ||
         traversalSuccessors.size() != 1 ||
@@ -2802,7 +2858,8 @@ FrontierDetectionForTokenStreamMapping::evaluateSynthesizedAttribute(
         &childAttribute = synthesizedAttributeList[childIndex];
     SgStatement *expectedStatement = isSgStatement(child);
     if (SgForInitStatement *forInit = isSgForInitStatement(child)) {
-      (void)requireExactForInitDeclarationGroupFrontierOwner(forInit);
+      (void)requireExactForInitDeclarationGroupFrontierOwner(forInit,
+                                                             frontierContext);
       const SgStatementPtrList &initializers = forInit->get_init_stmt();
       expectedStatement =
           initializers.size() == 1 ? initializers.front() : nullptr;
