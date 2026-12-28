@@ -164,6 +164,10 @@ private:
 void processOpenMP(SgSourceFile *&sageFilePtr);
 
 void requireOpenMPConversionSession();
+// Whether Clang parses `fragment`, an expression in a clause of `directive`;
+// see clang-clause-expressions.cpp
+bool isParsedByClang(const OpenMPDirective &directive,
+                     const ompparser::HostFragment &fragment);
 void registerOpenACCCxxExactSemanticBindings(
     SgSourceFile *source_file, SgPragmaDeclaration *pragma,
     OpenACCCxxExactSemanticBindings bindings);

@@ -3572,6 +3572,8 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
         p_sage_source_file, pragma_decl,
         OpenACCCxxExactSemanticBindings(std::move(sage_bindings)));
   }
+  if (captured.index)
+    translateClauseExpressions(*captured.index, pragma_decl);
 
   return pragma_decl;
 }

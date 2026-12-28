@@ -961,6 +961,8 @@ private:
     OpenMPDirectiveKind openmp_kind = OMPD_unknown;
     // Whether a macro contains the pragma and other tokens
     bool is_macro_fragment = false;
+    // Whether Clang parses expressions of the directive's clauses
+    bool has_clause_attribute = false;
   };
 
 public:
@@ -1142,15 +1144,17 @@ private:
     return identifier_info;
   }
 
+  // The tokens of `text`, which the source has at `location`
   void lexPragmaTokens(const std::string &text,
-                       std::vector<clang::Token> *tokens) const {
+                       std::vector<clang::Token> *tokens,
+                       clang::SourceLocation location = {}) const {
     ROSE_ASSERT(tokens != nullptr);
     tokens->clear();
 
     std::unique_ptr<llvm::MemoryBuffer> text_buffer =
         llvm::MemoryBuffer::getMemBufferCopy(text, "<rex pragma>");
-    const clang::FileID file_id =
-        p_source_manager.createFileID(std::move(text_buffer));
+    const clang::FileID file_id = p_source_manager.createFileID(
+        std::move(text_buffer), clang::SrcMgr::C_User, 0, 0, location);
     const llvm::MemoryBufferRef buffer_ref =
         p_source_manager.getBufferOrFake(file_id);
 
@@ -2837,8 +2841,8 @@ private:
     return expanded_text;
   }
 
-  OpenMPDirectiveKind
-  parseOpenMPDirectiveKindOrAbort(const std::string &pragma_text) const {
+  std::unique_ptr<OpenMPDirective>
+  parseOpenMPDirectiveOrAbort(const std::string &pragma_text) const {
     if (pragma_text.empty() || !isOmpPragmaText(pragma_text)) {
       std::cerr << "REX_CFE_OMP_INVARIANT[directive-kind]: expected one "
                    "nonempty OpenMP pragma\n";
@@ -2861,8 +2865,14 @@ private:
       }
       ROSE_ABORT();
     }
-    return parse_result.directive->getKind();
+    return std::move(parse_result.directive);
   }
+
+  // The tokens that give Clang the expressions of the directive's clauses; see
+  // clang-clause-expressions.cpp
+  std::vector<clang::Token> buildClauseAttribute(PragmaIndex pragma,
+                                                 OpenMPDirective &directive);
+  void enterClauseAttribute(std::vector<clang::Token> attribute);
 
   struct LogicalDirectiveSource {
     std::string text;
@@ -2934,13 +2944,18 @@ public:
                        clang::PragmaIntroducerKind Introducer) override {
     struct PragmaDispatch {
       clang::Preprocessor &preprocessor;
+      RoseOpenMPPragmaCallback &callback;
       bool handled = false;
+      // What Clang reads instead of the pragma
+      std::vector<clang::Token> tokens;
       ~PragmaDispatch() {
-        preprocessor.setPragmasEnabled(!handled);
-        if (handled)
+        if (handled) {
           preprocessor.DiscardUntilEndOfDirective();
+          callback.enterClauseAttribute(std::move(tokens));
+        }
+        preprocessor.setPragmasEnabled(!handled);
       }
-    } dispatch{p_preprocessor};
+    } dispatch{p_preprocessor, *this};
     if (p_structured_openmp_enabled) {
       // Inspect the active buffer, including _Pragma's decoded string,
       // without consuming or caching tokens in Clang's directive stream.
@@ -3098,9 +3113,9 @@ public:
       ROSE_ABORT();
     }
     const PragmaIndex pragma = pragmas.size();
-    const auto openmp_kind = structured_openmp
-                                 ? parseOpenMPDirectiveKindOrAbort(pragma_text)
-                                 : OMPD_unknown;
+    const std::unique_ptr<OpenMPDirective> directive =
+        structured_openmp ? parseOpenMPDirectiveOrAbort(pragma_text) : nullptr;
+    const auto openmp_kind = directive ? directive->getKind() : OMPD_unknown;
     if (openmp_kind == OMPD_begin_declare_variant ||
         openmp_kind == OMPD_end_declare_variant) {
       variant_boundaries.push_back(
@@ -3122,6 +3137,10 @@ public:
          p_source_manager.isInSystemHeader(file_loc), structured_openmp,
          structured_openacc, rose_semantic, has_top_level_macro_expansion,
          openmp_kind, is_macro_fragment});
+    if (directive) {
+      dispatch.tokens = buildClauseAttribute(pragma, *directive);
+      pragmas.back().has_clause_attribute = !dispatch.tokens.empty();
+    }
   }
 
   void EndOfMainFile() override { p_preprocessor.setPragmasEnabled(true); }
@@ -3867,6 +3886,7 @@ protected:
 
   RoseOpenMPPragmaCallback *p_openmp_pragma_callback;
   using PragmaIndex = RoseOpenMPPragmaCallback::PragmaIndex;
+  std::map<PragmaIndex, std::vector<clang::Expr *>> p_clause_expressions;
   std::set<PragmaIndex> p_consumed_pragmas;
   // An expression, a parameter or an enumerator next to the pragma
   using PragmaNeighbor =
@@ -4919,6 +4939,8 @@ protected:
                              const char *context);
   void constructLexicalPragmas(LexicalPragmaOwner owner,
                                SgScopeStatement *scope);
+  void translateClauseExpressions(PragmaIndex index,
+                                  SgPragmaDeclaration *pragma);
   SgPragmaDeclaration *
   buildCapturedPragmaDeclaration(const CapturedPragma &captured,
                                  SgScopeStatement *scope,
@@ -5098,6 +5120,10 @@ public:
   /* ASTConsumer's methods overload */
 
   virtual void HandleTranslationUnit(clang::ASTContext &ast_context);
+
+  // Keeps the expressions that Clang parsed for the clauses of a directive.
+  void recordClauseExpressions(PragmaIndex pragma,
+                               std::vector<clang::Expr *> expressions);
   void materializeCapturedOpenMPReferencedEnumConstants(
       clang::TranslationUnitDecl *translation_unit);
 

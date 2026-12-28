@@ -7480,6 +7480,14 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
     if (decl->get_pragma() != pragma || pragma->get_parent() != decl)
       throw std::runtime_error(
           "AST JSON pragma declaration has no exact owned pragma");
+    if (const uint64_t target =
+            singleEdgeTarget(record, "clause_expressions")) {
+      auto *expressions = nodeByIdAs<SgExprListExp>(nodes, target);
+      if (expressions->get_parent() != decl)
+        throw std::runtime_error(
+            "AST JSON pragma declaration has no exact owned expressions");
+      decl->set_clause_expressions(expressions);
+    }
   }
   if (SgExprStatement *stmt = isSgExprStatement(node)) {
     const uint64_t target = singleEdgeTarget(record, "expression");

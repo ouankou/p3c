@@ -14,13 +14,14 @@ Clause *requireClause(Statement *statement) {
   return result;
 }
 
-template <class Reference> void requireNoInjectedQualifier(Reference *ref) {
+// The qualifier is the one that the directive writes.
+template <class Reference> void requireWrittenQualifier(Reference *ref) {
   ROSE_ASSERT(ref != nullptr);
   ROSE_ASSERT(ref->get_name_qualification_length() == 0);
   ROSE_ASSERT(!ref->get_global_qualification_required());
-  ROSE_ASSERT(ref->get_explicit_name_qualification_length() < 0);
+  ROSE_ASSERT(ref->get_explicit_name_qualification_length() == 1);
   ROSE_ASSERT(!ref->get_explicit_global_qualification());
-  ROSE_ASSERT(ref->get_explicit_name_qualification_tokens().empty());
+  ROSE_ASSERT(ref->get_explicit_name_qualification_tokens().size() == 1);
 }
 } // namespace
 
@@ -50,7 +51,7 @@ int main(int argc, char **argv) {
       isSgNamespaceDefinitionStatement(
           function_reference->get_symbol()->get_declaration()->get_scope()) !=
       nullptr);
-  requireNoInjectedQualifier(function_reference);
+  requireWrittenQualifier(function_reference);
 
   Rose_STL_Container<SgNode *> member_function_references =
       NodeQuery::querySubTree(if_clause->get_expression(),
@@ -71,7 +72,7 @@ int main(int argc, char **argv) {
   ROSE_ASSERT(isSgNamespaceDefinitionStatement(
                   thread_count->get_symbol()->get_declaration()->get_scope()) !=
               nullptr);
-  requireNoInjectedQualifier(thread_count);
+  requireWrittenQualifier(thread_count);
 
   Rose_STL_Container<SgNode *> variable_references =
       NodeQuery::querySubTree(if_clause->get_expression(), V_SgVarRefExp);

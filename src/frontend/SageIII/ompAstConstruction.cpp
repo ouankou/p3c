@@ -593,6 +593,10 @@ struct OmpExprParseContext {
   SgDeclarationScope *directive_local_scope = nullptr;
   SgType *declare_mapper_type = nullptr;
   SgType *pending_iterator_type = nullptr;
+  // What Clang parsed, in the order of the clauses; empty for a directive that
+  // Clang doesn't see.
+  std::vector<SgExpression *> clause_expressions;
+  std::size_t used_clause_expressions = 0;
   std::vector<std::shared_ptr<OmpParsedExpression>> owned_nodes;
 };
 
@@ -2217,6 +2221,84 @@ void requireOpenMPNonnegativeConstantInteger(SgExpression *expression,
   }
 }
 
+} // namespace
+
+namespace OmpSupport {
+
+bool isParsedByClang(const OpenMPDirective &directive,
+                     const ompparser::HostFragment &fragment) {
+  switch (directive.getKind()) {
+  // These directives have no statement for the attribute.
+  case OMPD_allocate:
+  case OMPD_assumes:
+  case OMPD_barrier:
+  case OMPD_begin_assumes:
+  case OMPD_begin_declare_target:
+  case OMPD_begin_declare_variant:
+  case OMPD_cancel:
+  case OMPD_cancellation_point:
+  case OMPD_declare_induction:
+  case OMPD_declare_mapper:
+  case OMPD_declare_reduction:
+  case OMPD_declare_simd:
+  case OMPD_declare_target:
+  case OMPD_declare_variant:
+  case OMPD_depobj:
+  case OMPD_end:
+  case OMPD_end_assume:
+  case OMPD_end_assumes:
+  case OMPD_end_declare_target:
+  case OMPD_end_declare_variant:
+  case OMPD_error:
+  case OMPD_flush:
+  case OMPD_groupprivate:
+  case OMPD_interop:
+  case OMPD_nothing:
+  case OMPD_ompx:
+  case OMPD_ordered:
+  case OMPD_requires:
+  case OMPD_scan:
+  case OMPD_target_enter_data:
+  case OMPD_target_exit_data:
+  case OMPD_target_update:
+  case OMPD_taskwait:
+  case OMPD_taskyield:
+  case OMPD_threadprivate:
+  case OMPD_unknown:
+  // The condition of a variant can be outside of the statement's scope.
+  case OMPD_begin_metadirective:
+  case OMPD_metadirective:
+    return false;
+  default:
+    break;
+  }
+  // The list items of these clauses can use the clause's iterators.
+  return (fragment.parse_mode == OMP_EXPR_PARSE_expression ||
+          fragment.parse_mode == OMP_EXPR_PARSE_constant_integer) &&
+         fragment.clause_kind != OMPC_affinity &&
+         fragment.clause_kind != OMPC_depend &&
+         !clauseExpressionIsOpenMPGrammarName(fragment.clause_kind);
+}
+
+} // namespace OmpSupport
+
+static std::vector<SgExpression *>
+takeClauseExpressions(SgPragmaDeclaration *pragma) {
+  std::vector<SgExpression *> expressions;
+  if (SgExprListExp *list = pragma->get_clause_expressions()) {
+    expressions.swap(list->get_expressions());
+    for (SgExpression *expression : expressions) {
+      expression->set_parent(nullptr);
+      SageInterface::setSourcePositionForTransformation(expression);
+    }
+    pragma->set_clause_expressions(nullptr);
+    delete list;
+  }
+  return expressions;
+}
+
+namespace {
+
 std::shared_ptr<const ompparser::HostSemanticNode>
 parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
                         OmpExprParseContext *context) {
@@ -2320,9 +2402,15 @@ parseOpenMPHostFragment(const ompparser::HostFragment &fragment,
     if (clauseExpressionIsOpenMPGrammarName(clause_kind)) {
       parsed->node = buildOpenMPNameExpression(parsed->text);
     } else {
-      parseAndStoreExpression(parsed->text, parsed.get(),
-                              context->pragma_declaration, context->directive,
-                              clause_kind);
+      if (!context->clause_expressions.empty() &&
+          isParsedByClang(*context->directive, fragment)) {
+        parsed->node =
+            context->clause_expressions.at(context->used_clause_expressions++);
+      } else {
+        parseAndStoreExpression(parsed->text, parsed.get(),
+                                context->pragma_declaration, context->directive,
+                                clause_kind);
+      }
       if (parse_mode == OMP_EXPR_PARSE_constant_integer) {
         requireOpenMPNonnegativeConstantInteger(isSgExpression(parsed->node),
                                                 parsed->text);
@@ -3202,6 +3290,7 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
   OmpExprParseContext context;
   context.pragma_declaration = pragma_declaration;
   context.directive = directive;
+  context.clause_expressions = takeClauseExpressions(pragma_declaration);
 
   omp_exprparser_clear_context_variable_symbols();
   initializeOpenMPExactSemanticBindings(&context);
@@ -3266,6 +3355,8 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
           parse_text,
           makeOpenMPParseOptions(directive->getBaseLang(), &semantic_hooks));
   OpenMPDirective *parsed_directive = parsed_directive_owner.get();
+  ROSE_ASSERT(context.used_clause_expressions ==
+              context.clause_expressions.size());
   if (context.pending_iterator_type != nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[iterator-type]: final iterator type "
                  "has no exact following iterator name\n";
@@ -4446,14 +4537,9 @@ void attachOriginalOpenMPExpressionSpelling(
           canonicalOpenMPExpressionSequence(semantic_operand)) {
         continue;
       }
-      if (element->get_originalExpressionTree() != nullptr ||
-          (isSgValueExp(element) == nullptr &&
-           isSgBinaryOp(element) == nullptr &&
-           isSgVarRefExp(element) == nullptr &&
-           isSgCastExp(element) == nullptr &&
-           isSgFunctionRefExp(element) == nullptr)) {
+      if (element->get_originalExpressionTree() != nullptr) {
         std::cerr << "REX_OMP_AST_INVARIANT[source-expression-list]: Sage "
-                     "operand cannot own one exact original expression\n";
+                     "operand already owns an original expression\n";
         ROSE_ABORT();
       }
       SgOmpSourceExpression *source =
@@ -4515,16 +4601,6 @@ void attachOriginalOpenMPExpressionSpelling(
   if (semantic_expression->get_originalExpressionTree() != nullptr) {
     std::cerr << "REX_OMP_AST_INVARIANT[source-expression]: semantic "
                  "expression already owns an original expression tree\n";
-    ROSE_ABORT();
-  }
-  if (isSgValueExp(semantic_expression) == nullptr &&
-      isSgBinaryOp(semantic_expression) == nullptr &&
-      isSgVarRefExp(semantic_expression) == nullptr &&
-      isSgCastExp(semantic_expression) == nullptr &&
-      isSgFunctionRefExp(semantic_expression) == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[source-expression]: semantic root "
-              << semantic_expression->class_name()
-              << " cannot own an original expression tree\n";
     ROSE_ABORT();
   }
   SgOmpSourceExpression *source =

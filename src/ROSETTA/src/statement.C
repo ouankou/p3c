@@ -2471,6 +2471,13 @@ void Grammar::setUpStatements() {
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
 
+  // The expressions that Clang parsed for the clauses of an OpenMP directive,
+  // in the order of the clauses, until the node of the directive takes them
+  PragmaDeclaration.setDataPrototype(
+      "SgExprListExp*", "clause_expressions", "= nullptr",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
+      NO_DELETE, CLONE_TREE, OPTIONAL_TRAVERSAL_MEMBER);
+
   // The REX C/C++ preprocessor callback captures both normalized pragma text
   // and the exact source-spelled directive. Preserve the latter, plus whether
   // its top-level token stream came from a macro expansion, as typed frontend

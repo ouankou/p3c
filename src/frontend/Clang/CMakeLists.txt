@@ -1,6 +1,7 @@
 add_library(libroseClangFrontend OBJECT
   clang-attributes.cpp
   clang-integer-value.cpp
+  clang-clause-expressions.cpp
   clang-frontend.cpp
   clang-frontend-decl.cpp
   clang-frontend-stmt.cpp

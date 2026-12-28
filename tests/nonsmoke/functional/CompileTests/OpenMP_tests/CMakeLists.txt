@@ -485,6 +485,14 @@ add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c 
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c serial)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c ast)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c json)
+foreach(_source rex_omp_clause_expressions.c rex_omp_clause_expressions.cpp
+                rex_omp_clause_loop_pragmas.c)
+  add_rex_omp_program_roundtrip_test(${_source} ast)
+endforeach()
+foreach(_source rex_omp_clause_expressions.c rex_omp_clause_loop_pragmas.c)
+  add_rex_omp_program_roundtrip_test(${_source} json)
+  add_rex_omp_program_roundtrip_test(${_source} strict)
+endforeach()
 
 set(_rex_openmp_mapper_mangled_identity_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_mapper_mangled_identity.c)
@@ -702,28 +710,10 @@ rex_lock_test_for_input(OMPTEST_rex_openmp_array_section_invalid_is_rejected
   rex_openmp_array_section_invalid.c)
 
 add_test(
-  NAME OMPTEST_rex_openmp_sage_name_overload_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_sage_name_overload_rejected.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[sage-name-lookup]: identifier 'rex_openmp_sage_overload' has multiple exact Sage value identities\" rex_openmp_sage_name_overload_rejected.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:parseOmp>
-    ${ROSE_CXX_FLAGS}
-    -rose:skipfinalCompileStep
-    -c
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_sage_name_overload_rejected.cpp)
-set_tests_properties(
-  OMPTEST_rex_openmp_sage_name_overload_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
-rex_lock_test_for_input(
-  OMPTEST_rex_openmp_sage_name_overload_is_rejected
-  rex_openmp_sage_name_overload_rejected.cpp)
-
-add_test(
   NAME OMPTEST_rex_openmp_sage_name_missing_is_rejected
   WORKING_DIRECTORY ${_omp_test_output_dir}
   COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_sage_name_missing_rejected.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[sage-name-lookup]: identifier 'rex_openmp_sage_missing_identity' has no exact Sage value identities\" rex_openmp_sage_name_missing_rejected.log)\" -eq 1"
+    "ulimit -c 0; set +e; \"$@\" >rex_openmp_sage_name_missing_rejected.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fc \"error: use of undeclared identifier 'rex_openmp_sage_missing_identity'\" rex_openmp_sage_name_missing_rejected.log)\" -eq 1"
     dummy
     $<TARGET_FILE:parseOmp>
     ${ROSE_CXX_FLAGS}

@@ -1668,11 +1668,6 @@ UnparseLanguageIndependentConstructs::validatedOriginalExpressionSource(
     if (omp_source->get_spelling().empty()) {
       fail("has an empty typed OpenMP source spelling");
     }
-    if (isSgValueExp(owner) == nullptr && isSgBinaryOp(owner) == nullptr &&
-        isSgVarRefExp(owner) == nullptr && isSgCastExp(owner) == nullptr &&
-        isSgFunctionRefExp(owner) == nullptr) {
-      fail("has no OpenMP source-expression owner role");
-    }
     return source;
   }
 
