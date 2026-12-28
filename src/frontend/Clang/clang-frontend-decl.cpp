@@ -63609,6 +63609,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
           canonical_context(p_canonical_template_argument_context,
                             function_decl);
+      // A type names the parameters by their numbers, not by those of one of
+      // the declarations.
+      const FunctionExceptionConstructionFrame signature{
+          funcProtoType, true, p_function_body_translation_owner_stack.size()};
+      llvm::SaveAndRestore parameters(
+          p_function_exception_construction,
+          funcProtoType != nullptr ? &signature
+                                   : p_function_exception_construction);
       return buildSemanticTypeFromQualifiedType(
           function_decl->getReturnType().getCanonicalType(),
           "translateFunctionDeclCommon:semantic-return-type");
