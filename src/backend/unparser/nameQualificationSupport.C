@@ -927,6 +927,14 @@ SgMemberFunctionSymbol *require_exact_member_function_chain_symbol(
     ROSE_ABORT();
   }
 
+  // Each declaration of a conversion function can spell its type in another
+  // way: `operator number()` in the class is `record::operator
+  // record::number()` outside of it.
+  auto namedByType = [&](SgMemberFunctionDeclaration *member) {
+    return declaration->get_specialFunctionModifier().isConversion() &&
+           member->get_specialFunctionModifier().isConversion();
+  };
+
   std::set<SgMemberFunctionDeclaration *> chain;
   chain.insert(declaration);
   chain.insert(first);
@@ -939,8 +947,8 @@ SgMemberFunctionSymbol *require_exact_member_function_chain_symbol(
     ASSERT_not_null(candidate);
     SgSymbol *directSymbol = scope->find_symbol_from_declaration(candidate);
     const bool exactIdentity =
-        candidate->get_name() == name && candidate->get_type() == type &&
-        candidate->get_scope() == scope &&
+        (candidate->get_name() == name || namedByType(candidate)) &&
+        candidate->get_type() == type && candidate->get_scope() == scope &&
         candidate->get_firstNondefiningDeclaration() == first &&
         candidate->get_definingDeclaration() == defining;
     const bool exactDirectSymbol =
