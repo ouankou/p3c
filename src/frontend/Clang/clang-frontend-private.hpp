@@ -1040,6 +1040,8 @@ private:
   const bool p_structured_openmp_enabled;
   const bool p_structured_openacc_enabled;
   const std::vector<ExpandedTokenRecord> *p_expanded_tokens = nullptr;
+  // The tokens that Clang reads for the expressions of clauses
+  std::vector<clang::Token> p_clause_tokens;
   clang::Sema *p_sema = nullptr;
   static constexpr std::size_t kMaxExpandedPragmaSize =
       static_cast<std::size_t>(1) << 20;
@@ -3265,6 +3267,9 @@ public:
 
   // All pragmas in the order of the translation unit
   const std::vector<CapturedPragmaInfo> &getPragmas() const { return pragmas; }
+  const std::vector<clang::Token> &getClauseTokens() const {
+    return p_clause_tokens;
+  }
 };
 
 class SagePreprocessorRecord;
@@ -3890,6 +3895,8 @@ protected:
   RoseOpenMPPragmaCallback *p_openmp_pragma_callback;
   using PragmaIndex = RoseOpenMPPragmaCallback::PragmaIndex;
   std::map<PragmaIndex, std::vector<clang::Expr *>> p_clause_expressions;
+  // The semantic depth of clause expressions while their source is translated
+  unsigned p_clause_expression_depth = 0;
   // The empty statements that p3c writes for directives without a statement
   std::unordered_set<const clang::Stmt *> p_clause_statements;
   std::set<PragmaIndex> p_consumed_pragmas;

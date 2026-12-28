@@ -72,6 +72,18 @@ template <class... T> int pack(T... values) {
   return threads;
 }
 
+constexpr int operator""_threads(unsigned long long value) { return value; }
+
+// The written source has the same spelling of literals.
+static int literals() {
+  int sum = 0;
+#pragma omp parallel num_threads(0x2_threads - 0b1 + 01)                       \
+    if ('a' != L'\x62' && 0x1p3 > 1e0) reduction(+ : sum)
+#pragma omp atomic hint(0X4)
+  sum += 0X1;
+  return sum;
+}
+
 int main() {
   size two{2};
   std::vector<int> items(4);
@@ -132,5 +144,6 @@ int main() {
 #pragma omp parallel num_threads(grid<2>::count) reduction(+ : threads)
   threads += 1;
   std::printf("static member: %d\n", threads);
+  std::printf("%d\n", literals());
   return 0;
 }

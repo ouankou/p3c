@@ -14722,7 +14722,11 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
       literal_type->getAs<clang::BuiltinType>();
   const llvm::APInt value = integer_literal->getValue();
   std::string spelling;
-  const bool semantic_expression_construction = semanticLiteralConstruction();
+  // Clause expressions keep the spelling of the directive.
+  const bool semantic_expression_construction =
+      semanticLiteralConstruction() &&
+      (p_clause_expression_depth == 0 ||
+       p_semantic_expression_subtree_depth != p_clause_expression_depth);
   bool canonical_generated = semantic_expression_construction ||
                              p_canonical_generated_literal_depth != 0;
   auto exact_udl = p_exact_literal_operand_spellings.find(integer_literal);

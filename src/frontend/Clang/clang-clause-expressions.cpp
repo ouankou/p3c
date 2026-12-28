@@ -142,6 +142,9 @@ RoseOpenMPPragmaCallback::buildClauseAttribute(PragmaIndex pragma,
                       std::to_string(pragma) + arguments + ")]]" +
                       (is_standalone ? ";" : ""),
                   &tokens, pragmas.at(pragma).location);
+  // Without the brackets, which would look like an attribute of the source
+  p_clause_tokens.insert(p_clause_tokens.end(), tokens.begin() + 2,
+                         tokens.end() - (is_standalone ? 3 : 2));
   return tokens;
 }
 
@@ -204,9 +207,12 @@ void ClangToSageTranslator::translateClauseExpressions(
     publishSemanticExpressionSourceProvenance(
         expressions, found->second.front()->getSourceRange(), context);
   }
+  if (p_semantic_function_body_traversal_depth == 0)
+    p_clause_expression_depth = p_semantic_expression_subtree_depth + 1;
   for (clang::Expr *expression : found->second)
     expressions->append_expression(prepareExpressionForAttachment(
         translateSemanticExpressionSubtree(expression, context)));
+  p_clause_expression_depth = 0;
   pragma->set_clause_expressions(expressions);
   expressions->set_parent(pragma);
 }

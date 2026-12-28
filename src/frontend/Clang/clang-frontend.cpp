@@ -5432,6 +5432,10 @@ void ClangToSageTranslator::HandleTranslationUnit(
     roseClangPhaseTrace("clang_main.HandleTranslationUnit.late_templates.end");
   }
 
+  // The tokens of the source keep their order if these come last.
+  for (const clang::Token &token : p_openmp_pragma_callback->getClauseTokens())
+    recordExpandedToken(token);
+
   if (!ast_context.getLangOpts().CPlusPlus) {
     moveAnonymousPrototypeTagsIntoFunctions(
         ast_context.getTranslationUnitDecl());
