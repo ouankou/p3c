@@ -96,6 +96,7 @@ set(_test03_specimens
   test08.C
   test09.C
   test10.C
+  rex_pointer_calls.C
 )
 set(_test03_conf ${CMAKE_CURRENT_SOURCE_DIR}/test03.conf)
 set(_test03_answers ${CMAKE_CURRENT_SOURCE_DIR}/test03-answers)
