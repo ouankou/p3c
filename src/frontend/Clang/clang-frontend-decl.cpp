@@ -19286,12 +19286,10 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
         if (tag->getLexicalDeclContext() == context)
           owners->second.emplace(tag, function);
     }
-    clang::Decl *previous = nullptr;
     for (clang::Decl *candidate : context->decls()) {
       ROSE_ASSERT(candidate != nullptr);
       if (llvm::isa<clang::TagDecl>(candidate))
         continue;
-      clang::Decl *const preceding = std::exchange(previous, candidate);
       if (auto *friend_decl = llvm::dyn_cast<clang::FriendDecl>(candidate))
         candidate = friend_decl->getFriendDecl();
       if (auto *template_decl =
@@ -19309,10 +19307,6 @@ clang::NamedDecl *ClangToSageTranslator::declarationIntroducingTag(
                                          &p_parameter_type_tags);
       for (const clang::TagDecl *tag : tags)
         owners->second.emplace(tag, llvm::cast<clang::NamedDecl>(candidate));
-      if (!tags.empty() && llvm::isa<clang::FunctionDecl>(candidate) &&
-          declarationsShareSourceDeclaration(preceding, candidate)) {
-        p_later_declarator_tag_owners.insert(candidate);
-      }
     }
   }
   const auto owner = owners->second.find(tag_decl);
@@ -27735,7 +27729,7 @@ bool ClangToSageTranslator::tagOwnerIsInDeclarationGroup(
   ROSE_ASSERT(function != nullptr);
   return !llvm::isa<clang::LinkageSpecDecl>(
              function->getLexicalDeclContext()) &&
-         (p_later_declarator_tag_owners.count(function) != 0 ||
+         (sharesPreviousSourceDeclaration(function) ||
           declarationsShareSourceDeclaration(function,
                                              nextSourceDeclaration(function)));
 }
@@ -27750,10 +27744,25 @@ bool ClangToSageTranslator::declarationTextIsWritten(clang::Decl *declaration) {
                                                p_sage_preprocessor_recorder);
 }
 
-// Whether the semicolon after the declaration belongs to it.  A declaration
-// group owns the semicolon that its declarators share.  Declarators that are
-// not written can share one without a group, and only the last is followed by
-// it. A specialization that a friend names has the friend's text, not its own.
+// Whether the declaration shares the specifiers of the one before.
+bool ClangToSageTranslator::sharesPreviousSourceDeclaration(
+    clang::Decl *declaration) {
+  const clang::DeclContext *context = declaration->getLexicalDeclContext();
+  if (p_later_declarators.count(context) == 0) {
+    std::unordered_set<const clang::Decl *> declarators;
+    for (clang::Decl *candidate : context->decls()) {
+      clang::Decl *next = nextSourceDeclaration(candidate);
+      if (declarationsShareSourceDeclaration(candidate, next))
+        declarators.insert(declaratorOf(next));
+    }
+    p_later_declarators.emplace(context, std::move(declarators));
+  }
+  return p_later_declarators.at(context).count(declaratorOf(declaration)) != 0;
+}
+
+// Whether the semicolon after the declaration belongs to it, and not to the
+// declarators that share its specifiers.  A specialization that a friend names
+// has the friend's text, not its own.
 bool ClangToSageTranslator::declarationOwnsTrailingSemicolon(
     clang::Decl *declaration) {
   ROSE_ASSERT(declaration != nullptr && p_compiler_instance != nullptr);
@@ -27768,7 +27777,9 @@ bool ClangToSageTranslator::declarationOwnsTrailingSemicolon(
     return false;
   }
   return !declarationsShareSourceDeclaration(
-      listedDeclaration(declaration), nextSourceDeclaration(declaration));
+             listedDeclaration(declaration),
+             nextSourceDeclaration(declaration)) &&
+         !sharesPreviousSourceDeclaration(declaration);
 }
 
 // Whether a declaration group can hold the declaration.
@@ -28012,6 +28023,22 @@ ClangToSageTranslator::prepareExactSourceDeclarationGroup(
     ROSE_ABORT();
   }
 
+  // The members are source declarations even if no output file writes them.  A
+  // function that was needed ahead of the group gets its source declaration
+  // now.
+  if (requested_role == DeclarationGroupRole::source_lexical) {
+    for (clang::Decl *member : construction.clang_members) {
+      auto *function = llvm::dyn_cast<clang::FunctionDecl>(member);
+      const auto mapped = p_decl_translation_map.find(member);
+      if (function != nullptr && mapped != p_decl_translation_map.end() &&
+          declaration_has_exact_auxiliary_ownership(
+              isSgDeclarationStatement(mapped->second)))
+        p_on_demand_source_publication_state.try_emplace(
+            function,
+            OnDemandSourcePublicationState::e_semantic_publication_complete);
+    }
+  }
+
   p_source_declaration_group_constructions.push_back(std::move(construction));
   return p_source_declaration_group_constructions.back().group;
 }
@@ -28190,11 +28217,22 @@ bool ClangToSageTranslator::
             : nullptr;
     auto mapped = p_decl_translation_map.find(published_clang_member);
     const bool current_member = index == clang_member_index;
+    // A function that was needed ahead of the group maps to its semantic
+    // declaration until the source declaration is complete.
+    SgFunctionDeclaration *semantic_identity =
+        current_member && mapped != p_decl_translation_map.end()
+            ? isSgFunctionDeclaration(mapped->second)
+            : nullptr;
+    const bool replaces_semantic_identity =
+        declaration_has_exact_auxiliary_ownership(semantic_identity) &&
+        canonical_function_identity(semantic_identity) ==
+            canonical_function_identity(
+                isSgFunctionDeclaration(published_sage_member));
     const bool exact_translation_identity =
-        current_member ? mapped == p_decl_translation_map.end() ||
-                             mapped->second == published_sage_member
-                       : mapped != p_decl_translation_map.end() &&
-                             mapped->second == published_sage_member;
+        mapped == p_decl_translation_map.end()
+            ? current_member
+            : mapped->second == published_sage_member ||
+                  replaces_semantic_identity;
     const size_t lexical_scope_member_references =
         published_sage_member != nullptr
             ? exact_lexical_declaration_group_reference_count(
@@ -28291,6 +28329,14 @@ ClangToSageTranslator::completeExactSourceDeclarationGroupMember(
   SgDeclarationGroupStatement *group = construction.group;
   const SgDeclarationStatementPtrList &published_members =
       group->get_declarations();
+  // Code ahead of the declaration can use a member.  It is a declaration of
+  // its own then, until the walk over the scope arrives here.
+  if (published_members.size() == member_index &&
+      sage_member->get_parent() != group) {
+    detach_decl_from_known_scope_child_lists(p_decl_attachment_session,
+                                             sage_member);
+    group->append_declaration(sage_member);
+  }
   if (published_members.size() != member_index + 1 ||
       published_members[member_index] != sage_member ||
       std::count(published_members.begin(), published_members.end(),
