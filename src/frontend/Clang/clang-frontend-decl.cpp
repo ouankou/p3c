@@ -5614,43 +5614,26 @@ static clang::SourceRange requireDeclarationGroupTrailingSemicolon(
   }
 }
 
-static bool
-declSourceRangeHasTrailingSemicolon(const clang::Decl *decl,
-                                    clang::SourceManager &sm,
-                                    const clang::LangOptions &lang_opts) {
-  if (decl == nullptr) {
-    return false;
+// Whether a declaration only consists of the tag, as in `struct T;`.
+static bool isFreeStandingTag(const clang::TagDecl *tag) {
+  while (tag != nullptr && !tag->isThisDeclarationADefinition()) {
+    if (tag->isFreeStanding())
+      return true;
+    // The instance of a template's member doesn't have the flag.  What Clang
+    // declares ahead of an explicit specialization isn't an instance.
+    if (const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(tag);
+        record != nullptr && record->getTemplateSpecializationKind() !=
+                                 clang::TSK_ExplicitSpecialization)
+      tag = record->getInstantiatedFromMemberClass();
+    else if (const auto *enumeration = llvm::dyn_cast<clang::EnumDecl>(tag);
+             enumeration != nullptr &&
+             enumeration->getTemplateSpecializationKind() !=
+                 clang::TSK_ExplicitSpecialization)
+      tag = enumeration->getInstantiatedFromMemberEnum();
+    else
+      return false;
   }
-
-  clang::SourceRange range = decl->getSourceRange();
-  if (!range.isValid()) {
-    return false;
-  }
-
-  clang::SourceLocation end = range.getEnd();
-  if (!end.isValid()) {
-    return false;
-  }
-  if (end.isMacroID()) {
-    end = sm.getExpansionLoc(end);
-  }
-  if (!end.isValid() || !canLexTrailingDeclToken(end, sm)) {
-    return false;
-  }
-
-  clang::SourceLocation after_end =
-      clang::Lexer::getLocForEndOfToken(end, 0, sm, lang_opts);
-  if (!after_end.isValid()) {
-    return false;
-  }
-
-  clang::Token tok;
-  if (clang::Lexer::getRawToken(after_end, tok, sm, lang_opts,
-                                /*IgnoreWhiteSpace=*/true)) {
-    return false;
-  }
-
-  return tok.is(clang::tok::semi);
+  return false;
 }
 
 static std::string sourceLocationFilename(clang::SourceLocation loc,
@@ -6036,17 +6019,19 @@ decl_range_should_consume_trailing_semicolon(const clang::Decl *decl,
                ast_context.getParents(*declaration_statement)) {
             if (const clang::Stmt *owner =
                     statement_parent.get<clang::Stmt>()) {
-              if (llvm::isa<clang::CompoundStmt>(owner)) {
-                return true;
-              }
-              if (const clang::ForStmt *for_statement =
-                      llvm::dyn_cast<clang::ForStmt>(owner)) {
-                // The DeclStmt in the initializer slot owns the first
-                // semicolon in the for header.  A condition declaration is
-                // delimited by the enclosing ForStmt instead.
-                return for_statement->getInit() == declaration_statement;
-              }
-              return false;
+              // The initializer of a head owns its semicolon, a condition
+              // doesn't have one.
+              if (const auto *loop = llvm::dyn_cast<clang::ForStmt>(owner))
+                return loop->getInit() == declaration_statement;
+              if (const auto *branch = llvm::dyn_cast<clang::IfStmt>(owner))
+                return branch->getInit() == declaration_statement;
+              if (const auto *selection =
+                      llvm::dyn_cast<clang::SwitchStmt>(owner))
+                return selection->getInit() == declaration_statement;
+              if (const auto *loop =
+                      llvm::dyn_cast<clang::CXXForRangeStmt>(owner))
+                return loop->getInit() == declaration_statement;
+              return !llvm::isa<clang::WhileStmt>(owner);
             }
           }
           return true;
@@ -19550,11 +19535,7 @@ ClangToSageTranslator::prototypeScopeForTag(const clang::TagDecl *tag_decl,
 // `using A = struct T;` the semicolon ends the alias.
 bool ClangToSageTranslator::isStandaloneTagForwardDecl(
     const clang::TagDecl *tag_decl) {
-  ROSE_ASSERT(p_compiler_instance != nullptr);
-  return tag_decl != nullptr && !tag_decl->isThisDeclarationADefinition() &&
-         declSourceRangeHasTrailingSemicolon(
-             tag_decl, p_compiler_instance->getSourceManager(),
-             p_compiler_instance->getLangOpts()) &&
+  return isFreeStandingTag(tag_decl) &&
          declarationIntroducingTag(tag_decl) == nullptr;
 }
 
@@ -38810,9 +38791,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   }
 
   if (!semantic_template_decl && !is_definition &&
-      declSourceRangeHasTrailingSemicolon(
-          class_template_decl, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts()) &&
+      isFreeStandingTag(class_template_decl->getTemplatedDecl()) &&
       declaration_has_real_source(result_decl)) {
     require_exact_source_provenance(
         result_decl, "translateClassTemplateDecl:nondefining-source");
@@ -79991,7 +79970,8 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   SageBuilder::setTemplateArgumentParents(var_decl);
 
   if (explicit_specialization) {
-    applySourceRange(var_decl, var_template_specialization_range);
+    applySourceRange(var_decl, rangeWithTrailingSemicolon(
+                                   var_template_specialization_decl));
     applySourceRange(specialization_name, var_template_specialization_range);
     applySourceRange(specialization_definition,
                      var_template_specialization_range);
@@ -80436,7 +80416,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
     validate_exact_semantic_auxiliary_builder_result(
         var_decl, "VisitVarTemplatePartialSpecializationDecl:semantic-owner");
   } else {
-    applySourceRange(var_decl, partial_declaration_range);
+    applySourceRange(var_decl, rangeWithTrailingSemicolon(
+                                   var_template_partial_specialization_decl));
     publish_fresh_decl_in_scope_child_list(
         p_decl_attachment_session, var_decl, lexical_scope,
         "VisitVarTemplatePartialSpecializationDecl:construction");

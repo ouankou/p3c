@@ -72,6 +72,7 @@ set(C_TESTCODES
   rex_frontend_later_names.c
   rex_frontend_library_function_declarations.c
   rex_frontend_directive_comments.c
+  rex_frontend_macro_statement_ends.c
   rex_frontend_old_style_promoted_parameters.c
   rex_frontend_symbol_labels.c
   rex_frontend_tag_introductions.c
@@ -1824,6 +1825,9 @@ add_test(
 set_tests_properties(
   C_tests_rex_frontend_c_record_member_tags_roundtrip
   PROPERTIES LABELS "rex;CFE;UNPARSER;C_tests")
+
+rex_add_program_text_test(rex_frontend_macro_statement_ends.c gnu17
+  ${CMAKE_C_COMPILER} C_tests -rose:unparse_tokens)
 
 # Each program is also split into a system header and main().
 foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables

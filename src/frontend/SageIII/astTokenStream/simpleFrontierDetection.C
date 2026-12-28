@@ -378,6 +378,10 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
     if (isSgRangeBasedForStatement(statement->get_parent()) &&
         SageInterface::hasSemanticOnlyFrontendSourcePosition(statement))
       statement = isSgStatement(statement->get_parent());
+    // The list of a loop's initializers is a part of its head.
+    if (isSgForInitStatement(statement))
+      if (auto *loop = isSgForStatement(statement->get_parent()))
+        statement = loop;
     // The declarations of a group share their specifiers.
     if (auto *group = isSgDeclarationGroupStatement(statement->get_parent()))
       statement = group;

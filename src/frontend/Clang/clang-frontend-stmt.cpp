@@ -874,32 +874,6 @@ adopt_variable_owner_tag_definition(SgVariableDeclaration *variable,
   return defining_tag;
 }
 
-static bool canLexTrailingToken(clang::SourceLocation loc,
-                                clang::SourceManager &sm) {
-  if (!loc.isValid() || loc.isMacroID()) {
-    return false;
-  }
-
-  clang::FileID file_id = sm.getFileID(loc);
-  if (file_id.isInvalid()) {
-    return false;
-  }
-
-  auto buffer = sm.getBufferDataOrNone(file_id);
-  if (!buffer) {
-    return false;
-  }
-
-  unsigned offset = sm.getFileOffset(loc);
-  if (offset >= buffer->size()) {
-    return false;
-  }
-
-  bool invalid = false;
-  (void)sm.getCharacterData(loc, &invalid);
-  return !invalid;
-}
-
 static SgStringVal::string_literal_encoding_enum
 cxxStringLiteralEncoding(const clang::StringLiteral *literal) {
   if (literal == nullptr) {
@@ -1034,61 +1008,6 @@ setCxxStringLiteralSurface(SgStringVal *literal,
     ROSE_ABORT();
   }
   literal->validate_cxx_literal_state();
-}
-
-clang::SourceRange
-extendSourceRangeWithTrailingSemicolon(clang::SourceRange range,
-                                       clang::SourceManager &sm,
-                                       const clang::LangOptions &lang_opts) {
-  if (!range.isValid()) {
-    return range;
-  }
-
-  clang::SourceLocation end = range.getEnd();
-  if (!end.isValid()) {
-    return range;
-  }
-  if (end.isMacroID()) {
-    // getExpansionLoc() identifies only the first token of a macro use.  A
-    // function-like macro can provide the semantic expression's last token,
-    // so using that location truncates the enclosing statement before the
-    // invocation arguments and semicolon.  The expansion range is the exact
-    // spelled token surface owned by the macro use.
-    end = sm.getExpansionRange(end).getEnd();
-  }
-  if (!end.isValid()) {
-    return range;
-  }
-
-  if (!canLexTrailingToken(end, sm)) {
-    return range;
-  }
-
-  clang::Token end_tok;
-  if (!clang::Lexer::getRawToken(end, end_tok, sm, lang_opts,
-                                 /*IgnoreWhiteSpace=*/true) &&
-      end_tok.is(clang::tok::r_brace)) {
-    return range;
-  }
-
-  // Lex the next non-whitespace token after the end token.
-  clang::SourceLocation after_end =
-      clang::Lexer::getLocForEndOfToken(end, 0, sm, lang_opts);
-  if (!after_end.isValid()) {
-    return range;
-  }
-
-  clang::Token tok;
-  if (clang::Lexer::getRawToken(after_end, tok, sm, lang_opts,
-                                /*IgnoreWhiteSpace=*/true)) {
-    return range;
-  }
-  if (!tok.is(clang::tok::semi)) {
-    return range;
-  }
-
-  range.setEnd(tok.getLocation());
-  return range;
 }
 
 std::string getLiteralTokenSpelling(const clang::Expr *literal,
@@ -1417,6 +1336,47 @@ std::string extractPragmaDirective(const std::string &pragma_text) {
 
 } // namespace
 
+// Whether Clang's range of a statement misses the semicolon at its end.
+static bool needsSemicolon(const clang::Stmt *statement) {
+  if (auto *branch = llvm::dyn_cast<clang::IfStmt>(statement))
+    return needsSemicolon(branch->getElse() != nullptr ? branch->getElse()
+                                                       : branch->getThen());
+  if (auto *loop = llvm::dyn_cast<clang::ForStmt>(statement))
+    return needsSemicolon(loop->getBody());
+  if (auto *loop = llvm::dyn_cast<clang::CXXForRangeStmt>(statement))
+    return needsSemicolon(loop->getBody());
+  if (auto *loop = llvm::dyn_cast<clang::WhileStmt>(statement))
+    return needsSemicolon(loop->getBody());
+  if (auto *selection = llvm::dyn_cast<clang::SwitchStmt>(statement))
+    return needsSemicolon(selection->getBody());
+  if (auto *label = llvm::dyn_cast<clang::LabelStmt>(statement))
+    return needsSemicolon(label->getSubStmt());
+  if (auto *label = llvm::dyn_cast<clang::SwitchCase>(statement))
+    return needsSemicolon(label->getSubStmt());
+  if (auto *attributed = llvm::dyn_cast<clang::AttributedStmt>(statement))
+    return needsSemicolon(attributed->getSubStmt());
+  return !llvm::isa<clang::CompoundStmt, clang::CXXTryStmt, clang::CXXCatchStmt,
+                    clang::NullStmt, clang::DeclStmt>(statement);
+}
+
+clang::SourceRange ClangToSageTranslator::statementRangeWithSemicolon(
+    const clang::Stmt *statement) const {
+  clang::SourceRange range = statement->getSourceRange();
+  if (range.isInvalid() || !needsSemicolon(statement))
+    return range;
+  // What Clang generates or imports doesn't end with a token.
+  const auto last = p_expanded_token_order_by_raw_location.find(
+      range.getEnd().getRawEncoding());
+  if (last == p_expanded_token_order_by_raw_location.end())
+    return range;
+  // The order counts from one, so this is the token behind the last one.
+  const unsigned next = last->second.lastOrder();
+  if (next < p_expanded_tokens.size() &&
+      p_expanded_tokens[next].kind == clang::tok::semi)
+    range.setEnd(p_expanded_tokens[next].location);
+  return range;
+}
+
 void ClangToSageTranslator::applySourceRangeWithTrailingSemicolon(
     SgNode *rose_node, const clang::Stmt *clang_stmt) {
   if (rose_node == nullptr || clang_stmt == nullptr) {
@@ -1426,11 +1386,7 @@ void ClangToSageTranslator::applySourceRangeWithTrailingSemicolon(
     ROSE_ABORT();
   }
 
-  clang::SourceRange range = clang_stmt->getSourceRange();
-  range = extendSourceRangeWithTrailingSemicolon(
-      range, p_compiler_instance->getSourceManager(),
-      p_compiler_instance->getLangOpts());
-  applySourceRange(rose_node, range);
+  applySourceRange(rose_node, statementRangeWithSemicolon(clang_stmt));
 }
 
 SgNonrealRefExp *
@@ -2276,9 +2232,9 @@ bool ClangToSageTranslator::VisitStmt(clang::Stmt *stmt, SgNode **node) {
   if (SgLocatedNode *located = isSgLocatedNode(*node)) {
     clang::SourceRange range = stmt->getSourceRange();
     if (p_lexical_source_nodes.count(*node) == 0) {
-      range = extendSourceRangeWithTrailingSemicolon(
-          range, p_compiler_instance->getSourceManager(),
-          p_compiler_instance->getLangOpts());
+      // The semicolon behind an expression belongs to its statement.
+      if (!llvm::isa<clang::Expr>(stmt))
+        range = statementRangeWithSemicolon(stmt);
       applySourceRange(*node, range);
     }
     // Exact semantic-expression and imported-external traversal contexts
@@ -5699,10 +5655,7 @@ bool ClangToSageTranslator::VisitIfStmt(clang::IfStmt *if_stmt, SgNode **node) {
   // use the active SgIfStmt as their exact physical output owner; leaving the
   // shell unclassified until VisitStmt returns makes that bottom-up ownership
   // transaction impossible to validate.
-  clang::SourceRange if_source_range = extendSourceRangeWithTrailingSemicolon(
-      if_stmt->getSourceRange(), p_compiler_instance->getSourceManager(),
-      p_compiler_instance->getLangOpts());
-  applySourceRange(*node, if_source_range);
+  applySourceRange(*node, statementRangeWithSemicolon(if_stmt));
   auto *sage_if = isSgIfStmt(*node);
   switch (if_stmt->getStatementKind()) {
   case clang::IfStatementKind::Ordinary:

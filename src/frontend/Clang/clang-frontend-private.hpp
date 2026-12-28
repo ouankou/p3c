@@ -1746,6 +1746,9 @@ public:
    */
   void applySourceRangeWithTrailingSemicolon(SgNode *rose_node,
                                              const clang::Stmt *clang_stmt);
+  // The range of a statement together with the semicolon behind it.
+  clang::SourceRange
+  statementRangeWithSemicolon(const clang::Stmt *statement) const;
   // Extract spelling source text for a clang source range.
   std::string getSourceText(clang::SourceRange range) const;
 
