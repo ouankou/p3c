@@ -7776,29 +7776,62 @@ find_enclosing_cxx_record_decl(const clang::DeclContext *ctx) {
   return nullptr;
 }
 
-static const clang::ClassTemplateSpecializationDecl *
-find_enclosing_class_template_specialization(const clang::DeclContext *ctx) {
-  for (const clang::DeclContext *current = ctx; current != nullptr;
-       current = current->getParent()) {
-    const clang::Decl *decl = clang::Decl::castFromDeclContext(
-        const_cast<clang::DeclContext *>(current));
-    if (const auto *record = llvm::dyn_cast_or_null<clang::CXXRecordDecl>(
-            const_cast<clang::Decl *>(decl))) {
-      if (const auto *spec =
-              llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(
-                  const_cast<clang::CXXRecordDecl *>(record))) {
-        return spec;
-      }
-    }
-  }
-  return nullptr;
-}
-
 static bool
 is_template_instantiation_kind(clang::TemplateSpecializationKind kind) {
   return kind == clang::TSK_ImplicitInstantiation ||
          kind == clang::TSK_ExplicitInstantiationDeclaration ||
          kind == clang::TSK_ExplicitInstantiationDefinition;
+}
+
+// The context that decides whether a declaration is an instantiation.  An
+// explicit specialization belongs to the place where it is written, also if it
+// specializes a member of an instantiated class.
+static const clang::DeclContext *
+owning_context(const clang::Decl *declaration) {
+  bool is_specialization = false;
+  if (auto *partial =
+          llvm::dyn_cast<clang::ClassTemplatePartialSpecializationDecl>(
+              declaration)) {
+    is_specialization = partial->isMemberSpecialization();
+  } else if (auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(declaration)) {
+    clang::ClassTemplateDecl *class_template =
+        record->getDescribedClassTemplate();
+    is_specialization =
+        record->getTemplateSpecializationKind() ==
+            clang::TSK_ExplicitSpecialization ||
+        (class_template != nullptr && class_template->isMemberSpecialization());
+  } else if (auto *enumeration = llvm::dyn_cast<clang::EnumDecl>(declaration)) {
+    is_specialization = enumeration->getTemplateSpecializationKind() ==
+                        clang::TSK_ExplicitSpecialization;
+  } else if (auto *function =
+                 llvm::dyn_cast<clang::FunctionDecl>(declaration)) {
+    is_specialization = function->getTemplateSpecializationKind() ==
+                        clang::TSK_ExplicitSpecialization;
+  } else if (auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration)) {
+    is_specialization = variable->getTemplateSpecializationKind() ==
+                        clang::TSK_ExplicitSpecialization;
+  }
+  return is_specialization ? declaration->getLexicalDeclContext()
+                           : declaration->getDeclContext();
+}
+
+static bool
+is_class_template_instantiation_context(const clang::DeclContext *context) {
+  while (context != nullptr) {
+    const clang::Decl *owner = clang::Decl::castFromDeclContext(context);
+    auto *specialization =
+        llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(owner);
+    if (specialization != nullptr &&
+        is_template_instantiation_kind(
+            specialization->getTemplateSpecializationKind()))
+      return true;
+    context = owning_context(owner);
+  }
+  return false;
+}
+
+static bool is_in_class_template_instantiation(const clang::Decl *declaration) {
+  return is_class_template_instantiation_context(owning_context(declaration));
 }
 
 static bool declaration_is_within_function_template_instantiation(
@@ -7848,22 +7881,10 @@ static bool is_instantiated_static_data_member_from_template_pattern(
     return false;
   }
 
-  const clang::ClassTemplateSpecializationDecl *parent_spec =
-      find_enclosing_class_template_specialization(var_decl->getDeclContext());
-
-  if (parent_spec == nullptr) {
-    return false;
-  }
-
-  const clang::TemplateSpecializationKind member_kind =
-      var_decl->getTemplateSpecializationKind();
-  const clang::TemplateSpecializationKind parent_kind =
-      parent_spec->getTemplateSpecializationKind();
   const bool member_is_instantiation =
-      is_template_instantiation_kind(member_kind);
-  const bool parent_is_instantiation =
-      is_template_instantiation_kind(parent_kind);
-  if (!member_is_instantiation && !parent_is_instantiation) {
+      is_template_instantiation_kind(var_decl->getTemplateSpecializationKind());
+  if (!member_is_instantiation &&
+      !is_class_template_instantiation_context(var_decl->getDeclContext())) {
     return false;
   }
 
@@ -7905,26 +7926,14 @@ is_semantic_template_instantiation_record_member(const clang::Decl *decl) {
     return false;
   }
 
-  if (is_instantiated_member_record_from_template_pattern(parent_record)) {
-    return true;
-  }
-
   // Clang gives fields cloned into a class-template instantiation the source
   // coordinates of their primary-template pattern. Those coordinates do not
   // denote another lexical declaration. The instantiated record identity is
   // authoritative, including member-class instantiations nested inside an
   // enclosing class-template specialization.
-  if (is_template_instantiation_kind(
-          parent_record->getTemplateSpecializationKind())) {
-    return true;
-  }
-
-  const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-      find_enclosing_class_template_specialization(
-          parent_record->getDeclContext());
-  return enclosing_specialization != nullptr &&
+  return is_instantiated_member_record_from_template_pattern(parent_record) ||
          is_template_instantiation_kind(
-             enclosing_specialization->getTemplateSpecializationKind());
+             parent_record->getTemplateSpecializationKind());
 }
 
 static bool
@@ -7954,14 +7963,9 @@ static bool is_semantic_template_instantiation_using_decl(
       parent_record != nullptr &&
       is_template_instantiation_kind(
           parent_record->getTemplateSpecializationKind());
-  const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-      find_enclosing_class_template_specialization(decl_context);
-  const bool enclosing_record_instantiation =
-      enclosing_specialization != nullptr &&
-      is_template_instantiation_kind(
-          enclosing_specialization->getTemplateSpecializationKind());
   const bool record_is_semantic_instantiation =
-      direct_record_instantiation || enclosing_record_instantiation;
+      direct_record_instantiation ||
+      is_class_template_instantiation_context(decl_context);
   const bool function_is_semantic_instantiation =
       declaration_is_within_function_template_instantiation(using_decl);
   const bool context_is_semantic_instantiation =
@@ -8016,16 +8020,9 @@ static bool is_semantic_template_instantiation_type_alias_template(
       parent_record != nullptr &&
       is_template_instantiation_kind(
           parent_record->getTemplateSpecializationKind());
-  const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-      parent_record != nullptr ? find_enclosing_class_template_specialization(
-                                     parent_record->getDeclContext())
-                               : nullptr;
-  const bool enclosing_record_instantiation =
-      enclosing_specialization != nullptr &&
-      is_template_instantiation_kind(
-          enclosing_specialization->getTemplateSpecializationKind());
   const bool record_is_semantic_instantiation =
-      direct_record_instantiation || enclosing_record_instantiation;
+      direct_record_instantiation ||
+      is_class_template_instantiation_context(decl_context);
 
   clang::TypeAliasTemplateDecl *source_pattern =
       clangTemplateInstantiatedFromMemberTemplate(alias_template);
@@ -8071,15 +8068,8 @@ static bool is_instantiated_member_record_from_template_pattern(
     return true;
   }
 
-  const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-      find_enclosing_class_template_specialization(
-          cxx_record->getDeclContext());
-  if (enclosing_specialization != nullptr &&
-      is_template_instantiation_kind(
-          enclosing_specialization->getTemplateSpecializationKind())) {
-    return true;
-  }
-  return declaration_is_within_function_template_instantiation(record_decl);
+  return is_in_class_template_instantiation(record_decl) ||
+         declaration_is_within_function_template_instantiation(record_decl);
 }
 
 static bool is_instantiated_member_enum_from_template_pattern(
@@ -8095,14 +8085,8 @@ static bool is_instantiated_member_enum_from_template_pattern(
     return true;
   }
 
-  const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-      find_enclosing_class_template_specialization(enum_decl->getDeclContext());
-  if (enclosing_specialization != nullptr &&
-      is_template_instantiation_kind(
-          enclosing_specialization->getTemplateSpecializationKind())) {
-    return true;
-  }
-  return declaration_is_within_function_template_instantiation(enum_decl);
+  return is_in_class_template_instantiation(enum_decl) ||
+         declaration_is_within_function_template_instantiation(enum_decl);
 }
 
 static bool is_explicit_specialization_of_member_record(
@@ -8122,8 +8106,11 @@ static bool is_explicit_specialization_of_member_record(
     return true;
   }
 
-  return find_enclosing_class_template_specialization(
-             cxx_record->getDeclContext()) != nullptr;
+  for (const clang::DeclContext *context = cxx_record->getDeclContext();
+       context != nullptr; context = context->getParent())
+    if (llvm::isa<clang::ClassTemplateSpecializationDecl>(context))
+      return true;
+  return false;
 }
 
 static void validateFunctionParameterSymbols(SgFunctionDeclaration *decl) {
@@ -8524,8 +8511,7 @@ recordHasLexicalSourceSurface(clang::RecordDecl *record_decl,
   if (record_decl == nullptr) {
     return false;
   }
-  if (is_instantiated_member_record_from_template_pattern(record_decl) &&
-      !is_explicit_specialization_of_member_record(record_decl)) {
+  if (is_instantiated_member_record_from_template_pattern(record_decl)) {
     // Clang copies the member pattern's coordinates onto a semantic
     // instantiated record. Those coordinates identify the pattern's source
     // surface; they do not publish a second lexical declaration for this
@@ -9815,8 +9801,7 @@ bool ClangToSageTranslator::tagIsSemanticTemplateInstantiation(
     const clang::TagDecl *tag_decl) const {
   if (const auto *record_decl =
           llvm::dyn_cast_or_null<clang::RecordDecl>(tag_decl)) {
-    return is_instantiated_member_record_from_template_pattern(record_decl) &&
-           !is_explicit_specialization_of_member_record(record_decl);
+    return is_instantiated_member_record_from_template_pattern(record_decl);
   }
   if (const auto *enum_decl =
           llvm::dyn_cast_or_null<clang::EnumDecl>(tag_decl)) {
@@ -25108,11 +25093,7 @@ SgNode *ClangToSageTranslator::lookupCachedTranslationForTraverse(
       if (method == nullptr || clangDeclContextsAreOutOfLine(method)) {
         return false;
       }
-      const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-          find_enclosing_class_template_specialization(method->getParent());
-      return enclosing_specialization != nullptr &&
-             is_template_instantiation_kind(
-                 enclosing_specialization->getTemplateSpecializationKind());
+      return is_class_template_instantiation_context(method->getParent());
     }();
 
     const bool has_physical_source = clangDeclHasNonBuiltinSourceLocation(
@@ -42015,24 +41996,14 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   // declaration in this translation unit.  Classify the instantiated member
   // before any Sage source role is assigned so it is constructed directly as
   // semantic auxiliary state.
-  const bool instantiated_member_record =
+  //
+  // An explicit specialization of a member is written, but Clang also turns the
+  // member that it instantiated with the class into a first declaration of the
+  // specialization.  That one is semantic, too.
+  const bool semantic_instantiated_member_record =
       is_instantiated_member_record_from_template_pattern(record_decl);
   const bool explicit_member_specialization =
       is_explicit_specialization_of_member_record(record_decl);
-  const bool standalone_explicit_member_forward =
-      explicit_member_specialization && !isDefined &&
-      isStandaloneTagForwardDecl(record_decl);
-  // An out-of-line explicit specialization has a real defining TagDecl and
-  // may also have a nondefining semantic shell whose range begins at the
-  // template pattern and ends at the specialization name.  Only a source
-  // forward declaration ending in its own semicolon is a second lexical
-  // surface; the shell immediately preceding the definition's `{` is not.
-  const bool semantic_explicit_member_shell =
-      instantiated_member_record && explicit_member_specialization &&
-      !isDefined && !standalone_explicit_member_forward;
-  const bool semantic_instantiated_member_record =
-      instantiated_member_record &&
-      (!explicit_member_specialization || semantic_explicit_member_shell);
   const bool record_has_lexical_source_surface = recordHasLexicalSourceSurface(
       record_decl, p_compiler_instance, p_sage_source_file,
       p_sage_preprocessor_recorder);
@@ -47879,20 +47850,13 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   });
   SgScopeStatement *symbol_scope = semantic_scope;
   const bool partial_owns_lexical_source_surface = [&]() {
-    const clang::ClassTemplateSpecializationDecl *enclosing_specialization =
-        find_enclosing_class_template_specialization(
-            class_tpl_part_spec_decl->getDeclContext());
-    const bool materialized_in_enclosing_instantiation =
-        enclosing_specialization != nullptr &&
-        is_template_instantiation_kind(
-            enclosing_specialization->getTemplateSpecializationKind());
     // Clang labels a partial-specialization pattern materialized inside an
     // enclosing class-template instantiation as an explicit
     // specialization and copies the pattern's range onto it.  The
     // enclosing instantiation is nevertheless the definitive semantic
     // owner: only the original partial-specialization declaration owns
     // those source tokens.
-    return !materialized_in_enclosing_instantiation &&
+    return !is_in_class_template_instantiation(class_tpl_part_spec_decl) &&
            recordHasLexicalSourceSurface(
                class_tpl_part_spec_decl, p_compiler_instance,
                p_sage_source_file, p_sage_preprocessor_recorder);
@@ -59019,30 +58983,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       method_parent_is_class_specialization &&
       method_parent_record->getTemplateSpecializationKind() ==
           clang::TSK_ExplicitSpecialization;
-  clang::ClassTemplateSpecializationDecl
-      *method_enclosing_class_specialization = nullptr;
-  if (method_parent_record != nullptr) {
-    std::set<clang::CXXRecordDecl *> visited_method_parent_records;
-    for (clang::CXXRecordDecl *record = method_parent_record;
-         record != nullptr &&
-         visited_method_parent_records.insert(record).second;) {
-      if (clang::ClassTemplateSpecializationDecl *specialization =
-              llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
-          specialization != nullptr &&
-          !llvm::isa<clang::ClassTemplatePartialSpecializationDecl>(
-              specialization)) {
-        method_enclosing_class_specialization = specialization;
-        break;
-      }
-      clang::DeclContext *context = record->getDeclContext();
-      record = llvm::dyn_cast_or_null<clang::CXXRecordDecl>(
-          llvm::dyn_cast_or_null<clang::Decl>(context));
-    }
-  }
-  const bool method_enclosing_is_explicit_class_specialization =
-      method_enclosing_class_specialization != nullptr &&
-      method_enclosing_class_specialization->getTemplateSpecializationKind() ==
-          clang::TSK_ExplicitSpecialization;
   const bool method_parent_is_primary_class_template =
       method_parent_record != nullptr &&
       templateParametersForDeclContext(method_parent_record) != nullptr &&
@@ -59882,12 +59822,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       return true;
     }
 
-    const clang::ClassTemplateSpecializationDecl *lexical_specialization =
-        find_enclosing_class_template_specialization(
-            function_decl->getLexicalDeclContext());
-    if (lexical_specialization != nullptr &&
-        is_template_instantiation_kind(
-            lexical_specialization->getTemplateSpecializationKind())) {
+    if (is_class_template_instantiation_context(
+            function_decl->getLexicalDeclContext())) {
       // Clang materializes every declaration in an instantiated class body,
       // including non-member hidden friends, and copies the primary
       // template's source coordinates onto those semantic products.  A hidden
@@ -62858,9 +62794,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       function_decl->getBuiltinID() == clang::Builtin::NotBuiltin &&
       !clangDeclHasBuiltinAttr(function_decl);
   const bool current_decl_is_semantic_member_specialization =
-      isMethodDecl && method_enclosing_class_specialization != nullptr &&
-      !method_enclosing_is_explicit_class_specialization &&
-      !method_is_out_of_line;
+      isMethodDecl && !method_is_out_of_line &&
+      is_class_template_instantiation_context(method_parent_record);
   const bool source_backed_explicit_specialization =
       specialization_kind == clang::TSK_ExplicitSpecialization &&
       current_decl_has_real_source_location &&
