@@ -5790,6 +5790,11 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
     // to the FriendDecl and must be emitted in this only call.
     const bool owns_source_template_headers_in_this_call =
         classdecl_stmt->isForward() || !info.SkipClassDefinition();
+    // A linkage specification precedes every template header.  The template
+    // declaration printer writes that of a class template.
+    if (owns_source_template_headers_in_this_call && !info.inEmbeddedDecl() &&
+        isSgTemplateClassDeclaration(classdecl_stmt) == nullptr)
+      unp->u_sage->outputExternLinkageSpecifier(classdecl_stmt, info);
     if (!classdecl_stmt->get_sourceSpelledTemplateHeaders().empty() &&
         owns_source_template_headers_in_this_call) {
       unparse_enclosing_template_headers();
@@ -5844,7 +5849,7 @@ void Unparse_ExprStmt::unparseClassDeclStmt(SgStatement *stmt,
               "In Unparse_ExprStmt::unparseClassDeclStmt(): "
               "classdecl_stmt->get_parent() == NULL");
         }
-        unp->u_sage->printSpecifier(classdecl_stmt, ninfo);
+        unp->u_sage->printSpecifier2(classdecl_stmt, ninfo);
         info.set_access_attribute(ninfo.get_access_attribute());
       }
 
