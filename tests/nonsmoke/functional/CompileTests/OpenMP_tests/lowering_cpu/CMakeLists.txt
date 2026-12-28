@@ -80,6 +80,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_template_clauses.cpp
     rex_omp_lowering_template_names.cpp
     rex_omp_lowering_template_members.cpp
+    rex_omp_lowering_template_own_names.cpp
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_specializations.cpp
     rex_omp_lowering_template_tasks.cpp
