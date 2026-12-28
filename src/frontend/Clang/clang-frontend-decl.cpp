@@ -8540,6 +8540,30 @@ static clang::FunctionDecl *functionOfLocalTag(clang::Decl *decl) {
              : nullptr;
 }
 
+// The functions whose bodies declare the local types among these arguments.
+static void
+collectFunctionsOfLocalTypes(llvm::ArrayRef<clang::TemplateArgument> arguments,
+                             std::vector<clang::FunctionDecl *> &functions) {
+  for (const clang::TemplateArgument &argument : arguments) {
+    if (argument.getKind() == clang::TemplateArgument::Pack)
+      collectFunctionsOfLocalTypes(argument.pack_elements(), functions);
+    if (argument.getKind() != clang::TemplateArgument::Type)
+      continue;
+    std::vector<clang::TagDecl *> tags;
+    std::set<const clang::TagDecl *> seen;
+    SourceTypeTagCollector(tags, seen)
+        .TraverseType(argument.getAsType().getCanonicalType());
+    for (clang::TagDecl *tag : tags) {
+      if (clang::FunctionDecl *function = functionOfLocalTag(tag))
+        functions.push_back(function);
+      if (auto *instance =
+              llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag))
+        collectFunctionsOfLocalTypes(instance->getTemplateArgs().asArray(),
+                                     functions);
+    }
+  }
+}
+
 static bool enumHasSemanticOnlyOutputOwnership(
     clang::EnumDecl *enum_decl, clang::CompilerInstance *ci,
     SgSourceFile *sage_source_file,
@@ -81769,6 +81793,19 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
   // is source-visible. Reattaching semantic-only instantiations here bounces
   // them back into generated output as stray `template<> class ...;`
   // declarations and perturbs later symbol ownership.
+  // A function whose local type is an argument of a pending instance comes
+  // first: its body names the instance.
+  auto untranslated_function_of_local_type =
+      [&](llvm::ArrayRef<clang::TemplateArgument> arguments)
+      -> clang::FunctionDecl * {
+    std::vector<clang::FunctionDecl *> functions;
+    collectFunctionsOfLocalTypes(arguments, functions);
+    const auto untranslated = std::find_if(
+        functions.begin(), functions.end(), [&](clang::FunctionDecl *function) {
+          return p_decl_translation_map.count(function) == 0;
+        });
+    return untranslated != functions.end() ? *untranslated : nullptr;
+  };
   auto complete_pending_class_specializations = [&]() {
     roseClangPhaseTrace(
         "clang_main.HandleTranslationUnit.tuDecl.phaseCClassSpecs.begin");
@@ -81779,6 +81816,12 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
       ASSERT_not_null(pending);
       ROSE_ASSERT(p_pending_implicit_class_template_specializations_set.count(
                       pending) == 1);
+      if (clang::FunctionDecl *function = untranslated_function_of_local_type(
+              pending->getTemplateArgs().asArray())) {
+        requireSelectedFunctionDeclaration(function);
+        ROSE_ASSERT(p_decl_translation_map.count(function) != 0);
+        continue;
+      }
       p_pending_implicit_class_template_specializations.pop_back();
       auto existing = p_decl_translation_map.find(pending);
       if (existing != p_decl_translation_map.end()) {
@@ -81907,6 +81950,15 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
         p_pending_function_body_completions.push_back(pending);
         p_pending_function_body_completions.push_back(prerequisite);
         continue;
+      }
+      if (const auto *arguments = pending->getTemplateSpecializationArgs()) {
+        if (clang::FunctionDecl *function =
+                untranslated_function_of_local_type(arguments->asArray())) {
+          p_pending_function_body_completions.push_back(pending);
+          requireSelectedFunctionDeclaration(function);
+          ROSE_ASSERT(p_decl_translation_map.count(function) != 0);
+          continue;
+        }
       }
 
       ++phase_c_function_ordinal;

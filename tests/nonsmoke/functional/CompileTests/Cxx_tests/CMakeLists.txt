@@ -127,6 +127,7 @@ set(CXX_TESTCODES
   rex_frontend_dependent_alias_projection.cpp
   rex_frontend_deleted_functions.cpp
   rex_frontend_late_specializations.cpp
+  rex_frontend_local_type_arguments.cpp
   rex_frontend_overloaded_names.cpp
   rex_frontend_lambda_default_arguments.cpp
   rex_frontend_lambda_namespaces.cpp
@@ -9496,6 +9497,7 @@ foreach(_source
   rex_frontend_linkage_block_scopes
   rex_frontend_template_redeclarations
   rex_frontend_late_specializations
+  rex_frontend_local_type_arguments
   rex_frontend_member_pointer_declarators
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
