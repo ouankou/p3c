@@ -939,6 +939,23 @@ function(rex_add_header_roundtrip_test source standard label)
     LABELS "${label};rex;CFE")
 endfunction()
 
+# The source gives the same program after its AST was written to JSON and read
+# back.  Only the nightly run selects the tests whose names don't have "rex".
+function(rex_add_ast_json_roundtrip_test name source standard)
+  add_test(
+    NAME ASTJSON_${name}_roundtrip
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf json_${name}; mkdir json_${name}; cd json_${name}; \
+       $<TARGET_FILE:testTranslator> -std=${standard} -w -rose:verbose 0 \
+         -rex:ast-json-checkpoint=all -rex:ast-json-dir=json \
+         ${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp -o program; \
+       ./program; rm -r json"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(ASTJSON_${name}_roundtrip PROPERTIES
+    LABELS "ASTJSON;rex;CFE")
+endfunction()
+
 # Translators emit files named after each input. Accumulate all output locks
 # for multi-input tests without replacing locks already declared by a caller.
 function(rex_lock_test_for_input test_name)

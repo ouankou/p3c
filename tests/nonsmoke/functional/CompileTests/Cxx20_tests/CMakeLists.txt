@@ -727,6 +727,23 @@ foreach(_source
   )
   rex_add_header_roundtrip_test(${_source} c++20 Cxx20_tests)
 endforeach()
+foreach(_name
+  concept_arguments
+  constrained_return_types
+  constrained_templates
+  constraint_declarations
+  defaulted_friend_comparisons
+  dependent_designators
+  init_captures
+  lambda_return_types
+  requires_expression_syntax
+  using_concepts
+  using_enum
+  )
+  rex_add_ast_json_roundtrip_test(${_name} rex_frontend_${_name} c++20)
+endforeach()
+rex_add_ast_json_roundtrip_test(
+  rex_constraint_expressions rex_frontend_constraint_expressions c++20)
 
 set(_rex_cxx20_char8_source
     "${CMAKE_CURRENT_SOURCE_DIR}/rex_cxx20_char8_type_identity.cpp")

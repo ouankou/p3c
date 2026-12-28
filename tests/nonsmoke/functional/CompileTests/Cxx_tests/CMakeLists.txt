@@ -147,6 +147,7 @@ set(CXX_TESTCODES
   rex_frontend_anonymous_union_default_member_initializer.cpp
   rex_frontend_initializer_list_bound_array_temporary.cpp
   rex_frontend_declaration_directives.cpp
+  rex_frontend_declaration_dependencies.cpp
   rex_frontend_structured_binding_holding_categories.cpp
   rex_frontend_local_class_template_constructor_field_identity.cpp
   rex_frontend_standard_template_specialization_transaction.cpp
@@ -9440,6 +9441,8 @@ foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
   )
   set_tests_properties(Cxx_tests_${_roundtrip}_roundtrip PROPERTIES
     LABELS "Cxx_tests;rex;CFE")
+  string(REPLACE "rex_frontend_" "" _name ${_roundtrip})
+  rex_add_ast_json_roundtrip_test(${_name} ${_roundtrip} c++17)
 endforeach()
 
 foreach(_source
@@ -9491,4 +9494,10 @@ foreach(_source
   rex_frontend_variable_specializations
   )
   rex_add_header_roundtrip_test(${_source} c++17 Cxx_tests)
+  string(REPLACE "rex_frontend_" "" _name ${_source})
+  rex_add_ast_json_roundtrip_test(${_name} ${_source} c++17)
 endforeach()
+rex_add_header_roundtrip_test(
+  rex_frontend_declaration_dependencies c++17 Cxx_tests)
+rex_add_ast_json_roundtrip_test(
+  rex_declaration_dependencies rex_frontend_declaration_dependencies c++17)
