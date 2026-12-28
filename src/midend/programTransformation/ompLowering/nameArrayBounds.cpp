@@ -135,8 +135,9 @@ public:
   void run() {
     std::vector<SgDeclarationStatement *> declarations;
     for (SgNode *node : RoseAst(definition)) {
-      if (auto *name = isSgInitializedName(node))
-        names.insert(name->get_name().getString());
+      if (auto *scope = isSgScopeStatement(node))
+        for (SgNode *symbol : scope->get_symbol_table()->get_symbols())
+          names.insert(isSgSymbol(symbol)->get_name().getString());
       SgType *type = nullptr;
       if (auto *variable = isSgVariableDeclaration(node))
         type = SageInterface::getFirstInitializedName(variable)->get_type();
