@@ -4115,6 +4115,7 @@ void ClangToSageTranslator::bindClassRedeclarationSurface(
   surface->set_type(canonical_type);
   surface->set_firstNondefiningDeclaration(first);
   surface->set_definingDeclaration(defining);
+  surface->set_specialization(first->get_specialization());
   p_class_redeclaration_surfaces[first].insert(surface);
 }
 
@@ -4202,6 +4203,7 @@ void ClangToSageTranslator::completeClassRedeclarationFamily(
       ROSE_ABORT();
     }
     surface->set_definingDeclaration(defining);
+    surface->set_specialization(defining->get_specialization());
   }
 }
 
