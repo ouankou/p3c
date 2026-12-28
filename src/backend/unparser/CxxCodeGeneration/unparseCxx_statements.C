@@ -1665,9 +1665,16 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
       friend_member_canonical != nullptr
           ? isSgAuxiliaryDeclarationList(friend_member_canonical->get_parent())
           : nullptr;
+  // The explicit specialization of a member stands outside of its class.
+  const bool member_canonical_is_specialization =
+      isSgTemplateInstantiationMemberFunctionDecl(friend_member_canonical) !=
+          nullptr &&
+      friend_member_canonical->get_specialization() ==
+          SgDeclarationStatement::e_specialization;
   const bool exact_member_canonical_owner =
       (member_canonical_scope_owner != nullptr &&
-       equivalent_scope(member_canonical_scope_owner, semantic_scope) &&
+       (member_canonical_is_specialization ||
+        equivalent_scope(member_canonical_scope_owner, semantic_scope)) &&
        direct_declaration_count(member_canonical_scope_owner,
                                 friend_member_canonical) == 1) ||
       (member_canonical_auxiliary_owner != nullptr &&
