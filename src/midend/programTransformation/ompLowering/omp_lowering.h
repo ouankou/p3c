@@ -6,6 +6,8 @@
 #include "ASTtools.hh"
 #include "ompSupport.h"
 
+#include <functional>
+
 extern std::vector<SgFunctionDeclaration *> *target_outlined_function_list;
 extern std::vector<SgDeclarationStatement *> *target_outlined_struct_list;
 namespace OmpSupport {
@@ -96,6 +98,12 @@ void compareRepresentations(SgStatement *body);
 
 //! Return the operand of the implicit conversions around an expression.
 SgExpression *withoutConversions(SgExpression *expression);
+
+//! Builds an array type again for the element type that `change` returns.  The
+//! qualifiers of an array are those of its elements.  Any other type is changed
+//! itself.
+SgType *changeElementType(SgType *type,
+                          const std::function<SgType *(SgType *)> &change);
 
 using ASTtools::separateDeclarations;
 

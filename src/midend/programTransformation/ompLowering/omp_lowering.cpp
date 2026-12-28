@@ -8704,10 +8704,33 @@ static SgBasicBlock *buildElementLoop(
   return bb;
 }
 
+SgType *changeElementType(SgType *type,
+                          const std::function<SgType *(SgType *)> &change) {
+  auto *array = isSgArrayType(stripTypeAliasesAndReferences(type));
+  if (array == nullptr)
+    return typeForNewOwner(change(typeForNewOwner(type)));
+  SgExpression *bound = array->get_index();
+  return buildArrayType(changeElementType(array->get_base_type(), change),
+                        bound != nullptr ? copyExpression(bound) : nullptr);
+}
+
 static SgType *findArrayElementType(SgType *type) {
   while (auto *array = isSgArrayType(stripTypeAliasesAndReferences(type)))
     type = array->get_base_type();
   return type;
+}
+
+static SgType *removeConstFromElements(SgType *type) {
+  if (!isConstType(findArrayElementType(type)))
+    return type;
+  return changeElementType(type, [](SgType *element) {
+    while (isConstType(element)) {
+      auto *alias = isSgTypedefType(element);
+      element =
+          alias != nullptr ? alias->get_base_type() : removeConst(element);
+    }
+    return element;
+  });
 }
 
 // The type of an index for the elements of an array. Their number is not known
@@ -9007,7 +9030,9 @@ static SgBasicBlock *generateArrayAssignmentStatements(
   ROSE_ASSERT(left_type != NULL);
   ROSE_ASSERT(right_type != NULL);
   ROSE_ASSERT(
-      isTypeOrCopy(getElementType(left_type), getElementType(right_type)));
+      isTypeOrCopy(getElementType(left_type), getElementType(right_type)) ||
+      isEquivalentType(removeConstFromElements(getElementType(left_type)),
+                       removeConstFromElements(getElementType(right_type))));
   ROSE_ASSERT(getDimensionCount(left_type) == getDimensionCount(right_type));
 
   SgType *index_type = findIndexType(left_operand, scope);
@@ -9371,6 +9396,9 @@ static void transOmpVariablesWithContext(
         if (is_function_scope_array)
           local_type =
               buildPointerType(isSgArrayType(effective_type)->get_base_type());
+        else if (isSgArrayType(local_type) != nullptr)
+          // The elements are assigned below.
+          local_type = removeConstFromElements(local_type);
         string private_name = allocateExactOmpPrivateName(
             active_symbol, bb1, private_name_reservations);
         if (!subscripts.empty()) {
