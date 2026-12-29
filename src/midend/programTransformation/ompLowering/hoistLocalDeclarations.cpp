@@ -160,23 +160,6 @@ bool isOnlyForBlock(SgDeclarationStatement *statement) {
   return false;
 }
 
-bool derivesFrom(SgClassDefinition *derived, SgClassDeclaration *base) {
-  for (SgBaseClass *parent : derived->get_inheritances()) {
-    SgClassDeclaration *declaration = parent->get_base_class();
-    if (declaration == nullptr)
-      continue;
-    if (declaration->get_firstNondefiningDeclaration() ==
-        base->get_firstNondefiningDeclaration())
-      return true;
-    auto *definition =
-        isSgClassDeclaration(declaration->get_definingDeclaration());
-    if (definition != nullptr &&
-        derivesFrom(definition->get_definition(), base))
-      return true;
-  }
-  return false;
-}
-
 // Finds out whether a type in a function uses members that a class shares with
 // the function, but not with everybody.  Outside of the function, the type
 // can't use them.
@@ -277,7 +260,7 @@ private:
       for (SgNode *around = use; around != local->get_parent();
            around = around->get_parent())
         if (auto *definition = isSgClassDefinition(around))
-          if (derivesFrom(definition, owner->get_declaration()))
+          if (SageInterface::derivesFrom(definition, owner->get_declaration()))
             return false;
     return true;
   }

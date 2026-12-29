@@ -32835,6 +32835,24 @@ void SageInterface::moveStatementsBetweenBlocks(
   moveDeclarationsBetweenScopes(sourceBlock, targetBlock);
 }
 
+bool SageInterface::derivesFrom(SgClassDefinition *derived,
+                                SgClassDeclaration *base) {
+  for (SgBaseClass *parent : derived->get_inheritances()) {
+    SgClassDeclaration *declaration = parent->get_base_class();
+    if (declaration == nullptr)
+      continue;
+    if (declaration->get_firstNondefiningDeclaration() ==
+        base->get_firstNondefiningDeclaration())
+      return true;
+    auto *definition =
+        isSgClassDeclaration(declaration->get_definingDeclaration());
+    if (definition != nullptr &&
+        derivesFrom(definition->get_definition(), base))
+      return true;
+  }
+  return false;
+}
+
 bool SageInterface::isLambdaFunction(SgFunctionDeclaration *func) {
   ROSE_ASSERT(func != nullptr && func->get_parent() != nullptr);
   auto *scope = isSgClassDefinition(func->get_scope());

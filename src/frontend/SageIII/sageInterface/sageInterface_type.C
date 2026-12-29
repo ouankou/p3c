@@ -437,15 +437,78 @@ bool isConstType(SgType *t) {
   });
 }
 
-SgType *addConst(SgType *t) {
-  auto *array = isSgArrayType(t);
-  if (array == nullptr)
-    return isConstType(t) ? t : SageBuilder::buildConstType(t);
-  SgExpression *bound = array->get_index();
-  return SageBuilder::buildArrayType(addConst(array->get_base_type()),
-                                     bound != nullptr ? copyExpression(bound)
-                                                      : nullptr);
+SgType *addQualifiers(SgType *t, bool is_const, bool is_volatile) {
+  if (auto *array = isSgArrayType(t)) {
+    SgType *element = array->get_base_type();
+    SgType *qualified = addQualifiers(element, is_const, is_volatile);
+    if (qualified == element)
+      return t;
+    SgExpression *bound = array->get_index();
+    return SageBuilder::buildArrayType(
+        qualified, bound != nullptr ? copyExpression(bound) : nullptr);
+  }
+
+  is_const = is_const && !isConstType(t);
+  is_volatile = is_volatile && !isVolatileType(t);
+  if (!is_const && !is_volatile)
+    return t;
+  SgTypeModifier modifier;
+  // The qualifiers of a type share one modifier.
+  if (auto *qualified = isSgModifierType(t)) {
+    SgTypeModifier others = qualified->get_typeModifier();
+    others.get_constVolatileModifier().unsetConst();
+    others.get_constVolatileModifier().unsetVolatile();
+    others.unsetRestrict();
+    if (others == SgTypeModifier()) {
+      modifier = qualified->get_typeModifier();
+      t = qualified->get_base_type();
+    }
+  }
+  if (is_const)
+    modifier.get_constVolatileModifier().setConst();
+  if (is_volatile)
+    modifier.get_constVolatileModifier().setVolatile();
+  return SageBuilder::buildModifierType(t, modifier);
 }
+
+bool convertsToCondition(SgType *t) {
+  auto *object =
+      isSgClassType(Rose::AST::unspelledType(Rose::AST::referencedType(t)));
+  auto *declaration =
+      object != nullptr
+          ? isSgClassDeclaration(
+                object->get_declaration()->get_definingDeclaration())
+          : nullptr;
+  if (declaration == nullptr)
+    return false;
+  SgClassDefinition *definition = declaration->get_definition();
+  for (const auto *members : classMemberDeclarationLists(definition)) {
+    if (members == nullptr)
+      continue;
+    for (SgDeclarationStatement *member : *members) {
+      auto *function = isSgMemberFunctionDeclaration(member);
+      if (function == nullptr ||
+          !function->get_specialFunctionModifier().isConversion())
+        continue;
+      SgType *result = Rose::AST::unspelledType(
+          Rose::AST::referencedType(function->get_type()->get_return_type()));
+      // An explicit function is called only if its result is a bool.
+      if (isSgTypeBool(result) != nullptr ||
+          (!function->get_functionModifier().isExplicit() &&
+           (isScalarType(result) || isSgPointerType(result) != nullptr ||
+            isSgPointerMemberType(result) != nullptr ||
+            isSgEnumType(result) != nullptr)))
+        return true;
+    }
+  }
+  for (SgBaseClass *base : definition->get_inheritances())
+    if (base->get_base_class() != nullptr &&
+        convertsToCondition(base->get_base_class()->get_type()))
+      return true;
+  return false;
+}
+
+SgType *addConst(SgType *t) { return addQualifiers(t, true, false); }
 
 // Remove a top-level const from the type, if present
 SgType *removeConst(SgType *t) {

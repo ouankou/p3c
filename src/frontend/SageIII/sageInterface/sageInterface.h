@@ -981,6 +981,13 @@ ROSE_DLL_API bool isConstType(SgType *t);
 //! of its elements.
 ROSE_DLL_API SgType *addConst(SgType *t);
 
+//! Add const, volatile or both, like addConst.
+ROSE_DLL_API SgType *addQualifiers(SgType *t, bool is_const, bool is_volatile);
+
+//! Whether an object has a conversion function that C++ calls if the object is
+//! a condition, such as an operand of "!"
+ROSE_DLL_API bool convertsToCondition(SgType *t);
+
 //! Remove const (if present) from a type.  stripType() cannot do this because
 //! it removes all modifiers.
 SgType *removeConst(SgType *t);
@@ -2295,6 +2302,10 @@ ROSE_DLL_API void moveStatementsBetweenBlocks(SgBasicBlock *sourceBlock,
 ROSE_DLL_API void
 moveStatementsBetweenBlocks(SgNamespaceDefinitionStatement *sourceBlock,
                             SgNamespaceDefinitionStatement *targetBlock);
+
+//! Whether a class derives from another one, directly or not
+ROSE_DLL_API bool derivesFrom(SgClassDefinition *derived,
+                              SgClassDeclaration *base);
 
 //!  Check if a function declaration is a C++11 lambda function
 ROSE_DLL_API bool isLambdaFunction(SgFunctionDeclaration *func);
