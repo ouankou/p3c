@@ -1029,6 +1029,18 @@ if(ENABLE-C)
     540)
 
   add_test(
+    NAME omp_lowering_rex_implicit_map_types_cpp
+    WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+    COMMAND ${BASH_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/run_map_types_check.sh
+            $<TARGET_FILE:roseomp>
+            ${_omp_test_dir}/rex_omp_lowering_implicit_map_types.cpp
+            ${_omp_lowering_test_output_dir}/map_types/implicit
+            rex_omp_lowering_implicit_map_types.cpp)
+  _omp_set_test_timeout(omp_lowering_rex_implicit_map_types_cpp 540)
+  _label_omp_semantic(omp_lowering_rex_implicit_map_types_cpp)
+
+  add_test(
     NAME omp_lowering_rex_test2026_deterministic_capture_order_cpp
     WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
     COMMAND ${BASH_EXECUTABLE}
