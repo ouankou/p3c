@@ -1,0 +1,262 @@
+#include "sage3basic.h"
+
+#include "directiveExpressions.h"
+
+#include "sageBuilder.h"
+
+#include <iostream>
+#include <string>
+
+namespace {
+
+[[noreturn]] void fail(const char *category, const std::string &detail) {
+  std::cerr << "REX_OMP_AST_INVARIANT[" << category << "]: " << detail << '\n';
+  ROSE_ABORT();
+}
+
+template <typename Expression> Expression *atDirective(Expression *expression) {
+  SageInterface::setOneSourcePositionForTransformation(expression);
+  return expression;
+}
+
+bool fits(unsigned long long value, unsigned bits) {
+  return bits == 64 || value >> bits == 0;
+}
+
+} // namespace
+
+SgExpression *DirectiveExpressions::buildUnary(Operator operation,
+                                               SgExpression *operand) const {
+  if (SgExpression *call = operators_.build(operation, operand))
+    return call;
+  SgType *type = types.ofUnary(operation, operand);
+  switch (operation) {
+  case SgFunctionCallExp::e_prefix_plus:
+    return SageBuilder::buildUnaryAddOp(operand, type);
+  case SgFunctionCallExp::e_prefix_minus:
+    return SageBuilder::buildMinusOp(operand, type);
+  case SgFunctionCallExp::e_logical_not:
+    return SageBuilder::buildNotOp(operand, type);
+  case SgFunctionCallExp::e_bitwise_not:
+    return SageBuilder::buildBitComplementOp(operand, type);
+  case SgFunctionCallExp::e_dereference:
+    return SageBuilder::buildPointerDerefExp(operand, type);
+  case SgFunctionCallExp::e_prefix_increment:
+    return SageBuilder::buildPlusPlusOp(operand, type, SgUnaryOp::prefix);
+  case SgFunctionCallExp::e_prefix_decrement:
+    return SageBuilder::buildMinusMinusOp(operand, type, SgUnaryOp::prefix);
+  case SgFunctionCallExp::e_postfix_increment:
+    return SageBuilder::buildPlusPlusOp(operand, type, SgUnaryOp::postfix);
+  case SgFunctionCallExp::e_postfix_decrement:
+    return SageBuilder::buildMinusMinusOp(operand, type, SgUnaryOp::postfix);
+  default:
+    fail("operator", "a unary operator that no clause can contain");
+  }
+}
+
+SgExpression *DirectiveExpressions::buildAddress(SgExpression *operand,
+                                                 bool is_qualified_name) const {
+  // A pointer to a member doesn't call anything.
+  SgType *type = is_qualified_name
+                     ? DirectiveExpressionTypes::ofMemberPointer(operand)
+                     : nullptr;
+  if (type == nullptr) {
+    if (SgExpression *call =
+            operators_.build(SgFunctionCallExp::e_address_of, operand))
+      return call;
+    type = types.ofAddress(operand);
+  }
+  return SageBuilder::buildAddressOfOp(
+      operand, type,
+      is_qualified_name ? SgAddressOfOp::e_address_operand_qualified_id
+                        : SgAddressOfOp::e_address_operand_object);
+}
+
+SgExpression *buildBuiltInOperation(DirectiveOperators::Surface operation,
+                                    SgExpression *lhs, SgExpression *rhs,
+                                    SgType *type) {
+  switch (operation) {
+  case SgFunctionCallExp::e_binary_plus:
+    return SageBuilder::buildAddOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_minus:
+    return SageBuilder::buildSubtractOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_multiply:
+    return SageBuilder::buildMultiplyOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_divide:
+    return SageBuilder::buildDivideOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_remainder:
+    return SageBuilder::buildModOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_and:
+    return SageBuilder::buildBitAndOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_xor:
+    return SageBuilder::buildBitXorOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_or:
+    return SageBuilder::buildBitOrOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_left_shift:
+    return SageBuilder::buildLshiftOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_right_shift:
+    return SageBuilder::buildRshiftOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_equal:
+    return SageBuilder::buildEqualityOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_not_equal:
+    return SageBuilder::buildNotEqualOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_less:
+    return SageBuilder::buildLessThanOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_less_equal:
+    return SageBuilder::buildLessOrEqualOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_greater:
+    return SageBuilder::buildGreaterThanOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_greater_equal:
+    return SageBuilder::buildGreaterOrEqualOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_logical_and:
+    return SageBuilder::buildAndOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_logical_or:
+    return SageBuilder::buildOrOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_assign:
+    return SageBuilder::buildAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_plus_assign:
+    return SageBuilder::buildPlusAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_minus_assign:
+    return SageBuilder::buildMinusAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_multiply_assign:
+    return SageBuilder::buildMultAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_divide_assign:
+    return SageBuilder::buildDivAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_remainder_assign:
+    return SageBuilder::buildModAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_left_shift_assign:
+    return SageBuilder::buildLshiftAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_right_shift_assign:
+    return SageBuilder::buildRshiftAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_and_assign:
+    return SageBuilder::buildAndAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_xor_assign:
+    return SageBuilder::buildXorAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_or_assign:
+    return SageBuilder::buildIorAssignOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_comma:
+    return SageBuilder::buildCommaOpExp(lhs, rhs, type);
+  case SgFunctionCallExp::e_subscript_operator_surface:
+    return SageBuilder::buildPntrArrRefExp(lhs, rhs, type);
+  default:
+    fail("operator", "a binary operator that no clause can contain");
+  }
+}
+
+SgExpression *DirectiveExpressions::buildBinary(Operator operation,
+                                                SgExpression *lhs,
+                                                SgExpression *rhs) const {
+  if (SgExpression *call = operators_.build(operation, lhs, rhs))
+    return call;
+  return buildBuiltInOperation(operation, lhs, rhs,
+                               types.ofBinary(operation, lhs, rhs));
+}
+
+SgExpression *
+DirectiveExpressions::buildMemberReference(SgType *object_type,
+                                           const std::string &name) const {
+  auto *class_type =
+      isSgClassType(DirectiveExpressionTypes::valueType(object_type));
+  auto *declaration =
+      class_type != nullptr
+          ? isSgClassDeclaration(
+                class_type->get_declaration()->get_definingDeclaration())
+          : nullptr;
+  if (declaration == nullptr)
+    fail("member-reference",
+         "'" + name + "' belongs to no object of a complete class");
+  return names.buildMember(declaration->get_definition(), name);
+}
+
+SgExpression *
+DirectiveExpressions::buildConditional(SgExpression *condition,
+                                       SgExpression *true_expression,
+                                       SgExpression *false_expression) const {
+  SgType *type =
+      types.ofConditional(condition, true_expression, false_expression);
+  return SageBuilder::buildConditionalExp(condition, true_expression,
+                                          false_expression, type);
+}
+
+SgExpression *DirectiveExpressions::buildMember(SgExpression *base,
+                                                const std::string &name,
+                                                bool through_pointer) const {
+  if (through_pointer)
+    base = operators_.buildArrowBase(base);
+  SgType *object_type = base->get_type();
+  if (through_pointer) {
+    SgPointerType *pointer =
+        DirectiveExpressionTypes::decayedPointerType(object_type);
+    if (pointer == nullptr)
+      fail("member-reference",
+           "'" + name + "' uses -> with a non-pointer base");
+    object_type = pointer->get_base_type();
+  }
+  SgExpression *member = buildMemberReference(object_type, name);
+  SgType *type = types.ofMember(object_type, member);
+  if (through_pointer)
+    return SageBuilder::buildArrowExp(base, member, type);
+  return SageBuilder::buildDotExp(base, member, type);
+}
+
+SgExpression *DirectiveExpressions::buildCall(SgExpression *callee,
+                                              SgExprListExp *arguments) const {
+  if (isSgClassType(DirectiveExpressionTypes::valueType(callee->get_type())) !=
+      nullptr)
+    return operators_.buildCall(callee, arguments);
+  return SageBuilder::buildFunctionCallExp(callee, types.ofCall(callee),
+                                           arguments);
+}
+
+// The type of an integer literal is the first one that can represent it.
+SgExpression *
+DirectiveExpressions::buildInteger(const Integer &integer,
+                                   const std::string &spelling) const {
+  const unsigned long long value = integer.value;
+  const unsigned long_bits =
+      SageInterface::getProject(directive_)->get_mode_32_bit() ? 32 : 64;
+  const auto represents = [&](unsigned longs, unsigned bits, bool is_unsigned) {
+    return longs >= integer.longs &&
+           (is_unsigned ? integer.has_unsigned_suffix || !integer.is_decimal
+                        : !integer.has_unsigned_suffix) &&
+           fits(value, is_unsigned ? bits : bits - 1);
+  };
+  SgValueExp *literal = nullptr;
+  if (represents(0, 32, false))
+    literal = SageBuilder::buildIntVal_nfi(static_cast<int>(value), spelling);
+  else if (represents(0, 32, true))
+    literal = SageBuilder::buildUnsignedIntVal_nfi(
+        static_cast<unsigned int>(value), spelling);
+  else if (represents(1, long_bits, false))
+    literal =
+        SageBuilder::buildLongIntVal_nfi(static_cast<long>(value), spelling);
+  else if (represents(1, long_bits, true))
+    literal = SageBuilder::buildUnsignedLongVal_nfi(
+        static_cast<unsigned long>(value), spelling);
+  else if (represents(2, 64, false))
+    literal = SageBuilder::buildLongLongIntVal_nfi(
+        static_cast<long long>(value), spelling);
+  else if (represents(2, 64, true))
+    literal = SageBuilder::buildUnsignedLongLongIntVal_nfi(value, spelling);
+  else
+    fail("integer-literal", "no type can represent '" + spelling + "'");
+  literal->set_literal_spelling_form(SgValueExp::e_literal_source_spelled);
+  return atDirective(literal);
+}
+
+SgExpression *DirectiveExpressions::buildSection(SgExpression *base,
+                                                 SgExpression *lower,
+                                                 SgExpression *length,
+                                                 SgExpression *stride) const {
+  const auto bound = [](SgExpression *expression) -> SgExpression * {
+    if (expression != nullptr)
+      return expression;
+    return atDirective(SageBuilder::buildNullExpression_nfi(
+        SgNullExpression::e_null_expression_syntactic_absence));
+  };
+  SgExpression *subscript =
+      atDirective(SageBuilder::buildSubscriptExpression_nfi(
+          bound(lower), bound(length), bound(stride)));
+  return SageBuilder::buildPntrArrRefExp(base, subscript,
+                                         types.ofSection(base));
+}

@@ -87,8 +87,10 @@ if(ENABLE-CPP)
   list(APPEND SAGE3_SOURCES
     ompSupport.C
     ompAstConstruction.cpp
+    directiveExpressions.cpp
     argumentConversions.cpp
     builtInOperators.cpp
+    directiveExpressionTypes.cpp
     directiveNames.cpp
     directiveOperators.cpp
     omp_exprparser_lexer.ll omp_exprparser_parser.yy
