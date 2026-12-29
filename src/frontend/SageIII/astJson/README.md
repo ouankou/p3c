@@ -1,114 +1,111 @@
 # Sage AST JSON Checkpoints
 
-Schema253 removes Fortran support. Fortran node kinds, Fortran-only properties
-(including labels, construct names, binding labels, source contexts,
-preprocessing source roles, pragma directive groups, external modules and
-`USE` records, namelist and rename symbols, scope case sensitivity and
-`SgFile` Fortran formats) are no longer written or accepted. Removing their
-enumerators renumbers later class-kind, modifier, OpenMP reduction and AST
-variant values, so older checkpoints must be regenerated.
-
-Schema251 requires initialized names' brace-initialization and assignment-copy
+The format requires initialized names' brace-initialization and assignment-copy
 syntax flags. Both readers preserve direct-list versus copy initialization;
-missing or malformed flags are rejected. Regenerate older checkpoints.
+missing or malformed flags are rejected.
 
-Schema250 adds the typed C/C++ pragma payload kind for OpenMP attributes.
-Attribute directives remain opaque through frontend construction and JSON
-reconstruction until the REX OpenMP constructor consumes them.
+OpenMP attributes have a typed C/C++ pragma payload kind. Attribute directives
+remain opaque through frontend construction and JSON reconstruction until the
+REX OpenMP constructor consumes them.
 
-Schema249 requires the typed `expression_list_source_form` field on expression
+The format requires the typed `expression_list_source_form` field on expression
 lists. Plain lists and dependent braced source lists have no standalone value
 type. Both readers preserve their source form; absent or invalid values are
-rejected. Regenerate older checkpoints.
+rejected.
 
-Schema 248 retains the typed `source_form_is_attribute` flag on OpenMP
-executable directives. Readers require it before construction; the backend
-emits attribute syntax from typed directive/clauses instead of saved text.
+The format retains the typed `source_form_is_attribute` flag on OpenMP
+executable directives. Readers require it before construction; the backend emits
+attribute syntax from typed directive/clauses instead of saved text.
 
-Schema 247 retains each executable task's typed semantic firstprivate/private
+The format retains each executable task's typed semantic firstprivate/private
 declaration references separately from written clauses. Readers require its
-completed environment and preserve exact copied or external declaration identity.
+completed environment and preserve exact copied or external declaration
+identity.
 
-Schema 246 requires `aliased_type` on every `SgNonrealDecl`. Dependent alias
-template uses retain their exact computed type alongside the written primary
-and arguments. A `decltype(...)` ahead of `::` is a declaration without a name
-whose aliased type is the `SgDeclType`. Other uses record an absent type.
-Readers construct this borrowed projection once, before the declaration-owned
-type. Type references resolve that owned type; missing, contradictory or cyclic
-projections are rejected.
+The format requires `aliased_type` on every `SgNonrealDecl`. Dependent alias
+template uses retain their exact computed type alongside the written primary and
+arguments. A `decltype(...)` ahead of `::` is a declaration without a name whose
+aliased type is the `SgDeclType`. Other uses record an absent type. Readers
+construct this borrowed projection once, before the declaration-owned type. Type
+references resolve that owned type; missing, contradictory or cyclic projections
+are rejected.
 
-Schema 245 retains the exact origin of member class templates instantiated with
+The format retains the exact origin of member class templates instantiated with
 their enclosing class, independently of partial-specialization identity.
 
-Schema 244 retains typed default-argument availability on implicit deduction-guide
-parameters. These markers contain no initializer expression; constructors own
-the actual default values.
+The format retains typed default-argument availability on implicit
+deduction-guide parameters. These markers contain no initializer expression;
+constructors own the actual default values.
 
-Schema 243 retains the owned converted `condition_value` of declaration
+The format retains the owned converted `condition_value` of declaration
 conditions in IF, WHILE, FOR and SWITCH. Readers require that exact expression
 and its control-statement parent; expression conditions have no separate value.
 CFG execution evaluates the declaration, then this predicate, then branches.
 
-Schema 242 requires the typed `c_implicit_declaration` reference ID (zero when
+The format requires the typed `c_implicit_declaration` reference ID (zero when
 absent). Both readers preserve the temporal binding selected before a later
 declaration; its dependency must exist before constructing the reference.
 
-Schema 241 retains function prototype kind independently of an empty parameter
+The format retains function prototype kind independently of an empty parameter
 list, and ordinary function references retain their exact per-use type instead
 of following later declaration changes. Readers require `has_prototype` on
 function types and reconstruct references with their serialized type before
 publication. Unprototyped signatures reject parameters, member qualifiers and
-exception metadata; older schemas are unsupported.
+exception metadata.
 
-Schema 238 preserves Clang's ineligible/not-selected result for constructors and
+The format preserves Clang's ineligible/not-selected result for constructors and
 copy/move assignments in the function modifier vector. Builders require this
-fact explicitly; readers reject it on unrelated functions. Schema 237 records
-cannot supply this fact and are rejected.
+fact explicitly; readers reject it on unrelated functions.
 
-Schema 237 requires typed triviality for copy/move assignments as well as
+The format requires typed triviality for copy/move assignments as well as
 constructors. Function modifier bits41/42 now classify these special members;
 the vector width is unchanged. Both readers reject missing or conflicting facts
 before construction. Constructor defaultness remains separate from triviality.
 
-Schema 236 requires `structured_binding_scope` on initialized names. A
+The format requires `structured_binding_scope` on initialized names. A
 decomposition owns this private declaration scope, its aliases and their holding
 storage; lexical visibility uses alias symbols. The scope's outer context comes
 from its owning initialized name. Ordinary names record zero. Readers reject
 conflicting scope, pattern and alias ownership before construction.
 
-Schema 235 preserves structured-binding aliases as typed initialized-name data:
-their decomposition owner, binding expression and optional tuple holding variable.
-Aliases have no variable initializer; holding variables retain their own initialized
-reference storage and lifetime. Anonymous decomposition references name their exact
-storage node. Both readers require these relationships during construction and
-reject conflicting kinds, identities and ownership before allocation.
+The format preserves structured-binding aliases as typed initialized-name data:
+their decomposition owner, binding expression and optional tuple holding
+variable. Aliases have no variable initializer; holding variables retain their
+own initialized reference storage and lifetime. Anonymous decomposition
+references name their exact storage node. Both readers require these
+relationships during construction and reject conflicting kinds, identities and
+ownership before allocation.
 
-Schema 233 requires initialized-name records to include `structured_binding_pattern`:
-zero records absence; otherwise it must identify the exact owned expression list.
-Both readers reject malformed ownership and binding references before allocation.
-Source reconstruction binds each pattern before publishing its initialized name.
+The format requires initialized-name records to include
+`structured_binding_pattern`: zero records absence; otherwise it must identify
+the exact owned expression list. Both readers reject malformed ownership and
+binding references before allocation. Source reconstruction binds each pattern
+before publishing its initialized name.
 
-Schema 217 requires materialized temporaries to retain `materialized_storage_duration`
-and `materialized_lifetime_owner`. Full-expression storage has no extending
-declaration; extended lifetimes borrow the exact initialized name. Field defaults
-retain containing-object duration until their concrete expansion is constructed.
+The format requires materialized temporaries to retain
+`materialized_storage_duration` and `materialized_lifetime_owner`.
+Full-expression storage has no extending declaration; extended lifetimes borrow
+the exact initialized name. Field defaults retain containing-object duration
+until their concrete expansion is constructed.
 
-Schema 216 requires `bound_temporary_destructor` on expressions marked as bound
+The format requires `bound_temporary_destructor` on expressions marked as bound
 temporaries. The field borrows Clang's selected destructor declaration; readers
-reject missing, non-destructor and incompatible class bindings before constructing
-the expression. Ordinary expressions must omit the property.
+reject missing, non-destructor and incompatible class bindings before
+constructing the expression. Ordinary expressions must omit the property.
 
-Schema 210 requires inline OpenMP init modifiers, modifier lists and append_args
+The format requires inline OpenMP init modifiers, modifier lists and append_args
 operations to retain their typed children. Readers reject missing child fields,
 invalid payloads and conflicting ownership before constructing their owners.
 
-Schema 205 requires `SgTypeRequirement`'s explicit source qualification fields.
+The format requires `SgTypeRequirement`'s explicit source qualification fields.
 Both readers validate them before constructing the requirement. Checkpoints
-preserve the written dependent qualifier rather than emitting its semantic owner.
+preserve the written dependent qualifier rather than emitting its semantic
+owner.
 
-Schema 181 requires `original_expression` on inline expressions and type-owned
-expression lists. It stores an exclusively owned typed source tree or an explicit
-null reference; missing fields, borrowed owned trees and provenance chains reject.
+The format requires `original_expression` on inline expressions and type-owned
+expression lists. It stores an exclusively owned typed source tree or an
+explicit null reference; missing fields, borrowed owned trees and provenance
+chains reject.
 
 `astJson` is an opt-in REX tool for serializing one complete `SgSourceFile`
 subtree to a deterministic JSON file, reading that file back, reconstructing a
@@ -120,45 +117,44 @@ checkpoint cannot be represented or reconstructed, serialization,
 deserialization, or round-trip validation fails immediately. Later compiler
 passes must not repair incomplete JSON.
 
-Schema 164 retains default uses as `SgCxxDefaultInitExp` nodes. Each
-use owns its expansion, references its exact initialized-name declaration and
-requires a typed parameter/member kind. Graph declaration
-references require matching node IDs and edges; external references require a
-complete function header, a parameter-list role and an exact ordinal. Readers
-reject conflicting identities, ownership, value categories and types before
-constructing the use. Source argument lists omit these typed nodes; CFG retains
-their evaluation and bypasses trailing parameter defaults on permitted copy
-elision. Member uses require a collected field with an exact class owner;
-external field codecs and omitted initializer producers remain under audit.
+The format retains default uses as `SgCxxDefaultInitExp` nodes. Each use owns
+its expansion, references its exact initialized-name declaration and requires a
+typed parameter/member kind. Graph declaration references require matching node
+IDs and edges; external references require a complete function header, a
+parameter-list role and an exact ordinal. Readers reject conflicting identities,
+ownership, value categories and types before constructing the use. Source
+argument lists omit these typed nodes; CFG retains their evaluation and bypasses
+trailing parameter defaults on permitted copy elision. Member uses require a
+collected field with an exact class owner; external field codecs and omitted
+initializer producers remain under audit.
 
-Schema 162 stores `SgNewExp`'s exact result pointer independently of its
+The format stores `SgNewExp`'s exact result pointer independently of its
 specified source type. Its owned `array_bound` and required
 `array_bound_source_form` distinguish scalar allocation, written bounds,
 initializer-inferred bounds and bounds supplied by an array type. Both readers
-require these construction inputs; older schemas are rejected.
+require these construction inputs.
 
-Schema 160 retains C++ array initialization as an owned common-source binding,
+The format retains C++ array initialization as an owned common-source binding,
 an element initializer and references to that exact binding. Graph references
 use node IDs; inline references use an enclosing binding depth or an external
 graph ID, never both. The unsigned 64-bit element count uses the existing
 integer word encoding. Readers reject contradictory counts, types, categories,
-ownership and binding scope before committing the completed loop.
-Every lambda capture also requires its owned `capture_initializer` and the
-typed `is_init_capture` flag, preserving initialization independently of whether
-the source writes an init-capture.  The typed `is_direct_initialized` flag tells
-an init-capture written as `x(value)` or `x{value}` from `x = value`.
+ownership and binding scope before committing the completed loop. Every lambda
+capture also requires its owned `capture_initializer` and the typed
+`is_init_capture` flag, preserving initialization independently of whether the
+source writes an init-capture.  The typed `is_direct_initialized` flag tells an
+init-capture written as `x(value)` or `x{value}` from `x = value`.
 
-Schema 159 requires `is_elidable` and `elision_permitted` on constructor
+The format requires `is_elidable` and `elision_permitted` on constructor
 initializers, preserving eligibility separately from the frontend's elision
 policy. Elidable initializers retain their selected constructor, owned argument
 and written delimiter form. Readers reject permission without eligibility,
 independent constructor names, contradictory delimiters and incomplete elidable
-operands before publication.
-Source files also require their typed `standard` and `gnu_standard` fields;
-replacement files preserve the frontend's language mode independently of the
-stored driver arguments.
+operands before publication. Source files also require their typed `standard`
+and `gnu_standard` fields; replacement files preserve the frontend's language
+mode independently of the stored driver arguments.
 
-Schema 158 requires `allocation_implicit_argument_count` and
+The format requires `allocation_implicit_argument_count` and
 `array_bound_is_implicit` on `SgNewExp`. Allocation calls retain their exact
 operator declaration independently of constructor initialization; placement
 arguments follow the exact implicit argument count (1 through 3): the size,
@@ -169,15 +165,16 @@ repeated identities restore the same type and owned selectors, while distinct
 identities remain distinct even when their descriptors otherwise match.
 Contradictory descriptors for one identity are rejected before publication.
 
-Schema 116 stores `SgOmpUsesAllocatorsClause` definitions solely through the
-`uses_allocators_defination` edges. The duplicate `uses_allocators_definitions`
-property is removed; reconstruction validates the recorded child ownership.
+The format stores `SgOmpUsesAllocatorsClause` definitions solely through the
+`uses_allocators_defination` edges. Reconstruction validates the recorded child
+ownership.
 
-Schema 115 requires `SgTemplateType.is_pack_substitution`, distinguishing an
+The format requires `SgTemplateType.is_pack_substitution`, distinguishing an
 empty replacement pack from an ordinary parameter use. A substitution has exact
 parameter coordinates and source identity and cannot also be a source pack
-expansion. `substitution_arguments` records distinct owned type-argument node IDs;
-their typed dependencies are reconstructed before the substitution is published.
+expansion. `substitution_arguments` records distinct owned type-argument node
+IDs; their typed dependencies are reconstructed before the substitution is
+published.
 
 This is a text interchange format for Sage AST state. It is not a DOT graph
 dump, an inspection-only summary, or a best-effort cache.
@@ -216,52 +213,47 @@ other's active checkpoint files.
 Explicit `roundTripSourceFile` calls always reconstruct the graph. Automatic
 compiler checkpoints consult `checkpointEnabled` before calling it.
 
-Schema195 preserves the owned include tree, materialized header wrappers and
+The format preserves the owned include tree, materialized header wrappers and
 resolved directive references. Each directive reference names its exact located
 owner and attachment index. Missing records, wrong node types and conflicting
-ownership are rejected while constructing the private checkpoint graph.
-Header wrappers borrow their translation unit's global scope; readers and native
+ownership are rejected while constructing the private checkpoint graph. Header
+wrappers borrow their translation unit's global scope; readers and native
 copying preserve that reference without changing the scope's structural owner.
 
-Schema194 requires is_non_odr_use on SgNonrealRefExp. The flag preserves Clang's
-per-use storage classification for explicit variable-template references; true
-requires an exact resolved variable target. Both readers reject absent, mistyped
-or inconsistent state before reference allocation. Regenerate older checkpoints.
+The format requires is_non_odr_use on SgNonrealRefExp. The flag preserves
+Clang's per-use storage classification for explicit variable-template
+references; true requires an exact resolved variable target. Both readers reject
+absent, mistyped or inconsistent state before reference allocation.
 
-Schema 171: both readers construct case range bounds
-from their typed operands, including explicit syntactic-absence expressions.
-Older checkpoints must be regenerated.
+Both readers construct case range bounds from their typed operands, including
+explicit syntactic-absence expressions.
 
-Schema182 replaces the IF `is_if_constexpr_statement` bit with the required
-integer `if_statement_kind`: 0 ordinary, 1 constexpr, 2 consteval and 3 negated
-consteval. Consteval IF owns compound bodies and no condition statement.
-Only constexpr IF may have a known stored constexpr selection. Older
-checkpoints must be regenerated.
+IF statements require the integer `if_statement_kind`: 0 ordinary, 1 constexpr,
+2 consteval and 3 negated consteval. Consteval IF owns compound bodies and no
+condition statement. Only constexpr IF may have a known stored constexpr
+selection.
 
-Schema183 replaces the function `is_constexpr` bit with the required integer
-`constexpr_specifier`: 0 unspecified, 1 constexpr and 2 consteval. This field
-also applies to external function records.
-Older checkpoints must be regenerated.
+Functions require the integer `constexpr_specifier`: 0 unspecified, 1 constexpr
+and 2 consteval. This field also applies to external function records.
 
-Schema188 adds typed value payloads for signed/wide/UTF character literals and
-half/bfloat/float32/float64 literals. Character values use range-checked integers;
-floating values preserve their native storage bits. Spelling remains a separate
-source field. Older checkpoints must be regenerated.
+The format has typed value payloads for signed/wide/UTF character literals and
+half/bfloat/float32/float64 literals. Character values use range-checked
+integers; floating values preserve their native storage bits. Spelling remains a
+separate source field.
 
-Schema189 widens SgCharVal's value domain to int64_t, preserving multicharacter
-and unsigned UTF8 values. Its literal_type remains the exact semantic type.
-Older checkpoints must be regenerated.
+The value domain of SgCharVal is int64_t, preserving multicharacter and unsigned
+UTF8 values. Its literal_type remains the exact semantic type.
 
-Schema191 preserves the frontend's typed enum promotion_type separately from
+The format preserves the frontend's typed enum promotion_type separately from
 the written/semantic underlying type. Both readers require the property before
 enum allocation; null denotes a declaration without a resolved promotion type.
 Arithmetic consumers reject missing or scoped enum promotions instead of using
-the storage type. Regenerate older checkpoints.
+the storage type.
 
-Schema190 widens SgWcharVal's value domain to int64_t and requires is_unsigned
-in each target ABI scalar layout. Wide/UTF character and half/bfloat layouts
-come from the frontend's target. Source-file construction validates ABI data
-before allocation. Older checkpoints must be regenerated.
+The value domain of SgWcharVal is int64_t; the format requires is_unsigned in
+each target ABI scalar layout. Wide/UTF character and half/bfloat layouts come
+from the frontend's target. Source-file construction validates ABI data before
+allocation.
 
 Checkpoint files have this top-level shape:
 
@@ -296,13 +288,13 @@ the dense `Sg_File_Info` file-id table. Each `SgSourceFile` node owns its comman
 line, include/dependency ownership paths, language and backend settings, OpenMP
 and OpenACC flags, preprocessing completion, and token state in `properties`.
 
-Schema 80 includes the exact `frontendExternalFileList` graph of imported module
-ASTs, including nested module dependencies. These files remain non-lexical,
-non-output children. Native copying preserves their exact source-file ownership
-and independent module trees. Component symbols and their class types refer to collected
-node identities. Reconstruction creates fresh module ASTs; replacement never
-substitutes the old files or summary declarations for the reconstructed graph.
-An absent or empty source command line is invalid.
+The format includes the exact `frontendExternalFileList` graph of imported
+module ASTs, including nested module dependencies. These files remain
+non-lexical, non-output children. Native copying preserves their exact
+source-file ownership and independent module trees. Component symbols and their
+class types refer to collected node identities. Reconstruction creates fresh
+module ASTs; replacement never substitutes the old files or summary declarations
+for the reconstructed graph. An absent or empty source command line is invalid.
 
 Each `nodes` entry has this required shape:
 
@@ -424,90 +416,79 @@ marker or enclosing `SgSourceFile` exists. Function records include:
 - nested parameter-scope declarations such as initialized names;
 - parameter-scope symbol tables, including variable and alias symbol entries.
 
-Schema 24 added external declaration identity references for uncollected
+The records of external declarations have identity references for uncollected
 `firstNondefiningDeclaration` and `definingDeclaration` peers.
 
-Schema 154 preserves external functions' typed CUDA launch-bounds expressions.
+The format preserves external functions' typed CUDA launch-bounds expressions.
 The inline reader attaches them before publishing the declaration and rejects
 missing fields, unknown types and borrowed operands that already have an owner.
 Loaded declarations must retain the exact recorded expression.
 
-Schema 153 preserves GNU asm statements and operands during owned construction.
+The format preserves GNU asm statements and operands during owned construction.
 `asm_constraint` carries Clang-validated capabilities, immediate restrictions,
-output bounds and the exact tied-output index. `asm_modifiers` carries the operand
-role; `name` and constraint spelling preserve written syntax. Both expression
-readers require the complete typed payload before allocating an operand. The graph
-reader constructs statements only after their exclusive operands exist, rejecting
-invalid output order and ties before statement allocation. No constraint is
-inferred from source strings during reconstruction.
+output bounds and the exact tied-output index. `asm_modifiers` carries the
+operand role; `name` and constraint spelling preserve written syntax. Both
+expression readers require the complete typed payload before allocating an
+operand. The graph reader constructs statements only after their exclusive
+operands exist, rejecting invalid output order and ties before statement
+allocation. No constraint is inferred from source strings during reconstruction.
 
-Schema 152 represents external function parameter-scope ownership once. A collected
-`SgFunctionDeclaration` may have `functionParameterScope` owned by an external
-first-nondefining or defining declaration peer. In that case, the generated
-`functionParameterScope` edge is omitted only with the checked
+The format represents external function parameter-scope ownership once. A
+collected `SgFunctionDeclaration` may have `functionParameterScope` owned by an
+external first-nondefining or defining declaration peer. In that case, the
+generated `functionParameterScope` edge is omitted only with the checked
 `external_function_parameter_scope_owner` enum: 1 selects the first-nondefining
 peer and 2 the defining peer. The scope payload belongs to that external
-declaration alone. The reader rejects conflicting local/external owners and
-the removed duplicate payload/string selector before AST allocation. A private
-external scope exists before its parameters are constructed.
+declaration alone. The reader rejects conflicting local/external owners before
+AST allocation. A private external scope exists before its parameters are
+constructed.
 
-Schema 26 makes serialized symbol lookup preference a strict reconstruction
-contract for duplicate symbol-table lookup groups. For each supported Sage
-lookup category, such as variable, class, typedef, label, namespace, or
-function, deserialization must construct the `SgSymbolTable` so that Sage's
-own lookup API returns the entry marked `lookup_preferred`. Duplicate groups
-are enforced during symbol-table reconstruction and then validated; a mismatch
-is a hard deserialization error.
+Serialized symbol lookup preference is a strict reconstruction contract for
+duplicate symbol-table lookup groups. For each supported Sage lookup category,
+such as variable, class, typedef, label, namespace, or function, deserialization
+must construct the `SgSymbolTable` so that Sage's own lookup API returns the
+entry marked `lookup_preferred`. Duplicate groups are enforced during
+symbol-table reconstruction and then validated; a mismatch is a hard
+deserialization error.
 
-Schema 27 adds explicit source-file token-list serialization and tightens
-external function source identity. `SgSourceFile::token_list` entries are
-serialized as `SgToken` nodes with stable `token_list` edges from the owning
-source file. External function records with an empty `source_file` are rejected
-while writing or reading JSON.
+`SgSourceFile::token_list` entries are serialized as `SgToken` nodes with stable
+`token_list` edges from the owning source file. External function records with
+an empty `source_file` are rejected while writing or reading JSON.
 
-Schema 28 adds the source file's exact token-to-node map, including whitespace
-intervals, shared mapping identity, and associated-node order. The reader
-rejects missing nodes, invalid intervals, duplicate entries, and broken mapping
-aliases instead of regenerating this state heuristically.
+The format stores the source file's exact token-to-node map, including
+whitespace intervals, shared mapping identity, and associated-node order. The
+reader rejects missing nodes, invalid intervals, duplicate entries, and broken
+mapping aliases instead of regenerating this state heuristically.
 
-Schema 29 makes every serialized scalar field mandatory. The reader rejects
-missing or null state instead of substituting defaults from constructors or
-older schemas.
+Every serialized scalar field is mandatory. The reader rejects missing or null
+state instead of substituting defaults from constructors.
 
-Schema 30 removes cached unparser spellings from serialized types. Type
-identity and reconstruction are defined only by explicit type structure and
-declaration edges.
+Type identity and reconstruction are defined only by explicit type structure and
+declaration edges. The canonical round-trip comparison includes declaration
+identities, parent and scope edges, and preprocessing order.
 
-Schema 31 removes diagnostic node spellings and requires canonical round-trip
-comparison to include declaration identities, parent and scope edges, and
-preprocessing order.
-
-Schema 32 requires `is_braced_initialized` on every `SgInitializer`, preserving
+The format requires `is_braced_initialized` on every `SgInitializer`, preserving
 the semantic distinction between brace- and parenthesis-initialization across
 checkpoint reconstruction.
 
-Schema 39 makes comma-separated source-declaration identity and declarator
-index first-class required properties of every `SgDeclarationStatement`.
-Readers and writers reject an index without a group identity, and checkpoint
-round trips preserve the metadata used by token mapping and structural
-unparsing.
+Comma-separated source-declaration identity and declarator index are required
+properties of every `SgDeclarationStatement`. Readers and writers reject an
+index without a group identity, and checkpoint round trips preserve the metadata
+used by token mapping and structural unparsing.
 
-Schema 40 makes OpenMP clause and variable-list ownership structural.
-`SgOmpClauseStatement`, `SgOmpClauseBodyStatement`, and
-`SgOmpGroupprivateStatement` records require one `clause_list` edge to an
-`SgOmpClauseList`; clause edges belong only to that wrapper.
-`SgOmpFlushStatement` and `SgOmpAllocateStatement` records require one
-`variable_list` edge to an `SgExprListExp`; expression edges belong only to
-that wrapper. Each wrapper's required parent edge must identify the owning
-statement, and each contained clause or expression is parented to the wrapper.
-Flattened statement-level `clauses` or `variables` edges are not accepted as a
-compatibility form.
+OpenMP clause and variable-list ownership is structural. `SgOmpClauseStatement`,
+`SgOmpClauseBodyStatement`, and `SgOmpGroupprivateStatement` records require one
+`clause_list` edge to an `SgOmpClauseList`; clause edges belong only to that
+wrapper. `SgOmpFlushStatement` and `SgOmpAllocateStatement` records require one
+`variable_list` edge to an `SgExprListExp`; expression edges belong only to that
+wrapper. Each wrapper's required parent edge must identify the owning statement,
+and each contained clause or expression is parented to the wrapper. Flattened
+statement-level `clauses` or `variables` edges are not accepted.
 
-Schema 41 removes inclusive and sentinel-valued token mapping fields. Every
-`token_mappings` record now carries required nonnegative half-open
+Every `token_mappings` record carries required nonnegative half-open
 `*_begin`/`*_end` boundaries; the leading and trailing intervals must be
 adjacent to the required core interval, and an empty else interval is anchored
-at the core end. It also makes template and OpenMP source identity explicit:
+at the core end. Template and OpenMP source identity is explicit:
 
 - every `SgTemplateArgument` record requires nullable `source_spelled_type`
   alongside its canonical semantic `type`; a present source type is the exact
@@ -528,32 +509,28 @@ at the core end. It also makes template and OpenMP source identity explicit:
   variant-function-reference edges plus its nonnegative semantic variant
   ordinal.
 
-Readers reject earlier schemas instead of translating any legacy
-representation or reconstructing missing source identity.
-
-Schema 46 requires every `SgUsingDeclarationStatement` to carry its exact
+The format requires every `SgUsingDeclarationStatement` to carry its exact
 `source_terminal_name` and `is_inheriting_constructor` state. The terminal may
 be empty only for a synthesized declaration without a source surface; readers
 never derive it from a semantic declaration or template-specialization name.
 
-Schema 47 makes function and auxiliary-declaration ownership exact: function
-records require their parameter list, function and return types, and semantic
-scope; external redeclarations record their collected or in-boundary owner;
-and auxiliary declarations have one structural auxiliary-list parent. It also
-requires the complete `SgStringVal` encoding, delimiter, raw-delimiter, and
-raw-payload surface instead of reconstructing literal spelling.
+Function and auxiliary-declaration ownership is exact: function records require
+their parameter list, function and return types, and semantic scope; external
+redeclarations record their collected or in-boundary owner; and auxiliary
+declarations have one structural auxiliary-list parent. It also requires the
+complete `SgStringVal` encoding, delimiter, raw-delimiter, and raw-payload
+surface instead of reconstructing literal spelling.
 
-Schema 48 makes expression emission semantics exact. Every expression requires
-`semantic_wrapper_mask`, every `SgArrowExp` requires `arrow_emission_role`, and
-every `SgFunctionCallExp` requires `source_syntax` to distinguish a source call
-from a semantic implicit-conversion wrapper.
+Every expression requires `semantic_wrapper_mask`, every `SgArrowExp` requires
+`arrow_emission_role`, and every `SgFunctionCallExp` requires `source_syntax` to
+distinguish a source call from a semantic implicit-conversion wrapper.
 
-Schema 49 requires each namespace source fragment to identify whether it is
-source-spelled or canonical-generated, and every literal
-value to identify source-spelled versus canonical-generated spelling. It also
-preserves function-name macro parenthesization and typed source/generated C++
-pragma payloads. Function calls additionally require the exact operator
-surface, member/nonmember callee form, per-argument source/semantic roles, and
+The format requires each namespace source fragment to identify whether it is
+source-spelled or canonical-generated, and every literal value to identify
+source-spelled versus canonical-generated spelling. It also preserves
+function-name macro parenthesization and typed source/generated C++ pragma
+payloads. Function calls additionally require the exact operator surface,
+member/nonmember callee form, per-argument source/semantic roles, and
 user-defined-literal suffix. UDL lexical operands and per-token suffix
 occurrences are serialized separately from the literal-operator's semantic
 argument list, including concatenated string literals; readers reject missing,
@@ -563,43 +540,30 @@ semicolon, a preprocessing-only anchor, or a zero-width source replacement.
 Readers never infer that role from output flags, attached directives, or token
 mappings.
 
-Schema 50 introduced a namespace-only final-expanded-token ordinal.
+The format requires every `SgDeclarationStatement` to carry a nullable
+`translation_unit_source_order`: `null` means that no ordered token producer
+exists, while a positive integer no greater than `UINT_MAX` is the producer's
+exact final-expanded-token ordinal. The field accepts at most one producer
+initialization and is then immutable; it is the single ordering authority for
+mixed declaration lists across physical files. External function and class
+objects are semantic surrogate records rather than collected lexical
+declarations, so their required order is exactly `null` even when the referenced
+declaration originated in source.
 
-Schema 51 replaces that namespace-only property and requires every
-`SgDeclarationStatement` to carry `translation_unit_source_order`: a
-nonnegative producer-wide final-expanded-token ordinal when the frontend
-publishes one, and `-1` for declarations without an ordered token producer.
-The field accepts at most one producer initialization and is then immutable; it
-is the single ordering authority for mixed declaration lists across physical
-files. External function and class objects are semantic surrogate
-records rather than collected lexical declarations, so their required order is
-exactly `-1` even when the referenced declaration originated in source.
+`SgOmpAbsentClause` and `SgOmpContainsClause` are no expression clauses. Each
+requires a nonempty immutable `directive_kinds` array containing only typed
+OpenMP directive grammar terminals in source order. Readers and writers reject
+unknown, empty, or duplicate entries; no expression list or directive-name
+string is accepted.
 
-Schema 52 removes `SgOmpAbsentClause` and `SgOmpContainsClause` from the
-expression-clause hierarchy. Each now requires a nonempty immutable
-`directive_kinds` array containing only typed OpenMP directive grammar
-terminals in source order. Readers and writers reject unknown, empty, or
-duplicate entries; no expression list or directive-name string compatibility
-form is accepted.
-
-Schema 53 removes the `SgFile`
-`suppress_variable_declaration_normalization` property. Exact comma-separated
-source declarations are represented unconditionally by typed
-`SgDeclarationGroupStatement` ownership, so declaration grouping is no longer
-a file option or an unparser-formatting mode.
-
-Schema 57 requires every `SgSourceFile` to identify the translation unit's
+The format requires every `SgSourceFile` to identify the translation unit's
 exact canonical target `size_t` type. C and C++ `sizeof` and `alignof`
 expressions retain their frontend-provided result types, while detached
 transformation builders must receive an explicit result type. Readers reject a
 missing or noncanonical target-size contract instead of reconstructing it from
 process-global language or address-size modes.
 
-Schema 58 replaces the declaration-order `-1` sentinel with a required nullable
-`translation_unit_source_order`: `null` means that no ordered token producer
-exists, while a positive integer no greater than `UINT_MAX` is the producer's
-exact final-expanded-token ordinal. It also requires every `SgOmpClause` to
-carry a nullable
+The format requires every `SgOmpClause` to carry a nullable
 `combined_source_order`. Clauses attached to a combined directive receive one
 unique nonnegative ordinal across all constituent directive clause lists;
 ordinary clauses use `null`. Readers reject missing, negative, out-of-range,
@@ -608,35 +572,28 @@ order from list grouping. OpenMP declare-simd and declare-variant targets are
 reconstructed atomically from their exact declaration references and typed
 `size_t` ordinals; unresolved or inconsistent target records are rejected.
 
-Schema 59 requires every `SgInitializedName` to carry a typed
+The format requires every `SgInitializedName` to carry a typed
 `enum_constant_source_ownership` role. Enum constants identify whether their
 spelling belongs to the enum body, an included physical source, or a
 semantic-only auxiliary declaration; all other initialized names use the
-unclassified role. Every `SgEnumDeclaration` also records independently
-whether its semantic `field_type` was written as an enum base. Readers reject
-missing, out-of-range, or structurally inconsistent roles and reject a
-source-spelled enum base without its exact semantic type.
-Schema 114 also requires `enum_constant_value`: a signed 64-bit storage value
-for enumerators (unsigned values preserve their bits), and `null` for other
-initialized names. It stores the frontend's evaluated value independently of
-whether an initializer was written. Readers bind it before publication and
-reject disagreement with the enum role.
-Schema 143 records each enum declaration's canonical type owner as a node ID.
-The reader binds that typed identity before decoding dependent types.
-Schema 144 removes the unused label `gnu_extension_unused` property and the
-unused `SgVariantStatement` node.
-Schema 145 removes the unused `SgBlockDataStatement`, `SgSequenceStatement`,
-and `SgParameterStatement` nodes. Their removal changes subsequent numeric AST
-variants; older checkpoints must be regenerated.
+unclassified role. Every `SgEnumDeclaration` also records independently whether
+its semantic `field_type` was written as an enum base. Readers reject missing,
+out-of-range, or structurally inconsistent roles and reject a source-spelled
+enum base without its exact semantic type. The format also requires
+`enum_constant_value`: a signed 64-bit storage value for enumerators (unsigned
+values preserve their bits), and `null` for other initialized names. It stores
+the frontend's evaluated value independently of whether an initializer was
+written. Readers bind it before publication and reject disagreement with the
+enum role. The format records each enum declaration's canonical type owner as a
+node ID. The reader binds that typed identity before decoding dependent types.
 
-Schema 60 replaces the old implicit-cast-only classification with the complete
-typed `SgCastExp` conversion contract. Every cast records its exact source cast
-form, semantic conversion kind, value category, and ordered base-conversion
-path. Readers reject unsupported cast forms, invalid enum values, unknown base
-types, and combinations that do not satisfy the cast's semantic invariants
-instead of reconstructing conversion meaning during unparsing or analysis.
+Every cast records its exact source cast form, semantic conversion kind, value
+category, and ordered base-conversion path. Readers reject unsupported cast
+forms, invalid enum values, unknown base types, and combinations that do not
+satisfy the cast's semantic invariants instead of reconstructing conversion
+meaning during unparsing or analysis.
 
-Schema 61 requires every `SgInitializedName` to carry its typed
+The format requires every `SgInitializedName` to carry its typed
 `preinitialization` role. Entries structurally owned by an
 `SgCtorInitializerList` must identify a virtual base, nonvirtual base, data
 member, or delegating constructor; every other initialized name must use the
@@ -644,35 +601,35 @@ unknown/non-preinitializer role. Readers reject missing, out-of-range, and
 structurally inconsistent roles instead of reconstructing them from names or
 types during unparsing.
 
-Schema 79 requires both `is_parameter_pack` and `is_pack_element` booleans on
+The format requires both `is_parameter_pack` and `is_pack_element` booleans on
 ordinary and external `SgInitializedName` records. Construction restores the
-exact pack roles used by C++ emission. The parameter's display name and enclosing
-template parameter record are not substitutes for either required field.
-Variable declarations also record the required `is_constexpr` bit independently
-of the explicit source type, including external variable declarations.
+exact pack roles used by C++ emission. The parameter's display name and
+enclosing template parameter record are not substitutes for either required
+field. Variable declarations also record the required `is_constexpr` bit
+independently of the explicit source type, including external variable
+declarations.
 
-Schema 67 requires every `SgSourceFile` to preserve `skip_unparse`. Semantic
-input files therefore remain non-emitting after
-checkpoint reconstruction instead of entering the backend file list as source
-outputs.
+The format requires every `SgSourceFile` to preserve `skip_unparse`. Semantic
+input files therefore remain non-emitting after checkpoint reconstruction
+instead of entering the backend file list as source outputs.
 
-Schema 68 preserves the exact source qualification of every base-type-specifier
+The format preserves the exact source qualification of every base-type-specifier
 through required `SgBaseClass` provenance, global-qualification, and ordered
 qualifier-token fields. Reconstruction rejects qualifier components without
 source provenance instead of recomputing a different name from auxiliary
 semantic scopes during unparsing.
 
-Schema 69 requires every class, function, and variable declaration to preserve
-its specialization category. Reconstruction validates the complete
-redeclaration family before creating declaration-owned types and again after
-identity restoration, so a malformed specialization cannot collide with an
-unrelated canonical type or be repaired during unparsing.
+The format requires every class, function, and variable declaration to preserve
+its specialization category. Reconstruction validates the complete redeclaration
+family before creating declaration-owned types and again after identity
+restoration, so a malformed specialization cannot collide with an unrelated
+canonical type or be repaired during unparsing.
 
-Schema 73 requires every coordinate-identified `SgTemplateType` to preserve
-one canonical source identity.  The identity records the exact macro-aware
-expansion and spelling coordinates of the owning template parameter; the
-reader rejects a missing, invalid, or conflicting identity instead of merging
-unrelated parameters that happen to share a name or semantic position.
+The format requires every coordinate-identified `SgTemplateType` to preserve one
+canonical source identity.  The identity records the exact macro-aware expansion
+and spelling coordinates of the owning template parameter; the reader rejects a
+missing, invalid, or conflicting identity instead of merging unrelated
+parameters that happen to share a name or semantic position.
 
 External function declaration symbol bases belong to an isolated semantic
 scope through `SgAuxiliaryDeclarationList`; they are never attached to a live
@@ -747,7 +704,7 @@ owners.
 
 ## Unsupported State
 
-Unsupported required state must be added to the schema or rejected with a
+Unsupported required state must be added to the format or rejected with a
 diagnostic that names the node class and missing relationship. Do not serialize
 required Sage relationships as unstructured text with the expectation that a
 later pass will infer or repair them.
@@ -755,112 +712,93 @@ later pass will infer or repair them.
 DOT graph output elsewhere in REX is useful for visual AST inspection, traversal
 debugging, and parent/child-shape comparison. It is not this interchange format.
 DOT output is diagnostic, address-oriented, filtered in several modes, has no
-stable schema, and is not deserializable into a valid Sage AST.
+stable format, and is not deserializable into a valid Sage AST.
 
-## Schema history
+## More required state
 
-Schema 81 records `project_files_id` explicitly (zero for standalone exports).
-A source-file checkpoint snapshots every project input and its shared module
-and type graph. Reconstruction replaces all input files together while keeping
-the project and its file-list storage stable. Callers must reacquire other file
+The format records `project_files_id` explicitly (zero for standalone exports).
+A source-file checkpoint snapshots every project input and its shared module and
+type graph. Reconstruction replaces all input files together while keeping the
+project and its file-list storage stable. Callers must reacquire other file
 pointers after a checkpoint.
 
-Schema 86 requires `is_modified` in node flags, including inline type-owned
+The format requires `is_modified` in node flags, including inline type-owned
 expressions. Reconstruction publishes each node's recorded edit state at its
 construction boundary. An explicit construction scope prevents fresh bindings
 from becoming additional source edits; mutations of existing nodes and all
-structural cache invalidations remain active. Older schemas are rejected.
+structural cache invalidations remain active.
 
+The format stores SgFloatVal/SgDoubleVal numeric values in mandatory
+`value_bits`: one/two unsigned 32-bit words, respectively, least-significant
+first. This is IEEE binary32/binary64 data independent of host byte order. The
+separate `value_string` preserves source spelling, including C++ digit
+separators, and may be empty for generated or edited values. Decoding validates
+every word and never derives semantics from that spelling. Signed zero,
+subnormals, infinities and NaN payloads survive checkpointing.
 
-Schema 87 stores SgFloatVal/SgDoubleVal numeric values in mandatory `value_bits`:
-one/two unsigned 32-bit words, respectively, least-significant first. This is
-IEEE binary32/binary64 data independent of host byte order. The separate
-`value_string` preserves source spelling, including C++ digit separators, and may be empty for generated or edited values. Decoding
-validates every word and never derives semantics from that spelling. Signed
-zero, subnormals, infinities and NaN payloads survive checkpointing. Older
-checkpoints must be regenerated.
+`SgComplexVal` has no composite spelling of its own. Its precision type and
+owned real/imaginary expressions carry its semantics; scalar operands retain
+their own spellings. A component edit survives copying and JSON restoration
+independently of the original literal text.
 
-
-Schema 88 removes the redundant composite spelling of `SgComplexVal`. Its
-precision type and owned real/imaginary expressions carry its semantics; scalar
-operands retain their own spellings. A component edit survives copying and JSON
-restoration independently of the original literal text.
-
-Schema 89 stores SgLongDoubleVal, SgFloat80Val and SgFloat128Val numeric values
+The format stores SgLongDoubleVal, SgFloat80Val and SgFloat128Val numeric values
 as a required typed format and four least-significant-first 32-bit words in
 `value_bits`. The exact source target format is independent of the host's long
 double representation. Source spelling is optional syntax, never numeric input.
 Readers reject unknown formats, malformed words, excess bits, noncanonical x87
 encodings and mismatched fixed-width literal formats before constructing a node.
 
-Schema 90 requires `expansion_is_modified` on macro expansion expressions.
-This boolean preserves whether the typed expansion has changed since its source
+The format requires `expansion_is_modified` on macro expansion expressions. This
+boolean preserves whether the typed expansion has changed since its source
 spelling was bound. Construction flags are not used to infer this state. The
 reader rejects missing or non-boolean values before allocating the macro node.
 
-Schema 91 replaces UDL lexical value-expression lists with SgCxxLiteralTokenList
-and SgCxxLiteralToken nodes. Tokens require token_kind (numeric, character, or
-string) and nonempty spelling. Semantic call arguments remain independent.
+The lexical tokens of UDL calls are SgCxxLiteralTokenList and SgCxxLiteralToken
+nodes. Tokens require token_kind (numeric, character, or string) and nonempty
+spelling. Semantic call arguments remain independent.
 
-Schema 92 requires source_user_defined_literal_is_modified on UDL calls so
+The format requires source_user_defined_literal_is_modified on UDL calls so
 restoring a transformed call cannot revive stale lexical tokens.
 
-Schema 212 represents pseudo-objects with an owned written expression, ordered
+The format represents pseudo-objects with an owned written expression, ordered
 semantic evaluations, an explicit result and typed opaque-value bindings and
 references. Nested pseudo-objects explicitly capture enclosing bindings. Readers
-reject references before their binding and inconsistent ownership. Schema 211
-records must be regenerated with the current frontend.
+reject references before their binding and inconsistent ownership.
 
-Schema 211 stores each complete UDL lexical token, including its written suffix,
-in SgCxxLiteralToken.spelling. The call's suffix identity remains normalized;
-it must not be appended to lexical tokens during emission. Per-token suffix
-roles remain explicit. This preserves UCN and UTF-8 suffix forms independently,
-including mixed forms in concatenated strings. Schema 210 records must be
-regenerated; readers do not reconstruct or migrate stripped token spellings.
+The format stores each complete UDL lexical token, including its written suffix,
+in SgCxxLiteralToken.spelling. The call's suffix identity remains normalized; it
+must not be appended to lexical tokens during emission. Per-token suffix roles
+remain explicit. This preserves UCN and UTF-8 suffix forms independently,
+including mixed forms in concatenated strings. Readers do not reconstruct
+stripped token spellings.
 
-### GNU typeof operand identity (schema 99)
+### GNU typeof operand identity
 
 `SgTypeOfType` stores exactly one JSON operand: `base_expression` for an
 expression operand, or `base_type` for a type operand. Both fields together,
 neither field, and an absent operand are rejected. The expression supplies its
 exact semantic result type, including typed function-parameter references. No
 second serialized type is reconstructed or compared after AST construction.
-Schema 98 records must be regenerated; readers do not infer or discard operands.
+Readers do not infer or discard operands.
 
-### Typed fold operators (schema 100)
+### Typed fold operators
 
-Fold expressions store `SgFoldExpression::operator_kind_enum`. JSON records require
-`operator_kind`, a closed integer enum covering the C++ fold operators; unspecified
-and out-of-range values are rejected before construction. `operator_token` string
-payloads are no longer accepted. Operator spelling is derived from the enum for
-unparsing and mangling. Files from previous schemas require regeneration.
+Fold expressions store `SgFoldExpression::operator_kind_enum`. JSON records
+require `operator_kind`, a closed integer enum covering the C++ fold operators;
+unspecified and out-of-range values are rejected before construction.
+`operator_token` string payloads are not accepted. Operator spelling is derived
+from the enum for unparsing and mangling.
 
-### Removed CC++ this flag (schema 101)
+The format includes the initializer list in type-owned aggregate expressions.
+Aggregate readers construct exact semantic/source types and owned children
+before publishing the node.
 
-The unused CC++ `pobj_this` field is removed from `SgThisExp`, its constructors,
-and JSON records. Class/nonreal symbol identity and exact pointer type remain
-required. Earlier-schema files require regeneration; the removed flag is not
-translated into another attribute.
-
-Schema 103 includes the initializer list in type-owned aggregate expressions.
-Aggregate readers construct exact semantic/source types and owned children before
-publishing the node; regenerate checkpoints written with earlier schemas.
-
-Schema 104 includes exact operands for type-owned simple, compound and nested
+The format includes exact operands for type-owned simple, compound and nested
 requirements. Both readers construct these nodes only after their exclusive
-operands are available. Older type-owned records omitted these dependencies and
-must be regenerated; they are not filled in during restoration.
+operands are available.
 
-Schema 130 records zero-width bitfield and `[[no_unique_address]]` facts as
+The format records zero-width bitfield and `[[no_unique_address]]` facts as
 required typed `SgVariableDefinition` booleans.
 
-Schema 131 removes `source_file_type_is_unknown`. No producer or consumer used
-the corresponding `SgFile` field; older checkpoints must be regenerated.
-
-Schema 134 removes redundant namespace-symbol name, alias-role, and alias-ID
-metadata. The typed symbol basis and symbol-table entry key carry that
-information; older checkpoints must be regenerated.
-
-Schema 135 removes the unused Python-only `SgStmtDeclarationStatement` node.
-Its removal changes subsequent numeric AST variants; older checkpoints must
-be regenerated.
+The typed symbol basis and the key of its symbol-table entry carry the name and
+the alias role of a namespace symbol.
