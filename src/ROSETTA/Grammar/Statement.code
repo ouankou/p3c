@@ -984,6 +984,9 @@ SgRangeBasedForStatement(
     SgExpression *increment_expression = nullptr,
     SgStatement *loop_body = nullptr);
 SgExpression *range_expression();
+// Whether the loop has its begin and end declarations, comparison and
+// increment. In a template, a dependent range doesn't tell them.
+bool has_iterators() const;
 
 HEADER_RANGE_BASED_FOR_STATEMENT_END
 
@@ -5975,6 +5978,14 @@ SgRangeBasedForStatement::SgRangeBasedForStatement(
   p_increment_expression = increment_expression;
   p_loop_body = loop_body;
   post_construction_initialization();
+}
+
+bool SgRangeBasedForStatement::has_iterators() const {
+  const bool result = p_begin_declaration != nullptr;
+  ROSE_ASSERT((p_end_declaration != nullptr) == result &&
+              (p_not_equal_expression != nullptr) == result &&
+              (p_increment_expression != nullptr) == result);
+  return result;
 }
 
 void SgRangeBasedForStatement::post_construction_initialization() {
