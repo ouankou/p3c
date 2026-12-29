@@ -137,6 +137,7 @@ void requireOnlyTrailingDirectiveTrivia(const std::string &logical,
 
 IncludeDirective::IncludeDirective(const string &directiveText) {
   isQuotedIncludeDirective = false;
+  isAngledIncludeDirective = false;
   const PhaseTwoSpelling phaseTwo = deletePhaseTwoLineSplices(directiveText);
   const std::string &logical = phaseTwo.logical;
   size_t position = skipIncludeDirectiveTrivia(logical, 0, directiveText);
@@ -172,6 +173,7 @@ IncludeDirective::IncludeDirective(const string &directiveText) {
     includedPath = logical.substr(position + 1, endPos - position - 1);
     requireOnlyTrailingDirectiveTrivia(logical, endPos + 1, directiveText);
   } else if (logical[position] == '<') {
+    isAngledIncludeDirective = true;
     targetStartPos =
         rawOffsetForLogicalBoundary(phaseTwo, directiveText, position);
     endPos = logical.find('>', position + 1);
@@ -213,7 +215,7 @@ IncludeDirective::IncludeDirective(const string &directiveText) {
     rejectIncludeDirective("empty-target", directiveText);
   }
   const size_t logicalTargetEnd =
-      isQuotedIncludeDirective || logical[position] == '<' ? endPos + 1
+      isQuotedIncludeDirective || isAngledIncludeDirective ? endPos + 1
                                                            : endPos;
   const size_t rawTargetEnd =
       rawOffsetForLogicalBoundary(phaseTwo, directiveText, logicalTargetEnd);
@@ -227,6 +229,10 @@ const string &IncludeDirective::getIncludedPath() const { return includedPath; }
 
 bool IncludeDirective::isQuotedInclude() const {
   return isQuotedIncludeDirective;
+}
+
+bool IncludeDirective::isAngledInclude() const {
+  return isAngledIncludeDirective;
 }
 
 size_t IncludeDirective::getTargetStartPos() const { return targetStartPos; }
