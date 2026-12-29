@@ -99,6 +99,15 @@ static const struct {
   int (*run)();
 } actions[] = {{read}};
 static int (*const action)() = read;
+static int answer() { return 36; }
+inline int inlined = answer();
+struct members {
+  static inline int first = answer(), second = 37;
+};
+template <typename T> struct reader {
+  T get() { return answer(); }
+};
+template struct reader<int>;
 
 constexpr int twice(int value) { return 2 * value; }
 const int known = twice(2), bytes = sizeof(next());
@@ -126,6 +135,8 @@ int main() {
   std::printf("%d %d %d\n", result, mapped.value, all());
   std::printf("%d %d %d %d\n", outer::continued, commands[0].run(),
               actions[0].run(), action());
+  std::printf("%d %d %d %d\n", inlined, members::first, members::second,
+              reader<int>().get());
   std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
               fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;

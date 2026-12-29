@@ -12334,7 +12334,7 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
         std::filesystem::path(cur_file->get_file_info()->get_filenameString()));
   }
 
-  OmpSupport::removeFileFunctions(new_file);
+  OmpSupport::declareFunctionsExternally(new_file);
   OmpSupport::declareVariablesExternally(new_file);
   if (file_extension == "cu") {
     // CUDA builtin dimensions are generated semantic declarations, so the

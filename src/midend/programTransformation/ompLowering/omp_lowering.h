@@ -147,9 +147,10 @@ void declareExternally(SgVariableDeclaration *declaration);
 //! that only the source file has?
 bool needsSourceFile(SgVariableDeclaration *declaration);
 
-//! Turn the functions with internal linkage that a copy of a C++ source file
-//! defines into declarations.  Kernels can't call them.
-void removeFileFunctions(SgSourceFile *file);
+//! Turn the static functions and the explicit instantiations that a copy of a
+//! C++ source file defines into declarations.  Kernels can't call functions of
+//! the program, and what they call can be missing in the copy.
+void declareFunctionsExternally(SgSourceFile *file);
 
 //! Turn the global variables that a copy of the source file defines into
 //! declarations, unless each file has its own.
