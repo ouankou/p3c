@@ -109,3 +109,23 @@ foreach(spec IN LISTS _test_specs)
       APPEND PROPERTY LABELS "rex;CFE;UNPARSER;headers")
   endif()
 endforeach()
+
+# Headers that are found on the search path and not written keep their names.
+set(_rex_include_names ${CMAKE_CURRENT_SOURCE_DIR}/rex_system_include_names)
+add_test(
+  NAME unparse_headers_rex_system_include_names
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf system_names; mkdir system_names; cd system_names; \
+     \"$@\"; ./program; \
+     for name in rex_next.hpp stdlib.h; do \
+       grep -Fx \"#include <$name>\" rose_rex_system_include_names.cpp; \
+     done"
+    dummy
+    $<TARGET_FILE:testTranslator> -w -rose:verbose 0 -rose:unparseHeaderFiles
+    -rose:applicationRootDirectory ${_rex_include_names}
+    -iquote ${_rex_include_names}/application
+    -isystem ${_rex_include_names}/first -isystem ${_rex_include_names}/second
+    ${_rex_include_names}/rex_system_include_names.cpp -o program)
+set_tests_properties(unparse_headers_rex_system_include_names
+  PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")

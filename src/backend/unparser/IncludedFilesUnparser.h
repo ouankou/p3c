@@ -75,6 +75,9 @@ private:
   void initializeFilesToUnparse();
   void collectAdditionalFilesToUnparse();
   bool isConflictingIncludePath(const std::string &includePath);
+  bool isGeneratedAs(const std::string &generatedFile,
+                     const std::string &includePath) const;
+  bool keepsIncludeName(PreprocessingInfo &directive);
   void applyFunctionToIncludingPreprocessingInfos(
       const std::set<std::string> &includedFiles,
       void (IncludedFilesUnparser::*funPtr)(

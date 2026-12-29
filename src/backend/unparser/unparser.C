@@ -4241,7 +4241,9 @@ void addHeaderUnparseIncludeOptions(
               sourceFile->getFileName().c_str());
       ROSE_ABORT();
     }
-    const std::string option = "-I" + sourceDirectory;
+    // The compiler looks for "name" next to the source file, but not for
+    // <name>.
+    const std::string option = "-iquote" + sourceDirectory;
     if (std::find(originalSourceIncludeOptions.begin(),
                   originalSourceIncludeOptions.end(),
                   option) == originalSourceIncludeOptions.end()) {

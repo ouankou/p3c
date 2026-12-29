@@ -1761,6 +1761,18 @@ void IncludedFilesUnparser::
   }
 }
 
+// Whether an added directory gives the generated file this name
+bool IncludedFilesUnparser::isGeneratedAs(const string &generatedFile,
+                                          const string &includePath) const {
+  return std::any_of(
+      includeCompilerPaths.begin(), includeCompilerPaths.end(),
+      [&](const pair<int, string> &added) {
+        return FileHelper::areEquivalentPaths(
+            FileHelper::concatenatePaths(added.second, includePath),
+            generatedFile);
+      });
+}
+
 bool IncludedFilesUnparser::isConflictingIncludePath(
     const string &includePath) {
   for (list<pair<int, string>>::const_iterator includeCompilerPathsIterator =
@@ -1879,6 +1891,22 @@ void IncludedFilesUnparser::addIncludeCompilerPath(
     // found, therefore append to the end.
     includeCompilerPaths.push_back(newIncludeCompilerPathsEntry);
   }
+}
+
+// Whether the compiler still finds the header of `#include <name>` on its
+// search path. A path to the header itself would change where an
+// `#include_next` in it starts to search.
+bool IncludedFilesUnparser::keepsIncludeName(PreprocessingInfo &directive) {
+  if (directive.getTypeOfDirective() !=
+      PreprocessingInfo::CpreprocessorIncludeDeclaration)
+    return false;
+  const IncludeDirective include(directive.getString());
+  const string &name = include.getIncludedPath();
+  return include.isAngledInclude() && !isConflictingIncludePath(name) &&
+         std::none_of(
+             filesToCopy.begin(), filesToCopy.end(), [&](const string &file) {
+               return isGeneratedAs(getCopiedFileOutputPath(file), name);
+             });
 }
 
 void IncludedFilesUnparser::updatePreprocessingInfoPaths(
@@ -2004,10 +2032,11 @@ void IncludedFilesUnparser::updatePreprocessingInfoPaths(
       }
       replacementIncludeString = "\"" + relativeIncludedOutput + "\"";
     } else {
-      // Included file is not unparsed, make the include directive quoted and
-      // relative to the unparsed including file's containing folder. If the
-      // included file is copied into the generated header tree, target that
-      // copy so transformed headers in the same include graph remain visible.
+      // Included file is not unparsed. If the compiler no longer finds it by
+      // its name, make the include directive quoted and relative to the
+      // unparsed including file's containing folder. If the included file is
+      // copied into the generated header tree, target that copy so transformed
+      // headers in the same include graph remain visible.
       string includingFileUnparseFolder;
       map<string, string>::const_iterator includingFileUnparseMapEntry =
           unparseMap.find(normalizedIncludingFileName);
@@ -2023,6 +2052,9 @@ void IncludedFilesUnparser::updatePreprocessingInfoPaths(
 
       const string copiedIncludedFilePath =
           getCopiedFileOutputPath(includedFile);
+      if (copiedIncludedFilePath.empty() &&
+          keepsIncludeName(*includingPreprocessingInfo))
+        return;
       const string &includedFilePath = copiedIncludedFilePath.empty()
                                            ? includedFile
                                            : copiedIncludedFilePath;
