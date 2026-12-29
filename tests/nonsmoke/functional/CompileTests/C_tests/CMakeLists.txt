@@ -69,6 +69,7 @@ set(C_TESTCODES
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
   rex_frontend_label_declarations.c
+  rex_frontend_later_names.c
   rex_frontend_library_function_declarations.c
   rex_frontend_directive_comments.c
   rex_frontend_old_style_promoted_parameters.c
