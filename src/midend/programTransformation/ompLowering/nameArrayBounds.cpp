@@ -20,6 +20,7 @@
 //   p = (__array__bound1 = n, (int (*)[__array__bound1])q);
 #include "sage3basic.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "Outliner.hh"
 #include "RoseAst.h"
 #include "fixupCopy.h"
@@ -63,6 +64,24 @@ bool isVariablyModified(SgType *type) {
     type = alias != nullptr ? alias->get_base_type() : innerType(type);
   }
   return type != nullptr;
+}
+
+// Whether a typeof or decltype gives the type a variable bound.  C evaluates
+// the operand of such a typeof where it is written:
+//   __typeof__(*p++) a;
+bool deducesBound(SgType *type) {
+  while (type != nullptr) {
+    // SgTypedefType::get_base_type() looks through a typeof.
+    if (auto *alias = isSgTypedefType(type)) {
+      type = isSgTypedefDeclaration(alias->get_declaration())->get_base_type();
+      continue;
+    }
+    SgType *spelled = Rose::AST::spelledType(type);
+    if (isVariablyModified(spelled))
+      return true;
+    type = spelled != nullptr ? spelled : innerType(type);
+  }
+  return false;
 }
 
 // The source of a bound.  Two types with the same bound at the same place have
@@ -393,7 +412,10 @@ private:
     std::vector<std::pair<SgLocatedNode *, SgArrayType *>> arrays;
     for (SgNode *node : RoseAst(body)) {
       auto *located = isSgLocatedNode(node);
-      if (located == nullptr || isSgTypedefDeclaration(node) != nullptr)
+      if (located == nullptr)
+        continue;
+      refuseDeducedBounds(located);
+      if (isSgTypedefDeclaration(node) != nullptr)
         continue;
       for (const auto &member : node->returnDataMemberPointers())
         for (SgType *part = isSgType(member.first); part != nullptr;
@@ -420,6 +442,19 @@ private:
     }
     for (const auto &use : arrays)
       replaceArrays(use.second);
+  }
+
+  // Neither the operand nor the bound can move into another function.
+  void refuseDeducedBounds(SgLocatedNode *node) {
+    std::vector<SgType *> written;
+    if (auto *use = isSgVarRefExp(node))
+      written.push_back(use->get_type());
+    else
+      for (const auto &member : node->returnDataMemberPointers())
+        written.push_back(isSgType(member.first));
+    if (std::any_of(written.begin(), written.end(), deducesBound))
+      if (SgStatement *region = regionAround(node))
+        failPlace(region);
   }
 
   SgVariableDeclaration *knownBound(SgArrayType *array) const {

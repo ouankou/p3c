@@ -111,6 +111,14 @@ SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
   ROSE_ABORT();
 }
 
+SgFunctionParameterList *ASTtools::writtenParameters(SgNode *node) {
+  auto *function = isSgFunctionDeclaration(node);
+  if (function == nullptr ||
+      function->get_parameterList_syntax() == function->get_parameterList())
+    return nullptr;
+  return function->get_parameterList_syntax();
+}
+
 namespace {
 class WrittenNodes {
 public:
@@ -122,6 +130,9 @@ public:
       if (auto *expression = isSgExpression(node))
         if (SgExpression *original = expression->get_originalExpressionTree())
           collect(original);
+      if (SgFunctionParameterList *parameters =
+              ASTtools::writtenParameters(node))
+        collect(parameters);
       for (const auto &member : node->returnDataMemberPointers())
         if (auto *type = isSgType(member.first))
           collectInType(type);

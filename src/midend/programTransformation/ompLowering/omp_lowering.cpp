@@ -10880,6 +10880,7 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
     failOutlinedClauseRecord("requires exact source and destination roots",
                              outlined_func, new_file);
   }
+  Outliner::resolveDeducedTypes(outlined_func);
 
   // prepare the required information of original file
   SgGlobal *original_scope = getGlobalScope(outlined_func);
