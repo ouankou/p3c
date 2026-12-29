@@ -14613,6 +14613,53 @@ bool ClangToSageTranslator::VisitImplicitValueInitExpr(
   return VisitExpr(implicit_value_init_expr, node);
 }
 
+// #embed stands for a list of integers.  Clang has a string for the only
+// initializer of a character array.  Returns whether the initializer is one.
+bool ClangToSageTranslator::appendEmbeddedData(SgExprListExp *list,
+                                               const clang::Expr *initializer,
+                                               const clang::ArrayType *array) {
+  const auto *conversion = llvm::dyn_cast<clang::ImplicitCastExpr>(initializer);
+  const clang::Expr *source = initializer->IgnoreImpCasts();
+  const auto *data = llvm::dyn_cast<clang::StringLiteral>(source);
+  unsigned begin = 0, count = 0;
+  if (const auto *embedded = llvm::dyn_cast<clang::EmbedExpr>(source)) {
+    data = embedded->getDataStringLiteral();
+    begin = embedded->getStartingElementPos();
+    count = embedded->getDataElementCount();
+  } else if (data != nullptr &&
+             data->getKind() == clang::StringLiteralKind::Binary) {
+    count = data->getLength();
+  } else {
+    return false;
+  }
+
+  clang::ASTContext &context = p_compiler_instance->getASTContext();
+  const clang::SourceLocation location = source->getExprLoc();
+  // signed char bytes[] = {195}; isn't valid in C++, {-61} is.
+  const bool is_signed = p_compiler_instance->getLangOpts().CPlusPlus &&
+                         array != nullptr &&
+                         array->getElementType()->isCharType() &&
+                         array->getElementType()->isSignedIntegerType();
+  for (unsigned index = begin; index < begin + count; ++index) {
+    const unsigned byte = data->getCodeUnit(index);
+    const int value = is_signed ? static_cast<signed char>(byte) : byte;
+    clang::Expr *element = clang::IntegerLiteral::Create(
+        context,
+        llvm::APInt(context.getIntWidth(context.IntTy), std::abs(value)),
+        context.IntTy, location);
+    if (value < 0)
+      element = clang::UnaryOperator::Create(
+          context, element, clang::UO_Minus, context.IntTy, clang::VK_PRValue,
+          clang::OK_Ordinary, location, false, clang::FPOptionsOverride());
+    if (conversion != nullptr)
+      element = clang::ImplicitCastExpr::Create(
+          context, conversion->getType(), conversion->getCastKind(), element,
+          nullptr, clang::VK_PRValue, clang::FPOptionsOverride());
+    list->append_expression(isSgExpression(Traverse(element)));
+  }
+  return true;
+}
+
 bool ClangToSageTranslator::VisitInitListExpr(
     clang::InitListExpr *init_list_expr, SgNode **node) {
   clang::InitListExpr *semantic = init_list_expr->isSemanticForm()
@@ -14625,6 +14672,9 @@ bool ClangToSageTranslator::VisitInitListExpr(
   SgExprListExp *expr_list_expr = SageBuilder::buildExprListExp_nfi();
   applySourceRange(expr_list_expr, source->getSourceRange());
 
+  const auto *array = semantic != nullptr
+                          ? semantic->getType()->getAsArrayTypeUnsafe()
+                          : nullptr;
   for (unsigned index = 0; index < source->getNumInits(); ++index) {
     clang::Expr *clang_init = source->getInit(index);
     if (clang_init == nullptr) {
@@ -14633,6 +14683,8 @@ bool ClangToSageTranslator::VisitInitListExpr(
                 << std::endl;
       ROSE_ABORT();
     }
+    if (appendEmbeddedData(expr_list_expr, clang_init, array))
+      continue;
     SgNode *tmp_expr = Traverse(clang_init);
     SgExpression *expr = isSgExpression(tmp_expr);
     ROSE_ASSERT(expr != nullptr);
@@ -14732,9 +14784,13 @@ bool ClangToSageTranslator::VisitIntegerLiteral(
                           exact_udl->second.compiler_generated;
     exact_udl->second.consumed = true;
   } else if (!canonical_generated) {
-    spelling = getLiteralTokenSpelling(integer_literal,
-                                       p_compiler_instance->getSourceManager(),
-                                       p_compiler_instance->getLangOpts());
+    if (p_sage_preprocessor_recorder->isEmbedDirective(
+            integer_literal->getLocation()))
+      spelling = llvm::toString(value, 10, /*Signed=*/false);
+    else
+      spelling = getLiteralTokenSpelling(
+          integer_literal, p_compiler_instance->getSourceManager(),
+          p_compiler_instance->getLangOpts());
     if (spelling.empty() &&
         integerLiteralHasExactSubstitutionAnchor(
             integer_literal, p_compiler_instance->getSourceManager(),

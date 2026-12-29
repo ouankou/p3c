@@ -1727,7 +1727,11 @@ AssignmentInitializerLexicalSurface computeAssignmentInitializerLexicalSurface(
   clang::SourceRange result = computeInitializerLexicalRange(
       source_manager, owner_range, initializer_range);
   clang::SourceLocation begin = source_manager.getFileLoc(result.getBegin());
-  if (!begin.isValid() || !lineStartsWithDirective(source_manager, begin)) {
+  clang::SourceLocation expanded_operand_begin =
+      source_manager.getFileLoc(initializer_range.getBegin());
+  // The integers that #embed stands for are at the directive itself.
+  if (!begin.isValid() || !lineStartsWithDirective(source_manager, begin) ||
+      expanded_operand_begin == begin) {
     return {result, SgAssignInitializer::e_assignment_initializer_source_ast};
   }
 
@@ -1737,8 +1741,6 @@ AssignmentInitializerLexicalSurface computeAssignmentInitializerLexicalSurface(
   const bool owner_owns_equal =
       owner_introducer && owner_introducer->is(clang::tok::equal);
 
-  clang::SourceLocation expanded_operand_begin =
-      source_manager.getFileLoc(initializer_range.getBegin());
   const std::optional<clang::Token> expansion_introducer =
       expanded_operand_begin.isValid()
           ? clang::Lexer::findPreviousToken(expanded_operand_begin,

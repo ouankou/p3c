@@ -1916,6 +1916,7 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
   roseClangPhaseTrace("clang_main.finishSageAST.begin");
   finishSageAST(*translator);
   roseClangPhaseTrace("clang_main.finishSageAST.finish.end");
+  preprocessor_recorder->markStatementsWithEmbeddedData(&sageFile);
 
   roseClangPhaseTrace("clang_main.end");
   compiler_instance.reset();
@@ -7728,6 +7729,12 @@ void SagePreprocessorRecord::FileChanged(
   found->second = IncludeOwnership::system_textual;
 }
 
+void SagePreprocessorRecord::EmbedDirective(
+    clang::SourceLocation location, llvm::StringRef, bool,
+    clang::OptionalFileEntryRef, const clang::LexEmbedParametersResult &) {
+  p_embed_directives.insert(location);
+}
+
 void SagePreprocessorRecord::HasEmbed(clang::SourceLocation, llvm::StringRef,
                                       bool, clang::OptionalFileEntryRef) {
   p_condition_asks_for_data = true;
@@ -7741,6 +7748,43 @@ void SagePreprocessorRecord::MacroExpands(const clang::Token &name,
       macro.getMacroInfo()->isBuiltinMacro() &&
       name.getIdentifierInfo()->isStr("__COUNTER__"))
     ++p_condition_counter_steps;
+}
+
+// The output has the data itself: a directive in the text of its source could
+// find another file with the same name, or none.
+void SagePreprocessorRecord::markStatementsWithEmbeddedData(
+    SgSourceFile *source_file) const {
+  std::map<int, std::map<int, SgStatement *>> statements;
+  for (const clang::SourceLocation location : p_embed_directives) {
+    // System headers aren't written.
+    if (p_source_manager->isInSystemHeader(location))
+      continue;
+    const int file = Sg_File_Info::getIDFromFilename(
+        getPhysicalFilename(p_source_manager->getFileID(location)));
+    statements[file][p_source_manager->getSpellingLineNumber(location)] =
+        nullptr;
+  }
+  if (statements.empty())
+    return;
+
+  // The traversal visits the innermost statement around a directive last.
+  for (SgNode *node : NodeQuery::querySubTree(source_file, V_SgStatement)) {
+    SgStatement *statement = isSgStatement(node);
+    if (isSgVariableDefinition(statement))
+      continue;
+    const Sg_File_Info *start = statement->get_startOfConstruct();
+    const auto file = statements.find(start->get_physical_file_id());
+    if (file == statements.end())
+      continue;
+    const int end = statement->get_endOfConstruct()->get_physical_line();
+    for (auto line = file->second.lower_bound(start->get_physical_line());
+         line != file->second.end() && line->first <= end; ++line)
+      line->second = statement;
+  }
+  for (const auto &[file, lines] : statements)
+    for (const auto &[line, statement] : lines)
+      if (statement != nullptr)
+        statement->set_isModified(true);
 }
 
 void SagePreprocessorRecord::moduleImport(clang::SourceLocation ImportLoc,

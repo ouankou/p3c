@@ -154,3 +154,21 @@ foreach(_mode ast tokens headers header_tokens)
   set_tests_properties(unparse_headers_rex_embedded_answer_${_mode}
     PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
 endforeach()
+
+# The output has the data itself, because the directory of the output can have
+# other files with the same names.
+foreach(_mode ast tokens headers header_tokens)
+  add_test(
+    NAME unparse_headers_rex_embedded_data_${_mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf embedded_${_mode}; mkdir embedded_${_mode}; \
+       cd embedded_${_mode}; echo 9 > data.txt; echo 9 > empty.txt; \
+       \"$@\"; ./program; ! grep -r '#embed' ."
+      dummy
+      $<TARGET_FILE:testTranslator> -std=c2x -w -rose:verbose 0
+      ${_mode_${_mode}} ${_rex_embedded_data}/rex_embedded_data.c
+      ${_rex_embedded_data}/other/rex_embedded_other.c -o program)
+  set_tests_properties(unparse_headers_rex_embedded_data_${_mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endforeach()
