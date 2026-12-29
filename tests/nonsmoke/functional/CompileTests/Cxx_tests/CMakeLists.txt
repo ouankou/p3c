@@ -24,6 +24,7 @@ set(CXX_TESTCODES
   rex_frontend_friend_types.cpp
   rex_frontend_friend_specialization_member_qualifier.cpp
   rex_frontend_specialization_named_before_written.cpp
+  rex_frontend_specialization_storage.cpp
   rex_frontend_member_specifier_written.cpp
   rex_frontend_dependent_alias_parameters.cpp
   rex_frontend_dependent_type_spelling.cpp
@@ -9471,6 +9472,25 @@ foreach(_roundtrip rex_frontend_expression_tags rex_frontend_header_member_tags
   rex_add_ast_json_roundtrip_test(${_name} ${_roundtrip} c++17)
 endforeach()
 
+# Two objects made from one file share only what isn't static.
+add_test(
+  NAME Cxx_tests_rex_frontend_specialization_storage_linked
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; name=rex_frontend_specialization_storage; \
+     rm -rf \${name}_linked; mkdir \${name}_linked; cd \${name}_linked; \
+     input=${CMAKE_CURRENT_SOURCE_DIR}/\$name.cpp; \
+     for mode in '' -rose:unparse_tokens; do \
+       translate() { $<TARGET_FILE:testTranslator> -std=c++17 -w -rose:verbose 0 \$mode -c \$input \"\$@\"; }; \
+       translate -o first.o; \
+       translate -DSECOND -Dmain=unused -o second.o; \
+       ${CMAKE_CXX_COMPILER} first.o second.o -o program; \
+       ./program; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(Cxx_tests_rex_frontend_specialization_storage_linked
+  PROPERTIES LABELS "Cxx_tests;rex;CFE")
+
 foreach(_source
   rex_frontend_anonymous_union_members
   rex_frontend_attributes
@@ -9536,6 +9556,7 @@ foreach(_source
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
   rex_frontend_shared_typedefs
+  rex_frontend_specialization_storage
   rex_frontend_template_name_scopes
   rex_frontend_symbol_labels
   rex_frontend_tag_introductions
