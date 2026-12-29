@@ -157,6 +157,7 @@ rex_add_inliner_run_test(rex_inliner_template_id_lambda_call c++11)
 rex_add_inliner_run_test(rex_inliner_members c++11 -expect-inlined-count 29)
 rex_add_inliner_run_test(rex_inliner_captures c++17 -expect-inlined-count 10)
 rex_add_inliner_run_test(rex_inliner_results c++11 -expect-inlined-count 11)
+rex_add_inliner_run_test(rex_inliner_references c++20 -expect-inlined-count 18)
 rex_add_inliner_run_test(rex_inliner_evaluation_order c++17
   -expect-inlined-count 78)
 rex_add_inliner_run_test(rex_inliner_labels c++17 -expect-inlined-count 7)

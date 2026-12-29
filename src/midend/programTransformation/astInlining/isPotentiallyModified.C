@@ -32,6 +32,22 @@ SgNode *referenceOrigin(SgNode *node) {
 }
 } // namespace
 
+bool containsNonConst(SgNode *n, SgExpression *lhs);
+bool containsNonConst(SgNode *n, SgVariableSymbol *symbol);
+
+// Whether the expression refers to an object that one of its operands names
+template <typename Target>
+static bool anyOriginContains(SgNode *n, Target target) {
+  if (auto *member = isSgDotExp(n))
+    return containsNonConst(member->get_lhs_operand(), target);
+  if (auto *comma = isSgCommaOpExp(n))
+    return containsNonConst(comma->get_rhs_operand(), target);
+  if (auto *conditional = isSgConditionalExp(n))
+    return containsNonConst(conditional->get_true_exp(), target) ||
+           containsNonConst(conditional->get_false_exp(), target);
+  return false;
+}
+
 bool containsNonConst(SgNode *n, SgExpression *lhs) {
   n = referenceOrigin(n);
   lhs = isSgExpression(referenceOrigin(lhs));
@@ -43,8 +59,7 @@ bool containsNonConst(SgNode *n, SgExpression *lhs) {
         isSgVarRefExp(n)->get_symbol()->get_declaration())
       return true;
   }
-  return isSgDotExp(n) &&
-         containsNonConst(isSgDotExp(n)->get_lhs_operand(), lhs);
+  return anyOriginContains(n, lhs);
 }
 
 bool containsNonConst(SgNode *n, SgVariableSymbol *symbol) {
@@ -53,8 +68,7 @@ bool containsNonConst(SgNode *n, SgVariableSymbol *symbol) {
   if (SgVarRefExp *reference = isSgVarRefExp(n))
     return reference->get_symbol()->get_declaration() ==
            symbol->get_declaration();
-  return isSgDotExp(n) &&
-         containsNonConst(isSgDotExp(n)->get_lhs_operand(), symbol);
+  return anyOriginContains(n, symbol);
 }
 
 bool hasReferenceMember(SgType *type) {
@@ -246,6 +260,27 @@ public:
       auto *capture = isSgLambdaCapture(n);
       if (capture->get_capture_by_reference())
         result |= containsNonConst(capture->get_capture_initializer(), expr);
+      break;
+    }
+
+    case V_SgAggregateInitializer: {
+      auto *aggregate = isSgAggregateInitializer(n);
+      if (!hasReferenceMember(aggregate->get_type()))
+        break;
+      for (SgExpression *element :
+           aggregate->get_initializers()->get_expressions()) {
+        if (auto *designated = isSgDesignatedInitializer(element))
+          element = designated->get_memberInit();
+        result |= containsNonConst(element, expr);
+      }
+      break;
+    }
+
+    case V_SgReturnStmt: {
+      auto *function = SageInterface::getEnclosingFunctionDeclaration(n);
+      result |= SageInterface::isReferenceType(
+                    function->get_type()->get_return_type()) &&
+                containsNonConst(isSgReturnStmt(n)->get_expression(), expr);
       break;
     }
 
