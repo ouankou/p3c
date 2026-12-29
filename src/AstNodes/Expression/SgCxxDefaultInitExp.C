@@ -54,10 +54,12 @@ bool SgCxxDefaultInitExp::is_valid_use(SgInitializedName *source,
 
 void SgCxxDefaultInitExp::post_construction_initialization() {
   SgNode::post_construction_initialization();
-  ROSE_ASSERT(is_valid_use(p_source_declaration, p_expression, p_source_kind));
+  ASSERT_not_null(p_expression);
   ROSE_ASSERT(p_expression->get_parent() == nullptr);
   p_expression->set_parent(this);
   set_lvalue(p_expression->get_lvalue());
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    validate();
 }
 
 bool SgCxxDefaultInitExp::is_valid_binding(SgFunctionDeclaration *declaration,

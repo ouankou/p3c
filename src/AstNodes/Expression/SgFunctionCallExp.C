@@ -5,7 +5,7 @@
 
 void SgFunctionCallExp::post_construction_initialization() {
   (void)get_type();
-  if (p_args != nullptr &&
+  if (!SgCopyHelp::isConstructorOfCopy(this) && p_args != nullptr &&
       std::any_of(p_args->get_expressions().begin(),
                   p_args->get_expressions().end(), [](SgExpression *argument) {
                     return isSgCxxDefaultInitExp(argument) != nullptr;

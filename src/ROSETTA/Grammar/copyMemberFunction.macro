@@ -54,8 +54,6 @@ $DEPENDENCY_COPY
         }
      if (const SgTemplateArgument* source = isSgTemplateArgument(this))
         SageInterface::prepareTemplateArgumentCopy(source, help);
-     if (const SgNonrealDecl* source = isSgNonrealDecl(this))
-        prepareConstructorReference(source->get_templateDeclaration(), help);
 
 $CONSTRUCT_ARG_COPY
 
@@ -180,8 +178,6 @@ $POST_CONSTRUCT_COPY
      if (SgInitializedName* parameter = isSgInitializedName(result))
         parameter->construct_source_prototype_copy_symbol(
             *isSgInitializedName(this), help);
-     if (SgFunctionParameterTypeList* parameters = isSgFunctionParameterTypeList(result))
-        parameters->validate_source_prototype();
 
   // Runtime source context is immutable provenance inherited by the exact
   // directive copy, not a string-keyed attribute reconstructed after outlining.

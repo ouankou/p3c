@@ -75,7 +75,8 @@ bool SgCxxSubobjectDestruction::is_valid_target(
 
 void SgCxxSubobjectDestruction::post_construction_initialization() {
   SgExpression::post_construction_initialization();
-  validate();
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    validate();
 }
 
 void SgCxxSubobjectDestruction::validate() const {

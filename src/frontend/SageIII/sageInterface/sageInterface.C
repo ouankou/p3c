@@ -9422,8 +9422,10 @@ bool TemplateExpressionComparison::operator()(
     ASSERT_not_null(right->get_operand());
     if (const auto *leftCast = isSgCastExp(left)) {
       const auto *rightCast = isSgCastExp(right);
-      leftCast->validate_semantic_conversion();
-      rightCast->validate_semantic_conversion();
+      if (!SgCopyHelp::isCopying()) {
+        leftCast->validate_semantic_conversion();
+        rightCast->validate_semantic_conversion();
+      }
       if (leftCast->get_cast_type() != rightCast->get_cast_type() ||
           leftCast->get_semantic_conversion_kind() !=
               rightCast->get_semantic_conversion_kind() ||
