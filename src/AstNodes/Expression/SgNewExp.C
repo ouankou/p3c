@@ -48,6 +48,7 @@ void SgNewExp::post_construction_initialization() {
   for (SgExpression *operand : operands)
     if (operand != nullptr)
       operand->set_parent(this);
+  p_specified_type->adopt_source_prototype(this);
 }
 
 SgExpression *SgNewExp::get_next(int &n) const {

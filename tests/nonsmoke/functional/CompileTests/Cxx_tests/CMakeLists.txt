@@ -29,6 +29,7 @@ set(CXX_TESTCODES
   rex_frontend_member_specifier_written.cpp
   rex_frontend_dependent_alias_parameters.cpp
   rex_frontend_dependent_type_spelling.cpp
+  rex_frontend_type_operands.cpp
   rex_frontend_type_transforms.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
   rex_frontend_member_pointer_declarators.cpp
@@ -9563,6 +9564,7 @@ foreach(_source
   rex_frontend_symbol_labels
   rex_frontend_tag_introductions
   rex_frontend_trailing_macros
+  rex_frontend_type_operands
   rex_frontend_type_transforms
   rex_frontend_unsigned_constructions
   rex_frontend_user_defined_literal_classes

@@ -1157,6 +1157,8 @@ void $CLASSNAME::post_construction_initialization() {
   ROSE_ASSERT(!p_evaluated_value || p_evaluated_value->isUnsigned());
   ROSE_ASSERT(variantT() == V_SgSizeOfOp || !p_evaluated_value ||
               p_evaluated_value->words() != Rose::Integer128Value::Words{});
+  if (p_operand_type != nullptr)
+    p_operand_type->adopt_source_prototype(this);
 }
 SgExpression *$CLASSNAME::get_operand_expr() const { return p_operand_expr; }
 void $CLASSNAME::set_operand_expr(SgExpression *value) {
@@ -1170,6 +1172,8 @@ void $CLASSNAME::set_operand_type(SgType *value) {
   if (p_operand_type != value && !SgCopyHelp::isConstructingCopy(this))
     p_evaluated_value.reset();
   p_operand_type = value;
+  if (value != nullptr)
+    value->adopt_source_prototype(this);
   markAsModified();
 }
 SgType *$CLASSNAME::get_expression_type() const { return p_expression_type; }
@@ -1227,6 +1231,8 @@ void SgTypeIdOp::post_construction_initialization() {
   }
   if (p_operand_expr != nullptr)
     p_operand_expr->set_parent(this);
+  else
+    p_operand_type->adopt_source_prototype(this);
   (void)get_type();
 }
 SOURCE_TYPE_ID_OPERATOR_POST_CONSTRUCTION_INITIALIZATION_END
@@ -1984,10 +1990,7 @@ HEADER_TYPE_EXPRESSION_END
 SOURCE_TYPE_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_START
 void SgTypeExpression::post_construction_initialization() {
   ASSERT_not_null(p_represented_type);
-  if (p_represented_type->has_source_prototype()) {
-    ROSE_ASSERT(p_represented_type->get_parent() == nullptr);
-    p_represented_type->set_parent(this);
-  }
+  p_represented_type->adopt_source_prototype(this);
 }
 SOURCE_TYPE_EXPRESSION_POST_CONSTRUCTION_INITIALIZATION_END
 
@@ -2086,6 +2089,12 @@ void $CLASSNAME::post_construction_initialization() {
   NORMALIZE_FLOATING_FORMAT
 }
 SOURCE_EXTENDED_FLOAT_POST_CONSTRUCTION_INITIALIZATION_END
+
+SOURCE_VARARG_OPERATOR_POST_CONSTRUCTION_START
+void SgVarArgOp::post_construction_initialization() {
+  get_type()->adopt_source_prototype(this);
+}
+SOURCE_VARARG_OPERATOR_POST_CONSTRUCTION_END
 
 SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION_START
 void $CLASSNAME::post_construction_initialization() {}

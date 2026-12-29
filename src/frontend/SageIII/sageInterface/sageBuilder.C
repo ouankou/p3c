@@ -12206,10 +12206,11 @@ SgNewExp *SageBuilder::buildNewExp(
     SgExpression *builtin_args, short int need_global_specifier,
     SgFunctionDeclaration *newOperatorDeclaration,
     unsigned int allocation_implicit_argument_count) {
-  SgNewExp *result = new SgNewExp(
-      specified_type, result_type, array_bound, source_form, placement_args,
-      constructor_args, builtin_args, need_global_specifier,
-      newOperatorDeclaration, allocation_implicit_argument_count);
+  SgNewExp *result =
+      new SgNewExp(SageInterface::typeForNewOwner(specified_type), result_type,
+                   array_bound, source_form, placement_args, constructor_args,
+                   builtin_args, need_global_specifier, newOperatorDeclaration,
+                   allocation_implicit_argument_count);
   ROSE_ASSERT(result);
 
   setOneSourcePositionForTransformation(result);
@@ -12224,10 +12225,11 @@ SgNewExp *SageBuilder::buildNewExp_nfi(
     SgExpression *builtin_args, short int need_global_specifier,
     SgFunctionDeclaration *newOperatorDeclaration,
     unsigned int allocation_implicit_argument_count) {
-  SgNewExp *result = new SgNewExp(
-      specified_type, result_type, array_bound, source_form, placement_args,
-      constructor_args, builtin_args, need_global_specifier,
-      newOperatorDeclaration, allocation_implicit_argument_count);
+  SgNewExp *result =
+      new SgNewExp(SageInterface::typeForNewOwner(specified_type), result_type,
+                   array_bound, source_form, placement_args, constructor_args,
+                   builtin_args, need_global_specifier, newOperatorDeclaration,
+                   allocation_implicit_argument_count);
   ROSE_ASSERT(result);
 
   setOneSourcePositionNull(result);
@@ -12274,6 +12276,8 @@ SgTypeIdOp *SageBuilder::buildTypeIdOp_nfi(SgExpression *operand_expr,
                  "builder requires the exact const reference result type\n";
     ROSE_ABORT();
   }
+  if (operand_type != nullptr)
+    operand_type = SageInterface::typeForNewOwner(operand_type);
   SgTypeIdOp *result = new SgTypeIdOp(operand_expr, operand_type,
                                       expression_type, operand_is_evaluated);
   ROSE_ASSERT(result != NULL);
@@ -12348,7 +12352,8 @@ SgVarArgOp *SageBuilder::buildVarArgOp_nfi(SgExpression *operand_i,
               << std::endl;
     ROSE_ABORT();
   }
-  SgVarArgOp *result = new SgVarArgOp(operand_i, expression_type);
+  SgVarArgOp *result = new SgVarArgOp(
+      operand_i, SageInterface::typeForNewOwner(expression_type));
   ROSE_ASSERT(result);
   operand_i->set_parent(result);
   setOneSourcePositionNull(result);
@@ -12807,8 +12812,9 @@ SgSizeOfOp *SageBuilder::buildSizeOfOp(
     SgExpression::unary_type_trait_kind_enum operator_kind,
     std::optional<Rose::Integer128Value> evaluated_value) {
   requireSizeOperatorInputs(nullptr, type, expression_type, "sizeof");
-  SgSizeOfOp *result = new SgSizeOfOp(nullptr, type, expression_type,
-                                      operator_kind, evaluated_value);
+  SgSizeOfOp *result =
+      new SgSizeOfOp(nullptr, SageInterface::typeForNewOwner(type),
+                     expression_type, operator_kind, evaluated_value);
   ROSE_ASSERT(result);
   setOneSourcePositionForTransformation(result);
   return result;
@@ -12820,8 +12826,9 @@ SgSizeOfOp *SageBuilder::buildSizeOfOp_nfi(
     SgExpression::unary_type_trait_kind_enum operator_kind,
     std::optional<Rose::Integer128Value> evaluated_value) {
   requireSizeOperatorInputs(nullptr, type, expression_type, "sizeof");
-  SgSizeOfOp *result = new SgSizeOfOp(nullptr, type, expression_type,
-                                      operator_kind, evaluated_value);
+  SgSizeOfOp *result =
+      new SgSizeOfOp(nullptr, SageInterface::typeForNewOwner(type),
+                     expression_type, operator_kind, evaluated_value);
   ROSE_ASSERT(result);
   setOneSourcePositionNull(result);
   return result;
@@ -12877,8 +12884,9 @@ SgAlignOfOp *SageBuilder::buildAlignOfOp(
     SgExpression::unary_type_trait_kind_enum operator_kind,
     std::optional<Rose::Integer128Value> evaluated_value) {
   requireSizeOperatorInputs(nullptr, type, expression_type, "alignof");
-  SgAlignOfOp *result = new SgAlignOfOp(nullptr, type, expression_type,
-                                        operator_kind, evaluated_value);
+  SgAlignOfOp *result =
+      new SgAlignOfOp(nullptr, SageInterface::typeForNewOwner(type),
+                      expression_type, operator_kind, evaluated_value);
   ROSE_ASSERT(result);
   setOneSourcePositionForTransformation(result);
   return result;
@@ -12890,8 +12898,9 @@ SgAlignOfOp *SageBuilder::buildAlignOfOp_nfi(
     SgExpression::unary_type_trait_kind_enum operator_kind,
     std::optional<Rose::Integer128Value> evaluated_value) {
   requireSizeOperatorInputs(nullptr, type, expression_type, "alignof");
-  SgAlignOfOp *result = new SgAlignOfOp(nullptr, type, expression_type,
-                                        operator_kind, evaluated_value);
+  SgAlignOfOp *result =
+      new SgAlignOfOp(nullptr, SageInterface::typeForNewOwner(type),
+                      expression_type, operator_kind, evaluated_value);
   ROSE_ASSERT(result);
   setOneSourcePositionNull(result);
   return result;
@@ -14760,6 +14769,8 @@ SgDeclType *SageBuilder::buildDeclType(SgExpression *base_expression,
 SgTypeOfType *SageBuilder::buildTypeOfType(SgExpression *base_expression,
                                            SgType *base_type) {
   ROSE_ASSERT((base_expression == nullptr) != (base_type == nullptr));
+  if (base_type != nullptr)
+    base_type = SageInterface::typeForNewOwner(base_type);
   SgType *operand_type =
       base_expression != nullptr ? base_expression->get_type() : base_type;
   ROSE_ASSERT(isExactBuilderSemanticType(operand_type));

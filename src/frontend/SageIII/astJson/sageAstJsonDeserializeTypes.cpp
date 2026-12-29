@@ -5557,6 +5557,7 @@ bool serializedReferenceIsPresent(const JsonValue &json) {
 bool serializedTypeOwnsSourceIdentity(const JsonValue &json) {
   const std::string kind = json.requiredString("kind");
   return kind == "SgAutoType" ||
+         (kind == "SgTypeOfType" && json.find("base_type") != nullptr) ||
          (kind == "SgTypeBitInt" && json.requiredInt("width") == 0) ||
          (kind == "SgModifierType" &&
           serializedReferenceIsPresent(json.at("vector_size_expression"))) ||

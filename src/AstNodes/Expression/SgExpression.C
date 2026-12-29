@@ -407,7 +407,10 @@ void SgExpression::set_explicitly_stored_type(SgType *type) {
               type != NULL ? type->class_name().c_str() : "<null>");
       ROSE_ABORT();
     }
-    exp->set_specified_type(resultType->get_base_type());
+    SgType *specified_type =
+        SageInterface::typeForNewOwner(resultType->get_base_type());
+    exp->set_specified_type(specified_type);
+    specified_type->adopt_source_prototype(exp);
     if (exp->get_type() != type) {
       fprintf(stderr,
               "REX_AST_INVARIANT[new-result-type-publication]: new=%p "

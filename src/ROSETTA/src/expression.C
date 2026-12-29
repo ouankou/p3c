@@ -89,7 +89,7 @@ void Grammar::setUpExpressions() {
                              OPTIONAL_TRAVERSAL_MEMBER);
   AlignOfOp.setDataPrototype("SgType*", "operand_type", "",
                              CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                             NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
+                             NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
   AlignOfOp.setDataPrototype(
       "SgDeclarationStatement*", "type_defining_declaration", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
@@ -1323,7 +1323,7 @@ void Grammar::setUpExpressions() {
                               "../Grammar/Expression.code");
   NewExp.setDataPrototype("SgType*", "specified_type", "= NULL",
                           CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                          NO_TRAVERSAL, NO_DELETE);
+                          NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
   NewExp.setDataPrototype("SgPointerType*", "expression_type", "= NULL",
                           CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
                           NO_TRAVERSAL, NO_DELETE);
@@ -2247,7 +2247,7 @@ void Grammar::setUpExpressions() {
                             OPTIONAL_TRAVERSAL_MEMBER);
   SizeOfOp.setDataPrototype("SgType*", "operand_type", "",
                             CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                            NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);
+                            NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
   SizeOfOp.setDataPrototype(
       "SgDeclarationStatement*", "type_defining_declaration", "= NULL",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
@@ -2559,7 +2559,7 @@ void Grammar::setUpExpressions() {
                             OPTIONAL_TRAVERSAL_MEMBER);
   TypeIdOp.setDataPrototype("SgType*", "operand_type", "",
                             CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
-                            NO_TRAVERSAL, NO_DELETE);
+                            NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
   // Store the typeid expression result type explicitly (const std::type_info&).
   // This avoids name-based lookups and does not depend on operand typing.
   TypeIdOp.setDataPrototype("SgType*", "expression_type", "",
@@ -2753,7 +2753,7 @@ void Grammar::setUpExpressions() {
                                 "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(VarArgOp, "VarArgOp", "VA_OP");
-  VarArgOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
+  VarArgOp.setFunctionSource("SOURCE_VARARG_OPERATOR_POST_CONSTRUCTION",
                              "../Grammar/Expression.code");
   VarArgOp.editSubstitute("PRECEDENCE_VALUE", "16");
   VarArgOp.setFunctionPrototype("HEADER_VARARG_OPERATOR",

@@ -164,7 +164,7 @@ operator declaration independently of constructor initialization; placement
 arguments follow the exact implicit argument count (1 through 3): the size,
 optional type identity and optional alignment arguments.
 
-Source-syntax and `SgAutoType` descriptors carry positive `source_type_identity` values:
+Source-syntax, `SgAutoType` and `typeof(type)` descriptors carry positive `source_type_identity` values:
 repeated identities restore the same type and owned selectors, while distinct
 identities remain distinct even when their descriptors otherwise match.
 Contradictory descriptors for one identity are rejected before publication.

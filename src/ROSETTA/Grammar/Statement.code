@@ -9339,10 +9339,7 @@ SOURCE_TYPEDEF_DECLARATION_STATEMENT_START
 
 void SgTypedefDeclaration::post_construction_initialization() {
   ROSE_ASSERT(get_base_type() != NULL);
-  if (get_base_type()->has_source_prototype()) {
-    ROSE_ASSERT(get_base_type()->get_parent() == nullptr);
-    get_base_type()->set_parent(this);
-  }
+  get_base_type()->adopt_source_prototype(this);
 }
 
 
