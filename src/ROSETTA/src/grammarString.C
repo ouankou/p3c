@@ -610,6 +610,11 @@ GrammarString::buildCopyMemberFunctionSource(bool buildConstructorArgument) {
         returnString += "         " + reference + " = is" + nodeType + "(" +
                         entry + "->second);\n";
         returnString += "         ASSERT_not_null(" + reference + ");\n";
+        returnString += "       } else if (auto *planned = is" + nodeType +
+                        "(\n                      "
+                        "help.plannedExternalSemanticCopyEdge(" +
+                        reference + "))) {\n";
+        returnString += "         " + reference + " = planned;\n";
         returnString += "       } else {\n";
         returnString += "         ROSE_ASSERT(!help.isCopyingOriginal(" +
                         reference + "));\n";
