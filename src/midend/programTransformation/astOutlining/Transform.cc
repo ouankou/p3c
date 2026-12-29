@@ -2029,6 +2029,17 @@ std::string Outliner::generateLibSourceFileName(SgBasicBlock *target) {
   return lib_file_name;
 }
 
+// auto count() { return 1; }
+static bool hasDeducedReturnType(SgFunctionDeclaration *function) {
+  SgFunctionType *written = function->get_type_syntax();
+  if (written == nullptr)
+    return false;
+  SgType *type = written->get_return_type()->stripType(
+      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
+      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE);
+  return isSgAutoType(type) != nullptr;
+}
+
 /*!\brief Obtain the file handle to the separated source file storing outlined
  * functions. This file will be compiled to .so dynamically loadable library.
  * target is the input code block for outlining. It provides SgProject and input
@@ -2164,6 +2175,9 @@ SgSourceFile *Outliner::getLibSourceFile(
                 functionDeclaration->get_name().str());
         ROSE_ABORT();
       }
+      // Only its definition tells what such a function returns.
+      if (hasDeducedReturnType(functionDeclaration))
+        functionDeclaration->get_functionModifier().setInline();
       const bool is_inline_definition =
           functionDeclaration->get_functionModifier().isInline() ||
           functionDeclaration->get_is_constexpr() || lexical_class != NULL;

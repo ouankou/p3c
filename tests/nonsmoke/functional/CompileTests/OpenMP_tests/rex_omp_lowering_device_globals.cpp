@@ -114,6 +114,14 @@ template <int (*Run)()> struct caller {
 };
 caller<handler> reading;
 
+// Only the definition tells what these functions return.
+static auto deduce() { return second; }
+auto place() -> auto & { return second; }
+using deduce_result = decltype(deduce());
+deduce_result results[2] = {40, 41};
+using place_result = decltype(place());
+place_result placed = place();
+
 static int answer() { return 36; }
 inline int inlined = answer();
 struct members {
@@ -157,6 +165,7 @@ int main() {
   std::printf("%d %d\n", variable<char>, cell<short>::second);
   std::printf("%d %d %d %d\n", handlers[0], alias == calls,
               int(sizeof(copies) / sizeof(int)), shared + reading.call());
+  std::printf("%d %d %d\n", results[0], results[1], placed + deduce());
   std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
               fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;
