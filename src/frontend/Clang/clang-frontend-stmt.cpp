@@ -12905,6 +12905,37 @@ static SgSymbol *symbolOfFirstDeclaration(SgInitializedName *name) {
   return nullptr;
 }
 
+// The declaration of a variable template's specialization that references use:
+// the first one, which has the symbol.
+static SgTemplateVariableDeclaration *
+requireVariableTemplateSpecialization(const clang::NamedDecl *source,
+                                      SgNode *translated) {
+  // template int value<int>;
+  if (auto *directive = isSgTemplateInstantiationDirectiveStatement(translated))
+    translated = directive->get_declaration();
+  auto *declaration = isSgTemplateVariableDeclaration(translated);
+  if (declaration != nullptr)
+    declaration = isSgTemplateVariableDeclaration(
+        declaration->get_firstNondefiningDeclaration());
+  SgInitializedName *variable =
+      declaration != nullptr && declaration->get_variables().size() == 1
+          ? declaration->get_variables().front()
+          : nullptr;
+  if (variable == nullptr || variable->get_parent() != declaration ||
+      variable->get_declptr() != declaration ||
+      variable->get_scope() == nullptr || variable->get_type() == nullptr) {
+    std::cerr << "REX_FRONTEND_INVARIANT[explicit-variable-template-"
+                 "reference]: resolved Clang variable template '"
+              << source->getQualifiedNameAsString()
+              << "' has no exact typed Sage specialization declaration; "
+                 "translated="
+              << (translated != nullptr ? translated->class_name() : "<null>")
+              << std::endl;
+    ROSE_ABORT();
+  }
+  return declaration;
+}
+
 bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
                                              SgNode **node) {
   clang::ValueDecl *decl_ref_decl = decl_ref_expr->getDecl();
@@ -13521,35 +13552,9 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
     } else if (clang::VarTemplateSpecializationDecl *variable_decl =
                    llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(
                        decl_ref_decl)) {
-      SgDeclarationStatement *translated = lookupSgDeclarationForClangDecl(
-          variable_decl, /*allow_on_demand=*/true);
-      if (SgTemplateInstantiationDirectiveStatement *directive =
-              isSgTemplateInstantiationDirectiveStatement(translated)) {
-        translated = directive->get_declaration();
-      }
-      SgTemplateVariableDeclaration *resolved_variable =
-          isSgTemplateVariableDeclaration(translated);
-      if (resolved_variable == nullptr ||
-          resolved_variable->get_variables().size() != 1 ||
-          resolved_variable->get_variables().front() == nullptr ||
-          resolved_variable->get_variables().front()->get_parent() !=
-              resolved_variable ||
-          resolved_variable->get_variables().front()->get_declptr() !=
-              resolved_variable ||
-          resolved_variable->get_variables().front()->get_scope() == nullptr ||
-          resolved_variable->get_variables().front()->get_type() == nullptr) {
-        std::cerr
-            << "REX_FRONTEND_INVARIANT[explicit-variable-template-reference]: "
-               "resolved Clang variable template '"
-            << variable_decl->getQualifiedNameAsString()
-            << "' has no exact typed Sage specialization declaration; "
-               "translated="
-            << (translated != nullptr ? translated->class_name()
-                                      : std::string("<null>"))
-            << std::endl;
-        ROSE_ABORT();
-      }
-      template_target = resolved_variable;
+      template_target = requireVariableTemplateSpecialization(
+          variable_decl, lookupSgDeclarationForClangDecl(
+                             variable_decl, /*allow_on_demand=*/true));
     }
     ASSERT_not_null(template_target);
     SgNonrealRefExp *reference = buildNonrealRefExpFromNestedNameSpecifier(
@@ -16617,26 +16622,8 @@ bool ClangToSageTranslator::VisitMemberExpr(clang::MemberExpr *member_expr,
     } else if (clang::VarTemplateSpecializationDecl *variable_decl =
                    llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(
                        raw_member_decl)) {
-      SgTemplateVariableDeclaration *resolved_variable =
-          isSgTemplateVariableDeclaration(translated_member);
-      if (resolved_variable == nullptr ||
-          resolved_variable->get_variables().size() != 1 ||
-          resolved_variable->get_variables().front() == nullptr ||
-          resolved_variable->get_variables().front()->get_parent() !=
-              resolved_variable ||
-          resolved_variable->get_variables().front()->get_declptr() !=
-              resolved_variable ||
-          resolved_variable->get_variables().front()->get_scope() == nullptr ||
-          resolved_variable->get_variables().front()->get_type() == nullptr) {
-        std::cerr << "REX_FRONTEND_INVARIANT[explicit-variable-template-member-"
-                     "reference]: resolved Clang variable template '"
-                  << variable_decl->getQualifiedNameAsString()
-                  << "' has no exact typed Sage specialization declaration; "
-                     "translated="
-                  << translated_member->class_name() << std::endl;
-        ROSE_ABORT();
-      }
-      template_target = resolved_variable;
+      template_target = requireVariableTemplateSpecialization(
+          variable_decl, translated_member);
     }
     ASSERT_not_null(template_target);
     sg_member_expr = buildNonrealRefExpFromNestedNameSpecifier(
