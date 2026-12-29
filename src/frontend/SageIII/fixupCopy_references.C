@@ -1720,21 +1720,16 @@ void SgRangeBasedForStatement::fixupCopy_references(SgNode *copy,
   this->get_range_declaration()->fixupCopy_references(
       forStatement_copy->get_range_declaration(), help);
 
-  ROSE_ASSERT(this->get_begin_declaration() != NULL);
-  this->get_begin_declaration()->fixupCopy_references(
-      forStatement_copy->get_begin_declaration(), help);
-
-  ROSE_ASSERT(this->get_end_declaration() != NULL);
-  this->get_end_declaration()->fixupCopy_references(
-      forStatement_copy->get_end_declaration(), help);
-
-  ROSE_ASSERT(this->get_not_equal_expression() != NULL);
-  this->get_not_equal_expression()->fixupCopy_references(
-      forStatement_copy->get_not_equal_expression(), help);
-
-  ROSE_ASSERT(this->get_increment_expression() != NULL);
-  this->get_increment_expression()->fixupCopy_references(
-      forStatement_copy->get_increment_expression(), help);
+  if (has_iterators()) {
+    get_begin_declaration()->fixupCopy_references(
+        forStatement_copy->get_begin_declaration(), help);
+    get_end_declaration()->fixupCopy_references(
+        forStatement_copy->get_end_declaration(), help);
+    get_not_equal_expression()->fixupCopy_references(
+        forStatement_copy->get_not_equal_expression(), help);
+    get_increment_expression()->fixupCopy_references(
+        forStatement_copy->get_increment_expression(), help);
+  }
 
   ROSE_ASSERT(this->get_loop_body() != NULL);
   this->get_loop_body()->fixupCopy_references(
