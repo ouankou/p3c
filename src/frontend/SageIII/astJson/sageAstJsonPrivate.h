@@ -43,7 +43,6 @@ namespace Rose {
 namespace AstJson {
 
 extern const char *const kFormat;
-extern const int kSchemaVersion;
 
 enum class ExternalFunctionParameterScopeOwner {
   FirstNondefining = 1,

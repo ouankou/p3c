@@ -147,9 +147,6 @@ AstFileRecord parseAstFileJson(const std::string &json,
   if (root.at("format").asString() != kFormat) {
     throw std::runtime_error("AST JSON format marker is invalid");
   }
-  if (root.at("schema_version").asInt() != kSchemaVersion) {
-    throw std::runtime_error("AST JSON schema_version is unsupported");
-  }
 
   AstFileRecord result;
   const int64_t root_id = root.requiredInt("root_id");
@@ -308,7 +305,6 @@ void appendComparableObject(
 
 void writeSemanticSignature(std::ostream &out, const AstFileRecord &ast) {
   out << "format=" << kFormat << '\n';
-  out << "schema=" << kSchemaVersion << '\n';
   out << "checkpoint=" << ast.checkpoint << '\n';
   out << "root=" << ast.root_id << ":" << ast.root_kind << '\n';
   out << "project_files=" << ast.project_files_id << '\n';

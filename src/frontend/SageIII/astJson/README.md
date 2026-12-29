@@ -268,7 +268,6 @@ Checkpoint files have this top-level shape:
 ```json
 {
   "format": "rex-sage-ast-json",
-  "schema_version": 253,
   "root_id": 1,
   "project_files_id": 0,
   "root_kind": "SgSourceFile",
@@ -282,8 +281,6 @@ Required top-level fields:
 
 - `format`: format marker. Readers reject anything except
   `rex-sage-ast-json`.
-- `schema_version`: integer schema version. Readers reject unsupported
-  versions.
 - `root_id`: node id of the reconstructed root.
 - `root_kind`: must be `SgSourceFile`.
 - `node_count`: must equal the number of entries in `nodes`.
@@ -696,8 +693,8 @@ fails hard if any group cannot be reconstructed exactly.
 Every checkpoint performs this sequence:
 
 1. serialize the active `SgSourceFile` to JSON;
-2. parse the JSON and validate the format, schema version, checkpoint name,
-   root kind, node table, and required fields;
+2. parse the JSON and validate the format, checkpoint name, root kind, node
+   table, and required fields;
 3. reconstruct a fresh `SgSourceFile`;
 4. replace the old file in the owning `SgProject`;
 5. serialize the replacement and compare canonical semantic signatures.

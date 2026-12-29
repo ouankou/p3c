@@ -4,7 +4,6 @@ namespace Rose {
 namespace AstJson {
 
 const char *const kFormat = "rex-sage-ast-json";
-const int kSchemaVersion = 253;
 
 namespace {
 
