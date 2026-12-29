@@ -10730,6 +10730,7 @@ void lower_omp(SgSourceFile *file) {
 
   nameClauseMembers(file);
   nameArrayBounds(file);
+  nameVariableTypes(file, has_target_offload);
   hoistLocalDeclarations(file);
   insertRTLHeaders(file, uses_runtime);
   if (!enable_accelerator && has_target_offload)

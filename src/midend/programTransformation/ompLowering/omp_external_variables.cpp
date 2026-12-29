@@ -23,19 +23,6 @@ SgInitializedName *getVariable(SgVariableDeclaration *declaration) {
   return declaration->get_variables().front();
 }
 
-bool isUnnamedType(SgType *type) {
-  auto *named = isSgNamedType(type->stripType(
-      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE |
-      SgType::STRIP_ARRAY_TYPE | SgType::STRIP_DECLTYPE_TYPE));
-  if (named == nullptr)
-    return false;
-  if (auto *record = isSgClassDeclaration(named->get_declaration()))
-    return record->get_isUnNamed();
-  auto *enumeration = isSgEnumDeclaration(named->get_declaration());
-  return enumeration != nullptr && enumeration->get_isUnNamed();
-}
-
 bool isInUnnamedNamespace(SgNode *node) {
   for (; node != nullptr; node = node->get_parent())
     if (auto *space = isSgNamespaceDeclarationStatement(node))
@@ -75,15 +62,15 @@ bool everyFileDefines(SgVariableDeclaration *declaration) {
   SgInitializedName *variable = getVariable(declaration);
   if (isSgClassDefinition(variable->get_scope()) != nullptr)
     return false;
-  // The names of other files can't mean this type.
-  if (isUnnamedType(variable->get_type()))
-    return true;
   // Code must not run in each file.
   //   static logger log("file");
   //   const int first = next();
-  return (isStatic(declaration) || isInUnnamedNamespace(declaration) ||
-          isFileConstant(declaration)) &&
-         !variable->get_needs_code_at_run_time();
+  if (variable->get_needs_code_at_run_time())
+    return false;
+  // The names of other files can't mean an unnamed type.
+  return isStatic(declaration) || isInUnnamedNamespace(declaration) ||
+         isFileConstant(declaration) ||
+         OmpSupport::getUnnamedType(variable->get_type()) != nullptr;
 }
 
 bool isInNamespace(const SgScopeStatement *scope) {
