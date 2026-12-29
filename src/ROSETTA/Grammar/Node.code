@@ -504,6 +504,9 @@ public:
     ConstructionScope *previousScope;
     SgCopyHelp *owner;
     const SgNode *original;
+    // What a copy discards is deleted when it is complete.
+    struct Deletions;
+    std::unique_ptr<Deletions> deletions;
 
   public:
     explicit ConstructionScope(SgCopyHelp &help,
@@ -533,10 +536,39 @@ private:
 public:
   // STL map type
   typedef std::map<const SgNode *, SgNode *> copiedNodeMapType;
-  using copiedTypeReplacementMapType =
-      std::unordered_map<const SgNode *, SgNode *>;
-  using copiedTypeReplacementSnapshot =
-      std::shared_ptr<const copiedTypeReplacementMapType>;
+  // The new types of the copied types that don't keep theirs, now and at any
+  // earlier time.  Copying the table for each type that needs an unchanged one
+  // would take quadratic time.
+  class CopiedTypeReplacements {
+    struct Change {
+      size_t version;
+      SgNode *replacement;
+    };
+    std::unordered_map<const SgNode *, std::vector<Change>> changes;
+    size_t version = 0;
+
+  public:
+    size_t get_version() const { return version; }
+    void replace(const SgNode *source, SgNode *replacement) {
+      changes[source].push_back({++version, replacement});
+    }
+    SgNode *find(const SgNode *source, size_t at) const;
+  };
+  class CopiedTypeReplacementSnapshot {
+    std::shared_ptr<const CopiedTypeReplacements> replacements;
+    size_t version = 0;
+
+  public:
+    CopiedTypeReplacementSnapshot() = default;
+    explicit CopiedTypeReplacementSnapshot(
+        std::shared_ptr<const CopiedTypeReplacements> table)
+        : replacements(std::move(table)), version(replacements->get_version()) {
+    }
+    SgNode *find(const SgNode *source) const {
+      return replacements != nullptr ? replacements->find(source, version)
+                                     : nullptr;
+    }
+  };
   using copiedPreprocessingMapType =
       std::map<const PreprocessingInfo *, PreprocessingInfo *>;
   typedef std::set<const SgNode *> originalNodeSetType;
@@ -571,6 +603,9 @@ private:
   //! This is internal state used to asscociate pairs of IR nodes copied instead
   //! of shared.
   copiedNodeMapType copiedNodeMap;
+  // The sources of all pairs in the order of their insertion. A pair can have
+  // been erased since.
+  std::vector<const SgNode *> insertedSources;
   copiedPreprocessingMapType copiedPreprocessingMap;
 
   // Multiple source identities can intentionally share a canonical target.
@@ -581,12 +616,12 @@ private:
 
   // The pair mutators also index the type subset that type materialization
   // seeds from, so a materialization never rescans every copied node (which
-  // made whole-file copies quadratic).  The type index is copy-on-write: a
-  // materialization holds an immutable snapshot of it, and a mutation made
-  // while a snapshot is alive detaches the index first.
-  std::shared_ptr<copiedTypeReplacementMapType> copiedTypeReplacements =
-      std::make_shared<copiedTypeReplacementMapType>();
-  copiedTypeReplacementMapType &writableCopiedTypeReplacements();
+  // made whole-file copies quadratic).
+  std::shared_ptr<CopiedTypeReplacements> copiedTypeReplacements =
+      std::make_shared<CopiedTypeReplacements>();
+  // The copied declarations of each class and enum by its first declaration. A
+  // pair can have been erased since.
+  std::unordered_map<const SgNode *, std::set<const SgNode *>> copiedFamilies;
   void indexCopiedNodePair(const SgNode *key, SgNode *value);
   void unindexCopiedNodePair(const SgNode *key);
   enum class ReferenceTargetKind { ExactNode, PlannedScope };
@@ -681,6 +716,9 @@ public:
   void incrementDepth() { depth++; }
   void decrementDepth() { depth--; }
   const copiedNodeMapType &get_copiedNodeMap() const { return copiedNodeMap; }
+  const std::vector<const SgNode *> &get_insertedSources() const {
+    return insertedSources;
+  }
   const copiedPreprocessingMapType &get_copiedPreprocessingMap() const {
     return copiedPreprocessingMap;
   }
@@ -692,9 +730,12 @@ public:
   const originalNodeSetType &get_originalNodesForCopy(const SgNode *copy) const;
   //! Immutable snapshot of every non-identity type pair in the copied-node
   //! map; later pairs are not visible through it.
-  copiedTypeReplacementSnapshot snapshotCopiedTypeReplacements() const {
-    return copiedTypeReplacements;
+  CopiedTypeReplacementSnapshot snapshotCopiedTypeReplacements() const {
+    return CopiedTypeReplacementSnapshot(copiedTypeReplacements);
   }
+  // The declarations of a class or enum that have been copied
+  const std::set<const SgNode *> &
+  get_copiedFamily(const SgDeclarationStatement *first) const;
   supersededNodeSetType &get_supersededNodeCopies() {
     return supersededNodeCopies;
   }
@@ -707,9 +748,11 @@ public:
   void clearState() {
     depth = 0;
     copiedNodeMap.clear();
+    insertedSources.clear();
     copiedPreprocessingMap.clear();
     originalNodeMap.clear();
-    copiedTypeReplacements = std::make_shared<copiedTypeReplacementMapType>();
+    copiedTypeReplacements = std::make_shared<CopiedTypeReplacements>();
+    copiedFamilies.clear();
     pendingReferences.clear();
     supersededNodeCopies.clear();
     activeFixupNodePairs.clear();
@@ -1552,13 +1595,23 @@ std::string $CLASSNAME::unparseToCompleteString() {
   return globalUnparseToString(this, &info);
 }
 
-SgCopyHelp::copiedTypeReplacementMapType &
-SgCopyHelp::writableCopiedTypeReplacements() {
-  if (copiedTypeReplacements.use_count() != 1) {
-    copiedTypeReplacements =
-        std::make_shared<copiedTypeReplacementMapType>(*copiedTypeReplacements);
-  }
-  return *copiedTypeReplacements;
+SgNode *SgCopyHelp::CopiedTypeReplacements::find(const SgNode *source,
+                                                 size_t at) const {
+  const auto found = changes.find(source);
+  if (found == changes.end())
+    return nullptr;
+  for (auto change = found->second.rbegin(); change != found->second.rend();
+       ++change)
+    if (change->version <= at)
+      return change->replacement;
+  return nullptr;
+}
+
+const std::set<const SgNode *> &
+SgCopyHelp::get_copiedFamily(const SgDeclarationStatement *first) const {
+  static const std::set<const SgNode *> none;
+  const auto found = copiedFamilies.find(first);
+  return found != copiedFamilies.end() ? found->second : none;
 }
 
 void SgCopyHelp::indexCopiedNodePair(const SgNode *key, SgNode *value) {
@@ -1568,18 +1621,23 @@ void SgCopyHelp::indexCopiedNodePair(const SgNode *key, SgNode *value) {
   }
   if (isSgType(key) != nullptr) {
     ROSE_ASSERT(isSgType(value) != nullptr);
-    writableCopiedTypeReplacements().emplace(key, value);
+    copiedTypeReplacements->replace(key, value);
   }
 }
 
 void SgCopyHelp::unindexCopiedNodePair(const SgNode *key) {
-  if (copiedTypeReplacements->count(key) != 0) {
-    writableCopiedTypeReplacements().erase(key);
-  }
+  if (snapshotCopiedTypeReplacements().find(key) != nullptr)
+    copiedTypeReplacements->replace(key, nullptr);
 }
 
 void SgCopyHelp::insertCopiedNodePair(const SgNode *key, SgNode *value) {
   if (copiedNodeMap.emplace(key, value).second) {
+    insertedSources.push_back(key);
+    if (isSgClassDeclaration(key) != nullptr ||
+        isSgEnumDeclaration(key) != nullptr)
+      copiedFamilies[isSgDeclarationStatement(key)
+                         ->get_firstNondefiningDeclaration()]
+          .insert(key);
     const bool inserted = originalNodeMap[value].insert(key).second;
     ROSE_ASSERT(inserted);
     indexCopiedNodePair(key, value);
@@ -1798,12 +1856,18 @@ SgCopyHelp::ConstructionScope *&SgCopyHelp::activeScope() {
   return scope;
 }
 
+struct SgCopyHelp::ConstructionScope::Deletions {
+  SageInterface::DeletionBatch batch;
+};
+
 SgCopyHelp::ConstructionScope::ConstructionScope(SgCopyHelp &help,
                                                  const SgNode *source)
     : previous(activeConstruction()), previousScope(activeScope()),
       owner(&help), original(source) {
   activeConstruction() = &help;
   activeScope() = this;
+  if (previousScope == nullptr)
+    deletions = std::make_unique<Deletions>();
 }
 
 SgCopyHelp::ConstructionScope::~ConstructionScope() {

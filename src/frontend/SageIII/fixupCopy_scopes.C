@@ -1746,12 +1746,12 @@ bool hasNonidentityMappedOwner(const SgNode *node, SgCopyHelp &help);
 // transaction's published type pairs as of its start (an immutable snapshot)
 // plus the identities the materialization itself establishes.
 class ExactTypeReplacementTable {
-  SgCopyHelp::copiedTypeReplacementSnapshot published_;
+  SgCopyHelp::CopiedTypeReplacementSnapshot published_;
   std::unordered_map<const SgNode *, SgNode *> &established_;
 
 public:
   ExactTypeReplacementTable(
-      SgCopyHelp::copiedTypeReplacementSnapshot published,
+      SgCopyHelp::CopiedTypeReplacementSnapshot published,
       std::unordered_map<const SgNode *, SgNode *> &established)
       : published_(std::move(published)), established_(established) {}
 
@@ -1759,12 +1759,7 @@ public:
     const auto established = established_.find(source);
     if (established != established_.end())
       return established->second;
-    if (published_ != nullptr) {
-      const auto published = published_->find(source);
-      if (published != published_->end())
-        return published->second;
-    }
-    return nullptr;
+    return published_.find(source);
   }
 
   // Returns the identity now bound to source and whether this call bound it.
@@ -2443,12 +2438,12 @@ public:
       help_.eraseCopiedNodePair(existing->first);
     }
 
-    std::set<const SgNode *> mappingsBeforeCopy;
-    for (const auto &mapping : help_.get_copiedNodeMap()) {
-      mappingsBeforeCopy.insert(mapping.first);
-    }
+    const size_t pairsBeforeCopy = help_.get_insertedSources().size();
     const Rose_STL_Container<SgNode *> sourceChildren =
         source->get_traversalSuccessorContainer();
+    std::vector<bool> childWasMapped;
+    for (const SgNode *child : sourceChildren)
+      childWasMapped.push_back(help_.get_copiedNodeMap().count(child) != 0);
 
     SgType *copy;
     {
@@ -2471,18 +2466,15 @@ public:
     if (!replacements_.emplace(source, copy).second) {
       ROSE_ABORT();
     }
-    for (const auto &mapping : help_.get_copiedNodeMap()) {
-      if (mapping.first == source ||
-          mappingsBeforeCopy.find(mapping.first) != mappingsBeforeCopy.end() ||
-          mapping.first == mapping.second) {
+    for (size_t index = pairsBeforeCopy;
+         index < help_.get_insertedSources().size(); ++index) {
+      const SgType *dependency = isSgType(help_.get_insertedSources()[index]);
+      if (dependency == nullptr || dependency == source)
         continue;
-      }
-      SgType *copiedDependency = isSgType(mapping.second);
-      const SgType *sourceDependency = isSgType(mapping.first);
-      if (sourceDependency != NULL && copiedDependency != NULL) {
+      auto *copiedDependency = isSgType(lookupCopiedNode(help_, dependency));
+      if (copiedDependency != nullptr && copiedDependency != dependency)
         provisionalCopySources_.emplace(copiedDependency,
-                                        const_cast<SgType *>(sourceDependency));
-      }
+                                        const_cast<SgType *>(dependency));
     }
 
     CanonicalizeCopiedType canonicalize(*this);
@@ -2504,7 +2496,7 @@ public:
       SgNode *sourceChild = sourceChildren[index];
       SgNode *copiedChild = copiedChildren[index];
       if (sourceChild == NULL || isSgType(sourceChild) != NULL ||
-          mappingsBeforeCopy.find(sourceChild) != mappingsBeforeCopy.end()) {
+          childWasMapped[index]) {
         continue;
       }
       if (copiedChild == NULL || copiedChild == sourceChild ||
@@ -2738,17 +2730,11 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
   }
 
   std::vector<SgClassDeclaration *> copiedFamilyMembers;
-  for (SgCopyHelp::copiedNodeMapTypeIterator member =
-           help.get_copiedNodeMap().begin();
-       member != help.get_copiedNodeMap().end(); ++member) {
-    const SgClassDeclaration *originalMember =
-        isSgClassDeclaration(member->first);
-    SgClassDeclaration *copyMember = isSgClassDeclaration(member->second);
-    if (originalMember == NULL || copyMember == NULL ||
-        originalMember == copyMember ||
-        originalMember->get_firstNondefiningDeclaration() != originalFirst) {
+  for (const SgNode *source : help.get_copiedFamily(originalFirst)) {
+    auto *copyMember = isSgClassDeclaration(lookupCopiedNode(help, source));
+    if (copyMember == nullptr || copyMember == source)
       continue;
-    }
+    const auto *originalMember = isSgClassDeclaration(source);
     if (originalMember->get_type() != originalType ||
         copyMember->get_type() !=
             (alreadyMaterialized ? existingCopyType : originalType)) {
@@ -2887,17 +2873,11 @@ void constructCopiedEnumType(const SgEnumDeclaration *originalFirst,
   }
 
   std::vector<SgEnumDeclaration *> copiedFamilyMembers;
-  for (SgCopyHelp::copiedNodeMapTypeIterator member =
-           help.get_copiedNodeMap().begin();
-       member != help.get_copiedNodeMap().end(); ++member) {
-    const SgEnumDeclaration *originalMember =
-        isSgEnumDeclaration(member->first);
-    SgEnumDeclaration *copyMember = isSgEnumDeclaration(member->second);
-    if (originalMember == NULL || copyMember == NULL ||
-        originalMember == copyMember ||
-        originalMember->get_firstNondefiningDeclaration() != originalFirst) {
+  for (const SgNode *source : help.get_copiedFamily(originalFirst)) {
+    auto *copyMember = isSgEnumDeclaration(lookupCopiedNode(help, source));
+    if (copyMember == nullptr || copyMember == source)
       continue;
-    }
+    const auto *originalMember = isSgEnumDeclaration(source);
     if (originalMember->get_type() != originalType ||
         copyMember->get_type() !=
             (alreadyMaterialized ? existingCopyType : originalType)) {
@@ -3073,7 +3053,7 @@ void materializeExactCopiedNamedTypes(SgCopyHelp &help) {
   // Lexical type operands require their own copy even when the transaction
   // contains no named declaration family to seed the replacement map.
   ExactCopiedTypeGraphMaterializer typeMaterializer(
-      help, ExactTypeReplacementTable(nullptr, replacements));
+      help, ExactTypeReplacementTable({}, replacements));
   ExactCopiedTypeEdgeRewriter rewriter(typeMaterializer);
 
   // Parameter datatypes and defaults bind before their dependent children.
