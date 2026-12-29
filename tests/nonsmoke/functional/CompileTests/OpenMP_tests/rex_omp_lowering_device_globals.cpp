@@ -108,6 +108,8 @@ template <typename T> struct reader {
   T get() { return answer(); }
 };
 template struct reader<int>;
+template <> char variable<char> = next();
+template <> short cell<short>::second = next();
 
 constexpr int twice(int value) { return 2 * value; }
 const int known = twice(2), bytes = sizeof(next());
@@ -137,6 +139,7 @@ int main() {
               actions[0].run(), action());
   std::printf("%d %d %d %d\n", inlined, members::first, members::second,
               reader<int>().get());
+  std::printf("%d %d\n", variable<char>, cell<short>::second);
   std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
               fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;
