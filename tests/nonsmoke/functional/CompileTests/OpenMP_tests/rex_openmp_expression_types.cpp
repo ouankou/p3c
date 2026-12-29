@@ -211,6 +211,28 @@ void subscripts(int *pointer, int number) {
   ;
 }
 
+enum class Level : short { low, high };
+void scopedEnumerations(const Level level, bool flag) {
+  (void)(level == Level::low);
+#pragma omp parallel if(level == Level::low)
+  ;
+  (void)(level == Level::low);
+#pragma acc parallel if(level == Level::low)
+  ;
+  (void)((flag ? level : Level::high) != level);
+#pragma omp parallel if((flag ? level : Level::high) != level)
+  ;
+  (void)((flag ? level : Level::high) != level);
+#pragma acc parallel if((flag ? level : Level::high) != level)
+  ;
+  (void)(flag ? Level::low : level);
+#pragma omp parallel if(flag ? Level::low : level)
+  ;
+  (void)(flag ? Level::low : level);
+#pragma acc parallel if(flag ? Level::low : level)
+  ;
+}
+
 typedef int Numbers[3];
 struct Part {
   struct {
@@ -446,5 +468,149 @@ void null_pointers(decltype(nullptr) null, bool flag, int *pointer) {
   ;
   (void)(flag ? pointer : null);
 #pragma acc parallel if(flag ? pointer : null)
+  ;
+}
+
+struct Shape {
+  int size;
+  const long fixed;
+  static int count;
+  union {
+    int one, two;
+  };
+  int area(int) const;
+  static int all(int);
+};
+struct Square : Shape {
+  int side;
+};
+int Shape::*choose(int);
+void memberPointers(bool flag, int Shape::*size, int Square::*side,
+                    int (Shape::*area)(int) const) {
+  (void)(&Shape::size);
+#pragma omp parallel if(&Shape::size)
+  ;
+  (void)(&Shape::size);
+#pragma acc parallel if(&Shape::size)
+  ;
+  (void)(&Shape::fixed);
+#pragma omp parallel if(&Shape::fixed)
+  ;
+  (void)(&Shape::fixed);
+#pragma acc parallel if(&Shape::fixed)
+  ;
+  (void)(&Shape::count);
+#pragma omp parallel if(&Shape::count)
+  ;
+  (void)(&Shape::count);
+#pragma acc parallel if(&Shape::count)
+  ;
+  (void)(&Shape::area);
+#pragma omp parallel if(&Shape::area)
+  ;
+  (void)(&Shape::area);
+#pragma acc parallel if(&Shape::area)
+  ;
+  (void)(&Shape::all);
+#pragma omp parallel if(&Shape::all)
+  ;
+  (void)(&Shape::all);
+#pragma acc parallel if(&Shape::all)
+  ;
+  (void)(&Square::side);
+#pragma omp parallel if(&Square::side)
+  ;
+  (void)(&Square::side);
+#pragma acc parallel if(&Square::side)
+  ;
+  (void)(&Shape::one);
+#pragma omp parallel if(&Shape::one)
+  ;
+  (void)(&Shape::one);
+#pragma acc parallel if(&Shape::one)
+  ;
+  (void)(!size);
+#pragma omp parallel if(!size)
+  ;
+  (void)(!size);
+#pragma acc parallel if(!size)
+  ;
+  (void)(area && flag);
+#pragma omp parallel if(area && flag)
+  ;
+  (void)(area && flag);
+#pragma acc parallel if(area && flag)
+  ;
+  (void)(side ? 1 : 2);
+#pragma omp parallel if(side ? 1 : 2)
+  ;
+  (void)(side ? 1 : 2);
+#pragma acc parallel if(side ? 1 : 2)
+  ;
+  (void)(size == &Shape::size);
+#pragma omp parallel if(size == &Shape::size)
+  ;
+  (void)(size == &Shape::size);
+#pragma acc parallel if(size == &Shape::size)
+  ;
+  (void)(side != &Shape::size);
+#pragma omp parallel if(side != &Shape::size)
+  ;
+  (void)(side != &Shape::size);
+#pragma acc parallel if(side != &Shape::size)
+  ;
+  (void)(&Shape::area == area);
+#pragma omp parallel if(&Shape::area == area)
+  ;
+  (void)(&Shape::area == area);
+#pragma acc parallel if(&Shape::area == area)
+  ;
+  (void)(area == 0);
+#pragma omp parallel if(area == 0)
+  ;
+  (void)(area == 0);
+#pragma acc parallel if(area == 0)
+  ;
+  (void)(flag ? size : 0);
+#pragma omp parallel if(flag ? size : 0)
+  ;
+  (void)(flag ? size : 0);
+#pragma acc parallel if(flag ? size : 0)
+  ;
+  (void)(flag ? &Shape::size : size);
+#pragma omp parallel if(flag ? &Shape::size : size)
+  ;
+  (void)(flag ? &Shape::size : size);
+#pragma acc parallel if(flag ? &Shape::size : size)
+  ;
+  (void)(flag ? size : side);
+#pragma omp parallel if(flag ? size : side)
+  ;
+  (void)(flag ? size : side);
+#pragma acc parallel if(flag ? size : side)
+  ;
+  (void)(flag ? side : &Shape::size);
+#pragma omp parallel if(flag ? side : &Shape::size)
+  ;
+  (void)(flag ? side : &Shape::size);
+#pragma acc parallel if(flag ? side : &Shape::size)
+  ;
+  (void)(flag ? area : &Shape::area);
+#pragma omp parallel if(flag ? area : &Shape::area)
+  ;
+  (void)(flag ? area : &Shape::area);
+#pragma acc parallel if(flag ? area : &Shape::area)
+  ;
+  (void)(&(flag ? size : size));
+#pragma omp parallel if(&(flag ? size : size))
+  ;
+  (void)(&(flag ? size : size));
+#pragma acc parallel if(&(flag ? size : size))
+  ;
+  (void)(choose(1));
+#pragma omp parallel if(choose(1))
+  ;
+  (void)(choose(1));
+#pragma acc parallel if(choose(1))
   ;
 }

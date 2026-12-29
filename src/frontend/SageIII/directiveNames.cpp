@@ -1,0 +1,562 @@
+#include "directiveNames.h"
+
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "sage3basic.h"
+#include "sageBuilder.h"
+
+#include <algorithm>
+#include <iostream>
+#include <iterator>
+#include <set>
+
+namespace {
+
+[[noreturn]] void fail(const std::string &message) {
+  std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: " << message << '\n';
+  ROSE_ABORT();
+}
+
+// The number of the first token of the statement that contains the node, 0 if
+// it isn't written in the source
+unsigned sourceOrder(SgNode *node) {
+  SgStatement *statement = isSgStatement(node);
+  if (statement == nullptr)
+    statement = SageInterface::getEnclosingStatement(node);
+  Sg_File_Info *start =
+      statement != nullptr ? statement->get_startOfConstruct() : nullptr;
+  return start != nullptr ? start->get_source_sequence_number() : 0;
+}
+
+bool isValue(SgSymbol *symbol) {
+  return isSgVariableSymbol(symbol) != nullptr ||
+         isSgEnumFieldSymbol(symbol) != nullptr ||
+         isSgFunctionSymbol(symbol) != nullptr;
+}
+
+// What can stand before "::"
+bool isQualifier(SgSymbol *symbol) {
+  return isSgNamespaceSymbol(symbol) != nullptr ||
+         isSgClassSymbol(symbol) != nullptr ||
+         isSgEnumSymbol(symbol) != nullptr ||
+         isSgTypedefSymbol(symbol) != nullptr;
+}
+
+SgNamespaceDefinitionStatement *
+namespaceScope(SgNamespaceDeclarationStatement *declaration) {
+  if (declaration != nullptr && declaration->get_definition() == nullptr)
+    declaration = isSgNamespaceDeclarationStatement(
+        declaration->get_definingDeclaration());
+  SgNamespaceDefinitionStatement *definition =
+      declaration != nullptr ? declaration->get_definition() : nullptr;
+  if (definition == nullptr || definition->get_global_definition() == nullptr)
+    fail("a namespace has no canonical definition");
+  return definition->get_global_definition();
+}
+
+// The scope with the symbols of all definitions of a namespace
+SgScopeStatement *canonicalScope(SgScopeStatement *scope) {
+  if (auto *definition = isSgNamespaceDefinitionStatement(scope))
+    return namespaceScope(definition->get_namespaceDeclaration());
+  return scope;
+}
+
+bool isAround(SgScopeStatement *outer, SgScopeStatement *inner) {
+  while (inner != outer && isSgGlobal(inner) == nullptr)
+    inner = canonicalScope(inner->get_scope());
+  return inner == outer;
+}
+
+bool isNamespace(SgScopeStatement *scope) {
+  return isSgGlobal(scope) != nullptr ||
+         isSgNamespaceDefinitionStatement(scope) != nullptr;
+}
+
+SgClassDefinition *definitionOf(SgClassDeclaration *declaration) {
+  if (declaration != nullptr &&
+      declaration->get_definingDeclaration() != nullptr)
+    declaration = isSgClassDeclaration(declaration->get_definingDeclaration());
+  return declaration != nullptr ? declaration->get_definition() : nullptr;
+}
+
+SgEnumDeclaration *definitionOf(SgEnumDeclaration *declaration) {
+  if (declaration != nullptr &&
+      declaration->get_definingDeclaration() != nullptr)
+    return isSgEnumDeclaration(declaration->get_definingDeclaration());
+  return declaration;
+}
+
+bool hasVirtualBase(SgClassDefinition *definition, SgClassDefinition *base) {
+  for (SgBaseClass *parent : definition->get_inheritances()) {
+    SgClassDefinition *parent_definition =
+        definitionOf(isSgClassDeclaration(parent->get_base_class()));
+    if (parent_definition != nullptr &&
+        ((parent_definition == base &&
+          parent->get_baseClassModifier()->isVirtual()) ||
+         hasVirtualBase(parent_definition, base)))
+      return true;
+  }
+  return false;
+}
+
+// The statements of the scope and the declarations that it owns without a place
+std::vector<SgStatement *> statementsOf(SgScopeStatement *scope) {
+  std::vector<SgStatement *> result;
+  const auto add = [&result](const auto &statements,
+                             SgAuxiliaryDeclarationList *others) {
+    result.insert(result.end(), statements.begin(), statements.end());
+    if (others != nullptr)
+      result.insert(result.end(), others->get_declarations().begin(),
+                    others->get_declarations().end());
+  };
+  SgAuxiliaryDeclarationList *others = scope->get_auxiliary_declarations();
+  if (auto *definition = isSgNamespaceDefinitionStatement(scope)) {
+    ROSE_ASSERT(definition->get_previousNamespaceDefinition() == nullptr);
+    for (; definition != nullptr;
+         definition = definition->get_nextNamespaceDefinition())
+      add(definition->get_declarations(),
+          definition->get_auxiliary_declarations());
+  } else if (auto *global = isSgGlobal(scope)) {
+    add(global->get_declarations(), others);
+  } else if (auto *block = isSgBasicBlock(scope)) {
+    add(block->get_statements(), others);
+  } else if (auto *definition = isSgClassDefinition(scope)) {
+    add(definition->get_members(), others);
+  }
+  return result;
+}
+
+// What the using declaration gives the name
+std::vector<SgSymbol *> usedSymbols(SgUsingDeclarationStatement *used,
+                                    const std::string &name) {
+  std::vector<SgInitializedName *> names;
+  if (auto *variable = used->get_initializedName())
+    names.push_back(variable);
+  auto *declaration = used->get_declaration();
+  if (auto *variables = isSgVariableDeclaration(declaration)) {
+    names = variables->get_variables();
+    declaration = nullptr;
+  }
+  if (used->get_source_has_enum())
+    if (auto *enumeration = definitionOf(isSgEnumDeclaration(declaration)))
+      names = enumeration->get_enumerators();
+  std::vector<SgSymbol *> result;
+  for (auto *variable : names)
+    if (variable->get_name() == name)
+      result.push_back(variable->get_symbol_from_symbol_table());
+  if (declaration != nullptr && !used->get_is_inheriting_constructor() &&
+      !used->get_source_has_enum())
+    if (auto *symbol = declaration->get_symbol_from_symbol_table())
+      if (symbol->get_name() == name)
+        result.push_back(symbol);
+  return result;
+}
+
+// The namespace, the class or the enumeration that the symbol names
+SgNode *qualifierOf(SgSymbol *symbol) {
+  if (auto *name = isSgNamespaceSymbol(symbol))
+    return namespaceScope(
+        name->get_aliasDeclaration() != nullptr
+            ? name->get_aliasDeclaration()->get_namespaceDeclaration()
+            : name->get_declaration());
+  if (auto *name = isSgClassSymbol(symbol))
+    return definitionOf(name->get_declaration());
+  if (auto *name = isSgEnumSymbol(symbol))
+    return definitionOf(name->get_declaration());
+  if (auto *name = isSgTypedefSymbol(symbol)) {
+    SgType *type = Rose::AST::unspelledType(name->get_type());
+    if (auto *type_of_class = isSgClassType(type))
+      return definitionOf(
+          isSgClassDeclaration(type_of_class->get_declaration()));
+    if (auto *type_of_enum = isSgEnumType(type))
+      return definitionOf(isSgEnumDeclaration(type_of_enum->get_declaration()));
+  }
+  return nullptr;
+}
+
+SgNode *requireQualifier(const std::vector<SgSymbol *> &symbols,
+                         const std::string &name) {
+  std::set<SgNode *> found;
+  for (SgSymbol *symbol : symbols)
+    found.insert(qualifierOf(symbol));
+  found.erase(nullptr);
+  if (found.size() != 1)
+    fail("qualifier '" + name + "' has " +
+         (found.empty() ? "no" : "more than one") +
+         " exact namespace, class or enumeration");
+  return *found.begin();
+}
+
+SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
+                             const std::string &name) {
+  if (symbols.size() != 1)
+    fail("identifier '" + name + "' has " +
+         (symbols.empty() ? "no" : "multiple") +
+         " exact Sage value identities");
+  SgSymbol *symbol = symbols.front();
+  if (auto *variable = isSgVariableSymbol(symbol)) {
+    SgType *type = variable->get_type();
+    if (type == nullptr || isSgTypeUnknown(Rose::AST::unspelledType(
+                               Rose::AST::referencedType(type))) != nullptr)
+      fail("variable '" + name + "' has no exact Sage type");
+    return SageBuilder::buildVarRefExp(variable);
+  }
+  if (auto *enumerator = isSgEnumFieldSymbol(symbol))
+    return SageBuilder::buildEnumVal(enumerator);
+  SgExpression *function_template = nullptr;
+  if (auto *function = isSgTemplateMemberFunctionSymbol(symbol))
+    function_template = SageBuilder::buildTemplateMemberFunctionRefExp_nfi(
+        function, false, false);
+  else if (auto *function = isSgTemplateFunctionSymbol(symbol))
+    function_template = SageBuilder::buildTemplateFunctionRefExp_nfi(function);
+  if (function_template != nullptr) {
+    SageInterface::setSourcePositionAsTransformation(function_template);
+    return function_template;
+  }
+  if (auto *function = isSgMemberFunctionSymbol(symbol))
+    return SageBuilder::buildMemberFunctionRefExp(function, false, false);
+  return SageBuilder::buildFunctionRefExp(isSgFunctionSymbol(symbol));
+}
+
+// The value of a non-type template parameter called name
+SgExpression *
+buildTemplateParameterValue(const std::string &name,
+                            const SgTemplateParameterPtrList &parameters) {
+  for (size_t i = 0; i < parameters.size(); ++i) {
+    SgInitializedName *declared = parameters[i]->get_initializedName();
+    if (declared != nullptr && declared->get_name() == name)
+      return SageBuilder::buildTemplateParameterVal(static_cast<int>(i),
+                                                    parameters[i]);
+  }
+  return nullptr;
+}
+
+} // namespace
+
+DirectiveNames::DirectiveNames(SgNode *directive)
+    : directive_(directive), source_order_(sourceOrder(directive)) {}
+
+bool DirectiveNames::precedesDirective(SgNode *declaration) const {
+  return source_order_ == 0 || sourceOrder(declaration) < source_order_;
+}
+
+// A name of a block or a namespace is visible behind its first declaration.
+// The members of a class are visible everywhere in the bodies of its functions,
+// and the parameters of a function in the directives before it.
+bool DirectiveNames::isVisible(SgSymbol *symbol,
+                               SgScopeStatement *scope) const {
+  if (source_order_ == 0 || isSgClassDefinition(scope) != nullptr ||
+      (!isNamespace(scope) && !SageInterface::isAncestor(scope, directive_)))
+    return true;
+  // Declarations that aren't written in the source precede everything.
+  const auto is_declared = [this](const std::vector<SgNode *> &declarations) {
+    bool is_written = false;
+    for (SgNode *declaration : declarations) {
+      if (declaration == nullptr || sourceOrder(declaration) == 0)
+        continue;
+      if (precedesDirective(declaration))
+        return true;
+      is_written = true;
+    }
+    return !is_written;
+  };
+  // Namespaces have aliases of the names in their later parts.
+  if (auto *alias = isSgAliasSymbol(symbol))
+    return is_declared(alias->get_causal_nodes()) &&
+           isVisible(alias->get_base(), scope);
+  std::vector<SgNode *> declarations;
+  if (auto *variable = isSgInitializedName(symbol->get_symbol_basis())) {
+    for (; variable != nullptr; variable = variable->get_prev_decl_item())
+      declarations.push_back(variable);
+  } else if (auto *declaration =
+                 isSgDeclarationStatement(symbol->get_symbol_basis())) {
+    declarations = {declaration, declaration->get_firstNondefiningDeclaration(),
+                    declaration->get_definingDeclaration()};
+  }
+  return is_declared(declarations);
+}
+
+DirectiveNames::Symbols DirectiveNames::namesInScope(SgScopeStatement *scope,
+                                                     const std::string &name,
+                                                     Kind kind) const {
+  if (scope->get_symbol_table() == nullptr ||
+      scope->get_symbol_table()->get_table() == nullptr)
+    fail("a scope has no symbol table");
+  Symbols result;
+  const auto add = [&result, kind](SgSymbol *symbol) {
+    if (auto *alias = isSgAliasSymbol(symbol))
+      symbol = alias->get_base();
+    if ((kind == Kind::value ? isValue(symbol) : isQualifier(symbol)) &&
+        std::find(result.begin(), result.end(), symbol) == result.end())
+      result.push_back(symbol);
+  };
+  const auto range =
+      scope->get_symbol_table()->get_table()->equal_range(SgName(name));
+  for (auto entry = range.first; entry != range.second; ++entry) {
+    if (auto *enumerator = isSgEnumFieldSymbol(entry->second)) {
+      auto *enumeration =
+          isSgEnumDeclaration(enumerator->get_declaration()->get_declptr());
+      if (enumeration != nullptr && enumeration->get_isScopedEnum())
+        continue;
+    }
+    if (isVisible(entry->second, scope))
+      add(entry->second);
+  }
+  // Only functions share their name with other declarations.
+  if (!result.empty() && isSgFunctionSymbol(result.front()) == nullptr)
+    return result;
+  for (SgStatement *statement : statementsOf(scope)) {
+    if (auto *alias = isSgNamespaceAliasDeclarationStatement(statement)) {
+      if (alias->get_name() == name && precedesDirective(alias))
+        add(alias->get_namespaceDeclaration()->get_symbol_from_symbol_table());
+    } else if (auto *used = isSgUsingDeclarationStatement(statement)) {
+      if (isSgClassDefinition(scope) != nullptr || precedesDirective(used))
+        for (SgSymbol *symbol : usedSymbols(used, name))
+          add(symbol);
+    }
+  }
+  return result;
+}
+
+// Adds the names in the class, or else those in its base classes. The class is
+// a part of `virtual_base`, if that isn't null.
+void DirectiveNames::addNamesInClass(SgClassDefinition *definition,
+                                     SgClassDefinition *virtual_base,
+                                     const std::string &name, Kind kind,
+                                     std::vector<Member> &result) const {
+  Symbols symbols = namesInScope(definition, name, kind);
+  // A class contains its own name.
+  SgClassDeclaration *declaration = definition->get_declaration();
+  if (symbols.empty() && kind == Kind::qualifier &&
+      declaration->get_name() == name)
+    symbols.push_back(declaration->get_symbol_from_symbol_table());
+  for (SgSymbol *symbol : symbols)
+    result.push_back({symbol, definition, virtual_base});
+  if (!symbols.empty())
+    return;
+  for (SgBaseClass *base : definition->get_inheritances()) {
+    // Nothing is known about a base class that depends on a template parameter.
+    SgClassDefinition *base_definition =
+        definitionOf(isSgClassDeclaration(base->get_base_class()));
+    if (base_definition != nullptr)
+      addNamesInClass(base_definition,
+                      base->get_baseClassModifier()->isVirtual()
+                          ? base_definition
+                          : virtual_base,
+                      name, kind, result);
+  }
+}
+
+DirectiveNames::Symbols
+DirectiveNames::namesInClass(SgClassDefinition *definition,
+                             const std::string &name, Kind kind) const {
+  std::vector<Member> members;
+  addNamesInClass(definition, nullptr, name, kind, members);
+  Symbols result;
+  for (const Member &member : members) {
+    // A class hides the names of its virtual bases also for the other classes
+    // that share them.
+    const bool is_hidden =
+        member.virtual_base != nullptr &&
+        std::any_of(members.begin(), members.end(), [&](const Member &other) {
+          return hasVirtualBase(other.definition, member.virtual_base);
+        });
+    if (!is_hidden &&
+        std::find(result.begin(), result.end(), member.symbol) == result.end())
+      result.push_back(member.symbol);
+  }
+  return result;
+}
+
+// The namespaces whose names are visible in the scope, too: those of using
+// directives, unnamed and inline ones
+DirectiveNames::Namespaces
+DirectiveNames::nominatedNamespaces(SgScopeStatement *scope) const {
+  Namespaces result;
+  if (isSgClassDefinition(scope) != nullptr)
+    return result;
+  for (SgStatement *statement : statementsOf(scope)) {
+    SgNamespaceDeclarationStatement *nominated = nullptr;
+    if (auto *directive = isSgUsingDirectiveStatement(statement)) {
+      nominated = directive->get_namespaceDeclaration();
+    } else if (auto *declaration =
+                   isSgNamespaceDeclarationStatement(statement)) {
+      if (declaration->get_isUnnamedNamespace() ||
+          declaration->get_isInlinedNamespace())
+        nominated = declaration;
+    }
+    if (nominated == nullptr || !precedesDirective(statement))
+      continue;
+    auto *definition = namespaceScope(nominated);
+    if (std::find(result.begin(), result.end(), definition) == result.end())
+      result.push_back(definition);
+  }
+  return result;
+}
+
+// The names that "::" finds in the namespace
+DirectiveNames::Symbols
+DirectiveNames::namesInNamespace(SgScopeStatement *scope,
+                                 const std::string &name, Kind kind,
+                                 Namespaces &visited) const {
+  Symbols result = namesInScope(scope, name, kind);
+  if (!result.empty())
+    return result;
+  for (auto *nominated : nominatedNamespaces(scope)) {
+    if (std::find(visited.begin(), visited.end(), nominated) != visited.end())
+      continue;
+    visited.push_back(nominated);
+    for (SgSymbol *symbol : namesInNamespace(nominated, name, kind, visited))
+      if (std::find(result.begin(), result.end(), symbol) == result.end())
+        result.push_back(symbol);
+  }
+  return result;
+}
+
+DirectiveNames::Symbols
+DirectiveNames::namesInQualifier(SgNode *qualifier, const std::string &name,
+                                 Kind kind) const {
+  if (auto *definition = isSgClassDefinition(qualifier))
+    return namesInClass(definition, name, kind);
+  if (auto *scope = isSgScopeStatement(qualifier)) {
+    Namespaces visited;
+    return namesInNamespace(scope, name, kind, visited);
+  }
+  Symbols result;
+  if (kind == Kind::value)
+    for (auto *enumerator : isSgEnumDeclaration(qualifier)->get_enumerators())
+      if (enumerator->get_name() == name)
+        result.push_back(enumerator->get_symbol_from_symbol_table());
+  return result;
+}
+
+// The parameters of a template are visible right outside of the scope that the
+// template defines.
+DirectiveNames::Symbols
+DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
+                                 SgExpression *&template_parameter) const {
+  // The headers that a member definition outside of its classes repeats
+  SgTemplateParameterListPtrList class_headers;
+  // The names of these appear in the innermost namespace around both them and
+  // the using directive.
+  Namespaces nominated;
+  const auto nominate = [&](SgScopeStatement *scope) {
+    for (auto *definition : nominatedNamespaces(scope))
+      if (std::find(nominated.begin(), nominated.end(), definition) ==
+          nominated.end())
+        nominated.push_back(definition);
+  };
+  for (SgScopeStatement *scope = SageInterface::getScope(directive_);;
+       scope = scope->get_scope()) {
+    ROSE_ASSERT(scope != nullptr);
+    scope = canonicalScope(scope);
+    auto *class_definition = isSgClassDefinition(scope);
+    Symbols result = class_definition != nullptr
+                         ? namesInClass(class_definition, name, kind)
+                         : namesInScope(scope, name, kind);
+    nominate(scope);
+    // The directives in a nominated namespace count as if they were here.
+    for (size_t index = 0; index < nominated.size(); ++index)
+      nominate(nominated[index]);
+    if (isNamespace(scope))
+      for (auto *definition : nominated)
+        if (isAround(scope, definition))
+          for (SgSymbol *symbol : namesInScope(definition, name, kind))
+            if (std::find(result.begin(), result.end(), symbol) == result.end())
+              result.push_back(symbol);
+    if (!result.empty() || isSgGlobal(scope) != nullptr)
+      return result;
+
+    SgTemplateParameterPtrList parameters;
+    if (auto *function = isSgFunctionDefinition(scope)) {
+      SgFunctionDeclaration *declaration = function->get_declaration();
+      class_headers = declaration->get_sourceSpelledTemplateHeaders();
+      if (auto *function_template =
+              isSgTemplateFunctionDeclaration(declaration))
+        parameters = function_template->get_templateParameters();
+      else if (auto *member_template =
+                   isSgTemplateMemberFunctionDeclaration(declaration))
+        parameters = member_template->get_templateParameters();
+    } else if (auto *class_template = isSgTemplateClassDefinition(scope)) {
+      if (class_headers.empty()) {
+        parameters =
+            isSgTemplateClassDeclaration(class_template->get_declaration())
+                ->get_templateParameters();
+      } else {
+        parameters = class_headers.back()->get_args();
+        class_headers.pop_back();
+      }
+    }
+    if (kind == Kind::value) {
+      template_parameter = buildTemplateParameterValue(name, parameters);
+      if (template_parameter != nullptr)
+        return {};
+    }
+  }
+}
+
+SgExpression *
+DirectiveNames::buildValue(const std::vector<std::string> &components,
+                           bool global) const {
+  ROSE_ASSERT(!components.empty());
+  SgNode *qualifier =
+      global ? SageInterface::getGlobalScope(directive_) : nullptr;
+  for (size_t index = 0;; ++index) {
+    const std::string &name = components[index];
+    const bool is_last = index + 1 == components.size();
+    const Kind kind = is_last ? Kind::value : Kind::qualifier;
+    SgExpression *template_parameter = nullptr;
+    const Symbols symbols =
+        qualifier != nullptr ? namesInQualifier(qualifier, name, kind)
+                             : namesAtDirective(name, kind, template_parameter);
+    if (template_parameter != nullptr)
+      return template_parameter;
+    if (is_last)
+      return buildReference(symbols, name);
+    qualifier = requireQualifier(symbols, name);
+  }
+}
+
+SgExpression *DirectiveNames::buildMember(SgClassDefinition *definition,
+                                          const std::string &name) const {
+  return buildReference(namesInClass(definition, name, Kind::value), name);
+}
+
+SgExpression *DirectiveNames::buildThis() const {
+  SgFunctionDeclaration *function =
+      SageInterface::getEnclosingFunctionDeclaration(directive_, true);
+  // In a lambda, it is the object of the function around it.
+  while (function != nullptr && SageInterface::isLambdaFunction(function))
+    function = SageInterface::getEnclosingFunctionDeclaration(function, false);
+  SgMemberFunctionDeclaration *member = isSgMemberFunctionDeclaration(function);
+  SgClassDeclaration *declaration =
+      member != nullptr
+          ? isSgClassDeclaration(member->get_associatedClassDeclaration())
+          : nullptr;
+  SgSymbol *symbol = nullptr;
+  if (declaration != nullptr) {
+    for (SgDeclarationStatement *candidate :
+         {declaration->get_definingDeclaration(),
+          static_cast<SgDeclarationStatement *>(declaration),
+          declaration->get_firstNondefiningDeclaration()}) {
+      if (candidate != nullptr && symbol == nullptr)
+        symbol = candidate->get_symbol_from_symbol_table();
+    }
+  }
+  SgMemberFunctionType *type =
+      member != nullptr ? isSgMemberFunctionType(member->get_type()) : nullptr;
+  if (symbol == nullptr || type == nullptr)
+    fail("'this' is outside of the member functions of a class");
+  SgType *object_type = symbol->get_type();
+  if (type->isConstFunc() || type->isVolatileFunc() || type->isRestrictFunc()) {
+    SgTypeModifier modifier;
+    if (type->isConstFunc())
+      modifier.get_constVolatileModifier().setConst();
+    if (type->isVolatileFunc())
+      modifier.get_constVolatileModifier().setVolatile();
+    if (type->isRestrictFunc())
+      modifier.setRestrict();
+    object_type = SageBuilder::buildModifierType(object_type, modifier);
+  }
+  return SageBuilder::buildThisExp(symbol,
+                                   SgPointerType::createType(object_type));
+}
