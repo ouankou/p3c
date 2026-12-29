@@ -30462,84 +30462,72 @@ void SageInterface::deleteAST(
     }
   };
 
-  class ClassicVisitor : public ROSE_VisitorPattern {
-  private:
-    SgClassDeclaration *class_defining = nullptr;
-    SgMemberFunctionDeclaration *memFunc = nullptr;
-    SgTypedefDeclaration *typedef_defining = nullptr;
-    NodeDeletionQueue *deletion_queue = nullptr;
+  // The other declarations of classes and typedefs and the initializer lists of
+  // constructors.  One pass over all nodes finds them for the whole deletion.
+  class RelatedNodes {
+    std::unordered_map<const SgNode *, std::vector<SgNode *>> related;
+    bool isComplete = false;
+
+    void add(const SgNode *owner, SgNode *node) {
+      if (owner != nullptr && owner != node)
+        related[owner].push_back(node);
+    }
+
+    void collect() {
+      struct Classes : ROSE_VisitTraversal {
+        RelatedNodes &nodes;
+        explicit Classes(RelatedNodes &nodes) : nodes(nodes) {}
+        void visit(SgNode *node) override {
+          auto *declaration = isSgClassDeclaration(node);
+          SgNode *first = declaration->get_firstNondefiningDeclaration();
+          SgNode *definition = declaration->get_definingDeclaration();
+          nodes.add(first, node);
+          if (definition != first)
+            nodes.add(definition, node);
+        }
+      } classes(*this);
+      SgClassDeclaration::traverseMemoryPoolNodes(classes);
+      struct Typedefs : ROSE_VisitTraversal {
+        RelatedNodes &nodes;
+        explicit Typedefs(RelatedNodes &nodes) : nodes(nodes) {}
+        void visit(SgNode *node) override {
+          nodes.add(isSgTypedefDeclaration(node)->get_definingDeclaration(),
+                    node);
+        }
+      } typedefs(*this);
+      SgTypedefDeclaration::traverseMemoryPoolNodes(typedefs);
+      struct Initializers : ROSE_VisitTraversal {
+        RelatedNodes &nodes;
+        explicit Initializers(RelatedNodes &nodes) : nodes(nodes) {}
+        void visit(SgNode *node) override {
+          nodes.add(node->get_parent(), node);
+        }
+      } initializers(*this);
+      SgCtorInitializerList::traverseMemoryPoolNodes(initializers);
+    }
+
+    // Its scope has a symbol table, but no symbol for the class.
+    static bool lacksSymbol(SgClassDeclaration *declaration) {
+      SgScopeStatement *scope = declaration->get_scope();
+      return SgNode::isLiveNode(scope) &&
+             SgNode::isLiveNode(scope->get_symbol_table()) &&
+             declaration->get_symbol_from_symbol_table() == nullptr;
+    }
 
   public:
-    static bool isValidNode(const SgNode *node) {
-      return SgNode::isLiveNode(node);
-    }
-
-    void setDeletionQueue(NodeDeletionQueue *queue) { deletion_queue = queue; }
-
-    void scheduleDelete(SgNode *node) {
-      if (!isValidNode(node)) {
+    void queue(const SgNode *owner, NodeDeletionQueue &deletions) {
+      if (!isComplete)
+        collect();
+      isComplete = true;
+      const auto found = related.find(owner);
+      if (found == related.end())
         return;
-      }
-      ROSE_ASSERT(deletion_queue != nullptr);
-      deletion_queue->queueNode(node);
-    }
-
-    explicit ClassicVisitor(SgClassDeclaration *node) : class_defining(node) {}
-
-    explicit ClassicVisitor(SgMemberFunctionDeclaration *node)
-        : memFunc(node) {}
-
-    explicit ClassicVisitor(SgTypedefDeclaration *node)
-        : typedef_defining(node) {}
-
-    void visit(SgClassDeclaration *node) {
-      if (!isValidNode(node)) {
-        return;
-      }
-      if (class_defining != NULL) {
-        SgScopeStatement *scope = node->get_scope();
-        if (scope != NULL && isValidNode(scope)) {
-          if (scope->get_symbol_table() != NULL &&
-              isValidNode(scope->get_symbol_table())) {
-            if (node->get_symbol_from_symbol_table() == NULL) {
-              SgDeclarationStatement *class_decl =
-                  ((SgDeclarationStatement *)node)
-                      ->get_firstNondefiningDeclaration();
-              SgDeclarationStatement *class_decl1 =
-                  ((SgDeclarationStatement *)node)->get_definingDeclaration();
-              if ((class_decl == class_defining ||
-                   class_decl1 == class_defining) &&
-                  node != class_defining)
-                scheduleDelete(node);
-            }
-          }
-        }
-      }
-    }
-
-    void visit(SgCtorInitializerList *node) {
-      if (!isValidNode(node)) {
-        return;
-      }
-      if (memFunc != NULL) {
-        SgMemberFunctionDeclaration *func =
-            (SgMemberFunctionDeclaration *)(node->get_parent());
-        if (func == memFunc) {
-          scheduleDelete(node);
-        }
-      }
-    }
-
-    void visit(SgTypedefDeclaration *node) {
-      if (!isValidNode(node)) {
-        return;
-      }
-      if (typedef_defining != NULL) {
-        SgDeclarationStatement *typedef_define =
-            ((SgDeclarationStatement *)node)->get_definingDeclaration();
-        if (typedef_define == typedef_defining && node != typedef_defining) {
-          scheduleDelete(node);
-        }
+      for (SgNode *node : found->second) {
+        if (!SgNode::isLiveNode(node))
+          continue;
+        auto *declaration = isSgClassDeclaration(node);
+        if (declaration == nullptr || lacksSymbol(declaration))
+          deletions.queueNode(node);
       }
     }
   };
@@ -30553,6 +30541,7 @@ void SageInterface::deleteAST(
     std::unordered_set<SgNode *> destructor_owned_nodes;
     SgType *isolated_type_root = nullptr;
     NodeDeletionQueue node_deletions;
+    RelatedNodes related_nodes;
 
     DeleteAST() { set_useDefaultIndexBasedTraversal(false); }
 
@@ -30974,9 +30963,7 @@ void SageInterface::deleteAST(
           }
 
           if (node == isSgTypedefDeclaration(node)->get_definingDeclaration()) {
-            ClassicVisitor visitor1((SgTypedefDeclaration *)node);
-            visitor1.setDeletionQueue(&node_deletions);
-            traverseMemoryPoolVisitorPattern(visitor1);
+            related_nodes.queue(node, node_deletions);
           }
         }
       }
@@ -31065,9 +31052,7 @@ void SageInterface::deleteAST(
             }
           }
 
-          ClassicVisitor visitor((SgClassDeclaration *)node);
-          visitor.setDeletionQueue(&node_deletions);
-          traverseMemoryPoolVisitorPattern(visitor);
+          related_nodes.queue(node, node_deletions);
         }
       }
 
@@ -31084,9 +31069,7 @@ void SageInterface::deleteAST(
               }
             }
           }
-          ClassicVisitor visitor((SgMemberFunctionDeclaration *)node);
-          visitor.setDeletionQueue(&node_deletions);
-          traverseMemoryPoolVisitorPattern(visitor);
+          related_nodes.queue(node, node_deletions);
         }
       }
 
