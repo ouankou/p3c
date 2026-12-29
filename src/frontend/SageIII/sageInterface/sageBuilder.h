@@ -1229,6 +1229,13 @@ buildTemplateVariableDeclaration_nfi(
     const SgTemplateArgumentPtrList &semanticArguments,
     SgInitializedName *priorDeclaration = nullptr);
 
+//! Build a detached declaration of an instance of a variable template or of a
+//! class template's static member, as an explicit instantiation has it.  The
+//! names of variable templates get writtenArguments, if there are any.
+ROSE_DLL_API SgVariableDeclaration *
+buildVariableInstantiation_nfi(SgInitializedName *instance,
+                               SgTemplateArgumentPtrList writtenArguments);
+
 //! Build and atomically publish a template variable declaration with explicit
 //! structural ownership. The semantic scope is supplied separately;
 //! sourceLexicalIn() represents an out-of-class definition without changing

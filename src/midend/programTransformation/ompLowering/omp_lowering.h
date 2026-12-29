@@ -153,6 +153,10 @@ void declareFunctionsExternally(SgSourceFile *file);
 //! declarations, unless each file has its own.
 void declareVariablesExternally(SgSourceFile *file);
 
+//! Keep a copy of the source file from creating instances of variable templates
+//! and static members whose initializers call functions.
+void declareInstancesExternally(SgSourceFile *file);
+
 //! Give the arrays that a file for outlined functions only declares the number
 //! of elements that their initializers in the source file have.
 void completeArrays(SgSourceFile *source, SgSourceFile *outlined);

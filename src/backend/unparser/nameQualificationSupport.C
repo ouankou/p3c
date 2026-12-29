@@ -8271,7 +8271,12 @@ int NameQualificationTraversal::nameQualificationDepth(
           SgScopeStatement *directiveScope =
               templateInstantiationDirectiveStatement->get_scope();
           SgScopeStatement *semanticScope = variableDeclaration->get_scope();
-          if (templateVariable == NULL ||
+          // template int table<int>::size;
+          const bool isMember =
+              isSgClassDefinition(
+                  SageInterface::getFirstInitializedName(variableDeclaration)
+                      ->get_scope()) != nullptr;
+          if ((templateVariable == NULL && !isMember) ||
               templateInstantiationDirectiveStatement->get_declaration() !=
                   variableDeclaration ||
               directiveScope == NULL || semanticScope == NULL ||
@@ -13830,9 +13835,19 @@ NameQualificationTraversal::evaluateInheritedAttribute(
             "unexpected IR node");
       }
       ASSERT_not_null(associatedDeclaration);
+      // extern template const int count<1>;  The template declares the name.
+      SgInitializedName *declaredName = initializedName;
+      auto *instance = isSgTemplateVariableDeclaration(associatedDeclaration);
+      if (instance != nullptr &&
+          instance->get_specializedTemplateDeclaration() != nullptr) {
+        instance = SageInterface::requireCanonicalVariableTemplatePrimary(
+            instance, "name qualification");
+        associatedDeclaration = instance;
+        declaredName = SageInterface::getFirstInitializedName(instance);
+      }
 
       int amountOfNameQualificationRequiredForName = nameQualificationDepth(
-          initializedName, currentScope, associatedDeclaration);
+          declaredName, currentScope, associatedDeclaration);
 
       setNameQualificationOnName(initializedName, associatedDeclaration,
                                  amountOfNameQualificationRequiredForName,

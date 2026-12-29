@@ -153,6 +153,141 @@ bool isInNamespace(const SgScopeStatement *scope) {
          isSgNamespaceDefinitionStatement(scope) != nullptr;
 }
 
+bool encloses(SgScopeStatement *outer, SgScopeStatement *space) {
+  while (!SgScopeStatement::isEquivalentScope(outer, space)) {
+    if (isSgGlobal(space) != nullptr)
+      return false;
+    space = space->get_scope();
+  }
+  return true;
+}
+
+// The variable that a template makes for an expression, without a declaration
+// of its own
+SgInitializedName *getInstance(SgNode *expression) {
+  if (auto *reference = isSgNonrealRefExp(expression)) {
+    auto *instance = isSgTemplateVariableDeclaration(
+        reference->get_resolved_variable_declaration());
+    return instance != nullptr &&
+                   instance->get_specialization() ==
+                       SgDeclarationStatement::e_no_specialization
+               ? getVariable(instance)
+               : nullptr;
+  }
+  auto *reference = isSgVarRefExp(expression);
+  if (reference == nullptr)
+    return nullptr;
+  SgInitializedName *variable = reference->get_symbol()->get_declaration();
+  for (SgScopeStatement *scope = variable->get_scope();
+       isSgClassDefinition(scope) != nullptr; scope = scope->get_scope())
+    if (auto *instance = isSgTemplateInstantiationDefn(scope))
+      return instance->get_declaration()->get_specialization() !=
+                     SgDeclarationStatement::e_specialization
+                 ? variable
+                 : nullptr;
+  return nullptr;
+}
+
+// Can't other files, or declarations in front of the next statement, name a
+// type in the arguments?  The end of the file has no next statement.
+bool namesOwnType(SgStatement *next,
+                  const SgTemplateArgumentPtrList &arguments) {
+  for (SgTemplateArgument *argument : arguments) {
+    if (argument->get_argumentType() != SgTemplateArgument::type_argument)
+      continue;
+    for (SgType *type : argument->get_type()->getInternalTypes()) {
+      if (OmpSupport::getUnnamedType(type) != nullptr)
+        return true;
+      auto *named = isSgNamedType(type);
+      if (named == nullptr)
+        continue;
+      SgDeclarationStatement *declaration = named->get_declaration();
+      auto *instance = isSgTemplateInstantiationDecl(declaration);
+      if ((next != nullptr && isAncestor(next, declaration)) ||
+          getEnclosingFunctionDefinition(declaration) != nullptr ||
+          isInUnnamedNamespace(declaration) ||
+          (instance != nullptr &&
+           namesOwnType(next, instance->get_semanticTemplateArguments())))
+        return true;
+    }
+  }
+  return false;
+}
+
+// Can other files, and a declaration in front of the next statement, name the
+// instance?
+bool canNameInstance(SgStatement *next, SgInitializedName *variable) {
+  if (isInUnnamedNamespace(variable->get_scope()))
+    return false;
+  auto *instance = isSgTemplateVariableDeclaration(variable->get_declaration());
+  if (instance != nullptr &&
+      namesOwnType(next, instance->get_semanticTemplateArguments()))
+    return false;
+  for (SgScopeStatement *scope = variable->get_scope(); !isInNamespace(scope);
+       scope = scope->get_scope())
+    if (auto *definition = isSgTemplateInstantiationDefn(scope))
+      if (namesOwnType(
+              next, isSgTemplateInstantiationDecl(definition->get_declaration())
+                        ->get_semanticTemplateArguments()))
+        return false;
+  return true;
+}
+
+// Explicit instantiations can't have internal linkage.  Without `static`, the
+// template of an instance in a namespace has external linkage.
+bool makeInstanceExternal(SgInitializedName *variable, int physical_file) {
+  auto *instance = isSgTemplateVariableDeclaration(variable->get_declaration());
+  if (instance == nullptr || !isInNamespace(variable->get_scope()))
+    return true;
+  SgTemplateVariableDeclaration *primary =
+      requireCanonicalVariableTemplatePrimary(instance, "external instances");
+  if (!isStatic(primary))
+    return true;
+  if (primary->get_file_info()->get_physical_file_id() != physical_file)
+    return false;
+  primary->get_declarationModifier().get_storageModifier().setDefault();
+  primary->set_isModified(true);
+  return true;
+}
+
+// Does the statement define the class of the variable, or the template of that
+// class?
+bool definesOwner(SgStatement *statement, SgInitializedName *variable) {
+  for (SgScopeStatement *scope = variable->get_scope(); !isInNamespace(scope);
+       scope = scope->get_scope()) {
+    auto *definition = isSgClassDefinition(scope);
+    ROSE_ASSERT(definition != nullptr);
+    SgDeclarationStatement *owner = definition->get_declaration();
+    if (auto *instance = isSgTemplateInstantiationDecl(owner))
+      owner = instance->get_templateDeclaration()->get_definingDeclaration();
+    if (owner != nullptr &&
+        (owner == statement || isAncestor(statement, owner)))
+      return true;
+  }
+  return false;
+}
+
+// extern template const int count<1>;
+SgStatement *buildExternalInstance(SgInitializedName *variable) {
+  SgTemplateArgumentPtrList arguments;
+  if (auto *instance =
+          isSgTemplateVariableDeclaration(variable->get_declaration()))
+    for (SgTemplateArgument *argument :
+         instance->get_semanticTemplateArguments()) {
+      arguments.push_back(deepCopySemantic(argument));
+      arguments.back()->set_explicitlySpecified(true);
+    }
+  SgVariableDeclaration *declaration =
+      SageBuilder::buildVariableInstantiation_nfi(variable, arguments);
+  auto *directive = new SgTemplateInstantiationDirectiveStatement(declaration);
+  declaration->set_parent(directive);
+  directive->set_do_not_instantiate(true);
+  directive->set_firstNondefiningDeclaration(directive);
+  directive->set_definingDeclaration(directive);
+  setSourcePositionForTransformation(directive);
+  return directive;
+}
+
 SgArrayType *arrayWithoutBound(SgInitializedName *variable) {
   auto *array = isSgArrayType(Rose::AST::unspelledType(variable->get_type()));
   return array != nullptr && array->get_index() == nullptr ? array : nullptr;
@@ -305,6 +440,56 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
     removeStatement(declaration, true);
     SageBuilder::attachAuxiliaryDeclaration(
         getVariable(declaration)->get_scope(), declaration);
+  }
+}
+
+// Constant expressions can need the initializer of a template whose other
+// instances run code.  Clang creates an instance where its first use is.
+//   template <int N> const int count = N ? next() : 3;
+//   extern template const int count<1>;
+//   inline int get() { return count<1>; }
+void OmpSupport::declareInstancesExternally(SgSourceFile *file) {
+  if (!is_Cxx_language())
+    return;
+  // Compilers create what the instances of functions use at the end.
+  std::vector<SgNode *> uses, usesOfInstances;
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgExpression)) {
+    SgInitializedName *variable = getInstance(node);
+    if (variable != nullptr && variable->get_needs_code_at_run_time())
+      (hasAuxiliaryOwner(node) ? usesOfInstances : uses).push_back(node);
+  }
+  const int physical_file = file->get_file_info()->get_physical_file_id();
+  std::set<SgInitializedName *> declared;
+  for (SgNode *node : uses) {
+    SgInitializedName *variable = getInstance(node);
+    if (!declared.insert(variable).second)
+      continue;
+    SgScopeStatement *space = variable->get_scope();
+    while (!isInNamespace(space))
+      space = space->get_scope();
+    SgNode *child = node;
+    while (!isInNamespace(isSgScopeStatement(child->get_parent())) ||
+           !encloses(isSgScopeStatement(child->get_parent()), space))
+      child = child->get_parent();
+    SgStatement *use = isSgStatement(child);
+    // template <typename T> struct table {
+    //   static const int size;
+    //   int get() { return table<T *>::size; }
+    // };
+    const bool in_front = !definesOwner(use, variable);
+    if (use->get_file_info()->get_physical_file_id() == physical_file &&
+        canNameInstance(in_front ? use : nullptr, variable) &&
+        makeInstanceExternal(variable, physical_file))
+      insertStatement(use, buildExternalInstance(variable), in_front);
+  }
+  for (SgNode *node : usesOfInstances) {
+    SgInitializedName *variable = getInstance(node);
+    // The definitions that this file only declares can use the source file's.
+    if (getEnclosingSourceFile(variable) == file &&
+        declared.insert(variable).second &&
+        canNameInstance(nullptr, variable) &&
+        makeInstanceExternal(variable, physical_file))
+      appendStatement(buildExternalInstance(variable), file->get_globalScope());
   }
 }
 
