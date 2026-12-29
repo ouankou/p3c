@@ -917,7 +917,8 @@ function(rex_add_header_roundtrip_test source standard label)
     NAME ${label}_${source}_roundtrip
     COMMAND ${BASH_EXECUTABLE} -c
       "set -e; rm -rf ${source}; mkdir ${source}; cd ${source}; \
-       cp ${CMAKE_CURRENT_SOURCE_DIR}/${source}.cpp source.cpp; \
+       cp ${CMAKE_CURRENT_SOURCE_DIR}/${source}.* .; \
+       mv ${source}.cpp source.cpp; \
        cp source.cpp included.h; echo '#include \"included.h\"' > header.cpp; \
        echo '#include <included.h>' > system.cpp; \
        sed '/^int main/,\$d' source.cpp > library.h; \

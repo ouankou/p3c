@@ -127,6 +127,7 @@ set(CXX20_TESTCODES
   rex_cxx20_char8_type_identity.cpp
   rex_frontend_dependent_builtin_bit_cast.cpp
   rex_frontend_dependent_designators.cpp
+  rex_frontend_embed_bytes.cpp
   rex_frontend_lambda_return_types.cpp
   rex_frontend_lambda_specifiers.cpp
   rex_frontend_constrained_return_types.cpp
@@ -731,6 +732,22 @@ rex_add_cxx20_roundtrip_test(
 rex_add_cxx20_roundtrip_test(
   rex_frontend_requires_expression_syntax "typename common<T, U>")
 
+# The bytes of an array of signed char don't depend on what char is.
+add_test(
+  NAME Cxx20_tests_rex_frontend_embed_bytes_unsigned_char
+  COMMAND
+    sh -c
+    "$<TARGET_FILE:testTranslator> -w -rose:verbose 0 -std=c++20 \
+       -funsigned-char -rose:output rose_embed_bytes_unsigned_char.cpp \
+       ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_embed_bytes.cpp \
+       -o embed_bytes_unsigned_char && ./embed_bytes_unsigned_char"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  Cxx20_tests_rex_frontend_embed_bytes_unsigned_char
+  PROPERTIES LABELS "Cxx20_tests;rex;CFE;UNPARSER"
+)
+
 foreach(_source
   rex_frontend_class_template_arguments
   rex_frontend_concept_arguments
@@ -739,6 +756,7 @@ foreach(_source
   rex_frontend_constraint_expressions
   rex_frontend_defaulted_friend_comparisons
   rex_frontend_dependent_designators
+  rex_frontend_embed_bytes
   rex_frontend_lambda_return_types
   rex_frontend_lambda_specifiers
   rex_frontend_signature_lambdas

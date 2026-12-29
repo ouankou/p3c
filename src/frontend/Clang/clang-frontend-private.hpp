@@ -5495,6 +5495,8 @@ public:
                                      SgNode **node);
   virtual bool VisitImplicitValueInitExpr(
       clang::ImplicitValueInitExpr *implicit_value_init_expr, SgNode **node);
+  bool appendEmbeddedData(SgExprListExp *list, const clang::Expr *initializer,
+                          const clang::ArrayType *array);
   virtual bool VisitInitListExpr(clang::InitListExpr *init_list_expr,
                                  SgNode **node);
   virtual bool VisitIntegerLiteral(clang::IntegerLiteral *integer_literal,
@@ -5786,6 +5788,7 @@ protected:
   std::unordered_map<unsigned, unsigned>
       p_physical_occurrences_by_clang_file_id;
   std::map<std::string, size_t> p_pending_module_import_names;
+  std::set<clang::SourceLocation> p_embed_directives;
   bool p_condition_asks_for_data = false;
   // How often the condition being read expands __COUNTER__
   unsigned p_condition_counter_steps = 0;
@@ -5884,6 +5887,9 @@ public:
   // Whether the `length` characters in front of a comment have other tokens
   // than separators.
   bool tokenPrecedes(PreprocessingInfo *comment, unsigned length) const;
+  bool isEmbedDirective(clang::SourceLocation location) const {
+    return p_embed_directives.count(location) != 0;
+  }
   clang::Preprocessor &getPreprocessor() const { return *p_preprocessor; }
   bool containsConditionalDirective(clang::FileID file_id,
                                     unsigned begin_offset,
@@ -5902,6 +5908,7 @@ public:
   void recordImportedModuleOwnership(const clang::Module *imported_module,
                                      const char *context);
   void publishIncludeOwnership(SgSourceFile *source_file) const;
+  void markStatementsWithEmbeddedData(SgSourceFile *source_file) const;
   PreprocessingInfo *
   recordSourceDirective(clang::SourceLocation loc,
                         PreprocessingInfo::DirectiveType directive_type);
@@ -5917,6 +5924,9 @@ public:
                      llvm::StringRef SearchPath, llvm::StringRef RelativePath,
                      const clang::Module *SuggestedModule, bool ModuleImported,
                      clang::SrcMgr::CharacteristicKind FileType) override;
+  void EmbedDirective(clang::SourceLocation location, llvm::StringRef name,
+                      bool isAngled, clang::OptionalFileEntryRef file,
+                      const clang::LexEmbedParametersResult &) override;
   void HasEmbed(clang::SourceLocation location, llvm::StringRef name,
                 bool isAngled, clang::OptionalFileEntryRef file) override;
   void MacroExpands(const clang::Token &name, const clang::MacroDefinition &,
