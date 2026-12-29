@@ -87,6 +87,7 @@ if(ENABLE-CPP)
   list(APPEND SAGE3_SOURCES
     ompSupport.C
     ompAstConstruction.cpp
+    directiveNames.cpp
     omp_exprparser_lexer.ll omp_exprparser_parser.yy
     ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C
     ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_parser.cc

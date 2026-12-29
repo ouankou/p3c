@@ -31,6 +31,11 @@ add_executable(rex_test2026_openmp_acc_ast
 target_link_libraries(rex_test2026_openmp_acc_ast
   ROSE_DLL ${link_with_libraries})
 
+add_executable(rex_directive_names
+  rex_directive_names.cpp)
+target_link_libraries(rex_directive_names
+  ROSE_DLL ${link_with_libraries})
+
 add_executable(rex_test2026_rebuild_symbol_table_coverage
   rex_test2026_rebuild_symbol_table_coverage.cpp)
 target_link_libraries(rex_test2026_rebuild_symbol_table_coverage
@@ -78,6 +83,18 @@ add_test(
     -rose:openmp:ast_only
     -rose:openacc:ast_only
     -c ${CMAKE_CURRENT_SOURCE_DIR}/input_rex_test2026_openmp_acc.C
+)
+
+add_test(
+  NAME rex_astSymbolTable_directive_names
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND $<TARGET_FILE:rex_directive_names>
+    -rose:openmp:ast_only
+    -rose:openacc:ast_only
+    -rose:skipfinalCompileStep
+    -rose:verbose 0
+    -std=c++20
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_directive_names_input.cpp
 )
 
 add_test(
