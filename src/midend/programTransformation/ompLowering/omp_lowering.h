@@ -137,6 +137,14 @@ getVariableGroup(SgVariableDeclaration *declaration);
 //! Turn the definition of a global variable into a declaration.
 void declareExternally(SgVariableDeclaration *declaration);
 
+//! Does the definition of a variable run code, or need functions and variables
+//! that only the source file has?
+bool needsSourceFile(SgVariableDeclaration *declaration);
+
+//! Turn the functions with internal linkage that a copy of a C++ source file
+//! defines into declarations.  Kernels can't call them.
+void removeFileFunctions(SgSourceFile *file);
+
 //! Turn the global variables that a copy of the source file defines into
 //! declarations, unless each file has its own.
 void declareVariablesExternally(SgSourceFile *file);

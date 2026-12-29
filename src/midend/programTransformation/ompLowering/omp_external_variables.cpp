@@ -6,12 +6,14 @@
 
 #include "sage3basic.h"
 
+#include "Outliner.hh"
 #include "sageBuilder.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 
 using namespace SageInterface;
@@ -47,10 +49,24 @@ bool isFileConstant(SgVariableDeclaration *declaration) {
   return true;
 }
 
+bool isNumber(SgType *type) {
+  type = Rose::AST::unspelledType(type);
+  return isSgEnumType(type) != nullptr ||
+         (isScalarType(type) && !isPointerType(type));
+}
+
+bool isInline(SgFunctionDeclaration *function) {
+  return function->get_functionModifier().isInline() ||
+         function->get_is_constexpr();
+}
+
+bool belongsToFile(SgDeclarationStatement *declaration) {
+  return isStatic(declaration) || isInUnnamedNamespace(declaration);
+}
+
 // Does each file have its own object, or can each file define the same one?
 bool everyFileDefines(SgVariableDeclaration *declaration) {
-  if (declaration->get_is_constexpr() ||
-      declaration->get_inline_kind() !=
+  if (declaration->get_inline_kind() !=
           SgVariableDeclaration::inline_kind::none ||
       isSgTemplateVariableDeclaration(declaration) != nullptr ||
       declaration->get_specialization() !=
@@ -58,19 +74,17 @@ bool everyFileDefines(SgVariableDeclaration *declaration) {
       !declaration->get_sourceSpelledTemplateHeaders().empty())
     return true;
   if (!is_Cxx_language())
-    return isStatic(declaration);
+    return declaration->get_is_constexpr() || isStatic(declaration);
   SgInitializedName *variable = getVariable(declaration);
   if (isSgClassDefinition(variable->get_scope()) != nullptr)
     return false;
-  // Code must not run in each file.
-  //   static logger log("file");
-  //   const int first = next();
-  if (variable->get_needs_code_at_run_time())
-    return false;
   // The names of other files can't mean an unnamed type.
-  return isStatic(declaration) || isInUnnamedNamespace(declaration) ||
-         isFileConstant(declaration) ||
-         OmpSupport::getUnnamedType(variable->get_type()) != nullptr;
+  if (OmpSupport::getUnnamedType(variable->get_type()) != nullptr)
+    return true;
+  // The rest of the file only needs the values that constant expressions use.
+  return (declaration->get_is_constexpr() ||
+          (isFileConstant(declaration) && isNumber(variable->get_type()))) &&
+         !OmpSupport::needsSourceFile(declaration);
 }
 
 bool isInNamespace(const SgScopeStatement *scope) {
@@ -93,6 +107,39 @@ template <class Visit> void visitOpenArrays(SgSourceFile *file, Visit visit) {
 }
 
 } // namespace
+
+bool OmpSupport::needsSourceFile(SgVariableDeclaration *declaration) {
+  SgInitializedName *variable = getVariable(declaration);
+  // Code must not run in each file.
+  //   static logger log("file");
+  //   const int first = next();
+  if (variable->get_needs_code_at_run_time())
+    return true;
+  if (variable->get_initializer() == nullptr)
+    return false;
+  // static constexpr command commands[] = {{"help", print_help}};
+  for (SgNode *node :
+       NodeQuery::querySubTree(variable->get_initializer(), V_SgExpression)) {
+    if (auto *use = isSgFunctionRefExp(node)) {
+      // Only the written declarations of a function have its storage class.
+      SgFunctionDeclaration *function = use->get_symbol()->get_declaration();
+      if (auto *definition =
+              isSgFunctionDeclaration(function->get_definingDeclaration()))
+        function = definition;
+      if (belongsToFile(function) && !isInline(function))
+        return true;
+    } else if (auto *use = isSgVarRefExp(node)) {
+      SgInitializedName *used = use->get_symbol()->get_declaration();
+      auto *other = isSgVariableDeclaration(used->get_declaration());
+      if (used != variable && other != nullptr &&
+          isInNamespace(used->get_scope()) &&
+          (belongsToFile(other) || isFileConstant(other)) &&
+          !everyFileDefines(other))
+        return true;
+    }
+  }
+  return false;
+}
 
 SgDeclarationGroupStatement *
 OmpSupport::getVariableGroup(SgVariableDeclaration *declaration) {
@@ -117,6 +164,13 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
   SgInitializedName *variable = getVariable(declaration);
   // The type of `auto x = 1;` comes from the initializer.
   variable->set_auto_decltype(nullptr);
+  if (declaration->get_is_constexpr()) {
+    declaration->set_is_constexpr(false);
+    // Other types can't use a type with a written function prototype.
+    SgType *type = variable->get_type();
+    if (!isConstType(type) && !type->has_source_prototype())
+      variable->set_type(SageBuilder::buildConstType(type));
+  }
   SgInitializer *initializer = variable->get_initializer();
   if (initializer == nullptr)
     return;
@@ -125,9 +179,28 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
   discardAST(initializer);
 }
 
+void OmpSupport::removeFileFunctions(SgSourceFile *file) {
+  if (!is_Cxx_language())
+    return;
+  for (SgFunctionDeclaration *function : generateFunctionDefinitionsList(file))
+    if (isInNamespace(function->get_scope()) && isStatic(function) &&
+        !isInline(function) &&
+        isSgTemplateFunctionDeclaration(function) == nullptr &&
+        isSgTemplateInstantiationFunctionDecl(function) == nullptr) {
+      Outliner::forgetCaptures(function);
+      replaceFunctionDefinitionWithDeclaration(function);
+    }
+}
+
 void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
   const int physical_file = file->get_file_info()->get_physical_file_id();
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgVariableDeclaration)) {
+  const auto variables = NodeQuery::querySubTree(file, V_SgVariableDeclaration);
+  std::set<SgNode *> defined;
+  for (SgNode *node : variables)
+    if (isInNamespace(isSgVariableDeclaration(node)->get_scope()) &&
+        everyFileDefines(isSgVariableDeclaration(node)))
+      defined.insert(node);
+  for (SgNode *node : variables) {
     auto *declaration = isSgVariableDeclaration(node);
     // What a header or the program itself declares
     const int declared_in =
@@ -136,7 +209,7 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
     if (!isInNamespace(scope) || hasAuxiliaryOwner(declaration) ||
         (declared_in >= 0 && declared_in != physical_file))
       continue;
-    if (everyFileDefines(declaration)) {
+    if (defined.count(declaration) != 0) {
       // Two files can only define the same specialization if it is inline.
       if (declaration->get_specialization() ==
               SgDeclarationStatement::e_specialization &&
@@ -152,13 +225,13 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
       // const int x = 1, *p = &x;
       const auto &members = group->get_declarations();
       if (std::any_of(members.begin(), members.end(),
-                      [](SgDeclarationStatement *member) {
-                        auto *other = isSgVariableDeclaration(member);
-                        return other != nullptr && everyFileDefines(other);
+                      [&](SgDeclarationStatement *member) {
+                        return defined.count(member) != 0;
                       }))
         separateDeclarations(group);
     }
-    if (getVariable(declaration)->get_scope() == scope) {
+    if (SgScopeStatement::isEquivalentScope(
+            getVariable(declaration)->get_scope(), scope)) {
       declareExternally(declaration);
       continue;
     }

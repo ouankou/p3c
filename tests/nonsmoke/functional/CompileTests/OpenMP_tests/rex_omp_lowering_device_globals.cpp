@@ -30,6 +30,9 @@ int hidden = 12;
 }
 } // namespace outer
 int outer::declared = 13;
+namespace outer {
+int continued = 35;
+}
 
 constexpr int size = 2;
 const int constant = 14, *address = &constant;
@@ -85,6 +88,18 @@ struct {
   int value;
 } mapped = {31}, elements[2] = {{32}, {33}};
 
+// Compilers can keep functions that nothing calls.
+__attribute__((used)) static int read() { return second; }
+struct command {
+  const char *name;
+  int (*run)();
+};
+__attribute__((used)) static constexpr command commands[] = {{"read", read}};
+static const struct {
+  int (*run)();
+} actions[] = {{read}};
+static int (*const action)() = read;
+
 constexpr int twice(int value) { return 2 * value; }
 const int known = twice(2), bytes = sizeof(next());
 int counts[known] = {27}, sizes[bytes] = {28};
@@ -109,6 +124,8 @@ int main() {
     mapped.value = 34;
   }
   std::printf("%d %d %d\n", result, mapped.value, all());
+  std::printf("%d %d %d %d\n", outer::continued, commands[0].run(),
+              actions[0].run(), action());
   std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
               fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;
