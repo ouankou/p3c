@@ -9930,15 +9930,10 @@ int removeClause(SgStatement *clause_stmt, const VariantT &vt) {
   ROSE_ASSERT(clause_stmt != NULL);
   ROSE_ASSERT(isSgOmpClauseBodyStatement(clause_stmt) ||
               isSgOmpClauseStatement(clause_stmt));
-  SgOmpClauseList *clause_list = getOmpClauseList(clause_stmt);
-  std::vector<SgOmpClause *> matching_clauses;
-  for (SgOmpClause *c_clause : clause_list->get_clauses()) {
-    if (c_clause->variantT() == vt)
-      matching_clauses.push_back(c_clause);
-  }
-
+  const std::vector<SgOmpClause *> matching_clauses =
+      getClause(clause_stmt, vt);
   for (SgOmpClause *clause : matching_clauses)
-    clause_list->remove_clause(clause);
+    removeOmpClause(clause_stmt, clause);
   return matching_clauses.size();
 }
 
