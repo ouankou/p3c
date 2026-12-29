@@ -71,6 +71,16 @@ add_test(
     test01.passed
 )
 
+add_test(
+  NAME rex_callgraph_specializations
+  WORKING_DIRECTORY ${_callgraph_output_dir}
+  COMMAND ${BASH_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_callgraph_specializations.sh
+    $<TARGET_FILE:testCallGraph>
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_callgraph_specializations.cpp)
+set_tests_properties(rex_callgraph_specializations PROPERTIES
+  LABELS "rex;CALLGRAPH")
+
 set(_test02_conf ${CMAKE_CURRENT_SOURCE_DIR}/test02.conf)
 foreach(n IN ITEMS 10 100)
   add_test(

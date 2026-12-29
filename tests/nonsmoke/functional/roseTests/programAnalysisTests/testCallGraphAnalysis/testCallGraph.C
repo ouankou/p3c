@@ -44,34 +44,19 @@ std::string nodeLabel(SgGraphNode *node) { return "some label"; }
  *
  **/
 std::string getTrueFilePath(SgFunctionDeclaration *inFuncDecl) {
-  // We need to figure out where the function originates, but that's different
-  // if it's a template so handle both cases
-  std::string filepathStr;
-  SgTemplateInstantiationFunctionDecl *tempIDecl =
-      isSgTemplateInstantiationFunctionDecl(inFuncDecl);
-  SgTemplateInstantiationMemberFunctionDecl *tempIMDecl =
-      isSgTemplateInstantiationMemberFunctionDecl(inFuncDecl);
-  if (tempIDecl) { // is template
-    SgTemplateFunctionDeclaration *tempDecl =
-        isSgTemplateFunctionDeclaration(tempIDecl->get_templateDeclaration());
-    SgFunctionDeclaration *defFuncDecl =
-        isSgTemplateFunctionDeclaration(tempDecl->get_definingDeclaration());
-    filepathStr = defFuncDecl->get_file_info()->get_filename();
-  } else if (tempIMDecl) { // is template member
-    SgTemplateMemberFunctionDeclaration *tempDecl =
-        isSgTemplateMemberFunctionDeclaration(
-            tempIMDecl->get_templateDeclaration());
-    SgFunctionDeclaration *defFuncDecl = isSgTemplateMemberFunctionDeclaration(
-        tempDecl->get_definingDeclaration());
-    filepathStr = defFuncDecl->get_file_info()->get_filename();
-  } else { // is NOT template
-    SgFunctionDeclaration *defDecl =
-        isSgFunctionDeclaration(inFuncDecl->get_definingDeclaration());
-    if (defDecl == NULL) {
-      return "";
-    }
-    filepathStr = defDecl->get_file_info()->get_filename();
+  SgDeclarationStatement *declaration = inFuncDecl;
+  // Explicit specializations have a definition of their own.
+  if (!inFuncDecl->isSpecialization()) {
+    if (auto *instance = isSgTemplateInstantiationFunctionDecl(inFuncDecl))
+      declaration = instance->get_templateDeclaration();
+    else if (auto *member =
+                 isSgTemplateInstantiationMemberFunctionDecl(inFuncDecl))
+      declaration = member->get_templateDeclaration();
   }
+  SgDeclarationStatement *definition = declaration->get_definingDeclaration();
+  if (definition == nullptr)
+    return "";
+  const std::string filepathStr = definition->get_file_info()->get_filename();
   if (filepathStr.empty()) {
     return "";
   }
