@@ -168,7 +168,8 @@ SgFunctionType *referenceCallType(SgFunctionCallExp *call) {
   // whose type is a template parameter, has no signature until instantiation.
   // Neither has a lambda in a template, whose call names no call operator.
   if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr ||
-      isSgAutoType(type) != nullptr || isSgClassType(type) != nullptr)
+      isSgTypeDependent(type) != nullptr || isSgAutoType(type) != nullptr ||
+      isSgClassType(type) != nullptr)
     return nullptr;
   auto *functionType = isSgFunctionType(type);
   ROSE_ASSERT(functionType != nullptr);
