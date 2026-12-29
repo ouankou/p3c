@@ -2166,7 +2166,7 @@ SgSourceFile *Outliner::getLibSourceFile(
       }
       const bool is_inline_definition =
           functionDeclaration->get_functionModifier().isInline() ||
-          lexical_class != NULL;
+          functionDeclaration->get_is_constexpr() || lexical_class != NULL;
 
       const bool retain_definition =
           isStatic(functionDeclaration) || is_inline_definition ||

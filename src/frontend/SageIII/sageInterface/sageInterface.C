@@ -19447,13 +19447,9 @@ validateClassDeclarationForInsertion(SgClassDeclaration *structDecl) {
 }
 
 void SageInterface::fixVariableDeclaration(SgVariableDeclaration *varDecl,
-                                           SgScopeStatement *scope) {
+                                           SgScopeStatement *lexicalScope) {
   ROSE_ASSERT(varDecl != NULL);
-  ROSE_ASSERT(scope != NULL);
-  SgScopeStatement *symbolScope = canonicalPublicationSymbolScope(scope);
-  SgSymbolTable *symbolTable = symbolScope->get_symbol_table();
-  ROSE_ASSERT(symbolTable != nullptr &&
-              symbolTable->get_parent() == symbolScope);
+  ROSE_ASSERT(lexicalScope != NULL);
 
   SgInitializedNamePtrList namelist = varDecl->get_variables();
 
@@ -19465,6 +19461,15 @@ void SageInterface::fixVariableDeclaration(SgVariableDeclaration *varDecl,
     SgName name = initName->get_name();
 
     SgScopeStatement *preAssociatedScope = initName->get_scope();
+    // int C::x = 1;  The class has declared the variable.
+    SgScopeStatement *scope = isSgClassDefinition(preAssociatedScope) &&
+                                      initName->get_prev_decl_item() != nullptr
+                                  ? preAssociatedScope
+                                  : lexicalScope;
+    SgScopeStatement *symbolScope = canonicalPublicationSymbolScope(scope);
+    SgSymbolTable *symbolTable = symbolScope->get_symbol_table();
+    ROSE_ASSERT(symbolTable != nullptr &&
+                symbolTable->get_parent() == symbolScope);
     if (preAssociatedScope != nullptr && preAssociatedScope != scope) {
       std::cerr
           << "REX_AST_INVARIANT[variable-declaration-scope]: initialized name '"
