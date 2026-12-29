@@ -2046,7 +2046,9 @@ public:
         continue;
       }
       if (mappedSource != NULL && mappedSource != original) {
-        if (!isExactCanonicalTypeConvergence(mappedSource, original, source,
+        // Several types can mean one that is mapped to itself.
+        if (lookupCopiedNode(help_, source) != source &&
+            !isExactCanonicalTypeConvergence(mappedSource, original, source,
                                              help_)) {
           fprintf(stderr,
                   "REX_COPY_INVARIANT[copied-type-reverse-map]: copy=%p/%s "

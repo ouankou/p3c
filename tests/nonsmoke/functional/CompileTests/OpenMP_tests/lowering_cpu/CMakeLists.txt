@@ -25,12 +25,14 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_copyprivate.cpp
     rex_omp_lowering_critical_locks.c
     rex_omp_lowering_declaration_groups.c
+    rex_omp_lowering_deduced_types.cpp
     rex_omp_lowering_default_clause.c
     rex_omp_lowering_device_arguments.c
     rex_omp_lowering_device_atomics.c
     rex_omp_lowering_device_classes.cpp
     rex_omp_lowering_device_conditions.c
     rex_omp_lowering_device_data.c
+    rex_omp_lowering_device_deduced_types.cpp
     rex_omp_lowering_device_dependences.c
     rex_omp_lowering_device_loops.c
     rex_omp_lowering_device_mappers.c
@@ -88,6 +90,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_template_tasks.cpp
     rex_omp_lowering_templates.cpp
     rex_omp_lowering_tile.c
+    rex_omp_lowering_typeof.c
     rex_omp_lowering_variable_length_arrays.c
     rex_omp_lowering_variable_length_arrays.cpp
     single.c

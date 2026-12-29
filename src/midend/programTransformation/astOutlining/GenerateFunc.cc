@@ -16,6 +16,7 @@
 #include "fixupCopy.h"
 #include "sageBuilder.h"
 
+#include <algorithm>
 #include <iostream>
 
 #include <map>
@@ -31,6 +32,7 @@
 #include <vector>
 
 #include "ASTtools.hh"
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 
 #include "Copy.hh"
 
@@ -975,6 +977,187 @@ static bool isExactCArrayParameterDecay(SgType *source_type,
          source_array->get_base_type() == parameter_pointer->get_base_type();
 }
 
+static void collectTypes(SgType *type, std::set<SgType *> &types) {
+  if (type != nullptr && types.insert(type).second)
+    for (SgType *inner : type->getInternalTypes())
+      collectTypes(inner, types);
+}
+
+// The types in the region and those of the variables that it captures
+static std::set<SgType *>
+collectWrittenTypes(SgNode *region, const ASTtools::VarSymSet_t &symbols) {
+  std::set<SgType *> types;
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    for (const auto &member : node->returnDataMemberPointers())
+      collectTypes(isSgType(member.first), types);
+  for (const SgVariableSymbol *symbol : symbols) {
+    collectTypes(symbol->get_declaration()->get_type(), types);
+    collectTypes(
+        Outliner::exactCapturedVariableSourceType(symbol->get_declaration()),
+        types);
+  }
+  return types;
+}
+
+// Does an expression name a member or a local variable that the region doesn't
+// declare?
+static bool dependsOnFunction(SgExpression *expression,
+                              const SgBasicBlock *region) {
+  for (SgNode *node : NodeQuery::querySubTree(expression, V_SgExpression)) {
+    if (isSgThisExp(node) != nullptr)
+      return true;
+    auto *reference = isSgVarRefExp(node);
+    if (reference == nullptr)
+      continue;
+    SgInitializedName *name = reference->get_symbol()->get_declaration();
+    SgScopeStatement *scope = name->get_scope();
+    if (isSgGlobal(scope) == nullptr &&
+        isSgNamespaceDefinitionStatement(scope) == nullptr &&
+        !SageInterface::isAncestor(const_cast<SgBasicBlock *>(region), name))
+      return true;
+  }
+  return false;
+}
+
+// Is there another way to write a type than with the expression that has it?
+static bool canBeWritten(SgType *type) {
+  std::set<SgType *> parts;
+  collectTypes(type, parts);
+  return std::none_of(parts.begin(), parts.end(), [](const SgType *part) {
+    if (auto *record = isSgClassType(part))
+      return isSgClassDeclaration(record->get_declaration())->get_isUnNamed();
+    if (auto *enumeration = isSgEnumType(part))
+      return isSgEnumDeclaration(enumeration->get_declaration())
+          ->get_isUnNamed();
+    return false;
+  });
+}
+
+// The variable or member that an expression consists of
+static SgInitializedName *namedVariable(SgExpression *expression) {
+  if (isSgDotExp(expression) != nullptr || isSgArrowExp(expression) != nullptr)
+    expression = isSgBinaryOp(expression)->get_rhs_operand();
+  auto *reference = isSgVarRefExp(expression);
+  return reference != nullptr ? reference->get_symbol()->get_declaration()
+                              : nullptr;
+}
+
+// The number of elements that an initializer gives an array.  Null if only
+// instances of a template know it.
+static SgExpression *countElements(SgExpression *value) {
+  if (auto *assignment = isSgAssignInitializer(value))
+    value = assignment->get_operand();
+  if (auto *array = isSgArrayType(value->get_type());
+      array != nullptr && array->get_index() != nullptr)
+    return copyExpression(array->get_index());
+  auto *list = isSgAggregateInitializer(value);
+  if (list == nullptr)
+    return nullptr;
+  const SgExpressionPtrList &elements =
+      list->get_initializers()->get_expressions();
+  if (std::any_of(elements.begin(), elements.end(),
+                  [](const SgExpression *element) {
+                    return isSgPackExpansionExpr(element) != nullptr ||
+                           isSgDesignatedInitializer(element) != nullptr;
+                  }))
+    return nullptr;
+  return buildUnsignedLongVal(elements.size());
+}
+
+// The type of a variable with what its declaration leaves open: the number of
+// elements that an initializer has, and the const that constexpr implies.
+static SgType *completeType(SgInitializedName *variable, SgType *type) {
+  if (SageInterface::isReferenceType(type))
+    return type;
+  auto *array = isSgArrayType(Rose::AST::unspelledType(type));
+  if (array != nullptr && array->get_index() == nullptr &&
+      variable->get_initializer() != nullptr) {
+    SgExpression *count = countElements(variable->get_initializer());
+    if (count == nullptr)
+      return nullptr;
+    type = buildArrayType(SageInterface::isConstType(type)
+                              ? SageInterface::addConst(array->get_base_type())
+                              : array->get_base_type(),
+                          count);
+  }
+  auto *declaration = isSgVariableDeclaration(variable->get_parent());
+  return declaration != nullptr && declaration->get_is_constexpr()
+             ? SageInterface::addConst(type)
+             : type;
+}
+
+// The type that `decltype(x)` or `typeof(x)` means, or null if there is only
+// this way to write it.
+static SgType *typeOfExpression(SgType *type) {
+  if (auto *deduced = isSgTypeOfType(type)) {
+    SgType *result = deduced->get_base_type();
+    if (SgInitializedName *variable =
+            namedVariable(deduced->get_base_expression()))
+      result = completeType(variable, result);
+    if (result != nullptr)
+      result = Rose::AST::referencedType(result);
+    return result != nullptr && canBeWritten(result) ? result : nullptr;
+  }
+  auto *deduced = isSgDeclType(type);
+  SgExpression *expression = deduced->get_base_expression();
+  SgType *result = deduced->get_base_type();
+  // The type of a variable or member is known in a template, too.
+  if (SgInitializedName *variable =
+          !expression->get_need_paren() ? namedVariable(expression) : nullptr) {
+    result = completeType(variable, result);
+    return result != nullptr && canBeWritten(result) ? result : nullptr;
+  }
+  // Only instances know the result of an expression that depends on a template.
+  std::set<SgType *> parts;
+  collectTypes(result, parts);
+  const bool is_dependent =
+      std::any_of(parts.begin(), parts.end(), [](const SgType *part) {
+        return isSgTemplateType(part) != nullptr ||
+               isSgNonrealType(part) != nullptr ||
+               isSgDeclType(part) != nullptr;
+      });
+  return !is_dependent && canBeWritten(result) ? result : nullptr;
+}
+
+using DeducedTypes = std::vector<std::pair<SgType *, SgType *>>;
+
+// The deduced types among these with their results.  Those that a result needs
+// come before it.  With a region, only those are of interest that don't mean
+// the same in the outlined function: x can be a reference or a pointer to the
+// variable there, and neither `this` nor the names of members are known.
+static void collectDeducedTypes(const std::set<SgType *> &types,
+                                const SgBasicBlock *region,
+                                std::set<SgType *> &known,
+                                DeducedTypes &results) {
+  for (SgType *type : types) {
+    if (!known.insert(type).second)
+      continue;
+    SgExpression *expression = nullptr;
+    if (auto *deduced = isSgDeclType(type))
+      expression = deduced->get_base_expression();
+    else if (auto *deduced = isSgTypeOfType(type))
+      expression = deduced->get_base_expression();
+    if (expression == nullptr ||
+        (region != nullptr && !dependsOnFunction(expression, region)))
+      continue;
+    if (SgType *result = typeOfExpression(type)) {
+      std::set<SgType *> parts;
+      collectTypes(result, parts);
+      collectDeducedTypes(parts, region, known, results);
+      results.emplace_back(type, result);
+    }
+  }
+}
+
+static DeducedTypes collectDeducedTypes(SgBasicBlock *region,
+                                        const ASTtools::VarSymSet_t &symbols) {
+  std::set<SgType *> known;
+  DeducedTypes results;
+  collectDeducedTypes(collectWrittenTypes(region, symbols), region, known,
+                      results);
+  return results;
+}
+
 static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
                                        SgBasicBlock *source_body,
                                        const ASTtools::VarSymSet_t &symbols,
@@ -1007,6 +1190,8 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
     collectTypedefsFromType(symbol->get_declaration()->get_type(), typedefs,
                             seen);
   }
+  for (const auto &[type, result] : collectDeducedTypes(source_body, symbols))
+    collectTypedefsFromType(result, typedefs, seen);
 
   for (SgTypedefDeclaration *typedef_decl : typedefs) {
     ROSE_ASSERT(typedef_decl != nullptr &&
@@ -1066,12 +1251,6 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
     type_bindings.insertCopiedNodePair(typedef_decl->get_type(),
                                        alias->get_type());
   }
-}
-
-static void collectTypes(SgType *type, std::set<SgType *> &types) {
-  if (type != nullptr && types.insert(type).second)
-    for (SgType *inner : type->getInternalTypes())
-      collectTypes(inner, types);
 }
 
 // The qualifier for the members of a scope; tells whether it begins with the
@@ -1159,11 +1338,13 @@ static void nameFunctionTypes(SgVariableDeclaration *declaration) {
 static bool isBaseTypePrimitive(const SgType *type) {
   if (!type)
     return false;
-  // A pointer to a member names a class, also if the member is an int.
+  // A pointer to a member names a class, also if the member is an int.  The
+  // expression of a deduced type can name anything.
   std::set<SgType *> types;
   collectTypes(const_cast<SgType *>(type), types);
   for (SgType *part : types)
-    if (isSgPointerMemberType(part) != nullptr)
+    if (isSgPointerMemberType(part) != nullptr ||
+        isSgDeclType(part) != nullptr || isSgTypeOfType(part) != nullptr)
       return false;
   const SgType *base_type = type->findBaseType();
   if (base_type)
@@ -1730,21 +1911,44 @@ void Outliner::bindMemberTypes(SgBasicBlock *source_body,
                                const ASTtools::VarSymSet_t &symbols,
                                SgCopyHelp &type_bindings) {
   SgFunctionDeclaration *user = getEnclosingFunctionDeclaration(source_body);
-  std::set<SgType *> types;
-  for (SgNode *node : ASTtools::writtenNodes(source_body))
-    for (const auto &member : node->returnDataMemberPointers())
-      collectTypes(isSgType(member.first), types);
-  for (const SgVariableSymbol *symbol : symbols) {
-    collectTypes(symbol->get_declaration()->get_type(), types);
-    collectTypes(exactCapturedVariableSourceType(symbol->get_declaration()),
-                 types);
-  }
+  std::set<SgType *> types = collectWrittenTypes(source_body, symbols);
+  for (const auto &[type, result] : collectDeducedTypes(source_body, symbols))
+    collectTypes(result, types);
   for (SgType *type : types)
     if (auto *named = isSgNamedType(type))
       if (SgNonrealDecl *outside =
               Outliner::buildDependentName(named->get_declaration(), user))
         type_bindings.insertCopiedNodePair(type, outside->get_type());
   bindRenamedParameters(types, user, type_bindings);
+}
+
+static void bindDeducedTypes(const DeducedTypes &types,
+                             SgCopyHelp &type_bindings) {
+  for (const auto &[type, result] : types) {
+    SgType *bound =
+        SageInterface::materializeTypeWithCopyMap(result, type_bindings);
+    type_bindings.insertCopiedNodePair(type, bound);
+    // The result isn't a copy of the deduced type.  Several can share it.
+    if (type_bindings.get_copiedNodeMap().count(bound) == 0)
+      type_bindings.insertCopiedNodePair(bound, bound);
+  }
+}
+
+void Outliner::bindDeducedTypes(SgBasicBlock *region,
+                                const ASTtools::VarSymSet_t &symbols,
+                                SgCopyHelp &type_bindings) {
+  ::bindDeducedTypes(collectDeducedTypes(region, symbols), type_bindings);
+}
+
+void Outliner::resolveDeducedTypes(SgFunctionDeclaration *function) {
+  std::set<SgType *> known;
+  DeducedTypes types;
+  collectDeducedTypes(collectWrittenTypes(function, {}), nullptr, known, types);
+  if (types.empty())
+    return;
+  SgTreeCopy type_bindings;
+  ::bindDeducedTypes(types, type_bindings);
+  projectTypes(function, type_bindings);
 }
 
 void Outliner::addArrayBounds(const SgStatement *region,
@@ -3309,8 +3513,19 @@ void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
     // The declaration of a type that is replaced stays as it is.
     auto *alias = isSgTypedefDeclaration(node);
     if (isSgType(node) == nullptr &&
-        (alias == nullptr || types.count(alias->get_type()) == 0))
+        (alias == nullptr || types.count(alias->get_type()) == 0)) {
+      auto *variable = isSgInitializedName(node);
+      SgType *type = variable != nullptr ? variable->get_type() : nullptr;
       node->processDataMemberReferenceToPointers(&project);
+      if (type != nullptr && variable->get_type() != type) {
+        type = SageInterface::typeForNewOwner(variable->get_type());
+        variable->set_type(type);
+        if (type->has_source_prototype())
+          type->set_parent(variable);
+      }
+    }
+    if (SgFunctionParameterList *parameters = ASTtools::writtenParameters(node))
+      projectTypes(parameters, bindings);
   }
 }
 
@@ -3861,6 +4076,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   SgTreeCopy type_bindings;
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
+  bindDeducedTypes(s, syms, type_bindings);
   for (const SgVariableSymbol *symbol : syms) {
     if (!Outliner::isArrayBound(symbol->get_declaration()))
       continue;

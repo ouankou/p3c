@@ -417,6 +417,19 @@ ROSE_DLL_API SgType *captureValueType(SgType *type);
 void bindMemberTypes(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
                      SgCopyHelp &type_bindings);
 /*!
+ *  \brief Maps `decltype(x)` and `typeof(x)` in a region to the types that they
+ *  mean if x is a member or a local variable from outside of the region.  In
+ *  the outlined function, x can be a reference or have no name.
+ */
+void bindDeducedTypes(SgBasicBlock *region,
+                      const ASTtools::VarSymSet_t &symbols,
+                      SgCopyHelp &type_bindings);
+/*!
+ *  \brief Replaces all types like `decltype(x)` and `typeof(x)` in a function
+ *  that moves to another file, where not all names exist.
+ */
+void resolveDeducedTypes(SgFunctionDeclaration *function);
+/*!
  *  \brief Builds the empty struct that wraps the parameters of an outlined
  *  function.  It is a template if the outlined code is in a template.
  */

@@ -261,6 +261,7 @@ set(_omp_unsupported_clause_cases
 # something else without it.
   "array_type_in_loop_condition|line 4: a variable-length array type in this place|cpp"
   "array_type_in_loop_header|line 3: a variable-length array type in this place"
+  "array_type_in_typeof|line 3: a variable-length array type in this place"
   "device_call|line 7: a call of the function twice in a target region"
   "device_critical|line 5: an OpenMP construct in this place of a target region"
   "device_linear|line 4: a linear clause in a target region"
@@ -269,6 +270,7 @@ set(_omp_unsupported_clause_cases
   "device_this|line 4: a use of the object of a member function in a target region|cpp"
   "device_variable_array|line 3: an array with variable bounds that is declared in a target region"
   "device_variable_array_copy|line 5: a private copy of an array with variable bounds in a target region"
+  "name_of_typeof_array|line 5: a variable-length array type in this place"
   "function_variant|line 4: a declare variant directive"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
