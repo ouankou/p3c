@@ -76578,6 +76578,17 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         initialized_name->set_storage_size_bytes(size->getQuantity());
       }
     }
+    if (var_decl->hasGlobalStorage() && !var_decl->isTemplated() &&
+        var_decl->isThisDeclarationADefinition() !=
+            clang::VarDecl::DeclarationOnly) {
+      clang::ASTContext &context = p_compiler_instance->getASTContext();
+      // C++98 doesn't evaluate the initializer.
+      initialized_name->set_needs_code_at_run_time(
+          var_decl->needsDestruction(context) ||
+          (var_decl->hasInit() && !var_decl->hasConstantInitialization() &&
+           !var_decl->getInit()->isConstantInitializer(
+               context, original_var_type->isReferenceType())));
+    }
     initialized_name->set_auto_decltype(placeholder_source_type);
     ASSERT_require(initialized_name->get_cxx_source_type() == nullptr);
     initialized_name->set_cxx_source_type(cxx_source_type);

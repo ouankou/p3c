@@ -4739,6 +4739,7 @@ void constructExternalFunctionOwnedAttributes(
 void InitializedNameMetadata::initialize(SgInitializedName *name) const {
   name->set_storage_size_bytes(storage_size_bytes);
   name->set_cxx_field_index(cxx_field_index);
+  name->set_needs_code_at_run_time(needs_code_at_run_time);
   name->set_is_predefined_identifier(predefined_identifier);
   name->set_is_braced_initialized(braced_initialized);
   name->set_using_assignment_copy_constructor_syntax(

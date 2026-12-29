@@ -651,6 +651,13 @@ void Grammar::setUpNodes() {
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE,
       COPY_DATA);
 
+  // Whether the definition of a variable with static storage needs code at run
+  // time: it doesn't start with a constant value, or its destruction does
+  // something. Only the frontend knows this.
+  InitializedName.setDataPrototype(
+      "bool", "needs_code_at_run_time", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+
   // A C/C++ declarator likewise has independent semantic and source type
   // contracts.  Clang canonicalizes an explicitly written template-id to one
   // shared class specialization, while each TypeLoc can spell equivalent
