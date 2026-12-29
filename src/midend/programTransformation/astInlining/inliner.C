@@ -1060,6 +1060,29 @@ static bool hasStaticVariables(SgFunctionDefinition *function) {
   return false;
 }
 
+static SgScopeStatement *enclosingNamespace(SgNode *node) {
+  auto *scope = SageInterface::getEnclosingNode<SgScopeStatement>(node);
+  while (isSgGlobal(scope) == nullptr &&
+         isSgNamespaceDefinitionStatement(scope) == nullptr)
+    scope = SageInterface::getEnclosingNode<SgScopeStatement>(scope);
+  return scope;
+}
+
+// Whether the body declares a function that belongs to its own namespace. The
+// same declaration declares another function in a different namespace.
+static bool declaresFunctionOfOtherNamespace(SgFunctionDefinition *function,
+                                             SgFunctionCallExp *call) {
+  for (SgNode *node :
+       NodeQuery::querySubTree(function->get_body(), V_SgFunctionDeclaration)) {
+    SgScopeStatement *scope = isSgFunctionDeclaration(node)->get_scope();
+    if ((isSgGlobal(scope) != nullptr ||
+         isSgNamespaceDefinitionStatement(scope) != nullptr) &&
+        !SgScopeStatement::isEquivalentScope(scope, enclosingNamespace(call)))
+      return true;
+  }
+  return false;
+}
+
 // Without the arrow, the call of an overloaded operator in object->member has
 // to be written as object.operator->().
 static void writeArrowOperator(SgExpression *pointer) {
@@ -1421,6 +1444,14 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     if (Inliner::verbose)
       std::cout << "Inline returns false: all calls share the static variables "
                    "of the function"
+                << std::endl;
+    return false;
+  }
+
+  if (declaresFunctionOfOtherNamespace(fundef, funcall)) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the function declares another "
+                   "function of its namespace"
                 << std::endl;
     return false;
   }
