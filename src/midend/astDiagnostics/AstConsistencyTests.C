@@ -1447,28 +1447,17 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
       break;
     }
 
-    case V_SgIntVal:
-    case V_SgFunctionCallExp:
     case V_SgConstructorInitializer:
-    case V_SgCastExp:
-    case V_SgConditionalExp:
-    case V_SgTemplateParameterVal:
-    case V_SgAddressOfOp:
-    case V_SgPntrArrRefExp:
-    case V_SgVarRefExp:
-    case V_SgFunctionParameterRefExp:
-    case V_SgTemplateMemberFunctionRefExp:
     case V_SgPseudoDestructorRefExp:
-    case V_SgLambdaExp:
-    case V_SgNonrealRefExp: {
       break;
-    }
 
-    default: {
-      printf("Error case default in switch (functionExpression = %s) \n",
-             functionExpression->class_name().c_str());
-      ROSE_ABORT();
-    }
+    default:
+      if (!Rose::AST::isCallable(functionExpression->get_type())) {
+        printf("Error: %s of type %s cannot be called\n",
+               functionExpression->class_name().c_str(),
+               functionExpression->get_type()->class_name().c_str());
+        ROSE_ABORT();
+      }
     }
 
     ROSE_ASSERT(fc->get_type() != NULL);

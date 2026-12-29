@@ -18,6 +18,7 @@ set(CXX_TESTCODES
   rex_frontend_block_scope_function_redeclaration.cpp
   rex_frontend_block_scope_first_declarations.cpp
   rex_frontend_block_scope_variables.cpp
+  rex_frontend_callees.cpp
   rex_frontend_switch_init_function_declaration.cpp
   rex_frontend_for_init_function_declaration.cpp
   rex_frontend_friend_member_constructor.cpp
@@ -9478,6 +9479,7 @@ foreach(_source
   rex_frontend_block_default_arguments
   rex_frontend_block_scope_first_declarations
   rex_frontend_block_scope_variables
+  rex_frontend_callees
   rex_frontend_closure_body_order
   rex_frontend_constexpr_arrays
   rex_frontend_constexpr_variables

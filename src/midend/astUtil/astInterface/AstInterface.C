@@ -5,6 +5,8 @@
 
 #include "AstInterface.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 #include "AstInterface_ROSE.h"
 
 #include "AstTraversal.h"
@@ -3407,21 +3409,7 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
     SgExpression *callee_expression = isSgExpression(f);
     SgType *callee_type =
         callee_expression != nullptr ? callee_expression->get_type() : nullptr;
-    SgType *stripped_callee_type =
-        callee_type != nullptr ? callee_type->stripTypedefsAndModifiers()
-                               : nullptr;
-    if (SgPointerType *pointer_type = isSgPointerType(stripped_callee_type)) {
-      stripped_callee_type = pointer_type->get_base_type();
-      if (stripped_callee_type != nullptr) {
-        stripped_callee_type =
-            stripped_callee_type->stripTypedefsAndModifiers();
-      }
-    }
-    const bool is_dependent_callee =
-        isSgNonrealRefExp(f) != nullptr &&
-        isSgNonrealType(stripped_callee_type) != nullptr;
-    if (isSgFunctionType(stripped_callee_type) == nullptr &&
-        !is_dependent_callee) {
+    if (callee_type == nullptr || !Rose::AST::isCallable(callee_type)) {
       std::cerr << "REX_AST_INVARIANT[function-call-callee-type]: function "
                    "call="
                 << fs << " callee=" << f << "/"

@@ -8,6 +8,7 @@
  *  Dependencies
  *---------------------------------------------------------------------------*/
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "Rose/FileSystem.h"
 
 #include <limits>
@@ -3087,13 +3088,23 @@ static SgFunctionSymbol *functionSymbolForCallee(SgExpression *functionExp) {
   };
   unwrapIdentityUnaryOperators();
 
+  // The result of any other conversion is a function that isn't known here:
+  //   struct action { operator function() const; };
+  //   action()(1);
+  const auto keepsFunction = [](SgCastExp::semantic_conversion_kind_enum kind) {
+    return kind == SgCastExp::e_semantic_conversion_FunctionToPointerDecay ||
+           kind == SgCastExp::e_semantic_conversion_BuiltinFnToFnPtr ||
+           kind == SgCastExp::e_semantic_conversion_LValueToRValue ||
+           kind == SgCastExp::e_semantic_conversion_NoOp;
+  };
   // The Clang frontend preserves implicit callee conversions as typed
   // SgCastExp nodes.  Resolve through only the exact conversion families that
   // cannot change callable identity; explicit casts and pointer-valued
   // expressions remain intentionally unresolved here.
   while (SgCastExp *cast = isSgCastExp(functionExp)) {
     cast->validate_semantic_conversion();
-    if (cast->get_cast_type() != SgCastExp::e_implicit_cast) {
+    if (cast->get_cast_type() != SgCastExp::e_implicit_cast ||
+        !keepsFunction(cast->get_semantic_conversion_kind())) {
       break;
     }
     if (cast->get_parent() != functionExpOwner ||
@@ -3106,27 +3117,13 @@ static SgFunctionSymbol *functionSymbolForCallee(SgExpression *functionExp) {
       ROSE_ABORT();
     }
 
-    switch (cast->get_semantic_conversion_kind()) {
-    case SgCastExp::e_semantic_conversion_FunctionToPointerDecay:
-    case SgCastExp::e_semantic_conversion_BuiltinFnToFnPtr:
-      break;
-    case SgCastExp::e_semantic_conversion_LValueToRValue:
-    case SgCastExp::e_semantic_conversion_NoOp:
-      if (cast->get_operand()->get_type() == nullptr ||
-          SageInterface::containsUnknownType(cast->get_operand()->get_type()) ||
-          SageInterface::containsUnknownType(cast->get_type())) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[function-call-callee-conversion]: "
-                "transparent callee conversion has no exact source/result "
-                "type\n");
-        ROSE_ABORT();
-      }
-      break;
-    default:
+    if (cast->get_operand()->get_type() == nullptr ||
+        SageInterface::containsUnknownType(cast->get_operand()->get_type()) ||
+        SageInterface::containsUnknownType(cast->get_type())) {
       fprintf(stderr,
-              "REX_AST_INVARIANT[function-call-callee-conversion]: implicit "
-              "callee cast has unsupported semantic conversion=%d\n",
-              static_cast<int>(cast->get_semantic_conversion_kind()));
+              "REX_AST_INVARIANT[function-call-callee-conversion]: "
+              "transparent callee conversion has no exact source/result "
+              "type\n");
       ROSE_ABORT();
     }
     functionExpOwner = cast;
@@ -3236,48 +3233,9 @@ static SgFunctionSymbol *functionSymbolForCallee(SgExpression *functionExp) {
     break;
   }
 
-    // DotStar (Section 5.5 of C++ standard) is used to call a member function
-    // pointer and implicitly specify the associated 'this' parameter. In this
-    // case, we can't statically determine which function is getting called and
-    // should return null.
-  case V_SgDotStarOp: {
-    break;
-  }
-
-    // ArrowStar (Section 5.5 of C++ standard) is used to call a member function
-    // pointer and implicitly specify the associated 'this' parameter. In this
-    // case, we can't statically determine which function is getting called and
-    // should return null.
-  case V_SgArrowStarOp: {
-    break;
-  }
-
-  case V_SgConstructorInitializer: {
-    ASSERT_not_null(functionExp->get_file_info());
-    break;
-  }
-
-  // A nested call can return a function pointer. Its own callee is not the
-  // callee of the outer call.
-  case V_SgFunctionCallExp: {
-    ASSERT_not_null(functionExp->get_file_info());
-    break;
-  }
-
-  case V_SgPntrArrRefExp: {
-    break;
-  }
-
-  case V_SgCastExp: {
-    break;
-  }
-
   case V_SgNonrealRefExp: {
     returnSymbol =
         resolvedNonrealFunctionSymbol(isSgNonrealRefExp(functionExp));
-    break;
-  }
-  case V_SgConditionalExp: {
     break;
   }
 
@@ -3287,46 +3245,23 @@ static SgFunctionSymbol *functionSymbolForCallee(SgExpression *functionExp) {
     break;
   }
 
-  // A parameter in the signature of its function.
-  case V_SgFunctionParameterRefExp: {
+  // Such calls have no function in the AST.
+  case V_SgConstructorInitializer:
+  case V_SgPseudoDestructorRefExp:
     break;
-  }
 
-  // A dependent non-type template parameter can be the callee of a valid
-  // dependent call.  It deliberately has no concrete function declaration or
-  // symbol until instantiation, just like a function-pointer variable.
-  case V_SgTemplateParameterVal: {
+  default:
+    // The value of an expression is called.  Which function that is isn't known
+    // here.
+    if (!Rose::AST::isCallable(functionExp->get_type())) {
+      fprintf(stderr,
+              "REX_AST_INVARIANT[function-call-callee]: non-callable %s%s "
+              "cannot be a function-call callee\n",
+              isSgValueExp(functionExp) != nullptr ? "literal " : "",
+              functionExp->class_name().c_str());
+      ROSE_ABORT();
+    }
     break;
-  }
-
-  case V_SgThisExp: {
-    break;
-  }
-  case V_SgIntVal:
-  case V_SgFloatVal:
-  case V_SgDoubleVal:
-  case V_SgStringVal:
-  case V_SgBoolValExp:
-  case V_SgCharVal:
-  case V_SgNullExpression: {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-call-callee]: non-callable literal "
-            "%s cannot be a function-call callee\n",
-            functionExp->class_name().c_str());
-    ROSE_ABORT();
-  }
-  case V_SgPseudoDestructorRefExp: {
-    // Pseudo-destructor calls don't correspond to a function symbol in the
-    // usual sense.
-    break;
-  }
-  default: {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-call-callee]: unsupported callee "
-            "node kind %s\n",
-            functionExp->class_name().c_str());
-    ROSE_ABORT();
-  }
   }
 
   // If the function is virtual, the function call might actually be to a
