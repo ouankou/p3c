@@ -437,6 +437,16 @@ bool isConstType(SgType *t) {
   });
 }
 
+SgType *addConst(SgType *t) {
+  auto *array = isSgArrayType(t);
+  if (array == nullptr)
+    return isConstType(t) ? t : SageBuilder::buildConstType(t);
+  SgExpression *bound = array->get_index();
+  return SageBuilder::buildArrayType(addConst(array->get_base_type()),
+                                     bound != nullptr ? copyExpression(bound)
+                                                      : nullptr);
+}
+
 // Remove a top-level const from the type, if present
 SgType *removeConst(SgType *t) {
   if (SgType *spelled = Rose::AST::spelledType(t))

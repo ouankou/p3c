@@ -163,6 +163,20 @@ clang::QualType memberPointerClassType(const clang::MemberPointerType *type) {
   failExactTypeTranslation("member-pointer-class", type);
 }
 
+// Does an expression name a variable that is const because of constexpr?  If
+// the declaration is written in the source, its type in the AST doesn't have
+// this const.
+bool namesImplicitConstant(const clang::Expr *expression) {
+  const clang::ValueDecl *declaration = nullptr;
+  if (auto *name = llvm::dyn_cast<clang::DeclRefExpr>(expression))
+    declaration = name->getDecl();
+  else if (auto *member = llvm::dyn_cast<clang::MemberExpr>(expression))
+    declaration = member->getMemberDecl();
+  auto *variable = llvm::dyn_cast_or_null<clang::VarDecl>(declaration);
+  return variable != nullptr && variable->isConstexpr() &&
+         !variable->getType()->isReferenceType();
+}
+
 SgType *requireExactDecltypeSemanticBase(
     const clang::DecltypeType *decltype_type, SgExpression *expression,
     SgType *translated_underlying_type, const char *context) {
@@ -185,7 +199,9 @@ SgType *requireExactDecltypeSemanticBase(
               << " has no exact dependent semantic type" << std::endl;
     ROSE_ABORT();
   }
-  return expression_type;
+  return namesImplicitConstant(decltype_type->getUnderlyingExpr())
+             ? SageInterface::addConst(expression_type)
+             : expression_type;
 }
 
 unsigned int roseMemberFunctionSpecifierFromClangProto(
@@ -6621,7 +6637,9 @@ bool ClangToSageTranslator::VisitFunctionProtoType(
             function_proto_type->getParamType(i));
     const clang::PackExpansionType *pack_expansion =
         clang_param_type->getAs<clang::PackExpansionType>();
-    SgType *param_type = buildTypeFromQualifiedType(clang_param_type);
+    // Clang can't drop the qualifiers of a dependent decltype.
+    SgType *param_type = SageBuilder::functionParameterTypeFromDeclaredType(
+        buildTypeFromQualifiedType(clang_param_type));
 
     param_type_list->append_argument(param_type);
     SgFunctionTypeArgument *argument_position =

@@ -82,6 +82,7 @@ set(CXX_TESTCODES
   rex_analysis_spelled_pointer_types.cpp
   rex_analysis_variable_templates.cpp
   rex_frontend_decltype_bases.cpp
+  rex_frontend_decltype_constants.cpp
   rex_frontend_dependent_offsetof.cpp
   rex_frontend_dependent_specialization_instances.cpp
   rex_frontend_expression_tags.cpp
@@ -9463,6 +9464,7 @@ foreach(_source
   rex_frontend_constructor_lambdas
   rex_frontend_declaration_directives
   rex_frontend_decltype_bases
+  rex_frontend_decltype_constants
   rex_frontend_decltype_specifiers
   rex_frontend_deduced_types
   rex_frontend_dependent_alias_parameters

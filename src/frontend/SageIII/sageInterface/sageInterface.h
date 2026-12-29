@@ -969,6 +969,10 @@ an array type affect the array element type, not the array type".
  */
 ROSE_DLL_API bool isConstType(SgType *t);
 
+//! Add const to a type that may have it already. The const of an array is that
+//! of its elements.
+ROSE_DLL_API SgType *addConst(SgType *t);
+
 //! Remove const (if present) from a type.  stripType() cannot do this because
 //! it removes all modifiers.
 SgType *removeConst(SgType *t);
