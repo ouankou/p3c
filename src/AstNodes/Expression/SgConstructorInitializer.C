@@ -73,8 +73,10 @@ void SgConstructorInitializer::post_construction_initialization() {
                     "constructor initializer argument list is already owned\n");
     ROSE_ABORT();
   }
-  ROSE_ASSERT(SgCxxDefaultInitExp::is_valid_binding(
-      p_declaration, p_args->get_expressions(), 0, p_expression_type));
+  ROSE_ASSERT(SgCopyHelp::isConstructorOfCopy(this) ||
+              SgCxxDefaultInitExp::is_valid_binding(p_declaration,
+                                                    p_args->get_expressions(),
+                                                    0, p_expression_type));
   ROSE_ASSERT(is_valid_argument_source(p_declaration, p_args->get_expressions(),
                                        p_argument_source));
   if (p_args->get_source_form() == SgExprListExp::e_expression_list_braced) {

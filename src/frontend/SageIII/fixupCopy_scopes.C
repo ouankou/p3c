@@ -2569,16 +2569,20 @@ bool hasExactTranslationUnitStructuralAncestry(const SgNode *node) {
 bool copiedClassDeclarationsHaveExactSharedProjectIdentity(
     SgCopyHelp &help, const SgClassDeclaration *source,
     const SgClassDeclaration *destination) {
-  if (const auto *instance = isSgTemplateInstantiationDecl(source)) {
-    const auto *copiedInstance = isSgTemplateInstantiationDecl(destination);
-    if (copiedInstance == nullptr ||
-        !SageInterface::templateArgumentListEquivalence(
-            instance->get_semanticTemplateArguments(),
-            copiedInstance->get_semanticTemplateArguments()))
-      return false;
-  }
   const SgClassType *sourceType =
       source != NULL ? isSgClassType(source->get_type()) : NULL;
+  // The arguments of an instance come last: they are complete if the
+  // declaration has its place in the translation unit.
+  const auto sameTemplateArguments = [&]() {
+    const auto *instance = isSgTemplateInstantiationDecl(source);
+    if (instance == nullptr)
+      return true;
+    const auto *copiedInstance = isSgTemplateInstantiationDecl(destination);
+    return copiedInstance != nullptr &&
+           SageInterface::templateArgumentListEquivalence(
+               instance->get_semanticTemplateArguments(),
+               copiedInstance->get_semanticTemplateArguments());
+  };
   return source != NULL && destination != NULL && source != destination &&
          lookupCopiedNode(help, source) == destination &&
          SageInterface::getProject(source) != nullptr &&
@@ -2591,7 +2595,8 @@ bool copiedClassDeclarationsHaveExactSharedProjectIdentity(
          sourceType != NULL && sourceType->get_declaration() == source &&
          destination->get_type() == sourceType &&
          hasExactTranslationUnitStructuralAncestry(source) &&
-         hasExactTranslationUnitStructuralAncestry(destination);
+         hasExactTranslationUnitStructuralAncestry(destination) &&
+         sameTemplateArguments();
 }
 
 bool copiedEnumDeclarationsHaveExactSharedProjectIdentity(
@@ -5118,6 +5123,28 @@ void publishCopiedSignatureDependencies(const SemanticCopyRoots &roots,
   }
 }
 
+// A default argument belongs to a parameter of the function that a call names.
+void validateDefaultArgument(SgCxxDefaultInitExp *use) {
+  auto *list = isSgExprListExp(use->get_parent());
+  if (list == nullptr)
+    return;
+  const SgExpressionPtrList &arguments = list->get_expressions();
+  if (auto *call = isSgFunctionCallExp(list->get_parent()))
+    ROSE_ASSERT(SgCxxDefaultInitExp::is_valid_binding(
+        SgFunctionCallExp::getAssociatedFunctionDeclarationForCallee(
+            call->get_function()),
+        arguments));
+  else if (auto *constructor = isSgConstructorInitializer(list->get_parent()))
+    ROSE_ASSERT(SgCxxDefaultInitExp::is_valid_binding(
+        constructor->get_declaration(), arguments, 0,
+        constructor->get_expression_type()));
+  else if (auto *allocation = isSgNewExp(list->get_parent()))
+    ROSE_ASSERT(allocation->get_placement_args() != list ||
+                SgCxxDefaultInitExp::is_valid_binding(
+                    allocation->get_newOperatorDeclaration(), arguments,
+                    allocation->get_allocation_implicit_argument_count()));
+}
+
 void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
   const auto semanticRoots = constructCopiedSignatureDependencies(help);
   validateExactCopiedNodeMap(help);
@@ -5881,6 +5908,22 @@ void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
     if (mapping.first != mapping.second) {
       if (auto *cast = isSgCastExp(mapping.second))
         cast->validate_semantic_conversion();
+      if (auto *use = isSgCxxDefaultInitExp(mapping.second)) {
+        use->validate();
+        validateDefaultArgument(use);
+      }
+      if (auto *destruction = isSgCxxSubobjectDestruction(mapping.second))
+        destruction->validate();
+      if (auto *type = isSgNonrealType(mapping.second))
+        type->validate_aliased_type();
+      if (auto *function = isSgFunctionDeclaration(mapping.second))
+        function->validate_declared_exception_signature();
+      if (auto *parameters = isSgFunctionParameterTypeList(mapping.second))
+        parameters->validate_source_prototype();
+      if (auto *type = isSgFunctionType(mapping.second))
+        type->validate_semantic_signature();
+      if (auto *value = isSgTemplateParameterVal(mapping.second))
+        (void)value->get_type();
     }
     const SgNonrealRefExp *originalReference = isSgNonrealRefExp(mapping.first);
     SgNonrealRefExp *copiedReference = isSgNonrealRefExp(mapping.second);

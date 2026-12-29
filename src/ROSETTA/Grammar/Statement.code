@@ -1093,6 +1093,7 @@ HEADER_FUNCTION_DECLARATION_STATEMENT_START
 SgFunctionType *get_declared_exception_signature() const {
   return p_declared_exception_signature;
 }
+void validate_declared_exception_signature() const;
 
 enum constexpr_specifier_enum {
   e_constexpr_unspecified = 0,
@@ -5084,6 +5085,10 @@ SgFunctionType *SgFunctionTypeTable::lookup_exact_function_type(
 
 SgFunctionType *SgFunctionTypeTable::lookup_exact_function_type(
     const SgFunctionType *type) const {
+  // The entries differ from each other. Comparing them can fail while a copy
+  // completes their expressions.
+  if (type->p_function_type_table == this)
+    return const_cast<SgFunctionType *>(type);
   return findExactFunctionType(functionTypeSignature(type));
 }
 
@@ -6488,31 +6493,40 @@ void SgFunctionDeclaration::initialize_frontend_declaration_origin(
   p_frontend_declaration_origin = origin;
 }
 
-void SgFunctionDeclaration::post_construction_initialization() {
-
+void SgFunctionDeclaration::validate_declared_exception_signature() const {
   ROSE_ASSERT(p_type == nullptr || p_declared_exception_signature != nullptr ||
               p_type->get_exception_specification_kind() ==
                   SgFunctionType::e_exception_none);
+  if (p_declared_exception_signature == nullptr)
+    return;
+  ASSERT_not_null(p_type);
+  ROSE_ASSERT(p_declared_exception_signature->get_semantic_signature() ==
+              p_type);
+  ROSE_ASSERT(p_declared_exception_signature != p_type);
+  ROSE_ASSERT(p_declared_exception_signature->get_parent() == this);
+  ROSE_ASSERT(p_declared_exception_signature->get_return_type() ==
+              p_type->get_return_type());
+  ROSE_ASSERT(p_declared_exception_signature->get_arguments() ==
+              p_type->get_arguments());
+  ROSE_ASSERT(p_declared_exception_signature->variantT() == p_type->variantT());
+  if (auto *member = isSgMemberFunctionType(p_type)) {
+    auto *declared = isSgMemberFunctionType(p_declared_exception_signature);
+    ASSERT_not_null(declared);
+    ROSE_ASSERT(declared->get_class_type() == member->get_class_type());
+    ROSE_ASSERT(declared->get_mfunc_specifier() ==
+                member->get_mfunc_specifier());
+  }
+}
+
+void SgFunctionDeclaration::post_construction_initialization() {
+
   if (p_declared_exception_signature != nullptr) {
-    ASSERT_not_null(p_type);
-    ROSE_ASSERT(p_declared_exception_signature->get_semantic_signature() ==
-                p_type);
-    ROSE_ASSERT(p_declared_exception_signature != p_type);
     ROSE_ASSERT(p_declared_exception_signature->get_parent() == nullptr);
-    ROSE_ASSERT(p_declared_exception_signature->get_return_type() ==
-                p_type->get_return_type());
-    ROSE_ASSERT(p_declared_exception_signature->get_arguments() ==
-                p_type->get_arguments());
-    ROSE_ASSERT(p_declared_exception_signature->variantT() ==
-                p_type->variantT());
-    if (auto *member = isSgMemberFunctionType(p_type)) {
-      auto *declared = isSgMemberFunctionType(p_declared_exception_signature);
-      ASSERT_not_null(declared);
-      ROSE_ASSERT(declared->get_class_type() == member->get_class_type());
-      ROSE_ASSERT(declared->get_mfunc_specifier() ==
-                  member->get_mfunc_specifier());
-    }
     p_declared_exception_signature->set_parent(this);
+  }
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    validate_declared_exception_signature();
+  if (p_declared_exception_signature != nullptr) {
     // Preserve the public isThrow() query; emission uses the typed signature.
     switch (
         p_declared_exception_signature->get_exception_specification_kind()) {

@@ -1,7 +1,8 @@
 #include "sage3basic.h"
 
 void SgTemplateParameterVal::post_construction_initialization() {
-  (void)get_type();
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    (void)get_type();
 }
 
 SgName SgTemplateParameterVal::get_template_parameter_name() const {

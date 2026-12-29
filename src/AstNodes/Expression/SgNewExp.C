@@ -4,6 +4,7 @@ void SgNewExp::post_construction_initialization() {
   ROSE_ASSERT(p_allocation_implicit_argument_count >= 1 &&
               p_allocation_implicit_argument_count <= 3);
   ROSE_ASSERT(p_placement_args == nullptr ||
+              SgCopyHelp::isConstructorOfCopy(this) ||
               SgCxxDefaultInitExp::is_valid_binding(
                   p_newOperatorDeclaration, p_placement_args->get_expressions(),
                   p_allocation_implicit_argument_count));

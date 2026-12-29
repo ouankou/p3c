@@ -513,6 +513,14 @@ public:
     ConstructionScope &operator=(const ConstructionScope &) = delete;
   };
   static bool isConstructingCopy(const SgNode *node);
+  // Whether any copy is incomplete. What refers to it can't be checked then;
+  // finalizeRootCopy does it.
+  static bool isCopying() { return activeScope() != nullptr; }
+  // Whether a constructor makes this node as a copy. Other copies that the node
+  // refers to can be incomplete then; finalizeRootCopy checks the node.
+  template <class T> static bool isConstructorOfCopy(const T *) {
+    return dynamic_cast<const T *>(originalOfActiveCopy()) != nullptr;
+  }
   bool isCopyingOriginal(const SgNode *node) const;
   // How many unfinished copies of a node wait for each other.
   size_t numberOfUnfinishedCopies(const SgNode *node) const;
@@ -520,6 +528,7 @@ public:
 private:
   static SgCopyHelp *&activeConstruction();
   static ConstructionScope *&activeScope();
+  static const SgNode *originalOfActiveCopy();
 
 public:
   // STL map type
@@ -1823,6 +1832,11 @@ bool SgCopyHelp::isConstructingCopy(const SgNode *node) {
     return false;
   const auto &originals = help->get_originalNodesForCopy(node);
   return !originals.empty() && originals.count(node) == 0;
+}
+
+const SgNode *SgCopyHelp::originalOfActiveCopy() {
+  const ConstructionScope *scope = activeScope();
+  return scope != nullptr ? scope->original : nullptr;
 }
 
 SgNode *SgTreeCopy::copyAst(const SgNode *n) {

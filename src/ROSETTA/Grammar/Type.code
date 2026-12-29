@@ -276,6 +276,8 @@ SgFunctionDeclaration *get_exception_specification_pattern() const {
   return p_exception_specification_pattern;
 }
 SgFunctionType *get_semantic_signature() const { return p_semantic_signature; }
+//! Check that the canonical type of a written one has the same signature.
+void validate_semantic_signature() const;
 static void validate_exception_specification(
     exception_specification_kind_enum, SgExpression *, const SgTypePtrList &,
     const std::vector<bool> &, SgFunctionDeclaration *, SgFunctionDeclaration *,
@@ -1407,7 +1409,9 @@ SgNonrealType::SgNonrealType(const SgNonrealType &X)
 }
 
 void SgNonrealType::post_construction_initialization() {
-  validate_aliased_type();
+  const bool copying = SgCopyHelp::isConstructorOfCopy(this);
+  if (!copying)
+    validate_aliased_type();
   ROSE_ASSERT(p_owned_aliased_types.empty());
   if (p_aliased_type == nullptr)
     return;
@@ -1466,7 +1470,8 @@ void SgNonrealType::post_construction_initialization() {
       append(imaginary->get_base_type());
     }
   }
-  validate_aliased_type();
+  if (!copying)
+    validate_aliased_type();
 }
 
 void SgNonrealType::validate_aliased_type() const {
@@ -1854,6 +1859,35 @@ SgFunctionType::get_exception_specification_source() const {
   return owner;
 }
 
+void SgFunctionType::validate_semantic_signature() const {
+  if (p_semantic_signature == nullptr)
+    return;
+  ROSE_ASSERT(p_semantic_signature != this);
+  ROSE_ASSERT(p_semantic_signature->get_semantic_signature() == nullptr);
+  ROSE_ASSERT(!p_semantic_signature->has_source_prototype());
+  ROSE_ASSERT(!p_semantic_signature->get_source_trailing_return());
+  ROSE_ASSERT(
+      !p_semantic_signature->get_exception_specification_is_written());
+  ROSE_ASSERT(
+      !p_semantic_signature->get_exception_specification_source_is_self());
+  ROSE_ASSERT(p_semantic_signature->get_has_ellipses() == p_has_ellipses);
+  ROSE_ASSERT(p_semantic_signature->get_has_prototype() == p_has_prototype);
+  ROSE_ASSERT(p_semantic_signature->get_arguments().size() ==
+              p_argument_list->get_arguments().size());
+  auto *table = SgNode::get_globalFunctionTypeTable();
+  ASSERT_not_null(table);
+  ROSE_ASSERT(table->lookup_exact_function_type(p_semantic_signature) ==
+              p_semantic_signature);
+  // (The constructor of the base class doesn't know the class yet.)
+  if (auto *member = isSgMemberFunctionType(this)) {
+    auto *semantic = isSgMemberFunctionType(p_semantic_signature);
+    ASSERT_not_null(semantic);
+    ROSE_ASSERT(semantic->get_class_type() == member->get_class_type());
+    ROSE_ASSERT(semantic->get_mfunc_specifier() ==
+                member->get_mfunc_specifier());
+  }
+}
+
 void SgFunctionType::post_construction_initialization() {
   ROSE_ASSERT(p_return_type != NULL);
   ROSE_ASSERT(p_argument_list != NULL);
@@ -1870,24 +1904,8 @@ void SgFunctionType::post_construction_initialization() {
               p_semantic_signature != nullptr);
   ROSE_ASSERT(!p_exception_specification_source_is_self ||
               p_semantic_signature != nullptr);
-  if (p_semantic_signature != nullptr) {
-    ROSE_ASSERT(p_semantic_signature != this);
-    ROSE_ASSERT(p_semantic_signature->get_semantic_signature() == nullptr);
-    ROSE_ASSERT(!p_semantic_signature->has_source_prototype());
-    ROSE_ASSERT(!p_semantic_signature->get_source_trailing_return());
-    ROSE_ASSERT(
-        !p_semantic_signature->get_exception_specification_is_written());
-    ROSE_ASSERT(
-        !p_semantic_signature->get_exception_specification_source_is_self());
-    ROSE_ASSERT(p_semantic_signature->get_has_ellipses() == p_has_ellipses);
-    ROSE_ASSERT(p_semantic_signature->get_has_prototype() == p_has_prototype);
-    ROSE_ASSERT(p_semantic_signature->get_arguments().size() ==
-                p_argument_list->get_arguments().size());
-    auto *table = SgNode::get_globalFunctionTypeTable();
-    ASSERT_not_null(table);
-    ROSE_ASSERT(table->lookup_exact_function_type(p_semantic_signature) ==
-                p_semantic_signature);
-  }
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    validate_semantic_signature();
   if (p_exception_specification_expression != nullptr) {
     ROSE_ASSERT(p_exception_specification_expression->get_parent() == nullptr);
     p_exception_specification_expression->set_parent(this);
@@ -1900,7 +1918,8 @@ void SgFunctionType::post_construction_initialization() {
   }
   p_argument_list->validate_argument_qualification_use_sites(
       "function-type-construction");
-  p_argument_list->validate_source_prototype();
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    p_argument_list->validate_source_prototype();
   bool has_ellipses = false;
   for (SgType *argument : p_argument_list->get_arguments()) {
     ROSE_ASSERT(!SageInterface::containsUnknownType(argument));
@@ -1999,12 +2018,8 @@ unsigned int SgMemberFunctionType::get_mfunc_specifier() const {
 
 void SgMemberFunctionType::post_construction_initialization() {
   ROSE_ASSERT(p_has_prototype);
-  if (p_semantic_signature != nullptr) {
-    auto *semantic = isSgMemberFunctionType(p_semantic_signature);
-    ASSERT_not_null(semantic);
-    ROSE_ASSERT(semantic->get_class_type() == p_class_type);
-    ROSE_ASSERT(semantic->get_mfunc_specifier() == p_mfunc_specifier);
-  }
+  if (!SgCopyHelp::isConstructorOfCopy(this))
+    validate_semantic_signature();
   ROSE_ASSERT(p_class_type == NULL ||
               !SageInterface::containsUnknownType(p_class_type));
   constexpr unsigned int allowed = e_const | e_volatile | e_restrict |
