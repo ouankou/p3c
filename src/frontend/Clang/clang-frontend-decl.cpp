@@ -103,6 +103,17 @@ static void initializeVariableThreadStorage(const clang::VarDecl &source,
   }
 }
 
+// What a variable template or a specialization of one writes
+static void initializeWrittenStorage(const clang::VarDecl &source,
+                                     SgVariableDeclaration &variable) {
+  auto &storage = variable.get_declarationModifier().get_storageModifier();
+  if (source.getStorageClass() == clang::SC_Static)
+    storage.setStatic();
+  if (source.getStorageClass() == clang::SC_Extern)
+    storage.setExtern();
+  initializeVariableThreadStorage(source, variable);
+}
+
 const clang::Module *clangFrontendImportedNamespaceModule(
     const clang::NamespaceDecl *namespace_decl) {
   if (namespace_decl == nullptr || !namespace_decl->isFromASTFile()) {
@@ -40423,13 +40434,7 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   if (templated_decl->isConstexpr()) {
     var_decl->set_is_constexpr(true);
   }
-  if (templated_decl->getStorageClass() == clang::SC_Static) {
-    var_decl->get_declarationModifier().get_storageModifier().setStatic();
-  }
-  if (templated_decl->getStorageClass() == clang::SC_Extern) {
-    var_decl->get_declarationModifier().get_storageModifier().setExtern();
-  }
-  initializeVariableThreadStorage(*templated_decl, *var_decl);
+  initializeWrittenStorage(*templated_decl, *var_decl);
 
   // VisitVarTemplateDecl is the owning producer and intentionally does not
   // route through VisitDecl.  The templated VarDecl carries the effective
@@ -79869,7 +79874,11 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   }
   var_decl->set_inline_kind(variableInlineKind(
       *var_template_specialization_decl, explicit_specialization));
-  initializeVariableThreadStorage(*var_template_specialization_decl, *var_decl);
+  if (explicit_specialization)
+    initializeWrittenStorage(*var_template_specialization_decl, *var_decl);
+  else
+    initializeVariableThreadStorage(*var_template_specialization_decl,
+                                    *var_decl);
   SgInitializedName *specialization_name = var_decl->get_variables().front();
   SgVariableDefinition *specialization_definition =
       specialization_name->get_definition();
@@ -80294,16 +80303,12 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
         "VisitVarTemplatePartialSpecializationDecl:written-type");
   var_decl->set_inline_kind(variableInlineKind(
       *var_template_partial_specialization_decl, !semantic_partial));
-  initializeVariableThreadStorage(*var_template_partial_specialization_decl,
-                                  *var_decl);
+  initializeWrittenStorage(*var_template_partial_specialization_decl,
+                           *var_decl);
   var_decl->set_specialization(
       SgDeclarationStatement::e_partial_specialization);
   if (var_template_partial_specialization_decl->isConstexpr()) {
     var_decl->set_is_constexpr(true);
-  }
-  if (var_template_partial_specialization_decl->getStorageClass() ==
-      clang::SC_Static) {
-    var_decl->get_declarationModifier().get_storageModifier().setStatic();
   }
 
   SageBuilder::detachDeclarationScope(scope, parameter_scope);
