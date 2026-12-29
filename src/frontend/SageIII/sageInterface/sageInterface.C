@@ -26783,50 +26783,9 @@ vector<SgDeclarationStatement *> generateCopiesOfDependentDeclarations(
                                                       priorCanonical);
         }
       }
-      if (const SgTemplateFunctionDeclaration *templateFunction =
-              isSgTemplateFunctionDeclaration(functionDeclaration)) {
-        SgTemplateParameterPtrList copiedTemplateParameters;
-        copiedTemplateParameters.reserve(
-            templateFunction->get_templateParameters().size());
-        for (SgTemplateParameter *parameter :
-             templateFunction->get_templateParameters()) {
-          copiedTemplateParameters.push_back(
-              SageInterface::cloneDetachedGeneratedTemplateParameter(
-                  parameter, "dependent-function-template-parameter"));
-        }
-        SgFunctionParameterList *copiedParameters =
-            semanticAuxiliaryFunction
-                ? SageBuilder::buildSemanticFunctionParameterList(
-                      functionDeclaration->get_parameterList())
-                : SageBuilder::buildGeneratedFunctionParameterList(
-                      functionDeclaration->get_parameterList());
-        if (copiedParameters == NULL ||
-            copiedParameters == functionDeclaration->get_parameterList() ||
-            copiedParameters->get_parent() != NULL) {
-          fprintf(stderr,
-                  "REX_OUTLINER_INVARIANT[dependent-function-template]: "
-                  "source=%p name=%s has no detached copied parameter "
-                  "surface\n",
-                  static_cast<const void *>(functionDeclaration),
-                  functionDeclaration->get_name().str());
-          ROSE_ABORT();
-        }
-        copy_functionDeclaration =
-            SageBuilder::buildNondefiningTemplateFunctionDeclaration(
-                ownership, functionDeclaration->get_name(),
-                functionDeclaration->get_type()->get_return_type(),
-                copiedParameters, copyScope, &copiedTemplateParameters);
-        if (isSgTemplateFunctionDeclaration(copy_functionDeclaration) == NULL ||
-            copy_functionDeclaration->get_linkage() !=
-                functionDeclaration->get_linkage()) {
-          copy_functionDeclaration->set_linkage(
-              functionDeclaration->get_linkage());
-        }
-      } else {
-        copy_functionDeclaration =
-            SageBuilder::buildNondefiningFunctionDeclaration(
-                ownership, functionDeclaration, copyScope);
-      }
+      copy_functionDeclaration =
+          SageBuilder::buildNondefiningFunctionDeclaration(
+              ownership, functionDeclaration, copyScope);
       if (prototypeBoundary != nullptr)
         Outliner::Preprocess::moveLeadingPreprocessorPrefixForPrototype(
             prototypeBoundary, copy_functionDeclaration);
@@ -37047,8 +37006,9 @@ SgFunctionDeclaration *SageInterface::buildFunctionPrototype(
         static_cast<void *>(functionDeclaration->get_definingDeclaration()));
     ROSE_ABORT();
   }
+  // template <> int list<int>::size();
   if (isSgMemberFunctionDeclaration(functionDeclaration) != NULL &&
-      structuralOwner != scope) {
+      structuralOwner != scope && !functionDeclaration->isSpecialization()) {
     fprintf(stderr,
             "REX_AST_INVARIANT[function-prototype-owner]: member=%p name=%s "
             "is structurally owned outside its semantic class scope; a "
@@ -37058,177 +37018,11 @@ SgFunctionDeclaration *SageInterface::buildFunctionPrototype(
     ROSE_ABORT();
   }
 
-  auto cloneTemplateParametersForPrototype =
-      [](const SgTemplateParameterPtrList &source) {
-        SgTemplateParameterPtrList result;
-        result.reserve(source.size());
-        for (SgTemplateParameter *parameter : source) {
-          ASSERT_not_null(parameter);
-          SgTemplateParameter *copy =
-              SageInterface::cloneDetachedGeneratedTemplateParameter(
-                  parameter, "function-prototype-template-parameter");
-          result.push_back(copy);
-        }
-        return result;
-      };
-
-  SgFunctionDeclaration *nondefiningFunctionDeclaration = NULL;
-
-  SgName name = functionDeclaration->get_name();
-  const SgName semanticInstantiationName = functionDeclaration->get_name();
-  SgType *return_type = functionDeclaration->get_type()->get_return_type();
-
-  SgFunctionParameterList *param_list = nullptr;
-  bool buildTemplateInstantiation = false;
-  SgTemplateArgumentPtrList *templateArgumentsList = NULL;
-
-  if (functionDeclaration->variantT() == V_SgFunctionDeclaration ||
-      functionDeclaration->variantT() == V_SgMemberFunctionDeclaration) {
-    nondefiningFunctionDeclaration = buildNondefiningFunctionDeclaration(
-        SageBuilder::function_declaration_ownership::sourceReplacementOf(
-            functionDeclaration),
-        functionDeclaration, scope);
-  } else {
-    param_list = buildFunctionParameterList(
-        functionDeclaration->get_type()->get_argument_list());
-    ROSE_ASSERT(param_list == NULL || param_list->get_parent() == NULL);
-
-    switch (functionDeclaration->variantT()) {
-    case V_SgTemplateMemberFunctionDeclaration: {
-      SgTemplateMemberFunctionDeclaration
-          *original_templateMemberFunctionDeclaration =
-              isSgTemplateMemberFunctionDeclaration(functionDeclaration);
-      ROSE_ASSERT(original_templateMemberFunctionDeclaration != NULL);
-
-      SgTemplateMemberFunctionDeclaration *templateMemberFunctionDeclaration =
-          NULL;
-
-      unsigned int functionConstVolatileFlags = 0;
-
-      ROSE_ASSERT(original_templateMemberFunctionDeclaration->get_type() !=
-                  NULL);
-
-      SgMemberFunctionType *memberFunctionType = isSgMemberFunctionType(
-          original_templateMemberFunctionDeclaration->get_type());
-      ROSE_ASSERT(memberFunctionType != NULL);
-
-      functionConstVolatileFlags = memberFunctionType->get_mfunc_specifier();
-
-      SgTemplateParameterPtrList templateParameterList =
-          cloneTemplateParametersForPrototype(
-              original_templateMemberFunctionDeclaration
-                  ->get_templateParameters());
-      templateMemberFunctionDeclaration =
-          buildNondefiningTemplateMemberFunctionDeclaration(
-              SageBuilder::function_declaration_ownership::sourceReplacementOf(
-                  functionDeclaration),
-              name, return_type, param_list, scope, functionConstVolatileFlags,
-              &templateParameterList, &templateParameterList);
-      nondefiningFunctionDeclaration = templateMemberFunctionDeclaration;
-
-      ROSE_ASSERT(nondefiningFunctionDeclaration != NULL);
-
-      break;
-    }
-
-    case V_SgTemplateFunctionDeclaration: {
-      SgTemplateFunctionDeclaration *original_templateFunctionDeclaration =
-          isSgTemplateFunctionDeclaration(functionDeclaration);
-      ROSE_ASSERT(original_templateFunctionDeclaration != NULL);
-
-      SgTemplateFunctionDeclaration *templateFunctionDeclaration = NULL;
-
-      SgTemplateParameterPtrList templateParameterList =
-          cloneTemplateParametersForPrototype(
-              original_templateFunctionDeclaration->get_templateParameters());
-
-      templateFunctionDeclaration = buildNondefiningTemplateFunctionDeclaration(
+  SgFunctionDeclaration *nondefiningFunctionDeclaration =
+      buildNondefiningFunctionDeclaration(
           SageBuilder::function_declaration_ownership::sourceReplacementOf(
               functionDeclaration),
-          name, return_type, param_list, scope, &templateParameterList);
-      nondefiningFunctionDeclaration = templateFunctionDeclaration;
-
-      ROSE_ASSERT(nondefiningFunctionDeclaration != NULL);
-
-      break;
-    }
-
-    case V_SgTemplateInstantiationMemberFunctionDecl: {
-      buildTemplateInstantiation = true;
-
-      SgTemplateInstantiationMemberFunctionDecl
-          *templateInstantiationMemberFunctionDecl =
-              isSgTemplateInstantiationMemberFunctionDecl(functionDeclaration);
-      ROSE_ASSERT(templateInstantiationMemberFunctionDecl != NULL);
-      templateArgumentsList =
-          &(templateInstantiationMemberFunctionDecl->get_templateArguments());
-      name = templateInstantiationMemberFunctionDecl->get_templateName();
-      SgMemberFunctionDeclaration *original_memberFunctionDeclaration =
-          isSgMemberFunctionDeclaration(functionDeclaration);
-      ROSE_ASSERT(original_memberFunctionDeclaration != NULL);
-
-      SgMemberFunctionDeclaration *memberFunctionDeclaration = NULL;
-
-      unsigned int functionConstVolatileFlags = 0;
-
-      ROSE_ASSERT(original_memberFunctionDeclaration->get_type() != NULL);
-
-      SgMemberFunctionType *memberFunctionType = isSgMemberFunctionType(
-          original_memberFunctionDeclaration->get_type());
-      ROSE_ASSERT(memberFunctionType != NULL);
-      functionConstVolatileFlags = memberFunctionType->get_mfunc_specifier();
-
-      memberFunctionDeclaration = buildNondefiningMemberFunctionDeclaration(
-          SageBuilder::function_declaration_ownership::sourceReplacementOf(
-              functionDeclaration),
-          name, return_type, param_list, scope, functionConstVolatileFlags,
-          buildTemplateInstantiation, templateArgumentsList,
-          &semanticInstantiationName,
-          templateInstantiationMemberFunctionDecl->get_templateDeclaration(),
-          &templateInstantiationMemberFunctionDecl
-               ->get_deducedTemplateArguments());
-      nondefiningFunctionDeclaration = memberFunctionDeclaration;
-      ROSE_ASSERT(nondefiningFunctionDeclaration != NULL);
-      break;
-    }
-
-    case V_SgTemplateInstantiationFunctionDecl: {
-      // This is for a non-member non-template function declaration.
-      buildTemplateInstantiation = true;
-      SgTemplateInstantiationFunctionDecl *templateInstantiationFunctionDecl =
-          isSgTemplateInstantiationFunctionDecl(functionDeclaration);
-      ROSE_ASSERT(templateInstantiationFunctionDecl != NULL);
-      templateArgumentsList =
-          &(templateInstantiationFunctionDecl->get_templateArguments());
-      name = templateInstantiationFunctionDecl->get_templateName();
-      nondefiningFunctionDeclaration = buildNondefiningFunctionDeclaration(
-          SageBuilder::function_declaration_ownership::sourceReplacementOf(
-              functionDeclaration),
-          name, return_type, param_list, scope, buildTemplateInstantiation,
-          templateArgumentsList, SgStorageModifier::e_default,
-          /*forceFreeFunctionScope=*/false, &semanticInstantiationName,
-          templateInstantiationFunctionDecl->get_templateDeclaration(),
-          &templateInstantiationFunctionDecl->get_deducedTemplateArguments());
-      ROSE_ASSERT(nondefiningFunctionDeclaration != NULL);
-      break;
-    }
-
-    default: {
-      delete param_list;
-      param_list = NULL;
-      fprintf(stderr,
-              "REX_AST_INVARIANT[function-prototype-kind]: function=%p name=%s "
-              "has unsupported node kind %s\n",
-              static_cast<void *>(functionDeclaration),
-              functionDeclaration->get_name().str(),
-              functionDeclaration->class_name().c_str());
-      ROSE_ABORT();
-    }
-    }
-  }
-
-  ROSE_ASSERT(param_list == NULL || param_list->get_parent() != NULL);
-
+          functionDeclaration, scope);
   ROSE_ASSERT(nondefiningFunctionDeclaration != NULL);
   ROSE_ASSERT(
       nondefiningFunctionDeclaration->get_firstNondefiningDeclaration() ==
@@ -37371,8 +37165,10 @@ SgDeclarationStatement *SageInterface::replaceFunctionDefinitionWithDeclaration(
 
   SgMemberFunctionDeclaration *member =
       isSgMemberFunctionDeclaration(functionDefinition);
+  // An explicit specialization can be declared outside of its class, too.
   const bool isOutOfClassMember =
-      member != NULL && functionDefinition->get_parent() != semanticScope;
+      member != NULL && functionDefinition->get_parent() != semanticScope &&
+      !functionDefinition->isSpecialization();
 
   SgDeclarationStatement *sourceReplacement = NULL;
   SgFunctionDeclaration *prototype = NULL;
