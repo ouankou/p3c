@@ -7417,6 +7417,25 @@ bool ClangToSageTranslator::VisitArrayTypeTraitExpr(
   return VisitExpr(array_type_trait_expr, node);
 }
 
+// Clang has no declaration for some of its built-in functions, only a kind of
+// expression.
+static SgFunctionCallExp *buildBuiltinCall(const std::string &name,
+                                           SgType *type,
+                                           SgExprListExp *arguments) {
+  SgFunctionCallExp *call = SageBuilder::buildFunctionCallExp_nfi(
+      name, type, arguments, SageBuilder::topScopeStack());
+  SgFunctionDeclaration *function =
+      isSgFunctionRefExp(call->get_function())->get_symbol()->get_declaration();
+  if (function->get_frontend_source_ownership() ==
+      SgFunctionDeclaration::e_frontend_source_unclassified) {
+    function->initialize_frontend_source_ownership(
+        SgFunctionDeclaration::e_frontend_source_implicit);
+    function->initialize_frontend_declaration_origin(
+        SgFunctionDeclaration::e_frontend_declaration_implicit);
+  }
+  return call;
+}
+
 bool ClangToSageTranslator::VisitAtomicExpr(clang::AtomicExpr *atomic_expr,
                                             SgNode **node) {
   SgExprListExp *args = SageBuilder::buildExprListExp_nfi();
@@ -7596,17 +7615,15 @@ bool ClangToSageTranslator::VisitAtomicExpr(clang::AtomicExpr *atomic_expr,
   const clang::SourceRange atomic_range = atomic_expr->getSourceRange();
   applySourceRange(args, atomic_range);
 
-  SgFunctionCallExp *call = SageBuilder::buildFunctionCallExp_nfi(
-      builtin_name, return_type, args, SageBuilder::topScopeStack());
-  SgExpression *callee = call != nullptr ? call->get_function() : nullptr;
+  SgFunctionCallExp *call = buildBuiltinCall(builtin_name, return_type, args);
   const clang::SourceLocation builtin_location = atomic_expr->getBuiltinLoc();
-  if (call == nullptr || callee == nullptr || !builtin_location.isValid()) {
+  if (!builtin_location.isValid()) {
     std::cerr << "REX_FRONTEND_INVARIANT[atomic-expression-source]: atomic "
-                 "builtin has no exact call, callee, or source location"
+                 "builtin has no source location"
               << std::endl;
     ROSE_ABORT();
   }
-  applySourceRange(callee,
+  applySourceRange(call->get_function(),
                    clang::SourceRange(builtin_location, builtin_location));
   *node = call;
 
@@ -18173,27 +18190,12 @@ bool ClangToSageTranslator::VisitShuffleVectorExpr(
     args->append_expression(arg);
   }
 
-  SgScopeStatement *scope = SageBuilder::topScopeStack();
-  if (scope == nullptr) {
-    std::cerr << "REX_FRONTEND_INVARIANT[shuffle-vector-scope]: Clang "
-                 "expression has no active Sage scope"
-              << std::endl;
-    ROSE_ABORT();
-  }
-
   SgType *return_type =
       buildTypeFromQualifiedType(shuffle_vector_expr->getType());
-  SgFunctionCallExp *call = SageBuilder::buildFunctionCallExp_nfi(
-      "__builtin_shufflevector", return_type, args, scope);
+  SgFunctionCallExp *call =
+      buildBuiltinCall("__builtin_shufflevector", return_type, args);
   SgFunctionRefExp *builtin_reference =
-      call != nullptr ? isSgFunctionRefExp(call->get_function()) : nullptr;
-  if (builtin_reference == nullptr) {
-    std::cerr << "REX_FRONTEND_INVARIANT[shuffle-vector-callee]: Sage "
-                 "construction did not produce one exact builtin function "
-                 "reference"
-              << std::endl;
-    ROSE_ABORT();
-  }
+      isSgFunctionRefExp(call->get_function());
   setSynthesizedFileInfo(builtin_reference);
   SageBuilder::initializeSemanticExpressionSourceProvenance(builtin_reference);
   *node = call;
