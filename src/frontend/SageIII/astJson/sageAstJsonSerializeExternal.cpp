@@ -97,104 +97,6 @@ ompDeclareVariantRegionOrdinalForJson(SgFunctionDeclaration *declaration) {
   return region_ordinal;
 }
 
-std::string rawOpenMPProducerObject(const std::vector<std::string> &fields) {
-  std::ostringstream out;
-  writeRawObject(out, 0, fields, false);
-  std::string result = out.str();
-  if (!result.empty() && result.back() == '\n') {
-    result.pop_back();
-  }
-  return result;
-}
-
-std::string rawOpenMPProducerArray(const std::vector<std::string> &elements) {
-  std::ostringstream out;
-  out << '[';
-  for (size_t index = 0; index < elements.size(); ++index) {
-    if (index != 0) {
-      out << ", ";
-    }
-    out << elements[index];
-  }
-  out << ']';
-  return out.str();
-}
-
-uint64_t requiredOpenMPProducerNodeId(
-    const std::unordered_map<const SgNode *, uint64_t> &ids, const SgNode *node,
-    const char *context) {
-  if (node == nullptr) {
-    return 0;
-  }
-  const uint64_t id = idFor(ids, node);
-  if (id == 0) {
-    throw std::runtime_error(std::string("AST JSON OpenMP ") + context +
-                             " is outside the serialized node identity set");
-  }
-  return id;
-}
-
-std::string rawOpenMPSubexpressionTypes(
-    const std::vector<OmpExactSubexpressionType> &subexpressions,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  std::vector<std::string> elements;
-  elements.reserve(subexpressions.size());
-  for (const OmpExactSubexpressionType &subexpression : subexpressions) {
-    elements.push_back(rawOpenMPProducerObject(
-        {rawIntegerField("kind", static_cast<int>(subexpression.kind())),
-         jsonString("result_type") + ": " +
-             rawTypeJson(subexpression.resultType(), ids)}));
-  }
-  return rawOpenMPProducerArray(elements);
-}
-
-std::string rawOpenACCCxxExactSemanticBindings(
-    const OpenACCCxxExactSemanticBindings &record,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  std::vector<std::string> expressions;
-  expressions.reserve(record.bindings().size());
-  for (const OpenACCCxxExactSemanticBindings::ExpressionBindings &expression :
-       record.bindings()) {
-    std::vector<std::string> identifiers;
-    identifiers.reserve(expression.identifiers().size());
-    for (const OpenACCCxxExactSemanticBindings::Binding &binding :
-         expression.identifiers()) {
-      identifiers.push_back(rawOpenMPProducerObject(
-          {rawStringField("spelling", binding.spelling()),
-           rawIntegerField("kind", static_cast<int>(binding.kind())),
-           rawIntegerField("semantic_node",
-                           requiredOpenMPProducerNodeId(
-                               ids, binding.semanticNode(),
-                               "OpenACC C/C++ semantic binding node")),
-           jsonString("symbol") + ": " +
-               rawExactBoundSymbolRef(binding.symbol(), ids)}));
-    }
-    expressions.push_back(rawOpenMPProducerObject(
-        {rawIntegerField("parse_mode",
-                         static_cast<int>(expression.parseMode())),
-         rawStringField("expression", expression.expression()),
-         jsonString("identifiers") + ": " + rawOpenMPProducerArray(identifiers),
-         jsonString("subexpressions") + ": " +
-             rawOpenMPSubexpressionTypes(expression.subexpressions(), ids)}));
-  }
-  return rawOpenMPProducerObject(
-      {jsonString("expressions") + ": " + rawOpenMPProducerArray(expressions)});
-}
-
-std::string rawOpenMPProducerSemanticRecords(
-    SgPragmaDeclaration *pragma,
-    const std::unordered_map<const SgNode *, uint64_t> &ids) {
-  OpenMPProducerSemanticRecords records =
-      OmpSupport::snapshotOpenMPProducerSemanticRecords(pragma);
-  const std::string exact_bindings =
-      records.openacc_cxx_semantic_bindings.has_value()
-          ? rawOpenACCCxxExactSemanticBindings(
-                *records.openacc_cxx_semantic_bindings, ids)
-          : "null";
-  return rawOpenMPProducerObject(
-      {jsonString("openacc_cxx_semantic_bindings") + ": " + exact_bindings});
-}
-
 std::string rawUnsignedCharListJson(const SgUnsignedCharList &roles) {
   std::ostringstream out;
   out << "[";
@@ -1727,8 +1629,6 @@ rawNodeProperties(SgNode *node,
         rawStringField("cxx_source_text", pragma->get_cxx_source_text()));
     fields.push_back(rawBoolField("cxx_top_level_macro_expansion",
                                   pragma->get_cxx_top_level_macro_expansion()));
-    fields.push_back(jsonString("openmp_producer_semantic_records") + ": " +
-                     rawOpenMPProducerSemanticRecords(pragma, ids));
   }
   if (SgAccessLabelStatement *label = isSgAccessLabelStatement(node)) {
     label->validate();

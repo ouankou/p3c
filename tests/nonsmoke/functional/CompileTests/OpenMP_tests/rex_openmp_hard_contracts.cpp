@@ -1,11 +1,7 @@
 #include "ompAstConstruction.h"
 #include "rose.h"
 
-#include <type_traits>
-
 int main(int argc, char **argv) {
-  static_assert(!std::is_default_constructible_v<OmpExactSubexpressionType>);
-
   constexpr const char *fixtureFilename = "rex_openmp_hard_contracts.cpp";
   SgSourceFile sourceFile;
   sourceFile.set_file_info(new Sg_File_Info(fixtureFilename, 1, 1));
@@ -47,11 +43,6 @@ int main(int argc, char **argv) {
     SageInterface::setOneSourcePositionForTransformation(statement);
     SageInterface::appendStatement(statement, scope);
     static_cast<void>(statement->get_mangled_name());
-    return 0;
-  }
-  if (mode == "malformed-subexpression-type") {
-    static_cast<void>(
-        OmpExactSubexpressionType(OmpExactSubexpressionKind::add, nullptr));
     return 0;
   }
   if (mode == "combined-order-republication") {

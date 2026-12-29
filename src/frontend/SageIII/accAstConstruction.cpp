@@ -62,10 +62,7 @@ SgExpression *parseAccExpression(SgPragmaDeclaration *pragma,
                         "invalid OpenACC host-expression parse request");
   }
   const std::string parserInput = "expr (" + spelling + ")\n";
-  OmpSupport::beginOpenACCCxxExactSemanticExpression(pragma, spelling,
-                                                     OMP_EXPR_PARSE_expression);
   SgExpression *expression = parseExpression(pragma, parserInput.c_str());
-  OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
   if (expression == nullptr) {
     failAccAstInvariant("expression",
                         std::string("base-language parser produced no ") +
@@ -103,10 +100,7 @@ parseAccVariables(SgPragmaDeclaration *pragma,
   for (const openacc::VariableRef &variable : variables.values()) {
     const std::size_t oldSize = OmpSupport::openMPExpressionVariables().size();
     const std::string parserInput = "varlist " + variable.spelling() + "\n";
-    OmpSupport::beginOpenACCCxxExactSemanticExpression(
-        pragma, variable.spelling(), OMP_EXPR_PARSE_variable_list);
     parseExpression(pragma, parserInput.c_str());
-    OmpSupport::endOpenACCCxxExactSemanticExpression(pragma);
     if (OmpSupport::openMPExpressionVariables().size() != oldSize + 1) {
       failAccAstInvariant(
           "variable-list-cardinality",
@@ -826,8 +820,6 @@ SgStatement *convertOpenACCDirective(SgPragmaDeclaration *pragma,
                         "typed OpenACC directive has no pragma owner");
   }
 
-  OmpSupport::beginOpenACCCxxExactSemanticConsumption(pragma);
-
   // This complete semantic validation must run before body removal, clause
   // construction, or any other AST mutation.
   validateOpenACCDirectiveForSage(directive);
@@ -850,7 +842,6 @@ SgStatement *convertOpenACCDirective(SgPragmaDeclaration *pragma,
     failAccAstInvariant("directive-dispatch",
                         "typed OpenACC conversion produced no statement");
   }
-  OmpSupport::finishOpenACCCxxExactSemanticConsumption(pragma);
   finalizeConvertedDirective(pragma, result);
   return result;
 }

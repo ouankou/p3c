@@ -1763,32 +1763,6 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
       add_type_owned_expression_dependencies(type_of->get_base_expression());
     }
   };
-  if (SgPragmaDeclaration *pragma = isSgPragmaDeclaration(node)) {
-    OpenMPProducerSemanticRecords records =
-        OmpSupport::snapshotOpenMPProducerSemanticRecords(pragma);
-    auto add_semantic_node = [&](SgNode *semantic_node, SgSymbol *symbol) {
-      if (symbol != nullptr) {
-        addExactBoundSymbolDependency(symbol, nodes, seen);
-      }
-      if (semantic_node != nullptr && semantic_node != symbol) {
-        addSubtreeNodes(semantic_node, nodes, seen);
-        addNodeAncestors(semantic_node, nodes, seen);
-      }
-    };
-    if (records.openacc_cxx_semantic_bindings.has_value()) {
-      for (const OpenACCCxxExactSemanticBindings::ExpressionBindings &
-               expression : records.openacc_cxx_semantic_bindings->bindings()) {
-        for (const OpenACCCxxExactSemanticBindings::Binding &binding :
-             expression.identifiers()) {
-          add_semantic_node(binding.semanticNode(), binding.symbol());
-        }
-        for (const OmpExactSubexpressionType &subexpression :
-             expression.subexpressions()) {
-          add_type(subexpression.resultType());
-        }
-      }
-    }
-  }
   auto add_template_parameter = [&](auto &self,
                                     SgTemplateParameter *parameter) -> void {
     if (parameter == nullptr) {

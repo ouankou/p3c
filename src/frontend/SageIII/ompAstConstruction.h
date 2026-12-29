@@ -7,136 +7,9 @@
 #include <cstddef>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
-
-// Ordered operation contract used by the OpenACC semantic producer. C/C++
-// OpenMP has no frontend semantic producer; its independent pragma parser
-// derives result types from the completed Sage AST.
-enum class OmpExactSubexpressionKind {
-  invalid,
-  conditional,
-  assign,
-  rshift_assign,
-  lshift_assign,
-  add_assign,
-  subtract_assign,
-  multiply_assign,
-  divide_assign,
-  modulo_assign,
-  bit_and_assign,
-  bit_xor_assign,
-  bit_or_assign,
-  logical_or,
-  logical_and,
-  bit_or,
-  bit_xor,
-  bit_and,
-  equal,
-  not_equal,
-  less,
-  greater,
-  less_equal,
-  greater_equal,
-  rshift,
-  lshift,
-  add,
-  subtract,
-  multiply,
-  divide,
-  modulo,
-  cast,
-  prefix_increment,
-  unary_plus,
-  unary_minus,
-  logical_not,
-  bit_complement,
-  address_of,
-  sizeof_expression,
-  sizeof_type,
-  dereference,
-  prefix_decrement,
-  call,
-  subscript,
-  array_section,
-  member_dot,
-  member_arrow,
-  postfix_increment,
-  postfix_decrement,
-  string_literal
-};
-
-class OmpExactSubexpressionType {
-public:
-  OmpExactSubexpressionType(OmpExactSubexpressionKind kind,
-                            SgType *result_type);
-
-  OmpExactSubexpressionKind kind() const { return kind_; }
-  SgType *resultType() const { return result_type_; }
-
-private:
-  const OmpExactSubexpressionKind kind_;
-  SgType *const result_type_;
-};
-
-class OpenACCCxxExactSemanticBindings {
-public:
-  enum class BindingKind { invalid, qualifier, value, current_this };
-
-  class Binding {
-  public:
-    Binding(std::string spelling, BindingKind kind, SgNode *semantic_node,
-            SgSymbol *symbol);
-
-    const std::string &spelling() const { return spelling_; }
-    BindingKind kind() const { return kind_; }
-    SgNode *semanticNode() const { return semantic_node_; }
-    SgSymbol *symbol() const { return symbol_; }
-
-  private:
-    const std::string spelling_;
-    const BindingKind kind_;
-    SgNode *const semantic_node_;
-    SgSymbol *const symbol_;
-  };
-
-  class ExpressionBindings {
-  public:
-    ExpressionBindings(OpenMPExprParseMode parse_mode, std::string expression,
-                       std::vector<Binding> identifiers,
-                       std::vector<OmpExactSubexpressionType> subexpressions);
-
-    OpenMPExprParseMode parseMode() const { return parse_mode_; }
-    const std::string &expression() const { return expression_; }
-    const std::vector<Binding> &identifiers() const { return identifiers_; }
-    const std::vector<OmpExactSubexpressionType> &subexpressions() const {
-      return subexpressions_;
-    }
-
-  private:
-    const OpenMPExprParseMode parse_mode_;
-    const std::string expression_;
-    const std::vector<Binding> identifiers_;
-    const std::vector<OmpExactSubexpressionType> subexpressions_;
-  };
-
-  using BindingSequence = std::vector<ExpressionBindings>;
-
-  explicit OpenACCCxxExactSemanticBindings(BindingSequence bindings);
-
-  const BindingSequence &bindings() const { return bindings_; }
-
-private:
-  BindingSequence bindings_;
-};
-
-struct OpenMPProducerSemanticRecords {
-  std::optional<OpenACCCxxExactSemanticBindings> openacc_cxx_semantic_bindings;
-
-  bool empty() const { return !openacc_cxx_semantic_bindings.has_value(); }
-};
 
 namespace OmpSupport {
 // The OpenMP directive and expression parsers are generated as non-reentrant
@@ -164,21 +37,6 @@ private:
 void processOpenMP(SgSourceFile *&sageFilePtr);
 
 void requireOpenMPConversionSession();
-void registerOpenACCCxxExactSemanticBindings(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OpenACCCxxExactSemanticBindings bindings);
-OpenMPProducerSemanticRecords
-snapshotOpenMPProducerSemanticRecords(SgPragmaDeclaration *pragma);
-void registerOpenMPProducerSemanticRecords(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OpenMPProducerSemanticRecords records);
-void discardOpenMPProducerSemanticRecords(SgSourceFile *source_file);
-void beginOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma);
-void beginOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma,
-                                            const std::string &expression,
-                                            OpenMPExprParseMode parse_mode);
-void endOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma);
-void finishOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma);
 std::vector<SgNode *> &openMPExpressionVariables();
 void markOpenMPMergedEndClause(OpenMPClause *clause,
                                const std::string &source_text);

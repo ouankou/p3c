@@ -1473,11 +1473,6 @@ public:
       activeTransaction() = previous_;
     }
   }
-  template <class Action> void forEachSource(Action &&action) const {
-    for (const auto &node : owned_)
-      if (auto *source = isSgSourceFile(node.get()))
-        action(source);
-  }
   static void forgetDeletedNode(SgNode *node) {
     const auto forget = [node](RecordNodeConstruction *owner) {
       const auto found = owner->owned_index_.find(node);
