@@ -2753,6 +2753,11 @@ ROSE_DLL_API void setPragma(SgPragmaDeclaration *decl, SgPragma *pragma);
 ROSE_DLL_API void replaceExpression(SgExpression *oldExp, SgExpression *newExp,
                                     bool keepOldExp = false);
 
+//! Give the condition or the step of a loop, an if or a switch that contains
+//! `from` a statement of its own, so that other statements can be inserted in
+//! front of it.
+ROSE_DLL_API void moveConditionIntoStatement(SgExpression *from);
+
 //! Replace a given expression with a list of statements produced by a generator
 ROSE_DLL_API void
 replaceExpressionWithStatement(SgExpression *from,

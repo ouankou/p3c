@@ -17822,19 +17822,77 @@ public:
   }
 };
 
+// Put a labeled statement behind its label, so that a jump to the label also
+// runs what is inserted in front of the statement.
+static void separateFromLabel(SgStatement *statement) {
+  SgLabelStatement *label = isSgLabelStatement(statement->get_parent());
+  if (label == nullptr)
+    return;
+  SgStatement *first = label;
+  while (isSgLabelStatement(first->get_parent()))
+    first = isSgLabelStatement(first->get_parent());
+  if (isBodyStatement(first))
+    makeSingleStatementBodyToBlock(first);
+  replaceStatement(statement, SageBuilder::buildNullStatement());
+  insertStatementAfter(first, statement);
+}
+
+// Return the statement of an expression, in a block or at the start of a for
+// loop, so that other statements can be inserted in front of it.
+static SgStatement *requireStatementInBlock(SgExpression *expression) {
+  SgStatement *statement = getStatementOfExpression(expression);
+  separateFromLabel(statement);
+  if (!isSgForInitStatement(statement->get_parent()) &&
+      isBodyStatement(statement) && !isSgBasicBlock(statement))
+    makeSingleStatementBodyToBlock(statement);
+  return statement;
+}
+
+// Turn the comma operators around `from`, and the operators that don't always
+// evaluate it, into statements.
+static void splitControlOperators(SgExpression *from) {
+  vector<SgExpression *> operators; // the closest first
+  for (SgExpression *part = from, *whole = isSgExpression(from->get_parent());
+       whole != nullptr;
+       part = whole, whole = isSgExpression(whole->get_parent())) {
+    if (SgConditionalExp *conditional = isSgConditionalExp(whole)) {
+      if (part != conditional->get_conditional_exp())
+        operators.push_back(whole);
+    } else if (isSgCommaOpExp(whole) ||
+               ((isSgAndOp(whole) || isSgOrOp(whole)) &&
+                part != isSgBinaryOp(whole)->get_lhs_operand())) {
+      operators.push_back(whole);
+    }
+  }
+  for (auto whole = operators.rbegin(); whole != operators.rend(); ++whole) {
+    SgStatement *statement = requireStatementInBlock(*whole);
+    if (SgCommaOpExp *comma = isSgCommaOpExp(*whole)) {
+      ReleasedBinaryOperands operands =
+          releaseBinaryOperands(comma, "split-comma-operands");
+      myStatementInsert(statement,
+                        SageBuilder::buildExprStatement(operands.lhs), true);
+      replaceExpression(comma, operands.rhs);
+    } else if (SgAndOp *conjunction = isSgAndOp(*whole)) {
+      AndOpGenerator generator(conjunction);
+      replaceExpressionWithStatement(conjunction, &generator);
+    } else if (SgOrOp *disjunction = isSgOrOp(*whole)) {
+      OrOpGenerator generator(disjunction);
+      replaceExpressionWithStatement(disjunction, &generator);
+    } else {
+      ConditionalExpGenerator generator(isSgConditionalExp(*whole));
+      replaceExpressionWithStatement(*whole, &generator);
+    }
+  }
+}
+
 } // namespace SageInterface
 
 SgAssignInitializer *SageInterface::splitExpression(SgExpression *from,
                                                     string newName /* ="" */) {
   ROSE_ASSERT(from != NULL);
+  splitControlOperators(from);
 
-  SgStatement *stmt = getStatementOfExpression(from);
-  ROSE_ASSERT(stmt);
-  if (!isSgForInitStatement(stmt->get_parent())) {
-    if (isBodyStatement(stmt) && !isSgBasicBlock(stmt))
-      makeSingleStatementBodyToBlock(stmt);
-  }
-
+  SgStatement *stmt = requireStatementInBlock(from);
   SgNode *statementOwner = stmt->get_parent();
   SgScopeStatement *parent = isSgScopeStatement(statementOwner);
   if (auto *forInit = isSgForInitStatement(statementOwner)) {
@@ -17843,38 +17901,6 @@ SgAssignInitializer *SageInterface::splitExpression(SgExpression *from,
     parent = isSgScopeStatement(forLoop->get_parent());
   }
   ROSE_ASSERT(parent);
-  SgNode *fromparent = from->get_parent();
-  vector<SgExpression *> ancestors;
-  for (SgExpression *expr = from, *anc = isSgExpression(fromparent); anc != 0;
-       expr = anc, anc = isSgExpression(anc->get_parent())) {
-    if ((isSgAndOp(anc) && expr != isSgAndOp(anc)->get_lhs_operand()) ||
-        (isSgOrOp(anc) && expr != isSgOrOp(anc)->get_lhs_operand()) ||
-        (isSgConditionalExp(anc) &&
-         expr != isSgConditionalExp(anc)->get_conditional_exp()))
-      ancestors.push_back(anc); // Closest first
-  }
-  for (vector<SgExpression *>::reverse_iterator ai = ancestors.rbegin();
-       ai != ancestors.rend(); ++ai) {
-    StatementGenerator *gen;
-    switch ((*ai)->variantT()) {
-    case V_SgAndOp:
-      gen = new AndOpGenerator(isSgAndOp(*ai));
-      break;
-    case V_SgOrOp:
-      gen = new OrOpGenerator(isSgOrOp(*ai));
-      break;
-    case V_SgConditionalExp:
-      gen = new ConditionalExpGenerator(isSgConditionalExp(*ai));
-      break;
-    default:
-      ROSE_ABORT();
-    }
-    replaceExpressionWithStatement(*ai, gen);
-    delete gen;
-  }
-  if (!ancestors.empty()) {
-    return splitExpression(from, newName);
-  }
 
   SgName varname = "rose_temp__";
   if (newName.empty()) {
@@ -21885,16 +21911,7 @@ void SageInterface::changeAllBodiesToBlocks(SgNode *top,
   Visitor(createEmptyBody).traverse(top, postorder);
 }
 
-// Replace a given expression with a list of statements produced by a
-// generator.  The generator, when given a variable as input, must produce
-// some code which leaves its result in the given variable.  The output
-// from the generator is then inserted into the original program in such a
-// way that whenever the expression had previously been evaluated, the
-// statements produced by the generator are run instead and their result is
-// used in place of the expression.
-// Assumptions: not currently traversing from or the statement it is in
-void SageInterface::replaceExpressionWithStatement(SgExpression *from,
-                                                   StatementGenerator *to) {
+void SageInterface::moveConditionIntoStatement(SgExpression *from) {
   SgStatement *enclosingStatement = getStatementOfExpression(from);
   SgExprStatement *exprStatement = isSgExprStatement(enclosingStatement);
 
@@ -21906,199 +21923,197 @@ void SageInterface::replaceExpressionWithStatement(SgExpression *from,
   ROSE_ASSERT(exprStatement || forStatement || returnStatement ||
               varDeclarationStatement);
 
-  if (varDeclarationStatement) {
-    replaceSubexpressionWithStatement(from, to);
+  if (varDeclarationStatement)
+    return;
+  SgStatement *owner = isSgStatement(enclosingStatement->get_parent());
+  separateFromLabel(isSgScopeStatement(owner) && !isSgBasicBlock(owner)
+                        ? owner
+                        : enclosingStatement);
+  SgExpression *root = getRootOfExpression(from);
+  ROSE_ASSERT(root);
+  auto releaseExpressionStatementRoot =
+      [exprStatement](SgExpression *expectedRoot,
+                      const char *context) -> SgExpression * {
+    if (exprStatement == nullptr || expectedRoot == nullptr ||
+        exprStatement->get_expression() != expectedRoot ||
+        expectedRoot->get_parent() != exprStatement) {
+      fprintf(stderr,
+              "REX_AST_INVARIANT[%s]: statement=%p expression=%p "
+              "expression-parent=%p is not one exact owned root\n",
+              context, static_cast<void *>(exprStatement),
+              static_cast<void *>(expectedRoot),
+              expectedRoot != nullptr
+                  ? static_cast<void *>(expectedRoot->get_parent())
+                  : nullptr);
+      ROSE_ABORT();
+    }
+    exprStatement->set_expression(nullptr);
+    expectedRoot->set_parent(nullptr);
+    return expectedRoot;
+  };
+  if (forStatement && forStatement->get_increment() == root) {
+    SageInterface::moveForStatementIncrementIntoBody(forStatement);
   } else {
-    SgExpression *root = getRootOfExpression(from);
-    ROSE_ASSERT(root);
-    auto releaseExpressionStatementRoot =
-        [exprStatement](SgExpression *expectedRoot,
-                        const char *context) -> SgExpression * {
-      if (exprStatement == nullptr || expectedRoot == nullptr ||
-          exprStatement->get_expression() != expectedRoot ||
-          expectedRoot->get_parent() != exprStatement) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[%s]: statement=%p expression=%p "
-                "expression-parent=%p is not one exact owned root\n",
-                context, static_cast<void *>(exprStatement),
-                static_cast<void *>(expectedRoot),
-                expectedRoot != nullptr
-                    ? static_cast<void *>(expectedRoot->get_parent())
-                    : nullptr);
-        ROSE_ABORT();
-      }
-      exprStatement->set_expression(nullptr);
-      expectedRoot->set_parent(nullptr);
-      return expectedRoot;
-    };
-    {
-      if (forStatement && forStatement->get_increment() == root) {
-        SageInterface::moveForStatementIncrementIntoBody(forStatement);
-        replaceSubexpressionWithStatement(from, to);
-      } else {
-        SgStatement *enclosingStmtParent =
-            isSgStatement(enclosingStatement->get_parent());
-        ROSE_ASSERT(enclosingStmtParent);
-        SgWhileStmt *whileStatement = isSgWhileStmt(enclosingStmtParent);
-        SgDoWhileStmt *doWhileStatement = isSgDoWhileStmt(enclosingStmtParent);
-        SgIfStmt *ifStatement = isSgIfStmt(enclosingStmtParent);
-        SgSwitchStatement *switchStatement =
-            isSgSwitchStatement(enclosingStmtParent);
-        SgForStatement *enclosingForStatement =
-            isSgForStatement(enclosingStmtParent);
-        if (enclosingForStatement &&
-            enclosingForStatement->get_test() == exprStatement) {
-          // Convert test of for statement:
-          // for (init; e; step) body; (where e contains from) becomes
-          // for (init; true; step) {
-          //   bool temp;
-          //   temp = e;
-          //   if (!temp) break;
-          //   body;
-          // }
-          // in which "temp = e;" is rewritten further
-          pushTestIntoBody(enclosingForStatement);
-          replaceSubexpressionWithStatement(from, to);
-        } else if (whileStatement &&
-                   whileStatement->get_condition() == exprStatement) {
-          // Convert while statement:
-          // while (e) body; (where e contains from) becomes
-          // while (true) {
-          //   bool temp;
-          //   temp = e;
-          //   if (!temp) break;
-          //   body;
-          // }
-          // in which "temp = e;" is rewritten further
-          pushTestIntoBody(whileStatement);
-          replaceSubexpressionWithStatement(from, to);
-        } else if (doWhileStatement &&
-                   doWhileStatement->get_condition() == exprStatement) {
-          // Convert do-while statement:
-          // do body; while (e); (where e contains from) becomes
-          // {bool temp = true;
-          //  do {
-          //    body (with "continue" changed to "goto label";
-          //    label:
-          //    temp = e;} while (temp);}
-          // in which "temp = e;" is rewritten further
-          SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
-          ROSE_ASSERT(doWhileStatement->get_parent());
-          myStatementInsert(doWhileStatement, new_statement, false);
-          SageInterface::myRemoveStatement(doWhileStatement);
-          SgName varname =
-              generateUniqueVariableName(new_statement, "rose_inline_do_test_");
-          SgAssignInitializer *assignInitializer =
-              buildAssignInitializer(buildBoolValExp(true), buildBoolType());
-          SgVariableDeclaration *new_decl = buildVariableDeclaration(
-              varname, buildBoolType(), assignInitializer, new_statement);
+    SgStatement *enclosingStmtParent =
+        isSgStatement(enclosingStatement->get_parent());
+    ROSE_ASSERT(enclosingStmtParent);
+    SgWhileStmt *whileStatement = isSgWhileStmt(enclosingStmtParent);
+    SgDoWhileStmt *doWhileStatement = isSgDoWhileStmt(enclosingStmtParent);
+    SgIfStmt *ifStatement = isSgIfStmt(enclosingStmtParent);
+    SgSwitchStatement *switchStatement =
+        isSgSwitchStatement(enclosingStmtParent);
+    SgForStatement *enclosingForStatement =
+        isSgForStatement(enclosingStmtParent);
+    if (enclosingForStatement &&
+        enclosingForStatement->get_test() == exprStatement) {
+      // Convert test of for statement:
+      // for (init; e; step) body; (where e contains from) becomes
+      // for (init; true; step) {
+      //   bool temp;
+      //   temp = e;
+      //   if (!temp) break;
+      //   body;
+      // }
+      // in which "temp = e;" is rewritten further
+      pushTestIntoBody(enclosingForStatement);
+    } else if (whileStatement &&
+               whileStatement->get_condition() == exprStatement) {
+      // Convert while statement:
+      // while (e) body; (where e contains from) becomes
+      // while (true) {
+      //   bool temp;
+      //   temp = e;
+      //   if (!temp) break;
+      //   body;
+      // }
+      // in which "temp = e;" is rewritten further
+      pushTestIntoBody(whileStatement);
+    } else if (doWhileStatement &&
+               doWhileStatement->get_condition() == exprStatement) {
+      // Convert do-while statement:
+      // do body; while (e); (where e contains from) becomes
+      // {bool temp = true;
+      //  do {
+      //    body (with "continue" changed to "goto label";
+      //    label:
+      //    temp = e;} while (temp);}
+      // in which "temp = e;" is rewritten further
+      SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
+      ROSE_ASSERT(doWhileStatement->get_parent());
+      myStatementInsert(doWhileStatement, new_statement, false);
+      SageInterface::myRemoveStatement(doWhileStatement);
+      SgName varname =
+          generateUniqueVariableName(new_statement, "rose_inline_do_test_");
+      SgAssignInitializer *assignInitializer =
+          buildAssignInitializer(buildBoolValExp(true), buildBoolType());
+      SgVariableDeclaration *new_decl = buildVariableDeclaration(
+          varname, buildBoolType(), assignInitializer, new_statement);
 
-          SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
-          ROSE_ASSERT(varsym);
+      SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
+      ROSE_ASSERT(varsym);
 
-          SageInterface::appendStatement(new_decl, new_statement);
-          SageInterface::appendStatement(doWhileStatement, new_statement);
-          root = releaseExpressionStatementRoot(
-              root, "do-while-condition-expression-release");
-          SgCastExp *castExp1 = buildCastExp(root, buildBoolType());
-          SgVarRefExp *vr = buildVarRefExp(varsym);
-          vr->set_lvalue(true);
+      SageInterface::appendStatement(new_decl, new_statement);
+      SageInterface::appendStatement(doWhileStatement, new_statement);
+      root = releaseExpressionStatementRoot(
+          root, "do-while-condition-expression-release");
+      SgCastExp *castExp1 = buildCastExp(root, buildBoolType());
+      SgVarRefExp *vr = buildVarRefExp(varsym);
+      vr->set_lvalue(true);
 
-          SgExprStatement *temp_setup =
-              SageBuilder::buildAssignStatement(vr, castExp1);
+      SgExprStatement *temp_setup =
+          SageBuilder::buildAssignStatement(vr, castExp1);
 
-          SageInterface::addStepToLoopBody(doWhileStatement, temp_setup);
-          SgVarRefExp *varsymVr = buildVarRefExp(varsym);
+      SageInterface::addStepToLoopBody(doWhileStatement, temp_setup);
+      SgVarRefExp *varsymVr = buildVarRefExp(varsym);
 
-          SgExprStatement *condStmt = SageBuilder::buildExprStatement(varsymVr);
-          SageInterface::setLoopCondition(doWhileStatement, condStmt);
-          SageInterface::deepDelete(exprStatement);
-          replaceSubexpressionWithStatement(from, to);
-        } else if (ifStatement &&
-                   ifStatement->get_conditional() == exprStatement) {
-          SgType *conditionType = SageInterface::getBoolType(ifStatement);
-          SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
-          ROSE_ASSERT(ifStatement->get_parent());
-          myStatementInsert(ifStatement, new_statement, false);
-          SageInterface::myRemoveStatement(ifStatement);
-          SgName varname =
-              generateUniqueVariableName(new_statement, "rose_inline_if_test_");
-          SgBoolValExp *trueVal = buildBoolValExp(true);
+      SgExprStatement *condStmt = SageBuilder::buildExprStatement(varsymVr);
+      SageInterface::setLoopCondition(doWhileStatement, condStmt);
+      SageInterface::deepDelete(exprStatement);
+    } else if (ifStatement && ifStatement->get_conditional() == exprStatement) {
+      SgType *conditionType = SageInterface::getBoolType(ifStatement);
+      SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
+      ROSE_ASSERT(ifStatement->get_parent());
+      myStatementInsert(ifStatement, new_statement, false);
+      SageInterface::myRemoveStatement(ifStatement);
+      SgName varname =
+          generateUniqueVariableName(new_statement, "rose_inline_if_test_");
+      SgBoolValExp *trueVal = buildBoolValExp(true);
 
-          SgAssignInitializer *ai =
-              buildAssignInitializer(trueVal, conditionType);
+      SgAssignInitializer *ai = buildAssignInitializer(trueVal, conditionType);
 
-          SgVariableDeclaration *new_decl = buildVariableDeclaration(
-              varname, conditionType, ai, new_statement);
-          SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
-          ROSE_ASSERT(varsym);
-          SageInterface::appendStatement(new_decl, new_statement);
+      SgVariableDeclaration *new_decl =
+          buildVariableDeclaration(varname, conditionType, ai, new_statement);
+      SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
+      ROSE_ASSERT(varsym);
+      SageInterface::appendStatement(new_decl, new_statement);
 
-          root = releaseExpressionStatementRoot(
-              root, "if-condition-expression-release");
-          SgCastExp *castExp2 = SageBuilder::buildCastExp(root, conditionType);
-          SgVarRefExp *vr = buildVarRefExp(varsym);
-          vr->set_lvalue(true);
-          SgExprStatement *temp_setup =
-              SageBuilder::buildAssignStatement(vr, castExp2);
-          SageInterface::appendStatement(temp_setup, new_statement);
-          SageInterface::appendStatement(ifStatement, new_statement);
-          SgVarRefExp *vr2 = SageBuilder::buildVarRefExp(varsym);
-          SgExprStatement *es = SageBuilder::buildExprStatement(vr2);
-          ifStatement->set_conditional(es);
-          es->set_parent(ifStatement);
-          exprStatement->set_parent(nullptr);
-          SageInterface::deleteAST(
-              exprStatement, SageInterface::DeleteAstMode::kRequireIsolated);
-          replaceSubexpressionWithStatement(from, to);
-        } else if (switchStatement &&
-                   switchStatement->get_item_selector() == exprStatement) {
-          SgExpression *switchCond = releaseExpressionStatementRoot(
-              root, "switch-condition-expression-release");
-          SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
-          ROSE_ASSERT(switchStatement->get_parent());
-          myStatementInsert(switchStatement, new_statement, false);
-          SageInterface::myRemoveStatement(switchStatement);
-          SgName varname = generateUniqueVariableName(
-              new_statement, "rose_inline_switch_test_");
-          SgType *switch_type = switchCond->get_type();
-          SgVariableDeclaration *new_decl =
-              SageBuilder::buildVariableDeclaration(
-                  varname, switch_type,
-                  SageBuilder::buildAssignInitializer(switchCond, switch_type),
-                  new_statement);
-          SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
-          ROSE_ASSERT(varsym);
-          SageInterface::appendStatement(new_decl, new_statement);
+      root = releaseExpressionStatementRoot(root,
+                                            "if-condition-expression-release");
+      SgCastExp *castExp2 = SageBuilder::buildCastExp(root, conditionType);
+      SgVarRefExp *vr = buildVarRefExp(varsym);
+      vr->set_lvalue(true);
+      SgExprStatement *temp_setup =
+          SageBuilder::buildAssignStatement(vr, castExp2);
+      SageInterface::appendStatement(temp_setup, new_statement);
+      SageInterface::appendStatement(ifStatement, new_statement);
+      SgVarRefExp *vr2 = SageBuilder::buildVarRefExp(varsym);
+      SgExprStatement *es = SageBuilder::buildExprStatement(vr2);
+      ifStatement->set_conditional(es);
+      es->set_parent(ifStatement);
+      exprStatement->set_parent(nullptr);
+      SageInterface::deleteAST(exprStatement,
+                               SageInterface::DeleteAstMode::kRequireIsolated);
+    } else if (switchStatement &&
+               switchStatement->get_item_selector() == exprStatement) {
+      SgExpression *switchCond = releaseExpressionStatementRoot(
+          root, "switch-condition-expression-release");
+      SgBasicBlock *new_statement = SageBuilder::buildBasicBlock();
+      ROSE_ASSERT(switchStatement->get_parent());
+      myStatementInsert(switchStatement, new_statement, false);
+      SageInterface::myRemoveStatement(switchStatement);
+      SgName varname =
+          generateUniqueVariableName(new_statement, "rose_inline_switch_test_");
+      SgType *switch_type = switchCond->get_type();
+      SgVariableDeclaration *new_decl = SageBuilder::buildVariableDeclaration(
+          varname, switch_type,
+          SageBuilder::buildAssignInitializer(switchCond, switch_type),
+          new_statement);
+      SgVariableSymbol *varsym = SageInterface::getFirstVarSym(new_decl);
+      ROSE_ASSERT(varsym);
+      SageInterface::appendStatement(new_decl, new_statement);
 
-          SageInterface::appendStatement(switchStatement, new_statement);
-          SgVarRefExp *vr2 = SageBuilder::buildVarRefExp(varsym);
-          SgExprStatement *es = SageBuilder::buildExprStatement(vr2);
-          switchStatement->set_item_selector(es);
-          es->set_parent(switchStatement);
-          replaceSubexpressionWithStatement(from, to);
-        } else {
-          replaceSubexpressionWithStatement(from, to);
-        }
-      }
+      SgVarRefExp *vr2 = SageBuilder::buildVarRefExp(varsym);
+      SgExprStatement *es = SageBuilder::buildExprStatement(vr2);
+      switchStatement->set_item_selector(es);
+      es->set_parent(switchStatement);
+      exprStatement->set_parent(nullptr);
+      SageInterface::deleteAST(exprStatement,
+                               SageInterface::DeleteAstMode::kRequireIsolated);
+      SageInterface::appendStatement(switchStatement, new_statement);
     }
   }
 }
 
-//! Replace a given expression with a list of statements produced by a
-//! generator.  The generator, when given a variable as input, must produce
-//! some code which leaves its result in the given variable.  The output
-//! from the generator is then inserted into the original program in such a
-//! way that whenever the expression had previously been evaluated, the
-//! statements produced by the generator are run instead and their result is
-//! used in place of the expression.
-//! Assumptions: not currently traversing from or the statement it is in
+// Replace a given expression with a list of statements produced by a
+// generator.  The generator, when given a variable as input, must produce
+// some code which leaves its result in the given variable.  The output
+// from the generator is then inserted into the original program in such a
+// way that whenever the expression had previously been evaluated, the
+// statements produced by the generator are run instead and their result is
+// used in place of the expression.
+// Assumptions: not currently traversing from or the statement it is in
+void SageInterface::replaceExpressionWithStatement(SgExpression *from,
+                                                   StatementGenerator *to) {
+  moveConditionIntoStatement(from);
+  replaceSubexpressionWithStatement(from, to);
+}
 
 // Similar to replaceExpressionWithStatement, but with more restrictions.
 // Assumptions: from is not within the test of a loop or if
 //              not currently traversing from or the statement it is in
 void SageInterface::replaceSubexpressionWithStatement(SgExpression *from,
                                                       StatementGenerator *to) {
+  splitControlOperators(from);
   SgStatement *stmt = getStatementOfExpression(from);
 
   if (isSgExprStatement(stmt)) {

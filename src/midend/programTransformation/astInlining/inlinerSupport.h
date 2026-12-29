@@ -16,6 +16,10 @@ ROSE_DLL_API bool isPotentiallyModified(SgVariableSymbol *symbol, SgNode *root);
 //! tree pointed to by root?
 ROSE_DLL_API bool hasAddressTaken(SgExpression *expr, SgNode *root);
 
+//! Can a braced list for an object of this type bind references to its
+//! elements?
+bool hasReferenceMember(SgType *type);
+
 //! Flatten nested blocks while preserving declaration lifetimes and semantic
 //! auxiliary scopes.
 ROSE_DLL_API void flattenBlocks(SgNode *n);

@@ -798,7 +798,9 @@ static void markAsTransformation(SgNode *ast) {
           // publication transaction.
           return true;
         }
-        if (isSuppressedFrontendNode(loc)) {
+        // What has no text, such as the start of for (;;), still has none.
+        if (isSuppressedFrontendNode(loc) ||
+            SageInterface::hasSemanticOnlyFrontendSourcePosition(loc)) {
           return true;
         }
 
@@ -917,6 +919,325 @@ static void separateDeclarationOf(SgExpression *call) {
         isSgDeclarationStatement(SageInterface::getEnclosingStatement(call)));
 }
 
+// Whether a variable of a function keeps its value between two calls
+static bool isStoredOnce(SgVariableDeclaration *declaration) {
+  return SageInterface::isStatic(declaration) ||
+         declaration->get_is_thread_local() ||
+         declaration->get_declarationModifier()
+             .get_storageModifier()
+             .get_thread_local_storage();
+}
+
+// Whether a jump from elsewhere has its target behind a statement in the same
+// block. In C++ it can't pass variables that are declared for the statement.
+static bool isPassedByJump(SgStatement *statement) {
+  while (isSgLabelStatement(statement->get_parent()))
+    statement = isSgStatement(statement->get_parent());
+  auto *block = isSgBasicBlock(statement->get_parent());
+  if (block == nullptr || !SageInterface::is_Cxx_language())
+    return false;
+  const SgStatementPtrList &statements = block->get_statements();
+  const auto next =
+      std::find(statements.begin(), statements.end(), statement) + 1;
+  const auto isBehind = [&](SgNode *node) {
+    return std::any_of(next, statements.end(), [&](SgStatement *other) {
+      return other == node || SageInterface::isAncestor(other, node);
+    });
+  };
+  auto *function = SageInterface::getEnclosingFunctionDefinition(statement);
+  for (SgNode *node : NodeQuery::querySubTree(function, V_SgGotoStatement)) {
+    SgLabelStatement *label = isSgGotoStatement(node)->get_label();
+    if (label != nullptr && isBehind(label) && !isBehind(node))
+      return true;
+  }
+  for (SgNode *node : NodeQuery::querySubTree(function, V_SgLabelRefExp))
+    if (isBehind(isSgLabelRefExp(node)->get_symbol()->get_declaration()))
+      return true;
+  for (VariantT variant : {V_SgCaseOptionStmt, V_SgDefaultOptionStmt})
+    for (SgNode *node : NodeQuery::querySubTree(function, variant))
+      if (isBehind(node) &&
+          !isBehind(SageInterface::getEnclosingNode<SgSwitchStatement>(node)))
+        return true;
+  return false;
+}
+
+// Whether statements can run in front of the one with a call instead of the
+// call. The call has to be evaluated, each time and by the running program.
+static bool canMoveAhead(SgFunctionCallExp *call) {
+  for (SgExpression *part = call, *whole = isSgExpression(call->get_parent());
+       whole != nullptr;
+       part = whole, whole = isSgExpression(whole->get_parent())) {
+    if (isSgSizeOfOp(whole) || isSgAlignOfOp(whole) || isSgNoexceptOp(whole) ||
+        isSgTypeIdOp(whole))
+      return false;
+    SgConditionalExp *conditional = isSgConditionalExp(whole);
+    // The value of a conditional expression is stored in a variable, which
+    // doesn't work for one that names an object.
+    if (conditional != nullptr && part != conditional->get_conditional_exp() &&
+        (conditional->get_lvalue() ||
+         conditional->get_operator_kind() ==
+             SgConditionalExp::e_conditional_operator_gnu_binary))
+      return false;
+  }
+
+  if (isPassedByJump(SageInterface::getEnclosingStatement(call)))
+    return false;
+
+  SgNode *user = getRootOfExpression(call)->get_parent();
+  if (SgInitializedName *variable = isSgInitializedName(user)) {
+    auto *declaration = isSgVariableDeclaration(variable->get_parent());
+    if (declaration == nullptr || isStoredOnce(declaration) ||
+        declaration->get_is_constexpr())
+      return false;
+    // A constant can be used in constant expressions.
+    SgFunctionDeclaration *callee = call->getAssociatedFunctionDeclaration();
+    if (callee != nullptr && callee->get_is_constexpr() &&
+        SageInterface::isConstType(variable->get_type()))
+      return false;
+    SgNode *owner = declaration->get_parent();
+    return isSgBasicBlock(owner) || isSgForInitStatement(owner) ||
+           isSgDeclarationGroupStatement(owner);
+  }
+  return isSgExprStatement(user) || isSgReturnStmt(user) ||
+         isSgForStatement(user);
+}
+
+// Whether a call can't change the value of an expression that is evaluated
+// ahead of it. The name of an object or array only tells where it is.
+static bool isUnaffectedByCalls(SgExpression *expression) {
+  auto names_place = [](SgType *type) {
+    type = Rose::AST::unspelledType(Rose::AST::referencedType(type));
+    return isSgArrayType(type) != nullptr || isSgClassType(type) != nullptr;
+  };
+  switch (expression->variantT()) {
+  case V_SgFunctionRefExp:
+  case V_SgMemberFunctionRefExp:
+  case V_SgThisExp:
+    return true;
+  case V_SgVarRefExp: {
+    SgType *type = expression->get_type();
+    return names_place(type) || (!SageInterface::isReferenceType(type) &&
+                                 SageInterface::isConstType(type));
+  }
+  case V_SgPntrArrRefExp:
+    if (!names_place(expression->get_type()))
+      return false;
+    break;
+  case V_SgCastExp: {
+    const auto conversion =
+        isSgCastExp(expression)->get_semantic_conversion_kind();
+    if (conversion == SgCastExp::e_semantic_conversion_UserDefinedConversion ||
+        conversion == SgCastExp::e_semantic_conversion_ConstructorConversion)
+      return false;
+    break;
+  }
+  case V_SgDotExp:
+  case V_SgArrowExp:
+  case V_SgAddressOfOp:
+  case V_SgMinusOp:
+  case V_SgNotOp:
+  case V_SgAddOp:
+  case V_SgSubtractOp:
+  case V_SgMultiplyOp:
+    break;
+  default:
+    return isSgValueExp(expression) != nullptr;
+  }
+  for (SgNode *operand : expression->get_traversalSuccessorContainer())
+    if (operand != nullptr && !isUnaffectedByCalls(isSgExpression(operand)))
+      return false;
+  return true;
+}
+
+// Whether a function has variables that exist once for all of its calls
+static bool hasStaticVariables(SgFunctionDefinition *function) {
+  for (SgNode *node :
+       NodeQuery::querySubTree(function, V_SgVariableDeclaration))
+    if (isStoredOnce(isSgVariableDeclaration(node)) &&
+        SageInterface::getEnclosingFunctionDefinition(node) == function)
+      return true;
+  return false;
+}
+
+// Without the arrow, the call of an overloaded operator in object->member has
+// to be written as object.operator->().
+static void writeArrowOperator(SgExpression *pointer) {
+  while (auto *cast = isSgCastExp(pointer)) {
+    if (cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      return;
+    pointer = cast->get_operand();
+  }
+  auto *call = isSgFunctionCallExp(pointer);
+  if (call == nullptr || call->get_source_operator_surface() !=
+                             SgFunctionCallExp::e_arrow_operator_surface)
+    return;
+  call->set_uses_operator_syntax(false);
+  call->set_source_operator_surface(SgFunctionCallExp::e_no_operator_surface);
+  call->set_source_operator_callee_form(
+      SgFunctionCallExp::e_no_operator_callee_form);
+  call->set_source_operator_operand_roles(SgUnsignedCharList());
+}
+
+// The operands of an expression in the order of their evaluation, or none if
+// there is no order
+struct OrderedOperands {
+  SgExpression *first;
+  SgExpression *second;
+  bool is_overloaded;
+};
+
+static OrderedOperands orderOperands(SgExpression *lhs, SgExpression *rhs,
+                                     const std::string &name) {
+  static const std::set<std::string> left_first = {
+      "<<", ">>", "[]", "()", "->*", ".*", ",", "&&", "||"};
+  static const std::set<std::string> comparisons = {"==", "!=", "<=", ">="};
+  if (left_first.count(name) != 0)
+    return {lhs, rhs, true};
+  if (name.back() == '=' && comparisons.count(name) == 0)
+    return {rhs, lhs, true};
+  return {};
+}
+
+// The order that C++17 defines
+static OrderedOperands getOrderedOperands(SgExpression *expression) {
+  switch (expression->variantT()) {
+  case V_SgLshiftOp:
+  case V_SgRshiftOp:
+  case V_SgPntrArrRefExp:
+  case V_SgDotStarOp:
+  case V_SgArrowStarOp:
+    return {isSgBinaryOp(expression)->get_lhs_operand(),
+            isSgBinaryOp(expression)->get_rhs_operand(), false};
+  default:
+    if (isSgAssignOp(expression) || isSgCompoundAssignOp(expression))
+      return {isSgBinaryOp(expression)->get_rhs_operand(),
+              isSgBinaryOp(expression)->get_lhs_operand(), false};
+    break;
+  }
+
+  auto *call = isSgFunctionCallExp(expression);
+  if (call == nullptr)
+    return {};
+  if (!call->get_uses_operator_syntax())
+    return {call->get_function(), call->get_args(), false};
+  SgFunctionDeclaration *callee = call->getAssociatedFunctionDeclaration();
+  const std::string prefix = "operator";
+  const std::string name =
+      callee != nullptr ? callee->get_name().getString() : "";
+  if (name.compare(0, prefix.size(), prefix) != 0)
+    return {};
+  const SgExpressionPtrList &arguments = call->get_args()->get_expressions();
+  const bool is_member = isSgMemberFunctionDeclaration(callee) != nullptr;
+  if (!is_member && arguments.size() != 2)
+    return {};
+  return orderOperands(is_member ? call->get_function() : arguments[0],
+                       is_member ? isSgExpression(call->get_args())
+                                 : arguments[1],
+                       name.substr(prefix.size()));
+}
+
+// Moves the operands of an expression that the language evaluates ahead of a
+// call into variables, because the inlined function runs in front of the whole
+// statement.
+class EarlierOperands {
+  std::vector<SgExpression *> operands;
+
+  // Add an operand. A parameter of an overloaded operator could be a reference
+  // to it.
+  bool add(SgExpression *operand, bool is_overloaded) {
+    if (auto *access = isSgDotExp(operand);
+        access != nullptr &&
+        isSgMemberFunctionRefExp(access->get_rhs_operand()))
+      operand = access->get_lhs_operand();
+    else if (auto *arrow = isSgArrowExp(operand);
+             arrow != nullptr &&
+             isSgMemberFunctionRefExp(arrow->get_rhs_operand()))
+      operand = arrow->get_lhs_operand();
+
+    if (auto *arguments = isSgExprListExp(operand)) {
+      for (SgExpression *argument : arguments->get_expressions())
+        if (!add(argument, is_overloaded))
+          return false;
+      return true;
+    }
+    if (auto *initializer = isSgAssignInitializer(operand))
+      return add(initializer->get_operand(), is_overloaded);
+    if (auto *member = isSgDesignatedInitializer(operand))
+      return add(member->get_memberInit(), is_overloaded);
+    if (auto *aggregate = isSgAggregateInitializer(operand))
+      return !hasReferenceMember(aggregate->get_type()) &&
+             add(aggregate->get_initializers(), is_overloaded);
+    if (isUnaffectedByCalls(operand))
+      return true;
+
+    SgType *type = operand->get_type();
+    SgType *object_type = Rose::AST::unspelledType(type);
+    if (SageInterface::isReferenceType(type)
+            ? isSgReferenceType(object_type) == nullptr
+            : is_overloaded || !(SageInterface::isScalarType(object_type) ||
+                                 isSgEnumType(object_type)))
+      return false;
+    operands.push_back(operand);
+    return true;
+  }
+
+  bool addOperandsAheadOf(SgExpression *part) {
+    auto *whole = isSgExpression(part->get_parent());
+    if (whole == nullptr)
+      return true;
+    if (!addOperandsAheadOf(whole))
+      return false;
+
+    if (auto *list = isSgExprListExp(whole)) {
+      SgNode *user = list->get_parent();
+      auto *aggregate = isSgAggregateInitializer(user);
+      auto *construction = isSgConstructorInitializer(user);
+      if (aggregate == nullptr &&
+          (construction == nullptr ||
+           !construction->get_is_braced_initialized())) {
+        auto *call = isSgFunctionCallExp(user);
+        const OrderedOperands order =
+            call != nullptr && call->get_uses_operator_syntax() &&
+                    is_since_cxx17
+                ? getOrderedOperands(call)
+                : OrderedOperands();
+        return order.second != part || add(order.first, order.is_overloaded);
+      }
+      for (SgExpression *element : list->get_expressions()) {
+        if (element == part)
+          break;
+        if (!isUnaffectedByCalls(element) &&
+            (aggregate == nullptr ||
+             hasReferenceMember(aggregate->get_type()) || !add(element, false)))
+          return false;
+      }
+      return true;
+    }
+    const OrderedOperands order =
+        is_since_cxx17 ? getOrderedOperands(whole) : OrderedOperands();
+    return order.second != part || add(order.first, order.is_overloaded);
+  }
+
+  bool is_since_cxx17 = false;
+
+public:
+  // Return whether all operands ahead of the call can be stored in variables.
+  bool collect(SgFunctionCallExp *call) {
+    if (!SageInterface::is_Cxx_language())
+      return true;
+    const auto standard =
+        SageInterface::getEnclosingSourceFile(call)->get_standard();
+    is_since_cxx17 = standard == SgFile::e_default_standard ||
+                     standard >= SgFile::e_cxx17_standard;
+    return addOperandsAheadOf(call);
+  }
+
+  void store() {
+    for (SgExpression *operand : operands)
+      SageInterface::splitExpression(operand);
+  }
+};
+
 bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
 
   if (Inliner::verbose) {
@@ -964,7 +1285,6 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
   SgExpression *func_ref_exp = isSgFunctionRefExp(funname);
   SgDotExp *dotexp = isSgDotExp(funname);
   SgArrowExp *arrowexp = isSgArrowExp(funname);
-  SgExpression *thisptr = 0;
   if (dotexp || arrowexp) {
     func_ref_exp = isSgBinaryOp(funname)->get_rhs_operand();
     if (auto *member = isSgMemberFunctionRefExp(func_ref_exp)) {
@@ -981,8 +1301,6 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
       }
     }
     if (dotexp) {
-      SgExpression *lhs = dotexp->get_lhs_operand();
-
       SgMemberFunctionRefExp *m_ref_exp =
           isSgMemberFunctionRefExp(func_ref_exp);
       if (m_ref_exp) {
@@ -1004,48 +1322,6 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
           return false;
         }
       }
-
-      // FIXME -- patch this into p_lvalue
-      bool is_lvalue = lhs->get_lvalue();
-      if (isSgInitializer(lhs))
-        is_lvalue = false;
-
-      if (!is_lvalue) {
-        separateDeclarationOf(funcall);
-        SgAssignInitializer *ai = SageInterface::splitExpression(lhs);
-        ROSE_ASSERT(ai);
-        SgInitializedName *in = isSgInitializedName(ai->get_parent());
-        ROSE_ASSERT(in);
-        in->set_auto_decltype(SageBuilder::buildAutoType());
-        if (isSgInitializer(ai->get_operand()))
-          removeRedundantCopyInConstruction(in);
-        lhs = dotexp->get_lhs_operand(); // Should be a var ref now
-      }
-      SgType *lhsType = lhs->get_type();
-      if (lhsType == NULL) {
-        fprintf(stderr,
-                "REX_INLINE_INVARIANT[member-object-type]: expression=%p/%s "
-                "has no exact semantic type\n",
-                static_cast<void *>(lhs), lhs->class_name().c_str());
-        ROSE_ABORT();
-      }
-      SgType *thisPointerType =
-          SageBuilder::buildPointerType(Rose::AST::referencedType(lhsType));
-      if (thisPointerType == NULL) {
-        fprintf(stderr,
-                "REX_INLINE_INVARIANT[member-object-type]: expression=%p/%s "
-                "type=%p/%s has no exact pointer type\n",
-                static_cast<void *>(lhs), lhs->class_name().c_str(),
-                static_cast<void *>(lhsType), lhsType->class_name().c_str());
-        ROSE_ABORT();
-      }
-      thisptr = SageBuilder::buildAddressOfOp(
-          SageInterface::copyExpression(lhs), thisPointerType,
-          SgAddressOfOp::e_address_operand_object);
-    } else if (arrowexp) {
-      thisptr = SageInterface::copyExpression(arrowexp->get_lhs_operand());
-    } else {
-      ROSE_ABORT();
     }
   }
 
@@ -1140,6 +1416,14 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     return false;
   }
 
+  if (hasStaticVariables(fundef)) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: all calls share the static variables "
+                   "of the function"
+                << std::endl;
+    return false;
+  }
+
   if (namesDeclarationIn(funcall->get_type(), fundef)) {
     if (Inliner::verbose)
       std::cout << "Inline returns false: the type of the result is declared "
@@ -1193,7 +1477,64 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     }
   }
 
+  EarlierOperands earlier_operands;
+  if (!canMoveAhead(funcall) || !earlier_operands.collect(funcall)) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the function can't run in front of "
+                   "the statement with the call"
+                << std::endl;
+    return false;
+  }
+
+  if (arrowexp)
+    writeArrowOperator(arrowexp->get_lhs_operand());
+
   separateDeclarationOf(funcall);
+  SageInterface::moveConditionIntoStatement(funcall);
+  earlier_operands.store();
+
+  SgExpression *thisptr = nullptr;
+  if (dotexp) {
+    SgExpression *lhs = dotexp->get_lhs_operand();
+    // FIXME -- patch this into p_lvalue
+    bool is_lvalue = lhs->get_lvalue();
+    if (isSgInitializer(lhs))
+      is_lvalue = false;
+
+    if (!is_lvalue) {
+      SgAssignInitializer *ai = SageInterface::splitExpression(lhs);
+      ROSE_ASSERT(ai);
+      SgInitializedName *in = isSgInitializedName(ai->get_parent());
+      ROSE_ASSERT(in);
+      in->set_auto_decltype(SageBuilder::buildAutoType());
+      if (isSgInitializer(ai->get_operand()))
+        removeRedundantCopyInConstruction(in);
+      lhs = dotexp->get_lhs_operand(); // Should be a var ref now
+    }
+    SgType *lhsType = lhs->get_type();
+    if (lhsType == NULL) {
+      fprintf(stderr,
+              "REX_INLINE_INVARIANT[member-object-type]: expression=%p/%s "
+              "has no exact semantic type\n",
+              static_cast<void *>(lhs), lhs->class_name().c_str());
+      ROSE_ABORT();
+    }
+    SgType *thisPointerType =
+        SageBuilder::buildPointerType(Rose::AST::referencedType(lhsType));
+    if (thisPointerType == NULL) {
+      fprintf(stderr,
+              "REX_INLINE_INVARIANT[member-object-type]: expression=%p/%s "
+              "type=%p/%s has no exact pointer type\n",
+              static_cast<void *>(lhs), lhs->class_name().c_str(),
+              static_cast<void *>(lhsType), lhsType->class_name().c_str());
+      ROSE_ABORT();
+    }
+    thisptr = SageBuilder::buildAddressOfOp(
+        SageInterface::copyExpression(lhs), thisPointerType,
+        SgAddressOfOp::e_address_operand_object);
+  } else if (arrowexp) {
+    thisptr = SageInterface::copyExpression(arrowexp->get_lhs_operand());
+  }
 
   SgVariableDeclaration *thisdecl = 0;
   SgName thisname("this__");
