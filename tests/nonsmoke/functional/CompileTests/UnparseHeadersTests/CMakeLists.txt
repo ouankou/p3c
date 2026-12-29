@@ -129,3 +129,28 @@ add_test(
     ${_rex_include_names}/rex_system_include_names.cpp -o program)
 set_tests_properties(unparse_headers_rex_system_include_names
   PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+
+# A condition with __has_embed has its answer in the output, because it would
+# find other files from there.
+set(_rex_embedded_data ${CMAKE_CURRENT_SOURCE_DIR}/rex_embedded_data)
+set(_mode_tokens -rose:unparse_tokens)
+set(_mode_headers -rose:unparseHeaderFiles
+  -rose:applicationRootDirectory ${_rex_embedded_data})
+set(_mode_header_tokens ${_mode_headers} ${_mode_tokens})
+foreach(_mode ast tokens headers header_tokens)
+  add_test(
+    NAME unparse_headers_rex_embedded_answer_${_mode}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf answer_${_mode}; mkdir -p answer_${_mode}/out; \
+       cd answer_${_mode}; : > out/source.txt; \
+       echo 9 > out/only.txt; echo 9 > out/empty.txt; \
+       \"$@\"; ./program; ! grep -r __has_embed ."
+      dummy
+      $<TARGET_FILE:testTranslator> -std=c2x -w -rose:verbose 0
+      -isystem ${_rex_embedded_data}/system
+      ${_mode_${_mode}} -rose:output out/rose_rex_embedded_answer.c
+      ${_rex_embedded_data}/rex_embedded_answer.c -o program)
+  set_tests_properties(unparse_headers_rex_embedded_answer_${_mode}
+    PROPERTIES LABELS "UNPARSEHEADERTEST;rex;UNPARSER;headers")
+endforeach()

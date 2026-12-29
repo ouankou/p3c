@@ -5786,6 +5786,9 @@ protected:
   std::unordered_map<unsigned, unsigned>
       p_physical_occurrences_by_clang_file_id;
   std::map<std::string, size_t> p_pending_module_import_names;
+  bool p_condition_asks_for_data = false;
+  // How often the condition being read expands __COUNTER__
+  unsigned p_condition_counter_steps = 0;
   // A branch that is not compiled, up to the directive that ends it.
   struct SkippedFileRange {
     unsigned end_offset;
@@ -5899,8 +5902,12 @@ public:
   void recordImportedModuleOwnership(const clang::Module *imported_module,
                                      const char *context);
   void publishIncludeOwnership(SgSourceFile *source_file) const;
-  void recordSourceDirective(clang::SourceLocation loc,
-                             PreprocessingInfo::DirectiveType directive_type);
+  PreprocessingInfo *
+  recordSourceDirective(clang::SourceLocation loc,
+                        PreprocessingInfo::DirectiveType directive_type);
+  void recordCondition(clang::SourceLocation loc,
+                       PreprocessingInfo::DirectiveType directive_type,
+                       clang::PPCallbacks::ConditionValueKind value);
 
   void
   InclusionDirective(clang::SourceLocation HashLoc,
@@ -5910,6 +5917,10 @@ public:
                      llvm::StringRef SearchPath, llvm::StringRef RelativePath,
                      const clang::Module *SuggestedModule, bool ModuleImported,
                      clang::SrcMgr::CharacteristicKind FileType) override;
+  void HasEmbed(clang::SourceLocation location, llvm::StringRef name,
+                bool isAngled, clang::OptionalFileEntryRef file) override;
+  void MacroExpands(const clang::Token &name, const clang::MacroDefinition &,
+                    clang::SourceRange, const clang::MacroArgs *) override;
   void FileChanged(clang::SourceLocation Loc, FileChangeReason Reason,
                    clang::SrcMgr::CharacteristicKind FileType,
                    clang::FileID PrevFID) override;

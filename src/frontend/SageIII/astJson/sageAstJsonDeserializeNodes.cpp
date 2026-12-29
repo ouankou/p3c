@@ -5983,6 +5983,7 @@ preprocessingInfoFieldsFromJson(const NodeRecord &record) {
              PreprocessingInfo::inside, PreprocessingInfo::before_syntax,
              PreprocessingInfo::after_syntax}),
         entry.requiredBool("transformation"),
+        entry.requiredBool("modified"),
         requiredEnum<PreprocessingInfo::OutputPlacementType>(
             entry, "output_placement", "preprocessing entry",
             {PreprocessingInfo::source_position,
@@ -6013,6 +6014,8 @@ PreparedPreprocessingInfo constructPreprocessingInfo(
       info->setAsTransformation();
     else
       info->unsetAsTransformation();
+    if (fields.modified)
+      info->setAsModified();
     info->setOutputPlacement(fields.placement);
     pending.push_back(std::move(info));
   }
