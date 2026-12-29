@@ -467,7 +467,6 @@ void writeJson(std::ostream &out, SgNode *root, Checkpoint checkpoint,
 
   out << "{\n";
   writeStringField(out, 2, "format", kFormat);
-  writeIntegerField(out, 2, "schema_version", kSchemaVersion);
   writeIntegerField(out, 2, "root_id", ids.at(root));
   writeIntegerField(out, 2, "project_files_id",
                     project_files != nullptr ? ids.at(project_files) : 0);

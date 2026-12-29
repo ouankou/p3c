@@ -16664,14 +16664,11 @@ void requireTargetAbiContract() {
 }
 
 std::string
-astJson(const std::string &properties, const std::string &schema_version,
+astJson(const std::string &properties,
         const std::string &location =
             R"({"start":{"present":false},"end":{"present":false}})") {
   return "{\n"
          "  \"format\": \"rex-sage-ast-json\",\n"
-         "  \"schema_version\": " +
-         schema_version +
-         ",\n"
          "  \"root_id\": 1,\n"
          "  \"project_files_id\": 0,\n"
          "  \"root_kind\": \"SgSourceFile\",\n"
@@ -16714,9 +16711,7 @@ void requireFailure(const std::string &json, const std::string &message) {
 void requireRecordEdgeIntegrity() {
   using namespace Rose::AstJson;
   const std::string prefix =
-      R"({"format":"rex-sage-ast-json","schema_version":)" +
-      std::to_string(kSchemaVersion) +
-      R"(,"root_id":1,"project_files_id":0,"root_kind":"SgSourceFile",
+      R"({"format":"rex-sage-ast-json","root_id":1,"project_files_id":0,"root_kind":"SgSourceFile",
          "node_count":2,"metadata":{"checkpoint":"required-fields"},"nodes":[)";
   auto record = [](int id, VariantT variant, const std::string &edges) {
     return "{\"id\":" + std::to_string(id) + ",\"kind\":\"" +
@@ -17573,8 +17568,7 @@ void requireTemporaryFunctionKeys() {
 
 void requireCheckpointOwnership() {
   const std::string valid =
-      R"({"format":"rex-sage-ast-json","schema_version":)" +
-      std::to_string(Rose::AstJson::kSchemaVersion) + R"(,
+      R"({"format":"rex-sage-ast-json",
         "root_id":1,"project_files_id":2,"root_kind":"SgSourceFile",
         "node_count":2,"metadata":{"checkpoint":"required-fields"},
         "nodes":[
@@ -18475,9 +18469,6 @@ int main() {
   requireConstexprConditionDeclarationControlFlow();
   requireDeclarationConditionPredicatePreflight();
   requireExternalVariableCopyBinding();
-  if (Rose::AstJson::kSchemaVersion != 253) {
-    throw std::runtime_error("update the required-fields schema contract");
-  }
   {
     using namespace Rose::AstJson;
     auto source = std::make_unique<SgTemplateArgument>(
@@ -18610,7 +18601,6 @@ int main() {
                   count);
     }
   }
-  const std::string schema = std::to_string(Rose::AstJson::kSchemaVersion);
   {
     using namespace Rose::AstJson;
     auto target_storage = std::make_unique<SgNamespaceDeclarationStatement>(
@@ -18757,7 +18747,7 @@ int main() {
       SageBuilder::buildTypeExpression_nfi(SageBuilder::buildIntType()),
       "conversion type-id has a foreign owner", true);
   const Rose::AstJson::AstFileRecord valid = Rose::AstJson::parseAstFileJson(
-      astJson("{\"preprocessing\": []}", schema), "required-fields");
+      astJson("{\"preprocessing\": []}"), "required-fields");
   if (valid.nodes.size() != 1) {
     throw std::runtime_error("valid AST JSON did not parse exactly one node");
   }
@@ -18768,7 +18758,7 @@ int main() {
                   "missing key: present"},
         std::pair{R"({"start":{"present":"false"},"end":{"present":false}})",
                   "not a bool"}}) {
-    requireFailure(astJson("{\"preprocessing\": []}", schema, malformed.first),
+    requireFailure(astJson("{\"preprocessing\": []}", malformed.first),
                    malformed.second);
   }
   const std::optional<unsigned int> absent_source_order =
@@ -18801,11 +18791,7 @@ int main() {
         "noninteger AST JSON translation-unit source order was accepted");
   }
 
-  requireFailure(astJson("{}", schema), "preprocessing");
-  requireFailure(astJson("{\"preprocessing\": []}", "null"), "not a number");
-  requireFailure(astJson("{\"preprocessing\": []}",
-                         std::to_string(Rose::AstJson::kSchemaVersion - 1)),
-                 "schema_version is unsupported");
+  requireFailure(astJson("{}"), "preprocessing");
   requireRemovedQualifiedNameStateRejected();
   requireGeneratedSourceIdentity();
   requireSourceCommandLine();
