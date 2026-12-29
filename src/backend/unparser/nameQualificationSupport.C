@@ -17528,6 +17528,23 @@ void NameQualificationTraversal::setNameQualification(
                                 result);
 }
 
+// Whether a class hides the enumeration, but makes the enumerators its own
+// names with "using enum"
+static bool isExportedByItsClass(SgEnumDeclaration *enumeration) {
+  auto *definition = isSgClassDefinition(enumeration->get_scope());
+  if (definition == nullptr ||
+      enumeration->get_declarationModifier().get_accessModifier().isPublic())
+    return false;
+  const SgDeclarationStatementPtrList &members = definition->get_members();
+  return std::any_of(
+      members.begin(), members.end(), [&](SgDeclarationStatement *member) {
+        auto *used = isSgUsingDeclarationStatement(member);
+        return used != nullptr && used->get_source_has_enum() &&
+               used->get_declaration()->get_firstNondefiningDeclaration() ==
+                   enumeration->get_firstNondefiningDeclaration();
+      });
+}
+
 void NameQualificationTraversal::setNameQualification(
     SgEnumVal *enumVal, SgEnumDeclaration *enumDeclaration,
     int amountOfNameQualificationRequired, SgStatement *useSiteStatement) {
@@ -17546,6 +17563,19 @@ void NameQualificationTraversal::setNameQualification(
         enumVal, scope, effectiveNameQualification,
         outputNameQualificationLength, outputGlobalQualification,
         outputTypeEvaluation);
+    // The enumerators of a scoped enumeration are not names of its scope.
+    const bool isWritten =
+        enumVal->get_explicit_name_qualification_length() >= 0;
+    auto *enumAtUse = isSgEnumDeclaration(useSiteStatement);
+    const bool isInsideEnum =
+        enumAtUse != nullptr &&
+        enumAtUse->get_firstNondefiningDeclaration() ==
+            enumDeclaration->get_firstNondefiningDeclaration();
+    if (enumDeclaration->get_isScopedEnum() && !isWritten && !isInsideEnum &&
+        !isExportedByItsClass(enumDeclaration)) {
+      qualifier += enumDeclaration->get_name().getString() + "::";
+      ++outputNameQualificationLength;
+    }
   }
 
   ROSE_ASSERT(outputTypeEvaluation == false);

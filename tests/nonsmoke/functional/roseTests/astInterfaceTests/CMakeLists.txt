@@ -79,6 +79,7 @@ set(noinst_programs
   rex_sagebuilder_typed_ownership_contract
   rex_sagebuilder_member_specifier_written
   rex_function_prototype_chain
+  rex_enumerator_qualification
   rex_unparser_subtree_context
   rex_loop_core_contracts
   rex_cast_consumer_contract
@@ -169,6 +170,12 @@ foreach(test ${group1_tests})
             ${CMAKE_CURRENT_SOURCE_DIR}/${_test_input}
   )
 endforeach()
+
+add_test(
+  NAME astInterface_rex_enumerator_qualification
+  COMMAND rex_enumerator_qualification ${TEST_CXXFLAGS} -std=c++20 -c
+          ${CMAKE_CURRENT_SOURCE_DIR}/inputrex_enumerator_qualification.C
+)
 
 add_test(
   NAME astInterface_interfaceFunctionCoverage
