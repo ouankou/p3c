@@ -1079,25 +1079,21 @@ std::vector<SgFunctionDeclaration *> CallTargetSet::solveMemberFunctionCall(
   return functionList;
 }
 
-// The signature of a callee that is a function, a pointer to one, or a
-// reference to either.  The callee of `(**pointer)()` is `pointer`, too.
-static SgFunctionType *callableIndirectSignature(SgType *type) {
-  type = AST::unspelledType(AST::referencedType(type));
-  while (SgPointerType *pointer = isSgPointerType(type))
-    type = AST::unspelledType(pointer->get_base_type());
-  return isSgFunctionType(type);
-}
-
 static void appendFunctionPointerSignatureTargets(
     SgExpression *expression, const char *context,
     Rose_STL_Container<SgFunctionDeclaration *> &functionList) {
   ASSERT_not_null(expression);
   SgProject *project = SageInterface::getProject(expression);
   ASSERT_not_null(project);
-  SgFunctionType *signature = callableIndirectSignature(expression->get_type());
+  SgFunctionType *signature =
+      isSgFunctionType(AST::calledType(expression->get_type()));
   if (signature == NULL) {
+    Sg_File_Info *source = expression->get_file_info();
     std::cerr << "REX_CALLGRAPH_INVARIANT[indirect-call-type]: context="
               << (context != NULL ? context : "<null>")
+              << " type=" << expression->get_type()->class_name()
+              << " source=" << source->get_filenameString() << ":"
+              << source->get_line() << ":" << source->get_col()
               << " callee does not have one exact function-pointer signature"
               << std::endl;
     ROSE_ABORT();
@@ -1136,35 +1132,53 @@ SgExpression *
 CallTargetSet::unwrapExactImplicitCalleeConversions(SgExpression *functionExp) {
   ASSERT_not_null(functionExp);
 
-  while (SgCommaOpExp *comma = isSgCommaOpExp(functionExp)) {
-    if (comma->get_lhs_operand() == NULL ||
-        comma->get_lhs_operand()->get_parent() != comma ||
-        comma->get_rhs_operand() == NULL ||
-        comma->get_rhs_operand()->get_parent() != comma) {
-      std::cerr << "REX_CALLGRAPH_INVARIANT[callee-comma]: comma callee has "
-                   "no exact owned left and right operands"
+  while (true) {
+    if (SgCommaOpExp *comma = isSgCommaOpExp(functionExp)) {
+      if (comma->get_lhs_operand() == NULL ||
+          comma->get_lhs_operand()->get_parent() != comma ||
+          comma->get_rhs_operand() == NULL ||
+          comma->get_rhs_operand()->get_parent() != comma) {
+        std::cerr << "REX_CALLGRAPH_INVARIANT[callee-comma]: comma callee has "
+                     "no exact owned left and right operands"
+                  << std::endl;
+        ROSE_ABORT();
+      }
+      functionExp = comma->get_rhs_operand();
+      continue;
+    }
+
+    if (SgAddressOfOp *address_of = isSgAddressOfOp(functionExp)) {
+      if (address_of->get_operand() == NULL ||
+          address_of->get_operand()->get_parent() != address_of) {
+        std::cerr << "REX_CALLGRAPH_INVARIANT[callee-address]: address-of "
+                     "callee has no exact owned operand"
+                  << std::endl;
+        ROSE_ABORT();
+      }
+      functionExp = address_of->get_operand();
+      continue;
+    }
+
+    // Macro spelling is the lexical surface.  Call-target analysis follows the
+    // exact typed expression owned by that surface.
+    if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(functionExp)) {
+      functionExp = macro->get_expanded_expression_checked();
+      continue;
+    }
+
+    SgCastExp *cast = isSgCastExp(functionExp);
+    if (cast == nullptr)
+      return functionExp;
+    if (cast->get_operand() == nullptr ||
+        cast->get_operand()->get_parent() != cast) {
+      std::cerr << "REX_CALLGRAPH_INVARIANT[callee-conversion]: callee cast "
+                   "has no exact owned operand"
                 << std::endl;
       ROSE_ABORT();
     }
-    functionExp = comma->get_rhs_operand();
-  }
-
-  while (SgAddressOfOp *address_of = isSgAddressOfOp(functionExp)) {
-    if (address_of->get_operand() == NULL ||
-        address_of->get_operand()->get_parent() != address_of) {
-      std::cerr << "REX_CALLGRAPH_INVARIANT[callee-address]: address-of "
-                   "callee has no exact owned operand"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    functionExp = address_of->get_operand();
-  }
-
-  while (SgCastExp *cast = isSgCastExp(functionExp)) {
     cast->validate_semantic_conversion();
-    if (cast->get_cast_type() != SgCastExp::e_implicit_cast) {
-      break;
-    }
+    if (cast->get_cast_type() != SgCastExp::e_implicit_cast)
+      return functionExp;
 
     const SgCastExp::semantic_conversion_kind_enum conversion_kind =
         cast->get_semantic_conversion_kind();
@@ -1303,24 +1317,13 @@ CallTargetSet::unwrapExactImplicitCalleeConversions(SgExpression *functionExp) {
     } break;
 
     default:
-      std::cerr << "REX_CALLGRAPH_INVARIANT[callee-conversion]: unsupported "
-                   "callee conversion kind="
-                << static_cast<int>(conversion_kind) << std::endl;
-      ROSE_ABORT();
+      // The result of the conversion is called:
+      //   struct action { operator function() const; };
+      //   action()(1);
+      return functionExp;
     }
     functionExp = cast->get_operand();
   }
-
-  if (SgMacroExpansionExp *macro = isSgMacroExpansionExp(functionExp)) {
-    // Macro spelling is the lexical surface.  Call-target analysis follows
-    // the exact typed expression owned by that surface, then applies the same
-    // conversion validation recursively because either side of an implicit
-    // conversion can own the macro invocation.
-    return unwrapExactImplicitCalleeConversions(
-        macro->get_expanded_expression_checked());
-  }
-
-  return functionExp;
 }
 
 void getPropertiesForSgFunctionCallExp(
@@ -1570,55 +1573,6 @@ void getPropertiesForSgFunctionCallExp(
     break;
   }
 
-  case V_SgVarRefExp: {
-    // This is an indirect function call, as in:
-    //    |void f() {
-    //    |    void (*g)();
-    //    |    g();              <------------
-    //    |}
-    // We don't know what is being called, only its type.  So assume that all
-    // functions whose type matches could be called. [Robb P. Matzke 2013-01-24]
-    appendFunctionPointerSignatureTargets(functionExp, "variable",
-                                          functionList);
-    break;
-  }
-
-  case V_SgTemplateParameterVal: {
-    // Calls through non-type template parameters (e.g. `FUNC();` inside
-    // `template<void (*FUNC)()>`) are indirect calls whose concrete target is
-    // not always encoded as a direct function-ref in the generic AST. Resolve
-    // them conservatively from the parameter's callable type, just like we do
-    // for ordinary function-pointer calls.
-    appendFunctionPointerSignatureTargets(
-        functionExp, "non-type template parameter", functionList);
-    break;
-  }
-
-  case V_SgPntrArrRefExp:
-    appendFunctionPointerSignatureTargets(functionExp, "indexed expression",
-                                          functionList);
-    break;
-
-  case V_SgConditionalExp:
-    // `(c ? f : g)()` calls the function its condition selects at run time.
-    appendFunctionPointerSignatureTargets(functionExp, "conditional expression",
-                                          functionList);
-    break;
-
-  case V_SgCastExp: {
-    SgCastExp *cast = isSgCastExp(functionExp);
-    if (cast->get_cast_type() == SgCastExp::e_implicit_cast ||
-        cast->get_operand() == NULL ||
-        cast->get_operand()->get_parent() != cast) {
-      std::cerr << "REX_CALLGRAPH_INVARIANT[callee-conversion]: explicit "
-                   "callee cast has malformed syntax/ownership state"
-                << std::endl;
-      ROSE_ABORT();
-    }
-    appendFunctionPointerSignatureTargets(cast, "explicit cast", functionList);
-    break;
-  }
-
   case V_SgConstructorInitializer: {
     std::vector<SgFunctionDeclaration *> constructors =
         CallTargetSet::solveConstructorInitializer(
@@ -1634,34 +1588,15 @@ void getPropertiesForSgFunctionCallExp(
     break;
   }
 
-  case V_SgFunctionCallExp: {
-    appendFunctionPointerSignatureTargets(functionExp, "nested call result",
-                                          functionList);
+  default:
+    // The value of an expression is called, as in
+    //   void (*g)();
+    //   g();
+    // Only the type of the function is known, so assume that all functions with
+    // this type could be called.
+    appendFunctionPointerSignatureTargets(
+        functionExp, functionExp->class_name().c_str(), functionList);
     break;
-  }
-
-  default: {
-    Sg_File_Info *source = functionExp->get_file_info();
-    std::cerr << "REX_CALLGRAPH_INVARIANT[callee-expression-kind]: call="
-              << sgFunCallExp << " callee=" << functionExp << "/"
-              << functionExp->class_name()
-              << " variant=" << static_cast<int>(functionExp->variantT())
-              << " type=" << functionExp->get_type() << "/"
-              << (functionExp->get_type() != NULL
-                      ? functionExp->get_type()->class_name()
-                      : std::string("<null>"))
-              << " parent=" << functionExp->get_parent() << "/"
-              << (functionExp->get_parent() != NULL
-                      ? functionExp->get_parent()->class_name()
-                      : std::string("<null>"))
-              << " source="
-              << (source != NULL ? source->get_filenameString()
-                                 : std::string("<null>"))
-              << ":" << (source != NULL ? source->get_line() : 0) << ":"
-              << (source != NULL ? source->get_col() : 0)
-              << " has no exact call-target dispatch" << std::endl;
-    ROSE_ABORT();
-  }
   }
 }
 void CallTargetSet::getPropertiesForExpression(

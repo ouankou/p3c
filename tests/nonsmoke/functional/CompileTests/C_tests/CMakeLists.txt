@@ -60,6 +60,7 @@ set(C_TESTCODES
   rex_frontend_function_layer_declarator_tag_owner.c
   rex_frontend_if_asm_source_provenance.c
   rex_frontend_bit_int.c
+  rex_frontend_callees.c
   rex_frontend_gnu_auto_type.c
   rex_frontend_header_tags.c
   rex_frontend_header_typedef_tags.c
@@ -1824,6 +1825,7 @@ set_tests_properties(
 
 # Each program is also split into a system header and main().
 foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
+    rex_frontend_callees
     rex_frontend_label_declarations
     rex_frontend_gnu_auto_type rex_frontend_header_tags
     rex_frontend_macro_lists rex_frontend_tag_introductions

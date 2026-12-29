@@ -121,6 +121,35 @@ inline SgType *decayedFunctionType(SgType *type) {
                                           : function;
 }
 
+// What a call of a value of this type calls: `f()`, `(*f)()` and `(**f)()` call
+// the same function.
+inline SgType *calledType(SgType *type) {
+  type = unspelledType(referencedType(type));
+  while (auto *pointer = isSgPointerType(type))
+    type = unspelledType(pointer->get_base_type());
+  return type;
+}
+
+// Can a value of this type be called, at least in an instance of the template
+// that the call belongs to?
+inline bool isCallable(SgType *type) {
+  type = calledType(type);
+  switch (type->variantT()) {
+  case V_SgAutoType:
+  case V_SgClassType:
+  case V_SgDeclType:
+  case V_SgFunctionType:
+  case V_SgMemberFunctionType:
+  case V_SgNonrealType:
+  case V_SgTemplateType:
+  case V_SgTypeDependent:
+  case V_SgTypeOfType:
+    return true;
+  default:
+    return false;
+  }
+}
+
 inline SgClassType *resolvedClassType(SgType *type,
                                       bool strip_indirection = false) {
   while (true) {
