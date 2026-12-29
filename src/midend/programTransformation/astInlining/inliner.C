@@ -26,6 +26,7 @@
 #include "replaceExpressionWithStatement.h"
 
 #include "../astOutlining/ASTtools.hh"
+#include "../astOutlining/Outliner.hh"
 #include "../astOutlining/This.hh"
 
 using namespace std;
@@ -1733,6 +1734,7 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     ROSE_ABORT();
   }
   promoteToOutput(funbody_copy, funcall);
+  Outliner::forgetWrittenNames(funbody_copy);
   if (!isLambdaMemberFuncCall && thisptr != NULL) {
     if (thisptrtype == NULL || thisptr->get_parent() != NULL) {
       fprintf(stderr,
