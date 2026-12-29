@@ -5244,6 +5244,35 @@ SageBuilder::buildTemplateVariableDeclaration_nfi(
   return varDecl;
 }
 
+SgVariableDeclaration *SageBuilder::buildVariableInstantiation_nfi(
+    SgInitializedName *instance, SgTemplateArgumentPtrList writtenArguments) {
+  ASSERT_not_null(instance);
+  auto *first = isSgTemplateVariableDeclaration(instance->get_parent());
+  if (first == nullptr)
+    return buildVariableRedeclaration_nfi(instance->get_name(),
+                                          instance->get_type(), nullptr,
+                                          instance->get_scope(), instance);
+  const auto copyArguments = [](const SgTemplateArgumentPtrList &arguments) {
+    SgTemplateArgumentPtrList copies;
+    for (SgTemplateArgument *argument : arguments)
+      copies.push_back(SageInterface::deepCopySemantic(argument));
+    return copies;
+  };
+  auto *declaration = buildTemplateVariableDeclaration_nfi(
+      instance->get_name(), instance->get_type(), nullptr,
+      instance->get_scope(),
+      isSgTemplateVariableDeclaration(
+          first->get_specializedTemplateDeclaration()),
+      copyArguments(first->get_semanticTemplateArguments()), instance);
+  setTemplateSpecializationArgumentsInDeclaration(declaration,
+                                                  &writtenArguments);
+  declaration->get_deducedTemplateArguments() =
+      copyArguments(first->get_deducedTemplateArguments());
+  setTemplateArgumentParents(declaration);
+  declaration->set_unparse_template_ast(true);
+  return declaration;
+}
+
 SgTemplateVariableDeclaration *SageBuilder::buildTemplateVariableDeclaration(
     const declaration_ownership &ownership, const SgName &name, SgType *type,
     SgInitializer *varInit, SgScopeStatement *scope,

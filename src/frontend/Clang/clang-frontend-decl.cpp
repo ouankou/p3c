@@ -72,9 +72,16 @@ bool ClangToSageTranslator::needsCodeAtRunTime(clang::VarDecl &variable) const {
   if (variable.isTemplated())
     return p_templates_with_code.count(&variable) != 0 &&
            p_templates_with_constants.count(&variable) == 0;
-  if (!variable.hasGlobalStorage() || variable.isThisDeclarationADefinition() ==
-                                          clang::VarDecl::DeclarationOnly)
+  if (!variable.hasGlobalStorage())
     return false;
+  if (variable.isThisDeclarationADefinition() ==
+      clang::VarDecl::DeclarationOnly) {
+    // The instances of a class only declare their members.
+    clang::VarDecl *definition = variable.getDefinition();
+    return clang::isTemplateInstantiation(
+               variable.getTemplateSpecializationKind()) &&
+           definition != nullptr && needsCodeAtRunTime(*definition);
+  }
   clang::ASTContext &context = p_compiler_instance->getASTContext();
   // C++98 doesn't evaluate the initializer.
   return variable.needsDestruction(context) ||
@@ -39198,34 +39205,13 @@ SgVariableDeclaration *ClangToSageTranslator::declareInstantiatedVariable(
   ASSERT_not_null(first);
   const WrittenSpecializationType written_type = buildWrittenSpecializationType(
       variable, record.getTypeAsWritten(), nullptr, context);
-  SgVariableDeclaration *declaration = nullptr;
-  if (auto *instantiation =
-          isSgTemplateVariableDeclaration(first->get_parent())) {
-    auto *redeclaration = SageBuilder::buildTemplateVariableDeclaration_nfi(
-        first->get_name(), first->get_type(), nullptr, first->get_scope(),
-        isSgTemplateVariableDeclaration(
-            instantiation->get_specializedTemplateDeclaration()),
-        cloneTemplateArgumentSurfacePreservingIdentity(
-            instantiation->get_semanticTemplateArguments()),
-        first);
-    SgTemplateArgumentPtrList written_arguments;
-    for (unsigned int index = 0;
-         index < record.getNumTemplateArgs().value_or(0); ++index)
-      appendTemplateArguments(written_arguments, record.getTemplateArg(index),
-                              true);
-    SageBuilder::setTemplateSpecializationArgumentsInDeclaration(
-        redeclaration, &written_arguments);
-    redeclaration->get_deducedTemplateArguments() =
-        cloneTemplateArgumentSurfacePreservingIdentity(
-            instantiation->get_deducedTemplateArguments());
-    SageBuilder::setTemplateArgumentParents(redeclaration);
-    redeclaration->set_unparse_template_ast(true);
-    declaration = redeclaration;
-  } else {
-    declaration = SageBuilder::buildVariableRedeclaration_nfi(
-        first->get_name(), first->get_type(), nullptr, first->get_scope(),
-        first);
-  }
+  SgTemplateArgumentPtrList written_arguments;
+  for (unsigned int index = 0; index < record.getNumTemplateArgs().value_or(0);
+       ++index)
+    appendTemplateArguments(written_arguments, record.getTemplateArg(index),
+                            true);
+  SgVariableDeclaration *declaration =
+      SageBuilder::buildVariableInstantiation_nfi(first, written_arguments);
   recordWrittenSpecializationType(declaration, variable, written_type, context);
   declaration->set_inline_kind(variableInlineKind(*variable));
   initializeVariableThreadStorage(*variable, *declaration);
@@ -79914,9 +79900,8 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     initializeVariableThreadStorage(*var_template_specialization_decl,
                                     *var_decl);
   SgInitializedName *specialization_name = var_decl->get_variables().front();
-  if (explicit_specialization)
-    specialization_name->set_needs_code_at_run_time(
-        needsCodeAtRunTime(*var_template_specialization_decl));
+  specialization_name->set_needs_code_at_run_time(
+      needsCodeAtRunTime(*var_template_specialization_decl));
   SgVariableDefinition *specialization_definition =
       specialization_name->get_definition();
   if (specialization_name->get_parent() != var_decl ||
