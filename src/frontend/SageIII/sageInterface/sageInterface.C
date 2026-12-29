@@ -30721,10 +30721,13 @@ void SageInterface::deleteAST(
           owned_source_syntax_nodes.insert(base);
         }
       }
+      // Types without an owner are shared, as here by the variable and its
+      // initializer. They go with the declarations that they name.
+      //   decltype(count) copy = count;
       for (const auto &edge : node->returnDataMemberPointers()) {
         SgType *type = isSgType(edge.first);
-        if (isSgDeclType(type) != nullptr || isSgTypeOfType(type) != nullptr ||
-            (type != nullptr && type->get_parent() == node &&
+        if (type != nullptr && type->get_parent() == node &&
+            (isSgDeclType(type) != nullptr || isSgTypeOfType(type) != nullptr ||
              type->has_source_prototype())) {
           if (std::find(succContainer.begin(), succContainer.end(), type) ==
               succContainer.end())
@@ -31246,8 +31249,9 @@ void SageInterface::deleteAST(
                 child != type->get_ptr_to() && child != type->get_ref_to() &&
                 child != type->get_rvalue_ref_to())
               dependents[child].push_back(type);
-            if ((isSgExpression(child) || isSgTemplateArgument(child) ||
-                 isSgDeclarationScope(child) ||
+            // typeof(({ int copy = value; copy; }))
+            if ((isSgExpression(child) || isSgStatement(child) ||
+                 isSgTemplateArgument(child) ||
                  isSgFunctionParameterTypeList(child) ||
                  isSgFunctionTypeArgument(child)) &&
                 child->get_parent() == owner)

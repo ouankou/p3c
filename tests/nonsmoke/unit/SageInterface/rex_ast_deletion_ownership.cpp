@@ -85,6 +85,24 @@ int main(int argc, char **argv) {
     ROSE_ASSERT(SgNode::isLiveNode(lower) && SgNode::isLiveNode(step));
   }
   ROSE_ASSERT(!SgNode::isLiveNode(lower) && !SgNode::isLiveNode(step));
+
+  // __typeof__(total) copy = 3;
+  // The variable keeps the type that it shares with its initializer, until
+  // what the type names is deleted.
+  auto *file = isSgSourceFile(project->get_fileList().front());
+  auto *copy = isSgVariableDeclaration(
+      file->get_globalScope()->get_declarations().back());
+  ROSE_ASSERT(copy != nullptr);
+  SgInitializedName *copied = copy->get_variables().front();
+  auto *sharedType = isSgTypeOfType(copied->get_type());
+  auto *initial = isSgAssignInitializer(copied->get_initializer());
+  ROSE_ASSERT(sharedType != nullptr && initial != nullptr &&
+              initial->get_type() == sharedType);
+  copied->set_initializer(nullptr);
+  initial->set_parent(nullptr);
+  SageInterface::discardAST(initial);
+  ROSE_ASSERT(SgNode::isLiveNode(sharedType) &&
+              copied->get_type() == sharedType);
   AstTests::runAllTests(project.get());
 
   if (orphan || batchOrphan) {

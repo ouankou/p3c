@@ -4,3 +4,6 @@ void count(int *value) {
     *value += current;
   }
 }
+
+static int total;
+__typeof__(total) copy = 3;
