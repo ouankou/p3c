@@ -99,6 +99,21 @@ static const struct {
   int (*run)();
 } actions[] = {{read}};
 static int (*const action)() = read;
+
+// The rest of the file uses the values of constants.
+static constexpr int (*handler)() = read;
+static_assert(handler != nullptr && commands[0].run == handler, "handler");
+int handlers[sizeof(commands) / sizeof(*commands)] = {38};
+static int &alias = calls;
+static_assert(&alias == &calls, "alias");
+int copies[exported] = {39};
+extern constexpr int shared = 1;
+static_assert(shared == 1, "shared");
+template <int (*Run)()> struct caller {
+  static int call() { return Run(); }
+};
+caller<handler> reading;
+
 static int answer() { return 36; }
 inline int inlined = answer();
 struct members {
@@ -140,6 +155,8 @@ int main() {
   std::printf("%d %d %d %d\n", inlined, members::first, members::second,
               reader<int>().get());
   std::printf("%d %d\n", variable<char>, cell<short>::second);
+  std::printf("%d %d %d %d\n", handlers[0], alias == calls,
+              int(sizeof(copies) / sizeof(int)), shared + reading.call());
   std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
               fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;
