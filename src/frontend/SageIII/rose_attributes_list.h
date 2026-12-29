@@ -166,6 +166,9 @@ private:
   // to also record that the ROSEAttributesList has changed.
   bool p_isTransformation;
 
+  // The text isn't the text at this position of the source.
+  bool p_isModified = false;
+
   OutputPlacementType outputPlacement;
 
   // An attached preprocessing record is an owned source-surface object, not a
@@ -249,6 +252,9 @@ public:
   bool isTransformation() const;
   void setAsTransformation();
   void unsetAsTransformation();
+
+  bool isModified() const { return p_isModified; }
+  void setAsModified() { p_isModified = true; }
 };
 
 // DQ (10/15/2002) Changed list element from "PreprocessingInfo" to

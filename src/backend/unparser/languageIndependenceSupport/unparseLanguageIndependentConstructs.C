@@ -3068,6 +3068,16 @@ void UnparseLanguageIndependentConstructs::unparseAttachedPreprocessingInfo(
           return false;
         }
 
+        // The comments of a header without declarations belong to a node in
+        // the file that includes it, so they never share a line with it.
+        SgSourceFile *written_file = info.get_current_source_file();
+        if (written_file != nullptr && written_file->get_isHeaderFile() &&
+            anchor_info != nullptr &&
+            preproc_file_info->isSameFile(*written_file->get_file_info()) &&
+            anchor_info->get_physical_file_id() >= 0 &&
+            !anchor_info->isSameFile(*written_file->get_file_info()))
+          return true;
+
         if (anchor_info == nullptr || anchor_info->get_line() <= 0 ||
             anchor_info->get_physical_file_id() < 0 ||
             preproc_file_info->get_physical_file_id() < 0 ||

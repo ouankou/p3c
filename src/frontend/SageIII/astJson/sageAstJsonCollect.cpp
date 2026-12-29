@@ -1174,6 +1174,7 @@ void addLocatedPreprocessing(std::vector<std::string> &fields,
                       rawFileInfoJson(info->get_file_info()));
       entry.push_back(rawIntegerField("lines", info->getNumberOfLines()));
       entry.push_back(rawBoolField("transformation", info->isTransformation()));
+      entry.push_back(rawBoolField("modified", info->isModified()));
       entry.push_back(rawIntegerField(
           "output_placement", static_cast<int>(info->getOutputPlacement())));
       preprocessing_entries.push_back(std::move(entry));

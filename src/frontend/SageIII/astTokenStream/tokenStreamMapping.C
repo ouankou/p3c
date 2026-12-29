@@ -257,8 +257,9 @@ TokenStreamHalfOpenInterval tokensOfRecord(SgSourceFile *sourceFile,
                                        text.begin(), text.end(), '\n')),
                      static_cast<int>(text.size() - last_line));
   // A comment is one token.  Its record can have a line break that isn't in the
-  // source.
-  if (record->getTypeOfDirective() == PreprocessingInfo::C_StyleComment ||
+  // source.  A directive is one token as well.
+  if (record->isModified() ||
+      record->getTypeOfDirective() == PreprocessingInfo::C_StyleComment ||
       record->getTypeOfDirective() == PreprocessingInfo::CplusplusStyleComment)
     end = Position(begin.first, begin.second + 1);
   auto isBefore = [](const SgToken *token, const Position &limit) {
@@ -1655,6 +1656,9 @@ public:
   // representative statements white space is used to format the code unparsed
   // from the AST.
   map<SgScopeStatement *, SgStatement *> representativeWhitespaceStatementMap;
+
+  // The directives with another text than in the source, of all files
+  vector<PreprocessingInfo *> modifiedDirectives;
 
   // DQ (1/20/2021): Changed the API to add a pointer to the token map.
   TokenMappingTraversal(vector<stream_element *> &tokenStream,
@@ -3517,6 +3521,11 @@ InheritedAttribute TokenMappingTraversal::evaluateInheritedAttribute(
       InheritedAttribute::SubtreeRole::Semantic)
     return InheritedAttribute(sourceFile, n, std::nullopt, false,
                               InheritedAttribute::SubtreeRole::Semantic);
+  if (SgLocatedNode *located = isSgLocatedNode(n);
+      located != nullptr && located->getAttachedPreprocessingInfo() != nullptr)
+    for (PreprocessingInfo *record : *located->getAttachedPreprocessingInfo())
+      if (record->isModified())
+        modifiedDirectives.push_back(record);
   // These are the bounds that we will increment and decrement to trim the size
   // of the token subsequence of leading and trailing white space.
   int start_of_token_subsequence =
@@ -6468,6 +6477,14 @@ void buildTokenStreamMappingForRoot(SgSourceFile *sourceFile,
 
       roseTokenList.push_back(roseToken);
     }
+  }
+
+  for (PreprocessingInfo *directive :
+       tokenMappingTraversal.modifiedDirectives) {
+    const TokenStreamHalfOpenInterval interval =
+        tokensOfRecord(sourceFile, directive);
+    if (interval.begin != interval.end)
+      roseTokenList[interval.begin]->set_lexeme_string(directive->getString());
   }
 
   for (const auto &entry : tokenMappingTraversal.tokenStreamSequenceMap) {

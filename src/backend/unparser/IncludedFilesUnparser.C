@@ -2963,6 +2963,8 @@ void IncludedFilesUnparser::visit(SgNode *node) {
           continue;
         }
         allFiles.insert(recordFileName);
+        if (record->isModified())
+          filesWithMarkedTransformations.insert(recordFileName);
         if (!recordFromPrimaryInput) {
           addToUnparseScopesMap(recordFileName, locatedNode, recordOccurrence,
                                 true);

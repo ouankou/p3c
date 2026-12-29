@@ -84,6 +84,7 @@ PreprocessingInfo::PreprocessingInfo(const PreprocessingInfo &prepInfo)
   internalString = prepInfo.internalString;
 
   p_isTransformation = prepInfo.p_isTransformation;
+  p_isModified = prepInfo.p_isModified;
 
   if (whatSortOfDirective ==
       PreprocessingInfo::CpreprocessorDefineDeclaration) {

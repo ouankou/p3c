@@ -2729,7 +2729,7 @@ struct PreprocessingInfoFields {
   std::string text;
   int lines;
   PreprocessingInfo::RelativePositionType relative;
-  bool transformation;
+  bool transformation, modified;
   PreprocessingInfo::OutputPlacementType placement;
 };
 std::vector<PreprocessingInfoFields>

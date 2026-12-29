@@ -7485,7 +7485,7 @@ PreprocessingInfo *SagePreprocessorRecord::recordDirective(
   return preproc_info;
 }
 
-void SagePreprocessorRecord::recordSourceDirective(
+PreprocessingInfo *SagePreprocessorRecord::recordSourceDirective(
     clang::SourceLocation loc,
     PreprocessingInfo::DirectiveType directive_type) {
   // Keep conditional metadata even when header directives are not emitted.
@@ -7501,11 +7501,32 @@ void SagePreprocessorRecord::recordSourceDirective(
     ROSE_ASSERT(inserted.second);
   }
   if (!shouldRecordDirective(loc)) {
-    return;
+    return nullptr;
   }
   std::string text = collectDirectiveTextFromSource(
       p_source_manager, loc, p_preprocessor->getLangOpts());
-  recordDirective(loc, directive_type, text);
+  return recordDirective(loc, directive_type, text);
+}
+
+void SagePreprocessorRecord::recordCondition(
+    clang::SourceLocation loc, PreprocessingInfo::DirectiveType directive_type,
+    clang::PPCallbacks::ConditionValueKind value) {
+  PreprocessingInfo *directive = recordSourceDirective(loc, directive_type);
+  const unsigned counter_steps = std::exchange(p_condition_counter_steps, 0);
+  // System headers aren't written.
+  if (!std::exchange(p_condition_asks_for_data, false) ||
+      directive == nullptr || p_source_manager->isInSystemHeader(loc))
+    return;
+  const bool is_if =
+      directive_type == PreprocessingInfo::CpreprocessorIfDeclaration;
+  const bool is_true = value == clang::PPCallbacks::CVK_True;
+  std::string text = is_if ? "#if " : "#elif ";
+  text += is_true ? "1" : "0";
+  // Later uses of the counter still get their values.
+  for (unsigned step = 0; step < counter_steps; ++step)
+    text += is_true ? " || __COUNTER__" : " && __COUNTER__";
+  directive->setString(text + "\n");
+  directive->setAsModified();
 }
 
 void SagePreprocessorRecord::InclusionDirective(
@@ -7705,6 +7726,21 @@ void SagePreprocessorRecord::FileChanged(
     return;
   }
   found->second = IncludeOwnership::system_textual;
+}
+
+void SagePreprocessorRecord::HasEmbed(clang::SourceLocation, llvm::StringRef,
+                                      bool, clang::OptionalFileEntryRef) {
+  p_condition_asks_for_data = true;
+}
+
+void SagePreprocessorRecord::MacroExpands(const clang::Token &name,
+                                          const clang::MacroDefinition &macro,
+                                          clang::SourceRange,
+                                          const clang::MacroArgs *) {
+  if (p_preprocessor->isParsingIfOrElifDirective() &&
+      macro.getMacroInfo()->isBuiltinMacro() &&
+      name.getIdentifierInfo()->isStr("__COUNTER__"))
+    ++p_condition_counter_steps;
 }
 
 void SagePreprocessorRecord::moduleImport(clang::SourceLocation ImportLoc,
@@ -7938,14 +7974,14 @@ void SagePreprocessorRecord::SourceRangeSkipped(
 }
 
 void SagePreprocessorRecord::If(clang::SourceLocation Loc, clang::SourceRange,
-                                clang::PPCallbacks::ConditionValueKind) {
-  recordSourceDirective(Loc, PreprocessingInfo::CpreprocessorIfDeclaration);
+                                clang::PPCallbacks::ConditionValueKind value) {
+  recordCondition(Loc, PreprocessingInfo::CpreprocessorIfDeclaration, value);
 }
 
 void SagePreprocessorRecord::Elif(clang::SourceLocation Loc, clang::SourceRange,
-                                  clang::PPCallbacks::ConditionValueKind,
+                                  clang::PPCallbacks::ConditionValueKind value,
                                   clang::SourceLocation) {
-  recordSourceDirective(Loc, PreprocessingInfo::CpreprocessorElifDeclaration);
+  recordCondition(Loc, PreprocessingInfo::CpreprocessorElifDeclaration, value);
 }
 
 void SagePreprocessorRecord::Ifdef(clang::SourceLocation Loc,
