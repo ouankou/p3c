@@ -510,7 +510,16 @@ SgType *stripTypeAliases(SgType *type) {
     return nullptr;
   }
   return type->stripType(SgType::STRIP_MODIFIER_TYPE |
-                         SgType::STRIP_TYPEDEF_TYPE);
+                         SgType::STRIP_TYPEDEF_TYPE |
+                         SgType::STRIP_DECLTYPE_TYPE);
+}
+
+// The type that `decltype(x)` or `typeof(x)` means.  The declaration that is
+// written with it owns it, so other declarations and expressions can't use it.
+static SgType *resolveDeducedType(SgType *type) {
+  while (isSgDeclType(type) != nullptr || isSgTypeOfType(type) != nullptr)
+    type = Rose::AST::spelledType(type);
+  return type;
 }
 
 SgType *stripTypeAliasesAndReferences(SgType *type) {
@@ -9359,7 +9368,7 @@ static void transOmpVariablesWithContext(
     //   (*M)[0][0] = 4;
     // }
     if (isInClauseVariableList(orig_var, clause_stmt, vvt)) {
-      SgType *effective_type = orig_var_exp->get_type();
+      SgType *effective_type = resolveDeducedType(orig_var_exp->get_type());
       if (effective_type == nullptr ||
           isSgTypeUnknown(stripTypeAliases(effective_type)) != nullptr) {
         MLOG_ERROR_CXX("ompLowering")
@@ -9918,6 +9927,18 @@ static bool hasAssociatedLoops(const SgNode *directive) {
   }
 }
 
+// The expressions that replace the loop use the type of the index.
+static void resolveIndexType(SgForStatement *loop) {
+  for (SgStatement *statement : loop->get_init_stmt())
+    if (auto *declaration = isSgVariableDeclaration(statement))
+      for (SgInitializedName *index : declaration->get_variables())
+        if (SgType *type = resolveDeducedType(index->get_type());
+            type != index->get_type()) {
+          index->set_type(type);
+          declaration->set_isModified(true);
+        }
+}
+
 // OpenMP describes more loops than a canonical loop of the AST: the index can
 // be on either side of the test, and a loop that counts by one can end with
 // `!=`.
@@ -9943,6 +9964,7 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
         const SgStatementPtrList &statements = block->get_statements();
         body = statements.size() == 1 ? statements.front() : nullptr;
       } else if (auto *loop = isSgForStatement(body)) {
+        resolveIndexType(loop);
         SageInterface::normalizeAssociatedForLoopTest(loop);
         body = loop->get_loop_body();
         --depth;

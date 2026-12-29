@@ -364,11 +364,7 @@ SgType *getBoolType(SgNode *n) {
 /// allows additional types char, wchar, and bool.
 bool isStrictIntegerType(SgType *t) {
   ROSE_ASSERT(t != NULL);
-
-  while (t->variant() == T_TYPEDEF) {
-    t = ((SgTypedefType *)t)->get_base_type();
-    ROSE_ASSERT(t != NULL);
-  }
+  t = t->stripType(SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_DECLTYPE_TYPE);
 
   switch (t->variant()) {
   case T_SHORT:
