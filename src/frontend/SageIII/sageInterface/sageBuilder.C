@@ -5957,6 +5957,16 @@ SgType *unqualifiedParameterType(SgType *type) {
     SgType *base = unqualifiedParameterType(alias->get_base_type());
     return base == alias->get_base_type() ? type : base;
   }
+  if (auto *deduced = isSgDeclType(type)) {
+    // The expression can depend on a template.
+    SgType *base = unqualifiedParameterType(deduced->get_base_type());
+    return base == deduced->get_base_type()
+               ? type
+               : SageBuilder::buildDeclType(SageInterface::copyExpression(
+                                                deduced->get_base_expression()),
+                                            base,
+                                            deduced->get_is_gnu_decltype());
+  }
   auto *qualified = isSgModifierType(type);
   if (qualified == nullptr)
     return type;
