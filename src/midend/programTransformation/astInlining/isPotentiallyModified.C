@@ -1,5 +1,8 @@
 #include "sage3basic.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "inlinerSupport.h"
+
 namespace {
 SgNode *referenceOrigin(SgNode *node) {
   ROSE_ASSERT(node != nullptr);
@@ -52,6 +55,43 @@ bool containsNonConst(SgNode *n, SgVariableSymbol *symbol) {
            symbol->get_declaration();
   return isSgDotExp(n) &&
          containsNonConst(isSgDotExp(n)->get_lhs_operand(), symbol);
+}
+
+bool hasReferenceMember(SgType *type) {
+  type = Rose::AST::unspelledType(type);
+  while (auto *array = isSgArrayType(type))
+    type = Rose::AST::unspelledType(array->get_base_type());
+  auto *class_type = isSgClassType(type);
+  if (class_type == nullptr)
+    return false;
+  auto *declaration = isSgClassDeclaration(
+      class_type->get_declaration()->get_definingDeclaration());
+  if (declaration == nullptr)
+    return true;
+  SgClassDefinition *definition = declaration->get_definition();
+  for (SgBaseClass *base : definition->get_inheritances()) {
+    // Nothing is known about a base class that depends on a template parameter.
+    SgClassDeclaration *base_class = base->get_base_class();
+    if (base_class == nullptr || hasReferenceMember(base_class->get_type()))
+      return true;
+  }
+  for (SgDeclarationStatement *statement : definition->get_members()) {
+    SgDeclarationStatementPtrList members = {statement};
+    if (auto *group = isSgDeclarationGroupStatement(statement))
+      members = group->get_declarations();
+    for (SgDeclarationStatement *member : members) {
+      auto *variable = isSgVariableDeclaration(member);
+      // An aggregate doesn't initialize the static members.
+      if (variable == nullptr ||
+          variable->get_declarationModifier().get_storageModifier().isStatic())
+        continue;
+      for (SgInitializedName *name : variable->get_variables())
+        if (SageInterface::isReferenceType(name->get_type()) ||
+            hasReferenceMember(name->get_type()))
+          return true;
+    }
+  }
+  return false;
 }
 
 template <typename Target>
