@@ -964,7 +964,7 @@ foreach(_rex_block_scope_mode IN ITEMS c_default c_classic c_inplace cpp_default
     COMMAND ${_rth}
       TITLE="outline ${_rex_block_scope_flavor} ${_rex_block_scope_specimen} [${_target}]"
       USE_SUBDIR=yes
-      CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_rex_block_scope_flags} ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_block_scope_specimen} -o rex_block_scope_function && ./rex_block_scope_function && grep -c __asm__ rose_${_rex_block_scope_specimen} | grep -x 2 && grep -c __attribute__..pure rose_${_rex_block_scope_specimen} | grep -x 2"
+      CMD="$<TARGET_FILE:outline> ${_outline_includes_str} ${_rex_block_scope_flags} ${CMAKE_CURRENT_SOURCE_DIR}/${_rex_block_scope_specimen} -o rex_block_scope_function && ./rex_block_scope_function && grep -c __asm__.*rex_answer rose_${_rex_block_scope_specimen} | grep -x 2 && grep -c __attribute__..pure rose_${_rex_block_scope_specimen} | grep -x 2"
       ${_exit_status}
       ${_target}
   )
