@@ -458,6 +458,9 @@ HEADER_TYPEOF_TYPE_START
 
 static $CLASSNAME *createType(SgType *base_type);
 
+// The type of the operand, maybe with qualifiers that typeof_unqual removes
+SgType *get_operand_type() const;
+
 void post_construction_initialization() override;
 
 HEADER_TYPEOF_TYPE_END
@@ -1237,6 +1240,8 @@ SOURCE_DECL_TYPE_END
 
 SOURCE_TYPEOF_TYPE_START
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 void SgTypeOfType::post_construction_initialization() {
   if ((p_base_expression == nullptr) == (p_base_type == nullptr) ||
       (p_base_expression != nullptr &&
@@ -1265,11 +1270,43 @@ void SgTypeOfType::post_construction_initialization() {
   }
 }
 
-SgType *SgTypeOfType::get_base_type() const {
+SgType *SgTypeOfType::get_operand_type() const {
   SgType *type = p_base_expression != nullptr ? p_base_expression->get_type()
                                               : p_base_type;
   ROSE_ASSERT(type != nullptr);
   return type;
+}
+
+namespace {
+// The type without its qualifiers.  Those of an array are at its elements.
+SgType *withoutQualifiers(SgType *type) {
+  type = Rose::AST::unqualifiedType(type);
+  auto *array = isSgArrayType(Rose::AST::unspelledType(type));
+  if (array == nullptr)
+    return type;
+  SgType *element = withoutQualifiers(array->get_base_type());
+  if (element == array->get_base_type())
+    return type;
+  SgExpression *bound = array->get_index();
+  auto *result = SageBuilder::buildArrayType(
+      element,
+      bound != nullptr ? SageInterface::copyExpression(bound) : nullptr);
+  result->set_number_of_elements(array->get_number_of_elements());
+  result->set_is_variable_length_array(array->get_is_variable_length_array());
+  return result;
+}
+} // namespace
+
+SgType *SgTypeOfType::get_base_type() const {
+  SgType *type = get_operand_type();
+  if (!p_is_unqualified)
+    return type;
+  if (p_qualified_type != type) {
+    auto *self = const_cast<SgTypeOfType *>(this);
+    self->p_unqualified_type = withoutQualifiers(type);
+    self->p_qualified_type = type;
+  }
+  return p_unqualified_type;
 }
 
 SgName SgTypeOfType::get_mangled(void) const {
@@ -1282,6 +1319,8 @@ SgName SgTypeOfType::get_mangled(void) const {
     ROSE_ASSERT(p_expression_occurrence_id != 0);
     base_name += "_base_expr_" + std::to_string(p_expression_occurrence_id);
   }
+  if (p_is_unqualified)
+    base_name += "_unqualified";
   SgName mangled_name;
   mangled_name << "__" << "MANGLED_ID_STRING" << "b__" << base_name.str()
                << "__"

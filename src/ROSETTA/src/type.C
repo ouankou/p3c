@@ -386,6 +386,18 @@ void Grammar::setUpTypes() {
   TypeOfType.setDataPrototype("uint64_t", "expression_occurrence_id", "= 0",
                               NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
                               NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
+  // typeof_unqual names the type without its qualifiers.
+  TypeOfType.setDataPrototype("bool", "is_unqualified", "= false",
+                              NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+                              NO_TRAVERSAL, NO_DELETE);
+  // The type that typeof_unqual names, and the operand's type that it was made
+  // from.  A copy makes its own.
+  TypeOfType.setDataPrototype("SgType*", "unqualified_type", "= NULL",
+                              NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
+                              NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
+  TypeOfType.setDataPrototype("SgType*", "qualified_type", "= NULL",
+                              NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
+                              NO_TRAVERSAL, NO_DELETE, NO_COPY_DATA);
   TypeOfType.setFunctionPrototype("HEADER_GET_BASE_TYPE",
                                   "../Grammar/Type.code");
 

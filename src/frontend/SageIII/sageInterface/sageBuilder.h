@@ -188,7 +188,8 @@ ROSE_DLL_API SgDeclType *buildDeclType(SgExpression *base_expression,
 
 //! Build a GNU typeof operator
 ROSE_DLL_API SgTypeOfType *buildTypeOfType(SgExpression *base_expression,
-                                           SgType *base_type);
+                                           SgType *base_type,
+                                           bool is_unqualified = false);
 
 //! Build a modifier type.
 ROSE_DLL_API SgModifierType *buildModifierType(SgType *base_type,

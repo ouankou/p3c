@@ -36937,7 +36937,8 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
   const auto *X_typeof = isSgTypeOfType(X_element_type);
   const auto *Y_typeof = isSgTypeOfType(Y_element_type);
   if (X_typeof != nullptr && Y_typeof != nullptr)
-    return equivalentOperands(X_typeof->get_base_expression(),
+    return X_typeof->get_is_unqualified() == Y_typeof->get_is_unqualified() &&
+           equivalentOperands(X_typeof->get_base_expression(),
                               Y_typeof->get_base_expression());
 
   const auto *X_bit_int = isSgTypeBitInt(X_element_type);
