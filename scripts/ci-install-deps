@@ -15,16 +15,39 @@ fi
 mode="$1"
 llvm_version="${2:-${LLVM_VERSION:-23}}"
 
+# Runners sometimes can't reach a server for a while.  APT keeps the packages it
+# has downloaded already.
+retry() {
+  local delay
+  for delay in 15 30 60 120; do
+    if "$@"; then
+      return
+    fi
+    echo "$arg0: $1 failed, trying again in $delay seconds" >&2
+    sleep "$delay"
+  done
+  "$@"
+}
+
+download_llvm_key() {
+  sudo wget -nv --timeout=30 --tries=1 \
+    -O /etc/apt/trusted.gpg.d/llvm-snapshot.asc \
+    https://apt.llvm.org/llvm-snapshot.gpg.key
+}
+
 add_llvm_apt_repo() {
-  wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
-    | sudo tee /etc/apt/trusted.gpg.d/llvm-snapshot.asc > /dev/null
+  retry download_llvm_key
   echo "deb http://apt.llvm.org/resolute/ llvm-toolchain-resolute-${llvm_version} main" \
     | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
 }
 
+# An update that can't reach a server succeeds, and then packages are missing.
+update_and_install() {
+  sudo apt-get update && sudo apt-get install -y "$@"
+}
+
 install_packages() {
-  sudo apt-get update
-  sudo apt-get install -y "$@"
+  retry update_and_install "$@"
 }
 
 if [ "${llvm_version}" != "23" ]; then
