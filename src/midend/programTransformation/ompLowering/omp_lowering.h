@@ -143,11 +143,6 @@ getVariableGroup(SgVariableDeclaration *declaration);
 //! Turn the definition of a global variable into a declaration.
 void declareExternally(SgVariableDeclaration *declaration);
 
-//! Return the variables whose definitions run code, or need functions and
-//! variables that only the source file has.
-std::set<SgVariableDeclaration *>
-findVariablesNeedingSource(SgSourceFile *file);
-
 //! Turn the static functions and the explicit instantiations that a copy of a
 //! C++ source file defines into declarations.  Kernels can't call functions of
 //! the program, and what they call can be missing in the copy.  Copies of
