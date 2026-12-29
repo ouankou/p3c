@@ -20026,7 +20026,16 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
   // exactly, and translate the first named core in the target file.
   std::vector<SgType *> wrappers;
   SgType *namedCore = snippet_type;
+  bool changesSpelling = false;
   while (true) {
+    // The other file gets the type itself: a typeof belongs to the declaration
+    // that is written with it.
+    if (isSgTypeOfType(namedCore) != nullptr ||
+        isSgDeclType(namedCore) != nullptr) {
+      namedCore = typeWithoutPrototype(Rose::AST::spelledType(namedCore));
+      changesSpelling = true;
+      continue;
+    }
     SgType *baseType = NULL;
     bool isWrapper = true;
     switch (namedCore->variantT()) {
@@ -20381,7 +20390,8 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     // Built-in scalar identities are process-global canonical nodes.  The
     // exact target-file type is therefore the source pointer itself; this is a
     // typed shared-identity case, not a missing-translation fallback.
-    if (std::none_of(wrappers.begin(), wrappers.end(), [&](SgType *wrapper) {
+    if (!changesSpelling &&
+        std::none_of(wrappers.begin(), wrappers.end(), [&](SgType *wrapper) {
           return copiedArrayBound(wrapper, identities) != nullptr;
         }))
       return snippet_type;
