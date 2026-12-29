@@ -20,11 +20,37 @@ template <typename Function> int rex_run(Function rex_f) {
   return rex_saved();
 }
 
+// A member function that is declared behind its use returns the object.  The
+// cleanup doesn't replace the constant of the namespace.
+namespace rex_library {
+static const int rex_limit = 4;
+
+template <typename Key, typename Compare> struct rex_map {
+  typedef Compare rex_compare;
+  Compare rex_order;
+  int rex_smaller(const Key &rex_a, const Key &rex_b) {
+    if (rex_get_order()(rex_a, rex_b))
+      return rex_limit;
+    return 0;
+  }
+  rex_compare rex_get_order() const { return rex_order; }
+};
+} // namespace rex_library
+
+struct rex_less {
+  bool operator()(int rex_a, int rex_b) const { return rex_a < rex_b; }
+};
+
 static int rex_sum = 0;
 
 int main() {
   rex_apply(4, [](int rex_i) { rex_sum += rex_i; });
   int (*rex_call)(rex_counter) = rex_run<rex_counter>;
   rex_counter rex_counter_object = {0};
-  return rex_sum == 6 && rex_call(rex_counter_object) == 1 ? 0 : 1;
+  rex_library::rex_map<int, rex_less> rex_object;
+  int rex_result = rex_object.rex_smaller(1, 2);
+  return rex_sum == 6 && rex_call(rex_counter_object) == 1 &&
+                 rex_result == rex_library::rex_limit
+             ? 0
+             : 1;
 }

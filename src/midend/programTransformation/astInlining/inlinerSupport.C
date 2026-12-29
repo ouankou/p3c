@@ -449,9 +449,9 @@ public:
       if (isSgAssignInitializer(copyinit)) {
         SgAssignInitializer *init = isSgAssignInitializer(copyinit);
         SgExpression *orig_expr = init->get_operand();
-        if (!isPotentiallyModified(copy_vr, copyscope) &&
-            !isSgGlobal(copyscope) &&
-            !isSgNamespaceDefinitionStatement(copyscope)) {
+        if (!isSgGlobal(copyscope) &&
+            !isSgNamespaceDefinitionStatement(copyscope) &&
+            !isPotentiallyModified(copy_vr, copyscope)) {
           bool shouldReplace = false;
           if (isSgVarRefExp(orig_expr)) {
             SgVarRefExp *orig_vr = isSgVarRefExp(orig_expr);
