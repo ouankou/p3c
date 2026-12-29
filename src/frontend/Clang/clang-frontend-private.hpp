@@ -4619,6 +4619,9 @@ protected:
                                  const clang::TypeSourceInfo *type_source_info,
                                  SgDeclarationScope *parameter_scope,
                                  const char *context);
+  // The type of the variable as its declaration gives it, in semantic form
+  clang::QualType declaredType(const clang::VarDecl &specialization,
+                               const WrittenSpecializationType &written) const;
   void recordWrittenSpecializationType(SgVariableDeclaration *declaration,
                                        const clang::VarDecl *specialization,
                                        const WrittenSpecializationType &written,
