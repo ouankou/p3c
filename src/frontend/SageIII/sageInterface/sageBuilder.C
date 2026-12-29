@@ -412,7 +412,8 @@ SgFunctionParameterList *cloneFunctionParametersForPrototype(
                   type->get_parent() == nullptr);
     }
 
-    // Written defaults remain owned by the source declaration.
+    // Written defaults remain owned by the source declaration unless the
+    // prototype replaces it.
     SgInitializedName *parameter =
         semantic ? SageBuilder::buildSemanticInitializedName(
                        sourceParameter->get_name(), type, NULL)
@@ -8256,7 +8257,10 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   const bool explicitCanonicalReplacement =
       explicitCanonicalSourceReplacement ||
       explicitCanonicalSemanticReplacement;
+  // A replacement belongs to the family of the declaration that it replaces.
   const bool explicitCanonicalRedeclaration =
+      ownership.getKind() ==
+          function_declaration_ownership::kind::source_replacement ||
       ownership.getKind() ==
           function_declaration_ownership::kind::source_lexical_redeclaration ||
       ownership.getKind() ==
@@ -9182,6 +9186,24 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   return func;
 }
 
+namespace {
+// Copies an expression whose references to `bindings` get their new targets
+class CopyWithNewReferences : public SgTreeCopy {
+  const SgCopyHelp &bindings;
+
+public:
+  explicit CopyWithNewReferences(const SgCopyHelp &bindings)
+      : SgTreeCopy(bindings.getProvenancePolicy()), bindings(bindings) {}
+
+  SgNode *
+  plannedExternalSemanticCopyEdge(const SgNode *original) const override {
+    const auto target = bindings.get_copiedNodeMap().find(original);
+    return target != bindings.get_copiedNodeMap().end() ? target->second
+                                                        : nullptr;
+  }
+};
+} // namespace
+
 //! Build a prototype for an existing function declaration (defining or
 //! nondefining )
 SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
@@ -9298,14 +9320,87 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     typedOwnership =
         typedOwnership.withDeclaredExceptionSignature(declaredSignature.get());
   }
-  SgFunctionDeclaration *returnFunction =
-      memberType != nullptr
-          ? buildNondefiningMemberFunctionDeclaration(
-                typedOwnership, name, return_type, paralist, scope,
-                memberType->get_mfunc_specifier(), false, NULL)
-          : buildNondefiningFunctionDeclaration(typedOwnership, name,
-                                                return_type, paralist, scope,
-                                                false, NULL);
+  // requires (sizeof(parameter) > 1)
+  auto *declaration = const_cast<SgFunctionDeclaration *>(funcdecl);
+  const auto copyExpression = [&](SgExpression *expression) {
+    CopyWithNewReferences copy(bindings);
+    return isSgExpression(expression->copy(copy));
+  };
+  if (SgExpression *constraint = declaration->get_trailingRequiresClause())
+    typedOwnership =
+        typedOwnership.withTrailingRequiresClause(copyExpression(constraint));
+  SgTemplateParameterPtrList templateParameters;
+  const auto readTemplate = [&](auto *function) {
+    if (function == nullptr)
+      return;
+    for (SgTemplateParameter *parameter : function->get_templateParameters())
+      templateParameters.push_back(
+          SageInterface::cloneDetachedGeneratedTemplateParameter(
+              parameter, "function-prototype-template-parameter"));
+    if (SgExpression *constraint = function->get_requiresClause())
+      typedOwnership =
+          typedOwnership.withTemplateRequiresClause(copyExpression(constraint));
+  };
+  readTemplate(isSgTemplateFunctionDeclaration(declaration));
+  readTemplate(isSgTemplateMemberFunctionDeclaration(declaration));
+
+  // template <> int count<char>();
+  SgName templateName = name;
+  SgDeclarationStatement *templateDeclaration = nullptr;
+  SgTemplateArgumentPtrList *writtenArguments = nullptr;
+  SgTemplateArgumentPtrList *semanticArguments = nullptr;
+  const auto readInstance = [&](auto *instance) {
+    if (instance == nullptr)
+      return;
+    templateName = instance->get_templateName();
+    templateDeclaration = instance->get_templateDeclaration();
+    writtenArguments = &instance->get_templateArguments();
+    semanticArguments = &instance->get_deducedTemplateArguments();
+  };
+  auto *instance = isSgTemplateInstantiationFunctionDecl(declaration);
+  auto *memberInstance =
+      isSgTemplateInstantiationMemberFunctionDecl(declaration);
+  readInstance(instance);
+  readInstance(memberInstance);
+  const bool isInstance = templateDeclaration != nullptr;
+  SgFunctionDeclaration *returnFunction = nullptr;
+  if (isSgTemplateFunctionDeclaration(declaration) != nullptr)
+    returnFunction = buildNondefiningTemplateFunctionDeclaration(
+        typedOwnership, name, return_type, paralist, scope,
+        &templateParameters);
+  else if (isSgTemplateMemberFunctionDeclaration(declaration) != nullptr)
+    returnFunction = buildNondefiningTemplateMemberFunctionDeclaration(
+        typedOwnership, name, return_type, paralist, scope,
+        memberType->get_mfunc_specifier(), &templateParameters,
+        &templateParameters);
+  else if (memberType != nullptr)
+    returnFunction = buildNondefiningMemberFunctionDeclaration(
+        typedOwnership, templateName, return_type, paralist, scope,
+        memberType->get_mfunc_specifier(), isInstance, writtenArguments,
+        isInstance ? &name : nullptr, templateDeclaration, semanticArguments);
+  else
+    returnFunction = buildNondefiningFunctionDeclaration(
+        typedOwnership, templateName, return_type, paralist, scope, isInstance,
+        writtenArguments, SgStorageModifier::e_default,
+        /*forceFreeFunctionScope=*/false, isInstance ? &name : nullptr,
+        templateDeclaration, semanticArguments);
+  if (instance != nullptr)
+    isSgTemplateInstantiationFunctionDecl(returnFunction)
+        ->set_template_argument_list_is_explicit(
+            instance->get_template_argument_list_is_explicit());
+  if (memberInstance != nullptr)
+    isSgTemplateInstantiationMemberFunctionDecl(returnFunction)
+        ->set_template_argument_list_is_explicit(
+            memberInstance->get_template_argument_list_is_explicit());
+  returnFunction->set_specialization(funcdecl->get_specialization());
+  returnFunction->set_using_new_function_return_type_syntax(
+      funcdecl->get_using_new_function_return_type_syntax());
+  for (SgTemplateParameterList *header :
+       funcdecl->get_sourceSpelledTemplateHeaders()) {
+    SgTemplateParameterList *copy = SageInterface::deepCopy(header);
+    copy->set_parent(returnFunction);
+    returnFunction->get_sourceSpelledTemplateHeaders().push_back(copy);
+  }
   if (parameterScope != nullptr) {
     ROSE_ASSERT(returnFunction->get_functionParameterScope() ==
                 parameterScope.get());
@@ -9317,6 +9412,25 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
     declaredSignature.release();
   }
   bindings.insertCopiedNodePair(funcdecl, returnFunction);
+
+  // int next(int value, int step = 1);  replaces a definition with the same
+  // default argument.
+  const auto copyDefaultArguments = [&](const SgFunctionParameterList *source,
+                                        SgFunctionParameterList *target) {
+    if (ownership.getKind() !=
+        function_declaration_ownership::kind::source_replacement)
+      return;
+    for (size_t index = 0; index < source->get_args().size(); ++index)
+      if (SgInitializer *argument =
+              source->get_args()[index]->get_initializer()) {
+        SgInitializer *copy = isSgInitializer(copyExpression(argument));
+        ASSERT_not_null(copy);
+        target->get_args()[index]->set_initializer(copy);
+        copy->set_parent(target->get_args()[index]);
+      }
+  };
+  copyDefaultArguments(funcdecl->get_parameterList(),
+                       returnFunction->get_parameterList());
 
   SgFunctionParameterList *sourceSyntaxParameters =
       funcdecl->get_parameterList_syntax();
@@ -9370,6 +9484,7 @@ SgFunctionDeclaration *SageBuilder::buildNondefiningFunctionDeclaration(
                                       parameter);
       }
       targetSyntaxParameters->set_parent(returnFunction);
+      copyDefaultArguments(sourceSyntaxParameters, targetSyntaxParameters);
     }
     returnFunction->set_parameterList_syntax(targetSyntaxParameters);
   }
