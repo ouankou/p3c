@@ -303,6 +303,14 @@ set_tests_properties(
   copyAST_rex_external_explicit_scope_identity
   PROPERTIES LABELS "COPYASTTEST;rex")
 
+# Only the nightly run selects this test, because its name doesn't have "rex".
+add_test(
+  NAME copyAST_standard_library
+  COMMAND testCopyAndDelete -rose:verbose 0 -std=c++17
+          -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_copy_standard_library.cpp)
+set_tests_properties(copyAST_standard_library PROPERTIES
+                     LABELS "COPYASTTEST;rex")
+
 # A tuple-like structured binding's implicit get<i> template-id is spelled in
 # the binding's scope, which the copy reaches before its holding variables.
 add_test(

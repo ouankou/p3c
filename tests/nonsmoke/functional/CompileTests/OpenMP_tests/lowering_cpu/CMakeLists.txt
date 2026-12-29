@@ -21,6 +21,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_constant_arrays.c
     rex_omp_lowering_constructor_functions.c
     rex_omp_lowering_copyin.c
+    rex_omp_lowering_copied_expressions.cpp
     rex_omp_lowering_copyin.cpp
     rex_omp_lowering_copyprivate.c
     rex_omp_lowering_copyprivate.cpp
@@ -85,6 +86,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_section_directives.c
     rex_omp_lowering_serialized_regions.c
     rex_omp_lowering_shared_statics.c
+    rex_omp_lowering_standard_library.cpp
     rex_omp_lowering_static_definitions.c
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_taskloop.c
