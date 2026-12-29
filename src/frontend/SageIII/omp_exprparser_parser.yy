@@ -495,12 +495,15 @@ class SgExpression;
                : NULL;
   }
 
-  // The pointer type of a pointer, or of an array that is used as one.  Null
-  // for other types.
+  // The pointer type of a pointer, or of an array or a function that is used as
+  // one.  Null for other types.
   static SgPointerType *decayedOpenMPCxxPointerType(SgType * type) {
     type = stripOpenMPCxxValueType(type);
     if (SgArrayType *array = isSgArrayType(type)) {
       return SageBuilder::buildPointerType(array->get_base_type());
+    }
+    if (isSgFunctionType(type) != NULL) {
+      return SageBuilder::buildPointerType(type);
     }
     return isSgPointerType(type);
   }
@@ -592,26 +595,6 @@ class SgExpression;
     return lhs_type;
   }
 
-  static SgType *deriveOpenMPCxxEquivalentOperandResultType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    SgType *lhs_type =
-        requireOpenMPSageExpressionType(lhs, "C/C++ binary left operand");
-    SgType *rhs_type =
-        requireOpenMPSageExpressionType(rhs, "C/C++ binary right operand");
-    if (!SageInterface::isEquivalentType(lhs_type, rhs_type)) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "operation="
-                << static_cast<int>(expected_kind)
-                << " requires two equivalent exact Sage operand types\n";
-      ROSE_ABORT();
-    }
-    return lhs_type;
-  }
-
   static bool isOpenMPCxxIntegerType(SgType * type) {
     type = stripOpenMPCxxValueType(type);
     return type != NULL &&
@@ -625,9 +608,19 @@ class SgExpression;
             isSgEnumType(type) != NULL);
   }
 
+  static bool isOpenMPCxxNullPointerType(SgType * type) {
+    return isSgTypeNullptr(stripOpenMPCxxValueType(type)) != NULL;
+  }
+
   static bool isOpenMPCxxScalarType(SgType * type) {
     return isOpenMPCxxArithmeticType(type) ||
+           isOpenMPCxxNullPointerType(type) ||
            decayedOpenMPCxxPointerType(type) != NULL;
+  }
+
+  static bool isOpenMPCxxCondition(SgType * type) {
+    return isOpenMPCxxScalarType(type) ||
+           SageInterface::convertsToCondition(type);
   }
 
   static SgType *deriveOpenMPCxxIntegerBinaryResultType(
@@ -666,8 +659,7 @@ class SgExpression;
         requireOpenMPSageExpressionType(lhs, "C/C++ logical left operand");
     SgType *rhs_type =
         requireOpenMPSageExpressionType(rhs, "C/C++ logical right operand");
-    if (!isOpenMPCxxScalarType(lhs_type) ||
-        !isOpenMPCxxScalarType(rhs_type)) {
+    if (!isOpenMPCxxCondition(lhs_type) || !isOpenMPCxxCondition(rhs_type)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                    "logical operation="
                 << static_cast<int>(expected_kind)
@@ -699,6 +691,11 @@ class SgExpression;
       }
       return operand_type;
     case OmpExactSubexpressionKind::unary_plus:
+      if (SageInterface::is_Cxx_language()) {
+        if (SgPointerType *pointer = decayedOpenMPCxxPointerType(operand_type))
+          return pointer;
+      }
+      [[fallthrough]];
     case OmpExactSubexpressionKind::unary_minus:
       if (!isOpenMPCxxArithmeticType(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
@@ -708,7 +705,7 @@ class SgExpression;
       return SageInterface::usualArithmeticConversionType(
           operand_type, SageBuilder::buildIntType(), omp_directive_node);
     case OmpExactSubexpressionKind::logical_not:
-      if (!isOpenMPCxxScalarType(operand_type)) {
+      if (!isOpenMPCxxCondition(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "logical not has a non-scalar operand\n";
         ROSE_ABORT();
@@ -762,6 +759,64 @@ class SgExpression;
     return SageInterface::requireTargetSizeType(omp_directive_node);
   }
 
+  // The common type of two pointers, or of a pointer and a null pointer
+  // constant.  Null if there is none.
+  static SgType *deriveOpenMPCxxCommonPointerType(SgType * lhs, SgType * rhs) {
+    SgPointerType *left = decayedOpenMPCxxPointerType(lhs);
+    SgPointerType *right = decayedOpenMPCxxPointerType(rhs);
+    if (left == NULL || right == NULL) {
+      SgType *other = left == NULL ? lhs : rhs;
+      SgPointerType *pointer = left == NULL ? right : left;
+      return isOpenMPCxxIntegerType(other) || isOpenMPCxxNullPointerType(other)
+                 ? pointer
+                 : NULL;
+    }
+
+    SgType *left_object = stripOpenMPCxxValueType(left->get_base_type());
+    SgType *right_object = stripOpenMPCxxValueType(right->get_base_type());
+    auto derives_from = [](SgType *derived, SgType *base) {
+      SgClassType *derived_class = isSgClassType(derived);
+      SgClassType *base_class = isSgClassType(base);
+      SgClassDeclaration *definition =
+          derived_class != NULL && base_class != NULL
+              ? isSgClassDeclaration(derived_class->get_declaration()
+                                         ->get_definingDeclaration())
+              : NULL;
+      return definition != NULL &&
+             SageInterface::derivesFrom(
+                 definition->get_definition(),
+                 isSgClassDeclaration(base_class->get_declaration()));
+    };
+    SgType *object = NULL;
+    if (isSgTypeVoid(left_object) != NULL ||
+        SageInterface::isEquivalentType(left_object, right_object) ||
+        derives_from(right_object, left_object)) {
+      object = left_object;
+    } else if (isSgTypeVoid(right_object) != NULL ||
+               derives_from(left_object, right_object)) {
+      object = right_object;
+    } else {
+      return NULL;
+    }
+    const bool is_const =
+        SageInterface::isConstType(left->get_base_type()) ||
+        SageInterface::isConstType(right->get_base_type());
+    const bool is_volatile =
+        SageInterface::isVolatileType(left->get_base_type()) ||
+        SageInterface::isVolatileType(right->get_base_type());
+    if (is_const || is_volatile) {
+      SgTypeModifier modifier;
+      if (is_const) {
+        modifier.get_constVolatileModifier().setConst();
+      }
+      if (is_volatile) {
+        modifier.get_constVolatileModifier().setVolatile();
+      }
+      object = SageBuilder::buildModifierType(object, modifier);
+    }
+    return SageBuilder::buildPointerType(object);
+  }
+
   static SgType *deriveOpenMPCxxConditionalResultType(
       SgExpression * condition, SgExpression * true_expression,
       SgExpression * false_expression) {
@@ -771,7 +826,7 @@ class SgExpression;
     }
     SgType *condition_type = requireOpenMPSageExpressionType(
         condition, "C/C++ conditional condition");
-    if (!isOpenMPCxxScalarType(condition_type)) {
+    if (!isOpenMPCxxCondition(condition_type)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                    "conditional has a non-scalar condition\n";
       ROSE_ABORT();
@@ -780,14 +835,54 @@ class SgExpression;
         true_expression, "C/C++ conditional true operand");
     SgType *false_type = requireOpenMPSageExpressionType(
         false_expression, "C/C++ conditional false operand");
-    if (isOpenMPCxxArithmeticType(true_type) &&
-        isOpenMPCxxArithmeticType(false_type)) {
+    const bool arithmetic = isOpenMPCxxArithmeticType(true_type) &&
+                            isOpenMPCxxArithmeticType(false_type);
+    const bool is_cxx = SageInterface::is_Cxx_language();
+    if (!is_cxx) {
+      // In C, an array or a function is always converted to a pointer here.
+      for (SgType **type : {&true_type, &false_type}) {
+        if (SgPointerType *pointer = decayedOpenMPCxxPointerType(*type)) {
+          *type = pointer;
+        }
+      }
+    }
+    SgType *value_type = stripOpenMPCxxValueType(true_type);
+    // C++ doesn't promote operands of the same type.
+    if ((!arithmetic || is_cxx) &&
+        SageInterface::isEquivalentType(value_type,
+                                        stripOpenMPCxxValueType(false_type))) {
+      true_type = Rose::AST::referencedType(true_type);
+      false_type = Rose::AST::referencedType(false_type);
+      const bool true_const = SageInterface::isConstType(true_type);
+      const bool false_const = SageInterface::isConstType(false_type);
+      const bool true_volatile = SageInterface::isVolatileType(true_type);
+      const bool false_volatile = SageInterface::isVolatileType(false_type);
+      // Two objects make the one with more qualifiers, if neither lacks any of
+      // the other's. A scalar value has none.
+      const bool is_object =
+          is_cxx && (isSgClassType(value_type) != NULL ||
+                     (true_expression->isLValue() &&
+                      false_expression->isLValue() &&
+                      ((true_const >= false_const &&
+                        true_volatile >= false_volatile) ||
+                       (true_const <= false_const &&
+                        true_volatile <= false_volatile))));
+      return SageInterface::addQualifiers(
+          value_type, is_object && (true_const || false_const),
+          is_object && (true_volatile || false_volatile));
+    }
+    if (arithmetic) {
       return SageInterface::usualArithmeticConversionType(
           true_type, false_type, omp_directive_node);
     }
-    return deriveOpenMPCxxEquivalentOperandResultType(
-        OmpExactSubexpressionKind::conditional, true_expression,
-        false_expression);
+    SgType *pointer_type =
+        deriveOpenMPCxxCommonPointerType(true_type, false_type);
+    if (pointer_type == NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
+                   "conditional has operands without a common type\n";
+      ROSE_ABORT();
+    }
+    return pointer_type;
   }
 
   static SgType *deriveOpenMPCxxDereferenceResultType(
@@ -809,12 +904,15 @@ class SgExpression;
     return result_type;
   }
 
-  static SgType *deriveOpenMPCxxSubscriptResultType(SgExpression * base) {
+  static SgType *deriveOpenMPCxxSubscriptResultType(SgExpression * base,
+                                                    SgExpression * index) {
     if (omp_exprparser_exact_subexpression_types != NULL) {
       return consumeOpenMPExactSubexpressionType(
           OmpExactSubexpressionKind::subscript);
     }
-    return deriveOpenMPArraySectionResultType(base);
+    // n[a] is a[n].
+    return deriveOpenMPArraySectionResultType(
+        isOpenMPCxxIntegerType(base->get_type()) ? index : base);
   }
 
   static SgType *deriveOpenMPCxxStringLiteralType(
@@ -909,14 +1007,18 @@ class SgExpression;
         expected_kind == OmpExactSubexpressionKind::greater_equal;
     SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
     SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
+    // Scoped enumerations are only compared with their own type.
+    const bool same_types =
+        lhs_type != NULL && rhs_type != NULL &&
+        SageInterface::isEquivalentType(stripOpenMPCxxValueType(lhs_type),
+                                        stripOpenMPCxxValueType(rhs_type));
     const bool arithmetic_operands =
         isOpenMPCxxArithmeticType(lhs_type) &&
         isOpenMPCxxArithmeticType(rhs_type);
     // A pointer is compared with a pointer or with a null pointer constant.
     const bool compatible_operands =
-        (isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type)) ||
-        (lhs_type != NULL && rhs_type != NULL &&
-         SageInterface::isEquivalentType(lhs_type, rhs_type));
+        same_types ||
+        (isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type));
     if (!is_comparison || lhs_type == NULL || rhs_type == NULL ||
         isSgTypeUnknown(lhs_type) != NULL ||
         isSgTypeDefault(lhs_type) != NULL ||
@@ -928,7 +1030,7 @@ class SgExpression;
                 << " does not have two compatible exact Sage operand types\n";
       ROSE_ABORT();
     }
-    if (arithmetic_operands) {
+    if (arithmetic_operands && !same_types) {
       (void)SageInterface::usualArithmeticConversionType(
           lhs_type, rhs_type, omp_directive_node);
     }
@@ -1546,7 +1648,27 @@ class SgExpression;
                    "OpenMP member access has no exact typed base or member\n";
       ROSE_ABORT();
     }
-    return member_type;
+    SgVarRefExp *variable = isSgVarRefExp(member);
+    if (variable == NULL || SageInterface::isReferenceType(member_type)) {
+      return member_type;
+    }
+    const SgStorageModifier &storage = variable->get_symbol()
+                                           ->get_declaration()
+                                           ->get_declaration()
+                                           ->get_declarationModifier()
+                                           .get_storageModifier();
+    if (storage.isStatic()) {
+      return member_type;
+    }
+    SgType *object_type = base->get_type();
+    if (expected_kind == OmpExactSubexpressionKind::member_arrow) {
+      object_type = decayedOpenMPCxxPointerType(object_type)->get_base_type();
+    }
+    object_type = Rose::AST::referencedType(object_type);
+    return SageInterface::addQualifiers(
+        member_type,
+        SageInterface::isConstType(object_type) && !storage.isMutable(),
+        SageInterface::isVolatileType(object_type));
   }
 
   static SgExpression *buildPostfixParenExpression(SgExpression * base,
@@ -1557,9 +1679,9 @@ class SgExpression;
 
     arraySection = false;
     if (omp_exprparser_exact_subexpression_types == NULL) {
-      SgType *function_type = base->get_type();
+      SgType *function_type = stripOpenMPCxxValueType(base->get_type());
       if (SgPointerType *pointer = isSgPointerType(function_type)) {
-        function_type = pointer->get_base_type();
+        function_type = stripOpenMPCxxValueType(pointer->get_base_type());
       }
       SgFunctionType *function = isSgFunctionType(function_type);
       SgType *result_type =
@@ -2375,7 +2497,7 @@ postfix_expr : primary_expr {
   arraySection = false;
   current_exp = SageBuilder::buildPntrArrRefExp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxSubscriptResultType($1.node));
+      deriveOpenMPCxxSubscriptResultType($1.node, (SgExpression *)($3)));
   $$ = {current_exp, false};
 }
 | postfix_expr '[' expression ':' expression ']' {

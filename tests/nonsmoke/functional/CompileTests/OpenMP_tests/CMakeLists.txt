@@ -34,6 +34,11 @@ add_executable(rex_openmp_sage_expression_paths_translator
 target_link_libraries(rex_openmp_sage_expression_paths_translator
   ROSE_DLL ${link_with_libraries})
 
+add_executable(rex_openmp_expression_types_translator
+  rex_openmp_expression_types_translator.cpp)
+target_link_libraries(rex_openmp_expression_types_translator
+  ROSE_DLL ${link_with_libraries})
+
 add_executable(rex_openmp_array_section_device_mode_translator
   rex_openmp_array_section_device_mode_translator.cpp)
 target_link_libraries(rex_openmp_array_section_device_mode_translator
@@ -626,6 +631,24 @@ set_tests_properties(OMPTEST_rex_openmp_empty_semantic_capture
   PROPERTIES LABELS "OMPTEST;rex;AST")
 rex_lock_test_for_input(OMPTEST_rex_openmp_empty_semantic_capture
   rex_openmp_empty_semantic_capture.c)
+
+set(_standard_c c17)
+set(_standard_cpp c++17)
+foreach(_language c cpp)
+  add_test(
+    NAME OMPTEST_rex_openmp_expression_types_${_language}
+    WORKING_DIRECTORY ${_omp_test_output_dir}
+    COMMAND $<TARGET_FILE:rex_openmp_expression_types_translator>
+      -rose:openmp:ast_only
+      -rose:openacc:ast_only
+      -rose:skipfinalCompileStep
+      -rose:verbose 0
+      -std=${_standard_${_language}}
+      -c
+      ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_expression_types.${_language})
+  set_tests_properties(OMPTEST_rex_openmp_expression_types_${_language}
+    PROPERTIES LABELS "OMPTEST;rex;AST")
+endforeach()
 
 set(_rex_openmp_sage_expression_paths_output
   ${_omp_test_output_dir}/rose_rex_openmp_sage_expression_paths.cpp)
