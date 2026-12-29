@@ -12469,6 +12469,8 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
 }
 
 static void post_processing(SgSourceFile *file) {
+  // Each deletion searches the whole AST for references.
+  SageInterface::DeletionBatch discarded;
   SgSourceFile *new_file = NULL;
 
   // handle the outlined functions for NVIDIA GPU

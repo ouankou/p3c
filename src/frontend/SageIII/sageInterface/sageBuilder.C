@@ -6226,6 +6226,24 @@ static bool requireFunctionTypeInputs(SgType *return_type,
   return has_ellipses;
 }
 
+namespace {
+// Copies an expression whose references to `bindings` get their new targets
+class CopyWithNewReferences : public SgTreeCopy {
+  const SgCopyHelp &bindings;
+
+public:
+  explicit CopyWithNewReferences(const SgCopyHelp &bindings)
+      : SgTreeCopy(bindings.getProvenancePolicy()), bindings(bindings) {}
+
+  SgNode *
+  plannedExternalSemanticCopyEdge(const SgNode *original) const override {
+    const auto target = bindings.get_copiedNodeMap().find(original);
+    return target != bindings.get_copiedNodeMap().end() ? target->second
+                                                        : nullptr;
+  }
+};
+} // namespace
+
 std::unique_ptr<SgFunctionType> SageBuilder::copyFunctionSignature(
     const SgFunctionType *specification, SgType *returnType,
     std::unique_ptr<SgFunctionParameterTypeList> arguments, SgType *classType,
@@ -6233,22 +6251,7 @@ std::unique_ptr<SgFunctionType> SageBuilder::copyFunctionSignature(
     SgFunctionType *semanticSignature) {
   ASSERT_not_null(specification);
   ASSERT_not_null(arguments.get());
-  std::vector<SgNode *> pending;
-  if (auto *expression =
-          specification->get_exception_specification_expression())
-    pending.push_back(expression);
-  for (SgType *type : specification->get_exception_specification_types())
-    if (type->get_parent() == specification)
-      pending.push_back(type);
-  std::set<const SgNode *> owned;
-  for (size_t index = 0; index < pending.size(); ++index)
-    if (owned.insert(pending[index]).second)
-      pending[index]->appendDestructorOwnedNodes(pending);
-  SgTreeCopy operands(bindings.getProvenancePolicy());
-  if (!owned.empty())
-    for (const auto &mapping : bindings.get_copiedNodeMap())
-      if (owned.count(mapping.first) == 0)
-        operands.insertCopiedNodePair(mapping.first, mapping.second);
+  CopyWithNewReferences operands(bindings);
   // Construct operands in this signature transaction before publishing it.
   operands.incrementDepth();
   const auto reference = [&bindings](auto *source) {
@@ -6354,8 +6357,7 @@ SageBuilder::internFunctionType(std::unique_ptr<SgFunctionType> candidate) {
                     [](const SgFunctionTypeArgument *argument) {
                       return argument->get_type()->get_parent() == argument;
                     }))
-      SageInterface::deleteAST(candidate.release(),
-                               SageInterface::DeleteAstMode::kRequireIsolated);
+      SageInterface::discardAST(candidate.release());
     return existing;
   }
   table->insert_function_type(candidate.get());
@@ -9185,24 +9187,6 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
   ROSE_ASSERT(paralist->get_parent() != NULL);
   return func;
 }
-
-namespace {
-// Copies an expression whose references to `bindings` get their new targets
-class CopyWithNewReferences : public SgTreeCopy {
-  const SgCopyHelp &bindings;
-
-public:
-  explicit CopyWithNewReferences(const SgCopyHelp &bindings)
-      : SgTreeCopy(bindings.getProvenancePolicy()), bindings(bindings) {}
-
-  SgNode *
-  plannedExternalSemanticCopyEdge(const SgNode *original) const override {
-    const auto target = bindings.get_copiedNodeMap().find(original);
-    return target != bindings.get_copiedNodeMap().end() ? target->second
-                                                        : nullptr;
-  }
-};
-} // namespace
 
 //! Build a prototype for an existing function declaration (defining or
 //! nondefining )
