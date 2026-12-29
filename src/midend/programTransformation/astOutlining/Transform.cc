@@ -2182,9 +2182,14 @@ SgSourceFile *Outliner::getLibSourceFile(
           functionDeclaration->get_functionModifier().isInline() ||
           functionDeclaration->get_is_constexpr() || lexical_class != NULL;
 
+      // Nothing in this file instantiates the templates of the source file.
+      const bool is_template =
+          isSgTemplateFunctionDeclaration(functionDeclaration) != nullptr ||
+          isSgTemplateMemberFunctionDeclaration(functionDeclaration) != nullptr;
+
       const bool retain_definition =
           isStatic(functionDeclaration) || is_inline_definition ||
-          moving_copies.count(functionDeclaration) != 0;
+          is_template || moving_copies.count(functionDeclaration) != 0;
       Sg_File_Info *function_start =
           functionDeclaration->get_startOfConstruct();
       Sg_File_Info *function_end = functionDeclaration->get_endOfConstruct();
@@ -2241,7 +2246,8 @@ SgSourceFile *Outliner::getLibSourceFile(
       // Transform into prototype.
       if (!retain_definition) {
         if (isSgTemplateInstantiationFunctionDecl(functionDeclaration) !=
-            NULL) {
+                NULL &&
+            !functionDeclaration->isSpecialization()) {
           // Implicit free-function instantiations are semantic artifacts, not
           // definitions spelled in the copied translation unit.
           Sg_File_Info *function_file_info =

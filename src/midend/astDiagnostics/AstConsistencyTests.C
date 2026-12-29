@@ -1801,8 +1801,17 @@ void TestAstTemplateProperties::visit(SgNode *astNode) {
           fileInfo != nullptr && !fileInfo->isCompilerGenerated() &&
           !fileInfo->isFrontendSpecific() && !fileInfo->isTransformation() &&
           fileInfo->isOutputInCodeGeneration();
-      if ((auxiliaryOwned && !exactAuxiliaryProvenance) ||
-          (!auxiliaryOwned && !exactSourceProvenance)) {
+      // SageInterface::replaceFunctionDefinitionWithDeclaration keeps the
+      // definition and its positions, and generates the declaration.
+      const bool isRemovedDefinition =
+          exactSourceProvenance && s->get_definition() != nullptr;
+      const bool isGenerated = fileInfo != nullptr &&
+                               fileInfo->isTransformation() &&
+                               !fileInfo->isFrontendSpecific() &&
+                               fileInfo->isOutputInCodeGeneration();
+      if ((auxiliaryOwned && !exactAuxiliaryProvenance &&
+           !isRemovedDefinition) ||
+          (!auxiliaryOwned && !exactSourceProvenance && !isGenerated)) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[member-specialization-ownership]: "
                 "declaration=%p name=%s parent=%p/%s auxiliary=%d "
