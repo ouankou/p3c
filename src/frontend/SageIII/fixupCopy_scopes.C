@@ -1782,6 +1782,9 @@ class ExactCopiedTypeGraphMaterializer {
   ExactTypeReplacementTable replacements_;
   std::unordered_map<const SgType *, SgType *> provisionalCopySources_;
   std::set<const SgType *> active_;
+  // How often a class or enum was needed whose declaration is being copied. Its
+  // new type doesn't exist yet.
+  size_t pendingTypes_ = 0;
   const bool copyOwnedSyntax_;
 
   class DiscoverDependencies : public SimpleReferenceToPointerHandler {
@@ -2104,6 +2107,9 @@ public:
         ROSE_ASSERT(replacements_.emplace(source, copy).second);
         return copy;
       }
+      if (help_.isCopyingOriginal(dependency) &&
+          lookupCopiedNode(help_, dependency) == nullptr)
+        ++pendingTypes_;
       return source;
     }
 
@@ -2158,6 +2164,7 @@ public:
       active_.erase(source);
       return existingCopy;
     }
+    const size_t pendingTypes = pendingTypes_;
     DiscoverDependencies discover(*this, source);
     // Source-form types keep their use-site syntax when semantic constituents
     // are shared. Copy the owned occurrence before rebinding its typed edges.
@@ -2169,6 +2176,7 @@ public:
           discover.needsCopy = true;
       }
     }
+    const bool isPending = pendingTypes_ != pendingTypes;
     SgCopyHelp::copiedNodeMapTypeIterator existing =
         help_.get_copiedNodeMap().find(source);
     SgType *existingCopy = NULL;
@@ -2233,6 +2241,10 @@ public:
       sourceWrapperBase = modifier->get_base_type();
     }
     if (sourceWrapperBase != NULL && !ownsSyntax) {
+      if (isPending) {
+        active_.erase(source);
+        return source;
+      }
       SgType *copiedWrapperBase = materialize(sourceWrapperBase);
       SgType *copiedMemberClass =
           sourceMemberClass != NULL ? materialize(sourceMemberClass) : NULL;
@@ -2356,6 +2368,12 @@ public:
           !sourceFunction->get_exception_specification_source_is_self() &&
           table != nullptr &&
           table->lookup_exact_function_type(sourceFunction) == sourceFunction;
+      if (indexed && isPending) {
+        // A type in the table can't change. The last pass over the copy
+        // replaces the type of the original.
+        active_.erase(source);
+        return source;
+      }
       if (indexed && discover.needsCopy) {
         SgType *copiedReturn = materialize(sourceFunction->get_return_type());
         SgType *copiedClass =
