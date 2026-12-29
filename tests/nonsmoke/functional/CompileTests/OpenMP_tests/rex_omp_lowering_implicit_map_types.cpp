@@ -17,6 +17,12 @@ struct counter {
   static cache shared;
   int value;
 };
+struct node {
+  typedef const node &link;
+  link self;
+  cache &elsewhere;
+  int value;
+};
 
 int main() {
   int count = 0;
@@ -27,6 +33,8 @@ int main() {
   const counter with_static = {9};
   constexpr cache known = {10, 11};
   point variable = {12, 13};
+  cache other = {14, 15};
+  const node cyclic = {cyclic, other, 16};
 #pragma omp target // expect: 545
   (void)constant[1].x;
 #pragma omp target // expect: 547
@@ -37,6 +45,8 @@ int main() {
   nested.inner.parts[1].uses = 3;
 #pragma omp target // expect: 545
   (void)with_static.value;
+#pragma omp target // expect: 545
+  (void)cyclic.value;
 #pragma omp target // expect: 547
   known.uses = 4;
 #pragma omp target // expect: 547

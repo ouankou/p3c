@@ -2682,7 +2682,9 @@ static bool hasMutableMember(SgType *type) {
     if (declaration->get_scope() != definition || isStatic(declaration))
       continue;
     SgInitializedName *member = declaration->get_variables().front();
-    if (isMutable(member) || hasMutableMember(getObjectType(member)))
+    // const node &parent;  isn't a part of the object.
+    if (!isReferenceType(Rose::AST::unspelledType(member->get_type())) &&
+        (isMutable(member) || hasMutableMember(getObjectType(member))))
       return true;
   }
   return false;
