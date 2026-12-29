@@ -137,6 +137,17 @@ if [[ -f "$device_file" ]]; then
     lowered_objects+=("$object")
   done
   lowered_linker="$device_compiler"
+  # The linker can drop the only use of an undefined symbol together with a
+  # second definition of an inline variable or function, but not with every
+  # compiler.
+  missing="$(comm -12 \
+    <(nm -u "$workdir/lowered_${#lowered_sources[@]}.o" | awk '{print $NF}' | sort -u) \
+    <(nm "$workdir/lowered_0.o" | awk '$2 ~ /^[tdbr]$/ {print $3}' | sort -u))"
+  if [[ -n "$missing" ]]; then
+    echo "ERROR(${case_name}): the device file uses static symbols of the host file:" >&2
+    echo "$missing" >&2
+    exit 1
+  fi
   # The runtime finds the kernels by their names.
   link_flags+=(-rdynamic -ldl)
 fi
