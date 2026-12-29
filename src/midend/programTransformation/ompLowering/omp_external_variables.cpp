@@ -110,33 +110,43 @@ bool everyFileDefines(SgVariableDeclaration *declaration) {
            (isConstant(declaration) && isNumber(variable->get_type()))));
 }
 
-// Compilers need to keep only the object of the source file.
+// Compilers must keep only the definition in the source file, and programs run
+// only that one when they start or end.
 //   __attribute__((used)) static const int version = 3;
-void forgetUsedAttribute(SgVariableDeclaration *declaration) {
-  SgInitializedName *variable = getVariable(declaration);
-  if (!variable->isGnuAttributeUsed())
-    return;
-  variable->unsetGnuAttributeUsed();
-  declaration->set_isModified(true);
-  const auto forget = [](SgAttributeSpecifierPtrList &attributes) {
-    const auto used =
-        std::stable_partition(attributes.begin(), attributes.end(),
-                              [](SgAttributeSpecifier *attribute) {
-                                const std::string name =
-                                    attribute->get_attribute_name().getString();
-                                return name != "used" && name != "__used__";
-                              });
-    const SgAttributeSpecifierPtrList forgotten(used, attributes.end());
-    attributes.erase(used, attributes.end());
-    for (SgAttributeSpecifier *attribute : forgotten) {
-      attribute->set_parent(nullptr);
-      discardAST(attribute);
-    }
+//   __attribute__((constructor)) static void start() {}
+void forgetUseAttributes(SgDeclarationStatement *declaration) {
+  std::vector<SgAttributeSpecifier *> forgotten;
+  const auto forget = [&](SgAttributeSpecifierPtrList &attributes) {
+    const auto first = std::stable_partition(
+        attributes.begin(), attributes.end(),
+        [](SgAttributeSpecifier *attribute) {
+          static const std::set<std::string> names = {
+              "used",       "__used__",        "constructor",
+              "destructor", "__constructor__", "__destructor__"};
+          return names.count(attribute->get_attribute_name().getString()) == 0;
+        });
+    forgotten.insert(forgotten.end(), first, attributes.end());
+    attributes.erase(first, attributes.end());
   };
-  forget(variable->get_attribute_specifiers());
   forget(declaration->get_attribute_specifiers());
   if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent()))
     forget(group->get_attribute_specifiers());
+  if (auto *variable = isSgVariableDeclaration(declaration)) {
+    forget(getVariable(variable)->get_attribute_specifiers());
+    getVariable(variable)->unsetGnuAttributeUsed();
+  } else if (auto *function = isSgFunctionDeclaration(declaration)) {
+    SgFunctionModifier &modifier = function->get_functionModifier();
+    modifier.unsetGnuAttributeUsed();
+    modifier.unsetGnuAttributeConstructor();
+    modifier.unsetGnuAttributeDestructor();
+  }
+  if (forgotten.empty())
+    return;
+  declaration->set_isModified(true);
+  for (SgAttributeSpecifier *attribute : forgotten) {
+    attribute->set_parent(nullptr);
+    discardAST(attribute);
+  }
 }
 
 bool isInNamespace(const SgScopeStatement *scope) {
@@ -252,6 +262,12 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
 }
 
 void OmpSupport::declareFunctionsExternally(SgSourceFile *file) {
+  const int physical_file = file->get_file_info()->get_physical_file_id();
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgFunctionDeclaration)) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (function->get_file_info()->get_physical_file_id() == physical_file)
+      forgetUseAttributes(function);
+  }
   if (!is_Cxx_language())
     return;
   // template class list<int>;
@@ -291,7 +307,7 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
       continue;
     declarations.push_back(declaration);
     if (everyFileDefines(declaration)) {
-      forgetUsedAttribute(declaration);
+      forgetUseAttributes(declaration);
       defined.insert(declaration);
     }
   }

@@ -150,7 +150,8 @@ findVariablesNeedingSource(SgSourceFile *file);
 
 //! Turn the static functions and the explicit instantiations that a copy of a
 //! C++ source file defines into declarations.  Kernels can't call functions of
-//! the program, and what they call can be missing in the copy.
+//! the program, and what they call can be missing in the copy.  Copies of
+//! constructor functions become ordinary functions in C, too.
 void declareFunctionsExternally(SgSourceFile *file);
 
 //! Turn the global variables that a copy of the source file defines into

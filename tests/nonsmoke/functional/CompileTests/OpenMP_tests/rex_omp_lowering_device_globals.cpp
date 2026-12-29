@@ -122,6 +122,9 @@ deduce_result results[2] = {40, 41};
 using place_result = decltype(place());
 place_result placed = place();
 
+// The program calls it once.
+inline __attribute__((constructor)) void start() { results[0] += 2; }
+
 static int answer() { return 36; }
 inline int inlined = answer();
 struct members {
