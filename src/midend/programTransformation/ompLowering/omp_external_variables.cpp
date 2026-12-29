@@ -68,9 +68,11 @@ bool belongsToFile(SgDeclarationStatement *declaration) {
 // Does each file have its own object, or can each file define the same one?
 bool everyFileDefines(SgVariableDeclaration *declaration) {
   SgInitializedName *variable = getVariable(declaration);
-  // inline int first = next();
+  // inline int first = next();  template <> int count<int> = next();
   if (declaration->get_inline_kind() !=
-      SgVariableDeclaration::inline_kind::none)
+          SgVariableDeclaration::inline_kind::none ||
+      declaration->get_specialization() ==
+          SgDeclarationStatement::e_specialization)
     return !variable->get_needs_code_at_run_time();
   if (isSgTemplateVariableDeclaration(declaration) != nullptr ||
       declaration->get_specialization() !=

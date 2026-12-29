@@ -65,6 +65,21 @@
 
 using Rose::ClangFrontend::canonical_function_identity;
 
+// Does the program have to initialize or destroy a global variable while it
+// runs?
+static bool needsCodeAtRunTime(clang::VarDecl &variable,
+                               clang::ASTContext &context) {
+  if (!variable.hasGlobalStorage() || variable.isTemplated() ||
+      variable.isThisDeclarationADefinition() ==
+          clang::VarDecl::DeclarationOnly)
+    return false;
+  // C++98 doesn't evaluate the initializer.
+  return variable.needsDestruction(context) ||
+         (variable.hasInit() && !variable.hasConstantInitialization() &&
+          !variable.getInit()->isConstantInitializer(
+              context, variable.getType()->isReferenceType()));
+}
+
 static SgVariableDeclaration::inline_kind
 variableInlineKind(const clang::VarDecl &declaration,
                    bool source_surface = true) {
@@ -76578,17 +76593,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         initialized_name->set_storage_size_bytes(size->getQuantity());
       }
     }
-    if (var_decl->hasGlobalStorage() && !var_decl->isTemplated() &&
-        var_decl->isThisDeclarationADefinition() !=
-            clang::VarDecl::DeclarationOnly) {
-      clang::ASTContext &context = p_compiler_instance->getASTContext();
-      // C++98 doesn't evaluate the initializer.
-      initialized_name->set_needs_code_at_run_time(
-          var_decl->needsDestruction(context) ||
-          (var_decl->hasInit() && !var_decl->hasConstantInitialization() &&
-           !var_decl->getInit()->isConstantInitializer(
-               context, original_var_type->isReferenceType())));
-    }
+    initialized_name->set_needs_code_at_run_time(
+        needsCodeAtRunTime(*var_decl, p_compiler_instance->getASTContext()));
     initialized_name->set_auto_decltype(placeholder_source_type);
     ASSERT_require(initialized_name->get_cxx_source_type() == nullptr);
     initialized_name->set_cxx_source_type(cxx_source_type);
@@ -79891,6 +79897,10 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
     initializeVariableThreadStorage(*var_template_specialization_decl,
                                     *var_decl);
   SgInitializedName *specialization_name = var_decl->get_variables().front();
+  if (explicit_specialization)
+    specialization_name->set_needs_code_at_run_time(
+        needsCodeAtRunTime(*var_template_specialization_decl,
+                           p_compiler_instance->getASTContext()));
   SgVariableDefinition *specialization_definition =
       specialization_name->get_definition();
   if (specialization_name->get_parent() != var_decl ||
