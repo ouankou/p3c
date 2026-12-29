@@ -77,9 +77,6 @@ void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_target) {
         std::to_string(std::hash<std::string>()(file->getFileName())) + "__";
   const int physical_file = file->get_file_info()->get_physical_file_id();
   std::set<SgDeclarationStatement *> types;
-  std::set<SgVariableDeclaration *> source_variables;
-  if (has_target)
-    source_variables = findVariablesNeedingSource(file);
   std::vector<std::pair<SgVariableDeclaration *, SgDeclarationStatement *>>
       variables;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgVariableDeclaration)) {
@@ -95,7 +92,8 @@ void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_target) {
         isSgVariableDeclaration(type->get_parent()) == nullptr)
       continue;
     variables.emplace_back(declaration, type);
-    if (used.count(variable) != 0 || source_variables.count(declaration) != 0)
+    if (used.count(variable) != 0 ||
+        (has_target && SageInterface::is_Cxx_language()))
       types.insert(type);
   }
   for (const auto &[declaration, type] : variables) {

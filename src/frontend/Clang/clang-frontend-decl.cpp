@@ -66,18 +66,34 @@
 using Rose::ClangFrontend::canonical_function_identity;
 
 // Does the program have to initialize or destroy a global variable while it
-// runs?
-static bool needsCodeAtRunTime(clang::VarDecl &variable,
-                               clang::ASTContext &context) {
-  if (!variable.hasGlobalStorage() || variable.isTemplated() ||
-      variable.isThisDeclarationADefinition() ==
-          clang::VarDecl::DeclarationOnly)
+// runs?  A template does so if one of its instances does, unless constant
+// expressions can use other instances.
+bool ClangToSageTranslator::needsCodeAtRunTime(clang::VarDecl &variable) const {
+  if (variable.isTemplated())
+    return p_templates_with_code.count(&variable) != 0 &&
+           p_templates_with_constants.count(&variable) == 0;
+  if (!variable.hasGlobalStorage() || variable.isThisDeclarationADefinition() ==
+                                          clang::VarDecl::DeclarationOnly)
     return false;
+  clang::ASTContext &context = p_compiler_instance->getASTContext();
   // C++98 doesn't evaluate the initializer.
   return variable.needsDestruction(context) ||
          (variable.hasInit() && !variable.hasConstantInitialization() &&
           !variable.getInit()->isConstantInitializer(
               context, variable.getType()->isReferenceType()));
+}
+
+// Clang calls this for the instances of variable templates, too.
+void ClangToSageTranslator::HandleCXXStaticMemberVarInstantiation(
+    clang::VarDecl *variable) {
+  clang::VarDecl *pattern = variable->getTemplateInstantiationPattern();
+  if (pattern == nullptr)
+    return;
+  if (needsCodeAtRunTime(*variable))
+    p_templates_with_code.insert(pattern);
+  if (variable->isUsableInConstantExpressions(
+          p_compiler_instance->getASTContext()))
+    p_templates_with_constants.insert(pattern);
 }
 
 static SgVariableDeclaration::inline_kind
@@ -40356,6 +40372,8 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   publishTemplateParameterList(var_template_parameters, *template_params,
                                var_decl);
   finalize_attached_template_parameters(var_decl);
+  var_decl->get_variables().front()->set_needs_code_at_run_time(
+      needsCodeAtRunTime(*templated_decl));
 
   auto map_exact_owner = [&](clang::Decl *key) {
     if (key == nullptr) {
@@ -76593,8 +76611,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         initialized_name->set_storage_size_bytes(size->getQuantity());
       }
     }
-    initialized_name->set_needs_code_at_run_time(
-        needsCodeAtRunTime(*var_decl, p_compiler_instance->getASTContext()));
+    initialized_name->set_needs_code_at_run_time(needsCodeAtRunTime(*var_decl));
     initialized_name->set_auto_decltype(placeholder_source_type);
     ASSERT_require(initialized_name->get_cxx_source_type() == nullptr);
     initialized_name->set_cxx_source_type(cxx_source_type);
@@ -79899,8 +79916,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   SgInitializedName *specialization_name = var_decl->get_variables().front();
   if (explicit_specialization)
     specialization_name->set_needs_code_at_run_time(
-        needsCodeAtRunTime(*var_template_specialization_decl,
-                           p_compiler_instance->getASTContext()));
+        needsCodeAtRunTime(*var_template_specialization_decl));
   SgVariableDefinition *specialization_definition =
       specialization_name->get_definition();
   if (specialization_name->get_parent() != var_decl ||
@@ -80336,6 +80352,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
   SageBuilder::setNonrealDeclarationScope(var_decl, parameter_scope);
   publishTemplateParameterList(param_list, *params, var_decl);
   finalize_attached_template_parameters(var_decl);
+  var_decl->get_variables().front()->set_needs_code_at_run_time(
+      needsCodeAtRunTime(*var_template_partial_specialization_decl));
 
   auto map_owner = [&](clang::Decl *key, SgTemplateVariableDeclaration *owner) {
     if (key == nullptr) {

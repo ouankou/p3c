@@ -137,6 +137,26 @@ template struct reader<int>;
 template <> char variable<char> = next();
 template <> short cell<short>::second = next();
 
+// Compilers create instances of templates for constants that need them.
+template <typename T> static int token = answer();
+template <typename T> int token<T *> = answer() + 1;
+static constexpr int *tokens[] = {&token<int>, &token<int *>};
+template <typename T> struct registry {
+  static int entries;
+};
+template <typename T> int registry<T>::entries = answer() + 2;
+static constexpr auto entries = &registry<int>::entries;
+
+// Constant expressions can use some instances of these templates.
+template <int N> static const int answers = N ? answer() : 3;
+static_assert(answers<0> == 3, "answers");
+const int first_answer = answers<1>;
+template <int N> struct mixed {
+  static const int value;
+};
+template <int N> const int mixed<N>::value = N ? answer() : 4;
+static_assert(mixed<0>::value == 4, "mixed");
+
 constexpr int twice(int value) { return 2 * value; }
 const int known = twice(2), bytes = sizeof(next());
 int counts[known] = {27}, sizes[bytes] = {28};
@@ -166,6 +186,8 @@ int main() {
   std::printf("%d %d %d %d\n", inlined, members::first, members::second,
               reader<int>().get());
   std::printf("%d %d\n", variable<char>, cell<short>::second);
+  std::printf("%d %d %d\n", *tokens[0], *tokens[1], *entries);
+  std::printf("%d %d\n", answers<1>, mixed<1>::value);
   std::printf("%d %d %d %d\n", handlers[0], alias == calls,
               int(sizeof(copies) / sizeof(int)), shared + reading.call());
   std::printf("%d %d %d\n", results[0], results[1], placed + deduce());

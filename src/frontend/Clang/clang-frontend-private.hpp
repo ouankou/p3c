@@ -3596,6 +3596,8 @@ protected:
   // assign synthesized provenance to the semantic member-reference wrappers
   // at construction time while leaving the source-written object untouched.
   std::unordered_set<const clang::Expr *> p_synthesized_callee_expressions;
+  std::unordered_set<const clang::VarDecl *> p_templates_with_code;
+  std::unordered_set<const clang::VarDecl *> p_templates_with_constants;
   // Cooked UDL arguments and imaginary components share their enclosing
   // literal's token. The owning producer supplies the exact scalar spelling
   // before the operand is constructed; synthesized UDL arguments have an
@@ -5100,6 +5102,8 @@ public:
   virtual void HandleTranslationUnit(clang::ASTContext &ast_context);
   void materializeCapturedOpenMPReferencedEnumConstants(
       clang::TranslationUnitDecl *translation_unit);
+  virtual void HandleCXXStaticMemberVarInstantiation(clang::VarDecl *variable);
+  bool needsCodeAtRunTime(clang::VarDecl &variable) const;
 
   /* Traverse methods */
 
