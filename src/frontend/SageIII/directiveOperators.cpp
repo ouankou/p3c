@@ -2,6 +2,7 @@
 
 #include "argumentConversions.h"
 #include "builtInOperators.h"
+#include "directiveExpressions.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "sage3basic.h"
@@ -94,6 +95,8 @@ const char *functionName(Surface surface) {
     return "operator>=";
   case SgFunctionCallExp::e_binary_spaceship:
     return "operator<=>";
+  case SgFunctionCallExp::e_binary_comma:
+    return "operator,";
   case SgFunctionCallExp::e_binary_logical_and:
     return "operator&&";
   case SgFunctionCallExp::e_binary_logical_or:
@@ -481,29 +484,6 @@ SgType *typeOfRewritten(Surface surface, const Candidate &candidate,
   return truth;
 }
 
-// As in ordinary code, Sage has no node for the call of the function.
-SgExpression *buildRewritten(Surface surface, const Candidate &candidate,
-                             SgExpression *left, SgExpression *right,
-                             const DirectiveNames &names) {
-  SgType *type = typeOfRewritten(surface, candidate, names);
-  switch (surface) {
-  case SgFunctionCallExp::e_binary_equal:
-    return SageBuilder::buildEqualityOp(left, right, type);
-  case SgFunctionCallExp::e_binary_not_equal:
-    return SageBuilder::buildNotEqualOp(left, right, type);
-  case SgFunctionCallExp::e_binary_less:
-    return SageBuilder::buildLessThanOp(left, right, type);
-  case SgFunctionCallExp::e_binary_less_equal:
-    return SageBuilder::buildLessOrEqualOp(left, right, type);
-  case SgFunctionCallExp::e_binary_greater:
-    return SageBuilder::buildGreaterThanOp(left, right, type);
-  case SgFunctionCallExp::e_binary_greater_equal:
-    return SageBuilder::buildGreaterOrEqualOp(left, right, type);
-  default:
-    fail("an operator that is no comparison");
-  }
-}
-
 } // namespace
 
 SgExpression *DirectiveOperators::build(Surface surface, SgExpression *left,
@@ -526,8 +506,10 @@ SgExpression *DirectiveOperators::build(Surface surface, SgExpression *left,
   SgFunctionSymbol *function = best.function;
   if (function == nullptr)
     return nullptr;
+  // As in ordinary code, Sage has no node for the call of the function.
   if (best.rewriting != Rewriting::none)
-    return buildRewritten(surface, best, left, right, names_);
+    return buildBuiltInOperation(surface, left, right,
+                                 typeOfRewritten(surface, best, names_));
   const bool is_member = isSgMemberFunctionSymbol(function) != nullptr;
   SgExprListExp *arguments = SageBuilder::buildExprListExp();
   if (!is_member)

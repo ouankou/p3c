@@ -330,6 +330,12 @@ add_rex_openmp_semantic_negative(
   -Domp=rex_unknown -Werror=unknown-attributes)
 
 add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_invalid_octal_number_is_rejected
+  rex_openmp_octal_number_invalid.c
+  C
+  "REX_OMP_AST_INVARIANT[integer-literal]: invalid or out-of-range C/C++ integer literal '08'")
+
+add_rex_openmp_semantic_negative(
   OMPTEST_rex_openmp_imported_mapper_missing_map_is_rejected
   declare_mapper_type_qualifiers.cpp
   CXX
