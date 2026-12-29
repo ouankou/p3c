@@ -285,56 +285,10 @@ private:
   std::map<SgFunctionDeclaration *, bool> storage;
 };
 
-SgArrayType *arrayWithoutBound(SgInitializedName *variable) {
-  auto *array = isSgArrayType(variable->get_type()->stripType(
-      SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE));
-  return array != nullptr && array->get_index() == nullptr ? array : nullptr;
-}
-
-template <class Visit> void visitVariables(SgGlobal *scope, Visit visit) {
-  for (SgNode *node : NodeQuery::querySubTree(scope, V_SgVariableDeclaration))
-    for (SgInitializedName *variable :
-         isSgVariableDeclaration(node)->get_variables())
-      if (variable->get_scope() == scope)
-        visit(variable);
-}
-
-// Only the definition of an array has the initializer that can give it its
-// number of elements.
-void completeArrays(SgGlobal *source, SgGlobal *outlined) {
-  std::map<SgName, SgExpression *> bounds;
-  visitVariables(source, [&](SgInitializedName *variable) {
-    SgExpression *value = variable->get_initializer();
-    if (value == nullptr || arrayWithoutBound(variable) == nullptr)
-      return;
-    if (auto *assignment = isSgAssignInitializer(value))
-      value = assignment->get_operand();
-    auto *complete = isSgArrayType(value->get_type());
-    ROSE_ASSERT(complete != nullptr && complete->get_index() != nullptr);
-    bounds[variable->get_name()] = complete->get_index();
-  });
-  visitVariables(outlined, [&](SgInitializedName *variable) {
-    const auto bound = bounds.find(variable->get_name());
-    SgArrayType *array = arrayWithoutBound(variable);
-    if (bound == bounds.end() || array == nullptr ||
-        variable->get_initializer() != nullptr)
-      return;
-    // The qualifiers of an array are those of its elements.
-    SgType *element = array->get_base_type();
-    if (isConstType(variable->get_type()) && !isConstType(element))
-      element = SageBuilder::buildConstType(element);
-    if (isVolatileType(variable->get_type()) && !isVolatileType(element))
-      element = SageBuilder::buildVolatileType(element);
-    variable->set_type(
-        SageBuilder::buildArrayType(element, copyExpression(bound->second)));
-  });
-}
-
 } // namespace
 
 void OmpSupport::shareStatics(SgSourceFile *source, SgSourceFile *outlined) {
   SharedStatics statics(source, outlined);
   statics.find();
   statics.share();
-  completeArrays(source->get_globalScope(), outlined->get_globalScope());
 }

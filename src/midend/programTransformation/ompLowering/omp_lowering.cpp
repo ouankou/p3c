@@ -3164,7 +3164,6 @@ std::vector<SgDeclarationStatement *> *target_outlined_struct_list = NULL;
 static void post_processing(SgSourceFile *);
 static SgSourceFile *generate_outlined_function_file(SgFunctionDeclaration *,
                                                      std::string);
-static void fix_storage_modifier(SgSourceFile *, SgGlobal *);
 static unsigned int kmpc_global_tid_counter = 0;
 
 static SgSourceFile *cpu_outlined_file = NULL;
@@ -10356,13 +10355,12 @@ void transOmpTaskloop(SgNode *node) {
   ROSE_ABORT();
 }
 
-// Whether the directive belongs to a declaration that the file does not
-// contain. The file for the outlined functions keeps the definition of a
-// function this way when it only declares the function.
-static bool hasAuxiliaryOwner(const SgNode *directive) {
-  while (directive != nullptr && !isSgAuxiliaryDeclarationList(directive))
-    directive = directive->get_parent();
-  return directive != nullptr;
+// The file for the outlined functions keeps the definition of a function this
+// way when it only declares the function.
+bool hasAuxiliaryOwner(const SgNode *node) {
+  while (node != nullptr && !isSgAuxiliaryDeclarationList(node))
+    node = node->get_parent();
+  return node != nullptr;
 }
 
 // What a clause asks for, if it changes what the program computes and lowering
@@ -12335,7 +12333,7 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
         std::filesystem::path(cur_file->get_file_info()->get_filenameString()));
   }
 
-  fix_storage_modifier(new_file, getGlobalScope(outlined_func));
+  OmpSupport::declareVariablesExternally(new_file);
   if (file_extension == "cu") {
     // CUDA builtin dimensions are generated semantic declarations, so the
     // parsed output-file seed cannot contain them.  Publish the complete typed
@@ -12395,99 +12393,6 @@ generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
   }
 
   return new_file;
-}
-
-SgDeclarationGroupStatement *
-OmpSupport::getVariableGroup(SgVariableDeclaration *declaration) {
-  auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
-  if (group == nullptr)
-    return nullptr;
-  group->validate();
-  const auto &members = group->get_declarations();
-  if (std::none_of(members.begin(), members.end(),
-                   [](SgDeclarationStatement *member) {
-                     return isSgFunctionDeclaration(member) != nullptr;
-                   }))
-    return group;
-  separateDeclarations(group);
-  return nullptr;
-}
-
-void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
-  setExtern(declaration);
-  if (SgDeclarationGroupStatement *group = getVariableGroup(declaration))
-    setExtern(group);
-  for (SgInitializedName *name : declaration->get_variables()) {
-    SgInitializer *initializer = name->get_initializer();
-    if (initializer == nullptr)
-      continue;
-    ROSE_ASSERT(initializer->get_parent() == name);
-    name->set_initializer(nullptr);
-    SageInterface::discardAST(initializer);
-  }
-}
-
-static void fix_storage_modifier(SgSourceFile *new_file,
-                                 SgGlobal *source_scope) {
-  SgGlobal *target_scope =
-      new_file != NULL ? new_file->get_globalScope() : NULL;
-  if (new_file == NULL || source_scope == NULL || target_scope == NULL ||
-      source_scope == target_scope) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[outlined-global-type]: source=%p "
-            "target-file=%p target=%p has no exact cross-output context\n",
-            static_cast<void *>(source_scope), static_cast<void *>(new_file),
-            static_cast<void *>(target_scope));
-    ROSE_ABORT();
-  }
-
-  // set the regular global variables in the new file to extern and remove their
-  // definition
-  Rose_STL_Container<SgNode *> global_variable_list =
-      NodeQuery::querySubTree(new_file, V_SgVariableDeclaration);
-  Rose_STL_Container<SgNode *>::iterator global_variable_list_iterator;
-  for (global_variable_list_iterator = global_variable_list.begin();
-       global_variable_list_iterator != global_variable_list.end();
-       global_variable_list_iterator++) {
-    SgVariableDeclaration *global_variable =
-        isSgVariableDeclaration(*global_variable_list_iterator);
-    if (isSgGlobal(global_variable->get_scope())) {
-      for (SgInitializedName *target_name : global_variable->get_variables()) {
-        SgVariableSymbol *source_symbol =
-            target_name != NULL
-                ? source_scope->lookup_variable_symbol(target_name->get_name())
-                : NULL;
-        SgInitializedName *source_name =
-            source_symbol != NULL ? source_symbol->get_declaration() : NULL;
-        SgType *target_type = source_name != NULL
-                                  ? SageBuilder::getTargetFileType(
-                                        source_name->get_type(), target_scope)
-                                  : NULL;
-        if (target_name == NULL || source_name == NULL ||
-            source_name->get_scope() != source_scope || target_type == NULL) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[outlined-global-type]: "
-                  "target-name=%p source-symbol=%p source-name=%p has no "
-                  "exact source global identity\n",
-                  static_cast<void *>(target_name),
-                  static_cast<void *>(source_symbol),
-                  static_cast<void *>(source_name));
-          ROSE_ABORT();
-        }
-        target_name->set_type(target_type);
-        if (target_name->get_type() != target_type) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[outlined-global-type]: "
-                  "target-name=%p did not publish exact target type=%p\n",
-                  static_cast<void *>(target_name),
-                  static_cast<void *>(target_type));
-          ROSE_ABORT();
-        }
-      }
-      if (!isStatic(global_variable))
-        declareExternally(global_variable);
-    }
-  }
 }
 
 static void post_processing(SgSourceFile *file) {
@@ -12663,10 +12568,13 @@ static void post_processing(SgSourceFile *file) {
       setOneSourcePositionForTransformation(c_linkage_end);
       appendStatement(c_linkage_end, new_scope);
     }
+    OmpSupport::completeArrays(file, new_file);
   };
 
-  if (cpu_outlined_file != nullptr)
+  if (cpu_outlined_file != nullptr) {
     OmpSupport::shareStatics(file, cpu_outlined_file);
+    OmpSupport::completeArrays(file, cpu_outlined_file);
+  }
 
   if (new_file != NULL) {
     removeOpenMPPragmaDeclarations(new_file);

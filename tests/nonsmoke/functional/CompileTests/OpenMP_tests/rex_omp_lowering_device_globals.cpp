@@ -1,0 +1,102 @@
+// The file for the device has declarations of the global variables.
+#include <cstdio>
+
+struct point {
+  static int count, limits[2];
+  static const int dimensions = 3;
+  static constexpr int origin = 4;
+  int x;
+};
+int point::count = 5, point::limits[] = {6, 7};
+const int point::dimensions;
+
+template <typename T> struct cell {
+  static T first;
+  static T second;
+};
+template <typename T> T cell<T>::first = T(8);
+template <typename T> T cell<T>::second = T(9);
+template <> int cell<int>::second = 10;
+template <typename T> T variable = T(3);
+template <> int variable<int> = 25;
+template <typename T> const T fixed = T(4);
+template <> const long fixed<long> = 26;
+
+namespace outer {
+extern int declared;
+int value = 11;
+namespace {
+int hidden = 12;
+}
+} // namespace outer
+int outer::declared = 13;
+
+constexpr int size = 2;
+const int constant = 14, *address = &constant;
+extern const int exported;
+const int exported = 15;
+int items[size] = {16, 17}, unbounded[] = {18, 19, 20};
+static int internal[size] = {21};
+auto deduced = 22;
+auto closure = [](int value) { return value + 1; };
+struct {
+  int member;
+} unnamed = {23};
+typedef struct {
+  int member;
+} named;
+named object = {24};
+int (*function)(int) = nullptr;
+int &reference = items[1];
+
+// Only one of the files runs these initializers.
+static int calls;
+int next() { return ++calls; }
+struct counted {
+  int value;
+  counted() : value(next()) {}
+};
+const int first = next();
+static int second = next();
+namespace {
+int third = next();
+const counted fourth;
+} // namespace
+static counted fifth, sixth[2];
+constexpr int count(int &number) { return ++number; }
+const int seventh = count(calls);
+struct finished {
+  constexpr finished() {}
+  ~finished() { std::printf("%d\n", ++calls); }
+};
+static finished last;
+struct number {
+  int value;
+  ~number() { std::printf("%d %d\n", value, ++calls); }
+};
+static const number aggregate = {30};
+constexpr int twice(int value) { return 2 * value; }
+const int known = twice(2), bytes = sizeof(next());
+int counts[known] = {27}, sizes[bytes] = {28};
+
+static int all() {
+  int sum = 0;
+  for (int i = 0; i < int(sizeof(unbounded) / sizeof(int)); ++i)
+    sum += unbounded[i];
+  return sum + point::count + point::limits[1] + point::dimensions +
+         point::origin + cell<int>::first + cell<int>::second + variable<int> +
+         variable<char> + int(fixed<long>) + outer::declared + outer::value +
+         outer::hidden + constant + *address + exported + items[0] +
+         internal[0] + deduced + closure(1) + unnamed.member + object.member +
+         (function == nullptr) + reference + counts[0] + sizes[0];
+}
+
+int main() {
+  int result = 0;
+#pragma omp target map(tofrom : result)
+  result = size + 1;
+  std::printf("%d %d\n", result, all());
+  std::printf("%d %d %d %d %d %d %d %d\n", calls, first, second, third,
+              fourth.value, fifth.value, sixth[1].value, seventh);
+  return 0;
+}

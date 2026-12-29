@@ -135,6 +135,17 @@ getVariableGroup(SgVariableDeclaration *declaration);
 //! Turn the definition of a global variable into a declaration.
 void declareExternally(SgVariableDeclaration *declaration);
 
+//! Turn the global variables that a copy of the source file defines into
+//! declarations, unless each file has its own.
+void declareVariablesExternally(SgSourceFile *file);
+
+//! Give the arrays that a file for outlined functions only declares the number
+//! of elements that their initializers in the source file have.
+void completeArrays(SgSourceFile *source, SgSourceFile *outlined);
+
+//! Return whether a node belongs to a declaration that the file doesn't show.
+bool hasAuxiliaryOwner(const SgNode *node);
+
 //! Let a C source file and the file with its outlined functions use the same
 //! static variables.
 void shareStatics(SgSourceFile *source, SgSourceFile *outlined);

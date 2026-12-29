@@ -34,6 +34,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_data.c
     rex_omp_lowering_device_deduced_types.cpp
     rex_omp_lowering_device_dependences.c
+    rex_omp_lowering_device_globals.cpp
     rex_omp_lowering_device_loops.c
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_device_members.c

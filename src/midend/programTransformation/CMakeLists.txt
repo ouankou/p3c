@@ -40,6 +40,7 @@ add_library(midend_pt OBJECT
   astOutlining/If.cc
   astOutlining/Transform.cc
   astOutlining/GenerateCall.cc
+  ompLowering/omp_external_variables.cpp
   ompLowering/omp_lowering.cpp
   ompLowering/hoistLocalDeclarations.cpp
   ompLowering/nameArrayBounds.cpp
