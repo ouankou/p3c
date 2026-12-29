@@ -76,6 +76,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_serialized_regions.c
     rex_omp_lowering_shared_statics.c
     rex_omp_lowering_static_definitions.c
+    rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_task_captures.c
     rex_omp_lowering_task_dependences.c
     rex_omp_lowering_task_dependences.cpp
@@ -148,6 +149,7 @@ endif()
 set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_pragma_operator.c
+    rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_tokens.c
     rex_omp_lowering_tokens.cpp)
