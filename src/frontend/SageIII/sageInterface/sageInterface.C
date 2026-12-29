@@ -36789,11 +36789,21 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
     ROSE_ABORT();
   }
 
-  // Strip off any typedefs since they are equivalent by definition.
-  SgType *X_element_type =
-      namedClassSpecialization(X.stripType(SgType::STRIP_TYPEDEF_TYPE));
-  SgType *Y_element_type =
-      namedClassSpecialization(Y.stripType(SgType::STRIP_TYPEDEF_TYPE));
+  // A typedef and a typeof are other names of a type.  The type of an operand
+  // that depends on template parameters isn't known.
+  auto namedType = [](const SgType &name) {
+    SgType *type = name.stripType(SgType::STRIP_TYPEDEF_TYPE);
+    while (auto *typeOf = isSgTypeOfType(type)) {
+      SgType *named =
+          typeOf->get_base_type()->stripType(SgType::STRIP_TYPEDEF_TYPE);
+      if (isSgTypeDependent(named) != nullptr)
+        break;
+      type = named;
+    }
+    return namedClassSpecialization(type);
+  };
+  SgType *X_element_type = namedType(X);
+  SgType *Y_element_type = namedType(Y);
 
   const SgTemplateType *X_templateType = isSgTemplateType(X_element_type);
   const SgTemplateType *Y_templateType = isSgTemplateType(Y_element_type);
@@ -36907,18 +36917,28 @@ bool equivalentType(const SgType *lhs, const SgType *rhs,
 
   const auto *X_decltype = isSgDeclType(X_element_type);
   const auto *Y_decltype = isSgDeclType(Y_element_type);
-  if (X_decltype != nullptr && Y_decltype != nullptr) {
-    const auto *X_operand = X_decltype->get_base_expression();
-    const auto *Y_operand = Y_decltype->get_base_expression();
+  auto equivalentOperands = [&](const SgExpression *X_operand,
+                                const SgExpression *Y_operand) {
     ASSERT_not_null(X_operand);
     ASSERT_not_null(Y_operand);
     // The type of the operand depends on the types of its literals.
     TemplateExpressionComparison operands =
         comparison != nullptr ? *comparison : TemplateExpressionComparison{};
     operands.preserveConstraintLiteralTypes = true;
-    return X_operand->get_need_paren() == Y_operand->get_need_paren() &&
-           operands(X_operand, Y_operand);
+    return operands(X_operand, Y_operand);
+  };
+  if (X_decltype != nullptr && Y_decltype != nullptr) {
+    const auto *X_operand = X_decltype->get_base_expression();
+    const auto *Y_operand = Y_decltype->get_base_expression();
+    return equivalentOperands(X_operand, Y_operand) &&
+           X_operand->get_need_paren() == Y_operand->get_need_paren();
   }
+
+  const auto *X_typeof = isSgTypeOfType(X_element_type);
+  const auto *Y_typeof = isSgTypeOfType(Y_element_type);
+  if (X_typeof != nullptr && Y_typeof != nullptr)
+    return equivalentOperands(X_typeof->get_base_expression(),
+                              Y_typeof->get_base_expression());
 
   const auto *X_bit_int = isSgTypeBitInt(X_element_type);
   const auto *Y_bit_int = isSgTypeBitInt(Y_element_type);
