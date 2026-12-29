@@ -87,12 +87,13 @@ void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_target) {
       continue;
     SgInitializedName *variable = declaration->get_variables().front();
     SgDeclarationStatement *type = getUnnamedType(variable->get_type());
-    if (type == nullptr ||
+    // The members of an anonymous union are names of the scope around it.
+    if (type == nullptr || variable->get_name().is_null() ||
         isSgVariableDeclaration(type->get_parent()) == nullptr)
       continue;
     variables.emplace_back(declaration, type);
     if (used.count(variable) != 0 ||
-        (has_target && variable->get_needs_code_at_run_time()))
+        (has_target && needsSourceFile(declaration)))
       types.insert(type);
   }
   for (const auto &[declaration, type] : variables) {
