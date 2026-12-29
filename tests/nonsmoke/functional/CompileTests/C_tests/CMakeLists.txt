@@ -64,6 +64,7 @@ set(C_TESTCODES
   rex_frontend_gnu_auto_type.c
   rex_frontend_header_tags.c
   rex_frontend_header_typedef_tags.c
+  rex_frontend_typeof_unqual.c
   rex_frontend_variadic_functions.c
   rex_frontend_inherited_prototype_declaration.c
   rex_frontend_inline_tag_ownership.c
@@ -1829,6 +1830,7 @@ foreach(_source rex_frontend_bit_int rex_frontend_block_scope_variables
     rex_frontend_label_declarations
     rex_frontend_gnu_auto_type rex_frontend_header_tags
     rex_frontend_macro_lists rex_frontend_tag_introductions
+    rex_frontend_typeof_unqual
     rex_frontend_variadic_functions)
   add_test(
     NAME C_tests_${_source}_roundtrip

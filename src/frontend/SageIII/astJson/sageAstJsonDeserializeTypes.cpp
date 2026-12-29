@@ -1847,7 +1847,7 @@ static SgTypeOfType *typeOfOperandOwner(SgExpression *expression) {
   if (type == nullptr || type->get_base_expression() != expression)
     throw std::runtime_error(
         "AST JSON typeof operand already has a different lexical owner");
-  ROSE_ASSERT(type->get_base_type() == expression->get_type());
+  ROSE_ASSERT(type->get_operand_type() == expression->get_type());
   return type;
 }
 
@@ -5965,11 +5965,12 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
     if ((base_json == nullptr) == (expression_json == nullptr))
       throw std::runtime_error(
           "AST JSON SgTypeOfType requires exactly one typed operand");
+    const bool unqualified = json.requiredBool("is_unqualified");
     if (base_json != nullptr) {
       const auto base = decodeTypeComponent(*base_json, nodes);
-      return recipe([base] {
+      return recipe([base, unqualified] {
         return SourceTypeConstruction::current()->own(
-            SageBuilder::buildTypeOfType(nullptr, base()));
+            SageBuilder::buildTypeOfType(nullptr, base(), unqualified));
       });
     }
     auto operands = std::make_shared<InlineExpressionConstruction>();
@@ -5980,16 +5981,17 @@ FullTypeRecipe decodeFullTypeUncached(const JsonValue &json,
       throw std::runtime_error(
           "AST JSON SgTypeOfType requires an expression with an exact type");
     (void)typeOfOperandOwner(expression);
-    return recipe([expression, operands] {
+    return recipe([expression, operands, unqualified] {
       // Repeated references to one collected operand name its same lexical
       // type owner. Equal but separately owned expressions remain distinct.
       if (auto *type = typeOfOperandOwner(expression)) {
         operands->publish();
         return type;
       }
-      auto *type = SageBuilder::buildTypeOfType(expression, nullptr);
+      auto *type =
+          SageBuilder::buildTypeOfType(expression, nullptr, unqualified);
       operands->own(type);
-      ROSE_ASSERT(type->get_base_type() == expression->get_type());
+      ROSE_ASSERT(type->get_operand_type() == expression->get_type());
       SourceTypeConstruction::current()->take(*operands);
       return type;
     });

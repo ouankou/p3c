@@ -1257,7 +1257,8 @@ void Unparse_Type::unparseTypeOfType(SgType *type, SgUnparse_Info &info) {
               info.isTypeSecondPart() == false);
 
   if (info.isTypeFirstPart() || !info.isTypeSecondPart()) {
-    curprint("__typeof(");
+    curprint(typeof_node->get_is_unqualified() ? "__typeof_unqual__("
+                                               : "__typeof(");
     if (typeof_node->get_base_expression() != NULL) {
       unp->u_exprStmt->unparseExpression(typeof_node->get_base_expression(),
                                          info);
@@ -1270,7 +1271,7 @@ void Unparse_Type::unparseTypeOfType(SgType *type, SgUnparse_Info &info) {
       ninfo1.unset_isTypeSecondPart();
       ninfo1.unset_isTypeFirstPart();
 
-      unparseType(typeof_node->get_base_type(), ninfo1);
+      unparseType(typeof_node->get_operand_type(), ninfo1);
     }
     curprint(")");
     printTrailingTypeSeparator(this, info);

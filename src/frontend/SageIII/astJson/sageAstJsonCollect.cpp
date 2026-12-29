@@ -656,7 +656,7 @@ rawTypeJson(SgType *type,
       fields.push_back(jsonString("base_type") + ": " + rawTypeJson(base, ids));
     } else if (SgTypeOfType *typeof_type = isSgTypeOfType(type)) {
       SgExpression *base_expression = typeof_type->get_base_expression();
-      SgType *base_type = typeof_type->get_base_type();
+      SgType *base_type = typeof_type->get_operand_type();
       if (SageInterface::containsUnknownType(base_type) ||
           (base_expression != nullptr &&
            (base_expression->get_parent() != typeof_type ||
@@ -664,6 +664,8 @@ rawTypeJson(SgType *type,
         throw std::runtime_error(
             "AST JSON SgTypeOfType has no exact typed operand ownership");
       }
+      fields.push_back(
+          rawBoolField("is_unqualified", typeof_type->get_is_unqualified()));
       if (base_expression != nullptr)
         fields.push_back(jsonString("base_expression") + ": " +
                          rawTypeOwnedExpressionRef(base_expression, ids));
@@ -1755,7 +1757,7 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
       addSubtreeNodes(decl_type->get_base_expression(), nodes, seen);
       add_type_owned_expression_dependencies(decl_type->get_base_expression());
     } else if (SgTypeOfType *type_of = isSgTypeOfType(type)) {
-      add_type(type_of->get_base_type());
+      add_type(type_of->get_operand_type());
       addSubtreeNodes(type_of->get_base_expression(), nodes, seen);
       add_type_owned_expression_dependencies(type_of->get_base_expression());
     }

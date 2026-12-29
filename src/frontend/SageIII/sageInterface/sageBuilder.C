@@ -14767,7 +14767,8 @@ SgDeclType *SageBuilder::buildDeclType(SgExpression *base_expression,
 
 //! Build a GNU typeof operator
 SgTypeOfType *SageBuilder::buildTypeOfType(SgExpression *base_expression,
-                                           SgType *base_type) {
+                                           SgType *base_type,
+                                           bool is_unqualified) {
   ROSE_ASSERT((base_expression == nullptr) != (base_type == nullptr));
   if (base_type != nullptr)
     base_type = SageInterface::typeForNewOwner(base_type);
@@ -14778,7 +14779,8 @@ SgTypeOfType *SageBuilder::buildTypeOfType(SgExpression *base_expression,
   ROSE_ASSERT(base_expression == nullptr ||
               base_expression->get_parent() == nullptr);
   auto *result = new SgTypeOfType(base_expression, base_type);
-  ROSE_ASSERT(result->get_base_type() == operand_type);
+  result->set_is_unqualified(is_unqualified);
+  ROSE_ASSERT(result->get_operand_type() == operand_type);
   return result;
 }
 

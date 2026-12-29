@@ -3812,7 +3812,9 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
     underlying_type = requireExactType(underlying_type, "typeof-type-operand",
                                        type_of_type_loc.getTypePtr());
     return finalize_spelled_type(
-        SageBuilder::buildTypeOfType(nullptr, underlying_type));
+        SageBuilder::buildTypeOfType(nullptr, underlying_type,
+                                     type_of_type_loc.getTypePtr()->getKind() ==
+                                         clang::TypeOfKind::Unqualified));
   }
 
   auto exact_written_template_identity =
@@ -11783,7 +11785,9 @@ bool ClangToSageTranslator::VisitTypeOfExprType(
   expr = prepareExpressionForAttachment(expr);
   requireExactType(expr->get_type(), "typeof-expression-type",
                    type_of_expr_type);
-  *node = SageBuilder::buildTypeOfType(expr, nullptr);
+  *node = SageBuilder::buildTypeOfType(expr, nullptr,
+                                       type_of_expr_type->getKind() ==
+                                           clang::TypeOfKind::Unqualified);
 
   return VisitType(type_of_expr_type, node);
 }
@@ -11793,7 +11797,9 @@ bool ClangToSageTranslator::VisitTypeOfType(clang::TypeOfType *type_of_type,
   SgType *underlying_type = requireExactType(
       buildTypeFromQualifiedType(type_of_type->getUnmodifiedType()),
       "typeof-type-operand", type_of_type);
-  *node = SageBuilder::buildTypeOfType(nullptr, underlying_type);
+  *node = SageBuilder::buildTypeOfType(nullptr, underlying_type,
+                                       type_of_type->getKind() ==
+                                           clang::TypeOfKind::Unqualified);
 
   return VisitType(type_of_type, node);
 }

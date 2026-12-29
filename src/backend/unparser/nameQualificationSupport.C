@@ -9533,7 +9533,7 @@ void NameQualificationTraversal::traverseType(SgType *type,
           baseExpression, currentScope, positionStatement, nodeReferenceToType);
       return;
     }
-    if (SgType *baseType = typeOfType->get_base_type()) {
+    if (SgType *baseType = typeOfType->get_operand_type()) {
       traverseType(baseType, nodeReferenceToType, currentScope,
                    positionStatement);
       return;

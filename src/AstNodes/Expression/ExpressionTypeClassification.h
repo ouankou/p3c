@@ -80,6 +80,26 @@ inline SgType *unspelledType(SgType *type) {
   }
 }
 
+inline bool isQualifier(const SgTypeModifier &modifier) {
+  const SgConstVolatileModifier &cv = modifier.get_constVolatileModifier();
+  return cv.isConst() || cv.isVolatile() || modifier.isRestrict() ||
+         modifier.isAtomic() || modifier.haveAddressSpace();
+}
+
+// The type without its qualifiers.  It stays a vector, for example.
+inline SgType *unqualifiedType(SgType *type) {
+  SgType *result = type;
+  while (type != nullptr) {
+    auto *modified = isSgModifierType(type);
+    if (modified != nullptr && !isQualifier(modified->get_typeModifier()))
+      break;
+    type = modified != nullptr ? modified->get_base_type() : spelledType(type);
+    if (modified != nullptr)
+      result = type;
+  }
+  return result;
+}
+
 // Whether the type itself, or a name that spells it, has such a modifier.
 template <typename Predicate>
 bool hasTypeModifier(SgType *type, Predicate matches) {
