@@ -1482,6 +1482,7 @@ TestAstProperties::evaluateSynthesizedAttribute(SgNode *node,
     case V_SgTypeDependent:
     case V_SgAutoType:
     case V_SgDeclType:
+    case V_SgTypeOfType:
     case V_SgTypeBool:
     case V_SgTypeChar:
     case V_SgTypeLongLong: {
