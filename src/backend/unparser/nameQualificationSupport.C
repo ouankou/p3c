@@ -5123,6 +5123,76 @@ SgSymbol *lookup_symbol_across_emission_scope_frontier(
       name, current_scope, V_SgSymbol, NULL, template_parameters,
       template_arguments, visible_alias_causal_nodes);
 }
+
+// Whether a declaration comes behind the statement that uses its name
+bool isDeclaredBehind(SgNode *declaration, SgStatement *use) {
+  std::map<SgNode *, SgNode *> children;
+  for (SgNode *node = use; node->get_parent() != nullptr;
+       node = node->get_parent())
+    children[node->get_parent()] = node;
+  for (SgNode *node = declaration; node != nullptr && node != use;
+       node = node->get_parent()) {
+    const auto child = children.find(node->get_parent());
+    if (child != children.end())
+      return node != child->second &&
+             child->first->get_childIndex(node) >
+                 child->first->get_childIndex(child->second);
+  }
+  return false;
+}
+
+// Whether a statement of the block in front of the use declares the variable of
+// the file again
+bool isDeclaredAgain(SgInitializedName *variable, SgBasicBlock *block,
+                     SgStatement *use) {
+  for (SgStatement *statement : block->get_statements()) {
+    SgDeclarationStatementPtrList declarations;
+    if (auto *group = isSgDeclarationGroupStatement(statement))
+      declarations = group->get_declarations();
+    else if (auto *declaration = isSgVariableDeclaration(statement))
+      declarations.push_back(declaration);
+    for (SgDeclarationStatement *declaration : declarations)
+      if (auto *redeclaration = isSgVariableDeclaration(declaration))
+        for (SgInitializedName *declared : redeclaration->get_variables())
+          if (declared->get_name() == variable->get_name() &&
+              declared->get_scope() == variable->get_scope() &&
+              !isDeclaredBehind(declared, use))
+            return true;
+  }
+  return false;
+}
+
+// Whether a name at a statement of a C program means this variable of the file.
+// A declaration in a block hides the name, or makes the variable visible again,
+// only behind itself.
+bool namesFileVariable(SgInitializedName *variable, SgStatement *use) {
+  std::vector<SgBasicBlock *> blocks;
+  for (SgNode *node = use->get_parent(); node != nullptr;
+       node = node->get_parent()) {
+    auto *scope = isSgScopeStatement(node);
+    if (scope == nullptr)
+      continue;
+    if (scope == variable->get_scope())
+      return isSgGlobal(scope) != nullptr;
+    if (auto *block = isSgBasicBlock(scope))
+      blocks.push_back(block);
+    const auto symbols = scope->get_symbol_table()->get_table()->equal_range(
+        variable->get_name());
+    for (auto entry = symbols.first; entry != symbols.second; ++entry) {
+      SgSymbol *symbol = entry->second;
+      // Tags and labels don't hide variables.
+      if (isSgLabelSymbol(symbol) == nullptr &&
+          isSgClassSymbol(symbol) == nullptr &&
+          isSgEnumSymbol(symbol) == nullptr &&
+          !isDeclaredBehind(symbol->get_symbol_basis(), use))
+        return std::any_of(blocks.begin(), blocks.end(),
+                           [variable, use](SgBasicBlock *block) {
+                             return isDeclaredAgain(variable, block, use);
+                           });
+    }
+  }
+  return false;
+}
 } // unnamed namespace
 
 bool isExactCLexicalRecordTagSourceSurface(
@@ -8259,6 +8329,14 @@ int NameQualificationTraversal::nameQualificationDepth(
         SgVariableDeclaration *variableDeclaration =
             isSgVariableDeclaration(declaration);
         ASSERT_not_null(variableDeclaration);
+
+        // C has no qualifier for a hidden variable.
+        if (is_c_source_file(
+                SageInterface::getEnclosingSourceFile(positionStatement)) &&
+            namesFileVariable(
+                SageInterface::getFirstInitializedName(variableDeclaration),
+                positionStatement))
+          return 0;
 
         SgVariableSymbol *variableSymbol = isSgVariableSymbol(symbol);
         SgTemplateInstantiationDirectiveStatement
