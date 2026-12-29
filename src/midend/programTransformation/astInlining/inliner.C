@@ -1133,6 +1133,13 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     return false;
   }
 
+  if (!NodeQuery::querySubTree(fundef, V_SgLabelRefExp).empty()) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the function has computed jumps"
+                << std::endl;
+    return false;
+  }
+
   if (namesDeclarationIn(funcall->get_type(), fundef)) {
     if (Inliner::verbose)
       std::cout << "Inline returns false: the type of the result is declared "

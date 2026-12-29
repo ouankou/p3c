@@ -13189,8 +13189,11 @@ std::set<SgLabelStatement *> SageInterface::findUnusedLabels(SgNode *top) {
         : used(used), all(all) {}
 
     void visit(SgNode *n) override {
-      if (auto *jump = isSgGotoStatement(n))
+      if (auto *jump = isSgGotoStatement(n);
+          jump != nullptr && jump->get_label() != nullptr)
         used.insert(jump->get_label());
+      if (auto *address = isSgLabelRefExp(n))
+        used.insert(address->get_symbol()->get_declaration());
       if (auto *label = isSgLabelStatement(n))
         all.insert(label);
     }
@@ -13214,18 +13217,12 @@ std::set<SgLabelStatement *> SageInterface::findUnusedLabels(SgNode *top) {
 }
 
 // Remove all unused labels in a section of code.
-void SageInterface::removeUnusedLabels(SgNode *top,
-                                       bool keepChild /* =false */) {
-
-  SgLabelStatementPtrSet unused = findUnusedLabels(top);
-
-  for (SgLabelStatement *label : unused) {
-    if (keepChild) {
-      SgStatement *child = label->get_statement();
-      label->set_statement(NULL);
-      replaceStatement(label, child);
-    } else
-      myRemoveStatement(label);
+void SageInterface::removeUnusedLabels(SgNode *top) {
+  for (SgLabelStatement *label : findUnusedLabels(top)) {
+    SgStatement *statement = label->get_statement();
+    label->set_statement(nullptr);
+    statement->set_parent(nullptr);
+    replaceStatement(label, statement, true);
   }
 }
 #endif
