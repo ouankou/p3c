@@ -13565,7 +13565,7 @@ std::optional<IntegralDomain> integralDomain(SgType *type,
                                              const SgNode *context) {
   if (type == nullptr || context == nullptr)
     return std::nullopt;
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   if (!isSgIntegralType(type) && !isSgEnumType(type))
     return std::nullopt;
   IntegralDomain domain;
@@ -13577,7 +13577,7 @@ std::optional<IntegralDomain> integralDomain(SgType *type,
             isSgEnumDeclaration(declaration->get_definingDeclaration()))
       declaration = definition;
     if (declaration->get_field_type() != nullptr)
-      underlying = declaration->get_field_type()->stripTypedefsAndModifiers();
+      underlying = Rose::AST::unspelledType(declaration->get_field_type());
   }
   // unsigned _BitInt(1) has one bit, too.
   domain.is_bool = isSgTypeBool(underlying) != nullptr;
@@ -16426,7 +16426,7 @@ bool SageInterface::isCanonicalForLoop(
     return false;
 
   // Check loop index's type
-  switch (ivarname->get_type()->stripTypedefsAndModifiers()->variantT()) {
+  switch (Rose::AST::unspelledType(ivarname->get_type())->variantT()) {
   case V_SgTypeChar:
   case V_SgTypeSignedChar:
   case V_SgTypeUnsignedChar:

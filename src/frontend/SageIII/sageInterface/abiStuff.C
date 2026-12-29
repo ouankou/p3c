@@ -1,5 +1,7 @@
 #include "abiStuff.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
+
 #include "sage3basic.h"
 
 #include <limits>
@@ -12,7 +14,7 @@ SgSourceFile::scalar_abi_layout
 requireTargetScalarLayout(SgType *&type, const SgNode *context) {
   ASSERT_not_null(type);
   ASSERT_not_null(context);
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   if (auto *enum_type = isSgEnumType(type)) {
     auto *declaration = isSgEnumDeclaration(enum_type->get_declaration());
     ASSERT_not_null(declaration);
@@ -21,7 +23,7 @@ requireTargetScalarLayout(SgType *&type, const SgNode *context) {
     ASSERT_not_null(declaration);
     type = declaration->get_field_type();
     ASSERT_not_null(type);
-    type = type->stripTypedefsAndModifiers();
+    type = Rose::AST::unspelledType(type);
   }
   ROSE_ASSERT(isSgIntegralType(type) || isSgFloatingPointType(type));
   auto *source = getEnclosingSourceFile(context, true);
@@ -71,11 +73,11 @@ requireTargetScalarLayout(SgType *&type, const SgNode *context) {
 unsigned SageInterface::requireTargetScalarSizeBits(SgType *type,
                                                     const SgNode *context) {
   ASSERT_not_null(type);
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   if (auto *complex = isSgTypeComplex(type)) {
     SgType *component = complex->get_base_type();
     ASSERT_not_null(component);
-    component = component->stripTypedefsAndModifiers();
+    component = Rose::AST::unspelledType(component);
     ROSE_ASSERT(isSgIntegralType(component) ||
                 isSgFloatingPointType(component));
     const unsigned component_bits =
@@ -86,7 +88,7 @@ unsigned SageInterface::requireTargetScalarSizeBits(SgType *type,
   if (auto *imaginary = isSgTypeImaginary(type)) {
     SgType *component = imaginary->get_base_type();
     ASSERT_not_null(component);
-    ROSE_ASSERT(isSgFloatingPointType(component->stripTypedefsAndModifiers()));
+    ROSE_ASSERT(isSgFloatingPointType(Rose::AST::unspelledType(component)));
     return requireTargetScalarSizeBits(component, context);
   }
   return requireTargetScalarLayout(type, context).size_bits;
@@ -106,7 +108,7 @@ void SageInterface::requireTargetIntegerDomain(SgType *type,
                                                bool &is_unsigned,
                                                unsigned &width) {
   ASSERT_not_null(type);
-  type = type->stripTypedefsAndModifiers();
+  type = Rose::AST::unspelledType(type);
   if (auto *bit_int = isSgTypeBitInt(type)) {
     ROSE_ASSERT(bit_int->get_width_expression() == nullptr);
     is_unsigned = bit_int->get_is_unsigned();
