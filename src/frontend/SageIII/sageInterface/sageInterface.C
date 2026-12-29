@@ -32720,6 +32720,23 @@ static void moveClosureScopes(SgScopeStatement *sourceBlock,
   }
 }
 
+// The parameters of a written prototype, as in `int (*f)(int n)`, belong to the
+// scope around it.  The traversal of the AST doesn't visit the types.
+static void movePrototypeScopes(SgScopeStatement *sourceBlock,
+                                SgScopeStatement *targetBlock) {
+  struct Visitor : public ROSE_VisitTraversal {
+    SgScopeStatement *source, *target;
+    void visit(SgNode *node) override {
+      auto *scope = isSgFunctionParameterScope(node);
+      if (scope->get_completed_semantic_scope() == source)
+        scope->set_completed_semantic_scope(target);
+    }
+  } visitor;
+  visitor.source = sourceBlock;
+  visitor.target = targetBlock;
+  SgFunctionParameterScope::traverseMemoryPoolNodes(visitor);
+}
+
 // different handling for scopes with declarations only
 template <class T1, class T2>
 void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
@@ -32755,6 +32772,7 @@ void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveOneStatement(sourceBlock, targetBlock, *i);
     moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
+  movePrototypeScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock
   srcStmts.clear();
@@ -32810,6 +32828,7 @@ void moveStatementsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     moveOneStatement(sourceBlock, targetBlock, *i);
     moveClosureScopes(sourceBlock, targetBlock, *i);
   } // end for
+  movePrototypeScopes(sourceBlock, targetBlock);
 
   // Remove the statements in the sourceBlock
   srcStmts.clear();
