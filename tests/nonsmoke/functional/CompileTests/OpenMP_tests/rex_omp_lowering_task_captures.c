@@ -93,10 +93,40 @@ static void private_copies(void) {
   printf("%d %d\n", sum, x);
 }
 
+// The region and its task move to another file, which declares the variables.
+struct Pair global_pair = {5, {3.5, 4.5}};
+static struct Pair file_pair = {6, {5.5, 6.5}};
+static int file_values[2] = {7, 8};
+
+static void global_variables(void) {
+  double sum = 0;
+#pragma omp parallel num_threads(2)
+#pragma omp single
+  {
+#pragma omp task firstprivate(global_pair, file_pair, file_values) shared(sum)
+    {
+      global_pair.first += file_pair.first + file_values[1];
+      file_pair.second[1] += global_pair.second[0];
+      file_values[0] = 1;
+#pragma omp atomic
+      sum += global_pair.first + file_pair.second[1] + file_values[0];
+    }
+#pragma omp task private(global_pair) shared(sum)
+    {
+      global_pair.first = 100;
+#pragma omp atomic
+      sum += global_pair.first;
+    }
+  }
+  printf("%g %d %g %d\n", sum, global_pair.first, file_pair.second[1],
+         file_values[0]);
+}
+
 int main(void) {
   omp_set_dynamic(0);
   explicit_clauses();
   implicit_variables();
   private_copies();
+  global_variables();
   return 0;
 }

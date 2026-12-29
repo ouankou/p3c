@@ -19643,6 +19643,43 @@ void SageInterface::fixVariableDeclaration(SgVariableDeclaration *varDecl,
   }
 }
 
+// A copied subtree can cross into a separately generated translation unit that
+// has its own declarations of the global variables.  The variable of that file,
+// null if the variable isn't a global one of another file.
+static SgVariableSymbol *globalVariableOfFile(SgVariableSymbol *symbol,
+                                              SgGlobal *file) {
+  SgInitializedName *variable = symbol->get_declaration();
+  SgGlobal *declaration_file = SageInterface::getGlobalScope(variable);
+  if (isSgGlobal(variable->get_scope()) == nullptr ||
+      declaration_file == nullptr || file == nullptr ||
+      declaration_file == file)
+    return nullptr;
+  SgVariableSymbol *counterpart =
+      file->lookup_variable_symbol(variable->get_name());
+  SgInitializedName *declaration =
+      counterpart != nullptr ? counterpart->get_declaration() : nullptr;
+  SgType *type = SageBuilder::getTargetFileType(variable->get_type(), file);
+  if (declaration == nullptr || declaration->get_scope() != file ||
+      counterpart->get_parent() != file->get_symbol_table() ||
+      !file->get_symbol_table()->exists(counterpart) ||
+      counterpart->get_symbol_basis() != declaration ||
+      declaration->get_name() != variable->get_name() || type == nullptr ||
+      !SageInterface::isEquivalentType(declaration->get_type(), type)) {
+    std::cerr << "REX_AST_INVARIANT[cross-output-variable-identity]: name="
+              << variable->get_name().str() << " source=" << variable
+              << " destination=" << declaration << " symbol=" << counterpart
+              << " source-type=" << variable->get_type()->class_name()
+              << " target-type="
+              << (type != nullptr ? type->class_name() : std::string("<null>"))
+              << " destination-type="
+              << (declaration != nullptr ? declaration->get_type()->class_name()
+                                         : std::string("<null>"))
+              << " has no exact target-file global identity\n";
+    ROSE_ABORT();
+  }
+  return counterpart;
+}
+
 void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
   ROSE_ASSERT(root);
 
@@ -19891,56 +19928,14 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
       ROSE_ABORT();
     }
 
-    const bool global_symbol = isSgGlobal(decl_scope) != nullptr;
     const bool nonlocal_symbol =
-        global_symbol ||
+        isSgGlobal(decl_scope) != nullptr ||
         isSgNamespaceDefinitionStatement(decl_scope) != nullptr ||
         isSgClassDefinition(decl_scope) != nullptr;
 
-    // A copied subtree can cross into a separately generated translation
-    // unit that owns its own exact extern declaration and symbol.  Retaining
-    // the source-file global symbol makes ordinary C lookup appear hidden and
-    // later produces an impossible C++ global qualifier (`::name`).  Rebind
-    // only this proven cross-output global identity; namespace and class
-    // references retain their normal language lookup rules.
-    SgGlobal *declaration_global = getGlobalScope(initname);
-    SgGlobal *reference_global = getGlobalScope(varRef);
-    if (global_symbol && declaration_global != nullptr &&
-        reference_global != nullptr && declaration_global != reference_global) {
-      SgVariableSymbol *destination_symbol =
-          reference_global->lookup_variable_symbol(initname->get_name());
-      SgInitializedName *destination_name =
-          destination_symbol != nullptr ? destination_symbol->get_declaration()
-                                        : nullptr;
-      SgType *target_type = SageBuilder::getTargetFileType(initname->get_type(),
-                                                           reference_global);
-      if (destination_name == nullptr ||
-          destination_name->get_scope() != reference_global ||
-          destination_symbol->get_parent() !=
-              reference_global->get_symbol_table() ||
-          !reference_global->get_symbol_table()->exists(destination_symbol) ||
-          destination_symbol->get_symbol_basis() != destination_name ||
-          destination_name->get_name() != initname->get_name() ||
-          target_type == nullptr ||
-          !isEquivalentType(destination_name->get_type(), target_type)) {
-        std::cerr << "REX_AST_INVARIANT[cross-output-variable-identity]: "
-                     "reference="
-                  << varRef << " name=" << initname->get_name().str()
-                  << " source=" << initname
-                  << " destination=" << destination_name
-                  << " symbol=" << destination_symbol
-                  << " source-type=" << initname->get_type() << "/"
-                  << initname->get_type()->class_name()
-                  << " target-type=" << target_type << "/"
-                  << (target_type != nullptr ? target_type->class_name()
-                                             : std::string("<null>"))
-                  << " destination-type="
-                  << (destination_name != nullptr ? destination_name->get_type()
-                                                  : nullptr)
-                  << " has no exact target-file global identity\n";
-        ROSE_ABORT();
-      }
-      varRef->set_symbol(destination_symbol);
+    if (SgVariableSymbol *counterpart =
+            globalVariableOfFile(varSymbol, getGlobalScope(varRef))) {
+      varRef->set_symbol(counterpart);
       continue;
     }
 
@@ -20273,6 +20268,11 @@ void SageInterface::rebindVariableReferencesAfterMove(SgNode *root) {
       ROSE_ABORT();
     }
   }
+
+  // A task keeps its variables apart from its clauses.
+  replaceTaskVariables(root, [&](SgVariableSymbol *symbol) {
+    return globalVariableOfFile(symbol, getGlobalScope(root));
+  });
 }
 
 //! Register a label in its enclosing function when its scope becomes known.
