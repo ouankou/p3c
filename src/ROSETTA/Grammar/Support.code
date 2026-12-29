@@ -29,6 +29,10 @@ const std::optional<std::size_t> &get_combined_source_order() const;
 //! Publish the combined-source ordinal exactly once.
 void initialize_combined_source_order(std::size_t source_order);
 
+//! Close the gap in the ordinals after another clause of the same combined
+//! directive has been removed.
+void closeCombinedSourceOrder(std::size_t removed_source_order);
+
 /*!\brief  OpenMP default clause values
  */
 
@@ -578,6 +582,13 @@ void SgOmpClause::initialize_combined_source_order(std::size_t source_order) {
     ROSE_ABORT();
   }
   p_combined_source_order = source_order;
+}
+
+void SgOmpClause::closeCombinedSourceOrder(std::size_t removed_source_order) {
+  ROSE_ASSERT(p_combined_source_order.has_value() &&
+              *p_combined_source_order != removed_source_order);
+  if (*p_combined_source_order > removed_source_order)
+    --*p_combined_source_order;
 }
 SOURCE_OMP_CLAUSE_END
 

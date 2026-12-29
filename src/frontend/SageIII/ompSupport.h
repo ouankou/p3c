@@ -274,6 +274,8 @@ void addOmpClause(SgStatement *node, SgOmpClause *clause);
 //! Attach a transformation-generated OpenMP clause, assigning exact
 //! source-order provenance when the directive came from combined syntax.
 void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause);
+//! Remove a clause for good. The other clauses of a combined directive move up.
+void removeOmpClause(SgStatement *node, SgOmpClause *clause);
 SgOmpClauseList *getOmpClauseList(SgStatement *node);
 void initializeTaskDataEnvironment(
     SgOmpTaskStatement *task, SgOmpClauseBodyStatement *source_context,

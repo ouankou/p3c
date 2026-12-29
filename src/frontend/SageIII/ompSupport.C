@@ -609,6 +609,18 @@ void addOmpClause(SgStatement *node, SgOmpClause *clause) {
   }
 }
 
+// Return the combined directive that a statement is the outer or inner part of.
+static SgOmpBodyStatement *getCombinedDirective(SgStatement *node) {
+  SgOmpBodyStatement *part = isSgOmpBodyStatement(node);
+  if (part == nullptr || part->get_source_form_is_combined())
+    return part;
+  SgOmpBodyStatement *parent = isSgOmpBodyStatement(part->get_parent());
+  return parent != nullptr && parent->get_source_form_is_combined() &&
+                 parent->get_body() == part
+             ? parent
+             : nullptr;
+}
+
 void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause) {
   if (node == NULL || clause == NULL || clause->get_parent() != NULL) {
     fprintf(stderr,
@@ -618,18 +630,7 @@ void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause) {
     ROSE_ABORT();
   }
 
-  SgOmpBodyStatement *owner = isSgOmpBodyStatement(node);
-  SgOmpBodyStatement *combined_outer = NULL;
-  if (owner != NULL && owner->get_source_form_is_combined()) {
-    combined_outer = owner;
-  } else if (owner != NULL) {
-    SgOmpBodyStatement *parent = isSgOmpBodyStatement(owner->get_parent());
-    if (parent != NULL && parent->get_source_form_is_combined() &&
-        parent->get_body() == owner) {
-      combined_outer = parent;
-    }
-  }
-
+  SgOmpBodyStatement *combined_outer = getCombinedDirective(node);
   if (combined_outer == NULL) {
     if (clause->get_combined_source_order().has_value()) {
       fprintf(stderr,
@@ -691,6 +692,19 @@ void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause) {
   }
   clause->initialize_combined_source_order(existing.size());
   addOmpClause(node, clause);
+}
+
+void removeOmpClause(SgStatement *node, SgOmpClause *clause) {
+  getOmpClauseList(node)->remove_clause(clause);
+  if (!clause->get_combined_source_order().has_value())
+    return;
+  // The other part of the directive may have been lowered already.
+  SgOmpBodyStatement *directive = getCombinedDirective(node);
+  if (directive == nullptr)
+    return;
+  for (SgStatement *part : {isSgStatement(directive), directive->get_body()})
+    for (SgOmpClause *other : getOmpClauseList(part)->get_clauses())
+      other->closeCombinedSourceOrder(*clause->get_combined_source_order());
 }
 
 } // end namespace OmpSupport

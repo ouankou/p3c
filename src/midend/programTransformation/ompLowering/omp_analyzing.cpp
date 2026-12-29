@@ -552,7 +552,7 @@ static void removeClauseVariable(SgOmpClauseBodyStatement *directive,
       }
     }
     if (items.empty()) {
-      getOmpClauseList(directive)->remove_clause(clause);
+      removeOmpClause(directive, clause);
       SageInterface::discardAST(clause);
     }
   }
@@ -1006,7 +1006,7 @@ static void lowerTargetConditions(SgSourceFile *file) {
       condition = copyExpression(if_clause->get_expression());
       is_parallel = is_parallel &&
                     if_clause->get_modifier() == SgOmpClause::e_omp_if_target;
-      getOmpClauseList(target)->remove_clause(clause);
+      removeOmpClause(target, clause);
       SageInterface::discardAST(clause);
     }
     if (condition == nullptr)
