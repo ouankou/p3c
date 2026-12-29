@@ -9,6 +9,7 @@ set(CXX_TESTCODES
   rex_frontend_semantic_field_declarator_tag.cpp
   rex_frontend_body_head_preprocessing.cpp
   rex_frontend_anonymous_union_members.cpp
+  rex_frontend_constexpr_arrays.cpp
   rex_frontend_constexpr_variables.cpp
   rex_frontend_deduced_types.cpp
   rex_frontend_template_operator_selected_symbol.cpp
@@ -9459,6 +9460,7 @@ foreach(_source
   rex_frontend_block_scope_first_declarations
   rex_frontend_block_scope_variables
   rex_frontend_closure_body_order
+  rex_frontend_constexpr_arrays
   rex_frontend_constexpr_variables
   rex_frontend_constructor_lambdas
   rex_frontend_declaration_directives
