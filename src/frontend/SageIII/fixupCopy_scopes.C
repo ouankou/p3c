@@ -4765,6 +4765,23 @@ void validateExactCopiedInitializedNameSemanticEdges(
   }
 }
 
+// A block can declare a function of a scope around it. When the block is copied
+// without that scope, the copy declares the same function again.
+void joinFunctionsOfOuterScopes(SgCopyHelp &help) {
+  for (const auto &mapping : help.get_copiedNodeMap()) {
+    const auto *original = isSgFunctionDeclaration(mapping.first);
+    auto *copy = isSgFunctionDeclaration(mapping.second);
+    if (original == nullptr || copy == nullptr || copy == original ||
+        copy->get_scope() != original->get_scope() ||
+        original->get_parent() == nullptr ||
+        !hasNonidentityMappedOwner(original->get_parent(), help) ||
+        copy->get_definingDeclaration() != original->get_definingDeclaration())
+      continue;
+    copy->set_firstNondefiningDeclaration(
+        original->get_firstNondefiningDeclaration());
+  }
+}
+
 void finalizeExactCopiedSymbols(SgCopyHelp &help) {
   std::vector<std::pair<const SgScopeStatement *, SgScopeStatement *>>
       copiedScopes;
@@ -5898,6 +5915,7 @@ void finalizeCanonicalCopyLinks(SgCopyHelp &help) {
   finalizeExactCopiedClassTypes(help);
   publishCopiedSignatureDependencies(semanticRoots, help);
   finalizeExactCopiedSymbols(help);
+  joinFunctionsOfOuterScopes(help);
   validateExactCopiedNodeMap(help);
 
   // A nonreal reference and its synthetic spelling declaration are separate
