@@ -4,11 +4,8 @@
 #include "abiStuff.h"
 
 void SgCastExp::post_construction_initialization() {
-  if (p_source_type != nullptr && p_source_type->has_source_prototype()) {
-    ROSE_ASSERT(p_source_type->get_parent() == nullptr ||
-                p_source_type->get_parent() == this);
-    p_source_type->set_parent(this);
-  }
+  if (p_source_type != nullptr)
+    p_source_type->adopt_source_prototype(this);
 }
 
 namespace {

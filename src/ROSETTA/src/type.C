@@ -381,7 +381,7 @@ void Grammar::setUpTypes() {
                               OPTIONAL_TRAVERSAL_MEMBER);
   TypeOfType.setDataPrototype("SgType*", "base_type", "= NULL",
                               CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,
-                              NO_TRAVERSAL, NO_DELETE);
+                              NO_TRAVERSAL, DELETE_IF_OWNED, CLONE_TREE);
   // A copied expression owns a new lexical typeof occurrence.
   TypeOfType.setDataPrototype("uint64_t", "expression_occurrence_id", "= 0",
                               NO_CONSTRUCTOR_PARAMETER, NO_ACCESS_FUNCTIONS,

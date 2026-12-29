@@ -8421,11 +8421,8 @@ SgName SgInitializedName::get_qualified_name() const {
 
 void SgInitializedName::post_construction_initialization() {
   preventConstructionOnStack(this);
-  if (p_typeptr != nullptr && p_typeptr->has_source_prototype()) {
-    ROSE_ASSERT(p_typeptr->get_parent() == nullptr ||
-                p_typeptr->get_parent() == this);
-    p_typeptr->set_parent(this);
-  }
+  if (p_typeptr != nullptr)
+    p_typeptr->adopt_source_prototype(this);
   ROSE_ASSERT(p_initptr == NULL || p_initptr->get_parent() == NULL ||
               p_initptr->get_parent() == this);
 

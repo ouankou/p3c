@@ -26,6 +26,8 @@ SgType();
 SgType(const SgType &X);
 
 bool has_source_prototype() const;
+// A type with a written prototype belongs to the node that writes it.
+void adopt_source_prototype(SgNode *owner);
 void post_construction_initialization() override;
 
 /*! Returns a mangled string representation of this type.
@@ -559,13 +561,17 @@ bool SgType::has_source_prototype() const {
   return false;
 }
 
-void SgType::post_construction_initialization() {
-  SgType *base = sourcePrototypeBase(this);
-  if (base == nullptr || !base->has_source_prototype())
+void SgType::adopt_source_prototype(SgNode *owner) {
+  ROSE_ASSERT(owner != nullptr && owner != this);
+  if (!has_source_prototype())
     return;
-  ROSE_ASSERT(base != this);
-  ROSE_ASSERT(base->get_parent() == nullptr || base->get_parent() == this);
-  base->set_parent(this);
+  ROSE_ASSERT(get_parent() == nullptr || get_parent() == owner);
+  set_parent(owner);
+}
+
+void SgType::post_construction_initialization() {
+  if (SgType *base = sourcePrototypeBase(this))
+    base->adopt_source_prototype(this);
 }
 
 namespace {
@@ -1254,6 +1260,8 @@ void SgTypeOfType::post_construction_initialization() {
       ROSE_ABORT();
     }
     p_base_expression->set_parent(this);
+  } else {
+    p_base_type->adopt_source_prototype(this);
   }
 }
 
