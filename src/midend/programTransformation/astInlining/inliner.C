@@ -1003,6 +1003,13 @@ static bool canMoveAhead(SgFunctionCallExp *call) {
          isSgForStatement(user);
 }
 
+// Whether a cast calls a constructor or a conversion function of a class
+static bool isClassConversion(SgCastExp *cast) {
+  const auto conversion = cast->get_semantic_conversion_kind();
+  return conversion == SgCastExp::e_semantic_conversion_UserDefinedConversion ||
+         conversion == SgCastExp::e_semantic_conversion_ConstructorConversion;
+}
+
 // Whether a call can't change the value of an expression that is evaluated
 // ahead of it. The name of an object or array only tells where it is.
 static bool isUnaffectedByCalls(SgExpression *expression) {
@@ -1024,14 +1031,10 @@ static bool isUnaffectedByCalls(SgExpression *expression) {
     if (!names_place(expression->get_type()))
       return false;
     break;
-  case V_SgCastExp: {
-    const auto conversion =
-        isSgCastExp(expression)->get_semantic_conversion_kind();
-    if (conversion == SgCastExp::e_semantic_conversion_UserDefinedConversion ||
-        conversion == SgCastExp::e_semantic_conversion_ConstructorConversion)
+  case V_SgCastExp:
+    if (isClassConversion(isSgCastExp(expression)))
       return false;
     break;
-  }
   case V_SgDotExp:
   case V_SgArrowExp:
   case V_SgAddressOfOp:
@@ -1048,6 +1051,68 @@ static bool isUnaffectedByCalls(SgExpression *expression) {
     if (operand != nullptr && !isUnaffectedByCalls(isSgExpression(operand)))
       return false;
   return true;
+}
+
+static bool hasNontrivialDestructor(SgType *type) {
+  return isSgClassType(Rose::AST::unspelledType(type)) != nullptr &&
+         !SageInterface::HasTrivialDestructor(type);
+}
+
+// Whether an expression creates an object that a destructor cleans up at the
+// end of the whole statement. In a statement of its own, the expression would
+// lose the object too early, and as the value of a variable too late.
+static bool createsTemporaryObject(SgExpression *expression) {
+  if (expression == nullptr || isSgSizeOfOp(expression) ||
+      isSgAlignOfOp(expression) || isSgNoexceptOp(expression))
+    return false;
+  switch (expression->variantT()) {
+  case V_SgCastExp:
+    if (!isClassConversion(isSgCastExp(expression)))
+      break;
+    [[fallthrough]];
+  case V_SgAggregateInitializer:
+  case V_SgCompoundLiteralExp:
+  case V_SgConstructorInitializer:
+  case V_SgFunctionCallExp: {
+    auto *allocation = isSgNewExp(expression->get_parent());
+    if ((allocation == nullptr ||
+         allocation->get_constructor_args() != expression) &&
+        hasNontrivialDestructor(expression->get_type()))
+      return true;
+    break;
+  }
+  default:
+    break;
+  }
+  for (SgNode *operand : expression->get_traversalSuccessorContainer())
+    if (createsTemporaryObject(isSgExpression(operand)))
+      return true;
+  return false;
+}
+
+// Whether the object or an argument of a call needs a temporary object. The
+// object that an argument creates for a parameter is that parameter.
+static bool usesTemporaryObjects(SgFunctionCallExp *call,
+                                 const SgInitializedNamePtrList &parameters) {
+  if (auto *member = isSgBinaryOp(call->get_function());
+      member != nullptr && createsTemporaryObject(member->get_lhs_operand()))
+    return true;
+  const SgExpressionPtrList &arguments = call->get_args()->get_expressions();
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    SgExpression *argument = arguments[i];
+    if (auto *initializer = isSgAssignInitializer(argument))
+      argument = initializer->get_operand();
+    if (i >= parameters.size() ||
+        !hasNontrivialDestructor(parameters[i]->get_type())) {
+      if (createsTemporaryObject(argument))
+        return true;
+      continue;
+    }
+    for (SgNode *operand : argument->get_traversalSuccessorContainer())
+      if (createsTemporaryObject(isSgExpression(operand)))
+        return true;
+  }
+  return false;
 }
 
 // Whether a function has variables that exist once for all of its calls
@@ -1169,6 +1234,8 @@ class EarlierOperands {
   // Add an operand. A parameter of an overloaded operator could be a reference
   // to it.
   bool add(SgExpression *operand, bool is_overloaded) {
+    if (createsTemporaryObject(operand))
+      return false;
     if (auto *access = isSgDotExp(operand);
         access != nullptr &&
         isSgMemberFunctionRefExp(access->get_rhs_operand()))
@@ -1237,6 +1304,18 @@ class EarlierOperands {
       }
       return true;
     }
+    // These operators are turned into statements.
+    if (auto *comma = isSgCommaOpExp(whole))
+      return !createsTemporaryObject(comma->get_lhs_operand());
+    if (isSgAndOp(whole) || isSgOrOp(whole)) {
+      SgExpression *first = isSgBinaryOp(whole)->get_lhs_operand();
+      return first == part || !createsTemporaryObject(first);
+    }
+    if (auto *conditional = isSgConditionalExp(whole)) {
+      SgExpression *condition = conditional->get_conditional_exp();
+      return condition == part || !createsTemporaryObject(condition);
+    }
+
     const OrderedOperands order =
         is_since_cxx17 ? getOrderedOperands(whole) : OrderedOperands();
     return order.second != part || add(order.first, order.is_overloaded);
@@ -1465,7 +1544,7 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
   }
 
   SgType *result_type = funcall->get_type()->stripTypedefsAndModifiers();
-  if (returnsBracedList(fundef) ||
+  if (returnsBracedList(fundef) || hasNontrivialDestructor(result_type) ||
       (isSgClassType(result_type) != nullptr &&
        !SageInterface::isDefaultConstructible(result_type))) {
     if (Inliner::verbose)
@@ -1486,6 +1565,14 @@ bool doInline(SgFunctionCallExp *funcall, bool allowRecursion) {
     if (Inliner::verbose)
       std::cout << "Inline returns false: a lambda of the function has a copy "
                    "of the object"
+                << std::endl;
+    return false;
+  }
+
+  if (usesTemporaryObjects(funcall, fundecl->get_args())) {
+    if (Inliner::verbose)
+      std::cout << "Inline returns false: the call needs temporary objects "
+                   "until the end of its statement"
                 << std::endl;
     return false;
   }

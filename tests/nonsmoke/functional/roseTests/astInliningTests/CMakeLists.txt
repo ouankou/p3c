@@ -165,6 +165,8 @@ rex_add_inliner_run_test(rex_inliner_names c++17 -expect-inlined-count 15)
 rex_add_inliner_run_test(rex_inliner_function_declarations c++17
   -expect-inlined-count 23)
 rex_add_inliner_run_test(rex_inliner_declaration_groups c++11 -expect-inlined-count 31)
+rex_add_inliner_run_test(rex_inliner_temporary_objects c++17
+  -expect-inlined-count 33)
 
 set(_rth ${CMAKE_SOURCE_DIR}/scripts/rth_run.pl)
 set(_test1_conf ${CMAKE_CURRENT_SOURCE_DIR}/test1.conf)
