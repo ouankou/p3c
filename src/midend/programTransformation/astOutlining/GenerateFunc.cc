@@ -1271,45 +1271,6 @@ static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
   }
 }
 
-// The type that a declarator like `type (*name)(int)` begins with
-static SgNamedType *getReturnType(SgType *type) {
-  bool is_function = false;
-  while (type != nullptr) {
-    if (auto *function = isSgFunctionType(type)) {
-      is_function = true;
-      type = function->get_return_type();
-    } else if (auto *pointer = isSgPointerType(type)) {
-      type = pointer->get_base_type();
-    } else if (auto *reference = isSgReferenceType(type)) {
-      type = reference->get_base_type();
-    } else if (auto *reference = isSgRvalueReferenceType(type)) {
-      type = reference->get_base_type();
-    } else if (auto *array = isSgArrayType(type)) {
-      type = array->get_base_type();
-    } else if (auto *modified = isSgModifierType(type)) {
-      type = modified->get_base_type();
-    } else {
-      return is_function ? isSgNamedType(type) : nullptr;
-    }
-  }
-  return nullptr;
-}
-
-// Name qualification doesn't look into function types.
-static void qualifyReturnType(SgInitializedName *variable) {
-  SgNamedType *type =
-      is_Cxx_language() ? getReturnType(variable->get_type()) : nullptr;
-  auto *declaration = isSgDeclarationStatement(
-      type != nullptr ? type->get_declaration() : nullptr);
-  SgStringList tokens;
-  if (declaration == nullptr || isSgNonrealDecl(declaration) ||
-      !qualifierForMembers(declaration->get_scope(), tokens))
-    return;
-  variable->set_source_type_qualification_present(true);
-  variable->set_source_type_global_qualification(true);
-  variable->get_source_type_qualification_tokens() = tokens;
-}
-
 static void forgetParameterNames(SgFunctionType *function) {
   for (SgFunctionTypeArgument *argument :
        function->get_argument_list()->get_argument_qualification_use_sites()) {
@@ -1326,8 +1287,6 @@ static void nameFunctionTypes(SgVariableDeclaration *declaration) {
   for (SgNode *node : ASTtools::writtenNodes(declaration)) {
     for (const auto &member : node->returnDataMemberPointers())
       collectTypes(isSgType(member.first), types);
-    if (auto *variable = isSgInitializedName(node))
-      qualifyReturnType(variable);
   }
   for (SgType *type : types)
     if (auto *function = isSgFunctionType(type))
@@ -3763,8 +3722,6 @@ void Outliner::forgetWrittenNames(SgNode *root) {
           !alias->get_typedefBaseTypeContainsDefiningDeclaration())
         alias->set_declaration(named->get_declaration());
     }
-    if (auto *variable = isSgInitializedName(node))
-      qualifyReturnType(variable);
     if (auto *function = isSgFunctionDeclaration(node)) {
       function->set_source_return_type_qualification_present(false);
       function->set_source_return_type_global_qualification(false);

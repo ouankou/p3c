@@ -5359,11 +5359,6 @@ void NameQualificationTraversal::applyExplicitSemanticTypeUse(
           setNameQualificationOnType(initializedName, explicitSemanticTypeUse,
                                      declaration, requiredQualification, false,
                                      explicitEmissionStatement);
-        } else {
-          nameQualifications.recordType(
-              initializedName, explicitEmissionStatement,
-              {"", 0, false,
-               initializedName->get_type_elaboration_required_for_type()});
         }
       } else if (SgTypedefDeclaration *typedefDeclaration =
                      isSgTypedefDeclaration(explicitReferenceNode)) {
@@ -5450,6 +5445,13 @@ void NameQualificationTraversal::applyExplicitSemanticTypeUse(
     }
     traverseType(explicitSemanticTypeUse, explicitReferenceNode, useScope,
                  explicitEmissionStatement);
+    // int (*value)(int);
+    auto *variable = isSgInitializedName(explicitReferenceNode);
+    if (variable != nullptr &&
+        !nameQualifications.containsType(variable, explicitEmissionStatement))
+      nameQualifications.recordType(
+          variable, explicitEmissionStatement,
+          {"", 0, false, variable->get_type_elaboration_required_for_type()});
   }
 }
 
@@ -9689,6 +9691,14 @@ void NameQualificationTraversal::traverseType(SgType *type,
 
     const int requiredQualification = nameQualificationDepth(
         returnDeclaration, currentScope, positionStatement);
+    if (auto *variableUse = isSgInitializedName(nodeReferenceToType)) {
+      // The walk of the file can have qualified a standalone type use already.
+      if (!nameQualifications.containsType(variableUse, positionStatement))
+        setNameQualificationOnType(
+            variableUse, type, returnDeclaration, requiredQualification,
+            /*skipGlobalNameQualification=*/false, positionStatement);
+      return;
+    }
     if (SgTypedefDeclaration *typedefUse =
             isSgTypedefDeclaration(nodeReferenceToType)) {
       setNameQualificationOnBaseType(typedefUse, returnDeclaration,
