@@ -210,3 +210,241 @@ void subscripts(int *pointer, int number) {
 #pragma acc parallel if(+array)
   ;
 }
+
+typedef int Numbers[3];
+struct Part {
+  struct {
+    int deep;
+  } inner;
+  int value, list[2];
+  Numbers numbers;
+  volatile int changing;
+  mutable int hidden;
+  int &reference;
+  static int shared;
+};
+void members(Part &part, const Part &constant, const volatile Part *both,
+             volatile Part parts[2]) {
+  (void)(&part.value);
+#pragma omp parallel if(&part.value)
+  ;
+  (void)(&part.value);
+#pragma acc parallel if(&part.value)
+  ;
+  (void)(&constant.value);
+#pragma omp parallel if(&constant.value)
+  ;
+  (void)(&constant.value);
+#pragma acc parallel if(&constant.value)
+  ;
+  (void)(&constant.inner.deep);
+#pragma omp parallel if(&constant.inner.deep)
+  ;
+  (void)(&constant.inner.deep);
+#pragma acc parallel if(&constant.inner.deep)
+  ;
+  (void)(&constant.list);
+#pragma omp parallel if(&constant.list)
+  ;
+  (void)(&constant.list);
+#pragma acc parallel if(&constant.list)
+  ;
+  (void)(&constant.list[1]);
+#pragma omp parallel if(&constant.list[1])
+  ;
+  (void)(&constant.list[1]);
+#pragma acc parallel if(&constant.list[1])
+  ;
+  (void)(&constant.numbers);
+#pragma omp parallel if(&constant.numbers)
+  ;
+  (void)(&constant.numbers);
+#pragma acc parallel if(&constant.numbers)
+  ;
+  (void)(&constant.changing);
+#pragma omp parallel if(&constant.changing)
+  ;
+  (void)(&constant.changing);
+#pragma acc parallel if(&constant.changing)
+  ;
+  (void)(&constant.hidden);
+#pragma omp parallel if(&constant.hidden)
+  ;
+  (void)(&constant.hidden);
+#pragma acc parallel if(&constant.hidden)
+  ;
+  (void)(&constant.reference);
+#pragma omp parallel if(&constant.reference)
+  ;
+  (void)(&constant.reference);
+#pragma acc parallel if(&constant.reference)
+  ;
+  (void)(&constant.shared);
+#pragma omp parallel if(&constant.shared)
+  ;
+  (void)(&constant.shared);
+#pragma acc parallel if(&constant.shared)
+  ;
+  (void)(&both->value);
+#pragma omp parallel if(&both->value)
+  ;
+  (void)(&both->value);
+#pragma acc parallel if(&both->value)
+  ;
+  (void)(&both->list[1]);
+#pragma omp parallel if(&both->list[1])
+  ;
+  (void)(&both->list[1]);
+#pragma acc parallel if(&both->list[1])
+  ;
+  (void)(&parts[1].value);
+#pragma omp parallel if(&parts[1].value)
+  ;
+  (void)(&parts[1].value);
+#pragma acc parallel if(&parts[1].value)
+  ;
+}
+
+struct Flag {
+  explicit operator bool() const;
+};
+struct Named : Flag {};
+struct Handle {
+  operator int *() const;
+};
+void conditions(Flag flag, const Named &named, Handle handle, bool other,
+                int *pointer) {
+  (void)(!flag);
+#pragma omp parallel if(!flag)
+  ;
+  (void)(!flag);
+#pragma acc parallel if(!flag)
+  ;
+  (void)(!named);
+#pragma omp parallel if(!named)
+  ;
+  (void)(!named);
+#pragma acc parallel if(!named)
+  ;
+  (void)(!handle);
+#pragma omp parallel if(!handle)
+  ;
+  (void)(!handle);
+#pragma acc parallel if(!handle)
+  ;
+  (void)(flag && other);
+#pragma omp parallel if(flag && other)
+  ;
+  (void)(flag && other);
+#pragma acc parallel if(flag && other)
+  ;
+  (void)(other || named);
+#pragma omp parallel if(other || named)
+  ;
+  (void)(other || named);
+#pragma acc parallel if(other || named)
+  ;
+  (void)(handle && flag);
+#pragma omp parallel if(handle && flag)
+  ;
+  (void)(handle && flag);
+#pragma acc parallel if(handle && flag)
+  ;
+  (void)(flag ? 1 : 2L);
+#pragma omp parallel if(flag ? 1 : 2L)
+  ;
+  (void)(flag ? 1 : 2L);
+#pragma acc parallel if(flag ? 1 : 2L)
+  ;
+  (void)(named ? pointer : 0);
+#pragma omp parallel if(named ? pointer : 0)
+  ;
+  (void)(named ? pointer : 0);
+#pragma acc parallel if(named ? pointer : 0)
+  ;
+  (void)(handle ? other : other);
+#pragma omp parallel if(handle ? other : other)
+  ;
+  (void)(handle ? other : other);
+#pragma acc parallel if(handle ? other : other)
+  ;
+}
+
+void choices(bool flag, const int constant, int number, volatile int changing,
+             int *pointer, int *const fixed, Flag object, const Flag &named) {
+  (void)(&(flag ? constant : number));
+#pragma omp parallel if(&(flag ? constant : number))
+  ;
+  (void)(&(flag ? constant : number));
+#pragma acc parallel if(&(flag ? constant : number))
+  ;
+  (void)(&(flag ? number : changing));
+#pragma omp parallel if(&(flag ? number : changing))
+  ;
+  (void)(&(flag ? number : changing));
+#pragma acc parallel if(&(flag ? number : changing))
+  ;
+  (void)(flag ? constant : changing);
+#pragma omp parallel if(flag ? constant : changing)
+  ;
+  (void)(flag ? constant : changing);
+#pragma acc parallel if(flag ? constant : changing)
+  ;
+  (void)(&(flag ? fixed : pointer));
+#pragma omp parallel if(&(flag ? fixed : pointer))
+  ;
+  (void)(&(flag ? fixed : pointer));
+#pragma acc parallel if(&(flag ? fixed : pointer))
+  ;
+  (void)(&(flag ? object : named));
+#pragma omp parallel if(&(flag ? object : named))
+  ;
+  (void)(&(flag ? object : named));
+#pragma acc parallel if(&(flag ? object : named))
+  ;
+  (void)(flag ? constant : 2);
+#pragma omp parallel if(flag ? constant : 2)
+  ;
+  (void)(flag ? constant : 2);
+#pragma acc parallel if(flag ? constant : 2)
+  ;
+  (void)(flag ? fixed : pointer + 1);
+#pragma omp parallel if(flag ? fixed : pointer + 1)
+  ;
+  (void)(flag ? fixed : pointer + 1);
+#pragma acc parallel if(flag ? fixed : pointer + 1)
+  ;
+}
+
+void null_pointers(decltype(nullptr) null, bool flag, int *pointer) {
+  (void)(!null);
+#pragma omp parallel if(!null)
+  ;
+  (void)(!null);
+#pragma acc parallel if(!null)
+  ;
+  (void)(null && flag);
+#pragma omp parallel if(null && flag)
+  ;
+  (void)(null && flag);
+#pragma acc parallel if(null && flag)
+  ;
+  (void)(null ? 1 : 2);
+#pragma omp parallel if(null ? 1 : 2)
+  ;
+  (void)(null ? 1 : 2);
+#pragma acc parallel if(null ? 1 : 2)
+  ;
+  (void)(pointer == null);
+#pragma omp parallel if(pointer == null)
+  ;
+  (void)(pointer == null);
+#pragma acc parallel if(pointer == null)
+  ;
+  (void)(flag ? pointer : null);
+#pragma omp parallel if(flag ? pointer : null)
+  ;
+  (void)(flag ? pointer : null);
+#pragma acc parallel if(flag ? pointer : null)
+  ;
+}

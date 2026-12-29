@@ -25,7 +25,6 @@
 #include <limits>
 #include <list>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -38,9 +37,6 @@
 extern void omp_exprparser_clear_context_variable_symbols();
 extern void
 omp_exprparser_add_context_variable_symbol(SgVariableSymbol *symbol);
-extern void omp_exprparser_begin_openacc_cxx_semantic_bindings(
-    const OpenACCCxxExactSemanticBindings::ExpressionBindings *bindings);
-extern void omp_exprparser_end_openacc_cxx_semantic_bindings();
 extern void omp_exprparser_require_clean_state();
 
 struct NormalizedDeclareMapperData {
@@ -131,110 +127,17 @@ private:
   std::size_t semantic_variant_ordinal_;
 };
 
-struct CxxOpenACCExactSemanticConsumptionState {
-  SgPragmaDeclaration *pragma = nullptr;
-  const OpenACCCxxExactSemanticBindings *bindings = nullptr;
-  std::size_t binding_index = 0;
-  bool expression_active = false;
-};
-
 namespace OmpSupport {
 
 namespace {
 std::atomic<OpenMPConversionSession *> activeOpenMPConversionSession{nullptr};
 
-template <typename Record> struct PendingOpenMPProducerRecord {
-  SgSourceFile *source_file = nullptr;
-  Record record;
-};
-
-struct PendingOpenMPProducerRecords {
-  std::mutex mutex;
-  std::unordered_map<
-      SgPragmaDeclaration *,
-      PendingOpenMPProducerRecord<OpenACCCxxExactSemanticBindings>>
-      openacc_cxx_semantic_bindings;
-};
-
-PendingOpenMPProducerRecords &pendingOpenMPProducerRecords() {
-  static PendingOpenMPProducerRecords records;
-  return records;
-}
-
-SgSourceFile *requireOpenMPProducerRecordSource(SgPragmaDeclaration *pragma,
-                                                const char *contract) {
-  SgSourceFile *source_file =
-      pragma != nullptr ? SageInterface::getEnclosingSourceFile(pragma)
-                        : nullptr;
-  if (source_file == nullptr || contract == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-              << (contract != nullptr ? contract : "<null>")
-              << " record has no pragma owned by one source file\n";
-    ROSE_ABORT();
-  }
-  return source_file;
-}
-
-void requireOpenMPProducerRegistrationSource(SgSourceFile *source_file,
-                                             SgPragmaDeclaration *pragma,
-                                             const char *contract) {
-  SgScopeStatement *scope = pragma != nullptr ? pragma->get_scope() : nullptr;
-  SgSourceFile *attached_source =
-      pragma != nullptr ? SageInterface::getEnclosingSourceFile(pragma)
-                        : nullptr;
-  if (source_file == nullptr || pragma == nullptr || contract == nullptr ||
-      scope == nullptr || pragma->get_parent() != scope ||
-      (attached_source != nullptr && attached_source != source_file)) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-              << (contract != nullptr ? contract : "<null>")
-              << " record has no coherent producer-supplied source-file and "
-                 "pragma-scope ownership\n";
-    ROSE_ABORT();
-  }
-}
-
-template <typename Record>
-void transferOpenMPProducerRecordsForSource(
-    std::unordered_map<SgPragmaDeclaration *,
-                       PendingOpenMPProducerRecord<Record>> &pending,
-    std::unordered_map<SgPragmaDeclaration *, Record> &owned,
-    SgSourceFile *source_file, const char *contract) {
-  for (auto record = pending.begin(); record != pending.end();) {
-    if (record->second.source_file == nullptr) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-transfer]: "
-                << contract << " record has no producer-supplied source file\n";
-      ROSE_ABORT();
-    }
-    if (record->second.source_file != source_file) {
-      ++record;
-      continue;
-    }
-    if (requireOpenMPProducerRecordSource(record->first, contract) !=
-        source_file) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-transfer]: "
-                << contract
-                << " pragma was not attached to its exact producer source "
-                   "file before OpenMP conversion\n";
-      ROSE_ABORT();
-    }
-    auto current = record++;
-    if (!owned.emplace(current->first, std::move(current->second.record))
-             .second) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-transfer]: "
-                << contract << " record was transferred more than once\n";
-      ROSE_ABORT();
-    }
-    pending.erase(current);
-  }
-}
 } // namespace
 
 struct OpenMPConversionSession::Impl {
   SgSourceFile *source_file = nullptr;
   std::unordered_map<SgPragmaDeclaration *, ResolvedOmpFunctionDirectiveTarget>
       function_directive_targets;
-  std::unordered_map<SgPragmaDeclaration *, OpenACCCxxExactSemanticBindings>
-      openacc_cxx_semantic_bindings;
   std::map<SgPragmaDeclaration *, SgPragmaDeclaration *>
       cxx_explicit_end_pragmas;
   std::unordered_map<OpenMPDirective *, OmpClauseParseCache> clause_nodes;
@@ -245,8 +148,6 @@ struct OpenMPConversionSession::Impl {
   std::list<SgPragmaDeclaration *> pragmas;
   std::vector<std::pair<SgPragmaDeclaration *, OpenMPDirective *>> directives;
   std::vector<SgNode *> expression_variables;
-  std::optional<CxxOpenACCExactSemanticConsumptionState>
-      openacc_cxx_semantic_consumption;
   std::thread::id owner_thread = std::this_thread::get_id();
 };
 
@@ -292,8 +193,6 @@ OpenMPConversionSession::OpenMPConversionSession(SgSourceFile *source_file)
                  "conversion session has no exact source-file owner\n";
     ROSE_ABORT();
   }
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
   OpenMPConversionSession *expected = nullptr;
   if (!activeOpenMPConversionSession.compare_exchange_strong(
           expected, this, std::memory_order_acq_rel,
@@ -303,10 +202,6 @@ OpenMPConversionSession::OpenMPConversionSession(SgSourceFile *source_file)
     ROSE_ABORT();
   }
   impl_->source_file = source_file;
-  transferOpenMPProducerRecordsForSource(pending.openacc_cxx_semantic_bindings,
-                                         impl_->openacc_cxx_semantic_bindings,
-                                         source_file,
-                                         "C/C++-exact-semantic-binding");
 }
 
 OpenMPConversionSession::~OpenMPConversionSession() {
@@ -318,13 +213,11 @@ OpenMPConversionSession::~OpenMPConversionSession() {
   }
   omp_exprparser_require_clean_state();
   if (!impl_->function_directive_targets.empty() ||
-      !impl_->openacc_cxx_semantic_bindings.empty() ||
       !impl_->cxx_explicit_end_pragmas.empty() ||
       !impl_->clause_nodes.empty() ||
       !impl_->merged_end_clause_sources.empty() ||
       !impl_->directive_owners.empty() || !impl_->pragmas.empty() ||
-      !impl_->directives.empty() || !impl_->expression_variables.empty() ||
-      impl_->openacc_cxx_semantic_consumption.has_value()) {
+      !impl_->directives.empty() || !impl_->expression_variables.empty()) {
     std::cerr << "REX_OMP_AST_INVARIANT[conversion-session]: OpenMP "
                  "conversion session ended with unreleased parser state\n";
     ROSE_ABORT();
@@ -341,135 +234,6 @@ OpenMPConversionSession::~OpenMPConversionSession() {
 
 void requireOpenMPConversionSession() {
   static_cast<void>(requireActiveOpenMPConversionSession());
-}
-
-void registerOpenACCCxxExactSemanticBindings(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OpenACCCxxExactSemanticBindings bindings) {
-  requireOpenMPProducerRegistrationSource(
-      source_file, pragma, "OpenACC-C/C++-exact-semantic-binding");
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
-  if (activeOpenMPConversionSession.load(std::memory_order_acquire) !=
-      nullptr) {
-    std::cerr << "REX_ACC_AST_INVARIANT[semantic-handoff-registration]: "
-                 "producer attempted to publish during directive conversion\n";
-    ROSE_ABORT();
-  }
-  if (!pending.openacc_cxx_semantic_bindings
-           .emplace(
-               pragma,
-               PendingOpenMPProducerRecord<OpenACCCxxExactSemanticBindings>{
-                   source_file, std::move(bindings)})
-           .second) {
-    std::cerr << "REX_ACC_AST_INVARIANT[semantic-handoff-registration]: "
-                 "pragma has duplicate OpenACC C/C++ exact semantic bindings\n";
-    ROSE_ABORT();
-  }
-}
-
-OpenMPProducerSemanticRecords
-snapshotOpenMPProducerSemanticRecords(SgPragmaDeclaration *pragma) {
-  static_cast<void>(
-      requireOpenMPProducerRecordSource(pragma, "semantic-record-snapshot"));
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
-  OpenMPProducerSemanticRecords result;
-  if (auto found = pending.openacc_cxx_semantic_bindings.find(pragma);
-      found != pending.openacc_cxx_semantic_bindings.end()) {
-    if (found->second.source_file !=
-        requireOpenMPProducerRecordSource(pragma,
-                                          "C/C++-exact-semantic-binding")) {
-      std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-snapshot]: "
-                   "C/C++ binding source ownership changed\n";
-      ROSE_ABORT();
-    }
-    result.openacc_cxx_semantic_bindings.emplace(found->second.record);
-  }
-  if (!result.empty() && activeOpenMPConversionSession.load(
-                             std::memory_order_acquire) != nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-snapshot]: "
-                 "live producer records cannot be serialized during OpenMP "
-                 "conversion\n";
-    ROSE_ABORT();
-  }
-  return result;
-}
-
-void registerOpenMPProducerSemanticRecords(
-    SgSourceFile *source_file, SgPragmaDeclaration *pragma,
-    OpenMPProducerSemanticRecords records) {
-  requireOpenMPProducerRegistrationSource(source_file, pragma,
-                                          "serialized-semantic-records");
-  if (records.empty()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "serialized producer record set is empty\n";
-    ROSE_ABORT();
-  }
-
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
-  if (activeOpenMPConversionSession.load(std::memory_order_acquire) !=
-      nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "serialized producer records were published during OpenMP "
-                 "conversion\n";
-    ROSE_ABORT();
-  }
-  if (records.openacc_cxx_semantic_bindings.has_value() &&
-      pending.openacc_cxx_semantic_bindings.count(pragma) != 0) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-registration]: "
-                 "serialized pragma duplicates an invocation-owned producer "
-                 "record\n";
-    ROSE_ABORT();
-  }
-  if (records.openacc_cxx_semantic_bindings.has_value()) {
-    pending.openacc_cxx_semantic_bindings.emplace(
-        pragma,
-        PendingOpenMPProducerRecord<OpenACCCxxExactSemanticBindings>{
-            source_file, std::move(*records.openacc_cxx_semantic_bindings)});
-  }
-}
-
-void discardOpenMPProducerSemanticRecords(SgSourceFile *source_file) {
-  if (source_file == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-discard]: "
-                 "producer-record discard has no exact source file\n";
-    ROSE_ABORT();
-  }
-  PendingOpenMPProducerRecords &pending = pendingOpenMPProducerRecords();
-  std::lock_guard<std::mutex> guard(pending.mutex);
-  auto has_records_for_source = [&](const auto &records, const char *) {
-    return std::any_of(records.begin(), records.end(), [&](const auto &record) {
-      return record.second.source_file == source_file;
-    });
-  };
-  const bool has_records = has_records_for_source(
-      pending.openacc_cxx_semantic_bindings, "C/C++-exact-semantic-binding");
-  if (has_records && activeOpenMPConversionSession.load(
-                         std::memory_order_acquire) != nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-discard]: "
-                 "live producer records cannot be discarded during OpenMP "
-                 "conversion\n";
-    ROSE_ABORT();
-  }
-  auto discard_for_source = [&](auto &records, const char *contract) {
-    for (auto record = records.begin(); record != records.end();) {
-      if (record->second.source_file == source_file) {
-        if (requireOpenMPProducerRecordSource(record->first, contract) !=
-            source_file) {
-          std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-discard]: "
-                    << contract << " source ownership changed\n";
-          ROSE_ABORT();
-        }
-        record = records.erase(record);
-      } else {
-        ++record;
-      }
-    }
-  };
-  discard_for_source(pending.openacc_cxx_semantic_bindings,
-                     "C/C++-exact-semantic-binding");
 }
 
 std::vector<SgNode *> &openMPExpressionVariables() {
@@ -541,12 +305,6 @@ static std::unordered_map<SgPragmaDeclaration *,
                           ResolvedOmpFunctionDirectiveTarget> &
 openMPFunctionDirectiveTargets() {
   return openMPConversionState().function_directive_targets;
-}
-
-static std::unordered_map<SgPragmaDeclaration *,
-                          OpenACCCxxExactSemanticBindings> &
-openACCCxxExactSemanticBindings() {
-  return openMPConversionState().openacc_cxx_semantic_bindings;
 }
 
 } // namespace OmpSupport
@@ -2534,105 +2292,6 @@ buildDeclareMapperLocalScope(SgPragmaDeclaration *pragma_declaration,
 
 } // namespace
 
-namespace OmpSupport {
-
-namespace {
-void requireCxxOpenACCSemanticPragma(SgPragmaDeclaration *pragma,
-                                     const char *operation) {
-  SgSourceFile *source = pragma != nullptr
-                             ? SageInterface::getEnclosingSourceFile(pragma)
-                             : nullptr;
-  const bool isCxx = source != nullptr &&
-                     (source->get_C_only() || source->get_Cxx_only() ||
-                      source->get_Cuda_only() || source->get_OpenCL_only());
-  if (pragma == nullptr || operation == nullptr || !isCxx) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: "
-              << (operation != nullptr ? operation : "<null>")
-              << " has no exact C/C++ OpenACC pragma owner\n";
-    ROSE_ABORT();
-  }
-}
-
-} // namespace
-
-void beginOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma) {
-  requireCxxOpenACCSemanticPragma(pragma, "begin directive");
-  auto &active = openMPConversionState().openacc_cxx_semantic_consumption;
-  if (active.has_value()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: nested "
-                 "OpenACC semantic-consumption transaction\n";
-    ROSE_ABORT();
-  }
-  auto record = openACCCxxExactSemanticBindings().find(pragma);
-  if (record == openACCCxxExactSemanticBindings().end()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: OpenACC "
-                 "pragma has no invocation-owned C/C++ frontend binding "
-                 "record\n";
-    ROSE_ABORT();
-  }
-  active.emplace();
-  active->pragma = pragma;
-  active->bindings = &record->second;
-}
-
-void beginOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma,
-                                            const std::string &expression,
-                                            OpenMPExprParseMode parse_mode) {
-  requireCxxOpenACCSemanticPragma(pragma, "begin expression");
-  auto &active = openMPConversionState().openacc_cxx_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      active->bindings == nullptr || active->expression_active ||
-      active->binding_index >= active->bindings->bindings().size()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: OpenACC "
-                 "expression has no unique active producer record\n";
-    ROSE_ABORT();
-  }
-  const OpenACCCxxExactSemanticBindings::ExpressionBindings &selected =
-      active->bindings->bindings()[active->binding_index++];
-  if (selected.parseMode() != parse_mode ||
-      selected.expression() != expression) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: consumer "
-                 "expression does not match its producer record\n";
-    ROSE_ABORT();
-  }
-  omp_exprparser_begin_openacc_cxx_semantic_bindings(&selected);
-  active->expression_active = true;
-}
-
-void endOpenACCCxxExactSemanticExpression(SgPragmaDeclaration *pragma) {
-  requireCxxOpenACCSemanticPragma(pragma, "end expression");
-  auto &active = openMPConversionState().openacc_cxx_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      !active->expression_active) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: OpenACC "
-                 "expression transaction is unbalanced\n";
-    ROSE_ABORT();
-  }
-  omp_exprparser_end_openacc_cxx_semantic_bindings();
-  active->expression_active = false;
-}
-
-void finishOpenACCCxxExactSemanticConsumption(SgPragmaDeclaration *pragma) {
-  requireCxxOpenACCSemanticPragma(pragma, "finish directive");
-  auto &active = openMPConversionState().openacc_cxx_semantic_consumption;
-  if (!active.has_value() || active->pragma != pragma ||
-      active->bindings == nullptr || active->expression_active ||
-      active->binding_index != active->bindings->bindings().size()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: OpenACC "
-                 "directive did not consume every exact Clang expression "
-                 "record\n";
-    ROSE_ABORT();
-  }
-  if (openACCCxxExactSemanticBindings().erase(pragma) != 1) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: completed "
-                 "OpenACC directive lost its producer record\n";
-    ROSE_ABORT();
-  }
-  active.reset();
-}
-
-} // namespace OmpSupport
-
 static SgDeclarationStatement *
 getOmpFunctionDirectiveSymbolDeclaration(SgSymbol *symbol) {
   if (SgTemplateMemberFunctionSymbol *typed =
@@ -2650,89 +2309,6 @@ getOmpFunctionDirectiveSymbolDeclaration(SgSymbol *symbol) {
   }
   return nullptr;
 }
-
-namespace {
-
-bool isExactOpenMPValueSymbol(SgSymbol *symbol) {
-  return isSgVariableSymbol(symbol) != nullptr ||
-         isSgEnumFieldSymbol(symbol) != nullptr ||
-         isSgFunctionSymbol(symbol) != nullptr ||
-         isSgTemplateFunctionSymbol(symbol) != nullptr ||
-         isSgMemberFunctionSymbol(symbol) != nullptr ||
-         isSgTemplateMemberFunctionSymbol(symbol) != nullptr;
-}
-
-} // namespace
-
-OmpExactSubexpressionType::OmpExactSubexpressionType(
-    OmpExactSubexpressionKind kind, SgType *result_type)
-    : kind_(kind), result_type_(result_type) {
-  if (kind <= OmpExactSubexpressionKind::invalid ||
-      kind > OmpExactSubexpressionKind::string_literal ||
-      result_type == nullptr || isSgTypeUnknown(result_type) != nullptr ||
-      isSgTypeDefault(result_type) != nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[exact-subexpression-construction]: "
-                 "record has no valid operation kind and exact Sage result "
-                 "type\n";
-    ROSE_ABORT();
-  }
-}
-
-OpenACCCxxExactSemanticBindings::Binding::Binding(std::string spelling,
-                                                  BindingKind kind,
-                                                  SgNode *semantic_node,
-                                                  SgSymbol *symbol)
-    : spelling_(std::move(spelling)), kind_(kind),
-      semantic_node_(semantic_node), symbol_(symbol) {
-  bool valid = !spelling_.empty();
-  switch (kind_) {
-  case BindingKind::qualifier:
-    valid =
-        valid && semantic_node_ != nullptr &&
-        (symbol_ == nullptr || symbol_->get_symbol_basis() == semantic_node_);
-    break;
-  case BindingKind::value:
-    valid = valid && semantic_node_ != nullptr && symbol_ != nullptr &&
-            isExactOpenMPValueSymbol(symbol_) &&
-            symbol_->get_symbol_basis() == semantic_node_ &&
-            symbol_->get_name().getString() == spelling_;
-    break;
-  case BindingKind::current_this:
-    valid = valid && spelling_ == "this" && semantic_node_ == nullptr &&
-            symbol_ == nullptr;
-    break;
-  case BindingKind::invalid:
-  default:
-    valid = false;
-    break;
-  }
-  if (!valid) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-construction]: "
-                 "identifier binding has an invalid kind, spelling, or "
-                 "node/symbol identity\n";
-    ROSE_ABORT();
-  }
-}
-
-OpenACCCxxExactSemanticBindings::ExpressionBindings::ExpressionBindings(
-    OpenMPExprParseMode parse_mode, std::string expression,
-    std::vector<Binding> identifiers,
-    std::vector<OmpExactSubexpressionType> subexpressions)
-    : parse_mode_(parse_mode), expression_(std::move(expression)),
-      identifiers_(std::move(identifiers)),
-      subexpressions_(std::move(subexpressions)) {
-  const bool valid_mode = parse_mode_ == OMP_EXPR_PARSE_expression ||
-                          parse_mode_ == OMP_EXPR_PARSE_variable_list;
-  if (!valid_mode || expression_.empty()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-expression-construction]: "
-                 "expression binding has an invalid mode or source payload\n";
-    ROSE_ABORT();
-  }
-}
-
-OpenACCCxxExactSemanticBindings::OpenACCCxxExactSemanticBindings(
-    BindingSequence bindings)
-    : bindings_(std::move(bindings)) {}
 
 namespace {
 
@@ -6165,7 +5741,6 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
   // AST-JSON checkpoints may replace the source tree before this boundary.
   std::unordered_set<OpenMPDirective *> observed_directives;
   std::unordered_set<SgPragmaDeclaration *> observed_pragmas;
-  std::size_t expected_cxx_bindings = 0;
   for (const auto &entry : openMPDirectives()) {
     if (entry.first == nullptr || entry.second == nullptr ||
         !observed_directives.insert(entry.second).second ||
@@ -6175,15 +5750,7 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
       ROSE_ABORT();
     }
     const OpenMPBaseLang base_language = entry.second->getBaseLang();
-    if (base_language == Lang_C || base_language == Lang_Cplusplus) {
-      if (openACCCxxExactSemanticBindings().find(entry.first) !=
-          openACCCxxExactSemanticBindings().end()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
-                     "C/C++ OpenMP directive owns a forbidden frontend "
-                     "semantic record\n";
-        ROSE_ABORT();
-      }
-    } else {
+    if (base_language != Lang_C && base_language != Lang_Cplusplus) {
       std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
                    "directive has no exact source language\n";
       ROSE_ABORT();
@@ -6195,12 +5762,9 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
                    "explicit-end observer\n";
       ROSE_ABORT();
     }
-    if (!observed_pragmas.insert(entry.second).second ||
-        openACCCxxExactSemanticBindings().find(entry.second) !=
-            openACCCxxExactSemanticBindings().end()) {
+    if (!observed_pragmas.insert(entry.second).second) {
       std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: C/C++ "
-                   "explicit end is duplicated or owns a forbidden semantic "
-                   "record\n";
+                   "explicit end is duplicated\n";
       ROSE_ABORT();
     }
   }
@@ -6210,19 +5774,6 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
                    "directive pragma observer\n";
       ROSE_ABORT();
     }
-    if (observed_pragmas.find(pragma) != observed_pragmas.end()) {
-      continue;
-    }
-    auto cxx = openACCCxxExactSemanticBindings().find(pragma);
-    if (cxx != openACCCxxExactSemanticBindings().end()) {
-      ++expected_cxx_bindings;
-      observed_pragmas.insert(pragma);
-    }
-  }
-  if (expected_cxx_bindings != openACCCxxExactSemanticBindings().size()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[semantic-handoff-release]: "
-                 "conversion session contains stale producer records\n";
-    ROSE_ABORT();
   }
   for (const auto &entry : openMPClauseNodes()) {
     // Nested variant directives are owned transitively by a retained root, so
@@ -6260,7 +5811,6 @@ static void releaseOpenMPParseStateForSourceFile(SgSourceFile *source_file) {
   openMPClauseNodes().clear();
   openMPConversionState().merged_end_clause_sources.clear();
   openMPFunctionDirectiveTargets().clear();
-  openACCCxxExactSemanticBindings().clear();
   openMPDirectives().clear();
   openMPCxxExplicitEndPragmas().clear();
   openMPPragmas().clear();

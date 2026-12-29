@@ -811,25 +811,17 @@ set_tests_properties(
   OMPTEST_rex_openmp_conversion_sessionless_access_is_rejected
   PROPERTIES LABELS "OMPTEST;rex;death")
 
-foreach(_mode_diagnostic IN ITEMS
-    "malformed-subexpression-type|^REX_OMP_AST_INVARIANT\\[exact-subexpression-construction\\]: record has no valid operation kind and exact Sage result type$"
-    "combined-order-republication|^REX_AST_INVARIANT\\[omp-clause-source-order-publication\\]: clause=0x[[:xdigit:]]+ already owns combined source order 0$")
-  string(REPLACE "|" ";" _mode_and_diagnostic "${_mode_diagnostic}")
-  list(GET _mode_and_diagnostic 0 _mode)
-  list(GET _mode_and_diagnostic 1 _diagnostic)
-  string(REPLACE "-" "_" _mode_name "${_mode}")
-  add_test(
-    NAME OMPTEST_rex_openmp_exact_${_mode_name}_is_rejected
-    WORKING_DIRECTORY ${_omp_test_output_dir}
-    COMMAND ${BASH_EXECUTABLE} -c
-      "ulimit -c 0; set +e; \"$@\" >rex_openmp_exact_${_mode_name}.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Ec '${_diagnostic}' rex_openmp_exact_${_mode_name}.log)\" -eq 1"
-      dummy
-      $<TARGET_FILE:rex_openmp_hard_contracts>
-      ${_mode})
-  set_tests_properties(
-    OMPTEST_rex_openmp_exact_${_mode_name}_is_rejected
-    PROPERTIES LABELS "OMPTEST;rex;death")
-endforeach()
+add_test(
+  NAME OMPTEST_rex_openmp_exact_combined_order_republication_is_rejected
+  WORKING_DIRECTORY ${_omp_test_output_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "ulimit -c 0; set +e; \"$@\" >rex_openmp_exact_combined_order_republication.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Ec '^REX_AST_INVARIANT\\[omp-clause-source-order-publication\\]: clause=0x[[:xdigit:]]+ already owns combined source order 0$' rex_openmp_exact_combined_order_republication.log)\" -eq 1"
+    dummy
+    $<TARGET_FILE:rex_openmp_hard_contracts>
+    combined-order-republication)
+set_tests_properties(
+  OMPTEST_rex_openmp_exact_combined_order_republication_is_rejected
+  PROPERTIES LABELS "OMPTEST;rex;death")
 
 add_test(
   NAME OMPTEST_rex_openmp_declare_simd_exact_target

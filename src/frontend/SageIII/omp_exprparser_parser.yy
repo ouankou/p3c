@@ -76,12 +76,6 @@ class SgExpression;
   // a flag to indicate if the program is looking forward in the symbol table
   static std::map<std::string, SgVariableSymbol *>
       omp_exprparser_context_variable_symbols;
-  static const OpenACCCxxExactSemanticBindings::ExpressionBindings
-      *omp_exprparser_openacc_cxx_semantic_bindings = NULL;
-  static size_t omp_exprparser_exact_semantic_binding_index = 0;
-  static const std::vector<OmpExactSubexpressionType>
-      *omp_exprparser_exact_subexpression_types = NULL;
-  static size_t omp_exprparser_exact_subexpression_type_index = 0;
   static std::set<std::string> omp_exprparser_context_name_expressions;
 
   // We now follow the OpenMP 4.0 standard's C-style array section syntax:
@@ -391,101 +385,8 @@ class SgExpression;
 
   void omp_exprparser_clear_context_variable_symbols() {
     requireIdleOpenMPExpressionParser("context clear");
-    if (omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[exact-semantic-lifecycle]: "
-                   "cleared parser context with active exact bindings\n";
-      ROSE_ABORT();
-    }
     omp_exprparser_context_variable_symbols.clear();
     omp_exprparser_context_name_expressions.clear();
-  }
-
-  void omp_exprparser_begin_openacc_cxx_semantic_bindings(
-      const OpenACCCxxExactSemanticBindings::ExpressionBindings *bindings) {
-    requireIdleOpenMPExpressionParser(
-        "OpenACC C/C++ exact-binding installation");
-    if (bindings == NULL || omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-        omp_exprparser_exact_subexpression_types != NULL) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-lifecycle]: "
-                   "invalid or nested OpenACC exact-binding installation\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_openacc_cxx_semantic_bindings = bindings;
-    omp_exprparser_exact_semantic_binding_index = 0;
-    omp_exprparser_exact_subexpression_types = &bindings->subexpressions();
-    omp_exprparser_exact_subexpression_type_index = 0;
-  }
-
-  void omp_exprparser_end_openacc_cxx_semantic_bindings() {
-    requireIdleOpenMPExpressionParser("OpenACC C/C++ exact-binding release");
-    if (omp_exprparser_openacc_cxx_semantic_bindings == NULL ||
-        omp_exprparser_exact_semantic_binding_index !=
-            omp_exprparser_openacc_cxx_semantic_bindings->identifiers().size() ||
-        omp_exprparser_exact_subexpression_types == NULL ||
-        omp_exprparser_exact_subexpression_type_index !=
-            omp_exprparser_exact_subexpression_types->size()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: "
-                   "expression parser did not consume every OpenACC exact "
-                   "identifier binding\n";
-      ROSE_ABORT();
-    }
-    omp_exprparser_openacc_cxx_semantic_bindings = NULL;
-    omp_exprparser_exact_semantic_binding_index = 0;
-    omp_exprparser_exact_subexpression_types = NULL;
-    omp_exprparser_exact_subexpression_type_index = 0;
-  }
-
-  static const OpenACCCxxExactSemanticBindings::Binding &
-  consumeOpenACCCxxExactSemanticBinding(const std::string &spelling) {
-    if (omp_exprparser_openacc_cxx_semantic_bindings == NULL ||
-        omp_exprparser_exact_semantic_binding_index >=
-            omp_exprparser_openacc_cxx_semantic_bindings->identifiers().size()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: no "
-                   "producer binding for identifier '"
-                << spelling << "'\n";
-      ROSE_ABORT();
-    }
-    const OpenACCCxxExactSemanticBindings::Binding &binding =
-        omp_exprparser_openacc_cxx_semantic_bindings
-            ->identifiers()[omp_exprparser_exact_semantic_binding_index++];
-    if (binding.spelling() != spelling) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-consumption]: "
-                   "producer identifier '"
-                << binding.spelling() << "' does not match parser identifier '"
-                << spelling << "'\n";
-      ROSE_ABORT();
-    }
-    return binding;
-  }
-
-
-  static SgType *consumeOpenMPExactSubexpressionType(
-      OmpExactSubexpressionKind expected_kind) {
-    if (expected_kind == OmpExactSubexpressionKind::invalid ||
-        omp_exprparser_exact_subexpression_types == NULL ||
-        omp_exprparser_exact_subexpression_type_index >=
-            omp_exprparser_exact_subexpression_types->size()) {
-      std::cerr << "REX_OMP_AST_INVARIANT[exact-subexpression-type]: operation="
-                << static_cast<int>(expected_kind)
-                << " has no frontend-owned semantic result-type record\n";
-      ROSE_ABORT();
-    }
-    const OmpExactSubexpressionType &record =
-        (*omp_exprparser_exact_subexpression_types)
-            [omp_exprparser_exact_subexpression_type_index++];
-    if (record.kind() != expected_kind || record.resultType() == NULL ||
-        isSgTypeUnknown(record.resultType()) != NULL ||
-        isSgTypeDefault(record.resultType()) != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[exact-subexpression-type]: "
-                   "expected operation="
-                << static_cast<int>(expected_kind)
-                << " but producer supplied operation="
-                << static_cast<int>(record.kind())
-                << " without one exact semantic result type\n";
-      ROSE_ABORT();
-    }
-    return record.resultType();
   }
 
   // The type of the value that an expression of the type refers to
@@ -564,34 +465,11 @@ class SgExpression;
     return type;
   }
 
-  static SgType *deriveOpenMPCxxAssignmentResultType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    const bool assignment =
-        expected_kind == OmpExactSubexpressionKind::assign ||
-        expected_kind == OmpExactSubexpressionKind::rshift_assign ||
-        expected_kind == OmpExactSubexpressionKind::lshift_assign ||
-        expected_kind == OmpExactSubexpressionKind::add_assign ||
-        expected_kind == OmpExactSubexpressionKind::subtract_assign ||
-        expected_kind == OmpExactSubexpressionKind::multiply_assign ||
-        expected_kind == OmpExactSubexpressionKind::divide_assign ||
-        expected_kind == OmpExactSubexpressionKind::modulo_assign ||
-        expected_kind == OmpExactSubexpressionKind::bit_and_assign ||
-        expected_kind == OmpExactSubexpressionKind::bit_xor_assign ||
-        expected_kind == OmpExactSubexpressionKind::bit_or_assign;
+  static SgType *deriveOpenMPCxxAssignmentResultType(SgExpression * lhs,
+                                                     SgExpression * rhs) {
     SgType *lhs_type =
         requireOpenMPSageExpressionType(lhs, "C/C++ assignment left operand");
     requireOpenMPSageExpressionType(rhs, "C/C++ assignment right operand");
-    if (!assignment) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                   "non-assignment operation="
-                << static_cast<int>(expected_kind)
-                << " requested an assignment result type\n";
-      ROSE_ABORT();
-    }
     return lhs_type;
   }
 
@@ -624,11 +502,7 @@ class SgExpression;
   }
 
   static SgType *deriveOpenMPCxxIntegerBinaryResultType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs, bool shift) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
+      SgExpression * lhs, SgExpression * rhs, bool shift) {
     SgType *lhs_type =
         requireOpenMPSageExpressionType(lhs, "C/C++ integer left operand");
     SgType *rhs_type =
@@ -636,9 +510,7 @@ class SgExpression;
     if (!isOpenMPCxxIntegerType(lhs_type) ||
         !isOpenMPCxxIntegerType(rhs_type)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "integer operation="
-                << static_cast<int>(expected_kind)
-                << " has a non-integer operand\n";
+                   "integer operation has a non-integer operand\n";
       ROSE_ABORT();
     }
     if (shift) {
@@ -650,20 +522,14 @@ class SgExpression;
   }
 
   static SgType *deriveOpenMPCxxLogicalBinaryResultType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
+      SgExpression * lhs, SgExpression * rhs) {
     SgType *lhs_type =
         requireOpenMPSageExpressionType(lhs, "C/C++ logical left operand");
     SgType *rhs_type =
         requireOpenMPSageExpressionType(rhs, "C/C++ logical right operand");
     if (!isOpenMPCxxCondition(lhs_type) || !isOpenMPCxxCondition(rhs_type)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "logical operation="
-                << static_cast<int>(expected_kind)
-                << " has a non-scalar operand\n";
+                   "logical operation has a non-scalar operand\n";
       ROSE_ABORT();
     }
     return SageInterface::is_C_language()
@@ -671,18 +537,20 @@ class SgExpression;
                : static_cast<SgType *>(SageBuilder::buildBoolType());
   }
 
-  static SgType *deriveOpenMPCxxUnaryResultType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * operand) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
+  enum class OpenMPCxxUnary {
+    step, // ++ or --
+    plus,
+    minus,
+    logical_not,
+    bit_complement
+  };
+
+  static SgType *deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary operation,
+                                                SgExpression * operand) {
     SgType *operand_type =
         requireOpenMPSageExpressionType(operand, "C/C++ unary operand");
-    switch (expected_kind) {
-    case OmpExactSubexpressionKind::prefix_increment:
-    case OmpExactSubexpressionKind::prefix_decrement:
-    case OmpExactSubexpressionKind::postfix_increment:
-    case OmpExactSubexpressionKind::postfix_decrement:
+    switch (operation) {
+    case OpenMPCxxUnary::step:
       if (!isOpenMPCxxArithmeticType(operand_type) &&
           isSgPointerType(stripOpenMPCxxValueType(operand_type)) == NULL) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
@@ -690,13 +558,13 @@ class SgExpression;
         ROSE_ABORT();
       }
       return operand_type;
-    case OmpExactSubexpressionKind::unary_plus:
+    case OpenMPCxxUnary::plus:
       if (SageInterface::is_Cxx_language()) {
         if (SgPointerType *pointer = decayedOpenMPCxxPointerType(operand_type))
           return pointer;
       }
       [[fallthrough]];
-    case OmpExactSubexpressionKind::unary_minus:
+    case OpenMPCxxUnary::minus:
       if (!isOpenMPCxxArithmeticType(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "unary arithmetic has a non-arithmetic operand\n";
@@ -704,7 +572,7 @@ class SgExpression;
       }
       return SageInterface::usualArithmeticConversionType(
           operand_type, SageBuilder::buildIntType(), omp_directive_node);
-    case OmpExactSubexpressionKind::logical_not:
+    case OpenMPCxxUnary::logical_not:
       if (!isOpenMPCxxCondition(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "logical not has a non-scalar operand\n";
@@ -713,7 +581,7 @@ class SgExpression;
       return SageInterface::is_C_language()
                  ? static_cast<SgType *>(SageBuilder::buildIntType())
                  : static_cast<SgType *>(SageBuilder::buildBoolType());
-    case OmpExactSubexpressionKind::bit_complement:
+    case OpenMPCxxUnary::bit_complement:
       if (!isOpenMPCxxIntegerType(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "bit complement has a non-integer operand\n";
@@ -721,42 +589,39 @@ class SgExpression;
       }
       return SageInterface::usualArithmeticConversionType(
           operand_type, SageBuilder::buildIntType(), omp_directive_node);
-    case OmpExactSubexpressionKind::address_of:
-      return SageBuilder::buildAddressOfResultType(operand_type);
-    default:
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "unary operation="
-                << static_cast<int>(expected_kind)
-                << " has no exact REX result-type rule\n";
-      ROSE_ABORT();
     }
+    ROSE_ABORT();
   }
 
-  static SgType *deriveOpenMPCxxCastToIntResultType(
-      OmpExactSubexpressionKind expected_kind) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
+  // "&Class::member" points to a member of any object, unless it is static.
+  static SgType *deriveOpenMPCxxAddressType(SgExpression * operand,
+                                            bool is_qualified_name) {
+    SgType *type =
+        requireOpenMPSageExpressionType(operand, "C/C++ address operand");
+    SgDeclarationStatement *member = NULL;
+    if (SgVarRefExp *variable = isSgVarRefExp(operand)) {
+      member = variable->get_symbol()->get_declaration()->get_declaration();
+    } else if (SgMemberFunctionRefExp *function =
+                   isSgMemberFunctionRefExp(operand)) {
+      member = function->get_symbol()->get_declaration();
     }
-    if (expected_kind != OmpExactSubexpressionKind::cast) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "integer cast has the wrong operation kind\n";
-      ROSE_ABORT();
+    const bool is_static = member != NULL && member->get_declarationModifier()
+                                                 .get_storageModifier()
+                                                 .isStatic();
+    SgClassDefinition *definition =
+        is_qualified_name && member != NULL && !is_static
+            ? isSgClassDefinition(member->get_scope())
+            : NULL;
+    if (definition != NULL) {
+      return SageBuilder::buildPointerMemberType(
+          type, definition->get_declaration()->get_type());
     }
-    return SageBuilder::buildIntType();
-  }
-
-  static SgType *deriveOpenMPCxxSizeofResultType(
-      OmpExactSubexpressionKind expected_kind) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
+    SgMemberFunctionType *function_type = isSgMemberFunctionType(type);
+    if (is_static && function_type != NULL) {
+      type = SageBuilder::buildFunctionType(function_type->get_return_type(),
+                                            function_type->get_argument_list());
     }
-    if (expected_kind != OmpExactSubexpressionKind::sizeof_expression &&
-        expected_kind != OmpExactSubexpressionKind::sizeof_type) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "sizeof has the wrong operation kind\n";
-      ROSE_ABORT();
-    }
-    return SageInterface::requireTargetSizeType(omp_directive_node);
+    return SageBuilder::buildAddressOfResultType(type);
   }
 
   // The common type of two pointers, or of a pointer and a null pointer
@@ -772,6 +637,11 @@ class SgExpression;
                  : NULL;
     }
 
+    SgPointerMemberType *left_member = isSgPointerMemberType(left);
+    SgPointerMemberType *right_member = isSgPointerMemberType(right);
+    if ((left_member == NULL) != (right_member == NULL)) {
+      return NULL;
+    }
     SgType *left_object = stripOpenMPCxxValueType(left->get_base_type());
     SgType *right_object = stripOpenMPCxxValueType(right->get_base_type());
     auto derives_from = [](SgType *derived, SgType *base) {
@@ -788,9 +658,27 @@ class SgExpression;
                  isSgClassDeclaration(base_class->get_declaration()));
     };
     SgType *object = NULL;
-    if (isSgTypeVoid(left_object) != NULL ||
-        SageInterface::isEquivalentType(left_object, right_object) ||
-        derives_from(right_object, left_object)) {
+    SgType *owner = NULL;
+    if (left_member != NULL) {
+      // A member of a base class is one of the derived class, too.
+      SgType *left_owner =
+          stripOpenMPCxxValueType(left_member->get_class_type());
+      SgType *right_owner =
+          stripOpenMPCxxValueType(right_member->get_class_type());
+      if (SageInterface::isEquivalentType(left_owner, right_owner) ||
+          derives_from(left_owner, right_owner)) {
+        owner = left_owner;
+      } else if (derives_from(right_owner, left_owner)) {
+        owner = right_owner;
+      }
+      if (owner == NULL ||
+          !SageInterface::isEquivalentType(left_object, right_object)) {
+        return NULL;
+      }
+      object = left_object;
+    } else if (isSgTypeVoid(left_object) != NULL ||
+               SageInterface::isEquivalentType(left_object, right_object) ||
+               derives_from(right_object, left_object)) {
       object = left_object;
     } else if (isSgTypeVoid(right_object) != NULL ||
                derives_from(left_object, right_object)) {
@@ -804,15 +692,9 @@ class SgExpression;
     const bool is_volatile =
         SageInterface::isVolatileType(left->get_base_type()) ||
         SageInterface::isVolatileType(right->get_base_type());
-    if (is_const || is_volatile) {
-      SgTypeModifier modifier;
-      if (is_const) {
-        modifier.get_constVolatileModifier().setConst();
-      }
-      if (is_volatile) {
-        modifier.get_constVolatileModifier().setVolatile();
-      }
-      object = SageBuilder::buildModifierType(object, modifier);
+    object = SageInterface::addQualifiers(object, is_const, is_volatile);
+    if (owner != NULL) {
+      return SageBuilder::buildPointerMemberType(object, owner);
     }
     return SageBuilder::buildPointerType(object);
   }
@@ -820,10 +702,6 @@ class SgExpression;
   static SgType *deriveOpenMPCxxConditionalResultType(
       SgExpression * condition, SgExpression * true_expression,
       SgExpression * false_expression) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::conditional);
-    }
     SgType *condition_type = requireOpenMPSageExpressionType(
         condition, "C/C++ conditional condition");
     if (!isOpenMPCxxCondition(condition_type)) {
@@ -887,10 +765,6 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxDereferenceResultType(
       SgExpression * operand) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::dereference);
-    }
     SgPointerType *pointer = decayedOpenMPCxxPointerType(
         requireOpenMPSageExpressionType(operand, "C/C++ dereference operand"));
     SgType *result_type =
@@ -906,10 +780,6 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxSubscriptResultType(SgExpression * base,
                                                     SgExpression * index) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::subscript);
-    }
     // n[a] is a[n].
     return deriveOpenMPArraySectionResultType(
         isOpenMPCxxIntegerType(base->get_type()) ? index : base);
@@ -917,10 +787,6 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxStringLiteralType(
       const std::string & literal_value) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(
-          OmpExactSubexpressionKind::string_literal);
-    }
     if (literal_value.size() >=
             static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       std::cerr << "REX_OMP_AST_INVARIANT[string-literal-type]: C/C++ "
@@ -946,33 +812,25 @@ class SgExpression;
     return literal_type;
   }
 
-  static SgType *consumeOpenMPExactBinarySubexpressionType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
+  enum class OpenMPCxxArithmetic { add, subtract, multiply, divide };
+
+  static SgType *deriveOpenMPCxxArithmeticResultType(
+      OpenMPCxxArithmetic operation, SgExpression * lhs, SgExpression * rhs) {
     SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
     SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-    const bool is_arithmetic =
-        expected_kind == OmpExactSubexpressionKind::add ||
-        expected_kind == OmpExactSubexpressionKind::subtract ||
-        expected_kind == OmpExactSubexpressionKind::multiply ||
-        expected_kind == OmpExactSubexpressionKind::divide;
-    if (!is_arithmetic || lhs_type == NULL || rhs_type == NULL ||
+    if (lhs_type == NULL || rhs_type == NULL ||
         isSgTypeUnknown(lhs_type) != NULL ||
         isSgTypeDefault(lhs_type) != NULL ||
         isSgTypeUnknown(rhs_type) != NULL ||
         isSgTypeDefault(rhs_type) != NULL) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                   "C/C++ OpenMP arithmetic operation="
-                << static_cast<int>(expected_kind)
-                << " does not have two exact arithmetic operand types\n";
+                   "C/C++ OpenMP arithmetic operation does not have two "
+                   "exact arithmetic operand types\n";
       ROSE_ABORT();
     }
     SgPointerType *lhs_pointer = decayedOpenMPCxxPointerType(lhs_type);
     SgPointerType *rhs_pointer = decayedOpenMPCxxPointerType(rhs_type);
-    if (expected_kind == OmpExactSubexpressionKind::add) {
+    if (operation == OpenMPCxxArithmetic::add) {
       if (lhs_pointer != NULL && isOpenMPCxxIntegerType(rhs_type)) {
         return lhs_pointer;
       }
@@ -980,7 +838,7 @@ class SgExpression;
         return rhs_pointer;
       }
     }
-    if (expected_kind == OmpExactSubexpressionKind::subtract) {
+    if (operation == OpenMPCxxArithmetic::subtract) {
       if (lhs_pointer != NULL && isOpenMPCxxIntegerType(rhs_type)) {
         return lhs_pointer;
       }
@@ -992,19 +850,8 @@ class SgExpression;
         lhs_type, rhs_type, omp_directive_node);
   }
 
-  static SgType *consumeOpenMPExactComparisonSubexpressionType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * lhs,
-      SgExpression * rhs) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    const bool is_comparison =
-        expected_kind == OmpExactSubexpressionKind::equal ||
-        expected_kind == OmpExactSubexpressionKind::not_equal ||
-        expected_kind == OmpExactSubexpressionKind::less ||
-        expected_kind == OmpExactSubexpressionKind::greater ||
-        expected_kind == OmpExactSubexpressionKind::less_equal ||
-        expected_kind == OmpExactSubexpressionKind::greater_equal;
+  static SgType *deriveOpenMPCxxComparisonResultType(SgExpression * lhs,
+                                                     SgExpression * rhs) {
     SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
     SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
     // Scoped enumerations are only compared with their own type.
@@ -1019,15 +866,14 @@ class SgExpression;
     const bool compatible_operands =
         same_types ||
         (isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type));
-    if (!is_comparison || lhs_type == NULL || rhs_type == NULL ||
+    if (lhs_type == NULL || rhs_type == NULL ||
         isSgTypeUnknown(lhs_type) != NULL ||
         isSgTypeDefault(lhs_type) != NULL ||
         isSgTypeUnknown(rhs_type) != NULL ||
         isSgTypeDefault(rhs_type) != NULL || !compatible_operands) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                   "C/C++ OpenMP comparison operation="
-                << static_cast<int>(expected_kind)
-                << " does not have two compatible exact Sage operand types\n";
+                   "C/C++ OpenMP comparison does not have two compatible "
+                   "exact Sage operand types\n";
       ROSE_ABORT();
     }
     if (arithmetic_operands && !same_types) {
@@ -1064,43 +910,6 @@ class SgExpression;
       ROSE_ABORT();
     }
     omp_exprparser_context_name_expressions.insert(name);
-  }
-
-  static SgExpression *buildOpenACCExactValueExpression(
-      const OpenACCCxxExactSemanticBindings::Binding &binding) {
-    if (binding.kind() != OpenACCCxxExactSemanticBindings::BindingKind::value ||
-        binding.semanticNode() == NULL || binding.symbol() == NULL ||
-        binding.symbol()->get_name().getString() != binding.spelling()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-symbol]: identifier '"
-                << binding.spelling()
-                << "' has no exact producer-owned Sage value identity\n";
-      ROSE_ABORT();
-    }
-    if (SgVariableSymbol *variable = isSgVariableSymbol(binding.symbol())) {
-      return SageBuilder::buildVarRefExp(variable);
-    }
-    if (SgEnumFieldSymbol *enumerator = isSgEnumFieldSymbol(binding.symbol())) {
-      return SageBuilder::buildEnumVal(enumerator);
-    }
-    if (SgTemplateMemberFunctionSymbol *function =
-            isSgTemplateMemberFunctionSymbol(binding.symbol())) {
-      return SageBuilder::buildTemplateMemberFunctionRefExp_nfi(function, false,
-                                                                false);
-    }
-    if (SgMemberFunctionSymbol *function =
-            isSgMemberFunctionSymbol(binding.symbol())) {
-      return SageBuilder::buildMemberFunctionRefExp(function, false, false);
-    }
-    if (SgTemplateFunctionSymbol *function =
-            isSgTemplateFunctionSymbol(binding.symbol())) {
-      return SageBuilder::buildTemplateFunctionRefExp_nfi(function);
-    }
-    if (SgFunctionSymbol *function = isSgFunctionSymbol(binding.symbol())) {
-      return SageBuilder::buildFunctionRefExp(function);
-    }
-    std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-symbol]: identifier '"
-              << binding.spelling() << "' changed exact Sage symbol kind\n";
-    ROSE_ABORT();
   }
 
   static SgSymbol *unwrapOpenMPSageAlias(SgSymbol *symbol) {
@@ -1594,58 +1403,31 @@ class SgExpression;
                 << name << "' has no class definition\n";
       ROSE_ABORT();
     }
-    if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
-      std::set<SgClassDefinition *> visited;
-      SgSymbol *symbol = requireUniqueOpenMPSageValueSymbol(
-          lookupOpenMPSageMemberSymbols(name, class_def, visited), name);
-      if (isSgVariableSymbol(symbol) == NULL &&
-          isSgMemberFunctionSymbol(symbol) == NULL &&
-          isSgTemplateMemberFunctionSymbol(symbol) == NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: exact Sage "
-                     "binding '"
-                  << name << "' is not a class member\n";
-        ROSE_ABORT();
-      }
-      return buildOpenMPSageValueExpression(symbol, name);
-    }
-
-    const OpenACCCxxExactSemanticBindings::Binding &binding =
-        consumeOpenACCCxxExactSemanticBinding(name);
-    if (binding.kind() != OpenACCCxxExactSemanticBindings::BindingKind::value) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-member]: member '"
-                << name
-                << "' is not an exact producer value\n";
+    std::set<SgClassDefinition *> visited;
+    SgSymbol *symbol = requireUniqueOpenMPSageValueSymbol(
+        lookupOpenMPSageMemberSymbols(name, class_def, visited), name);
+    if (isSgVariableSymbol(symbol) == NULL &&
+        isSgMemberFunctionSymbol(symbol) == NULL &&
+        isSgTemplateMemberFunctionSymbol(symbol) == NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: exact Sage "
+                   "binding '"
+                << name << "' is not a class member\n";
       ROSE_ABORT();
     }
-    SgExpression *member = buildOpenACCExactValueExpression(binding);
-    if (isSgVarRefExp(member) == NULL &&
-        isSgMemberFunctionRefExp(member) == NULL &&
-        isSgTemplateMemberFunctionRefExp(member) == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[member-reference]: exact binding '"
-                << name << "' is not a class member value or function\n";
-      ROSE_ABORT();
-    }
-    return member;
+    return buildOpenMPSageValueExpression(symbol, name);
   }
 
-  static SgType *consumeOpenACCExactMemberReferenceType(
-      OmpExactSubexpressionKind expected_kind, SgExpression * base,
-      SgExpression * member) {
-    if (omp_exprparser_exact_subexpression_types != NULL) {
-      return consumeOpenMPExactSubexpressionType(expected_kind);
-    }
-    const bool exact_kind =
-        expected_kind == OmpExactSubexpressionKind::member_dot ||
-        expected_kind == OmpExactSubexpressionKind::member_arrow;
+  // The object is the base of ".", or what the base of "->" points to.
+  static SgType *deriveOpenMPCxxMemberResultType(SgType * object_type,
+                                                 SgExpression * member) {
     SgType *member_type = member != NULL ? member->get_type() : NULL;
-    if (!exact_kind || base == NULL || member == NULL ||
-        member_type == NULL || isSgTypeUnknown(member_type) != NULL ||
+    if (member_type == NULL || isSgTypeUnknown(member_type) != NULL ||
         isSgTypeDefault(member_type) != NULL ||
         (isSgVarRefExp(member) == NULL &&
          isSgMemberFunctionRefExp(member) == NULL &&
          isSgTemplateMemberFunctionRefExp(member) == NULL)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                   "OpenMP member access has no exact typed base or member\n";
+                   "OpenMP member access has no exact typed member\n";
       ROSE_ABORT();
     }
     SgVarRefExp *variable = isSgVarRefExp(member);
@@ -1659,10 +1441,6 @@ class SgExpression;
                                            .get_storageModifier();
     if (storage.isStatic()) {
       return member_type;
-    }
-    SgType *object_type = base->get_type();
-    if (expected_kind == OmpExactSubexpressionKind::member_arrow) {
-      object_type = decayedOpenMPCxxPointerType(object_type)->get_base_type();
     }
     object_type = Rose::AST::referencedType(object_type);
     return SageInterface::addQualifiers(
@@ -1678,27 +1456,21 @@ class SgExpression;
     }
 
     arraySection = false;
-    if (omp_exprparser_exact_subexpression_types == NULL) {
-      SgType *function_type = stripOpenMPCxxValueType(base->get_type());
-      if (SgPointerType *pointer = isSgPointerType(function_type)) {
-        function_type = stripOpenMPCxxValueType(pointer->get_base_type());
-      }
-      SgFunctionType *function = isSgFunctionType(function_type);
-      SgType *result_type =
-          function != NULL ? function->get_return_type() : NULL;
-      if (result_type == NULL || isSgTypeUnknown(result_type) != NULL ||
-          isSgTypeDefault(result_type) != NULL) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
-                     "OpenMP call target has no exact Sage function result "
-                     "type\n";
-        ROSE_ABORT();
-      }
-      return SageBuilder::buildFunctionCallExp(base, result_type, args);
+    SgType *function_type = stripOpenMPCxxValueType(base->get_type());
+    if (SgPointerType *pointer = isSgPointerType(function_type)) {
+      function_type = stripOpenMPCxxValueType(pointer->get_base_type());
     }
-    return SageBuilder::buildFunctionCallExp(
-        base,
-        consumeOpenMPExactSubexpressionType(OmpExactSubexpressionKind::call),
-        args);
+    SgFunctionType *function = isSgFunctionType(function_type);
+    SgType *result_type =
+        function != NULL ? function->get_return_type() : NULL;
+    if (result_type == NULL || isSgTypeUnknown(result_type) != NULL ||
+        isSgTypeDefault(result_type) != NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
+                   "OpenMP call target has no exact Sage function result "
+                   "type\n";
+      ROSE_ABORT();
+    }
+    return SageBuilder::buildFunctionCallExp(base, result_type, args);
   }
 
   // add ompparser var
@@ -1814,91 +1586,38 @@ class SgExpression;
 
   static SgExpression *buildOpenMPIdentifierExpression(
       const std::string &name, SgScopeStatement *scope) {
-    if (omp_exprparser_openacc_cxx_semantic_bindings == NULL) {
-      if (name == "this") {
-        return buildOpenMPThisExpression();
-      }
-      const auto local = omp_exprparser_context_variable_symbols.find(name);
-      if (local != omp_exprparser_context_variable_symbols.end()) {
-        if (local->second == NULL ||
-            local->second->get_declaration() == NULL ||
-            !isKnownVariableSymbolType(local->second)) {
-          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: "
-                       "directive-local identifier '"
-                    << name << "' has no exact typed Sage identity\n";
-          ROSE_ABORT();
-        }
-        return SageBuilder::buildVarRefExp(local->second);
-      }
-      if (omp_exprparser_context_name_expressions.count(name) != 0 ||
-          name == "omp_all_memory" || name == "omp_cur_iteration") {
-        SgOmpNameExpression *expression = new SgOmpNameExpression(name);
-        SageInterface::setOneSourcePositionForTransformation(expression);
-        return expression;
-      }
-
-      std::vector<std::string> components;
-      const bool explicit_global = name.compare(0, 2, "::") == 0;
-      size_t begin = explicit_global ? 2 : 0;
-      while (begin <= name.size()) {
-        const size_t separator = name.find("::", begin);
-        const size_t end =
-            separator == std::string::npos ? name.size() : separator;
-        if (end == begin) {
-          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
-                       "component in '"
-                    << name << "'\n";
-          ROSE_ABORT();
-        }
-        components.push_back(name.substr(begin, end - begin));
-        if (separator == std::string::npos) {
-          break;
-        }
-        begin = separator + 2;
-      }
-      if (components.empty()) {
-        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
-                     "identifier spelling\n";
+    if (name == "this") {
+      return buildOpenMPThisExpression();
+    }
+    const auto local = omp_exprparser_context_variable_symbols.find(name);
+    if (local != omp_exprparser_context_variable_symbols.end()) {
+      if (local->second == NULL ||
+          local->second->get_declaration() == NULL ||
+          !isKnownVariableSymbolType(local->second)) {
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: "
+                     "directive-local identifier '"
+                  << name << "' has no exact typed Sage identity\n";
         ROSE_ABORT();
       }
-
-      SgExpression *template_parameter = NULL;
-      std::vector<SgSymbol *> symbols = lookupLexicalOpenMPSageSymbols(
-          components.front(), scope, template_parameter);
-      if (template_parameter != NULL && components.size() == 1 &&
-          !explicit_global) {
-        return template_parameter;
-      }
-      if (symbols.empty() && components.size() == 1 && !explicit_global) {
-        symbols =
-            lookupOpenMPSageEnclosingMemberSymbols(components.front());
-      }
-      for (size_t i = 0; i + 1 < components.size(); ++i) {
-        if (symbols.size() != 1) {
-          std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: qualifier '"
-                    << components[i]
-                    << "' does not have one exact Sage identity\n";
-          ROSE_ABORT();
-        }
-        SgScopeStatement *qualified_scope =
-            requireOpenMPQualifierScope(symbols.front(), components[i]);
-        symbols =
-            lookupDirectOpenMPSageSymbols(components[i + 1], qualified_scope);
-      }
-      SgSymbol *symbol =
-          requireUniqueOpenMPSageValueSymbol(symbols, components.back());
-      return buildOpenMPSageValueExpression(symbol, components.back());
+      return SageBuilder::buildVarRefExp(local->second);
+    }
+    if (omp_exprparser_context_name_expressions.count(name) != 0 ||
+        name == "omp_all_memory" || name == "omp_cur_iteration") {
+      SgOmpNameExpression *expression = new SgOmpNameExpression(name);
+      SageInterface::setOneSourcePositionForTransformation(expression);
+      return expression;
     }
 
     std::vector<std::string> components;
-    size_t begin = name.compare(0, 2, "::") == 0 ? 2 : 0;
+    const bool explicit_global = name.compare(0, 2, "::") == 0;
+    size_t begin = explicit_global ? 2 : 0;
     while (begin <= name.size()) {
       const size_t separator = name.find("::", begin);
       const size_t end =
           separator == std::string::npos ? name.size() : separator;
       if (end == begin) {
-        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
-                     "empty component in '"
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
+                     "component in '"
                   << name << "'\n";
         ROSE_ABORT();
       }
@@ -1909,41 +1628,37 @@ class SgExpression;
       begin = separator + 2;
     }
     if (components.empty()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: "
-                   "empty identifier spelling\n";
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: empty "
+                   "identifier spelling\n";
       ROSE_ABORT();
     }
 
+    SgExpression *template_parameter = NULL;
+    std::vector<SgSymbol *> symbols = lookupLexicalOpenMPSageSymbols(
+        components.front(), scope, template_parameter);
+    if (template_parameter != NULL && components.size() == 1 &&
+        !explicit_global) {
+      return template_parameter;
+    }
+    if (symbols.empty() && components.size() == 1 && !explicit_global) {
+      symbols =
+          lookupOpenMPSageEnclosingMemberSymbols(components.front());
+    }
     for (size_t i = 0; i + 1 < components.size(); ++i) {
-      const OpenACCCxxExactSemanticBindings::Binding &qualifier =
-          consumeOpenACCCxxExactSemanticBinding(components[i]);
-      if (qualifier.kind() !=
-              OpenACCCxxExactSemanticBindings::BindingKind::qualifier ||
-          qualifier.semanticNode() == NULL) {
-        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-qualifier]: '"
+      if (symbols.size() != 1) {
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-name-lookup]: qualifier '"
                   << components[i]
-                  << "' has no exact producer-owned qualifier identity\n";
+                  << "' does not have one exact Sage identity\n";
         ROSE_ABORT();
       }
+      SgScopeStatement *qualified_scope =
+          requireOpenMPQualifierScope(symbols.front(), components[i]);
+      symbols =
+          lookupDirectOpenMPSageSymbols(components[i + 1], qualified_scope);
     }
-
-    const std::string &terminal_name = components.back();
-    const OpenACCCxxExactSemanticBindings::Binding &binding =
-        consumeOpenACCCxxExactSemanticBinding(terminal_name);
-    if (components.size() == 1 &&
-        binding.kind() ==
-            OpenACCCxxExactSemanticBindings::BindingKind::current_this) {
-      if (terminal_name != "this") {
-        std::cerr << "REX_ACC_AST_INVARIANT[cxx-semantic-this]: "
-                     "current-object binding spelling changed to '"
-                  << terminal_name << "'\n";
-        ROSE_ABORT();
-      }
-      return buildOpenMPThisExpression();
-    }
-
-    SgExpression *expression = buildOpenACCExactValueExpression(binding);
-    return expression;
+    SgSymbol *symbol =
+        requireUniqueOpenMPSageValueSymbol(symbols, components.back());
+    return buildOpenMPSageValueExpression(symbol, components.back());
   }
 
 %}
@@ -2041,89 +1756,67 @@ expression : assignment_expr
       logical_or_expr | unary_expr '=' assignment_expr {
   current_exp = SageBuilder::buildAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr RIGHT_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildRshiftAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::rshift_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr LEFT_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildLshiftAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::lshift_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr ADD_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildPlusAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::add_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr SUB_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildMinusAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::subtract_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr MUL_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildMultAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::multiply_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr DIV_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildDivAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::divide_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr MOD_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildModAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::modulo_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr AND_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildAndAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::bit_and_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr XOR_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildXorAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::bit_xor_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 }
 | unary_expr OR_ASSIGN2 assignment_expr {
   current_exp = SageBuilder::buildIorAssignOp(
       $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType(
-          OmpExactSubexpressionKind::bit_or_assign, $1.node,
-          (SgExpression *)($3)));
+      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
   $$ = current_exp;
 };
 
@@ -2139,9 +1832,8 @@ conditional_expr : logical_or_expr '?' assignment_expr ':' assignment_expr {
 logical_or_expr : logical_and_expr | logical_or_expr LOGOR logical_and_expr {
   current_exp = SageBuilder::buildOrOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxLogicalBinaryResultType(
-          OmpExactSubexpressionKind::logical_or, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
+                                             (SgExpression *)($3)));
   $$ = current_exp;
 };
 
@@ -2149,9 +1841,8 @@ logical_and_expr : inclusive_or_expr |
                    logical_and_expr LOGAND inclusive_or_expr {
   current_exp = SageBuilder::buildAndOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxLogicalBinaryResultType(
-          OmpExactSubexpressionKind::logical_and, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
+                                             (SgExpression *)($3)));
   $$ = current_exp;
 };
 
@@ -2160,8 +1851,7 @@ inclusive_or_expr : exclusive_or_expr |
   current_exp = SageBuilder::buildBitOrOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::bit_or, (SgExpression *)($1),
-          (SgExpression *)($3), false));
+          (SgExpression *)($1), (SgExpression *)($3), false));
   $$ = current_exp;
 };
 
@@ -2169,8 +1859,7 @@ exclusive_or_expr : and_expr | exclusive_or_expr '^' and_expr {
   current_exp = SageBuilder::buildBitXorOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::bit_xor, (SgExpression *)($1),
-          (SgExpression *)($3), false));
+          (SgExpression *)($1), (SgExpression *)($3), false));
   $$ = current_exp;
 };
 
@@ -2178,34 +1867,30 @@ and_expr : equality_expr | and_expr '&' equality_expr {
   current_exp = SageBuilder::buildBitAndOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::bit_and, (SgExpression *)($1),
-          (SgExpression *)($3), false));
+          (SgExpression *)($1), (SgExpression *)($3), false));
   $$ = current_exp;
 };
 
 equality_expr : relational_expr | equality_expr EQ_OP2 relational_expr {
   current_exp = SageBuilder::buildEqualityOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::equal, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
 }
 | equality_expr NE_OP2 relational_expr {
   current_exp = SageBuilder::buildNotEqualOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::not_equal, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
 };
 
 relational_expr : shift_expr | relational_expr '<' shift_expr {
   current_exp = SageBuilder::buildLessThanOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::less, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
   // std::cout<<"debug:
   // buildLessThanOp():\n"<<current_exp->unparseToString()<<std::endl;
@@ -2213,25 +1898,22 @@ relational_expr : shift_expr | relational_expr '<' shift_expr {
 | relational_expr '>' shift_expr {
   current_exp = SageBuilder::buildGreaterThanOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::greater, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
 }
 | relational_expr LE_OP2 shift_expr {
   current_exp = SageBuilder::buildLessOrEqualOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::less_equal, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
 }
 | relational_expr GE_OP2 shift_expr {
   current_exp = SageBuilder::buildGreaterOrEqualOp(
       (SgExpression *)($1), (SgExpression *)($3),
-      consumeOpenMPExactComparisonSubexpressionType(
-          OmpExactSubexpressionKind::greater_equal, (SgExpression *)($1),
-          (SgExpression *)($3)));
+      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
+                                          (SgExpression *)($3)));
   $$ = current_exp;
 };
 
@@ -2239,16 +1921,14 @@ shift_expr : additive_expr | shift_expr SHRIGHT additive_expr {
   current_exp = SageBuilder::buildRshiftOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::rshift, (SgExpression *)($1),
-          (SgExpression *)($3), true));
+          (SgExpression *)($1), (SgExpression *)($3), true));
   $$ = current_exp;
 }
 | shift_expr SHLEFT additive_expr {
   current_exp = SageBuilder::buildLshiftOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::lshift, (SgExpression *)($1),
-          (SgExpression *)($3), true));
+          (SgExpression *)($1), (SgExpression *)($3), true));
   $$ = current_exp;
 };
 
@@ -2257,8 +1937,8 @@ additive_expr : multiplicative_expr | additive_expr '+' multiplicative_expr {
   SgExpression *rhs = (SgExpression *)($3);
   current_exp =
       SageBuilder::buildAddOp(lhs, rhs,
-                              consumeOpenMPExactBinarySubexpressionType(
-                                  OmpExactSubexpressionKind::add, lhs, rhs));
+                              deriveOpenMPCxxArithmeticResultType(
+                                  OpenMPCxxArithmetic::add, lhs, rhs));
   $$ = current_exp;
 }
 | additive_expr '-' multiplicative_expr {
@@ -2266,8 +1946,8 @@ additive_expr : multiplicative_expr | additive_expr '+' multiplicative_expr {
   SgExpression *rhs = (SgExpression *)($3);
   current_exp = SageBuilder::buildSubtractOp(
       lhs, rhs,
-      consumeOpenMPExactBinarySubexpressionType(
-          OmpExactSubexpressionKind::subtract, lhs, rhs));
+      deriveOpenMPCxxArithmeticResultType(
+          OpenMPCxxArithmetic::subtract, lhs, rhs));
   $$ = current_exp;
 };
 
@@ -2276,8 +1956,8 @@ multiplicative_expr : cast_expr | multiplicative_expr '*' cast_expr {
   SgExpression *rhs = (SgExpression *)($3);
   current_exp = SageBuilder::buildMultiplyOp(
       lhs, rhs,
-      consumeOpenMPExactBinarySubexpressionType(
-          OmpExactSubexpressionKind::multiply, lhs, rhs));
+      deriveOpenMPCxxArithmeticResultType(
+          OpenMPCxxArithmetic::multiply, lhs, rhs));
   $$ = current_exp;
 }
 | multiplicative_expr '/' cast_expr {
@@ -2285,16 +1965,15 @@ multiplicative_expr : cast_expr | multiplicative_expr '*' cast_expr {
   SgExpression *rhs = (SgExpression *)($3);
   current_exp = SageBuilder::buildDivideOp(
       lhs, rhs,
-      consumeOpenMPExactBinarySubexpressionType(
-          OmpExactSubexpressionKind::divide, lhs, rhs));
+      deriveOpenMPCxxArithmeticResultType(
+          OpenMPCxxArithmetic::divide, lhs, rhs));
   $$ = current_exp;
 }
 | multiplicative_expr '%' cast_expr {
   current_exp = SageBuilder::buildModOp(
       (SgExpression *)($1), (SgExpression *)($3),
       deriveOpenMPCxxIntegerBinaryResultType(
-          OmpExactSubexpressionKind::modulo, (SgExpression *)($1),
-          (SgExpression *)($3), false));
+          (SgExpression *)($1), (SgExpression *)($3), false));
   $$ = current_exp;
 };
 
@@ -2374,7 +2053,7 @@ cast_expr : unary_expr {
 | '(' TYPE_INT ')' cast_expr {
   current_exp = SageBuilder::buildCastExp(
       (SgExpression *)($4),
-      deriveOpenMPCxxCastToIntResultType(OmpExactSubexpressionKind::cast),
+      SageBuilder::buildIntType(),
       SgCastExp::e_C_style_cast);
   $$ = current_exp;
 };
@@ -2386,46 +2065,37 @@ unary_expr : postfix_expr {
 | PLUSPLUS unary_expr {
   current_exp = SageBuilder::buildPlusPlusOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(
-          OmpExactSubexpressionKind::prefix_increment,
-          $2.node),
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
       SgUnaryOp::prefix);
   $$ = {current_exp, false};
 }
 | '+' unary_expr {
   current_exp = SageBuilder::buildUnaryAddOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(OmpExactSubexpressionKind::unary_plus,
-                                     $2.node));
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::plus, $2.node));
   $$ = {current_exp, false};
 }
 | '-' unary_expr {
   current_exp = SageBuilder::buildMinusOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(OmpExactSubexpressionKind::unary_minus,
-                                     $2.node));
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::minus, $2.node));
   $$ = {current_exp, false};
 }
 | '!' unary_expr {
   current_exp = SageBuilder::buildNotOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(OmpExactSubexpressionKind::logical_not,
-                                     $2.node));
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::logical_not, $2.node));
   $$ = {current_exp, false};
 }
 | '~' unary_expr {
   current_exp = SageBuilder::buildBitComplementOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(
-          OmpExactSubexpressionKind::bit_complement,
-          $2.node));
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::bit_complement, $2.node));
   $$ = {current_exp, false};
 }
 | '&' unary_expr {
   current_exp = SageBuilder::buildAddressOfOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OmpExactSubexpressionKind::address_of,
-                                     $2.node),
+      $2.node, deriveOpenMPCxxAddressType($2.node, $2.qualified_id),
       $2.qualified_id ? SgAddressOfOp::e_address_operand_qualified_id
                       : SgAddressOfOp::e_address_operand_object);
   $$ = {current_exp, false};
@@ -2433,21 +2103,20 @@ unary_expr : postfix_expr {
 | STATIC_CAST '<' TYPE_INT '>' '(' expression ')' {
   current_exp = SageBuilder::buildCastExp(
       (SgExpression *)($6),
-      deriveOpenMPCxxCastToIntResultType(OmpExactSubexpressionKind::cast),
+      SageBuilder::buildIntType(),
       SgCastExp::e_static_cast);
   $$ = {current_exp, false};
 }
 | SIZEOF unary_expr {
   current_exp = SageBuilder::buildSizeOfOp(
       $2.node,
-      deriveOpenMPCxxSizeofResultType(
-          OmpExactSubexpressionKind::sizeof_expression));
+      SageInterface::requireTargetSizeType(omp_directive_node));
   $$ = {current_exp, false};
 }
 | SIZEOF '(' TYPE_INT ')' {
   current_exp = SageBuilder::buildSizeOfOp(
       SageBuilder::buildIntType(),
-      deriveOpenMPCxxSizeofResultType(OmpExactSubexpressionKind::sizeof_type));
+      SageInterface::requireTargetSizeType(omp_directive_node));
   $$ = {current_exp, false};
 }
 | '*' unary_expr {
@@ -2458,9 +2127,7 @@ unary_expr : postfix_expr {
 | MINUSMINUS unary_expr {
   current_exp = SageBuilder::buildMinusMinusOp(
       $2.node,
-      deriveOpenMPCxxUnaryResultType(
-          OmpExactSubexpressionKind::prefix_decrement,
-          $2.node),
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
       SgUnaryOp::prefix);
   $$ = {current_exp, false};
 }
@@ -2651,8 +2318,7 @@ postfix_expr : primary_expr {
   free(const_cast<char *>($3.spelling));
   current_exp = SageBuilder::buildDotExp(
       base, member,
-      consumeOpenACCExactMemberReferenceType(
-          OmpExactSubexpressionKind::member_dot, base, member));
+      deriveOpenMPCxxMemberResultType(base->get_type(), member));
   $$ = {current_exp, false};
 }
 | postfix_expr PTR_TO ID_EXPRESSION {
@@ -2662,25 +2328,22 @@ postfix_expr : primary_expr {
   free(const_cast<char *>($3.spelling));
   current_exp = SageBuilder::buildArrowExp(
       base, member,
-      consumeOpenACCExactMemberReferenceType(
-          OmpExactSubexpressionKind::member_arrow, base, member));
+      deriveOpenMPCxxMemberResultType(
+          decayedOpenMPCxxPointerType(base->get_type())->get_base_type(),
+          member));
   $$ = {current_exp, false};
 }
 | postfix_expr PLUSPLUS {
   current_exp = SageBuilder::buildPlusPlusOp(
       $1.node,
-      deriveOpenMPCxxUnaryResultType(
-          OmpExactSubexpressionKind::postfix_increment,
-          $1.node),
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
       SgUnaryOp::postfix);
   $$ = {current_exp, false};
 }
 | postfix_expr MINUSMINUS {
   current_exp = SageBuilder::buildMinusMinusOp(
       $1.node,
-      deriveOpenMPCxxUnaryResultType(
-          OmpExactSubexpressionKind::postfix_decrement,
-          $1.node),
+      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
       SgUnaryOp::postfix);
   $$ = {current_exp, false};
 };
@@ -2792,11 +2455,7 @@ SgExpression *parseExpression(SgNode *directive, const char *str) {
 
 void omp_exprparser_require_clean_state() {
   requireIdleOpenMPExpressionParser("session teardown");
-  if (omp_exprparser_openacc_cxx_semantic_bindings != NULL ||
-      omp_exprparser_exact_semantic_binding_index != 0 ||
-      omp_exprparser_exact_subexpression_types != NULL ||
-      omp_exprparser_exact_subexpression_type_index != 0 ||
-      !omp_exprparser_context_variable_symbols.empty() ||
+  if (!omp_exprparser_context_variable_symbols.empty() ||
       !omp_exprparser_context_name_expressions.empty()) {
     std::cerr << "REX_OMP_AST_INVARIANT[expression-parser-lifecycle]: "
                  "OpenMP conversion session ended with borrowed parser "

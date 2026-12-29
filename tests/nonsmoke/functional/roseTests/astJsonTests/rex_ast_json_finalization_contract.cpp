@@ -884,118 +884,6 @@ void mutate(AstFileRecord &ast, const std::string &mode) {
   throw std::runtime_error("unknown AST JSON finalization mode: " + mode);
 }
 
-void requireProducerRegistrationContract(SgSourceFile *file,
-                                         bool invalid_owner) {
-  using namespace Rose::AstJson;
-  auto *function = findFunction(file, "rex_ast_json_contract_function");
-  ROSE_ASSERT(function->get_definition() != nullptr);
-  auto *body = function->get_definition()->get_body();
-  ROSE_ASSERT(body != nullptr &&
-              body->get_parent() == function->get_definition());
-  const auto &parameters = function->get_parameterList()->get_args();
-  ROSE_ASSERT(parameters.size() == 1);
-  auto *value = parameters.front();
-  auto *symbol = isSgVariableSymbol(value->get_symbol_from_symbol_table());
-  ROSE_ASSERT(symbol != nullptr && symbol->get_declaration() == value);
-  auto *later_scope = SageBuilder::buildBasicBlock();
-  const std::vector<SgPragmaDeclaration *> pragmas{
-      SageBuilder::buildPragmaDeclaration("acc wait(value + 1)", body),
-      SageBuilder::buildPragmaDeclaration("acc wait(value + 1)", later_scope)};
-  SageInterface::appendStatement(pragmas[0], body);
-  SageInterface::appendStatement(later_scope, body);
-  SageInterface::appendStatement(pragmas[1], later_scope);
-  for (auto *pragma : pragmas) {
-    OpenACCCxxExactSemanticBindings::BindingSequence expressions;
-    expressions.emplace_back(
-        OMP_EXPR_PARSE_expression, "value + 1",
-        std::vector<OpenACCCxxExactSemanticBindings::Binding>{
-            {"value", OpenACCCxxExactSemanticBindings::BindingKind::value,
-             value, symbol}},
-        std::vector<OmpExactSubexpressionType>{
-            {OmpExactSubexpressionKind::add, value->get_type()}});
-    OmpSupport::registerOpenACCCxxExactSemanticBindings(
-        file, pragma, OpenACCCxxExactSemanticBindings(std::move(expressions)));
-  }
-  constexpr Checkpoint checkpoint = Checkpoint::PreOmpConstruction;
-  NodeMap originals;
-  AstFileRecord ast =
-      parseAstFileJson(buildJson(file, checkpoint, file, nullptr, &originals),
-                       checkpointName(checkpoint));
-  std::unordered_map<const SgNode *, uint64_t> ids;
-  for (const auto &entry : originals)
-    ids.emplace(entry.second, entry.first);
-  if (!invalid_owner) {
-    NodeMap restored;
-    auto *copy = reconstructSourceFile(ast, file, &restored);
-    std::unordered_map<const SgNode *, uint64_t> restored_ids;
-    for (const auto &entry : restored)
-      restored_ids.emplace(entry.second, entry.first);
-    for (auto *pragma : pragmas) {
-      auto *restored_pragma =
-          nodeByIdAs<SgPragmaDeclaration>(restored, ids.at(pragma));
-      const JsonValue properties =
-          parseJson(rawNodeProperties(restored_pragma, restored_ids));
-      ROSE_ASSERT(
-          properties.at("openmp_producer_semantic_records")
-              .exactlyEquals(
-                  ast.node(ids.at(pragma))
-                      .properties.at("openmp_producer_semantic_records")));
-    }
-    OmpSupport::discardOpenMPProducerSemanticRecords(copy);
-    OmpSupport::discardOpenMPProducerSemanticRecords(file);
-    return;
-  }
-  const uint64_t first_id = ids.at(pragmas[0]);
-  ROSE_ASSERT(ast.index_by_id.at(first_id) <
-              ast.index_by_id.at(ids.at(pragmas[1])));
-  NodeRecord &scope_record = recordById(ast, ids.at(later_scope));
-  ROSE_ASSERT(singleTarget(scope_record, "parent") == ids.at(body));
-  removeEdges(scope_record, "parent");
-  auto &body_edges = recordById(ast, ids.at(body)).edges;
-  const size_t original_edges = body_edges.size();
-  body_edges.erase(std::remove_if(body_edges.begin(), body_edges.end(),
-                                  [&](const EdgeRecord &edge) {
-                                    return edge.field == "statements" &&
-                                           edge.target == scope_record.id;
-                                  }),
-                   body_edges.end());
-  ROSE_ASSERT(body_edges.size() + 1 == original_edges);
-  try {
-    (void)reconstructSourceFile(ast, file);
-  } catch (const std::runtime_error &error) {
-    ROSE_ASSERT(
-        std::string(error.what()) ==
-        "AST JSON OpenMP producer record has no exact source-file owner");
-    for (auto *pragma : pragmas) {
-      const JsonValue restored = parseJson(rawNodeProperties(pragma, ids));
-      ROSE_ASSERT(
-          restored.at("openmp_producer_semantic_records")
-              .exactlyEquals(
-                  ast.node(ids.at(pragma))
-                      .properties.at("openmp_producer_semantic_records")));
-    }
-    VariantVector variants;
-    variants.push_back(V_SgPragmaDeclaration);
-    size_t matched = 0;
-    for (SgNode *node : NodeQuery::queryMemoryPool(variants)) {
-      if (node == pragmas[0] || node == pragmas[1] ||
-          preservedJsonNodeId(node) != first_id)
-        continue;
-      auto *pragma = isSgPragmaDeclaration(node);
-      auto *source = SageInterface::getEnclosingSourceFile(pragma);
-      ROSE_ASSERT(source != nullptr && source != file);
-      ROSE_ASSERT(
-          OmpSupport::snapshotOpenMPProducerSemanticRecords(pragma).empty());
-      ++matched;
-    }
-    ROSE_ASSERT(matched <= 1);
-    OmpSupport::discardOpenMPProducerSemanticRecords(file);
-    return;
-  }
-  throw std::runtime_error(
-      "AST JSON accepted a producer record without its source owner");
-}
-
 struct VariableTemplateReferenceCounts {
   size_t dependent = 0;
   size_t resolved = 0;
@@ -1063,12 +951,6 @@ int main(int argc, char **argv) {
         "rex_ast_json_inline_type_owned_array", type, nullptr,
         file->get_globalScope());
     SageInterface::appendStatement(declaration, file->get_globalScope());
-  }
-  if (mode == "invalid-late-producer-owner" ||
-      mode == "positive-producer-records") {
-    requireProducerRegistrationContract(file,
-                                        mode == "invalid-late-producer-owner");
-    return 0;
   }
   if (mode == "serializer-null-type" || mode == "serializer-unknown-type" ||
       mode == "serializer-default-type" ||

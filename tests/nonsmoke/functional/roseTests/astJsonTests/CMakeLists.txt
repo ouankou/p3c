@@ -401,8 +401,7 @@ add_test(
 set_tests_properties(ASTJSON_rex_template_parameter_contract
   PROPERTIES LABELS "ASTJSON;rex")
 
-foreach(_positive_mode positive positive-external positive-external-symbol
-                       positive-producer-records)
+foreach(_positive_mode positive positive-external positive-external-symbol)
   string(REPLACE "-" "_" _positive_name "${_positive_mode}")
   add_test(
     NAME ASTJSON_rex_finalization_contract_${_positive_name}
@@ -463,7 +462,6 @@ foreach(_mode missing-parameter-list misowned-parameter-list invalid-function-ty
               wrong-function-definition-owner-kind
               mismatched-source-order
               cyclic-global-parent
-              invalid-late-producer-owner
               missing-external-context invalid-external-scope
               inconsistent-external-kind conflicting-external-context
               legacy-external-parameter-scope

@@ -1769,10 +1769,6 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
   if (!compiler_instance->hasSema())
     compiler_instance->createSema(clang::TU_Complete, NULL);
 
-  if (omp_callback != nullptr && sageFile.get_openacc()) {
-    omp_callback->setSema(&compiler_instance->getSema());
-  }
-
   ROSE_ASSERT(compiler_instance->hasDiagnostics());
   ROSE_ASSERT(compiler_instance->hasTarget());
   ROSE_ASSERT(compiler_instance->hasFileManager());

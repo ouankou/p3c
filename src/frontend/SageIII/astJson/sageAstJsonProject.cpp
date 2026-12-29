@@ -503,10 +503,6 @@ void replaceProjectFiles(SgProject *project, uint64_t root_id,
     }
   } references(identities);
   references.traverse(project->get_globalScopeAcrossFiles(), preorder);
-  for (const auto &entry : original) {
-    if (auto *source = isSgSourceFile(entry.second))
-      OmpSupport::discardOpenMPProducerSemanticRecords(source);
-  }
   // Keep the project's list and its iterators stable for the frontend's active
   // per-file traversal. All replacement nodes are complete before publication.
   for (size_t index = 0; index < files.size(); ++index) {
@@ -555,7 +551,6 @@ void replaceFileInProject(SgSourceFile *old_file, SgSourceFile *new_file) {
   if (new_file->get_globalScope() != nullptr) {
     new_file->get_globalScope()->set_parent(new_file);
   }
-  OmpSupport::discardOpenMPProducerSemanticRecords(old_file);
   old_file->set_parent(nullptr);
 }
 
