@@ -2960,9 +2960,9 @@ ROSE_DLL_API int instrumentEndOfFunction(SgFunctionDeclaration *func,
 //! inlined code fragments.
 ROSE_DLL_API void removeJumpsToNextStatement(SgNode *);
 
-//! Remove labels which are not targets of any goto statements: its child
-//! statement is also removed by default.
-ROSE_DLL_API void removeUnusedLabels(SgNode *top, bool keepChild = false);
+//! Remove labels which are not targets of any goto statements, but not the
+//! statements behind them.
+ROSE_DLL_API void removeUnusedLabels(SgNode *top);
 
 //! Find unused labels which are not targets of any goto statements
 ROSE_DLL_API std::set<SgLabelStatement *> findUnusedLabels(SgNode *top);
