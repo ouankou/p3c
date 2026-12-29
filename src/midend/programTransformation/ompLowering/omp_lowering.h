@@ -48,6 +48,14 @@ void hoistLocalDeclarations(SgSourceFile *);
 //! regions to be outlined variables of their own.
 void nameArrayBounds(SgSourceFile *);
 
+//! The unnamed class or enumeration that a type is, or that it points to,
+//! refers to or has as elements.  Null if there is none.
+SgDeclarationStatement *getUnnamedType(SgType *type);
+
+//! Gives names to the unnamed types of the global variables that outlined
+//! functions use, or that the file for the device can only declare.
+void nameVariableTypes(SgSourceFile *file, bool has_target);
+
 //! Replaces the members of a class that the clauses of a directive in a member
 //! function name with references.
 void nameClauseMembers(SgSourceFile *);

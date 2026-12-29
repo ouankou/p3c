@@ -65,6 +65,10 @@ const counted fourth;
 static counted fifth, sixth[2];
 constexpr int count(int &number) { return ++number; }
 const int seventh = count(calls);
+const struct {
+  int value;
+} eighth = {next()};
+enum { low, high } ninth = next() > 0 ? high : low;
 struct finished {
   constexpr finished() {}
   ~finished() { std::printf("%d\n", ++calls); }
@@ -75,6 +79,12 @@ struct number {
   ~number() { std::printf("%d %d\n", value, ++calls); }
 };
 static const number aggregate = {30};
+
+// The parameters of a kernel need the names of types.
+struct {
+  int value;
+} mapped = {31}, elements[2] = {{32}, {33}};
+
 constexpr int twice(int value) { return 2 * value; }
 const int known = twice(2), bytes = sizeof(next());
 int counts[known] = {27}, sizes[bytes] = {28};
@@ -94,9 +104,12 @@ static int all() {
 int main() {
   int result = 0;
 #pragma omp target map(tofrom : result)
-  result = size + 1;
-  std::printf("%d %d\n", result, all());
-  std::printf("%d %d %d %d %d %d %d %d\n", calls, first, second, third,
-              fourth.value, fifth.value, sixth[1].value, seventh);
+  {
+    result = size + mapped.value + elements[1].value + (ninth == high);
+    mapped.value = 34;
+  }
+  std::printf("%d %d %d\n", result, mapped.value, all());
+  std::printf("%d %d %d %d %d %d %d %d %d\n", calls, first, second, third,
+              fourth.value, fifth.value, sixth[1].value, seventh, eighth.value);
   return 0;
 }
