@@ -9501,17 +9501,6 @@ removeImplicitConstexprTopLevelConst(SgType *type, const clang::VarDecl *decl) {
                                         written_modifier);
 }
 
-// The type of a constexpr variable without the const that the specifier
-// implies.  The const of an array is the const of its elements.
-static clang::QualType withoutImpliedConst(clang::QualType type,
-                                           clang::ASTContext &context) {
-  clang::Qualifiers qualifiers;
-  const clang::QualType unqualified =
-      context.getUnqualifiedArrayType(type, qualifiers);
-  qualifiers.removeConst();
-  return context.getQualifiedType(unqualified, qualifiers);
-}
-
 static void
 appendTemplateInstantiationArg(std::string &result, bool &need_separator,
                                const clang::TemplateArgument &arg,
@@ -40664,6 +40653,20 @@ ClangToSageTranslator::buildWrittenSpecializationType(
         removeImplicitConstexprTopLevelConst(written.type, specialization);
   }
   return written;
+}
+
+clang::QualType ClangToSageTranslator::declaredType(
+    const clang::VarDecl &specialization,
+    const WrittenSpecializationType &written) const {
+  // Only the written type of an array tells the implied const of the variable
+  // from the const of the elements, and leaves out the number of elements that
+  // the initializer gives.
+  const clang::QualType written_type = written.type_loc.getType();
+  clang::QualType type =
+      written_type->isArrayType() ? written_type : specialization.getType();
+  if (written.omits_implied_const)
+    type.removeLocalConst();
+  return type;
 }
 
 void ClangToSageTranslator::recordWrittenSpecializationType(
@@ -79795,10 +79798,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         var_template_specialization_decl,
         var_template_specialization_decl->getTypeSourceInfo(), nullptr,
         "VisitVarTemplateSpecializationDecl:written-type");
-    if (written_type.omits_implied_const) {
-      qual_type =
-          withoutImpliedConst(qual_type, p_compiler_instance->getASTContext());
-    }
+    qual_type = declaredType(*var_template_specialization_decl, written_type);
   }
   SgType *type = buildTypeFromQualifiedType(qual_type);
 
@@ -80285,10 +80285,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
         var_template_partial_specialization_decl->getTypeSourceInfo(),
         parameter_scope,
         "VisitVarTemplatePartialSpecializationDecl:written-type");
-    if (written_type.omits_implied_const) {
-      partial_type = withoutImpliedConst(partial_type,
-                                         p_compiler_instance->getASTContext());
-    }
+    partial_type =
+        declaredType(*var_template_partial_specialization_decl, written_type);
   }
   SageBuilder::pushScopeStack(parameter_scope);
   SgType *type =
