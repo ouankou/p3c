@@ -893,6 +893,7 @@ requiredOptionalUnsignedInteger(const JsonValue &properties,
 struct InitializedNameMetadata {
   std::optional<long long> storage_size_bytes;
   std::optional<unsigned int> cxx_field_index;
+  bool needs_code_at_run_time;
   bool predefined_identifier;
   bool braced_initialized;
   bool assignment_copy_constructor_syntax;
@@ -951,6 +952,7 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       storageSizeFromJson(properties, "storage_size_bytes"),
       requiredOptionalUnsignedInteger(properties, "cxx_field_index",
                                       "SgInitializedName"),
+      properties.requiredBool("needs_code_at_run_time"),
       properties.requiredBool("is_predefined_identifier"),
       properties.requiredBool("is_braced_initialized"),
       properties.requiredBool("using_assignment_copy_constructor_syntax"),

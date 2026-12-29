@@ -896,6 +896,8 @@ std::string rawExternalInitializedNameJson(
   fields.push_back(
       jsonString("attribute_specifiers") + ": " +
       rawAttributeSpecifiersJson(name->get_attribute_specifiers(), name, ids));
+  fields.push_back(rawBoolField("needs_code_at_run_time",
+                                name->get_needs_code_at_run_time()));
   fields.push_back(rawBoolField("is_predefined_identifier",
                                 name->get_is_predefined_identifier()));
   fields.push_back(
@@ -1979,6 +1981,8 @@ rawNodeProperties(SgNode *node,
     fields.push_back(rawIntegerField(
         "structured_binding_holding_variable",
         idFor(ids, name->get_structured_binding_holding_variable())));
+    fields.push_back(rawBoolField("needs_code_at_run_time",
+                                  name->get_needs_code_at_run_time()));
     fields.push_back(rawBoolField("is_predefined_identifier",
                                   name->get_is_predefined_identifier()));
     fields.push_back(rawBoolField("is_braced_initialized",
