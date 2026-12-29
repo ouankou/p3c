@@ -9731,6 +9731,9 @@ bool ClangToSageTranslator::sourceSpellsTopLevelConstQualifier(
     unqualified_loc = qualified_loc.getUnqualifiedLoc();
   }
   unqualified_loc = unqualified_loc.IgnoreParens();
+  // A written const is that of the elements.
+  if (unqualified_loc.getAsAdjusted<clang::ArrayTypeLoc>())
+    return false;
 
   clang::SourceLocation begin = decl->getInnerLocStart();
   bool pointer_declarator = false;
@@ -75845,8 +75848,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   } else if (clang::TypeSourceInfo *type_info = var_decl->getTypeSourceInfo()) {
     clang::TypeLoc type_loc = type_info->getTypeLoc();
     saw_written_var_type_loc = true;
+    // An initializer that gives an array its number of elements also moves the
+    // const of the variable's type to the elements.
     if (var_is_constexpr && !var_decl->isImplicit() &&
-        original_var_type.isLocalConstQualified()) {
+        type_loc.getType().isLocalConstQualified()) {
       constexpr_top_level_const_is_implicit =
           !sourceSpellsTopLevelConstQualifier(var_decl, type_loc);
     }
