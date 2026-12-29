@@ -450,10 +450,9 @@ private:
 static SgOmpClause::omp_defaultmap_behavior_enum
 defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
   const SgOmpClause::omp_defaultmap_category_enum category =
-      isPointerType(type) ? SgOmpClause::e_omp_defaultmap_category_pointer
-      : SageInterface::isScalarType(type)
-          ? SgOmpClause::e_omp_defaultmap_category_scalar
-          : SgOmpClause::e_omp_defaultmap_category_aggregate;
+      isPointerType(type)    ? SgOmpClause::e_omp_defaultmap_category_pointer
+      : isScalarOrEnum(type) ? SgOmpClause::e_omp_defaultmap_category_scalar
+                             : SgOmpClause::e_omp_defaultmap_category_aggregate;
   for (SgOmpClause *clause : getClause(target, V_SgOmpDefaultmapClause)) {
     SgOmpDefaultmapClause *defaultmap = isSgOmpDefaultmapClause(clause);
     if (defaultmap->get_category() == category ||
@@ -467,7 +466,7 @@ defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
 // Whether a target region gets a copy of a variable of this type if no clause
 // says something else.  Other variables are copied back, too.
 static bool isCopiedIntoTarget(SgType *type) {
-  return isPointerType(type) || SageInterface::isScalarType(type);
+  return isPointerType(type) || isScalarOrEnum(type);
 }
 
 unsigned leafConstructs(const SgNode *directive) {
@@ -1063,10 +1062,7 @@ static void patchUpImplicitMappingVariables(SgFile *file,
     SgArrayType *array_type = isSgArrayType(type);
     // Scalars and pointers are copied to the device, aggregates back too.
     SgOmpClause::omp_map_operator_enum map_type =
-        isCopiedIntoTarget(type) ||
-                isConstType(array_type != nullptr
-                                ? SageInterface::getArrayElementType(array_type)
-                                : symbol->get_type())
+        isCopiedIntoTarget(type) || isConstant(variable)
             ? SgOmpClause::e_omp_map_to
             : SgOmpClause::e_omp_map_tofrom;
     switch (defaultmapBehavior(target, type)) {

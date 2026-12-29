@@ -249,10 +249,12 @@ void validateOutlinedFunctionSignature(
         definition_argument->get_parent() != definition_parameters ||
         canonical_argument->get_parent() != canonical_parameters ||
         definition_argument->get_name() != canonical_argument->get_name() ||
-        definition_argument->get_type() != canonical_argument->get_type() ||
-        SageBuilder::functionParameterTypeFromDeclaredType(
-            definition_argument->get_type()) !=
-            function_argument_types[index]) {
+        !SageInterface::isTypeOrCopy(definition_argument->get_type(),
+                                     canonical_argument->get_type()) ||
+        !SageInterface::isTypeOrCopy(
+            SageBuilder::functionParameterTypeFromDeclaredType(
+                definition_argument->get_type()),
+            function_argument_types[index])) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[function-signature-family]: parameter "
               "index=%zu differs across the exact declaration family\n",
@@ -1679,11 +1681,12 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
         ROSE_ABORT();
       }
       for (const ParameterSpecification &specification : specifications) {
-        SgInitializedName *syntax_parameter =
-            buildInitializedName(specification.parameter.name,
-                                 specification.parameter.source_type != NULL
-                                     ? specification.parameter.source_type
-                                     : specification.parameter.semantic_type);
+        SgInitializedName *syntax_parameter = buildInitializedName(
+            specification.parameter.name,
+            specification.parameter.source_type != NULL
+                ? specification.parameter.source_type
+                : SageInterface::typeForNewOwner(
+                      specification.parameter.semantic_type));
         prependArg(plan.syntax_parameters, syntax_parameter);
         if (!plan.direct_syntax_parameters
                  .emplace(specification.symbol, syntax_parameter)
@@ -1707,9 +1710,10 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
       parameter->set_parent(nullptr);
       prependArg(plan.definition_parameters, parameter);
       if (plan.syntax_parameters != plan.definition_parameters) {
-        prependArg(
-            plan.syntax_parameters,
-            buildInitializedName(parameter->get_name(), parameter->get_type()));
+        prependArg(plan.syntax_parameters,
+                   buildInitializedName(
+                       parameter->get_name(),
+                       SageInterface::typeForNewOwner(parameter->get_type())));
       }
     }
     delete leading_parameters;

@@ -52,6 +52,12 @@ void nameArrayBounds(SgSourceFile *);
 //! function name with references.
 void nameClauseMembers(SgSourceFile *);
 
+//! Is this one of the types that OpenMP calls scalar, apart from pointers?
+bool isScalarOrEnum(SgType *type);
+
+//! Does a variable keep the value of its initializer?
+bool isConstant(SgInitializedName *variable);
+
 //! The variable of a part of an array, and the subscripts from the first
 //! dimension on.
 SgVarRefExp *findArrayPart(SgExpression *part,

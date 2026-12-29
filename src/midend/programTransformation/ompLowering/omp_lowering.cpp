@@ -726,7 +726,10 @@ SgExpression *buildLiteralTargetParamArgExpression(SgVariableSymbol *var_sym,
   return buildFunctionCallExp(
       "rex_pack_literal_arg_bytes", buildPointerType(buildVoidType()),
       buildExprListExp(
-          address,
+          isVolatileType(var_sym->get_type())
+              ? static_cast<SgExpression *>(
+                    buildCastExp(address, buildPointerType(buildVoidType())))
+              : address,
           buildSizeOfOp(type, SageInterface::requireTargetSizeType(scope))),
       scope);
 }
@@ -942,38 +945,52 @@ getDeclaredArrayDimensionExtents(SgType *type, size_t syntax_dimension_count) {
   return result;
 }
 
-SgType *getOmpArraySectionElementType(SgType *base_type, size_t dimension_count,
-                                      const char *contract) {
-  SgType *current = stripTypeAliasesAndReferences(base_type);
-  bool traversed_pointer_dimension = false;
+// The type of the elements of a part of an array or of what a pointer leads to,
+// as the type of the variable spells it.  The qualifiers of an array are those
+// of its elements.
+static SgType *getSpelledElementType(SgType *type, size_t dimension_count,
+                                     const char *contract) {
+  bool is_const = false, is_volatile = false;
   for (size_t index = 0; index < dimension_count; ++index) {
-    if (SgArrayType *array_type = isSgArrayType(current)) {
-      current = stripTypeAliasesAndReferences(array_type->get_base_type());
+    SgType *container = stripTypeAliasesAndReferences(type);
+    type = Rose::AST::referencedType(type);
+    if (SgArrayType *array_type = isSgArrayType(container)) {
+      is_const = is_const || isConstType(type);
+      is_volatile = is_volatile || isVolatileType(type);
+      type = array_type->get_base_type();
       continue;
     }
-    if (SgPointerType *pointer_type = isSgPointerType(current)) {
-      if (traversed_pointer_dimension || index != 0) {
-        std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
-                  << "]: section crosses a noncontiguous pointer chain at "
-                     "dimension "
-                  << index << std::endl;
-        ROSE_ABORT();
-      }
-      traversed_pointer_dimension = true;
-      current = stripTypeAliasesAndReferences(pointer_type->get_base_type());
-      continue;
+    SgPointerType *pointer_type = isSgPointerType(container);
+    if (pointer_type == nullptr || index != 0) {
+      std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
+                << "]: section dimension " << index
+                << (pointer_type == nullptr
+                        ? " has no matching array or pointer type"
+                        : " crosses a noncontiguous pointer chain")
+                << std::endl;
+      ROSE_ABORT();
     }
-    std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
-              << "]: section dimension " << index
-              << " has no matching array or pointer type" << std::endl;
-    ROSE_ABORT();
+    type = pointer_type->get_base_type();
   }
-  if (current == nullptr || isSgTypeVoid(current) != nullptr) {
+  if (type == nullptr || isSgTypeVoid(stripTypeAliases(type)) != nullptr) {
     std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
               << "]: section has no sized semantic element type" << std::endl;
     ROSE_ABORT();
   }
-  return current;
+  if (is_const)
+    type = addConst(type);
+  return is_volatile && !isVolatileType(type) ? buildVolatileType(type) : type;
+}
+
+SgType *getOmpArraySectionElementType(SgType *base_type, size_t dimension_count,
+                                      const char *contract) {
+  SgType *spelled = getSpelledElementType(base_type, dimension_count, contract);
+  SgType *type = stripTypeAliasesAndReferences(spelled);
+  if (isConstType(spelled))
+    type = addConst(type);
+  return isVolatileType(spelled) && !isVolatileType(type)
+             ? buildVolatileType(type)
+             : type;
 }
 
 SgType *getExactCxxSourceType(const SgInitializedName *name,
@@ -1067,50 +1084,9 @@ SgType *getOmpArraySectionSourceElementType(SgType *source_type,
                                             SgType *semantic_element_type,
                                             size_t dimension_count,
                                             const char *contract) {
-  SgType *current = source_type;
-  bool traversed_pointer_dimension = false;
-  for (size_t index = 0; index < dimension_count; ++index) {
-    // A typedef or qualifier can itself denote the array/pointer dimension.
-    // Peel it only when it obstructs traversal.  Once every mapped dimension
-    // has been consumed, the remaining alias is the exact source spelling of
-    // the element and must be retained.
-    while (current != nullptr && isSgArrayType(current) == nullptr &&
-           isSgPointerType(current) == nullptr) {
-      if (SgModifierType *modifier = isSgModifierType(current)) {
-        current = modifier->get_base_type();
-      } else if (SgTypedefType *typedef_type = isSgTypedefType(current)) {
-        current = typedef_type->get_base_type();
-      } else if (SgReferenceType *reference = isSgReferenceType(current)) {
-        current = reference->get_base_type();
-      } else {
-        break;
-      }
-    }
-
-    if (SgArrayType *array_type = isSgArrayType(current)) {
-      current = array_type->get_base_type();
-      continue;
-    }
-    if (SgPointerType *pointer_type = isSgPointerType(current)) {
-      if (traversed_pointer_dimension || index != 0) {
-        std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
-                  << "]: source section crosses a noncontiguous pointer "
-                     "chain at dimension "
-                  << index << std::endl;
-        ROSE_ABORT();
-      }
-      traversed_pointer_dimension = true;
-      current = pointer_type->get_base_type();
-      continue;
-    }
-    std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
-              << "]: source section dimension " << index
-              << " has no matching array or pointer type" << std::endl;
-    ROSE_ABORT();
-  }
-
-  if (current == nullptr || semantic_element_type == nullptr ||
-      isSgTypeVoid(stripTypeAliasesAndReferences(current)) != nullptr ||
+  SgType *current =
+      getSpelledElementType(source_type, dimension_count, contract);
+  if (semantic_element_type == nullptr ||
       !SageInterface::cxxSourceTypeMatchesSemanticType(current,
                                                        semantic_element_type)) {
     std::cerr << "REX_OMP_LOWERING_INVARIANT[" << contract
@@ -1814,9 +1790,8 @@ struct MapArguments {
   std::vector<MapArgumentExpressions> single;
 };
 
-MapArgumentExpressions
-buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
-                                        SgScopeStatement *scope) {
+static MapArgumentExpressions
+buildMapItemExpressions(const ResolvedMapItem &item, SgScopeStatement *scope) {
   ROSE_ASSERT(item.expression != nullptr);
   ROSE_ASSERT(scope != nullptr);
 
@@ -1937,6 +1912,40 @@ buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
     result.mapping_base_expression = copyExpression(item.base);
   }
 
+  return result;
+}
+
+// The runtime takes the addresses of all objects as `void *`.
+static SgExpression *buildRuntimeAddress(SgExpression *address) {
+  auto as_pointer = [address] {
+    return buildCastExp(address, buildPointerType(buildVoidType()));
+  };
+  for (SgNode *node : NodeQuery::querySubTree(address, V_SgVarRefExp))
+    if (OmpSupport::isConstant(
+            isSgVarRefExp(node)->get_symbol()->get_declaration()))
+      return as_pointer();
+  SgType *type = address->get_type();
+  if (auto *pointer = isSgPointerType(stripTypeAliasesAndReferences(type)))
+    type = pointer->get_base_type();
+  while (true) {
+    type = Rose::AST::referencedType(type);
+    if (isConstType(type) || isVolatileType(type) ||
+        isSgFunctionType(stripTypeAliases(type)) != nullptr)
+      return as_pointer();
+    auto *array = isSgArrayType(stripTypeAliases(type));
+    if (array == nullptr)
+      return address;
+    type = array->get_base_type();
+  }
+}
+
+MapArgumentExpressions
+buildResolvedMapItemArgumentExpressions(const ResolvedMapItem &item,
+                                        SgScopeStatement *scope) {
+  MapArgumentExpressions result = buildMapItemExpressions(item, scope);
+  result.mapping_expression = buildRuntimeAddress(result.mapping_expression);
+  result.mapping_base_expression =
+      buildRuntimeAddress(result.mapping_base_expression);
   return result;
 }
 
@@ -2639,6 +2648,22 @@ OpenMPNodes collectOpenMPNodes(SgSourceFile *file) {
 }
 } // namespace
 
+bool OmpSupport::isConstant(SgInitializedName *variable) {
+  // The type of a constexpr variable doesn't have its const.
+  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
+  if (declaration != nullptr && declaration->get_is_constexpr())
+    return true;
+  SgType *type = Rose::AST::referencedType(variable->get_type());
+  while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
+    type = array->get_base_type();
+  return isConstType(type) && !isVolatileType(type);
+}
+
+bool OmpSupport::isScalarOrEnum(SgType *type) {
+  return isSgEnumType(stripTypeAliases(type)) != nullptr ||
+         SageInterface::isScalarType(type);
+}
+
 bool canUseLiteralTargetParam(const SgOmpClauseBodyStatement *target,
                               SgVariableSymbol *var_sym,
                               SgOmpClause::omp_map_operator_enum map_operator) {
@@ -2647,8 +2672,7 @@ bool canUseLiteralTargetParam(const SgOmpClauseBodyStatement *target,
   }
 
   SgType *type = stripTypeAliasesAndReferences(var_sym->get_type());
-  if (type == NULL || !SageInterface::isScalarType(type) ||
-      isPointerType(type)) {
+  if (type == NULL || !isScalarOrEnum(type) || isPointerType(type)) {
     return false;
   }
 
@@ -2695,7 +2719,8 @@ rebuildOutlinedFunctionSyntaxType(SgFunctionDeclaration *function,
               "parameter is null, untyped, or structurally detached\n");
       ROSE_ABORT();
     }
-    arguments->append_argument(parameter->get_type());
+    arguments->append_argument(
+        SageInterface::typeForNewOwner(parameter->get_type()));
   }
   SgFunctionType *new_type = new SgFunctionType(
       old_type->get_return_type(), old_type->get_has_ellipses(), arguments,
@@ -5220,21 +5245,21 @@ static void replaceByDevicePointer(SgVariableSymbol *variable,
     if (reference->get_symbol() != variable ||
         shouldSkipOpenMPClauseVarRefRewrite(reference))
       continue;
-    rebindTransformedVariableReference(reference, variable, device_pointer,
-                                       "accelerator-variable-substitution");
-    if (array_type == nullptr)
-      continue;
     // Most uses of an array are uses of the address of its first element.
     SgNode *parent = reference->get_parent();
-    if (auto *subscript = isSgPntrArrRefExp(parent);
-        subscript != nullptr && subscript->get_lhs_operand() == reference)
-      continue;
-    if (auto *cast = isSgCastExp(parent);
+    auto *subscript = isSgPntrArrRefExp(parent);
+    auto *cast = isSgCastExp(parent);
+    const bool decays =
         cast != nullptr &&
         cast->get_semantic_conversion_kind() ==
-            SgCastExp::e_semantic_conversion_ArrayToPointerDecay) {
-      cast->set_semantic_conversion_kind(
-          SgCastExp::e_semantic_conversion_LValueToRValue);
+            SgCastExp::e_semantic_conversion_ArrayToPointerDecay;
+    if (array_type == nullptr || decays ||
+        (subscript != nullptr && subscript->get_lhs_operand() == reference)) {
+      rebindTransformedVariableReference(reference, variable, device_pointer,
+                                         "accelerator-variable-substitution");
+      if (decays)
+        cast->set_semantic_conversion_kind(
+            SgCastExp::e_semantic_conversion_LValueToRValue);
       continue;
     }
     replaceExpression(

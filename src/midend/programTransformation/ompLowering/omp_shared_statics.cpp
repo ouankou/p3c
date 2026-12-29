@@ -25,14 +25,6 @@ using namespace SageInterface;
 
 namespace {
 
-bool isConstant(SgInitializedName *variable) {
-  SgType *type = variable->get_type();
-  while (SgArrayType *array =
-             isSgArrayType(type->stripType(SgType::STRIP_TYPEDEF_TYPE)))
-    type = array->get_base_type();
-  return isConstType(type) && !isVolatileType(type);
-}
-
 bool isArray(SgExpression *expression) {
   return isSgArrayType(expression->get_type()->stripType(
              SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE)) !=
@@ -70,7 +62,7 @@ bool hasUnnamedObjects(SgInitializedName *constant) {
 // Whether the use of a variable can tell its object from a copy
 bool needsObject(SgVarRefExp *reference) {
   SgInitializedName *variable = reference->get_symbol()->get_declaration();
-  return !isConstant(variable) || usesAddress(reference) ||
+  return !OmpSupport::isConstant(variable) || usesAddress(reference) ||
          hasUnnamedObjects(variable);
 }
 
@@ -177,7 +169,7 @@ private:
       if (auto *declaration = isSgVariableDeclaration(node);
           isStatic(declaration))
         for (SgInitializedName *variable : declaration->get_variables())
-          result = result || !isConstant(variable);
+          result = result || !OmpSupport::isConstant(variable);
     for (SgNode *node :
          NodeQuery::querySubTree(function->get_definition(), V_SgVarRefExp)) {
       auto *reference = isSgVarRefExp(node);
