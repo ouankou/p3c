@@ -1915,14 +1915,28 @@ buildMapItemExpressions(const ResolvedMapItem &item, SgScopeStatement *scope) {
   return result;
 }
 
+// The type of a variable, or of the elements of an array
+static SgType *getObjectType(SgInitializedName *variable) {
+  SgType *type = Rose::AST::referencedType(variable->get_type());
+  while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
+    type = array->get_base_type();
+  return type;
+}
+
+static bool isDeclaredConst(SgInitializedName *variable) {
+  // The type of a constexpr variable doesn't have its const.
+  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
+  return (declaration != nullptr && declaration->get_is_constexpr()) ||
+         isConstType(getObjectType(variable));
+}
+
 // The runtime takes the addresses of all objects as `void *`.
 static SgExpression *buildRuntimeAddress(SgExpression *address) {
   auto as_pointer = [address] {
     return buildCastExp(address, buildPointerType(buildVoidType()));
   };
   for (SgNode *node : NodeQuery::querySubTree(address, V_SgVarRefExp))
-    if (OmpSupport::isConstant(
-            isSgVarRefExp(node)->get_symbol()->get_declaration()))
+    if (isDeclaredConst(isSgVarRefExp(node)->get_symbol()->get_declaration()))
       return as_pointer();
   SgType *type = address->get_type();
   if (auto *pointer = isSgPointerType(stripTypeAliasesAndReferences(type)))
@@ -2648,15 +2662,36 @@ OpenMPNodes collectOpenMPNodes(SgSourceFile *file) {
 }
 } // namespace
 
+// const cache data;  struct cache { mutable int uses; };
+static bool hasMutableMember(SgType *type) {
+  auto *record = isSgClassType(Rose::AST::unspelledType(type));
+  if (record == nullptr)
+    return false;
+  auto *declaration = isSgClassDeclaration(
+      record->get_declaration()->get_definingDeclaration());
+  if (declaration == nullptr)
+    return false;
+  SgClassDefinition *definition = declaration->get_definition();
+  for (SgBaseClass *base : definition->get_inheritances())
+    if (base->get_base_class() != nullptr &&
+        hasMutableMember(base->get_base_class()->get_type()))
+      return true;
+  for (SgNode *node :
+       NodeQuery::querySubTree(definition, V_SgVariableDeclaration)) {
+    auto *declaration = isSgVariableDeclaration(node);
+    if (declaration->get_scope() != definition || isStatic(declaration))
+      continue;
+    SgInitializedName *member = declaration->get_variables().front();
+    if (isMutable(member) || hasMutableMember(getObjectType(member)))
+      return true;
+  }
+  return false;
+}
+
 bool OmpSupport::isConstant(SgInitializedName *variable) {
-  // The type of a constexpr variable doesn't have its const.
-  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
-  if (declaration != nullptr && declaration->get_is_constexpr())
-    return true;
-  SgType *type = Rose::AST::referencedType(variable->get_type());
-  while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
-    type = array->get_base_type();
-  return isConstType(type) && !isVolatileType(type);
+  SgType *type = getObjectType(variable);
+  return isDeclaredConst(variable) && !isVolatileType(type) &&
+         !hasMutableMember(type);
 }
 
 bool OmpSupport::isScalarOrEnum(SgType *type) {
