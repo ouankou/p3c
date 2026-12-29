@@ -1948,6 +1948,9 @@ public:
 
   SgType *materialize(SgType *source) {
     ASSERT_not_null(source);
+    // The constructors of the copies ask for the same type.
+    if (auto *planned = isSgType(help_.plannedExternalSemanticCopyEdge(source)))
+      return planned;
     SgNode *dependency = nullptr;
     if (auto *templateType = isSgTemplateType(source))
       dependency = templateType->get_template_parameter();
