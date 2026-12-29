@@ -2264,7 +2264,8 @@ void Unparse_Type::unparseModifierType(SgType *type, SgUnparse_Info &info) {
   // (e.g., int & a)
   bool btype_first = false;
   if (isSgArrayType(mod_type->get_base_type())) {
-    info.set_useRestrictKeywordInsideArrayBrackets();
+    if (mod_type->get_typeModifier().isRestrict())
+      info.set_useRestrictKeywordInsideArrayBrackets();
   } else if (isSgReferenceType(mod_type->get_base_type()) ||
              isSgPointerType(mod_type->get_base_type())) {
     btype_first = !is_atomic;
