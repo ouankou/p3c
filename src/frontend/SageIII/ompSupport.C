@@ -621,6 +621,30 @@ static SgOmpBodyStatement *getCombinedDirective(SgStatement *node) {
              : nullptr;
 }
 
+bool isDeclarativeDirective(const SgNode *node) {
+  ROSE_ASSERT(node != nullptr);
+  switch (node->variantT()) {
+  case V_SgOmpThreadprivateStatement:
+  case V_SgOmpGroupprivateStatement:
+  case V_SgOmpRequiresStatement:
+  case V_SgOmpDeclareSimdStatement:
+  case V_SgOmpDeclareMapperStatement:
+  case V_SgOmpDeclareVariantStatement:
+  case V_SgOmpBeginDeclareVariantStatement:
+  case V_SgOmpEndDeclareVariantStatement:
+  case V_SgOmpDeclareTargetStatement:
+  case V_SgOmpBeginDeclareTargetStatement:
+  case V_SgOmpEndDeclareTargetStatement:
+  case V_SgOmpAssumesStatement:
+  case V_SgOmpBeginAssumesStatement:
+  case V_SgOmpEndAssumesStatement:
+  case V_SgAccRoutineStatement:
+    return true;
+  default:
+    return false;
+  }
+}
+
 void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause) {
   if (node == NULL || clause == NULL || clause->get_parent() != NULL) {
     fprintf(stderr,
