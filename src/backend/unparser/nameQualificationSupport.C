@@ -18505,6 +18505,11 @@ void NameQualificationTraversal::setNameQualification(
         si::typeCarriesWrittenNonrealQualification(sourceSpelledType);
     typeHasSemanticNonrealQualificationChain =
         si::typeHasSemanticNonrealQualificationChain(sourceSpelledType);
+  } else if (auto *dependent =
+                 isSgNonrealDecl(templateArgument->get_templateDeclaration())) {
+    // The names in front of a dependent template are a part of it.
+    typeHasSemanticNonrealQualificationChain =
+        si::typeHasSemanticNonrealQualificationChain(dependent->get_type());
   }
   string qualifier;
   const bool hasSourceQualification = apply_source_qualification_payload(
