@@ -1004,6 +1004,26 @@ unset(_rex_block_scope_flavor)
 unset(_rex_block_scope_specimen)
 unset(_rex_block_scope_flags)
 
+# Outlined blocks that need the bounds of arrays without a written size, with
+# one parameter for each variable and with one for all
+foreach(_ext IN ITEMS c cpp)
+  set(_target rex_outliner_open_arrays_${_ext}.passed)
+  set(_specimen ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_open_arrays.${_ext})
+  add_test(
+    NAME rex_outliner_open_arrays_${_ext}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline rex_outliner_open_arrays.${_ext} [${_target}]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> ${_specimen} -o rex_open_arrays && ./rex_open_arrays && $<TARGET_FILE:outline> ${_outline_flags_str} ${_specimen} -o rex_open_arrays && ./rex_open_arrays"
+      ${_exit_status}
+      ${_target}
+  )
+  set_tests_properties(rex_outliner_open_arrays_${_ext}
+    PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_specimen)
+
 # Outlined blocks with lambdas and local classes, compiled and run
 set(_rex_nested_functions rex_outliner_nested_functions)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${_rex_nested_functions})

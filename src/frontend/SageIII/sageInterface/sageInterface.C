@@ -36152,15 +36152,15 @@ bool cxxArrayTypeMatches(const SgType *element, const SgType *target,
 }
 } // namespace
 
-// [dcl.fct]p5 adjusts a parameter by the type its declaration names, however
-// that type is spelled.  Resolve ordinary alias spellings, including a
-// qualified or using-declared typedef name represented as a nonreal source
-// type, before applying the array and function adjustments.
-static const SgType *cxxParameterDeclaredType(const SgType *type,
-                                              SgConstVolatileModifier &cv) {
+// The type that a declaration names, however that type is spelled: resolves
+// typedef names, also those that are qualified, come from a using declaration
+// or name an instance of an alias template.
+static const SgType *cxxDeclaredType(const SgType *type,
+                                     SgConstVolatileModifier &cv,
+                                     bool parameterObject = false) {
   std::set<const SgType *> visited;
   while (true) {
-    type = peelCxxTypeCv(type, cv, true);
+    type = peelCxxTypeCv(type, cv, parameterObject);
     ROSE_ASSERT(visited.insert(type).second);
     const auto *nonreal = isSgNonrealType(type);
     if (nonreal == nullptr)
@@ -36176,10 +36176,12 @@ static const SgType *cxxParameterDeclaredType(const SgType *type,
     if (const auto *usingDeclaration = isSgUsingDeclarationStatement(target))
       target = usingDeclaration->get_declaration();
     const auto *alias = isSgTypedefDeclaration(target);
-    if (declaration == nullptr || !declaration->get_tpl_args().empty() ||
-        alias == nullptr || isSgTemplateTypedefDeclaration(alias) != nullptr ||
-        isSgTemplateInstantiationTypedefDeclaration(alias) != nullptr ||
-        alias->get_base_type() == nullptr)
+    const auto *instance = isSgTemplateInstantiationTypedefDeclaration(alias);
+    if (alias == nullptr || isSgTemplateTypedefDeclaration(alias) != nullptr ||
+        alias->get_base_type() == nullptr ||
+        (instance != nullptr ? !cxxSourceTemplateArgumentsMatchSemanticAlias(
+                                   declaration, instance)
+                             : !declaration->get_tpl_args().empty()))
       return type;
     type = alias->get_base_type();
   }
@@ -36192,7 +36194,7 @@ bool SageInterface::cxxParameterTypeMatchesSemanticType(
   if (cxxSourceTypeMatchesSemanticType(source, semantic))
     return true;
   SgConstVolatileModifier source_cv, semantic_cv;
-  const auto *declared = cxxParameterDeclaredType(source, source_cv);
+  const auto *declared = cxxDeclaredType(source, source_cv, true);
   SgConstVolatileModifier object_cv;
   const auto *adjusted = peelCxxTypeCv(semantic, object_cv, true);
   if (isSgArrayType(declared) == nullptr &&
@@ -36587,9 +36589,16 @@ bool SageInterface::cxxSourceTypeMatchesObjectType(const SgType *source,
   if (source == nullptr || semantic == nullptr)
     return false;
   SgConstVolatileModifier qualifiers;
-  if (isSgArrayType(peelCxxTypeCv(source, qualifiers)) != nullptr)
-    return cxxArrayTypeMatches(source, semantic, true);
+  const SgType *declared = cxxDeclaredType(source, qualifiers);
+  if (isSgArrayType(declared) != nullptr)
+    return cxxArrayTypeMatches(declared, semantic, true, qualifiers);
   return cxxSourceTypeMatchesSemanticType(source, semantic);
+}
+
+bool SageInterface::isCompletedByInitializer(const SgType *source,
+                                             const SgType *semantic) {
+  return cxxSourceTypeMatchesObjectType(source, semantic) &&
+         !cxxSourceTypeMatchesSemanticType(source, semantic);
 }
 
 bool SageInterface::cxxCompoundLiteralInitializerTypeMatchesObjectType(

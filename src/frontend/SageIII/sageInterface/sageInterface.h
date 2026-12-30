@@ -1166,6 +1166,11 @@ ROSE_DLL_API bool cxxSourceTypeMatchesSemanticType(const SgType *source,
 ROSE_DLL_API bool cxxSourceTypeMatchesObjectType(const SgType *source,
                                                  const SgType *semantic);
 
+//! Is \p source the written type of an array that has no bound, and \p semantic
+//! the type with the bound that the initializer gives it?
+ROSE_DLL_API bool isCompletedByInitializer(const SgType *source,
+                                           const SgType *semantic);
+
 //! A type that spells a function prototype in source is syntax with exactly
 //! one owner.  Return \p type for a new owner to take, or a copy of it when
 //! another node already owns it.

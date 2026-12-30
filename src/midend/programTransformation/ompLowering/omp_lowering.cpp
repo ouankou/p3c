@@ -988,6 +988,10 @@ SgType *getExactCxxSourceType(const SgInitializedName *name,
               << std::endl;
     ROSE_ABORT();
   }
+  // The type of `int values[] = {1, 2};` is only complete with its initializer.
+  if (direct_source_type != nullptr && SageInterface::isCompletedByInitializer(
+                                           direct_source_type, semantic_type))
+    return semantic_type;
   if (direct_source_type != nullptr) {
     if (direct_source_type == semantic_type ||
         !SageInterface::cxxSourceTypeMatchesSemanticType(direct_source_type,
@@ -12681,13 +12685,10 @@ static void post_processing(SgSourceFile *file) {
       setOneSourcePositionForTransformation(c_linkage_end);
       appendStatement(c_linkage_end, new_scope);
     }
-    OmpSupport::completeArrays(file, new_file);
   };
 
-  if (cpu_outlined_file != nullptr) {
+  if (cpu_outlined_file != nullptr)
     OmpSupport::shareStatics(file, cpu_outlined_file);
-    OmpSupport::completeArrays(file, cpu_outlined_file);
-  }
 
   if (new_file != NULL) {
     removeOpenMPPragmaDeclarations(new_file);
