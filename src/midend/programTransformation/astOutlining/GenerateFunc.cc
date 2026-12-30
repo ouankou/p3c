@@ -3090,6 +3090,9 @@ static void remapVarSyms(
     SgInitializedName *decl = symbol->get_declaration();
     if (!SageInterface::isAncestor(b, decl))
       return;
+    // The value of a structured binding isn't written in the program.
+    if (getEnclosingNode<SgDeclarationScope>(ref) != NULL)
+      return;
 
     SgVariableDeclaration *var_decl =
         isSgVariableDeclaration(decl->get_parent());

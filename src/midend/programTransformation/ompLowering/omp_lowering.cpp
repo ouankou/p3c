@@ -10680,10 +10680,18 @@ static void requireDeviceCode(SgStatement *target) {
              "a call of the function " + function->get_name().getString());
     else if (isSgThisExp(node) != nullptr)
       refuse(node, "a use of the object of a member function");
+    else if (auto *use = isSgVarRefExp(node);
+             use != nullptr && use->get_symbol()
+                                       ->get_declaration()
+                                       ->get_structured_binding_kind() !=
+                                   SgInitializedName::e_not_structured_binding)
+      refuse(node, "a structured binding");
   }
   for (SgNode *node : NodeQuery::querySubTree(target, V_SgInitializedName)) {
     if (hasVariableBounds(isSgInitializedName(node)))
       refuse(node, "an array with variable bounds that is declared");
+    if (isSgInitializedName(node)->get_structured_binding_pattern() != nullptr)
+      refuse(node, "a structured binding");
   }
   SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(target);
   if (isSgTemplateFunctionDeclaration(function) != nullptr ||

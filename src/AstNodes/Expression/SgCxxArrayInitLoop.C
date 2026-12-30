@@ -98,8 +98,8 @@ void SgCxxArrayInitBinding::replace_common_source(
   ROSE_ASSERT(category == p_common_value_category);
   ROSE_ASSERT(is_valid_source(source, category));
   ROSE_ASSERT(source->get_parent() == nullptr);
-  ROSE_ASSERT(SageInterface::isEquivalentType(source->get_type(),
-                                              p_common_source->get_type()));
+  ROSE_ASSERT(SageInterface::isEquivalentType(
+      adjustedExpressionType(source), adjustedExpressionType(p_common_source)));
   SgExpression *previous = p_common_source;
   set_common_source(source);
   source->set_parent(this);
