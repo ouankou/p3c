@@ -364,8 +364,14 @@ static bool isRenamed(SgNonrealDecl *use, SgFunctionDeclaration *user) {
   return renamed;
 }
 
+static SgScopeStatement *scopeOfTemplate(SgNonrealDecl *use) {
+  SgDeclarationStatement *target = use->get_templateDeclaration();
+  return target != nullptr ? target->get_scope() : nullptr;
+}
+
 static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
-                                       SgFunctionDeclaration *user) {
+                                       SgFunctionDeclaration *user,
+                                       bool add_namespaces = false) {
   auto *outer = isSgNonrealDecl(scopeOwner(use));
   if (outer == nullptr && isRenamed(use, user))
     return Outliner::buildDependentName(use->get_templateDeclaration(), user);
@@ -373,13 +379,25 @@ static SgNonrealDecl *copyCompleteName(SgNonrealDecl *use,
   for (SgTemplateArgument *argument : use->get_tpl_args())
     arguments.push_back(copyArgument(argument));
   SgScopeStatement *scope =
-      outer != nullptr ? copyCompleteName(outer, user)->get_nonreal_decl_scope()
-                       : use->get_scope();
+      outer != nullptr
+          ? copyCompleteName(outer, user, add_namespaces)
+                ->get_nonreal_decl_scope()
+          : (add_namespaces ? scopeOfTemplate(use) : use->get_scope());
   SgNonrealDecl *result = buildName(use->get_name(), scope,
                                     arguments.empty() ? nullptr : &arguments,
                                     use->get_templateDeclaration());
   result->set_has_template_keyword(outer != nullptr && !arguments.empty());
   return result;
+}
+
+SgNonrealDecl *Outliner::buildNameFromNamespace(SgNonrealDecl *use,
+                                                SgFunctionDeclaration *user) {
+  SgNonrealDecl *outermost = use;
+  while (auto *outer = isSgNonrealDecl(scopeOwner(outermost)))
+    outermost = outer;
+  return isSgNamespaceDefinitionStatement(scopeOfTemplate(outermost))
+             ? copyCompleteName(use, user, true)
+             : nullptr;
 }
 
 // Rebuilds a complete name if the function names the template parameters in

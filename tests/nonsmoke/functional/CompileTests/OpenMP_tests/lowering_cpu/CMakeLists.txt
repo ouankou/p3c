@@ -10,6 +10,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_array_parameters.cpp
     rex_omp_lowering_array_reductions.c
     rex_omp_lowering_array_reductions.cpp
+    rex_omp_lowering_base_members.cpp
     rex_omp_lowering_cancellation.c
     rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
@@ -178,6 +179,7 @@ endif()
 # These also run with -rose:unparse_tokens.  Unchanged code is copied from the
 # source then, so a change that isn't recorded gets lost.
 set(OMP_LOWERING_CPU_TOKEN_CASES
+    rex_omp_lowering_base_members.cpp
     rex_omp_lowering_constants.cpp
     rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_mappers.c

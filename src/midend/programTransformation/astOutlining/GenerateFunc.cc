@@ -3730,18 +3730,7 @@ static void nameTemplateMembers(SgBasicBlock *region) {
       SageInterface::setOneSourcePositionForTransformation(name);
       SageInterface::replaceExpression(isSgExpression(node), name);
     }
-    // A dependent name has exactly the qualifiers that it was written with.
-    int length = 0;
-    for (SgNode *scope = outside->get_parent();
-         scope != nullptr && isSgGlobal(scope) == nullptr;
-         scope = scope->get_parent())
-      if (auto *space = isSgNamespaceDefinitionStatement(scope))
-        length += !space->get_namespaceDeclaration()->get_isUnnamedNamespace();
-      else
-        length += isSgNonrealDecl(scope) != nullptr;
-    name->set_explicit_global_qualification(false);
-    name->set_explicit_name_qualification_tokens(SgStringList());
-    name->set_explicit_name_qualification_length(length);
+    ASTtools::writeWholeQualifier(name);
   }
 }
 

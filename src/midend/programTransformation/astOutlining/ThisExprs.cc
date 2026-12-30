@@ -414,28 +414,154 @@ static bool isImplicitMemberVarRef(const SgVarRefExp *var_ref) {
   return true;
 }
 
-// The calls of member functions and the data members that use the object of the
+// The member function whose object a statement can use.  A lambda has to
+// capture the object.
+static SgMemberFunctionDeclaration *
+findFunctionWithObject(const SgStatement *statement) {
+  SgFunctionDeclaration *function =
+      getEnclosingFunctionDeclaration(const_cast<SgStatement *>(statement));
+  while (auto *member = isSgMemberFunctionDeclaration(function)) {
+    auto *record = isSgClassDefinition(member->get_scope());
+    if (record == nullptr || record->get_declaration()->get_class_type() !=
+                                 SgClassDeclaration::e_lambda_closure)
+      return isNonStaticMemberFunctionDecl(member) ? member : nullptr;
+    auto *lambda = getEnclosingNode<SgLambdaExp>(member);
+    ROSE_ASSERT(lambda != nullptr);
+    const auto &captures =
+        lambda->get_lambda_capture_list()->get_capture_list();
+    if (!lambda->get_capture_default() &&
+        std::none_of(captures.begin(), captures.end(),
+                     [](const SgLambdaCapture *capture) {
+                       return isSgThisExp(capture->get_capture_variable());
+                     }))
+      return nullptr;
+    function = getEnclosingFunctionDeclaration(lambda);
+  }
+  return nullptr;
+}
+
+static bool isBaseClass(SgType *type, const SgClassDefinition *record) {
+  auto *name = isSgNonrealType(type);
+  auto *parameter =
+      name != nullptr ? isSgNonrealDecl(name->get_declaration()) : nullptr;
+  if (parameter != nullptr && !parameter->get_is_template_param())
+    parameter = nullptr;
+  for (SgBaseClass *base : record->get_inheritances()) {
+    if (auto *dependent = isSgNonrealBaseClass(base)) {
+      auto *written = isSgTemplateType(
+          base->get_source_type()->stripType(SgType::STRIP_MODIFIER_TYPE));
+      if (parameter != nullptr && written != nullptr &&
+          parameter->get_template_parameter_depth() ==
+              written->get_template_parameter_depth() &&
+          parameter->get_template_parameter_position() ==
+              written->get_template_parameter_position())
+        return true;
+      if (isEquivalentType(dependent->get_base_class_nonreal()->get_type(),
+                           type))
+        return true;
+      continue;
+    }
+    SgClassDeclaration *declaration = base->get_base_class();
+    if (declaration == nullptr)
+      continue;
+    if (isEquivalentType(declaration->get_type(), type))
+      return true;
+    auto *defining =
+        isSgClassDeclaration(declaration->get_definingDeclaration());
+    if (defining != nullptr && defining->get_definition() != nullptr &&
+        isBaseClass(type, defining->get_definition()))
+      return true;
+  }
+  return false;
+}
+
+// Can only a constant stand here?
+static bool isInConstantExpression(SgExpression *expression) {
+  for (SgNode *node = expression; !isSgScopeStatement(node);
+       node = node->get_parent()) {
+    if (isSgTemplateArgument(node) || isSgStaticAssertionDeclaration(node) ||
+        isSgCaseOptionStmt(node))
+      return true;
+    if (auto *declaration = isSgVariableDeclaration(node))
+      return declaration->get_is_constexpr();
+  }
+  return false;
+}
+
+static SgNode *qualifierOf(const SgNonrealDecl *name) {
+  return SageBuilder::getDeclarationScopeOwner(
+      isSgDeclarationScope(name->get_scope()));
+}
+
+// `object->Base<T>::name` needs all namespaces of the template if the type of
+// the object depends on a template: Clang doesn't find the template otherwise.
+static void qualifyFromGlobalScope(SgNonrealRefExp *name) {
+  SgNonrealDecl *declaration =
+      Outliner::buildNameFromNamespace(name->get_symbol()->get_declaration(),
+                                       getEnclosingFunctionDeclaration(name));
+  if (declaration == nullptr)
+    return;
+  name->set_symbol(
+      isSgNonrealSymbol(declaration->get_symbol_from_symbol_table()));
+  ASTtools::writeWholeQualifier(name, true);
+}
+
+// Is `Base<T>::name` a member of the object?  Only instances of the template
+// know what the name means.  An object can also name a static member, but the
+// address of a member isn't one of its object, and a constant is static.
+static bool isImplicitBaseMember(SgNonrealRefExp *name,
+                                 const SgClassDefinition *record) {
+  SgNode *parent = name->get_parent();
+  auto *access = isSgBinaryOp(parent);
+  if ((isSgDotExp(parent) || isSgArrowExp(parent)) &&
+      access->get_rhs_operand() == name)
+    return false;
+  auto *address = isSgAddressOfOp(parent);
+  if (address != nullptr && address->get_address_operand_form() ==
+                                SgAddressOfOp::e_address_operand_qualified_id)
+    return false;
+  auto *owner = isSgDeclarationStatement(
+      qualifierOf(name->get_symbol()->get_declaration()));
+  auto *qualifier = isSgNonrealDecl(owner);
+  SgType *type = qualifier != nullptr ? qualifier->get_type() : nullptr;
+  if (qualifier != nullptr)
+    owner = qualifier->get_templateDeclaration();
+  if (!isSgTemplateTypedefDeclaration(owner))
+    if (auto *alias = isSgTypedefDeclaration(owner))
+      type = alias->get_base_type();
+  return type != nullptr &&
+         isBaseClass(type->stripType(SgType::STRIP_TYPEDEF_TYPE), record) &&
+         !isInConstantExpression(name);
+}
+
+// The calls of member functions and the members that use the object of the
 // enclosing member function without writing `this`
 struct ImplicitThisUses {
   std::vector<SgFunctionCallExp *> calls;
-  std::vector<SgVarRefExp *> members;
+  std::vector<SgExpression *> members;
 
   bool empty() const { return calls.empty() && members.empty(); }
 };
 
 static ImplicitThisUses collectImplicitThisUses(SgBasicBlock *body) {
   ImplicitThisUses uses;
+  const SgMemberFunctionDeclaration *function = findFunctionWithObject(body);
+  const SgClassDefinition *record =
+      function != nullptr ? isSgClassDefinition(function->get_scope())
+                          : nullptr;
   for (SgNode *node : NodeQuery::querySubTree(body, V_SgExpression)) {
     auto *call = isSgFunctionCallExp(node);
-    auto *member = isSgVarRefExp(node);
-    if ((!isImplicitMemberFunctionCall(call) &&
-         !isImplicitMemberVarRef(member)) ||
+    auto *name = isSgNonrealRefExp(node);
+    const bool is_call = isImplicitMemberFunctionCall(call);
+    if ((!is_call && !isImplicitMemberVarRef(isSgVarRefExp(node)) &&
+         (name == nullptr || record == nullptr ||
+          !isImplicitBaseMember(name, record))) ||
         ASTtools::belongsToNestedClass(node, body))
       continue;
-    if (call != nullptr)
+    if (is_call)
       uses.calls.push_back(call);
     else
-      uses.members.push_back(member);
+      uses.members.push_back(isSgExpression(node));
   }
   return uses;
 }
@@ -492,23 +618,26 @@ static void replaceImplicitMemberFunctionCalls(
   }
 }
 
-static void
-replaceImplicitMemberVarRefs(const std::vector<SgVarRefExp *> &members,
-                             SgVariableSymbol *sym) {
-  for (SgVarRefExp *var_ref : members) {
+static void replaceImplicitMembers(const std::vector<SgExpression *> &members,
+                                   SgVariableSymbol *sym) {
+  for (SgExpression *member : members) {
     SgVarRefExp *this_ref = SageBuilder::buildVarRefExp(sym);
     ROSE_ASSERT(this_ref != NULL);
 
     // `base::member` keeps its qualification.
-    SgExpression *member_ref = SageInterface::copyExpression(var_ref);
+    SgExpression *member_ref = SageInterface::copyExpression(member);
     ROSE_ASSERT(member_ref != NULL);
 
     SgArrowExp *arrow = SageBuilder::buildArrowExp(this_ref, member_ref,
                                                    member_ref->get_type());
     ROSE_ASSERT(arrow != NULL);
-    SageInterface::publishGeneratedSubtreeOutputOwner(arrow, var_ref);
+    arrow->set_need_paren(member_ref->get_need_paren());
+    member_ref->set_need_paren(false);
+    SageInterface::publishGeneratedSubtreeOutputOwner(arrow, member);
 
-    SageInterface::replaceExpression(var_ref, arrow);
+    SageInterface::replaceExpression(member, arrow);
+    if (auto *name = isSgNonrealRefExp(member_ref))
+      qualifyFromGlobalScope(name);
   }
 }
 
@@ -518,9 +647,13 @@ void ASTtools::replaceThis(SgBasicBlock *body, SgVariableDeclaration *pointer) {
   const ImplicitThisUses implicit_uses = collectImplicitThisUses(body);
   SgVariableSymbol *symbol = SageInterface::getFirstVarSym(pointer);
   ROSE_ASSERT(symbol != nullptr);
+  for (const SgThisExp *object : this_exprs)
+    if (auto *arrow = isSgArrowExp(object->get_parent()))
+      if (auto *name = isSgNonrealRefExp(arrow->get_rhs_operand()))
+        qualifyFromGlobalScope(name);
   replaceThisExprs(this_exprs, pointer);
   replaceImplicitMemberFunctionCalls(implicit_uses.calls, symbol);
-  replaceImplicitMemberVarRefs(implicit_uses.members, symbol);
+  replaceImplicitMembers(implicit_uses.members, symbol);
 }
 
 SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
@@ -552,10 +685,7 @@ SgBasicBlock *Outliner::Preprocess::transformThisExprs(SgBasicBlock *b) {
   SgSymbol *sym = NULL;
   SgType *this_pointer_type = NULL;
   const SgFunctionDefinition *func_def = ASTtools::findFirstFuncDef(b);
-  const SgMemberFunctionDeclaration *member_decl =
-      func_def != NULL
-          ? isSgMemberFunctionDeclaration(func_def->get_declaration())
-          : NULL;
+  const SgMemberFunctionDeclaration *member_decl = findFunctionWithObject(b);
   if (!this_exprs.empty())
     sym = getThisSymbolAndVerify(this_exprs, &this_pointer_type);
   // The type of `this` can have the names that the parameters of the templates
