@@ -178,6 +178,8 @@ void __kmpc_fork_call(ident_t *, int, kmpc_micro_t, ...);
 void __kmpc_atomic_start(void);
 void __kmpc_atomic_end(void);
 void __kmpc_push_num_threads(ident_t *, int, int);
+void __kmpc_fork_teams(ident_t *, int, kmpc_micro_t, ...);
+void __kmpc_push_num_teams(ident_t *, int, int, int);
 int __kmpc_global_thread_num(ident_t *);
 int __kmpc_single(ident_t *, int);
 void __kmpc_end_single(ident_t *, int);
@@ -215,6 +217,12 @@ void __kmpc_for_static_init_4(ident_t *, int, int, int *, int *, int *, int *,
 void __kmpc_for_static_init_8(ident_t *, int, int, int *, int64_t *, int64_t *,
                               int64_t *, int64_t, int64_t);
 void __kmpc_for_static_fini(ident_t *, int);
+/* Give a team its part of a loop. There can also be only one team. */
+void rex_omp_distribute_init_4(ident_t *, int, int, int *last, int *lower,
+                               int *upper, int *stride, int step, int chunk);
+void rex_omp_distribute_init_8(ident_t *, int, int, int *last, int64_t *lower,
+                               int64_t *upper, int64_t *stride, int64_t step,
+                               int64_t chunk);
 void __kmpc_dispatch_fini_4(ident_t *, int);
 void __kmpc_dispatch_fini_8(ident_t *, int);
 void __kmpc_dispatch_init_4(ident_t *, int, int, int, int, int, int);

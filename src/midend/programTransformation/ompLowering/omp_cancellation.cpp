@@ -20,13 +20,18 @@ using namespace OmpSupport;
 namespace {
 
 // What the runtime calls the constructs
-enum CancelKind { kRegion = 1, kLoop = 2, kSections = 3, kTasks = 4 };
+enum CancelKind {
+  kRegion = 1,
+  kWorksharingLoop = 2,
+  kSections = 3,
+  kTasks = 4
+};
 
 CancelKind getKind(SgOmpExecStatement *directive) {
   if (hasClause(directive, V_SgOmpParallelClause))
     return kRegion;
   if (hasClause(directive, V_SgOmpForClause))
-    return kLoop;
+    return kWorksharingLoop;
   if (hasClause(directive, V_SgOmpSectionsClause))
     return kSections;
   ROSE_ASSERT(hasClause(directive, V_SgOmpTaskgroupClause));
@@ -157,7 +162,7 @@ bool isWorksharing(SgNode *node) {
 } // namespace
 
 bool OmpSupport::canBeCanceled(SgStatement *construct) {
-  return !findCancellations(construct, {kLoop, kSections}).empty();
+  return !findCancellations(construct, {kWorksharingLoop, kSections}).empty();
 }
 
 // All threads leave the region after the same barrier:
@@ -288,7 +293,7 @@ void OmpSupport::cancelTask(SgOmpTaskStatement *task) {
 void OmpSupport::cancelWorksharing(SgStatement *code, SgWhileStmt *chunks,
                                    SgBasicBlock *block) {
   const std::vector<SgOmpExecStatement *> cancellations =
-      findCancellations(code, {kLoop, kSections});
+      findCancellations(code, {kWorksharingLoop, kSections});
   if (cancellations.empty())
     return;
   if (chunks == nullptr) {
@@ -319,7 +324,8 @@ OmpSupport::buildEndOfCancellation(SgOmpClauseBodyStatement *construct,
                                    SgScopeStatement *scope) {
   return buildCallStatement(
       "rex_omp_end_cancellation",
-      buildExprListExp(buildIntVal(isLoop(construct) ? kLoop : kSections)),
+      buildExprListExp(
+          buildIntVal(isLoop(construct) ? kWorksharingLoop : kSections)),
       scope);
 }
 
@@ -335,8 +341,9 @@ const char *OmpSupport::unsupportedCancellation(SgOmpExecStatement *directive) {
   case kRegion:
     matches = isSgOmpParallelStatement(construct) != nullptr;
     break;
-  case kLoop:
-    matches = isSgOmpForStatement(construct) != nullptr;
+  case kWorksharingLoop:
+    matches = isSgOmpForStatement(construct) != nullptr ||
+              isSgOmpDistributeParallelForStatement(construct) != nullptr;
     break;
   case kSections:
     matches = isSgOmpSectionStatement(construct) != nullptr ||

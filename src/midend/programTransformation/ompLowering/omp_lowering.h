@@ -131,6 +131,9 @@ SgBasicBlock *replaceByBlock(SgStatement *directive);
 SgBasicBlock *replaceByRegion(SgOmpClauseBodyStatement *directive,
                               SgVariableDeclaration *is_last = nullptr);
 
+//! Detach the body of a directive.
+SgStatement *takeBody(SgOmpClauseBodyStatement *directive);
+
 //! Create a directive for the region of another one, at its source position.
 void initializeDirective(SgOmpClauseBodyStatement *directive, SgStatement *body,
                          const SgOmpClauseBodyStatement *source);
@@ -258,11 +261,40 @@ enum LeafConstruct : unsigned {
   kTeams = 2,
   kDistribute = 4,
   kParallel = 8,
-  kFor = 16
+  kFor = 16,
+  kMasked = 32,
+  kTaskloop = 64,
+  kSimd = 128,
+  kLoop = 256
 };
 
-//! The constructs of a directive that can be a part of a kernel, or 0
+//! The constructs of a directive, or 0 for one that is never combined
 unsigned leafConstructs(const SgNode *directive);
+
+//! Create the directive that consists of these constructs. The result is null
+//! if OpenMP has none.
+SgOmpClauseBodyStatement *buildDirective(unsigned constructs);
+
+//! Give the clauses of a directive to those that take its place, the outer ones
+//! first. It can be one of them.
+void separateClauses(SgOmpClauseBodyStatement *source,
+                     const std::vector<SgOmpClauseBodyStatement *> &parts);
+
+//! Replace loop constructs with the ones that they stand for, and combined
+//! directives with the same ones without simd.
+void chooseConstructs(SgSourceFile *file);
+
+//! Replace the combined directives for the host with one directive for each
+//! construct. Only `distribute parallel for` stays together.
+void separateConstructs(SgSourceFile *file);
+
+//! Let the threads of a team share a part of the loop that the team got.
+void shareAmongThreads(SgOmpDistributeParallelForStatement *distribute,
+                       SgForStatement *part);
+
+//! Copy the variables to the device and back if no clause does so.
+void mapVariables(SgOmpClauseBodyStatement *target,
+                  const SgInitializedNamePtrList &variables);
 
 //! Translate omp for loops
 void transOmpLoop(SgNode *node, bool has_dependences = false);
