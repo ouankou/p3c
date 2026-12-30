@@ -508,9 +508,8 @@ static SgType *resolveDeducedType(SgType *type) {
 // The type for a copy of a variable.  In a template, only its name can tell the
 // type of a variable with `auto`.
 static SgType *buildCopyType(SgExpression *variable) {
-  SgType *type = resolveDeducedType(variable->get_type());
-  if (auto *reference = isSgReferenceType(type))
-    type = reference->get_base_type();
+  SgType *type =
+      Outliner::captureValueType(resolveDeducedType(variable->get_type()));
   return SageInterface::is_Cxx_language() && !Outliner::canBeWritten(type)
              ? buildTypeOfType(copyExpression(variable), nullptr, false)
              : type;
@@ -518,9 +517,9 @@ static SgType *buildCopyType(SgExpression *variable) {
 
 SgType *stripTypeAliasesAndReferences(SgType *type) {
   SgType *result = stripTypeAliases(type);
-  while (SgReferenceType *ref_type = isSgReferenceType(result)) {
-    result = stripTypeAliases(ref_type->get_base_type());
-  }
+  for (SgType *next = Outliner::captureValueType(result); next != result;
+       next = Outliner::captureValueType(result))
+    result = stripTypeAliases(next);
   return result;
 }
 
@@ -9553,6 +9552,11 @@ static void transOmpVariablesWithContext(
     if (isReductionVar)
       findArrayPart(reduction_item, subscripts);
     ReducedElements elements;
+    // A parameter that is declared as an array is a pointer.  One that refers
+    // to an array isn't.
+    const bool is_array_parameter =
+        isSgArrayType(base_type) != nullptr &&
+        isSgFunctionDefinition(orig_var->get_scope()) != nullptr;
     bool copies_elements = false;
 
     // step 1. Insert local declaration for private, firstprivate, lastprivate
@@ -9592,9 +9596,6 @@ static void transOmpVariablesWithContext(
       const bool is_copyin =
           isInClauseVariableList(orig_var, clause_stmt, V_SgOmpCopyinClause);
       auto *array_type = isSgArrayType(stripTypeAliases(effective_type));
-      const bool is_function_scope_array =
-          array_type != nullptr &&
-          isSgFunctionDefinition(orig_var->get_scope()) != nullptr;
 
       if (is_copyin) {
         fprintf(stderr,
@@ -9604,13 +9605,13 @@ static void transOmpVariablesWithContext(
         ROSE_ABORT();
       }
 
-      if (!is_function_scope_array || is_firstprivate || !subscripts.empty()) {
+      if (!is_array_parameter || is_firstprivate || !subscripts.empty()) {
         // C/C++ function parameters declared as arrays decay to pointers. For
         // firstprivate, create a local pointer copy instead of rewriting uses
         // with an extra dereference, which can create invalid forms such as
         // *(*M) or *(*v2) after outlining.
         SgType *local_type = effective_type;
-        if (is_function_scope_array)
+        if (is_array_parameter)
           local_type = buildPointerType(array_type->get_base_type());
         else if (array_type != nullptr)
           // The elements are assigned below.
@@ -9621,7 +9622,7 @@ static void transOmpVariablesWithContext(
           local_decl =
               declareReducedPart(subscripts, orig_var_exp, private_name,
                                  local_type, bb1, front_stmt_list, elements);
-        } else if (is_firstprivate && !is_function_scope_array &&
+        } else if (is_firstprivate && !is_array_parameter &&
                    !isAcceleratorModel && array_type != nullptr &&
                    hasCopiedElements(array_type)) {
           SgClassDeclaration *structure = Outliner::addCopyStructure(
@@ -9640,7 +9641,7 @@ static void transOmpVariablesWithContext(
           // should be initialized element-by-element
           // Liao, 4/12/2010
           if (is_firstprivate &&
-              (array_type == nullptr || is_function_scope_array)) {
+              (array_type == nullptr || is_array_parameter)) {
             init = buildAssignInitializer(copyExpression(orig_var_exp),
                                           local_type);
           }
@@ -9677,7 +9678,7 @@ static void transOmpVariablesWithContext(
                                V_SgOmpFirstprivateClause) &&
         isSgArrayType(
             stripTypeAliasesAndReferences(orig_var_exp->get_type())) &&
-        !isSgFunctionDefinition(orig_var->get_scope()) && !copies_elements) {
+        !is_array_parameter && !copies_elements) {
       SgInitializedName *leftArray = getFirstInitializedName(local_decl);
       SgBasicBlock *arrayAssign = generateArrayAssignmentStatements(
           leftArray->get_name().getString(), buildVarRefExp(leftArray),
