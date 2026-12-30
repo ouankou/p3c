@@ -1,6 +1,7 @@
 #include "sage3basic.h"
 
 #include "nameQualificationSupport.h"
+#include "ompSupport.h"
 #include "unparser.h"
 
 #include <algorithm>
@@ -1481,20 +1482,6 @@ void applyClassAccessLabelState(const SgAccessLabelStatement *label,
   ROSE_ABORT();
 }
 
-bool isCxxClassNonentityDirective(const SgDeclarationStatement *member) {
-  return isSgOmpBeginDeclareVariantStatement(member) != nullptr ||
-         isSgOmpEndDeclareVariantStatement(member) != nullptr ||
-         isSgOmpDeclareTargetStatement(member) != nullptr ||
-         isSgOmpEndDeclareTargetStatement(member) != nullptr ||
-         isSgOmpBeginDeclareTargetStatement(member) != nullptr ||
-         isSgOmpAssumesStatement(member) != nullptr ||
-         isSgOmpBeginAssumesStatement(member) != nullptr ||
-         isSgOmpEndAssumesStatement(member) != nullptr ||
-         isSgOmpGroupprivateStatement(member) != nullptr ||
-         isSgOmpRequiresStatement(member) != nullptr ||
-         isSgAccRoutineStatement(member) != nullptr;
-}
-
 void validateClassMemberAccess(const SgClassDefinition *class_defn,
                                const SgDeclarationStatement *member,
                                const SgUnparse_Info &info) {
@@ -1799,7 +1786,7 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
     return;
   }
   if (isSgPragmaDeclaration(member) != nullptr ||
-      isCxxClassNonentityDirective(member)) {
+      OmpSupport::isDeclarativeDirective(member)) {
     if (!access.isNotApplicable()) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[class-member-access]: class=%s "

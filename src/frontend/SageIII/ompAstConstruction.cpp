@@ -1468,6 +1468,14 @@ void initializeGeneratedOpenMPStatement(SgStatement *statement) {
     ROSE_ABORT();
   }
 
+  // A directive in a class isn't a member that has an access.
+  if (auto *directive = isSgDeclarationStatement(statement)) {
+    SgAccessModifier &access =
+        directive->get_declarationModifier().get_accessModifier();
+    access.setNotApplicable();
+    access.set_is_explicit(false);
+  }
+
   Sg_File_Info *file_info = located->get_file_info();
   Sg_File_Info *start = located->get_startOfConstruct();
   Sg_File_Info *end = located->get_endOfConstruct();
@@ -9403,35 +9411,12 @@ SgStatement *convertOmpEndDeclareVariantDirective(
   return result;
 }
 
-static void
-publishOpenMPNonentityDeclarationAccess(SgDeclarationStatement *declaration,
-                                        const char *producer) {
-  if (declaration == nullptr || producer == nullptr) {
-    std::cerr << "REX_OMP_AST_INVARIANT[nonentity-access]: producer="
-              << (producer != nullptr ? producer : "<null>")
-              << " requires one declaration" << std::endl;
-    ROSE_ABORT();
-  }
-  SgAccessModifier &access =
-      declaration->get_declarationModifier().get_accessModifier();
-  access.setNotApplicable();
-  access.set_is_explicit(false);
-  if (!access.isNotApplicable() || access.get_is_explicit()) {
-    std::cerr << "REX_OMP_AST_INVARIANT[nonentity-access]: producer="
-              << producer << " failed to publish non-entity access"
-              << std::endl;
-    ROSE_ABORT();
-  }
-}
-
 // Convert an OpenMPIR Declare Target Directive to a ROSE node
 SgStatement *convertOmpDeclareTargetDirective(
     std::pair<SgPragmaDeclaration *, OpenMPDirective *>
         current_OpenMPIR_to_SageIII) {
   SgOmpDeclareTargetStatement *result = new SgOmpDeclareTargetStatement();
   result->set_firstNondefiningDeclaration(result);
-  publishOpenMPNonentityDeclarationAccess(result,
-                                          "convertOmpDeclareTargetDirective");
   result->set_use_underscore_spelling(
       current_OpenMPIR_to_SageIII.second->getDeclareTargetUnderscore());
   SgOmpClause::omp_when_context_kind_enum device_type_kind =
@@ -9517,8 +9502,6 @@ SgStatement *convertOmpEndDeclareTargetDirective(
         current_OpenMPIR_to_SageIII) {
   SgOmpEndDeclareTargetStatement *result = new SgOmpEndDeclareTargetStatement();
   result->set_firstNondefiningDeclaration(result);
-  publishOpenMPNonentityDeclarationAccess(
-      result, "convertOmpEndDeclareTargetDirective");
   result->set_use_underscore_spelling(
       current_OpenMPIR_to_SageIII.second->getDeclareTargetUnderscore());
 

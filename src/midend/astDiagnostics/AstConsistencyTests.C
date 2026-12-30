@@ -16,6 +16,8 @@
 
 #include "AstTraversal.h"
 
+#include "ompSupport.h"
+
 #include <sstream>
 
 using namespace std;
@@ -27,20 +29,6 @@ void rosePhaseTrace(const char *phase) {
     fprintf(stderr, "ROSE_PHASE %s\n", phase);
     fflush(stderr);
   }
-}
-
-bool isOpenmpNonentityDirective(const SgNode *node) {
-  return isSgOmpBeginDeclareVariantStatement(node) != NULL ||
-         isSgOmpEndDeclareVariantStatement(node) != NULL ||
-         isSgOmpDeclareTargetStatement(node) != NULL ||
-         isSgOmpEndDeclareTargetStatement(node) != NULL ||
-         isSgOmpBeginDeclareTargetStatement(node) != NULL ||
-         isSgOmpAssumesStatement(node) != NULL ||
-         isSgOmpBeginAssumesStatement(node) != NULL ||
-         isSgOmpEndAssumesStatement(node) != NULL ||
-         isSgOmpGroupprivateStatement(node) != NULL ||
-         isSgOmpRequiresStatement(node) != NULL ||
-         isSgAccRoutineStatement(node) != NULL;
 }
 
 struct ChildPointerCollector : SimpleReferenceToPointerHandler {
@@ -3400,7 +3388,7 @@ void TestExpressionTypes::visit(SgNode *node) {
       const SgAccessModifier &access =
           member->get_declarationModifier().get_accessModifier();
       if (isSgPragmaDeclaration(member) != nullptr ||
-          isOpenmpNonentityDirective(member)) {
+          OmpSupport::isDeclarativeDirective(member)) {
         if (!access.isNotApplicable() || access.get_is_explicit()) {
           fprintf(stderr,
                   "REX_AST_INVARIANT[class-nonentity-access]: member=%p "
@@ -4858,7 +4846,7 @@ void TestMangledNames::visit(SgNode *node) {
     ROSE_ASSERT(nrdecl != NULL || declarationStatement->get_scope() != NULL);
     if (nrdecl == NULL)
       ROSE_ASSERT(SgNode::isLiveNode(declarationStatement->get_scope()));
-    if (!isOpenmpNonentityDirective(node))
+    if (!OmpSupport::isDeclarativeDirective(node))
       mangledName = declarationStatement->get_mangled_name().getString();
   }
 

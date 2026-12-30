@@ -260,6 +260,10 @@ bool isDirective(omp_construct_enum omp_type);
 //! Check if an OpenMP directive has a structured body
 bool isDirectiveWithBody(omp_construct_enum omp_type);
 
+//! Check if a node is an OpenMP directive among declarations.  It declares
+//! nothing by itself, so it has no name, and no access as a member of a class.
+bool isDeclarativeDirective(const SgNode *node);
+
 //! Check if an OpenMP construct is a clause
 bool isClause(omp_construct_enum omp_type);
 
