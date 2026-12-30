@@ -25,7 +25,10 @@ class SgExpression;
 #undef IF
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "argumentConversions.h"
+#include "builtInOperators.h"
 #include "directiveNames.h"
+#include "directiveOperators.h"
 #include "ompAstConstruction.h"
 #include "sage3basic.h" // Sage Interface and Builders
 #include "sageBuilder.h"
@@ -40,6 +43,7 @@ class SgExpression;
 #include <memory>
 #include <set>
 #include <stdio.h>
+#include <utility>
 #include <vector>
 
   using namespace OmpSupport;
@@ -410,28 +414,8 @@ class SgExpression;
     return isSgPointerType(type);
   }
 
-  // ptrdiff_t: the signed type that corresponds to size_t
-  static SgType *buildOpenMPCxxPointerDifferenceType() {
-    SgType *size_type = stripOpenMPCxxValueType(
-        SageInterface::requireTargetSizeType(omp_directive_node));
-    if (isSgTypeUnsignedInt(size_type)) {
-      return SageBuilder::buildIntType();
-    }
-    if (isSgTypeUnsignedLong(size_type)) {
-      return SageBuilder::buildLongType();
-    }
-    ROSE_ASSERT(isSgTypeUnsignedLongLong(size_type));
-    return SageBuilder::buildLongLongType();
-  }
-
-  static SgType *deriveOpenMPArraySectionResultType(SgExpression * base) {
-    if (base == NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: C/C++ array "
-                   "section has no exact base expression\n";
-      ROSE_ABORT();
-    }
-
-    SgType *base_type = stripOpenMPCxxValueType(base->get_type());
+  static SgType *deriveOpenMPElementType(SgType * base_type) {
+    base_type = stripOpenMPCxxValueType(base_type);
 
     SgType *result_type = NULL;
     if (SgPointerType *pointer = decayedOpenMPCxxPointerType(base_type)) {
@@ -439,8 +423,7 @@ class SgExpression;
     } else {
       std::cerr << "REX_OMP_AST_INVARIANT[array-section-base]: expected a "
                    "pointer or array type, got "
-                << (base_type != NULL ? base_type->class_name() : "<null>")
-                << "\n";
+                << base_type->class_name() << "\n";
       ROSE_ABORT();
     }
 
@@ -466,12 +449,47 @@ class SgExpression;
     return type;
   }
 
+  static SgType *deriveOpenMPArraySectionResultType(SgExpression * base) {
+    return deriveOpenMPElementType(
+        requireOpenMPSageExpressionType(base, "C/C++ array section"));
+  }
+
+  // The type of the operand of a built-in operator
+  static SgType *requireOpenMPSageOperandType(BuiltInOperator operation,
+                                              SgExpression * operand,
+                                              const char *role) {
+    requireOpenMPSageExpressionType(operand, role);
+    return builtInOperandTypes(operation, {operand}, omp_directive_node)
+        .front();
+  }
+
+  // The types of the operands of a built-in operator
+  static SgTypePtrList requireOpenMPSageOperandTypes(
+      BuiltInOperator operation, SgExpression * lhs, SgExpression * rhs) {
+    requireOpenMPSageExpressionType(lhs, "C/C++ left operand");
+    requireOpenMPSageExpressionType(rhs, "C/C++ right operand");
+    return builtInOperandTypes(operation, {lhs, rhs}, omp_directive_node);
+  }
+
   static SgType *deriveOpenMPCxxAssignmentResultType(SgExpression * lhs,
                                                      SgExpression * rhs) {
     SgType *lhs_type =
         requireOpenMPSageExpressionType(lhs, "C/C++ assignment left operand");
     requireOpenMPSageExpressionType(rhs, "C/C++ assignment right operand");
     return lhs_type;
+  }
+
+  static SgType *deriveOpenMPCxxCompoundAssignmentResultType(
+      BuiltInOperator operation, SgExpression * lhs, SgExpression * rhs) {
+    SgType *type =
+        requireOpenMPSageOperandTypes(operation, lhs, rhs).front();
+    if (SageInterface::is_Cxx_language() &&
+        isSgClassType(stripOpenMPCxxValueType(type)) != NULL) {
+      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C++ "
+                   "compound assignment has a non-scalar left operand\n";
+      ROSE_ABORT();
+    }
+    return type;
   }
 
   static bool isOpenMPCxxIntegerType(SgType * type) {
@@ -504,10 +522,10 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxIntegerBinaryResultType(
       SgExpression * lhs, SgExpression * rhs, bool shift) {
-    SgType *lhs_type =
-        requireOpenMPSageExpressionType(lhs, "C/C++ integer left operand");
-    SgType *rhs_type =
-        requireOpenMPSageExpressionType(rhs, "C/C++ integer right operand");
+    const SgTypePtrList types =
+        requireOpenMPSageOperandTypes(BuiltInOperator::integer, lhs, rhs);
+    SgType *lhs_type = types.front();
+    SgType *rhs_type = types.back();
     if (!isOpenMPCxxIntegerType(lhs_type) ||
         !isOpenMPCxxIntegerType(rhs_type)) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
@@ -548,10 +566,12 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary operation,
                                                 SgExpression * operand) {
-    SgType *operand_type =
-        requireOpenMPSageExpressionType(operand, "C/C++ unary operand");
+    const char *role = "C/C++ unary operand";
+    SgType *operand_type = requireOpenMPSageExpressionType(operand, role);
     switch (operation) {
     case OpenMPCxxUnary::step:
+      operand_type =
+          requireOpenMPSageOperandType(BuiltInOperator::step, operand, role);
       if (!isOpenMPCxxArithmeticType(operand_type) &&
           isSgPointerType(stripOpenMPCxxValueType(operand_type)) == NULL) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
@@ -560,12 +580,16 @@ class SgExpression;
       }
       return operand_type;
     case OpenMPCxxUnary::plus:
+      operand_type = requireOpenMPSageOperandType(
+          BuiltInOperator::plus, operand, role);
       if (SageInterface::is_Cxx_language()) {
         if (SgPointerType *pointer = decayedOpenMPCxxPointerType(operand_type))
           return pointer;
       }
       [[fallthrough]];
     case OpenMPCxxUnary::minus:
+      operand_type = requireOpenMPSageOperandType(
+          BuiltInOperator::minus, operand, role);
       if (!isOpenMPCxxArithmeticType(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "unary arithmetic has a non-arithmetic operand\n";
@@ -583,6 +607,8 @@ class SgExpression;
                  ? static_cast<SgType *>(SageBuilder::buildIntType())
                  : static_cast<SgType *>(SageBuilder::buildBoolType());
     case OpenMPCxxUnary::bit_complement:
+      operand_type = requireOpenMPSageOperandType(
+          BuiltInOperator::complement, operand, role);
       if (!isOpenMPCxxIntegerType(operand_type)) {
         std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C/C++ "
                      "bit complement has a non-integer operand\n";
@@ -595,10 +621,8 @@ class SgExpression;
   }
 
   // "&Class::member" points to a member of any object, unless it is static.
-  static SgType *deriveOpenMPCxxAddressType(SgExpression * operand,
-                                            bool is_qualified_name) {
-    SgType *type =
-        requireOpenMPSageExpressionType(operand, "C/C++ address operand");
+  // Null if the operand is something else.
+  static SgType *deriveOpenMPCxxMemberPointerType(SgExpression * operand) {
     SgDeclarationStatement *member = NULL;
     if (SgVarRefExp *variable = isSgVarRefExp(operand)) {
       member = variable->get_symbol()->get_declaration()->get_declaration();
@@ -606,21 +630,25 @@ class SgExpression;
                    isSgMemberFunctionRefExp(operand)) {
       member = function->get_symbol()->get_declaration();
     }
-    const bool is_static = member != NULL && member->get_declarationModifier()
-                                                 .get_storageModifier()
-                                                 .isStatic();
-    SgClassDefinition *definition =
-        is_qualified_name && member != NULL && !is_static
-            ? isSgClassDefinition(member->get_scope())
-            : NULL;
-    if (definition != NULL) {
-      return SageBuilder::buildPointerMemberType(
-          type, definition->get_declaration()->get_type());
+    if (member == NULL || member->get_declarationModifier()
+                              .get_storageModifier()
+                              .isStatic()) {
+      return NULL;
     }
-    SgMemberFunctionType *function_type = isSgMemberFunctionType(type);
-    if (is_static && function_type != NULL) {
-      type = SageBuilder::buildFunctionType(function_type->get_return_type(),
-                                            function_type->get_argument_list());
+    SgClassDefinition *definition = isSgClassDefinition(member->get_scope());
+    return definition != NULL
+               ? SageBuilder::buildPointerMemberType(
+                     operand->get_type(),
+                     definition->get_declaration()->get_type())
+               : NULL;
+  }
+
+  static SgType *deriveOpenMPCxxAddressType(SgExpression * operand) {
+    SgType *type =
+        requireOpenMPSageExpressionType(operand, "C/C++ address operand");
+    // A static member function is an ordinary function.
+    if (SgMemberFunctionType *function = isSgMemberFunctionType(type)) {
+      type = SageBuilder::buildFunctionType(function);
     }
     return SageBuilder::buildAddressOfResultType(type);
   }
@@ -637,72 +665,13 @@ class SgExpression;
                  ? pointer
                  : NULL;
     }
-
-    SgPointerMemberType *left_member = isSgPointerMemberType(left);
-    SgPointerMemberType *right_member = isSgPointerMemberType(right);
-    if ((left_member == NULL) != (right_member == NULL)) {
-      return NULL;
-    }
-    SgType *left_object = stripOpenMPCxxValueType(left->get_base_type());
-    SgType *right_object = stripOpenMPCxxValueType(right->get_base_type());
-    auto derives_from = [](SgType *derived, SgType *base) {
-      SgClassType *derived_class = isSgClassType(derived);
-      SgClassType *base_class = isSgClassType(base);
-      SgClassDeclaration *definition =
-          derived_class != NULL && base_class != NULL
-              ? isSgClassDeclaration(derived_class->get_declaration()
-                                         ->get_definingDeclaration())
-              : NULL;
-      return definition != NULL &&
-             SageInterface::derivesFrom(
-                 definition->get_definition(),
-                 isSgClassDeclaration(base_class->get_declaration()));
-    };
-    SgType *object = NULL;
-    SgType *owner = NULL;
-    if (left_member != NULL) {
-      // A member of a base class is one of the derived class, too.
-      SgType *left_owner =
-          stripOpenMPCxxValueType(left_member->get_class_type());
-      SgType *right_owner =
-          stripOpenMPCxxValueType(right_member->get_class_type());
-      if (SageInterface::isEquivalentType(left_owner, right_owner) ||
-          derives_from(left_owner, right_owner)) {
-        owner = left_owner;
-      } else if (derives_from(right_owner, left_owner)) {
-        owner = right_owner;
-      }
-      if (owner == NULL ||
-          !SageInterface::isEquivalentType(left_object, right_object)) {
-        return NULL;
-      }
-      object = left_object;
-    } else if (isSgTypeVoid(left_object) != NULL ||
-               SageInterface::isEquivalentType(left_object, right_object) ||
-               derives_from(right_object, left_object)) {
-      object = left_object;
-    } else if (isSgTypeVoid(right_object) != NULL ||
-               derives_from(left_object, right_object)) {
-      object = right_object;
-    } else {
-      return NULL;
-    }
-    const bool is_const =
-        SageInterface::isConstType(left->get_base_type()) ||
-        SageInterface::isConstType(right->get_base_type());
-    const bool is_volatile =
-        SageInterface::isVolatileType(left->get_base_type()) ||
-        SageInterface::isVolatileType(right->get_base_type());
-    object = SageInterface::addQualifiers(object, is_const, is_volatile);
-    if (owner != NULL) {
-      return SageBuilder::buildPointerMemberType(object, owner);
-    }
-    return SageBuilder::buildPointerType(object);
+    return compositePointerType(left, right, omp_directive_node);
   }
 
+  // An operand that needs a conversion function becomes a call of it.
   static SgType *deriveOpenMPCxxConditionalResultType(
-      SgExpression * condition, SgExpression * true_expression,
-      SgExpression * false_expression) {
+      SgExpression * condition, SgExpression * &true_expression,
+      SgExpression * &false_expression) {
     SgType *condition_type = requireOpenMPSageExpressionType(
         condition, "C/C++ conditional condition");
     if (!isOpenMPCxxCondition(condition_type)) {
@@ -714,11 +683,36 @@ class SgExpression;
         true_expression, "C/C++ conditional true operand");
     SgType *false_type = requireOpenMPSageExpressionType(
         false_expression, "C/C++ conditional false operand");
+    const bool is_cxx = SageInterface::is_Cxx_language();
+    const bool has_object =
+        isSgClassType(stripOpenMPCxxValueType(true_type)) != NULL ||
+        isSgClassType(stripOpenMPCxxValueType(false_type)) != NULL;
+    // In C, and as arguments of a built-in operator function, the operands
+    // aren't objects any more, and arrays and functions become pointers.
+    bool are_values = !is_cxx;
+    if (is_cxx && has_object &&
+        !SageInterface::differOnlyInQualifiers(
+            stripOpenMPCxxValueType(true_type),
+            stripOpenMPCxxValueType(false_type))) {
+      const SgTypePtrList types = convertConditionalOperands(
+          true_expression, false_expression, omp_directive_node);
+      if (types.size() > 1) {
+        std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: C++ "
+                     "conditional has operands that convert to each other\n";
+        ROSE_ABORT();
+      }
+      if (!types.empty()) {
+        return types.front();
+      }
+      const SgTypePtrList operand_types = requireOpenMPSageOperandTypes(
+          BuiltInOperator::conditional, true_expression, false_expression);
+      true_type = stripOpenMPCxxValueType(operand_types.front());
+      false_type = stripOpenMPCxxValueType(operand_types.back());
+      are_values = true;
+    }
     const bool arithmetic = isOpenMPCxxArithmeticType(true_type) &&
                             isOpenMPCxxArithmeticType(false_type);
-    const bool is_cxx = SageInterface::is_Cxx_language();
-    if (!is_cxx) {
-      // In C, an array or a function is always converted to a pointer here.
+    if (are_values) {
       for (SgType **type : {&true_type, &false_type}) {
         if (SgPointerType *pointer = decayedOpenMPCxxPointerType(*type)) {
           *type = pointer;
@@ -728,27 +722,25 @@ class SgExpression;
     SgType *value_type = stripOpenMPCxxValueType(true_type);
     // C++ doesn't promote operands of the same type.
     if ((!arithmetic || is_cxx) &&
-        SageInterface::isEquivalentType(value_type,
-                                        stripOpenMPCxxValueType(false_type))) {
-      true_type = Rose::AST::referencedType(true_type);
-      false_type = Rose::AST::referencedType(false_type);
-      const bool true_const = SageInterface::isConstType(true_type);
-      const bool false_const = SageInterface::isConstType(false_type);
-      const bool true_volatile = SageInterface::isVolatileType(true_type);
-      const bool false_volatile = SageInterface::isVolatileType(false_type);
+        SageInterface::differOnlyInQualifiers(
+            value_type, stripOpenMPCxxValueType(false_type))) {
       // Two objects make the one with more qualifiers, if neither lacks any of
-      // the other's. A scalar value has none.
+      // the other's. A scalar value has none, and an array becomes a pointer.
+      const TypeQualifiers qualifiers =
+          TypeQualifiers::of(Rose::AST::referencedType(true_type));
+      const TypeQualifiers others =
+          TypeQualifiers::of(Rose::AST::referencedType(false_type));
       const bool is_object =
-          is_cxx && (isSgClassType(value_type) != NULL ||
-                     (true_expression->isLValue() &&
-                      false_expression->isLValue() &&
-                      ((true_const >= false_const &&
-                        true_volatile >= false_volatile) ||
-                       (true_const <= false_const &&
-                        true_volatile <= false_volatile))));
-      return SageInterface::addQualifiers(
-          value_type, is_object && (true_const || false_const),
-          is_object && (true_volatile || false_volatile));
+          !are_values && (isSgClassType(value_type) != NULL ||
+                          (true_expression->isLValue() &&
+                           false_expression->isLValue() &&
+                           (qualifiers.includes(others) ||
+                            others.includes(qualifiers))));
+      if (is_object || isSgArrayType(value_type) == NULL) {
+        return SageInterface::addQualifiers(
+            value_type, is_object && (qualifiers.is_const || others.is_const),
+            is_object && (qualifiers.is_volatile || others.is_volatile));
+      }
     }
     if (arithmetic) {
       return SageInterface::usualArithmeticConversionType(
@@ -766,8 +758,10 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxDereferenceResultType(
       SgExpression * operand) {
-    SgPointerType *pointer = decayedOpenMPCxxPointerType(
-        requireOpenMPSageExpressionType(operand, "C/C++ dereference operand"));
+    SgPointerType *pointer =
+        decayedOpenMPCxxPointerType(requireOpenMPSageOperandType(
+            BuiltInOperator::dereference, operand,
+            "C/C++ dereference operand"));
     SgType *result_type =
         pointer != NULL ? pointer->get_base_type() : NULL;
     if (result_type == NULL || isSgTypeUnknown(result_type) != NULL ||
@@ -779,11 +773,16 @@ class SgExpression;
     return result_type;
   }
 
-  static SgType *deriveOpenMPCxxSubscriptResultType(SgExpression * base,
-                                                    SgExpression * index) {
-    // n[a] is a[n].
-    return deriveOpenMPArraySectionResultType(
-        isOpenMPCxxIntegerType(base->get_type()) ? index : base);
+  // "n[a]" becomes "a[n]", as in the rest of the program.
+  static SgType *deriveOpenMPCxxSubscriptResultType(SgExpression * &base,
+                                                    SgExpression * &index) {
+    const SgTypePtrList types =
+        requireOpenMPSageOperandTypes(BuiltInOperator::subscript, base, index);
+    if (!isOpenMPCxxIntegerType(types.front())) {
+      return deriveOpenMPElementType(types.front());
+    }
+    std::swap(base, index);
+    return deriveOpenMPElementType(types.back());
   }
 
   static SgType *deriveOpenMPCxxStringLiteralType(
@@ -817,18 +816,14 @@ class SgExpression;
 
   static SgType *deriveOpenMPCxxArithmeticResultType(
       OpenMPCxxArithmetic operation, SgExpression * lhs, SgExpression * rhs) {
-    SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
-    SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
-    if (lhs_type == NULL || rhs_type == NULL ||
-        isSgTypeUnknown(lhs_type) != NULL ||
-        isSgTypeDefault(lhs_type) != NULL ||
-        isSgTypeUnknown(rhs_type) != NULL ||
-        isSgTypeDefault(rhs_type) != NULL) {
-      std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
-                   "C/C++ OpenMP arithmetic operation does not have two "
-                   "exact arithmetic operand types\n";
-      ROSE_ABORT();
-    }
+    const SgTypePtrList types = requireOpenMPSageOperandTypes(
+        operation == OpenMPCxxArithmetic::add ? BuiltInOperator::add
+        : operation == OpenMPCxxArithmetic::subtract
+            ? BuiltInOperator::subtract
+            : BuiltInOperator::multiply_or_divide,
+        lhs, rhs);
+    SgType *lhs_type = types.front();
+    SgType *rhs_type = types.back();
     SgPointerType *lhs_pointer = decayedOpenMPCxxPointerType(lhs_type);
     SgPointerType *rhs_pointer = decayedOpenMPCxxPointerType(rhs_type);
     if (operation == OpenMPCxxArithmetic::add) {
@@ -844,34 +839,29 @@ class SgExpression;
         return lhs_pointer;
       }
       if (lhs_pointer != NULL && rhs_pointer != NULL) {
-        return buildOpenMPCxxPointerDifferenceType();
+        return pointerDifferenceType(omp_directive_node);
       }
     }
     return SageInterface::usualArithmeticConversionType(
         lhs_type, rhs_type, omp_directive_node);
   }
 
-  static SgType *deriveOpenMPCxxComparisonResultType(SgExpression * lhs,
-                                                     SgExpression * rhs) {
-    SgType *lhs_type = lhs != NULL ? lhs->get_type() : NULL;
-    SgType *rhs_type = rhs != NULL ? rhs->get_type() : NULL;
+  // The operation is an order or an equality.
+  static SgType *deriveOpenMPCxxComparisonResultType(
+      BuiltInOperator operation, SgExpression * lhs, SgExpression * rhs) {
+    const SgTypePtrList types =
+        requireOpenMPSageOperandTypes(operation, lhs, rhs);
+    SgType *lhs_type = types.front();
+    SgType *rhs_type = types.back();
     // Scoped enumerations are only compared with their own type.
-    const bool same_types =
-        lhs_type != NULL && rhs_type != NULL &&
-        SageInterface::isEquivalentType(stripOpenMPCxxValueType(lhs_type),
-                                        stripOpenMPCxxValueType(rhs_type));
+    const bool same_types = SageInterface::isEquivalentType(
+        stripOpenMPCxxValueType(lhs_type), stripOpenMPCxxValueType(rhs_type));
     const bool arithmetic_operands =
         isOpenMPCxxArithmeticType(lhs_type) &&
         isOpenMPCxxArithmeticType(rhs_type);
     // A pointer is compared with a pointer or with a null pointer constant.
-    const bool compatible_operands =
-        same_types ||
-        (isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type));
-    if (lhs_type == NULL || rhs_type == NULL ||
-        isSgTypeUnknown(lhs_type) != NULL ||
-        isSgTypeDefault(lhs_type) != NULL ||
-        isSgTypeUnknown(rhs_type) != NULL ||
-        isSgTypeDefault(rhs_type) != NULL || !compatible_operands) {
+    if (!same_types &&
+        !(isOpenMPCxxScalarType(lhs_type) && isOpenMPCxxScalarType(rhs_type))) {
       std::cerr << "REX_OMP_AST_INVARIANT[sage-expression-type]: "
                    "C/C++ OpenMP comparison does not have two compatible "
                    "exact Sage operand types\n";
@@ -989,6 +979,10 @@ class SgExpression;
     }
 
     arraySection = false;
+    if (isSgClassType(stripOpenMPCxxValueType(base->get_type())) != NULL) {
+      return DirectiveOperators(DirectiveNames(omp_directive_node))
+          .buildCall(base, args);
+    }
     SgType *function_type = stripOpenMPCxxValueType(base->get_type());
     if (SgPointerType *pointer = isSgPointerType(function_type)) {
       function_type = stripOpenMPCxxValueType(pointer->get_base_type());
@@ -1004,6 +998,15 @@ class SgExpression;
       ROSE_ABORT();
     }
     return SageBuilder::buildFunctionCallExp(base, result_type, args);
+  }
+
+  // The call of the function that a class or an enumeration defines for an
+  // operator.  Null if the operator has its built-in meaning.
+  static SgExpression *buildOpenMPOperatorCall(
+      DirectiveOperators::Surface surface, SgExpression * left,
+      SgExpression *right = NULL) {
+    return DirectiveOperators(DirectiveNames(omp_directive_node))
+        .build(surface, left, right);
   }
 
   // add ompparser var
@@ -1163,226 +1166,378 @@ expression : assignment_expr
                  assignment_expr
     : conditional_expr |
       logical_or_expr | unary_expr '=' assignment_expr {
-  current_exp = SageBuilder::buildAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr RIGHT_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildRshiftAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_right_shift_assign,
+      $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildRshiftAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr LEFT_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildLshiftAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_left_shift_assign,
+      $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildLshiftAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr ADD_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildPlusAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_plus_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildPlusAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::add_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr SUB_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildMinusAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_minus_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMinusAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::add_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr MUL_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildMultAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_multiply_assign,
+      $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMultAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::multiply_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr DIV_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildDivAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_divide_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildDivAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::multiply_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr MOD_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildModAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_remainder_assign,
+      $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildModAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr AND_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildAndAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_and_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildAndAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr XOR_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildXorAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_xor_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildXorAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | unary_expr OR_ASSIGN2 assignment_expr {
-  current_exp = SageBuilder::buildIorAssignOp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxAssignmentResultType($1.node, (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_or_assign, $1.node, (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildIorAssignOp(
+        $1.node, (SgExpression *)($3),
+        deriveOpenMPCxxCompoundAssignmentResultType(
+            BuiltInOperator::integer_assign, $1.node, (SgExpression *)($3)));
+  }
   $$ = current_exp;
 };
 
 conditional_expr : logical_or_expr '?' assignment_expr ':' assignment_expr {
-  current_exp = SageBuilder::buildConditionalExp(
-      (SgExpression *)($1), (SgExpression *)($3), (SgExpression *)($5),
-      deriveOpenMPCxxConditionalResultType(
-          (SgExpression *)($1), (SgExpression *)($3),
-          (SgExpression *)($5)));
+  SgExpression *condition = (SgExpression *)($1);
+  SgExpression *true_expression = (SgExpression *)($3);
+  SgExpression *false_expression = (SgExpression *)($5);
+  SgType *type = deriveOpenMPCxxConditionalResultType(
+      condition, true_expression, false_expression);
+  current_exp = SageBuilder::buildConditionalExp(condition, true_expression,
+                                                 false_expression, type);
   $$ = current_exp;
 };
 
 logical_or_expr : logical_and_expr | logical_or_expr LOGOR logical_and_expr {
-  current_exp = SageBuilder::buildOrOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
-                                             (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_logical_or,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildOrOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
+                                               (SgExpression *)($3)));
+  }
   $$ = current_exp;
 };
 
 logical_and_expr : inclusive_or_expr |
                    logical_and_expr LOGAND inclusive_or_expr {
-  current_exp = SageBuilder::buildAndOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
-                                             (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_logical_and,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildAndOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxLogicalBinaryResultType((SgExpression *)($1),
+                                               (SgExpression *)($3)));
+  }
   $$ = current_exp;
 };
 
 inclusive_or_expr : exclusive_or_expr |
                     inclusive_or_expr '|' exclusive_or_expr {
-  current_exp = SageBuilder::buildBitOrOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), false));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_or,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildBitOrOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), false));
+  }
   $$ = current_exp;
 };
 
 exclusive_or_expr : and_expr | exclusive_or_expr '^' and_expr {
-  current_exp = SageBuilder::buildBitXorOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), false));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_xor,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildBitXorOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), false));
+  }
   $$ = current_exp;
 };
 
 and_expr : equality_expr | and_expr '&' equality_expr {
-  current_exp = SageBuilder::buildBitAndOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), false));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_and,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildBitAndOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), false));
+  }
   $$ = current_exp;
 };
 
 equality_expr : relational_expr | equality_expr EQ_OP2 relational_expr {
-  current_exp = SageBuilder::buildEqualityOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_equal,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildEqualityOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::equality, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | equality_expr NE_OP2 relational_expr {
-  current_exp = SageBuilder::buildNotEqualOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_not_equal,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildNotEqualOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::equality, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
 };
 
 relational_expr : shift_expr | relational_expr '<' shift_expr {
-  current_exp = SageBuilder::buildLessThanOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_less,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildLessThanOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::order, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
   // std::cout<<"debug:
   // buildLessThanOp():\n"<<current_exp->unparseToString()<<std::endl;
 }
 | relational_expr '>' shift_expr {
-  current_exp = SageBuilder::buildGreaterThanOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_greater,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildGreaterThanOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::order, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | relational_expr LE_OP2 shift_expr {
-  current_exp = SageBuilder::buildLessOrEqualOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_less_equal,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildLessOrEqualOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::order, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
 }
 | relational_expr GE_OP2 shift_expr {
-  current_exp = SageBuilder::buildGreaterOrEqualOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxComparisonResultType((SgExpression *)($1),
-                                          (SgExpression *)($3)));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_greater_equal,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildGreaterOrEqualOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxComparisonResultType(
+            BuiltInOperator::order, (SgExpression *)($1),
+            (SgExpression *)($3)));
+  }
   $$ = current_exp;
 };
 
 shift_expr : additive_expr | shift_expr SHRIGHT additive_expr {
-  current_exp = SageBuilder::buildRshiftOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), true));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_right_shift,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildRshiftOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), true));
+  }
   $$ = current_exp;
 }
 | shift_expr SHLEFT additive_expr {
-  current_exp = SageBuilder::buildLshiftOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), true));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_left_shift,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildLshiftOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), true));
+  }
   $$ = current_exp;
 };
 
 additive_expr : multiplicative_expr | additive_expr '+' multiplicative_expr {
   SgExpression *lhs = (SgExpression *)($1);
   SgExpression *rhs = (SgExpression *)($3);
-  current_exp =
-      SageBuilder::buildAddOp(lhs, rhs,
-                              deriveOpenMPCxxArithmeticResultType(
-                                  OpenMPCxxArithmetic::add, lhs, rhs));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_plus, lhs, rhs);
+  if (current_exp == NULL) {
+    current_exp =
+        SageBuilder::buildAddOp(lhs, rhs,
+                                deriveOpenMPCxxArithmeticResultType(
+                                    OpenMPCxxArithmetic::add, lhs, rhs));
+  }
   $$ = current_exp;
 }
 | additive_expr '-' multiplicative_expr {
   SgExpression *lhs = (SgExpression *)($1);
   SgExpression *rhs = (SgExpression *)($3);
-  current_exp = SageBuilder::buildSubtractOp(
-      lhs, rhs,
-      deriveOpenMPCxxArithmeticResultType(
-          OpenMPCxxArithmetic::subtract, lhs, rhs));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_minus, lhs, rhs);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildSubtractOp(
+        lhs, rhs,
+        deriveOpenMPCxxArithmeticResultType(
+            OpenMPCxxArithmetic::subtract, lhs, rhs));
+  }
   $$ = current_exp;
 };
 
 multiplicative_expr : cast_expr | multiplicative_expr '*' cast_expr {
   SgExpression *lhs = (SgExpression *)($1);
   SgExpression *rhs = (SgExpression *)($3);
-  current_exp = SageBuilder::buildMultiplyOp(
-      lhs, rhs,
-      deriveOpenMPCxxArithmeticResultType(
-          OpenMPCxxArithmetic::multiply, lhs, rhs));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_multiply, lhs, rhs);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMultiplyOp(
+        lhs, rhs,
+        deriveOpenMPCxxArithmeticResultType(
+            OpenMPCxxArithmetic::multiply, lhs, rhs));
+  }
   $$ = current_exp;
 }
 | multiplicative_expr '/' cast_expr {
   SgExpression *lhs = (SgExpression *)($1);
   SgExpression *rhs = (SgExpression *)($3);
-  current_exp = SageBuilder::buildDivideOp(
-      lhs, rhs,
-      deriveOpenMPCxxArithmeticResultType(
-          OpenMPCxxArithmetic::divide, lhs, rhs));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_divide, lhs, rhs);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildDivideOp(
+        lhs, rhs,
+        deriveOpenMPCxxArithmeticResultType(
+            OpenMPCxxArithmetic::divide, lhs, rhs));
+  }
   $$ = current_exp;
 }
 | multiplicative_expr '%' cast_expr {
-  current_exp = SageBuilder::buildModOp(
-      (SgExpression *)($1), (SgExpression *)($3),
-      deriveOpenMPCxxIntegerBinaryResultType(
-          (SgExpression *)($1), (SgExpression *)($3), false));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_binary_remainder,
+      (SgExpression *)($1), (SgExpression *)($3));
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildModOp(
+        (SgExpression *)($1), (SgExpression *)($3),
+        deriveOpenMPCxxIntegerBinaryResultType(
+            (SgExpression *)($1), (SgExpression *)($3), false));
+  }
   $$ = current_exp;
 };
 
@@ -1470,41 +1625,70 @@ unary_expr : postfix_expr {
   $$ = $1;
 }
 | PLUSPLUS unary_expr {
-  current_exp = SageBuilder::buildPlusPlusOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
-      SgUnaryOp::prefix);
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_prefix_increment, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildPlusPlusOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
+        SgUnaryOp::prefix);
+  }
   $$ = {current_exp, false};
 }
 | '+' unary_expr {
-  current_exp = SageBuilder::buildUnaryAddOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::plus, $2.node));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_prefix_plus, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildUnaryAddOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::plus, $2.node));
+  }
   $$ = {current_exp, false};
 }
 | '-' unary_expr {
-  current_exp = SageBuilder::buildMinusOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::minus, $2.node));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_prefix_minus, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMinusOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::minus, $2.node));
+  }
   $$ = {current_exp, false};
 }
 | '!' unary_expr {
-  current_exp = SageBuilder::buildNotOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::logical_not, $2.node));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_logical_not, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildNotOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::logical_not, $2.node));
+  }
   $$ = {current_exp, false};
 }
 | '~' unary_expr {
-  current_exp = SageBuilder::buildBitComplementOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::bit_complement, $2.node));
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_bitwise_not, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildBitComplementOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::bit_complement,
+                                       $2.node));
+  }
   $$ = {current_exp, false};
 }
 | '&' unary_expr {
-  current_exp = SageBuilder::buildAddressOfOp(
-      $2.node, deriveOpenMPCxxAddressType($2.node, $2.qualified_id),
-      $2.qualified_id ? SgAddressOfOp::e_address_operand_qualified_id
-                      : SgAddressOfOp::e_address_operand_object);
+  // A pointer to a member doesn't call anything.
+  SgType *type =
+      $2.qualified_id ? deriveOpenMPCxxMemberPointerType($2.node) : NULL;
+  current_exp = type == NULL ? buildOpenMPOperatorCall(
+                                   SgFunctionCallExp::e_address_of, $2.node)
+                             : NULL;
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildAddressOfOp(
+        $2.node, type != NULL ? type : deriveOpenMPCxxAddressType($2.node),
+        $2.qualified_id ? SgAddressOfOp::e_address_operand_qualified_id
+                        : SgAddressOfOp::e_address_operand_object);
+  }
   $$ = {current_exp, false};
 }
 | STATIC_CAST '<' TYPE_INT '>' '(' expression ')' {
@@ -1527,15 +1711,23 @@ unary_expr : postfix_expr {
   $$ = {current_exp, false};
 }
 | '*' unary_expr {
-  current_exp = SageBuilder::buildPointerDerefExp(
-      $2.node, deriveOpenMPCxxDereferenceResultType($2.node));
+  current_exp = buildOpenMPOperatorCall(SgFunctionCallExp::e_dereference,
+                                        $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildPointerDerefExp(
+        $2.node, deriveOpenMPCxxDereferenceResultType($2.node));
+  }
   $$ = {current_exp, false};
 }
 | MINUSMINUS unary_expr {
-  current_exp = SageBuilder::buildMinusMinusOp(
-      $2.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
-      SgUnaryOp::prefix);
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_prefix_decrement, $2.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMinusMinusOp(
+        $2.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $2.node),
+        SgUnaryOp::prefix);
+  }
   $$ = {current_exp, false};
 }
 
@@ -1569,9 +1761,14 @@ postfix_expr : primary_expr {
 }
 | postfix_expr '[' expression ']' {
   arraySection = false;
-  current_exp = SageBuilder::buildPntrArrRefExp(
-      $1.node, (SgExpression *)($3),
-      deriveOpenMPCxxSubscriptResultType($1.node, (SgExpression *)($3)));
+  SgExpression *base = $1.node;
+  SgExpression *index = (SgExpression *)($3);
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_subscript_operator_surface, base, index);
+  if (current_exp == NULL) {
+    SgType *type = deriveOpenMPCxxSubscriptResultType(base, index);
+    current_exp = SageBuilder::buildPntrArrRefExp(base, index, type);
+  }
   $$ = {current_exp, false};
 }
 | postfix_expr '[' expression ':' expression ']' {
@@ -1729,7 +1926,9 @@ postfix_expr : primary_expr {
   $$ = {current_exp, false};
 }
 | postfix_expr PTR_TO ID_EXPRESSION {
-  SgExpression *base = $1.node;
+  SgExpression *base =
+      DirectiveOperators(DirectiveNames(omp_directive_node))
+          .buildArrowBase($1.node);
   SgExpression *member =
       buildOpenMPMemberReference(base, $3.spelling, true);
   free(const_cast<char *>($3.spelling));
@@ -1741,17 +1940,25 @@ postfix_expr : primary_expr {
   $$ = {current_exp, false};
 }
 | postfix_expr PLUSPLUS {
-  current_exp = SageBuilder::buildPlusPlusOp(
-      $1.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
-      SgUnaryOp::postfix);
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_postfix_increment, $1.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildPlusPlusOp(
+        $1.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
+        SgUnaryOp::postfix);
+  }
   $$ = {current_exp, false};
 }
 | postfix_expr MINUSMINUS {
-  current_exp = SageBuilder::buildMinusMinusOp(
-      $1.node,
-      deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
-      SgUnaryOp::postfix);
+  current_exp = buildOpenMPOperatorCall(
+      SgFunctionCallExp::e_postfix_decrement, $1.node);
+  if (current_exp == NULL) {
+    current_exp = SageBuilder::buildMinusMinusOp(
+        $1.node,
+        deriveOpenMPCxxUnaryResultType(OpenMPCxxUnary::step, $1.node),
+        SgUnaryOp::postfix);
+  }
   $$ = {current_exp, false};
 };
 

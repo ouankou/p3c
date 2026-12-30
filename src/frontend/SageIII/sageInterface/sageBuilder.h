@@ -236,6 +236,10 @@ copyFunctionSignature(const SgFunctionType *specification, SgType *returnType,
                       SgType *classType, unsigned int memberFlags,
                       SgCopyHelp &bindings, SgFunctionType *semanticSignature);
 
+//! Build the type of a function that isn't a member, or of a static member
+//! function, with the complete signature of the given type
+ROSE_DLL_API SgFunctionType *buildFunctionType(const SgFunctionType *type);
+
 //! Build function type from return type and parameter list
 ROSE_DLL_API SgFunctionType *
 buildFunctionType(SgType *return_type, SgFunctionParameterList *argList);

@@ -984,6 +984,10 @@ ROSE_DLL_API SgType *addConst(SgType *t);
 //! Add const, volatile or both, like addConst.
 ROSE_DLL_API SgType *addQualifiers(SgType *t, bool is_const, bool is_volatile);
 
+//! Whether the types are the same apart from const and volatile. Those of an
+//! array are the ones of its elements.
+ROSE_DLL_API bool differOnlyInQualifiers(SgType *first, SgType *second);
+
 //! Whether an object has a conversion function that C++ calls if the object is
 //! a condition, such as an operand of "!"
 ROSE_DLL_API bool convertsToCondition(SgType *t);

@@ -437,6 +437,19 @@ bool isConstType(SgType *t) {
   });
 }
 
+bool differOnlyInQualifiers(SgType *first, SgType *second) {
+  first = Rose::AST::unspelledType(first);
+  second = Rose::AST::unspelledType(second);
+  auto *first_array = isSgArrayType(first);
+  auto *second_array = isSgArrayType(second);
+  if (first_array == nullptr || second_array == nullptr)
+    return isEquivalentType(first, second);
+  return templateExpressionEquivalence(first_array->get_index(),
+                                       second_array->get_index()) &&
+         differOnlyInQualifiers(first_array->get_base_type(),
+                                second_array->get_base_type());
+}
+
 SgType *addQualifiers(SgType *t, bool is_const, bool is_volatile) {
   if (auto *array = isSgArrayType(t)) {
     SgType *element = array->get_base_type();
@@ -492,12 +505,15 @@ bool convertsToCondition(SgType *t) {
         continue;
       SgType *result = Rose::AST::unspelledType(
           Rose::AST::referencedType(function->get_type()->get_return_type()));
-      // An explicit function is called only if its result is a bool.
+      // An explicit function is called only if its result is a bool. An array
+      // and a function are pointers in a condition.
       if (isSgTypeBool(result) != nullptr ||
           (!function->get_functionModifier().isExplicit() &&
            (isScalarType(result) || isSgPointerType(result) != nullptr ||
             isSgPointerMemberType(result) != nullptr ||
-            isSgEnumType(result) != nullptr)))
+            isSgEnumType(result) != nullptr ||
+            isSgArrayType(result) != nullptr ||
+            isSgFunctionType(result) != nullptr)))
         return true;
     }
   }

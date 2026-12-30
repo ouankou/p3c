@@ -2,15 +2,34 @@
 #include "rose.h"
 
 #include <iostream>
+#include <vector>
 
 // Every directive of the input follows a statement "(void)(expression);" and
-// has a clause "if(expression)". Both expressions must have the same type.
+// has a clause "if(expression)". Both expressions must have the same type and
+// call the same functions.
 
 namespace {
 
 SgType *valueType(SgExpression *expression) {
   return Rose::AST::unspelledType(
       Rose::AST::referencedType(expression->get_type()));
+}
+
+std::vector<SgFunctionDeclaration *> calledFunctions(SgExpression *expression) {
+  std::vector<SgFunctionDeclaration *> result;
+  for (SgNode *node :
+       NodeQuery::querySubTree(expression, V_SgFunctionCallExp)) {
+    auto *call = isSgFunctionCallExp(node);
+    // Clauses don't have the implicit conversions of conditions.
+    if (call->get_source_syntax() == SgFunctionCallExp::e_implicit_conversion)
+      continue;
+    SgFunctionDeclaration *function = call->getAssociatedFunctionDeclaration();
+    result.push_back(function != nullptr
+                         ? isSgFunctionDeclaration(
+                               function->get_firstNondefiningDeclaration())
+                         : nullptr);
+  }
+  return result;
 }
 
 } // namespace
@@ -48,6 +67,12 @@ int main(int argc, char **argv) {
       std::cerr << "line " << directive->get_file_info()->get_line()
                 << ": the type of the condition is " << found->get_mangled()
                 << " instead of " << expected->get_mangled() << '\n';
+    }
+    if (calledFunctions(discarded->get_operand()) !=
+        calledFunctions(condition)) {
+      failed = true;
+      std::cerr << "line " << directive->get_file_info()->get_line()
+                << ": the condition calls other functions\n";
     }
   }
   std::cout << openmp << " OpenMP and " << openacc << " OpenACC directives\n";

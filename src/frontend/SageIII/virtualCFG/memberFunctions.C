@@ -2,6 +2,7 @@
 
 #include "sageInterface.h" // for isConstType
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "CallGraph.h"
 
 #include <algorithm>
@@ -17,6 +18,36 @@ using namespace VirtualCFG;
 bool virtualInterproceduralControlFlowGraphs = false;
 
 namespace {
+
+// Whether a reference to the first type can refer to an object of the second
+bool canReferTo(SgType *reference, SgType *object) {
+  reference = Rose::AST::referencedType(reference);
+  object = Rose::AST::referencedType(object);
+  // The qualifiers of an array are the ones of its elements.
+  const auto elementType = [](SgType *type) {
+    while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
+      type = array->get_base_type();
+    return type;
+  };
+  SgType *to = elementType(reference);
+  SgType *from = elementType(object);
+  if ((SageInterface::isConstType(from) && !SageInterface::isConstType(to)) ||
+      (SageInterface::isVolatileType(from) &&
+       !SageInterface::isVolatileType(to)))
+    return false;
+  if (SageInterface::differOnlyInQualifiers(reference, object))
+    return true;
+  SgClassType *base = Rose::AST::resolvedClassType(reference);
+  SgClassType *derived = Rose::AST::resolvedClassType(object);
+  if (base == nullptr || derived == nullptr)
+    return false;
+  auto *declaration = isSgClassDeclaration(
+      derived->get_declaration()->get_definingDeclaration());
+  return declaration != nullptr &&
+         SageInterface::derivesFrom(
+             declaration->get_definition(),
+             isSgClassDeclaration(base->get_declaration()));
+}
 
 SgTryStmt *owningTry(SgCatchStatementSeq *sequence) {
   ASSERT_not_null(sequence);
@@ -4773,16 +4804,9 @@ bool SgConditionalExp::isLValue() const {
       get_operator_kind() == e_conditional_operator_gnu_binary
           ? get_conditional_exp()
           : get_true_exp();
-  if (true_value->isLValue() && get_false_exp()->isLValue()) {
-    // TODO: king84
-    // need to make sure they are of the same type, possibly without
-    // cv-qualifiers
-    if (true_value->get_type() == get_false_exp()->get_type())
-      return true;
-    else
-      return false;
-  } else
-    return false;
+  return true_value->isLValue() && get_false_exp()->isLValue() &&
+         canReferTo(get_type(), true_value->get_type()) &&
+         canReferTo(get_type(), get_false_exp()->get_type());
 }
 
 /*! std:5.16 par:4 */

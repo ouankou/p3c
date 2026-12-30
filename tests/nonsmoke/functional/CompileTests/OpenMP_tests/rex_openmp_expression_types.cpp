@@ -233,6 +233,32 @@ void scopedEnumerations(const Level level, bool flag) {
   ;
 }
 
+struct Functor {
+  double operator()(int) const;
+};
+struct Inherited : Functor {};
+void functionObjects(const Functor &functor, Inherited inherited, int number) {
+  auto lambda = [](long value) { return value; };
+  (void)(functor(number));
+#pragma omp parallel if(functor(number))
+  ;
+  (void)(functor(number));
+#pragma acc parallel if(functor(number))
+  ;
+  (void)(inherited(1) > 0);
+#pragma omp parallel if(inherited(1) > 0)
+  ;
+  (void)(inherited(1) > 0);
+#pragma acc parallel if(inherited(1) > 0)
+  ;
+  (void)(lambda(number));
+#pragma omp parallel if(lambda(number))
+  ;
+  (void)(lambda(number));
+#pragma acc parallel if(lambda(number))
+  ;
+}
+
 typedef int Numbers[3];
 struct Part {
   struct {
