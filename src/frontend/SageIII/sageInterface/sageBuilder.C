@@ -8638,8 +8638,7 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
     if (canonicalSourceReplacement) {
       SgNode *prior_basis = func_symbol->get_symbol_basis();
       func_symbol->set_declaration(func);
-      symbol_scope->get_symbol_table()->reindex_symbol_basis(func_symbol,
-                                                             prior_basis);
+      SageInterface::reindexSymbol(func_symbol, prior_basis);
       if (func_symbol->get_symbol_basis() != func ||
           func_symbol->get_parent() != symbol_scope->get_symbol_table() ||
           !symbol_scope->get_symbol_table()->exists(func_symbol)) {
@@ -8862,16 +8861,7 @@ actualFunction *SageBuilder::buildNondefiningFunctionDeclaration_T(
       nondefiningDeclaration = func;
       SgNode *prior_basis = function_symbol->get_symbol_basis();
       function_symbol->set_declaration(func);
-      SgSymbolTable *symbol_table =
-          isSgSymbolTable(function_symbol->get_parent());
-      if (symbol_table == NULL) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[function-builder-declaration-chain]: "
-                "symbol=%p has no exact table during canonical replacement\n",
-                static_cast<void *>(function_symbol));
-        ROSE_ABORT();
-      }
-      symbol_table->reindex_symbol_basis(function_symbol, prior_basis);
+      SageInterface::reindexSymbol(function_symbol, prior_basis);
       prevDecl->set_firstNondefiningDeclaration(func);
     }
 
@@ -17426,7 +17416,7 @@ SgNamespaceDeclarationStatement *SageBuilder::buildNamespaceDeclaration_nfi(
     }
     SgNode *prior_basis = mysymbol->get_symbol_basis();
     mysymbol->set_declaration(defdecl);
-    exactScopeTable->reindex_symbol_basis(mysymbol, prior_basis);
+    SageInterface::reindexSymbol(mysymbol, prior_basis);
     if (findCanonicalNamespaceSymbol() != mysymbol) {
       fprintf(stderr,
               "REX_AST_INVARIANT[namespace-builder-symbol-publication]: "
