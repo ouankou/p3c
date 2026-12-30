@@ -6468,6 +6468,33 @@ SgMemberFunctionType *SageBuilder::buildMemberFunctionType(
   return funcType;
 }
 
+SgFunctionType *SageBuilder::buildFunctionType(const SgFunctionType *type) {
+  ASSERT_not_null(type);
+  if (const SgFunctionType *signature = type->get_semantic_signature())
+    type = signature;
+  ROSE_ASSERT(!type->has_source_prototype());
+  ROSE_ASSERT(!type->get_exception_specification_is_written());
+  auto arguments = std::make_unique<SgFunctionParameterTypeList>();
+  for (const auto *argument :
+       type->get_argument_list()->get_argument_qualification_use_sites())
+    arguments->append_argument(argument->get_type(), *argument);
+  SgExpression *condition = type->get_exception_specification_expression();
+  if (condition != nullptr)
+    condition = SageInterface::copyExpression(condition);
+  auto candidate = std::make_unique<SgFunctionType>(
+      type->get_return_type(), type->get_has_ellipses(), arguments.get(),
+      type->get_exception_specification_kind(), condition,
+      type->get_exception_specification_types(),
+      type->get_exception_specification_type_pack_expansions(),
+      type->get_exception_specification_source(),
+      type->get_exception_specification_pattern(),
+      /*exception_specification_source_is_self=*/false,
+      /*exception_specification_is_written=*/false,
+      /*semantic_signature=*/nullptr, type->get_has_prototype());
+  arguments.release();
+  return internFunctionType(std::move(candidate));
+}
+
 SgMemberFunctionType *
 SageBuilder::buildMemberFunctionType(const SgFunctionType *type,
                                      SgType *classType,

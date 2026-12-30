@@ -25,10 +25,36 @@ public:
 
   SgExpression *buildThis() const;
 
+  struct OperatorFunction {
+    SgFunctionSymbol *symbol;
+    // The class that has it as a member, which can be the one of a using
+    // declaration, or null
+    SgClassDefinition *definition;
+  };
+  // The functions with the name of an operator that its operands of these types
+  // can select: the members of the first one's class, and the functions that
+  // are visible here or belong to the namespaces of the types
+  std::vector<OperatorFunction>
+  operatorFunctions(const std::string &name,
+                    const std::vector<SgType *> &operands) const;
+
+  // Whether C++20 calls the function "operator==" for "!=" and for swapped
+  // operands, too. A program that also has an "operator!=" with the same
+  // parameters was written for the older rules. The operand is the first one.
+  bool isRewriteTarget(const OperatorFunction &equality, SgType *operand) const;
+
+  SgNode *directive() const { return directive_; }
+
 private:
   using Symbols = std::vector<SgSymbol *>;
   using Namespaces = std::vector<SgNamespaceDefinitionStatement *>;
-  enum class Kind { value, qualifier };
+  enum class Kind {
+    value,
+    // What can stand before "::"
+    qualifier,
+    // A function that isn't a member of a class
+    free_function
+  };
   struct Member {
     SgSymbol *symbol;
     SgClassDefinition *definition;
@@ -37,11 +63,14 @@ private:
 
   bool precedesDirective(SgNode *declaration) const;
   bool isVisible(SgSymbol *symbol, SgScopeStatement *scope) const;
+  bool isHiddenFriend(SgSymbol *symbol) const;
   Symbols namesInScope(SgScopeStatement *scope, const std::string &name,
                        Kind kind) const;
   void addNamesInClass(SgClassDefinition *definition,
                        SgClassDefinition *virtual_base, const std::string &name,
                        Kind kind, std::vector<Member> &result) const;
+  std::vector<Member> membersOfClass(SgClassDefinition *definition,
+                                     const std::string &name, Kind kind) const;
   Symbols namesInClass(SgClassDefinition *definition, const std::string &name,
                        Kind kind) const;
   Symbols namesInNamespace(SgScopeStatement *scope, const std::string &name,
@@ -57,5 +86,9 @@ private:
   // source
   const unsigned source_order_;
 };
+
+// The statements of the scope and the declarations that it owns without a
+// place, such as those from included headers
+std::vector<SgStatement *> statementsOf(SgScopeStatement *scope);
 
 #endif

@@ -634,20 +634,35 @@ rex_lock_test_for_input(OMPTEST_rex_openmp_empty_semantic_capture
 
 set(_standard_c c17)
 set(_standard_cpp c++17)
-foreach(_language c cpp)
+foreach(_input
+    rex_openmp_associated_operators.cpp
+    rex_openmp_built_in_operators.cpp
+    rex_openmp_conditional_operands.cpp
+    rex_openmp_conversions.cpp
+    rex_openmp_expression_types.c
+    rex_openmp_expression_types.cpp
+    rex_openmp_header_classes.cpp
+    rex_openmp_operators.cpp
+    rex_openmp_rewritten_comparisons.cpp
+    rex_openmp_unknown_bounds.cpp)
+  string(REPLACE "." "_" _name ${_input})
+  string(REGEX REPLACE ".*\\." "" _language ${_input})
+  set(_standard ${_standard_${_language}})
+  if(_input MATCHES "rewritten_comparisons|unknown_bounds")
+    set(_standard c++20)
+  endif()
   add_test(
-    NAME OMPTEST_rex_openmp_expression_types_${_language}
+    NAME OMPTEST_${_name}
     WORKING_DIRECTORY ${_omp_test_output_dir}
     COMMAND $<TARGET_FILE:rex_openmp_expression_types_translator>
       -rose:openmp:ast_only
       -rose:openacc:ast_only
       -rose:skipfinalCompileStep
       -rose:verbose 0
-      -std=${_standard_${_language}}
+      -std=${_standard}
       -c
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_expression_types.${_language})
-  set_tests_properties(OMPTEST_rex_openmp_expression_types_${_language}
-    PROPERTIES LABELS "OMPTEST;rex;AST")
+      ${CMAKE_CURRENT_SOURCE_DIR}/${_input})
+  set_tests_properties(OMPTEST_${_name} PROPERTIES LABELS "OMPTEST;rex;AST")
 endforeach()
 
 set(_rex_openmp_sage_expression_paths_output
