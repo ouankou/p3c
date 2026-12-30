@@ -9218,6 +9218,53 @@ static SgBasicBlock *generateArrayAssignmentStatements(
       scope);
 }
 
+// Whether the elements of an array need their copy constructor.  An array whose
+// extent only the program knows can't be a member of a structure.
+static bool hasCopiedElements(SgArrayType *array) {
+  if (!SageInterface::is_Cxx_language() || Outliner::namesArrayBound(array))
+    return false;
+  SgType *element = array;
+  while (auto *part = isSgArrayType(element)) {
+    if (part->get_is_variable_length_array())
+      return false;
+    element = stripTypeAliases(part->get_base_type());
+  }
+  return !isScalarType(element);
+}
+
+// Copies an array of objects with their copy constructor.
+//   __rex_copy__p_a __rex_object__p_a = rex_omp_copy(a);
+//   Item (&_p_a)[2] = __rex_object__p_a.value;
+static SgVariableDeclaration *
+declareArrayCopy(const std::string &name, SgClassDeclaration *structure,
+                 SgExpression *original, SgScopeStatement *scope,
+                 std::vector<SgStatement *> &statements) {
+  SgType *type = structure->get_type();
+  SgVariableDeclaration *object = buildVariableDeclaration(
+      "__rex_object_" + name, type,
+      buildAssignInitializer(
+          buildFunctionCallExp("rex_omp_copy", type,
+                               buildExprListExp(copyExpression(original)),
+                               scope),
+          type),
+      scope);
+  SgVariableSymbol *value =
+      isSgClassDeclaration(structure->get_definingDeclaration())
+          ->get_definition()
+          ->lookup_variable_symbol("value");
+  ROSE_ASSERT(value != nullptr);
+  SgType *reference = buildReferenceType(value->get_type());
+  SgVariableDeclaration *result = buildVariableDeclaration(
+      name, reference,
+      buildAssignInitializer(buildDotExp(buildVarRefExp(object),
+                                         buildVarRefExp(value),
+                                         value->get_type()),
+                             reference),
+      scope);
+  statements.insert(statements.end(), {object, result});
+  return result;
+}
+
 // The thread that ran the last iteration or section assigns its copy of a
 // lastprivate variable to the original variable.  The runtime sets last_iter in
 // that thread.
@@ -9460,6 +9507,8 @@ static void transOmpVariablesWithContext(
   ExactOmpPrivateNameReservations private_name_reservations;
 
   vector<SgStatement *> front_stmt_list, end_stmt_list;
+  // The structures for copies of arrays stand in front of these statements.
+  SgStatement *last_structure = nullptr;
 
   for (size_t i = 0; i < var_list.size(); i++) {
     SgInitializedName *orig_var = var_list[i];
@@ -9504,6 +9553,7 @@ static void transOmpVariablesWithContext(
     if (isReductionVar)
       findArrayPart(reduction_item, subscripts);
     ReducedElements elements;
+    bool copies_elements = false;
 
     // step 1. Insert local declaration for private, firstprivate, lastprivate
     // and reduction Sara, 5/31/2013: if variable is in Function Scope ( a
@@ -9571,6 +9621,16 @@ static void transOmpVariablesWithContext(
           local_decl =
               declareReducedPart(subscripts, orig_var_exp, private_name,
                                  local_type, bb1, front_stmt_list, elements);
+        } else if (is_firstprivate && !is_function_scope_array &&
+                   !isAcceleratorModel && array_type != nullptr &&
+                   hasCopiedElements(array_type)) {
+          SgClassDeclaration *structure = Outliner::addCopyStructure(
+              private_name, effective_type, nullptr, bb1);
+          if (last_structure == nullptr)
+            last_structure = structure;
+          copies_elements = true;
+          local_decl = declareArrayCopy(private_name, structure, orig_var_exp,
+                                        bb1, front_stmt_list);
         } else {
           SgInitializer *init = NULL;
           // use copy constructor for firstprivate on C++ class object variables
@@ -9617,7 +9677,7 @@ static void transOmpVariablesWithContext(
                                V_SgOmpFirstprivateClause) &&
         isSgArrayType(
             stripTypeAliasesAndReferences(orig_var_exp->get_type())) &&
-        !isSgFunctionDefinition(orig_var->get_scope())) {
+        !isSgFunctionDefinition(orig_var->get_scope()) && !copies_elements) {
       SgInitializedName *leftArray = getFirstInitializedName(local_decl);
       SgBasicBlock *arrayAssign = generateArrayAssignmentStatements(
           leftArray->get_name().getString(), buildVarRefExp(leftArray),
@@ -9731,7 +9791,10 @@ static void transOmpVariablesWithContext(
   // We delay the insertion of declaration, initialization , and save-back
   // statements until variable replacement is done in order to avoid replacing
   // variables of these newly generated statements.
-  prependStatementList(front_stmt_list, bb1);
+  if (last_structure != nullptr)
+    insertStatementListAfter(last_structure, front_stmt_list);
+  else
+    prependStatementList(front_stmt_list, bb1);
   appendStatementList(end_stmt_list, bb1);
   // Liao 1/7/2010 , add assertion here, useful when generating outlined
   // functions by moving statements to a function body

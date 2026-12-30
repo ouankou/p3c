@@ -489,6 +489,12 @@ wrapperType(SgClassDeclaration *wrapper, SgScopeStatement *scope,
 //! none.
 SgClassDefinition *copyStructure(SgVariableSymbol *member);
 
+//! Declares a structure around the copy of an array, at the end of a class or
+//! at the beginning of a block.
+SgClassDeclaration *addCopyStructure(const std::string &variable, SgType *type,
+                                     SgType *written_type,
+                                     SgScopeStatement *scope);
+
 //! Returns the class of an object or of an array's elements if one of its copy
 //! constructors isn't public, else null.
 SgClassDefinition *classWithHiddenCopyConstructor(SgType *type);

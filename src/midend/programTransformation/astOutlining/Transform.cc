@@ -1035,16 +1035,21 @@ static bool mustCopyInFunction(SgType *type) {
 
 // The copy constructor of a structure copies the elements of an array. Its
 // parameter isn't const, as the elements aren't if they are copied one by one.
-//   struct values_copy {
+//   struct __rex_copy_values {
 //     int value[1000];
-//     values_copy(values_copy &) = default;
+//     __rex_copy_values(__rex_copy_values &) = default;
 //   };
-static SgType *addCopyStructure(const std::string &variable, SgType *type,
-                                SgType *written_type, SgScopeStatement *scope) {
+SgClassDeclaration *Outliner::addCopyStructure(const std::string &variable,
+                                               SgType *type,
+                                               SgType *written_type,
+                                               SgScopeStatement *scope) {
   SgClassDeclaration *result = SageBuilder::buildStructDeclaration(
       SageBuilder::declaration_ownership::transformationDetached(),
-      variable + "_copy", scope);
-  appendStatement(result, scope);
+      "__rex_copy_" + variable, scope);
+  if (isSgBasicBlock(scope))
+    prependStatement(result, scope);
+  else
+    appendStatement(result, scope);
   SgClassDefinition *definition = result->get_definition();
   appendStatement(buildVariableDeclaration("value", type, nullptr, definition,
                                            written_type),
@@ -1065,7 +1070,7 @@ static SgType *addCopyStructure(const std::string &variable, SgType *type,
               buildInitializedName("", buildReferenceType(result->get_type()))),
           definition, 0, false, nullptr);
   constructor->get_functionModifier().setMarkedDefault();
-  return result->get_type();
+  return result;
 }
 
 SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
@@ -1181,7 +1186,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
                canBeArray(captureValueType(i_name->get_type())) &&
                !mustCopyInFunction(captureValueType(i_name->get_type()))) {
       member_type =
-          addCopyStructure(member_name, member_type, written_type, def);
+          addCopyStructure(member_name, member_type, written_type, def)
+              ->get_type();
       written_type = nullptr;
     }
     SgVariableDeclaration *member_decl = buildVariableDeclaration(
