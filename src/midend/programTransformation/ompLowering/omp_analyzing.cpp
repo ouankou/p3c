@@ -1527,6 +1527,9 @@ void analyze_omp(SgSourceFile *file) {
     analyzeOmpMetadirective(node);
   }
 
+  if (!file->get_openmp_analyzing())
+    lowerUtilityDirectives(file);
+
   requireTeamsInTargetRegions(file);
 
   nameClauseMembers(file);

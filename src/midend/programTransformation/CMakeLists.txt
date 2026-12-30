@@ -54,6 +54,7 @@ add_library(midend_pt OBJECT
   ompLowering/omp_task.cpp
   ompLowering/omp_taskloop.cpp
   ompLowering/omp_atomic.cpp
+  ompLowering/omp_utility.cpp
   ompLowering/omp_shared_statics.cpp
   astInlining/isPotentiallyModified.C
   astInlining/replaceExpressionWithStatement.C

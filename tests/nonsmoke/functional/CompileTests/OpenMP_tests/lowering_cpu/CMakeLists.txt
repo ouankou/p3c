@@ -106,6 +106,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_specializations.cpp
     rex_omp_lowering_unnamed_types.c
+    rex_omp_lowering_utility_directives.c
+    rex_omp_lowering_utility_directives.cpp
     rex_omp_lowering_template_tasks.cpp
     rex_omp_lowering_templates.cpp
     rex_omp_lowering_tile.c
@@ -174,6 +176,9 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_tokens.c
     rex_omp_lowering_tokens.cpp)
 
+# Messages of the runtime contain the path of the source.
+get_filename_component(_omp_cpu_source_dir "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
+
 # Further arguments are options for the lowering.
 function(add_omp_lowering_cpu_compare_test input_file mode)
   string(REPLACE "." "_" _name "${input_file}")
@@ -193,7 +198,7 @@ function(add_omp_lowering_cpu_compare_test input_file mode)
     COMMAND "${BASH_EXECUTABLE}" "${_cpu_compare_script}"
             "$<TARGET_FILE:parseOmp>"
             "${_compiler}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/../${input_file}"
+            "${_omp_cpu_source_dir}/${input_file}"
             "${_omp_cpu_test_output_dir}/${_name}"
             "${mode}"
             "${_omp_header_stage_dir}"

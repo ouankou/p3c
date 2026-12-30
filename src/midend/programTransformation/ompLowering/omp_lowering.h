@@ -107,6 +107,17 @@ void transOmpSections(SgNode *node);
 void transOmpTask(SgNode *node);
 void retireConsumedOmpDirective(SgStatement *directive);
 
+//! Put the body of a directive in its place.
+void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
+                                 const char *contract);
+
+//! Remove the directives that only tell the compiler something, and show the
+//! messages of the error directives that are meant for it.
+void lowerUtilityDirectives(SgSourceFile *file);
+
+//! Let the running program show the message of an error directive.
+void transOmpError(SgOmpErrorStatement *directive);
+
 //! Put a block in the place of a directive.  The directive stays in the block
 //! while the caller fills it, since clauses look up names from there.
 SgBasicBlock *replaceByBlock(SgStatement *directive);

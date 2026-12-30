@@ -227,6 +227,26 @@ foreach(_case IN LISTS _omp_associated_loop_death_cases)
     PROPERTIES LABELS "rex;death;OMPLOWERING;OMPLOWERING_CONTRACT")
 endforeach()
 
+# Messages for the compiler.  Only a fatal one stops it.
+foreach(_case IN ITEMS "warning|0" "fatal|134|-DREX_GIVE_UP")
+  string(REPLACE "|" ";" _fields "${_case}")
+  list(POP_FRONT _fields _name _status)
+  add_test(
+    NAME omp_lowering_rex_error_directive_${_name}
+    WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "ulimit -c 0; log=rex_error_directive_${_name}.log; \"$@\" >$log 2>&1; test $? -eq ${_status} || exit 1; grep -Fq '.c:3: warning: the \"first\" one' $log && grep -Fq '.c:6: warning: error directive' $log || exit 1; test $(grep -Fc '.c:8: error: the last one' $log) -eq $((${_status} / 134))"
+      dummy
+      $<TARGET_FILE:roseomp>
+      -rose:openmp:lowering
+      -rose:skipfinalCompileStep
+      -rose:verbose 0
+      ${_fields}
+      -c ${_omp_test_dir}/rex_omp_lowering_error_directives.c)
+  set_tests_properties(omp_lowering_rex_error_directive_${_name}
+                       PROPERTIES LABELS "rex;OMPLOWERING")
+endforeach()
+
 add_test(
   NAME omp_lowering_rex_device_clause
   WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
@@ -279,6 +299,7 @@ set(_omp_unsupported_clause_cases
   "array_type_in_typeof|line 3: a variable-length array type in this place"
   "device_call|line 7: a call of the function twice in a target region"
   "device_critical|line 5: an OpenMP construct in this place of a target region"
+  "device_error|line 5: an OpenMP construct in this place of a target region"
   "device_linear|line 4: a linear clause in a target region"
   "device_nested_loop|line 6: an OpenMP construct in this place of a target region"
   "device_template|line 2: a target region in a template|cpp"
@@ -286,6 +307,7 @@ set(_omp_unsupported_clause_cases
   "device_variable_array|line 3: an array with variable bounds that is declared in a target region"
   "device_variable_array_copy|line 5: a private copy of an array with variable bounds in a target region"
   "name_of_typeof_array|line 5: a variable-length array type in this place"
+  "error_message|line 3: a message for the compiler that is no string literal"
   "function_variant|line 4: a declare variant directive"
   "lambda_auto|line 5: a region in a function with a parameter of the type `auto`|cpp"
   "lambda_constant|line 6: a constant that a lambda uses without a capture|cpp"

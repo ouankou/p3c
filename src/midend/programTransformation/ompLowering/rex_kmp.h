@@ -111,6 +111,8 @@ typedef void (*kmpc_micro_t)(int *, int *, ...);
 void rex_omp_task_owned(void (*fn)(void *), void *capture,
                         void (*destroy)(void *), bool if_clause,
                         unsigned untied, bool final_clause, void *dependences);
+/* Show the message of an error directive at the position source. */
+void rex_omp_error(const char *source, int is_fatal, const char *message);
 /* Add a dependence on the storage at address to a list that starts as a null
    pointer. The task that gets the list releases it, or the function that waits
    for the tasks that the list depends on. */
@@ -159,6 +161,8 @@ void __kmpc_omp_wait_deps(ident_t *, int, int, void *, int, void *);
 void __kmpc_omp_task_begin_if0(ident_t *, int, void *);
 void __kmpc_omp_task_complete_if0(ident_t *, int, void *);
 int __kmpc_omp_taskwait(ident_t *, int);
+int __kmpc_omp_taskyield(ident_t *, int, int);
+void __kmpc_error(ident_t *, int, const char *);
 void __kmpc_taskgroup(ident_t *, int);
 void __kmpc_end_taskgroup(ident_t *, int);
 void *__kmpc_threadprivate_cached(ident_t *, int, void *, size_t, void ***);

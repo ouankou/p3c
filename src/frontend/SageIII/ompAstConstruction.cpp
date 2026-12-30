@@ -10755,7 +10755,15 @@ convertVariantBodyDirective(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
 SgStatement *
 getOpenMPBlockBody(std::pair<SgPragmaDeclaration *, OpenMPDirective *>
                        current_OpenMPIR_to_SageIII) {
-  SgStatement *result = getNextStatement(current_OpenMPIR_to_SageIII.first);
+  SgPragmaDeclaration *directive = current_OpenMPIR_to_SageIII.first;
+  SgStatement *result = getNextStatement(directive);
+  // A nothing directive is no statement that could be the body.  It can also
+  // be ahead of the construct, since it has no effect.
+  while (isSgOmpNothingStatement(result) != nullptr) {
+    detachUnchangedStatement(result);
+    insertStatementBefore(directive, result, false);
+    result = getNextStatement(directive);
+  }
   // A pragma between a body directive and its statement means we cannot
   // safely identify the structured block; keep the original pragma.
   if (isSgPragmaDeclaration(result) != NULL) {
