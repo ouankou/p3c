@@ -1,0 +1,3 @@
+ENTRY(red, 3)
+ENTRY(green, 4)
+#undef ENTRY

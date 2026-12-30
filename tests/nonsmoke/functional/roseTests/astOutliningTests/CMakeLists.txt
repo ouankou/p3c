@@ -984,6 +984,20 @@ add_test(
 set_tests_properties(rex_outliner_member_types_enable_classic_is_rejected
   PROPERTIES LABELS "rex;OUTLINER;AST;death")
 
+# A list that the program includes twice
+add_test(
+  NAME rex_outliner_repeated_includes
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${_rth}
+    TITLE="outline rex_outliner_repeated_includes.c [rex_outliner_repeated_includes.passed]"
+    USE_SUBDIR=yes
+    CMD="$<TARGET_FILE:outline> ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_repeated_includes.c -o rex_repeated_includes && ./rex_repeated_includes"
+    ${_exit_status}
+    rex_outliner_repeated_includes.passed
+)
+set_tests_properties(rex_outliner_repeated_includes
+  PROPERTIES LABELS "rex;OUTLINER;AST")
+
 # An outlined block declaring a function at block scope.  Only the
 # single-file modes: a new file cannot yet tell that declaration from a
 # dependency of the moved code (issue #104).
