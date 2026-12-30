@@ -941,10 +941,15 @@ string(JOIN " " _outline_includes_str ${_outline_includes})
 string(JOIN " " _outline_flags_str ${_outline_flags})
 
 # Every way of passing the variables of a block to the outlined function
-foreach(_program IN ITEMS aliases callees)
+foreach(_program IN ITEMS aliases callees member_types)
   foreach(_ext IN ITEMS c cpp)
     foreach(_mode IN ITEMS default enable_classic temp_variable
         parameter_wrapper structure_wrapper)
+      # C has no such types, and the classic way can't declare them.
+      if(_program STREQUAL "member_types" AND
+         (_ext STREQUAL "c" OR _mode STREQUAL "enable_classic"))
+        continue()
+      endif()
       set(_name rex_outliner_${_program}_${_ext}_${_mode})
       set(_flags "-rose:outline:${_mode}")
       if(_mode STREQUAL "default")

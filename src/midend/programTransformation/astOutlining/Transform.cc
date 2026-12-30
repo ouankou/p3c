@@ -1405,7 +1405,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   if (Outliner::useStructureWrapper) {
     struct_decl = generateParameterStructureDeclaration(
         s, func_name_str, syms, pdSyms, glob_scope, local_type_template_plan);
-    ROSE_ASSERT(struct_decl != NULL);
+    ROSE_ASSERT((struct_decl != NULL) == !syms.empty());
   }
 
   // generate the function and its prototypes if necessary

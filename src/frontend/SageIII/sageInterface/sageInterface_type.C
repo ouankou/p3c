@@ -58,6 +58,14 @@ classMemberDeclarationLists(SgClassDefinition *definition) {
           auxiliary != nullptr ? &auxiliary->get_declarations() : nullptr};
 }
 
+// Only the instances of such a class have implicit members.
+bool isPartOfTemplate(SgClassDefinition *definition) {
+  return SageInterface::getEnclosingNode<SgTemplateClassDefinition>(
+             definition, /*includingSelf=*/true) != nullptr ||
+         SageInterface::getEnclosingNode<SgTemplateFunctionDefinition>(
+             definition) != nullptr;
+}
+
 } // namespace
 
 std::string getTypeName(SgType *type) {
@@ -716,7 +724,7 @@ bool isDefaultConstructible(SgType *type) {
           return true;
       }
     }
-    ROSE_ASSERT(hasAnyConstructor);
+    ROSE_ASSERT(hasAnyConstructor || isPartOfTemplate(defn));
     return false;
   }
 
@@ -837,7 +845,7 @@ bool isCopyConstructible(SgType *type) {
       }
     }
 
-    ROSE_ASSERT(hasAnyCopyConstructor);
+    ROSE_ASSERT(hasAnyCopyConstructor || isPartOfTemplate(defn));
     return hasPublicCopyConstructor;
   }
 
@@ -978,7 +986,7 @@ bool isAssignable(SgType *type) {
           hasPublicAssignOperator = true;
       }
     }
-    ROSE_ASSERT(hasAnyAssignOperator);
+    ROSE_ASSERT(hasAnyAssignOperator || isPartOfTemplate(defn));
     return hasPublicAssignOperator;
   }
 
