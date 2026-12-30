@@ -70,6 +70,13 @@ bool namesArrayBound(SgType *type);
 //! Add the bounds in the types of captured variables to these variables.
 void addArrayBounds(const SgStatement *region, ASTtools::VarSymSet_t &symbols);
 
+//! Replace the uses that only read a constant of a function with its
+//! initializer, in regions to be outlined and what can move with them.
+void useConstantValues(const std::vector<SgStatement *> &regions);
+
+//! Remove the positions of the nodes in a tree, so that they can get new ones.
+void removeSourcePositions(SgNode *tree);
+
 //! Replace the types that the nodes of a tree use according to a copy map.
 void projectTypes(SgNode *root, SgCopyHelp &bindings);
 

@@ -1043,6 +1043,33 @@ set_tests_properties(${_rex_nested_functions}_runtime
   PROPERTIES FIXTURES_REQUIRED ${_rex_nested_functions})
 unset(_rex_nested_functions)
 
+# Outlined blocks that need the values of constants
+foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper)
+  foreach(_ext IN ITEMS c cpp)
+    set(_name rex_outliner_constants_${_ext}_${_mode})
+    set(_flags -std=c++17)
+    if(_ext STREQUAL "c")
+      set(_flags -std=c23)
+    endif()
+    if(NOT _mode STREQUAL "default")
+      string(APPEND _flags " -rose:outline:${_mode}")
+    endif()
+    add_test(
+      NAME ${_name}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND ${_rth}
+        TITLE="outline rex_outliner_constants.${_ext} [${_name}.passed]"
+        USE_SUBDIR=yes
+        CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_constants.${_ext} -o rex_constants && ./rex_constants"
+        ${_exit_status}
+        ${_name}.passed
+    )
+    set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+  endforeach()
+endforeach()
+unset(_name)
+unset(_flags)
+
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)
   string(REPLACE "." "_" _name ${specimen})

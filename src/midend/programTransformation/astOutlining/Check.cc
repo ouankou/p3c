@@ -191,8 +191,9 @@ static bool isForInitOrTest(const SgStatement *s) {
 static bool usesUncapturedConstant(SgStatement *region,
                                    SgInitializedName *variable) {
   auto *declaration = isSgVariableDeclaration(variable->get_declaration());
-  if (!SageInterface::isConstType(variable->get_type()) ||
-      declaration == nullptr ||
+  if (declaration == nullptr ||
+      (!SageInterface::isConstType(variable->get_type()) &&
+       !declaration->get_is_constexpr()) ||
       declaration->get_declarationModifier().get_storageModifier().isStatic() ||
       isSgClassDefinition(variable->get_scope()) != nullptr ||
       SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr)
@@ -236,6 +237,17 @@ const char *Outliner::unsupportedCode(const SgStatement *statement) {
     if (usesUncapturedConstant(region, variable))
       return "a constant that a lambda uses without a capture";
   }
+  // The outlined function can't name these.  Other variables of functions are
+  // only template arguments if they are constants.
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    if (auto *use = isSgVarRefExp(node);
+        use != nullptr && isSgTemplateArgument(use->get_parent())) {
+      SgInitializedName *variable = use->get_symbol()->get_declaration();
+      if (SageInterface::isStatic(variable->get_declaration()) &&
+          SageInterface::getEnclosingFunctionDefinition(variable) != nullptr &&
+          !SageInterface::isAncestor(region, variable))
+        return "a static variable of the function as a template argument";
+    }
   for (SgFunctionDeclaration *outer = function; outer != nullptr;
        outer = SageInterface::getEnclosingFunctionDeclaration(outer))
     for (SgInitializedName *parameter : outer->get_parameterList()->get_args())
