@@ -1544,13 +1544,19 @@ static bool isBaseTypePrimitive(const SgType *type) {
   if (!type)
     return false;
   // A pointer to a member names a class, also if the member is an int.  The
-  // expression of a deduced type can name anything.
+  // expression of a deduced type can name anything.  The bound of an array can
+  // name template parameters, which have other names in other declarations.
   std::set<SgType *> types;
   collectTypes(const_cast<SgType *>(type), types);
-  for (SgType *part : types)
+  for (SgType *part : types) {
+    auto *array = isSgArrayType(part);
+    SgExpression *bound = array != nullptr ? array->get_index() : nullptr;
     if (isSgPointerMemberType(part) != nullptr ||
-        isSgDeclType(part) != nullptr || isSgTypeOfType(part) != nullptr)
+        isSgDeclType(part) != nullptr || isSgTypeOfType(part) != nullptr ||
+        (bound != nullptr &&
+         !NodeQuery::querySubTree(bound, V_SgTemplateParameterVal).empty()))
       return false;
+  }
   const SgType *base_type = type->findBaseType();
   if (base_type)
     switch (base_type->variantT()) {
