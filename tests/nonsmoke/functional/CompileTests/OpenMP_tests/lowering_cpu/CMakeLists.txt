@@ -29,6 +29,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_declaration_groups.c
     rex_omp_lowering_deduced_types.cpp
     rex_omp_lowering_default_clause.c
+    rex_omp_lowering_dependent_bounds.cpp
     rex_omp_lowering_device_arguments.c
     rex_omp_lowering_device_atomics.c
     rex_omp_lowering_device_classes.cpp
