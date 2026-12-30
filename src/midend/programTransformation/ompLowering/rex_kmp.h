@@ -300,6 +300,19 @@ template <typename Capture> void rex_omp_delete_capture(void *capture) {
   delete static_cast<Capture *>(capture);
 }
 
+/* Initializes a structure that contains only a copy of a variable.  If the
+   variable is an array, only such a structure has a copy constructor. */
+template <typename Value> struct rex_omp_variable {
+  Value &value;
+  template <typename Structure> operator Structure &() const {
+    return (Structure &)value;
+  }
+};
+template <typename Value> rex_omp_variable<Value> rex_omp_copy(Value &value) {
+  rex_omp_variable<Value> result = {value};
+  return result;
+}
+
 /* Submit a task whose capture was allocated with new. */
 template <typename Capture>
 void rex_omp_task_owned(void (*fn)(void *), Capture *capture, bool if_clause,

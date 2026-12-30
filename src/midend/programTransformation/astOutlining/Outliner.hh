@@ -471,6 +471,15 @@ SgType *
 wrapperType(SgClassDeclaration *wrapper, SgScopeStatement *scope,
             const OutlinedLocalTypeTemplatePlan &local_type_template_plan);
 
+//! Returns the structure around the copy of a variable that is an array or can
+//! be one, or null if \a member, which belongs to a parameter structure, has
+//! none.
+SgClassDefinition *copyStructure(SgVariableSymbol *member);
+
+//! Returns the class of an object or of an array's elements if one of its copy
+//! constructors isn't public, else null.
+SgClassDefinition *classWithHiddenCopyConstructor(SgType *type);
+
 /*!\brief Generate a struct declaration to wrap all variables to be passed to
  * the outlined function There are two ways to wrap a variable: Using its value
  * vs. Using its address (pointer type)

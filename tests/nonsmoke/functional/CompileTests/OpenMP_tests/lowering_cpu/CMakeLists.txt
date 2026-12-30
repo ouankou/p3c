@@ -107,6 +107,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_taskloop.cpp
     rex_omp_lowering_task_captures.c
     rex_omp_lowering_task_dependences.c
+    rex_omp_lowering_task_arrays.cpp
     rex_omp_lowering_task_dependences.cpp
     rex_omp_lowering_task_lifetimes.c
     rex_omp_lowering_task_lifetimes.cpp

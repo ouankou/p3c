@@ -23,6 +23,7 @@
 
 #include <string>
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "Rose/StringUtility/Convert.h"
 
 #include "ASTtools.hh"
@@ -972,6 +973,101 @@ SgType *Outliner::captureValueType(SgType *type) {
   return type;
 }
 
+SgClassDefinition *Outliner::copyStructure(SgVariableSymbol *member) {
+  auto *type = isSgClassType(member->get_type());
+  auto *record =
+      type != nullptr ? isSgClassDeclaration(type->get_declaration()) : nullptr;
+  return record != nullptr &&
+                 record->get_scope() == member->get_declaration()->get_scope()
+             ? isSgClassDeclaration(record->get_definingDeclaration())
+                   ->get_definition()
+             : nullptr;
+}
+
+// Is a type an array, or can it be one in an instance of a template?
+static bool canBeArray(SgType *type) {
+  switch (Rose::AST::unspelledType(type)->variantT()) {
+  case V_SgArrayType:
+  case V_SgAutoType:
+  case V_SgDeclType:
+  case V_SgNonrealType:
+  case V_SgTemplateType:
+  case V_SgTypeDependent:
+  case V_SgTypeOfType:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Copies the elements of an array one by one, which needs its extents.
+static SgExpression *captureInitializer(SgExpression *source, SgType *type) {
+  auto *array = isSgArrayType(Rose::AST::unspelledType(type));
+  if (array == nullptr)
+    return source;
+  const auto extent = evaluateConstIntegerExpression(array->get_index());
+  ROSE_ASSERT(extent.hasValue_);
+  auto *elements = buildExprListExp();
+  for (size_t index = 0; index < extent.value_; ++index) {
+    auto *element = buildPntrArrRefExp(copyExpression(source),
+                                       buildUnsignedLongLongIntVal(index),
+                                       array->get_base_type());
+    appendExpression(elements,
+                     captureInitializer(element, array->get_base_type()));
+  }
+  discardAST(source);
+  return buildAggregateInitializer(
+      elements, type,
+      SgAggregateInitializer::e_aggregate_initializer_source_braced);
+}
+
+// Only the function around a region may use a private copy constructor.
+static bool mustCopyInFunction(SgType *type) {
+  if (Outliner::classWithHiddenCopyConstructor(type) == nullptr)
+    return false;
+  while (auto *array = isSgArrayType(Rose::AST::unspelledType(type))) {
+    if (!evaluateConstIntegerExpression(array->get_index()).hasValue_)
+      return false;
+    type = array->get_base_type();
+  }
+  return true;
+}
+
+// The copy constructor of a structure copies the elements of an array. Its
+// parameter isn't const, as the elements aren't if they are copied one by one.
+//   struct values_copy {
+//     int value[1000];
+//     values_copy(values_copy &) = default;
+//   };
+static SgType *addCopyStructure(const std::string &variable, SgType *type,
+                                SgType *written_type, SgScopeStatement *scope) {
+  SgClassDeclaration *result = SageBuilder::buildStructDeclaration(
+      SageBuilder::declaration_ownership::transformationDetached(),
+      variable + "_copy", scope);
+  appendStatement(result, scope);
+  SgClassDefinition *definition = result->get_definition();
+  appendStatement(buildVariableDeclaration("value", type, nullptr, definition,
+                                           written_type),
+                  definition);
+
+  using Ownership = SageBuilder::function_declaration_ownership;
+  Ownership::method_properties properties = {};
+  properties.copy_move_kind = SgFunctionModifier::e_copy_constructor;
+  SgMemberFunctionDeclaration *constructor =
+      SageBuilder::buildNondefiningMemberFunctionDeclaration(
+          Ownership::sourceLexical()
+              .withSpecialMemberKind(
+                  Ownership::special_member_kind::constructor)
+              .withMethodProperties(properties)
+              .withSpecialMemberProperties(false, false, false),
+          result->get_name(), buildVoidType(),
+          buildFunctionParameterList(
+              buildInitializedName("", buildReferenceType(result->get_type()))),
+          definition, 0, false, nullptr);
+  constructor->get_functionModifier().setMarkedDefault();
+  return result->get_type();
+}
+
 SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
     SgBasicBlock *s, // the outlining target
     const std::string
@@ -1074,6 +1170,14 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
       } else { // Scalars, Pointers, Structures
         member_type = buildPointerType(buildVoidType());
       }
+    } else if (SageInterface::is_Cxx_language() &&
+               isSgOmpTaskStatement(s->get_parent()) &&
+               !isSgPointerType(member_type) &&
+               canBeArray(captureValueType(i_name->get_type())) &&
+               !mustCopyInFunction(member_type)) {
+      member_type =
+          addCopyStructure(member_name, member_type, written_type, def);
+      written_type = nullptr;
     }
     SgVariableDeclaration *member_decl = buildVariableDeclaration(
         member_name, member_type, NULL, def_scope, written_type);
@@ -1706,26 +1810,6 @@ static SgStatement *build_array_packing_statement(SgExpression *lhs,
   return buildForStatement(loop_init, loop_test, loop_increment, loop_body);
 }
 
-static SgExpression *captureInitializer(SgExpression *source, SgType *type) {
-  auto *array = isSgArrayType(type->stripType(SgType::STRIP_TYPEDEF_TYPE));
-  if (array == nullptr)
-    return source;
-  const auto extent = evaluateConstIntegerExpression(array->get_index());
-  ROSE_ASSERT(extent.hasValue_);
-  auto *elements = buildExprListExp();
-  for (size_t index = 0; index < extent.value_; ++index) {
-    auto *element = buildPntrArrRefExp(copyExpression(source),
-                                       buildUnsignedLongLongIntVal(index),
-                                       array->get_base_type());
-    appendExpression(elements,
-                     captureInitializer(element, array->get_base_type()));
-  }
-  discardAST(source);
-  return buildAggregateInitializer(
-      elements, type,
-      SgAggregateInitializer::e_aggregate_initializer_source_braced);
-}
-
 std::string Outliner::generatePackingStatements(
     SgStatement *target, ASTtools::VarSymSet_t &syms,
     ASTtools::VarSymSet_t &pdsyms, SgClassDeclaration *struct_decl,
@@ -1782,8 +1866,12 @@ std::string Outliner::generatePackingStatements(
       if (isCapturePointer(symbol->get_declaration()) ||
           (pointer != nullptr && isSgTypeVoid(pointer->get_base_type())))
         value = buildCastExp(value, member->get_type());
-      appendExpression(initializers,
-                       captureInitializer(value, member->get_type()));
+      if (copyStructure(member) != nullptr)
+        value = buildFunctionCallExp("rex_omp_copy", member->get_type(),
+                                     buildExprListExp(value), cur_scope);
+      else
+        value = captureInitializer(value, member->get_type());
+      appendExpression(initializers, value);
     }
     auto *initializer = buildAggregateInitializer(
         initializers, my_type,

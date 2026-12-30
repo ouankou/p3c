@@ -2407,6 +2407,11 @@ static SgVariableDeclaration *createUnpackDecl(
             buildCastExp(buildVarRefExp(param, scope),
                          buildPointerType(Outliner::wrapperType(struct_decl))),
             field_ref, field_ref->get_type());
+        if (SgClassDefinition *copy =
+                Outliner::copyStructure(field_ref->get_symbol())) {
+          SgVarRefExp *value = buildVarRefExp("value", copy);
+          param_ref = buildDotExp(param_ref, value, value->get_type());
+        }
         if (use_cxx_reference_for_pointer_deref) {
           SgType *object_type = isSgReferenceType(local_type)->get_base_type();
           param_ref = buildPointerDerefExp(
