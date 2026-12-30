@@ -19,6 +19,13 @@ set(CTEST_CUSTOM_MEMCHECK_IGNORE
   # p3c. Memcheck reports what Node.js and dash don't release.
   rex_docs_markdown_contract
 
+  # These tests of the build system run shells, CMake and compilers, but
+  # nothing of p3c.  Memcheck reports what bash doesn't release when a script
+  # exits, and programs with AddressSanitizer can't run under Valgrind.
+  rex_build_script_submodules
+  rex_build_script_toolchain_prefix
+  rex_cmake_linker_policy
+
   # Full-header/generated-source traversal performance checks remain regular
   # CTest coverage. Under Valgrind they spend hours in the Clang frontend before
   # reaching the traversal under test; rex_merge_traversal_memcheck covers the
