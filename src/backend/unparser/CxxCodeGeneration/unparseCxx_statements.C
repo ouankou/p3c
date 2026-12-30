@@ -1485,7 +1485,8 @@ bool isCxxClassNonentityDirective(const SgDeclarationStatement *member) {
          isSgOmpBeginAssumesStatement(member) != nullptr ||
          isSgOmpEndAssumesStatement(member) != nullptr ||
          isSgOmpGroupprivateStatement(member) != nullptr ||
-         isSgOmpRequiresStatement(member) != nullptr;
+         isSgOmpRequiresStatement(member) != nullptr ||
+         isSgAccRoutineStatement(member) != nullptr;
 }
 
 void validateClassMemberAccess(const SgClassDefinition *class_defn,
@@ -8281,6 +8282,8 @@ void Unparse_ExprStmt::unparseAccBeginDirectiveClauses(SgStatement *stmt,
     clause_ptr_list = &bodystmt->get_clauses();
   } else if (SgAccClauseStatement *clausestmt = isSgAccClauseStatement(stmt)) {
     clause_ptr_list = &clausestmt->get_clauses();
+  } else if (SgAccRoutineStatement *routine = isSgAccRoutineStatement(stmt)) {
+    clause_ptr_list = &routine->get_clauses();
   }
   if (clause_ptr_list != nullptr) {
     for (SgAccClause *c_clause : *clause_ptr_list) {

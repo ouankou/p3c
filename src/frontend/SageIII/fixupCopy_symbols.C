@@ -796,6 +796,12 @@ void SgOmpBodyStatement::fixupCopy_symbols(SgNode *copy,
   SgStatement::fixupCopy_symbols(copy, help);
 }
 
+void SgAccRoutineStatement::fixupCopy_symbols(SgNode *copy,
+                                              SgCopyHelp &help) const {
+  SgDeclarationStatement::fixupCopy_symbols(copy, help);
+  fixupExactCopiedOwnedSuccessorSymbols(this, copy, help, "openacc-routine");
+}
+
 void SgAccBodyStatement::fixupCopy_symbols(SgNode *copy,
                                            SgCopyHelp &help) const {
   SgAccBodyStatement *copiedBodyOwner = isSgAccBodyStatement(copy);

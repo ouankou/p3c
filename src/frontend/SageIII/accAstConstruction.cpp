@@ -369,6 +369,24 @@ SgStatement *buildCache(const RoupAccDirective &tree, const Clauses &clauses) {
   return directive;
 }
 
+SgStatement *buildRoutine(const RoupAccDirective &tree,
+                          const Clauses &clauses) {
+  SgExpression *routine =
+      tree.parameter != nullptr
+          ? clauses.expressions().buildName(tree.parameter->routine)
+          : nullptr;
+  auto *directive = new SgAccRoutineStatement(routine);
+  directive->set_firstNondefiningDeclaration(directive);
+  // It can stand between the members of a class, but isn't one of them.
+  SgAccessModifier &access =
+      directive->get_declarationModifier().get_accessModifier();
+  access.setNotApplicable();
+  access.set_is_explicit(false);
+  if (routine != nullptr)
+    routine->set_parent(directive);
+  return withClauses(directive, tree, clauses);
+}
+
 SgStatement *buildDirective(SgPragmaDeclaration *pragma,
                             const RoupAccDirective &tree,
                             const Clauses &clauses) {
@@ -389,11 +407,7 @@ SgStatement *buildDirective(SgPragmaDeclaration *pragma,
   case ROUP_ACC_DIRECTIVE_KIND_EXIT_DATA:
     return withClauses(new SgAccExitDataStatement(), tree, clauses);
   case ROUP_ACC_DIRECTIVE_KIND_ROUTINE:
-    return withClauses(
-        new SgAccRoutineStatement(tree.parameter != nullptr
-                                      ? stringOf(tree.parameter->routine)
-                                      : std::string()),
-        tree, clauses);
+    return buildRoutine(tree, clauses);
   case ROUP_ACC_DIRECTIVE_KIND_WAIT:
     return buildWait(tree, clauses);
   case ROUP_ACC_DIRECTIVE_KIND_CACHE:

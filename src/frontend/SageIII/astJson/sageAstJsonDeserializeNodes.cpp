@@ -3501,8 +3501,8 @@ SgNode *createNodeFromRecordImpl(
                                                        dependencies);
   }
   if (kind == "SgAccRoutineStatement") {
-    return constructRecordNode<SgAccRoutineStatement>(
-        record, ownership, dependencies, p.requiredName("routine_name"));
+    throw std::runtime_error(
+        "AST JSON SgAccRoutineStatement requires typed operand construction");
   }
   if (kind == "SgAccWaitStatement") {
     throw std::runtime_error(
@@ -6731,6 +6731,17 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
   } else if (SgAccClauseStatement *stmt = isSgAccClauseStatement(node)) {
     appendEdgeList<SgAccClausePtrList, SgAccClause>(stmt->get_clauses(), record,
                                                     "clauses", nodes, stmt);
+  }
+  if (SgAccRoutineStatement *stmt = isSgAccRoutineStatement(node)) {
+    appendEdgeList<SgAccClausePtrList, SgAccClause>(stmt->get_clauses(), record,
+                                                    "clauses", nodes, stmt);
+    const uint64_t id = singleEdgeTarget(record, "routine");
+    SgExpression *routine =
+        id != 0 ? nodeByIdAs<SgExpression>(nodes, id) : nullptr;
+    if (stmt->get_routine() != routine ||
+        (routine != nullptr && routine->get_parent() != stmt))
+      throw std::runtime_error(
+          "AST JSON OpenACC routine lost its constructed operand");
   }
   if (SgAccWaitStatement *stmt = isSgAccWaitStatement(node)) {
     const uint64_t list_id = singleEdgeTarget(record, "wait_list");

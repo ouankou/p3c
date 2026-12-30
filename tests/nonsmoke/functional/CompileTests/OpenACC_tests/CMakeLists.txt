@@ -66,6 +66,36 @@ add_test(
 set_tests_properties(OpenACC_rex_three_way_comparisons
   PROPERTIES LABELS "OpenACC;rex;typed")
 
+add_executable(rex_openacc_routine_translator
+  rex_openacc_routine_translator.cpp)
+target_link_libraries(rex_openacc_routine_translator
+  ROSE_DLL ${link_with_libraries})
+foreach(_rex_openacc_language IN ITEMS c cpp)
+  foreach(_rex_openacc_output IN ITEMS ast tokens)
+    set(_rex_openacc_directory
+      ${CMAKE_CURRENT_BINARY_DIR}/routine_${_rex_openacc_language}_${_rex_openacc_output})
+    file(MAKE_DIRECTORY ${_rex_openacc_directory})
+    set(_rex_openacc_options -rose:openacc:ast_only -rose:verbose 0)
+    if(_rex_openacc_output STREQUAL "tokens")
+      list(APPEND _rex_openacc_options -rose:unparse_tokens)
+    endif()
+    add_test(
+      NAME OpenACC_rex_routine_${_rex_openacc_language}_${_rex_openacc_output}
+      WORKING_DIRECTORY ${_rex_openacc_directory}
+      COMMAND $<TARGET_FILE:rex_openacc_routine_translator>
+        ${_rex_openacc_options}
+        -c
+        ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_routine.${_rex_openacc_language})
+    set_tests_properties(
+      OpenACC_rex_routine_${_rex_openacc_language}_${_rex_openacc_output}
+      PROPERTIES LABELS "OpenACC;ASTJSON;rex;typed")
+  endforeach()
+endforeach()
+unset(_rex_openacc_directory)
+unset(_rex_openacc_language)
+unset(_rex_openacc_options)
+unset(_rex_openacc_output)
+
 find_program(BASH_EXECUTABLE bash)
 if(NOT BASH_EXECUTABLE)
   message(FATAL_ERROR "bash not found; OpenACC hard-error tests require bash")

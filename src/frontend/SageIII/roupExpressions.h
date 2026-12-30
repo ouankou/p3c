@@ -14,6 +14,7 @@ public:
       : expressions_(directive), directive_(directive), source_(source) {}
 
   SgExpression *build(const RoupExpr &expression) const;
+  SgExpression *buildName(const RoupQualifiedName &name) const;
   SgExprListExp *buildList(const RoupExprList &expressions) const;
   // The variables and array sections in a clause
   SgExprListExp *buildList(const RoupClauseItemList &items) const;
@@ -21,7 +22,6 @@ public:
 private:
   SgExpression *buildLiteral(const RoupLiteral &literal,
                              const std::string &spelling) const;
-  SgExpression *buildName(const RoupQualifiedName &name) const;
   SgExpression *buildSizeof(const RoupTypeOrExpression &operand) const;
   SgExpression *buildCast(const RoupExprKindCast &cast) const;
   SgExpression *buildUnary(const RoupExprKindUnary &unary) const;

@@ -11244,8 +11244,26 @@ SOURCE_ACC_EXIT_DATA_STATEMENT_START
 void SgAccExitDataStatement::post_construction_initialization() {}
 SOURCE_ACC_EXIT_DATA_STATEMENT_END
 
+HEADER_ACC_ROUTINE_STATEMENT_START
+//! Required for any declaration statement
+virtual SgName get_mangled_name(void) const override;
+virtual void fixupCopy_scopes(SgNode *copy, SgCopyHelp &help) const override;
+virtual void fixupCopy_symbols(SgNode *copy, SgCopyHelp &help) const override;
+virtual void fixupCopy_references(SgNode *copy,
+                                  SgCopyHelp &help) const override;
+HEADER_ACC_ROUTINE_STATEMENT_END
+
 SOURCE_ACC_ROUTINE_STATEMENT_START
 void SgAccRoutineStatement::post_construction_initialization() {}
+
+SgName SgAccRoutineStatement::get_mangled_name(void) const {
+  fprintf(stderr,
+          "REX_AST_INVARIANT[openacc-nonentity-identity]: statement=%p "
+          "directive=routine does not declare an independently named semantic "
+          "entity\n",
+          static_cast<const void *>(this));
+  ROSE_ABORT();
+}
 SOURCE_ACC_ROUTINE_STATEMENT_END
 
 SOURCE_ACC_WAIT_STATEMENT_START
