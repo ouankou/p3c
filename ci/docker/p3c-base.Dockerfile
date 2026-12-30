@@ -9,7 +9,6 @@ ENV RUSTUP_HOME=/usr/local/rustup
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      antlr4 \
       bison \
       build-essential \
       ca-certificates \
@@ -22,7 +21,6 @@ RUN apt-get update \
       git \
       graphviz \
       lld-${LLVM_VERSION} \
-      libantlr4-runtime-dev \
       libclang-${LLVM_VERSION}-dev \
       libclang-cpp${LLVM_VERSION}-dev \
       libclang-rt-${LLVM_VERSION}-dev \
@@ -33,7 +31,6 @@ RUN apt-get update \
       llvm-${LLVM_VERSION}-dev \
       mold \
       ninja-build \
-      openjdk-25-jdk-headless \
       pkg-config \
       rustup \
     && rm -rf /var/lib/apt/lists/*

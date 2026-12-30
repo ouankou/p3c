@@ -3732,13 +3732,8 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
           edgesFor(list, "expressions").empty())
         throw std::runtime_error("AST JSON " + record.kind +
                                  " requires one exact owned nonempty list");
-      if (record.kind == "SgAccReductionClause") {
-        const int64_t reduction_operator =
-            record.properties.requiredInt("reduction_operator");
-        if (reduction_operator < 0 || reduction_operator > 16)
-          throw std::runtime_error("AST JSON SgAccReductionClause has an "
-                                   "invalid reduction operator");
-      }
+      if (record.kind == "SgAccReductionClause")
+        accReductionOperatorFromJson(record.properties);
     } else if (record.kind == "SgAccWaitStatement") {
       const uint64_t list_id = singleEdgeTarget(record, "wait_list");
       const uint64_t devnum_id = singleEdgeTarget(record, "devnum");
@@ -7398,8 +7393,7 @@ static void constructRecordedNodes(
         clause = new SgAccDeleteClause(variables);
       else if (record.kind == "SgAccReductionClause")
         clause = new SgAccReductionClause(
-            variables, static_cast<int>(record.properties.requiredInt(
-                           "reduction_operator")));
+            variables, accReductionOperatorFromJson(record.properties));
       ROSE_ASSERT(clause != nullptr);
       variables->set_parent(clause);
       publish_delayed_node(record, std::move(positions), clause);

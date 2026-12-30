@@ -783,6 +783,24 @@ requiredClosedEnumRange(const JsonValue &object, const std::string &field,
   return static_cast<Enum>(raw);
 }
 
+inline SgAccClause::acc_default_kind_enum
+accDefaultKindFromJson(const JsonValue &properties) {
+  return requiredEnum(
+      properties, "default_kind", "SgAccDefaultClause",
+      {SgAccClause::e_acc_default_none, SgAccClause::e_acc_default_present});
+}
+
+inline SgAccClause::acc_reduction_operator_enum
+accReductionOperatorFromJson(const JsonValue &properties) {
+  return requiredEnum(
+      properties, "reduction_operator", "SgAccReductionClause",
+      {SgAccClause::e_acc_reduction_plus, SgAccClause::e_acc_reduction_mul,
+       SgAccClause::e_acc_reduction_max, SgAccClause::e_acc_reduction_min,
+       SgAccClause::e_acc_reduction_bitand, SgAccClause::e_acc_reduction_bitor,
+       SgAccClause::e_acc_reduction_bitxor, SgAccClause::e_acc_reduction_logand,
+       SgAccClause::e_acc_reduction_logor});
+}
+
 inline SgClassDeclaration::class_types
 requiredClassType(const JsonValue &object, const std::string &context) {
   return requiredEnum<SgClassDeclaration::class_types>(

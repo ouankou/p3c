@@ -31,11 +31,6 @@ jobs:
         submodules: 'recursive'
         persist-credentials: false
 
-    # NOTE: Ubuntu 26.04 ships antlr4-cpp-runtime v4.10; use a matching ANTLR4 CLI while keeping the action runtime current.
-    - uses: StoneMoe/setup-antlr4@v4.13.2
-      with:
-        download_url: https://www.antlr.org/download/antlr-4.10.1-complete.jar
-
     - name: Install dependencies
       run: scripts/ci-install-deps native "${{ env.LLVM_VERSION }}"
 
@@ -92,10 +87,6 @@ jobs:
       with:
         submodules: 'recursive'
         persist-credentials: false
-
-    - uses: StoneMoe/setup-antlr4@v4.13.2
-      with:
-        download_url: https://www.antlr.org/download/antlr-4.10.1-complete.jar
 
     - name: Install dependencies
       run: |
@@ -199,10 +190,6 @@ jobs:
       with:
         submodules: 'recursive'
         persist-credentials: false
-
-    - uses: StoneMoe/setup-antlr4@v4.13.2
-      with:
-        download_url: https://www.antlr.org/download/antlr-4.10.1-complete.jar
 
     - name: Install dependencies
       run: scripts/ci-install-deps native "${{ env.LLVM_VERSION }}"

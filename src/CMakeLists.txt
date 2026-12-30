@@ -93,10 +93,6 @@ set(rose_LIB_SRCS
   $<TARGET_OBJECTS:astPostProcessing>
   $<TARGET_OBJECTS:trans_tracking>)
 
-if(TARGET accparser)
-  list(APPEND rose_LIB_SRCS $<TARGET_OBJECTS:accparser>)
-endif()
-
 list(APPEND rose_LIB_SRCS
   $<TARGET_OBJECTS:midend_pa>
   $<TARGET_OBJECTS:midend_loopproc>)
@@ -224,17 +220,11 @@ endif()
 set(LINK_FILES
   ${CMAKE_DL_LIBS})
 
-foreach(_rose_embedded_parser_target ompparser accparser)
-  if(TARGET ${_rose_embedded_parser_target})
-    get_target_property(_rose_embedded_parser_link_libraries
-      ${_rose_embedded_parser_target} LINK_LIBRARIES)
-    if(_rose_embedded_parser_link_libraries)
-      list(APPEND LINK_FILES ${_rose_embedded_parser_link_libraries})
-    endif()
-    unset(_rose_embedded_parser_link_libraries)
-  endif()
-endforeach()
-unset(_rose_embedded_parser_target)
+get_target_property(_rose_ompparser_link_libraries ompparser LINK_LIBRARIES)
+if(_rose_ompparser_link_libraries)
+  list(APPEND LINK_FILES ${_rose_ompparser_link_libraries})
+endif()
+unset(_rose_ompparser_link_libraries)
 
 target_link_libraries(ROSE_DLL PRIVATE roup ${LINK_FILES})
 if(NOT REX_ENABLE_WASM)

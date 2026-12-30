@@ -3,7 +3,6 @@
 #include "ompAstConstruction.h"
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
 
-#include "OpenACCParser.h"
 #include "accAstConstruction.h"
 
 #include "astJson/sageAstJson.h"
@@ -641,121 +640,8 @@ bool buildOmpListItemIdentity(SgNode *node, OmpListItemIdentity &identity);
 bool ompListItemIdentitiesConflict(const OmpListItemIdentity &lhs,
                                    const OmpListItemIdentity &rhs);
 
-class OpenACCParseSession {
-public:
-  struct Entry {
-    SgPragmaDeclaration *pragma;
-    openacc::Directive directive;
-  };
-
-  explicit OpenACCParseSession(SgSourceFile *sourceFile)
-      : sourceFile_(sourceFile) {
-    if (sourceFile_ == nullptr) {
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: null source file\n";
-      ROSE_ABORT();
-    }
-  }
-
-  OpenACCParseSession(const OpenACCParseSession &) = delete;
-  OpenACCParseSession &operator=(const OpenACCParseSession &) = delete;
-  OpenACCParseSession(OpenACCParseSession &&) = default;
-  OpenACCParseSession &operator=(OpenACCParseSession &&) = default;
-
-  void add(SgPragmaDeclaration *pragma, openacc::Directive &&directive) {
-    if (pragma == nullptr || getEnclosingSourceFile(pragma) != sourceFile_) {
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: directive pragma "
-                   "does not belong to the session source file\n";
-      ROSE_ABORT();
-    }
-    if (indices_.find(pragma) != indices_.end()) {
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: duplicate pragma "
-                   "ownership in one OpenACC parse session\n";
-      ROSE_ABORT();
-    }
-    const std::size_t index = entries_.size();
-    entries_.push_back({pragma, std::move(directive)});
-    indices_.emplace(pragma, index);
-  }
-
-  const openacc::Directive *find(SgPragmaDeclaration *pragma) const {
-    const auto found = indices_.find(pragma);
-    if (found == indices_.end()) {
-      return nullptr;
-    }
-    if (found->second >= entries_.size() ||
-        entries_[found->second].pragma != pragma) {
-      std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: corrupt OpenACC "
-                   "pragma index\n";
-      ROSE_ABORT();
-    }
-    return &entries_[found->second].directive;
-  }
-
-  bool hasConvertibleDirectives() const {
-    return std::any_of(
-        entries_.begin(), entries_.end(), [](const Entry &entry) {
-          return entry.directive.kind() != openacc::DirectiveKind::End;
-        });
-  }
-
-private:
-  SgSourceFile *sourceFile_;
-  std::vector<Entry> entries_;
-  std::unordered_map<SgPragmaDeclaration *, std::size_t> indices_;
-};
-
-openacc::ParseOptions getOpenACCParseOptions(SgSourceFile *sourceFile) {
-  if (sourceFile == nullptr) {
-    std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: null source file\n";
-    ROSE_ABORT();
-  }
-
-  if (sourceFile->get_Cxx_only() || sourceFile->get_Cuda_only()) {
-    return {openacc::Language::Cxx, openacc::InputForm::CPragma};
-  }
-  if (sourceFile->get_C_only() || sourceFile->get_OpenCL_only()) {
-    return {openacc::Language::C, openacc::InputForm::CPragma};
-  }
-  std::cerr << "REX_ACC_AST_INVARIANT[parse-options]: OpenACC source has no "
-               "supported exact base-language identity\n";
-  ROSE_ABORT();
-}
-
-void parseOpenACCDirectiveOrAbort(OpenACCParseSession &session,
-                                  SgPragmaDeclaration *pragma,
-                                  const std::string &input,
-                                  openacc::ParseOptions options) {
-  if (pragma == nullptr || input.empty()) {
-    std::cerr << "REX_ACC_AST_INVARIANT[parse]: empty OpenACC parse request\n";
-    ROSE_ABORT();
-  }
-
-  openacc::ParseResult result = openacc::parseDirective(input, options);
-  if (!result.diagnostics.empty()) {
-    const openacc::Diagnostic &diagnostic = result.diagnostics.front();
-    std::cerr << "REX_ACC_AST_INVARIANT[parse]: diagnostic-code="
-              << static_cast<unsigned>(diagnostic.code)
-              << " severity=" << static_cast<unsigned>(diagnostic.severity)
-              << " at " << diagnostic.range.begin.line << ':'
-              << diagnostic.range.begin.column << ": " << diagnostic.message
-              << '\n';
-    ROSE_ABORT();
-  }
-  if (!result.directive) {
-    std::cerr << "REX_ACC_AST_INVARIANT[parse]: parser produced no typed "
-                 "OpenACC directive and no diagnostic\n";
-    ROSE_ABORT();
-  }
-  if (!result.succeeded() || result.directive->language() != options.language ||
-      result.directive->inputForm() != options.inputForm) {
-    std::cerr << "REX_ACC_AST_INVARIANT[parse]: parser success state or typed "
-                 "language/form identity is inconsistent\n";
-    ROSE_ABORT();
-  }
-
-  validateOpenACCDirectiveForSage(*result.directive);
-  session.add(pragma, std::move(*result.directive));
-}
+using OpenACCDirectives =
+    std::unordered_map<SgPragmaDeclaration *, OpenACCDirective>;
 
 struct DeclareMapperTypeQualifiers {
   bool is_const = false;
@@ -7171,7 +7057,7 @@ toSgOmpClauseAffinityModifier(OpenMPAffinityClauseModifier modifier) {
 
 //! Convert the session's parsed directive pragmas to SgOmpxxx nodes.
 void OpenMPIRToSageAST(SgSourceFile *sageFilePtr,
-                       const OpenACCParseSession &openaccSession) {
+                       const OpenACCDirectives &openacc_directives) {
   list<SgPragmaDeclaration *>::reverse_iterator
       iter; // bottom up handling for nested cases
   ROSE_ASSERT(sageFilePtr != NULL);
@@ -7201,8 +7087,9 @@ void OpenMPIRToSageAST(SgSourceFile *sageFilePtr,
       convertDirective(std::make_pair(decl, omp_it->second));
       continue;
     }
-    if (const openacc::Directive *directive = openaccSession.find(decl)) {
-      convertOpenACCDirective(decl, *directive);
+    const auto openacc_directive = openacc_directives.find(decl);
+    if (openacc_directive != openacc_directives.end()) {
+      openacc_directive->second.convert();
       continue;
     }
 
@@ -7405,7 +7292,7 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
     return;
   }
 
-  OpenACCParseSession openaccSession(sageFilePtr);
+  OpenACCDirectives openacc_directives;
 
   // ==================================================================================================================//
   // ====== Stage 1: parse OpenMP directives using ompparser and store the
@@ -7429,8 +7316,6 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
         ROSE_ABORT();
       }
     }
-    const openacc::ParseOptions openaccOptions =
-        getOpenACCParseOptions(sageFilePtr);
     std::vector<SgNode *> all_pragmas =
         NodeQuery::querySubTree(sageFilePtr, V_SgPragmaDeclaration);
     std::vector<std::pair<SgPragmaDeclaration *, OpenMPDirective *>>
@@ -7540,17 +7425,7 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
         openMPDirectives().push_back(
             std::make_pair(pragmaDeclaration, persistent_directive));
       } else if (key == "acc" && wantsOpenACC) {
-        const std::string parseText = "#pragma " + pragmaString;
-        parseOpenACCDirectiveOrAbort(openaccSession, pragmaDeclaration,
-                                     parseText, openaccOptions);
-        const openacc::Directive *directive =
-            openaccSession.find(pragmaDeclaration);
-        if (directive == nullptr ||
-            directive->kind() == openacc::DirectiveKind::End) {
-          std::cerr << "REX_ACC_AST_INVARIANT[parse-session]: C/C++ OpenACC "
-                       "pragma has no convertible typed directive\n";
-          ROSE_ABORT();
-        }
+        openacc_directives.emplace(pragmaDeclaration, pragmaDeclaration);
         openMPPragmas().push_back(pragmaDeclaration);
       }
     } // end for
@@ -7589,12 +7464,11 @@ void processOpenMP(SgSourceFile *&sageFilePtr) {
   if (SgProject::get_verbose() > 1) {
     printf("Calling convert_OpenMP_pragma_to_AST() \n");
   }
-  OpenMPIRToSageAST(sageFilePtr, openaccSession);
+  OpenMPIRToSageAST(sageFilePtr, openacc_directives);
   if (wantsOpenMP) {
     validateOpenMPCopyprivateDataEnvironment(sageFilePtr);
   }
-  if (!openMPDirectives().empty() ||
-      openaccSession.hasConvertibleDirectives()) {
+  if (!openMPDirectives().empty() || !openacc_directives.empty()) {
     markOpenMPSourceFileAsModified(sageFilePtr);
   }
   // stop here if only OpenMP AST construction is requested

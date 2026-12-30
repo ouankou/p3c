@@ -1,0 +1,480 @@
+#include "sage3basic.h"
+
+#include "roupExpressions.h"
+
+#include "Rose/Integer128Value.h"
+#include "sageBuilder.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+[[noreturn]] void unsupported(const std::string &what) {
+  std::cerr << "REX_DIRECTIVE_AST_INVARIANT[unsupported-expression]: a "
+               "directive cannot contain "
+            << what << " yet\n";
+  ROSE_ABORT();
+}
+
+SgExpression *sourceLiteral(SgValueExp *literal) {
+  literal->set_literal_spelling_form(SgValueExp::e_literal_source_spelled);
+  SageInterface::setOneSourcePositionForTransformation(literal);
+  return literal;
+}
+
+// The number with all of its digits in front of an exponent, for strtod
+std::string decimalOf(const RoupRealLiteral &real) {
+  int64_t exponent = -int64_t{real.fractional_digits};
+  if (real.exponent != nullptr)
+    exponent += real.exponent->negative ? -int64_t{real.exponent->magnitude}
+                                        : int64_t{real.exponent->magnitude};
+  return Rose::Integer128Value::fromBits(
+             {real.coefficient.low, real.coefficient.high}, true)
+             .decimal() +
+         'e' + std::to_string(exponent);
+}
+
+void appendUtf8(std::string &bytes, uint32_t character) {
+  if (character < 0x80) {
+    bytes += static_cast<char>(character);
+    return;
+  }
+  const int continuations = character < 0x800 ? 1 : character < 0x10000 ? 2 : 3;
+  const uint32_t lead = 0xFF00 >> (continuations + 1) & 0xFF;
+  bytes += static_cast<char>(lead | character >> 6 * continuations);
+  for (int index = continuations - 1; index >= 0; --index)
+    bytes += static_cast<char>(0x80 | (character >> 6 * index & 0x3F));
+}
+
+std::string bytesOf(const RoupStringLiteral &literal) {
+  std::string bytes;
+  for (size_t index = 0; index < literal.code_units.count; ++index) {
+    const RoupLiteralCodeUnit &unit = literal.code_units.items[index];
+    if (unit.tag == ROUP_LITERAL_CODE_UNIT_SCALAR)
+      appendUtf8(bytes, unit.scalar);
+    else
+      bytes += static_cast<char>(unit.numeric_escape.value);
+  }
+  return bytes;
+}
+
+bool isQualifiedName(const RoupExpr &expression) {
+  return expression.kind.tag == ROUP_EXPR_KIND_NAME &&
+         (expression.kind.name.root.tag != ROUP_NAME_ROOT_LOCAL ||
+          expression.kind.name.segments.count > 1);
+}
+
+SgType *buildFundamentalType(RoupFundamentalType type) {
+  switch (type) {
+  case ROUP_FUNDAMENTAL_TYPE_VOID:
+    return SageBuilder::buildVoidType();
+  case ROUP_FUNDAMENTAL_TYPE_BOOL:
+    return SageBuilder::buildBoolType();
+  case ROUP_FUNDAMENTAL_TYPE_CHAR:
+    return SageBuilder::buildCharType();
+  case ROUP_FUNDAMENTAL_TYPE_SIGNED_CHAR:
+    return SageBuilder::buildSignedCharType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_CHAR:
+    return SageBuilder::buildUnsignedCharType();
+  case ROUP_FUNDAMENTAL_TYPE_WCHAR_T:
+    return SageBuilder::buildWcharType();
+  case ROUP_FUNDAMENTAL_TYPE_CHAR8:
+    return SageBuilder::buildChar8Type();
+  case ROUP_FUNDAMENTAL_TYPE_CHAR16:
+    return SageBuilder::buildChar16Type();
+  case ROUP_FUNDAMENTAL_TYPE_CHAR32:
+    return SageBuilder::buildChar32Type();
+  case ROUP_FUNDAMENTAL_TYPE_SHORT:
+    return SageBuilder::buildShortType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_SHORT:
+    return SageBuilder::buildUnsignedShortType();
+  case ROUP_FUNDAMENTAL_TYPE_INT:
+    return SageBuilder::buildIntType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_INT:
+    return SageBuilder::buildUnsignedIntType();
+  case ROUP_FUNDAMENTAL_TYPE_LONG:
+    return SageBuilder::buildLongType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_LONG:
+    return SageBuilder::buildUnsignedLongType();
+  case ROUP_FUNDAMENTAL_TYPE_LONG_LONG:
+    return SageBuilder::buildLongLongType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_LONG_LONG:
+    return SageBuilder::buildUnsignedLongLongType();
+  case ROUP_FUNDAMENTAL_TYPE_INT128:
+    return SageBuilder::buildSigned128bitIntegerType();
+  case ROUP_FUNDAMENTAL_TYPE_UNSIGNED_INT128:
+    return SageBuilder::buildUnsigned128bitIntegerType();
+  case ROUP_FUNDAMENTAL_TYPE_FLOAT:
+    return SageBuilder::buildFloatType();
+  case ROUP_FUNDAMENTAL_TYPE_DOUBLE:
+    return SageBuilder::buildDoubleType();
+  case ROUP_FUNDAMENTAL_TYPE_LONG_DOUBLE:
+    return SageBuilder::buildLongDoubleType();
+  case ROUP_FUNDAMENTAL_TYPE_DECIMAL32:
+  case ROUP_FUNDAMENTAL_TYPE_DECIMAL64:
+  case ROUP_FUNDAMENTAL_TYPE_DECIMAL128:
+    unsupported("a decimal floating-point type");
+  }
+  ROSE_ABORT();
+}
+
+using Operator = DirectiveExpressions::Operator;
+
+Operator operatorOf(RoupUnaryOp operation) {
+  switch (operation) {
+  case ROUP_UNARY_OP_PLUS:
+    return SgFunctionCallExp::e_prefix_plus;
+  case ROUP_UNARY_OP_MINUS:
+    return SgFunctionCallExp::e_prefix_minus;
+  case ROUP_UNARY_OP_LOGICAL_NOT:
+    return SgFunctionCallExp::e_logical_not;
+  case ROUP_UNARY_OP_BITWISE_NOT:
+    return SgFunctionCallExp::e_bitwise_not;
+  case ROUP_UNARY_OP_DEREFERENCE:
+    return SgFunctionCallExp::e_dereference;
+  case ROUP_UNARY_OP_ADDRESS_OF:
+    return SgFunctionCallExp::e_address_of;
+  case ROUP_UNARY_OP_PRE_INCREMENT:
+    return SgFunctionCallExp::e_prefix_increment;
+  case ROUP_UNARY_OP_PRE_DECREMENT:
+    return SgFunctionCallExp::e_prefix_decrement;
+  }
+  ROSE_ABORT();
+}
+
+Operator operatorOf(RoupBinaryOp operation) {
+  switch (operation) {
+  case ROUP_BINARY_OP_MULTIPLY:
+    return SgFunctionCallExp::e_binary_multiply;
+  case ROUP_BINARY_OP_DIVIDE:
+    return SgFunctionCallExp::e_binary_divide;
+  case ROUP_BINARY_OP_REMAINDER:
+    return SgFunctionCallExp::e_binary_remainder;
+  case ROUP_BINARY_OP_ADD:
+    return SgFunctionCallExp::e_binary_plus;
+  case ROUP_BINARY_OP_SUBTRACT:
+    return SgFunctionCallExp::e_binary_minus;
+  case ROUP_BINARY_OP_SHIFT_LEFT:
+    return SgFunctionCallExp::e_binary_left_shift;
+  case ROUP_BINARY_OP_SHIFT_RIGHT:
+    return SgFunctionCallExp::e_binary_right_shift;
+  case ROUP_BINARY_OP_LESS:
+    return SgFunctionCallExp::e_binary_less;
+  case ROUP_BINARY_OP_LESS_EQUAL:
+    return SgFunctionCallExp::e_binary_less_equal;
+  case ROUP_BINARY_OP_GREATER:
+    return SgFunctionCallExp::e_binary_greater;
+  case ROUP_BINARY_OP_GREATER_EQUAL:
+    return SgFunctionCallExp::e_binary_greater_equal;
+  case ROUP_BINARY_OP_THREE_WAY:
+    return SgFunctionCallExp::e_binary_spaceship;
+  case ROUP_BINARY_OP_EQUAL:
+    return SgFunctionCallExp::e_binary_equal;
+  case ROUP_BINARY_OP_NOT_EQUAL:
+    return SgFunctionCallExp::e_binary_not_equal;
+  case ROUP_BINARY_OP_BITWISE_AND:
+    return SgFunctionCallExp::e_binary_and;
+  case ROUP_BINARY_OP_BITWISE_XOR:
+    return SgFunctionCallExp::e_binary_xor;
+  case ROUP_BINARY_OP_BITWISE_OR:
+    return SgFunctionCallExp::e_binary_or;
+  case ROUP_BINARY_OP_LOGICAL_AND:
+    return SgFunctionCallExp::e_binary_logical_and;
+  case ROUP_BINARY_OP_LOGICAL_OR:
+    return SgFunctionCallExp::e_binary_logical_or;
+  case ROUP_BINARY_OP_COMMA:
+    return SgFunctionCallExp::e_binary_comma;
+  case ROUP_BINARY_OP_MEMBER_POINTER_DOT:
+  case ROUP_BINARY_OP_MEMBER_POINTER_ARROW:
+    unsupported("an access with a pointer to a member");
+  case ROUP_BINARY_OP_POWER:
+  case ROUP_BINARY_OP_CONCATENATE:
+  case ROUP_BINARY_OP_LOGICAL_EQV:
+  case ROUP_BINARY_OP_LOGICAL_NEQV:
+    unsupported("an operator of Fortran");
+  }
+  ROSE_ABORT();
+}
+
+Operator operatorOf(RoupAssignmentOp operation) {
+  switch (operation) {
+  case ROUP_ASSIGNMENT_OP_ASSIGN:
+    return SgFunctionCallExp::e_binary_assign;
+  case ROUP_ASSIGNMENT_OP_ADD_ASSIGN:
+    return SgFunctionCallExp::e_binary_plus_assign;
+  case ROUP_ASSIGNMENT_OP_SUBTRACT_ASSIGN:
+    return SgFunctionCallExp::e_binary_minus_assign;
+  case ROUP_ASSIGNMENT_OP_MULTIPLY_ASSIGN:
+    return SgFunctionCallExp::e_binary_multiply_assign;
+  case ROUP_ASSIGNMENT_OP_DIVIDE_ASSIGN:
+    return SgFunctionCallExp::e_binary_divide_assign;
+  case ROUP_ASSIGNMENT_OP_REMAINDER_ASSIGN:
+    return SgFunctionCallExp::e_binary_remainder_assign;
+  case ROUP_ASSIGNMENT_OP_SHIFT_LEFT_ASSIGN:
+    return SgFunctionCallExp::e_binary_left_shift_assign;
+  case ROUP_ASSIGNMENT_OP_SHIFT_RIGHT_ASSIGN:
+    return SgFunctionCallExp::e_binary_right_shift_assign;
+  case ROUP_ASSIGNMENT_OP_BITWISE_AND_ASSIGN:
+    return SgFunctionCallExp::e_binary_and_assign;
+  case ROUP_ASSIGNMENT_OP_BITWISE_XOR_ASSIGN:
+    return SgFunctionCallExp::e_binary_xor_assign;
+  case ROUP_ASSIGNMENT_OP_BITWISE_OR_ASSIGN:
+    return SgFunctionCallExp::e_binary_or_assign;
+  }
+  ROSE_ABORT();
+}
+
+} // namespace
+
+std::string stringOf(const RoupString &string) {
+  return std::string(string.data, string.length);
+}
+
+std::string RoupExpressions::spelling(const RoupSpan &span) const {
+  return source_.substr(span.start.byte_offset,
+                        span.end.byte_offset - span.start.byte_offset);
+}
+
+SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
+  const RoupExprKind &kind = expression.kind;
+  switch (kind.tag) {
+  case ROUP_EXPR_KIND_LITERAL:
+    return buildLiteral(kind.literal, spelling(expression.span));
+  case ROUP_EXPR_KIND_NAME:
+    return buildName(kind.name);
+  case ROUP_EXPR_KIND_THIS:
+    return expressions_.names.buildThis();
+  case ROUP_EXPR_KIND_SIZEOF:
+    return buildSizeof(kind.sizeof_);
+  case ROUP_EXPR_KIND_PARENTHESIZED: {
+    SgExpression *inner = build(*kind.parenthesized);
+    inner->set_need_paren(true);
+    return inner;
+  }
+  case ROUP_EXPR_KIND_CAST:
+    return buildCast(kind.cast);
+  case ROUP_EXPR_KIND_UNARY:
+    return buildUnary(kind.unary);
+  case ROUP_EXPR_KIND_BINARY:
+    return buildBinary(operatorOf(kind.binary.op), *kind.binary.left,
+                       *kind.binary.right);
+  case ROUP_EXPR_KIND_CONDITIONAL: {
+    SgExpression *condition = build(*kind.conditional.condition);
+    SgExpression *then_expression = build(*kind.conditional.then_expr);
+    SgExpression *else_expression = build(*kind.conditional.else_expr);
+    return expressions_.buildConditional(condition, then_expression,
+                                         else_expression);
+  }
+  case ROUP_EXPR_KIND_ASSIGNMENT:
+    return buildBinary(operatorOf(kind.assignment.op), *kind.assignment.target,
+                       *kind.assignment.value);
+  case ROUP_EXPR_KIND_CALL: {
+    SgExpression *callee = build(*kind.call.callee);
+    return expressions_.buildCall(callee, buildList(kind.call.arguments));
+  }
+  case ROUP_EXPR_KIND_SUBSCRIPT:
+    return buildSubscript(kind.subscript);
+  case ROUP_EXPR_KIND_MEMBER: {
+    const RoupQualifiedName &member = kind.member.member;
+    if (member.root.tag != ROUP_NAME_ROOT_LOCAL || member.segments.count != 1 ||
+        member.segments.items->template_arguments != nullptr)
+      unsupported("the qualified member in '" + spelling(expression.span) +
+                  "'");
+    return expressions_.buildMember(
+        build(*kind.member.base), stringOf(member.segments.items->identifier),
+        kind.member.access == ROUP_MEMBER_ACCESS_ARROW);
+  }
+  case ROUP_EXPR_KIND_POSTFIX:
+    return expressions_.buildUnary(kind.postfix.op == ROUP_POSTFIX_OP_INCREMENT
+                                       ? SgFunctionCallExp::e_postfix_increment
+                                       : SgFunctionCallExp::e_postfix_decrement,
+                                   build(*kind.postfix.operand));
+  default:
+    unsupported("'" + spelling(expression.span) + "'");
+  }
+}
+
+SgExprListExp *
+RoupExpressions::buildList(const RoupExprList &expressions) const {
+  SgExprListExp *list = SageBuilder::buildExprListExp();
+  for (size_t index = 0; index < expressions.count; ++index)
+    list->append_expression(build(expressions.items[index]));
+  return list;
+}
+
+SgExprListExp *
+RoupExpressions::buildList(const RoupClauseItemList &items) const {
+  SgExprListExp *list = SageBuilder::buildExprListExp();
+  for (size_t index = 0; index < items.count; ++index) {
+    const RoupClauseItem &item = items.items[index];
+    ROSE_ASSERT(item.tag != ROUP_CLAUSE_ITEM_FORTRAN_COMMON_BLOCK);
+    list->append_expression(build(item.variable));
+  }
+  return list;
+}
+
+SgExpression *RoupExpressions::buildLiteral(const RoupLiteral &literal,
+                                            const std::string &spelling) const {
+  switch (literal.tag) {
+  case ROUP_LITERAL_BOOLEAN:
+    return SageBuilder::buildBoolValExp(literal.boolean);
+  case ROUP_LITERAL_NULL_POINTER:
+    return SageBuilder::buildNullptrValExp();
+  case ROUP_LITERAL_INTEGER: {
+    const RoupIntegerLiteral &integer = literal.integer;
+    const bool has_suffix = integer.suffix.tag == ROUP_INTEGER_SUFFIX_C;
+    if (integer.value.high != 0 || (has_suffix && integer.suffix.c.size_t))
+      unsupported("the integer '" + spelling + "'");
+    unsigned longs = 0;
+    if (has_suffix && integer.suffix.c.width != ROUP_C_INTEGER_WIDTH_DEFAULT)
+      longs = integer.suffix.c.width == ROUP_C_INTEGER_WIDTH_LONG ? 1 : 2;
+    return expressions_.buildInteger(
+        {integer.value.low, integer.base == ROUP_INTEGER_BASE_DECIMAL,
+         has_suffix && integer.suffix.c.unsigned_, longs},
+        spelling);
+  }
+  case ROUP_LITERAL_REAL:
+    switch (literal.real.suffix.c) {
+    case ROUP_C_REAL_SUFFIX_FLOAT:
+      return sourceLiteral(SageBuilder::buildFloatVal_nfi(
+          std::strtof(decimalOf(literal.real).c_str(), nullptr), spelling));
+    case ROUP_C_REAL_SUFFIX_DOUBLE:
+      return sourceLiteral(SageBuilder::buildDoubleVal_nfi(
+          std::strtod(decimalOf(literal.real).c_str(), nullptr), spelling));
+    case ROUP_C_REAL_SUFFIX_LONG_DOUBLE:
+      unsupported("the number '" + spelling + "'");
+    }
+    ROSE_ABORT();
+  case ROUP_LITERAL_CHARACTER: {
+    const RoupCharacterLiteral &character = literal.character;
+    const RoupLiteralCodeUnit &unit = character.code_unit;
+    const uint32_t value = unit.tag == ROUP_LITERAL_CODE_UNIT_SCALAR
+                               ? unit.scalar
+                               : unit.numeric_escape.value;
+    if (character.encoding != ROUP_CHARACTER_ENCODING_ORDINARY || value > 0xFF)
+      unsupported("the character " + spelling);
+    SgCharVal *result =
+        SageBuilder::buildCharVal_nfi(static_cast<char>(value), spelling);
+    if (SageInterface::is_C_language())
+      result->set_literal_type(SageBuilder::buildIntType());
+    return sourceLiteral(result);
+  }
+  case ROUP_LITERAL_STRING: {
+    if (literal.string.encoding != ROUP_CHARACTER_ENCODING_ORDINARY)
+      unsupported("the string " + spelling);
+    const std::string bytes = bytesOf(literal.string);
+    SgStringVal *result = SageBuilder::buildStringVal_nfi(bytes);
+    result->set_literal_type(expressions_.types.ofString(bytes.size()));
+    return sourceLiteral(result);
+  }
+  }
+  ROSE_ABORT();
+}
+
+SgExpression *RoupExpressions::buildName(const RoupQualifiedName &name) const {
+  if (name.root.tag == ROUP_NAME_ROOT_DECLTYPE)
+    unsupported("a name in a decltype");
+  std::vector<std::string> components;
+  for (size_t index = 0; index < name.segments.count; ++index) {
+    const RoupNameSegment &segment = name.segments.items[index];
+    if (segment.template_arguments != nullptr)
+      unsupported("template arguments of '" + stringOf(segment.identifier) +
+                  "'");
+    components.push_back(stringOf(segment.identifier));
+  }
+  return expressions_.names.buildValue(components,
+                                       name.root.tag == ROUP_NAME_ROOT_GLOBAL);
+}
+
+SgExpression *
+RoupExpressions::buildSizeof(const RoupTypeOrExpression &operand) const {
+  SgType *type = SageInterface::requireTargetSizeType(directive_);
+  switch (operand.tag) {
+  case ROUP_TYPE_OR_EXPRESSION_TYPE:
+    return SageBuilder::buildSizeOfOp(buildType(*operand.type), type);
+  case ROUP_TYPE_OR_EXPRESSION_EXPRESSION:
+    return SageBuilder::buildSizeOfOp(build(*operand.expression), type);
+  case ROUP_TYPE_OR_EXPRESSION_NAME:
+    return SageBuilder::buildSizeOfOp(buildName(operand.name), type);
+  case ROUP_TYPE_OR_EXPRESSION_AMBIGUOUS:
+    return SageBuilder::buildSizeOfOp(build(*operand.ambiguous.expression),
+                                      type);
+  }
+  ROSE_ABORT();
+}
+
+SgExpression *RoupExpressions::buildCast(const RoupExprKindCast &cast) const {
+  const auto style = [&] {
+    switch (cast.style) {
+    case ROUP_CAST_STYLE_PARENTHESIZED:
+      return SgCastExp::e_C_style_cast;
+    case ROUP_CAST_STYLE_STATIC:
+      return SgCastExp::e_static_cast;
+    case ROUP_CAST_STYLE_DYNAMIC:
+      return SgCastExp::e_dynamic_cast;
+    case ROUP_CAST_STYLE_CONST:
+      return SgCastExp::e_const_cast;
+    case ROUP_CAST_STYLE_REINTERPRET:
+      return SgCastExp::e_reinterpret_cast;
+    }
+    ROSE_ABORT();
+  }();
+  SgType *type = buildType(*cast.type_name);
+  return SageBuilder::buildCastExp(build(*cast.operand), type, style);
+}
+
+SgExpression *
+RoupExpressions::buildUnary(const RoupExprKindUnary &unary) const {
+  SgExpression *operand = build(*unary.operand);
+  if (unary.op == ROUP_UNARY_OP_ADDRESS_OF)
+    return expressions_.buildAddress(operand, isQualifiedName(*unary.operand));
+  return expressions_.buildUnary(operatorOf(unary.op), operand);
+}
+
+SgExpression *RoupExpressions::buildBinary(Operator operation,
+                                           const RoupExpr &left,
+                                           const RoupExpr &right) const {
+  SgExpression *lhs = build(left);
+  return expressions_.buildBinary(operation, lhs, build(right));
+}
+
+SgExpression *
+RoupExpressions::buildSubscript(const RoupExprKindSubscript &subscript) const {
+  if (subscript.subscript.tag == ROUP_SUBSCRIPT_INDEX)
+    return buildBinary(SgFunctionCallExp::e_subscript_operator_surface,
+                       *subscript.base, *subscript.subscript.index);
+  SgExpression *base = build(*subscript.base);
+  const RoupArraySection &section = subscript.subscript.section;
+  const auto bound = [&](const RoupExpr *expression) {
+    return expression != nullptr ? build(*expression) : nullptr;
+  };
+  SgExpression *lower = bound(section.lower);
+  SgExpression *length = bound(section.upper_or_length);
+  return expressions_.buildSection(base, lower, length, bound(section.stride));
+}
+
+SgType *RoupExpressions::buildType(const RoupTypeName &type_name) const {
+  if (type_name.kind.tag == ROUP_TYPE_NAME_KIND_C) {
+    const RoupCType &type = type_name.kind.c;
+    const RoupCType *innermost = &type;
+    while (innermost->kind.tag == ROUP_C_TYPE_KIND_POINTER)
+      innermost = innermost->kind.pointer;
+    if (innermost->kind.tag == ROUP_C_TYPE_KIND_FUNDAMENTAL)
+      return buildType(type);
+  }
+  unsupported("the type '" + spelling(type_name.span) + "'");
+}
+
+SgType *RoupExpressions::buildType(const RoupCType &type) const {
+  SgType *result =
+      type.kind.tag == ROUP_C_TYPE_KIND_POINTER
+          ? SageBuilder::buildPointerType(buildType(*type.kind.pointer))
+          : buildFundamentalType(type.kind.fundamental);
+  if (type.qualifiers.is_restrict || type.qualifiers.is_atomic)
+    unsupported("a type with restrict or _Atomic");
+  return SageInterface::addQualifiers(result, type.qualifiers.is_const,
+                                      type.qualifiers.is_volatile);
+}

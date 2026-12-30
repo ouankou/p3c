@@ -3461,13 +3461,8 @@ SgNode *createNodeFromRecordImpl(
     throw std::runtime_error("AST JSON " + kind +
                              " requires typed variable-list construction");
   if (kind == "SgAccDefaultClause") {
-    const int64_t default_kind = p.requiredInt("default_kind");
-    if (default_kind < 0 || default_kind > 1) {
-      throw std::runtime_error(
-          "AST JSON SgAccDefaultClause has an invalid default kind");
-    }
     return constructRecordNode<SgAccDefaultClause>(
-        record, ownership, dependencies, static_cast<int>(default_kind));
+        record, ownership, dependencies, accDefaultKindFromJson(p));
   }
   if (kind == "SgAccGangClause") {
     return constructRecordNode<SgAccGangClause>(record, ownership,

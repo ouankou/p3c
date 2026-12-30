@@ -32,6 +32,40 @@ add_test(
 set_tests_properties(OpenACC_rex_ast_json_roundtrip
   PROPERTIES LABELS "OpenACC;ASTJSON;rex;typed")
 
+add_executable(rex_openacc_expressions_translator
+  rex_openacc_expressions_translator.cpp)
+target_link_libraries(rex_openacc_expressions_translator
+  ROSE_DLL ${link_with_libraries})
+foreach(_rex_openacc_language IN ITEMS c cpp)
+  if(_rex_openacc_language STREQUAL "c")
+    set(_rex_openacc_standard -std=c23)
+  else()
+    set(_rex_openacc_standard -std=c++17)
+  endif()
+  add_test(
+    NAME OpenACC_rex_expressions_${_rex_openacc_language}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>
+      ${_rex_openacc_flags}
+      ${_rex_openacc_standard}
+      -c
+      ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_expressions.${_rex_openacc_language})
+  set_tests_properties(OpenACC_rex_expressions_${_rex_openacc_language}
+    PROPERTIES LABELS "OpenACC;rex;typed")
+endforeach()
+unset(_rex_openacc_language)
+unset(_rex_openacc_standard)
+add_test(
+  NAME OpenACC_rex_three_way_comparisons
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>
+    ${_rex_openacc_flags}
+    -std=c++20
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_three_way_comparisons.cpp)
+set_tests_properties(OpenACC_rex_three_way_comparisons
+  PROPERTIES LABELS "OpenACC;rex;typed")
+
 find_program(BASH_EXECUTABLE bash)
 if(NOT BASH_EXECUTABLE)
   message(FATAL_ERROR "bash not found; OpenACC hard-error tests require bash")
@@ -44,13 +78,55 @@ add_test(
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMAND ${BASH_EXECUTABLE} ${_rex_openacc_hard_error}
     rex_openacc_parse_failure.log
-    "REX_ACC_AST_INVARIANT[parse]: diagnostic-code=7 severity=1 at 1:22: unknown OpenACC clause 'unknown_clause'"
+    "REX_ACC_AST_INVARIANT[parse]: 1:22: expected clause, found `unknown_clause`"
     --
     $<TARGET_FILE:testTranslator>
     ${_rex_openacc_flags}
     -c
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_parse_failure.c)
 set_tests_properties(OpenACC_rex_exact_parse_failure
+  PROPERTIES LABELS "OpenACC;rex;typed;death")
+
+add_test(
+  NAME OpenACC_rex_clause_not_allowed_is_rejected
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} ${_rex_openacc_hard_error}
+    rex_openacc_clause_not_allowed.log
+    "REX_ACC_AST_INVARIANT[parse]: 1:22: OpenACC clause Tile is not allowed on directive Parallel"
+    --
+    $<TARGET_FILE:testTranslator>
+    ${_rex_openacc_flags}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_clause_not_allowed.c)
+set_tests_properties(OpenACC_rex_clause_not_allowed_is_rejected
+  PROPERTIES LABELS "OpenACC;rex;typed;death")
+
+add_test(
+  NAME OpenACC_rex_repeated_clause_is_rejected
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} ${_rex_openacc_hard_error}
+    rex_openacc_repeated_clause.log
+    "REX_ACC_AST_INVARIANT[parse]: 1:36: OpenACC permits at most one default clause on this construct"
+    --
+    $<TARGET_FILE:testTranslator>
+    ${_rex_openacc_flags}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_repeated_clause.c)
+set_tests_properties(OpenACC_rex_repeated_clause_is_rejected
+  PROPERTIES LABELS "OpenACC;rex;typed;death")
+
+add_test(
+  NAME OpenACC_rex_broken_rule_is_rejected
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND ${BASH_EXECUTABLE} ${_rex_openacc_hard_error}
+    rex_openacc_broken_rule.log
+    "REX_ACC_AST_INVARIANT[parse]: 1:1: OpenACC enter data and exit data require a nonempty clause list"
+    --
+    $<TARGET_FILE:testTranslator>
+    ${_rex_openacc_flags}
+    -c
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_broken_rule.c)
+set_tests_properties(OpenACC_rex_broken_rule_is_rejected
   PROPERTIES LABELS "OpenACC;rex;typed;death")
 
 add_test(

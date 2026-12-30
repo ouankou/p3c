@@ -85,7 +85,6 @@ case "$mode" in
       git \
       graphviz \
       lld-"${llvm_version}" \
-      libantlr4-runtime-dev \
       libclang-"${llvm_version}"-dev \
       libclang-cpp"${llvm_version}"-dev \
       libhpdf-dev \
@@ -94,14 +93,12 @@ case "$mode" in
       llvm-"${llvm_version}"-dev \
       mold \
       ninja-build \
-      openjdk-25-jdk \
       pkg-config \
       valgrind
     install_rust
     ;;
   docs)
     install_packages \
-      antlr4 \
       bison \
       build-essential \
       clang-"${llvm_version}" \
@@ -109,7 +106,6 @@ case "$mode" in
       curl \
       flex \
       lld-"${llvm_version}" \
-      libantlr4-runtime-dev \
       libclang-"${llvm_version}"-dev \
       libhpdf-dev \
       libomp-"${llvm_version}"-dev \
@@ -122,7 +118,6 @@ case "$mode" in
     ;;
   wasm)
     install_packages \
-      antlr4 \
       bison \
       build-essential \
       cmake \
@@ -136,7 +131,6 @@ case "$mode" in
       llvm-"${llvm_version}"-dev \
       ninja-build \
       nodejs \
-      openjdk-25-jdk \
       perl \
       pkg-config
     install_rust --target wasm32-unknown-emscripten

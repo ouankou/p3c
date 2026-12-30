@@ -1584,6 +1584,9 @@ void Grammar::setUpNodes() {
   // ***********************************************************************
   // ***********************************************************************
 
+  AccClause.setFunctionPrototype("HEADER_ACC_CLAUSE",
+                                 "../Grammar/Support.code");
+
   AccExpressionClause.setDataPrototype(
       "SgExpression*", "expression", "= NULL", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_PTR,
@@ -1595,11 +1598,13 @@ void Grammar::setUpNodes() {
       OPTIONAL_TRAVERSAL_MEMBER);
 
   AccDefaultClause.setDataPrototype(
-      "int", "default_kind", "= 0", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+      "SgAccClause::acc_default_kind_enum", "default_kind",
+      "= e_acc_default_none", CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+      NO_TRAVERSAL, NO_DELETE);
 
   AccReductionClause.setDataPrototype(
-      "int", "reduction_operator", "= 0", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+      "SgAccClause::acc_reduction_operator_enum", "reduction_operator",
+      "= e_acc_reduction_plus", CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
+      NO_TRAVERSAL, NO_DELETE);
 
 } // end
