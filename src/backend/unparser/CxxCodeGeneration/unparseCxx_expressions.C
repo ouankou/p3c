@@ -4412,15 +4412,7 @@ void Unparse_ExprStmt::unparseCastOp(SgExpression *expr, SgUnparse_Info &info) {
       arguments = aggregate->get_initializers();
     }
     if (arguments != nullptr) {
-      const SgExpressionPtrList &expressions = arguments->get_expressions();
-      for (size_t i = 0; i < expressions.size(); ++i) {
-        if (i != 0) {
-          curprint(", ");
-        }
-        SgUnparse_Info argument_info(info);
-        argument_info.set_reference_node_for_qualification(expressions[i]);
-        unparseExpression(expressions[i], argument_info);
-      }
+      unparseExpression(arguments, info);
     } else {
       if (isSgExprListExp(cast_op->get_operand()) != nullptr) {
         fprintf(stderr,
