@@ -1,6 +1,3 @@
-[submodule "src/frontend/SageIII/ompparser"]
-	path = src/frontend/SageIII/ompparser
-	url = https://github.com/ouankou/ompparser.git
 [submodule "tests/external/OpenMP_VV"]
 	path = tests/external/OpenMP_VV
 	url = https://github.com/OpenMP-Validation-and-Verification/OpenMP_VV.git
