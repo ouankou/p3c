@@ -3395,10 +3395,19 @@ ClangToSageTranslator::wrapStatementWithPragmas(clang::Stmt *stmt,
 
   SgBasicBlock *wrapper_block = SageBuilder::buildBasicBlock_nfi();
   if (stmt != nullptr) {
-    applySourceRangeWithTrailingSemicolon(wrapper_block, stmt);
+    clang::SourceManager &sources = p_compiler_instance->getSourceManager();
+    clang::SourceRange range = statementRangeWithSemicolon(stmt);
+    const clang::SourceLocation begin =
+        pragmas.front().physical_range.getBegin();
+    if (sources.getFileID(begin) ==
+        sources.getFileID(sources.getFileLoc(range.getEnd())))
+      range.setBegin(begin);
+    applySourceRange(wrapper_block, range);
   } else {
     setSynthesizedFileInfo(wrapper_block);
   }
+  // The source has no braces here.
+  wrapper_block->set_isModified(true);
 
   attachCapturedPragmas(statement, appendPragmas(pragmas, wrapper_block),
                         PreprocessingInfo::before, "attachment");

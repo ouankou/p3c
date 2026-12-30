@@ -29,6 +29,7 @@ set(CXX_TESTCODES
   rex_frontend_member_specifier_written.cpp
   rex_frontend_dependent_alias_parameters.cpp
   rex_frontend_dependent_type_spelling.cpp
+  rex_frontend_directives_as_bodies.cpp
   rex_frontend_type_operands.cpp
   rex_frontend_type_transforms.cpp
   rex_frontend_member_pointer_class_qualifier.cpp
@@ -6991,6 +6992,26 @@ add_test(
 )
 set_tests_properties(Cxx_tests_rex_frontend_function_references_roundtrip
   PROPERTIES LABELS "Cxx_tests;rex;CFE")
+
+# The output needs braces around such a directive and its statement.
+add_test(
+  NAME Cxx_tests_rex_frontend_directives_as_bodies_roundtrip
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; rm -rf rex_frontend_directives_as_bodies; \
+     mkdir rex_frontend_directives_as_bodies; \
+     cd rex_frontend_directives_as_bodies; \
+     for tokens in '' -rose:unparse_tokens; do \
+       for openmp in '' -rose:openmp:parse_only -rose:openmp:ast_only; do \
+         $<TARGET_FILE:testTranslator> -w -rose:verbose 0 \$tokens \$openmp \
+           ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_directives_as_bodies.cpp \
+           -o program; \
+         ./program; rm program; \
+       done; \
+     done"
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(Cxx_tests_rex_frontend_directives_as_bodies_roundtrip
+  PROPERTIES LABELS "rex;CFE;UNPARSER;Cxx_tests")
 
 add_test(
   NAME Cxx_tests_rex_frontend_unnamed_tags_in_functions_roundtrip
