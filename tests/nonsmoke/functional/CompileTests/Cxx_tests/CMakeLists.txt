@@ -9530,6 +9530,7 @@ foreach(_source
   rex_frontend_generic_lambda_types
   rex_frontend_header_tags
   rex_frontend_initializer_packs
+  rex_frontend_inherited_constructors
   rex_frontend_inline_namespace_members
   rex_frontend_instance_uses
   rex_frontend_instantiation_attributes
