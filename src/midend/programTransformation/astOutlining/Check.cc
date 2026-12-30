@@ -88,8 +88,7 @@ isSupportedFunctionLocalType(const SgType *type, const SgStatement *statement,
   if (!isHiddenType(type) || declaresNamedType(statement, type))
     return true;
 
-  if (!SageInterface::is_Cxx_language() || Outliner::enable_classic ||
-      !Outliner::useParameterWrapper)
+  if (!SageInterface::is_Cxx_language() || Outliner::enable_classic)
     return false;
 
   SgFunctionDeclaration *owner =
@@ -248,13 +247,6 @@ const char *Outliner::unsupportedCode(const SgStatement *statement) {
           !SageInterface::isAncestor(region, variable))
         return "a static variable of the function as a template argument";
     }
-  for (SgFunctionDeclaration *outer = function; outer != nullptr;
-       outer = SageInterface::getEnclosingFunctionDeclaration(outer))
-    for (SgInitializedName *parameter : outer->get_parameterList()->get_args())
-      // Such a parameter has a template parameter without a name.
-      if (auto *type = isSgTemplateType(parameter->get_type()->findBaseType());
-          type != nullptr && type->get_name().is_null())
-        return "a region in a function with a parameter of the type `auto`";
   // The type names the parameter of the function around the region.
   for (SgNode *node : NodeQuery::querySubTree(region, V_SgInitializedName)) {
     SgType *type = isSgInitializedName(node)->get_type()->stripType(

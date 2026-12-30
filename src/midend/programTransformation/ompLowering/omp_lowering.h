@@ -11,6 +11,9 @@
 namespace SageInterface {
 struct CanonicalLoopHeader;
 }
+namespace Outliner {
+struct OutlinedLocalTypeTemplatePlan;
+}
 
 extern std::vector<SgFunctionDeclaration *> *target_outlined_function_list;
 extern std::vector<SgDeclarationStatement *> *target_outlined_struct_list;
@@ -334,11 +337,11 @@ void setOmpRelationship(SgStatement *parent, SgStatement *child);
 //! A helper function to generate implicit or explicit task for either omp
 //! parallel or omp task
 // It calls the ROSE AST outliner internally.
-SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
-                                            std::string &wrapper_name,
-                                            ASTtools::VarSymSet_t &syms,
-                                            ASTtools::VarSymSet_t &pdSyms3,
-                                            bool insert_runtime_ids = true);
+SgFunctionDeclaration *generateOutlinedTask(
+    SgNode *node, std::string &wrapper_name, ASTtools::VarSymSet_t &syms,
+    ASTtools::VarSymSet_t &pdSyms3,
+    Outliner::OutlinedLocalTypeTemplatePlan &local_type_template_plan,
+    bool insert_runtime_ids = true);
 
 //! Translate OpenMP variables associated with an OpenMP pragma, such as
 //! private, firstprivate, lastprivate, reduction, etc. bb1 is the translation

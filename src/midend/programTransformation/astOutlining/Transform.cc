@@ -980,9 +980,9 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
     const ASTtools::VarSymSet_t &syms, // variables to be passed as parameters
     ASTtools::VarSymSet_t &symsUsingAddress, // variables whose addresses are
                                              // stored into the struct
-    SgScopeStatement *func_scope) // the scope of the outlined function, could
+    SgScopeStatement *func_scope, // the scope of the outlined function, could
                                   // be different from s's global scope
-{
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
   SgClassDeclaration *result = NULL;
   // no need to generate the declaration if no variables are to be passed
   if (syms.empty())
@@ -1004,7 +1004,8 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
   ROSE_ASSERT(isSgStatement(global_scoped_ancestor));
   ROSE_ASSERT(global_scoped_ancestor->get_parent() == func_scope);
   result = buildWrapperDeclaration(
-      decl_name, SageInterface::getEnclosingFunctionDeclaration(s), func_scope);
+      decl_name, SageInterface::getEnclosingFunctionDeclaration(s), func_scope,
+      local_type_template_plan);
   insertStatementBefore(isSgStatement(global_scoped_ancestor), result);
   movePreprocessingInfo(isSgStatement(global_scoped_ancestor), result);
 
@@ -1043,6 +1044,15 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
         else if (written_type != NULL)
           written_type = SageInterface::typeForNewOwner(written_type);
       }
+      for (const OutlinedLocalTypeTemplateEntry &entry :
+           local_type_template_plan.entries)
+        if (entry.variables.count(i_name) != 0) {
+          member_type = isSgTemplateClassDeclaration(result)
+                            ->get_templateParameters()
+                            .at(entry.template_parameter_index)
+                            ->get_type();
+          written_type = NULL;
+        }
     }
     // The structure can't use the bounds, which are variables of the function.
     if (namesArrayBound(member_type)) {
@@ -1285,10 +1295,12 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   // function------------------------------------
   // Generate a structure declaration if useStructureWrapper is set
   // A variable of the struct type will later used to wrap function parameters
+  OutlinedLocalTypeTemplatePlan local_type_template_plan =
+      planTypeParameters(s, syms);
   SgClassDeclaration *struct_decl = NULL;
   if (Outliner::useStructureWrapper) {
-    struct_decl = generateParameterStructureDeclaration(s, func_name_str, syms,
-                                                        pdSyms, glob_scope);
+    struct_decl = generateParameterStructureDeclaration(
+        s, func_name_str, syms, pdSyms, glob_scope, local_type_template_plan);
     ROSE_ASSERT(struct_decl != NULL);
   }
 
@@ -1310,7 +1322,6 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   for (const SgVariableSymbol *symbol : syms)
     ASTtools::removeRegisterHint(symbol->get_declaration());
 
-  OutlinedLocalTypeTemplatePlan local_type_template_plan;
   OutlinedFunctionParameterBindings parameter_bindings;
   SgFunctionDeclaration *func = generateFunction(
       s, func_name_str, syms, pdSyms, restoreVars, struct_decl, outlining_scope,
@@ -1404,7 +1415,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   // We don't need to generate packing statements for parameters if using the
   // simple dlopen call convention.
   if (!use_dlopen_simple && (useParameterWrapper || useStructureWrapper)) {
-    wrapper_name = generatePackingStatements(s, syms, pdSyms, struct_decl);
+    wrapper_name = generatePackingStatements(s, syms, pdSyms, struct_decl,
+                                             local_type_template_plan);
   }
 
   // Generate a call to the outlined function.
@@ -1716,8 +1728,8 @@ static SgExpression *captureInitializer(SgExpression *source, SgType *type) {
 
 std::string Outliner::generatePackingStatements(
     SgStatement *target, ASTtools::VarSymSet_t &syms,
-    ASTtools::VarSymSet_t &pdsyms,
-    SgClassDeclaration *struct_decl /* = NULL */) {
+    ASTtools::VarSymSet_t &pdsyms, SgClassDeclaration *struct_decl,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
 
   int var_count = syms.size();
   int counter = 0;
@@ -1733,7 +1745,7 @@ std::string Outliner::generatePackingStatements(
 
   if (useStructureWrapper) {
     ROSE_ASSERT(struct_decl != NULL);
-    my_type = wrapperType(struct_decl);
+    my_type = wrapperType(struct_decl, cur_scope, local_type_template_plan);
   } else // default case for parameter wrapping is to use an array of pointers
   {
     SgType *pointer_type = buildPointerType(buildVoidType());

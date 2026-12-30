@@ -44,6 +44,11 @@ compile_flags=(
   "-D_OPENMP=${openmp_version}"
   "-I${omp_header_dir}"
 )
+for option in "${lowering_options[@]}"; do
+  if [[ "$option" == -std=* ]]; then
+    compile_flags+=("$option")
+  fi
+done
 link_flags=(
   "$omp_runtime_library"
   -pthread

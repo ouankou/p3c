@@ -128,8 +128,9 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
   std::string wrapper_name;
   ASTtools::VarSymSet_t syms;
   ASTtools::VarSymSet_t pdSyms3;
-  SgFunctionDeclaration *outlined_func =
-      generateOutlinedTask(target, wrapper_name, syms, pdSyms3, false);
+  Outliner::OutlinedLocalTypeTemplatePlan type_parameters;
+  SgFunctionDeclaration *outlined_func = generateOutlinedTask(
+      target, wrapper_name, syms, pdSyms3, type_parameters, false);
   ROSE_ASSERT(outlined_func != NULL);
 
   SgScopeStatement *task_scope = target->get_scope();
@@ -174,7 +175,7 @@ static void transOmpTaskForC(SgOmpTaskStatement *target) {
 
   SgExpression *task = Outliner::buildFunctionReference(
       isSgFunctionDeclaration(outlined_func->get_firstNondefiningDeclaration()),
-      task_scope);
+      task_scope, type_parameters);
   SgExprStatement *task_call;
   if (owned_capture) {
     auto *parameters =

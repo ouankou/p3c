@@ -93,8 +93,16 @@ void clearCaptures();
 //! reference names a variable and never becomes a dereference.
 bool isClauseVariableName(const SgVarRefExp *reference);
 
+//! A type that only the function around the region can name.  The outlined
+//! function gets it as a template argument.
 struct OutlinedLocalTypeTemplateEntry {
-  SgType *source_type = nullptr;
+  //! How the function around the region writes the type
+  SgType *argument = nullptr;
+  //! The captured variables that have the type
+  std::set<const SgInitializedName *> variables;
+  //! The types that the region writes and that become the parameter
+  std::vector<SgType *> types;
+  SgTemplateParameter *parameter = nullptr;
   SgType *defining_parameter_type = nullptr;
   SgFunctionDeclaration *owning_function = nullptr;
   std::size_t template_parameter_index = 0;
@@ -290,6 +298,19 @@ outlinedTemplateParameters(SgFunctionDeclaration *function,
                            std::set<std::string> *left_out = nullptr);
 
 /*!
+ *  \brief Finds the types that a region uses and that only the function around
+ *  it can name: local types, those of variables with `auto` in a template, and
+ *  `decltype(x + 1)` if x is a variable of the function.
+ */
+OutlinedLocalTypeTemplatePlan
+planTypeParameters(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols);
+/*!
+ *  \brief Tells whether a declaration can have this type without naming a
+ *  variable that has it, as `decltype` and `typeof` do.
+ */
+bool canBeWritten(SgType *type);
+
+/*!
  *  \brief Create a unique outlined-function name for the specified
  *  statement.
  *
@@ -440,11 +461,15 @@ void resolveDeducedTypes(SgFunctionDeclaration *function);
  *  \brief Builds the empty struct that wraps the parameters of an outlined
  *  function.  It is a template if the outlined code is in a template.
  */
-SgClassDeclaration *buildWrapperDeclaration(const SgName &name,
-                                            SgFunctionDeclaration *source,
-                                            SgScopeStatement *scope);
-//! The type of the wrapper in the outlined code and in its source.
+SgClassDeclaration *buildWrapperDeclaration(
+    const SgName &name, SgFunctionDeclaration *source, SgScopeStatement *scope,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan);
+//! The type of the wrapper in the outlined code.
 SgType *wrapperType(SgClassDeclaration *wrapper);
+//! The type of the wrapper in the function around the region.
+SgType *
+wrapperType(SgClassDeclaration *wrapper, SgScopeStatement *scope,
+            const OutlinedLocalTypeTemplatePlan &local_type_template_plan);
 
 /*!\brief Generate a struct declaration to wrap all variables to be passed to
  * the outlined function There are two ways to wrap a variable: Using its value
@@ -464,8 +489,9 @@ SgClassDeclaration *generateParameterStructureDeclaration(
     ASTtools::VarSymSet_t
         &pdSyms, // variables must use pointer types (pointer dereferencing:
                  // pdf). The rest variables use pass-by-value
-    SgScopeStatement *func_scope); // the scope of the outlined function, could
-                                   // be in another file
+    SgScopeStatement *func_scope, // the scope of the outlined function, could
+                                  // be in another file
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan);
 
 /*!
  *  \brief Returns a new outlined function containing a deep-copy
@@ -518,10 +544,10 @@ SgFunctionDeclaration *generateFunction(
 //! Generate packing (wrapping) statements for the variables to be passed
 // return the unique wrapper parameter for the outlined function
 // target is the outlining target
-ROSE_DLL_API std::string
-generatePackingStatements(SgStatement *target, ASTtools::VarSymSet_t &syms,
-                          ASTtools::VarSymSet_t &pdsyms,
-                          SgClassDeclaration *struct_decl = NULL);
+ROSE_DLL_API std::string generatePackingStatements(
+    SgStatement *target, ASTtools::VarSymSet_t &syms,
+    ASTtools::VarSymSet_t &pdsyms, SgClassDeclaration *struct_decl,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan);
 
 /*!
  *  \brief Inserts an outlined-function declaration into the target scope.
