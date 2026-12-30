@@ -4143,6 +4143,16 @@ struct LoopSchedule {
 static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target,
                                     bool needs_dispatch) {
   LoopSchedule schedule;
+  if ((leafConstructs(target) & kDistribute) != 0) {
+    const auto clauses = getClause(target, V_SgOmpDistScheduleClause);
+    if (!clauses.empty())
+      schedule.chunk_size =
+          isSgOmpDistScheduleClause(clauses.front())->get_chunk_size();
+    schedule.kind = schedule.chunk_size != nullptr
+                        ? kmp_sched_distr_static_chunk
+                        : kmp_sched_distr_static_nochunk;
+    return schedule;
+  }
   schedule.is_ordered = hasClause(target, V_SgOmpOrderedClause);
   SgOmpClause::omp_schedule_kind_enum kind =
       SgOmpClause::e_omp_schedule_kind_static;
@@ -4211,8 +4221,9 @@ static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target,
 }
 
 void transOmpLoop(SgNode *node, bool has_dependences) {
-  SgOmpForStatement *target = isSgOmpForStatement(node);
+  auto *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
+  const bool is_distributed = (leafConstructs(target) & kDistribute) != 0;
 
   // Lowering replaces the directive before all runtime declarations are
   // materialized. Capture the immutable source identity while the directive
@@ -4276,25 +4287,27 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
     index_name = "__index_" + std::to_string(suffix) + "_";
   SgVariableDeclaration *index_decl = buildVariableDeclaration(
       index_name, orig_index->get_type(), nullptr, bb1);
+  // The threads of a team can use its bounds in their own loop.
+  const std::string prefix = is_distributed ? "__team_" : "__";
   SgVariableDeclaration *lower_decl = buildVariableDeclaration(
-      "__lower_", loop_var_type,
+      prefix + "lower_", loop_var_type,
       buildAssignInitializer(bounds.lower, loop_var_type), bb1);
   SgVariableDeclaration *upper_decl = buildVariableDeclaration(
-      "__upper_", loop_var_type,
+      prefix + "upper_", loop_var_type,
       buildAssignInitializer(bounds.upper, loop_var_type), bb1);
   // The runtime replaces the upper bound with the one of a chunk.
   SgVariableDeclaration *end_decl = buildVariableDeclaration(
-      "__end_", loop_var_type,
+      prefix + "end_", loop_var_type,
       buildAssignInitializer(buildVarRefExp(upper_decl), loop_var_type), bb1);
   SgVariableDeclaration *stride_decl = buildVariableDeclaration(
-      "__stride_", loop_var_type,
+      prefix + "stride_", loop_var_type,
       buildAssignInitializer(
           buildSignedStride(header.stride, isIncremental, loop_var_type),
           loop_var_type),
       bb1);
   SgType *last_iter_type = buildIntType();
   SgVariableDeclaration *last_iter_decl = buildVariableDeclaration(
-      "__last_iter_", last_iter_type,
+      prefix + "last_iter_", last_iter_type,
       buildAssignInitializer(buildIntVal(0), last_iter_type), bb1);
 
   appendStatement(index_decl, bb1);
@@ -4316,7 +4329,8 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   const bool use_64_runtime = use_kmpc_loop_64bit_runtime(loop_var_type, bb1);
   SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
   appendStatement(global_tid, bb1);
-  appendCopyBarrier(target, global_tid, bb1);
+  if (!is_distributed)
+    appendCopyBarrier(target, global_tid, bb1);
 
   auto build_address =
       [](SgVariableDeclaration *declaration) -> SgExpression * {
@@ -4341,14 +4355,17 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
     }
     appendStatement(start, bb1);
   } else {
+    const char *name = get_kmpc_for_static_init_name(use_64_runtime);
+    if (is_distributed)
+      name = use_64_runtime ? "rex_omp_distribute_init_8"
+                            : "rex_omp_distribute_init_4";
+    SgExprListExp *arguments = buildExprListExp(
+        buildIntVal(0), buildVarRefExp(global_tid), buildIntVal(schedule.kind),
+        build_address(last_iter_decl), build_address(lower_decl),
+        build_address(upper_decl), build_address(stride_decl),
+        buildVarRefExp(stride_decl), chunk_size);
     appendStatement(
-        buildThreadCallStmt(
-            get_kmpc_for_static_init_name(use_64_runtime), global_tid, bb1,
-            {buildIntVal(schedule.kind), build_address(last_iter_decl),
-             build_address(lower_decl), build_address(upper_decl),
-             build_address(stride_decl), buildVarRefExp(stride_decl),
-             chunk_size}),
-        bb1);
+        buildFunctionCallStmt(name, buildVoidType(), arguments, bb1), bb1);
   }
 
   // A thread runs one part of the loop, or one chunk after the other.
@@ -4413,8 +4430,12 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
                       chunk_body);
   }
 
-  const bool can_be_canceled = canBeCanceled(for_loop);
-  cancelWorksharing(for_loop, schedule.is_dispatched ? chunks : nullptr, bb1);
+  if (auto *composite = isSgOmpDistributeParallelForStatement(target))
+    shareAmongThreads(composite, for_loop);
+
+  const bool can_be_canceled = !is_distributed && canBeCanceled(for_loop);
+  if (can_be_canceled)
+    cancelWorksharing(for_loop, schedule.is_dispatched ? chunks : nullptr, bb1);
   if (attributes != nullptr)
     returnLoopAttributes(for_loop, attributes);
 
@@ -4423,7 +4444,7 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   if (!schedule.is_dispatched)
     appendStatement(
         buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
-  if (!hasClause(target, V_SgOmpNowaitClause))
+  if (!is_distributed && !hasClause(target, V_SgOmpNowaitClause))
     appendStatement(can_be_canceled ? buildEndOfCancellation(target, bb1)
                                     : buildBarrierCall(global_tid, bb1),
                     bb1);
@@ -4535,10 +4556,9 @@ SgFunctionDeclaration *generateOutlinedTask(
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
 
-  // must be either omp task or omp parallel
   SgOmpTaskStatement *target1 = isSgOmpTaskStatement(node);
-  SgOmpParallelStatement *target2 = isSgOmpParallelStatement(node);
-  ROSE_ASSERT(target1 != NULL || target2 != NULL);
+  ROSE_ASSERT(target1 != nullptr || isSgOmpParallelStatement(node) ||
+              isSgOmpTeamsStatement(node));
 
   if (target1 != nullptr) {
     const SgInitializedNamePtrList captured =
@@ -4746,32 +4766,35 @@ static void transOmpCopyin(SgOmpParallelStatement *target) {
 }
 
 void transOmpParallel(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
-  SgOmpParallelStatement *target = isSgOmpParallelStatement(node);
+  auto *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
-  const bool can_be_canceled = cancelRegion(target);
+  auto *parallel = isSgOmpParallelStatement(node);
+  ROSE_ASSERT(parallel != nullptr || isSgOmpTeamsStatement(node) != nullptr);
+  const bool can_be_canceled = parallel != nullptr && cancelRegion(parallel);
 
-  SgExpression *cached_if_condition = NULL;
-  if (hasClause(target, V_SgOmpIfClause)) {
-    Rose_STL_Container<SgOmpClause *> if_clauses =
-        getClause(target, V_SgOmpIfClause);
-    ROSE_ASSERT(if_clauses.size() == 1);
-    SgOmpIfClause *if_clause = isSgOmpIfClause(if_clauses[0]);
-    ROSE_ASSERT(if_clause != NULL);
-    ROSE_ASSERT(if_clause->get_expression() != NULL);
-    cached_if_condition = copyExpression(if_clause->get_expression());
-  }
-
-  SgExpression *cached_num_threads = NULL;
-  if (hasClause(target, V_SgOmpNumThreadsClause)) {
-    Rose_STL_Container<SgOmpClause *> num_threads_clauses =
-        getClause(target, V_SgOmpNumThreadsClause);
-    ROSE_ASSERT(num_threads_clauses.size() == 1);
-    SgOmpNumThreadsClause *num_threads_clause =
-        isSgOmpNumThreadsClause(num_threads_clauses[0]);
-    ROSE_ASSERT(num_threads_clause != NULL);
-    ROSE_ASSERT(num_threads_clause->get_expression() != NULL);
-    cached_num_threads = copyExpression(num_threads_clause->get_expression());
+  // The number of threads, or the numbers of teams and of their threads. The
+  // runtime chooses a number that is 0.
+  const auto copy_value = [&](VariantT kind) -> SgExpression * {
+    SgExpression *value = getClauseExpression(target, kind);
+    return value != nullptr ? copyExpression(value) : nullptr;
+  };
+  SgExpression *if_condition = copy_value(V_SgOmpIfClause);
+  std::vector<SgExpression *> sizes;
+  if (parallel != nullptr) {
+    if (SgExpression *threads = copy_value(V_SgOmpNumThreadsClause))
+      sizes = {threads};
+  } else {
+    SgExpression *teams = copy_value(V_SgOmpNumTeamsClause);
+    SgExpression *limit = copy_value(V_SgOmpThreadLimitClause);
+    if (if_condition != nullptr) {
+      teams = buildConditionalExp(if_condition,
+                                  teams != nullptr ? teams : buildIntVal(0),
+                                  buildIntVal(1), buildIntType());
+      if_condition = nullptr;
+    }
+    if (teams != nullptr || limit != nullptr)
+      sizes = {teams != nullptr ? teams : buildIntVal(0),
+               limit != nullptr ? limit : buildIntVal(0)};
   }
 
   SgStatement *body = target->get_body();
@@ -4782,7 +4805,8 @@ void transOmpParallel(SgNode *node) {
   cutPreprocessingInfo(target, PreprocessingInfo::before, save_buf1);
   cutPreprocessingInfo(target, PreprocessingInfo::after, save_buf2);
 
-  transOmpCopyin(target);
+  if (parallel != nullptr)
+    transOmpCopyin(parallel);
 
   //-----------------------------------------------------------------
   // step 1: generated an outlined function as the task
@@ -4839,23 +4863,23 @@ void transOmpParallel(SgNode *node) {
   }
   ROSE_ASSERT(parameters != NULL);
 
-  SgStatement *outlined_function_call =
-      buildFunctionCallStmt(getKmpcRuntimeFunctionName("__kmpc_fork_call"),
-                            buildVoidType(), parameters, p_scope);
+  SgStatement *outlined_function_call = buildFunctionCallStmt(
+      getKmpcRuntimeFunctionName(parallel != nullptr ? "__kmpc_fork_call"
+                                                     : "__kmpc_fork_teams"),
+      buildVoidType(), parameters, p_scope);
   // the head of transformed code
   SgStatement *s1 = outlined_function_call;
   // the tail of transformed code
   SgStatement *s2 = s1;
 
-  // if num_threads clause exists, we need to set up the omp number of threads
-  // first. therefore, the head will be the function call of setting up
-  // num_threads.
+  // The runtime gets the numbers of teams and threads before the call.
   SgStatement *set_num_threads_statement = NULL;
-  SgExpression *omp_num_threads = cached_num_threads;
-  if (omp_num_threads != NULL) {
+  if (!sizes.empty()) {
     global_tid = insertGlobalTid(target);
-    set_num_threads_statement = buildThreadCallStmt(
-        "__kmpc_push_num_threads", global_tid, p_scope, {omp_num_threads});
+    set_num_threads_statement =
+        buildThreadCallStmt(parallel != nullptr ? "__kmpc_push_num_threads"
+                                                : "__kmpc_push_num_teams",
+                            global_tid, p_scope, sizes);
     // set up the head of transformed code to num_threads setter
     // the tail is still the outlined function call
     s1 = set_num_threads_statement;
@@ -4863,9 +4887,8 @@ void transOmpParallel(SgNode *node) {
 
   // transform the if clause
   // the head of transformed code will be the if statement in this case
-  SgExpression *if_condition = cached_if_condition;
   if (if_condition != NULL) {
-    if (omp_num_threads == NULL)
+    if (global_tid == nullptr)
       global_tid = insertGlobalTid(target);
     parameters = buildExprListExp(
         buildExactAddressOfOp(buildVarRefExp(global_tid)), buildIntVal(0));
@@ -9868,12 +9891,19 @@ void transOmpSingle(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
-// Run the host version of a target region, which has one team of one thread.
-// The thread that reaches it already is such a team, except in an active
-// parallel region: a barrier would wait for the threads of that one.
-static void transOmpTeams(SgNode *node) {
-  auto *target = isSgOmpTeamsStatement(node);
-  ROSE_ASSERT(target != nullptr);
+// Whether a teams construct always has one team, whose threads have no limit
+static bool hasOneTeam(SgOmpTeamsStatement *target) {
+  SgExpression *teams = getClauseExpression(target, V_SgOmpNumTeamsClause);
+  return teams != nullptr &&
+         SageInterface::positiveIntegralConstant(teams) == 1 &&
+         !hasClause(target, V_SgOmpIfClause) &&
+         !hasClause(target, V_SgOmpThreadLimitClause);
+}
+
+// Run the only team, like the one of a target region on the host. The thread
+// that reaches it already is such a team, except in an active parallel region:
+// a barrier would wait for the threads of that one.
+static void transOmpOneTeam(SgOmpTeamsStatement *target) {
   SgVariableDeclaration *global_tid = insertGlobalTid(target);
   SgStatement *body = target->get_body();
   target->set_body(nullptr);
@@ -10005,7 +10035,10 @@ void addClauseVariable(SgInitializedName *var,
 // directive inside it.
 static bool hasAssociatedLoops(const SgNode *directive) {
   switch (directive->variantT()) {
+  case V_SgOmpDistributeStatement:
+  case V_SgOmpDistributeParallelForStatement:
   case V_SgOmpForStatement:
+  case V_SgOmpLoopStatement:
   case V_SgOmpSimdStatement:
   case V_SgOmpTaskloopStatement:
   case V_SgOmpTargetParallelForStatement:
@@ -10192,20 +10225,24 @@ static void separateLastprivateIndices(SgOmpClauseBodyStatement *directive) {
 
 // Patch up private variables for a single OpenMP For loop
 void patchUpPrivateVariables(SgStatement *omp_loop) {
-  ROSE_ASSERT(isSgOmpForStatement(omp_loop) ||
-              isSgOmpTargetParallelForStatement(omp_loop) ||
-              isSgOmpTargetTeamsDistributeParallelForStatement(omp_loop) ||
-              isSgOmpTargetTeamsDistributeStatement(omp_loop) ||
-              isSgOmpTaskloopStatement(omp_loop));
-  // The indices are private in the parallel region around the loop, so that
+  ROSE_ASSERT(hasAssociatedLoops(omp_loop));
+  // The indices are private in the region of the team around the loop, so that
   // outlining does not make them shared parameters. An orphaned loop is in
   // none.
   SgOmpClauseBodyStatement *directive = isSgOmpClauseBodyStatement(omp_loop);
-  SgOmpClauseBodyStatement *owner = directive;
+  std::vector<SgOmpClauseBodyStatement *> owners;
   separateLastprivateIndices(directive);
+  SgOmpClauseBodyStatement *region = nullptr;
   if (isSgOmpForStatement(omp_loop))
-    if (auto *parallel = getEnclosingNode<SgOmpParallelStatement>(omp_loop))
-      owner = parallel;
+    region = getEnclosingNode<SgOmpParallelStatement>(omp_loop);
+  else if (isSgOmpDistributeStatement(omp_loop) ||
+           isSgOmpDistributeParallelForStatement(omp_loop))
+    region = getEnclosingNode<SgOmpTeamsStatement>(omp_loop);
+  if (region != nullptr)
+    owners.push_back(region);
+  // The threads of the team run this loop, too.
+  if (region == nullptr || isSgOmpDistributeParallelForStatement(omp_loop))
+    owners.push_back(directive);
 
   // The program needs the value that these clauses give to the index of an
   // inner loop.
@@ -10222,9 +10259,9 @@ void patchUpPrivateVariables(SgStatement *omp_loop) {
     ROSE_ASSERT(isSgVariableSymbol(index->get_symbol_from_symbol_table()));
     SgScopeStatement *scope = index->get_scope();
     if ((scope == directive_scope || isAncestor(scope, directive_scope)) &&
-        !isInClauseVariableList(index, owner, V_SgOmpPrivateClause) &&
         !isInClauseVariableList(index, directive, results))
-      addClauseVariable(index, owner, V_SgOmpPrivateClause);
+      for (SgOmpClauseBodyStatement *owner : owners)
+        addClauseVariable(index, owner, V_SgOmpPrivateClause);
   }
 }
 
@@ -10522,6 +10559,7 @@ static const char *unsupportedInKernel(SgOmpExecStatement *directive) {
                                      (constructs & kParallel) != 0 &&
                                      (constructs & kFor) == 0;
   switch (directive->variantT()) {
+  case V_SgOmpLoopStatement:
   case V_SgOmpSimdStatement:
     return hasClause(directive, V_SgOmpLinearClause)
                ? "a linear clause in a target region"
@@ -10819,7 +10857,16 @@ static void lowerDirective(SgStatement *node) {
   case V_SgOmpMaskedStatement:
     return transOmpMaster(node);
   case V_SgOmpTeamsStatement:
-    return transOmpTeams(node);
+    if (hasOneTeam(isSgOmpTeamsStatement(node)))
+      return transOmpOneTeam(isSgOmpTeamsStatement(node));
+    return transOmpParallel(node);
+  case V_SgOmpDistributeStatement:
+  case V_SgOmpDistributeParallelForStatement:
+    if (hasClause(node, V_SgOmpCollapseClause))
+      transOmpCollapse(node);
+    return transOmpLoop(node);
+  case V_SgOmpLoopStatement:
+    return transOmpSimdWithoutVectors(isSgOmpClauseBodyStatement(node));
   case V_SgOmpScopeStatement:
     return transOmpScope(node);
   case V_SgOmpAtomicStatement:

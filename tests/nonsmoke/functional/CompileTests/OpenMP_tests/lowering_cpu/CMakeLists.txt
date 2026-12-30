@@ -55,6 +55,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_reductions.c
     rex_omp_lowering_device_regions.c
     rex_omp_lowering_device_shared.c
+    rex_omp_lowering_device_simd.c
     rex_omp_lowering_device_thread_counts.c
     rex_omp_lowering_device_variable_arrays.c
     rex_omp_lowering_doacross.c
@@ -83,6 +84,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_local_prototypes.cpp
     rex_omp_lowering_local_types.c
     rex_omp_lowering_local_types.cpp
+    rex_omp_lowering_loop.c
     rex_omp_lowering_loop_pragmas.c
     rex_omp_lowering_moved_names.cpp
     rex_omp_lowering_masked_scope.cpp
@@ -123,6 +125,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_task_lifetimes.cpp
     rex_omp_lowering_task_types.cpp
     rex_omp_lowering_type_operands.c
+    rex_omp_lowering_teams.c
+    rex_omp_lowering_teams.cpp
     rex_omp_lowering_template_clauses.cpp
     rex_omp_lowering_template_names.cpp
     rex_omp_lowering_template_instances.cpp
@@ -278,7 +282,8 @@ set(OMP_LOWERING_CPU_SILENT_CASES
     rex_omp_lowering_last_iterations.c
     # Clang refuses this program.
     rex_omp_lowering_outer_bindings.cpp
-    rex_omp_lowering_doacross_iterations.c)
+    rex_omp_lowering_doacross_iterations.c
+    rex_omp_lowering_team_conditions.c)
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SILENT_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} silent)

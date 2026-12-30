@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern int omp_get_num_teams(void);
 extern int omp_get_num_threads(void);
 extern int omp_get_thread_num(void);
 extern int omp_get_cancellation(void);
@@ -534,6 +535,32 @@ void rex_omp_end_cancellation(int construct) {
   (void)__kmpc_cancel_barrier(NULL, thread);
   if (region != NULL)
     region->barriers += barriers;
+}
+
+/* The LLVM runtime expects that a teams construct has created the team. The
+   only team gets one part with all iterations. */
+void rex_omp_distribute_init_4(ident_t *location, int thread, int schedule,
+                               int *last, int *lower, int *upper, int *stride,
+                               int step, int chunk) {
+  if (omp_get_num_teams() > 1) {
+    __kmpc_for_static_init_4(location, thread, schedule, last, lower, upper,
+                             stride, step, chunk);
+    return;
+  }
+  *last = 1;
+  *stride = (unsigned)*upper - *lower + step;
+}
+
+void rex_omp_distribute_init_8(ident_t *location, int thread, int schedule,
+                               int *last, int64_t *lower, int64_t *upper,
+                               int64_t *stride, int64_t step, int64_t chunk) {
+  if (omp_get_num_teams() > 1) {
+    __kmpc_for_static_init_8(location, thread, schedule, last, lower, upper,
+                             stride, step, chunk);
+    return;
+  }
+  *last = 1;
+  *stride = (uint64_t)*upper - *lower + step;
 }
 
 /* The number of iterations of a loop {first value, last value, stride} until a

@@ -185,6 +185,7 @@ void normalizeOmpLoop(SgStatement *node) {
   ROSE_ASSERT(target != NULL);
   switch (node->variantT()) {
   case V_SgOmpForStatement:
+  case V_SgOmpDistributeParallelForStatement:
   case V_SgOmpTargetParallelForStatement:
   case V_SgOmpTargetTeamsDistributeParallelForStatement:
     break;
@@ -264,8 +265,13 @@ static bool isSharedInEnclosingConstructs(SgInitializedName *init_var,
   if (shouldSkipImplicitDataSharingVar(init_var))
     return true;
   SgScopeStatement *var_scope = init_var->get_scope();
-  SgOmpParallelStatement *enclosing_par_stmt =
-      getEnclosingNode<SgOmpParallelStatement>(start_stmt, false);
+  auto *enclosing_par_stmt =
+      getEnclosingNode<SgOmpClauseBodyStatement>(start_stmt, false);
+  while (enclosing_par_stmt != nullptr &&
+         !isSgOmpParallelStatement(enclosing_par_stmt) &&
+         !isSgOmpTeamsStatement(enclosing_par_stmt))
+    enclosing_par_stmt =
+        getEnclosingNode<SgOmpClauseBodyStatement>(enclosing_par_stmt, false);
   // Lexically nested within a parallel region
   if (enclosing_par_stmt) {
     // locally declared variables are private to enclosing_par_stmt
@@ -351,9 +357,11 @@ collectDirectives(SgFile *file, const std::vector<VariantT> &variants) {
 //! This should happen before the actual translation is done.
 void patchUpPrivateVariables(SgFile *file) {
   for (SgOmpClauseBodyStatement *loop : collectDirectives(
-           file, {V_SgOmpForStatement, V_SgOmpTargetTeamsDistributeStatement,
-                  V_SgOmpTargetParallelForStatement,
-                  V_SgOmpTargetTeamsDistributeParallelForStatement}))
+           file,
+           {V_SgOmpForStatement, V_SgOmpTargetTeamsDistributeStatement,
+            V_SgOmpDistributeStatement, V_SgOmpDistributeParallelForStatement,
+            V_SgOmpLoopStatement, V_SgOmpTargetParallelForStatement,
+            V_SgOmpTargetTeamsDistributeParallelForStatement}))
     patchUpPrivateVariables(loop);
 }
 
@@ -437,6 +445,15 @@ private:
       clauses;
 };
 
+void mapVariables(SgOmpClauseBodyStatement *target,
+                  const SgInitializedNamePtrList &variables) {
+  ImplicitMapClauses map_clauses;
+  for (SgInitializedName *variable : variables)
+    if (!isInClauseVariableList(variable, target, V_SgOmpMapClause))
+      map_clauses.addItem(target, buildVarRefExp(variable),
+                          SgOmpClause::e_omp_map_tofrom);
+}
+
 // What the defaultmap clauses of a directive say about the variables of a type
 static SgOmpClause::omp_defaultmap_behavior_enum
 defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
@@ -458,63 +475,6 @@ defaultmapBehavior(SgOmpClauseBodyStatement *target, SgType *type) {
 // says something else.  Other variables are copied back, too.
 static bool isCopiedIntoTarget(SgType *type) {
   return isPointerType(type) || isScalarOrEnum(type);
-}
-
-unsigned leafConstructs(const SgNode *directive) {
-  switch (directive->variantT()) {
-  case V_SgOmpTargetStatement:
-    return kTarget;
-  case V_SgOmpTargetTeamsStatement:
-    return kTarget | kTeams;
-  case V_SgOmpTargetTeamsDistributeStatement:
-    return kTarget | kTeams | kDistribute;
-  case V_SgOmpTargetTeamsDistributeParallelForStatement:
-    return kTarget | kTeams | kDistribute | kParallel | kFor;
-  case V_SgOmpTargetParallelStatement:
-    return kTarget | kParallel;
-  case V_SgOmpTargetParallelForStatement:
-    return kTarget | kParallel | kFor;
-  case V_SgOmpTeamsStatement:
-    return kTeams;
-  case V_SgOmpTeamsDistributeStatement:
-    return kTeams | kDistribute;
-  case V_SgOmpTeamsDistributeParallelForStatement:
-    return kTeams | kDistribute | kParallel | kFor;
-  case V_SgOmpDistributeStatement:
-    return kDistribute;
-  case V_SgOmpDistributeParallelForStatement:
-    return kDistribute | kParallel | kFor;
-  case V_SgOmpParallelStatement:
-    return kParallel;
-  case V_SgOmpForStatement:
-    return kFor;
-  default:
-    return 0;
-  }
-}
-
-// The directive for a combination of constructs that becomes one kernel, or
-// null
-static SgOmpClauseBodyStatement *buildTargetDirective(unsigned constructs) {
-  switch (constructs) {
-  case kTarget | kTeams:
-    return new SgOmpTargetTeamsStatement(nullptr, nullptr,
-                                         new SgOmpClauseList());
-  case kTarget | kTeams | kDistribute:
-    return new SgOmpTargetTeamsDistributeStatement(nullptr, nullptr,
-                                                   new SgOmpClauseList());
-  case kTarget | kTeams | kDistribute | kParallel | kFor:
-    return new SgOmpTargetTeamsDistributeParallelForStatement(
-        nullptr, nullptr, new SgOmpClauseList());
-  case kTarget | kParallel:
-    return new SgOmpTargetParallelStatement(nullptr, nullptr,
-                                            new SgOmpClauseList());
-  case kTarget | kParallel | kFor:
-    return new SgOmpTargetParallelForStatement(nullptr, nullptr,
-                                               new SgOmpClauseList());
-  default:
-    return nullptr;
-  }
 }
 
 // An if clause without a modifier applies to all constructs of its directive.
@@ -571,103 +531,22 @@ void initializeDirective(SgOmpClauseBodyStatement *directive, SgStatement *body,
   directive->set_endOfConstruct(end);
   start->set_parent(directive);
   end->set_parent(directive);
+  if (source->get_runtime_source_origin() ==
+      SgOmpExecStatement::e_runtime_source_unavailable)
+    return;
+  directive->initialize_runtime_source_context(
+      source->get_runtime_source_function_name(),
+      source->get_runtime_source_physical_file_id(),
+      source->get_runtime_source_line(), source->get_runtime_source_origin());
+  if (source->get_runtime_source_is_copied())
+    directive->mark_runtime_source_context_copied();
 }
 
-static SgStatement *takeBody(SgOmpClauseBodyStatement *directive) {
+SgStatement *takeBody(SgOmpClauseBodyStatement *directive) {
   SgStatement *body = directive->get_body();
   directive->set_body(nullptr);
   body->set_parent(nullptr);
   return body;
-}
-
-static bool hasSimdConstruct(const SgNode *directive) {
-  return isSgOmpForSimdStatement(directive) ||
-         isSgOmpTaskloopSimdStatement(directive) ||
-         isSgOmpMasterTaskloopSimdStatement(directive) ||
-         isSgOmpMaskedTaskloopSimdStatement(directive) ||
-         isSgOmpParallelMasterTaskloopSimdStatement(directive);
-}
-
-// Replace a combined directive with one directive for each of its constructs:
-// `parallel master taskloop` with a parallel region that has a masked construct
-// with a taskloop. Vectorization is left to the compiler of the generated
-// program.
-static void separateConstructs(SgOmpClauseBodyStatement *directive) {
-  if (hasSimdConstruct(directive))
-    for (VariantT kind : {V_SgOmpSafelenClause, V_SgOmpSimdlenClause,
-                          V_SgOmpAlignedClause, V_SgOmpNontemporalClause})
-      removeClause(directive, kind);
-
-  const bool is_worksharing = isSgOmpForSimdStatement(directive) != nullptr;
-  const bool has_no_loop = isSgOmpParallelMaskedStatement(directive) ||
-                           isSgOmpParallelMasterStatement(directive);
-  SgOmpClauseBodyStatement *loop = nullptr;
-  SgOmpClauseBodyStatement *masked = nullptr;
-  SgOmpClauseBodyStatement *parallel = nullptr;
-  if (is_worksharing)
-    loop = new SgOmpForStatement(nullptr, nullptr, new SgOmpClauseList());
-  else if (!has_no_loop)
-    loop = new SgOmpTaskloopStatement(nullptr, nullptr, new SgOmpClauseList());
-  if (!is_worksharing && !isSgOmpTaskloopSimdStatement(directive))
-    masked = new SgOmpMaskedStatement(nullptr, nullptr, new SgOmpClauseList());
-  if (has_no_loop || isSgOmpParallelMasterTaskloopStatement(directive) ||
-      isSgOmpParallelMasterTaskloopSimdStatement(directive))
-    parallel =
-        new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
-
-  SgStatement *region = takeBody(directive);
-  for (SgOmpClauseBodyStatement *construct : {loop, masked, parallel}) {
-    if (construct == nullptr)
-      continue;
-    initializeDirective(construct, region, directive);
-    region = construct;
-  }
-
-  for (SgOmpClause *clause :
-       SgOmpClausePtrList(getOmpClauseList(directive)->get_clauses())) {
-    getOmpClauseList(directive)->remove_clause(clause);
-    SgOmpClauseBodyStatement *owner = loop != nullptr ? loop : parallel;
-    switch (clause->variantT()) {
-    case V_SgOmpFilterClause:
-      owner = masked;
-      break;
-    case V_SgOmpNumThreadsClause:
-    case V_SgOmpProcBindClause:
-    case V_SgOmpCopyinClause:
-    case V_SgOmpDefaultClause:
-    case V_SgOmpSharedClause:
-      if (parallel != nullptr)
-        owner = parallel;
-      break;
-    case V_SgOmpIfClause: {
-      // A clause without the name of a construct applies to all of them.
-      auto *condition = isSgOmpIfClause(clause);
-      const SgOmpClause::omp_if_modifier_enum name = condition->get_modifier();
-      if (name == SgOmpClause::e_omp_if_simd ||
-          (name == SgOmpClause::e_omp_if_modifier_unknown && is_worksharing))
-        owner = nullptr;
-      else if (parallel != nullptr && name != SgOmpClause::e_omp_if_taskloop) {
-        owner = parallel;
-        if (loop != nullptr && name == SgOmpClause::e_omp_if_modifier_unknown) {
-          auto *copy = new SgOmpIfClause(
-              copyExpression(condition->get_expression()), name);
-          copy->get_expression()->set_parent(copy);
-          setOneSourcePositionForTransformation(copy);
-          addGeneratedOmpClause(loop, copy);
-        }
-      }
-      break;
-    }
-    default:
-      break;
-    }
-    if (owner != nullptr)
-      getOmpClauseList(owner)->append_clause(clause);
-    else
-      SageInterface::discardAST(clause);
-  }
-  replaceStatement(directive, isSgStatement(region), true);
-  retireConsumedOmpDirective(directive);
 }
 
 // Return whether a target directive copies a variable back.
@@ -889,7 +768,7 @@ static void combineTargetDirectives(SgSourceFile *file) {
       const unsigned inner = nested != nullptr ? leafConstructs(nested) : 0;
       // The outermost construct of the nested directive follows the innermost
       // one of the target directive.
-      if (inner == 0 || (inner & (~inner + 1)) <= outer)
+      if (inner == 0 || (inner & (~inner + 1)) <= outer || inner >= kMasked)
         break;
 
       std::vector<SgInitializedName *> changed_copies;
@@ -904,7 +783,7 @@ static void combineTargetDirectives(SgSourceFile *file) {
                         return isInClauseVariableList(variable, target, copies);
                       }))
         break;
-      SgOmpClauseBodyStatement *combined = buildTargetDirective(outer | inner);
+      SgOmpClauseBodyStatement *combined = buildDirective(outer | inner);
       if (combined == nullptr)
         break;
 
@@ -978,20 +857,6 @@ static void combineTargetDirectives(SgSourceFile *file) {
   }
 }
 
-// The host only runs the one team that lowerTargetConditions creates.
-static void requireTeamsInTargetRegions(SgSourceFile *file) {
-  for (SgOmpClauseBodyStatement *teams : collectDirectives(
-           file, {V_SgOmpTeamsStatement, V_SgOmpTeamsDistributeStatement,
-                  V_SgOmpTeamsDistributeParallelForStatement})) {
-    SgStatement *region = teams;
-    while (region != nullptr && (leafConstructs(region) & kTarget) == 0)
-      region = SageInterface::getEnclosingNode<SgOmpExecStatement>(region);
-    if (region == nullptr)
-      failUnsupportedClause(teams,
-                            "a teams construct outside of a target region");
-  }
-}
-
 // Turn a target region into code for the host. It has one team, and one thread
 // if its condition does not hold for a parallel construct either:
 //   #pragma omp parallel for num_threads(1) ...
@@ -1008,15 +873,15 @@ static void buildHostVersion(SgOmpClauseBodyStatement *target,
     setOneSourcePositionForTransformation(threads);
     addGeneratedOmpClause(target, threads);
   }
-  SgOmpClauseBodyStatement *region = nullptr;
-  if (has_threads)
-    region =
-        new SgOmpParallelStatement(nullptr, nullptr, new SgOmpClauseList());
-  else
-    region = new SgOmpTeamsStatement(nullptr, nullptr, new SgOmpClauseList());
-  SgOmpForStatement *loop =
-      is_loop ? new SgOmpForStatement(nullptr, nullptr, new SgOmpClauseList())
-              : nullptr;
+  SgOmpClauseBodyStatement *region =
+      buildDirective(has_threads ? kParallel : kTeams);
+  if (!has_threads) {
+    auto *teams = new SgOmpNumTeamsClause(buildIntVal(1));
+    teams->get_expression()->set_parent(teams);
+    setOneSourcePositionForTransformation(teams);
+    getOmpClauseList(region)->append_clause(teams);
+  }
+  SgOmpClauseBodyStatement *loop = is_loop ? buildDirective(kFor) : nullptr;
   SgStatement *body = takeBody(target);
   if (loop != nullptr) {
     initializeDirective(loop, body, source);
@@ -1216,11 +1081,10 @@ static void patchUpImplicitSharedVariables(SgFile *file) {
   };
   visitImplicitVariables(file,
                          {V_SgOmpParallelStatement, V_SgOmpTeamsStatement,
-                          V_SgOmpTeamsDistributeParallelForStatement,
-                          V_SgOmpTeamsDistributeStatement},
+                          V_SgOmpDistributeParallelForStatement},
                          {V_SgOmpPrivateClause, V_SgOmpSharedClause,
                           V_SgOmpFirstprivateClause, V_SgOmpCopyinClause,
-                          V_SgOmpReductionClause},
+                          V_SgOmpReductionClause, V_SgOmpLastprivateClause},
                          add_clause);
 } // end patchUpImplicitSharedVariables()
 
@@ -1541,26 +1405,17 @@ void analyze_omp(SgSourceFile *file) {
   if (!file->get_openmp_analyzing())
     lowerUtilityDirectives(file);
 
-  requireTeamsInTargetRegions(file);
-
   nameClauseMembers(file);
 
-  for (SgOmpClauseBodyStatement *directive : collectDirectives(
-           file,
-           {V_SgOmpParallelMaskedStatement, V_SgOmpParallelMasterStatement,
-            V_SgOmpForSimdStatement, V_SgOmpTaskloopSimdStatement,
-            V_SgOmpMasterTaskloopStatement, V_SgOmpMasterTaskloopSimdStatement,
-            V_SgOmpMaskedTaskloopStatement, V_SgOmpMaskedTaskloopSimdStatement,
-            V_SgOmpParallelMasterTaskloopStatement,
-            V_SgOmpParallelMasterTaskloopSimdStatement}))
-    if (!hasAuxiliaryOwner(directive))
-      separateConstructs(directive);
+  chooseConstructs(file);
 
   useConstantValues(file);
 
   combineTargetDirectives(file);
 
   lowerTargetConditions(file);
+
+  separateConstructs(file);
 
   for (SgOmpClauseBodyStatement *target :
        collectDirectives(file, target_directives))
@@ -1585,6 +1440,7 @@ void analyze_omp(SgSourceFile *file) {
   mapFirstprivateVariables(file, map_clauses);
 
   VariantVector loop_directive_vv = VariantVector(V_SgOmpForStatement);
+  loop_directive_vv.push_back(V_SgOmpDistributeParallelForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetParallelForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
   Rose_STL_Container<SgNode *> node_list =

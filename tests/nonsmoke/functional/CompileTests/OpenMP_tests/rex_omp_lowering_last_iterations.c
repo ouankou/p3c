@@ -20,8 +20,21 @@ static int in_parallel_region(int n) {
   return bad;
 }
 
+static int in_teams(int n) {
+  int bad = 0;
+  for (int round = 0; round < 20; round++) {
+    int last = 0;
+#pragma omp teams distribute parallel for num_teams(3) num_threads(2)          \
+    lastprivate(last) dist_schedule(static, 5) schedule(dynamic, 2)
+    for (int i = 0; i < n; i++)
+      last = i;
+    bad += last != n - 1;
+  }
+  return bad;
+}
+
 int main(void) {
-  const int bad = in_parallel_region(5);
+  const int bad = in_parallel_region(5) + in_teams(300);
   if (bad > 0)
     printf("%d wrong results\n", bad);
   return 0;
