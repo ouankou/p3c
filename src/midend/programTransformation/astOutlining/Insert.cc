@@ -170,16 +170,6 @@ cloneRenamedTemplateParameter(const SgTemplateParameter *source,
         ROSE_ABORT();
       }
       declaration->set_name(replacement);
-      if (SgTemplateDeclaration *surface =
-              copy->get_sourceSpelledTemplateDeclaration()) {
-        if (surface == source->get_sourceSpelledTemplateDeclaration()) {
-          fprintf(stderr,
-                  "REX_OUTLINER_INVARIANT[template-parameter-rename]: copied "
-                  "template shares its source declaration\n");
-          ROSE_ABORT();
-        }
-        surface->set_name(replacement);
-      }
     }
     break;
   }

@@ -6274,10 +6274,13 @@ SgTemplateParameter *SageInterface::cloneDetachedGeneratedTemplateParameter(
   if (source->get_parameterType() == SgTemplateParameter::template_parameter) {
     SgTemplateDeclaration *sourceDeclaration =
         isSgTemplateDeclaration(source->get_templateDeclaration());
-    declarationCopy = sourceDeclaration != nullptr
-                          ? isSgTemplateDeclaration(
-                                SageInterface::deepCopy(sourceDeclaration))
-                          : nullptr;
+    // The copy belongs to a declaration of its own, so the names that the
+    // source's header writes are the only ones.
+    declarationCopy = copy->get_sourceSpelledTemplateDeclaration();
+    copy->set_sourceSpelledTemplateDeclaration(nullptr);
+    if (declarationCopy == nullptr && sourceDeclaration != nullptr)
+      declarationCopy =
+          isSgTemplateDeclaration(SageInterface::deepCopy(sourceDeclaration));
     if (sourceDeclaration == nullptr || declarationCopy == nullptr ||
         declarationCopy == sourceDeclaration ||
         declarationCopy->get_firstNondefiningDeclaration() != declarationCopy ||
