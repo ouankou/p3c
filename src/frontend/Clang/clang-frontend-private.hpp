@@ -2591,6 +2591,7 @@ protected:
     SgDeclarationScope *construction_scope = nullptr;
   };
   std::vector<TemplateParameterSurfaceFrame> p_template_parameter_surface_stack;
+  class OuterTemplateHeaders;
   // Partial specializations whose members still have to be translated, with
   // the parameters that the members name.
   std::map<clang::ClassTemplatePartialSpecializationDecl *,

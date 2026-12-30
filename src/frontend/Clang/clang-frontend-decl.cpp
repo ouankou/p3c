@@ -4018,9 +4018,24 @@ bool declContextsEquivalentIgnoringLinkage(const clang::DeclContext *lhs,
   return lhs == nullptr && rhs == nullptr;
 }
 
-bool isNamedSemanticOuterTagDefinition(const clang::TagDecl *tag_decl) {
-  tag_decl = llvm::dyn_cast_or_null<clang::TagDecl>(tag_decl);
-  if (tag_decl == nullptr || !tag_decl->isThisDeclarationADefinition()) {
+// Is this a class, or the class of a template, that the source specializes for
+// one instance of the class around it?  template <> struct A<int>::B;
+bool isWrittenMemberSpecialization(const clang::TagDecl *tag_decl) {
+  auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(tag_decl);
+  if (record == nullptr ||
+      record->getFriendObjectKind() != clang::Decl::FOK_None)
+    return false;
+  if (auto *described = record->getDescribedClassTemplate())
+    return described->isMemberSpecialization() && described->isOutOfLine();
+  return record->getTemplateSpecializationKind() ==
+         clang::TSK_ExplicitSpecialization;
+}
+
+// Does the source declare this tag away from the scope that it belongs to?
+// Without a definition, only a specialization can be declared like this.
+bool isNamedSemanticOuterTag(const clang::TagDecl *tag_decl) {
+  if (tag_decl == nullptr || (!tag_decl->isThisDeclarationADefinition() &&
+                              !isWrittenMemberSpecialization(tag_decl))) {
     return false;
   }
   if (tag_decl->getIdentifier() == nullptr && !tag_decl->hasNameForLinkage()) {
@@ -4058,7 +4073,7 @@ recordDeclForTypeOnlyReference(clang::RecordDecl *record_decl) {
 
   clang::RecordDecl *lookup_decl = record_decl;
   if (lookup_decl->isThisDeclarationADefinition() &&
-      isNamedSemanticOuterTagDefinition(lookup_decl)) {
+      isNamedSemanticOuterTag(lookup_decl)) {
     if (clang::RecordDecl *first_decl =
             llvm::dyn_cast_or_null<clang::RecordDecl>(
                 lookup_decl->getFirstDecl())) {
@@ -5938,6 +5953,7 @@ static bool clangDeclIsDirectLexicalContextChild(const clang::Decl *decl) {
 
 static bool
 is_semantic_template_instantiation_record_member(const clang::Decl *decl);
+static bool is_written_member_template_specialization(const clang::Decl *decl);
 static bool clangDeclContextsAreOutOfLine(const clang::Decl *decl);
 
 static bool
@@ -6065,10 +6081,11 @@ decl_range_should_consume_trailing_semicolon(const clang::Decl *decl,
         specialization_kind == clang::TSK_ExplicitInstantiationDeclaration ||
         specialization_kind == clang::TSK_ExplicitInstantiationDefinition;
     const bool independent_explicit_source_surface =
-        explicit_specialization_or_instantiation &&
-        clangDeclIsDirectLexicalContextChild(function_decl) &&
-        (clangDeclContextsAreOutOfLine(function_decl) ||
-         !is_semantic_template_instantiation_record_member(function_decl));
+        is_written_member_template_specialization(function_decl) ||
+        (explicit_specialization_or_instantiation &&
+         clangDeclIsDirectLexicalContextChild(function_decl) &&
+         (clangDeclContextsAreOutOfLine(function_decl) ||
+          !is_semantic_template_instantiation_record_member(function_decl)));
     if (!independent_explicit_source_surface) {
       // Semantic specialization shells can be out of line while borrowing the
       // primary definition's range. They own no separate declaration surface.
@@ -7862,10 +7879,22 @@ owning_context(const clang::Decl *declaration) {
                            : declaration->getDeclContext();
 }
 
+// The members of a member class template that is specialized for one instance
+// are written in the specialization, a redeclaration of the instance's template.
+static const clang::CXXRecordDecl *
+written_member_class(const clang::CXXRecordDecl *record) {
+  clang::ClassTemplateDecl *member = record->getDescribedClassTemplate();
+  return member != nullptr && member->isMemberSpecialization()
+             ? member->getMostRecentDecl()->getTemplatedDecl()
+             : record;
+}
+
 static bool
 is_class_template_instantiation_context(const clang::DeclContext *context) {
   while (context != nullptr) {
     const clang::Decl *owner = clang::Decl::castFromDeclContext(context);
+    if (auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(owner))
+      owner = written_member_class(record);
     auto *specialization =
         llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(owner);
     if (specialization != nullptr &&
@@ -7961,17 +7990,42 @@ static bool is_instantiated_static_data_member_from_template_pattern(
 static bool is_instantiated_member_record_from_template_pattern(
     const clang::RecordDecl *record_decl);
 
+// Is this a member template that the source specializes for one instance of its
+// class?  template <> template <class U> struct A<int>::B {};
+// The template in the instance and its redeclarations share the property.
+static bool is_written_member_template_specialization(const clang::Decl *decl) {
+  if (auto *partial =
+          llvm::dyn_cast<clang::VarTemplatePartialSpecializationDecl>(decl)) {
+    return partial->isOutOfLine() &&
+           (partial->getInstantiatedFromMember() == nullptr ||
+            partial->isMemberSpecialization());
+  }
+  if (auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(decl))
+    decl = record->getDescribedClassTemplate();
+  else if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl))
+    decl = function->getDescribedFunctionTemplate();
+  else if (auto *variable = llvm::dyn_cast<clang::VarDecl>(decl))
+    decl = variable->getDescribedVarTemplate();
+  auto *member =
+      llvm::dyn_cast_or_null<clang::RedeclarableTemplateDecl>(decl);
+  return member != nullptr && member->isMemberSpecialization() &&
+         member->isOutOfLine();
+}
+
 static bool
 is_semantic_template_instantiation_record_member(const clang::Decl *decl) {
+  if (decl != nullptr && is_written_member_template_specialization(decl))
+    return false;
 
   clang::Decl *mutable_decl = const_cast<clang::Decl *>(decl);
   clang::DeclContext *parent_context =
       mutable_decl != nullptr ? mutable_decl->getDeclContext() : nullptr;
-  clang::CXXRecordDecl *parent_record =
+  const clang::CXXRecordDecl *parent_record =
       llvm::dyn_cast_or_null<clang::CXXRecordDecl>(parent_context);
   if (parent_record == nullptr) {
     return false;
   }
+  parent_record = written_member_class(parent_record);
 
   // Clang gives fields cloned into a class-template instantiation the source
   // coordinates of their primary-template pattern. Those coordinates do not
@@ -25994,7 +26048,9 @@ SgNode *ClangToSageTranslator::lookupCachedTranslationForTraverse(
             llvm::dyn_cast<clang::VarTemplateSpecializationDecl>(var_decl);
     const bool semantic_variable_template_instantiation =
         variable_template_specialization != nullptr &&
-        !isExplicitSpecialization(*variable_template_specialization);
+        (!isExplicitSpecialization(*variable_template_specialization) ||
+         (llvm::isa<clang::VarTemplatePartialSpecializationDecl>(var_decl) &&
+          is_semantic_template_instantiation_record_member(var_decl)));
     if (!var_decl->isImplicit() &&
         clangDeclHasNonBuiltinSourceLocation(p_compiler_instance, var_decl) &&
         is_hidden_frontend_placeholder(it->second)) {
@@ -27343,7 +27399,7 @@ translate_decl:
                         ? class_template->getTemplatedDecl()
                         : llvm::dyn_cast<clang::TagDecl>(decl);
         const bool preserve_declared_semantic_scope =
-            (tag != nullptr && isNamedSemanticOuterTagDefinition(tag)) ||
+            (tag != nullptr && isNamedSemanticOuterTag(tag)) ||
             preserve_out_of_line_method_semantic_scope ||
             preserve_lexical_friend_semantic_scope ||
             preserve_lexical_friend_class_semantic_scope;
@@ -29374,7 +29430,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
         SgNode *owner = decl_stmt->get_parent();
         if (clang::TagDecl *tag_decl = llvm::dyn_cast<clang::TagDecl>(decl)) {
           const bool semantic_outer_named_definition =
-              isNamedSemanticOuterTagDefinition(tag_decl);
+              isNamedSemanticOuterTag(tag_decl);
           const bool pending_declarator_owner =
               !semantic_outer_named_definition &&
               (tag_decl->isEmbeddedInDeclarator() ||
@@ -29511,7 +29567,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
 
       if (clang::TagDecl *tagDecl = llvm::dyn_cast<clang::TagDecl>(decl)) {
         const bool semantic_outer_named_definition =
-            isNamedSemanticOuterTagDefinition(tagDecl);
+            isNamedSemanticOuterTag(tagDecl);
         if (tagDecl->isEmbeddedInDeclarator() &&
             !semantic_outer_named_definition) {
           continue;
@@ -29560,7 +29616,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
             [&](clang::RecordDecl *record_decl) -> bool {
           if (record_decl == nullptr ||
               !record_decl->isThisDeclarationADefinition()) {
-            return false;
+            return isNamedSemanticOuterTag(record_decl);
           }
 
           clang::DeclContext *semantic_ctx =
@@ -29697,7 +29753,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
             clang::RecordDecl *record_decl =
                 llvm::dyn_cast<clang::RecordDecl>(decl);
             if (translated_decl == nullptr || record_decl == nullptr ||
-                !isNamedSemanticOuterTagDefinition(record_decl)) {
+                !isNamedSemanticOuterTag(record_decl)) {
               return;
             }
 
@@ -29776,7 +29832,12 @@ bool ClangToSageTranslator::TraverseForDeclContext(
             validate_decl(class_decl, /*lexical_parent_for_decl=*/true);
             if (SgClassDeclaration *first_nondef = isSgClassDeclaration(
                     class_decl->get_firstNondefiningDeclaration())) {
-              validate_decl(first_nondef, /*lexical_parent_for_decl=*/false);
+              // The first declaration of a specialization is written outside
+              // of the class, too, perhaps in another part of its namespace.
+              if (first_nondef != class_decl &&
+                  !(isWrittenMemberSpecialization(record_decl) &&
+                    declaration_has_real_source(first_nondef)))
+                validate_decl(first_nondef, /*lexical_parent_for_decl=*/false);
               if (SgSymbol *symbol =
                       first_nondef->get_symbol_from_symbol_table()) {
                 requireSymbolInExactScope(
@@ -29784,8 +29845,11 @@ bool ClangToSageTranslator::TraverseForDeclContext(
                     "TraverseForDeclContext:semantic-outer-record-symbol");
               }
             }
-            if (SgClassDeclaration *def_decl = isSgClassDeclaration(
-                    class_decl->get_definingDeclaration())) {
+            // The definition gets its place when it is visited itself.
+            auto *def_decl =
+                isSgClassDeclaration(class_decl->get_definingDeclaration());
+            if (def_decl != nullptr &&
+                record_decl->isThisDeclarationADefinition()) {
               validate_decl(def_decl, /*lexical_parent_for_decl=*/true);
             }
 
@@ -38115,7 +38179,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   // padding escape into Memcheck's conditional-value analysis.
   const bool has_written_qualifier =
       static_cast<bool>(templated_decl->getQualifier());
-  if (is_definition && has_written_qualifier) {
+  if (isNamedSemanticOuterTag(templated_decl) && has_written_qualifier) {
     const llvm::ArrayRef<clang::TemplateParameterList *> written_headers =
         templated_decl->getTemplateParameterLists();
     const unsigned written_template_header_count = written_headers.size();
@@ -40005,6 +40069,78 @@ void ClangToSageTranslator::translateTemplateInitializer(
                                         "translateTemplateInitializer");
 }
 
+// The headers of the enclosing class templates in front of a variable template
+// that is defined outside of them.  Their parameters are visible as long as
+// this object exists.
+class ClangToSageTranslator::OuterTemplateHeaders {
+  struct Header {
+    const clang::TemplateParameterList *written;
+    std::unique_ptr<SgTemplateParameterPtrList> parameters;
+  };
+  ClangToSageTranslator &translator;
+  std::vector<Header> headers;
+
+public:
+  OuterTemplateHeaders(ClangToSageTranslator &owner,
+                       const clang::VarDecl *variable, SgScopeStatement *scope)
+      : translator(owner) {
+    if (variable == nullptr)
+      return;
+    const char *consumer = "outer headers of a variable template";
+    for (clang::TemplateParameterList *written :
+         variable->getTemplateParameterLists()) {
+      ASSERT_not_null(written);
+      if (!written->getTemplateLoc().isValid() ||
+          !sourceRangeContainsLocation(
+              variable->getSourceRange(), written->getTemplateLoc(),
+              &translator.p_compiler_instance->getSourceManager())) {
+        continue;
+      }
+      const SgTemplateParameterPtrList *semantic_parameters =
+          translator.resolvePublishedTemplateParameterList(written, consumer);
+      std::unique_ptr<SgTemplateParameterPtrList> parameters =
+          translator.translateDetachedTemplateParameterList(
+              written, scope, semantic_parameters, consumer, nullptr,
+              TemplateParameterOwnership::source_spelled);
+      ASSERT_not_null(parameters);
+      ASSERT_require(parameters->size() == written->size());
+      translator.p_template_parameter_surface_stack.push_back(
+          {written, parameters.get(), nullptr, semantic_parameters});
+      headers.push_back({written, std::move(parameters)});
+    }
+  }
+  OuterTemplateHeaders(const OuterTemplateHeaders &) = delete;
+  OuterTemplateHeaders &operator=(const OuterTemplateHeaders &) = delete;
+
+  ~OuterTemplateHeaders() {
+    auto &stack = translator.p_template_parameter_surface_stack;
+    for (auto header = headers.rbegin(); header != headers.rend(); ++header) {
+      ASSERT_require(!stack.empty() &&
+                     stack.back().sage_parameters == header->parameters.get());
+      stack.pop_back();
+    }
+  }
+
+  void addParameters(ClangTemplateParameterMap &names) const {
+    for (const Header &header : headers) {
+      for (auto &[coordinate, identity] : collectExactTemplateParameters(
+               header.written, "outer header of a variable template")) {
+        auto inserted = names.emplace(coordinate, identity);
+        ASSERT_require(inserted.second || inserted.first->second == identity);
+      }
+    }
+  }
+
+  void publish(SgVariableDeclaration *declaration) const {
+    for (const Header &header : headers) {
+      declaration->get_sourceSpelledTemplateHeaders().push_back(
+          translator.buildWrittenTemplateHeader(
+              header.written, *header.parameters, declaration,
+              "outer header of a variable template"));
+    }
+  }
+};
+
 bool ClangToSageTranslator::VisitVarTemplateDecl(
     clang::VarTemplateDecl *var_template_decl, SgNode **node) {
 
@@ -40108,111 +40244,8 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
                                            previous_template_name->get_parent())
                                      : nullptr;
 
-  std::vector<clang::TemplateParameterList *> written_outer_headers;
-  if (!semantic_var_template) {
-    const clang::SourceRange declaration_range =
-        templated_decl->getSourceRange();
-    const llvm::ArrayRef<clang::TemplateParameterList *> headers =
-        templated_decl->getTemplateParameterLists();
-    const unsigned header_count = headers.size();
-    for (unsigned header_index = 0; header_index < header_count;
-         ++header_index) {
-      clang::TemplateParameterList *header = headers[header_index];
-      if (header == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "template=%s outer header=%u/%u is null\n",
-                var_template_decl->getQualifiedNameAsString().c_str(),
-                header_index, header_count);
-        ROSE_ABORT();
-      }
-      if (header == var_template_parameters) {
-        continue;
-      }
-      const clang::SourceLocation template_location = header->getTemplateLoc();
-      if (!template_location.isValid() ||
-          !sourceRangeContainsLocation(
-              declaration_range, template_location,
-              &p_compiler_instance->getSourceManager())) {
-        continue;
-      }
-      written_outer_headers.push_back(header);
-    }
-  }
-
-  std::vector<const SgTemplateParameterPtrList *>
-      written_outer_semantic_parameters;
-  std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-      translated_written_outer_headers;
-  written_outer_semantic_parameters.reserve(written_outer_headers.size());
-  translated_written_outer_headers.reserve(written_outer_headers.size());
-  for (size_t header_index = 0; header_index < written_outer_headers.size();
-       ++header_index) {
-    clang::TemplateParameterList *header = written_outer_headers[header_index];
-    const SgTemplateParameterPtrList *semantic_parameters =
-        resolvePublishedTemplateParameterList(
-            header, "VisitVarTemplateDecl:source-spelled-outer-header");
-
-    std::unique_ptr<SgTemplateParameterPtrList> translated_header =
-        translateDetachedTemplateParameterList(
-            header, scope, semantic_parameters,
-            "VisitVarTemplateDecl:source-spelled-outer-header", nullptr,
-            TemplateParameterOwnership::source_spelled);
-    if (translated_header == nullptr ||
-        translated_header->size() != header->size()) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-header]: "
-              "template=%s header=%zu translated %zu of %u parameters\n",
-              var_template_decl->getQualifiedNameAsString().c_str(),
-              header_index,
-              translated_header != nullptr ? translated_header->size() : 0,
-              header->size());
-      ROSE_ABORT();
-    }
-    written_outer_semantic_parameters.push_back(semantic_parameters);
-    translated_written_outer_headers.push_back(std::move(translated_header));
-  }
-
-  const size_t outer_surface_base = p_template_parameter_surface_stack.size();
-  for (size_t header_index = 0;
-       header_index < translated_written_outer_headers.size(); ++header_index) {
-    p_template_parameter_surface_stack.push_back(
-        {written_outer_headers[header_index],
-         translated_written_outer_headers[header_index].get(), nullptr,
-         written_outer_semantic_parameters[header_index]});
-  }
-  struct VarTemplateOuterSurfaceGuard {
-    std::vector<TemplateParameterSurfaceFrame> &stack;
-    const std::vector<clang::TemplateParameterList *> &clang_headers;
-    const std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-        &sage_headers;
-    size_t base_size;
-    ~VarTemplateOuterSurfaceGuard() {
-      if (clang_headers.size() != sage_headers.size() ||
-          stack.size() != base_size + clang_headers.size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-parameter-"
-                "surface]: outer header transaction lost its exact active "
-                "surface count\n");
-        ROSE_ABORT();
-      }
-      for (size_t index = 0; index < clang_headers.size(); ++index) {
-        if (stack[base_size + index].clang_parameters != clang_headers[index] ||
-            stack[base_size + index].sage_parameters !=
-                sage_headers[index].get()) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[variable-template-parameter-"
-                  "surface]: outer header=%zu lost its exact Clang/Sage "
-                  "identity\n",
-                  index);
-          ROSE_ABORT();
-        }
-      }
-      stack.resize(base_size);
-    }
-  } var_template_outer_surface_guard{
-      p_template_parameter_surface_stack, written_outer_headers,
-      translated_written_outer_headers, outer_surface_base};
+  OuterTemplateHeaders outer_headers(
+      *this, semantic_var_template ? nullptr : templated_decl, scope);
 
   SgDeclarationScope *parameter_scope = SageBuilder::buildDeclarationScope();
   ASSERT_not_null(parameter_scope);
@@ -40242,22 +40275,7 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   ClangTemplateParameterMap exact_var_parameter_names =
       collectExactTemplateParameters(var_template_parameters,
                                      "variable template declaration");
-  for (clang::TemplateParameterList *outer_header : written_outer_headers) {
-    ClangTemplateParameterMap outer_names = collectExactTemplateParameters(
-        outer_header, "variable template outer declaration header");
-    for (auto &[coordinate, identity] : outer_names) {
-      auto inserted = exact_var_parameter_names.emplace(coordinate, identity);
-      if (!inserted.second && inserted.first->second != identity) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "template=%s has conflicting parameters at depth=%u "
-                "index=%u\n",
-                var_template_decl->getQualifiedNameAsString().c_str(),
-                coordinate.first, coordinate.second);
-        ROSE_ABORT();
-      }
-    }
-  }
+  outer_headers.addParameters(exact_var_parameter_names);
   p_exact_template_parameter_stack.push_back(
       std::move(exact_var_parameter_names));
   p_template_parameter_surface_stack.push_back({var_template_parameters,
@@ -40416,15 +40434,7 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
   map_canonical_owner(var_template_decl->getCanonicalDecl());
   map_canonical_owner(templated_decl->getCanonicalDecl());
 
-  for (size_t header_index = 0;
-       header_index < translated_written_outer_headers.size(); ++header_index) {
-    clang::TemplateParameterList *clang_header =
-        written_outer_headers[header_index];
-    var_decl->get_sourceSpelledTemplateHeaders().push_back(
-        buildWrittenTemplateHeader(
-            clang_header, *translated_written_outer_headers[header_index],
-            var_decl, "VisitVarTemplateDecl:source-spelled-outer-header"));
-  }
+  outer_headers.publish(var_decl);
 
   ASSERT_require(var_decl->get_variables().size() == 1);
   SgInitializedName *initialized_name = var_decl->get_variables().front();
@@ -42097,7 +42107,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       p_decl_translation_on_demand.find(record_decl) !=
       p_decl_translation_on_demand.end();
   const bool semantic_outer_named_definition =
-      isNamedSemanticOuterTagDefinition(record_decl);
+      isNamedSemanticOuterTag(record_decl);
 
   if (!is_lambda_record && prev_record_decl != nullptr &&
       p_decl_translation_map.find(prev_record_decl) ==
@@ -44085,8 +44095,8 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     completeClassRedeclarationFamily(canonical, defining);
   }
 
-  // Clang exposes the template headers written on an out-of-line nested-class
-  // definition separately from the semantic primary-template parameters.
+  // Clang exposes the template headers written on an out-of-line nested class
+  // separately from the semantic primary-template parameters.
   // Preserve those exact headers on the lexical declaration.  In particular,
   // defaults inherited by Clang from the primary declaration are semantic
   // state and are not part of this source surface.
@@ -44095,8 +44105,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   auto record_source_spelled_outer_template_headers = [&]() {
     clang::CXXRecordDecl *cxx_record =
         llvm::dyn_cast<clang::CXXRecordDecl>(record_decl);
-    if (!isDefined || !semantic_outer_named_definition ||
-        cxx_record == nullptr ||
+    if (!semantic_outer_named_definition || cxx_record == nullptr ||
         cxx_record->getTemplateParameterLists().empty()) {
       return;
     }
@@ -44108,11 +44117,12 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
                 << std::endl;
       ROSE_ABORT();
     }
-    if (sg_def_class_decl == nullptr || sg_class_decl != sg_def_class_decl) {
+    if (sg_class_decl == nullptr ||
+        (isDefined && sg_class_decl != sg_def_class_decl)) {
       std::cerr << "REX_FRONTEND_INVARIANT[source-spelled-record-header]: "
                    "out-of-line record "
                 << cxx_record->getQualifiedNameAsString()
-                << " has no exact lexical defining declaration" << std::endl;
+                << " has no exact lexical declaration" << std::endl;
       ROSE_ABORT();
     }
 
@@ -44268,7 +44278,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
     };
 
     SgTemplateParameterListPtrList &source_headers =
-        sg_def_class_decl->get_sourceSpelledTemplateHeaders();
+        sg_class_decl->get_sourceSpelledTemplateHeaders();
     if (!source_headers.empty()) {
       std::cerr << "REX_FRONTEND_INVARIANT[source-spelled-record-header]: "
                    "out-of-line record "
@@ -44310,8 +44320,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
 
       std::unique_ptr<SgTemplateParameterPtrList> translated_header =
           translateDetachedTemplateParameterList(
-              clang_header, sg_def_class_decl->get_scope(),
-              semantic_sage_header,
+              clang_header, sg_class_decl->get_scope(), semantic_sage_header,
               "VisitRecordDecl:source-spelled-outer-template-header", nullptr,
               TemplateParameterOwnership::source_spelled);
       if (translated_header == nullptr ||
@@ -44328,7 +44337,7 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       }
 
       source_headers.push_back(buildWrittenTemplateHeader(
-          clang_header, *translated_header, sg_def_class_decl,
+          clang_header, *translated_header, sg_class_decl,
           "VisitRecordDecl:source-spelled-outer-template-header"));
       auto active_sage_parameters =
           std::make_unique<SgTemplateParameterPtrList>(
@@ -44687,13 +44696,17 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
       const bool exact_c_record_owner_relation =
           first_c_record != nullptr &&
           scopeAroundCRecord(first_c_record) == first_semantic_scope;
+      const bool exact_member_owner_relation =
+          isNamedSemanticOuterTag(prev_record_decl) &&
+          isSgClassDefinition(first_semantic_scope) != nullptr;
       Sg_File_Info *first_start = sg_prev_class_decl->get_startOfConstruct();
       Sg_File_Info *first_end = sg_prev_class_decl->get_endOfConstruct();
       if (!has_real_source_file_info(first_start) ||
           !has_real_source_file_info(first_end) ||
           first_semantic_scope == nullptr || first_parent_scope == nullptr ||
           (first_parent_scope != first_semantic_scope &&
-           !exact_namespace_owner_relation && !exact_c_record_owner_relation) ||
+           !exact_namespace_owner_relation && !exact_c_record_owner_relation &&
+           !exact_member_owner_relation) ||
           !is_decl_attached_to_scope_child_list(p_decl_attachment_session,
                                                 first_parent_scope,
                                                 sg_prev_class_decl) ||
@@ -50086,7 +50099,7 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
   auto exact_inline_tag_semantic_scope =
       [&](clang::TagDecl *tag) -> SgScopeStatement * {
     SgScopeStatement *semantic_scope = scope;
-    if (isNamedSemanticOuterTagDefinition(tag)) {
+    if (isNamedSemanticOuterTag(tag)) {
       clang::DeclContext *tag_context = tag->getDeclContext();
       semantic_scope =
           normalizeNamespaceScope(resolveScopeFromDeclContext(tag_context));
@@ -51214,7 +51227,7 @@ bool ClangToSageTranslator::VisitTypeAliasDecl(
   SgDeclarationStatement *alias_embedded_definition = nullptr;
   if (alias_owned_tag_definition != nullptr) {
     SgScopeStatement *tag_scope = scope;
-    if (isNamedSemanticOuterTagDefinition(alias_owned_tag_definition)) {
+    if (isNamedSemanticOuterTag(alias_owned_tag_definition)) {
       tag_scope = normalizeNamespaceScope(resolveScopeFromDeclContext(
           alias_owned_tag_definition->getDeclContext()));
     }
@@ -63025,6 +63038,7 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
   const bool suppress_instantiated_member =
       isMethodDecl &&
       specialization_kind != clang::TSK_ExplicitSpecialization &&
+      !is_written_member_template_specialization(function_decl) &&
       (is_template_instantiation_kind(specialization_kind) ||
        is_template_instantiation_kind(
            method_parent_record->getTemplateSpecializationKind()));
@@ -72714,7 +72728,8 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           isSgTemplateInstantiationDefn(
               singleStructuralClassLikeOwnerScopeForFunctionDeclaration(decl));
       const bool exact_source_specialization =
-          specialization_kind_early == clang::TSK_ExplicitSpecialization &&
+          (specialization_kind_early == clang::TSK_ExplicitSpecialization ||
+           is_written_member_template_specialization(function_decl)) &&
           declaration_has_exact_source_surface_ownership(decl);
       if (decl == active_source_declaration || exact_source_specialization ||
           structural_scope == nullptr ||
@@ -80218,6 +80233,10 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
   const clang::ASTTemplateArgumentListInfo *written_partial_arguments =
       var_template_partial_specialization_decl->getTemplateArgsAsWritten();
   ROSE_ASSERT(semantic_partial || written_partial_arguments != nullptr);
+  OuterTemplateHeaders outer_headers(
+      *this,
+      semantic_partial ? nullptr : var_template_partial_specialization_decl,
+      scope);
   SgDeclarationScope *parameter_scope = SageBuilder::buildDeclarationScope();
   ASSERT_not_null(parameter_scope);
   SageBuilder::attachSemanticDeclarationScope(scope, parameter_scope);
@@ -80241,6 +80260,7 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
   ClangTemplateParameterMap exact_partial_parameter_names =
       collectExactTemplateParameters(
           param_list, "variable template partial specialization");
+  outer_headers.addParameters(exact_partial_parameter_names);
   p_exact_template_parameter_stack.push_back(
       std::move(exact_partial_parameter_names));
   p_template_parameter_surface_stack.push_back(
@@ -80371,6 +80391,8 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       /*on_demand_translation=*/false,
       var_template_partial_specialization_decl
           ->getTemplateSpecializationKind()));
+
+  outer_headers.publish(var_decl);
 
   ASSERT_require(var_decl->get_variables().size() == 1);
   SgInitializedName *initialized_name = var_decl->get_variables().front();
