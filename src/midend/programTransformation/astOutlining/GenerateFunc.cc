@@ -1079,8 +1079,7 @@ static SgExpression *countElements(SgExpression *value) {
   return buildUnsignedLongVal(elements.size());
 }
 
-// The type of a variable with what its declaration leaves open: the number of
-// elements that an initializer has, and the const that constexpr implies.
+// The type of a variable with the number of elements that an initializer has
 static SgType *completeType(SgInitializedName *variable, SgType *type) {
   if (SageInterface::isReferenceType(type))
     return type;
@@ -1095,10 +1094,7 @@ static SgType *completeType(SgInitializedName *variable, SgType *type) {
                               : array->get_base_type(),
                           count);
   }
-  auto *declaration = isSgVariableDeclaration(variable->get_parent());
-  return declaration != nullptr && declaration->get_is_constexpr()
-             ? SageInterface::addConst(type)
-             : type;
+  return type;
 }
 
 // The type that `decltype(x)` or `typeof(x)` means, or null if there is only
@@ -1404,7 +1400,7 @@ SgType *Outliner::exactCapturedVariableSourceType(
   SgType *sourceType = initializedName->get_cxx_source_type();
   // The type of `int values[] = {1, 2};` is only complete with its initializer.
   if (sourceType != NULL &&
-      SageInterface::isCompletedByInitializer(sourceType, semanticType))
+      SageInterface::isCompletedByDeclaration(sourceType, semanticType))
     return NULL;
   if (sourceType != NULL && (sourceType == semanticType ||
                              !SageInterface::cxxSourceTypeMatchesSemanticType(

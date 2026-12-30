@@ -94,7 +94,11 @@ int main(int argc, char *argv[]) {
         (variable_name == "templ_value" || variable_name == "templ_default" ||
          variable_name == "default_value")) {
       ROSE_ASSERT(decl->get_is_constexpr());
-      ROSE_ASSERT(!SageInterface::isConstType(init_name->get_type()));
+      // The variable is constant, but its declaration doesn't write that.
+      ROSE_ASSERT(SageInterface::isConstType(init_name->get_type()));
+      ROSE_ASSERT(init_name->get_cxx_source_type() != nullptr);
+      ROSE_ASSERT(
+          !SageInterface::isConstType(init_name->get_cxx_source_type()));
       SgAssignInitializer *assignment =
           isSgAssignInitializer(init_name->get_initializer());
       ROSE_ASSERT(assignment != nullptr);

@@ -7319,28 +7319,6 @@ static bool templateArgumentNeedsExplicitAddressOf(SgType *param_type,
          conversion->get_value_category() == SgCastExp::e_value_category_lvalue;
 }
 
-// The type of a constexpr variable doesn't show the const that the specifier
-// implies.
-bool omitsImpliedConst(SgExpression *expression, SgType *type) {
-  auto *reference = isSgVarRefExp(expression);
-  auto *constant = isSgModifierType(type);
-  if (reference == nullptr || constant == nullptr)
-    return false;
-  ASSERT_not_null(reference->get_symbol());
-  auto *variable = isSgVariableDeclaration(
-      reference->get_symbol()->get_declaration()->get_declaration());
-  SgTypeModifier modifier = constant->get_typeModifier();
-  if (variable == nullptr || !variable->get_is_constexpr() ||
-      !modifier.get_constVolatileModifier().isConst())
-    return false;
-  modifier.get_constVolatileModifier().unsetConst();
-  return SageInterface::isEquivalentType(
-      reference->get_type(), modifier == SgTypeModifier()
-                                 ? constant->get_base_type()
-                                 : SageBuilder::buildModifierType(
-                                       constant->get_base_type(), modifier));
-}
-
 // A braced list has no type while the name of its template is dependent.
 static bool isUntypedList(const clang::Expr *expression) {
   return llvm::isa<clang::InitListExpr>(expression) &&
@@ -7441,7 +7419,6 @@ ClangToSageTranslator::buildTemplateDeclarationValue(SgExpression *expression,
   if (reference != nullptr &&
       !SageInterface::isEquivalentType(reference->get_base_type(),
                                        value_type) &&
-      !omitsImpliedConst(expression, reference->get_base_type()) &&
       SageInterface::isEquivalentType(
           reference->get_base_type()->stripTypedefsAndModifiers(),
           value_type->stripTypedefsAndModifiers())) {
@@ -8432,7 +8409,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           sg_expr = buildConstantAddress(sg_expr, expression_type);
         }
         if (sg_expr->get_type() != expression_type &&
-            !omitsImpliedConst(sg_expr, expression_type) &&
             !SageInterface::cxxSourceTypeMatchesSemanticType(
                 sg_expr->get_type(), expression_type)) {
           fprintf(stderr,

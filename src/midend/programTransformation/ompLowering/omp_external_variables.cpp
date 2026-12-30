@@ -37,8 +37,7 @@ bool isConstant(SgVariableDeclaration *declaration) {
   SgType *type = getVariable(declaration)->get_type();
   while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
     type = array->get_base_type();
-  return (declaration->get_is_constexpr() || isConstType(type)) &&
-         !isVolatileType(type);
+  return isConstType(type) && !isVolatileType(type);
 }
 
 bool isNumber(SgType *type) {
@@ -315,18 +314,12 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
       setExtern(group);
   }
   // The type of `auto x = 1;` and the bound of `int list[] = {1, 2};` come from
-  // the initializer.
+  // the initializer, and the const of `constexpr int x = 1;` from constexpr.
   variable->set_auto_decltype(nullptr);
-  if (isCompletedByInitializer(variable->get_cxx_source_type(),
+  if (isCompletedByDeclaration(variable->get_cxx_source_type(),
                                variable->get_type()))
     variable->set_cxx_source_type(nullptr);
-  if (declaration->get_is_constexpr()) {
-    declaration->set_is_constexpr(false);
-    // Other types can't use a type with a written function prototype.
-    SgType *type = variable->get_type();
-    if (!isConstType(type) && !type->has_source_prototype())
-      variable->set_type(SageBuilder::buildConstType(type));
-  }
+  declaration->set_is_constexpr(false);
   SgInitializer *initializer = variable->get_initializer();
   if (initializer == nullptr)
     return;

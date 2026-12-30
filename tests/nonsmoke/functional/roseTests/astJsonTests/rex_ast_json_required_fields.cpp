@@ -8921,6 +8921,62 @@ void requireInitializedNameConstruction() {
     ROSE_ASSERT(SgIntVal::numberOfNodes() == integers);
     ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   }
+  // Only constexpr gives a variable a const that isn't written.
+  const JsonValue constant =
+      parseJson(rawTypeJson(SageBuilder::buildConstType(integer), {}));
+  auto *declaration = new SgVariableDeclaration();
+  SageInterface::setSourcePosition(declaration);
+  const auto declaration_positions = Sg_File_Info::numberOfNodes();
+  for (bool is_constexpr : {false, true}) {
+    declaration->set_is_constexpr(is_constexpr);
+    JsonValue variable = external;
+    variable.object.at("type") = constant;
+    bool rejected = false;
+    try {
+      auto *restored = externalInitializedNameFromJson(
+          variable, {}, declaration, nullptr, nullptr, "implied const");
+      ROSE_ASSERT(restored->get_cxx_source_type() == integer);
+      SageInterface::deleteAST(restored);
+    } catch (const std::runtime_error &error) {
+      rejected = std::string(error.what()) ==
+                 "AST JSON initializedName has contradictory C++ source and "
+                 "semantic types";
+    }
+    ROSE_ASSERT(rejected == !is_constexpr);
+    ROSE_ASSERT(SgInitializedName::numberOfNodes() == names);
+    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == declaration_positions);
+  }
+  {
+    NodeRecord owner;
+    owner.id = 2;
+    owner.kind = "SgVariableDeclaration";
+    owner.properties = parseJson(R"({"is_constexpr":false})");
+    NodeRecord variable = valid;
+    variable.properties.object.at("type") = constant;
+    variable.edges.push_back({"declptr", owner.id, 0});
+    variable.edges.push_back({"scope", 3, 0});
+    NodeRecord block;
+    block.id = 3;
+    block.kind = "SgBasicBlock";
+    const auto graph = recordGraph({variable, owner, block});
+    auto *scope = new SgBasicBlock();
+    NodeMap nodes{{owner.id, declaration}, {block.id, scope}};
+    std::vector<const NodeRecord *> pending{&graph.nodes.front()};
+    bool rejected = false;
+    try {
+      drainDelayedDeclarations(graph, pending, nodes, true);
+    } catch (const std::runtime_error &error) {
+      rejected = std::string(error.what()) ==
+                 "AST JSON initializedName has contradictory C++ source and "
+                 "semantic types";
+    }
+    ROSE_ASSERT(rejected && nodes.size() == 2);
+    delete scope;
+    ROSE_ASSERT(SgInitializedName::numberOfNodes() == names);
+    ROSE_ASSERT(Sg_File_Info::numberOfNodes() == declaration_positions);
+  }
+  SageInterface::deleteAST(declaration);
+  ROSE_ASSERT(Sg_File_Info::numberOfNodes() == positions);
   for (const char *field : {"auto_decltype", "cxx_source_type"}) {
     for (const char *placeholder : placeholder_types) {
       JsonValue bad = external;

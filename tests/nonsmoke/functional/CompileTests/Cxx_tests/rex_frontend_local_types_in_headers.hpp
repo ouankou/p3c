@@ -14,11 +14,13 @@ struct parent : base<int> {
   int use_later_types(int index) {
     const later list[] = {1, 2, 3};
     later more[] = {1, 2, 3}, *element = more;
-    return list[index] + more[index] + *element;
+    constexpr later zero = 0;
+    return list[index] + more[index] + *element + zero;
   }
   int use_inherited_type(int index) {
     static const inherited list[] = {4, 5, 6};
-    return list[index];
+    constexpr inherited zero = 0;
+    return list[index] + zero;
   }
   typedef int later;
   typedef row<later, 2> pair;
@@ -27,8 +29,10 @@ struct parent : base<int> {
     const row<int, 2> rows[] = {{{1, 2}}, {{3, 4}}};
     const row<int, 2> again[] = {{{1, 2}}, {{3, 4}}};
     row<later, 3> other[] = {{{1, 2, 3}}, {{3, 4, 5}}};
+    constexpr row<int, 2> constant = {{1, 2}}, constants[] = {constant};
     return pairs[index].values[0] + rows[index].values[1] +
-           again[index].values[1] + other[index].values[2];
+           again[index].values[1] + other[index].values[2] +
+           constants[0].values[1] - 2;
   }
 };
 
@@ -47,7 +51,8 @@ template <typename T> struct dependent {
     typedef T local;
     const local list[] = {1, 2, 3};
     local more[] = {1, 2, 3};
-    return list[index] + more[index];
+    constexpr local zero = 0;
+    return list[index] + more[index] + zero;
   }
 };
 

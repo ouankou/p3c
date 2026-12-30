@@ -12619,11 +12619,12 @@ void NameQualificationTraversal::nameQualificationTypeSupport(
       isSgCtorInitializerList(initializedName->get_parent()) != nullptr &&
       initializedName->get_preinitialization() !=
           SgInitializedName::e_data_member;
+  const auto *variable = isSgVariableDeclaration(initializedName->get_parent());
   const bool exactSourceSemanticPair =
       sourceType != nullptr && semanticType != nullptr &&
-      (isSgVariableDeclaration(initializedName->get_parent()) != nullptr
-           ? SageInterface::cxxSourceTypeMatchesObjectType(sourceType,
-                                                           semanticType)
+      (variable != nullptr
+           ? SageInterface::cxxSourceTypeMatchesObjectType(
+                 sourceType, semanticType, variable->get_is_constexpr())
            : SageInterface::cxxSourceTypeMatchesSemanticType(sourceType,
                                                              semanticType));
   if ((constructorTargetType && sourceType == nullptr) ||

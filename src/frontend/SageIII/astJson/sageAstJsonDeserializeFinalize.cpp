@@ -6300,10 +6300,13 @@ void buildDelayedDeclaration(
     const uint64_t source_declaration = singleEdgeTarget(record, "declptr");
     const bool object_declaration =
         source_declaration != 0 &&
-        ast.node(source_declaration).kind == "SgVariableDeclaration";
+        (ast.node(source_declaration).kind == "SgVariableDeclaration" ||
+         ast.node(source_declaration).kind == "SgTemplateVariableDeclaration");
     if (cxx_source_type != nullptr &&
         !(object_declaration ? SageInterface::cxxSourceTypeMatchesObjectType(
-                                   cxx_source_type, type)
+                                   cxx_source_type, type,
+                                   ast.node(source_declaration)
+                                       .properties.requiredBool("is_constexpr"))
                              : SageInterface::cxxSourceTypeMatchesSemanticType(
                                    cxx_source_type, type)))
       throw std::runtime_error("AST JSON initializedName has contradictory "

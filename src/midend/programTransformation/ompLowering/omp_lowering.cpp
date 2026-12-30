@@ -989,7 +989,7 @@ SgType *getExactCxxSourceType(const SgInitializedName *name,
     ROSE_ABORT();
   }
   // The type of `int values[] = {1, 2};` is only complete with its initializer.
-  if (direct_source_type != nullptr && SageInterface::isCompletedByInitializer(
+  if (direct_source_type != nullptr && SageInterface::isCompletedByDeclaration(
                                            direct_source_type, semantic_type))
     return semantic_type;
   if (direct_source_type != nullptr) {
@@ -1911,10 +1911,7 @@ static SgType *getObjectType(SgInitializedName *variable) {
 }
 
 static bool isDeclaredConst(SgInitializedName *variable) {
-  // The type of a constexpr variable doesn't have its const.
-  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
-  return (declaration != nullptr && declaration->get_is_constexpr()) ||
-         isConstType(getObjectType(variable));
+  return isConstType(getObjectType(variable));
 }
 
 // The runtime takes the addresses of all objects as `void *`.
@@ -12110,8 +12107,10 @@ move_outlined_function(SgFunctionDeclaration *outlined_func,
       if (source_syntax_type != NULL) {
         target_name->set_cxx_source_type(projectSourceType(
             source_syntax_type, target_type_scope, source_name, target_name));
+        auto *variable = isSgVariableDeclaration(target_name->get_parent());
         ROSE_ASSERT(SageInterface::cxxSourceTypeMatchesObjectType(
-            target_name->get_cxx_source_type(), target_type));
+            target_name->get_cxx_source_type(), target_type,
+            variable != nullptr && variable->get_is_constexpr()));
       }
     }
 
