@@ -16794,18 +16794,6 @@ bool isUnsignedLoopType(SgType *type, const SgNode *context) {
   return is_unsigned;
 }
 
-// The type in which to count the iterations of a loop. There can be more of
-// them than a signed type can count, if the loop compares values of 64 bits.
-SgType *loopCountType(const SageInterface::CanonicalLoopHeader &header) {
-  bool is_unsigned = false;
-  unsigned width = 64;
-  if (SgType *type = loopTestType(header))
-    SageInterface::requireTargetIntegerDomain(type, header.index, is_unsigned,
-                                              width);
-  return width < 64 ? static_cast<SgType *>(buildLongLongType())
-                    : buildUnsignedLongLongType();
-}
-
 bool sameExactInteger(const ExactIntegerValue &left,
                       const ExactIntegerValue &right) {
   return left.negative == right.negative && left.magnitude == right.magnitude;
@@ -17018,16 +17006,21 @@ SageInterface::buildCanonicalLoopTripCount(const CanonicalLoopHeader &header,
              : buildConditionalExp(entry_test, count, buildIntVal(0), type);
 }
 
-// The value of the index after `iterations` iterations, which are counted in
-// `type`, the count type of the loop. It is right when it is converted to the
-// type of the index.
-static SgExpression *
-buildLoopIndexAfter(const SageInterface::CanonicalLoopHeader &header,
-                    SgExpression *iterations, SgType *type) {
+SgType *
+SageInterface::getCanonicalLoopCountType(const CanonicalLoopHeader &header) {
+  bool is_unsigned = false;
+  unsigned width = 64;
+  if (SgType *type = loopTestType(header))
+    requireTargetIntegerDomain(type, header.index, is_unsigned, width);
+  return width < 64 ? static_cast<SgType *>(buildLongLongType())
+                    : buildUnsignedLongLongType();
+}
+
+SgExpression *SageInterface::buildCanonicalLoopIndexAfter(
+    const CanonicalLoopHeader &header, SgExpression *iterations, SgType *type) {
   const ConvertedLoopBound first = convertedLowerBound(header);
   if (!countsByOne(header)) {
-    SgExpression *stride =
-        SageInterface::copyExpression(withoutImplicitCasts(header.stride));
+    SgExpression *stride = copyExpression(withoutImplicitCasts(header.stride));
     // The type of the stride must not be the one of the product.
     if (isSgIntVal(stride) == nullptr)
       stride = buildCastExp(stride, type);
@@ -17063,7 +17056,7 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
     const bool canonical = isCanonicalForLoop(level.loop, level.header);
     ROSE_ASSERT(canonical);
     const std::string name = "__" + level.header.index->get_name().getString();
-    level.type = loopCountType(level.header);
+    level.type = getCanonicalLoopCountType(level.header);
     level.count = buildCanonicalLoopTripCount(level.header, level.type);
     if (isSgIntVal(level.count) == nullptr) {
       SgVariableDeclaration *count = buildVariableDeclaration(
@@ -17116,11 +17109,12 @@ void SageInterface::tileLoopNest(const CheckedLoopTilingPlan &plan,
         buildAddOp(buildVarRefExp(level.block),
                    copyExpression(level.block_size), level.type),
         level.count, level.type);
-    SgExpression *lower = buildLoopIndexAfter(
+    SgExpression *lower = buildCanonicalLoopIndexAfter(
         level.header, buildVarRefExp(level.block), level.type);
     // The index after the last iteration can be too large for its type, and
     // then it can be less than the ones before.
-    SgExpression *upper = buildLoopIndexAfter(level.header, end, level.type);
+    SgExpression *upper =
+        buildCanonicalLoopIndexAfter(level.header, end, level.type);
     SgType *index_type = loopIndexType(level.header);
     if (!isEquivalentType(index_type, level.type))
       upper = buildCastExp(upper, index_type);
@@ -34340,7 +34334,7 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   SgExprStatement *assign_stmt = NULL;
 
   for (size_t i = 0; i < collapsing_factor - 1; i++) {
-    SgExpression *new_exp = buildLoopIndexAfter(
+    SgExpression *new_exp = buildCanonicalLoopIndexAfter(
         headers[i],
         buildDivideOp(copyExpression(remain_exp_temp),
                       copyExpression(interval[i]), count_type),
@@ -34377,9 +34371,10 @@ SageInterface::loopCollapsing(SgForStatement *loop, size_t collapsing_factor,
   }
 
   // Winnie, the inner most loop, iter
-  assign_stmt = buildAssignStatement(
-      buildVarRefExp(ivar_symbols.back()),
-      buildLoopIndexAfter(headers.back(), remain_exp_temp, count_type));
+  assign_stmt =
+      buildAssignStatement(buildVarRefExp(ivar_symbols.back()),
+                           buildCanonicalLoopIndexAfter(
+                               headers.back(), remain_exp_temp, count_type));
   new_stmt_list.push_back(assign_stmt);
 
   /*

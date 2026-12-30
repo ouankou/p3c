@@ -90,8 +90,8 @@ case "${case_name}" in
     rose_file="${workdir}/rose_rodinia_bfs_like.c"
     cu_file="${workdir}/rex_lib_rodinia_bfs_like.cu"
     verify_common_cuda_lowering "${rose_file}" "${cu_file}" 1
-    expect_count "${cu_file}" 'for[[:space:]]*\([^;]*_p_tid[^;]*;[[:space:]]*_p_tid[[:space:]]*<[[:space:]]*RODINIA_BFS_SIZE[[:space:]]*;' 1 "typed private induction condition count"
-    expect_count "${cu_file}" 'for[[:space:]]*\([^;]*;[[:space:]]*tid[[:space:]]*<' 0 "stale source induction condition count"
+    expect_count "${cu_file}" '^[[:space:]]*_p_tid[[:space:]]*=[[:space:]]*_dev_iteration[[:space:]]*;' 1 "private index assignment count"
+    expect_count "${cu_file}" '(^|[^_[:alnum:]])tid([^_[:alnum:]]|$)' 0 "source index count"
     ;;
 
   rodinia_gaussian_like)

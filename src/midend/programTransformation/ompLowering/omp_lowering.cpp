@@ -6791,43 +6791,51 @@ findHoistedTargetLoopIndexDeclaration(SgForStatement *for_loop,
   return index_decl;
 }
 
+// Let all threads take turns in running the iterations of a loop. They count
+// the iterations, because the index can leave the range of its type when it
+// skips the iterations of other threads.
 static void lowerTargetLoopDirectGridStride(
     SgForStatement *for_loop, SgBasicBlock *bb1,
     const SageInterface::CanonicalLoopHeader &loop) {
-  SgType *loop_control_type = loop.index->get_type();
-  ROSE_ASSERT(loop_control_type != nullptr);
-  SgAssignInitializer *init_idx = buildAssignInitializer(
-      buildCudaGlobalThreadCountXExpr(bb1), buildIntType());
-  SgVariableDeclaration *dev_thread_num_decl = buildVariableDeclaration(
-      "_dev_thread_num", buildIntType(), init_idx, bb1);
-  appendStatement(dev_thread_num_decl, bb1);
-  SgVariableSymbol *dev_thread_num_symbol = getFirstVarSym(dev_thread_num_decl);
-  ROSE_ASSERT(dev_thread_num_symbol != NULL);
-
-  init_idx =
-      buildAssignInitializer(buildCudaGlobalThreadIdXExpr(bb1), buildIntType());
-  SgVariableDeclaration *dev_thread_id_decl =
-      buildVariableDeclaration("_dev_thread_id", buildIntType(), init_idx, bb1);
-  appendStatement(dev_thread_id_decl, bb1);
-  SgVariableSymbol *dev_thread_id_symbol = getFirstVarSym(dev_thread_id_decl);
-  ROSE_ASSERT(dev_thread_id_symbol != NULL);
-
-  // The increment of the source loop, which is negative if it counts down.
-  auto build_increment = [&]() {
-    return buildSignedStride(loop.stride, loop.increasing, buildLongLongType());
+  auto declare = [](const char *name, SgType *type, SgExpression *value,
+                    SgScopeStatement *scope) {
+    return buildVariableDeclaration(name, type,
+                                    buildAssignInitializer(value, type), scope);
   };
-  setLoopLowerBound(
-      for_loop,
-      buildAddOp(deepCopy(loop.lower),
-                 buildMultiplyOp(buildVarRefExp(dev_thread_id_symbol),
-                                 build_increment(), loop_control_type),
-                 loop_control_type));
-  setLoopUpperBound(for_loop, deepCopy(loop.upper));
-  setLoopStride(for_loop,
-                buildMultiplyOp(buildVarRefExp(dev_thread_num_symbol),
-                                build_increment(), loop_control_type));
-
+  SgType *count_type = SageInterface::getCanonicalLoopCountType(loop);
+  SgVariableDeclaration *thread_num =
+      declare("_dev_thread_num", buildIntType(),
+              buildCudaGlobalThreadCountXExpr(bb1), bb1);
+  appendStatement(thread_num, bb1);
+  SgVariableDeclaration *thread_id = declare(
+      "_dev_thread_id", buildIntType(), buildCudaGlobalThreadIdXExpr(bb1), bb1);
+  appendStatement(thread_id, bb1);
+  SgVariableDeclaration *trip_count = declare(
+      "_dev_trip_count", count_type,
+      SageInterface::buildCanonicalLoopTripCount(loop, count_type), bb1);
+  appendStatement(trip_count, bb1);
   appendStatement(for_loop, bb1);
+
+  SgVariableDeclaration *iteration = declare(
+      "_dev_iteration", count_type, buildVarRefExp(thread_id), for_loop);
+  SgExprStatement *set_index =
+      buildAssignStatement(buildVarRefExp(isSgVariableSymbol(
+                               loop.index->get_symbol_from_symbol_table())),
+                           SageInterface::buildCanonicalLoopIndexAfter(
+                               loop, buildVarRefExp(iteration), count_type));
+  auto replace = [](SgStatement *old_statement, SgStatement *new_statement) {
+    replaceStatement(old_statement, new_statement);
+    SageInterface::discardAST(old_statement);
+  };
+  replace(for_loop->get_init_stmt().front(), iteration);
+  replace(for_loop->get_test(),
+          buildExprStatement(buildLessThanOp(buildVarRefExp(iteration),
+                                             buildVarRefExp(trip_count),
+                                             exactLogicalResultType())));
+  replaceExpression(for_loop->get_increment(),
+                    buildPlusAssignOp(buildVarRefExp(iteration),
+                                      buildVarRefExp(thread_num), count_type));
+  prependStatement(set_index, ensureBasicBlockAsBodyOfFor(for_loop));
 }
 
 static void
