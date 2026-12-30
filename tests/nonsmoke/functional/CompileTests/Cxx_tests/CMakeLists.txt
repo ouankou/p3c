@@ -9652,6 +9652,7 @@ foreach(_source
   rex_frontend_reopened_namespaces
   rex_frontend_shared_typedefs
   rex_frontend_specialization_storage
+  rex_frontend_template_headers
   rex_frontend_template_name_scopes
   rex_frontend_symbol_labels
   rex_frontend_tag_introductions

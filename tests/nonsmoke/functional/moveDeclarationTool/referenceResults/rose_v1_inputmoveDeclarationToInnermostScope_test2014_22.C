@@ -41,7 +41,8 @@ struct __false_type {};
 template <bool > struct __truth_type {
   typedef __false_type __type;
 };
-template<> struct __truth_type<true> {
+template<>
+struct __truth_type<true> {
   typedef __true_type __type;
 };
 template <class _Sp, class _Tp> struct __traitor {
@@ -60,7 +61,8 @@ template <typename _Tp> struct __is_void {
   enum { __value = 0 };
   typedef __false_type __type;
 };
-template<> struct __is_void<void> {
+template<>
+struct __is_void<void> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
@@ -68,55 +70,68 @@ template <typename _Tp> struct __is_integer {
   enum { __value = 0 };
   typedef __false_type __type;
 };
-template<> struct __is_integer<bool> {
+template<>
+struct __is_integer<bool> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<char> {
+template<>
+struct __is_integer<char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<signed char> {
+template<>
+struct __is_integer<signed char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<unsigned char> {
+template<>
+struct __is_integer<unsigned char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<wchar_t> {
+template<>
+struct __is_integer<wchar_t> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<short> {
+template<>
+struct __is_integer<short> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<unsigned short> {
+template<>
+struct __is_integer<unsigned short> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<int> {
+template<>
+struct __is_integer<int> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<unsigned int> {
+template<>
+struct __is_integer<unsigned int> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<long> {
+template<>
+struct __is_integer<long> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<unsigned long> {
+template<>
+struct __is_integer<unsigned long> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<long long> {
+template<>
+struct __is_integer<long long> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_integer<unsigned long long> {
+template<>
+struct __is_integer<unsigned long long> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
@@ -124,15 +139,18 @@ template <typename _Tp> struct __is_floating {
   enum { __value = 0 };
   typedef __false_type __type;
 };
-template<> struct __is_floating<float> {
+template<>
+struct __is_floating<float> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_floating<double> {
+template<>
+struct __is_floating<double> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_floating<long double> {
+template<>
+struct __is_floating<long double> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
@@ -159,11 +177,13 @@ template <typename _Tp> struct __is_char {
   enum { __value = 0 };
   typedef __false_type __type;
 };
-template<> struct __is_char<char> {
+template<>
+struct __is_char<char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_char<wchar_t> {
+template<>
+struct __is_char<wchar_t> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
@@ -171,15 +191,18 @@ template <typename _Tp> struct __is_byte {
   enum { __value = 0 };
   typedef __false_type __type;
 };
-template<> struct __is_byte<char> {
+template<>
+struct __is_byte<char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_byte<signed char> {
+template<>
+struct __is_byte<signed char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
-template<> struct __is_byte<unsigned char> {
+template<>
+struct __is_byte<unsigned char> {
   enum { __value = 1 };
   typedef __true_type __type;
 };
@@ -206,26 +229,34 @@ private:
 public:
   typedef typename __if_type::__type __type;
 };
-template<> struct __add_unsigned<char> {
+template<>
+struct __add_unsigned<char> {
   typedef unsigned char __type;
 };
-template<> struct __add_unsigned<signed char> {
+template<>
+struct __add_unsigned<signed char> {
   typedef unsigned char __type;
 };
-template<> struct __add_unsigned<short> {
+template<>
+struct __add_unsigned<short> {
   typedef unsigned short __type;
 };
-template<> struct __add_unsigned<int> {
+template<>
+struct __add_unsigned<int> {
   typedef unsigned int __type;
 };
-template<> struct __add_unsigned<long> {
+template<>
+struct __add_unsigned<long> {
   typedef unsigned long __type;
 };
-template<> struct __add_unsigned<long long> {
+template<>
+struct __add_unsigned<long long> {
   typedef unsigned long long __type;
 };
-template<> struct __add_unsigned<bool>;
-template<> struct __add_unsigned<wchar_t>;
+template<>
+struct __add_unsigned<bool>;
+template<>
+struct __add_unsigned<wchar_t>;
 template <typename _Tp> struct __remove_unsigned {
 private:
   typedef __enable_if<std::__is_integer<_Tp>::__value, _Tp> __if_type;
@@ -233,26 +264,34 @@ private:
 public:
   typedef typename __if_type::__type __type;
 };
-template<> struct __remove_unsigned<char> {
+template<>
+struct __remove_unsigned<char> {
   typedef signed char __type;
 };
-template<> struct __remove_unsigned<unsigned char> {
+template<>
+struct __remove_unsigned<unsigned char> {
   typedef signed char __type;
 };
-template<> struct __remove_unsigned<unsigned short> {
+template<>
+struct __remove_unsigned<unsigned short> {
   typedef short __type;
 };
-template<> struct __remove_unsigned<unsigned int> {
+template<>
+struct __remove_unsigned<unsigned int> {
   typedef int __type;
 };
-template<> struct __remove_unsigned<unsigned long> {
+template<>
+struct __remove_unsigned<unsigned long> {
   typedef long __type;
 };
-template<> struct __remove_unsigned<unsigned long long> {
+template<>
+struct __remove_unsigned<unsigned long long> {
   typedef long long __type;
 };
-template<> struct __remove_unsigned<bool>;
-template<> struct __remove_unsigned<wchar_t>;
+template<>
+struct __remove_unsigned<bool>;
+template<>
+struct __remove_unsigned<wchar_t>;
 template <typename _Type> inline bool __is_null_pointer(_Type *__ptr) { return __ptr == 0; }
 template <typename _Type> inline bool __is_null_pointer(_Type ) { return false; }
 template <typename _Tp, bool  = std::__is_integer<_Tp>::__value> struct __promote {
@@ -625,7 +664,8 @@ template <bool _BoolType> struct __iter_swap {
     *__b = (__tmp);
   }
 };
-template<> struct __iter_swap<true> {
+template<>
+struct __iter_swap<true> {
   template <typename _ForwardIterator1, typename _ForwardIterator2> static void iter_swap(_ForwardIterator1 __a, _ForwardIterator2 __b) {
     swap(*__a, *__b);
   }
@@ -683,7 +723,8 @@ template <bool , bool , typename> struct __copy_move {
     return __result;
   }
 };
-template<> struct __copy_move<false, false, random_access_iterator_tag> {
+template<>
+struct __copy_move<false, false, random_access_iterator_tag> {
   template <typename _II, typename _OI> static _OI __copy_m(_II __first, _II __last, _OI __result) {
     typedef typename iterator_traits<_II>::difference_type _Distance;
     for (_Distance __n = __last - __first; __n > 0; --__n) {
@@ -727,7 +768,8 @@ template <bool , bool , typename> struct __copy_move_backward {
     return __result;
   }
 };
-template<> struct __copy_move_backward<false, false, random_access_iterator_tag> {
+template<>
+struct __copy_move_backward<false, false, random_access_iterator_tag> {
   template <typename _BI1, typename _BI2> static _BI2 __copy_move_b(_BI1 __first, _BI1 __last, _BI2 __result) {
     typename iterator_traits<_BI1>::difference_type __n;
     for (__n = __last - __first; __n > 0; --__n)
@@ -798,7 +840,8 @@ template <bool _BoolType> struct __equal {
     return true;
   }
 };
-template<> struct __equal<true> {
+template<>
+struct __equal<true> {
   template <typename _Tp> static bool equal(const _Tp *__first1, const _Tp *__last1, const _Tp *__first2) {
     return !__builtin_memcmp(__first1, __first2, sizeof(_Tp) * (__last1 - __first1));
   }
@@ -813,7 +856,8 @@ template <typename, typename> struct __lc_rai {
   template <typename _II1, typename _II2> static _II1 __newlast1(_II1 , _II1 __last1, _II2 , _II2 ) { return __last1; }
   template <typename _II> static bool __cnd2(_II __first, _II __last) { return __first != __last; }
 };
-template<> struct __lc_rai<random_access_iterator_tag, random_access_iterator_tag> {
+template<>
+struct __lc_rai<random_access_iterator_tag, random_access_iterator_tag> {
   template <typename _RAI1, typename _RAI2> static _RAI1 __newlast1(_RAI1 __first1, _RAI1 __last1, _RAI2 __first2, _RAI2 __last2) {
     const typename iterator_traits<_RAI1>::difference_type __diff1 = __last1 - __first1;
     const typename iterator_traits<_RAI2>::difference_type __diff2 = __last2 - __first2;
@@ -838,7 +882,8 @@ template <typename _II1, typename _II2> bool __lexicographical_compare<_BoolType
   }
   return __first1 == __last1 && __first2 != __last2;
 }
-template<> struct __lexicographical_compare<true> {
+template<>
+struct __lexicographical_compare<true> {
   template <typename _Tp, typename _Up> static bool __lc(const _Tp *__first1, const _Tp *__last1, const _Up *__first2, const _Up *__last2) {
     const size_t __len1 = __last1 - __first1;
     const size_t __len2 = __last2 - __first2;
@@ -1193,7 +1238,8 @@ template <typename _CharT> typename char_traits<_CharT>::char_type *char_traits<
 }
 namespace std {
 template <class _CharT> struct char_traits : public __gnu_cxx::char_traits<_CharT> {};
-template<> struct char_traits<char> {
+template<>
+struct char_traits<char> {
   typedef char char_type;
   typedef int int_type;
   typedef streampos pos_type;
@@ -1228,7 +1274,8 @@ template<> struct char_traits<char> {
 
   static int_type not_eof(const int_type &__c) { return (__c == eof())?0 : __c; }
 };
-template<> struct char_traits<wchar_t> {
+template<>
+struct char_traits<wchar_t> {
   typedef wchar_t char_type;
   typedef wint_t int_type;
   typedef streamoff off_type;
@@ -1367,7 +1414,8 @@ template <typename _Tp> inline bool operator!=(const new_allocator<_Tp> &, const
 }
 namespace std {
 template <typename _Tp> class allocator;
-template<> class allocator<void> {
+template<>
+class allocator<void> {
 public:
   typedef size_t size_type;
   typedef ptrdiff_t difference_type;
@@ -3077,14 +3125,17 @@ template <typename _CharT, typename _Traits, typename _Alloc> inline bool operat
 template <typename _CharT, typename _Traits, typename _Alloc> inline bool operator>=(const _CharT *__lhs, const basic_string<_CharT, _Traits, _Alloc> &__rhs) { return __rhs.compare(__lhs) <= 0; }
 template <typename _CharT, typename _Traits, typename _Alloc> inline void swap(basic_string<_CharT, _Traits, _Alloc> &__lhs, basic_string<_CharT, _Traits, _Alloc> &__rhs) { __lhs.swap(__rhs); }
 template <typename _CharT, typename _Traits, typename _Alloc> basic_istream<_CharT, _Traits> &operator>>(basic_istream<_CharT, _Traits> &__is, basic_string<_CharT, _Traits, _Alloc> &__str);
-template<> basic_istream<char> &operator>>(basic_istream<char> &__is, basic_string<char> &__str);
+template<>
+basic_istream<char> &operator>>(basic_istream<char> &__is, basic_string<char> &__str);
 template <typename _CharT, typename _Traits, typename _Alloc> inline basic_ostream<_CharT, _Traits> &operator<<(basic_ostream<_CharT, _Traits> &__os, const basic_string<_CharT, _Traits, _Alloc> &__str) {
   return __ostream_insert(__os, __str.data(), __str.size());
 }
 template <typename _CharT, typename _Traits, typename _Alloc> basic_istream<_CharT, _Traits> &getline(basic_istream<_CharT, _Traits> &__is, basic_string<_CharT, _Traits, _Alloc> &__str, _CharT __delim);
 template <typename _CharT, typename _Traits, typename _Alloc> inline basic_istream<_CharT, _Traits> &getline(basic_istream<_CharT, _Traits> &__is, basic_string<_CharT, _Traits, _Alloc> &__str) { return getline(__is, __str, __is.widen('\n')); }
-template<> basic_istream<char> &getline(basic_istream<char> &__in, basic_string<char> &__str, char __delim);
-template<> basic_istream<wchar_t> &getline(basic_istream<wchar_t> &__in, basic_string<wchar_t> &__str, wchar_t __delim);
+template<>
+basic_istream<char> &getline(basic_istream<char> &__in, basic_string<char> &__str, char __delim);
+template<>
+basic_istream<wchar_t> &getline(basic_istream<wchar_t> &__in, basic_string<wchar_t> &__str, wchar_t __delim);
 }
 namespace std {
 template <typename _CharT, typename _Traits, typename _Alloc>

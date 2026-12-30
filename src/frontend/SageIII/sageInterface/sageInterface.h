@@ -2378,6 +2378,10 @@ ROSE_DLL_API SgTemplateParameter *
 cloneDetachedGeneratedTemplateParameter(const SgTemplateParameter *source,
                                         const char *context);
 
+//! Remove the default argument of a template parameter that isn't part of a
+//! declaration yet.
+ROSE_DLL_API void removeDefaultArgument(SgTemplateParameter *parameter);
+
 //! Publish or validate the exact output owner for generated located nodes
 //! before a subtree crosses an attached AST mutation boundary. A physical
 //! owner publishes its exact file and occurrence. A semantic owner instead

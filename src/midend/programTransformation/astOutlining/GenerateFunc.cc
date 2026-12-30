@@ -396,7 +396,7 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
         SageInterface::cloneDetachedGeneratedTemplateParameter(
             param, "outlined-function-template-parameter");
     // Every use names all arguments.
-    param_copy->set_defaultTypeParameter(NULL);
+    SageInterface::removeDefaultArgument(param_copy);
     // The arguments satisfy the constraints already.
     if (param_copy->get_sourceTypeConstraint() != NULL)
       param_copy->set_templateParameterKeyword(
@@ -410,17 +410,6 @@ copyTemplateParameterList(const SgTemplateParameterPtrList &params) {
     }
     param_copy->set_typeConstraint(NULL);
     param_copy->set_sourceTypeConstraint(NULL);
-    if (SgExpression *value = param_copy->get_defaultExpressionParameter()) {
-      param_copy->set_defaultExpressionParameter(NULL);
-      value->set_parent(NULL);
-      SageInterface::discardAST(value);
-    }
-    if (SgTemplateArgument *argument =
-            param_copy->get_defaultTemplateArgument()) {
-      param_copy->set_defaultTemplateArgument(NULL);
-      argument->set_parent(NULL);
-      SageInterface::discardAST(argument);
-    }
     copy->push_back(param_copy);
   }
   return copy;

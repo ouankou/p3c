@@ -65,8 +65,6 @@ public:
   void outputExternLinkageSpecifier(SgDeclarationStatement *decl_stmt,
                                     SgUnparse_Info &info);
 
-  void outputTemplateSpecializationSpecifier(SgDeclarationStatement *decl_stmt,
-                                             SgUnparse_Info &info);
 
   // DQ (10/25/2006): Support for color code to identify errors in source code
   // position, compiler generated code, and general properties of the code.

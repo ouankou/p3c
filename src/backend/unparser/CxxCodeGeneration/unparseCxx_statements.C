@@ -1888,39 +1888,6 @@ SgTryStmt *getFunctionTryStmt(SgFunctionDefinition *definition) {
   return try_stmt;
 }
 
-std::vector<SgTemplateClassDeclaration *>
-collectTemplateClassChain(SgDeclarationStatement *associated_decl) {
-  std::vector<SgTemplateClassDeclaration *> chain;
-
-  auto append_template_decl = [&](SgDeclarationStatement *decl) {
-    SgTemplateClassDeclaration *template_decl =
-        isSgTemplateClassDeclaration(decl);
-    if (template_decl != NULL &&
-        std::find(chain.begin(), chain.end(), template_decl) == chain.end()) {
-      chain.push_back(template_decl);
-    }
-  };
-
-  append_template_decl(associated_decl);
-
-  SgNode *cursor =
-      associated_decl != NULL ? associated_decl->get_scope() : nullptr;
-  while (cursor != NULL) {
-    if (SgClassDefinition *class_def = isSgClassDefinition(cursor)) {
-      append_template_decl(class_def->get_declaration());
-    } else if (SgTemplateClassDefinition *tpl_class_def =
-                   isSgTemplateClassDefinition(cursor)) {
-      append_template_decl(tpl_class_def->get_declaration());
-    } else if (SgTemplateInstantiationDefn *inst_def =
-                   isSgTemplateInstantiationDefn(cursor)) {
-      append_template_decl(inst_def->get_declaration());
-    }
-    cursor = cursor->get_parent();
-  }
-
-  return chain;
-}
-
 bool functionUsesTrailingReturnTypeSyntax(
     const SgFunctionDeclaration *function_declaration) {
   ASSERT_not_null(function_declaration);
@@ -3632,9 +3599,7 @@ void Unparse_ExprStmt::unparseTemplateInstantiationDirectiveStmt(
     ASSERT_not_null(variableDeclaration);
     if (variableDeclaration->get_parent() != templateInstantiationDirective ||
         variableDeclaration->get_specialization() !=
-            SgDeclarationStatement::e_no_specialization ||
-        variableDeclaration->get_explicitTemplateSpecializationHeaderCount() !=
-            0) {
+            SgDeclarationStatement::e_no_specialization) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[variable-instantiation-directive]: "
               "directive=%p variable=%p has malformed exact ownership or "
@@ -4700,7 +4665,12 @@ void Unparse_ExprStmt::unparseFuncDeclStmt(SgStatement *stmt,
     }
 
     if (!ninfo.SkipBaseType()) {
-      unp->u_sage->printSpecifier(funcdecl_stmt, ninfo);
+      // A linkage specification precedes every template header.
+      unp->u_sage->outputExternLinkageSpecifier(funcdecl_stmt, ninfo);
+      unparseSourceSpelledTemplateHeaders(
+          funcdecl_stmt->get_sourceSpelledTemplateHeaders(), funcdecl_stmt,
+          ninfo, "function");
+      unp->u_sage->printSpecifier2(funcdecl_stmt, ninfo);
     }
 
     unparseAttachedPreprocessingInfo(stmt, info, PreprocessingInfo::inside);
@@ -5065,6 +5035,33 @@ void Unparse_ExprStmt::unparseReturnType(SgFunctionDeclaration *funcdecl_stmt,
   }
 }
 
+// Without `template<>` the output would declare a member of the class instead
+// of specializing it.
+static void
+requireMemberSpecializationHeader(SgFunctionDeclaration *declaration) {
+  auto *member = isSgMemberFunctionDeclaration(declaration);
+  if (member == nullptr || member->get_declarationModifier().isFriend() ||
+      member->get_specialization() != SgDeclarationStatement::e_specialization)
+    return;
+  const SgTemplateParameterListPtrList &headers =
+      member->get_sourceSpelledTemplateHeaders();
+  const size_t empty = std::count_if(
+      headers.begin(), headers.end(), [](SgTemplateParameterList *header) {
+        return header != nullptr && header->get_args().empty();
+      });
+  if (empty != 0)
+    return;
+  const bool is_template = member->isTemplateFunction();
+  fprintf(stderr,
+          "REX_UNPARSE_INVARIANT[member-specialization-source-form]: "
+          "%s specialization=%p name=%s requires one or more exact "
+          "source-owned empty %sheaders, found headers=%zu empty=%zu\n",
+          is_template ? "member-function" : "non-template member",
+          static_cast<void *>(member), member->get_name().str(),
+          is_template ? "enclosing " : "", headers.size(), empty);
+  ROSE_ABORT();
+}
+
 void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
                                             SgUnparse_Info &info) {
   SgMemberFunctionDeclaration *mfuncdecl_stmt =
@@ -5114,12 +5111,6 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
 
   requireDeclarationSemanticScope(mfuncdecl_stmt);
 
-  auto unparse_enclosing_template_headers = [&]() {
-    unparseSourceSpelledTemplateHeaders(
-        mfuncdecl_stmt->get_sourceSpelledTemplateHeaders(), mfuncdecl_stmt,
-        info, "member function");
-  };
-
   // Unparse any comments of directives attached to the SgCtorInitializerList
   if (mfuncdecl_stmt->get_CtorInitializerList() != NULL) {
     unparseAttachedPreprocessingInfo(mfuncdecl_stmt->get_CtorInitializerList(),
@@ -5143,7 +5134,10 @@ void Unparse_ExprStmt::unparseMFuncDeclStmt(SgStatement *stmt,
     if (!ninfo.SkipBaseType()) {
       // A linkage specification precedes every template header.
       unp->u_sage->outputExternLinkageSpecifier(mfuncdecl_stmt, info);
-      unparse_enclosing_template_headers();
+      requireMemberSpecializationHeader(mfuncdecl_stmt);
+      unparseSourceSpelledTemplateHeaders(
+          mfuncdecl_stmt->get_sourceSpelledTemplateHeaders(), mfuncdecl_stmt,
+          info, "member function");
       unp->u_sage->printSpecifier2(mfuncdecl_stmt, info);
     }
 
@@ -7697,29 +7691,6 @@ void Unparse_ExprStmt::unparseTemplateHeader(T *decl, SgUnparse_Info &info) {
     } else {
       curprint(" ");
     }
-  } else {
-    bool is_explicit_specialization = false;
-    if (SgTemplateClassDeclaration *class_decl =
-            isSgTemplateClassDeclaration(decl)) {
-      is_explicit_specialization = class_decl->get_specialization() ==
-                                   SgDeclarationStatement::e_specialization;
-    } else if (SgTemplateFunctionDeclaration *func_decl =
-                   isSgTemplateFunctionDeclaration(decl)) {
-      is_explicit_specialization = func_decl->get_specialization() ==
-                                   SgDeclarationStatement::e_specialization;
-    } else if (SgTemplateMemberFunctionDeclaration *member_decl =
-                   isSgTemplateMemberFunctionDeclaration(decl)) {
-      is_explicit_specialization = member_decl->get_specialization() ==
-                                   SgDeclarationStatement::e_specialization;
-    } else if (SgTemplateVariableDeclaration *var_decl =
-                   isSgTemplateVariableDeclaration(decl)) {
-      is_explicit_specialization = var_decl->get_specialization() ==
-                                   SgDeclarationStatement::e_specialization;
-    }
-
-    if (is_explicit_specialization) {
-      curprint("template<> ");
-    }
   }
 }
 
@@ -7873,72 +7844,18 @@ void Unparse_ExprStmt::unparseTemplateDeclarationStatment_support(
     // A linkage specification precedes every template header.
     unp->u_sage->outputExternLinkageSpecifier(template_stmt, info);
 
-    SgDeclarationStatement *associated_decl = nullptr;
-    if (templateMemberFunctionDeclaration) {
-      associated_decl =
-          templateMemberFunctionDeclaration->get_associatedClassDeclaration();
-    } else if (templateVariableDeclaration) {
-      ROSE_ASSERT(templateVariableDeclaration->get_variables().size() == 1);
-      auto *iname = templateVariableDeclaration->get_variables()[0];
-      associated_decl =
-          iname->get_scope()
-              ? isSgDeclarationStatement(iname->get_scope()->get_parent())
-              : nullptr;
-    } else if (templateClassDeclaration || templateTypedefDeclaration) {
-      associated_decl = template_stmt->get_scope()
-                            ? isSgDeclarationStatement(
-                                  template_stmt->get_scope()->get_parent())
-                            : nullptr;
-    }
-
-    SgNode *parent = stmt->get_parent();
-    const bool parent_is_class_like_definition =
-        isSgClassDefinition(parent) != nullptr ||
-        isSgTemplateClassDefinition(parent) != nullptr ||
-        isSgTemplateInstantiationDefn(parent) != nullptr;
-    if (!parent_is_class_like_definition) {
-      if (templateMemberFunctionDeclaration != nullptr &&
-          (!templateMemberFunctionDeclaration->isTransformation() ||
-           !templateMemberFunctionDeclaration
-                ->get_sourceSpelledTemplateHeaders()
-                .empty())) {
-        // The frontend publishes the exact source-spelled outer headers on
-        // this lexical member declaration.  Reconstructing them from the
-        // associated semantic class chain invents `template<>` for members of
-        // an explicitly specialized class, where the source owns no outer
-        // header at all.
-        unparseSourceSpelledTemplateHeaders(
-            templateMemberFunctionDeclaration
-                ->get_sourceSpelledTemplateHeaders(),
-            templateMemberFunctionDeclaration, info,
-            "template member function");
-      } else if (templateClassDeclaration != nullptr &&
-                 !templateClassDeclaration->get_sourceSpelledTemplateHeaders()
-                      .empty()) {
-        // An out-of-line nested class specialization owns its written outer
-        // headers independently of the semantic class chain.  Empty headers
-        // are significant `template<>` source surfaces and must not be
-        // reconstructed from template ownership.
-        unparseSourceSpelledTemplateHeaders(
-            templateClassDeclaration->get_sourceSpelledTemplateHeaders(),
-            templateClassDeclaration, info, "template class");
-      } else if (templateVariableDeclaration != nullptr &&
-                 !templateVariableDeclaration
-                      ->get_sourceSpelledTemplateHeaders()
-                      .empty()) {
-        unparseSourceSpelledTemplateHeaders(
-            templateVariableDeclaration->get_sourceSpelledTemplateHeaders(),
-            templateVariableDeclaration, info, "template variable");
-      } else {
-        std::vector<SgTemplateClassDeclaration *> assoc_tpl_chain =
-            collectTemplateClassChain(associated_decl);
-        for (auto it = assoc_tpl_chain.rbegin(); it != assoc_tpl_chain.rend();
-             ++it) {
-          unparseTemplateHeader(*it, info);
-        }
-      }
-    }
-
+    static const SgTemplateParameterListPtrList no_headers;
+    const SgTemplateParameterListPtrList &written_headers =
+        templateMemberFunctionDeclaration != nullptr
+            ? templateMemberFunctionDeclaration
+                  ->get_sourceSpelledTemplateHeaders()
+        : templateClassDeclaration != nullptr
+            ? templateClassDeclaration->get_sourceSpelledTemplateHeaders()
+        : templateVariableDeclaration != nullptr
+            ? templateVariableDeclaration->get_sourceSpelledTemplateHeaders()
+            : no_headers;
+    unparseSourceSpelledTemplateHeaders(written_headers, template_stmt, info,
+                                        "template");
     unparseTemplateHeader(template_stmt, info);
 
     SgUnparse_Info ninfo(info);

@@ -3272,6 +3272,13 @@ protected:
                                  const SgTemplateParameterPtrList &parameters,
                                  bool semantic);
 
+  // Record each `template<>` of an explicit specialization that the source
+  // writes behind the headers which the declaration already has.
+  void publishSpecializationHeaders(
+      SgDeclarationStatement *declaration,
+      SgTemplateParameterListPtrList &headers,
+      llvm::ArrayRef<clang::TemplateParameterList *> written_headers,
+      const char *producer);
   void publishSourceSpelledOuterClassTemplateHeaders(
       clang::CXXRecordDecl *record_decl, SgClassDeclaration *source_declaration,
       unsigned outer_header_count, const char *consumer);
