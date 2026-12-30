@@ -27,8 +27,8 @@ void rex_openmp_typed_clause_items(int step_value, omp_interop_t object) {
     induction_value += i;
   }
 
-#pragma omp parallel for induction(* : induction_value, step(step_value),      \
-                                       induction_value)
+#pragma omp parallel for induction(step(step_value), * : induction_value,      \
+                                       allocated_value)
   for (int i = 0; i < 8; ++i) {
     induction_value += i;
   }

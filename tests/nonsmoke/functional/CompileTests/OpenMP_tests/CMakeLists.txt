@@ -55,11 +55,6 @@ target_link_libraries(rex_openmp_combined_clause_source_order_translator
   ROSE_DLL ${link_with_libraries})
 
 find_package(Threads REQUIRED)
-add_executable(rex_openmp_conversion_session
-  rex_openmp_conversion_session.cpp)
-target_link_libraries(rex_openmp_conversion_session
-  ROSE_DLL ${link_with_libraries} Threads::Threads)
-
 add_executable(rex_openmp_typed_clause_items_translator
   rex_openmp_typed_clause_items_translator.cpp)
 target_link_libraries(rex_openmp_typed_clause_items_translator
@@ -333,13 +328,24 @@ add_rex_openmp_semantic_negative(
   OMPTEST_rex_openmp_invalid_octal_number_is_rejected
   rex_openmp_octal_number_invalid.c
   C
-  "REX_OMP_AST_INVARIANT[integer-literal]: invalid or out-of-range C/C++ integer literal '08'")
+  "REX_OMP_AST_INVARIANT[parse]: 1:34: invalid number `08`")
+
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_included_directive_is_rejected
+  rex_openmp_included_directive_invalid.c
+  C
+  "REX_OMP_SEMANTIC[directive-file]: the directive and its statement are in different files")
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_cancel_without_construct_is_rejected
+  rex_openmp_cancel_without_construct_invalid.c
+  C
+  "REX_OMP_SEMANTIC[cancelled-construct]: the directive has to name one construct to cancel")
 
 add_rex_openmp_semantic_negative(
   OMPTEST_rex_openmp_imported_mapper_missing_map_is_rejected
   declare_mapper_type_qualifiers.cpp
   CXX
-  "  0:0: declare mapper requires at least one map clause")
+  "REX_OMP_SEMANTIC[declare-mapper-map-clause]: declare mapper requires at least one map clause")
 add_rex_openmp_semantic_negative(
   OMPTEST_rex_openmp_mapper_pointer_type_is_rejected
   rex_openmp_mapper_pointer_type_invalid.cpp
@@ -800,39 +806,6 @@ rex_lock_test_for_input(
   rex_openmp_adjacent_parameter_missing_rejected.c)
 
 add_test(
-  NAME OMPTEST_rex_openmp_conversion_session_sequential_isolation
-  COMMAND $<TARGET_FILE:rex_openmp_conversion_session> sequential)
-set_tests_properties(
-  OMPTEST_rex_openmp_conversion_session_sequential_isolation
-  PROPERTIES LABELS "OMPTEST;rex")
-
-foreach(_mode nested concurrent)
-  add_test(
-    NAME OMPTEST_rex_openmp_conversion_session_${_mode}_is_rejected
-    WORKING_DIRECTORY ${_omp_test_output_dir}
-    COMMAND ${BASH_EXECUTABLE} -c
-      "ulimit -c 0; set +e; \"$@\" >rex_openmp_conversion_session_${_mode}.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[conversion-session]: nested or concurrent OpenMP conversion session activation\" rex_openmp_conversion_session_${_mode}.log)\" -eq 1"
-      dummy
-      $<TARGET_FILE:rex_openmp_conversion_session>
-      ${_mode})
-  set_tests_properties(
-    OMPTEST_rex_openmp_conversion_session_${_mode}_is_rejected
-    PROPERTIES LABELS "OMPTEST;rex;death")
-endforeach()
-
-add_test(
-  NAME OMPTEST_rex_openmp_conversion_sessionless_access_is_rejected
-  WORKING_DIRECTORY ${_omp_test_output_dir}
-  COMMAND ${BASH_EXECUTABLE} -c
-    "ulimit -c 0; set +e; \"$@\" >rex_openmp_conversion_sessionless_access.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc \"REX_OMP_AST_INVARIANT[conversion-session]: OpenMP parser state accessed without an active conversion session\" rex_openmp_conversion_sessionless_access.log)\" -eq 1"
-    dummy
-    $<TARGET_FILE:rex_openmp_conversion_session>
-    without-session)
-set_tests_properties(
-  OMPTEST_rex_openmp_conversion_sessionless_access_is_rejected
-  PROPERTIES LABELS "OMPTEST;rex;death")
-
-add_test(
   NAME OMPTEST_rex_openmp_exact_combined_order_republication_is_rejected
   WORKING_DIRECTORY ${_omp_test_output_dir}
   COMMAND ${BASH_EXECUTABLE} -c
@@ -1021,7 +994,7 @@ add_test(
   NAME OMPTEST_rex_openmp_typed_clause_items
   WORKING_DIRECTORY ${_omp_test_output_dir}
   COMMAND ${BASH_EXECUTABLE} -c
-    "\"$@\" && grep -Eq 'reduction\\(original\\(private\\), *\\+ *: *reduction_sum\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'induction\\(\\* *: *induction_value, *step\\(step_value\\), *induction_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'apply\\(grid *: *unroll partial\\(2\\) +apply\\(reverse\\)\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'init\\(interop, *targetsync *: *object\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'firstprivate\\(saved *: *allocated_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'adjust_args\\(need_device_addr *: *first, *second\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'append_args\\(interop\\(target, *targetsync\\), *interop\\(prefer_type\\(rex_vendor_type\\), *target\\)\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'allocate\\(allocator\\(allocator\\), *align\\(64\\) *: *allocated_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'nowait\\(is_deferred\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'map\\(tofrom *: *mapped_values\\[0 *: *4\\], *mapped_values\\[4 *: *4\\]\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c"
+    "\"$@\" && grep -Eq 'reduction\\(original\\(private\\), *\\+ *: *reduction_sum\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'induction\\(step\\(step_value\\), *\\* *: *induction_value, *allocated_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'apply\\(grid *: *unroll partial\\(2\\) +apply\\(reverse\\)\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'init\\(interop, *targetsync *: *object\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'firstprivate\\(saved *: *allocated_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'adjust_args\\(need_device_addr *: *first, *second\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'append_args\\(interop\\(target, *targetsync\\), *interop\\(prefer_type\\(rex_vendor_type\\), *target\\)\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'allocate\\(allocator\\(allocator\\), *align\\(64\\) *: *allocated_value\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'nowait\\(is_deferred\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c && grep -Eq 'map\\(tofrom *: *mapped_values\\[0 *: *4\\], *mapped_values\\[4 *: *4\\]\\)' ${_omp_test_output_dir}/rose_rex_openmp_typed_clause_items.c"
     dummy
     $<TARGET_FILE:rex_openmp_typed_clause_items_translator>
     ${ROSE_C_FLAGS}
@@ -1161,6 +1134,22 @@ add_test(
     -rose:output ${_rex_openmp_macro_clause_spelling_output}
     -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_macro_clause_spelling.c)
 set_tests_properties(OMPTEST_rex_openmp_macro_clause_spelling
+  PROPERTIES LABELS "OMPTEST;rex")
+
+set(_rex_openmp_macros_in_clauses_output
+    ${_omp_test_output_dir}/rose_rex_openmp_macros_in_clauses.c)
+add_test(
+  NAME OMPTEST_rex_openmp_macros_in_clauses
+  WORKING_DIRECTORY ${_omp_test_output_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "\"$@\" && diff <(sed -n 's,^// #pragma,#pragma,p' ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_macros_in_clauses.c) <(sed -n 's/^ *#pragma/#pragma/p' ${_rex_openmp_macros_in_clauses_output}) && $<TARGET_FILE:parseOmp> -rose:openmp:ast_only -rose:verbose 0 -rose:skipfinalCompileStep -c ${_rex_openmp_macros_in_clauses_output}"
+    --
+    $<TARGET_FILE:parseOmp>
+    ${ROSE_C_FLAGS}
+    -rose:skipfinalCompileStep
+    -rose:output ${_rex_openmp_macros_in_clauses_output}
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_macros_in_clauses.c)
+set_tests_properties(OMPTEST_rex_openmp_macros_in_clauses
   PROPERTIES LABELS "OMPTEST;rex")
 
 set(_rex_openmp_declare_mapper_local_symbol_output

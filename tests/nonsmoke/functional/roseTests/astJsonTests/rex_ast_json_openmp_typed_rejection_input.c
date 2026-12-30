@@ -40,7 +40,7 @@ void rex_ast_json_openmp_typed_rejection(int step_value, omp_interop_t object) {
 #pragma omp ordered doacross(source:)
 
 #pragma omp parallel for schedule(static) num_threads(2) collapse(1)           \
-    induction(step(step_value), induction_value)
+    induction(step(step_value), * : induction_value)
   for (int i = 0; i < 4; ++i) {
     induction_value += i;
   }

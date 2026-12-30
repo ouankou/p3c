@@ -8,7 +8,6 @@
 #include "clang-stmt-contract.hpp"
 
 #include "nonrealQualificationSupport.h"
-#include "ompAstConstruction.h"
 #include "sage3basic.h"
 
 #include <algorithm>
@@ -2581,13 +2580,21 @@ void ClangToSageTranslator::prepareOpenMPAttributePragmas() {
                   std::string(first.getFilename()) == last.getFilename());
       for (const auto &directive : directives) {
         p_openmp_attribute_pragmas[static_cast<unsigned>(anchor + 1)].push_back(
-            {sm.getFileID(start), sm.getSpellingLineNumber(start),
-             first.getFilename(), first.getLine(), first.getColumn(),
-             last.getLine(), last.getColumn(), directive,
-             "[[omp::directive(" + directive.substr(4) + ")]]", true, false,
-             tokens[begin].location.isMacroID(),
+            {sm.getFileID(start),
+             sm.getSpellingLineNumber(start),
+             first.getFilename(),
+             first.getLine(),
+             first.getColumn(),
+             last.getLine(),
+             last.getColumn(),
+             directive,
+             "[[omp::directive(" + directive.substr(4) + ")]]",
+             true,
+             false,
+             {},
              clang::SourceRange(start, finish),
-             clang::SourceRange(start, finish), std::nullopt});
+             clang::SourceRange(start, finish),
+             std::nullopt});
       }
     }
     begin = end - 1;
@@ -2702,6 +2709,17 @@ ClangToSageTranslator::describePragma(PragmaIndex index) const {
               << std::endl;
     ROSE_ABORT();
   }
+  // The positions of the macros refer to the texts without "#pragma".
+  SgPragmaDeclaration::cxx_macro_expansion_list macro_expansions =
+      pragma.macro_expansions;
+  const size_t text_offset = pragma.text.size() - text.size();
+  const size_t source_offset = pragma.source_text.size() - source_text.size();
+  for (SgPragmaDeclaration::cxx_macro_expansion &expansion : macro_expansions) {
+    expansion.source_begin -= source_offset;
+    expansion.source_end -= source_offset;
+    expansion.begin -= text_offset;
+    expansion.end -= text_offset;
+  }
   return {pragma.physical_file_id,
           pragma.physical_line,
           pragma.logical_filename,
@@ -2713,7 +2731,7 @@ ClangToSageTranslator::describePragma(PragmaIndex index) const {
           source_text,
           pragma.is_structured_openmp || pragma.is_structured_openacc,
           pragma.is_rose_semantic,
-          pragma.has_top_level_macro_expansion,
+          std::move(macro_expansions),
           pragma.physical_range,
           pragma.location == pragma.physical_range.getBegin()
               ? pragma.physical_range
@@ -2739,18 +2757,6 @@ bool ClangToSageTranslator::collectPragmasBeforeToken(
     if (capture->is_in_system_header || p_consumed_pragmas.count(index) != 0 ||
         semantically_owned_loop_pragmas.count(index) != 0) {
       continue;
-    }
-    if (capture->is_structured_openmp) {
-      switch (capture->openmp_kind) {
-      case OMPD_end_declare_target:
-      case OMPD_end_declare_variant:
-      case OMPD_end_assume:
-      case OMPD_end_assumes:
-        pragmas.clear();
-        continue;
-      default:
-        break;
-      }
     }
     pragmas.push_back(describePragma(index));
   }
@@ -3305,7 +3311,7 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
     publishClangTranslationUnitSourceOrder(pragma_decl, order);
   }
   if (!pragma_decl->get_cxx_source_text().empty() ||
-      pragma_decl->get_cxx_top_level_macro_expansion() ||
+      !pragma_decl->get_cxx_macro_expansions().empty() ||
       pragma_decl->get_cxx_pragma_payload_kind() !=
           SgPragmaDeclaration::e_cxx_pragma_generated_semantic) {
     std::cerr << "REX_CFE_OMP_INVARIANT[source-provenance]: captured pragma "
@@ -3319,8 +3325,7 @@ SgPragmaDeclaration *ClangToSageTranslator::buildCapturedPragmaDeclaration(
           ? SgPragmaDeclaration::e_cxx_pragma_source_file_only
           : SgPragmaDeclaration::e_cxx_pragma_source_spelled);
   pragma_decl->set_cxx_source_text(captured.source_text);
-  pragma_decl->set_cxx_top_level_macro_expansion(
-      captured.has_top_level_macro_expansion);
+  pragma_decl->set_cxx_macro_expansions(captured.macro_expansions);
   pragma_decl->set_source_range_is_macro_expansion_fragment(
       captured.is_macro_fragment);
   ROSE_ASSERT(
@@ -12738,7 +12743,7 @@ bool ClangToSageTranslator::VisitDeclRefExpr(clang::DeclRefExpr *decl_ref_expr,
   clang::ValueDecl *decl_ref_decl = decl_ref_expr->getDecl();
   ROSE_ASSERT(decl_ref_decl != nullptr);
   if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl_ref_decl))
-    decl_ref_decl = openMPVariantBase(function);
+    decl_ref_decl = firstDefinition(function);
   if (auto *parameter = llvm::dyn_cast<clang::ParmVarDecl>(decl_ref_decl);
       parameter != nullptr && p_canonical_template_argument_context.has_value())
     decl_ref_decl = resolveCanonicalFunctionParameterUse(parameter);

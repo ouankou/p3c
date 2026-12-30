@@ -26441,10 +26441,10 @@ SgNode *ClangToSageTranslator::Traverse(clang::Decl *decl) {
     return nullptr;
   if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
       function != nullptr && function->isImplicit() &&
-      !openMPVariantOrdinal(function)) {
-    auto *base = openMPVariantBase(function);
-    if (base != function)
-      return Traverse(base);
+      !repeatedDefinitionNumber(function)) {
+    auto *first = firstDefinition(function);
+    if (first != function)
+      return Traverse(first);
   }
   llvm::SaveAndRestore<std::optional<const clang::DeclContext *>>
       canonical_context(p_canonical_template_argument_context, std::nullopt);
@@ -29054,7 +29054,7 @@ bool ClangToSageTranslator::TraverseForDeclContext(
     }
     if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(decl);
         function != nullptr && function->isImplicit() &&
-        p_openmp_variant_bases.count(function->getCanonicalDecl())) {
+        p_first_definitions.count(function->getCanonicalDecl())) {
       continue;
     }
 
@@ -60706,12 +60706,12 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
                : class_name;
   }
 
-  const auto variant_ordinal = openMPVariantOrdinal(function_decl);
-  if (variant_ordinal) {
+  const auto definition_number = repeatedDefinitionNumber(function_decl);
+  if (definition_number) {
     ROSE_ASSERT(function_decl->getIdentifier() != nullptr &&
                 templateDecl == nullptr);
-    name = SgName(func_name + "[rex_omp_variant_" +
-                  std::to_string(*variant_ordinal) + "]");
+    name =
+        SgName(func_name + "$definition_" + std::to_string(*definition_number));
   }
   const SgName semantic_instantiation_name = semanticFunctionInstantiationName(
       function_decl, name, has_operator_identity);
@@ -69833,9 +69833,9 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       method_in_own_class && written_method->hasAttr<clang::OverrideAttr>(),
       sg_function_decl->get_source_override_written(),
       &SgFunctionDeclaration::set_source_override_written);
-  if (variant_ordinal) {
-    sg_function_decl->set_omp_declare_variant_source_name(SgName(func_name));
-    sg_function_decl->set_omp_declare_variant_region_ordinal(*variant_ordinal);
+  if (definition_number) {
+    sg_function_decl->set_repeated_definition_name(SgName(func_name));
+    sg_function_decl->set_repeated_definition_number(*definition_number);
   }
 
   auto rebase_exact_canonical_replacement_family = [&]() {

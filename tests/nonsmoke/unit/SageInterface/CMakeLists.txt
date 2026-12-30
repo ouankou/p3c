@@ -149,14 +149,6 @@ unset(_rex_c_compiler_argc)
 set_tests_properties(rex_cmake_backend_metadata_contract
   PROPERTIES LABELS "rex;build-system")
 
-add_test(NAME rex_cmake_bison_prefix_contract
-  COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/rex_cmake_bison_prefix_contract.py
-    ${ROSE_TOP_SRC_DIR}/cmake/rex_bison.cmake
-    ${CMAKE_COMMAND} ${BISON_EXECUTABLE})
-set_tests_properties(rex_cmake_bison_prefix_contract
-  PROPERTIES LABELS "rex;build-system")
-
 add_test(NAME rex_cmake_zlib_prefix_contract
   COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/rex_cmake_zlib_prefix_contract.py

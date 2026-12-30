@@ -47,6 +47,15 @@ static void doUninitializedFieldCheck(const char *fieldName,
 }
 #endif
 
+// Before the templates for containers, which need it
+static std::string
+toStringForRTI(const SgPragmaDeclaration::cxx_macro_expansion &x) {
+  std::ostringstream ss;
+  ss << "source " << x.source_begin << ".." << x.source_end << " as " << x.begin
+     << ".." << x.end;
+  return ss.str();
+}
+
 template <typename T> static std::string toStringForRTI(const T &x) {
   std::ostringstream ss;
   if constexpr (std::is_enum_v<T> && !std::is_convertible_v<T, int>)

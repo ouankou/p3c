@@ -1,9 +1,6 @@
 add_subdirectory(astPostProcessing)
 add_subdirectory(sageInterface)
 add_subdirectory(virtualCFG)
-set(OMPPARSER_BUILD_TESTING OFF CACHE BOOL
-    "Build ompparser standalone tests" FORCE)
-add_subdirectory(ompparser)
 
 add_subdirectory(astTokenStream)
 add_subdirectory(includeDirectivesProcessing)
@@ -51,43 +48,29 @@ if(ENABLE-CPP)
   add_custom_target(ROSE_PREPROCESSOR ALL DEPENDS
     ${CMAKE_BINARY_DIR}/src/frontend/SageIII/lex.yy.C COMMENT "Generating files for preprocessor" )
 
-  #GENERATING the OpenMP parser
-  add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/src/frontend/SageIII/omp_exprparser_lexer.cc
-    COMMAND ${FLEX_EXECUTABLE} -t
-      ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/omp_exprparser_lexer.ll > ${CMAKE_BINARY_DIR}/src/frontend/SageIII/omp_exprparser_lexer.cc
-    DEPENDS  ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/omp_exprparser_lexer.ll)
-
-  add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/src/frontend/SageIII/omp_exprparser_parser.cc
-    COMMAND ${BISON_EXECUTABLE}
-      -Wall -Werror
-      ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/omp_exprparser_parser.yy -o
-      ${CMAKE_BINARY_DIR}/src/frontend/SageIII/omp_exprparser_parser.cc
-    DEPENDS  ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/omp_exprparser_parser.yy)
-
   list(APPEND SAGE3_SOURCES
     accAstConstruction.cpp
-    parsedDirective.cpp
-    ompSupport.C
-    ompAstConstruction.cpp
-    directiveExpressions.cpp
     argumentConversions.cpp
     builtInOperators.cpp
     directiveExpressionTypes.cpp
+    directiveExpressions.cpp
     directiveNames.cpp
     directiveOperators.cpp
+    directivePositions.cpp
+    ompAstConstruction.cpp
+    ompSupport.C
+    openmpClauses.cpp
+    openmpDataEnvironment.cpp
+    openmpDirectives.cpp
+    openmpSelectors.cpp
+    openmpVariantFunctions.cpp
+    parsedDirective.cpp
     roupExpressions.cpp
-    omp_exprparser_lexer.ll omp_exprparser_parser.yy
-    ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C
-    ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_parser.cc
-    ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_lexer.cc)
+    ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C)
 endif()
 
 set_source_files_properties(
   ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C
-  ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_parser.cc
-  ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_lexer.cc
   PROPERTIES SKIP_PRECOMPILE_HEADERS TRUE)
 
 add_library(sage3 OBJECT ${SAGE3_SOURCES})

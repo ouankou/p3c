@@ -1,4 +1,3 @@
-#include "ompAstConstruction.h"
 #include "rose.h"
 
 int main(int argc, char **argv) {
@@ -13,7 +12,6 @@ int main(int argc, char **argv) {
   scope->get_file_info()->set_parent(scope);
   scope->set_parent(&sourceFile);
   sourceFile.set_globalScope(scope);
-  OmpSupport::OpenMPConversionSession conversionSession(&sourceFile);
 
   const std::string mode = argc == 2 ? argv[1] : std::string();
   if (mode == "declare-simd-missing-target") {

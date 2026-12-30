@@ -449,10 +449,10 @@ std::optional<unsigned int> requiredOmpDeclareVariantRegionOrdinal(
     const JsonValue &properties, const std::string &semantic_function_name,
     const std::string &context) {
   const std::string source_name =
-      properties.requiredString("omp_declare_variant_source_name");
+      properties.requiredString("repeated_definition_name");
   const std::optional<unsigned int> region_ordinal =
-      requiredOptionalUnsignedInteger(
-          properties, "omp_declare_variant_region_ordinal", context);
+      requiredOptionalUnsignedInteger(properties, "repeated_definition_number",
+                                      context);
   if (source_name.empty() != !region_ordinal.has_value()) {
     throw std::runtime_error(
         "AST JSON " + context +

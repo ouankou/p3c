@@ -330,6 +330,7 @@ set(_omp_unsupported_clause_cases
   "reduction_through_pointers|line 2: a reduction through several pointers"
   "taskloop_first_and_last|line 3: a firstprivate and lastprivate variable of a taskloop"
   "task_detach|line 5: a detach clause"
+  "teams_condition|line 3: an if clause for teams in a target region"
   "teams|line 3: a teams construct outside of a target region"
   "template_pack_type|line 7: a template parameter that depends on a parameter pack|cpp"
   "template_pack_values|line 4: a function parameter pack from outside of the region|cpp"
@@ -876,7 +877,7 @@ if(ENABLE-C AND
     "value_cast|rex_omp_simd_value_cast_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-type\\]: node=0x[[:xdigit:]]+ kind=SgCastExp is not an exact no-op scalar cast$"
     "induction_scalar|rex_omp_simd_induction_scalar_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-expression\\]: node=0x[[:xdigit:]]+ kind=SgVarRefExp uses the induction variable as a scalar broadcast$"
     "length_order|rex_omp_simd_length_order_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-length\\]: node=0x[[:xdigit:]]+ kind=SgOmpSimdStatement has simdlen greater than safelen$"
-    "duplicate_length_clause|rex_omp_simd_length_duplicate_invalid.c|^  0:0: duplicate unique clause [[:punct:]]simdlen[[:punct:]]$"
+    "duplicate_length_clause|rex_omp_simd_length_duplicate_invalid.c|^REX_OMP_AST_INVARIANT\\[parse\\]: 1:29: OpenMP clause Simdlen may not be repeated on Simd$"
     "length_unsupported|rex_omp_simd_length_unsupported_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-length\\]: node=0x[[:xdigit:]]+ kind=SgOmpSimdStatement requests a width unsupported by the exact Intel SIMD backend$"
     "safelen_too_small|rex_omp_simd_safelen_too_small_invalid.c|^REX_OMP_LOWERING_INVARIANT\\[omp-simd-length\\]: node=0x[[:xdigit:]]+ kind=SgOmpSimdStatement has no Intel SIMD width that satisfies safelen$")
   foreach(_case IN LISTS _omp_simd_death_cases)

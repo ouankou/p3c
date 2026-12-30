@@ -123,4 +123,9 @@ private:
 // place, such as those from included headers
 std::vector<SgStatement *> statementsOf(SgScopeStatement *scope);
 
+// A reference to a function, which can be a template or a member of a class.
+// The qualified name of a virtual function means exactly this function.
+SgExpression *buildFunctionReference(SgFunctionSymbol *symbol,
+                                     bool is_qualified = false);
+
 #endif

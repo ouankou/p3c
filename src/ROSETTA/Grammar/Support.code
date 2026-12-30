@@ -440,7 +440,8 @@ enum omp_if_modifier_enum {
   e_omp_if_target_enter_data,
   e_omp_if_target_exit_data,
   e_omp_if_task,
-  e_omp_if_target_update
+  e_omp_if_target_update,
+  e_omp_if_teams
 };
 
 enum omp_directive_name_modifier_enum {

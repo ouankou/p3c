@@ -1,13 +1,8 @@
 This is a project to
-* use Flex/Bison to parse OpenMP pragmas based on Markus's contributions
+* parse OpenMP directives with roup (src/frontend/SageIII/roup)
 * support the latest OpenMP 3.0 syntax
 
 File List:
-
-* Flex scanner:   omplexer.ll (omplexer.cc )
-  Bison parser:   ompparser.yy (ompparser.cc, ompparser.h)
-
-  Moved to src/frontend/SageIII/ompparser
 
 * test parser:    parseOmp.C
 

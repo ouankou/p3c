@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 class SgPragmaDeclaration;
 
@@ -32,5 +33,12 @@ private:
   std::string source_;
   std::unique_ptr<const RoupParseResult, FreeResult> result_;
 };
+
+// What the program has in place of neighboring parts of a directive with macros.
+// One macro can stand for several parts. The result is empty if there are no
+// macros in the parts, or if a macro stands for more than the parts.
+std::vector<std::string>
+macroSpellings(const SgPragmaDeclaration *pragma,
+               const std::vector<RoupSpan> &parts);
 
 #endif

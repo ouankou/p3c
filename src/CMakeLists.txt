@@ -85,7 +85,6 @@ set(rose_LIB_SRCS
   $<TARGET_OBJECTS:astProcessing>
   $<TARGET_OBJECTS:midend_util>
   $<TARGET_OBJECTS:midend_pt>
-  $<TARGET_OBJECTS:ompparser>
   $<TARGET_OBJECTS:sageInterface>
   $<TARGET_OBJECTS:astTokenStream>
   $<TARGET_OBJECTS:astDump>
@@ -219,12 +218,6 @@ endif()
 
 set(LINK_FILES
   ${CMAKE_DL_LIBS})
-
-get_target_property(_rose_ompparser_link_libraries ompparser LINK_LIBRARIES)
-if(_rose_ompparser_link_libraries)
-  list(APPEND LINK_FILES ${_rose_ompparser_link_libraries})
-endif()
-unset(_rose_ompparser_link_libraries)
 
 target_link_libraries(ROSE_DLL PRIVATE roup ${LINK_FILES})
 if(NOT REX_ENABLE_WASM)

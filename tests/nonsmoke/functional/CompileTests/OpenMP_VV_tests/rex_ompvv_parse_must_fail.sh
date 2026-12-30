@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 4 ]]; then
-  echo "usage: $0 <parseOmp> <source-file> <expected-contract> <expected-detail> [rose-flags...]" >&2
+if [[ $# -lt 3 ]]; then
+  echo "usage: $0 <parseOmp> <source-file> <expected-diagnostic> [rose-flags...]" >&2
   exit 2
 fi
 
 parse_omp=$1
 source_file=$2
-expected_contract=$3
-expected_detail=$4
-shift 4
+expected_diagnostic=$3
+shift 3
 source_base=$(basename "$source_file")
 temp_dir=$(mktemp -d "${TMPDIR:-.}/rex_ompvv_parse_must_fail.XXXXXX")
 parse_log="$temp_dir/${source_base}.parse.log"
@@ -36,8 +35,7 @@ status=$?
 set -e
 
 if [[ $status -ne 134 ]] ||
-   [[ $(grep -Fxc -- "$expected_contract" "$parse_log") -ne 1 ]] ||
-   [[ $(grep -Fxc -- "$expected_detail" "$parse_log") -ne 1 ]]; then
+   [[ $(grep -Fxc -- "$expected_diagnostic" "$parse_log") -ne 1 ]]; then
   cat "$parse_log"
   echo "expected one exact hard OpenMP parser rejection for: $source_file" >&2
   exit 1

@@ -8,8 +8,7 @@
 #include <iostream>
 #include <string>
 
-extern void copyStartFileInfo(SgNode *, SgNode *);
-extern void copyEndFileInfo(SgNode *, SgNode *);
+#include "directivePositions.h"
 
 namespace {
 

@@ -60,6 +60,31 @@ int sourceSequenceValueFromJson(const JsonValue &properties) {
   return static_cast<int>(value);
 }
 
+SgPragmaDeclaration::cxx_macro_expansion_list
+macroExpansionsFromJson(const JsonValue &values) {
+  const auto fail = [] {
+    throw std::runtime_error(
+        "AST JSON SgPragmaDeclaration has invalid cxx_macro_expansions");
+  };
+  if (values.kind != JsonValue::Kind::Array)
+    fail();
+  SgPragmaDeclaration::cxx_macro_expansion_list expansions;
+  for (const JsonValue &entry : values.array) {
+    if (entry.kind != JsonValue::Kind::Array || entry.array.size() != 4)
+      fail();
+    size_t positions[4];
+    for (size_t index = 0; index < 4; ++index) {
+      const int64_t position = entry.array[index].asInt();
+      if (position < 0)
+        fail();
+      positions[index] = static_cast<size_t>(position);
+    }
+    expansions.push_back(
+        {positions[0], positions[1], positions[2], positions[3]});
+  }
+  return expansions;
+}
+
 SgOmpClause::omp_directive_kind_list
 ompDirectiveKindsFromJson(const JsonValue &properties,
                           const std::string &context) {
@@ -2173,7 +2198,7 @@ SgNode *createNodeFromRecordImpl(
     const auto region_ordinal = requiredOmpDeclareVariantRegionOrdinal(
         p, p.requiredString("name"), kind);
     const SgName variant_source_name =
-        p.requiredName("omp_declare_variant_source_name");
+        p.requiredName("repeated_definition_name");
     const bool name_parenthesized =
         p.requiredBool("source_declarator_id_parenthesized");
     const bool explicit_specifier_written =
@@ -2247,8 +2272,8 @@ SgNode *createNodeFromRecordImpl(
     function->set_global_qualification_required_for_return_type(
         return_fields.global_qualification_required);
     function->set_is_implicit_function(is_implicit_function);
-    function->set_omp_declare_variant_source_name(variant_source_name);
-    function->set_omp_declare_variant_region_ordinal(region_ordinal);
+    function->set_repeated_definition_name(variant_source_name);
+    function->set_repeated_definition_number(region_ordinal);
     function->set_source_declarator_id_parenthesized(name_parenthesized);
     function->set_source_explicit_specifier_written(explicit_specifier_written);
     function->set_source_virtual_written(virtual_written);
@@ -3063,8 +3088,8 @@ SgNode *createNodeFromRecordImpl(
              SgPragmaDeclaration::e_cxx_pragma_generated_semantic,
              SgPragmaDeclaration::e_cxx_pragma_source_attribute});
     const std::string cxx_source_text = p.requiredString("cxx_source_text");
-    const bool cxx_top_level_macro_expansion =
-        p.requiredBool("cxx_top_level_macro_expansion");
+    SgPragmaDeclaration::cxx_macro_expansion_list cxx_macro_expansions =
+        macroExpansionsFromJson(p.at("cxx_macro_expansions"));
 
     if (pragma_child != nullptr &&
         (pragma_child->get_startOfConstruct() == nullptr) !=
@@ -3076,8 +3101,7 @@ SgNode *createNodeFromRecordImpl(
         record, ownership, dependencies, pragma_child);
     declaration->set_cxx_pragma_payload_kind(payload_kind);
     declaration->set_cxx_source_text(cxx_source_text);
-    declaration->set_cxx_top_level_macro_expansion(
-        cxx_top_level_macro_expansion);
+    declaration->set_cxx_macro_expansions(cxx_macro_expansions);
     return declaration;
   }
   if (kind == "SgClinkageStartStatement" || kind == "SgClinkageEndStatement") {
@@ -5259,9 +5283,9 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
     throw std::runtime_error("AST JSON external_function is missing name");
   const auto constexpr_specifier =
       functionConstexprSpecifierFromJson(json, kind);
-  const SgName omp_declare_variant_source_name =
-      json.requiredName("omp_declare_variant_source_name");
-  const auto omp_declare_variant_region_ordinal =
+  const SgName repeated_definition_name =
+      json.requiredName("repeated_definition_name");
+  const auto repeated_definition_number =
       requiredOmpDeclareVariantRegionOrdinal(json, name,
                                              "external function " + name);
   const bool name_parenthesized =
@@ -5502,9 +5526,8 @@ decodeExternalFunction(const JsonValue &json, const NodeMap &nodes) {
       decl->set_parent(construction_parent);
     }
     constructExternalFunctionOwnedAttributes(decl, json, nodes);
-    decl->set_omp_declare_variant_source_name(omp_declare_variant_source_name);
-    decl->set_omp_declare_variant_region_ordinal(
-        omp_declare_variant_region_ordinal);
+    decl->set_repeated_definition_name(repeated_definition_name);
+    decl->set_repeated_definition_number(repeated_definition_number);
     decl->set_source_declarator_id_parenthesized(name_parenthesized);
     decl->set_source_explicit_specifier_written(explicit_specifier_written);
     decl->set_source_virtual_written(virtual_written);

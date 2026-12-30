@@ -1,5 +1,4 @@
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 #include "tokenStreamMapping.h"
 
@@ -78,9 +77,9 @@ ompDeclareVariantRegionOrdinalForJson(SgFunctionDeclaration *declaration) {
         "AST JSON declare-variant validation received null declaration");
   }
   const std::string source_name =
-      declaration->get_omp_declare_variant_source_name().getString();
+      declaration->get_repeated_definition_name().getString();
   const std::optional<unsigned int> region_ordinal =
-      declaration->get_omp_declare_variant_region_ordinal();
+      declaration->get_repeated_definition_number();
   if (source_name.empty() != !region_ordinal.has_value()) {
     throw std::runtime_error(
         "AST JSON function has incomplete OpenMP declare-variant source "
@@ -140,6 +139,21 @@ rawOmpDirectiveKindsJson(const SgOmpClause::omp_directive_kind_list &kinds) {
       out << ", ";
     }
     out << static_cast<int>(kinds[index]);
+  }
+  out << "]";
+  return out.str();
+}
+
+std::string rawMacroExpansionsJson(
+    const SgPragmaDeclaration::cxx_macro_expansion_list &expansions) {
+  std::ostringstream out;
+  out << "[";
+  for (size_t index = 0; index < expansions.size(); ++index) {
+    const SgPragmaDeclaration::cxx_macro_expansion &expansion =
+        expansions[index];
+    out << (index != 0 ? ", [" : "[") << expansion.source_begin << ", "
+        << expansion.source_end << ", " << expansion.begin << ", "
+        << expansion.end << "]";
   }
   out << "]";
   return out.str();
@@ -401,9 +415,9 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
     fields.push_back(jsonString("explicit_specifier_expression") + ": " +
                      rawTypeOwnedExpressionRef(
                          decl->get_explicit_specifier_expression(), ids));
-    fields.push_back(rawStringField(
-        "omp_declare_variant_source_name",
-        decl->get_omp_declare_variant_source_name().getString()));
+    fields.push_back(
+        rawStringField("repeated_definition_name",
+                       decl->get_repeated_definition_name().getString()));
     fields.push_back(jsonString("alignment_specifiers") + ": " +
                      rawAlignmentSpecifiersJson(
                          decl->get_alignment_specifiers(), decl, ids));
@@ -415,7 +429,7 @@ rawExternalFunctionJson(SgFunctionDeclaration *decl,
                      rawTypeOwnedExpressionRef(
                          decl->get_cuda_launch_bounds_expression(), ids));
     fields.push_back(rawOptionalUnsignedIntegerField(
-        "omp_declare_variant_region_ordinal",
+        "repeated_definition_number",
         ompDeclareVariantRegionOrdinalForJson(decl)));
     fields.push_back(
         rawBoolField("source_declarator_id_parenthesized",
@@ -1627,8 +1641,9 @@ rawNodeProperties(SgNode *node,
                                      static_cast<int>(payloadKind)));
     fields.push_back(
         rawStringField("cxx_source_text", pragma->get_cxx_source_text()));
-    fields.push_back(rawBoolField("cxx_top_level_macro_expansion",
-                                  pragma->get_cxx_top_level_macro_expansion()));
+    fields.push_back(
+        jsonString("cxx_macro_expansions") + ": " +
+        rawMacroExpansionsJson(pragma->get_cxx_macro_expansions()));
   }
   if (SgAccessLabelStatement *label = isSgAccessLabelStatement(node)) {
     label->validate();
@@ -1999,11 +2014,11 @@ rawNodeProperties(SgNode *node,
                                "syntax state");
     }
     fields.push_back(rawStringField("name", decl->get_name().getString()));
-    fields.push_back(rawStringField(
-        "omp_declare_variant_source_name",
-        decl->get_omp_declare_variant_source_name().getString()));
+    fields.push_back(
+        rawStringField("repeated_definition_name",
+                       decl->get_repeated_definition_name().getString()));
     fields.push_back(rawOptionalUnsignedIntegerField(
-        "omp_declare_variant_region_ordinal",
+        "repeated_definition_number",
         ompDeclareVariantRegionOrdinalForJson(decl)));
     fields.push_back(
         rawBoolField("source_declarator_id_parenthesized",

@@ -4,6 +4,30 @@ int &reference = value;
 int array[1];
 int *pointer = &value;
 int *pointer_result() { return &value; }
+void directives() {
+#pragma omp parallel if(RexAddressSpace::pointer_result()[0])
+  ;
+#pragma omp parallel if(RexAddressSpace::pointer[0])
+  ;
+#pragma omp parallel if(RexAddressSpace::array[0])
+  ;
+#pragma omp parallel if(*RexAddressSpace::pointer)
+  ;
+#pragma omp parallel if(&RexAddressSpace::value)
+  ;
+#pragma omp parallel if(&RexAddressSpace :: value)
+  ;
+#pragma omp parallel if(&(RexAddressSpace::value))
+  ;
+#pragma omp parallel if(&((RexAddressSpace::value)))
+  ;
+#pragma omp parallel if(&*(&RexAddressSpace::value))
+  ;
+#pragma omp parallel if(&RexAddressSpace::reference)
+  ;
+#pragma omp parallel if(&(RexAddressSpace::reference))
+  ;
+}
 } // namespace RexAddressSpace
 
 namespace RexCallResults {
