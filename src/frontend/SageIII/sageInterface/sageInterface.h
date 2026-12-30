@@ -1334,6 +1334,18 @@ buildCanonicalLoopEntryTest(const CanonicalLoopHeader &header);
 ROSE_DLL_API SgExpression *
 buildCanonicalLoopTripCount(const CanonicalLoopHeader &header, SgType *type);
 
+//! The type in which to count the iterations of a loop. There can be more of
+//! them than a signed type can count, if the loop compares values of 64 bits.
+ROSE_DLL_API SgType *
+getCanonicalLoopCountType(const CanonicalLoopHeader &header);
+
+//! The value of the index after `iterations` iterations, which are counted in
+//! `type`, the count type of the loop. It is right when it is converted to the
+//! type of the index.
+ROSE_DLL_API SgExpression *
+buildCanonicalLoopIndexAfter(const CanonicalLoopHeader &header,
+                             SgExpression *iterations, SgType *type);
+
 class CheckedCanonicalLoopPlan;
 
 //! How the bounds and the stride of a loop are known not to change in the loop.

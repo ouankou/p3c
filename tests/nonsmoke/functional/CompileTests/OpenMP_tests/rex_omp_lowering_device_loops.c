@@ -1,5 +1,7 @@
 // Loops in kernels: iteration spaces, separate directives for a kernel and its
 // loop, collapsed loops, inner loops, and lastprivate variables.
+#include <limits.h>
+#include <stddef.h>
 #include <stdio.h>
 #define N 9
 #define M 7
@@ -35,6 +37,47 @@ void iteration_spaces(void) {
   for (int i = 0; i < none; i++)
     a[i] = 0;
   printf("spaces %ld\n", digest(a, n));
+}
+
+// There are more threads than iterations. The next index of a thread can be
+// outside of the range of its type.
+void index_ranges(void) {
+  int a[60] = {0}, n = 59, most = INT_MAX;
+  unsigned none = 0, last = 0;
+  unsigned long long largest = ULLONG_MAX;
+#pragma omp target teams distribute parallel for
+  for (unsigned i = 57; i > 0; i -= 3)
+    a[i] += 1;
+#pragma omp target teams distribute parallel for
+  for (size_t i = n; i > 0; i--)
+    a[i] += 10;
+#pragma omp target teams distribute parallel for
+  for (unsigned char i = 200; i < 250; i += 5)
+    a[i - 200] += 100;
+#pragma omp target teams distribute parallel for
+  for (int i = most - 40; i < most; i += 4)
+    a[i - (INT_MAX - 40)] += 1000;
+#pragma omp target teams distribute parallel for
+  for (int i = INT_MIN + 30; i > INT_MIN; i -= 7)
+    a[i - INT_MIN] += 10000;
+#pragma omp target teams distribute parallel for
+  for (unsigned long long i = largest - 20; i < largest; i += 3)
+    a[i - (largest - 20)] += 100000;
+#pragma omp target teams distribute parallel for map(tofrom : a)
+  for (unsigned i = none; i > 5; i--)
+    a[i % 60] = 0;
+#pragma omp target parallel num_threads(50) map(tofrom : a)
+  {
+    unsigned first = 58;
+#pragma omp for
+    for (unsigned i = first; i > 1; i -= 2)
+      a[i] += 1000000;
+  }
+#pragma omp target teams distribute parallel for lastprivate(last)             \
+    map(tofrom : last)
+  for (unsigned i = 30; i > 0; i -= 3)
+    last = i;
+  printf("ranges %ld %u\n", digest(a, 60), last);
 }
 
 void separate_directives(void) {
@@ -183,6 +226,7 @@ void last_values(void) {
 
 int main(void) {
   iteration_spaces();
+  index_ranges();
   separate_directives();
   collapsed_loops();
   inner_loops();
