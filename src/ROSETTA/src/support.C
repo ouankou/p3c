@@ -1678,6 +1678,9 @@ void Grammar::setUpSupport() {
   TemplateArgument.setDataPrototype(
       "bool", "isArrayBoundUnknownType", "= false", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // A template argument that names a template parameter has the type of this
+  // parameter.  The type has the parameter's name at this place, its depth and
+  // its position.  Arguments that name other templates have no type.
   TemplateArgument.setDataPrototype(
       "SgType*", "type", "= nullptr", CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE, COPY_REFERENCE);

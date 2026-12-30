@@ -2808,6 +2808,10 @@ protected:
   lookupParameterFromExactOwner(const clang::ParmVarDecl *parameter);
   SgNode *lookupCachedTranslationForTraverse(clang::Decl *decl,
                                              bool *needs_translation);
+  // The parameter in the header that a use refers to
+  SgTemplateParameter *
+  resolveTemplateTemplateParameter(clang::TemplateTemplateParmDecl *parameter,
+                                   const char *context);
   SgDeclarationStatement *
   resolveNonrealTemplateDeclarationTarget(clang::Decl *template_decl,
                                           const char *context);

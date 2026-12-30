@@ -5812,7 +5812,7 @@ void post_construction_initialization() override;
 SgTemplateArgument(SgType *parameter, bool explicitlySpecified,
                    SgType *sourceSpelledType = nullptr);
 SgTemplateArgument(SgExpression *parameter, bool explicitlySpecified);
-SgTemplateArgument(SgTemplateDeclaration *parameter, bool explicitlySpecified);
+SgTemplateArgument(SgTemplateParameter *parameter, bool explicitlySpecified);
 SgTemplateArgument(bool explicitlySpecified);
 
 //! Returns the template argument in mangled form.
@@ -13484,15 +13484,20 @@ SgType *requiredNonTypeTemplateArgumentType(SgExpression *argument) {
   return type;
 }
 
-SgTemplateDeclaration *
-requiredTemplateArgumentDeclaration(SgTemplateDeclaration *declaration) {
-  if (declaration == nullptr) {
+SgTemplateParameter *
+requiredTemplateArgumentParameter(SgTemplateParameter *parameter) {
+  if (parameter == nullptr ||
+      parameter->get_parameterType() !=
+          SgTemplateParameter::template_parameter ||
+      isSgTemplateType(parameter->get_type()) == nullptr ||
+      isSgTemplateDeclaration(parameter->get_templateDeclaration()) ==
+          nullptr) {
     fprintf(stderr,
             "REX_AST_INVARIANT[template-argument-construction]: template "
-            "argument requires an exact template declaration\n");
+            "argument requires an exact template parameter\n");
     ROSE_ABORT();
   }
-  return declaration;
+  return parameter;
 }
 } // namespace
 
@@ -13525,10 +13530,11 @@ SgTemplateArgument::SgTemplateArgument(SgExpression *argument,
                          requiredNonTypeTemplateArgumentType(argument),
                          argument, nullptr, explicitlySpecified) {}
 
-SgTemplateArgument::SgTemplateArgument(SgTemplateDeclaration *argument,
+SgTemplateArgument::SgTemplateArgument(SgTemplateParameter *argument,
                                        bool explicitlySpecified)
-    : SgTemplateArgument(template_template_argument, false, nullptr, nullptr,
-                         requiredTemplateArgumentDeclaration(argument),
+    : SgTemplateArgument(template_template_argument, false,
+                         requiredTemplateArgumentParameter(argument)->get_type(),
+                         nullptr, argument->get_templateDeclaration(),
                          explicitlySpecified) {}
 
 SgTemplateArgument::SgTemplateArgument(bool explicitlySpecified)

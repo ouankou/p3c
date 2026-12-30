@@ -5877,6 +5877,8 @@ void SageInterface::prepareTemplateArgumentCopy(
       materializeTypeWithCopyMap(written, help, true);
   } else if (argument->get_argumentType() ==
              SgTemplateArgument::template_template_argument) {
+    if (auto *parameterType = argument->get_type())
+      materializeTypeWithCopyMap(parameterType, help, true);
     auto *declaration = argument->get_templateDeclaration();
     ASSERT_not_null(declaration);
     for (SgNode *owner = declaration; owner != nullptr;
@@ -8740,7 +8742,8 @@ void SgTemplateArgument::fixupCopy_scopes(SgNode *copy,
   SgType *originalType = get_type();
   SgType *copiedType = templateArgument_copy->get_type();
   if ((get_argumentType() == SgTemplateArgument::type_argument ||
-       get_argumentType() == SgTemplateArgument::nontype_argument) !=
+       get_argumentType() == SgTemplateArgument::nontype_argument ||
+       isSgTemplateDeclaration(originalTemplate) != nullptr) !=
           (originalType != NULL) ||
       (originalType == NULL) != (copiedType == NULL)) {
     fprintf(stderr,

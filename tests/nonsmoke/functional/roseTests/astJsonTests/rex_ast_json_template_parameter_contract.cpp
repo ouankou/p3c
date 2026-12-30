@@ -603,7 +603,13 @@ void requireParameterKinds() {
         SageBuilder::buildDeclarationScope());
     auto target =
         std::make_unique<SgTemplateDeclaration>(SgName("default_target"));
-    auto argument = std::make_unique<SgTemplateArgument>(target.get(), false);
+    std::unique_ptr<SgTemplateType> target_type(
+        SageBuilder::buildTemplateType(SgName("D")));
+    auto target_parameter = std::make_unique<SgTemplateParameter>(
+        SgTemplateParameter::template_parameter, target_type.get());
+    target_parameter->set_templateDeclaration(target.get());
+    auto argument =
+        std::make_unique<SgTemplateArgument>(target_parameter.get(), false);
     auto source =
         std::make_unique<SgTemplateDeclaration>(SgName("source_template"));
     source->set_scope(source_scope.get());

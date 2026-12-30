@@ -2345,46 +2345,14 @@ void Unparse_ExprStmt::unparseTemplateArgument(
 
     SgTemplateDeclaration *tpl_decl = isSgTemplateDeclaration(decl);
     if (tpl_decl != NULL) {
-      SgDeclarationScope *scope = isSgDeclarationScope(tpl_decl->get_scope());
-      SgDeclarationStatement *owner =
-          scope != nullptr ? isSgDeclarationStatement(scope->get_parent())
-                           : nullptr;
-      SgTemplateParameterPtrList *parameters =
-          owner != nullptr ? SageBuilder::getTemplateParameterList(owner)
-                           : nullptr;
-      SgTemplateParameter *parameter = nullptr;
-      size_t matches = 0;
-      if (parameters != nullptr) {
-        for (SgTemplateParameter *candidate : *parameters) {
-          if (candidate != nullptr &&
-              candidate->get_templateDeclaration() == tpl_decl) {
-            parameter = candidate;
-            ++matches;
-          }
-        }
-      }
       SgTemplateType *parameter_type =
-          parameter != nullptr ? isSgTemplateType(parameter->get_type())
-                               : nullptr;
-      SgTemplateSymbol *symbol =
-          scope != NULL
-              ? isSgTemplateSymbol(tpl_decl->get_symbol_from_symbol_table())
-              : NULL;
-      const std::string name = tpl_decl->get_name().getString();
-      if (tpl_decl->get_template_kind() !=
-              SgTemplateDeclaration::e_template_class ||
-          SageBuilder::getTemplateParameterList(tpl_decl) == NULL ||
-          matches != 1 || parameter->get_parent() != owner ||
-          parameter->get_parameterType() !=
-              SgTemplateParameter::template_parameter ||
-          parameter_type == nullptr ||
-          parameter_type->get_template_parameter() != parameter ||
-          parameter_type->get_name().is_null() || name.empty() ||
-          scope == NULL || tpl_decl->get_parent() != scope || symbol == NULL ||
-          SageBuilder::getNonrealDeclarationScope(owner) != scope ||
-          symbol->get_declaration() != tpl_decl ||
-          symbol->get_parent() != scope->get_symbol_table() ||
-          !scope->symbol_exists(symbol)) {
+          isSgTemplateType(templateArgument->get_type());
+      SgTemplateParameter *parameter =
+          parameter_type != nullptr ? parameter_type->get_template_parameter()
+                                    : nullptr;
+      if (parameter == nullptr ||
+          parameter->get_templateDeclaration() != tpl_decl ||
+          parameter_type->get_name().is_null()) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[template-template-argument]: "
                 "argument=%p declaration=%p has no exact named template "
@@ -2393,7 +2361,7 @@ void Unparse_ExprStmt::unparseTemplateArgument(
                 static_cast<void *>(tpl_decl));
         ROSE_ABORT();
       }
-      curprint(name);
+      curprint(parameter_type->get_name());
       break;
     }
 
