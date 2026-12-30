@@ -102,12 +102,12 @@ if(ROSE_VALGRIND_REQUESTED)
   list(APPEND _rose_memcheck_trace_children_skip
     "${ROSE_REAL_VALGRIND}" "${_rose_memcheck_valgrind_real}")
   unset(_rose_memcheck_valgrind_real)
-  # Test scripts also run grep, awk, mktemp, git, sed, tr and sort through PATH.
-  # These leaf utilities launch no REX process, so like the compilers they lie
-  # outside what Memcheck checks. Skip the exact path that PATH lookup
+  # Test scripts also run grep, awk, mktemp, git, sed, tr, sort and cp through
+  # PATH. These leaf utilities launch no REX process, so like the compilers they
+  # lie outside what Memcheck checks. Skip the exact path that PATH lookup
   # executes; a program of the same name elsewhere, such as a test's own build,
   # stays traced.
-  foreach(_rose_utility IN ITEMS grep awk mktemp git sed tr sort)
+  foreach(_rose_utility IN ITEMS grep awk mktemp git sed tr sort cp)
     string(TOUPPER "${_rose_utility}" _rose_utility_variable)
     set(_rose_utility_variable "REX_MEMCHECK_${_rose_utility_variable}_EXECUTABLE")
     find_program(${_rose_utility_variable} NAMES ${_rose_utility})
