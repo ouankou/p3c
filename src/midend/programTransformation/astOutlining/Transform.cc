@@ -2071,6 +2071,11 @@ SgSourceFile *Outliner::generateNewSourceFile(SgBasicBlock *s,
            new_file_name.c_str());
 
   ROSE_ASSERT(new_file != NULL);
+  // The outlined code is compiled for the same target.
+  auto *source_file = isSgSourceFile(cur_file);
+  ROSE_ASSERT(source_file != nullptr);
+  new_file->set_target_abi(source_file->get_target_abi());
+  new_file->set_target_size_type(source_file->get_target_size_type());
   return new_file;
 }
 
