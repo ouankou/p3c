@@ -4,20 +4,6 @@ add_subdirectory(virtualCFG)
 set(OMPPARSER_BUILD_TESTING OFF CACHE BOOL
     "Build ompparser standalone tests" FORCE)
 add_subdirectory(ompparser)
-if(NOT REX_ENABLE_WASM)
-  add_subdirectory(accparser)
-endif()
-if(TARGET accparser)
-  set(_accparser_test_runtime_dir ${CMAKE_BINARY_DIR}/tests)
-  foreach(_accparser_exec acc_tester.out acc_roundtrip.out lang_flag_test.out)
-    if(TARGET ${_accparser_exec})
-      set_target_properties(${_accparser_exec}
-        PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${_accparser_test_runtime_dir})
-    endif()
-  endforeach()
-  unset(_accparser_exec)
-  unset(_accparser_test_runtime_dir)
-endif()
 
 add_subdirectory(astTokenStream)
 add_subdirectory(includeDirectivesProcessing)
@@ -52,10 +38,6 @@ set(SAGE3_SOURCES
   rose_graph_support.C
   memory-pool-snapshot.C)
 
-if(NOT REX_ENABLE_WASM)
-  list(PREPEND SAGE3_SOURCES accAstConstruction.cpp)
-endif()
-
 configure_file(sage3basic.h.in ${CMAKE_CURRENT_BINARY_DIR}/sage3basic.h @ONLY)
 
 if(ENABLE-CPP)
@@ -85,6 +67,7 @@ if(ENABLE-CPP)
     DEPENDS  ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/omp_exprparser_parser.yy)
 
   list(APPEND SAGE3_SOURCES
+    accAstConstruction.cpp
     ompSupport.C
     ompAstConstruction.cpp
     directiveExpressions.cpp
@@ -93,6 +76,7 @@ if(ENABLE-CPP)
     directiveExpressionTypes.cpp
     directiveNames.cpp
     directiveOperators.cpp
+    roupExpressions.cpp
     omp_exprparser_lexer.ll omp_exprparser_parser.yy
     ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.C
     ${CMAKE_CURRENT_BINARY_DIR}/omp_exprparser_parser.cc

@@ -567,6 +567,22 @@ enum omp_init_modifier_kind_enum {
 
 HEADER_OMP_CLAUSE_END
 
+HEADER_ACC_CLAUSE_START
+enum acc_default_kind_enum { e_acc_default_none, e_acc_default_present };
+
+enum acc_reduction_operator_enum {
+  e_acc_reduction_plus,
+  e_acc_reduction_mul,
+  e_acc_reduction_max,
+  e_acc_reduction_min,
+  e_acc_reduction_bitand,
+  e_acc_reduction_bitor,
+  e_acc_reduction_bitxor,
+  e_acc_reduction_logand,
+  e_acc_reduction_logor
+};
+HEADER_ACC_CLAUSE_END
+
 SOURCE_OMP_CLAUSE_START
 const std::optional<std::size_t> &
 SgOmpClause::get_combined_source_order() const {

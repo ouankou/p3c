@@ -1,847 +1,492 @@
 #include "sage3basic.h"
 
 #include "accAstConstruction.h"
-#include "ompAstConstruction.h"
+#include "roupExpressions.h"
+
+#include "sageBuilder.h"
 
 #include <iostream>
 #include <string>
-#include <type_traits>
-#include <variant>
-#include <vector>
-
-extern SgExpression *parseExpression(SgNode *, const char *);
 
 extern void copyStartFileInfo(SgNode *, SgNode *);
 extern void copyEndFileInfo(SgNode *, SgNode *);
 
 namespace {
 
-[[noreturn]] void failAccAstInvariant(const char *category,
-                                      const std::string &detail) {
+[[noreturn]] void fail(const char *category, const std::string &detail) {
   std::cerr << "REX_ACC_AST_INVARIANT[" << category << "]: " << detail << '\n';
   ROSE_ABORT();
 }
 
-template <class... Ts> struct Overloaded : Ts... {
-  using Ts::operator()...;
-};
-template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
-
-SgAccClausePtrList &requireAccClauseList(SgStatement *directive) {
-  if (directive == nullptr) {
-    failAccAstInvariant("clause-owner", "null OpenACC directive owner");
+RoupHostStandard hostStandard(const SgSourceFile &file) {
+  switch (file.get_standard()) {
+  case SgFile::e_c89_standard:
+  case SgFile::e_c90_standard:
+    return ROUP_HOST_STANDARD_C89;
+  case SgFile::e_c99_standard:
+    return ROUP_HOST_STANDARD_C99;
+  case SgFile::e_c11_standard:
+    return ROUP_HOST_STANDARD_C11;
+  case SgFile::e_c17_standard:
+    return ROUP_HOST_STANDARD_C18;
+  case SgFile::e_c23_standard:
+  case SgFile::e_c2y_standard:
+    return ROUP_HOST_STANDARD_C23;
+  case SgFile::e_cxx98_standard:
+  case SgFile::e_cxx03_standard:
+    return ROUP_HOST_STANDARD_CPP98;
+  case SgFile::e_cxx11_standard:
+    return ROUP_HOST_STANDARD_CPP11;
+  case SgFile::e_cxx14_standard:
+    return ROUP_HOST_STANDARD_CPP14;
+  case SgFile::e_cxx17_standard:
+    return ROUP_HOST_STANDARD_CPP17;
+  case SgFile::e_cxx20_standard:
+    return ROUP_HOST_STANDARD_CPP20;
+  case SgFile::e_cxx23_standard:
+  case SgFile::e_cxx26_standard:
+    return ROUP_HOST_STANDARD_CPP23;
+  case SgFile::e_default_standard:
+    // What Clang chooses
+    return file.get_C_only() || file.get_OpenCL_only()
+               ? ROUP_HOST_STANDARD_C18
+               : ROUP_HOST_STANDARD_CPP17;
   }
-  if (SgAccClauseBodyStatement *body = isSgAccClauseBodyStatement(directive)) {
-    return body->get_clauses();
-  }
-  if (SgAccClauseStatement *clauseStatement =
-          isSgAccClauseStatement(directive)) {
-    return clauseStatement->get_clauses();
-  }
-  failAccAstInvariant("clause-owner",
-                      "OpenACC clause owner has no clause list: " +
-                          directive->class_name());
+  ROSE_ABORT();
 }
 
-void attachAccClause(SgStatement *directive, SgAccClause *clause) {
-  if (clause == nullptr || clause->get_parent() != nullptr) {
-    failAccAstInvariant("clause-owner",
-                        clause == nullptr
-                            ? "cannot attach a null OpenACC clause"
-                            : "OpenACC clause already has an AST owner");
-  }
-  requireAccClauseList(directive).push_back(clause);
-  clause->set_parent(directive);
-}
+// Builds the clauses of a directive.
+class Clauses {
+public:
+  Clauses(SgPragmaDeclaration *pragma, const std::string &source)
+      : expressions_(pragma, source) {}
 
-SgExpression *parseAccExpression(SgPragmaDeclaration *pragma,
-                                 const std::string &spelling,
-                                 const char *description) {
-  if (pragma == nullptr || description == nullptr || spelling.empty()) {
-    failAccAstInvariant("expression",
-                        "invalid OpenACC host-expression parse request");
-  }
-  const std::string parserInput = "expr (" + spelling + ")\n";
-  SgExpression *expression = parseExpression(pragma, parserInput.c_str());
-  if (expression == nullptr) {
-    failAccAstInvariant("expression",
-                        std::string("base-language parser produced no ") +
-                            description + " for '" + spelling + "'");
-  }
-  if (expression->get_parent() != nullptr) {
-    failAccAstInvariant("expression-owner", std::string("parsed ") +
-                                                description +
-                                                " already has an AST owner");
-  }
-  return expression;
-}
-
-SgExpression *buildAccVariableExpression(SgNode *node) {
-  if (SgInitializedName *name = isSgInitializedName(node)) {
-    return SageBuilder::buildVarRefExp(name);
-  }
-  return isSgExpression(node);
-}
-
-SgExprListExp *
-parseAccVariables(SgPragmaDeclaration *pragma,
-                  const openacc::NonEmptyList<openacc::VariableRef> &variables,
-                  const char *description) {
-  if (pragma == nullptr || description == nullptr) {
-    failAccAstInvariant("variable-list",
-                        "invalid OpenACC variable-list parse request");
-  }
-  if (!OmpSupport::openMPExpressionVariables().empty()) {
-    failAccAstInvariant("temporary-variable-state",
-                        "OpenACC variable-list construction started with "
-                        "stale expression-parser state");
-  }
-
-  for (const openacc::VariableRef &variable : variables.values()) {
-    const std::size_t oldSize = OmpSupport::openMPExpressionVariables().size();
-    const std::string parserInput = "varlist " + variable.spelling() + "\n";
-    parseExpression(pragma, parserInput.c_str());
-    if (OmpSupport::openMPExpressionVariables().size() != oldSize + 1) {
-      failAccAstInvariant(
-          "variable-list-cardinality",
-          std::string("base-language parser did not produce exactly one ") +
-              description + " for '" + variable.spelling() + "'");
+  void append(SgStatement *directive, SgAccClausePtrList &clauses,
+              const RoupAccClauseList &trees) const {
+    for (size_t index = 0; index < trees.count; ++index) {
+      SgAccClause *clause = build(trees.items[index].payload);
+      SageInterface::setOneSourcePositionForTransformation(clause);
+      clauses.push_back(clause);
+      clause->set_parent(directive);
     }
   }
 
-  if (OmpSupport::openMPExpressionVariables().size() != variables.size()) {
-    failAccAstInvariant("variable-list-cardinality",
-                        "typed OpenACC variables and semantic AST nodes have "
-                        "different cardinalities");
-  }
+  const RoupExpressions &expressions() const { return expressions_; }
 
-  // Transfer the shared expression parser's session-owned result immediately.
-  // Array sections are exact typed expression trees; the removed legacy
-  // symbol-keyed dimension side table must not be reconstructed here.
-  std::vector<SgNode *> parsedNodes;
-  parsedNodes.swap(OmpSupport::openMPExpressionVariables());
-  if (!OmpSupport::openMPExpressionVariables().empty()) {
-    failAccAstInvariant(
-        "temporary-variable-state",
-        "OpenACC variable parser scratch state was not transferred locally");
-  }
-
-  SgExprListExp *result = SageBuilder::buildExprListExp();
-  if (result == nullptr || result->get_parent() != nullptr) {
-    failAccAstInvariant("variable-list-owner",
-                        "cannot create an unowned OpenACC variable list");
-  }
-  for (SgNode *node : parsedNodes) {
-    SgExpression *expression = buildAccVariableExpression(node);
-    if (expression == nullptr) {
-      failAccAstInvariant(
-          "variable-list-node",
-          "unsupported base-language node in an OpenACC variable list: " +
-              (node != nullptr ? node->class_name() : std::string("null")));
-    }
-    if (expression->get_parent() != nullptr) {
-      failAccAstInvariant("variable-list-owner",
-                          "parsed OpenACC variable already has an AST owner");
-    }
-    result->get_expressions().push_back(expression);
-    expression->set_parent(result);
-  }
-
-  if (!OmpSupport::openMPExpressionVariables().empty()) {
-    failAccAstInvariant(
-        "temporary-variable-state",
-        "OpenACC variable conversion leaked shared expression-parser state");
-  }
-  return result;
-}
-
-template <typename Fragment>
-SgExprListExp *
-parseAccExpressionList(SgPragmaDeclaration *pragma,
-                       const openacc::NonEmptyList<Fragment> &expressions,
-                       const char *description) {
-  SgExprListExp *result = SageBuilder::buildExprListExp();
-  if (result == nullptr || result->get_parent() != nullptr) {
-    failAccAstInvariant("expression-list-owner",
-                        "cannot create an unowned OpenACC expression list");
-  }
-  for (const Fragment &fragment : expressions.values()) {
+private:
+  template <typename Clause>
+  SgAccClause *withExpression(const RoupExpr *tree) const {
     SgExpression *expression =
-        parseAccExpression(pragma, fragment.spelling(), description);
-    result->get_expressions().push_back(expression);
-    expression->set_parent(result);
-  }
-  return result;
-}
-
-void validateFlagClause(const openacc::FlagClause &clause) {
-  using Kind = openacc::FlagClauseKind;
-  switch (clause.kind) {
-  case Kind::Capture:
-  case Kind::Read:
-  case Kind::Seq:
-  case Kind::Update:
-  case Kind::Write:
-    return;
-  case Kind::Auto:
-  case Kind::Finalize:
-  case Kind::IfPresent:
-  case Kind::Independent:
-  case Kind::NoHost:
-    failAccAstInvariant(
-        "unsupported-clause",
-        "typed OpenACC flag clause has no current SgAcc representation");
-  }
-  failAccAstInvariant("unsupported-clause-kind",
-                      "invalid typed OpenACC flag-clause kind");
-}
-
-void validateVarListClause(const openacc::VarListClause &clause) {
-  using Kind = openacc::VarListClauseKind;
-  switch (clause.kind) {
-  case Kind::Delete:
-  case Kind::DevicePtr:
-  case Kind::Present:
-  case Kind::Private:
-    return;
-  case Kind::Attach:
-  case Kind::Detach:
-  case Kind::Device:
-  case Kind::DeviceResident:
-  case Kind::FirstPrivate:
-  case Kind::Host:
-  case Kind::Link:
-  case Kind::NoCreate:
-  case Kind::Self:
-  case Kind::UseDevice:
-    failAccAstInvariant(
-        "unsupported-clause",
-        "typed OpenACC variable-list clause has no current SgAcc "
-        "representation");
-  }
-  failAccAstInvariant("unsupported-clause-kind",
-                      "invalid typed OpenACC variable-list clause kind");
-}
-
-void validateClauseForSage(const openacc::Clause &clause) {
-  std::visit(
-      Overloaded{
-          [](const openacc::FlagClause &value) { validateFlagClause(value); },
-          [](const openacc::AsyncClause &) {},
-          [](const openacc::CollapseClause &value) {
-            if (value.force) {
-              failAccAstInvariant(
-                  "unsupported-collapse-force",
-                  "SgAccCollapseClause cannot represent the force modifier");
-            }
-          },
-          [](const openacc::CopyClause &value) {
-            if (!value.modifiers.empty()) {
-              failAccAstInvariant(
-                  "unsupported-data-modifier",
-                  "SgAccCopyClause cannot represent typed copy modifiers");
-            }
-          },
-          [](const openacc::CopyInClause &value) {
-            if (!value.modifiers.empty()) {
-              failAccAstInvariant(
-                  "unsupported-data-modifier",
-                  "SgAccCopyinClause cannot represent typed copyin "
-                  "modifiers");
-            }
-          },
-          [](const openacc::CopyOutClause &value) {
-            if (!value.modifiers.empty()) {
-              failAccAstInvariant(
-                  "unsupported-data-modifier",
-                  "SgAccCopyoutClause cannot represent typed copyout "
-                  "modifiers");
-            }
-          },
-          [](const openacc::CreateClause &value) {
-            if (!value.modifiers.empty()) {
-              failAccAstInvariant(
-                  "unsupported-data-modifier",
-                  "SgAccCreateClause cannot represent typed create "
-                  "modifiers");
-            }
-          },
-          [](const openacc::DefaultClause &) {},
-          [](const openacc::GangClause &value) {
-            if (!value.arguments.empty()) {
-              failAccAstInvariant(
-                  "unsupported-gang-argument",
-                  "SgAccGangClause cannot represent typed gang arguments");
-            }
-          },
-          [](const openacc::IfClause &) {},
-          [](const openacc::NumGangsClause &value) {
-            if (value.values.size() != 1) {
-              failAccAstInvariant(
-                  "unsupported-num-gangs-rank",
-                  "SgAccNumGangsClause represents exactly one expression");
-            }
-          },
-          [](const openacc::NumWorkersClause &) {},
-          [](const openacc::ReductionClause &) {},
-          [](const openacc::VarListClause &value) {
-            validateVarListClause(value);
-          },
-          [](const openacc::VectorClause &) {},
-          [](const openacc::VectorLengthClause &) {},
-          [](const auto &) {
-            failAccAstInvariant(
-                "unsupported-clause",
-                "typed OpenACC clause payload has no current SgAcc "
-                "representation");
-          },
-      },
-      clause);
-}
-
-void validateGeneralDirectiveForSage(
-    const openacc::GeneralDirective &directive) {
-  using Kind = openacc::DirectiveKind;
-  switch (directive.kind) {
-  case Kind::Atomic:
-  case Kind::Data:
-  case Kind::EnterData:
-  case Kind::ExitData:
-  case Kind::Kernels:
-  case Kind::Parallel:
-  case Kind::ParallelLoop:
-  case Kind::Routine:
-  case Kind::Wait:
-    break;
-  case Kind::Cache:
-  case Kind::End:
-    failAccAstInvariant("directive-payload",
-                        "general OpenACC payload has a non-general kind");
-  case Kind::Declare:
-  case Kind::HostData:
-  case Kind::Init:
-  case Kind::KernelsLoop:
-  case Kind::Loop:
-  case Kind::Serial:
-  case Kind::SerialLoop:
-  case Kind::Set:
-  case Kind::Shutdown:
-  case Kind::Update:
-    failAccAstInvariant(
-        "unsupported-directive",
-        "typed OpenACC directive has no current SgAcc representation");
-  }
-
-  if (!directive.deviceGroups.empty()) {
-    failAccAstInvariant(
-        "unsupported-device-group",
-        "current SgAcc clauses cannot preserve device_type clause groups");
-  }
-  for (const openacc::Clause &clause : directive.defaultClauses) {
-    validateClauseForSage(clause);
-  }
-}
-
-void validateEndDirectiveForSage(const openacc::EndDirective &directive) {
-  switch (directive.kind) {
-  case openacc::EndDirectiveKind::Atomic:
-  case openacc::EndDirectiveKind::Data:
-  case openacc::EndDirectiveKind::Kernels:
-  case openacc::EndDirectiveKind::Parallel:
-  case openacc::EndDirectiveKind::ParallelLoop:
-    return;
-  case openacc::EndDirectiveKind::HostData:
-  case openacc::EndDirectiveKind::KernelsLoop:
-  case openacc::EndDirectiveKind::Loop:
-  case openacc::EndDirectiveKind::Serial:
-  case openacc::EndDirectiveKind::SerialLoop:
-    failAccAstInvariant(
-        "unsupported-end-directive",
-        "typed OpenACC end marker has no supported SgAcc begin construct");
-  }
-  failAccAstInvariant("unsupported-end-directive-kind",
-                      "invalid typed OpenACC end-directive kind");
-}
-
-void validateDirectiveForSageImpl(const openacc::Directive &directive) {
-  std::visit(Overloaded{
-                 [](const openacc::GeneralDirective &value) {
-                   validateGeneralDirectiveForSage(value);
-                 },
-                 [](const openacc::CacheDirective &) {},
-                 [](const openacc::EndDirective &value) {
-                   validateEndDirectiveForSage(value);
-                 },
-             },
-             directive.payload());
-}
-
-SgAccExpressionClause *buildExpressionClause(SgPragmaDeclaration *pragma,
-                                             const openacc::Clause &clause) {
-  return std::visit(
-      Overloaded{
-          [pragma](
-              const openacc::CollapseClause &value) -> SgAccExpressionClause * {
-            return new SgAccCollapseClause(parseAccExpression(
-                pragma, value.count.spelling(), "collapse count"));
-          },
-          [pragma](
-              const openacc::NumGangsClause &value) -> SgAccExpressionClause * {
-            return new SgAccNumGangsClause(parseAccExpression(
-                pragma, value.values.values().front().spelling(),
-                "num_gangs expression"));
-          },
-          [pragma](const openacc::NumWorkersClause &value)
-              -> SgAccExpressionClause * {
-            return new SgAccNumWorkersClause(parseAccExpression(
-                pragma, value.value.spelling(), "num_workers expression"));
-          },
-          [pragma](const openacc::VectorLengthClause &value)
-              -> SgAccExpressionClause * {
-            return new SgAccVectorLengthClause(parseAccExpression(
-                pragma, value.value.spelling(), "vector_length expression"));
-          },
-          [pragma](
-              const openacc::AsyncClause &value) -> SgAccExpressionClause * {
-            return new SgAccAsyncClause(
-                value.argument
-                    ? parseAccExpression(pragma, value.argument->spelling(),
-                                         "async expression")
-                    : nullptr);
-          },
-          [pragma](const openacc::IfClause &value) -> SgAccExpressionClause * {
-            return new SgAccIfClause(parseAccExpression(
-                pragma, value.condition.spelling(), "if condition"));
-          },
-          [pragma](
-              const openacc::VectorClause &value) -> SgAccExpressionClause * {
-            return new SgAccVectorClause(
-                value.argument ? parseAccExpression(
-                                     pragma, value.argument->value.spelling(),
-                                     "vector expression")
-                               : nullptr);
-          },
-          [](const auto &) -> SgAccExpressionClause * {
-            failAccAstInvariant("clause-dispatch",
-                                "non-expression OpenACC clause reached the "
-                                "expression-clause builder");
-          },
-      },
-      clause);
-}
-
-SgAccVariablesClause *buildVariablesClause(SgPragmaDeclaration *pragma,
-                                           const openacc::Clause &clause) {
-  return std::visit(
-      Overloaded{
-          [pragma](const openacc::CopyClause &value) -> SgAccVariablesClause * {
-            return new SgAccCopyClause(
-                parseAccVariables(pragma, value.variables, "copy variable"));
-          },
-          [pragma](
-              const openacc::CopyInClause &value) -> SgAccVariablesClause * {
-            return new SgAccCopyinClause(
-                parseAccVariables(pragma, value.variables, "copyin variable"));
-          },
-          [pragma](
-              const openacc::CopyOutClause &value) -> SgAccVariablesClause * {
-            return new SgAccCopyoutClause(
-                parseAccVariables(pragma, value.variables, "copyout variable"));
-          },
-          [pragma](
-              const openacc::CreateClause &value) -> SgAccVariablesClause * {
-            return new SgAccCreateClause(
-                parseAccVariables(pragma, value.variables, "create variable"));
-          },
-          [pragma](
-              const openacc::ReductionClause &value) -> SgAccVariablesClause * {
-            return new SgAccReductionClause(
-                parseAccVariables(pragma, value.variables,
-                                  "reduction variable"),
-                static_cast<int>(value.op));
-          },
-          [pragma](
-              const openacc::VarListClause &value) -> SgAccVariablesClause * {
-            SgExprListExp *variables = parseAccVariables(
-                pragma, value.variables, "variable-list item");
-            switch (value.kind) {
-            case openacc::VarListClauseKind::Delete:
-              return new SgAccDeleteClause(variables);
-            case openacc::VarListClauseKind::DevicePtr:
-              return new SgAccDeviceptrClause(variables);
-            case openacc::VarListClauseKind::Present:
-              return new SgAccPresentClause(variables);
-            case openacc::VarListClauseKind::Private:
-              return new SgAccPrivateClause(variables);
-            default:
-              failAccAstInvariant(
-                  "clause-dispatch",
-                  "unsupported variable-list kind reached SgAcc conversion");
-            }
-          },
-          [](const auto &) -> SgAccVariablesClause * {
-            failAccAstInvariant("clause-dispatch",
-                                "non-variable OpenACC clause reached the "
-                                "variables-clause builder");
-          },
-      },
-      clause);
-}
-
-SgAccClause *buildSimpleClause(const openacc::Clause &clause) {
-  return std::visit(
-      Overloaded{
-          [](const openacc::DefaultClause &value) -> SgAccClause * {
-            return new SgAccDefaultClause(static_cast<int>(value.value));
-          },
-          [](const openacc::GangClause &) -> SgAccClause * {
-            return new SgAccGangClause();
-          },
-          [](const openacc::FlagClause &value) -> SgAccClause * {
-            switch (value.kind) {
-            case openacc::FlagClauseKind::Capture:
-              return new SgAccCaptureClause();
-            case openacc::FlagClauseKind::Read:
-              return new SgAccReadClause();
-            case openacc::FlagClauseKind::Seq:
-              return new SgAccSeqClause();
-            case openacc::FlagClauseKind::Update:
-              return new SgAccUpdateClause();
-            case openacc::FlagClauseKind::Write:
-              return new SgAccWriteClause();
-            default:
-              failAccAstInvariant(
-                  "clause-dispatch",
-                  "unsupported flag kind reached SgAcc conversion");
-            }
-          },
-          [](const auto &) -> SgAccClause * {
-            failAccAstInvariant("clause-dispatch",
-                                "non-simple OpenACC clause reached the "
-                                "simple-clause builder");
-          },
-      },
-      clause);
-}
-
-void finalizeAccClausePayloadOwnership(SgAccClause *clause) {
-  if (clause == nullptr || clause->get_parent() != nullptr) {
-    failAccAstInvariant(
-        "clause-payload-owner",
-        "OpenACC clause payload finalization requires an unowned clause");
-  }
-
-  if (SgAccExpressionClause *expressionClause =
-          isSgAccExpressionClause(clause)) {
-    SgExpression *expression = expressionClause->get_expression();
-    const bool expressionIsOptional = isSgAccAsyncClause(clause) != nullptr ||
-                                      isSgAccVectorClause(clause) != nullptr;
-    if (expression == nullptr) {
-      if (!expressionIsOptional) {
-        failAccAstInvariant("required-expression",
-                            clause->class_name() +
-                                " has no required host expression");
-      }
-    } else {
-      if (expression->get_parent() != nullptr) {
-        failAccAstInvariant("expression-owner",
-                            clause->class_name() +
-                                " expression already has an AST owner");
-      }
+        tree != nullptr ? expressions_.build(*tree) : nullptr;
+    auto *clause = new Clause(expression);
+    if (expression != nullptr)
       expression->set_parent(clause);
-    }
+    return clause;
   }
 
-  if (SgAccVariablesClause *variablesClause = isSgAccVariablesClause(clause)) {
-    SgExprListExp *variables = variablesClause->get_variables();
-    if (variables == nullptr || variables->get_parent() != nullptr ||
-        variables->get_expressions().empty()) {
-      failAccAstInvariant(
-          "required-variable-list",
-          clause->class_name() +
-              " requires one unowned non-empty variable-list wrapper");
-    }
-    for (SgExpression *variable : variables->get_expressions()) {
-      if (variable == nullptr || variable->get_parent() != variables) {
-        failAccAstInvariant(
-            "variable-list-owner",
-            clause->class_name() +
-                " contains a null variable or one with the wrong list owner");
-      }
-    }
+  template <typename Clause, typename... Rest>
+  SgAccClause *withVariables(const RoupClauseItemList &items,
+                             Rest... rest) const {
+    SgExprListExp *variables = expressions_.buildList(items);
+    auto *clause = new Clause(variables, rest...);
     variables->set_parent(clause);
+    return clause;
+  }
+
+  SgAccClause *build(const RoupAccClausePayload &payload) const;
+  SgAccClause *buildBare(RoupAccClauseKind kind) const;
+  SgAccClause *buildWithExpression(RoupAccClauseKind kind,
+                                   const RoupExpr &expression) const;
+  SgAccClause *buildWithItems(RoupAccClauseKind kind,
+                              const RoupClauseItemList &items) const;
+  SgAccClause *buildData(const RoupAccDataClause &data) const;
+  SgAccClause *buildCopy(const RoupAccCopyClause &copy) const;
+
+  const RoupExpressions expressions_;
+};
+
+[[noreturn]] void unsupportedClause(const char *clause) {
+  fail("unsupported-clause", std::string("Sage has no node for ") + clause);
+}
+
+SgAccClause::acc_reduction_operator_enum
+reductionOperator(RoupAccReductionOperator operation) {
+  switch (operation) {
+  case ROUP_ACC_REDUCTION_OPERATOR_ADD:
+    return SgAccClause::e_acc_reduction_plus;
+  case ROUP_ACC_REDUCTION_OPERATOR_MUL:
+    return SgAccClause::e_acc_reduction_mul;
+  case ROUP_ACC_REDUCTION_OPERATOR_MAX:
+    return SgAccClause::e_acc_reduction_max;
+  case ROUP_ACC_REDUCTION_OPERATOR_MIN:
+    return SgAccClause::e_acc_reduction_min;
+  case ROUP_ACC_REDUCTION_OPERATOR_BIT_AND:
+    return SgAccClause::e_acc_reduction_bitand;
+  case ROUP_ACC_REDUCTION_OPERATOR_BIT_OR:
+    return SgAccClause::e_acc_reduction_bitor;
+  case ROUP_ACC_REDUCTION_OPERATOR_BIT_XOR:
+    return SgAccClause::e_acc_reduction_bitxor;
+  case ROUP_ACC_REDUCTION_OPERATOR_LOG_AND:
+    return SgAccClause::e_acc_reduction_logand;
+  case ROUP_ACC_REDUCTION_OPERATOR_LOG_OR:
+    return SgAccClause::e_acc_reduction_logor;
+  default:
+    fail("reduction-operator", "an operator of Fortran in C or C++");
   }
 }
 
-void convertClauses(SgStatement *result, SgPragmaDeclaration *pragma,
-                    const std::vector<openacc::Clause> &clauses) {
-  for (const openacc::Clause &clause : clauses) {
-    SgAccClause *converted = std::visit(
-        Overloaded{
-            [pragma, &clause](const openacc::AsyncClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma,
-             &clause](const openacc::CollapseClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::IfClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma,
-             &clause](const openacc::NumGangsClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma,
-             &clause](const openacc::NumWorkersClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::VectorClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma,
-             &clause](const openacc::VectorLengthClause &) -> SgAccClause * {
-              return buildExpressionClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::CopyClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::CopyInClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::CopyOutClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::CreateClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [pragma,
-             &clause](const openacc::ReductionClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [pragma, &clause](const openacc::VarListClause &) -> SgAccClause * {
-              return buildVariablesClause(pragma, clause);
-            },
-            [&clause](const openacc::DefaultClause &) -> SgAccClause * {
-              return buildSimpleClause(clause);
-            },
-            [&clause](const openacc::FlagClause &) -> SgAccClause * {
-              return buildSimpleClause(clause);
-            },
-            [&clause](const openacc::GangClause &) -> SgAccClause * {
-              return buildSimpleClause(clause);
-            },
-            [](const auto &) -> SgAccClause * {
-              failAccAstInvariant(
-                  "clause-dispatch",
-                  "unsupported typed clause reached SgAcc conversion");
-            },
-        },
-        clause);
-    if (converted == nullptr) {
-      failAccAstInvariant("clause-dispatch",
-                          "SgAcc clause conversion produced no node");
+SgAccClause *Clauses::build(const RoupAccClausePayload &payload) const {
+  switch (payload.tag) {
+  case ROUP_ACC_CLAUSE_PAYLOAD_BARE:
+    return buildBare(payload.bare);
+  case ROUP_ACC_CLAUSE_PAYLOAD_EXPRESSION:
+    return buildWithExpression(payload.expression.kind,
+                               payload.expression.value);
+  case ROUP_ACC_CLAUSE_PAYLOAD_NUM_GANGS:
+    if (payload.num_gangs.count != 1)
+      unsupportedClause("num_gangs with more than one value");
+    return withExpression<SgAccNumGangsClause>(payload.num_gangs.items);
+  case ROUP_ACC_CLAUSE_PAYLOAD_ITEM_LIST:
+    return buildWithItems(payload.item_list.kind, payload.item_list.items);
+  case ROUP_ACC_CLAUSE_PAYLOAD_COLLAPSE:
+    if (payload.collapse.force)
+      unsupportedClause("collapse with force");
+    return withExpression<SgAccCollapseClause>(&payload.collapse.count);
+  case ROUP_ACC_CLAUSE_PAYLOAD_DEFAULT:
+    return new SgAccDefaultClause(payload.default_ == ROUP_ACC_DEFAULT_KIND_NONE
+                                      ? SgAccClause::e_acc_default_none
+                                      : SgAccClause::e_acc_default_present);
+  case ROUP_ACC_CLAUSE_PAYLOAD_COPY:
+    return buildCopy(payload.copy);
+  case ROUP_ACC_CLAUSE_PAYLOAD_CREATE:
+    if (payload.create.modifiers.count != 0)
+      fail("unsupported-data-modifier",
+           "SgAccCreateClause cannot represent typed create modifiers");
+    return withVariables<SgAccCreateClause>(payload.create.variables);
+  case ROUP_ACC_CLAUSE_PAYLOAD_DATA:
+    return buildData(payload.data);
+  case ROUP_ACC_CLAUSE_PAYLOAD_GANG:
+    if (payload.gang.count != 0)
+      unsupportedClause("gang with arguments");
+    return new SgAccGangClause();
+  case ROUP_ACC_CLAUSE_PAYLOAD_VECTOR:
+    switch (payload.vector.tag) {
+    case ROUP_ACC_VECTOR_CLAUSE_BARE:
+      return withExpression<SgAccVectorClause>(nullptr);
+    case ROUP_ACC_VECTOR_CLAUSE_LENGTH:
+      return withExpression<SgAccVectorClause>(payload.vector.length);
+    case ROUP_ACC_VECTOR_CLAUSE_EXPRESSION:
+      return withExpression<SgAccVectorClause>(payload.vector.expression);
     }
-    finalizeAccClausePayloadOwnership(converted);
-    SageInterface::setOneSourcePositionForTransformation(converted);
-    attachAccClause(result, converted);
+    break;
+  case ROUP_ACC_CLAUSE_PAYLOAD_REDUCTION:
+    return withVariables<SgAccReductionClause>(
+        payload.reduction.variables,
+        reductionOperator(payload.reduction.operator_));
+  case ROUP_ACC_CLAUSE_PAYLOAD_TILE:
+    unsupportedClause("tile");
+  case ROUP_ACC_CLAUSE_PAYLOAD_BIND:
+    unsupportedClause("bind");
+  case ROUP_ACC_CLAUSE_PAYLOAD_DEVICE_TYPE:
+    unsupportedClause("device_type");
+  case ROUP_ACC_CLAUSE_PAYLOAD_WORKER:
+    unsupportedClause("worker");
+  case ROUP_ACC_CLAUSE_PAYLOAD_WAIT:
+    unsupportedClause("wait");
+  }
+  ROSE_ABORT();
+}
+
+SgAccClause *Clauses::buildBare(RoupAccClauseKind kind) const {
+  switch (kind) {
+  case ROUP_ACC_CLAUSE_KIND_ASYNC:
+    return withExpression<SgAccAsyncClause>(nullptr);
+  case ROUP_ACC_CLAUSE_KIND_CAPTURE:
+    return new SgAccCaptureClause();
+  case ROUP_ACC_CLAUSE_KIND_READ:
+    return new SgAccReadClause();
+  case ROUP_ACC_CLAUSE_KIND_SEQ:
+    return new SgAccSeqClause();
+  case ROUP_ACC_CLAUSE_KIND_UPDATE:
+    return new SgAccUpdateClause();
+  case ROUP_ACC_CLAUSE_KIND_WRITE:
+    return new SgAccWriteClause();
+  case ROUP_ACC_CLAUSE_KIND_AUTO:
+    unsupportedClause("auto");
+  case ROUP_ACC_CLAUSE_KIND_FINALIZE:
+    unsupportedClause("finalize");
+  case ROUP_ACC_CLAUSE_KIND_IF_PRESENT:
+    unsupportedClause("if_present");
+  case ROUP_ACC_CLAUSE_KIND_INDEPENDENT:
+    unsupportedClause("independent");
+  case ROUP_ACC_CLAUSE_KIND_NO_HOST:
+    unsupportedClause("nohost");
+  case ROUP_ACC_CLAUSE_KIND_SELF_CLAUSE:
+    unsupportedClause("self");
+  default:
+    fail("clause", "a clause without its argument");
   }
 }
 
-SgAccClauseBodyStatement *
-buildBodyDirective(SgPragmaDeclaration *pragma,
-                   const openacc::GeneralDirective &directive) {
+SgAccClause *Clauses::buildWithExpression(RoupAccClauseKind kind,
+                                          const RoupExpr &expression) const {
+  switch (kind) {
+  case ROUP_ACC_CLAUSE_KIND_ASYNC:
+    return withExpression<SgAccAsyncClause>(&expression);
+  case ROUP_ACC_CLAUSE_KIND_IF:
+    return withExpression<SgAccIfClause>(&expression);
+  case ROUP_ACC_CLAUSE_KIND_NUM_WORKERS:
+    return withExpression<SgAccNumWorkersClause>(&expression);
+  case ROUP_ACC_CLAUSE_KIND_VECTOR_LENGTH:
+    return withExpression<SgAccVectorLengthClause>(&expression);
+  case ROUP_ACC_CLAUSE_KIND_DEFAULT_ASYNC:
+    unsupportedClause("default_async");
+  case ROUP_ACC_CLAUSE_KIND_DEVICE_NUM:
+    unsupportedClause("device_num");
+  case ROUP_ACC_CLAUSE_KIND_SELF_CLAUSE:
+    unsupportedClause("self");
+  default:
+    fail("clause", "an expression in a clause that has none");
+  }
+}
+
+SgAccClause *Clauses::buildWithItems(RoupAccClauseKind kind,
+                                     const RoupClauseItemList &items) const {
+  switch (kind) {
+  case ROUP_ACC_CLAUSE_KIND_DEVICE_PTR:
+    return withVariables<SgAccDeviceptrClause>(items);
+  case ROUP_ACC_CLAUSE_KIND_PRESENT:
+    return withVariables<SgAccPresentClause>(items);
+  case ROUP_ACC_CLAUSE_KIND_PRIVATE:
+    return withVariables<SgAccPrivateClause>(items);
+  case ROUP_ACC_CLAUSE_KIND_FIRSTPRIVATE:
+    unsupportedClause("firstprivate");
+  case ROUP_ACC_CLAUSE_KIND_NO_CREATE:
+    unsupportedClause("no_create");
+  case ROUP_ACC_CLAUSE_KIND_SELF_CLAUSE:
+    unsupportedClause("self");
+  default:
+    fail("clause", "a list in a clause that has none");
+  }
+}
+
+SgAccClause *Clauses::buildData(const RoupAccDataClause &data) const {
+  switch (data.kind) {
+  case ROUP_ACC_DATA_KIND_DELETE:
+    return withVariables<SgAccDeleteClause>(data.variables);
+  case ROUP_ACC_DATA_KIND_ATTACH:
+    unsupportedClause("attach");
+  case ROUP_ACC_DATA_KIND_DETACH:
+    unsupportedClause("detach");
+  case ROUP_ACC_DATA_KIND_USE_DEVICE:
+    unsupportedClause("use_device");
+  case ROUP_ACC_DATA_KIND_LINK:
+    unsupportedClause("link");
+  case ROUP_ACC_DATA_KIND_DEVICE_RESIDENT:
+    unsupportedClause("device_resident");
+  case ROUP_ACC_DATA_KIND_DEVICE:
+    unsupportedClause("device");
+  }
+  ROSE_ABORT();
+}
+
+SgAccClause *Clauses::buildCopy(const RoupAccCopyClause &copy) const {
+  const bool has_modifiers = copy.modifiers.count != 0;
+  switch (copy.kind) {
+  case ROUP_ACC_COPY_KIND_COPY:
+    if (has_modifiers)
+      fail("unsupported-data-modifier",
+           "SgAccCopyClause cannot represent typed copy modifiers");
+    return withVariables<SgAccCopyClause>(copy.variables);
+  case ROUP_ACC_COPY_KIND_COPY_IN:
+    if (has_modifiers)
+      fail("unsupported-data-modifier",
+           "SgAccCopyinClause cannot represent typed copyin modifiers");
+    return withVariables<SgAccCopyinClause>(copy.variables);
+  case ROUP_ACC_COPY_KIND_COPY_OUT:
+    if (has_modifiers)
+      fail("unsupported-data-modifier",
+           "SgAccCopyoutClause cannot represent typed copyout modifiers");
+    return withVariables<SgAccCopyoutClause>(copy.variables);
+  }
+  ROSE_ABORT();
+}
+
+template <typename Directive>
+SgStatement *buildBodyDirective(SgPragmaDeclaration *pragma,
+                                const RoupAccDirective &tree,
+                                const Clauses &clauses) {
   SgStatement *body = SageInterface::getNextStatement(pragma);
-  if (body == nullptr) {
-    failAccAstInvariant("directive-body",
-                        "OpenACC structured directive has no following body");
-  }
-
-  SgAccClauseBodyStatement *result = nullptr;
-  switch (directive.kind) {
-  case openacc::DirectiveKind::Atomic:
-    result = new SgAccAtomicStatement(nullptr, body);
-    break;
-  case openacc::DirectiveKind::Data:
-    result = new SgAccDataStatement(nullptr, body);
-    break;
-  case openacc::DirectiveKind::Kernels:
-    result = new SgAccKernelsStatement(nullptr, body);
-    break;
-  case openacc::DirectiveKind::Parallel:
-    result = new SgAccParallelStatement(nullptr, body);
-    break;
-  case openacc::DirectiveKind::ParallelLoop:
-    result = new SgAccParallelLoopStatement(nullptr, body);
-    break;
-  default:
-    failAccAstInvariant("directive-dispatch",
-                        "non-structured OpenACC directive reached the body "
-                        "directive builder");
-  }
-  if (result == nullptr) {
-    failAccAstInvariant("directive-dispatch",
-                        "structured OpenACC conversion produced no node");
-  }
-
+  if (body == nullptr)
+    fail("directive-body", "no statement follows the directive");
+  auto *directive = new Directive(nullptr, body);
+  clauses.append(directive, directive->get_clauses(), tree.clauses);
   SageInterface::detachUnchangedStatement(body);
-  body->set_parent(result);
-  convertClauses(result, pragma, directive.defaultClauses);
-  return result;
+  body->set_parent(directive);
+  return directive;
 }
 
-SgAccClauseStatement *
-buildClauseDirective(SgPragmaDeclaration *pragma,
-                     const openacc::GeneralDirective &directive) {
-  SgAccClauseStatement *result = nullptr;
-  switch (directive.kind) {
-  case openacc::DirectiveKind::EnterData:
-    result = new SgAccEnterDataStatement();
-    break;
-  case openacc::DirectiveKind::ExitData:
-    result = new SgAccExitDataStatement();
-    break;
-  case openacc::DirectiveKind::Routine:
-    result = new SgAccRoutineStatement(
-        directive.routineName ? SgName(directive.routineName->spelling())
-                              : SgName());
-    break;
-  case openacc::DirectiveKind::Wait: {
-    SgExprListExp *queues = nullptr;
-    SgExpression *deviceNumber = nullptr;
-    bool hasQueuesKeyword = false;
-    if (directive.waitArgument) {
-      const openacc::WaitArgument &argument = *directive.waitArgument;
-      if (argument.deviceNumber) {
-        deviceNumber = parseAccExpression(
-            pragma, argument.deviceNumber->spelling(), "wait device number");
-      }
-      if (argument.queues) {
-        queues = parseAccExpressionList(pragma, *argument.queues,
-                                        "wait queue expression");
-      }
-      hasQueuesKeyword = argument.hasQueuesKeyword;
-    }
-    result = new SgAccWaitStatement(queues, deviceNumber, hasQueuesKeyword);
-    if (queues != nullptr) {
-      queues->set_parent(result);
-    }
-    if (deviceNumber != nullptr) {
-      deviceNumber->set_parent(result);
-    }
-    break;
+template <typename Directive>
+SgStatement *withClauses(Directive *directive, const RoupAccDirective &tree,
+                         const Clauses &clauses) {
+  clauses.append(directive, directive->get_clauses(), tree.clauses);
+  return directive;
+}
+
+SgStatement *buildWait(const RoupAccDirective &tree, const Clauses &clauses) {
+  SgExprListExp *queues = nullptr;
+  SgExpression *device_number = nullptr;
+  bool has_queues_keyword = false;
+  if (tree.parameter != nullptr) {
+    const RoupAccWaitDirective &wait = *tree.parameter->wait;
+    if (wait.devnum != nullptr)
+      device_number = clauses.expressions().build(*wait.devnum);
+    if (wait.queues.count != 0)
+      queues = clauses.expressions().buildList(wait.queues);
+    has_queues_keyword = wait.queues_keyword;
   }
+  auto *directive =
+      new SgAccWaitStatement(queues, device_number, has_queues_keyword);
+  if (queues != nullptr)
+    queues->set_parent(directive);
+  if (device_number != nullptr)
+    device_number->set_parent(directive);
+  return withClauses(directive, tree, clauses);
+}
+
+SgStatement *buildCache(const RoupAccDirective &tree, const Clauses &clauses) {
+  const RoupAccCacheDirective &cache = tree.parameter->cache;
+  SgExprListExp *variables = SageBuilder::buildExprListExp();
+  for (size_t index = 0; index < cache.items.count; ++index) {
+    const RoupAccCacheItem &item = cache.items.items[index];
+    variables->append_expression(clauses.expressions().build(
+        item.tag == ROUP_ACC_CACHE_ITEM_ARRAY_ELEMENT
+            ? item.array_element
+            : item.contiguous_subarray));
+  }
+  auto *directive = new SgAccCacheStatement(variables, cache.readonly ? 1 : 0);
+  variables->set_parent(directive);
+  return directive;
+}
+
+SgStatement *buildDirective(SgPragmaDeclaration *pragma,
+                            const RoupAccDirective &tree,
+                            const Clauses &clauses) {
+  switch (tree.kind) {
+  case ROUP_ACC_DIRECTIVE_KIND_ATOMIC:
+    return buildBodyDirective<SgAccAtomicStatement>(pragma, tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_DATA:
+    return buildBodyDirective<SgAccDataStatement>(pragma, tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_KERNELS:
+    return buildBodyDirective<SgAccKernelsStatement>(pragma, tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_PARALLEL:
+    return buildBodyDirective<SgAccParallelStatement>(pragma, tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_PARALLEL_LOOP:
+    return buildBodyDirective<SgAccParallelLoopStatement>(pragma, tree,
+                                                          clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_ENTER_DATA:
+    return withClauses(new SgAccEnterDataStatement(), tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_EXIT_DATA:
+    return withClauses(new SgAccExitDataStatement(), tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_ROUTINE:
+    return withClauses(
+        new SgAccRoutineStatement(tree.parameter != nullptr
+                                      ? stringOf(tree.parameter->routine)
+                                      : std::string()),
+        tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_WAIT:
+    return buildWait(tree, clauses);
+  case ROUP_ACC_DIRECTIVE_KIND_CACHE:
+    return buildCache(tree, clauses);
   default:
-    failAccAstInvariant("directive-dispatch",
-                        "non-clause OpenACC directive reached the clause "
-                        "directive builder");
-  }
-  if (result == nullptr) {
-    failAccAstInvariant("directive-dispatch",
-                        "OpenACC clause directive conversion produced no "
-                        "node");
-  }
-  convertClauses(result, pragma, directive.defaultClauses);
-  return result;
-}
-
-SgStatement *buildGeneralDirective(SgPragmaDeclaration *pragma,
-                                   const openacc::GeneralDirective &directive) {
-  switch (directive.kind) {
-  case openacc::DirectiveKind::Atomic:
-  case openacc::DirectiveKind::Data:
-  case openacc::DirectiveKind::Kernels:
-  case openacc::DirectiveKind::Parallel:
-  case openacc::DirectiveKind::ParallelLoop:
-    return buildBodyDirective(pragma, directive);
-  case openacc::DirectiveKind::EnterData:
-  case openacc::DirectiveKind::ExitData:
-  case openacc::DirectiveKind::Routine:
-  case openacc::DirectiveKind::Wait:
-    return buildClauseDirective(pragma, directive);
-  default:
-    failAccAstInvariant("directive-dispatch",
-                        "unsupported general directive reached SgAcc "
-                        "conversion");
+    ROSE_ABORT();
   }
 }
 
-SgStatement *buildCacheDirective(SgPragmaDeclaration *pragma,
-                                 const openacc::CacheDirective &directive) {
-  SgExprListExp *variables =
-      parseAccVariables(pragma, directive.variables, "cache variable");
-  if (variables == nullptr || variables->get_parent() != nullptr ||
-      variables->get_expressions().empty()) {
-    failAccAstInvariant(
-        "cache-variable-list",
-        "cache requires one unowned non-empty variable-list wrapper");
+// Stops the compiler if Sage has no node for the directive.
+void requireNode(RoupAccDirectiveKind kind) {
+  const auto unsupported = [](const char *directive) {
+    fail("unsupported-directive",
+         std::string("Sage has no node for ") + directive);
+  };
+  switch (kind) {
+  case ROUP_ACC_DIRECTIVE_KIND_ATOMIC:
+  case ROUP_ACC_DIRECTIVE_KIND_CACHE:
+  case ROUP_ACC_DIRECTIVE_KIND_DATA:
+  case ROUP_ACC_DIRECTIVE_KIND_ENTER_DATA:
+  case ROUP_ACC_DIRECTIVE_KIND_EXIT_DATA:
+  case ROUP_ACC_DIRECTIVE_KIND_KERNELS:
+  case ROUP_ACC_DIRECTIVE_KIND_PARALLEL:
+  case ROUP_ACC_DIRECTIVE_KIND_PARALLEL_LOOP:
+  case ROUP_ACC_DIRECTIVE_KIND_ROUTINE:
+  case ROUP_ACC_DIRECTIVE_KIND_WAIT:
+    return;
+  case ROUP_ACC_DIRECTIVE_KIND_END:
+    fail("end-directive", "C and C++ have no end directives");
+  case ROUP_ACC_DIRECTIVE_KIND_DECLARE:
+    unsupported("declare");
+  case ROUP_ACC_DIRECTIVE_KIND_HOST_DATA:
+    unsupported("host_data");
+  case ROUP_ACC_DIRECTIVE_KIND_INIT:
+    unsupported("init");
+  case ROUP_ACC_DIRECTIVE_KIND_KERNELS_LOOP:
+    unsupported("kernels loop");
+  case ROUP_ACC_DIRECTIVE_KIND_LOOP:
+    unsupported("loop");
+  case ROUP_ACC_DIRECTIVE_KIND_SERIAL:
+    unsupported("serial");
+  case ROUP_ACC_DIRECTIVE_KIND_SERIAL_LOOP:
+    unsupported("serial loop");
+  case ROUP_ACC_DIRECTIVE_KIND_SET:
+    unsupported("set");
+  case ROUP_ACC_DIRECTIVE_KIND_SHUTDOWN:
+    unsupported("shutdown");
+  case ROUP_ACC_DIRECTIVE_KIND_UPDATE:
+    unsupported("update");
   }
-  SgAccCacheStatement *result =
-      new SgAccCacheStatement(variables, directive.readOnly ? 1 : 0);
-  if (result == nullptr) {
-    failAccAstInvariant("cache", "cache conversion produced no statement");
-  }
-  variables->set_parent(result);
-  return result;
-}
-
-void finalizeConvertedDirective(SgPragmaDeclaration *pragma,
-                                SgStatement *result) {
-  if (pragma == nullptr || result == nullptr) {
-    failAccAstInvariant("directive-owner",
-                        "cannot finalize a null OpenACC pragma or statement");
-  }
-  if (pragma->get_scope() == nullptr) {
-    failAccAstInvariant("directive-owner",
-                        "OpenACC pragma has no lexical scope");
-  }
-
-  SageInterface::setOneSourcePositionForTransformation(result);
-  copyStartFileInfo(pragma, result);
-  copyEndFileInfo(pragma, result);
-
-  // Establish the exact structural and physical-output owner before moving
-  // preprocessing records. Detached converted directives are not valid
-  // preprocessing destinations.
-  SageInterface::replaceStatement(pragma, result);
-  SageInterface::movePreprocessingInfo(pragma, result);
 }
 
 } // namespace
 
-void validateOpenACCDirectiveForSage(const openacc::Directive &directive) {
-  validateDirectiveForSageImpl(directive);
+void OpenACCDirective::Free::operator()(const RoupParseResult *result) const {
+  roup_free(result);
 }
 
-SgStatement *convertOpenACCDirective(SgPragmaDeclaration *pragma,
-                                     const openacc::Directive &directive) {
-  if (pragma == nullptr) {
-    failAccAstInvariant("directive-owner",
-                        "typed OpenACC directive has no pragma owner");
-  }
+const RoupAccDirective &OpenACCDirective::tree() const {
+  return result_->openacc->directive;
+}
 
-  // This complete semantic validation must run before body removal, clause
-  // construction, or any other AST mutation.
-  validateOpenACCDirectiveForSage(directive);
-
-  SgStatement *result = std::visit(
-      Overloaded{
-          [pragma](const openacc::GeneralDirective &value) {
-            return buildGeneralDirective(pragma, value);
-          },
-          [pragma](const openacc::CacheDirective &value) {
-            return buildCacheDirective(pragma, value);
-          },
-          [](const openacc::EndDirective &) -> SgStatement * {
-            failAccAstInvariant("end-conversion",
-                                "OpenACC end marker reached AST conversion");
-          },
-      },
-      directive.payload());
-  if (result == nullptr) {
-    failAccAstInvariant("directive-dispatch",
-                        "typed OpenACC conversion produced no statement");
+OpenACCDirective::OpenACCDirective(SgPragmaDeclaration *pragma)
+    : pragma_(pragma),
+      source_("#pragma " + pragma->get_pragma()->get_pragma()) {
+  const SgSourceFile *file = SageInterface::getEnclosingSourceFile(pragma);
+  ROSE_ASSERT(file != nullptr);
+  result_.reset(roup_parse_openacc(source_.data(), source_.size(),
+                                   hostStandard(*file), ROUP_SOURCE_FORM_PRAGMA,
+                                   nullptr));
+  const RoupDiagnostic *problem =
+      result_->error != nullptr ? result_->error : result_->openacc->violation;
+  if (problem != nullptr) {
+    std::cerr << pragma->get_file_info()->get_filenameString() << ':'
+              << pragma->get_file_info()->get_line() << ": in '" << source_
+              << "'\n";
+    const RoupSourceLocation &start = problem->primary.start;
+    fail("parse", std::to_string(start.line) + ':' +
+                      std::to_string(start.column) + ": " +
+                      stringOf(problem->message));
   }
-  finalizeConvertedDirective(pragma, result);
-  return result;
+  requireNode(tree().kind);
+}
+
+void OpenACCDirective::convert() const {
+  SgStatement *directive =
+      buildDirective(pragma_, tree(), Clauses(pragma_, source_));
+  SageInterface::setOneSourcePositionForTransformation(directive);
+  copyStartFileInfo(pragma_, directive);
+  copyEndFileInfo(pragma_, directive);
+
+  // The directive needs its place in the tree before it can take over the
+  // comments.
+  SageInterface::replaceStatement(pragma_, directive);
+  SageInterface::movePreprocessingInfo(pragma_, directive);
 }

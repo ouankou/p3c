@@ -6,16 +6,10 @@
 # SPDX-License-Identifier: (BSD-3-Clause)
 #*****************************************************************************************************************#
 
-add_executable(rex_wasm
-  rex_wasm.cpp
-  openacc_wasm_stubs.cpp
-  ../frontend/SageIII/accparser/src/OpenACCIR.cpp
-  ../frontend/SageIII/accparser/src/OpenACCIRToString.cpp)
+add_executable(rex_wasm rex_wasm.cpp)
 
 target_link_libraries(rex_wasm PRIVATE ROSE_DLL)
 target_compile_features(rex_wasm PRIVATE cxx_std_17)
-target_include_directories(rex_wasm PRIVATE
-  "${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/accparser/src")
 target_compile_definitions(rex_wasm PRIVATE
   "REX_WASM_CLANG_RESOURCE_DIR=\"${REX_WASM_VIRTUAL_CLANG_RESOURCE_DIR}\"")
 

@@ -243,6 +243,7 @@ bool isComparison(Surface surface) {
   case SgFunctionCallExp::e_binary_less_equal:
   case SgFunctionCallExp::e_binary_greater:
   case SgFunctionCallExp::e_binary_greater_equal:
+  case SgFunctionCallExp::e_binary_spaceship:
     return true;
   default:
     return false;
@@ -469,8 +470,9 @@ SgType *typeOfRewritten(Surface surface, const Candidate &candidate,
       fail("only an 'operator==' of type bool stands for other comparisons");
     return truth;
   }
+  const bool is_three_way = surface == SgFunctionCallExp::e_binary_spaceship;
   if (isComparisonCategory(result))
-    return truth;
+    return is_three_way ? valueType(result) : truth;
   // "(x <=> y) < 0" or "0 < (y <=> x)"
   CallArguments operands = {CallArgument(result), CallArgument::zero()};
   if (candidate.rewriting == Rewriting::swapped)
@@ -481,6 +483,9 @@ SgType *typeOfRewritten(Surface surface, const Candidate &candidate,
   if (builtInFunctions(BuiltInOperator::order, operands, names.directive())
           .empty())
     fail("the result of 'operator<=>' cannot be compared with 0");
+  if (is_three_way)
+    fail("the comparison of a number with 0 has a type of the standard "
+         "library");
   return truth;
 }
 

@@ -34,18 +34,6 @@ jobs:
       - name: Install system dependencies
         run: scripts/ci-install-deps docs
 
-      - name: Install ANTLR4 tool (4.10.1)
-        run: |
-          set -euo pipefail
-          mkdir -p .tools/antlr4
-          curl -L https://www.antlr.org/download/antlr-4.10.1-complete.jar \
-            -o .tools/antlr4/antlr-4.10.1-complete.jar
-          cat > .tools/antlr4/antlr4 <<'SH'
-          #!/usr/bin/env bash
-          exec java -jar "$(dirname "$0")/antlr-4.10.1-complete.jar" "$@"
-          SH
-          chmod +x .tools/antlr4/antlr4
-
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -56,7 +44,6 @@ jobs:
           source scripts/ci-llvm-env "${{ env.LLVM_VERSION }}"
           export CC="clang-${{ env.LLVM_VERSION }}"
           export CXX="clang++-${{ env.LLVM_VERSION }}"
-          export DOCS_ANTLR4_EXECUTABLE="${GITHUB_WORKSPACE}/.tools/antlr4/antlr4"
           export DOCS_JOBS=2
           bash scripts/ci-docs-build
 

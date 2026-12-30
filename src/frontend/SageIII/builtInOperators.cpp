@@ -239,6 +239,7 @@ builtInOperator(SgFunctionCallExp::source_operator_surface_enum surface) {
   case SgFunctionCallExp::e_binary_less_equal:
   case SgFunctionCallExp::e_binary_greater:
   case SgFunctionCallExp::e_binary_greater_equal:
+  case SgFunctionCallExp::e_binary_spaceship:
     return BuiltInOperator::order;
   case SgFunctionCallExp::e_binary_equal:
   case SgFunctionCallExp::e_binary_not_equal:

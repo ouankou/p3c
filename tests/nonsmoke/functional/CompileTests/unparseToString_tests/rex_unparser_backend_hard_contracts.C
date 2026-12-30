@@ -2362,14 +2362,16 @@ int main(int argc, char **argv) {
   }
 
   if (mode == "openacc-default") {
-    SgAccDefaultClause *clause = new SgAccDefaultClause(999);
+    SgAccDefaultClause *clause = new SgAccDefaultClause(
+        static_cast<SgAccClause::acc_default_kind_enum>(999));
     SgUnparse_Info info;
     unparser.u_exprStmt->unparseAccClause(clause, info);
     return 0;
   }
   if (mode == "openacc-reduction") {
     SgExprListExp *variables = SageBuilder::buildExprListExp();
-    SgAccReductionClause *clause = new SgAccReductionClause(variables, 999);
+    SgAccReductionClause *clause = new SgAccReductionClause(
+        variables, static_cast<SgAccClause::acc_reduction_operator_enum>(999));
     variables->set_parent(clause);
     SgUnparse_Info info;
     unparser.u_exprStmt->unparseAccClause(clause, info);

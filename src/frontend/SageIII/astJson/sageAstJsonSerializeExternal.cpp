@@ -4519,20 +4519,12 @@ rawNodeProperties(SgNode *node,
                                  clause->sage_class_name());
   }
   if (SgAccDefaultClause *clause = isSgAccDefaultClause(node)) {
-    const int default_kind = clause->get_default_kind();
-    if (default_kind != 0 && default_kind != 1) {
-      throw std::runtime_error(
-          "AST JSON SgAccDefaultClause has an invalid default kind");
-    }
-    fields.push_back(rawIntegerField("default_kind", default_kind));
+    fields.push_back(
+        rawIntegerField("default_kind", clause->get_default_kind()));
   }
   if (SgAccReductionClause *clause = isSgAccReductionClause(node)) {
-    const int reduction_operator = clause->get_reduction_operator();
-    if (reduction_operator < 0 || reduction_operator > 16) {
-      throw std::runtime_error(
-          "AST JSON SgAccReductionClause has an invalid reduction operator");
-    }
-    fields.push_back(rawIntegerField("reduction_operator", reduction_operator));
+    fields.push_back(rawIntegerField("reduction_operator",
+                                     clause->get_reduction_operator()));
   }
   if (SgAccBodyStatement *stmt = isSgAccBodyStatement(node)) {
     if (stmt->get_body() == nullptr || stmt->get_body()->get_parent() != stmt) {

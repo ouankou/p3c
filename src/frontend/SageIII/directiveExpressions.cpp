@@ -108,6 +108,8 @@ SgExpression *buildBuiltInOperation(DirectiveOperators::Surface operation,
     return SageBuilder::buildGreaterThanOp(lhs, rhs, type);
   case SgFunctionCallExp::e_binary_greater_equal:
     return SageBuilder::buildGreaterOrEqualOp(lhs, rhs, type);
+  case SgFunctionCallExp::e_binary_spaceship:
+    return SageBuilder::buildSpaceshipOp(lhs, rhs, type);
   case SgFunctionCallExp::e_binary_logical_and:
     return SageBuilder::buildAndOp(lhs, rhs, type);
   case SgFunctionCallExp::e_binary_logical_or:
@@ -148,8 +150,11 @@ SgExpression *DirectiveExpressions::buildBinary(Operator operation,
                                                 SgExpression *rhs) const {
   if (SgExpression *call = operators_.build(operation, lhs, rhs))
     return call;
-  return buildBuiltInOperation(operation, lhs, rhs,
-                               types.ofBinary(operation, lhs, rhs));
+  SgType *type = types.ofBinary(operation, lhs, rhs);
+  if (operation == SgFunctionCallExp::e_binary_spaceship)
+    fail("three-way-comparison", "'<=>' of these operands has a type of the "
+                                 "standard library");
+  return buildBuiltInOperation(operation, lhs, rhs, type);
 }
 
 SgExpression *

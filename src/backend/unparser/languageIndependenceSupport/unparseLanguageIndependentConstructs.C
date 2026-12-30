@@ -19,7 +19,6 @@
 #include "ompSupport.h" // to support unparsing OpenMP constructs
 #include "openMPConstantInteger.h"
 
-#include "OpenACCKinds.h"
 
 #include "tokenStreamMapping.h"
 
@@ -9743,49 +9742,47 @@ void UnparseLanguageIndependentConstructs::unparseAccPrefix(
   ROSE_ABORT();
 }
 
-static std::string accDefaultKindToString(int kind) {
-  switch (static_cast<openacc::DefaultKind>(kind)) {
-  case openacc::DefaultKind::None:
+static std::string
+accDefaultKindToString(SgAccClause::acc_default_kind_enum kind) {
+  switch (kind) {
+  case SgAccClause::e_acc_default_none:
     return "none";
-  case openacc::DefaultKind::Present:
+  case SgAccClause::e_acc_default_present:
     return "present";
-  default:
-    fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[openacc-default-kind]: invalid value=%d\n",
-            kind);
-    ROSE_ABORT();
   }
+  fprintf(stderr,
+          "REX_UNPARSE_INVARIANT[openacc-default-kind]: invalid value=%d\n",
+          static_cast<int>(kind));
+  ROSE_ABORT();
 }
 
-static std::string accReductionOperatorToString(int op) {
-  switch (static_cast<openacc::ReductionOperator>(op)) {
-  case openacc::ReductionOperator::Add:
+static std::string
+accReductionOperatorToString(SgAccClause::acc_reduction_operator_enum op) {
+  switch (op) {
+  case SgAccClause::e_acc_reduction_plus:
     return "+";
-  case openacc::ReductionOperator::Subtract:
-    return "-";
-  case openacc::ReductionOperator::Multiply:
+  case SgAccClause::e_acc_reduction_mul:
     return "*";
-  case openacc::ReductionOperator::Maximum:
+  case SgAccClause::e_acc_reduction_max:
     return "max";
-  case openacc::ReductionOperator::Minimum:
+  case SgAccClause::e_acc_reduction_min:
     return "min";
-  case openacc::ReductionOperator::BitAnd:
+  case SgAccClause::e_acc_reduction_bitand:
     return "&";
-  case openacc::ReductionOperator::BitOr:
+  case SgAccClause::e_acc_reduction_bitor:
     return "|";
-  case openacc::ReductionOperator::BitXor:
+  case SgAccClause::e_acc_reduction_bitxor:
     return "^";
-  case openacc::ReductionOperator::LogicalAnd:
+  case SgAccClause::e_acc_reduction_logand:
     return "&&";
-  case openacc::ReductionOperator::LogicalOr:
+  case SgAccClause::e_acc_reduction_logor:
     return "||";
-  default:
-    fprintf(
-        stderr,
-        "REX_UNPARSE_INVARIANT[openacc-reduction-operator]: invalid value=%d\n",
-        op);
-    ROSE_ABORT();
   }
+  fprintf(
+      stderr,
+      "REX_UNPARSE_INVARIANT[openacc-reduction-operator]: invalid value=%d\n",
+      static_cast<int>(op));
+  ROSE_ABORT();
 }
 
 static bool accCacheModifierIsReadOnly(int modifier) {

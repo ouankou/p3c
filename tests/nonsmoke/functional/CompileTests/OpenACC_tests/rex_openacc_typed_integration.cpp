@@ -1,6 +1,5 @@
 #include "rose.h"
 
-#include "OpenACCParser.h"
 #include "astJson/sageAstJson.h"
 
 #include <algorithm>
@@ -54,10 +53,10 @@ void requireSupportedConversionAndIsolation(SgProject *project) {
       NodeQuery::querySubTree(first, V_SgAccReductionClause).front());
   ROSE_ASSERT(defaultClause != nullptr &&
               defaultClause->get_default_kind() ==
-                  static_cast<int>(openacc::DefaultKind::Present));
+                  SgAccClause::e_acc_default_present);
   ROSE_ASSERT(reductionClause != nullptr &&
               reductionClause->get_reduction_operator() ==
-                  static_cast<int>(openacc::ReductionOperator::Add));
+                  SgAccClause::e_acc_reduction_plus);
 
   ROSE_ASSERT(countVariant(second, V_SgAccParallelStatement) == 0);
   ROSE_ASSERT(countVariant(second, V_SgAccDataStatement) == 1);
