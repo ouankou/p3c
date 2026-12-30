@@ -12,6 +12,7 @@ set(CXX_TESTCODES
   rex_frontend_constexpr_arrays.cpp
   rex_frontend_constexpr_variables.cpp
   rex_frontend_deduced_types.cpp
+  rex_frontend_dependent_bounds.cpp
   rex_frontend_template_operator_selected_symbol.cpp
   rex_frontend_declarator_id_parentheses.cpp
   rex_frontend_block_scope_function_in_template.C
@@ -9549,6 +9550,7 @@ foreach(_source
   rex_frontend_decltype_specifiers
   rex_frontend_deduced_types
   rex_frontend_dependent_alias_parameters
+  rex_frontend_dependent_bounds
   rex_frontend_dependent_offsetof
   rex_frontend_dependent_specialization_instances
   rex_frontend_dependent_type_spelling
