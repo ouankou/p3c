@@ -13,7 +13,7 @@ int main(void) {
   for (i = 0; i < 10; i++)
     ;
   printf("index %d\n", i);
-#pragma omp parallel for lastprivate(i) schedule(dynamic, 3) num_threads(4)
+#pragma omp parallel for lastprivate(i) schedule(monotonic : dynamic, 3) num_threads(4)
   for (i = 0; i <= 20; i += 3)
     ;
   printf("dynamic index %d\n", i);

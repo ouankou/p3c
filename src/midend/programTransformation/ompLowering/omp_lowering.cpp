@@ -4271,7 +4271,12 @@ static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
     ROSE_ASSERT(clause != nullptr);
     kind = clause->get_kind();
     schedule.chunk_size = clause->get_chunk_size();
-    modifier = clause->get_modifier() ==
+    // The LLVM runtime does not always report the last iteration if threads
+    // steal iterations from each other.
+    const bool has_result = hasClause(target, V_SgOmpLastprivateClause) ||
+                            hasClause(target, V_SgOmpLinearClause);
+    modifier = has_result ||
+                       clause->get_modifier() ==
                            SgOmpClause::e_omp_schedule_modifier_monotonic ||
                        ((schedule.is_ordered ||
                          kind == SgOmpClause::e_omp_schedule_kind_static) &&
