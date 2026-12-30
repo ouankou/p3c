@@ -1,14 +1,9 @@
 #ifndef ROSE_ACC_AST_CONSTRUCTION_H
 #define ROSE_ACC_AST_CONSTRUCTION_H
 
-#include <memory>
-#include <string>
+#include "parsedDirective.h"
 
-class SgPragmaDeclaration;
-struct RoupAccDirective;
-struct RoupParseResult;
-
-// An OpenACC directive in the source, as roup has parsed it
+// An OpenACC directive in the source
 class OpenACCDirective {
 public:
   // Stops the compiler if the pragma isn't a directive, has a clause that
@@ -21,15 +16,9 @@ public:
   void convert() const;
 
 private:
-  struct Free {
-    void operator()(const RoupParseResult *result) const;
-  };
-
   const RoupAccDirective &tree() const;
 
-  SgPragmaDeclaration *pragma_;
-  std::string source_;
-  std::unique_ptr<const RoupParseResult, Free> result_;
+  ParsedDirective parsed_;
 };
 
 #endif

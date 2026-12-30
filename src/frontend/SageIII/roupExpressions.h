@@ -10,16 +10,31 @@
 class RoupExpressions {
 public:
   // The source is the text that roup has parsed. It must outlive this object.
-  RoupExpressions(SgNode *directive, const std::string &source)
-      : expressions_(directive), directive_(directive), source_(source) {}
+  // See DirectiveNames for the described function.
+  RoupExpressions(SgNode *directive, const std::string &source,
+                  SgFunctionDeclaration *described = nullptr)
+      : RoupExpressions(DirectiveExpressions(directive, described), directive,
+                        source) {}
+
+  // See DirectiveNames::within.
+  RoupExpressions within(SgDeclarationScope *scope) const {
+    return RoupExpressions(expressions_.within(scope), directive_, source_);
+  }
 
   SgExpression *build(const RoupExpr &expression) const;
   SgExpression *buildName(const RoupQualifiedName &name) const;
   SgExprListExp *buildList(const RoupExprList &expressions) const;
   // The variables and array sections in a clause
   SgExprListExp *buildList(const RoupClauseItemList &items) const;
+  SgType *buildType(const RoupTypeName &type_name) const;
+  // The text of a part of the directive
+  std::string spelling(const RoupSpan &span) const;
 
 private:
+  RoupExpressions(const DirectiveExpressions &expressions, SgNode *directive,
+                  const std::string &source)
+      : expressions_(expressions), directive_(directive), source_(source) {}
+
   class Name;
   // One of both is null.
   struct Operand {
@@ -39,10 +54,8 @@ private:
   SgType *findType(const RoupQualifiedName &name, bool is_tag) const;
   SgType *findType(const RoupCTypeKindNamed &type) const;
   bool isType(const RoupTypeName &type_name) const;
-  SgType *buildType(const RoupTypeName &type_name) const;
   // Null if the type is of an unsupported kind
   SgType *buildType(const RoupCType &type) const;
-  std::string spelling(const RoupSpan &span) const;
 
   const DirectiveExpressions expressions_;
   SgNode *directive_;

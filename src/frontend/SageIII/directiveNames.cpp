@@ -458,6 +458,13 @@ DirectiveNames::DirectiveNames(SgNode *directive,
     : directive_(directive), described_(described),
       source_order_(sourceOrder(directive)) {}
 
+DirectiveNames DirectiveNames::within(SgDeclarationScope *scope) const {
+  DirectiveNames result = *this;
+  if (scope != nullptr)
+    result.scopes_of_clauses_.push_back(scope);
+  return result;
+}
+
 bool DirectiveNames::precedesDirective(SgNode *declaration) const {
   return source_order_ == 0 || sourceOrder(declaration) < source_order_;
 }
@@ -724,6 +731,12 @@ DirectiveNames::Found DirectiveNames::namesAtDirective(const std::string &name,
     parameters = templateParameters(function);
   };
   Found found;
+  for (auto clause = scopes_of_clauses_.rbegin();
+       clause != scopes_of_clauses_.rend(); ++clause) {
+    found.symbols = namesInScope(*clause, name, kind);
+    if (!found.symbols.empty())
+      return found;
+  }
   const auto finds_template_parameter = [&] {
     for (size_t index = 0; index < parameters.size(); ++index)
       if (isCalled(parameters[index], name))

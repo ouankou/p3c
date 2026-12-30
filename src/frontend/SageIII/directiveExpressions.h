@@ -27,8 +27,12 @@ public:
   // See DirectiveNames for the described function.
   explicit DirectiveExpressions(SgNode *directive,
                                 SgFunctionDeclaration *described = nullptr)
-      : names(directive, described), types(directive), operators_(names),
-        directive_(directive) {}
+      : DirectiveExpressions(directive, DirectiveNames(directive, described)) {}
+
+  // See DirectiveNames::within.
+  DirectiveExpressions within(SgDeclarationScope *scope) const {
+    return DirectiveExpressions(directive_, names.within(scope));
+  }
 
   // Operators of classes and enumerations are calls of their functions.
   SgExpression *buildUnary(Operator operation, SgExpression *operand) const;
@@ -55,6 +59,10 @@ public:
   const DirectiveExpressionTypes types;
 
 private:
+  DirectiveExpressions(SgNode *directive, const DirectiveNames &names)
+      : names(names), types(directive), operators_(names),
+        directive_(directive) {}
+
   SgExpression *buildMemberReference(SgType *object_type,
                                      const std::string &name) const;
 
