@@ -510,7 +510,12 @@ static SgType *resolveDeducedType(SgType *type) {
 static SgType *buildCopyType(SgExpression *variable) {
   SgType *type =
       Outliner::captureValueType(resolveDeducedType(variable->get_type()));
-  return SageInterface::is_Cxx_language() && !Outliner::canBeWritten(type)
+  auto *reference = isSgVarRefExp(variable);
+  return SageInterface::is_Cxx_language() &&
+                 (!Outliner::canBeWritten(type) ||
+                  (reference != nullptr &&
+                   Outliner::isForwardingReference(
+                       reference->get_symbol()->get_declaration()->get_type())))
              ? buildTypeOfType(copyExpression(variable), nullptr, false)
              : type;
 }

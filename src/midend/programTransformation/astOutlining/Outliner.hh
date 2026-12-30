@@ -444,6 +444,9 @@ ROSE_DLL_API std::string generateLibSourceFileName(SgBasicBlock *target);
 
 ROSE_DLL_API SgType *captureValueType(SgType *type);
 
+//! Is this `T &&` with a type T that an instance can make a reference?
+ROSE_DLL_API bool isForwardingReference(SgType *type);
+
 /*!
  *  \brief Maps the types that a region of a template names without a qualifier
  *  to the names that they have outside of the template.

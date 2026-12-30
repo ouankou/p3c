@@ -12096,6 +12096,7 @@ namespace {
 
 SgCastExp::value_category_enum
 transformationCastValueCategory(SgType *result_type) {
+  result_type = Rose::AST::unspelledType(result_type);
   if (isSgReferenceType(result_type) != nullptr) {
     return SgCastExp::e_value_category_lvalue;
   }
@@ -12115,7 +12116,8 @@ SgType *stripCastClassificationType(SgType *type) {
 }
 
 SgCastExp::semantic_conversion_kind_enum
-classifyTransformationCast(SgExpression *operand, SgType *result_type) {
+classifyTransformationCast(SgExpression *operand, SgType *result_type,
+                           SgCastExp::cast_type_enum cast_type) {
   SgType *source_type = operand != nullptr ? operand->get_type() : nullptr;
   if (SageInterface::containsUnknownType(source_type)) {
     fprintf(stderr,
@@ -12135,6 +12137,13 @@ classifyTransformationCast(SgExpression *operand, SgType *result_type) {
   }
   if (isSgTypeVoid(target) != nullptr) {
     return SgCastExp::e_semantic_conversion_ToVoid;
+  }
+  // reinterpret_cast<T &&>(object) names the storage of the object as a T.
+  SgType *result = Rose::AST::unspelledType(result_type);
+  if (cast_type == SgCastExp::e_reinterpret_cast &&
+      (isSgReferenceType(result) != nullptr ||
+       isSgRvalueReferenceType(result) != nullptr)) {
+    return SgCastExp::e_semantic_conversion_LValueBitCast;
   }
   // C and C++ enumeration values participate in the integral conversion
   // rules even though SgEnumType is not classified as an integer builtin.
@@ -12268,7 +12277,7 @@ SgCastExp *SageBuilder::buildTransformationCastExp(
       operand_i, expression_type, false);
   SgCastExp *cast = buildCastExp(
       semantic_operand, expression_type, cast_type,
-      classifyTransformationCast(semantic_operand, expression_type),
+      classifyTransformationCast(semantic_operand, expression_type, cast_type),
       transformationCastValueCategory(expression_type), {},
       SageInterface::typeForNewOwner(source_type));
   return cast;
@@ -12409,7 +12418,7 @@ SgCastExp *SageBuilder::buildTransformationCastExp_nfi(
       operand_i, expression_type, true);
   SgCastExp *cast = buildCastExp_nfi(
       semantic_operand, expression_type, cast_type,
-      classifyTransformationCast(semantic_operand, expression_type),
+      classifyTransformationCast(semantic_operand, expression_type, cast_type),
       transformationCastValueCategory(expression_type), {}, expression_type);
   return cast;
 }
