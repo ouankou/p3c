@@ -2106,6 +2106,13 @@ void Grammar::setUpStatements() {
       "bool", "isScopedEnum", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
+  // The headers in front of a member of a class template that is defined
+  // outside of it
+  EnumDeclaration.setDataPrototype(
+      "SgTemplateParameterListPtrList", "sourceSpelledTemplateHeaders", "",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_LIST_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      DEF_DELETE, CLONE_TREE);
+
   EnumDeclaration.setDataPrototype(
       "int", "name_qualification_length", "= 0", NO_CONSTRUCTOR_PARAMETER,
       NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);

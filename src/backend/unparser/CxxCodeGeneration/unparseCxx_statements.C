@@ -5987,6 +5987,8 @@ void Unparse_ExprStmt::unparseEnumDeclStmt(SgStatement *stmt,
   if (!info.inEmbeddedDecl()) {
     // This is the more common declaration of an enum with the definition
     // attached.
+    unparseSourceSpelledTemplateHeaders(
+        enum_stmt->get_sourceSpelledTemplateHeaders(), enum_stmt, info, "enum");
     unp->u_sage->printSpecifier(enum_stmt, info);
 
     curprint(enum_string);

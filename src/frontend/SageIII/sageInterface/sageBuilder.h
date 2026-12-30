@@ -1389,6 +1389,12 @@ ROSE_DLL_API void setTemplateParameterParents(SgDeclarationStatement *decl);
 ROSE_DLL_API SgTemplateParameterPtrList *
 getTemplateParameterList(SgDeclarationStatement *decl);
 
+//! The headers that the source writes in front of a class, function, variable
+//! or enumeration for the class templates around it, or null if there is no
+//! place for them. They can also be `template <>`.
+ROSE_DLL_API SgTemplateParameterListPtrList *
+getSourceSpelledTemplateHeaders(SgDeclarationStatement *decl);
+
 ROSE_DLL_API void setTemplateArgumentsInDeclaration(
     SgDeclarationStatement *decl,
     SgTemplateArgumentPtrList *templateArgumentsList_input);

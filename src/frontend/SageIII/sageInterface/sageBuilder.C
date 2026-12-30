@@ -4096,6 +4096,19 @@ SageBuilder::getTemplateArgumentList(SgDeclarationStatement *decl) {
   return templateArgumentsList;
 }
 
+SgTemplateParameterListPtrList *
+SageBuilder::getSourceSpelledTemplateHeaders(SgDeclarationStatement *decl) {
+  if (auto *class_declaration = isSgClassDeclaration(decl))
+    return &class_declaration->get_sourceSpelledTemplateHeaders();
+  if (auto *function = isSgFunctionDeclaration(decl))
+    return &function->get_sourceSpelledTemplateHeaders();
+  if (auto *variable = isSgVariableDeclaration(decl))
+    return &variable->get_sourceSpelledTemplateHeaders();
+  if (auto *enumeration = isSgEnumDeclaration(decl))
+    return &enumeration->get_sourceSpelledTemplateHeaders();
+  return nullptr;
+}
+
 SgTemplateParameterPtrList *
 SageBuilder::getTemplateParameterList(SgDeclarationStatement *decl) {
   ROSE_ASSERT(decl != NULL);
