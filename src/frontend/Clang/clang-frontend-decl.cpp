@@ -69892,11 +69892,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (canonical_defining != nullptr) {
       published_family.insert(canonical_defining);
     }
+    // The target can be the canonical declaration itself.
+    std::vector<SgFunctionDeclaration *> earlier;
+    if (auto entry = p_replaced_semantic_functions.extract(replacement_target))
+      earlier = std::move(entry.mapped());
     std::vector<SgFunctionDeclaration *> &replaced =
         p_replaced_semantic_functions[canonical];
-    if (auto earlier =
-            p_replaced_semantic_functions.extract(replacement_target))
-      replaced = std::move(earlier.mapped());
+    replaced.insert(replaced.end(), earlier.begin(), earlier.end());
     if (semantic_source_replacement_target != nullptr)
       replaced.push_back(semantic_source_replacement_target);
     published_family.insert(replaced.begin(), replaced.end());
