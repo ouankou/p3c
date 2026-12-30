@@ -1136,7 +1136,9 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
           written_type =
               captureValueType(SageInterface::materializeTypeWithCopyMap(
                   written_type, type_bindings));
-        if (written_type == member_type)
+        if (written_type == member_type ||
+            (written_type != NULL &&
+             ASTtools::namesUndeclaredInFront(written_type, s)))
           written_type = NULL;
         else if (written_type != NULL)
           written_type = SageInterface::typeForNewOwner(written_type);
@@ -1177,7 +1179,7 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
                isSgOmpTaskStatement(s->get_parent()) &&
                !isSgPointerType(member_type) &&
                canBeArray(captureValueType(i_name->get_type())) &&
-               !mustCopyInFunction(member_type)) {
+               !mustCopyInFunction(captureValueType(i_name->get_type()))) {
       member_type =
           addCopyStructure(member_name, member_type, written_type, def);
       written_type = nullptr;
@@ -1438,7 +1440,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   // Generate a structure declaration if useStructureWrapper is set
   // A variable of the struct type will later used to wrap function parameters
   OutlinedLocalTypeTemplatePlan local_type_template_plan =
-      planTypeParameters(s, syms);
+      planTypeParameters(s, syms, useStructureWrapper ? &pdSyms : nullptr);
   SgClassDeclaration *struct_decl = NULL;
   if (Outliner::useStructureWrapper) {
     struct_decl = generateParameterStructureDeclaration(
@@ -1908,7 +1910,7 @@ std::string Outliner::generatePackingStatements(
         value = buildFunctionCallExp("rex_omp_copy", member->get_type(),
                                      buildExprListExp(value), cur_scope);
       else
-        value = captureInitializer(value, member->get_type());
+        value = captureInitializer(value, captureValueType(value->get_type()));
       appendExpression(initializers, value);
     }
     auto *initializer = buildAggregateInitializer(

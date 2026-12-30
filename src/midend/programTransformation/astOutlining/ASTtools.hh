@@ -72,6 +72,11 @@ ROSE_DLL_API bool namesDeclarationAround(SgType *type, SgNode *node);
 ROSE_DLL_API bool isUndeclaredInFront(SgDeclarationStatement *declaration,
                                       SgNode *region);
 
+//! Whether the code ahead of the statement at file scope around a region can't
+//! name a type for this reason, or because the type names a typedef of the
+//! function
+ROSE_DLL_API bool namesUndeclaredInFront(SgType *type, SgNode *region);
+
 //! Returns the parameters of a function as the source writes them if \a node is
 //! a function that has them apart from its other parameters, or null.
 ROSE_DLL_API SgFunctionParameterList *writtenParameters(SgNode *node);

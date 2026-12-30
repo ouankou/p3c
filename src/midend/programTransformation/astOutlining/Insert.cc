@@ -1812,19 +1812,21 @@ hasExactDeclaringClassSurface(SgDeclarationStatement *declaration,
 }
 
 /*!
- *  \brief Returns 'true' if the given type was declared as a
- *  'protected' or 'private' class member.
  *  This function need to be recursive. It may involves a chain of base types
  * and some types in the middle are private class types. The deepest base type
  * may not be a private type.
  */
-static SgClassDefinition *isProtPrivType(SgType *t) {
+SgClassDefinition *Outliner::classWithHiddenType(SgType *t) {
   if (t) {
     // check self
     if (t && isSgNamedType(t)) {
       SgNamedType *named = isSgNamedType(t);
       ROSE_ASSERT(named);
       SgDeclarationStatement *decl = named->get_declaration();
+      // A dependent name can stand for a known member of a class template.
+      if (auto *use = isSgNonrealDecl(decl);
+          use != NULL && use->get_templateDeclaration() != NULL)
+        decl = use->get_templateDeclaration();
       if (isProtPriv(decl)) {
         // Access to a non-public named type is granted by the class that owns
         // the declaration, regardless of whether the type itself is a class,
@@ -1858,15 +1860,15 @@ static SgClassDefinition *isProtPrivType(SgType *t) {
 
     // recursively check base type if any
     if (SgModifierType *m_type = isSgModifierType(t))
-      return isProtPrivType(m_type->get_base_type());
+      return Outliner::classWithHiddenType(m_type->get_base_type());
     else if (SgPointerType *p_type = isSgPointerType(t))
-      return isProtPrivType(p_type->get_base_type());
+      return Outliner::classWithHiddenType(p_type->get_base_type());
     else if (SgArrayType *a_type = isSgArrayType(t))
-      return isProtPrivType(a_type->get_base_type());
+      return Outliner::classWithHiddenType(a_type->get_base_type());
     else if (SgReferenceType *r_type = isSgReferenceType(t))
-      return isProtPrivType(r_type->get_base_type());
+      return Outliner::classWithHiddenType(r_type->get_base_type());
     else if (SgTypedefType *t_type = isSgTypedefType(t))
-      return isProtPrivType(t_type->get_base_type());
+      return Outliner::classWithHiddenType(t_type->get_base_type());
   }
 
   return NULL;
@@ -1984,7 +1986,7 @@ static
       SgClassDefinition *cl_def = NULL;
       // variable declarations may use some private types.
       if (SgInitializedName *init_name = isSgInitializedName(*i))
-        cl_def = isProtPrivType(init_name->get_type());
+        cl_def = Outliner::classWithHiddenType(init_name->get_type());
       else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
         cl_def = isProtPrivMember(v_ref);
 
@@ -2006,10 +2008,11 @@ static
         if (cl_def == NULL) {
           if (enable_debug) {
             ROSE_ASSERT(v_ref->get_type() != NULL);
-            printf("Calling isProtPrivType(): v_ref->get_type() = %p = %s \n",
-                   v_ref->get_type(), v_ref->get_type()->class_name().c_str());
+            printf(
+                "Calling classWithHiddenType(): v_ref->get_type() = %p = %s \n",
+                v_ref->get_type(), v_ref->get_type()->class_name().c_str());
           }
-          cl_def = isProtPrivType(v_ref->get_type());
+          cl_def = Outliner::classWithHiddenType(v_ref->get_type());
         }
         // The region of the clause copies the variable.
         if (cl_def == NULL && v_ref->get_parent() != NULL &&
@@ -2021,10 +2024,11 @@ static
         // check against private type
         if (enable_debug) {
           ROSE_ASSERT(v_ref->get_type() != NULL);
-          printf("Calling isProtPrivType(): v_ref->get_type() = %p = %s \n",
-                 v_ref->get_type(), v_ref->get_type()->class_name().c_str());
+          printf(
+              "Calling classWithHiddenType(): v_ref->get_type() = %p = %s \n",
+              v_ref->get_type(), v_ref->get_type()->class_name().c_str());
         }
-        cl_def = isProtPrivType(v_ref->get_type());
+        cl_def = Outliner::classWithHiddenType(v_ref->get_type());
       } else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
         cl_def = isProtPrivMember(f_ref);
       else if (SgConstructorInitializer *ctor =

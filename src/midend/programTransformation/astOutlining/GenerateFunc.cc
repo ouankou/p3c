@@ -1191,7 +1191,8 @@ static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
 
 Outliner::OutlinedLocalTypeTemplatePlan
 Outliner::planTypeParameters(SgBasicBlock *region,
-                             const ASTtools::VarSymSet_t &symbols) {
+                             const ASTtools::VarSymSet_t &symbols,
+                             const ASTtools::VarSymSet_t *by_address) {
   OutlinedLocalTypeTemplatePlan plan;
   if (!SageInterface::is_Cxx_language())
     return plan;
@@ -1248,13 +1249,20 @@ Outliner::planTypeParameters(SgBasicBlock *region,
           return isSgAutoType(part) != nullptr || isUnnamedParameter(part) ||
                  isBoundToFunction(part, region);
         });
+    const bool is_copied = by_address != nullptr &&
+                           by_address->count(symbol) == 0 &&
+                           !isCapturePointer(variable);
     if (has_name && owner == nullptr &&
-        std::none_of(parts.begin(), parts.end(), [region](SgType *part) {
-          return namesTypeAround(part, region);
-        }))
+        std::none_of(
+            parts.begin(), parts.end(),
+            [region](SgType *part) { return namesTypeAround(part, region); }) &&
+        !(is_copied && (ASTtools::namesUndeclaredInFront(type, region) ||
+                        classWithHiddenType(type) != nullptr)))
       continue;
     if (has_name && canBeWritten(type)) {
-      entry_of(type, owner != nullptr ? owner : function)
+      // The copy of what a reference stands for is an object.
+      entry_of(is_copied ? captureValueType(type) : type,
+               owner != nullptr ? owner : function)
           .variables.insert(variable);
       continue;
     }
