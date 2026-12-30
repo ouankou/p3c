@@ -5545,7 +5545,6 @@ void NameQualificationTraversal::generateNestedTraversalWithExplicitScope(
   // Nested use-site traversals must reuse the exact parent cache instead of
   // rescanning large global and namespace declaration lists independently.
   t.usingDirectiveOrderCache = usingDirectiveOrderCache;
-  t.namespaceAliasDeclarationMap = namespaceAliasDeclarationMap;
   t.privateBaseClassSets = privateBaseClassSets;
   t.inaccessibleClassSets = inaccessibleClassSets;
 
@@ -5697,7 +5696,6 @@ NameQualificationFileAnalysis::NameQualificationFileAnalysis(SgSourceFile *file)
   // make that use depend on where the walk stopped.
   if (!t.activeTemplateArgumentListEvaluations.empty() ||
       !t.activeTemplateDeclarationEvaluations.empty() ||
-      !t.namespaceAliasDeclarationMap.empty() ||
       t.sourcePublicationOwner != nullptr ||
       t.sourcePublicationUseSite != nullptr || t.sourcePublicationSemanticUse ||
       t.explictlySpecifiedCurrentScope != nullptr ||
@@ -5707,12 +5705,11 @@ NameQualificationFileAnalysis::NameQualificationFileAnalysis(SgSourceFile *file)
       t.suppressNameQualificationAcrossWholeTranslationUnit) {
     fprintf(stderr,
             "REX_NAME_QUALIFICATION_INVARIANT[file-analysis-snapshot]: "
-            "file=%p walk left active evaluations=%zu/%zu aliases=%zu or "
-            "explicit traversal context set\n",
+            "file=%p walk left active evaluations=%zu/%zu or explicit "
+            "traversal context set\n",
             static_cast<void *>(file),
             t.activeTemplateArgumentListEvaluations.size(),
-            t.activeTemplateDeclarationEvaluations.size(),
-            t.namespaceAliasDeclarationMap.size());
+            t.activeTemplateDeclarationEvaluations.size());
     ROSE_ABORT();
   }
   completedTemplateArgumentListEvaluations_ =
@@ -14728,10 +14725,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
     }
     ASSERT_not_null(namespaceDeclaration);
 
-    namespaceAliasDeclarationMap.insert(
-        pair<SgDeclarationStatement *, SgNamespaceAliasDeclarationStatement *>(
-            namespaceDeclaration, namespaceAliasDeclaration));
-
     SgScopeStatement *currentScope = namespaceAliasDeclaration->get_scope();
     ASSERT_not_null(currentScope);
 
@@ -17014,41 +17007,7 @@ NameQualificationTraversal::evaluateSynthesizedAttribute(
     SgNode *n, NameQualificationInheritedAttribute inheritedAttribute,
     SynthesizedAttributesList synthesizedAttributeList) {
   ROSE_ASSERT(n != NULL);
-  NameQualificationSynthesizedAttribute returnAttribute(n);
-
-  // Iterate over the synthesizedAttributeList.
-  SynthesizedAttributesList::iterator i = synthesizedAttributeList.begin();
-  while (i != synthesizedAttributeList.end()) {
-    NameQualificationSynthesizedAttribute synthesizedAttribute = *i;
-    SgNode *synthesizedAttributeNode = synthesizedAttribute.node;
-
-    if (synthesizedAttributeNode != NULL) {
-      SgNamespaceAliasDeclarationStatement *namespaceAliasDeclaration =
-          isSgNamespaceAliasDeclarationStatement(synthesizedAttributeNode);
-      if (namespaceAliasDeclaration != NULL) {
-        SgDeclarationStatement *declaration =
-            namespaceAliasDeclaration
-                    ->get_is_alias_for_another_namespace_alias()
-                ? isSgDeclarationStatement(
-                      namespaceAliasDeclaration
-                          ->get_namespaceAliasDeclaration())
-                : isSgDeclarationStatement(
-                      namespaceAliasDeclaration->get_namespaceDeclaration());
-        ROSE_ASSERT(declaration != NULL);
-        auto namespaceAlias = namespaceAliasDeclarationMap.find(declaration);
-        if (namespaceAlias != namespaceAliasDeclarationMap.end()) {
-          namespaceAliasDeclarationMap.erase(namespaceAlias);
-        }
-      }
-    }
-
-    i++;
-  }
-
-  // DQ (8/2/2020): Added assertion.
-  ROSE_ASSERT(returnAttribute.node != NULL);
-
-  return returnAttribute;
+  return NameQualificationSynthesizedAttribute(n);
 }
 
 // Return the exact semantic scope that owns the declaration being qualified.
@@ -18832,8 +18791,6 @@ string NameQualificationTraversal::setNameQualificationSupport(
   for (int i = 0; i < inputNameQualificationLength; i++) {
     string scope_name;
 
-    bool breakOutOfLoop = false;
-
     bool skip_over_scope = false;
     SgTemplateInstantiationDefn *templateClassDefinition =
         isSgTemplateInstantiationDefn(scope);
@@ -18866,20 +18823,8 @@ string NameQualificationTraversal::setNameQualificationSupport(
               isSgNamespaceDeclarationStatement(
                   namespaceDefinition->get_namespaceDeclaration());
           ASSERT_not_null(namespaceDeclaration);
-          if (namespaceDeclaration->get_isUnnamedNamespace() == true) {
+          if (namespaceDeclaration->get_isUnnamedNamespace() == true)
             skip_over_scope = true;
-          } else {
-            auto namespaceAlias =
-                namespaceAliasDeclarationMap.find(namespaceDeclaration);
-            if (namespaceAlias != namespaceAliasDeclarationMap.end()) {
-              SgNamespaceAliasDeclarationStatement *namespaceAliasDeclaration =
-                  namespaceAlias->second;
-              ROSE_ASSERT(namespaceAliasDeclaration != NULL);
-              scope_name = namespaceAliasDeclaration->get_name();
-
-              breakOutOfLoop = true;
-            }
-          }
         } else {
           SgTemplateClassDefinition *templateClassDefinition =
               isSgTemplateClassDefinition(scope);
@@ -19230,10 +19175,6 @@ string NameQualificationTraversal::setNameQualificationSupport(
 
     // We have to loop over scopes that are not named scopes!
     scope = next_scope;
-
-    if (breakOutOfLoop == true) {
-      break;
-    }
   }
 
   // Qualifier construction must not require textual repair.

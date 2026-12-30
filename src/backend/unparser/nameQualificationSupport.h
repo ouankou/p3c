@@ -276,11 +276,6 @@ private:
   // statement expression below that root introduces real source statements
   // whose own scopes and statement identities must take precedence.
   SgNode *explicitTraversalRoot;
-  // Available namespace aliases take priority during qualification.
-  typedef std::map<SgDeclarationStatement *,
-                   SgNamespaceAliasDeclarationStatement *>
-      namespaceAliasMapType;
-  namespaceAliasMapType namespaceAliasDeclarationMap;
 
   // DQ (8/14/2025): Adding optimization (default is false) to support name
   // qualification retricted to just the input source file (instead of the whole
