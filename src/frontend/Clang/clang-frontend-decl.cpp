@@ -861,10 +861,20 @@ clangFunctionTemplateSpecializationArgs(const clang::FunctionDecl *decl) {
   return decl->getTemplateSpecializationArgs();
 }
 
+// `class` or `typename`, as this declaration of the parameter writes it.
+// Another declaration of the same parameter can have the other one.
 SgTemplateParameter::template_parameter_keyword_enum
-templateParameterKeywordForClang(bool declared_with_typename) {
-  return declared_with_typename ? SgTemplateParameter::keyword_typename
-                                : SgTemplateParameter::keyword_class;
+writtenTemplateParameterKeyword(const clang::NamedDecl *parameter) {
+  bool with_typename = false;
+  if (auto *type = llvm::dyn_cast<clang::TemplateTypeParmDecl>(parameter))
+    with_typename = type->wasDeclaredWithTypename();
+  else if (auto *templ =
+               llvm::dyn_cast<clang::TemplateTemplateParmDecl>(parameter))
+    with_typename = templ->wasDeclaredWithTypename();
+  else
+    return SgTemplateParameter::keyword_unspecified;
+  return with_typename ? SgTemplateParameter::keyword_typename
+                       : SgTemplateParameter::keyword_class;
 }
 
 bool detach_decl_from_scope_child_list(
@@ -22572,23 +22582,6 @@ SgTemplateParameter *ClangToSageTranslator::requirePublishedTemplateParameter(
     ROSE_ABORT();
   }
 
-  auto expected_keyword = SgTemplateParameter::keyword_unspecified;
-  if (auto *type = llvm::dyn_cast<clang::TemplateTypeParmDecl>(param_decl)) {
-    expected_keyword =
-        templateParameterKeywordForClang(type->wasDeclaredWithTypename());
-  } else if (auto *templ =
-                 llvm::dyn_cast<clang::TemplateTemplateParmDecl>(param_decl)) {
-    expected_keyword =
-        templateParameterKeywordForClang(templ->wasDeclaredWithTypename());
-  }
-  if (sage_parameter->get_templateParameterKeyword() != expected_keyword) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[template-parameter-consumer]: "
-            "consumer=%s published source keyword differs from its producer\n",
-            consumer);
-    ROSE_ABORT();
-  }
-
   if (expected_kind == SgTemplateParameter::template_parameter) {
     SgTemplateDeclaration *identity =
         isSgTemplateDeclaration(sage_parameter->get_templateDeclaration());
@@ -22752,6 +22745,8 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
         SgTemplateParameter *published = requirePublishedTemplateParameter(
             param_decl, owning_template, "translateTemplateParameter:reuse");
         if (published != mapped_param ||
+            mapped_param->get_templateParameterKeyword() !=
+                writtenTemplateParameterKeyword(param_decl) ||
             translatedTemplateParameterHasDefault(mapped_param) !=
                 (include_defaults &&
                  currentDeclSpellsDefaultTemplateArg(param_decl)) ||
@@ -22843,9 +22838,7 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
     }
     sg_param = SageBuilder::buildTemplateParameter(
         SgTemplateParameter::type_parameter, template_type,
-        type_param->wasDeclaredWithTypename()
-            ? SgTemplateParameter::keyword_typename
-            : SgTemplateParameter::keyword_class);
+        writtenTemplateParameterKeyword(type_param));
     sg_param->set_isAbbreviatedFunctionTemplateParameter(
         type_param->isImplicit());
     publish_construction_shell(sg_param);
@@ -23153,10 +23146,8 @@ SgTemplateParameter *ClangToSageTranslator::translateTemplateParameterImpl(
     }
     sg_param = SageBuilder::buildTemplateParameter(
         SgTemplateParameter::template_parameter, param_type,
-        template_template_param->wasDeclaredWithTypename()
-            ? SgTemplateParameter::keyword_typename
-            : SgTemplateParameter::keyword_class,
-        nullptr, nullptr,
+        writtenTemplateParameterKeyword(template_template_param), nullptr,
+        nullptr,
         source_spelled ? semantic_template_identity : template_identity);
     if (source_spelled) {
       sg_param->set_sourceSpelledTemplateDeclaration(template_identity);
