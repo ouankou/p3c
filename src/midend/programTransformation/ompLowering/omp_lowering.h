@@ -15,8 +15,6 @@ namespace Outliner {
 struct OutlinedLocalTypeTemplatePlan;
 }
 
-extern std::vector<SgFunctionDeclaration *> *target_outlined_function_list;
-extern std::vector<SgDeclarationStatement *> *target_outlined_struct_list;
 namespace OmpSupport {
 extern bool enable_accelerator;
 

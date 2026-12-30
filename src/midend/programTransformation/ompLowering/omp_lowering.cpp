@@ -372,89 +372,31 @@ SgVariableSymbol *extractClauseVariableSymbol(SgExpression *expr) {
   return nullptr;
 }
 
-struct ExactLoweringRootOrder {
-  size_t tree_index;
-  std::vector<size_t> structural_path;
-};
-
-ExactLoweringRootOrder getExactLoweringRootOrder(SgNode *node,
-                                                 SgSourceFile *primary_file,
-                                                 SgSourceFile *outlined_file) {
-  ROSE_ASSERT(node != nullptr);
-  ROSE_ASSERT(primary_file != nullptr);
-  std::vector<size_t> reversed_path;
-  SgNode *current = node;
-  while (current != primary_file && current != outlined_file) {
+// Where a node is in the tree of a file
+std::vector<size_t> pathInFile(SgNode *node, SgSourceFile *file) {
+  std::vector<size_t> path;
+  for (SgNode *current = node; current != file;) {
     SgNode *parent = current->get_parent();
-    if (parent == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[root-owner]: node=%p kind=%s "
-              "does not reach either lowering source file\n",
-              static_cast<void *>(node), node->sage_class_name());
-      ROSE_ABORT();
-    }
-
-    size_t index = 0;
-    size_t matches = 0;
-    SgNodePtrList siblings = parent->get_traversalSuccessorContainer();
-    for (size_t i = 0; i < siblings.size(); ++i) {
-      if (siblings[i] == current) {
-        index = i;
-        ++matches;
-      }
-    }
-    if (matches != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[root-owner]: child=%p kind=%s "
-              "has %zu owning traversal edges in parent=%p kind=%s\n",
-              static_cast<void *>(current), current->sage_class_name(), matches,
-              static_cast<void *>(parent), parent->sage_class_name());
-      ROSE_ABORT();
-    }
-    reversed_path.push_back(index);
+    ROSE_ASSERT(parent != nullptr);
+    const SgNodePtrList siblings = parent->get_traversalSuccessorContainer();
+    const auto position = std::find(siblings.begin(), siblings.end(), current);
+    ROSE_ASSERT(position != siblings.end());
+    path.push_back(position - siblings.begin());
     current = parent;
   }
-
-  std::reverse(reversed_path.begin(), reversed_path.end());
-  return {current == primary_file ? 0u : 1u, std::move(reversed_path)};
+  std::reverse(path.begin(), path.end());
+  return path;
 }
 
 void sortOpenMpRootsForLowering(Rose_STL_Container<SgNode *> &omp_nodes,
-                                SgSourceFile *primary_file,
-                                SgSourceFile *outlined_file) {
-  if (outlined_file == primary_file) {
-    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[root-owner]: primary and "
-                    "outlined lowering files are identical\n");
-    ROSE_ABORT();
-  }
-  std::unordered_map<SgNode *, ExactLoweringRootOrder> orders;
-  for (SgNode *node : omp_nodes) {
-    orders.emplace(
-        node, getExactLoweringRootOrder(node, primary_file, outlined_file));
-  }
-
+                                SgSourceFile *file) {
+  std::unordered_map<SgNode *, std::vector<size_t>> paths;
+  for (SgNode *node : omp_nodes)
+    paths.emplace(node, pathInFile(node, file));
   std::sort(omp_nodes.begin(), omp_nodes.end(),
-            [&orders](SgNode *lhs, SgNode *rhs) {
-              const ExactLoweringRootOrder &lhs_order = orders.at(lhs);
-              const ExactLoweringRootOrder &rhs_order = orders.at(rhs);
-              if (lhs_order.tree_index != rhs_order.tree_index)
-                return lhs_order.tree_index < rhs_order.tree_index;
-              return lhs_order.structural_path < rhs_order.structural_path;
+            [&paths](SgNode *first, SgNode *second) {
+              return paths.at(first) < paths.at(second);
             });
-
-  for (size_t i = 1; i < omp_nodes.size(); ++i) {
-    const ExactLoweringRootOrder &previous = orders.at(omp_nodes[i - 1]);
-    const ExactLoweringRootOrder &current = orders.at(omp_nodes[i]);
-    if (previous.tree_index == current.tree_index &&
-        previous.structural_path == current.structural_path) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[root-owner]: distinct roots=%p,%p "
-              "share one exact structural path\n",
-              static_cast<void *>(omp_nodes[i - 1]),
-              static_cast<void *>(omp_nodes[i]));
-      ROSE_ABORT();
-    }
-  }
 }
 
 SgExpression *stripNoopCastsAndParens(SgExpression *expr) {
@@ -3088,23 +3030,6 @@ static int computeMaxNestedForDepth(SgNode *node) {
   return best_depth;
 }
 
-namespace {
-
-[[noreturn]] void failOutlinedClauseRecord(const char *detail,
-                                           const SgNode *directive,
-                                           const SgNode *payload) {
-  fprintf(stderr,
-          "REX_OMP_LOWERING_INVARIANT[outlined-clause-copy-record]: "
-          "directive=%p type=%s payload=%p type=%s %s\n",
-          static_cast<const void *>(directive),
-          directive != nullptr ? directive->sage_class_name() : "<null>",
-          static_cast<const void *>(payload),
-          payload != nullptr ? payload->sage_class_name() : "<null>", detail);
-  ROSE_ABORT();
-}
-
-} // namespace
-
 SgExpression *OmpSupport::buildClauseVariableValue(SgVariableSymbol *symbol) {
   SgExpression *value = buildVarRefExp(symbol);
   for (size_t depth = Outliner::capturedValueDepth(symbol->get_declaration());
@@ -3156,23 +3081,13 @@ void OmpSupport::preserveSourceContext(SgOmpExecStatement *directive) {
 
 static SgVariableDeclaration *
 get_kmpc_global_tid(const KmpcGlobalTidSourceContext &, SgScopeStatement *);
-// move the outlined function to a separate file
-
-static SgFunctionDeclaration *move_outlined_function(SgFunctionDeclaration *,
-                                                     SgSourceFile *);
-std::vector<SgFunctionDeclaration *> *outlined_function_list = NULL;
-std::vector<SgDeclarationStatement *> *outlined_struct_list = NULL;
-
-std::vector<SgFunctionDeclaration *> *target_outlined_function_list = NULL;
-static std::map<SgFunctionDeclaration *, SgFunctionDeclaration *>
-    target_outlined_source_function;
-std::vector<SgDeclarationStatement *> *target_outlined_struct_list = NULL;
 static void post_processing(SgSourceFile *);
-static SgSourceFile *generate_outlined_function_file(SgFunctionDeclaration *,
-                                                     std::string);
-static unsigned int kmpc_global_tid_counter = 0;
 
-static SgSourceFile *cpu_outlined_file = NULL;
+// The kernels of the source file, and the functions with the regions of a C
+// program that run on the host.  Both get a file of their own.
+static std::vector<SgFunctionDeclaration *> outlined_kernels;
+static std::vector<SgFunctionDeclaration *> outlined_functions;
+static unsigned int kmpc_global_tid_counter = 0;
 
 namespace OmpSupport {
 bool enable_accelerator = false; /* default is to not recognize and lowering
@@ -3373,46 +3288,6 @@ void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
                         PreprocessingInfo::before, true);
   movePreprocessingInfo(target, body);
   retireConsumedOmpDirective(target);
-}
-
-static void
-recordOutlinedSourceFunctionAnchor(SgFunctionDeclaration *outlined_function,
-                                   SgFunctionDeclaration *source_function) {
-  SgGlobal *outlined_global =
-      outlined_function != NULL ? getGlobalScope(outlined_function) : NULL;
-  SgGlobal *source_global =
-      source_function != NULL ? getGlobalScope(source_function) : NULL;
-  if (outlined_function == NULL || source_function == NULL ||
-      outlined_function == source_function || outlined_global == NULL ||
-      source_global != outlined_global ||
-      outlined_function->get_parent() != outlined_global ||
-      !outlined_global->statementExistsInScope(outlined_function) ||
-      !SgNode::isLiveNode(source_function) ||
-      !target_outlined_source_function
-           .emplace(outlined_function, source_function)
-           .second) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[target-outlined-source-anchor]: outlined=%p "
-            "source=%p outlined-global=%p source-global=%p has no unique "
-            "source-function anchor\n",
-            static_cast<void *>(outlined_function),
-            static_cast<void *>(source_function),
-            static_cast<void *>(outlined_global),
-            static_cast<void *>(source_global));
-    ROSE_ABORT();
-  }
-}
-
-static void
-recordTargetOutlinedFunction(SgFunctionDeclaration *outlined_function,
-                             SgFunctionDeclaration *source_function) {
-  if (target_outlined_function_list == NULL) {
-    fprintf(stderr, "REX_OMP_INVARIANT[target-outlined-source-anchor]: target "
-                    "outlined-function collection is not active\n");
-    ROSE_ABORT();
-  }
-  recordOutlinedSourceFunctionAnchor(outlined_function, source_function);
-  target_outlined_function_list->push_back(outlined_function);
 }
 
 static void
@@ -4794,23 +4669,10 @@ SgFunctionDeclaration *generateOutlinedTask(
   Outliner::insert(result, g_scope, body_block, source_call_declaration);
   ROSE_ASSERT(source_call_declaration != nullptr);
 
-  // Host C outlining moves the generated definition to a synthesized source
-  // file immediately in transOmpParallel.  Record the lexical source function
-  // at the producer while both declarations still have their exact common
-  // translation-unit owner.  A nested outline produced inside an already
-  // recorded target function is itself executable device output and must join
-  // the same target move transaction; leaving only a source-file prototype
-  // produces an unresolved device call after the enclosing kernel is copied.
-  const bool nested_target_outline =
-      enable_accelerator && target_outlined_function_list != NULL &&
-      std::find(target_outlined_function_list->begin(),
-                target_outlined_function_list->end(),
-                enclosing_function) != target_outlined_function_list->end();
-  if (nested_target_outline) {
-    recordTargetOutlinedFunction(result, enclosing_function);
-  } else if (!enable_accelerator && SageInterface::is_C_language()) {
-    recordOutlinedSourceFunctionAnchor(result, enclosing_function);
-  }
+  // C++ keeps these functions in the file: they can be templates, and can name
+  // what only this file declares.
+  if (!enable_accelerator && SageInterface::is_C_language())
+    outlined_functions.push_back(result);
 
   if (Outliner::useStructureWrapper)
     wrapper_name = Outliner::generatePackingStatements(
@@ -5053,46 +4915,6 @@ void transOmpParallel(SgNode *node) {
   pastePreprocessingInfo(s2, PreprocessingInfo::after, save_buf2);
 
   retireConsumedOmpDirective(target);
-  // Keep outlined procedures in the original file for C++. C++ currently hits
-  // qualification/ODR issues when outlined functions are moved to a synthesized
-  // source file.
-  if (!enable_accelerator && !SageInterface::is_Cxx_language()) {
-    // Generate a new source file for the outlined function if necessary
-    if (cpu_outlined_file == NULL) {
-      cpu_outlined_file = generate_outlined_function_file(outlined_func, "");
-    }
-    SgSourceFile *outlined_owner =
-        SageInterface::getEnclosingSourceFile(outlined_func, true);
-    if (outlined_owner == NULL) {
-      fprintf(stderr,
-              "REX_OMP_INVARIANT[cpu-outlined-function-owner]: function=%p "
-              "has no exact source-file owner\n",
-              static_cast<void *>(outlined_func));
-      ROSE_ABORT();
-    }
-    if (outlined_owner == cpu_outlined_file) {
-      SgGlobal *output_scope = cpu_outlined_file->get_globalScope();
-      if (output_scope == NULL || outlined_func->get_parent() != output_scope ||
-          outlined_func->get_scope() != output_scope ||
-          !output_scope->statementExistsInScope(outlined_func) ||
-          outlined_func->get_file_info() == NULL ||
-          outlined_func->get_file_info()->get_physical_file_id() !=
-              output_scope->get_file_info()->get_physical_file_id()) {
-        fprintf(stderr,
-                "REX_OMP_INVARIANT[cpu-outlined-function-owner]: nested "
-                "function=%p is not published exactly in its existing output "
-                "translation unit\n",
-                static_cast<void *>(outlined_func));
-        ROSE_ABORT();
-      }
-    } else {
-      // The cross-file move transaction validates and commits every
-      // clause-variable identity from the deep-copy map before detaching the
-      // original function. A nested outline already constructed in the output
-      // file has no move transaction and is validated in place above.
-      move_outlined_function(outlined_func, cpu_outlined_file);
-    }
-  }
 }
 
 void failUnsupportedClause(SgStatement *directive, const char *unsupported) {
@@ -7489,8 +7311,7 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
   SageInterface::pastePreprocessingInfo(outlined_driver_body,
                                         PreprocessingInfo::after, save_buf2);
 
-  recordTargetOutlinedFunction(isSgFunctionDeclaration(result),
-                               enclosing_function);
+  outlined_kernels.push_back(result);
   retireConsumedOmpDirective(target);
 }
 
@@ -7864,11 +7685,9 @@ static SgStatement *buildAtomicCall(const char *name, SgScopeStatement *scope) {
 
 // Whether a node belongs to the function of a target region
 static bool isInOmpTargetOffloadingFunc(SgNode *node) {
-  return target_outlined_function_list != nullptr &&
-         std::find(target_outlined_function_list->begin(),
-                   target_outlined_function_list->end(),
+  return std::find(outlined_kernels.begin(), outlined_kernels.end(),
                    getEnclosingFunctionDeclaration(node)) !=
-             target_outlined_function_list->end();
+         outlined_kernels.end();
 }
 
 void transOmpAtomic(SgNode *node) {
@@ -11072,45 +10891,28 @@ void lower_omp(SgSourceFile *file) {
   if (!enable_accelerator && has_target_offload)
     insertAcceleratorInit(file);
 
-  if (!target_outlined_source_function.empty()) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[target-outlined-source-anchor]: a new lowering "
-            "run retained %zu unconsumed source-function anchors\n",
-            target_outlined_source_function.size());
-    ROSE_ABORT();
-  }
-  if (target_outlined_function_list != nullptr) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[target-outline-session]: a new "
-            "lowering run retained its predecessor's target function list\n");
-    ROSE_ABORT();
-  }
-  target_outlined_function_list = new std::vector<SgFunctionDeclaration *>();
+  // A file starts with none of them.
+  ROSE_ASSERT(outlined_kernels.empty() && outlined_functions.empty());
 
   Rose_STL_Container<SgNode *> outermost;
   do {
-    std::vector<SgSourceFile *> files = {file};
-    if (cpu_outlined_file != nullptr)
-      files.push_back(cpu_outlined_file);
     // The directives that the output contains
     std::vector<SgNode *> directives;
-    for (SgSourceFile *current : files) {
-      const OpenMPNodes openmp = collectOpenMPNodes(current);
-      createOmpStatementTree(openmp.directives);
-      for (SgOmpClause *clause : openmp.clauses)
-        SageInterface::removeAllOriginalExpressionTrees(clause);
-      for (SgNode *node : openmp.directives)
-        if (isSgLocatedNode(node)->isOutputInCodeGeneration() &&
-            !hasAuxiliaryOwner(node))
-          directives.push_back(node);
-    }
+    const OpenMPNodes openmp = collectOpenMPNodes(file);
+    createOmpStatementTree(openmp.directives);
+    for (SgOmpClause *clause : openmp.clauses)
+      SageInterface::removeAllOriginalExpressionTrees(clause);
+    for (SgNode *node : openmp.directives)
+      if (isSgLocatedNode(node)->isOutputInCodeGeneration() &&
+          !hasAuxiliaryOwner(node))
+        directives.push_back(node);
     for (SgNode *node : directives)
       if (SgOmpExecStatement *directive = isSgOmpExecStatement(node))
         preserveSourceContext(directive);
     outermost = findOffloadDirectives(directives);
     if (outermost.empty())
       outermost = findOutermostDirectives(directives);
-    sortOpenMpRootsForLowering(outermost, file, cpu_outlined_file);
+    sortOpenMpRootsForLowering(outermost, file);
     SageInterface::DeletionBatch consumed;
     for (SgNode *node : outermost)
       lowerDirective(isSgStatement(node));
@@ -11120,8 +10922,6 @@ void lower_omp(SgSourceFile *file) {
   post_processing(file);
   Outliner::clearCaptures();
   uncanceled_functions.clear();
-  delete target_outlined_function_list;
-  target_outlined_function_list = nullptr;
 }
 
 } // namespace OmpSupport
@@ -11239,1642 +11039,224 @@ get_kmpc_global_tid(const KmpcGlobalTidSourceContext &context,
       buildAssignInitializer(get_thread_global_tid, tid_type), scope);
 }
 
-// Removes functions with all of their declarations.
-static void
-removeFunctions(SgGlobal *scope,
-                const std::vector<SgFunctionDeclaration *> &functions) {
-  std::vector<SgNode *> removed;
-  for (SgFunctionDeclaration *function : functions) {
-    SgFunctionSymbol *symbol =
-        scope->lookup_function_symbol(function->get_name());
-    ROSE_ASSERT(symbol != nullptr);
-    SgDeclarationStatement *family =
-        symbol->get_declaration()->get_firstNondefiningDeclaration();
-    for (SgNode *node :
-         NodeQuery::querySubTree(scope, V_SgFunctionDeclaration)) {
-      auto *declaration = isSgFunctionDeclaration(node);
-      if (declaration->get_firstNondefiningDeclaration() != family)
-        continue;
-      if (!SageBuilder::detachAuxiliaryDeclaration(scope, declaration))
-        SageInterface::removeStatement(declaration, false);
-      ROSE_ASSERT(declaration->get_parent() == nullptr);
-      Outliner::forgetCaptures(declaration);
-      removed.push_back(declaration);
-    }
-    scope->remove_symbol(symbol);
-    removed.push_back(symbol);
-  }
-  SageInterface::deleteAST(removed,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-}
-
-static SgFunctionDeclaration *
-move_outlined_function(SgFunctionDeclaration *outlined_func,
-                       SgSourceFile *new_file) {
-  if (outlined_func == nullptr || new_file == nullptr) {
-    failOutlinedClauseRecord("requires exact source and destination roots",
-                             outlined_func, new_file);
-  }
-  Outliner::resolveDeducedTypes(outlined_func);
-
-  // prepare the required information of original file
-  SgGlobal *original_scope = getGlobalScope(outlined_func);
-
-  const auto source_anchor_entry =
-      target_outlined_source_function.find(outlined_func);
-  SgFunctionDeclaration *source_function =
-      source_anchor_entry != target_outlined_source_function.end()
-          ? source_anchor_entry->second
-          : NULL;
-
-  // prepare the required information of new file
-  SgGlobal *new_scope = new_file->get_globalScope();
-  if (original_scope == nullptr || new_scope == nullptr) {
-    failOutlinedClauseRecord("requires exact source and destination scopes",
-                             original_scope, new_scope);
-  }
-  if (source_function == NULL) {
-    failOutlinedClauseRecord("has no recorded source-function anchor",
-                             outlined_func, nullptr);
-  }
-  if (!SgNode::isLiveNode(source_function)) {
-    failOutlinedClauseRecord("retained a deleted source-function anchor",
-                             outlined_func, source_function);
-  }
-  if (getGlobalScope(source_function) != original_scope) {
-    failOutlinedClauseRecord("source-function anchor changed translation units",
-                             outlined_func, source_function);
-  }
-
-  SgStatement *source_insertion_anchor = source_function;
-  std::unordered_set<SgNode *> source_anchor_chain;
-  while (source_insertion_anchor != NULL &&
-         source_insertion_anchor->get_parent() != original_scope) {
-    if (!source_anchor_chain.insert(source_insertion_anchor).second) {
-      failOutlinedClauseRecord("source-function anchor has a parent cycle",
-                               outlined_func, source_function);
-    }
-    source_insertion_anchor =
-        isSgStatement(source_insertion_anchor->get_parent());
-  }
-  if (source_insertion_anchor == NULL ||
-      source_insertion_anchor->get_parent() != original_scope ||
-      !original_scope->statementExistsInScope(source_insertion_anchor)) {
-    failOutlinedClauseRecord("has no exact direct source-function anchor",
-                             outlined_func, source_function);
-  }
-
-  // Copy and fully validate all identities needed by clause-variable records
-  // while both source and destination roots are still detached from mutation.
-  SgCopyHelp::copiedNodeMapType identityMap;
-  SgFunctionDeclaration *new_outlined_function = isSgFunctionDeclaration(
-      SageInterface::deepCopyNodeWithIdentityMap(outlined_func, identityMap));
-  if (new_outlined_function == NULL) {
-    failOutlinedClauseRecord("copied to a non-function root", outlined_func,
-                             new_outlined_function);
-  }
-  SgFunctionDeclaration *obsolete_copied_canonical = isSgFunctionDeclaration(
-      new_outlined_function->get_firstNondefiningDeclaration());
-  if (obsolete_copied_canonical == NULL ||
-      obsolete_copied_canonical == new_outlined_function ||
-      obsolete_copied_canonical->get_firstNondefiningDeclaration() !=
-          obsolete_copied_canonical ||
-      obsolete_copied_canonical->get_definingDeclaration() !=
-          new_outlined_function) {
-    failOutlinedClauseRecord(
-        "deep copy has no exact replaceable detached canonical prototype",
-        new_outlined_function, obsolete_copied_canonical);
-  }
-  Outliner::copyCaptures(identityMap, true);
-
-  // Array types own their bounds, so a translation is a new type. All uses of a
-  // type share one translation: function types compare the types of parameters.
-  std::map<std::pair<SgType *, SgScopeStatement *>, SgType *> translated_types;
-  auto translateCrossOutputType =
-      [new_file, &identityMap, &translated_types](
-          SgType *source_type, SgScopeStatement *target_scope,
-          const SgNode *source_owner, const SgNode *target_owner,
-          const char *role) -> SgType * {
-    SgSourceFile *target_file =
-        target_scope != NULL
-            ? SageInterface::getEnclosingSourceFile(target_scope)
-            : NULL;
-    if (source_type == NULL || target_scope == NULL || source_owner == NULL ||
-        target_owner == NULL || role == NULL || target_file != new_file) {
-      fprintf(
-          stderr,
-          "REX_OMP_LOWERING_INVARIANT[cross-output-type]: role=%s "
-          "source-owner=%p/%s source-type=%p target-owner=%p/%s "
-          "target-parent=%p/%s target-scope=%p/%s scope-parent=%p/%s "
-          "target-file=%p expected-file=%p has no exact translation context\n",
-          role != NULL ? role : "<null>",
-          static_cast<const void *>(source_owner),
-          source_owner != NULL ? source_owner->class_name().c_str() : "<null>",
-          static_cast<void *>(source_type),
-          static_cast<const void *>(target_owner),
-          target_owner != NULL ? target_owner->class_name().c_str() : "<null>",
-          static_cast<const void *>(
-              target_owner != NULL ? target_owner->get_parent() : NULL),
-          target_owner != NULL && target_owner->get_parent() != NULL
-              ? target_owner->get_parent()->class_name().c_str()
-              : "<null>",
-          static_cast<void *>(target_scope),
-          target_scope != NULL ? target_scope->class_name().c_str() : "<null>",
-          static_cast<void *>(target_scope != NULL ? target_scope->get_parent()
-                                                   : NULL),
-          target_scope != NULL && target_scope->get_parent() != NULL
-              ? target_scope->get_parent()->class_name().c_str()
-              : "<null>",
-          static_cast<void *>(target_file), static_cast<void *>(new_file));
-      ROSE_ABORT();
-    }
-    SgType *&target_type =
-        translated_types[std::make_pair(source_type, target_scope)];
-    if (target_type == nullptr)
-      target_type = SageInterface::getTargetFileTypeWithCopyMap(
-          source_type, target_scope, identityMap);
-    if (target_type == NULL) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-type]: role=%s "
-              "source-owner=%p/%s source-type=%p/%s target-owner=%p/%s "
-              "target-scope=%p produced no exact target-file type\n",
-              role, static_cast<const void *>(source_owner),
-              source_owner->class_name().c_str(),
-              static_cast<void *>(source_type),
-              source_type->class_name().c_str(),
-              static_cast<const void *>(target_owner),
-              target_owner->class_name().c_str(),
-              static_cast<void *>(target_scope));
-      ROSE_ABORT();
-    }
-    return target_type;
-  };
-
-  auto relocateParameterTypes =
-      [new_scope, &translateCrossOutputType](
-          SgFunctionParameterList *source_parameters,
-          SgFunctionParameterList *destination_parameters, const char *role) {
-        if (source_parameters == NULL || destination_parameters == NULL ||
-            source_parameters->get_args().size() !=
-                destination_parameters->get_args().size()) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[cross-output-signature]: "
-                  "role=%s source=%p destination=%p has no exact parameter "
-                  "pairing\n",
-                  role, static_cast<void *>(source_parameters),
-                  static_cast<void *>(destination_parameters));
-          ROSE_ABORT();
-        }
-        for (size_t index = 0; index < source_parameters->get_args().size();
-             ++index) {
-          SgInitializedName *source = source_parameters->get_args()[index];
-          SgInitializedName *destination =
-              destination_parameters->get_args()[index];
-          SgType *target_type =
-              source != NULL && destination != NULL
-                  ? translateCrossOutputType(source->get_type(), new_scope,
-                                             source, destination, role)
-                  : NULL;
-          if (source == NULL || destination == NULL || target_type == NULL ||
-              source->get_name() != destination->get_name() ||
-              destination->get_parent() != destination_parameters) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[cross-output-signature]: "
-                    "role=%s index=%zu source=%p destination=%p type=%p has "
-                    "no exact target-file identity\n",
-                    role, index, static_cast<void *>(source),
-                    static_cast<void *>(destination),
-                    static_cast<void *>(target_type));
-            ROSE_ABORT();
-          }
-          destination->set_type(target_type);
-        }
-      };
-  relocateParameterTypes(outlined_func->get_parameterList(),
-                         new_outlined_function->get_parameterList(),
-                         "definition");
-  SgType *target_return_type = translateCrossOutputType(
-      outlined_func->get_type()->get_return_type(), new_scope, outlined_func,
-      new_outlined_function, "return-type");
-
-  // The copied function was already published against the original generated
-  // output surface.  Moving it to the outlined translation unit is one exact
-  // physical-owner transfer: source-spelled descendants retain their source
-  // identity, while every generated descendant must prove the old owner before
-  // it is assigned the new one.
-  SageInterface::publishGeneratedSubtreeOutputOwner(new_outlined_function,
-                                                    outlined_func);
-  SageInterface::relocateGeneratedSubtreePhysicalOutputOwner(
-      new_outlined_function, outlined_func, new_scope);
-  new_outlined_function->get_declarationModifier()
-      .get_storageModifier()
-      .setUnspecified();
-  new_outlined_function->set_scope(new_scope);
-  new_outlined_function->set_type(buildFunctionType(
-      target_return_type, new_outlined_function->get_parameterList()));
-  SgFunctionSymbol *target_symbol =
-      new_scope->get_symbol_table()->find_function(
-          outlined_func->get_name(), new_outlined_function->get_type(), NULL);
-  SgFunctionDeclaration *new_first_nondefining = nullptr;
-  if (target_symbol != nullptr) {
-    // The file declares the function already. The definition uses the types of
-    // that declaration, which has its own array types.
-    new_first_nondefining = target_symbol->get_declaration();
-    const SgInitializedNamePtrList &declared =
-        new_first_nondefining->get_parameterList()->get_args();
-    const SgInitializedNamePtrList &defined =
-        new_outlined_function->get_parameterList()->get_args();
-    ROSE_ASSERT(declared.size() == defined.size());
-    for (size_t i = 0; i < defined.size(); ++i)
-      defined[i]->set_type(declared[i]->get_type());
-    new_outlined_function->set_type(new_first_nondefining->get_type());
-  } else {
-    SgFunctionParameterList *new_prototype_params =
-        SageBuilder::buildSemanticFunctionParameterList(
-            outlined_func->get_parameterList());
-    relocateParameterTypes(outlined_func->get_parameterList(),
-                           new_prototype_params, "canonical");
-    new_first_nondefining = SageBuilder::buildNondefiningFunctionDeclaration(
-        SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-        outlined_func->get_name(), target_return_type, new_prototype_params,
-        new_scope);
-  }
-  ROSE_ASSERT(new_first_nondefining != nullptr);
-  ROSE_ASSERT(new_first_nondefining->get_firstNondefiningDeclaration() ==
-              new_first_nondefining);
-  ROSE_ASSERT(new_first_nondefining->get_scope() == new_scope);
-  new_first_nondefining->set_linkage(outlined_func->get_linkage());
-  if (new_first_nondefining->get_type() != new_outlined_function->get_type()) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[cross-output-signature]: "
-            "canonical=%p type=%p definition=%p type=%p did not publish one "
-            "exact target-file function type\n",
-            static_cast<void *>(new_first_nondefining),
-            static_cast<void *>(new_first_nondefining->get_type()),
-            static_cast<void *>(new_outlined_function),
-            static_cast<void *>(new_outlined_function->get_type()));
-    ROSE_ABORT();
-  }
-  SgFunctionDeclaration *previous_definition =
-      isSgFunctionDeclaration(new_first_nondefining->get_definingDeclaration());
-  const bool previous_definition_is_lexical =
-      previous_definition != nullptr &&
-      previous_definition->get_parent() == new_scope;
-  if (previous_definition != nullptr) {
-    ROSE_ASSERT(previous_definition != new_outlined_function);
-    ROSE_ASSERT(previous_definition->get_firstNondefiningDeclaration() ==
-                new_first_nondefining);
-    ROSE_ASSERT(previous_definition->get_definingDeclaration() ==
-                previous_definition);
-    ROSE_ASSERT(previous_definition->get_definition() != nullptr);
-    ROSE_ASSERT(previous_definition->get_scope() == new_scope);
-    if (previous_definition_is_lexical) {
-      ROSE_ASSERT(std::count(new_scope->get_declarations().begin(),
-                             new_scope->get_declarations().end(),
-                             previous_definition) == 1);
-    } else {
-      auto *auxiliary = new_scope->get_auxiliary_declarations();
-      ROSE_ASSERT(auxiliary != nullptr &&
-                  auxiliary->get_parent() == new_scope &&
-                  previous_definition->get_parent() == auxiliary &&
-                  std::count(auxiliary->get_declarations().begin(),
-                             auxiliary->get_declarations().end(),
-                             previous_definition) == 1);
-    }
-  }
-  std::vector<SgFunctionDeclaration *> target_family;
-  for (SgNode *node :
-       NodeQuery::querySubTree(new_scope, V_SgFunctionDeclaration)) {
-    auto *declaration = isSgFunctionDeclaration(node);
-    if (declaration != previous_definition &&
-        declaration->get_firstNondefiningDeclaration() ==
-            new_first_nondefining) {
-      ROSE_ASSERT(declaration->get_definingDeclaration() ==
-                  previous_definition);
-      target_family.push_back(declaration);
-    }
-  }
-  ROSE_ASSERT(!target_family.empty());
-  if (previous_definition != nullptr) {
-    if (previous_definition_is_lexical) {
-      SageInterface::removeStatement(previous_definition, false);
-    } else {
-      const bool detached = SageBuilder::detachAuxiliaryDeclaration(
-          new_scope, previous_definition);
-      ROSE_ASSERT(detached);
-    }
-    ROSE_ASSERT(previous_definition->get_parent() == nullptr);
-  }
-  new_outlined_function->set_firstNondefiningDeclaration(new_first_nondefining);
-  for (SgFunctionDeclaration *declaration : target_family) {
-    declaration->get_declarationModifier().get_storageModifier().setUnspecified();
-    declaration->set_definingDeclaration(new_outlined_function);
-  }
-  appendStatement(new_outlined_function, new_scope);
-  if (previous_definition != nullptr) {
-    retireOutlinedFunctionSyntaxType(previous_definition);
-    Outliner::forgetCaptures(previous_definition);
-    SageInterface::discardAST(previous_definition);
-  }
-
-  // Deep-copying a defining declaration also copies the old canonical
-  // prototype through the declaration-family edge.  The target transaction
-  // replaces that prototype above; retaining its detached copy in identityMap
-  // makes its parameter scope look like target-file AST even though it has no
-  // physical output owner.  Retire exactly that obsolete family subtree before
-  // any target-file rebinding consumes the identity map.
-  std::vector<const SgNode *> obsolete_identity_sources;
-  SgAuxiliaryDeclarationList *obsolete_auxiliary =
-      isSgAuxiliaryDeclarationList(obsolete_copied_canonical->get_parent());
-  SgScopeStatement *obsolete_semantic_scope =
-      obsolete_copied_canonical->get_scope();
-  std::vector<SgSymbol *> obsolete_symbols;
-  if (obsolete_semantic_scope != NULL &&
-      obsolete_semantic_scope->get_symbol_table() != NULL &&
-      obsolete_semantic_scope->get_symbol_table()->get_table() != NULL) {
-    for (const auto &entry :
-         *obsolete_semantic_scope->get_symbol_table()->get_table()) {
-      if (entry.second != NULL &&
-          entry.second->get_symbol_basis() == obsolete_copied_canonical) {
-        obsolete_symbols.push_back(entry.second);
-      }
-    }
-  }
-  if (obsolete_auxiliary == NULL || obsolete_auxiliary->get_parent() != NULL ||
-      obsolete_semantic_scope == NULL || !obsolete_symbols.empty() ||
-      std::count(obsolete_auxiliary->get_declarations().begin(),
-                 obsolete_auxiliary->get_declarations().end(),
-                 obsolete_copied_canonical) != 1 ||
-      obsolete_auxiliary->get_declarations().size() != 1) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: obsolete "
-            "canonical=%p auxiliary=%p parent=%p scope=%p symbols=%zu is not "
-            "one exact detached copied semantic family\n",
-            static_cast<void *>(obsolete_copied_canonical),
-            static_cast<void *>(obsolete_auxiliary),
-            static_cast<void *>(obsolete_auxiliary != NULL
-                                    ? obsolete_auxiliary->get_parent()
-                                    : NULL),
-            static_cast<void *>(obsolete_semantic_scope),
-            obsolete_symbols.size());
-    ROSE_ABORT();
-  }
-  auto belongsToObsoleteCanonical = [obsolete_copied_canonical](
-                                        const SgNode *candidate) {
-    std::unordered_set<const SgNode *> visited;
-    for (const SgNode *current = candidate; current != NULL;
-         current = current->get_parent()) {
-      if (!visited.insert(current).second) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: "
-                "copied node=%p/%s has a parent cycle\n",
-                static_cast<const void *>(candidate),
-                candidate != NULL ? candidate->class_name().c_str() : "<null>");
-        ROSE_ABORT();
-      }
-      if (current == obsolete_copied_canonical) {
-        return true;
-      }
-    }
-    return false;
-  };
-  for (const auto &mapped_node : identityMap) {
-    if (belongsToObsoleteCanonical(mapped_node.second) ||
-        mapped_node.second == obsolete_auxiliary) {
-      obsolete_identity_sources.push_back(mapped_node.first);
-    }
-  }
-  if (obsolete_identity_sources.empty() ||
-      std::find(obsolete_identity_sources.begin(),
-                obsolete_identity_sources.end(),
-                outlined_func->get_firstNondefiningDeclaration()) ==
-          obsolete_identity_sources.end()) {
-    fprintf(
-        stderr,
-        "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: source=%p "
-        "copied canonical=%p has no exact identity-map subtree\n",
-        static_cast<void *>(outlined_func->get_firstNondefiningDeclaration()),
-        static_cast<void *>(obsolete_copied_canonical));
-    ROSE_ABORT();
-  }
-  for (const SgNode *source : obsolete_identity_sources) {
-    if (identityMap.erase(source) != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: "
-              "obsolete source identity=%p was not removed exactly once\n",
-              static_cast<const void *>(source));
-      ROSE_ABORT();
-    }
-  }
-  obsolete_auxiliary->get_declarations().clear();
-  obsolete_copied_canonical->set_parent(NULL);
-  if (!obsolete_auxiliary->get_declarations().empty() ||
-      obsolete_copied_canonical->get_parent() != NULL) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[cross-output-canonical]: obsolete "
-            "canonical=%p did not detach from isolated auxiliary=%p\n",
-            static_cast<void *>(obsolete_copied_canonical),
-            static_cast<void *>(obsolete_auxiliary));
-    ROSE_ABORT();
-  }
-  delete obsolete_auxiliary;
-  obsolete_copied_canonical->set_definingDeclaration(NULL);
-  SageInterface::discardAST(obsolete_copied_canonical);
-
-  auto buildTargetFunctionType =
-      [new_scope, &translateCrossOutputType](
-          SgFunctionType *source_type) -> SgFunctionType * {
-    SgFunctionParameterTypeList *source_arguments =
-        source_type != NULL ? source_type->get_argument_list() : NULL;
-    if (source_type == NULL || isSgMemberFunctionType(source_type) != NULL ||
-        source_type->get_return_type() == NULL || source_arguments == NULL ||
-        source_arguments->get_parent() != source_type) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-type]: "
-              "source=%p/%s arguments=%p has no exact free-function "
-              "signature\n",
-              static_cast<void *>(source_type),
-              source_type != NULL ? source_type->class_name().c_str()
-                                  : "<null>",
-              static_cast<void *>(source_arguments));
-      ROSE_ABORT();
-    }
-
-    SgType *target_return_type = translateCrossOutputType(
-        source_type->get_return_type(), new_scope, source_type, new_scope,
-        "function-reference-return");
-    const bool source_has_ellipses = source_type->get_has_ellipses();
-    const bool source_has_ellipsis_argument =
-        !source_arguments->get_arguments().empty() &&
-        isSgTypeEllipse(source_arguments->get_arguments().back()) != NULL;
-    if (source_has_ellipses != source_has_ellipsis_argument) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-type]: "
-              "source=%p ellipses=%d final-ellipsis-argument=%d does not "
-              "publish one exact variadic signature\n",
-              static_cast<void *>(source_type), source_has_ellipses ? 1 : 0,
-              source_has_ellipsis_argument ? 1 : 0);
-      ROSE_ABORT();
-    }
-    SgFunctionParameterTypeList *target_arguments =
-        new SgFunctionParameterTypeList;
-    if (target_arguments == NULL || target_arguments->get_parent() != NULL) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-type]: "
-              "source=%p arguments=%p has no exact detached "
-              "construction transaction\n",
-              static_cast<void *>(source_type),
-              static_cast<void *>(target_arguments));
-      ROSE_ABORT();
-    }
-    for (SgType *source_argument : source_arguments->get_arguments()) {
-      target_arguments->append_argument(translateCrossOutputType(
-          source_argument, new_scope, source_type, target_arguments,
-          "function-reference-parameter"));
-    }
-    SgFunctionType *target_type =
-        SageBuilder::buildFunctionType(target_return_type, target_arguments);
-    SgFunctionParameterTypeList *published_arguments =
-        target_type != NULL ? target_type->get_argument_list() : NULL;
-    bool exact_arguments = published_arguments != NULL &&
-                           published_arguments->get_parent() == target_type &&
-                           published_arguments->get_arguments().size() ==
-                               target_arguments->get_arguments().size();
-    if (exact_arguments) {
-      for (size_t index = 0; index < target_arguments->get_arguments().size();
-           ++index) {
-        if (published_arguments->get_arguments()[index] !=
-            target_arguments->get_arguments()[index]) {
-          exact_arguments = false;
-          break;
-        }
-      }
-    }
-    if (target_type == NULL ||
-        target_type->get_return_type() != target_return_type ||
-        target_type->get_has_ellipses() != source_type->get_has_ellipses() ||
-        !exact_arguments) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-type]: "
-              "source=%p target=%p return=%p expected-return=%p "
-              "exact-arguments=%d did not preserve one exact signature\n",
-              static_cast<void *>(source_type),
-              static_cast<void *>(target_type),
-              static_cast<void *>(
-                  target_type != NULL ? target_type->get_return_type() : NULL),
-              static_cast<void *>(target_return_type), exact_arguments ? 1 : 0);
-      ROSE_ABORT();
-    }
-
-    if (published_arguments != target_arguments) {
-      if (target_arguments->get_parent() != NULL) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-type]: "
-                "source=%p unconsumed arguments=%p acquired owner=%p\n",
-                static_cast<void *>(source_type),
-                static_cast<void *>(target_arguments),
-                static_cast<void *>(target_arguments->get_parent()));
-        ROSE_ABORT();
-      }
-      SageInterface::deleteAST(
-          target_arguments,
-          SageInterface::DeleteAstMode::kSkipExternalReferences);
-    }
-    return target_type;
-  };
-
-  std::map<SgFunctionDeclaration *, SgFunctionSymbol *>
-      published_target_external_symbols;
-  auto lookupTargetFunctionSymbol =
-      [new_scope](const SgName &name, SgFunctionType *type,
-                  SgScopeStatement *use_scope) -> SgFunctionSymbol * {
-    if (type == NULL || use_scope == NULL) {
-      return NULL;
-    }
-    std::unordered_set<SgScopeStatement *> visited;
-    for (SgScopeStatement *scope = use_scope; scope != NULL;) {
-      if (!visited.insert(scope).second) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT"
-                "[cross-output-function-lookup]: name=%s scope=%p has a "
-                "cyclic semantic parent chain\n",
-                name.str(), static_cast<void *>(scope));
-        ROSE_ABORT();
-      }
-      SgSymbolTable *table = scope->get_symbol_table();
-      if (table == NULL || table->get_parent() != scope) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT"
-                "[cross-output-function-lookup]: name=%s scope=%p has no "
-                "exact local symbol table\n",
-                name.str(), static_cast<void *>(scope));
-        ROSE_ABORT();
-      }
-      if (SgFunctionSymbol *symbol = table->find_function(name, type, NULL)) {
-        return symbol;
-      }
-      if (scope == new_scope) {
-        return NULL;
-      }
-      if (isSgGlobal(scope) != NULL || scope->get_parent() == NULL) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT"
-                "[cross-output-function-lookup]: name=%s use-scope=%p "
-                "reached global=%p before destination-global=%p\n",
-                name.str(), static_cast<void *>(use_scope),
-                static_cast<void *>(scope), static_cast<void *>(new_scope));
-        ROSE_ABORT();
-      }
-      scope = scope->get_scope();
-    }
-    return NULL;
-  };
-  auto requireTargetFunctionSymbol =
-      [original_scope, new_scope, new_file, &translateCrossOutputType,
-       &buildTargetFunctionType, &published_target_external_symbols,
-       &lookupTargetFunctionSymbol](
-          SgFunctionSymbol *source_symbol,
-          SgScopeStatement *target_use_scope) -> SgFunctionSymbol * {
-    SgFunctionDeclaration *source_declaration =
-        source_symbol != NULL ? source_symbol->get_declaration() : NULL;
-    SgFunctionDeclaration *source_canonical =
-        source_declaration != NULL
-            ? isSgFunctionDeclaration(
-                  source_declaration->get_firstNondefiningDeclaration())
-            : NULL;
-    SgFunctionType *source_type =
-        source_symbol != NULL ? isSgFunctionType(source_symbol->get_type())
-                              : NULL;
-    SgFunctionParameterList *source_parameters =
-        source_canonical != NULL ? source_canonical->get_parameterList() : NULL;
-    if (source_symbol == NULL || source_declaration == NULL ||
-        source_canonical == NULL || source_type == NULL ||
-        source_parameters == NULL ||
-        source_parameters->get_parent() != source_canonical ||
-        source_declaration->get_type() != source_type ||
-        source_canonical->get_type() != source_type ||
-        target_use_scope == NULL ||
-        SageInterface::getEnclosingSourceFile(target_use_scope) != new_file) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source-symbol=%p declaration=%p canonical=%p type=%p "
-              "parameters=%p target-scope=%p has no exact source and target "
-              "context\n",
-              static_cast<void *>(source_symbol),
-              static_cast<void *>(source_declaration),
-              static_cast<void *>(source_canonical),
-              static_cast<void *>(source_type),
-              static_cast<void *>(source_parameters),
-              static_cast<void *>(target_use_scope));
-      ROSE_ABORT();
-    }
-
-    const auto prior = published_target_external_symbols.find(source_canonical);
-    if (prior != published_target_external_symbols.end()) {
-      SgFunctionSymbol *target_symbol = prior->second;
-      SgFunctionDeclaration *target_declaration =
-          target_symbol != NULL ? target_symbol->get_declaration() : NULL;
-      SgFunctionType *target_type =
-          target_symbol != NULL ? isSgFunctionType(target_symbol->get_type())
-                                : NULL;
-      if (target_symbol == NULL || target_symbol == source_symbol ||
-          target_declaration == NULL || target_type == NULL ||
-          target_symbol->get_name() != source_symbol->get_name() ||
-          target_declaration->get_type() != target_type ||
-          SageInterface::getEnclosingSourceFile(target_symbol) != new_file ||
-          lookupTargetFunctionSymbol(source_symbol->get_name(), target_type,
-                                     target_use_scope) != target_symbol) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-                "source=%p name=%s previously published target symbol=%p "
-                "declaration=%p type=%p is not one exact visible target-file "
-                "identity\n",
-                static_cast<void *>(source_canonical),
-                source_symbol->get_name().str(),
-                static_cast<void *>(target_symbol),
-                static_cast<void *>(target_declaration),
-                static_cast<void *>(target_type));
-        ROSE_ABORT();
-      }
-      return target_symbol;
-    }
-
-    SgFunctionType *target_type = buildTargetFunctionType(source_type);
-    SgFunctionSymbol *target_symbol = lookupTargetFunctionSymbol(
-        source_symbol->get_name(), target_type, target_use_scope);
-    if (target_symbol != NULL) {
-      return target_symbol;
-    }
-
-    SgScopeStatement *source_scope = source_canonical->get_scope();
-    SgAuxiliaryDeclarationList *source_auxiliary =
-        source_scope != NULL ? source_scope->get_auxiliary_declarations()
-                             : NULL;
-    const bool exact_source_lexical =
-        source_scope != NULL &&
-        source_canonical->get_parent() == source_scope &&
-        source_scope->statementExistsInScope(source_canonical);
-    const bool exact_source_auxiliary =
-        source_scope != NULL && source_auxiliary != NULL &&
-        source_auxiliary->get_parent() == source_scope &&
-        source_canonical->get_parent() == source_auxiliary &&
-        std::count(source_auxiliary->get_declarations().begin(),
-                   source_auxiliary->get_declarations().end(),
-                   source_canonical) == 1;
-    if (source_canonical != source_declaration ||
-        source_scope != original_scope ||
-        SageInterface::getEnclosingSourceFile(source_scope) !=
-            SageInterface::getEnclosingSourceFile(original_scope) ||
-        exact_source_lexical == exact_source_auxiliary ||
-        source_canonical->get_firstNondefiningDeclaration() !=
-            source_canonical ||
-        source_canonical->get_definition() != NULL ||
-        source_canonical->get_declarationModifier()
-            .get_storageModifier()
-            .isStatic()) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source=%p name=%s parent=%p scope=%p first=%p defining=%p "
-              "has no target declaration and is not one exact externally "
-              "linkable source canonical\n",
-              static_cast<void *>(source_canonical),
-              source_symbol->get_name().str(),
-              static_cast<void *>(source_canonical->get_parent()),
-              static_cast<void *>(source_canonical->get_scope()),
-              static_cast<void *>(
-                  source_canonical->get_firstNondefiningDeclaration()),
-              static_cast<void *>(source_canonical->get_definingDeclaration()));
-      ROSE_ABORT();
-    }
-
-    SgFunctionParameterList *target_parameters =
-        SageBuilder::buildSemanticFunctionParameterList(source_parameters);
-    if (target_parameters == NULL || target_parameters->get_args().size() !=
-                                         source_parameters->get_args().size()) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source=%p name=%s produced no exact target parameter list\n",
-              static_cast<void *>(source_canonical),
-              source_symbol->get_name().str());
-      ROSE_ABORT();
-    }
-    for (size_t index = 0; index < target_parameters->get_args().size();
-         ++index) {
-      SgInitializedName *source_parameter =
-          source_parameters->get_args()[index];
-      SgInitializedName *target_parameter =
-          target_parameters->get_args()[index];
-      if (source_parameter == NULL || target_parameter == NULL ||
-          source_parameter->get_type() == NULL ||
-          target_parameter->get_parent() != target_parameters) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-                "source=%p name=%s parameter=%zu has no exact copied "
-                "identity\n",
-                static_cast<void *>(source_canonical),
-                source_symbol->get_name().str(), index);
-        ROSE_ABORT();
-      }
-      target_parameter->set_type(translateCrossOutputType(
-          source_parameter->get_type(), new_scope, source_parameter,
-          target_parameter, "function-reference-declaration-parameter"));
-    }
-    SgFunctionParameterTypeList *target_type_arguments =
-        target_type->get_argument_list();
-    bool exact_parameter_types =
-        target_type_arguments != NULL &&
-        target_type_arguments->get_parent() == target_type &&
-        target_type_arguments->get_arguments().size() ==
-            target_parameters->get_args().size();
-    if (exact_parameter_types) {
-      for (size_t index = 0; index < target_parameters->get_args().size();
-           ++index) {
-        if (target_parameters->get_args()[index]->get_type() !=
-            target_type_arguments->get_arguments()[index]) {
-          exact_parameter_types = false;
-          break;
-        }
-      }
-    }
-    if (!exact_parameter_types) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source=%p name=%s target-type=%p arguments=%p parameters=%p "
-              "does not preserve one exact translated semantic signature\n",
-              static_cast<void *>(source_canonical),
-              source_symbol->get_name().str(), static_cast<void *>(target_type),
-              static_cast<void *>(target_type_arguments),
-              static_cast<void *>(target_parameters));
-      ROSE_ABORT();
-    }
-
-    SgFunctionDeclaration *target_declaration =
-        SageBuilder::buildNondefiningFunctionDeclaration(
-            SageBuilder::function_declaration_ownership::semanticAuxiliary(),
-            source_canonical->get_name(), target_type->get_return_type(),
-            target_parameters, new_scope);
-    SgAuxiliaryDeclarationList *target_auxiliary =
-        new_scope->get_auxiliary_declarations();
-    if (target_declaration == NULL || target_auxiliary == NULL ||
-        target_auxiliary->get_parent() != new_scope ||
-        target_declaration->get_parent() != target_auxiliary ||
-        target_declaration->get_scope() != new_scope ||
-        target_declaration->get_parameterList() != target_parameters ||
-        target_declaration->get_type() != target_type ||
-        target_declaration->get_firstNondefiningDeclaration() !=
-            target_declaration ||
-        target_declaration->get_definingDeclaration() != NULL ||
-        std::count(target_auxiliary->get_declarations().begin(),
-                   target_auxiliary->get_declarations().end(),
-                   target_declaration) != 1) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source=%p name=%s target=%p parent=%p scope=%p did not "
-              "publish one exact semantic prototype\n",
-              static_cast<void *>(source_canonical),
-              source_symbol->get_name().str(),
-              static_cast<void *>(target_declaration),
-              static_cast<void *>(target_declaration != NULL
-                                      ? target_declaration->get_parent()
-                                      : NULL),
-              static_cast<void *>(target_declaration != NULL
-                                      ? target_declaration->get_scope()
-                                      : NULL));
-      ROSE_ABORT();
-    }
-    target_declaration->set_linkage(source_canonical->get_linkage());
-    target_declaration->get_declarationModifier()
-        .get_storageModifier()
-        .setExtern();
-    target_symbol = lookupTargetFunctionSymbol(source_symbol->get_name(),
-                                               target_type, target_use_scope);
-    if (target_symbol == NULL || target_symbol == source_symbol ||
-        target_symbol->get_declaration() != target_declaration ||
-        SageInterface::getEnclosingSourceFile(target_symbol) != new_file ||
-        !published_target_external_symbols
-             .emplace(source_canonical, target_symbol)
-             .second) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-function-symbol]: "
-              "source=%p name=%s target=%p symbol=%p did not expose one "
-              "exact target-file identity\n",
-              static_cast<void *>(source_canonical),
-              source_symbol->get_name().str(),
-              static_cast<void *>(target_declaration),
-              static_cast<void *>(target_symbol));
-      ROSE_ABORT();
-    }
-    return target_symbol;
-  };
-
-  // The dependent declarations were copied into the outlined file before the
-  // kernel itself.  Rebind every stored type edge in the copied function from
-  // its exact source node, after attachment makes local declaration scopes
-  // visible.  Rebinding only parameters leaves local declarations and explicit
-  // expression result types pointing into the source translation unit.
-  SgTreeCopy type_copy;
-  for (const auto &mapping : identityMap)
-    // A type that the copy left as it is still belongs to the source file.
-    if (mapping.first != mapping.second)
-      type_copy.insertCopiedNodePair(mapping.first, mapping.second);
-  const auto &source_parameters =
-      outlined_func->get_parameterList()->get_args();
-  const auto &target_parameters =
-      new_outlined_function->get_parameterList()->get_args();
-  ROSE_ASSERT(source_parameters.size() == target_parameters.size());
-  for (size_t index = 0; index < source_parameters.size(); ++index)
-    type_copy.assignCopiedNodePair(source_parameters[index]->get_type(),
-                                   target_parameters[index]->get_type());
-  type_copy.assignCopiedNodePair(outlined_func->get_type()->get_return_type(),
-                                 target_return_type);
-  // The types of the source file that types of the target file still name
-  SgTreeCopy named_types;
-  auto projectSourceType = [&](SgType *source_type,
-                               SgScopeStatement *target_scope,
-                               const SgNode *source_owner,
-                               const SgNode *target_owner) {
-    ASSERT_not_null(source_type);
-    for (SgType *type : source_type->getInternalTypes()) {
-      if (isSgClassType(type) != nullptr || isSgEnumType(type) != nullptr ||
-          isSgTypedefType(type) != nullptr) {
-        SgType *target =
-            translateCrossOutputType(type, target_scope, source_owner,
-                                     target_owner, "source-type-dependency");
-        type_copy.assignCopiedNodePair(type, target);
-        named_types.assignCopiedNodePair(type, target);
-      }
-    }
-    SgType *target_type =
-        SageInterface::materializeTypeWithCopyMap(source_type, type_copy);
-    // A prototype that was copied with the function still names the types of
-    // the source file.
-    return SageInterface::materializeTypeWithCopyMap(target_type, named_types,
-                                                     false);
-  };
-  for (const auto &mapped_node : identityMap) {
-    const SgNode *source_node = mapped_node.first;
-    SgNode *target_node = mapped_node.second;
-    if (source_node == NULL || target_node == NULL ||
-        source_node->variantT() != target_node->variantT()) {
-      fprintf(
-          stderr,
-          "REX_OMP_LOWERING_INVARIANT[cross-output-type-map]: "
-          "source=%p/%s target=%p/%s is not one exact copied identity\n",
-          static_cast<const void *>(source_node),
-          source_node != NULL ? source_node->class_name().c_str() : "<null>",
-          static_cast<void *>(target_node),
-          target_node != NULL ? target_node->class_name().c_str() : "<null>");
-      ROSE_ABORT();
-    }
-
-    const bool source_is_function_reference =
-        isSgFunctionRefExp(const_cast<SgNode *>(source_node)) != NULL ||
-        isSgMemberFunctionRefExp(const_cast<SgNode *>(source_node)) != NULL;
-    if (source_is_function_reference) {
-      SgExpression *target_reference = isSgExpression(target_node);
-      SgStatement *target_statement =
-          target_reference != NULL
-              ? SageInterface::getEnclosingStatement(target_reference)
-              : NULL;
-      SgScopeStatement *target_reference_scope =
-          target_statement != NULL ? target_statement->get_scope() : NULL;
-      if (target_reference == NULL || target_reference_scope == NULL ||
-          SageInterface::getEnclosingSourceFile(target_reference_scope) !=
-              new_file) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-"
-                "reference]: source=%p/%s target=%p/%s scope=%p has no "
-                "exact target-file use context\n",
-                static_cast<const void *>(source_node),
-                source_node->class_name().c_str(),
-                static_cast<void *>(target_node),
-                target_node->class_name().c_str(),
-                static_cast<void *>(target_reference_scope));
-        ROSE_ABORT();
-      }
-      SgSymbol *target_symbol = NULL;
-      SgSymbol *source_symbol = NULL;
-      if (SgFunctionRefExp *source_reference =
-              isSgFunctionRefExp(const_cast<SgNode *>(source_node))) {
-        SgFunctionRefExp *copied_reference =
-            isSgFunctionRefExp(target_reference);
-        source_symbol = source_reference->get_symbol();
-        SgFunctionSymbol *target_function_symbol = requireTargetFunctionSymbol(
-            source_reference->get_symbol(), target_reference_scope);
-        if (copied_reference != NULL) {
-          copied_reference->set_symbol(target_function_symbol);
-        }
-        target_symbol = target_function_symbol;
-      } else {
-        SgMemberFunctionRefExp *source_member_reference =
-            isSgMemberFunctionRefExp(const_cast<SgNode *>(source_node));
-        SgMemberFunctionRefExp *copied_reference =
-            isSgMemberFunctionRefExp(target_reference);
-        source_symbol = source_member_reference != NULL
-                            ? source_member_reference->get_symbol()
-                            : NULL;
-        SageBuilder::fixupCopyOfNodeFromSeparateFileInNewTargetAst(
-            target_reference_scope, true, target_reference,
-            const_cast<SgNode *>(source_node));
-        target_symbol =
-            copied_reference != NULL ? copied_reference->get_symbol() : NULL;
-      }
-      if (source_symbol == NULL || target_symbol == NULL ||
-          source_symbol == target_symbol ||
-          SageInterface::getEnclosingSourceFile(target_symbol) != new_file ||
-          target_reference->get_type() != target_symbol->get_type()) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-"
-                "reference]: source=%p symbol=%p target=%p symbol=%p type=%p "
-                "expected-type=%p did not bind one distinct target-file "
-                "function identity\n",
-                static_cast<const void *>(source_node),
-                static_cast<void *>(source_symbol),
-                static_cast<void *>(target_node),
-                static_cast<void *>(target_symbol),
-                static_cast<void *>(target_reference->get_type()),
-                static_cast<void *>(
-                    target_symbol != NULL ? target_symbol->get_type() : NULL));
-        ROSE_ABORT();
-      }
-      // A function reference derives its exact result and signature type from
-      // the target-file symbol just published above.  Treating that function
-      // type as an independently stored expression type would duplicate the
-      // declaration translation and detach named parameter identities from
-      // their owning target declarations.
-      continue;
-    }
-
-    const SgInitializedName *source_name =
-        isSgInitializedName(const_cast<SgNode *>(source_node));
-    if (source_name != NULL) {
-      // The parameters that a type names are not a part of the target type.
-      if (auto *scope = isSgFunctionParameterScope(source_name->get_scope());
-          scope != nullptr &&
-          isSgFunctionParameterTypeList(scope->get_parent()) != nullptr)
-        continue;
-      SgInitializedName *target_name = isSgInitializedName(target_node);
-      auto *source_parameters =
-          isSgFunctionParameterList(source_name->get_parent());
-      auto *source_function =
-          source_parameters != nullptr
-              ? isSgFunctionDeclaration(source_parameters->get_parent())
-              : nullptr;
-      if (source_function != nullptr &&
-          source_parameters == source_function->get_parameterList_syntax() &&
-          source_parameters != source_function->get_parameterList()) {
-        auto *target_function =
-            isSgFunctionDeclaration(target_name->get_declptr());
-        ROSE_ASSERT(target_function != nullptr &&
-                    target_name->get_parent() ==
-                        target_function->get_parameterList_syntax() &&
-                    target_name->get_parent() !=
-                        target_function->get_parameterList());
-        target_name->set_type(projectSourceType(source_name->get_type(),
-                                                target_function->get_scope(),
-                                                source_name, target_name));
-        continue;
-      }
-      SgScopeStatement *target_type_scope =
-          target_name != NULL ? target_name->get_scope() : NULL;
-      if (target_type_scope == NULL && target_name != NULL) {
-        SgStatement *enclosing_statement =
-            SageInterface::getEnclosingStatement(target_name);
-        target_type_scope = enclosing_statement != NULL
-                                ? enclosing_statement->get_scope()
-                                : NULL;
-      }
-      if (target_name == NULL || target_type_scope == NULL) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-type-map]: "
-                "initialized-name source=%p target=%p scope=%p has no exact "
-                "copied declaration context\n",
-                static_cast<const void *>(source_name),
-                static_cast<void *>(target_name),
-                static_cast<void *>(target_type_scope));
-        ROSE_ABORT();
-      }
-      SgType *target_type = translateCrossOutputType(
-          source_name->get_type(), target_type_scope, source_name, target_name,
-          "initialized-name");
-      target_name->set_type(target_type);
-      type_copy.assignCopiedNodePair(source_name->get_type(), target_type);
-      if (target_name->get_type() != target_type) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-type-map]: "
-                "initialized-name=%p name=%s rejected target type=%p\n",
-                static_cast<void *>(target_name), target_name->get_name().str(),
-                static_cast<void *>(target_type));
-        ROSE_ABORT();
-      }
-
-      SgType *source_syntax_type = source_name->get_cxx_source_type();
-      if (source_syntax_type != NULL) {
-        target_name->set_cxx_source_type(projectSourceType(
-            source_syntax_type, target_type_scope, source_name, target_name));
-        auto *variable = isSgVariableDeclaration(target_name->get_parent());
-        ROSE_ASSERT(SageInterface::cxxSourceTypeMatchesObjectType(
-            target_name->get_cxx_source_type(), target_type,
-            variable != nullptr && variable->get_is_constexpr()));
-      }
-    }
-
-    const SgExpression *source_expression =
-        isSgExpression(const_cast<SgNode *>(source_node));
-    if (source_expression == NULL ||
-        !const_cast<SgExpression *>(source_expression)->hasExplicitType()) {
-      continue;
-    }
-    SgExpression *target_expression = isSgExpression(target_node);
-    SgStatement *target_statement =
-        target_expression != NULL
-            ? SageInterface::getEnclosingStatement(target_expression)
-            : NULL;
-    SgScopeStatement *target_expression_scope =
-        target_statement != NULL ? target_statement->get_scope() : NULL;
-    const SgThisExp *source_this =
-        isSgThisExp(const_cast<SgExpression *>(source_expression));
-    SgThisExp *target_this = isSgThisExp(target_expression);
-    SgType *source_expression_type = source_this != NULL
-                                         ? source_this->get_expression_type()
-                                         : source_expression->get_type();
-    if (target_expression == NULL || target_expression_scope == NULL ||
-        (source_this != NULL) != (target_this != NULL)) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-type-map]: "
-              "explicit expression source=%p/%s target=%p/%s scope=%p has "
-              "no exact copied expression context\n",
-              static_cast<const void *>(source_expression),
-              source_expression->class_name().c_str(),
-              static_cast<void *>(target_expression),
-              target_expression != NULL
-                  ? target_expression->class_name().c_str()
-                  : "<null>",
-              static_cast<void *>(target_expression_scope));
-      ROSE_ABORT();
-    }
-    SgType *target_expression_type = NULL;
-    SgCastExp *source_cast =
-        isSgCastExp(const_cast<SgExpression *>(source_expression));
-    SgCastExp *target_cast = isSgCastExp(target_expression);
-    if (source_cast != NULL && target_cast != NULL &&
-        source_cast->get_semantic_conversion_kind() ==
-            SgCastExp::e_semantic_conversion_FunctionToPointerDecay &&
-        isSgFunctionRefExp(source_cast->get_operand()) != nullptr) {
-      SgFunctionRefExp *source_function_reference =
-          isSgFunctionRefExp(source_cast->get_operand());
-      SgFunctionRefExp *target_function_reference =
-          isSgFunctionRefExp(target_cast->get_operand());
-      SgPointerType *source_pointer = isSgPointerType(source_expression_type);
-      if (target_function_reference == NULL || source_pointer == NULL ||
-          source_pointer->get_base_type() !=
-              source_function_reference->get_type() ||
-          source_cast->get_cast_type() != target_cast->get_cast_type() ||
-          source_cast->get_semantic_conversion_kind() !=
-              target_cast->get_semantic_conversion_kind() ||
-          source_cast->get_value_category() !=
-              target_cast->get_value_category()) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-decay]: "
-                "source=%p target=%p source-reference=%p target-reference=%p "
-                "source-type=%p does not describe one exact copied "
-                "function-to-pointer conversion\n",
-                static_cast<void *>(source_cast),
-                static_cast<void *>(target_cast),
-                static_cast<void *>(source_function_reference),
-                static_cast<void *>(target_function_reference),
-                static_cast<void *>(source_expression_type));
-        ROSE_ABORT();
-      }
-      SgFunctionSymbol *target_function_symbol = requireTargetFunctionSymbol(
-          source_function_reference->get_symbol(), target_expression_scope);
-      target_function_reference->set_symbol(target_function_symbol);
-      if (target_function_reference->get_symbol() != target_function_symbol ||
-          target_function_reference->get_type() !=
-              target_function_symbol->get_type()) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-decay]: "
-                "target-reference=%p symbol=%p type=%p expected-type=%p "
-                "did not bind the exact target-file function identity\n",
-                static_cast<void *>(target_function_reference),
-                static_cast<void *>(target_function_reference->get_symbol()),
-                static_cast<void *>(target_function_reference->get_type()),
-                static_cast<void *>(target_function_symbol->get_type()));
-        ROSE_ABORT();
-      }
-      target_expression_type =
-          SageBuilder::buildPointerType(target_function_reference->get_type());
-      SgPointerType *target_pointer = isSgPointerType(target_expression_type);
-      if (target_pointer == NULL || target_pointer->get_base_type() !=
-                                        target_function_reference->get_type()) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cross-output-function-decay]: "
-                "target-reference=%p produced non-exact pointer type=%p\n",
-                static_cast<void *>(target_function_reference),
-                static_cast<void *>(target_expression_type));
-        ROSE_ABORT();
-      }
-    } else {
-      target_expression_type =
-          isSgSizeOfOp(const_cast<SgExpression *>(source_expression)) != NULL ||
-                  isSgAlignOfOp(
-                      const_cast<SgExpression *>(source_expression)) != NULL
-              ? SageInterface::requireTargetSizeType(target_expression_scope)
-              : translateCrossOutputType(source_expression_type,
-                                         target_expression_scope,
-                                         source_expression, target_expression,
-                                         "explicit-expression");
-    }
-    if (target_this != NULL) {
-      target_this->set_expression_type(target_expression_type);
-    } else {
-      target_expression->set_explicitly_stored_type(target_expression_type);
-    }
-    SgType *published_expression_type = target_this != NULL
-                                            ? target_this->get_expression_type()
-                                            : target_expression->get_type();
-    if (published_expression_type != target_expression_type) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cross-output-type-map]: "
-              "expression=%p/%s rejected target type=%p published=%p\n",
-              static_cast<void *>(target_expression),
-              target_expression->class_name().c_str(),
-              static_cast<void *>(target_expression_type),
-              static_cast<void *>(published_expression_type));
-      ROSE_ABORT();
-    }
-  }
-  SageInterface::rebindVariableReferencesAfterMove(new_outlined_function);
-
-  // The host finds a kernel by its name and needs no declaration of it, whose
-  // parameters could have types that are declared further down.
-  if (outlined_func->get_functionModifier().isCudaKernel()) {
-    if (target_outlined_source_function.erase(outlined_func) != 1)
-      failOutlinedClauseRecord(
-          "lost its exact source-function anchor at commit", outlined_func,
-          source_function);
-    retireOutlinedFunctionSyntaxType(outlined_func);
-    removeFunctions(original_scope, {outlined_func});
-    return new_outlined_function;
-  }
-
-  // Preserve one real lexical extern prototype in the source translation
-  // unit. Generated functions can already have a source-owned canonical
-  // declaration plus auxiliary family members; other producers start with an
-  // auxiliary canonical. Retire only the non-output family members, and create
-  // a lexical canonical exactly when none exists.
-  SgFunctionDeclaration *source_canonical =
-      isSgFunctionDeclaration(outlined_func->get_firstNondefiningDeclaration());
-  SgAuxiliaryDeclarationList *source_auxiliary_owner =
-      original_scope->get_auxiliary_declarations();
-  const bool canonical_is_source_owned =
-      source_canonical != NULL &&
-      source_canonical->get_parent() == original_scope &&
-      original_scope->statementExistsInScope(source_canonical);
-  const bool canonical_is_auxiliary_owned =
-      source_canonical != NULL && source_auxiliary_owner != NULL &&
-      source_auxiliary_owner->get_parent() == original_scope &&
-      source_canonical->get_parent() == source_auxiliary_owner &&
-      std::count(source_auxiliary_owner->get_declarations().begin(),
-                 source_auxiliary_owner->get_declarations().end(),
-                 source_canonical) == 1;
-  SgFunctionSymbol *source_symbol =
-      source_canonical != NULL
-          ? isSgFunctionSymbol(
-                original_scope->find_symbol_from_declaration(source_canonical))
-          : NULL;
-  std::vector<SgFunctionDeclaration *> obsolete_source_family;
-  if (source_auxiliary_owner != NULL) {
-    for (SgDeclarationStatement *declaration :
-         source_auxiliary_owner->get_declarations()) {
-      SgFunctionDeclaration *family_member =
-          isSgFunctionDeclaration(declaration);
-      if (family_member != NULL &&
-          (family_member == source_canonical ||
-           family_member->get_firstNondefiningDeclaration() ==
-               source_canonical)) {
-        obsolete_source_family.push_back(family_member);
-      }
-    }
-  }
-  if (source_canonical == nullptr ||
-      canonical_is_source_owned == canonical_is_auxiliary_owned ||
-      source_canonical->get_scope() != original_scope ||
-      source_canonical->get_firstNondefiningDeclaration() != source_canonical ||
-      source_canonical->get_definingDeclaration() != outlined_func ||
-      source_symbol == NULL ||
-      source_symbol->get_symbol_basis() != source_canonical) {
-    fprintf(
-        stderr,
-        "REX_OMP_LOWERING_INVARIANT[source-extern-family]: canonical=%p "
-        "parent=%p expected-scope=%p source-owned=%d "
-        "auxiliary-owned=%d first=%p defining=%p expected-defining=%p "
-        "symbol=%p symbol-basis=%p auxiliary-members=%zu\n",
-        static_cast<void *>(source_canonical),
-        static_cast<void *>(
-            source_canonical != NULL ? source_canonical->get_parent() : NULL),
-        static_cast<void *>(original_scope), canonical_is_source_owned ? 1 : 0,
-        canonical_is_auxiliary_owned ? 1 : 0,
-        static_cast<void *>(
-            source_canonical != NULL
-                ? source_canonical->get_firstNondefiningDeclaration()
-                : NULL),
-        static_cast<void *>(source_canonical != NULL
-                                ? source_canonical->get_definingDeclaration()
-                                : NULL),
-        static_cast<void *>(outlined_func), static_cast<void *>(source_symbol),
-        static_cast<void *>(
-            source_symbol != NULL ? source_symbol->get_symbol_basis() : NULL),
-        obsolete_source_family.size());
-    failOutlinedClauseRecord("has no exact original-file declaration",
-                             outlined_func, source_canonical);
-  }
-  for (SgFunctionDeclaration *family_member : obsolete_source_family) {
-    if (family_member->get_parent() != source_auxiliary_owner ||
-        family_member->get_scope() != original_scope ||
-        family_member->get_definingDeclaration() != outlined_func ||
-        (family_member != source_canonical &&
-         family_member->get_firstNondefiningDeclaration() !=
-             source_canonical)) {
-      failOutlinedClauseRecord("has a malformed source auxiliary family",
-                               family_member, source_canonical);
-    }
-  }
-
-  SgFunctionDeclaration *extern_header = source_canonical;
-  if (canonical_is_auxiliary_owned) {
-    // The prototype is written in the host file, so it carries the outlined
-    // function's written parameter types along with its semantic ones.
-    extern_header = SageBuilder::buildNondefiningFunctionDeclaration(
-        SageBuilder::function_declaration_ownership::
-            sourceLexicalCanonicalReplacementBefore(
-                original_scope, source_insertion_anchor, source_canonical),
-        outlined_func, original_scope);
-  }
-  if (extern_header == NULL ||
-      (canonical_is_auxiliary_owned && extern_header == source_canonical) ||
-      extern_header->get_parent() != original_scope ||
-      extern_header->get_scope() != original_scope ||
-      extern_header->get_firstNondefiningDeclaration() != extern_header ||
-      extern_header->get_definingDeclaration() != outlined_func ||
-      outlined_func->get_firstNondefiningDeclaration() != extern_header ||
-      source_symbol->get_symbol_basis() != extern_header) {
-    failOutlinedClauseRecord("failed to publish one exact source extern family",
-                             extern_header, source_canonical);
-  }
-  extern_header->set_linkage(outlined_func->get_linkage());
-  extern_header->get_declarationModifier().get_storageModifier().setExtern();
-
-  for (SgFunctionDeclaration *family_member : obsolete_source_family) {
-    if (!SageBuilder::detachAuxiliaryDeclaration(original_scope,
-                                                 family_member) ||
-        family_member->get_parent() != NULL) {
-      failOutlinedClauseRecord("failed to detach obsolete source canonical",
-                               family_member, extern_header);
-    }
-    family_member->set_firstNondefiningDeclaration(family_member);
-    family_member->set_definingDeclaration(NULL);
-  }
-  for (SgFunctionDeclaration *family_member : obsolete_source_family) {
-    Outliner::forgetCaptures(family_member);
-    SageInterface::discardAST(family_member);
-  }
-
-  // remove the outlined function in the original file and perform post
-  // processing later once the outlined-file transformations are complete
-  removeStatement(outlined_func);
-  extern_header->set_definingDeclaration(NULL);
-  SgSourceFile *original_file = isSgSourceFile(original_scope->get_parent());
-  if (original_file == NULL) {
-    failOutlinedClauseRecord("source scope has no exact source-file owner",
-                             original_scope, outlined_func);
-  }
-  retireOutlinedFunctionSyntaxType(outlined_func);
-  SageInterface::discardAST(outlined_func);
-  if (extern_header->get_firstNondefiningDeclaration() != extern_header ||
-      extern_header->get_definingDeclaration() != NULL ||
-      extern_header->get_parent() != original_scope ||
-      extern_header->get_scope() != original_scope ||
-      source_symbol->get_symbol_basis() != extern_header) {
-    failOutlinedClauseRecord("source extern family changed after exact move",
-                             extern_header, new_outlined_function);
-  }
-  if (target_outlined_source_function.erase(outlined_func) != 1) {
-    failOutlinedClauseRecord("lost its exact source-function anchor at commit",
-                             outlined_func, source_function);
-  }
-  return new_outlined_function;
-}
-
+// Create a file for functions that were outlined in a source file.  It starts
+// as a copy of that file, and the functions are replaced by their copies.
 static SgSourceFile *
-generate_outlined_function_file(SgFunctionDeclaration *outlined_func,
-                                std::string file_extension) {
+createOutlinedFile(SgSourceFile *source,
+                   std::vector<SgFunctionDeclaration *> &functions,
+                   const std::string &extension) {
+  const std::filesystem::path source_name =
+      source->get_file_info()->get_filenameString();
+  SgSourceFile *file = Outliner::getLibSourceFile(
+      functions.front()->get_definition()->get_body(), functions);
+  const std::string name = "rex_lib_" + source_name.stem().string() + extension;
+  SageBuilder::rebindCopiedSourceFilePhysicalIdentity(file, name);
+  file->set_unparse_output_filename(name);
+  // The tokens of the source file don't belong to this file.
+  file->set_unparse_tokens(false);
 
-  // prepare the required information of original file
-  std::string original_name = outlined_func->get_name().getString();
-  SgBasicBlock *function_block = outlined_func->get_definition()->get_body();
-  SgSourceFile *new_file = NULL;
-  SgFile *cur_file = getEnclosingNode<SgFile>(outlined_func);
-  std::string original_file_name = StringUtility::stripFileSuffixFromFileName(
-      StringUtility::stripPathFromFileName(
-          cur_file->get_file_info()->get_filenameString()));
-  if (file_extension == "") {
-    file_extension = StringUtility::fileNameSuffix(
-        cur_file->get_file_info()->get_filenameString());
+  OmpSupport::declareFunctionsExternally(file);
+  OmpSupport::declareVariablesExternally(file);
+  OmpSupport::declareInstancesExternally(file);
+  return file;
+}
+
+// The classes and functions that a tree uses, by their first declarations
+static std::set<SgDeclarationStatement *> declarationsUsedIn(SgNode *tree) {
+  std::set<SgDeclarationStatement *> used;
+  const auto add_type = [&used](SgType *type) {
+    if (auto *class_type = isSgClassType(type->stripType()))
+      used.insert(
+          class_type->get_declaration()->get_firstNondefiningDeclaration());
   };
-
-  // create a new file with all the function declaration and preprocessing
-  // information of the original file
-  ROSE_ASSERT(target_outlined_function_list != nullptr);
-  new_file = Outliner::getLibSourceFile(function_block,
-                                        *target_outlined_function_list);
-  ROSE_ASSERT(new_file != NULL);
-  if (file_extension != "cu")
-    // The file starts as a copy of the source.  The functions that wait for
-    // their move to the file for the device have no place in it.
-    removeFunctions(new_file->get_globalScope(),
-                    *target_outlined_function_list);
-  // reset the name of new outlined function file
-  std::string new_file_name =
-      "rex_lib_" + original_file_name + "." + file_extension;
-  SageBuilder::rebindCopiedSourceFilePhysicalIdentity(new_file, new_file_name);
-  new_file->set_unparse_output_filename(new_file_name);
-  // Outlined files are synthesized/renamed after parsing, so token-stream
-  // mappings from the original source are not valid for them.
-  new_file->set_unparse_tokens(false);
-
-  // insert REX runtime header to the new file
-  SgGlobal *new_scope = new_file->get_globalScope();
-  bool inserted_header = false;
-  if (file_extension == "cu") {
-    SageInterface::insertHeader(new_file, "rex_nvidia.h",
-                                /*isSystemHeader=*/false,
-                                /*asLastHeader=*/true);
-    inserted_header = true;
-  } else {
-    SageInterface::insertHeader(new_file, "rex_kmp.h",
-                                /*isSystemHeader=*/false,
-                                /*asLastHeader=*/true);
-    inserted_header = true;
+  for (SgNode *node : NodeQuery::querySubTree(tree, V_SgNode)) {
+    if (auto *variable = isSgInitializedName(node))
+      add_type(variable->get_type());
+    else if (auto *cast = isSgCastExp(node))
+      add_type(cast->get_type());
+    else if (auto *function = isSgFunctionRefExp(node))
+      used.insert(function->get_symbol()
+                      ->get_declaration()
+                      ->get_firstNondefiningDeclaration());
   }
-  if (inserted_header) {
-    new_file->set_processedToIncludeCppDirectivesAndComments(true);
-  }
+  return used;
+}
 
-  if (file_extension == "cu") {
-    rewriteCudaSiblingIncludesInOutlinedFile(
-        new_file,
-        std::filesystem::path(cur_file->get_file_info()->get_filenameString()));
-  }
+static bool isGenerated(const SgDeclarationStatement *declaration) {
+  const Sg_File_Info *position = declaration->get_file_info();
+  return position->isTransformation() || position->isCompilerGenerated();
+}
 
-  OmpSupport::declareFunctionsExternally(new_file);
-  OmpSupport::declareVariablesExternally(new_file);
-  OmpSupport::declareInstancesExternally(new_file);
-  if (file_extension == "cu") {
-    // CUDA builtin dimensions are generated semantic declarations, so the
-    // parsed output-file seed cannot contain them.  Publish the complete typed
-    // runtime identity set actually produced in the source translation unit,
-    // then assign every destination declaration the exact translated source
-    // type before moved expressions are rebound.
-    SgGlobal *source_scope = getGlobalScope(outlined_func);
-    if (source_scope == NULL) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[cuda-runtime-output-owner]: "
-              "outlined function=%p has no exact source global scope\n",
-              static_cast<void *>(outlined_func));
-      ROSE_ABORT();
+// Remove functions that have a file of their own now, and what was generated
+// for them.  The rest of the file still declares those that it uses.
+static void
+removeOutlinedFunctions(SgGlobal *scope,
+                        const std::vector<SgFunctionDeclaration *> &functions) {
+  std::set<SgDeclarationStatement *> affected;
+  for (SgFunctionDeclaration *function : functions) {
+    affected.merge(declarationsUsedIn(function));
+    affected.insert(function->get_firstNondefiningDeclaration());
+    SageInterface::detachStatement(function);
+  }
+  std::map<SgDeclarationStatement *, std::vector<SgDeclarationStatement *>>
+      families;
+  for (SgNode *node :
+       NodeQuery::querySubTree(scope, V_SgDeclarationStatement)) {
+    auto *declaration = isSgDeclarationStatement(node);
+    SgDeclarationStatement *first =
+        declaration->get_firstNondefiningDeclaration();
+    if (affected.count(first) != 0)
+      families[first].push_back(declaration);
+  }
+  for (SgFunctionDeclaration *function : functions)
+    for (SgDeclarationStatement *declaration :
+         families.at(function->get_firstNondefiningDeclaration())) {
+      declaration->set_definingDeclaration(nullptr);
+      declaration->get_declarationModifier().get_storageModifier().setExtern();
     }
-    (void)getCudaBuiltinDimensionType(new_scope);
-    const CudaBuiltinDimensionVariable runtime_dimensions[] = {
-        CudaBuiltinDimensionVariable::block_dim,
-        CudaBuiltinDimensionVariable::block_index,
-        CudaBuiltinDimensionVariable::grid_dim,
-        CudaBuiltinDimensionVariable::thread_index};
-    for (CudaBuiltinDimensionVariable dimension : runtime_dimensions) {
-      const SgName name(getCudaBuiltinDimensionVariableName(dimension));
-      SgVariableSymbol *source_symbol =
-          source_scope->lookup_variable_symbol(name);
-      if (source_symbol == NULL) {
+
+  // A declaration can be the only one that uses another.
+  for (bool found = true; found;) {
+    found = false;
+    const std::set<SgDeclarationStatement *> used = declarationsUsedIn(scope);
+    for (auto &[first, family] : families) {
+      if (family.empty() || used.count(first) != 0 ||
+          first->get_scope() != scope ||
+          !std::all_of(family.begin(), family.end(), isGenerated))
         continue;
+      SgSymbol *symbol = scope->find_symbol_from_declaration(first);
+      ROSE_ASSERT(symbol != nullptr);
+      scope->remove_symbol(symbol);
+      SageInterface::discardAST(symbol);
+      for (SgDeclarationStatement *declaration : family) {
+        if (!SageBuilder::detachAuxiliaryDeclaration(scope, declaration))
+          SageInterface::removeStatement(declaration, false);
+        Outliner::forgetCaptures(declaration);
+        SageInterface::discardAST(declaration);
       }
-      SgInitializedName *source_name = source_symbol->get_declaration();
-      SgVariableSymbol *target_symbol =
-          getCudaBuiltinDimensionVariableSymbol(dimension, new_scope);
-      SgInitializedName *target_name = target_symbol->get_declaration();
-      SgType *target_type = source_name != NULL
-                                ? SageBuilder::getTargetFileType(
-                                      source_name->get_type(), new_scope)
-                                : NULL;
-      if (source_name == NULL || source_name->get_scope() != source_scope ||
-          target_name == NULL || target_name->get_scope() != new_scope ||
-          target_type == NULL) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cuda-runtime-output-owner]: "
-                "runtime dimension=%s source=%p target=%p type=%p has no "
-                "exact cross-output identity\n",
-                name.str(), static_cast<void *>(source_name),
-                static_cast<void *>(target_name),
-                static_cast<void *>(target_type));
-        ROSE_ABORT();
-      }
-      target_name->set_type(target_type);
-      if (target_name->get_type() != target_type) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[cuda-runtime-output-owner]: "
-                "runtime dimension=%s rejected exact target type=%p\n",
-                name.str(), static_cast<void *>(target_type));
-        ROSE_ABORT();
-      }
+      family.clear();
+      found = true;
     }
   }
+  for (SgFunctionDeclaration *function : functions) {
+    Outliner::forgetCaptures(function);
+    retireOutlinedFunctionSyntaxType(function);
+    SageInterface::discardAST(function);
+  }
+}
 
-  return new_file;
+// Kernels that call each other, the called ones first
+static std::vector<SgFunctionDeclaration *>
+sortByCalls(const std::vector<SgFunctionDeclaration *> &functions) {
+  std::map<SgDeclarationStatement *, SgFunctionDeclaration *> definitions;
+  for (SgFunctionDeclaration *function : functions)
+    definitions[function->get_firstNondefiningDeclaration()] = function;
+  std::vector<SgFunctionDeclaration *> sorted;
+  std::set<SgFunctionDeclaration *> visited;
+  const std::function<void(SgFunctionDeclaration *)> visit =
+      [&](SgFunctionDeclaration *function) {
+        if (!visited.insert(function).second)
+          return;
+        for (SgNode *node :
+             NodeQuery::querySubTree(function, V_SgFunctionRefExp)) {
+          const auto callee =
+              definitions.find(isSgFunctionRefExp(node)
+                                   ->get_symbol()
+                                   ->get_declaration()
+                                   ->get_firstNondefiningDeclaration());
+          if (callee != definitions.end())
+            visit(callee->second);
+        }
+        sorted.push_back(function);
+      };
+  for (SgFunctionDeclaration *function : functions)
+    visit(function);
+  return sorted;
+}
+
+static void appendLinkageStatement(SgClinkageDeclarationStatement *statement,
+                                   SgGlobal *scope) {
+  statement->set_languageSpecifier("C");
+  statement->set_definingDeclaration(statement);
+  statement->set_firstNondefiningDeclaration(statement);
+  setOneSourcePositionForTransformation(statement);
+  appendStatement(statement, scope);
+}
+
+// Give the kernels a file for the device.
+static SgSourceFile *createKernelFile(SgSourceFile *file) {
+  std::vector<SgFunctionDeclaration *> functions = outlined_kernels;
+  functions.insert(functions.end(), outlined_functions.begin(),
+                   outlined_functions.end());
+  SgSourceFile *kernel_file = createOutlinedFile(file, functions, ".cu");
+  SageInterface::insertHeader(kernel_file, "rex_nvidia.h",
+                              /*isSystemHeader=*/false,
+                              /*asLastHeader=*/true);
+  kernel_file->set_processedToIncludeCppDirectivesAndComments(true);
+  rewriteCudaSiblingIncludesInOutlinedFile(
+      kernel_file, file->get_file_info()->get_filenameString());
+  SgGlobal *scope = kernel_file->get_globalScope();
+  const auto first_host_function = functions.begin() + outlined_kernels.size();
+  const std::vector<SgFunctionDeclaration *> kernels(functions.begin(),
+                                                     first_host_function);
+  removeOutlinedFunctions(scope, {first_host_function, functions.end()});
+
+  appendLinkageStatement(new SgClinkageStartStatement(), scope);
+  for (SgFunctionDeclaration *kernel : sortByCalls(kernels)) {
+    // An OpenMP runtime asks for the mode of each kernel.
+    SgType *mode_type = buildCharType();
+    SgVariableDeclaration *mode = buildVariableDeclaration(
+        kernel->get_name().getString() + "_exec_mode", mode_type,
+        buildAssignInitializer(buildIntVal(0), mode_type), scope);
+    mode->get_declarationModifier().get_storageModifier().setCudaGlobal();
+    appendStatement(mode, scope);
+    SageInterface::detachStatement(kernel);
+    appendStatement(kernel, scope);
+  }
+  appendLinkageStatement(new SgClinkageEndStatement(), scope);
+  return kernel_file;
 }
 
 static void post_processing(SgSourceFile *file) {
   // Each deletion searches the whole AST for references.
   SageInterface::DeletionBatch discarded;
-  SgSourceFile *new_file = NULL;
-
-  // handle the outlined functions for NVIDIA GPU
-  if (target_outlined_function_list->size() > 0) {
-    // create a new file
-    new_file = generate_outlined_function_file(
-        target_outlined_function_list->at(0), "cu");
-    SgGlobal *new_scope = new_file->get_globalScope();
-    SgFile *cur_file =
-        getEnclosingNode<SgFile>(target_outlined_function_list->at(0));
-    std::string file_extension = StringUtility::fileNameSuffix(
-        cur_file->get_file_info()->get_filenameString());
-
-    bool needs_c_linkage_block =
-        CommandlineProcessing::isCFileNameSuffix(file_extension) ||
-        CommandlineProcessing::isCppFileNameSuffix(file_extension);
-    if (needs_c_linkage_block) {
-      SgClinkageStartStatement *c_linkage_start =
-          new SgClinkageStartStatement();
-      c_linkage_start->set_languageSpecifier("C");
-      c_linkage_start->set_definingDeclaration(c_linkage_start);
-      c_linkage_start->set_firstNondefiningDeclaration(c_linkage_start);
-      setOneSourcePositionForTransformation(c_linkage_start);
-      appendStatement(c_linkage_start, new_scope);
+  SgGlobal *scope = file->get_globalScope();
+  std::set<SgDeclarationStatement *> outlined;
+  for (auto *functions : {&outlined_kernels, &outlined_functions})
+    for (SgFunctionDeclaration *function : *functions) {
+      Outliner::resolveDeducedTypes(function);
+      outlined.insert(function->get_firstNondefiningDeclaration());
     }
+  // Another file calls them.
+  for (SgNode *node : NodeQuery::querySubTree(scope, V_SgFunctionDeclaration)) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (outlined.count(function->get_firstNondefiningDeclaration()) != 0)
+      function->get_declarationModifier()
+          .get_storageModifier()
+          .setUnspecified();
+  }
 
-    // A generated target function can call another generated target function
-    // (for example, a target region containing a parallel loop).  Publish
-    // callees first so every cross-output reference resolves to an exact
-    // target-file declaration.  Reverse insertion order was only an incidental
-    // approximation of this dependency and fails when nested lowering records
-    // the callee before the caller.
-    const size_t outlined_count = target_outlined_function_list->size();
-    std::unordered_map<SgFunctionDeclaration *, size_t> outlined_family_owner;
-    std::vector<std::set<size_t>> outlined_dependencies(outlined_count);
-    for (size_t index = 0; index < outlined_count; ++index) {
-      SgFunctionDeclaration *function =
-          target_outlined_function_list->at(index);
-      SgFunctionDeclaration *canonical =
-          function != NULL ? isSgFunctionDeclaration(
-                                 function->get_firstNondefiningDeclaration())
-                           : NULL;
-      if (function == NULL || function->get_definition() == NULL ||
-          canonical == NULL ||
-          canonical->get_definingDeclaration() != function) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[target-function-order]: "
-                "index=%zu function=%p canonical=%p has no exact generated "
-                "declaration family\n",
-                index, static_cast<void *>(function),
-                static_cast<void *>(canonical));
-        ROSE_ABORT();
-      }
-      for (SgFunctionDeclaration *member : {function, canonical}) {
-        const auto inserted = outlined_family_owner.emplace(member, index);
-        if (!inserted.second && inserted.first->second != index) {
-          fprintf(stderr,
-                  "REX_OMP_LOWERING_INVARIANT[target-function-order]: "
-                  "declaration=%p belongs to generated functions %zu and "
-                  "%zu\n",
-                  static_cast<void *>(member), inserted.first->second, index);
-          ROSE_ABORT();
-        }
-      }
-    }
-    for (size_t caller_index = 0; caller_index < outlined_count;
-         ++caller_index) {
-      SgFunctionDeclaration *caller =
-          target_outlined_function_list->at(caller_index);
-      Rose_STL_Container<SgNode *> references =
-          NodeQuery::querySubTree(caller, V_SgFunctionRefExp);
-      for (SgNode *node : references) {
-        SgFunctionRefExp *reference = isSgFunctionRefExp(node);
-        SgFunctionSymbol *symbol =
-            reference != NULL ? reference->get_symbol() : NULL;
-        SgFunctionDeclaration *declaration =
-            symbol != NULL ? symbol->get_declaration() : NULL;
-        SgFunctionDeclaration *canonical =
-            declaration != NULL
-                ? isSgFunctionDeclaration(
-                      declaration->get_firstNondefiningDeclaration())
-                : NULL;
-        SgFunctionDeclaration *defining =
-            declaration != NULL ? isSgFunctionDeclaration(
-                                      declaration->get_definingDeclaration())
-                                : NULL;
-        std::optional<size_t> callee_index;
-        for (SgFunctionDeclaration *member :
-             {declaration, canonical, defining}) {
-          const auto found = outlined_family_owner.find(member);
-          if (found == outlined_family_owner.end()) {
-            continue;
-          }
-          if (callee_index && *callee_index != found->second) {
-            fprintf(stderr,
-                    "REX_OMP_LOWERING_INVARIANT[target-function-order]: "
-                    "reference=%p resolves to competing generated functions "
-                    "%zu and %zu\n",
-                    static_cast<void *>(reference), *callee_index,
-                    found->second);
-            ROSE_ABORT();
-          }
-          callee_index = found->second;
-        }
-        if (callee_index && *callee_index != caller_index)
-          outlined_dependencies[caller_index].insert(*callee_index);
-      }
-    }
-
-    std::vector<unsigned char> visit_state(outlined_count, 0);
-    std::vector<SgFunctionDeclaration *> ordered_outlined_functions;
-    ordered_outlined_functions.reserve(outlined_count);
-    std::function<void(size_t)> visit_function = [&](size_t index) {
-      if (visit_state[index] == 2)
-        return;
-      if (visit_state[index] == 1) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[target-function-order]: "
-                "generated target call graph contains a cycle through "
-                "function=%p name=%s\n",
-                static_cast<void *>(target_outlined_function_list->at(index)),
-                target_outlined_function_list->at(index)
-                    ->get_name()
-                    .getString()
-                    .c_str());
-        ROSE_ABORT();
-      }
-      visit_state[index] = 1;
-      for (size_t dependency : outlined_dependencies[index])
-        visit_function(dependency);
-      visit_state[index] = 2;
-      ordered_outlined_functions.push_back(
-          target_outlined_function_list->at(index));
-    };
-    for (size_t index = 0; index < outlined_count; ++index)
-      visit_function(index);
-    if (ordered_outlined_functions.size() != outlined_count) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[target-function-order]: ordered "
-              "%zu of %zu generated functions\n",
-              ordered_outlined_functions.size(), outlined_count);
-      ROSE_ABORT();
-    }
-
-    // Move the outlined functions in their proved dependency order.
-    for (SgFunctionDeclaration *outlined_function :
-         ordered_outlined_functions) {
-      // set up an omp target parameter for each generated CUDA kernel
-      // the naming pattern is "<kernel name>_exec_mode"
-      SgType *kernel_exec_mode_type = buildCharType();
-      SgVariableDeclaration *kernel_exec_mode_decl = buildVariableDeclaration(
-          outlined_function->get_name().getString() + "_exec_mode",
-          kernel_exec_mode_type,
-          buildAssignInitializer(buildIntVal(0), kernel_exec_mode_type),
-          new_scope);
-      SgStorageModifier &kernel_exec_mode_modifier =
-          kernel_exec_mode_decl->get_declarationModifier()
-              .get_storageModifier();
-      kernel_exec_mode_modifier.setCudaGlobal();
-      appendStatement(kernel_exec_mode_decl, new_scope);
-
-      move_outlined_function(outlined_function, new_file);
-    }
-
-    if (needs_c_linkage_block) {
-      SgClinkageEndStatement *c_linkage_end = new SgClinkageEndStatement();
-      c_linkage_end->set_languageSpecifier("C");
-      c_linkage_end->set_definingDeclaration(c_linkage_end);
-      c_linkage_end->set_firstNondefiningDeclaration(c_linkage_end);
-      setOneSourcePositionForTransformation(c_linkage_end);
-      appendStatement(c_linkage_end, new_scope);
-    }
-  };
-
-  if (cpu_outlined_file != nullptr)
-    OmpSupport::shareStatics(file, cpu_outlined_file);
-
-  if (new_file != NULL) {
-    removeOpenMPPragmaDeclarations(new_file);
-    AstPostProcessing(new_file);
-  };
+  if (!outlined_kernels.empty()) {
+    SgSourceFile *kernel_file = createKernelFile(file);
+    // The host finds a kernel by its name.
+    removeOutlinedFunctions(scope, outlined_kernels);
+    removeOpenMPPragmaDeclarations(kernel_file);
+    AstPostProcessing(kernel_file);
+  }
+  if (!outlined_functions.empty()) {
+    std::vector<SgFunctionDeclaration *> functions = outlined_functions;
+    SgSourceFile *function_file = createOutlinedFile(
+        file, functions,
+        std::filesystem::path(file->get_file_info()->get_filenameString())
+            .extension()
+            .string());
+    removeOutlinedFunctions(scope, outlined_functions);
+    OmpSupport::shareStatics(file, function_file);
+    removeOpenMPPragmaDeclarations(function_file);
+    AstPostProcessing(function_file);
+  }
+  outlined_kernels.clear();
+  outlined_functions.clear();
   removeOpenMPPragmaDeclarations(file);
   AstPostProcessing(file);
-};
+}
