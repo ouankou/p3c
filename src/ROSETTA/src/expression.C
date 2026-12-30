@@ -772,18 +772,6 @@ void Grammar::setUpExpressions() {
   EqualityOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                                "../Grammar/Expression.code");
   EqualityOp.editSubstitute("PRECEDENCE_VALUE", " 9");
-  EqualityOp.setFunctionPrototype("HEADER_EQUALITY_OPERATOR",
-                                  "../Grammar/Expression.code");
-  // DQ (6/20/2006): Relational Operators must return bool type
-  EqualityOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "HEADER_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
-  EqualityOp.setFunctionSource("SOURCE_EQUALITY_OPERATOR_EXPRESSION",
-                               "../Grammar/Expression.code");
-  // DQ (6/20/2006): Relational Operators must return bool type
-  EqualityOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "SOURCE_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(ExponentiationAssignOp, "ExponentiationAssignOp",
                      "EXP_ASSIGN_OP");
@@ -1007,33 +995,12 @@ void Grammar::setUpExpressions() {
       "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
       "../Grammar/Expression.code");
   GreaterOrEqualOp.editSubstitute("PRECEDENCE_VALUE", "10");
-  GreaterOrEqualOp.setFunctionPrototype("HEADER_GREATER_OR_EQUAL_OPERATOR",
-                                        "../Grammar/Expression.code");
-  GreaterOrEqualOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                                  "HEADER_BOOLEAN_GET_TYPE",
-                                  "../Grammar/Expression.code");
-  GreaterOrEqualOp.setFunctionSource(
-      "SOURCE_GREATER_OR_EQUAL_OPERATOR_EXPRESSION",
-      "../Grammar/Expression.code");
-  GreaterOrEqualOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                                  "SOURCE_BOOLEAN_GET_TYPE",
-                                  "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(GreaterThanOp, "GreaterThanOp", "GT_OP");
   GreaterThanOp.setFunctionSource(
       "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
       "../Grammar/Expression.code");
   GreaterThanOp.editSubstitute("PRECEDENCE_VALUE", "10");
-  GreaterThanOp.setFunctionPrototype("HEADER_GREATER_THAN_OPERATOR",
-                                     "../Grammar/Expression.code");
-  GreaterThanOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                               "HEADER_BOOLEAN_GET_TYPE",
-                               "../Grammar/Expression.code");
-  GreaterThanOp.setFunctionSource("SOURCE_GREATER_THAN_OPERATOR_EXPRESSION",
-                                  "../Grammar/Expression.code");
-  GreaterThanOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                               "SOURCE_BOOLEAN_GET_TYPE",
-                               "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(ImagPartOp, "ImagPartOp", "IMAG_PART_OP");
   ImagPartOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
@@ -1135,31 +1102,11 @@ void Grammar::setUpExpressions() {
       "SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
       "../Grammar/Expression.code");
   LessOrEqualOp.editSubstitute("PRECEDENCE_VALUE", "10");
-  LessOrEqualOp.setFunctionPrototype("HEADER_LESS_OR_EQUAL_OPERATOR",
-                                     "../Grammar/Expression.code");
-  LessOrEqualOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                               "HEADER_BOOLEAN_GET_TYPE",
-                               "../Grammar/Expression.code");
-  LessOrEqualOp.setFunctionSource("SOURCE_LESS_OR_EQUAL_OPERATOR_EXPRESSION",
-                                  "../Grammar/Expression.code");
-  LessOrEqualOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                               "SOURCE_BOOLEAN_GET_TYPE",
-                               "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(LessThanOp, "LessThanOp", "LT_OP");
   LessThanOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                                "../Grammar/Expression.code");
   LessThanOp.editSubstitute("PRECEDENCE_VALUE", "10");
-  LessThanOp.setFunctionPrototype("HEADER_LESS_THAN_OPERATOR",
-                                  "../Grammar/Expression.code");
-  LessThanOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "HEADER_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
-  LessThanOp.setFunctionSource("SOURCE_LESS_THAN_OPERATOR_EXPRESSION",
-                               "../Grammar/Expression.code");
-  LessThanOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "SOURCE_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(LongDoubleVal, "LongDoubleVal", "LONG_DOUBLE_VAL");
   LongDoubleVal.setFunctionSource(
@@ -1629,27 +1576,11 @@ void Grammar::setUpExpressions() {
   NotOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                           "../Grammar/Expression.code");
   NotOp.editSubstitute("PRECEDENCE_VALUE", "15");
-  NotOp.setFunctionPrototype("HEADER_NOT_OPERATOR",
-                             "../Grammar/Expression.code");
-  NotOp.setFunctionSource("SOURCE_NOT_OPERATOR_EXPRESSION",
-                          "../Grammar/Expression.code");
-  NotOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                       "SOURCE_BOOLEAN_GET_TYPE", "../Grammar/Expression.code");
 
   NEW_TERMINAL_MACRO(NotEqualOp, "NotEqualOp", "NE_OP");
   NotEqualOp.setFunctionSource("SOURCE_EMPTY_POST_CONSTRUCTION_INITIALIZATION",
                                "../Grammar/Expression.code");
   NotEqualOp.editSubstitute("PRECEDENCE_VALUE", " 9");
-  NotEqualOp.setFunctionPrototype("HEADER_NOT_EQUAL_OPERATOR",
-                                  "../Grammar/Expression.code");
-  NotEqualOp.editSubstitute("HEADER_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "HEADER_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
-  NotEqualOp.setFunctionSource("SOURCE_NOT_EQUAL_OPERATOR_EXPRESSION",
-                               "../Grammar/Expression.code");
-  NotEqualOp.editSubstitute("SOURCE_BOOLEAN_GET_TYPE_MEMBER_FUNCTION",
-                            "SOURCE_BOOLEAN_GET_TYPE",
-                            "../Grammar/Expression.code");
 
   // DQ (12/13/2005): Added support for empty expression (and empty statement).
   NEW_TERMINAL_MACRO(NullExpression, "NullExpression", "NULL_EXPR");
