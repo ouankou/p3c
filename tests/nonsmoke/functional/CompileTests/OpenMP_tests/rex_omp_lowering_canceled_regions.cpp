@@ -219,6 +219,66 @@ static int loops_with_all_threads(bool cancels) {
   return late * 10000 + sum;
 }
 
+static void next(int &state, int number) {
+  int value;
+#pragma omp atomic read
+  value = state;
+  value = (value * 5 + number) % 1013;
+#pragma omp atomic write
+  state = value;
+}
+
+// The iterations wait for earlier ones.  Those of a thread that has left the
+// region count as done.
+static int loops_with_dependences(int size, int canceling_thread) {
+  int states[10] = {}, all = 0;
+#pragma omp parallel num_threads(3)
+  {
+#pragma omp cancel parallel if (omp_get_thread_num() == canceling_thread)
+    for (int loop = 0; loop < 10; loop++) {
+#pragma omp for ordered(1) schedule(static, 1) nowait
+      for (int i = 0; i < size; i++) {
+#pragma omp ordered depend(sink : i - 1)
+        next(states[loop], i);
+#pragma omp ordered depend(source)
+      }
+    }
+#pragma omp for ordered(2) nowait
+    for (long i = size; i > 0; i -= 2)
+      for (int j = 0; j < 4; j++) {
+#pragma omp ordered depend(sink : i, j - 1) depend(sink : i + 2, j + 3)
+        next(states[0], j);
+#pragma omp ordered depend(source)
+      }
+    // The distance of the bounds is larger than the largest signed number.
+    const long long far = 6000000000000000000, step = 1000000000000000000;
+#pragma omp for ordered(1) schedule(static, 1) nowait
+    for (long long i = -far; i <= far; i += step) {
+#pragma omp ordered depend(sink : i - step)
+      next(states[2], static_cast<int>(i / step) + 6);
+#pragma omp ordered depend(source)
+    }
+#pragma omp for ordered(1) schedule(dynamic) nowait
+    for (long long i = far; i > -far; i -= step) {
+#pragma omp ordered depend(sink : i + step)
+      next(states[3], static_cast<int>(i / step) + 6);
+#pragma omp ordered depend(source)
+    }
+#pragma omp for collapse(2) ordered(3) schedule(dynamic)
+    for (int i = 0; i < size; i++)
+      for (long j = 0; j < 3; j++)
+        for (int k = 0; k < 6; k += 2) {
+#pragma omp ordered depend(sink : i, j, k - 2) depend(sink : i, j - 1, k + 4)  \
+    depend(sink : i - 1, j + 2, k + 4)
+          next(states[1], k);
+#pragma omp ordered depend(source)
+        }
+  }
+  for (int state : states)
+    all = (all * 11 + state) % 10007;
+  return all;
+}
+
 static void wait_for(int &flag) {
   int is_set = 0;
   while (is_set == 0) {
@@ -566,6 +626,13 @@ int main() {
   for (int i = 0; i < 20; i++)
     check("canceled loops", loops_with_all_threads(true), 4950);
   check("loops", loops_with_all_threads(false), 4204950);
+  check("dependences", loops_with_dependences(0, -1), 3170);
+  for (int thread = 0; thread < 3; thread++) {
+    loops_with_dependences(1, thread);
+    check("dependences", loops_with_dependences(1, -1), 9677);
+    loops_with_dependences(40, thread);
+    check("dependences", loops_with_dependences(40, -1), 4278);
+  }
   for (int i = 0; i < 20; i++) {
     check("without waiting", without_waiting(false), 20);
     check("without waiting", without_waiting(true), 10);

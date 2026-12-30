@@ -3549,31 +3549,26 @@ omp_construct_enum getDataSharingAttribute(SgVarRefExp *varRef) {
   return getDataSharingAttribute(s, varRef);
 }
 
-// TODO: expose to header
-// From collapse(Integer), find all affected for loops of a 'omp for' or 'omp
-// simd' directive In this case, normalizing combined constructs like 'parallel
-// for' is convenient, less directives to consider.
+// The iterations of an ordered clause with a parameter have the indices of that
+// many loops.
+static size_t countAssociatedLoops(SgOmpClauseBodyStatement *directive) {
+  size_t result = 1;
+  for (VariantT kind : {V_SgOmpCollapseClause, V_SgOmpOrderedClause}) {
+    SgExpression *count = getClauseExpression(directive, kind);
+    // An ordered clause without a parameter has a null expression.
+    if (count != nullptr && isSgNullExpression(count) == nullptr)
+      result = std::max<size_t>(result,
+                                requireExactPositiveIntegralConstant(
+                                    count, INT_MAX, "associated-loop-count"));
+  }
+  return result;
+}
+
 vector<SgForStatement *>
 getAffectedForLoops(SgOmpClauseBodyStatement *forOrSimd) {
   vector<SgForStatement *> loops;
   ROSE_ASSERT(forOrSimd != NULL);
-  int loop_count = 1; // by default, only one loop is affected.
-  SgExpression *exp = getClauseExpression(forOrSimd, V_SgOmpCollapseClause);
-  SgExpression *exp_ordered =
-      getClauseExpression(forOrSimd, V_SgOmpOrderedClause);
-  if (exp != NULL) {
-    loop_count =
-        requireExactPositiveIntegralConstant(exp, INT_MAX, "collapse-factor");
-  } else if (exp_ordered != NULL) {
-    // An ordered clause without a parameter has an explicit null-expression
-    // placeholder. Any other non-value expression is malformed.
-    if (isSgNullExpression(exp_ordered) != NULL)
-      loop_count = 1;
-    else
-      loop_count = requireExactPositiveIntegralConstant(exp_ordered, INT_MAX,
-                                                        "ordered-factor");
-  }
-  // TODO: what if both ordered() and collapse() appear??
+  size_t loop_count = countAssociatedLoops(forOrSimd);
 
   // Now obtain all loops within forOrSimd, up to loop_count
   RoseAst ast(forOrSimd);
@@ -4260,7 +4255,8 @@ struct LoopSchedule {
   SgExpression *chunk_size = nullptr;
 };
 
-static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
+static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target,
+                                    bool needs_dispatch) {
   LoopSchedule schedule;
   schedule.is_ordered = hasClause(target, V_SgOmpOrderedClause);
   SgOmpClause::omp_schedule_kind_enum kind =
@@ -4287,8 +4283,8 @@ static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
                    ? kmp_sched_modifier_monotonic
                    : kmp_sched_modifier_nonmonotonic;
   }
-  schedule.is_dispatched =
-      schedule.is_ordered || kind != SgOmpClause::e_omp_schedule_kind_static;
+  schedule.is_dispatched = schedule.is_ordered || needs_dispatch ||
+                           kind != SgOmpClause::e_omp_schedule_kind_static;
   if (!schedule.is_dispatched) {
     if (schedule.chunk_size != nullptr)
       schedule.kind = modifier | kmp_sched_static_chunk;
@@ -4298,9 +4294,13 @@ static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
   const bool is_ordered = schedule.is_ordered;
   switch (kind) {
   case SgOmpClause::e_omp_schedule_kind_static:
-    schedule.kind = schedule.chunk_size != nullptr
-                        ? kmp_sched_static_ordered
-                        : kmp_sched_static_nochunk_ordered;
+    if (is_ordered)
+      schedule.kind = schedule.chunk_size != nullptr
+                          ? kmp_sched_static_ordered
+                          : kmp_sched_static_nochunk_ordered;
+    else
+      schedule.kind = schedule.chunk_size != nullptr ? kmp_sched_static_chunk
+                                                     : kmp_sched_static_nochunk;
     break;
   case SgOmpClause::e_omp_schedule_kind_dynamic:
     schedule.kind = is_ordered ? kmp_sched_dynamic_ordered : kmp_sched_dynamic;
@@ -4325,7 +4325,7 @@ static LoopSchedule getLoopSchedule(SgOmpClauseBodyStatement *target) {
   return schedule;
 }
 
-void transOmpLoop(SgNode *node) {
+void transOmpLoop(SgNode *node, bool has_dependences) {
   SgOmpForStatement *target = isSgOmpForStatement(node);
   ROSE_ASSERT(target != NULL);
 
@@ -4424,7 +4424,10 @@ void transOmpLoop(SgNode *node) {
       isIncremental, bb1);
 
   // step 3. Let the runtime hand out the iterations.
-  const LoopSchedule schedule = getLoopSchedule(target);
+  // A thread that leaves a canceled region has to say that its iterations are
+  // done, if others wait for them.  So it has to know which ones it would get.
+  const LoopSchedule schedule =
+      getLoopSchedule(target, has_dependences && canRegionBeCanceled(bb1));
   const bool use_64_runtime = use_kmpc_loop_64bit_runtime(loop_var_type, bb1);
   SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
   appendStatement(global_tid, bb1);
@@ -4545,7 +4548,6 @@ void transOmpLoop(SgNode *node) {
   retireConsumedOmpDirective(target);
 
 } // end trans omp for
-
 
 //! Check if an OpenMP statement has a clause of type vvt
 Rose_STL_Container<SgOmpClause *> getClause(SgStatement *clause_stmt,
@@ -10145,15 +10147,15 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
       continue;
     SgStatement *body = directive->get_body();
     size_t depth = 1;
-    if (auto *clause_directive = isSgOmpClauseBodyStatement(directive)) {
-      if (hasClause(clause_directive, V_SgOmpCollapseClause))
-        depth = requireExactCollapseFactor(clause_directive);
-    }
+    if (auto *clause_directive = isSgOmpClauseBodyStatement(directive))
+      depth = countAssociatedLoops(clause_directive);
     if (auto *tile = isSgOmpTileStatement(directive))
       depth = requireTileSizes(tile).size();
     // Only a loop that stays the same loop can keep its pragmas.
+    auto *worksharing = isSgOmpForStatement(directive);
     const bool keeps_attributes =
-        depth == 1 && isSgOmpForStatement(directive) != nullptr;
+        worksharing != nullptr &&
+        (depth == 1 || !hasClause(worksharing, V_SgOmpCollapseClause));
     while (depth > 0 && body != nullptr) {
       if (auto *block = isSgBasicBlock(body)) {
         const SgStatementPtrList &statements = block->get_statements();
@@ -10891,11 +10893,17 @@ static void lowerDirective(SgStatement *node) {
     return transOmpTask(node);
   case V_SgOmpTaskloopStatement:
     return transOmpTaskloop(node);
-  case V_SgOmpForStatement:
+  case V_SgOmpForStatement: {
+    SgExpression *depth = getClauseExpression(node, V_SgOmpOrderedClause);
+    const bool has_dependences = depth != nullptr &&
+                                 isSgNullExpression(depth) == nullptr &&
+                                 lowerDoacross(isSgOmpForStatement(node));
     if (hasClause(node, V_SgOmpCollapseClause))
       transOmpCollapse(node);
-    return isInOmpTargetOffloadingFunc(node) ? transOmpLoopInTargetRegion(node)
-                                             : transOmpLoop(node);
+    return isInOmpTargetOffloadingFunc(node)
+               ? transOmpLoopInTargetRegion(node)
+               : transOmpLoop(node, has_dependences);
+  }
   case V_SgOmpBarrierStatement:
     return transOmpBarrier(node);
   case V_SgOmpFlushStatement:

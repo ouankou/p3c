@@ -170,6 +170,15 @@ int rex_omp_taskloop_part(long long task, long long tasks,
   return first + size == count;
 }
 
+/* The LLVM runtime numbers the iterations of each loop from 0. */
+struct kmp_dim {
+  long long lower, upper, stride;
+};
+void __kmpc_doacross_init(ident_t *, int, int, const struct kmp_dim *);
+void __kmpc_doacross_wait(ident_t *, int, const long long *);
+void __kmpc_doacross_post(ident_t *, int, const long long *);
+void __kmpc_doacross_fini(ident_t *, int);
+
 /* The cancellation barrier of LLVM's runtime reads the request after the
    barrier. A thread that is faster can cancel the region before that, and then
    the threads leave after different barriers. Here the threads count the
@@ -182,11 +191,15 @@ int rex_omp_taskloop_part(long long task, long long tasks,
    When the runtime hands out the iterations of a loop, it counts on every
    thread to ask for some. The team therefore keeps a list of these loops. A
    thread that waits to leave takes part in those that it has missed, but does
-   nothing with the iterations. */
+   nothing with the iterations. If iterations of the loop wait for earlier ones,
+   it says that its own are done. */
 typedef struct rex_loop {
   int size;
   int schedule;
   int64_t lower, upper, stride, chunk;
+  /* The loops of an ordered clause with a parameter, or null */
+  int depth;
+  struct kmp_dim *dimensions;
   struct rex_loop *next;
 } rex_loop_t;
 
@@ -206,6 +219,9 @@ typedef struct rex_region {
   /* Null if the program can't cancel anything */
   rex_team_t *team;
   rex_loop_t *last_loop;
+  /* The dimensions of the loop that starts next */
+  int depth;
+  struct kmp_dim *dimensions;
   int barriers;
   int level;
   struct rex_region *outer;
@@ -227,6 +243,7 @@ static void *rex_allocate(size_t size) {
 static void rex_free_loops(rex_loop_t *loop, const rex_loop_t *end) {
   while (loop != end) {
     rex_loop_t *next = loop->next;
+    free(loop->dimensions);
     free(loop);
     loop = next;
   }
@@ -289,32 +306,71 @@ static bool rex_is_ordered(const rex_loop_t *loop) {
          schedule <= kmp_sched_ordered_last;
 }
 
+/* Says that iterations of a loop are done, for the threads that wait for them.
+   The loop can stand for only the outer ones of the ordered clause. */
+static void rex_post_iterations(const rex_loop_t *loop, int64_t lower,
+                                int64_t upper) {
+  const bool is_increasing = loop->stride > 0;
+  unsigned long long inner = 1;
+  for (int k = 0; k < loop->depth; k++)
+    inner *= loop->dimensions[k].upper + 1;
+  inner /= rex_count_iterations(loop->lower, loop->upper, loop->stride,
+                                is_increasing, false);
+  unsigned long long number =
+      inner * (rex_count_iterations(loop->lower, lower, loop->stride,
+                                    is_increasing, false) -
+               1);
+  const unsigned long long end =
+      number + inner * rex_count_iterations(lower, upper, loop->stride,
+                                            is_increasing, false);
+  for (; number < end; ++number) {
+    long long numbers[loop->depth];
+    unsigned long long rest = number;
+    for (int k = loop->depth - 1; k >= 0; k--) {
+      const unsigned long long size = loop->dimensions[k].upper + 1;
+      numbers[k] = rest % size;
+      rest /= size;
+    }
+    __kmpc_doacross_post(NULL, __kmpc_global_thread_num(NULL), numbers);
+  }
+}
+
 /* Takes iterations of a loop, but does nothing with them.  The threads that
  * wait for their turn in an ordered loop need to know that they are done. */
 static void rex_skip_loop(const rex_loop_t *loop) {
   const int thread = __kmpc_global_thread_num(NULL);
   const bool is_ordered = rex_is_ordered(loop);
   int is_last = 0;
+  if (loop->dimensions != NULL)
+    __kmpc_doacross_init(NULL, thread, loop->depth, loop->dimensions);
   rex_start_loop(loop);
   if (loop->size == 8) {
     int64_t lower, upper, stride;
-    while (
-        __kmpc_dispatch_next_8(NULL, thread, &is_last, &lower, &upper, &stride))
+    while (__kmpc_dispatch_next_8(NULL, thread, &is_last, &lower, &upper,
+                                  &stride)) {
       if (is_ordered)
         for (unsigned long long left =
                  rex_count_iterations(lower, upper, stride, stride > 0, false);
              left != 0; --left)
           __kmpc_dispatch_fini_8(NULL, thread);
+      if (loop->dimensions != NULL)
+        rex_post_iterations(loop, lower, upper);
+    }
   } else {
     int lower, upper, stride;
-    while (
-        __kmpc_dispatch_next_4(NULL, thread, &is_last, &lower, &upper, &stride))
+    while (__kmpc_dispatch_next_4(NULL, thread, &is_last, &lower, &upper,
+                                  &stride)) {
       if (is_ordered)
         for (unsigned long long left =
                  rex_count_iterations(lower, upper, stride, stride > 0, false);
              left != 0; --left)
           __kmpc_dispatch_fini_4(NULL, thread);
+      if (loop->dimensions != NULL)
+        rex_post_iterations(loop, lower, upper);
+    }
   }
+  if (loop->dimensions != NULL)
+    __kmpc_doacross_fini(NULL, thread);
 }
 
 static void rex_skip_missed_loops(rex_region_t *region) {
@@ -429,10 +485,13 @@ void *rex_omp_copyprivate(void *source) {
 
 void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
                         int64_t stride, int64_t chunk) {
-  const rex_loop_t description = {size,   schedule, lower, upper,
-                                  stride, chunk,    NULL};
+  rex_loop_t description = {size,  schedule, lower, upper, stride,
+                            chunk, 0,        NULL,  NULL};
   rex_region_t *region = rex_get_region();
   if (region != NULL) {
+    description.depth = region->depth;
+    description.dimensions = region->dimensions;
+    region->dimensions = NULL;
     rex_loop_t **link = &region->last_loop->next;
     rex_loop_t *loop = __atomic_load_n(link, __ATOMIC_ACQUIRE);
     if (loop == NULL) {
@@ -444,6 +503,8 @@ void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
       else
         free(own);
     }
+    if (loop->dimensions != description.dimensions)
+      free(description.dimensions);
     region->last_loop = loop;
   }
   rex_start_loop(&description);
@@ -473,6 +534,82 @@ void rex_omp_end_cancellation(int construct) {
   (void)__kmpc_cancel_barrier(NULL, thread);
   if (region != NULL)
     region->barriers += barriers;
+}
+
+/* The number of iterations of a loop {first value, last value, stride} until a
+   value */
+static unsigned long long rex_count_until(const long long *loop,
+                                          long long value) {
+  return rex_count_iterations(loop[0], value, loop[2], loop[2] > 0, false);
+}
+
+static long long rex_last_iteration(const long long *loop) {
+  const unsigned long long count = rex_count_until(loop, loop[1]);
+  /* The runtime expects that every loop has an iteration. */
+  return count != 0 ? count - 1 : 0;
+}
+
+/* Returns whether the loops have such an iteration. */
+static int rex_number_iteration(int count, const long long *loops,
+                                const long long *iteration,
+                                long long *numbers) {
+  for (int k = 0; k < count; k++) {
+    const long long *loop = loops + 3 * k;
+    const unsigned long long number = rex_count_until(loop, iteration[k]) - 1;
+    if (number > (unsigned long long)rex_last_iteration(loop) ||
+        loop[0] + number * loop[2] != (unsigned long long)iteration[k])
+      return 0;
+    numbers[k] = number;
+  }
+  return 1;
+}
+
+void rex_omp_doacross_init(int count, const long long *loops) {
+  struct kmp_dim dimensions[count];
+  for (int k = 0; k < count; k++) {
+    dimensions[k].lower = 0;
+    dimensions[k].upper = rex_last_iteration(loops + 3 * k);
+    dimensions[k].stride = 1;
+  }
+  rex_region_t *region = rex_get_region();
+  if (region != NULL) {
+    region->depth = count;
+    region->dimensions = rex_allocate(sizeof dimensions);
+    memcpy(region->dimensions, dimensions, sizeof dimensions);
+  }
+  __kmpc_doacross_init(NULL, __kmpc_global_thread_num(NULL), count, dimensions);
+}
+
+void rex_omp_doacross_post(int count, const long long *loops,
+                           const long long *iteration) {
+  long long numbers[count];
+  if (rex_number_iteration(count, loops, iteration, numbers))
+    __kmpc_doacross_post(NULL, __kmpc_global_thread_num(NULL), numbers);
+}
+
+void rex_omp_doacross_wait(int count, const long long *loops,
+                           const long long *iteration) {
+  long long numbers[count];
+  if (rex_number_iteration(count, loops, iteration, numbers))
+    __kmpc_doacross_wait(NULL, __kmpc_global_thread_num(NULL), numbers);
+}
+
+void rex_omp_doacross_wait_previous(int count, const long long *loops,
+                                    const long long *iteration) {
+  long long numbers[count];
+  if (!rex_number_iteration(count, loops, iteration, numbers))
+    return;
+  for (int k = count - 1; k >= 0; k--) {
+    if (numbers[k]-- > 0) {
+      __kmpc_doacross_wait(NULL, __kmpc_global_thread_num(NULL), numbers);
+      return;
+    }
+    numbers[k] = rex_last_iteration(loops + 3 * k);
+  }
+}
+
+void rex_omp_doacross_fini(void) {
+  __kmpc_doacross_fini(NULL, __kmpc_global_thread_num(NULL));
 }
 
 /* The tasks of a region inside of a canceled one belong to that region. */
