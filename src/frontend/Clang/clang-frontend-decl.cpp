@@ -36700,6 +36700,96 @@ bool ClangToSageTranslator::VisitConceptDecl(clang::ConceptDecl *concept_decl,
   return VisitNamedDecl(concept_decl, node);
 }
 
+// The headers of the enclosing class templates in front of a member that is
+// written outside of them.  Their parameters are visible as long as this object
+// exists.
+class ClangToSageTranslator::OuterTemplateHeaders {
+  struct Header {
+    const clang::TemplateParameterList *written;
+    std::unique_ptr<SgTemplateParameterPtrList> parameters;
+    const SgTemplateParameterPtrList *semantic_parameters;
+  };
+  ClangToSageTranslator &translator;
+  const size_t outer_surfaces;
+  std::vector<Header> headers;
+
+public:
+  // Clang keeps the headers also in declarations that the source doesn't
+  // write.  Those have another range.
+  OuterTemplateHeaders(
+      ClangToSageTranslator &owner, const clang::Decl *declaration,
+      llvm::ArrayRef<clang::TemplateParameterList *> written_headers,
+      SgScopeStatement *scope)
+      : translator(owner),
+        outer_surfaces(owner.p_template_parameter_surface_stack.size()) {
+    const char *consumer = "outer headers of a declaration";
+    for (clang::TemplateParameterList *written : written_headers) {
+      ASSERT_not_null(written);
+      if (!written->getTemplateLoc().isValid() ||
+          !sourceRangeContainsLocation(
+              declaration->getSourceRange(), written->getTemplateLoc(),
+              &translator.p_compiler_instance->getSourceManager())) {
+        continue;
+      }
+      for (const Header &header : headers)
+        ASSERT_require(header.written != written);
+      const SgTemplateParameterPtrList *semantic_parameters =
+          translator.resolvePublishedTemplateParameterList(written, consumer);
+      std::unique_ptr<SgTemplateParameterPtrList> parameters =
+          translator.translateDetachedTemplateParameterList(
+              written, scope, semantic_parameters, consumer, nullptr,
+              TemplateParameterOwnership::source_spelled);
+      ASSERT_not_null(parameters);
+      ASSERT_require(parameters->size() == written->size());
+      translator.p_template_parameter_surface_stack.push_back(
+          {written, parameters.get(), nullptr, semantic_parameters});
+      headers.push_back({written, std::move(parameters), semantic_parameters});
+    }
+  }
+  OuterTemplateHeaders(const OuterTemplateHeaders &) = delete;
+  OuterTemplateHeaders &operator=(const OuterTemplateHeaders &) = delete;
+
+  ~OuterTemplateHeaders() {
+    auto &stack = translator.p_template_parameter_surface_stack;
+    ASSERT_require(stack.size() == outer_surfaces + headers.size());
+    for (size_t level = 0; level < headers.size(); ++level) {
+      const TemplateParameterSurfaceFrame &surface =
+          stack[outer_surfaces + level];
+      ASSERT_require(surface.clang_parameters == headers[level].written);
+      ASSERT_require(surface.sage_parameters ==
+                     headers[level].parameters.get());
+      ASSERT_require(surface.owner == nullptr);
+      ASSERT_require(surface.semantic_parameters ==
+                     headers[level].semantic_parameters);
+      ASSERT_require(surface.construction_scope == nullptr);
+    }
+    stack.resize(outer_surfaces);
+  }
+
+  bool empty() const { return headers.empty(); }
+
+  void addParameters(ClangTemplateParameterMap &names) const {
+    for (const Header &header : headers) {
+      for (auto &[coordinate, identity] : collectExactTemplateParameters(
+               header.written, "outer header of a declaration")) {
+        auto inserted = names.emplace(coordinate, identity);
+        ASSERT_require(inserted.second || inserted.first->second == identity);
+      }
+    }
+  }
+
+  void publish(SgDeclarationStatement *declaration) const {
+    SgTemplateParameterListPtrList *result =
+        SageBuilder::getSourceSpelledTemplateHeaders(declaration);
+    ASSERT_not_null(result);
+    for (const Header &header : headers) {
+      result->push_back(translator.buildWrittenTemplateHeader(
+          header.written, *header.parameters, declaration,
+          "outer header of a declaration"));
+    }
+  }
+};
+
 SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
     clang::ClassTemplateDecl *class_template_decl,
     SgScopeStatement *override_semantic_scope,
@@ -38178,106 +38268,18 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
     register_template_parameter_mappings(decl_template_params, *params);
   }
 
-  std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-      written_outer_template_param_lists;
-  std::vector<clang::TemplateParameterList *>
-      written_outer_template_param_clang_lists;
-  std::vector<const SgTemplateParameterPtrList *>
-      written_outer_template_semantic_param_lists;
   // NestedNameSpecifier carries ABI padding.  Reduce the Clang API result to
   // the only value this branch consumes while the read is inside the defined
   // frontend boundary; evaluating the returned object directly lets that
   // padding escape into Memcheck's conditional-value analysis.
   const bool has_written_qualifier =
       static_cast<bool>(templated_decl->getQualifier());
+  llvm::ArrayRef<clang::TemplateParameterList *> outer_header_lists;
   if (isNamedSemanticOuterTag(templated_decl) && has_written_qualifier) {
-    const llvm::ArrayRef<clang::TemplateParameterList *> written_headers =
-        templated_decl->getTemplateParameterLists();
-    const unsigned written_template_header_count = written_headers.size();
-    if (written_template_header_count > 0) {
-      unsigned outer_template_header_count = written_template_header_count;
-      clang::TemplateParameterList *innermost_written_header =
-          written_headers.back();
-      if (innermost_written_header == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[class-template-outer-header]: "
-                "template=%s has a null innermost written header at index "
-                "%u of %u\n",
-                class_template_decl->getQualifiedNameAsString().c_str(),
-                written_template_header_count - 1,
-                written_template_header_count);
-        ROSE_ABORT();
-      }
-      if (decl_template_params != nullptr &&
-          innermost_written_header != decl_template_params) {
-        outer_template_header_count = written_template_header_count;
-      } else if (outer_template_header_count > 0) {
-        --outer_template_header_count;
-      }
-
-      for (unsigned header_index = 0;
-           header_index < outer_template_header_count; ++header_index) {
-        clang::TemplateParameterList *written_outer_params =
-            written_headers[header_index];
-        if (written_outer_params == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[class-template-outer-header]: "
-                  "template=%s has a null written header at index %u of %u\n",
-                  class_template_decl->getQualifiedNameAsString().c_str(),
-                  header_index, written_template_header_count);
-          ROSE_ABORT();
-        }
-
-        const SgTemplateParameterPtrList *semantic_parameters = nullptr;
-        const unsigned written_outer_parameter_count =
-            written_outer_params->size();
-        for (unsigned parameter_index = 0;
-             parameter_index < written_outer_parameter_count;
-             ++parameter_index) {
-          clang::NamedDecl *written_parameter =
-              llvm::dyn_cast_or_null<clang::NamedDecl>(
-                  written_outer_params->getParam(parameter_index));
-          SgDeclarationStatement *semantic_owner =
-              resolveTemplateParameterOwner(written_parameter,
-                                            /*allow_on_demand=*/false);
-          SgTemplateParameter *semantic_parameter =
-              requirePublishedTemplateParameter(
-                  written_parameter, semantic_owner,
-                  "translateClassTemplateDecl:source-spelled-outer-header");
-          SgTemplateParameterPtrList *owner_parameters =
-              semantic_owner != nullptr
-                  ? SageBuilder::getTemplateParameterList(semantic_owner)
-                  : nullptr;
-          if (written_parameter == nullptr || semantic_parameter == nullptr ||
-              owner_parameters == nullptr ||
-              owner_parameters->size() != written_outer_parameter_count ||
-              parameter_index >= owner_parameters->size() ||
-              (*owner_parameters)[parameter_index] != semantic_parameter ||
-              (semantic_parameters != nullptr &&
-               semantic_parameters != owner_parameters)) {
-            fprintf(stderr,
-                    "REX_FRONTEND_INVARIANT[class-template-outer-header-"
-                    "owner]: template=%s header=%u parameter=%u has no exact "
-                    "source-to-semantic parameter pair\n",
-                    class_template_decl->getQualifiedNameAsString().c_str(),
-                    header_index, parameter_index);
-            ROSE_ABORT();
-          }
-          semantic_parameters = owner_parameters;
-        }
-
-        auto translated_outer_params = translateDetachedTemplateParameterList(
-            written_outer_params, exact_surface_scope, semantic_parameters,
-            "translateClassTemplateDecl:source-spelled-outer-header", nullptr,
-            TemplateParameterOwnership::source_spelled);
-        written_outer_template_param_clang_lists.push_back(
-            written_outer_params);
-        written_outer_template_semantic_param_lists.push_back(
-            semantic_parameters);
-        written_outer_template_param_lists.push_back(
-            std::move(translated_outer_params));
-      }
-    }
+    outer_header_lists = templated_decl->getTemplateParameterLists();
+    if (!outer_header_lists.empty() &&
+        outer_header_lists.back() == decl_template_params)
+      outer_header_lists = outer_header_lists.drop_back();
   }
 
   // Every written enclosing header and the immediate class-template header
@@ -38287,84 +38289,33 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   // Keeping only the immediate header active made `A<T>::Member` resolve T to
   // the primary class's semantic parameter, mixing that earlier source token
   // with the out-of-line header's spelling.
-  if (written_outer_template_param_clang_lists.size() !=
-          written_outer_template_param_lists.size() ||
-      written_outer_template_semantic_param_lists.size() !=
-          written_outer_template_param_lists.size()) {
-    fprintf(stderr,
-            "REX_FRONTEND_INVARIANT[class-template-parameter-surface]: "
-            "template=%s has incomplete written outer header metadata\n",
-            class_template_decl->getQualifiedNameAsString().c_str());
-    ROSE_ABORT();
-  }
-  const size_t class_template_parameter_surface_base =
-      p_template_parameter_surface_stack.size();
-  for (size_t level = 0; level < written_outer_template_param_lists.size();
-       ++level) {
-    p_template_parameter_surface_stack.push_back(
-        {written_outer_template_param_clang_lists[level],
-         written_outer_template_param_lists[level].get(), nullptr,
-         written_outer_template_semantic_param_lists[level]});
-  }
+  OuterTemplateHeaders outer_headers(*this, templated_decl, outer_header_lists,
+                                     exact_surface_scope);
   p_template_parameter_surface_stack.push_back(
       {decl_template_params, params.get(), prepublished_nondefining_decl});
   struct ClassTemplateParameterSurfaceGuard {
     std::vector<TemplateParameterSurfaceFrame> &stack;
-    const std::vector<clang::TemplateParameterList *> &outer_clang_parameters;
-    const std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-        &outer_sage_parameters;
-    const std::vector<const SgTemplateParameterPtrList *>
-        &outer_semantic_parameters;
     const clang::TemplateParameterList *immediate_clang_parameters;
     const SgTemplateParameterPtrList *immediate_sage_parameters;
     SgDeclarationStatement *immediate_owner;
-    size_t base;
+    size_t size;
     ~ClassTemplateParameterSurfaceGuard() {
-      const size_t outer_count = outer_clang_parameters.size();
-      if (outer_sage_parameters.size() != outer_count ||
-          outer_semantic_parameters.size() != outer_count ||
-          stack.size() != base + outer_count + 1) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[class-template-parameter-surface]: "
-                "class population lost its exact active parameter surfaces\n");
-        ROSE_ABORT();
-      }
-      for (size_t level = 0; level < outer_count; ++level) {
-        const TemplateParameterSurfaceFrame &actual = stack[base + level];
-        if (actual.clang_parameters != outer_clang_parameters[level] ||
-            actual.sage_parameters != outer_sage_parameters[level].get() ||
-            actual.owner != nullptr ||
-            actual.semantic_parameters != outer_semantic_parameters[level] ||
-            actual.construction_scope != nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[class-template-parameter-surface]: "
-                  "class population replaced written outer surface=%zu\n",
-                  level);
-          ROSE_ABORT();
-        }
-      }
-      const TemplateParameterSurfaceFrame &immediate = stack.back();
-      if (immediate.clang_parameters != immediate_clang_parameters ||
-          immediate.sage_parameters != immediate_sage_parameters ||
-          immediate.owner != immediate_owner ||
-          immediate.semantic_parameters != nullptr ||
-          immediate.construction_scope != nullptr) {
+      if (stack.size() != size ||
+          stack.back().clang_parameters != immediate_clang_parameters ||
+          stack.back().sage_parameters != immediate_sage_parameters ||
+          stack.back().owner != immediate_owner ||
+          stack.back().semantic_parameters != nullptr ||
+          stack.back().construction_scope != nullptr) {
         fprintf(stderr,
                 "REX_FRONTEND_INVARIANT[class-template-parameter-surface]: "
                 "class population replaced its immediate parameter surface\n");
         ROSE_ABORT();
       }
-      stack.resize(base);
+      stack.pop_back();
     }
   } class_template_parameter_surface_guard{
-      p_template_parameter_surface_stack,
-      written_outer_template_param_clang_lists,
-      written_outer_template_param_lists,
-      written_outer_template_semantic_param_lists,
-      decl_template_params,
-      params.get(),
-      prepublished_nondefining_decl,
-      class_template_parameter_surface_base};
+      p_template_parameter_surface_stack, decl_template_params, params.get(),
+      prepublished_nondefining_decl, p_template_parameter_surface_stack.size()};
 
   // SageBuilder::buildTemplateClassDeclaration_nfi() always constructs a
   // defining declaration. For forward declarations, build a true non-defining
@@ -38534,15 +38485,7 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   require_exact_template_family_semantic_scope("construction");
 
   ROSE_ASSERT(result_decl->get_sourceSpelledTemplateHeaders().empty());
-  for (size_t level = 0; level < written_outer_template_param_lists.size();
-       ++level) {
-    ASSERT_not_null(written_outer_template_param_lists[level]);
-    result_decl->get_sourceSpelledTemplateHeaders().push_back(
-        buildWrittenTemplateHeader(
-            written_outer_template_param_clang_lists[level],
-            *written_outer_template_param_lists[level], result_decl,
-            "translateClassTemplateDecl:source-spelled-outer-header"));
-  }
+  outer_headers.publish(result_decl);
 
   if (!is_definition && !translating_distinct_lexical_friend_template_decl &&
       current_decl_precedes_existing_nondef && nondefining_decl != nullptr &&
@@ -40079,81 +40022,6 @@ void ClangToSageTranslator::translateTemplateInitializer(
   require_complete_file_info_provenance(initializer,
                                         "translateTemplateInitializer");
 }
-
-// The headers of the enclosing class templates in front of an enumeration or a
-// variable template that is written outside of them.  Their parameters are
-// visible as long as this object exists.
-class ClangToSageTranslator::OuterTemplateHeaders {
-  struct Header {
-    const clang::TemplateParameterList *written;
-    std::unique_ptr<SgTemplateParameterPtrList> parameters;
-  };
-  ClangToSageTranslator &translator;
-  std::vector<Header> headers;
-
-public:
-  // Clang keeps the headers also in declarations that the source doesn't
-  // write.  Those have another range.
-  OuterTemplateHeaders(
-      ClangToSageTranslator &owner, const clang::Decl *declaration,
-      llvm::ArrayRef<clang::TemplateParameterList *> written_headers,
-      SgScopeStatement *scope)
-      : translator(owner) {
-    const char *consumer = "outer headers of a declaration";
-    for (clang::TemplateParameterList *written : written_headers) {
-      ASSERT_not_null(written);
-      if (!written->getTemplateLoc().isValid() ||
-          !sourceRangeContainsLocation(
-              declaration->getSourceRange(), written->getTemplateLoc(),
-              &translator.p_compiler_instance->getSourceManager())) {
-        continue;
-      }
-      const SgTemplateParameterPtrList *semantic_parameters =
-          translator.resolvePublishedTemplateParameterList(written, consumer);
-      std::unique_ptr<SgTemplateParameterPtrList> parameters =
-          translator.translateDetachedTemplateParameterList(
-              written, scope, semantic_parameters, consumer, nullptr,
-              TemplateParameterOwnership::source_spelled);
-      ASSERT_not_null(parameters);
-      ASSERT_require(parameters->size() == written->size());
-      translator.p_template_parameter_surface_stack.push_back(
-          {written, parameters.get(), nullptr, semantic_parameters});
-      headers.push_back({written, std::move(parameters)});
-    }
-  }
-  OuterTemplateHeaders(const OuterTemplateHeaders &) = delete;
-  OuterTemplateHeaders &operator=(const OuterTemplateHeaders &) = delete;
-
-  ~OuterTemplateHeaders() {
-    auto &stack = translator.p_template_parameter_surface_stack;
-    for (auto header = headers.rbegin(); header != headers.rend(); ++header) {
-      ASSERT_require(!stack.empty() &&
-                     stack.back().sage_parameters == header->parameters.get());
-      stack.pop_back();
-    }
-  }
-
-  void addParameters(ClangTemplateParameterMap &names) const {
-    for (const Header &header : headers) {
-      for (auto &[coordinate, identity] : collectExactTemplateParameters(
-               header.written, "outer header of a declaration")) {
-        auto inserted = names.emplace(coordinate, identity);
-        ASSERT_require(inserted.second || inserted.first->second == identity);
-      }
-    }
-  }
-
-  void publish(SgDeclarationStatement *declaration) const {
-    SgTemplateParameterListPtrList *result =
-        SageBuilder::getSourceSpelledTemplateHeaders(declaration);
-    ASSERT_not_null(result);
-    for (const Header &header : headers) {
-      result->push_back(translator.buildWrittenTemplateHeader(
-          header.written, *header.parameters, declaration,
-          "outer header of a declaration"));
-    }
-  }
-};
 
 bool ClangToSageTranslator::VisitVarTemplateDecl(
     clang::VarTemplateDecl *var_template_decl, SgNode **node) {
@@ -75578,90 +75446,32 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   const clang::VarDecl::InitializationStyle var_init_style =
       var_decl->getInitStyle();
 
-  const unsigned semantic_template_header_count =
-      var_decl->getTemplateParameterLists().size();
-  std::vector<clang::TemplateParameterList *> written_template_headers;
-  written_template_headers.reserve(semantic_template_header_count);
-  for (unsigned header_index = 0; header_index < semantic_template_header_count;
-       ++header_index) {
-    clang::TemplateParameterList *clang_header =
-        var_decl->getTemplateParameterLists()[header_index];
-    if (clang_header == nullptr) {
+  SgScopeStatement *written_template_lexical_scope = nullptr;
+  if (!var_decl->getTemplateParameterLists().empty()) {
+    written_template_lexical_scope =
+        resolveScopeFromDeclContext(defined_var_lexical_context());
+    ASSERT_not_null(written_template_lexical_scope);
+  }
+  OuterTemplateHeaders outer_headers(*this, var_decl,
+                                     var_decl->getTemplateParameterLists(),
+                                     written_template_lexical_scope);
+  SgScopeStatement *written_template_semantic_scope = nullptr;
+  if (!outer_headers.empty()) {
+    if (isOutOfLineStaticMember)
+      written_template_semantic_scope =
+          resolveScopeFromDeclContext(defined_var_decl_context());
+    if (isSgClassDefinition(written_template_semantic_scope) == nullptr) {
       fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-header]: "
-              "variable=%s semantic header=%u/%u is null\n",
-              var_decl->getQualifiedNameAsString().c_str(), header_index,
-              semantic_template_header_count);
+              "REX_FRONTEND_INVARIANT[variable-template-header-owner]: "
+              "variable=%s has template headers but is not a static data "
+              "member that is defined outside of its class\n",
+              var_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
-
-    clang::SourceLocation template_loc = clang_header->getTemplateLoc();
-    if (!template_loc.isValid()) {
-      continue;
-    }
-    if (p_compiler_instance != nullptr &&
-        !sourceRangeContainsLocation(
-            clangVarDeclSourceRange(var_decl), template_loc,
-            &p_compiler_instance->getSourceManager())) {
-      continue;
-    }
-    written_template_headers.push_back(clang_header);
   }
 
   ClangTemplateParameterMap exact_written_variable_parameter_names;
-  for (clang::TemplateParameterList *header : written_template_headers) {
-    for (const clang::NamedDecl *parameter : *header) {
-      parameter = llvm::dyn_cast_or_null<clang::NamedDecl>(parameter);
-      if (parameter == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s contains a non-named template parameter\n",
-                var_decl->getQualifiedNameAsString().c_str());
-        ROSE_ABORT();
-      }
-
-      unsigned depth = 0;
-      unsigned index = 0;
-      if (const clang::TemplateTypeParmDecl *type_parameter =
-              llvm::dyn_cast<clang::TemplateTypeParmDecl>(parameter)) {
-        depth = type_parameter->getDepth();
-        index = type_parameter->getIndex();
-      } else if (const clang::NonTypeTemplateParmDecl *non_type_parameter =
-                     llvm::dyn_cast<clang::NonTypeTemplateParmDecl>(
-                         parameter)) {
-        depth = non_type_parameter->getDepth();
-        index = non_type_parameter->getIndex();
-      } else if (const clang::TemplateTemplateParmDecl *template_parameter =
-                     llvm::dyn_cast<clang::TemplateTemplateParmDecl>(
-                         parameter)) {
-        depth = template_parameter->getDepth();
-        index = template_parameter->getIndex();
-      } else {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s has unsupported template parameter kind=%s\n",
-                var_decl->getQualifiedNameAsString().c_str(),
-                parameter->getDeclKindName());
-        ROSE_ABORT();
-      }
-
-      const std::string parameter_name =
-          clangTemplateParameterSpelling(parameter);
-      auto inserted = exact_written_variable_parameter_names.emplace(
-          std::make_pair(depth, index),
-          const_cast<clang::NamedDecl *>(parameter));
-      if (!inserted.second && inserted.first->second != parameter) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s depth=%u index=%u has conflicting source names "
-                "'%s' and '%s'\n",
-                var_decl->getQualifiedNameAsString().c_str(), depth, index,
-                clangTemplateParameterSpelling(inserted.first->second).c_str(),
-                parameter_name.c_str());
-        ROSE_ABORT();
-      }
-    }
-  }
+  outer_headers.addParameters(exact_written_variable_parameter_names);
   const bool has_exact_written_variable_parameter_names =
       !exact_written_variable_parameter_names.empty();
   if (has_exact_written_variable_parameter_names) {
@@ -75680,119 +75490,6 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
   } exact_written_variable_parameter_guard{
       p_exact_template_parameter_stack,
       has_exact_written_variable_parameter_names};
-
-  SgScopeStatement *written_template_semantic_scope = nullptr;
-  std::vector<const SgTemplateParameterPtrList *>
-      written_template_semantic_parameters;
-  std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-      translated_written_template_headers;
-  translated_written_template_headers.reserve(written_template_headers.size());
-  written_template_semantic_parameters.reserve(written_template_headers.size());
-  const size_t written_template_surface_stack_base =
-      p_template_parameter_surface_stack.size();
-  if (!written_template_headers.empty()) {
-    if (!isOutOfLineStaticMember) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-header-owner]: "
-              "variable=%s has %u written enclosing template headers but is "
-              "not an out-of-line static data member\n",
-              var_decl->getQualifiedNameAsString().c_str(),
-              static_cast<unsigned>(written_template_headers.size()));
-      ROSE_ABORT();
-    }
-    written_template_semantic_scope =
-        resolveScopeFromDeclContext(defined_var_decl_context());
-    if (isSgClassDefinition(written_template_semantic_scope) == nullptr) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-template-header-owner]: "
-              "variable=%s has no exact semantic class-definition scope for "
-              "its written enclosing template headers\n",
-              var_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    SgScopeStatement *written_template_lexical_scope =
-        resolveScopeFromDeclContext(defined_var_lexical_context());
-    ASSERT_not_null(written_template_lexical_scope);
-
-    std::set<const clang::TemplateParameterList *> exact_headers;
-    for (size_t header_index = 0;
-         header_index < written_template_headers.size(); ++header_index) {
-      clang::TemplateParameterList *clang_header =
-          written_template_headers[header_index];
-      if (clang_header == nullptr ||
-          !exact_headers.insert(clang_header).second) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s header=%zu is null or duplicated in one exact "
-                "source transaction\n",
-                var_decl->getQualifiedNameAsString().c_str(), header_index);
-        ROSE_ABORT();
-      }
-
-      const SgTemplateParameterPtrList *semantic_parameters =
-          resolvePublishedTemplateParameterList(
-              clang_header, "VisitVarDecl:source-spelled-outer-header");
-      std::unique_ptr<SgTemplateParameterPtrList> translated_header =
-          translateDetachedTemplateParameterList(
-              clang_header, written_template_lexical_scope, semantic_parameters,
-              "VisitVarDecl:source-spelled-outer-header", nullptr,
-              TemplateParameterOwnership::source_spelled);
-      if (translated_header == nullptr ||
-          translated_header->size() != clang_header->size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s header=%zu translated %zu of %u parameters\n",
-                var_decl->getQualifiedNameAsString().c_str(), header_index,
-                translated_header != nullptr ? translated_header->size() : 0,
-                clang_header->size());
-        ROSE_ABORT();
-      }
-      p_template_parameter_surface_stack.push_back(
-          {clang_header, translated_header.get(), nullptr,
-           semantic_parameters});
-      written_template_semantic_parameters.push_back(semantic_parameters);
-      translated_written_template_headers.push_back(
-          std::move(translated_header));
-    }
-  }
-  struct WrittenVariableTemplateSurfaceGuard {
-    std::vector<TemplateParameterSurfaceFrame> &stack;
-    const std::vector<clang::TemplateParameterList *> &clang_headers;
-    const std::vector<std::unique_ptr<SgTemplateParameterPtrList>>
-        &sage_headers;
-    const std::vector<const SgTemplateParameterPtrList *> &semantic_headers;
-    size_t base_size;
-    ~WrittenVariableTemplateSurfaceGuard() {
-      if (clang_headers.size() != sage_headers.size() ||
-          clang_headers.size() != semantic_headers.size() ||
-          stack.size() != base_size + clang_headers.size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-parameter-"
-                "surface]: written static-member transaction changed its "
-                "exact active surface count\n");
-        ROSE_ABORT();
-      }
-      for (size_t index = 0; index < clang_headers.size(); ++index) {
-        const TemplateParameterSurfaceFrame &frame = stack[base_size + index];
-        if (frame.clang_parameters != clang_headers[index] ||
-            frame.sage_parameters != sage_headers[index].get() ||
-            frame.owner != nullptr ||
-            frame.semantic_parameters != semantic_headers[index] ||
-            frame.construction_scope != nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[variable-template-parameter-"
-                  "surface]: written static-member header=%zu lost its exact "
-                  "Clang/Sage construction identity\n",
-                  index);
-          ROSE_ABORT();
-        }
-      }
-      stack.resize(base_size);
-    }
-  } written_variable_template_surface_guard{
-      p_template_parameter_surface_stack, written_template_headers,
-      translated_written_template_headers, written_template_semantic_parameters,
-      written_template_surface_stack_base};
 
   const clang::DeclContext *var_type_decl_context =
       isOutOfLineStaticMember ? defined_var_decl_context() : nullptr;
@@ -77178,30 +76875,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     ROSE_ABORT();
   }
 
-  if (!written_template_headers.empty()) {
-    for (size_t header_index = 0;
-         header_index < written_template_headers.size(); ++header_index) {
-      clang::TemplateParameterList *clang_header =
-          written_template_headers[header_index];
-      std::unique_ptr<SgTemplateParameterPtrList> &translated_header =
-          translated_written_template_headers[header_index];
-      if (translated_header == nullptr ||
-          translated_header->size() != clang_header->size()) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "variable=%s header=%u translated %zu of %u parameters\n",
-                var_decl->getQualifiedNameAsString().c_str(),
-                static_cast<unsigned>(header_index),
-                translated_header != nullptr ? translated_header->size() : 0,
-                clang_header->size());
-        ROSE_ABORT();
-      }
-
-      sg_var_decl->get_sourceSpelledTemplateHeaders().push_back(
-          buildWrittenTemplateHeader(
-              clang_header, *translated_header, sg_var_decl,
-              "VisitVarDecl:source-spelled-outer-template-header"));
-    }
+  if (!outer_headers.empty()) {
+    outer_headers.publish(sg_var_decl);
 
     if (current_redeclaration_name->get_scope() !=
         written_template_semantic_scope) {
