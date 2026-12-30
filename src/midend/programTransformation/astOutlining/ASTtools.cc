@@ -162,6 +162,33 @@ private:
 };
 } // namespace
 
+// A dependent name has as many qualifiers as its length says.  It counts all
+// scopes, also those without a name.
+void ASTtools::writeWholeQualifier(SgNonrealRefExp *name,
+                                   bool from_global_scope) {
+  int length = from_global_scope;
+  SgScopeStatement *scope = name->get_symbol()->get_declaration()->get_scope();
+  while (isSgGlobal(scope) == nullptr) {
+    // A scope can contain another one for its dependent names.
+    auto *declarations = isSgDeclarationScope(scope);
+    SgNode *owner = declarations != nullptr
+                        ? SageBuilder::getDeclarationScopeOwner(declarations)
+                        : nullptr;
+    if (auto *outer = isSgNonrealDecl(owner))
+      scope = outer->get_scope();
+    else if (auto *around = isSgScopeStatement(owner))
+      scope = around;
+    else if (isSgNamespaceDefinitionStatement(scope) != nullptr)
+      scope = scope->get_scope();
+    else
+      break;
+    ++length;
+  }
+  name->set_explicit_global_qualification(false);
+  name->set_explicit_name_qualification_tokens(SgStringList());
+  name->set_explicit_name_qualification_length(length);
+}
+
 std::vector<SgNode *> ASTtools::writtenNodes(SgNode *root) {
   WrittenNodes written;
   written.collect(root);

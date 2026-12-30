@@ -601,6 +601,12 @@ templateParametersIn(SgFunctionDeclaration *user,
 SgNonrealDecl *buildDependentName(SgDeclarationStatement *declaration,
                                   SgFunctionDeclaration *user = nullptr);
 /*!
+ *  \brief Returns the same name in the namespace of its outermost template, or
+ *  null if that is no namespace.
+ */
+SgNonrealDecl *buildNameFromNamespace(SgNonrealDecl *name,
+                                      SgFunctionDeclaration *user);
+/*!
  *  \brief Returns true if a dependent name begins with the arguments of an
  *  outermost template, so that it has the same meaning in other functions.
  */

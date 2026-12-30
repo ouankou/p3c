@@ -54,6 +54,10 @@ ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
 //! a function that has them apart from its other parameters, or null.
 ROSE_DLL_API SgFunctionParameterList *writtenParameters(SgNode *node);
 
+//! Lets \a name be written with all qualifiers of its declaration, and with the
+//! `::` ahead of them if it has to begin at the global scope.
+void writeWholeQualifier(SgNonrealRefExp *name, bool from_global_scope = false);
+
 //! Returns the nodes that the source under \a root consists of.  In addition to
 //! the nodes that a traversal visits, these are the original expressions of
 //! folded constants, the expressions in types and the written parameters.
