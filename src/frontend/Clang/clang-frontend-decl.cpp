@@ -32227,6 +32227,8 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
               method_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
+    p_friend_member_functions[method_decl->getCanonicalDecl()].push_back(
+        lexical_decl);
     return lexical_decl;
   };
 
@@ -32536,6 +32538,15 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
 
     applySourceRange(lexical_decl, exact_friend_source_range);
     lexical_decl->get_declarationModifier().setFriend();
+    // The friend belongs to a family with a specialization in the source.
+    if (std::any_of(function_decl->redecls_begin(),
+                    function_decl->redecls_end(),
+                    [](const clang::FunctionDecl *declaration) {
+                      return declaration->getTemplateSpecializationKind() ==
+                             clang::TSK_ExplicitSpecialization;
+                    }))
+      lexical_decl->set_specialization(
+          SgDeclarationStatement::e_specialization);
 
     if (param_list == nullptr ||
         lexical_decl->get_parameterList() != param_list ||
@@ -33253,8 +33264,17 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
                 isSgFunctionDeclaration(cached_semantic_friend_decl);
           }
           if (defer_spelled_friend_template_specialization_to_function_decl) {
+            // The family can have a declaration in front of the friend.
+            const clang::FunctionDecl *previous =
+                friend_function_decl->getPreviousDecl();
             sg_decl = build_lexical_friend_function_specialization(
-                friend_function_decl, nullptr);
+                friend_function_decl,
+                previous != nullptr
+                    ? isSgFunctionDeclaration(
+                          lookupExactSgDeclarationForClangDecl(
+                              const_cast<clang::FunctionDecl *>(previous),
+                              /*allow_on_demand=*/false))
+                    : nullptr);
             if (sg_decl == nullptr) {
               fprintf(stderr,
                       "REX_FRONTEND_INVARIANT[friend-template-lexical-"
@@ -68974,6 +68994,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             first_nondef_for_builder = nullptr;
           }
         }
+        // A friend can name a member of an instance before the source
+        // specializes the member.
+        if (first_nondef_for_builder == nullptr && expect_member &&
+            specialization_kind_early == clang::TSK_ExplicitSpecialization)
+          first_nondef_for_builder = resolve_existing_builder_canonical();
       }
 
       auto require_nondef_symbol = [&](SgFunctionDeclaration *decl) {
@@ -69907,6 +69932,10 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     if (semantic_source_replacement_target != nullptr)
       replaced.push_back(semantic_source_replacement_target);
     published_family.insert(replaced.begin(), replaced.end());
+    if (auto friends =
+            p_friend_member_functions.find(function_decl->getCanonicalDecl());
+        friends != p_friend_member_functions.end())
+      published_family.insert(friends->second.begin(), friends->second.end());
     for (clang::FunctionDecl *clang_redecl :
          collect_function_redecls(function_decl)) {
       auto mapped = p_decl_translation_map.find(clang_redecl);
@@ -72139,10 +72168,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
           explicit_source_qualifier.getKind() ==
               clang::NestedNameSpecifier::Kind::Global &&
           semantic_context->isTranslationUnit()));
-    const bool lexical_friend =
-        decl->get_declarationModifier().isFriend() &&
-        is_class_like_scope(parent_scope) &&
-        (qualified_friend || lexical_owner_reaches_semantic_namespace());
+    // The first declaration of a later one was checked when it was translated.
+    const bool earlier_qualified_friend =
+        decl != sg_function_decl &&
+        decl->get_source_name_qualification_present() &&
+        semantic_is_namespace_or_global;
+    const bool lexical_friend = decl->get_declarationModifier().isFriend() &&
+                                is_class_like_scope(parent_scope) &&
+                                (qualified_friend || earlier_qualified_friend ||
+                                 lexical_owner_reaches_semantic_namespace());
     const bool block_scope_function =
         scope_supports_statement_list(parent_scope) &&
         lexical_owner_reaches_semantic_namespace();

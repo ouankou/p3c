@@ -2360,6 +2360,10 @@ protected:
   // the last of which is the key, replaced.  No Clang declaration maps to them.
   std::map<SgFunctionDeclaration *, std::vector<SgFunctionDeclaration *>>
       p_replaced_semantic_functions;
+  // The friends that name a member function, by its first Clang declaration.
+  std::unordered_map<const clang::FunctionDecl *,
+                     std::vector<SgMemberFunctionDeclaration *>>
+      p_friend_member_functions;
   // A class specialization can be required through a QualType before the
   // source-order walk reaches its written explicit-instantiation declaration.
   // The first transaction publishes only the canonical semantic class; the

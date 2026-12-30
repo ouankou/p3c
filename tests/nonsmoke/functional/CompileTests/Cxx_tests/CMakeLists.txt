@@ -9655,6 +9655,7 @@ foreach(_source
   rex_frontend_template_headers
   rex_frontend_member_template_specializations
   rex_frontend_specialized_member_classes
+  rex_frontend_specialized_friends
   rex_frontend_template_name_scopes
   rex_frontend_symbol_labels
   rex_frontend_tag_introductions
