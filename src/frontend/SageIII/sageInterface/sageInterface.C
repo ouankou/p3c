@@ -16456,14 +16456,15 @@ bool SageInterface::isCanonicalForLoop(
     return false;
 
   // Check loop index's type
-  switch (Rose::AST::unspelledType(ivarname->get_type())->variantT()) {
+  SgType *index_type = Rose::AST::unspelledType(ivarname->get_type());
+  switch (index_type->variantT()) {
   case V_SgTypeChar:
   case V_SgTypeSignedChar:
   case V_SgTypeUnsignedChar:
   case V_SgTypeBitInt:
     break;
   default:
-    if (!isStrictIntegerType(ivarname->get_type()))
+    if (!isStrictIntegerType(index_type))
       return false;
   }
 
