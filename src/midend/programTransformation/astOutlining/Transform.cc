@@ -766,49 +766,6 @@ static void validateGeneratedVariableDeclaration(SgVariableDeclaration *decl,
   }
 }
 
-static void
-collectIncludeKeysFromInfo(const AttachedPreprocessingInfoType *infos,
-                           std::set<std::string> &keys) {
-  if (infos == NULL)
-    return;
-
-  for (AttachedPreprocessingInfoType::const_iterator it = infos->begin();
-       it != infos->end(); ++it) {
-    const PreprocessingInfo *info = *it;
-    if (info == NULL)
-      continue;
-
-    PreprocessingInfo::DirectiveType type = info->getTypeOfDirective();
-    if (type != PreprocessingInfo::CpreprocessorIncludeDeclaration &&
-        type != PreprocessingInfo::CpreprocessorIncludeNextDeclaration) {
-      continue;
-    }
-
-    std::string key = extractIncludeKey(info->getString());
-    if (!key.empty())
-      keys.insert(key);
-  }
-}
-
-static void collectIncludeKeysFromStatement(SgStatement *stmt,
-                                            std::set<std::string> &keys) {
-  if (stmt == NULL)
-    return;
-
-  if (SgIncludeDirectiveStatement *include_stmt =
-          isSgIncludeDirectiveStatement(stmt)) {
-    std::string directive = include_stmt->get_directiveString();
-    if (directive.empty()) {
-      directive = include_stmt->get_name_used_in_include_directive();
-    }
-    std::string key = extractIncludeKey(directive);
-    if (!key.empty())
-      keys.insert(key);
-  }
-
-  collectIncludeKeysFromInfo(stmt->getAttachedPreprocessingInfo(), keys);
-}
-
 static void validateFriendClassDeclarations(SgProject *project) {
   if (project == NULL)
     return;
@@ -839,6 +796,8 @@ static void validateFriendClassDeclarations(SgProject *project) {
   }
 }
 
+// Declarations bring their directives along when they are copied into a new
+// file, so it can have some of them twice.
 static void dedupeIncludeDirectives(SgGlobal *glob_scope) {
   if (glob_scope == NULL || glob_scope->get_file_info() == NULL ||
       glob_scope->get_file_info()->isShared() ||
@@ -1513,44 +1472,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   if (first_func_decl != NULL) // we expect that the first statement is a
                                // prototype func of an outlined function.
   {
-    std::set<std::string> include_keys;
-    collectIncludeKeysFromStatement(glob_scope, include_keys);
-    const SgDeclarationStatementPtrList &global_decls =
-        glob_scope->get_declarations();
-    for (SgDeclarationStatementPtrList::const_iterator it =
-             global_decls.begin();
-         it != global_decls.end(); ++it) {
-      collectIncludeKeysFromStatement(*it, include_keys);
-    }
-    collectIncludeKeysFromStatement(first_func_decl, include_keys);
-
     AttachedPreprocessingInfoType save_buf;
     cutPreprocessingInfo(glob_scope, PreprocessingInfo::after, save_buf);
-    if (!save_buf.empty()) {
-      AttachedPreprocessingInfoType filtered;
-      filtered.reserve(save_buf.size());
-      for (AttachedPreprocessingInfoType::iterator i = save_buf.begin();
-           i != save_buf.end(); ++i) {
-        PreprocessingInfo *info = *i;
-        if (info == NULL)
-          continue;
-        PreprocessingInfo::DirectiveType type = info->getTypeOfDirective();
-        bool is_include =
-            (type == PreprocessingInfo::CpreprocessorIncludeDeclaration ||
-             type == PreprocessingInfo::CpreprocessorIncludeNextDeclaration);
-        if (is_include) {
-          std::string key = extractIncludeKey(info->getString());
-          if (!key.empty() && include_keys.count(key) != 0) {
-            continue;
-          }
-          if (!key.empty())
-            include_keys.insert(key);
-        }
-        filtered.push_back(info);
-      }
-      save_buf.swap(filtered);
-    }
-
     if (!save_buf.empty()) {
       pastePreprocessingInfo(first_func_decl, PreprocessingInfo::before,
                              save_buf);
@@ -1762,7 +1685,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   AstPostProcessing(project);
   validateFriendClassDeclarations(project);
 
-  dedupeIncludeDirectives(glob_scope);
+  if (new_file != NULL)
+    dedupeIncludeDirectives(glob_scope);
 
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());
