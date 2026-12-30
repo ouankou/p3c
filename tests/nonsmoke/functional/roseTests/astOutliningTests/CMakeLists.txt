@@ -941,7 +941,7 @@ string(JOIN " " _outline_includes_str ${_outline_includes})
 string(JOIN " " _outline_flags_str ${_outline_flags})
 
 # Every way of passing the variables of a block to the outlined function
-foreach(_program IN ITEMS aliases)
+foreach(_program IN ITEMS aliases callees)
   foreach(_ext IN ITEMS c cpp)
     foreach(_mode IN ITEMS default enable_classic temp_variable
         parameter_wrapper structure_wrapper)

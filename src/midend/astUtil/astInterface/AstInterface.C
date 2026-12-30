@@ -3366,6 +3366,19 @@ bool AstInterface::IsBlock(const AstNodePtr &_exp) {
   return false;
 }
 
+// Is a data member the function that is called, like in `object.handler(x)`?
+static bool readsDataMember(SgBinaryOp *access) {
+  SgExpression *member = access->get_rhs_operand();
+  if (isSgDotExp(access) != nullptr || isSgArrowExp(access) != nullptr)
+    return isSgVarRefExp(member) != nullptr;
+  auto *pointer = isSgPointerMemberType(member->get_type()->stripType(
+      SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
+      SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE));
+  return pointer != nullptr &&
+         isSgMemberFunctionType(pointer->get_base_type()->stripType(
+             SgType::STRIP_TYPEDEF_TYPE)) == nullptr;
+}
+
 // Arguments are expressions or inherited fixed-parameter identities. The
 // returned constructor retains its typed forwarding and variadic context.
 bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
@@ -3451,33 +3464,16 @@ bool AstInterfaceImpl::IsFunctionCall(SgNode *s, SgNode **func,
   }
 
   switch (f->variantT()) {
-  case V_SgDotExp: {
-    SgDotExp *dot = isSgDotExp(f);
-    SgNode *cur = dot->get_lhs_operand();
-    f = dot->get_rhs_operand();
-    if (args != 0)
-      args->push_back(cur);
-  } break;
-  case V_SgArrowExp: {
-    SgArrowExp *arrow = isSgArrowExp(f);
-    SgNode *cur = arrow->get_lhs_operand();
-    f = arrow->get_rhs_operand();
-    if (args != 0)
-      args->push_back(cur);
-  } break;
+  case V_SgDotExp:
+  case V_SgArrowExp:
+  case V_SgDotStarOp:
   case V_SgArrowStarOp: {
-    SgArrowStarOp *arrow = isSgArrowStarOp(f);
-    SgNode *cur = arrow->get_lhs_operand();
-    f = arrow->get_rhs_operand();
+    auto *access = isSgBinaryOp(f);
+    if (readsDataMember(access))
+      break;
+    f = access->get_rhs_operand();
     if (args != 0)
-      args->push_back(cur);
-  } break;
-  case V_SgPntrArrRefExp: {
-    SgPntrArrRefExp *arrow = isSgPntrArrRefExp(f);
-    SgNode *cur = arrow->get_lhs_operand();
-    f = arrow->get_rhs_operand();
-    if (args != 0)
-      args->push_back(cur);
+      args->push_back(access->get_lhs_operand());
   } break;
   case V_SgMemberFunctionRefExp:
   case V_SgTemplateMemberFunctionRefExp: {
@@ -3518,8 +3514,13 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
   if (!AstInterfaceImpl::IsFunctionCall(s.get_ptr(), &f, args))
     return false;
 
-  if (f->variantT() == V_SgPointerDerefExp)
-    f = isSgPointerDerefExp(f)->get_operand();
+  // `(*function)(x)` calls the same as `function(x)`, but a pointer to such a
+  // pointer has to be read.
+  if (auto *dereference = isSgPointerDerefExp(f);
+      dereference != nullptr &&
+      isSgPointerType(dereference->get_type()->stripTypedefsAndModifiers()) ==
+          nullptr)
+    f = dereference->get_operand();
   if (fname != 0) {
     *fname = AstNodePtrImpl(f);
   }
@@ -3574,7 +3575,9 @@ bool AstInterface::IsFunctionCall(const AstNodePtr &_s, AstNodePtr *fname,
                       ? function_expression->get_type()
                       : nullptr;
       if (t != nullptr) {
-        t = t->stripTypedefsAndModifiers();
+        t = t->stripType(
+            SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE |
+            SgType::STRIP_REFERENCE_TYPE | SgType::STRIP_RVALUE_REFERENCE_TYPE);
       }
       if (SgPointerType *pointer_type = isSgPointerType(t)) {
         t = pointer_type->get_base_type();

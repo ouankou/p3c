@@ -663,25 +663,12 @@ void StmtSideEffectCollect::AppendFuncCall(AstInterface &fa,
       isSgMemberFunctionRefExp(calleeNode) != nullptr ||
       isSgTemplateMemberFunctionRefExp(calleeNode) != nullptr ||
       isSgNonrealRefExp(calleeNode) != nullptr;
-  const bool indirectCallableMemory = fa.IsMemoryAccess(callee);
   const bool constructorCall =
       isSgConstructorInitializer(calleeNode) != nullptr;
-  if (indirectCallableMemory) {
-    // The read channel represents object and memory identities consumed while
-    // selecting an indirect callee.  A direct callable identity is retained by
-    // the function-call AST and the call-collection channel; treating it as an
-    // object read loses its declaration kind when consumers request an
-    // SgInitializedName and creates a false NULL variable reference.
-    AppendReadLoc(fa, callee);
-  } else if (!directCallableIdentity && !constructorCall) {
-    std::cerr << "REX_AST_INVARIANT[function-call-read]: callee=" << calleeNode
-              << "/"
-              << (calleeNode != nullptr ? calleeNode->class_name() : "<null>")
-              << " has neither a direct callable identity, an indirect "
-                 "callable memory location, nor a constructor role"
-              << std::endl;
-    ROSE_ABORT();
-  }
+  // Any expression can give the function: `table[i++](x)`.  It is evaluated
+  // like the arguments.  The name of a function isn't an object that is read.
+  if (!directCallableIdentity && !constructorCall)
+    StmtInfoCollect::operator()(fa, callee);
   if (funcanal == nullptr || !funcanal->get_read(fa, fc, &read)) {
     readunknown = true;
     DebugLocalInfoCollect([&fc]() {
