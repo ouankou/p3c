@@ -241,6 +241,21 @@ add_test(
 set_tests_properties(omp_lowering_rex_device_clause
                      PROPERTIES LABELS "rex;OMPLOWERING")
 
+# The compiler numbers the orders: 0 is relaxed, 3 release and 4 both.
+add_test(
+  NAME omp_lowering_rex_requires_order
+  WORKING_DIRECTORY ${_omp_lowering_test_output_dir}
+  COMMAND ${BASH_EXECUTABLE} -c
+    "set -e; output=rex_lib_rex_omp_lowering_requires_order.cu; rm -f $output; \"$@\"; for order in 'exchange(.*, 0, 4, 0)' 'store(.*, 3)' 'exchange(.*, 0, 0, 0)'; do test $(grep -c \"__atomic_.*$order\" $output) -eq 1; done"
+    dummy
+    $<TARGET_FILE:roseomp>
+    -rose:openmp:lowering
+    -rose:skipfinalCompileStep
+    -rose:verbose 0
+    -c ${_omp_test_dir}/rex_omp_lowering_requires_order.c)
+set_tests_properties(omp_lowering_rex_requires_order
+                     PROPERTIES LABELS "rex;OMPLOWERING")
+
 # The types of an inline function must be the same in all files that define it.
 add_test(
   NAME omp_lowering_rex_inline_function_types
@@ -276,6 +291,8 @@ set(_omp_unsupported_clause_cases
   "lambda_constant|line 6: a constant that a lambda uses without a capture|cpp"
   "lastprivate_conditional|line 3: a conditional lastprivate clause"
   "local_prototype_overload|line 7: a function of a namespace that a block declares|cpp"
+  "requires_implementation|line 1: an implementation-defined requirement"
+  "requires_shared_memory|line 1: memory that the host shares with a device"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "local_type_member|line 5: a local type of a template or of a function inside a class|cpp"
   "local_type_nested|line 9: a declaration in a member function of a local class|cpp"

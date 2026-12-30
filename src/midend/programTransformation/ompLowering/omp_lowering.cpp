@@ -457,23 +457,6 @@ void sortOpenMpRootsForLowering(Rose_STL_Container<SgNode *> &omp_nodes,
   }
 }
 
-bool requiresOnlyDynamicAllocators(const SgOmpRequiresStatement *stmt) {
-  ROSE_ASSERT(stmt != nullptr);
-  const SgOmpClausePtrList &clauses = stmt->get_clauses();
-  if (clauses.empty()) {
-    return false;
-  }
-
-  for (SgOmpClausePtrList::const_iterator it = clauses.begin();
-       it != clauses.end(); ++it) {
-    if (isSgOmpDynamicAllocatorsClause(*it) == nullptr) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 SgExpression *stripNoopCastsAndParens(SgExpression *expr) {
   SgExpression *result = expr;
   while (result != nullptr) {
@@ -8063,19 +8046,37 @@ void transOmpAllocate(SgNode *node) {
   ROSE_ABORT();
 }
 
-void transOmpRequires(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
-  SgOmpRequiresStatement *target = isSgOmpRequiresStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  if (!requiresOnlyDynamicAllocators(target)) {
-    MLOG_ERROR_CXX("ompLowering")
-        << "OpenMP requires lowering currently supports only "
-           "requires(dynamic_allocators)";
-    ROSE_ABORT();
-  }
-
-  removeStatement(target);
+// Give an atomic construct without a memory order the default of the file, as
+// far as it applies to the construct.
+static void
+setMemoryOrder(SgOmpAtomicStatement *directive,
+               SgOmpClause::omp_atomic_default_mem_order_kind_enum order) {
+  for (VariantT kind :
+       {V_SgOmpSeqCstClause, V_SgOmpAcqRelClause, V_SgOmpAcquireClause,
+        V_SgOmpReleaseClause, V_SgOmpRelaxedClause})
+    if (hasClause(directive, kind))
+      return;
+  const bool reads = !hasClause(directive, V_SgOmpWriteClause);
+  const bool writes = !hasClause(directive, V_SgOmpReadClause);
+  const bool both =
+      order == SgOmpClause::e_omp_atomic_default_mem_order_kind_acq_rel;
+  SgOmpClause *clause = nullptr;
+  if (order == SgOmpClause::e_omp_atomic_default_mem_order_kind_seq_cst)
+    clause = new SgOmpSeqCstClause();
+  else if (both && reads && writes)
+    clause = new SgOmpAcqRelClause();
+  else if (reads &&
+           (both ||
+            order == SgOmpClause::e_omp_atomic_default_mem_order_kind_acquire))
+    clause = new SgOmpAcquireClause();
+  else if (writes &&
+           (both ||
+            order == SgOmpClause::e_omp_atomic_default_mem_order_kind_release))
+    clause = new SgOmpReleaseClause();
+  else
+    return;
+  setOneSourcePositionForTransformation(clause);
+  getOmpClauseList(directive)->append_clause(clause);
 }
 
 namespace {
@@ -8391,6 +8392,25 @@ void transOmpThreadprivate(SgNode *node) {
 
   removeStatement(target, false);
   retireConsumedOmpDirective(target);
+}
+
+// Lower the directives among the declarations of a file that can be about code
+// anywhere in it.  The other requirements than the order of atomic constructs
+// are about devices.
+static void lowerDeclarativeDirectives(const OpenMPNodes &openmp) {
+  for (SgOmpClause *clause : openmp.clauses)
+    if (auto *order = isSgOmpAtomicDefaultMemOrderClause(clause))
+      for (SgNode *node : openmp.directives)
+        if (auto *atomic = isSgOmpAtomicStatement(node))
+          setMemoryOrder(atomic, order->get_kind());
+  for (SgNode *node : openmp.directives) {
+    auto *directive = isSgStatement(node);
+    if (isSgOmpRequiresStatement(directive) == nullptr ||
+        !directive->isOutputInCodeGeneration() || hasAuxiliaryOwner(directive))
+      continue;
+    removeStatement(directive);
+    retireConsumedOmpDirective(directive);
+  }
 }
 
 static size_t requireUnrollFactor(SgOmpUnrollStatement *target,
@@ -10443,6 +10463,8 @@ static const char *unsupportedClause(SgOmpClause *clause) {
     return "a detach clause";
   if (isSgOmpInReductionClause(clause))
     return "an in_reduction clause";
+  if (isSgOmpExtImplementationDefinedRequirementClause(clause))
+    return "an implementation-defined requirement";
   if (auto *lastprivate = isSgOmpLastprivateClause(clause)) {
     if (lastprivate->get_modifier() ==
         SgOmpClause::e_omp_lastprivate_conditional)
@@ -10796,8 +10818,6 @@ static void lowerDirective(SgStatement *node) {
     return transOmpFlush(node);
   case V_SgOmpAllocateStatement:
     return transOmpAllocate(node);
-  case V_SgOmpRequiresStatement:
-    return transOmpRequires(node);
   case V_SgOmpThreadprivateStatement:
     return transOmpThreadprivate(node);
   case V_SgOmpTaskwaitStatement:
@@ -10866,12 +10886,19 @@ void lower_omp(SgSourceFile *file) {
   requireLowerableClauses(openmp);
 
   const bool has_target_offload = count(kOffloadDirectives) != 0;
+  if (has_target_offload)
+    for (SgOmpClause *clause : openmp.clauses)
+      if (isSgOmpUnifiedSharedMemoryClause(clause) != nullptr ||
+          isSgOmpSelfMapsClause(clause) != nullptr)
+        failUnsupportedClause(getEnclosingStatement(clause),
+                              "memory that the host shares with a device");
   const bool uses_runtime = std::any_of(
       openmp.directives.begin(), openmp.directives.end(), [](SgNode *node) {
         return isSgOmpExecStatement(node) != nullptr ||
                isSgOmpThreadprivateStatement(node) != nullptr;
       });
 
+  lowerDeclarativeDirectives(openmp);
   nameArrayBounds(file);
   nameVariableTypes(file, has_target_offload);
   hoistLocalDeclarations(file);
