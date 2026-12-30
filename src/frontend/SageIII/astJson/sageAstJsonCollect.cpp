@@ -2106,11 +2106,14 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
     add_template_arguments(decl->get_templateSpecializationArguments());
     add_expression_with_owner(decl->get_requiresClause());
   }
+  if (auto *header = isSgTemplateParameterList(node))
+    add_expression_with_owner(header->get_requiresClause());
   if (SgTemplateMemberFunctionDeclaration *decl =
           isSgTemplateMemberFunctionDeclaration(node)) {
     add_template_parameters(decl->get_templateParameters());
     add_template_arguments(decl->get_templateSpecializationArguments());
     add_expression_with_owner(decl->get_requiresClause());
+    add_expression_with_owner(decl->get_classRequiresClause());
   }
   if (SgOmpExecStatement *stmt = isSgOmpExecStatement(node)) {
     addSubtreeNodes(stmt->get_omp_parent(), nodes, seen);

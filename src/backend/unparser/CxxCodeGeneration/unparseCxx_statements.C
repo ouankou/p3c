@@ -7644,6 +7644,7 @@ void Unparse_ExprStmt::unparseSourceSpelledTemplateHeaders(
       header_info.set_declstatement_ptr(declaration);
       unparseTemplateParameterList(header->get_args(), header_info, true,
                                    declaration);
+      unparseRequiresClause(header->get_requiresClause(), header_info);
     }
 
     switch (header->get_source_header_separator()) {
@@ -7687,6 +7688,8 @@ void Unparse_ExprStmt::unparseTemplateHeader(T *decl, SgUnparse_Info &info) {
     tinfo.set_declstatement_ptr(decl);
     Unparse_ExprStmt::unparseTemplateParameterList(tlist, tinfo, true, decl);
     unparseRequiresClause(decl->get_requiresClause(), info);
+    if (auto *member = isSgTemplateMemberFunctionDeclaration(decl))
+      unparseRequiresClause(member->get_classRequiresClause(), info);
     const bool wrap_before_declaration =
         unp->cur.current_line() != template_header_start_line;
     if (wrap_before_declaration) {

@@ -9669,6 +9669,10 @@ foreach(_source
   rex_add_ast_json_roundtrip_test(${_name} ${_source} c++17)
 endforeach()
 rex_add_header_roundtrip_test(
+  rex_frontend_constrained_members c++20 Cxx_tests)
+rex_add_ast_json_roundtrip_test(
+  constrained_members rex_frontend_constrained_members c++20)
+rex_add_header_roundtrip_test(
   rex_frontend_declaration_dependencies c++17 Cxx_tests)
 rex_add_ast_json_roundtrip_test(
   rex_declaration_dependencies rex_frontend_declaration_dependencies c++17)

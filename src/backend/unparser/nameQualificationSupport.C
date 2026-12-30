@@ -13398,10 +13398,11 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       generateNestedTraversalWithExplicitScope(
           defaultExpression, declarationScope, emissionStatement);
     }
-    if (SgExpression *constraint = parameter->get_typeConstraint()) {
-      generateNestedTraversalWithExplicitScope(constraint, declarationScope,
-                                               emissionStatement);
-    }
+    for (SgExpression *constraint : {parameter->get_typeConstraint(),
+                                     parameter->get_sourceTypeConstraint()})
+      if (constraint != nullptr)
+        generateNestedTraversalWithExplicitScope(constraint, declarationScope,
+                                                 emissionStatement);
 
     if (parameter->get_parameterType() ==
         SgTemplateParameter::template_parameter) {
@@ -13579,6 +13580,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       for (SgTemplateParameter *parameter : parameterList->get_args()) {
         qualifyTemplateParameter(parameter, declarationScope, classDeclaration);
       }
+      if (SgExpression *clause = parameterList->get_requiresClause())
+        generateNestedTraversalWithExplicitScope(clause, declarationScope,
+                                                 classDeclaration);
     }
   }
 
@@ -13604,6 +13608,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         qualifyTemplateParameter(parameter, declarationScope,
                                  functionDeclaration);
       }
+      if (SgExpression *clause = parameterList->get_requiresClause())
+        generateNestedTraversalWithExplicitScope(clause, declarationScope,
+                                                 functionDeclaration);
     }
   }
 
@@ -13636,6 +13643,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         qualifyTemplateParameter(parameter, declarationScope,
                                  variableDeclaration);
       }
+      if (SgExpression *clause = parameterList->get_requiresClause())
+        generateNestedTraversalWithExplicitScope(clause, declarationScope,
+                                                 variableDeclaration);
     }
     if (SgNamedType *sourceOwnerType =
             variableDeclaration->get_sourceSpelledTemplateOwnerType()) {

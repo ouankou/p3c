@@ -734,11 +734,14 @@ static void publishSourceSpelledTemplateHeaderSeparator(
 
   clang::SourceManager &source_manager = compiler_instance->getSourceManager();
   const clang::LangOptions &language_options = compiler_instance->getLangOpts();
-  clang::SourceLocation closing_location = clang_header->getRAngleLoc();
+  clang::SourceLocation closing_location =
+      clang_header->getRequiresClause() != nullptr
+          ? clang_header->getRequiresClause()->getEndLoc()
+          : clang_header->getRAngleLoc();
   if (!closing_location.isValid()) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[source-template-header-separator]: "
-            "producer=%s header has no exact closing-angle location\n",
+            "producer=%s header has no exact last location\n",
             producer);
     ROSE_ABORT();
   }
@@ -12132,7 +12135,7 @@ SgDeclarationStatement *ClangToSageTranslator::resolveTemplateParameterOwner(
 }
 
 static ClangTemplateParameterMap
-collectExactTemplateParameters(clang::TemplateParameterList *param_list,
+collectExactTemplateParameters(const clang::TemplateParameterList *param_list,
                                const char *producer) {
 
   if (param_list == nullptr || producer == nullptr) {
@@ -34089,23 +34092,10 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
                 clang_header->size());
         ROSE_ABORT();
       }
-      SgTemplateParameterList *source_header = new SgTemplateParameterList();
-      source_header->set_args(*translated_header);
-      source_header->set_parent(friend_class);
-      publishSourceSpelledTemplateHeaderSeparator(
-          source_header, clang_header, p_compiler_instance,
-          "VisitFriendDecl:type-template-header");
-      for (SgTemplateParameter *parameter : source_header->get_args()) {
-        if (parameter == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[friend-type-template-header]: "
-                  "FriendDecl=%p header=%u contains a null parameter\n",
-                  static_cast<void *>(friend_decl), level);
-          ROSE_ABORT();
-        }
-        parameter->set_parent(source_header);
-      }
-      friend_class->get_sourceSpelledTemplateHeaders().push_back(source_header);
+      friend_class->get_sourceSpelledTemplateHeaders().push_back(
+          buildWrittenTemplateHeader(clang_header, *translated_header,
+                                     friend_class,
+                                     "VisitFriendDecl:type-template-header"));
     }
   }
 
@@ -38489,18 +38479,11 @@ SgTemplateClassDeclaration *ClangToSageTranslator::translateClassTemplateDecl(
   for (size_t level = 0; level < written_outer_template_param_lists.size();
        ++level) {
     ASSERT_not_null(written_outer_template_param_lists[level]);
-    SgTemplateParameterList *source_header = new SgTemplateParameterList();
-    source_header->set_args(*written_outer_template_param_lists[level]);
-    source_header->set_parent(result_decl);
-    publishSourceSpelledTemplateHeaderSeparator(
-        source_header, written_outer_template_param_clang_lists[level],
-        p_compiler_instance,
-        "translateClassTemplateDecl:source-spelled-outer-header");
-    for (SgTemplateParameter *parameter : source_header->get_args()) {
-      ASSERT_not_null(parameter);
-      parameter->set_parent(source_header);
-    }
-    result_decl->get_sourceSpelledTemplateHeaders().push_back(source_header);
+    result_decl->get_sourceSpelledTemplateHeaders().push_back(
+        buildWrittenTemplateHeader(
+            written_outer_template_param_clang_lists[level],
+            *written_outer_template_param_lists[level], result_decl,
+            "translateClassTemplateDecl:source-spelled-outer-header"));
   }
 
   if (!is_definition && !translating_distinct_lexical_friend_template_decl &&
@@ -40454,24 +40437,10 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
        header_index < translated_written_outer_headers.size(); ++header_index) {
     clang::TemplateParameterList *clang_header =
         written_outer_headers[header_index];
-    SgTemplateParameterList *source_header = new SgTemplateParameterList();
-    source_header->set_args(*translated_written_outer_headers[header_index]);
-    source_header->set_parent(var_decl);
-    publishSourceSpelledTemplateHeaderSeparator(
-        source_header, clang_header, p_compiler_instance,
-        "VisitVarTemplateDecl:source-spelled-outer-header");
-    for (SgTemplateParameter *parameter : source_header->get_args()) {
-      if (parameter == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                "template=%s header=%zu contains a null parameter\n",
-                var_template_decl->getQualifiedNameAsString().c_str(),
-                header_index);
-        ROSE_ABORT();
-      }
-      parameter->set_parent(source_header);
-    }
-    var_decl->get_sourceSpelledTemplateHeaders().push_back(source_header);
+    var_decl->get_sourceSpelledTemplateHeaders().push_back(
+        buildWrittenTemplateHeader(
+            clang_header, *translated_written_outer_headers[header_index],
+            var_decl, "VisitVarTemplateDecl:source-spelled-outer-header"));
   }
 
   ASSERT_require(var_decl->get_variables().size() == 1);
@@ -44375,26 +44344,12 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
         ROSE_ABORT();
       }
 
-      SgTemplateParameterList *source_header = new SgTemplateParameterList();
-      source_header->set_args(*translated_header);
-      source_header->set_parent(sg_def_class_decl);
-      publishSourceSpelledTemplateHeaderSeparator(
-          source_header, clang_header, p_compiler_instance,
-          "VisitRecordDecl:source-spelled-outer-template-header");
-      for (SgTemplateParameter *parameter : source_header->get_args()) {
-        if (parameter == nullptr) {
-          std::cerr << "REX_FRONTEND_INVARIANT[source-spelled-record-header]: "
-                       "out-of-line record "
-                    << cxx_record->getQualifiedNameAsString() << " header "
-                    << level << " contains a null parameter" << std::endl;
-          ROSE_ABORT();
-        }
-        parameter->set_parent(source_header);
-      }
-      source_headers.push_back(source_header);
+      source_headers.push_back(buildWrittenTemplateHeader(
+          clang_header, *translated_header, sg_def_class_decl,
+          "VisitRecordDecl:source-spelled-outer-template-header"));
       auto active_sage_parameters =
           std::make_unique<SgTemplateParameterPtrList>(
-              source_header->get_args());
+              source_headers.back()->get_args());
       record_post_translation_template_parameter_surfaces.push_back(
           {clang_header, std::move(active_sage_parameters), nullptr,
            semantic_sage_header});
@@ -45260,6 +45215,45 @@ bool ClangToSageTranslator::VisitCXXRecordDecl(
   return res;
 }
 
+SgExpression *ClangToSageTranslator::translateWrittenRequiresClause(
+    const clang::TemplateParameterList *written,
+    const SgTemplateParameterPtrList &parameters, bool semantic) {
+  const clang::Expr *clause = written->getRequiresClause();
+  if (clause == nullptr)
+    return nullptr;
+  // The clause names the parameters of its own header.
+  p_exact_template_parameter_stack.push_back(
+      collectExactTemplateParameters(written, "requires-clause"));
+  p_template_parameter_surface_stack.push_back({written, &parameters});
+  SgExpression *constraint =
+      semantic ? translateSemanticExpressionSubtree(clause, "requires-clause")
+               : translateConstraintExpression(clause);
+  p_template_parameter_surface_stack.pop_back();
+  p_exact_template_parameter_stack.pop_back();
+  return constraint;
+}
+
+SgTemplateParameterList *ClangToSageTranslator::buildWrittenTemplateHeader(
+    const clang::TemplateParameterList *written,
+    const SgTemplateParameterPtrList &parameters,
+    SgDeclarationStatement *declaration, const char *producer, bool semantic) {
+  auto *header = new SgTemplateParameterList();
+  header->set_args(parameters);
+  header->set_parent(declaration);
+  for (SgTemplateParameter *parameter : parameters) {
+    ASSERT_not_null(parameter);
+    parameter->set_parent(header);
+  }
+  if (SgExpression *clause =
+          translateWrittenRequiresClause(written, header->get_args(), semantic)) {
+    header->set_requiresClause(clause);
+    clause->set_parent(header);
+  }
+  publishSourceSpelledTemplateHeaderSeparator(header, written,
+                                              p_compiler_instance, producer);
+  return header;
+}
+
 void ClangToSageTranslator::publishSourceSpelledOuterClassTemplateHeaders(
     clang::CXXRecordDecl *record_decl, SgClassDeclaration *source_declaration,
     unsigned outer_header_count, const char *consumer) {
@@ -45395,23 +45389,8 @@ void ClangToSageTranslator::publishSourceSpelledOuterClassTemplateHeaders(
       ROSE_ABORT();
     }
 
-    SgTemplateParameterList *source_header = new SgTemplateParameterList();
-    source_header->set_args(*translated_header);
-    source_header->set_parent(source_declaration);
-    publishSourceSpelledTemplateHeaderSeparator(source_header, written_header,
-                                                p_compiler_instance, consumer);
-    for (SgTemplateParameter *parameter : source_header->get_args()) {
-      if (parameter == nullptr) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[source-spelled-class-template-header]: "
-                "consumer=%s record=%s header=%u contains a null parameter\n",
-                consumer, record_decl->getQualifiedNameAsString().c_str(),
-                level);
-        ROSE_ABORT();
-      }
-      parameter->set_parent(source_header);
-    }
-    source_headers.push_back(source_header);
+    source_headers.push_back(buildWrittenTemplateHeader(
+        written_header, *translated_header, source_declaration, consumer));
   }
   if (semantic_header_index != semantic_headers.size()) {
     fprintf(stderr,
@@ -47656,6 +47635,10 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
 
   ActiveDeclaration part_spec_guard(p_decl_translation_in_progress,
                                     class_tpl_part_spec_decl);
+
+  // The constraints in an instance of a member name the original's parameters.
+  if (auto *original = class_tpl_part_spec_decl->getInstantiatedFromMember())
+    lookupSgDeclarationForClangDecl(original, /*allow_on_demand=*/true);
 
   clang::ClassTemplateSpecializationDecl *class_tpl_spec_decl =
       class_tpl_part_spec_decl;
@@ -70095,6 +70078,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       // recording the immediate level in both fields emits the same header
       // twice and produces malformed C++.
       --source_header_count;
+      if (SgExpression *clause = translateWrittenRequiresClause(
+              writtenOuterTemplateParamClangLists.back(),
+              template_member->get_templateParameters(),
+              current_ownership_is_semantic_auxiliary())) {
+        template_member->set_classRequiresClause(clause);
+        clause->set_parent(template_member);
+      }
       constructor_post_translation_template_parameter_surfaces.push_back(
           {writtenOuterTemplateParamClangLists.back(),
            std::make_unique<SgTemplateParameterPtrList>(
@@ -70114,28 +70104,15 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
         ROSE_ABORT();
       }
 
-      SgTemplateParameterList *source_header = new SgTemplateParameterList();
-      source_header->set_args(*translated_header);
-      source_header->set_parent(sg_function_decl);
-      publishSourceSpelledTemplateHeaderSeparator(
-          source_header, writtenOuterTemplateParamClangLists[level],
-          p_compiler_instance,
-          "translateFunctionDeclCommon:source-spelled-outer-template-header");
-      for (SgTemplateParameter *parameter : source_header->get_args()) {
-        if (parameter == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[source-spelled-function-header]: "
-                  "function=%s header=%zu contains a null parameter\n",
-                  function_decl->getQualifiedNameAsString().c_str(), level);
-          ROSE_ABORT();
-        }
-        parameter->set_parent(source_header);
-      }
-      source_headers.push_back(source_header);
+      source_headers.push_back(buildWrittenTemplateHeader(
+          writtenOuterTemplateParamClangLists[level], *translated_header,
+          sg_function_decl,
+          "translateFunctionDeclCommon:source-spelled-outer-template-header",
+          current_ownership_is_semantic_auxiliary()));
       constructor_post_translation_template_parameter_surfaces.push_back(
           {writtenOuterTemplateParamClangLists[level],
            std::make_unique<SgTemplateParameterPtrList>(
-               source_header->get_args()),
+               source_headers.back()->get_args()),
            nullptr, writtenOuterTemplateSemanticParamLists[level]});
     }
   };
@@ -77261,24 +77238,10 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
         ROSE_ABORT();
       }
 
-      SgTemplateParameterList *source_header = new SgTemplateParameterList();
-      source_header->set_args(*translated_header);
-      source_header->set_parent(sg_var_decl);
-      publishSourceSpelledTemplateHeaderSeparator(
-          source_header, clang_header, p_compiler_instance,
-          "VisitVarDecl:source-spelled-outer-template-header");
-      for (SgTemplateParameter *parameter : source_header->get_args()) {
-        if (parameter == nullptr) {
-          fprintf(stderr,
-                  "REX_FRONTEND_INVARIANT[variable-template-header]: "
-                  "variable=%s header=%u contains a null parameter\n",
-                  var_decl->getQualifiedNameAsString().c_str(),
-                  static_cast<unsigned>(header_index));
-          ROSE_ABORT();
-        }
-        parameter->set_parent(source_header);
-      }
-      sg_var_decl->get_sourceSpelledTemplateHeaders().push_back(source_header);
+      sg_var_decl->get_sourceSpelledTemplateHeaders().push_back(
+          buildWrittenTemplateHeader(
+              clang_header, *translated_header, sg_var_decl,
+              "VisitVarDecl:source-spelled-outer-template-header"));
     }
 
     if (current_redeclaration_name->get_scope() !=

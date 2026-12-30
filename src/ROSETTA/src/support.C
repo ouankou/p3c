@@ -1761,6 +1761,10 @@ void Grammar::setUpSupport() {
       "SgTemplateParameterPtrList", "args", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
   TemplateParameterList.setDataPrototype(
+      "SgExpression*", "requiresClause", "= nullptr", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
+      OPTIONAL_TRAVERSAL_MEMBER);
+  TemplateParameterList.setDataPrototype(
       "SgTemplateParameterList::source_header_separator_enum",
       "source_header_separator",
       "= SgTemplateParameterList::e_source_header_separator_unset",
