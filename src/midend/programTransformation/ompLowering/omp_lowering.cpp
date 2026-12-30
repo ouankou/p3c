@@ -8092,14 +8092,25 @@ static void transOmpTargetDataTransfer(SgNode *node) {
   retireConsumedOmpDirective(target);
 }
 
-void transOmpAllocate(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
+// An allocator only says which memory suits a variable, but the variable needs
+// the alignment.
+static void transOmpAllocate(SgNode *node) {
   SgOmpAllocateStatement *target = isSgOmpAllocateStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  MLOG_ERROR_CXX("ompLowering")
-      << "OpenMP allocate statement lowering is not implemented";
-  ROSE_ABORT();
+  ROSE_ASSERT(target != nullptr);
+  for (SgOmpClause *clause : getClause(target, V_SgOmpAlignClause)) {
+    const auto alignment = SageInterface::positiveIntegralConstant(
+        isSgOmpAlignClause(clause)->get_expression());
+    ROSE_ASSERT(alignment);
+    for (SgExpression *item : target->get_variables()) {
+      SgInitializedName *variable =
+          isSgVarRefExp(item)->get_symbol()->get_declaration();
+      variable->set_gnu_attribute_alignment(
+          std::max<long>(*alignment, variable->get_gnu_attribute_alignment()));
+      addGnuAttribute(variable, "aligned", {buildIntVal(*alignment)});
+    }
+  }
+  removeStatement(target);
+  retireConsumedOmpDirective(target);
 }
 
 // Give an atomic construct without a memory order the default of the file, as
@@ -10568,6 +10579,15 @@ static const char *unsupportedClause(SgOmpClause *clause) {
     return "a detach clause";
   if (isSgOmpInReductionClause(clause))
     return "an in_reduction clause";
+  if (auto *allocator = isSgOmpAllocatorClause(clause);
+      allocator != nullptr &&
+      allocator->get_modifier() ==
+          SgOmpClause::e_omp_allocator_user_defined_modifier)
+    return "an allocator of the program";
+  if (auto *align = isSgOmpAlignClause(clause);
+      align != nullptr &&
+      !SageInterface::positiveIntegralConstant(align->get_expression()))
+    return "an alignment without a known value";
   if (isSgOmpExtImplementationDefinedRequirementClause(clause))
     return "an implementation-defined requirement";
   if (auto *lastprivate = isSgOmpLastprivateClause(clause)) {
@@ -10619,6 +10639,13 @@ static bool hasVariableBounds(const SgInitializedName *variable) {
 static const char *unsupportedKernelClause(SgOmpClause *clause) {
   if (isSgOmpLinearClause(clause) != nullptr)
     return "a linear clause in a target region";
+  if (auto *allocator = isSgOmpAllocatorClause(clause);
+      allocator != nullptr &&
+      (allocator->get_modifier() ==
+           SgOmpClause::e_omp_allocator_pteam_mem_alloc ||
+       allocator->get_modifier() ==
+           SgOmpClause::e_omp_allocator_cgroup_mem_alloc))
+    return "memory of a team in a target region";
   if (isSgOmpPrivateClause(clause) != nullptr ||
       isSgOmpFirstprivateClause(clause) != nullptr ||
       isSgOmpLastprivateClause(clause) != nullptr)
