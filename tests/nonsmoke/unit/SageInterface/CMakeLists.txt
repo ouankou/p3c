@@ -726,6 +726,11 @@ if(ROSE_CTEST_MEMCHECK_WRAPPER)
     PROPERTIES LABELS "rex;build-system;CI;memcheck")
 
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(rex_memcheck_boundary_allocator
+      rex_memcheck_boundary_allocator.cpp)
+    target_include_directories(rex_memcheck_boundary_allocator SYSTEM PRIVATE
+      ${LLVM_INCLUDE_DIRS})
+    target_link_libraries(rex_memcheck_boundary_allocator ${LLVM_LIBS})
     add_test(
       NAME rex_memcheck_external_boundary
       COMMAND ${REX_TEST_PYTHON_EXECUTABLE}
@@ -733,6 +738,7 @@ if(ROSE_CTEST_MEMCHECK_WRAPPER)
         ${CMAKE_C_COMPILER} ${ROSE_CTEST_MEMCHECK_WRAPPER}
         ${ROSE_CTEST_MEMCHECK_SUPPRESSIONS}
         ${CMAKE_CURRENT_BINARY_DIR}/memcheck_external_boundary
+        $<TARGET_FILE:rex_memcheck_boundary_allocator>
         ${_rex_memcheck_contract_options})
     set_tests_properties(rex_memcheck_external_boundary
       PROPERTIES LABELS "rex;build-system;CI;memcheck")

@@ -9,7 +9,7 @@ import subprocess
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("compiler", "wrapper", "suppressions", "work"):
+    for name in ("compiler", "wrapper", "suppressions", "work", "allocator"):
         parser.add_argument(name)
     parser.add_argument("memcheck_options", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -29,25 +29,34 @@ def main():
     subprocess.run([args.compiler, "-g", "-O0",
                     str(source / "rex_memcheck_boundary_driver.c"),
                     str(library), "-o", str(driver)], check=True)
-    for initialized in (False, True):
-        log = work / ("defined.log" if initialized else "undefined.log")
-        result = subprocess.run([
-            args.wrapper, *args.memcheck_options,
-            "--track-origins=yes", "--error-exitcode=79",
-            "--suppressions=" + args.suppressions, "--log-file=" + str(log),
-            str(driver), *(["defined"] if initialized else []),
-        ], capture_output=True, text=True)
-        log.with_suffix(".stdout").write_text(result.stdout + result.stderr)
-        report = log.read_text()
-        assert result.returncode == (0 if initialized else 79), (
-            result.returncode, report, result.stdout, result.stderr)
-        if initialized:
-            assert "ERROR SUMMARY: 0 errors from 0 contexts" in report, report
-        else:
-            assert "Conditional jump or move depends on uninitialised value(s)" in report, report
-            assert "Uninitialised value was created by a heap allocation" in report, report
-            assert "rex_memcheck_boundary_driver.c" in report, report
-            assert "rex_memcheck_boundary_library.c" in report, report
+    # LLVM's allocators hand out defined memory under the wrapper. Memory of
+    # operator new stays undefined.
+    controls = (
+        ("caller", driver, [], ["defined"],
+         ("rex_memcheck_boundary_driver.c", "rex_memcheck_boundary_library.c")),
+        ("allocator", args.allocator, ["new"], [],
+         ("rex_memcheck_boundary_allocator.cpp",)),
+    )
+    for name, program, undefined, defined, sources in controls:
+        for initialized in (False, True):
+            log = work / (name + ("-defined.log" if initialized else "-undefined.log"))
+            result = subprocess.run([
+                args.wrapper, *args.memcheck_options,
+                "--track-origins=yes", "--error-exitcode=79",
+                "--suppressions=" + args.suppressions, "--log-file=" + str(log),
+                str(program), *(defined if initialized else undefined),
+            ], capture_output=True, text=True)
+            log.with_suffix(".stdout").write_text(result.stdout + result.stderr)
+            report = log.read_text()
+            assert result.returncode == (0 if initialized else 79), (
+                result.returncode, report, result.stdout, result.stderr)
+            if initialized:
+                assert "ERROR SUMMARY: 0 errors from 0 contexts" in report, report
+            else:
+                assert "Conditional jump or move depends on uninitialised value(s)" in report, report
+                assert "Uninitialised value was created by a heap allocation" in report, report
+                for source_file in sources:
+                    assert source_file in report, report
     leak_driver = work / "rex_memcheck_boundary_leak"
     subprocess.run([args.compiler, "-g", "-O0",
                     str(source / "rex_memcheck_boundary_leak.c"),

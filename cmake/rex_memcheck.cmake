@@ -62,6 +62,14 @@ if(ROSE_VALGRIND_REQUESTED)
   set(ROSE_CTEST_MEMCHECK_WRAPPER
       "${CMAKE_BINARY_DIR}/scripts/rex-ctest-valgrind-wrapper")
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/scripts")
+  add_library(rex_memcheck_llvm_memory SHARED
+    cmake/rex_memcheck_llvm_memory.cpp)
+  target_include_directories(rex_memcheck_llvm_memory SYSTEM PRIVATE
+    ${LLVM_INCLUDE_DIRS})
+  set_target_properties(rex_memcheck_llvm_memory PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/scripts")
+  set(ROSE_CTEST_MEMCHECK_PRELOAD
+      "${CMAKE_BINARY_DIR}/scripts/librex_memcheck_llvm_memory.so")
   configure_file(cmake/rex-ctest-valgrind-wrapper.in
                  "${ROSE_CTEST_MEMCHECK_WRAPPER}" @ONLY)
   file(CHMOD "${ROSE_CTEST_MEMCHECK_WRAPPER}"
@@ -94,12 +102,12 @@ if(ROSE_VALGRIND_REQUESTED)
   list(APPEND _rose_memcheck_trace_children_skip
     "${ROSE_REAL_VALGRIND}" "${_rose_memcheck_valgrind_real}")
   unset(_rose_memcheck_valgrind_real)
-  # Test scripts also run grep, awk, mktemp, git, tr and sort through PATH.
+  # Test scripts also run grep, awk, mktemp, git, sed, tr and sort through PATH.
   # These leaf utilities launch no REX process, so like the compilers they lie
   # outside what Memcheck checks. Skip the exact path that PATH lookup
   # executes; a program of the same name elsewhere, such as a test's own build,
   # stays traced.
-  foreach(_rose_utility IN ITEMS grep awk mktemp git tr sort)
+  foreach(_rose_utility IN ITEMS grep awk mktemp git sed tr sort)
     string(TOUPPER "${_rose_utility}" _rose_utility_variable)
     set(_rose_utility_variable "REX_MEMCHECK_${_rose_utility_variable}_EXECUTABLE")
     find_program(${_rose_utility_variable} NAMES ${_rose_utility})

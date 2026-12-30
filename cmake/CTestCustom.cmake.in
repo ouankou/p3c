@@ -15,6 +15,10 @@ set(CTEST_CUSTOM_MEMCHECK_IGNORE
   # reserved for REX executables instead of LLVM's driver.
   compiler_options_include_order_sys_include_cc
 
+  # The scripts for the website run Python, Node.js and shells, but nothing of
+  # p3c. Memcheck reports what Node.js and dash don't release.
+  rex_docs_markdown_contract
+
   # Full-header/generated-source traversal performance checks remain regular
   # CTest coverage. Under Valgrind they spend hours in the Clang frontend before
   # reaching the traversal under test; rex_merge_traversal_memcheck covers the

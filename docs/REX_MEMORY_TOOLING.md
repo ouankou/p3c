@@ -120,8 +120,16 @@ When configured with Valgrind, CTest uses the build’s memcheck settings:
 - Options include leak checking, all leak kinds, `--error-exitcode=1`, and `--trace-children=yes`.
 - Children that launch no REX process are not traced: the backend compilers,
   a nested Valgrind launcher, and the leaf utilities test scripts run (grep,
-  awk, mktemp, git, tr and sort). Each is skipped by its exact configured path,
+  awk, mktemp, git, sed, tr and sort). Each is skipped by its exact configured path,
   never by name alone.
+- A preloaded library (`cmake/rex_memcheck_llvm_memory.cpp`) fills the memory
+  that LLVM's allocators hand out with zeros. Clang never sets one bit of the
+  packed flags in its declarations, and Memcheck takes sums of 8 and 16 bits for
+  undefined above such a bit. Without the library about half of the tests
+  report errors in Clang that aren't there. The price: Memcheck can't see that
+  p3c reads a field of Clang's syntax tree that Clang didn't set. Memory that
+  p3c allocates itself stays undefined until it is written, which
+  `rex_memcheck_external_boundary` checks.
 - Valgrind suppressions live in `scripts/rex-suppressions-for-valgrind`.
 - Reviewed Bash exceptions require package-matched debug symbols for exact
   allocation frames. The external register records tested package versions,
