@@ -1039,8 +1039,12 @@ static SgType *typeOfExpression(SgType *type) {
   if (auto *deduced = isSgTypeOfType(type)) {
     SgType *result = deduced->get_base_type();
     if (SgInitializedName *variable =
-            namedVariable(deduced->get_base_expression()))
+            namedVariable(deduced->get_base_expression())) {
+      // The T of `T &&x` can be a reference itself.
+      if (Outliner::isForwardingReference(variable->get_type()))
+        return nullptr;
       result = completeType(variable, result);
+    }
     if (result != nullptr)
       result = Rose::AST::referencedType(result);
     return result != nullptr && Outliner::canBeWritten(result) ? result
@@ -1268,9 +1272,12 @@ Outliner::planTypeParameters(SgBasicBlock *region,
             parts.begin(), parts.end(),
             [region](SgType *part) { return namesTypeAround(part, region); }) &&
         !(is_copied && (ASTtools::namesUndeclaredInFront(type, region) ||
-                        classWithHiddenType(type) != nullptr)))
+                        classWithHiddenType(type) != nullptr ||
+                        isForwardingReference(type))))
       continue;
-    if (has_name && canBeWritten(type)) {
+    // Only `typeof(x)` is the type of what x refers to in every instance.
+    if (has_name && canBeWritten(type) &&
+        !(is_copied && isForwardingReference(type))) {
       // The copy of what a reference stands for is an object.
       entry_of(is_copied ? captureValueType(type) : type,
                owner != nullptr ? owner : function)
@@ -2239,6 +2246,24 @@ static SgVariableDeclaration *unpackArrayBound(SgInitializedName *parameter,
   return declaration;
 }
 
+static bool isRvalueReference(SgType *type) {
+  return isSgRvalueReferenceType(type->stripType(
+             SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE)) !=
+         nullptr;
+}
+
+// The object at an address as the type `T &&` of a variable refers to it.  T
+// can be a reference, so there may be no type `T *`:
+//   reinterpret_cast<T &&>(*((char *)xp__))
+static SgExpression *buildReferredObject(SgExpression *address, SgType *type,
+                                         SgType *source_type) {
+  SgType *byte = buildCharType();
+  return buildTransformationCastExp(
+      buildPointerDerefExp(buildCastExp(address, buildPointerType(byte)), byte),
+      type, SgCastExp::e_reinterpret_cast,
+      source_type != nullptr ? source_type : type);
+}
+
 static SgVariableDeclaration *createUnpackDecl(
     SgInitializedName *param, // the function parameter
     int index,                // the index to the array of pointers type
@@ -2293,7 +2318,9 @@ static SgVariableDeclaration *createUnpackDecl(
 
   SgType *local_type = NULL;
   SgType *local_source_type = NULL;
-  auto captureReferenceType = [](SgType *type) {
+  auto captureReferenceType = [](SgType *type) -> SgType * {
+    if (isRvalueReference(type))
+      return type;
     auto *reference = isSgReferenceType(type);
     if (reference != nullptr && reference->has_source_prototype())
       return reference;
@@ -2471,7 +2498,11 @@ static SgVariableDeclaration *createUnpackDecl(
           SgVarRefExp *value = buildVarRefExp("value", copy);
           param_ref = buildDotExp(param_ref, value, value->get_type());
         }
-        if (use_cxx_reference_for_pointer_deref) {
+        if (use_cxx_reference_for_pointer_deref &&
+            isRvalueReference(local_type)) {
+          param_ref =
+              buildReferredObject(param_ref, local_type, local_source_type);
+        } else if (use_cxx_reference_for_pointer_deref) {
           SgType *object_type = isSgReferenceType(local_type)->get_base_type();
           param_ref = buildPointerDerefExp(
               buildCastExp(param_ref, buildPointerType(object_type)),
@@ -2509,6 +2540,10 @@ static SgVariableDeclaration *createUnpackDecl(
     // int i = __out_argv->i;
     if (!unpack_array)
       local_val = buildAssignInitializer(param_ref, local_type);
+  } else if (isRvalueReference(local_type)) {
+    local_val = buildAssignInitializer(
+        buildReferredObject(param_ref, local_type, local_source_type),
+        local_type);
   } else if (!unpack_array) {
     // TODO: This is only needed for case 2 or C++ case 1,
     //  not for case 1 and case 3 since the source right hand already has the
@@ -2642,7 +2677,8 @@ static SgAssignOp *createPackExpr(SgInitializedName *local_unpack_def) {
     }
   }
   // reference types do not need copy the value back in any cases
-  if (isSgReferenceType(local_unpack_def->get_type())) {
+  if (isSgReferenceType(local_unpack_def->get_type()) ||
+      isRvalueReference(local_unpack_def->get_type())) {
     if (Outliner::enable_debug) {
       cout << "createPackExpr() in " << __FILE__
            << " skiping creating restoring expresion because of reference type "

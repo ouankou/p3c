@@ -92,6 +92,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_pragma_operator.cpp
     rex_omp_lowering_namespace_aliases.cpp
     rex_omp_lowering_array_references.cpp
+    rex_omp_lowering_rvalue_references.cpp
     rex_omp_lowering_object_arrays.cpp
     rex_omp_lowering_outer_names.cpp
     rex_omp_lowering_preprocessor_conditionals.c

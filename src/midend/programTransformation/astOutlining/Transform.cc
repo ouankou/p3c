@@ -973,6 +973,16 @@ SgType *Outliner::captureValueType(SgType *type) {
   return type;
 }
 
+bool Outliner::isForwardingReference(SgType *type) {
+  const int mask = SgType::STRIP_TYPEDEF_TYPE | SgType::STRIP_MODIFIER_TYPE;
+  auto *reference = isSgRvalueReferenceType(type->stripType(mask));
+  if (reference == nullptr)
+    return false;
+  SgType *object = reference->get_base_type()->stripType(mask);
+  return isSgTemplateType(object) != nullptr ||
+         isSgNonrealType(object) != nullptr;
+}
+
 SgClassDefinition *Outliner::copyStructure(SgVariableSymbol *member) {
   auto *type = isSgClassType(member->get_type());
   auto *record =
