@@ -4847,23 +4847,6 @@ static bool ompClauseMayCreatePrivateCopy(SgOmpClause *clause) {
          isSgOmpInReductionClause(clause) != nullptr;
 }
 
-static bool hasOpenMPThreadprivateStorage(const OmpListItemIdentity &item) {
-  ROSE_ASSERT(item.root != nullptr);
-  SgInitializedName *declaration = item.root->get_declaration();
-  SgVariableDeclaration *variable_declaration =
-      declaration != nullptr
-          ? isSgVariableDeclaration(declaration->get_declaration())
-          : nullptr;
-  if (variable_declaration == nullptr) {
-    return false;
-  }
-
-  const SgStorageModifier &storage =
-      variable_declaration->get_declarationModifier().get_storageModifier();
-  return variable_declaration->get_is_thread_local() ||
-         storage.get_thread_local_storage();
-}
-
 static bool hasOpenMPPrivateOrInheritedDataSharingForOrphanedSingle(
     const OmpListItemIdentity &item, SgOmpSingleStatement *single,
     SgSourceFile *source_file) {
@@ -5086,7 +5069,7 @@ class TaskDataEnvironmentConstruction {
         isSgVariableSymbol(variable->get_symbol_from_symbol_table());
     ASSERT_not_null(identity.root);
     if (threadprivate.count(variable) ||
-        hasOpenMPThreadprivateStorage(identity))
+        OmpSupport::isThreadLocal(identity.root->get_declaration()))
       return e_threadprivate;
     if (predeterminedShared(variable, region))
       return e_shared;
@@ -5275,7 +5258,7 @@ static void validateOpenMPCopyprivateDataEnvironment(SgSourceFile *sourceFile) {
                         return ompListItemIdentitiesConflict(copied,
                                                              threadprivate);
                       }) ||
-          hasOpenMPThreadprivateStorage(copied);
+          OmpSupport::isThreadLocal(copied.root->get_declaration());
       bool is_shared = false;
 
       for (SgNode *ancestor = single->get_parent();
@@ -5339,7 +5322,7 @@ static void validateOpenMPCopyprivateDataEnvironment(SgSourceFile *sourceFile) {
             variable_declaration != nullptr &&
             !SageInterface::isStatic(variable_declaration) &&
             !SageInterface::isExtern(variable_declaration) &&
-            !hasOpenMPThreadprivateStorage(copied);
+            !OmpSupport::isThreadLocal(copied.root->get_declaration());
         const bool has_predetermined_private = has_automatic_storage &&
                                                body != nullptr &&
                                                isAncestor(body, declaration);

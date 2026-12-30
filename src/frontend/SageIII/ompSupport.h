@@ -264,6 +264,10 @@ bool isDirectiveWithBody(omp_construct_enum omp_type);
 //! nothing by itself, so it has no name, and no access as a member of a class.
 bool isDeclarativeDirective(const SgNode *node);
 
+//! Check if every thread has its own instance of a variable, because its
+//! declaration says so.
+bool isThreadLocal(const SgInitializedName *variable);
+
 //! Check if an OpenMP construct is a clause
 bool isClause(omp_construct_enum omp_type);
 

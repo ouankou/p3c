@@ -318,6 +318,8 @@ set(_omp_unsupported_clause_cases
   "allocate_user_allocator|line 5: an allocator of the program"
   "requires_implementation|line 1: an implementation-defined requirement"
   "requires_shared_memory|line 1: memory that the host shares with a device"
+  "threadprivate_initializer|line 9: a thread-local variable of this function|cpp"
+  "threadprivate_template|line 5: a thread-local variable of this function|cpp"
   "local_type_access|line 13: a local type that uses private or protected members|cpp"
   "local_type_member|line 5: a local type of a template or of a function inside a class|cpp"
   "local_type_nested|line 9: a declaration in a member function of a local class|cpp"
