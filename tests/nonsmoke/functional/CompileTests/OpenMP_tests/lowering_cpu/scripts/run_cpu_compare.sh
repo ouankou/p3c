@@ -147,9 +147,11 @@ if [[ -f "$device_file" ]]; then
   # The linker can drop the only use of an undefined symbol together with a
   # second definition of an inline variable or function, but not with every
   # compiler.
-  missing="$(comm -12 \
-    <(nm -u "$workdir/lowered_${#lowered_sources[@]}.o" | awk '{print $NF}' | sort -u) \
-    <(nm "$workdir/lowered_0.o" | awk '$2 ~ /^[tdbr]$/ {print $3}' | sort -u))"
+  nm -u "$workdir/lowered_${#lowered_sources[@]}.o" | awk '{print $NF}' |
+    sort -u >"$workdir/device_undefined.txt"
+  nm "$workdir/lowered_0.o" | awk '$2 ~ /^[tdbr]$/ {print $3}' |
+    sort -u >"$workdir/host_static.txt"
+  missing="$(comm -12 "$workdir/device_undefined.txt" "$workdir/host_static.txt")"
   if [[ -n "$missing" ]]; then
     echo "ERROR(${case_name}): the device file uses static symbols of the host file:" >&2
     echo "$missing" >&2
