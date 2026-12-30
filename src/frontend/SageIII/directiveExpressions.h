@@ -24,8 +24,10 @@ public:
     unsigned longs;
   };
 
-  explicit DirectiveExpressions(SgNode *directive)
-      : names(directive), types(directive), operators_(names),
+  // See DirectiveNames for the described function.
+  explicit DirectiveExpressions(SgNode *directive,
+                                SgFunctionDeclaration *described = nullptr)
+      : names(directive, described), types(directive), operators_(names),
         directive_(directive) {}
 
   // Operators of classes and enumerations are calls of their functions.

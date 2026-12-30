@@ -12,7 +12,10 @@
 // tables of the program.
 class DirectiveNames {
 public:
-  explicit DirectiveNames(SgNode *directive);
+  // A declarative directive describes a function, whose class and template
+  // parameters it can name.
+  explicit DirectiveNames(SgNode *directive,
+                          SgFunctionDeclaration *described = nullptr);
 
   // The value of a name whose components stand between "::". The first one
   // belongs to the global namespace if `global` is set.
@@ -82,6 +85,7 @@ private:
                            SgExpression *&template_parameter) const;
 
   SgNode *const directive_;
+  SgFunctionDeclaration *const described_;
   // The number of the token behind the directive, 0 if it isn't written in the
   // source
   const unsigned source_order_;
