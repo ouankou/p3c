@@ -430,9 +430,11 @@ ROSE_DLL_API SgSourceFile *generateNewSourceFile(SgBasicBlock *target,
  * rose_input_lib.[c|cxx].
  */
 ROSE_DLL_API SgSourceFile *getLibSourceFile(SgBasicBlock *target);
+//! Such a file, which keeps the definitions of some functions of the source
+//! file.  The functions are replaced by their copies.
 ROSE_DLL_API SgSourceFile *
 getLibSourceFile(SgBasicBlock *target,
-                 const std::vector<SgFunctionDeclaration *> &definitionsToMove);
+                 std::vector<SgFunctionDeclaration *> &definitions);
 
 /*!\brief the lib source file's name convention is rose_input_lib.[c|cxx].
  *

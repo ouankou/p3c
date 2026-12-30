@@ -2219,12 +2219,13 @@ static bool hasDeducedReturnType(SgFunctionDeclaration *function) {
  * rose_input_lib.[c|cxx] by default. Or overrided by file_name.
  */
 SgSourceFile *Outliner::getLibSourceFile(SgBasicBlock *target) {
-  return getLibSourceFile(target, {});
+  std::vector<SgFunctionDeclaration *> none;
+  return getLibSourceFile(target, none);
 }
 
-SgSourceFile *Outliner::getLibSourceFile(
-    SgBasicBlock *target,
-    const std::vector<SgFunctionDeclaration *> &definitionsToMove) {
+SgSourceFile *
+Outliner::getLibSourceFile(SgBasicBlock *target,
+                           std::vector<SgFunctionDeclaration *> &definitions) {
 #ifdef __linux__
   if (enable_debug) {
     cout << "Entering " << __PRETTY_FUNCTION__ << endl;
@@ -2242,16 +2243,11 @@ SgSourceFile *Outliner::getLibSourceFile(
                     "target is not owned by a source file\n");
     ROSE_ABORT();
   }
-  std::set<const SgFunctionDeclaration *> moving_originals;
-  for (const SgFunctionDeclaration *declaration : definitionsToMove) {
+  for (const SgFunctionDeclaration *declaration : definitions)
     ROSE_ASSERT(declaration != nullptr &&
-                declaration->get_definingDeclaration() == declaration &&
                 declaration->get_definition() != nullptr &&
                 SageInterface::getEnclosingSourceFile(declaration, true) ==
                     input_source_file);
-    const bool unique = moving_originals.insert(declaration).second;
-    ROSE_ASSERT(unique);
-  }
   std::string new_file_name = generateLibSourceFileName(target);
 
   if (enable_debug)
@@ -2289,17 +2285,11 @@ SgSourceFile *Outliner::getLibSourceFile(
     ROSE_ASSERT(new_file != nullptr && new_file != input_source_file &&
                 new_file->get_parent() == nullptr);
     copyCaptures(identities, false);
-    std::set<SgFunctionDeclaration *> moving_copies;
-    for (const SgFunctionDeclaration *declaration : moving_originals) {
-      SgFunctionDeclaration *copy =
-          isSgFunctionDeclaration(identities.at(declaration));
+    for (SgFunctionDeclaration *&declaration : definitions) {
+      auto *copy = isSgFunctionDeclaration(identities.at(declaration));
       ROSE_ASSERT(copy != nullptr && copy != declaration &&
-                  copy->get_definingDeclaration() == copy &&
                   copy->get_definition() != nullptr);
-      const bool unique = moving_copies.insert(copy).second;
-      ROSE_ASSERT(unique);
-      // The function itself replaces this copy.
-      forgetCaptures(copy);
+      declaration = copy;
     }
     identities.clear();
     SageBuilder::rebindCopiedSourceFilePhysicalIdentity(new_file,
@@ -2317,7 +2307,7 @@ SgSourceFile *Outliner::getLibSourceFile(
       new_file->set_unparseHeaderFiles(false);
     }
 
-    // Retain static/inline definitions and the exact pending transfers.
+    // Retain static/inline definitions and the requested ones.
     // Other source definitions become prototypes at their lexical owner.
     std::vector<SgFunctionDeclaration *> functionList =
         generateFunctionDefinitionsList(new_file);
@@ -2361,7 +2351,9 @@ SgSourceFile *Outliner::getLibSourceFile(
 
       const bool retain_definition =
           isStatic(functionDeclaration) || is_inline_definition ||
-          is_template || moving_copies.count(functionDeclaration) != 0;
+          is_template ||
+          std::find(definitions.begin(), definitions.end(),
+                    functionDeclaration) != definitions.end();
       Sg_File_Info *function_start =
           functionDeclaration->get_startOfConstruct();
       Sg_File_Info *function_end = functionDeclaration->get_endOfConstruct();
