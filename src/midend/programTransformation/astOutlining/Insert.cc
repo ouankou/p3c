@@ -1904,7 +1904,9 @@ static SgClassDefinition *definitionInSource(SgClassDefinition *definition) {
   return pattern->get_definition();
 }
 
-SgClassDefinition *Outliner::classWithHiddenCopyConstructor(SgType *type) {
+// The class of an object, an element of an array or, if the type depends on a
+// template parameter, the template of its class.
+static SgClassDefinition *definitionOfClass(SgType *type) {
   type = Rose::AST::unspelledType(type);
   while (auto *array = isSgArrayType(type))
     type = Rose::AST::unspelledType(array->get_base_type());
@@ -1916,10 +1918,15 @@ SgClassDefinition *Outliner::classWithHiddenCopyConstructor(SgType *type) {
         isSgNonrealDecl(nonreal->get_declaration())->get_templateDeclaration());
   if (declaration != nullptr)
     declaration = isSgClassDeclaration(declaration->get_definingDeclaration());
-  if (declaration == nullptr)
+  return declaration != nullptr
+             ? definitionInSource(declaration->get_definition())
+             : nullptr;
+}
+
+SgClassDefinition *Outliner::classWithHiddenCopyConstructor(SgType *type) {
+  SgClassDefinition *definition = definitionOfClass(type);
+  if (definition == nullptr)
     return nullptr;
-  SgClassDefinition *definition =
-      definitionInSource(declaration->get_definition());
   for (SgDeclarationStatement *member : definition->get_members()) {
     auto *function = isSgMemberFunctionDeclaration(member);
     if (function != nullptr &&
@@ -1928,6 +1935,37 @@ SgClassDefinition *Outliner::classWithHiddenCopyConstructor(SgType *type) {
         isProtPriv(function))
       return definition;
   }
+  return nullptr;
+}
+
+// The class that hides a member, which only an instance of a template finds:
+// the `n` of `x.n`, if the type of x is `Item<T>`.
+static SgClassDefinition *isProtPrivMember(SgNonrealRefExp *member) {
+  auto *access = isSgBinaryOp(member->get_parent());
+  if ((isSgDotExp(access) == nullptr && isSgArrowExp(access) == nullptr) ||
+      access->get_rhs_operand() != member)
+    return nullptr;
+  SgType *type =
+      Outliner::captureValueType(access->get_lhs_operand()->get_type());
+  if (isSgArrowExp(access) != nullptr) {
+    auto *pointer = isSgPointerType(Rose::AST::unspelledType(type));
+    if (pointer == nullptr)
+      return nullptr;
+    type = pointer->get_base_type();
+  }
+  SgClassDefinition *definition = definitionOfClass(type);
+  if (definition == nullptr)
+    return nullptr;
+  const SgName name = member->get_symbol()->get_name();
+  for (SgSymbol *symbol = definition->lookup_symbol(name); symbol != nullptr;
+       symbol = definition->next_any_symbol())
+    if (auto *variable = isSgVariableSymbol(symbol)) {
+      if (isProtPriv(variable->get_declaration()->get_declaration()))
+        return definition;
+    } else if (auto *function = isSgFunctionSymbol(symbol)) {
+      if (isProtPriv(function->get_declaration()))
+        return definition;
+    }
   return nullptr;
 }
 
@@ -2032,7 +2070,9 @@ static
               v_ref->get_type(), v_ref->get_type()->class_name().c_str());
         }
         cl_def = Outliner::classWithHiddenType(v_ref->get_type());
-      } else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
+      } else if (auto *member = isSgNonrealRefExp(*i))
+        cl_def = isProtPrivMember(member);
+      else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
         cl_def = isProtPrivMember(f_ref);
       else if (SgConstructorInitializer *ctor =
                    isSgConstructorInitializer(*i)) {
