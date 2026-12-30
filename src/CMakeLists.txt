@@ -236,7 +236,13 @@ foreach(_rose_embedded_parser_target ompparser accparser)
 endforeach()
 unset(_rose_embedded_parser_target)
 
-target_link_libraries(ROSE_DLL PRIVATE ${LINK_FILES})
+target_link_libraries(ROSE_DLL PRIVATE roup ${LINK_FILES})
+if(NOT REX_ENABLE_WASM)
+  # roup and Rust's standard library are no part of the interface of the
+  # library.
+  target_link_options(ROSE_DLL PRIVATE
+    "LINKER:--exclude-libs,libroup_capi.a")
+endif()
 if(TARGET rose_clang_libstdcxx_headers)
   target_link_libraries(ROSE_DLL PUBLIC rose_clang_libstdcxx_headers)
 endif()

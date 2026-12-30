@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.source="https://github.com/ouankou/p3c"
 
 ENV LLVM_VERSION=23
 ENV DEBIAN_FRONTEND=noninteractive
+ENV RUSTUP_HOME=/usr/local/rustup
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -34,4 +35,8 @@ RUN apt-get update \
       ninja-build \
       openjdk-25-jdk-headless \
       pkg-config \
+      rustup \
     && rm -rf /var/lib/apt/lists/*
+
+RUN rustup set profile minimal \
+    && rustup default stable

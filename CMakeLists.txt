@@ -722,6 +722,7 @@ set(WITH-VALGRIND-INCLUDE "" CACHE PATH "Valgrind include directory")
 set(WITH-LLVM-OMP-RUNTIME-LIBRARY "" CACHE PATH "LLVM OpenMP runtime library directory")
 
 include(cmake/rex_bison.cmake)
+include(cmake/rex_roup.cmake)
 
 set(VALGRIND_BIN_PATH "")
 set(VALGRIND_INCLUDE_PATH "")

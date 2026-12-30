@@ -12,6 +12,7 @@ recursive: true
 exclude:
   - ../src/frontend/SageIII/ompparser
   - ../src/frontend/SageIII/accparser
+  - ../src/frontend/SageIII/roup
   - ../src/ROSETTA
 exclude-patterns:
   - "*/tests/*"
