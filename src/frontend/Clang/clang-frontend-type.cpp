@@ -2232,6 +2232,16 @@ bool ClangToSageTranslator::scopeReachableFromCurrentFile(
 SgType *ClangToSageTranslator::buildTypeFromQualifiedType(
     const clang::QualType &qual_type, SgType *unqualified_type) {
 
+  // An array in the parentheses of a declarator, as in "int (&)[3]", has the
+  // qualifiers that Clang adds to the parentheses.
+  if (unqualified_type == nullptr && qual_type.hasLocalQualifiers()) {
+    if (const auto *parentheses = llvm::dyn_cast_or_null<clang::ParenType>(
+            qual_type.getTypePtrOrNull()))
+      return buildTypeFromQualifiedType(
+          p_compiler_instance->getASTContext().getQualifiedType(
+              parentheses->getInnerType(), qual_type.getLocalQualifiers()));
+  }
+
   if (unqualified_type == nullptr && qual_type.hasLocalQualifiers() &&
       llvm::isa_and_nonnull<clang::ArrayType>(qual_type.getTypePtrOrNull())) {
     const clang::ArrayType *array =

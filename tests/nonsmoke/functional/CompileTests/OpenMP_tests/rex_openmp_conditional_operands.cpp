@@ -498,6 +498,18 @@ void rows(bool flag, int (&row)[3], const int (&fixed)[3],
   (void)(flag ? object : row);
 #pragma acc parallel if(flag ? object : row)
   ;
+  (void)(flag ? object : fixed);
+#pragma omp parallel if(flag ? object : fixed)
+  ;
+  (void)(flag ? object : fixed);
+#pragma acc parallel if(flag ? object : fixed)
+  ;
+  (void)(flag ? fixed : object);
+#pragma omp parallel if(flag ? fixed : object)
+  ;
+  (void)(flag ? fixed : object);
+#pragma acc parallel if(flag ? fixed : object)
+  ;
   (void)(flag ? grid : grids);
 #pragma omp parallel if(flag ? grid : grids)
   ;
