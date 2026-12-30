@@ -99,26 +99,56 @@ std::string cEscape(const std::string &s, char context) {
   return result;
 }
 
+// The number of an escape sequence, up to max_digits digits behind position.
+// Afterwards position is the one of the sequence's last character.
+static unsigned long escapedNumber(const std::string &s, size_t &position,
+                                   unsigned base, size_t max_digits) {
+  unsigned long number = 0;
+  while (max_digits-- > 0 && position + 1 < s.size() &&
+         isxdigit(static_cast<unsigned char>(s[position + 1])) &&
+         hexadecimalToInt(s[position + 1]) < base)
+    number = number * base + hexadecimalToInt(s[++position]);
+  return number;
+}
+
+// Like escapedNumber, for sequences that can have braces around the number
+static unsigned long delimitedNumber(const std::string &s, size_t &position,
+                                     unsigned base, size_t max_digits) {
+  if (position + 1 == s.size() || s[position + 1] != '{')
+    return escapedNumber(s, position, base, max_digits);
+  ++position;
+  const unsigned long number = escapedNumber(s, position, base, s.size());
+  if (position + 1 < s.size() && s[position + 1] == '}')
+    ++position;
+  return number;
+}
+
+static std::string utf8(unsigned long character) {
+  if (character < 0x80)
+    return std::string(1, static_cast<char>(character));
+  const int continuations = character < 0x800 ? 1 : character < 0x10000 ? 2 : 3;
+  const unsigned long lead = 0xFF00 >> (continuations + 1) & 0xFF;
+  std::string result(1,
+                     static_cast<char>(lead | character >> 6 * continuations));
+  for (int index = continuations - 1; index >= 0; --index)
+    result += static_cast<char>(0x80 | (character >> 6 * index & 0x3F));
+  return result;
+}
+
 std::string cUnescape(const std::string &s) {
   std::string result;
   for (size_t i = 0; i < s.size(); ++i) {
     if ('\\' == s[i] && i + 1 < s.size()) {
       ++i;
       switch (s[i]) {
-      case '?':
-        result += '?';
-        break;
-      case '"':
-        result += '"';
-        break;
-      case '\'':
-        result += '\'';
-        break;
       case 'a':
         result += '\a';
         break;
       case 'b':
         result += '\b';
+        break;
+      case 'e': // GNU
+        result += '\033';
         break;
       case 'f':
         result += '\f';
@@ -132,23 +162,21 @@ std::string cUnescape(const std::string &s) {
       case 't':
         result += '\t';
         break;
-      case 'u':
-        result += "\\u"; // Unicode is not supported; leave it escaped
-        break;
-      case 'U':
-        result += "\\U"; // Unicode is not supported; leave it escaped
-        break;
       case 'v':
         result += '\v';
         break;
-      case 'x': {
-        unsigned byte = 0;
-        while (i + 1 < s.size() &&
-               isxdigit(static_cast<unsigned char>(s[i + 1])))
-          byte = ((16 * byte) + hexadecimalToInt(s[++i])) & 0xff;
-        result += (char)byte;
+      case 'u':
+        result += utf8(delimitedNumber(s, i, 16, 4));
         break;
-      }
+      case 'U':
+        result += utf8(escapedNumber(s, i, 16, 8));
+        break;
+      case 'x':
+        result += static_cast<char>(delimitedNumber(s, i, 16, s.size()));
+        break;
+      case 'o':
+        result += static_cast<char>(delimitedNumber(s, i, 8, 0));
+        break;
       case '0':
       case '1':
       case '2':
@@ -156,17 +184,12 @@ std::string cUnescape(const std::string &s) {
       case '4':
       case '5':
       case '6':
-      case '7': {
-        unsigned byte = 0, nchars = 0;
+      case '7':
         --i;
-        while (i + 1 < s.size() && nchars++ < 3 && s[i + 1] >= '0' &&
-               s[i + 1] <= '7')
-          byte = 8 * byte + s[++i] - '0';
-        result += (char)byte;
+        result += static_cast<char>(escapedNumber(s, i, 8, 3));
         break;
-      }
-      default:
-        result += std::string("\\") + s[i];
+      default: // a quote, a question mark or a backslash
+        result += s[i];
       }
     } else {
       result += s[i];

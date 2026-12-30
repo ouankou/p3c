@@ -51,8 +51,7 @@ ROSE_UTIL_API std::string cEscape(char, char context = '\'');
  * 20 characters including two backslashes, the function replaces the first
  * backslash+"n" pair with a line feed, and the second backslash+"0"+"0" with a
  * NUL to result in `std::string{"hello\nworld\0hidden"}` (18 characters
- * including the LF and NUL). Unicode escapes are not supported and will be left
- * escaped in the return value.
+ * including the LF and NUL). Universal character names become UTF-8.
  *
  * @return Unescaped string. */
 ROSE_UTIL_API std::string cUnescape(const std::string &);

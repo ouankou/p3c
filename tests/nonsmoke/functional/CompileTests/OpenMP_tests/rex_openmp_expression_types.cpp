@@ -640,3 +640,89 @@ void memberPointers(bool flag, int Shape::*size, int Square::*side,
 #pragma acc parallel if(choose(1))
   ;
 }
+
+struct Lengths {
+  long operator()(const char (&)[2]) const;
+  short operator()(const char (&)[3]) const;
+  char operator()(const char (&)[4]) const;
+};
+void strings(Lengths lengths) {
+  (void)("\n");
+#pragma omp parallel if("\n")
+  ;
+  (void)("\n");
+#pragma acc parallel if("\n")
+  ;
+  (void)("\"");
+#pragma omp parallel if("\"")
+  ;
+  (void)("\"");
+#pragma acc parallel if("\"")
+  ;
+  (void)("\\");
+#pragma omp parallel if("\\")
+  ;
+  (void)("\\");
+#pragma acc parallel if("\\")
+  ;
+  (void)("a\tb");
+#pragma omp parallel if("a\tb")
+  ;
+  (void)("a\tb");
+#pragma acc parallel if("a\tb")
+  ;
+  (void)("\101\60");
+#pragma omp parallel if("\101\60")
+  ;
+  (void)("\101\60");
+#pragma acc parallel if("\101\60")
+  ;
+  (void)("\x41\x4a");
+#pragma omp parallel if("\x41\x4a")
+  ;
+  (void)("\x41\x4a");
+#pragma acc parallel if("\x41\x4a")
+  ;
+  (void)("\u00e9");
+#pragma omp parallel if("\u00e9")
+  ;
+  (void)("\u00e9");
+#pragma acc parallel if("\u00e9")
+  ;
+  (void)("\u20ac");
+#pragma omp parallel if("\u20ac")
+  ;
+  (void)("\u20ac");
+#pragma acc parallel if("\u20ac")
+  ;
+  (void)("\0");
+#pragma omp parallel if("\0")
+  ;
+  (void)("\0");
+#pragma acc parallel if("\0")
+  ;
+  (void)(lengths("\n"));
+#pragma omp parallel if(lengths("\n"))
+  ;
+  (void)(lengths("\n"));
+#pragma acc parallel if(lengths("\n"))
+  ;
+  (void)(lengths("\\\""));
+#pragma omp parallel if(lengths("\\\""))
+  ;
+  (void)(lengths("\\\""));
+#pragma acc parallel if(lengths("\\\""))
+  ;
+  (void)(lengths("\1234"));
+#pragma omp parallel if(lengths("\1234"))
+  ;
+  (void)(lengths("\1234"));
+#pragma acc parallel if(lengths("\1234"))
+  ;
+  (void)(lengths("\u00e9"));
+#pragma omp parallel if(lengths("\u00e9"))
+  ;
+  (void)(lengths("\u00e9"));
+#pragma acc parallel if(lengths("\u00e9"))
+  ;
+}
