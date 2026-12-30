@@ -340,9 +340,17 @@ int nestedNameSpecifierComponentCount(clang::NestedNameSpecifier qualifier) {
   return count;
 }
 
-bool applyDirectDeclRefSourceSurface(const clang::DeclRefExpr *source_reference,
+// The declaration that an expression names, also in parentheses
+const clang::DeclRefExpr *writtenReference(const clang::Expr *expression) {
+  return llvm::dyn_cast<clang::DeclRefExpr>(expression->IgnoreParens());
+}
+
+// Gives the reference in a template argument the spelling of the source.
+bool applyDirectDeclRefSourceSurface(const clang::Expr *source_expression,
                                      clang::CompilerInstance *compiler_instance,
                                      SgExpression *semantic_expression) {
+  const clang::DeclRefExpr *source_reference =
+      writtenReference(source_expression);
   ASSERT_not_null(source_reference);
   ASSERT_not_null(compiler_instance);
   ASSERT_not_null(semantic_expression);
@@ -391,6 +399,8 @@ bool applyDirectDeclRefSourceSurface(const clang::DeclRefExpr *source_reference,
       reference->set_explicit_name_qualification_tokens(
           source_qualification.tokens);
     }
+    if (llvm::isa<clang::ParenExpr>(source_expression))
+      reference->set_need_paren(true);
     return true;
   };
 
@@ -8180,9 +8190,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
           ROSE_ABORT();
         }
       }
-      const clang::DeclRefExpr *direct_source_reference =
-          preserve_source_spelling && !dependent_expression
-              ? llvm::dyn_cast<clang::DeclRefExpr>(source_surface_expression)
+      const clang::Expr *direct_source_reference =
+          preserve_source_spelling && !dependent_expression &&
+                  writtenReference(source_surface_expression) != nullptr
+              ? source_surface_expression
               : nullptr;
       SgExpression *source_expression =
           preserve_source_spelling && direct_source_reference == nullptr
@@ -8685,11 +8696,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     SgExpression *semantic_expression = semantic_argument->get_expression();
     ASSERT_not_null(semantic_expression);
     auto *surface = writtenConstantOwner(semantic_expression, nullptr);
-    if (auto *reference = llvm::dyn_cast<clang::DeclRefExpr>(expression)) {
-      if (applyDirectDeclRefSourceSurface(reference, p_compiler_instance,
-                                          surface))
-        return semantic_argument;
-    }
+    if (writtenReference(expression) != nullptr &&
+        applyDirectDeclRefSourceSurface(expression, p_compiler_instance,
+                                        surface))
+      return semantic_argument;
     auto *source =
         isSgExpression(Traverse(const_cast<clang::Expr *>(expression)));
     return attach_source_expression_to_semantic_argument(source, producer,

@@ -4188,6 +4188,16 @@ target_link_libraries(
 )
 
 add_executable(
+  rex_frontend_reference_arguments_translator
+  rex_frontend_reference_arguments_translator.cpp
+)
+target_link_libraries(
+  rex_frontend_reference_arguments_translator
+  ROSE_DLL
+  ${link_with_libraries}
+)
+
+add_executable(
   rex_frontend_function_template_default_parameter_owner_translator
   rex_frontend_function_template_default_parameter_owner_translator.cpp
 )
@@ -5723,6 +5733,22 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_frontend_dependent_template_argument_source_owner
   rex_frontend_dependent_template_argument_source_owner.cpp)
+
+add_test(
+  NAME Cxx_tests_rex_frontend_reference_arguments
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND
+    $<TARGET_FILE:rex_frontend_reference_arguments_translator>
+    ${ROSE_FLAGS} ${ROSE_INCLUDE_FLAGS}
+    -std=c++17
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_reference_arguments.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_reference_arguments
+  PROPERTIES LABELS "Cxx_tests;rex;CFE;UNPARSER")
+rex_lock_test_for_input(
+  Cxx_tests_rex_frontend_reference_arguments
+  rex_frontend_reference_arguments.cpp)
 
 add_test(
   NAME Cxx_tests_rex_frontend_function_template_default_parameter_owner
@@ -9617,6 +9643,7 @@ foreach(_source
   rex_frontend_open_arrays
   rex_frontend_overloaded_names
   rex_frontend_partial_specialization_members
+  rex_frontend_reference_arguments
   rex_frontend_macro_bodies
   rex_frontend_variable_template_initializers
   rex_frontend_macro_declaration_groups
