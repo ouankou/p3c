@@ -7789,6 +7789,10 @@ void UnparseLanguageIndependentConstructs::unparseOmpExpressionClause(
       curprint(string(" no_openmp_constructs"));
       return;
     }
+    if (isSgOmpPartialClause(c)) {
+      curprint(string(" partial"));
+      return;
+    }
   }
 
   if (isSgOmpAlignClause(c))

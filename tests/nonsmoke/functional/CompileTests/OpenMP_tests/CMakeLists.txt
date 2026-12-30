@@ -1301,6 +1301,15 @@ add_ast_json_checkpoint_test(
   -rose:skipfinalCompileStep)
 
 add_ast_json_checkpoint_test(
+  all_omp_construction_rex_openmp_unroll_partial_c
+  all
+  rex_openmp_unroll_partial.c
+  OMPTEST
+  -rose:openmp:ast_only
+  -rose:verbose
+  0)
+
+add_ast_json_checkpoint_test(
   all_omp_construction_rex_openmp_variant_lookup_c
   all
   rex_openmp_variant_lookup.c
