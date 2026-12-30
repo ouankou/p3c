@@ -57,6 +57,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_shared.c
     rex_omp_lowering_device_thread_counts.c
     rex_omp_lowering_device_variable_arrays.c
+    rex_omp_lowering_doacross.c
     rex_omp_lowering_directives_in_loops.c
     rex_omp_lowering_directives_in_loops.cpp
     rex_omp_lowering_first_section.c
@@ -269,12 +270,13 @@ endforeach()
 add_omp_lowering_cpu_compare_test(rex_omp_lowering_auto_parameters.cpp exact
                                   -std=c++20)
 
-# These check their own results, because Clang's programs can hang.
+# These check their own results, because Clang's programs can hang or be wrong.
 set(OMP_LOWERING_CPU_SILENT_CASES
     rex_omp_lowering_canceled_regions.cpp
     rex_omp_lowering_last_iterations.c
     # Clang refuses this program.
-    rex_omp_lowering_outer_bindings.cpp)
+    rex_omp_lowering_outer_bindings.cpp
+    rex_omp_lowering_doacross_iterations.c)
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SILENT_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} silent)

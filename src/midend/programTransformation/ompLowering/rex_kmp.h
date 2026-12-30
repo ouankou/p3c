@@ -163,6 +163,17 @@ void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
 /* The barrier after a loop or sections that can be canceled. The next ones
    start without a cancellation. */
 void rex_omp_end_cancellation(int construct);
+/* Loops whose iterations wait for earlier ones. There are the bounds and the
+   stride of each loop, and the values of the indices in an iteration. */
+void rex_omp_doacross_init(int count, const long long *loops);
+void rex_omp_doacross_post(int count, const long long *loops,
+                           const long long *iteration);
+void rex_omp_doacross_wait(int count, const long long *loops,
+                           const long long *iteration);
+/* Wait for the iteration before this one. */
+void rex_omp_doacross_wait_previous(int count, const long long *loops,
+                                    const long long *iteration);
+void rex_omp_doacross_fini(void);
 void __kmpc_fork_call(ident_t *, int, kmpc_micro_t, ...);
 void __kmpc_atomic_start(void);
 void __kmpc_atomic_end(void);

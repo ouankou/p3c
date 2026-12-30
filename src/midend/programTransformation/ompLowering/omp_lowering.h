@@ -241,6 +241,14 @@ void cancelWorksharing(SgStatement *code, SgWhileStmt *chunks,
 SgStatement *buildEndOfCancellation(SgOmpClauseBodyStatement *construct,
                                     SgScopeStatement *scope);
 
+//! The loops that a loop directive is about, the outer ones first
+std::vector<SgForStatement *>
+getAffectedForLoops(SgOmpClauseBodyStatement *directive);
+
+//! Lower the ordered clause with a parameter of a loop, and the ordered
+//! directives that belong to it.  Tell whether there are any.
+bool lowerDoacross(SgOmpForStatement *target);
+
 //! Return what the lowering can't do with a cancellation, or null.
 const char *unsupportedCancellation(SgOmpExecStatement *directive);
 
@@ -257,7 +265,7 @@ enum LeafConstruct : unsigned {
 unsigned leafConstructs(const SgNode *directive);
 
 //! Translate omp for loops
-void transOmpLoop(SgNode *node);
+void transOmpLoop(SgNode *node, bool has_dependences = false);
 
 //! Typed allowlists for the structural path from an OpenMP directive's exact
 //! body edge to its associated loop.  Worksharing and SIMD constructs permit
