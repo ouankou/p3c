@@ -2210,9 +2210,12 @@ require_explicit_member_class_specialization_pattern_identity(
   ASSERT_not_null(specialization);
   ASSERT_not_null(structuralScope);
 
+  // A friend only names the class, which is specialized elsewhere.
   if (specialization->get_specialization() !=
           SgDeclarationStatement::e_specialization ||
-      isSgTemplateInstantiationDecl(specialization) != nullptr) {
+      isSgTemplateInstantiationDecl(specialization) != nullptr ||
+      is_exact_lexical_friend_class_source_surface(specialization,
+                                                   structuralScope)) {
     return nullptr;
   }
 
