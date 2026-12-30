@@ -12600,7 +12600,6 @@ convertExpressionClause(SgStatement *directive,
     break;
   }
   case OMPC_partial: {
-    ROSE_ASSERT(clause_expression != nullptr);
     result = new SgOmpPartialClause(clause_expression);
     break;
   }

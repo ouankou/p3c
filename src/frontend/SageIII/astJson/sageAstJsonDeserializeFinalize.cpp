@@ -3777,6 +3777,7 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
             "AST JSON OpenACC body has no exact owning statement");
     } else if (record.kind == "SgOmpNowaitClause" ||
                record.kind == "SgOmpOrderedClause" ||
+               record.kind == "SgOmpPartialClause" ||
                record.kind == "SgOmpAlignClause" ||
                record.kind == "SgOmpMessageClause" ||
                record.kind == "SgOmpGraphIdClause" ||
@@ -3814,7 +3815,6 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
                record.kind == "SgOmpNocontextClause" ||
                record.kind == "SgOmpNovariantsClause" ||
                record.kind == "SgOmpFilterClause" ||
-               record.kind == "SgOmpPartialClause" ||
                record.kind == "SgOmpGrainsizeClause" ||
                record.kind == "SgOmpNumTasksClause" ||
                record.kind == "SgOmpDeviceClause") {
@@ -7460,6 +7460,7 @@ static void constructRecordedNodes(
       publish_delayed_node(record, std::move(positions), statement);
     } else if (record.kind == "SgOmpNowaitClause" ||
                record.kind == "SgOmpOrderedClause" ||
+               record.kind == "SgOmpPartialClause" ||
                record.kind == "SgOmpAlignClause" ||
                record.kind == "SgOmpMessageClause" ||
                record.kind == "SgOmpGraphIdClause" ||
@@ -7485,6 +7486,8 @@ static void constructRecordedNodes(
         clause = new SgOmpNowaitClause(expression);
       else if (record.kind == "SgOmpOrderedClause")
         clause = new SgOmpOrderedClause(expression);
+      else if (record.kind == "SgOmpPartialClause")
+        clause = new SgOmpPartialClause(expression);
       else if (record.kind == "SgOmpAlignClause")
         clause = new SgOmpAlignClause(expression);
       else if (record.kind == "SgOmpMessageClause")
@@ -7615,8 +7618,7 @@ static void constructRecordedNodes(
                record.kind == "SgOmpThreadLimitClause" ||
                record.kind == "SgOmpNocontextClause" ||
                record.kind == "SgOmpNovariantsClause" ||
-               record.kind == "SgOmpFilterClause" ||
-               record.kind == "SgOmpPartialClause") {
+               record.kind == "SgOmpFilterClause") {
       const uint64_t expression_id =
           requiredSingleEdgeTarget(record, "expression");
       auto *expression = isSgExpression(require_unowned_delayed_child(
@@ -7651,8 +7653,6 @@ static void constructRecordedNodes(
         clause = new SgOmpNovariantsClause(expression);
       else if (record.kind == "SgOmpFilterClause")
         clause = new SgOmpFilterClause(expression);
-      else if (record.kind == "SgOmpPartialClause")
-        clause = new SgOmpPartialClause(expression);
       ROSE_ASSERT(clause != nullptr);
       expression->set_parent(clause);
       publish_delayed_node(record, std::move(positions), clause);
