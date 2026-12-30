@@ -1827,6 +1827,15 @@ class ExactCopiedTypeGraphMaterializer {
           ROSE_ASSERT(copiedSymbol != symbol);
         }
       }
+      // The bound of an array can name a parameter of the template around it.
+      if (auto *parameter = isSgTemplateParameter(edge);
+          parameter != nullptr && materializer_.copyOwnedSyntax_ &&
+          lookupCopiedNode(materializer_.help_, parameter) == nullptr &&
+          !materializer_.help_.isCopyingOriginal(parameter) &&
+          hasNonidentityMappedOwner(parameter, materializer_.help_)) {
+        SgNode *copy = materializer_.help_.copyOrLookupOwnedAst(parameter);
+        ROSE_ASSERT(copy != parameter);
+      }
       SgCopyHelp::copiedNodeMapTypeIterator mapped =
           materializer_.help_.get_copiedNodeMap().find(edge);
       if (mapped != materializer_.help_.get_copiedNodeMap().end() &&
