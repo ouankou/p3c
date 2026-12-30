@@ -42,17 +42,23 @@ foreach(_rex_openacc_language IN ITEMS c cpp)
   else()
     set(_rex_openacc_standard -std=c++17)
   endif()
-  add_test(
-    NAME OpenACC_rex_expressions_${_rex_openacc_language}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>
-      ${_rex_openacc_flags}
-      ${_rex_openacc_standard}
-      -c
-      ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_expressions.${_rex_openacc_language})
-  set_tests_properties(OpenACC_rex_expressions_${_rex_openacc_language}
-    PROPERTIES LABELS "OpenACC;rex;typed")
+  foreach(_rex_openacc_input IN ITEMS expressions types)
+    set(_rex_openacc_test
+      OpenACC_rex_${_rex_openacc_input}_${_rex_openacc_language})
+    add_test(
+      NAME ${_rex_openacc_test}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND $<TARGET_FILE:rex_openacc_expressions_translator>
+        ${_rex_openacc_flags}
+        ${_rex_openacc_standard}
+        -c
+        ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_${_rex_openacc_input}.${_rex_openacc_language})
+    set_tests_properties(${_rex_openacc_test}
+      PROPERTIES LABELS "OpenACC;rex;typed")
+  endforeach()
 endforeach()
+unset(_rex_openacc_input)
+unset(_rex_openacc_test)
 unset(_rex_openacc_language)
 unset(_rex_openacc_standard)
 add_test(

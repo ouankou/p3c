@@ -4,6 +4,7 @@
 #include "builtInOperators.h"
 
 #include <cstddef>
+#include <string>
 
 // The types that C and C++ give the expressions in a directive. Clang doesn't
 // look at directives, so the rules are here. Expressions without a type, such
@@ -19,6 +20,8 @@ public:
   // "n[a]" becomes "a[n]", as in the rest of the program.
   SgType *ofBinary(Operator operation, SgExpression *&lhs,
                    SgExpression *&rhs) const;
+  // The name of the class in "std" that the built-in "<=>" returns
+  std::string ofOrdering(SgExpression *lhs, SgExpression *rhs) const;
   SgType *ofAddress(SgExpression *operand) const;
   // An operand that needs a conversion function becomes a call of it.
   SgType *ofConditional(SgExpression *condition, SgExpression *&true_expression,

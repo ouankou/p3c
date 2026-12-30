@@ -59,7 +59,8 @@ std::vector<double> numbers(SgExpression *expression) {
       result.push_back(number->get_value());
     else if (auto *number = isSgFloatVal(literal))
       result.push_back(number->get_value());
-    else if (SageInterface::isStrictIntegerType(literal->get_type()))
+    else if (!isSgTemplateParameterVal(literal) &&
+             SageInterface::isStrictIntegerType(literal->get_type()))
       result.push_back(SageInterface::getIntegerConstantValue(literal));
   }
   return result;

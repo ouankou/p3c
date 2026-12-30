@@ -3287,6 +3287,10 @@ struct const_int_expr_t evaluateConstIntegerExpression(SgExpression *expr);
 //! value is defined, with the types of the target.
 ROSE_DLL_API bool isIntegralConstantExpression(SgExpression *expression);
 
+//! Whether both are integral constant expressions with the same value.
+ROSE_DLL_API bool haveSameIntegralValue(SgExpression *first,
+                                        SgExpression *second);
+
 //! The value of an integral constant expression that is positive and has at
 //! most 64 bits.
 ROSE_DLL_API std::optional<unsigned long long>

@@ -20,6 +20,13 @@ public:
   SgExprListExp *buildList(const RoupClauseItemList &items) const;
 
 private:
+  class Name;
+  // One of both is null.
+  struct Operand {
+    SgType *type;
+    SgExpression *expression;
+  };
+
   SgExpression *buildLiteral(const RoupLiteral &literal,
                              const std::string &spelling) const;
   SgExpression *buildSizeof(const RoupTypeOrExpression &operand) const;
@@ -28,7 +35,12 @@ private:
   SgExpression *buildBinary(DirectiveExpressions::Operator operation,
                             const RoupExpr &left, const RoupExpr &right) const;
   SgExpression *buildSubscript(const RoupExprKindSubscript &subscript) const;
+  Operand buildOperand(const RoupTypeOrExpression &operand) const;
+  SgType *findType(const RoupQualifiedName &name, bool is_tag) const;
+  SgType *findType(const RoupCTypeKindNamed &type) const;
+  bool isType(const RoupTypeName &type_name) const;
   SgType *buildType(const RoupTypeName &type_name) const;
+  // Null if the type is of an unsupported kind
   SgType *buildType(const RoupCType &type) const;
   std::string spelling(const RoupSpan &span) const;
 

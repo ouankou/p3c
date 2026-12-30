@@ -12,6 +12,13 @@
 // tables of the program.
 class DirectiveNames {
 public:
+  // A part of a qualified name
+  struct Component {
+    std::string name;
+    // Null if no "<" follows the name. The arguments belong to the caller.
+    const SgTemplateArgumentPtrList *template_arguments = nullptr;
+  };
+
   // A declarative directive describes a function, whose class and template
   // parameters it can name.
   explicit DirectiveNames(SgNode *directive,
@@ -19,8 +26,13 @@ public:
 
   // The value of a name whose components stand between "::". The first one
   // belongs to the global namespace if `global` is set.
-  SgExpression *buildValue(const std::vector<std::string> &components,
+  SgExpression *buildValue(const std::vector<Component> &components,
                            bool global) const;
+
+  // The type that the name means, or null if it means something else. The name
+  // of a tag stands behind "struct", "class", "union" or "enum".
+  SgType *findType(const std::vector<Component> &components, bool global,
+                   bool is_tag) const;
 
   // A reference to a member of the class
   SgExpression *buildMember(SgClassDefinition *definition,
@@ -56,12 +68,21 @@ private:
     // What can stand before "::"
     qualifier,
     // A function that isn't a member of a class
-    free_function
+    free_function,
+    // What can stand behind "struct", "class", "union" or "enum"
+    tag,
+    value_or_type
   };
   struct Member {
     SgSymbol *symbol;
     SgClassDefinition *definition;
     SgClassDefinition *virtual_base;
+  };
+  // A name can also belong to a parameter of a template around the directive.
+  struct Found {
+    Symbols symbols;
+    SgTemplateParameter *parameter = nullptr;
+    int parameter_position = 0;
   };
 
   bool precedesDirective(SgNode *declaration) const;
@@ -81,8 +102,9 @@ private:
   Symbols namesInQualifier(SgNode *qualifier, const std::string &name,
                            Kind kind) const;
   Namespaces nominatedNamespaces(SgScopeStatement *scope) const;
-  Symbols namesAtDirective(const std::string &name, Kind kind,
-                           SgExpression *&template_parameter) const;
+  Found namesAtDirective(const std::string &name, Kind kind) const;
+  Found find(const std::vector<Component> &components, bool global,
+             Kind kind) const;
 
   SgNode *const directive_;
   SgFunctionDeclaration *const described_;

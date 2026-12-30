@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <list>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,19 @@ namespace {
                "directive cannot contain "
             << what << " yet\n";
   ROSE_ABORT();
+}
+
+[[noreturn]] void fail(const std::string &message) {
+  std::cerr << "REX_DIRECTIVE_AST_INVARIANT[expression]: " << message << '\n';
+  ROSE_ABORT();
+}
+
+std::string nameOf(const RoupQualifiedName &name) {
+  std::string result = name.root.tag == ROUP_NAME_ROOT_GLOBAL ? "::" : "";
+  for (size_t index = 0; index < name.segments.count; ++index)
+    result += (index > 0 ? "::" : "") +
+              stringOf(name.segments.items[index].identifier);
+  return result;
 }
 
 SgExpression *sourceLiteral(SgValueExp *literal) {
@@ -233,6 +247,54 @@ std::string stringOf(const RoupString &string) {
   return std::string(string.data, string.length);
 }
 
+// The parts of a name with their template arguments, which are needed only to
+// find what the name means
+class RoupExpressions::Name {
+public:
+  Name(const RoupExpressions &expressions, const RoupQualifiedName &name);
+  ~Name();
+  Name(const Name &) = delete;
+  Name &operator=(const Name &) = delete;
+
+  std::vector<DirectiveNames::Component> components;
+  const bool is_global;
+
+private:
+  std::list<SgTemplateArgumentPtrList> arguments_;
+};
+
+RoupExpressions::Name::Name(const RoupExpressions &expressions,
+                            const RoupQualifiedName &name)
+    : is_global(name.root.tag == ROUP_NAME_ROOT_GLOBAL) {
+  if (name.root.tag == ROUP_NAME_ROOT_DECLTYPE)
+    unsupported("a name in a decltype");
+  for (size_t index = 0; index < name.segments.count; ++index) {
+    const RoupNameSegment &segment = name.segments.items[index];
+    DirectiveNames::Component component{stringOf(segment.identifier)};
+    if (segment.template_arguments != nullptr) {
+      SgTemplateArgumentPtrList &arguments = arguments_.emplace_back();
+      component.template_arguments = &arguments;
+      for (size_t position = 0; position < segment.template_arguments->count;
+           ++position) {
+        const Operand argument = expressions.buildOperand(
+            segment.template_arguments->items[position]);
+        arguments.push_back(
+            argument.type != nullptr
+                ? SageBuilder::buildTemplateArgument(argument.type)
+                : SageBuilder::buildTemplateArgument(argument.expression));
+      }
+    }
+    components.push_back(component);
+  }
+}
+
+RoupExpressions::Name::~Name() {
+  for (const SgTemplateArgumentPtrList &arguments : arguments_)
+    for (SgTemplateArgument *argument : arguments)
+      SageInterface::deleteAST(argument,
+                               SageInterface::DeleteAstMode::kRequireIsolated);
+}
+
 std::string RoupExpressions::spelling(const RoupSpan &span) const {
   return source_.substr(span.start.byte_offset,
                         span.end.byte_offset - span.start.byte_offset);
@@ -375,35 +437,36 @@ SgExpression *RoupExpressions::buildLiteral(const RoupLiteral &literal,
 }
 
 SgExpression *RoupExpressions::buildName(const RoupQualifiedName &name) const {
-  if (name.root.tag == ROUP_NAME_ROOT_DECLTYPE)
-    unsupported("a name in a decltype");
-  std::vector<std::string> components;
-  for (size_t index = 0; index < name.segments.count; ++index) {
-    const RoupNameSegment &segment = name.segments.items[index];
-    if (segment.template_arguments != nullptr)
-      unsupported("template arguments of '" + stringOf(segment.identifier) +
-                  "'");
-    components.push_back(stringOf(segment.identifier));
+  const Name parts(*this, name);
+  return expressions_.names.buildValue(parts.components, parts.is_global);
+}
+
+RoupExpressions::Operand
+RoupExpressions::buildOperand(const RoupTypeOrExpression &operand) const {
+  switch (operand.tag) {
+  case ROUP_TYPE_OR_EXPRESSION_TYPE:
+    return {buildType(*operand.type), nullptr};
+  case ROUP_TYPE_OR_EXPRESSION_EXPRESSION:
+    return {nullptr, build(*operand.expression)};
+  case ROUP_TYPE_OR_EXPRESSION_NAME:
+    if (SgType *type = findType(operand.name, false))
+      return {type, nullptr};
+    return {nullptr, buildName(operand.name)};
+  case ROUP_TYPE_OR_EXPRESSION_AMBIGUOUS:
+    if (isType(*operand.ambiguous.type_name))
+      return {buildType(*operand.ambiguous.type_name), nullptr};
+    return {nullptr, build(*operand.ambiguous.expression)};
   }
-  return expressions_.names.buildValue(components,
-                                       name.root.tag == ROUP_NAME_ROOT_GLOBAL);
+  ROSE_ABORT();
 }
 
 SgExpression *
 RoupExpressions::buildSizeof(const RoupTypeOrExpression &operand) const {
   SgType *type = SageInterface::requireTargetSizeType(directive_);
-  switch (operand.tag) {
-  case ROUP_TYPE_OR_EXPRESSION_TYPE:
-    return SageBuilder::buildSizeOfOp(buildType(*operand.type), type);
-  case ROUP_TYPE_OR_EXPRESSION_EXPRESSION:
-    return SageBuilder::buildSizeOfOp(build(*operand.expression), type);
-  case ROUP_TYPE_OR_EXPRESSION_NAME:
-    return SageBuilder::buildSizeOfOp(buildName(operand.name), type);
-  case ROUP_TYPE_OR_EXPRESSION_AMBIGUOUS:
-    return SageBuilder::buildSizeOfOp(build(*operand.ambiguous.expression),
-                                      type);
-  }
-  ROSE_ABORT();
+  const Operand built = buildOperand(operand);
+  return built.type != nullptr
+             ? SageBuilder::buildSizeOfOp(built.type, type)
+             : SageBuilder::buildSizeOfOp(built.expression, type);
 }
 
 SgExpression *RoupExpressions::buildCast(const RoupExprKindCast &cast) const {
@@ -456,25 +519,82 @@ RoupExpressions::buildSubscript(const RoupExprKindSubscript &subscript) const {
   return expressions_.buildSection(base, lower, length, bound(section.stride));
 }
 
-SgType *RoupExpressions::buildType(const RoupTypeName &type_name) const {
-  if (type_name.kind.tag == ROUP_TYPE_NAME_KIND_C) {
-    const RoupCType &type = type_name.kind.c;
-    const RoupCType *innermost = &type;
-    while (innermost->kind.tag == ROUP_C_TYPE_KIND_POINTER)
-      innermost = innermost->kind.pointer;
-    if (innermost->kind.tag == ROUP_C_TYPE_KIND_FUNDAMENTAL)
-      return buildType(type);
+SgType *RoupExpressions::findType(const RoupQualifiedName &name,
+                                  bool is_tag) const {
+  const Name parts(*this, name);
+  return expressions_.names.findType(parts.components, parts.is_global, is_tag);
+}
+
+SgType *RoupExpressions::findType(const RoupCTypeKindNamed &type) const {
+  return findType(type.name, type.keyword != nullptr &&
+                                 *type.keyword != ROUP_C_TYPE_KEYWORD_TYPENAME);
+}
+
+// Whether the innermost name in what can also be an expression means a type
+bool RoupExpressions::isType(const RoupTypeName &type_name) const {
+  ROSE_ASSERT(type_name.kind.tag == ROUP_TYPE_NAME_KIND_C);
+  for (const RoupCType *type = &type_name.kind.c;;) {
+    const RoupCTypeKind &kind = type->kind;
+    switch (kind.tag) {
+    case ROUP_C_TYPE_KIND_POINTER:
+      type = kind.pointer;
+      break;
+    case ROUP_C_TYPE_KIND_REFERENCE:
+      type = kind.reference.referent;
+      break;
+    case ROUP_C_TYPE_KIND_ARRAY:
+      type = kind.array.element;
+      break;
+    case ROUP_C_TYPE_KIND_FUNCTION:
+      type = &kind.function->result;
+      break;
+    case ROUP_C_TYPE_KIND_NAMED:
+      return findType(kind.named) != nullptr;
+    default:
+      return true;
+    }
   }
-  unsupported("the type '" + spelling(type_name.span) + "'");
+}
+
+SgType *RoupExpressions::buildType(const RoupTypeName &type_name) const {
+  ROSE_ASSERT(type_name.kind.tag == ROUP_TYPE_NAME_KIND_C);
+  SgType *type = buildType(type_name.kind.c);
+  if (type == nullptr)
+    unsupported("the type '" + spelling(type_name.span) + "'");
+  return type;
 }
 
 SgType *RoupExpressions::buildType(const RoupCType &type) const {
-  SgType *result =
-      type.kind.tag == ROUP_C_TYPE_KIND_POINTER
-          ? SageBuilder::buildPointerType(buildType(*type.kind.pointer))
-          : buildFundamentalType(type.kind.fundamental);
   if (type.qualifiers.is_restrict || type.qualifiers.is_atomic)
-    unsupported("a type with restrict or _Atomic");
-  return SageInterface::addQualifiers(result, type.qualifiers.is_const,
-                                      type.qualifiers.is_volatile);
+    return nullptr;
+  const RoupCTypeKind &kind = type.kind;
+  SgType *result = nullptr;
+  switch (kind.tag) {
+  case ROUP_C_TYPE_KIND_FUNDAMENTAL:
+    result = buildFundamentalType(kind.fundamental);
+    break;
+  case ROUP_C_TYPE_KIND_NAMED:
+    result = findType(kind.named);
+    if (result == nullptr)
+      fail("'" + nameOf(kind.named.name) + "' is not a type");
+    break;
+  case ROUP_C_TYPE_KIND_POINTER:
+    if ((result = buildType(*kind.pointer)) != nullptr)
+      result = SageBuilder::buildPointerType(result);
+    break;
+  case ROUP_C_TYPE_KIND_REFERENCE:
+    if ((result = buildType(*kind.reference.referent)) == nullptr)
+      break;
+    if (kind.reference.is_rvalue)
+      result = SageBuilder::buildRvalueReferenceType(result);
+    else
+      result = SageBuilder::buildReferenceType(result);
+    break;
+  default:
+    break;
+  }
+  return result != nullptr
+             ? SageInterface::addQualifiers(result, type.qualifiers.is_const,
+                                            type.qualifiers.is_volatile)
+             : nullptr;
 }
