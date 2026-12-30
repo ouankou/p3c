@@ -403,8 +403,8 @@ void Unparse_ExprStmt::unparseVarDeclStmt(SgStatement *stmt,
     SgType *source_decl_type = decl_item->get_cxx_source_type();
     if (source_decl_type != nullptr &&
         (source_decl_type == semantic_decl_type ||
-         !SageInterface::cxxSourceTypeMatchesSemanticType(
-             source_decl_type, semantic_decl_type))) {
+         !SageInterface::cxxSourceTypeMatchesObjectType(source_decl_type,
+                                                        semantic_decl_type))) {
       fprintf(stderr,
               "REX_UNPARSE_INVARIANT[variable-source-type]: declarator=%p "
               "has no distinct exact C++ source/semantic type pair\n",

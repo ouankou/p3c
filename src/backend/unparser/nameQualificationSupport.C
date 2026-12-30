@@ -10332,6 +10332,10 @@ void NameQualificationTraversal::
   ASSERT_not_null(initializedName);
   ASSERT_not_null(currentScope);
   ASSERT_not_null(currentStatement);
+  SgType *sourceType = initializedName->get_cxx_source_type();
+  const bool isWrittenType =
+      type ==
+      (sourceType != nullptr ? sourceType : initializedName->get_type());
 
   if (SgDeclarationStatement *sourceSurface =
           exact_declarator_tag_source_surface_for_identity(declaration)) {
@@ -10456,7 +10460,7 @@ void NameQualificationTraversal::
               instantiation->get_templateDeclaration()) ==
               canonical_type_declaration_identity(
                   canonicalInstantiation->get_templateDeclaration()) &&
-          initializedName->get_type() == type &&
+          isWrittenType &&
           type_graph_references_exact_declaration(type, instantiation) &&
           useInfo != nullptr && useInfo->isOutputInCodeGeneration() &&
           statementInfo != nullptr &&
@@ -10559,7 +10563,7 @@ void NameQualificationTraversal::
                              visibleSymbol == expectedSymbol &&
                              visibleDeclaration == canonicalTypedef;
     const bool exactType =
-        initializedName->get_type() == type &&
+        isWrittenType &&
         type_graph_references_exact_declaration(type, canonicalTypedef);
     const bool exactSourceDeclaration =
         declarationSite.emitted &&
@@ -10732,7 +10736,7 @@ void NameQualificationTraversal::
         canonicalTypedef != nullptr && expectedSymbol != nullptr &&
         visibleSymbol == expectedSymbol && canonicalVisible == canonicalTypedef;
     const bool exactType =
-        initializedName->get_type() == type &&
+        isWrittenType &&
         type_graph_references_exact_declaration(type, canonicalTypedef);
 
     if (!exactInitializedNameOwner || !exactSourceSpelling || !exactSymbol ||
@@ -10790,8 +10794,7 @@ void NameQualificationTraversal::
     const bool exactSourceUse =
         useInfo != nullptr && statementInfo != nullptr &&
         useInfo->isOutputInCodeGeneration() &&
-        statementInfo->isOutputInCodeGeneration() &&
-        initializedName->get_type() == type &&
+        statementInfo->isOutputInCodeGeneration() && isWrittenType &&
         type_graph_references_exact_declaration(type, declaration);
     // Reopened namespace fragments are distinct structural subtrees.  Their
     // traversal order is not a source-visibility guarantee, so a declaration
@@ -12618,7 +12621,11 @@ void NameQualificationTraversal::nameQualificationTypeSupport(
           SgInitializedName::e_data_member;
   const bool exactSourceSemanticPair =
       sourceType != nullptr && semanticType != nullptr &&
-      SageInterface::cxxSourceTypeMatchesSemanticType(sourceType, semanticType);
+      (isSgVariableDeclaration(initializedName->get_parent()) != nullptr
+           ? SageInterface::cxxSourceTypeMatchesObjectType(sourceType,
+                                                           semanticType)
+           : SageInterface::cxxSourceTypeMatchesSemanticType(sourceType,
+                                                             semanticType));
   if ((constructorTargetType && sourceType == nullptr) ||
       (sourceType != nullptr && sourceType != semanticType &&
        !exactSourceSemanticPair) ||

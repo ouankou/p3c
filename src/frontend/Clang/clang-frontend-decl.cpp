@@ -75942,9 +75942,16 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
             first_type_range.getBegin() == current_type_range.getBegin() &&
             first_type_range.getEnd() == current_type_range.getEnd();
         if (same_semantic_type && same_exact_type_surface) {
-          shared_group_type = written_variable_type_contains_auto
-                                  ? first_initialized_name->get_auto_decltype()
-                                  : first_initialized_name->get_type();
+          SgType *first_type = first_initialized_name->get_type();
+          SgType *first_source_type =
+              first_initialized_name->get_cxx_source_type();
+          if (written_variable_type_contains_auto)
+            shared_group_type = first_initialized_name->get_auto_decltype();
+          else if (SageInterface::isCompletedByInitializer(first_source_type,
+                                                           first_type))
+            shared_group_type = first_source_type;
+          else
+            shared_group_type = first_type;
           if (shared_group_type == nullptr ||
               first_sage_variable->get_parent() != active_source_group) {
             fprintf(stderr,
@@ -76247,6 +76254,22 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
           removeImplicitConstexprTopLevelConst(cxx_source_type, var_decl);
     }
   }
+  if (variable_owns_lexical_source_surface && cxx_source_type == nullptr &&
+      placeholder_source_type == nullptr && saw_written_var_type_loc) {
+    // The initializer gives the array of `int values[] = {1, 2};` its bound.
+    const clang::ASTContext &context = p_compiler_instance->getASTContext();
+    clang::QualType written = var_decl->getTypeSourceInfo()->getType();
+    if (constexpr_top_level_const_is_implicit)
+      written.removeLocalConst();
+    const auto *open = context.getAsIncompleteArrayType(written);
+    const auto *complete = context.getAsConstantArrayType(original_var_type);
+    if (open != nullptr && complete != nullptr) {
+      cxx_source_type = type;
+      type = buildTypeFromQualifiedType(context.getConstantArrayType(
+          open->getElementType(), complete->getSize(), complete->getSizeExpr(),
+          complete->getSizeModifier(), complete->getIndexTypeCVRQualifiers()));
+    }
+  }
   finishNestedDeclaratorTagConstruction(
       var_decl, nested_source_declarator_scope, nested_source_declarator_tags);
   // Adopt the exact detached source or semantic tag construction result.
@@ -76538,8 +76561,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     }
     if (cxx_source_type != nullptr &&
         (cxx_source_type == type ||
-         !SageInterface::cxxSourceTypeMatchesSemanticType(cxx_source_type,
-                                                          type))) {
+         !SageInterface::cxxSourceTypeMatchesObjectType(cxx_source_type,
+                                                        type))) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[variable-template-type-surface]: "
               "variable=%s requires distinct exact source and semantic types "

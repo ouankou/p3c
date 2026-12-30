@@ -191,10 +191,6 @@ void declareVariablesExternally(SgSourceFile *file);
 //! and static members whose initializers call functions.
 void declareInstancesExternally(SgSourceFile *file);
 
-//! Give the arrays that a file for outlined functions only declares the number
-//! of elements that their initializers in the source file have.
-void completeArrays(SgSourceFile *source, SgSourceFile *outlined);
-
 //! Return whether a node belongs to a declaration that the file doesn't show.
 //! It shows the function of a lambda as a part of the lambda.
 bool hasAuxiliaryOwner(const SgNode *node);

@@ -1402,6 +1402,10 @@ SgType *Outliner::exactCapturedVariableSourceType(
   SgType *semanticType = initializedName->get_type();
   ROSE_ASSERT(semanticType != NULL);
   SgType *sourceType = initializedName->get_cxx_source_type();
+  // The type of `int values[] = {1, 2};` is only complete with its initializer.
+  if (sourceType != NULL &&
+      SageInterface::isCompletedByInitializer(sourceType, semanticType))
+    return NULL;
   if (sourceType != NULL && (sourceType == semanticType ||
                              !SageInterface::cxxSourceTypeMatchesSemanticType(
                                  sourceType, semanticType))) {

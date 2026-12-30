@@ -12,7 +12,6 @@
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 
 #include <algorithm>
-#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -288,20 +287,6 @@ SgStatement *buildExternalInstance(SgInitializedName *variable) {
   return directive;
 }
 
-SgArrayType *arrayWithoutBound(SgInitializedName *variable) {
-  auto *array = isSgArrayType(Rose::AST::unspelledType(variable->get_type()));
-  return array != nullptr && array->get_index() == nullptr ? array : nullptr;
-}
-
-template <class Visit> void visitOpenArrays(SgSourceFile *file, Visit visit) {
-  for (SgNode *node : NodeQuery::querySubTree(file, V_SgVariableDeclaration)) {
-    SgInitializedName *variable = getVariable(isSgVariableDeclaration(node));
-    if (isInNamespace(variable->get_scope()) &&
-        arrayWithoutBound(variable) != nullptr)
-      visit(variable);
-  }
-}
-
 } // namespace
 
 SgDeclarationGroupStatement *
@@ -329,8 +314,12 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
     if (SgDeclarationGroupStatement *group = getVariableGroup(declaration))
       setExtern(group);
   }
-  // The type of `auto x = 1;` comes from the initializer.
+  // The type of `auto x = 1;` and the bound of `int list[] = {1, 2};` come from
+  // the initializer.
   variable->set_auto_decltype(nullptr);
+  if (isCompletedByInitializer(variable->get_cxx_source_type(),
+                               variable->get_type()))
+    variable->set_cxx_source_type(nullptr);
   if (declaration->get_is_constexpr()) {
     declaration->set_is_constexpr(false);
     // Other types can't use a type with a written function prototype.
@@ -491,33 +480,4 @@ void OmpSupport::declareInstancesExternally(SgSourceFile *file) {
         makeInstanceExternal(variable, physical_file))
       appendStatement(buildExternalInstance(variable), file->get_globalScope());
   }
-}
-
-void OmpSupport::completeArrays(SgSourceFile *source, SgSourceFile *outlined) {
-  std::map<std::string, SgExpression *> bounds;
-  visitOpenArrays(source, [&](SgInitializedName *variable) {
-    SgExpression *value = variable->get_initializer();
-    if (auto *assignment = isSgAssignInitializer(value))
-      value = assignment->get_operand();
-    if (value == nullptr)
-      return;
-    // Only instances of a template know the number of elements.
-    if (auto *complete = isSgArrayType(value->get_type()))
-      bounds[variable->get_qualified_name().getString()] =
-          complete->get_index();
-  });
-  visitOpenArrays(outlined, [&](SgInitializedName *variable) {
-    const auto bound = bounds.find(variable->get_qualified_name().getString());
-    if (bound == bounds.end() || variable->get_initializer() != nullptr)
-      return;
-    ASSERT_not_null(bound->second);
-    // The qualifiers of an array are those of its elements.
-    SgType *element = arrayWithoutBound(variable)->get_base_type();
-    if (isConstType(variable->get_type()) && !isConstType(element))
-      element = SageBuilder::buildConstType(element);
-    if (isVolatileType(variable->get_type()) && !isVolatileType(element))
-      element = SageBuilder::buildVolatileType(element);
-    variable->set_type(
-        SageBuilder::buildArrayType(element, copyExpression(bound->second)));
-  });
 }
