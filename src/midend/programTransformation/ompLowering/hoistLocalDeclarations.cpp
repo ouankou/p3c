@@ -1,7 +1,8 @@
 // Outlining moves a region into a function of its own, which can't see the
 // types and functions that the function around the region declares.  Before
 // anything is outlined, the declarations of such types move to the scope around
-// that function, under names that nothing else uses, and so do the prototypes.
+// that function, under names that nothing else uses, and so do the prototypes
+// and the static variables of which every thread has its own.
 #include "sage3basic.h"
 
 #include "ASTtools.hh"
@@ -268,6 +269,29 @@ private:
   SgDeclarationStatement *local;
 };
 
+// The declaration of a static variable in a function, if every thread has its
+// own.  Its address would lead to the variable of one thread.
+SgVariableDeclaration *localThreadVariable(SgInitializedName *variable) {
+  auto *declaration = isSgVariableDeclaration(variable->get_declaration());
+  if (declaration == nullptr ||
+      SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr ||
+      isSgClassDefinition(variable->get_scope()))
+    return nullptr;
+  return OmpSupport::isThreadLocal(variable) ? declaration : nullptr;
+}
+
+SgInitializedName *firstDeclaration(SgInitializedName *variable) {
+  while (variable->get_prev_decl_item() != nullptr)
+    variable = variable->get_prev_decl_item();
+  return variable;
+}
+
+bool isExtern(SgVariableDeclaration *declaration) {
+  return declaration->get_declarationModifier()
+      .get_storageModifier()
+      .isExtern();
+}
+
 // Collects the declarations in a function that a region of the function uses,
 // and those that these need.
 class LocalDeclarations {
@@ -282,6 +306,14 @@ public:
         prototypes[prototype->get_firstNondefiningDeclaration()].push_back(
             prototype);
     }
+    for (SgNode *node :
+         NodeQuery::querySubTree(outermostFunction(region)->get_definition(),
+                                 V_SgInitializedName)) {
+      auto *variable = isSgInitializedName(node);
+      SgVariableDeclaration *declaration = localThreadVariable(variable);
+      if (declaration != nullptr)
+        thread_declarations[firstDeclaration(variable)].push_back(declaration);
+    }
     visit(region);
     // The outlined function can't declare a function of the source by itself.
     for (const auto &family : prototypes)
@@ -293,6 +325,11 @@ public:
   // The prototypes that stay in their block
   const std::vector<SgFunctionDeclaration *> &remainingPrototypes() const {
     return remaining;
+  }
+
+  // The variables that have to move out of the function
+  const std::unordered_set<SgNode *> &threadVariables() const {
+    return thread_variables;
   }
 
   // The declarations that can move out of the function
@@ -330,9 +367,17 @@ private:
         SgInitializedName *variable =
             reference->get_symbol()->get_declaration();
         visitType(variable->get_type());
-        if (current != nullptr &&
-            !SageInterface::isAncestor(current, variable) &&
-            SageInterface::getEnclosingFunctionDefinition(variable, true))
+        const auto known = thread_declarations.find(firstDeclaration(variable));
+        if (known != thread_declarations.end()) {
+          for (SgVariableDeclaration *declaration : known->second)
+            if (!SageInterface::isAncestor(region, declaration)) {
+              thread_variables.insert(declaration);
+              visitDeclaration(declaration);
+            }
+        } else if (current != nullptr &&
+                   !SageInterface::isAncestor(current, variable) &&
+                   SageInterface::getEnclosingFunctionDefinition(variable,
+                                                                 true))
           found[current].function = true;
       }
       if (auto *reference = isSgFunctionRefExp(node))
@@ -425,6 +470,10 @@ private:
   }
 
   SgStatement *region;
+  std::unordered_set<SgNode *> thread_variables;
+  // Blocks can declare a variable again that is defined elsewhere.
+  std::map<SgInitializedName *, std::vector<SgVariableDeclaration *>>
+      thread_declarations;
   std::map<SgDeclarationStatement *, std::vector<SgFunctionDeclaration *>>
       prototypes;
   std::vector<SgFunctionDeclaration *> remaining;
@@ -497,7 +546,7 @@ bool belongsToFile(SgFunctionDeclaration *function) {
   return false;
 }
 
-// Moves types out of a function, to the scope around it.
+// Moves types and variables out of a function, to the scope around it.
 class Hoist {
 public:
   Hoist(SgFunctionDeclaration *function,
@@ -535,6 +584,11 @@ public:
     // them in an order that works.
     std::vector<SgDeclarationStatement *> types;
     std::vector<SgDeclarationStatement *> statements;
+    const auto add = [&](SgDeclarationStatement *statement) {
+      if (std::find(statements.begin(), statements.end(), statement) ==
+          statements.end())
+        statements.push_back(statement);
+    };
     for (SgNode *node : RoseAst(function->get_definition())) {
       auto *type = isLocalType(node) ? isSgDeclarationStatement(node) : nullptr;
       const bool moves =
@@ -543,8 +597,13 @@ public:
       if (moves)
         types.push_back(type);
       if (declarations.count(node) != 0 ||
-          (moves && isSgBasicBlock(node->get_parent())))
-        statements.push_back(isSgDeclarationStatement(node));
+          (moves && isSgBasicBlock(node->get_parent()))) {
+        // The type that the declaration of a variable defines gets its own.
+        if (auto *variable = isSgVariableDeclaration(node))
+          if (auto *defined = variable->get_baseTypeDefiningDeclaration())
+            add(defined);
+        add(isSgDeclarationStatement(node));
+      }
     }
     for (SgDeclarationStatement *type : types) {
       // The first, nondefining declaration of a tag can be hidden.
@@ -557,6 +616,8 @@ public:
       detach(statement);
       if (auto *group = isSgDeclarationGroupStatement(statement))
         group->set_scope(target);
+      if (auto *variable = isSgVariableDeclaration(statement))
+        moveToTarget(variable);
       SageInterface::insertStatementBefore(function, statement);
     }
   }
@@ -714,6 +775,21 @@ private:
       SageBuilder::attachAuxiliaryDeclaration(target, type);
   }
 
+  void moveToTarget(SgVariableDeclaration *declaration) {
+    // A variable that is defined elsewhere doesn't belong to the function.
+    if (isExtern(declaration))
+      return;
+    for (SgInitializedName *variable : declaration->get_variables()) {
+      SgSymbol *symbol = variable->get_symbol_from_symbol_table();
+      ASSERT_not_null(symbol);
+      variable->get_scope()->remove_symbol(symbol);
+      const SgName name = unusedName(variable->get_name().getString());
+      variable->set_name(name);
+      variable->set_scope(target);
+      target->insert_symbol(name, symbol);
+    }
+  }
+
   void moveEnumerators(SgEnumDeclaration *enumeration,
                        SgScopeStatement *source) {
     std::map<std::string, SgName> renamed;
@@ -784,6 +860,7 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
       failUnsupportedClause(directive, unsupported);
     LocalDeclarations used(directive);
     std::vector<SgFunctionDeclaration *> remaining = used.remainingPrototypes();
+    size_t thread_variables = 0;
     const std::vector<SgDeclarationStatement *> movable = used.movable();
     for (SgDeclarationStatement *declaration : movable) {
       // The class has to be ahead of what its function declares, and behind it.
@@ -807,6 +884,20 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
           remaining.push_back(prototype);
         continue;
       }
+      if (used.threadVariables().count(declaration) != 0) {
+        // All files share the variable of an inline function.  An initializer
+        // that isn't constant runs when the thread reaches the declaration.
+        auto *variable = isSgVariableDeclaration(declaration);
+        const SgInitializedNamePtrList &variables = variable->get_variables();
+        if ((function->get_functionModifier().isInline() &&
+             !belongsToFile(function) && !isExtern(variable)) ||
+            std::any_of(variables.begin(), variables.end(),
+                        [](const SgInitializedName *variable) {
+                          return variable->get_needs_code_at_run_time();
+                        }))
+          continue;
+        ++thread_variables;
+      }
       if (declarations.count(function) == 0)
         functions.push_back(function);
       if (declarations[function].insert(declaration).second &&
@@ -820,7 +911,16 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
           !isSgGlobal(prototype->get_scope()))
         failUnsupportedClause(
             directive, "a function of a namespace that a block declares");
+    if (thread_variables != used.threadVariables().size())
+      failUnsupportedClause(directive,
+                            "a thread-local variable of this function");
   }
-  for (SgFunctionDeclaration *function : functions)
+  for (SgFunctionDeclaration *function : functions) {
+    for (SgNode *declaration : declarations[function])
+      if (isSgVariableDeclaration(declaration))
+        if (auto *group =
+                isSgDeclarationGroupStatement(declaration->get_parent()))
+          separateDeclarations(group);
     Hoist(function, declarations[function]).run();
+  }
 }

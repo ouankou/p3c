@@ -645,6 +645,16 @@ bool isDeclarativeDirective(const SgNode *node) {
   }
 }
 
+bool isThreadLocal(const SgInitializedName *variable) {
+  ROSE_ASSERT(variable != nullptr);
+  const auto *declaration =
+      isSgVariableDeclaration(variable->get_declaration());
+  return declaration != nullptr && (declaration->get_is_thread_local() ||
+                                    declaration->get_declarationModifier()
+                                        .get_storageModifier()
+                                        .get_thread_local_storage());
+}
+
 void addGeneratedOmpClause(SgStatement *node, SgOmpClause *clause) {
   if (node == NULL || clause == NULL || clause->get_parent() != NULL) {
     fprintf(stderr,

@@ -3721,19 +3721,12 @@ omp_construct_enum getDataSharingAttribute(SgSymbol *sym, SgNode *anchor_node) {
   return rt_val;
 }
 
-bool isThreadprivate(SgSymbol *sym) {
-  bool rt_val = false;
-
-  ROSE_ASSERT(sym != NULL);
-  SgVariableSymbol *var_sym = isSgVariableSymbol(sym);
-  ROSE_ASSERT(var_sym != NULL);
-  std::set<SgInitializedName *> var_set = collectThreadprivateVariables();
-  SgInitializedName *iname = var_sym->get_declaration();
-  ROSE_ASSERT(iname != NULL);
-
-  if (var_set.find(iname) != var_set.end())
-    rt_val = true;
-  return rt_val;
+bool isThreadprivate(SgSymbol *symbol) {
+  auto *variable = isSgVariableSymbol(symbol);
+  ROSE_ASSERT(variable != nullptr);
+  SgInitializedName *declaration = variable->get_declaration();
+  return isThreadLocal(declaration) ||
+         collectThreadprivateVariables().count(declaration) != 0;
 }
 
 static void insertRTLHeaders(SgSourceFile *file, bool uses_runtime) {
@@ -8346,119 +8339,35 @@ requireExactPositiveIntegralConstant(SgExpression *expression,
   return *value;
 }
 
-//! Add __thread for each threadprivate variable's declaration statement and
-//! remove the #pragma omp threadprivate(...)
-void transOmpThreadprivate(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
-  SgOmpThreadprivateStatement *target = isSgOmpThreadprivateStatement(node);
-  ROSE_ASSERT(target != NULL);
-
-  const SgExpressionPtrList &nameList = target->get_variables();
-  if (nameList.empty()) {
-    fprintf(stderr, "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: "
-                    "directive has no exact variable list\n");
-    ROSE_ABORT();
+// Make the variables of a threadprivate directive thread-local in all their
+// declarations.
+static void setThreadLocal(SgOmpThreadprivateStatement *directive) {
+  const auto first_declaration = [](SgInitializedName *variable) {
+    while (SgInitializedName *previous = variable->get_prev_decl_item())
+      variable = previous;
+    return variable;
+  };
+  std::set<SgInitializedName *> variables;
+  for (SgExpression *item : directive->get_variables()) {
+    auto *reference = isSgVarRefExp(item);
+    ROSE_ASSERT(reference != nullptr);
+    variables.insert(
+        first_declaration(reference->get_symbol()->get_declaration()));
   }
-
-  for (size_t i = 0; i < nameList.size(); i++) {
-    SgExpression *item = nameList[i];
-    if (item == nullptr || item->get_parent() != target) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: item=%zu "
-              "has no exact directive ownership\n",
-              i);
-      ROSE_ABORT();
-    }
-    SgVarRefExp *vref = isSgVarRefExp(item);
-    if (vref == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: item=%zu "
-              "is %s instead of one exact variable reference\n",
-              i, item->sage_class_name());
-      ROSE_ABORT();
-    }
-    if (vref->get_symbol() == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: item=%zu "
-              "has no exact variable symbol\n",
-              i);
-      ROSE_ABORT();
-    }
-    SgInitializedName *init_name = vref->get_symbol()->get_declaration();
-    if (init_name == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: item=%zu "
-              "symbol has no declaration\n",
-              i);
-      ROSE_ABORT();
-    }
-    SgVariableDeclaration *decl =
-        isSgVariableDeclaration(init_name->get_declaration());
-    if (decl == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-variable]: item=%zu "
-              "does not resolve to an exact variable declaration\n",
-              i);
-      ROSE_ABORT();
-    }
-    decl->get_declarationModifier()
+  for (SgNode *candidate : NodeQuery::querySubTree(
+           getEnclosingSourceFile(directive), V_SgVariableDeclaration)) {
+    auto *declaration = isSgVariableDeclaration(candidate);
+    if (variables.count(
+            first_declaration(declaration->get_variables().front())) == 0)
+      continue;
+    // Its neighbors in the same declaration are not thread-local.
+    if (auto *group = isSgDeclarationGroupStatement(declaration->get_parent()))
+      separateDeclarations(group);
+    declaration->get_declarationModifier()
         .get_storageModifier()
         .set_thread_local_storage(true);
-    decl->set_isModified(true);
+    declaration->set_isModified(true);
   }
-
-  AttachedPreprocessingInfoType *attached =
-      target->getAttachedPreprocessingInfo();
-  if (attached != nullptr && !attached->empty()) {
-    SgScopeStatement *scope = target->get_scope();
-    ROSE_ASSERT(scope != nullptr);
-    const SgStatementPtrList statements = scope->generateStatementList();
-    SgStatementPtrList::const_iterator position =
-        std::find(statements.begin(), statements.end(), target);
-    if (position == statements.end() ||
-        std::find(std::next(position), statements.end(), target) !=
-            statements.end()) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-preprocessing]: "
-              "directive is not uniquely owned by its exact scope\n");
-      ROSE_ABORT();
-    }
-    ++position;
-    if (position == statements.end() || *position == nullptr) {
-      fprintf(stderr,
-              "REX_OMP_LOWERING_INVARIANT[threadprivate-preprocessing]: "
-              "terminal directive has %zu preprocessing records with no "
-              "exact relocation target\n",
-              attached->size());
-      ROSE_ABORT();
-    }
-    for (PreprocessingInfo *record : *attached) {
-      const PreprocessingInfo::RelativePositionType relative_position =
-          record != nullptr ? record->getRelativePosition()
-                            : PreprocessingInfo::undef;
-      if (relative_position != PreprocessingInfo::before &&
-          relative_position != PreprocessingInfo::after &&
-          relative_position != PreprocessingInfo::before_syntax &&
-          relative_position != PreprocessingInfo::after_syntax) {
-        fprintf(stderr,
-                "REX_OMP_LOWERING_INVARIANT[threadprivate-preprocessing]: "
-                "directive owns record=%p with non-exterior position=%d\n",
-                static_cast<void *>(record),
-                static_cast<int>(relative_position));
-        ROSE_ABORT();
-      }
-    }
-    // Every preprocessing record attached to a standalone threadprivate
-    // directive is lexically exterior to it.  Once the directive is erased,
-    // both its leading records (for example #ifdef) and trailing records (for
-    // example #endif) precede the next statement.  Transfer the complete,
-    // source-ordered surface in one publication transaction.
-    movePreprocessingInfo(target, *position, PreprocessingInfo::undef,
-                          PreprocessingInfo::before, true);
-  }
-
-  removeStatement(target, false);
-  retireConsumedOmpDirective(target);
 }
 
 // Lower the directives among the declarations of a file that can be about code
@@ -8472,8 +8381,11 @@ static void lowerDeclarativeDirectives(const OpenMPNodes &openmp) {
           setMemoryOrder(atomic, order->get_kind());
   for (SgNode *node : openmp.directives) {
     auto *directive = isSgStatement(node);
-    if (isSgOmpRequiresStatement(directive) == nullptr ||
-        !directive->isOutputInCodeGeneration() || hasAuxiliaryOwner(directive))
+    if (!directive->isOutputInCodeGeneration() || hasAuxiliaryOwner(directive))
+      continue;
+    if (auto *threadprivate = isSgOmpThreadprivateStatement(directive))
+      setThreadLocal(threadprivate);
+    else if (isSgOmpRequiresStatement(directive) == nullptr)
       continue;
     removeStatement(directive);
     retireConsumedOmpDirective(directive);
@@ -10953,8 +10865,6 @@ static void lowerDirective(SgStatement *node) {
     return transOmpFlush(node);
   case V_SgOmpAllocateStatement:
     return transOmpAllocate(node);
-  case V_SgOmpThreadprivateStatement:
-    return transOmpThreadprivate(node);
   case V_SgOmpTaskwaitStatement:
     return transOmpTaskwait(node);
   case V_SgOmpTaskyieldStatement:

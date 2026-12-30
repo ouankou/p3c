@@ -304,9 +304,6 @@ void transOmpTaskwait(SgNode *node);
 void transOmpTaskgroup(SgNode *node);
 void transOmpTaskloop(SgNode *node);
 
-//! Translate omp threadprivate
-void transOmpThreadprivate(SgNode *node);
-
 //! Translate the ordered directive (not the ordered clause)
 void transOmpOrdered(SgNode *node);
 //! Translate omp atomic

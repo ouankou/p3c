@@ -19189,11 +19189,16 @@ void SageInterface::insertStatement(
     ROSE_ASSERT(false);
   }
 
-  SgScopeStatement *scope = targetStmt->get_scope();
-  if (scope == NULL) {
-    scope = SageInterface::getEnclosingScope(targetStmt, false);
-  }
+  // What the target declares can belong to another scope: a member function
+  // that is defined outside of its class, or a friend.  What a later part of a
+  // namespace declares belongs to the first part.
+  SgScopeStatement *scope =
+      SageInterface::getEnclosingNode<SgScopeStatement>(targetStmt);
   ROSE_ASSERT(scope != NULL);
+  SgScopeStatement *targetScope = targetStmt->get_scope();
+  if (targetScope != nullptr &&
+      SgScopeStatement::isEquivalentScope(targetScope, scope))
+    scope = targetScope;
 
   newStmt->set_parent(parent);
 
@@ -19496,8 +19501,15 @@ void SageInterface::fixVariableDeclaration(SgVariableDeclaration *varDecl,
 
     SgScopeStatement *preAssociatedScope = initName->get_scope();
     // int C::x = 1;  The class has declared the variable.
-    SgScopeStatement *scope = isSgClassDefinition(preAssociatedScope) &&
-                                      initName->get_prev_decl_item() != nullptr
+    const bool is_member_definition = isSgClassDefinition(preAssociatedScope) &&
+                                      initName->get_prev_decl_item() != nullptr;
+    // An extern declaration in a block declares a variable of the namespace.
+    const bool is_block_extern =
+        isSgBasicBlock(lexicalScope) != nullptr &&
+        (isSgGlobal(preAssociatedScope) != nullptr ||
+         isSgNamespaceDefinitionStatement(preAssociatedScope) != nullptr) &&
+        varDecl->get_declarationModifier().get_storageModifier().isExtern();
+    SgScopeStatement *scope = is_member_definition || is_block_extern
                                   ? preAssociatedScope
                                   : lexicalScope;
     SgScopeStatement *symbolScope = canonicalPublicationSymbolScope(scope);
