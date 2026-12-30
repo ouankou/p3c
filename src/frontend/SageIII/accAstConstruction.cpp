@@ -18,43 +18,6 @@ namespace {
   ROSE_ABORT();
 }
 
-RoupHostStandard hostStandard(const SgSourceFile &file) {
-  switch (file.get_standard()) {
-  case SgFile::e_c89_standard:
-  case SgFile::e_c90_standard:
-    return ROUP_HOST_STANDARD_C89;
-  case SgFile::e_c99_standard:
-    return ROUP_HOST_STANDARD_C99;
-  case SgFile::e_c11_standard:
-    return ROUP_HOST_STANDARD_C11;
-  case SgFile::e_c17_standard:
-    return ROUP_HOST_STANDARD_C18;
-  case SgFile::e_c23_standard:
-  case SgFile::e_c2y_standard:
-    return ROUP_HOST_STANDARD_C23;
-  case SgFile::e_cxx98_standard:
-  case SgFile::e_cxx03_standard:
-    return ROUP_HOST_STANDARD_CPP98;
-  case SgFile::e_cxx11_standard:
-    return ROUP_HOST_STANDARD_CPP11;
-  case SgFile::e_cxx14_standard:
-    return ROUP_HOST_STANDARD_CPP14;
-  case SgFile::e_cxx17_standard:
-    return ROUP_HOST_STANDARD_CPP17;
-  case SgFile::e_cxx20_standard:
-    return ROUP_HOST_STANDARD_CPP20;
-  case SgFile::e_cxx23_standard:
-  case SgFile::e_cxx26_standard:
-    return ROUP_HOST_STANDARD_CPP23;
-  case SgFile::e_default_standard:
-    // What Clang chooses
-    return file.get_C_only() || file.get_OpenCL_only()
-               ? ROUP_HOST_STANDARD_C18
-               : ROUP_HOST_STANDARD_CPP17;
-  }
-  ROSE_ABORT();
-}
-
 // Builds the clauses of a directive.
 class Clauses {
 public:
@@ -462,45 +425,25 @@ void requireNode(RoupAccDirectiveKind kind) {
 
 } // namespace
 
-void OpenACCDirective::Free::operator()(const RoupParseResult *result) const {
-  roup_free(result);
-}
-
-const RoupAccDirective &OpenACCDirective::tree() const {
-  return result_->openacc->directive;
-}
-
 OpenACCDirective::OpenACCDirective(SgPragmaDeclaration *pragma)
-    : pragma_(pragma),
-      source_("#pragma " + pragma->get_pragma()->get_pragma()) {
-  const SgSourceFile *file = SageInterface::getEnclosingSourceFile(pragma);
-  ROSE_ASSERT(file != nullptr);
-  result_.reset(roup_parse_openacc(source_.data(), source_.size(),
-                                   hostStandard(*file), ROUP_SOURCE_FORM_PRAGMA,
-                                   nullptr));
-  const RoupDiagnostic *problem =
-      result_->error != nullptr ? result_->error : result_->openacc->violation;
-  if (problem != nullptr) {
-    std::cerr << pragma->get_file_info()->get_filenameString() << ':'
-              << pragma->get_file_info()->get_line() << ": in '" << source_
-              << "'\n";
-    const RoupSourceLocation &start = problem->primary.start;
-    fail("parse", std::to_string(start.line) + ':' +
-                      std::to_string(start.column) + ": " +
-                      stringOf(problem->message));
-  }
+    : parsed_(pragma, ParsedDirective::Language::openacc) {
   requireNode(tree().kind);
 }
 
+const RoupAccDirective &OpenACCDirective::tree() const {
+  return parsed_.result().openacc->directive;
+}
+
 void OpenACCDirective::convert() const {
+  SgPragmaDeclaration *pragma = parsed_.pragma();
   SgStatement *directive =
-      buildDirective(pragma_, tree(), Clauses(pragma_, source_));
+      buildDirective(pragma, tree(), Clauses(pragma, parsed_.source()));
   SageInterface::setOneSourcePositionForTransformation(directive);
-  copyStartFileInfo(pragma_, directive);
-  copyEndFileInfo(pragma_, directive);
+  copyStartFileInfo(pragma, directive);
+  copyEndFileInfo(pragma, directive);
 
   // The directive needs its place in the tree before it can take over the
   // comments.
-  SageInterface::replaceStatement(pragma_, directive);
-  SageInterface::movePreprocessingInfo(pragma_, directive);
+  SageInterface::replaceStatement(pragma, directive);
+  SageInterface::movePreprocessingInfo(pragma, directive);
 }

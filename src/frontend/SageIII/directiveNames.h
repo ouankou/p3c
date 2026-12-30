@@ -24,6 +24,10 @@ public:
   explicit DirectiveNames(SgNode *directive,
                           SgFunctionDeclaration *described = nullptr);
 
+  // The same names, and those of the variables that a clause or the directive
+  // itself declares in the scope, which can be null
+  DirectiveNames within(SgDeclarationScope *scope) const;
+
   // The value of a name whose components stand between "::". The first one
   // belongs to the global namespace if `global` is set.
   SgExpression *buildValue(const std::vector<Component> &components,
@@ -108,6 +112,8 @@ private:
 
   SgNode *const directive_;
   SgFunctionDeclaration *const described_;
+  // The innermost one is the last.
+  std::vector<SgDeclarationScope *> scopes_of_clauses_;
   // The number of the token behind the directive, 0 if it isn't written in the
   // source
   const unsigned source_order_;

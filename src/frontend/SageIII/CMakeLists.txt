@@ -68,6 +68,7 @@ if(ENABLE-CPP)
 
   list(APPEND SAGE3_SOURCES
     accAstConstruction.cpp
+    parsedDirective.cpp
     ompSupport.C
     ompAstConstruction.cpp
     directiveExpressions.cpp
