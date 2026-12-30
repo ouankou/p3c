@@ -37415,17 +37415,7 @@ SgDeclarationStatement *SageInterface::replaceFunctionDefinitionWithDeclaration(
   }
   SgNode *priorFunctionSymbolBasis = functionSymbol->get_symbol_basis();
   functionSymbol->set_declaration(canonicalFirst);
-  SgSymbolTable *functionSymbolTable =
-      isSgSymbolTable(functionSymbol->get_parent());
-  if (functionSymbolTable == NULL) {
-    fprintf(stderr,
-            "REX_AST_INVARIANT[function-definition-family]: symbol=%p has "
-            "no exact table during canonical replacement\n",
-            static_cast<void *>(functionSymbol));
-    ROSE_ABORT();
-  }
-  functionSymbolTable->reindex_symbol_basis(functionSymbol,
-                                            priorFunctionSymbolBasis);
+  reindexSymbol(functionSymbol, priorFunctionSymbolBasis);
 
   SgAuxiliaryDeclarationList *auxiliaryOwner =
       isSgAuxiliaryDeclarationList(functionDefinition->get_parent());
@@ -37585,6 +37575,28 @@ struct DeclaredType : sg::DispatchHandler<SgType *> {
 SgType *
 SageInterface::getDeclaredType(const SgDeclarationStatement *declaration) {
   return sg::dispatch(DeclaredType{}, declaration);
+}
+
+void SageInterface::reindexSymbol(SgSymbol *symbol,
+                                  const SgNode *previousBasis) {
+  auto *table = isSgSymbolTable(symbol->get_parent());
+  ROSE_ASSERT(table != nullptr);
+  table->reindex_symbol_basis(symbol, previousBasis);
+
+  // The table of all files, or of all parts of a namespace, has an alias.
+  SgNode *scope = table->get_parent();
+  SgScopeStatement *shared = nullptr;
+  if (auto *definition = isSgNamespaceDefinitionStatement(scope))
+    shared = definition->get_global_definition();
+  else if (isSgGlobal(scope) != nullptr)
+    if (SgProject *project = getProject(scope))
+      shared = project->get_globalScopeAcrossFiles();
+  if (shared == nullptr || shared == scope)
+    return;
+  SgSymbolTable *sharedTable = shared->get_symbol_table();
+  if (SgAliasSymbol *alias = sharedTable->find_aliased_symbol(
+          table->stored_name_of(symbol), symbol))
+    sharedTable->reindex_symbol_basis(alias, previousBasis);
 }
 
 void SageInterface::clearSharedGlobalScopes(SgProject *project) {

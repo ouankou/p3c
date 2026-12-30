@@ -3308,6 +3308,10 @@ bool checkTypesAreEqual(SgType *typeA, SgType *typeB);
 
 void clearSharedGlobalScopes(SgProject *project);
 
+//! Let the symbol tables find a symbol by its new declaration.  previousBasis
+//! is what the symbol stood for before.
+void reindexSymbol(SgSymbol *symbol, const SgNode *previousBasis);
+
 } // namespace SageInterface
 
 #endif
