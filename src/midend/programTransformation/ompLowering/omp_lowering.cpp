@@ -4434,10 +4434,10 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
       isIncremental, bb1);
 
   // step 3. Let the runtime hand out the iterations.
-  // A thread that leaves a canceled region has to say that its iterations are
-  // done, if others wait for them.  So it has to know which ones it would get.
-  const LoopSchedule schedule =
-      getLoopSchedule(target, has_dependences && canRegionBeCanceled(bb1));
+  // If iterations wait for others, the runtime always counts them: a thread
+  // that leaves a canceled region has to say that its iterations are done, so
+  // it has to know which ones it would get.
+  const LoopSchedule schedule = getLoopSchedule(target, has_dependences);
   const bool use_64_runtime = use_kmpc_loop_64bit_runtime(loop_var_type, bb1);
   SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
   appendStatement(global_tid, bb1);
