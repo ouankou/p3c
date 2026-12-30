@@ -338,6 +338,10 @@ static void getVarSyms(SgNode *n, ASTtools::VarSymSet_t *p_syms) {
       SgVariableSymbol *symbol = getVarSymFromName(name);
       if (symbol != nullptr && !isPredefinedIdentifier(symbol))
         syms.insert(symbol);
+      // auto [first, second] = value;
+      if (auto *pattern = name->get_structured_binding_pattern())
+        for (SgExpression *binding : pattern->get_expressions())
+          syms.insert(isSgVarRefExp(binding)->get_symbol());
     }
   } break;
   case V_SgInitializedName: {

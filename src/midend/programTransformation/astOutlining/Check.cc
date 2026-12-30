@@ -217,6 +217,18 @@ static bool usesUncapturedConstant(SgStatement *region,
   return false;
 }
 
+// auto &[first, second] = object;  first is a bit-field of the object
+static bool isBitField(SgInitializedName *variable) {
+  auto *part = isSgDotExp(variable->get_structured_binding_value());
+  auto *member =
+      part != nullptr ? isSgVarRefExp(part->get_rhs_operand()) : nullptr;
+  if (member == nullptr)
+    return false;
+  SgVariableDefinition *definition =
+      member->get_symbol()->get_declaration()->get_definition();
+  return definition != nullptr && definition->get_bitfield() != nullptr;
+}
+
 /*!
  *  \brief Check whether the candidate statement satisfies the
  *  conditions of an outlineable statement.
@@ -236,6 +248,14 @@ const char *Outliner::unsupportedCode(const SgStatement *statement) {
       return "a function parameter pack from outside of the region";
     if (usesUncapturedConstant(region, variable))
       return "a constant that a lambda uses without a capture";
+    // The outlined function gets the addresses of the variables.
+    if (isBitField(variable))
+      return "a bit-field that a structured binding outside of the region "
+             "names";
+    if (variable->get_structured_binding_kind() ==
+        SgInitializedName::e_dependent_structured_binding)
+      return "a structured binding outside of the region with a type that "
+             "depends on a template parameter";
   }
   // The outlined function can't name these.  Other variables of functions are
   // only template arguments if they are constants.

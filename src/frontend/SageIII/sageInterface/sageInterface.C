@@ -12869,8 +12869,10 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
       category = reference->get_value_category();
     else if (isSgCxxArrayInitLoop(newExp) != nullptr)
       category = SgCastExp::e_value_category_prvalue;
-    else if (newExp->get_lvalue() && newExp->isLValue())
+    else if (newExp->isLValue()) {
+      newExp->set_lvalue(true);
       category = SgCastExp::e_value_category_lvalue;
+    }
     ROSE_ASSERT(category != SgCastExp::e_value_category_unclassified);
     array_binding->replace_common_source(newExp, category);
     auto *owner = isSgCxxArrayInitLoop(array_binding->get_parent());
@@ -33075,6 +33077,9 @@ SageInterface::convertRefToInitializedName(SgNode *current,
              isSgAggregateInitializer(current)) {
     // The object is a temporary: (struct point){1, 2}.x
     return NULL;
+  } else if (auto *object = isSgCxxDecompositionRefExp(current)) {
+    // The variable behind the names in `auto [first, second] = value;`
+    return object->get_decomposition();
   }
 
   else {
