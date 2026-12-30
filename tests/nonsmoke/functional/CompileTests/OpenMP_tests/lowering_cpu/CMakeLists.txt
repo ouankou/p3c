@@ -10,6 +10,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_array_parameters.cpp
     rex_omp_lowering_array_reductions.c
     rex_omp_lowering_array_reductions.cpp
+    rex_omp_lowering_cancellation.c
     rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
     rex_omp_lowering_bit_int.c
@@ -228,6 +229,14 @@ endforeach()
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_TOKEN_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} exact -rose:unparse_tokens)
+endforeach()
+
+# These check their own results, because Clang's programs can hang.
+set(OMP_LOWERING_CPU_SILENT_CASES
+    rex_omp_lowering_canceled_regions.cpp)
+
+foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SILENT_CASES)
+  add_omp_lowering_cpu_compare_test(${_cpu_case} silent)
 endforeach()
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SORTED_CASES)

@@ -212,6 +212,7 @@ void OmpSupport::transOmpTask(SgNode *node) {
   SgOmpTaskStatement *target = isSgOmpTaskStatement(node);
   ROSE_ASSERT(target != NULL);
 
+  cancelTask(target);
   transOmpTaskForC(target);
   retireConsumedOmpDirective(target);
 }

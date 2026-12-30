@@ -1,4 +1,5 @@
 #include "rex_kmp.h"
+#include "rex_llvm.h"
 
 #include "libxomp.h"
 
@@ -6,6 +7,7 @@
 
 #include <assert.h>
 #include <limits.h>
+#include <sched.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,6 +16,9 @@
 #include <string.h>
 
 extern int omp_get_num_threads(void);
+extern int omp_get_thread_num(void);
+extern int omp_get_cancellation(void);
+extern int omp_get_level(void);
 
 void XOMP_static_even_divide(long start, long orig_size, int chunk_count,
                              int chunk_id, long *chunk_offset,
@@ -40,8 +45,8 @@ void XOMP_static_even_divide(long start, long orig_size, int chunk_count,
 typedef int (*rex_kmp_routine_entry_t)(int, void *);
 
 typedef union rex_kmp_cmplrdata {
-  intptr_t value;
-  void *ptr;
+  int priority;
+  rex_kmp_routine_entry_t destructors;
 } rex_kmp_cmplrdata_t;
 
 typedef struct rex_kmp_task {
@@ -165,21 +170,344 @@ int rex_omp_taskloop_part(long long task, long long tasks,
   return first + size == count;
 }
 
-static int rex_task_entry(int gtid, void *task_ptr) {
-  (void)gtid;
+/* The cancellation barrier of LLVM's runtime reads the request after the
+   barrier. A thread that is faster can cancel the region before that, and then
+   the threads leave after different barriers. Here the threads count the
+   barriers, and a request has the number of the next one.
+
+   A thread can't leave the region from a function that the region calls. The
+   other ones then also wait at the barriers of that function, and all threads
+   leave after the first barrier that is not in such a function.
+
+   When the runtime hands out the iterations of a loop, it counts on every
+   thread to ask for some. The team therefore keeps a list of these loops. A
+   thread that waits to leave takes part in those that it has missed, but does
+   nothing with the iterations. */
+typedef struct rex_loop {
+  int size;
+  int schedule;
+  int64_t lower, upper, stride, chunk;
+  struct rex_loop *next;
+} rex_loop_t;
+
+typedef struct rex_team {
+  int threads;
+  int request;
+  /* The number of the last barrier in a function */
+  int function_barrier;
+  /* How many threads have come to a barrier, or left the region */
+  int64_t arrivals;
+  int departures;
+  /* The last loop ahead of the last barrier, and those behind it */
+  rex_loop_t *loops;
+} rex_team_t;
+
+typedef struct rex_region {
+  /* Null if the program can't cancel anything */
+  rex_team_t *team;
+  rex_loop_t *last_loop;
+  int barriers;
+  int level;
+  struct rex_region *outer;
+} rex_region_t;
+
+/* The regions around the running code that can be canceled. Only the threads
+   of a region run its tasks, so the tasks need no copy of this. */
+static _Thread_local rex_region_t *rex_innermost_region = NULL;
+
+static void *rex_allocate(size_t size) {
+  void *result = calloc(1, size);
+  if (result == NULL) {
+    fprintf(stderr, "REX OpenMP lowering: no memory for a region\n");
+    ROSE_ABORT();
+  }
+  return result;
+}
+
+static void rex_free_loops(rex_loop_t *loop, const rex_loop_t *end) {
+  while (loop != end) {
+    rex_loop_t *next = loop->next;
+    free(loop);
+    loop = next;
+  }
+}
+
+/* The first thread makes the state that the threads share. */
+static rex_team_t *rex_get_team(void **state) {
+  rex_team_t *team = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+  if (team != NULL)
+    return team;
+  rex_team_t *own = rex_allocate(sizeof *own);
+  own->threads = omp_get_num_threads();
+  own->loops = rex_allocate(sizeof *own->loops);
+  void *other = NULL;
+  if (__atomic_compare_exchange_n(state, &other, own, false, __ATOMIC_ACQ_REL,
+                                  __ATOMIC_ACQUIRE))
+    return own;
+  free(own->loops);
+  free(own);
+  return other;
+}
+
+void rex_omp_enter_region(void **state) {
+  rex_region_t *region = rex_allocate(sizeof *region);
+  if (omp_get_cancellation()) {
+    region->team = rex_get_team(state);
+    region->last_loop = region->team->loops;
+  }
+  region->level = omp_get_level();
+  region->outer = rex_innermost_region;
+  rex_innermost_region = region;
+}
+
+void rex_omp_leave_region(void) {
+  rex_region_t *region = rex_innermost_region;
+  rex_team_t *team = region->team;
+  rex_innermost_region = region->outer;
+  free(region);
+  if (team == NULL || __atomic_add_fetch(&team->departures, 1,
+                                         __ATOMIC_ACQ_REL) != team->threads)
+    return;
+  rex_free_loops(team->loops, NULL);
+  free(team);
+}
+
+static void rex_start_loop(const rex_loop_t *loop) {
+  const int thread = __kmpc_global_thread_num(NULL);
+  if (loop->size == 8)
+    __kmpc_dispatch_init_8(NULL, thread, loop->schedule, loop->lower,
+                           loop->upper, loop->stride, loop->chunk);
+  else
+    __kmpc_dispatch_init_4(NULL, thread, loop->schedule, (int)loop->lower,
+                           (int)loop->upper, (int)loop->stride,
+                           (int)loop->chunk);
+}
+
+static bool rex_is_ordered(const rex_loop_t *loop) {
+  const int schedule = SCHEDULE_WITHOUT_MODIFIERS(loop->schedule);
+  return schedule >= kmp_sched_ordered_first &&
+         schedule <= kmp_sched_ordered_last;
+}
+
+/* Takes iterations of a loop, but does nothing with them.  The threads that
+ * wait for their turn in an ordered loop need to know that they are done. */
+static void rex_skip_loop(const rex_loop_t *loop) {
+  const int thread = __kmpc_global_thread_num(NULL);
+  const bool is_ordered = rex_is_ordered(loop);
+  int is_last = 0;
+  rex_start_loop(loop);
+  if (loop->size == 8) {
+    int64_t lower, upper, stride;
+    while (
+        __kmpc_dispatch_next_8(NULL, thread, &is_last, &lower, &upper, &stride))
+      if (is_ordered)
+        for (unsigned long long left =
+                 rex_count_iterations(lower, upper, stride, stride > 0, false);
+             left != 0; --left)
+          __kmpc_dispatch_fini_8(NULL, thread);
+  } else {
+    int lower, upper, stride;
+    while (
+        __kmpc_dispatch_next_4(NULL, thread, &is_last, &lower, &upper, &stride))
+      if (is_ordered)
+        for (unsigned long long left =
+                 rex_count_iterations(lower, upper, stride, stride > 0, false);
+             left != 0; --left)
+          __kmpc_dispatch_fini_4(NULL, thread);
+  }
+}
+
+static void rex_skip_missed_loops(rex_region_t *region) {
+  rex_loop_t *loop;
+  while ((loop = __atomic_load_n(&region->last_loop->next, __ATOMIC_ACQUIRE)) !=
+         NULL) {
+    rex_skip_loop(loop);
+    region->last_loop = loop;
+  }
+}
+
+static void rex_wait_in_region(rex_region_t *region, bool is_leaving) {
+  rex_team_t *team = region->team;
+  const int64_t all = (int64_t)(region->barriers + 1) * team->threads;
+  __atomic_add_fetch(&team->arrivals, 1, __ATOMIC_ACQ_REL);
+  if (is_leaving) {
+    while (__atomic_load_n(&team->arrivals, __ATOMIC_ACQUIRE) < all) {
+      rex_skip_missed_loops(region);
+      sched_yield();
+    }
+    rex_skip_missed_loops(region);
+  }
+  const int thread = __kmpc_global_thread_num(NULL);
+  __kmpc_barrier(NULL, thread);
+  ++region->barriers;
+  /* All threads are at the same loop now. */
+  if (omp_get_thread_num() == 0) {
+    rex_free_loops(team->loops, region->last_loop);
+    team->loops = region->last_loop;
+  }
+}
+
+/* Whether a thread canceled the region ahead of the last barrier */
+static bool rex_is_region_ending(const rex_region_t *region) {
+  const int request = __atomic_load_n(&region->team->request, __ATOMIC_ACQUIRE);
+  return request != 0 && request <= region->barriers;
+}
+
+static int rex_leave_at_barrier(rex_region_t *region, bool is_leaving) {
+  rex_wait_in_region(region, is_leaving);
+  if (!rex_is_region_ending(region))
+    return 0;
+  while (region->barriers <=
+         __atomic_load_n(&region->team->function_barrier, __ATOMIC_ACQUIRE))
+    rex_wait_in_region(region, true);
+  return 1;
+}
+
+int rex_omp_leave_at_barrier(void) {
+  rex_region_t *region = rex_innermost_region;
+  if (region->team != NULL)
+    return rex_leave_at_barrier(region, false);
+  __kmpc_barrier(NULL, __kmpc_global_thread_num(NULL));
+  return 0;
+}
+
+int rex_omp_check_region(void) {
+  rex_region_t *region = rex_innermost_region;
+  return region->team != NULL &&
+         __atomic_load_n(&region->team->request, __ATOMIC_ACQUIRE) != 0 &&
+         rex_leave_at_barrier(region, true);
+}
+
+int rex_omp_cancel_region(void) {
+  rex_region_t *region = rex_innermost_region;
+  if (region->team == NULL)
+    return 0;
+  /* The threads that cancel the region at the same time are ahead of the same
+     barrier. */
+  __atomic_store_n(&region->team->request, region->barriers + 1,
+                   __ATOMIC_RELEASE);
+  return rex_leave_at_barrier(region, true);
+}
+
+/* The region of the running code, if it can be canceled. Another one can be
+   inside of the region that rex_innermost_region describes. */
+static rex_region_t *rex_get_region(void) {
+  rex_region_t *region = rex_innermost_region;
+  return region != NULL && region->team != NULL &&
+                 region->level == omp_get_level()
+             ? region
+             : NULL;
+}
+
+/* Tell the threads that wait to leave that more barriers follow. */
+static void rex_announce_barriers(const rex_region_t *region, int barriers) {
+  __atomic_store_n(&region->team->function_barrier, region->barriers + barriers,
+                   __ATOMIC_RELEASE);
+}
+
+void rex_omp_barrier(void) {
+  rex_region_t *region = rex_get_region();
+  if (region == NULL) {
+    __kmpc_barrier(NULL, __kmpc_global_thread_num(NULL));
+    return;
+  }
+  rex_announce_barriers(region, 1);
+  rex_wait_in_region(region, false);
+}
+
+void *rex_omp_copyprivate(void *source) {
+  const int thread = __kmpc_global_thread_num(NULL);
+  rex_region_t *region = rex_get_region();
+  if (region == NULL)
+    return __kmpc_copyprivate_light(NULL, thread, source);
+  rex_announce_barriers(region, 1);
+  __atomic_add_fetch(&region->team->arrivals, 1, __ATOMIC_ACQ_REL);
+  source = __kmpc_copyprivate_light(NULL, thread, source);
+  ++region->barriers;
+  return source;
+}
+
+void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
+                        int64_t stride, int64_t chunk) {
+  const rex_loop_t description = {size,   schedule, lower, upper,
+                                  stride, chunk,    NULL};
+  rex_region_t *region = rex_get_region();
+  if (region != NULL) {
+    rex_loop_t **link = &region->last_loop->next;
+    rex_loop_t *loop = __atomic_load_n(link, __ATOMIC_ACQUIRE);
+    if (loop == NULL) {
+      rex_loop_t *own = rex_allocate(sizeof *own);
+      *own = description;
+      if (__atomic_compare_exchange_n(link, &loop, own, false, __ATOMIC_ACQ_REL,
+                                      __ATOMIC_ACQUIRE))
+        loop = own;
+      else
+        free(own);
+    }
+    region->last_loop = loop;
+  }
+  rex_start_loop(&description);
+}
+
+/* All threads look for a request between two barriers, so no thread can cancel
+   the next loop before that. The runtime's function waits three times if there
+   is a request, and withdraws it. */
+void rex_omp_end_cancellation(int construct) {
+  const int thread = __kmpc_global_thread_num(NULL);
+  rex_region_t *region = rex_get_region();
+  if (region != NULL)
+    rex_announce_barriers(region, 2);
+  if (region != NULL)
+    rex_wait_in_region(region, false);
+  else
+    __kmpc_barrier(NULL, thread);
+  if (!__kmpc_cancellationpoint(NULL, thread, construct)) {
+    rex_omp_barrier();
+    return;
+  }
+  const int barriers = 3;
+  if (region != NULL) {
+    rex_announce_barriers(region, barriers);
+    __atomic_add_fetch(&region->team->arrivals, barriers, __ATOMIC_ACQ_REL);
+  }
+  (void)__kmpc_cancel_barrier(NULL, thread);
+  if (region != NULL)
+    region->barriers += barriers;
+}
+
+/* The tasks of a region inside of a canceled one belong to that region. */
+static bool rex_is_region_canceled(void) {
+  const rex_region_t *region = rex_get_region();
+  return region != NULL &&
+         __atomic_load_n(&region->team->request, __ATOMIC_ACQUIRE) != 0;
+}
+
+int rex_omp_check_task(void) {
+  return rex_is_region_canceled() ||
+         __kmpc_cancellationpoint(NULL, __kmpc_global_thread_num(NULL), 4);
+}
+
+static rex_task_payload_t *rex_get_payload(void *task_ptr) {
   rex_kmp_task_t *task = (rex_kmp_task_t *)task_ptr;
   if (task == NULL || task->shareds == NULL) {
     fprintf(stderr, "REX OpenMP lowering: invalid task payload\n");
     ROSE_ABORT();
   }
+  return (rex_task_payload_t *)task->shareds;
+}
 
-  rex_task_payload_t *payload = (rex_task_payload_t *)task->shareds;
-  if (payload->runner == NULL || payload->cleanup == NULL) {
-    fprintf(stderr, "REX OpenMP lowering: missing task runner or cleanup\n");
-    ROSE_ABORT();
-  }
+static int rex_task_entry(int gtid, void *task_ptr) {
+  (void)gtid;
+  rex_task_payload_t *payload = rex_get_payload(task_ptr);
+  if (!rex_is_region_canceled())
+    payload->runner(payload->runner_data);
+  return 0;
+}
 
-  payload->runner(payload->runner_data);
+/* The runtime also calls this for tasks that it discards. */
+static int rex_task_destructor(int gtid, void *task_ptr) {
+  (void)gtid;
+  rex_task_payload_t *payload = rex_get_payload(task_ptr);
   payload->cleanup(payload->cleanup_data);
   return 0;
 }
@@ -194,7 +522,8 @@ static void rex_submit_task(void (*runner)(void *), void *runner_data,
   }
 
   const int gtid = __kmpc_global_thread_num(NULL);
-  const int flags = (untied ? 0 : 1) | (final_clause ? 2 : 0);
+  const int has_destructor = 8;
+  const int flags = (untied ? 0 : 1) | (final_clause ? 2 : 0) | has_destructor;
   rex_kmp_task_t *task = (rex_kmp_task_t *)__kmpc_omp_task_alloc(
       NULL, gtid, flags, sizeof(rex_kmp_task_t), sizeof(rex_task_payload_t),
       (void *)rex_task_entry);
@@ -208,6 +537,7 @@ static void rex_submit_task(void (*runner)(void *), void *runner_data,
   payload->runner_data = runner_data;
   payload->cleanup = cleanup;
   payload->cleanup_data = cleanup_data;
+  task->data1.destructors = rex_task_destructor;
 
   if (if_clause && dependences != NULL) {
     (void)__kmpc_omp_task_with_deps(NULL, gtid, task, dependences->count,
@@ -219,7 +549,7 @@ static void rex_submit_task(void (*runner)(void *), void *runner_data,
       __kmpc_omp_wait_deps(NULL, gtid, dependences->count, dependences->items,
                            0, NULL);
     __kmpc_omp_task_begin_if0(NULL, gtid, task);
-    rex_task_entry(gtid, task);
+    runner(runner_data);
     __kmpc_omp_task_complete_if0(NULL, gtid, task);
   }
   free(dependences);
@@ -271,6 +601,4 @@ void XOMP_taskwait(void) {
   (void)__kmpc_omp_taskwait(NULL, __kmpc_global_thread_num(NULL));
 }
 
-void XOMP_barrier(void) {
-  __kmpc_barrier(NULL, __kmpc_global_thread_num(NULL));
-}
+void XOMP_barrier(void) { rex_omp_barrier(); }

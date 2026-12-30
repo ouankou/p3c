@@ -4112,8 +4112,21 @@ buildThreadCallStmt(const std::string &name, SgVariableDeclaration *global_tid,
       buildThreadCall(name, buildVoidType(), global_tid, scope, arguments));
 }
 
+// The functions of the parallel regions that can't be canceled
+static std::set<SgFunctionDeclaration *> uncanceled_functions;
+
+// Whether the parallel region around a node can be canceled. That isn't known
+// if the region is in another function.
+static bool canRegionBeCanceled(SgNode *node) {
+  return uncanceled_functions.count(
+             getEnclosingFunctionDeclaration(node, true)) == 0;
+}
+
 static SgStatement *buildBarrierCall(SgVariableDeclaration *global_tid,
                                      SgScopeStatement *scope) {
+  if (canRegionBeCanceled(scope))
+    return buildFunctionCallStmt("rex_omp_barrier", buildVoidType(),
+                                 buildExprListExp(), scope);
   return buildThreadCallStmt("__kmpc_barrier", global_tid, scope);
 }
 
@@ -4218,17 +4231,21 @@ static void setLinearVariables(const LinearVariables &linear_variables,
     prependStatementList(values, ensureBasicBlockAsBodyOfFor(loop));
 }
 
+bool copiesInAndOut(SgOmpClauseBodyStatement *target) {
+  const SgInitializedNamePtrList copied =
+      collectClauseVariables(target, V_SgOmpFirstprivateClause);
+  return std::any_of(
+      copied.begin(), copied.end(), [&](SgInitializedName *name) {
+        return isInClauseVariableList(name, target, V_SgOmpLastprivateClause);
+      });
+}
+
 // A thread can reach the last iteration and assign the original variable while
 // another one still copies its value, unless all copies exist first.
 static void appendCopyBarrier(SgOmpClauseBodyStatement *target,
                               SgVariableDeclaration *global_tid,
                               SgBasicBlock *bb1) {
-  const SgInitializedNamePtrList copied =
-      collectClauseVariables(target, V_SgOmpFirstprivateClause);
-  if (hasClause(target, V_SgOmpLinearClause) ||
-      std::any_of(copied.begin(), copied.end(), [&](SgInitializedName *name) {
-        return isInClauseVariableList(name, target, V_SgOmpLastprivateClause);
-      }))
+  if (hasClause(target, V_SgOmpLinearClause) || copiesInAndOut(target))
     appendStatement(buildBarrierCall(global_tid, bb1), bb1);
 }
 
@@ -4415,13 +4432,19 @@ void transOmpLoop(SgNode *node) {
                                      : buildIntVal(1),
       loop_var_type, bb1);
   if (schedule.is_dispatched) {
-    appendStatement(buildThreadCallStmt(
-                        get_kmpc_dispatch_init_name(use_64_runtime), global_tid,
-                        bb1,
-                        {buildIntVal(schedule.kind), buildVarRefExp(lower_decl),
-                         buildVarRefExp(upper_decl),
-                         buildVarRefExp(stride_decl), chunk_size}),
-                    bb1);
+    std::vector<SgExpression *> loop = {
+        buildIntVal(schedule.kind), buildVarRefExp(lower_decl),
+        buildVarRefExp(upper_decl), buildVarRefExp(stride_decl), chunk_size};
+    SgStatement *start = nullptr;
+    if (canRegionBeCanceled(bb1)) {
+      loop.insert(loop.begin(), buildIntVal(use_64_runtime ? 8 : 4));
+      start = buildFunctionCallStmt("rex_omp_start_loop", buildVoidType(),
+                                    buildExprListExp(loop), bb1);
+    } else {
+      start = buildThreadCallStmt(get_kmpc_dispatch_init_name(use_64_runtime),
+                                  global_tid, bb1, loop);
+    }
+    appendStatement(start, bb1);
   } else {
     appendStatement(
         buildThreadCallStmt(
@@ -4435,6 +4458,7 @@ void transOmpLoop(SgNode *node) {
 
   // A thread runs one part of the loop, or one chunk after the other.
   SgBasicBlock *chunk_body = bb1;
+  SgWhileStmt *chunks = nullptr;
   if (schedule.is_dispatched || schedule.chunk_size != nullptr) {
     SgType *logical_type = exactLogicalResultType();
     SgExpression *has_chunk = nullptr;
@@ -4451,7 +4475,8 @@ void transOmpLoop(SgNode *node) {
       has_chunk = buildGreaterOrEqualOp(buildVarRefExp(lower_decl),
                                         buildVarRefExp(end_decl), logical_type);
     chunk_body = buildBasicBlock();
-    appendStatement(buildWhileStmt(has_chunk, chunk_body), bb1);
+    chunks = buildWhileStmt(has_chunk, chunk_body);
+    appendStatement(chunks, bb1);
   }
 
   // The upper bound of the last chunk can be beyond the end of the loop.
@@ -4493,6 +4518,8 @@ void transOmpLoop(SgNode *node) {
                       chunk_body);
   }
 
+  const bool can_be_canceled = canBeCanceled(for_loop);
+  cancelWorksharing(for_loop, schedule.is_dispatched ? chunks : nullptr, bb1);
   if (attributes != nullptr)
     returnLoopAttributes(for_loop, attributes);
 
@@ -4502,7 +4529,9 @@ void transOmpLoop(SgNode *node) {
     appendStatement(
         buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
   if (!hasClause(target, V_SgOmpNowaitClause))
-    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
+    appendStatement(can_be_canceled ? buildEndOfCancellation(target, bb1)
+                                    : buildBarrierCall(global_tid, bb1),
+                    bb1);
 
   for (SgExpression *head : {linear_variables.lower, linear_variables.stride})
     SageInterface::discardAST(head);
@@ -4844,6 +4873,7 @@ void transOmpParallel(SgNode *node) {
   ROSE_ASSERT(node != NULL);
   SgOmpParallelStatement *target = isSgOmpParallelStatement(node);
   ROSE_ASSERT(target != NULL);
+  const bool can_be_canceled = cancelRegion(target);
 
   SgExpression *cached_if_condition = NULL;
   if (hasClause(target, V_SgOmpIfClause)) {
@@ -4887,6 +4917,8 @@ void transOmpParallel(SgNode *node) {
                // means pointer dereferencing)
   SgFunctionDeclaration *outlined_func =
       generateOutlinedTask(node, wrapper_name, syms, pdSyms3);
+  if (!can_be_canceled)
+    uncanceled_functions.insert(outlined_func);
   auto *outlined_declaration =
       isSgFunctionDeclaration(outlined_func->get_firstNondefiningDeclaration());
 
@@ -7768,6 +7800,9 @@ void transOmpSections(SgNode *node) {
                               advance_block, NULL),
                   while_body);
 
+  const bool can_be_canceled = canBeCanceled(while_stmt);
+  cancelWorksharing(while_stmt, nullptr, bb1);
+
   // This should happen before the barrier is inserted.
   transOmpVariables(target, bb1, sec_last_iter_decl);
 
@@ -7775,7 +7810,9 @@ void transOmpSections(SgNode *node) {
       buildThreadCallStmt("__kmpc_for_static_fini", global_tid, bb1), bb1);
 
   if (!hasClause(target, V_SgOmpNowaitClause))
-    appendStatement(buildBarrierCall(global_tid, bb1), bb1);
+    appendStatement(can_be_canceled ? buildEndOfCancellation(target, bb1)
+                                    : buildBarrierCall(global_tid, bb1),
+                    bb1);
   SgStatementPtrList consumed_sections;
   consumed_sections.swap(sections_block->get_statements());
   for (SgStatement *section : consumed_sections) {
@@ -7963,7 +8000,11 @@ void transOmpBarrier(SgNode *node) {
     retireConsumedOmpDirective(target);
     return;
   }
-  replaceByThreadCall(target, "__kmpc_barrier");
+  if (!canRegionBeCanceled(target))
+    return replaceByThreadCall(target, "__kmpc_barrier");
+  replaceStatement(target, buildBarrierCall(nullptr, target->get_scope()),
+                   true);
+  retireConsumedOmpDirective(target);
 }
 
 //! Simply replace the pragma with a function call to __sync_synchronize ();
@@ -9822,11 +9863,15 @@ void transOmpScope(SgNode *node) {
   auto *target = isSgOmpScopeStatement(node);
   ROSE_ASSERT(target != nullptr);
   SgScopeStatement *scope = target->get_scope();
-  SgVariableDeclaration *global_tid = insertGlobalTid(target);
-  const bool has_barrier = !hasClause(target, V_SgOmpNowaitClause);
+  SgStatement *barrier = hasClause(target, V_SgOmpNowaitClause)
+                             ? nullptr
+                             : buildBarrierCall(canRegionBeCanceled(scope)
+                                                    ? nullptr
+                                                    : insertGlobalTid(target),
+                                                scope);
   SgBasicBlock *region = replaceByRegion(target);
-  if (has_barrier)
-    insertStatementAfter(region, buildBarrierCall(global_tid, scope));
+  if (barrier != nullptr)
+    insertStatementAfter(region, barrier);
 }
 
 // The thread that ran the single region leaves the addresses of its copyprivate
@@ -9875,11 +9920,15 @@ static void transOmpCopyprivate(SgOmpSingleStatement *target, SgIfStmt *if_stmt,
   };
 
   SgBasicBlock *copies = buildBasicBlock();
+  SgExpression *published =
+      canRegionBeCanceled(scope)
+          ? buildFunctionCallExp("rex_omp_copyprivate", address_type,
+                                 buildExprListExp(buildVarRefExp(source)),
+                                 scope)
+          : buildThreadCall("__kmpc_copyprivate_light", address_type,
+                            global_tid, scope, {buildVarRefExp(source)});
   SgStatement *publish = buildAssignStatement(
-      buildVarRefExp(source),
-      buildCastExp(buildThreadCall("__kmpc_copyprivate_light", address_type,
-                                   global_tid, scope, {buildVarRefExp(source)}),
-                   list_type));
+      buildVarRefExp(source), buildCastExp(published, list_type));
   insertStatementAfter(if_stmt, publish);
   insertStatementAfter(
       publish, buildIfStmt(buildNotEqualOp(buildVarRefExp(source), build_list(),
@@ -10692,7 +10741,10 @@ static void requireLowerableClauses(const OpenMPNodes &openmp) {
     SgOmpExecStatement *directive = isSgOmpExecStatement(node);
     if (directive == nullptr || !directive->isOutputInCodeGeneration())
       continue;
-    if (const char *unsupported = unsupportedInKernel(directive))
+    const char *unsupported = unsupportedInKernel(directive);
+    if (unsupported == nullptr)
+      unsupported = unsupportedCancellation(directive);
+    if (unsupported != nullptr)
       failUnsupportedClause(directive, unsupported);
   }
 }
@@ -10987,6 +11039,7 @@ void lower_omp(SgSourceFile *file) {
   // post processing
   post_processing(file);
   Outliner::clearCaptures();
+  uncanceled_functions.clear();
   delete target_outlined_function_list;
   target_outlined_function_list = nullptr;
 }

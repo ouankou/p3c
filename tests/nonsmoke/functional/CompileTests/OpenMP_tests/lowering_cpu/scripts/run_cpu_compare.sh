@@ -22,7 +22,7 @@ device_dir="${12}"
 device_compiler="${13}"
 lowering_options=("${@:14}")
 
-if [[ "$mode" != "exact" && "$mode" != "sort" ]]; then
+if [[ "$mode" != "exact" && "$mode" != "sort" && "$mode" != "silent" ]]; then
   echo "ERROR(${case_name}): invalid mode '$mode'" >&2
   exit 2
 fi
@@ -95,8 +95,10 @@ run_program() {
 }
 
 # Build original source with LLVM OpenMP runtime.
-"$compiler" "${compile_flags[@]}" -c "$input_file" -o "$workdir/orig.o"
-"$compiler" "$workdir/orig.o" "${link_flags[@]}" -o "$workdir/orig.exe"
+if [[ "$mode" != "silent" ]]; then
+  "$compiler" "${compile_flags[@]}" -c "$input_file" -o "$workdir/orig.o"
+  "$compiler" "$workdir/orig.o" "${link_flags[@]}" -o "$workdir/orig.exe"
+fi
 
 # Lower and build transformed source.
 (
@@ -165,7 +167,12 @@ repeats=5
 
 for threads in "${thread_counts[@]}"; do
   for i in $(seq 1 "$repeats"); do
-    run_program orig.exe "$threads" "$workdir/orig_${threads}_${i}"
+    if [[ "$mode" == "silent" ]]; then
+      : > "$workdir/orig_${threads}_${i}.out"
+      : > "$workdir/orig_${threads}_${i}.err"
+    else
+      run_program orig.exe "$threads" "$workdir/orig_${threads}_${i}"
+    fi
     run_program lowered.exe "$threads" "$workdir/low_${threads}_${i}"
 
     canonicalize "$workdir/orig_${threads}_${i}.out" "$workdir/orig_${threads}_${i}.canon"

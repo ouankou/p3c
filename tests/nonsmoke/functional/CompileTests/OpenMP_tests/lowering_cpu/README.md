@@ -10,6 +10,7 @@ For each test case, the harness runs both binaries repeatedly with `OMP_NUM_THRE
 Comparison modes:
 
 - `exact`: strict stdout/stderr match
+- `silent`: the lowered program checks its results and prints only errors, for programs that Clang's version can't run reliably
 - `sort`: preserves first line and sorts the remaining stdout lines (used for expected print interleaving differences)
 
 ## Device regions

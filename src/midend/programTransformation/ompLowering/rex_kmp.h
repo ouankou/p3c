@@ -133,6 +133,32 @@ int rex_omp_taskloop_part(long long task, long long tasks,
                           long long strict_size, long long *lower,
                           long long *upper, long long stride, int is_increasing,
                           int is_unsigned);
+/* Each thread calls these at the start and the end of a parallel region that
+   can be canceled. The threads share the state, which is null at first.
+   Explicit tasks that have not started when the region is canceled don't run.
+ */
+void rex_omp_enter_region(void **state);
+void rex_omp_leave_region(void);
+/* Cancel such a region, look for a request, or wait at a barrier of the region.
+   These return whether the thread has to leave the region, which all threads do
+   after the same barrier. */
+int rex_omp_cancel_region(void);
+int rex_omp_check_region(void);
+int rex_omp_leave_at_barrier(void);
+/* Whether the taskgroup or the region of a task has been canceled */
+int rex_omp_check_task(void);
+/* Such a region uses these where its threads can't leave: inside of constructs
+   and in functions that it calls. A function outside of a parallel region
+   always uses them, since every region can call it. */
+void rex_omp_barrier(void);
+void *rex_omp_copyprivate(void *source);
+/* Start a loop whose iterations the runtime hands out. The size is that of the
+   loop's variable. */
+void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
+                        int64_t stride, int64_t chunk);
+/* The barrier after a loop or sections that can be canceled. The next ones
+   start without a cancellation. */
+void rex_omp_end_cancellation(int construct);
 void __kmpc_fork_call(ident_t *, int, kmpc_micro_t, ...);
 void __kmpc_atomic_start(void);
 void __kmpc_atomic_end(void);
@@ -146,6 +172,9 @@ void __kmpc_end_master(ident_t *, int);
 int __kmpc_masked(ident_t *, int, int);
 void __kmpc_end_masked(ident_t *, int);
 void __kmpc_barrier(ident_t *, int);
+int __kmpc_cancel(ident_t *, int, int);
+int __kmpc_cancellationpoint(ident_t *, int, int);
+int __kmpc_cancel_barrier(ident_t *, int);
 void __kmpc_ordered(ident_t *, int);
 void __kmpc_end_ordered(ident_t *, int);
 void __kmpc_critical(ident_t *, int, void *);
