@@ -243,7 +243,8 @@ endforeach()
 
 # These check their own results, because Clang's programs can hang.
 set(OMP_LOWERING_CPU_SILENT_CASES
-    rex_omp_lowering_canceled_regions.cpp)
+    rex_omp_lowering_canceled_regions.cpp
+    rex_omp_lowering_last_iterations.c)
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SILENT_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} silent)
