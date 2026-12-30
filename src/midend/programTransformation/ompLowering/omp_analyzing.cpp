@@ -4,6 +4,7 @@
 #include "sage3basic.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "Outliner.hh"
 
 using namespace std;
 using namespace SageBuilder;
@@ -1513,6 +1514,18 @@ void normalizeOmpTargetOffloadingUnits(SgFile *file) {
   }
 }
 
+// The parts of a combined directive that become functions have their own nodes
+// already.
+static void useConstantValues(SgSourceFile *file) {
+  std::vector<SgStatement *> regions;
+  for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement))
+    if ((leafConstructs(node) & (kTarget | kTeams | kParallel)) != 0 ||
+        isSgOmpTaskStatement(node) != nullptr ||
+        isSgOmpTaskloopStatement(node) != nullptr)
+      regions.push_back(isSgStatement(node));
+  Outliner::useConstantValues(regions);
+}
+
 void analyze_omp(SgSourceFile *file) {
   clearImplicitTargetMapVariables();
 
@@ -1541,6 +1554,8 @@ void analyze_omp(SgSourceFile *file) {
             V_SgOmpParallelMasterTaskloopSimdStatement}))
     if (!hasAuxiliaryOwner(directive))
       separateConstructs(directive);
+
+  useConstantValues(file);
 
   combineTargetDirectives(file);
 

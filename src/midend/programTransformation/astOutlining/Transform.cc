@@ -1193,6 +1193,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   ASTtools::cutPreprocInfo(s, PreprocessingInfo::before, ppi_before);
   ASTtools::cutPreprocInfo(s, PreprocessingInfo::after, ppi_after);
 
+  useConstantValues({s});
+
   // Determine variables to be passed to outlined routine.
   // ----------------------------------------------------------
   // Also collect symbols which must use pointer dereferencing if replaced

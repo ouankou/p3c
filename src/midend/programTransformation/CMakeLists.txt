@@ -35,6 +35,7 @@ add_library(midend_pt OBJECT
   astOutlining/PragmaInterface.cc
   astOutlining/StmtRewrite.cc
   astOutlining/CollectVars.cc
+  astOutlining/Constants.cc
   astOutlining/ThisExprs.cc
   astOutlining/Copy.cc
   astOutlining/If.cc

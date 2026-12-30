@@ -264,10 +264,8 @@ static void appendExplicitTemplateArguments(
   }
 }
 
-// The nodes of a name that is built here have no place in the source.
-static SgTemplateArgument *copyArgument(const SgTemplateArgument *argument) {
-  SgTemplateArgument *copy = SageInterface::deepCopy(argument);
-  for (SgNode *node : RoseAst(copy)) {
+void Outliner::removeSourcePositions(SgNode *tree) {
+  for (SgNode *node : RoseAst(tree)) {
     auto *located = isSgLocatedNode(node);
     if (located == nullptr)
       continue;
@@ -280,6 +278,12 @@ static SgTemplateArgument *copyArgument(const SgTemplateArgument *argument) {
       expression->set_operatorPosition(nullptr);
     }
   }
+}
+
+// The nodes of a name that is built here have no place in the source.
+static SgTemplateArgument *copyArgument(const SgTemplateArgument *argument) {
+  SgTemplateArgument *copy = SageInterface::deepCopy(argument);
+  Outliner::removeSourcePositions(copy);
   return copy;
 }
 

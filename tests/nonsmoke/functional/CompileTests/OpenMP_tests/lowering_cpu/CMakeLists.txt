@@ -19,6 +19,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_compound_literals.c
     rex_omp_lowering_compound_literals.cpp
     rex_omp_lowering_constant_arrays.c
+    rex_omp_lowering_constants.cpp
     rex_omp_lowering_constructor_functions.c
     rex_omp_lowering_copyin.c
     rex_omp_lowering_copied_expressions.cpp
@@ -33,6 +34,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_atomics.c
     rex_omp_lowering_device_classes.cpp
     rex_omp_lowering_device_conditions.c
+    rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_data.c
     rex_omp_lowering_device_deduced_types.cpp
     rex_omp_lowering_device_dependences.c
@@ -167,6 +169,8 @@ endif()
 # These also run with -rose:unparse_tokens.  Unchanged code is copied from the
 # source then, so a change that isn't recorded gets lost.
 set(OMP_LOWERING_CPU_TOKEN_CASES
+    rex_omp_lowering_constants.cpp
+    rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_target_variables.cpp
