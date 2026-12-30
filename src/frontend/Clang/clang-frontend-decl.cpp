@@ -40080,9 +40080,9 @@ void ClangToSageTranslator::translateTemplateInitializer(
                                         "translateTemplateInitializer");
 }
 
-// The headers of the enclosing class templates in front of a variable template
-// that is defined outside of them.  Their parameters are visible as long as
-// this object exists.
+// The headers of the enclosing class templates in front of an enumeration or a
+// variable template that is written outside of them.  Their parameters are
+// visible as long as this object exists.
 class ClangToSageTranslator::OuterTemplateHeaders {
   struct Header {
     const clang::TemplateParameterList *written;
@@ -40092,18 +40092,19 @@ class ClangToSageTranslator::OuterTemplateHeaders {
   std::vector<Header> headers;
 
 public:
-  OuterTemplateHeaders(ClangToSageTranslator &owner,
-                       const clang::VarDecl *variable, SgScopeStatement *scope)
+  // Clang keeps the headers also in declarations that the source doesn't
+  // write.  Those have another range.
+  OuterTemplateHeaders(
+      ClangToSageTranslator &owner, const clang::Decl *declaration,
+      llvm::ArrayRef<clang::TemplateParameterList *> written_headers,
+      SgScopeStatement *scope)
       : translator(owner) {
-    if (variable == nullptr)
-      return;
-    const char *consumer = "outer headers of a variable template";
-    for (clang::TemplateParameterList *written :
-         variable->getTemplateParameterLists()) {
+    const char *consumer = "outer headers of a declaration";
+    for (clang::TemplateParameterList *written : written_headers) {
       ASSERT_not_null(written);
       if (!written->getTemplateLoc().isValid() ||
           !sourceRangeContainsLocation(
-              variable->getSourceRange(), written->getTemplateLoc(),
+              declaration->getSourceRange(), written->getTemplateLoc(),
               &translator.p_compiler_instance->getSourceManager())) {
         continue;
       }
@@ -40135,19 +40136,21 @@ public:
   void addParameters(ClangTemplateParameterMap &names) const {
     for (const Header &header : headers) {
       for (auto &[coordinate, identity] : collectExactTemplateParameters(
-               header.written, "outer header of a variable template")) {
+               header.written, "outer header of a declaration")) {
         auto inserted = names.emplace(coordinate, identity);
         ASSERT_require(inserted.second || inserted.first->second == identity);
       }
     }
   }
 
-  void publish(SgVariableDeclaration *declaration) const {
+  void publish(SgDeclarationStatement *declaration) const {
+    SgTemplateParameterListPtrList *result =
+        SageBuilder::getSourceSpelledTemplateHeaders(declaration);
+    ASSERT_not_null(result);
     for (const Header &header : headers) {
-      declaration->get_sourceSpelledTemplateHeaders().push_back(
-          translator.buildWrittenTemplateHeader(
-              header.written, *header.parameters, declaration,
-              "outer header of a variable template"));
+      result->push_back(translator.buildWrittenTemplateHeader(
+          header.written, *header.parameters, declaration,
+          "outer header of a declaration"));
     }
   }
 };
@@ -40256,7 +40259,10 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
                                      : nullptr;
 
   OuterTemplateHeaders outer_headers(
-      *this, semantic_var_template ? nullptr : templated_decl, scope);
+      *this, templated_decl,
+      semantic_var_template ? llvm::ArrayRef<clang::TemplateParameterList *>()
+                            : templated_decl->getTemplateParameterLists(),
+      scope);
 
   SgDeclarationScope *parameter_scope = SageBuilder::buildDeclarationScope();
   ASSERT_not_null(parameter_scope);
@@ -49200,6 +49206,13 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
     }
   }
 
+  // The type and the constants can name the parameters of the headers.
+  OuterTemplateHeaders outer_headers(
+      *this, enum_decl,
+      semantic_only_enum ? llvm::ArrayRef<clang::TemplateParameterList *>()
+                         : enum_decl->getTemplateParameterLists(),
+      symbol_scope);
+
   SgType *enum_field_type = nullptr;
   clang::TypeSourceInfo *source_underlying_type_info = nullptr;
   if (enum_decl->isFixed()) {
@@ -49253,7 +49266,9 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
         isSgEnumDeclaration(sg_enum_decl->get_firstNondefiningDeclaration()),
         isSgEnumDeclaration(sg_enum_decl->get_definingDeclaration())}) {
     if (decl != nullptr) {
-      if (enum_field_type != nullptr)
+      // Each declaration writes the type with the names of its own headers.
+      if (enum_field_type != nullptr &&
+          (decl == sg_enum_decl || decl->get_field_type() == nullptr))
         decl->set_field_type(enum_field_type);
       decl->set_promotion_type(enum_promotion_type);
       decl->set_isScopedEnum(enum_decl->isScoped());
@@ -49563,6 +49578,7 @@ bool ClangToSageTranslator::VisitEnumDecl(clang::EnumDecl *enum_decl,
   }
   preserveExplicitDeclarationQualifier(
       sg_enum_decl, writtenTagQualifierLoc(enum_decl), p_compiler_instance);
+  outer_headers.publish(sg_enum_decl);
 
   publishExactEffectiveDeclarationAccess(enum_decl, sg_enum_decl,
                                          "VisitEnumDecl");
@@ -80259,8 +80275,10 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       var_template_partial_specialization_decl->getTemplateArgsAsWritten();
   ROSE_ASSERT(semantic_partial || written_partial_arguments != nullptr);
   OuterTemplateHeaders outer_headers(
-      *this,
-      semantic_partial ? nullptr : var_template_partial_specialization_decl,
+      *this, var_template_partial_specialization_decl,
+      semantic_partial ? llvm::ArrayRef<clang::TemplateParameterList *>()
+                       : var_template_partial_specialization_decl
+                             ->getTemplateParameterLists(),
       scope);
   SgDeclarationScope *parameter_scope = SageBuilder::buildDeclarationScope();
   ASSERT_not_null(parameter_scope);

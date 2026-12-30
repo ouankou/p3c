@@ -13575,57 +13575,33 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         templateDeclaration);
   }
 
-  if (SgClassDeclaration *classDeclaration = isSgClassDeclaration(n)) {
-    SgScopeStatement *declarationScope = classDeclaration->get_scope();
+  if (SgTemplateParameterListPtrList *headers =
+          SageBuilder::getSourceSpelledTemplateHeaders(
+              isSgDeclarationStatement(n))) {
+    SgDeclarationStatement *declaration = isSgDeclarationStatement(n);
+    SgScopeStatement *declarationScope = declaration->get_scope();
     if (declarationScope == nullptr) {
       fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[class-declaration-context]: source "
-              "class declaration has no semantic scope\n");
+              "REX_UNPARSE_INVARIANT[declaration-context]: source "
+              "declaration=%p/%s has no semantic scope\n",
+              static_cast<void *>(declaration),
+              declaration->class_name().c_str());
       ROSE_ABORT();
     }
-    for (SgTemplateParameterList *parameterList :
-         classDeclaration->get_sourceSpelledTemplateHeaders()) {
-      if (parameterList == nullptr ||
-          parameterList->get_parent() != classDeclaration) {
+    for (SgTemplateParameterList *header : *headers) {
+      if (header == nullptr || header->get_parent() != declaration) {
         fprintf(stderr,
-                "REX_AST_INVARIANT[class-template-header]: source-spelled "
-                "header is not owned by its exact class declaration\n");
+                "REX_AST_INVARIANT[source-template-header]: a header of "
+                "declaration=%p/%s is not owned by it\n",
+                static_cast<void *>(declaration),
+                declaration->class_name().c_str());
         ROSE_ABORT();
       }
-      for (SgTemplateParameter *parameter : parameterList->get_args()) {
-        qualifyTemplateParameter(parameter, declarationScope, classDeclaration);
-      }
-      if (SgExpression *clause = parameterList->get_requiresClause())
+      for (SgTemplateParameter *parameter : header->get_args())
+        qualifyTemplateParameter(parameter, declarationScope, declaration);
+      if (SgExpression *clause = header->get_requiresClause())
         generateNestedTraversalWithExplicitScope(clause, declarationScope,
-                                                 classDeclaration);
-    }
-  }
-
-  if (SgFunctionDeclaration *functionDeclaration = isSgFunctionDeclaration(n)) {
-    SgScopeStatement *declarationScope = functionDeclaration->get_scope();
-    if (declarationScope == nullptr) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[function-declaration-context]: source "
-              "function declaration has no semantic scope\n");
-      ROSE_ABORT();
-    }
-    for (SgTemplateParameterList *parameterList :
-         functionDeclaration->get_sourceSpelledTemplateHeaders()) {
-      if (parameterList == nullptr ||
-          parameterList->get_parent() != functionDeclaration) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[function-template-header]: "
-                "source-spelled header is not owned by its exact function "
-                "declaration\n");
-        ROSE_ABORT();
-      }
-      for (SgTemplateParameter *parameter : parameterList->get_args()) {
-        qualifyTemplateParameter(parameter, declarationScope,
-                                 functionDeclaration);
-      }
-      if (SgExpression *clause = parameterList->get_requiresClause())
-        generateNestedTraversalWithExplicitScope(clause, declarationScope,
-                                                 functionDeclaration);
+                                                 declaration);
     }
   }
 
@@ -13639,29 +13615,6 @@ NameQualificationTraversal::evaluateInheritedAttribute(
   SgVariableDeclaration *variableDeclaration = isSgVariableDeclaration(n);
   if (variableDeclaration != NULL) {
     SgScopeStatement *declarationScope = variableDeclaration->get_scope();
-    if (declarationScope == nullptr) {
-      fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[variable-declaration-context]: source "
-              "variable declaration has no semantic scope\n");
-      ROSE_ABORT();
-    }
-    for (SgTemplateParameterList *parameterList :
-         variableDeclaration->get_sourceSpelledTemplateHeaders()) {
-      if (parameterList == nullptr ||
-          parameterList->get_parent() != variableDeclaration) {
-        fprintf(stderr,
-                "REX_AST_INVARIANT[variable-template-header]: source-spelled "
-                "header is not owned by its exact variable declaration\n");
-        ROSE_ABORT();
-      }
-      for (SgTemplateParameter *parameter : parameterList->get_args()) {
-        qualifyTemplateParameter(parameter, declarationScope,
-                                 variableDeclaration);
-      }
-      if (SgExpression *clause = parameterList->get_requiresClause())
-        generateNestedTraversalWithExplicitScope(clause, declarationScope,
-                                                 variableDeclaration);
-    }
     if (SgNamedType *sourceOwnerType =
             variableDeclaration->get_sourceSpelledTemplateOwnerType()) {
       traverseType(sourceOwnerType, variableDeclaration, declarationScope,

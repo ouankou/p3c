@@ -6653,13 +6653,14 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
         ctors->get_ctors(), record, "ctors", nodes, ctors,
         /*owns_children=*/true, /*require_constructed_list=*/true);
   }
+  if (auto *headers = SageBuilder::getSourceSpelledTemplateHeaders(
+          isSgDeclarationStatement(node)))
+    appendEdgeList<SgTemplateParameterListPtrList, SgTemplateParameterList>(
+        *headers, record, "source_spelled_template_headers", nodes, node);
   if (SgVariableDeclaration *decl = isSgVariableDeclaration(node)) {
     appendEdgeList<SgInitializedNamePtrList, SgInitializedName>(
         decl->get_variables(), record, "variables", nodes, decl,
         /*owns_children=*/true, /*require_constructed_list=*/true);
-    appendEdgeList<SgTemplateParameterListPtrList, SgTemplateParameterList>(
-        decl->get_sourceSpelledTemplateHeaders(), record,
-        "source_spelled_template_headers", nodes, decl);
     SgType *source_owner_type = nullableTypeFromJson(
         record.properties.at("source_spelled_template_owner_type"), nodes);
     SgNamedType *named_source_owner = isSgNamedType(source_owner_type);
@@ -7269,11 +7270,6 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
             "AST JSON template parameter declarator differs from construction");
     }
   }
-  if (SgFunctionDeclaration *decl = isSgFunctionDeclaration(node)) {
-    appendEdgeList<SgTemplateParameterListPtrList, SgTemplateParameterList>(
-        decl->get_sourceSpelledTemplateHeaders(), record,
-        "source_spelled_template_headers", nodes, decl);
-  }
   if (SgClassDeclaration *decl = isSgClassDeclaration(node)) {
     const uint64_t lambda_id = singleEdgeTarget(record, "lambda_expression");
     auto *lambda =
@@ -7286,9 +7282,6 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
     if (decl->get_lambda_expression() != lambda)
       throw std::runtime_error(
           "AST JSON closure recipe differs from native construction");
-    appendEdgeList<SgTemplateParameterListPtrList, SgTemplateParameterList>(
-        decl->get_sourceSpelledTemplateHeaders(), record,
-        "source_spelled_template_headers", nodes, decl);
   }
   if (SgTemplateInstantiationDecl *decl = isSgTemplateInstantiationDecl(node)) {
     appendEdgeList<SgTemplateArgumentPtrList, SgTemplateArgument>(

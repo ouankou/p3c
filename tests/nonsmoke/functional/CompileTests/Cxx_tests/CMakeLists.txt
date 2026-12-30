@@ -9654,6 +9654,7 @@ foreach(_source
   rex_frontend_shared_typedefs
   rex_frontend_specialization_storage
   rex_frontend_template_headers
+  rex_frontend_member_enumerations
   rex_frontend_member_template_specializations
   rex_frontend_specialized_member_classes
   rex_frontend_specialized_friends

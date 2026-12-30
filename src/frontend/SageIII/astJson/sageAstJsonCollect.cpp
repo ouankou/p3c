@@ -1924,39 +1924,19 @@ void addOmpAuxiliaryNodes(SgNode *node, std::vector<SgNode *> &nodes,
     addSubtreeNodes(def->get_vardefn(), nodes, seen);
     addSubtreeNodes(def->get_bitfield(), nodes, seen);
   }
+  if (auto *headers = SageBuilder::getSourceSpelledTemplateHeaders(
+          isSgDeclarationStatement(node))) {
+    for (SgTemplateParameterList *header : *headers) {
+      if (header == nullptr || header->get_parent() != node) {
+        throw std::runtime_error(
+            "AST JSON source template header is not owned by its exact "
+            "declaration");
+      }
+      addSubtreeNodes(header, nodes, seen);
+    }
+  }
   if (SgVariableDeclaration *decl = isSgVariableDeclaration(node)) {
-    for (SgTemplateParameterList *header :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (header == nullptr || header->get_parent() != decl) {
-        throw std::runtime_error(
-            "AST JSON variable source template header is not owned by its "
-            "exact SgVariableDeclaration");
-      }
-      addSubtreeNodes(header, nodes, seen);
-    }
     add_type(decl->get_sourceSpelledTemplateOwnerType());
-  }
-  if (SgClassDeclaration *decl = isSgClassDeclaration(node)) {
-    for (SgTemplateParameterList *header :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (header == nullptr || header->get_parent() != decl) {
-        throw std::runtime_error(
-            "AST JSON class source template header is not owned by its exact "
-            "SgClassDeclaration");
-      }
-      addSubtreeNodes(header, nodes, seen);
-    }
-  }
-  if (SgFunctionDeclaration *decl = isSgFunctionDeclaration(node)) {
-    for (SgTemplateParameterList *header :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (header == nullptr || header->get_parent() != decl) {
-        throw std::runtime_error(
-            "AST JSON function source template header is not owned by its "
-            "exact SgFunctionDeclaration");
-      }
-      addSubtreeNodes(header, nodes, seen);
-    }
   }
   if (SgTypedefDeclaration *decl = isSgTypedefDeclaration(node)) {
     add_type(decl->get_base_type());

@@ -133,27 +133,18 @@ void writeNodeJson(std::ostream &out, SgNode *node,
                          "definingDeclaration");
     }
   }
-  if (SgVariableDeclaration *decl = isSgVariableDeclaration(node)) {
-    for (SgTemplateParameterList *parameter_list :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (parameter_list == nullptr || parameter_list->get_parent() != decl) {
+  if (auto *headers = SageBuilder::getSourceSpelledTemplateHeaders(
+          isSgDeclarationStatement(node))) {
+    for (SgTemplateParameterList *header : *headers) {
+      if (header == nullptr || header->get_parent() != node) {
         throw std::runtime_error(
-            "AST JSON variable source template header is not owned by its "
-            "exact SgVariableDeclaration");
+            "AST JSON source template header is not owned by its exact "
+            "declaration");
       }
-      append_manual_edge(parameter_list, "source_spelled_template_headers");
+      append_manual_edge(header, "source_spelled_template_headers");
     }
   }
   if (SgFunctionDeclaration *decl = isSgFunctionDeclaration(node)) {
-    for (SgTemplateParameterList *parameter_list :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (parameter_list == nullptr || parameter_list->get_parent() != decl) {
-        throw std::runtime_error(
-            "AST JSON function source template header is not owned by its "
-            "exact SgFunctionDeclaration");
-      }
-      append_manual_edge(parameter_list, "source_spelled_template_headers");
-    }
     if (SgFunctionDeclaration *pattern =
             decl->get_templateInstantiationPattern()) {
       if (pattern == decl ||
@@ -167,17 +158,6 @@ void writeNodeJson(std::ostream &out, SgNode *node,
     }
     append_manual_edge(decl->get_templateInstantiationPattern(),
                        "template_instantiation_pattern");
-  }
-  if (SgClassDeclaration *decl = isSgClassDeclaration(node)) {
-    for (SgTemplateParameterList *parameter_list :
-         decl->get_sourceSpelledTemplateHeaders()) {
-      if (parameter_list == nullptr || parameter_list->get_parent() != decl) {
-        throw std::runtime_error(
-            "AST JSON class source template header is not owned by its exact "
-            "SgClassDeclaration");
-      }
-      append_manual_edge(parameter_list, "source_spelled_template_headers");
-    }
   }
   if (SgLabelStatement *stmt = isSgLabelStatement(node)) {
     append_manual_edge(stmt->get_scope(), "scope");
