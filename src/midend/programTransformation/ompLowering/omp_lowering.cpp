@@ -3335,8 +3335,8 @@ void retireConsumedOmpDirective(SgStatement *directive) {
   SageInterface::discardAST(directive);
 }
 
-static void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
-                                        const char *contract) {
+void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
+                                 const char *contract) {
   ROSE_ASSERT(target != nullptr);
   SgStatement *body = target->get_body();
   if (body == nullptr || body->get_parent() != target) {
@@ -3348,7 +3348,11 @@ static void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
   }
   target->set_body(nullptr);
   body->set_parent(nullptr);
-  replaceStatement(target, body, true);
+  replaceStatement(target, body);
+  // The lines ahead of the directive stay ahead of those that follow it.
+  movePreprocessingInfo(target, body, PreprocessingInfo::before,
+                        PreprocessingInfo::before, true);
+  movePreprocessingInfo(target, body);
   retireConsumedOmpDirective(target);
 }
 
@@ -7883,10 +7887,14 @@ void transOmpCritical(SgNode *node) {
 }
 
 // Replace a directive without a body by a call.
-static void replaceByThreadCall(SgStatement *target, const char *name) {
+static void
+replaceByThreadCall(SgStatement *target, const char *name,
+                    const std::vector<SgExpression *> &arguments = {}) {
   SgVariableDeclaration *global_tid = insertGlobalTid(target);
   replaceStatement(
-      target, buildThreadCallStmt(name, global_tid, target->get_scope()), true);
+      target,
+      buildThreadCallStmt(name, global_tid, target->get_scope(), arguments),
+      true);
   retireConsumedOmpDirective(target);
 }
 
@@ -8467,6 +8475,16 @@ static size_t requireUnrollFactor(SgOmpUnrollStatement *target,
   ROSE_ABORT();
 }
 
+// Without a factor the compiler decides how it unrolls a loop.  The loop stays
+// as it is then.
+static bool leavesLoop(SgOmpUnrollStatement *directive) {
+  const SgOmpClausePtrList &clauses = directive->get_clauses();
+  auto *partial =
+      clauses.empty() ? nullptr : isSgOmpPartialClause(clauses.front());
+  return clauses.empty() ||
+         (partial != nullptr && partial->get_expression() == nullptr);
+}
+
 //! Lowers the OMP unroll statement
 void transOmpUnroll(SgNode *node) {
   if (node == nullptr) {
@@ -8485,6 +8503,9 @@ void transOmpUnroll(SgNode *node) {
     ROSE_ABORT();
   }
   requireOneExactStructuralEdge(target_parent, target, "unroll-owner");
+
+  if (leavesLoop(target))
+    return replaceOmpDirectiveWithBody(target, "unroll-owner");
 
   SgStatement *body = target->get_body();
   SgForStatement *for_loop = requireExactAssociatedForLoop(
@@ -10146,6 +10167,11 @@ void transformAssociatedLoops(SgSourceFile *file) {
     if (tile == nullptr &&
         (unroll == nullptr || !hasAssociatedLoops(unroll->get_parent())))
       continue;
+    if (unroll != nullptr && hasClause(unroll, V_SgOmpPartialClause) &&
+        leavesLoop(unroll)) {
+      replaceOmpDirectiveWithBody(unroll, "transformed-loop-owner");
+      continue;
+    }
     SgForStatement *loop = requireExactAssociatedForLoop(
         directive, directive->get_body(),
         AssociatedLoopPathContract::LoopTransformation, "transformed-loop");
@@ -10826,6 +10852,10 @@ static void lowerDirective(SgStatement *node) {
     return transOmpThreadprivate(node);
   case V_SgOmpTaskwaitStatement:
     return transOmpTaskwait(node);
+  case V_SgOmpTaskyieldStatement:
+    return replaceByThreadCall(node, "__kmpc_omp_taskyield", {buildIntVal(0)});
+  case V_SgOmpErrorStatement:
+    return transOmpError(isSgOmpErrorStatement(node));
   case V_SgOmpTaskgroupStatement:
     return transOmpTaskgroup(node);
   case V_SgOmpSingleStatement:

@@ -102,6 +102,11 @@ void rex_omp_wait_for_dependences(void *dependences) {
   free(list);
 }
 
+void rex_omp_error(const char *source, int is_fatal, const char *message) {
+  ident_t position = {.psource = source};
+  __kmpc_error(&position, is_fatal ? 2 : 1, message);
+}
+
 static unsigned long long rex_count_iterations(long long lower, long long upper,
                                                long long stride,
                                                int is_increasing,
