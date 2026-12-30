@@ -2335,15 +2335,7 @@ void Unparse_ExprStmt::unparseTemplateArgument(
     SgExpression *template_arg_expr = templateArgument->get_expression();
     ASSERT_not_null(template_arg_expr);
     ASSERT_not_null(template_arg_expr->get_type());
-    const bool need_paren = template_arg_expr->get_need_paren() ||
-                            isSgCommaOpExp(template_arg_expr) != NULL;
-    if (need_paren) {
-      curprint("(");
-    }
     unp->u_exprStmt->unparseExpression(template_arg_expr, newInfo);
-    if (need_paren) {
-      curprint(")");
-    }
     break;
   }
 
