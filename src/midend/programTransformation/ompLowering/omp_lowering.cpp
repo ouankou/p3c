@@ -8798,6 +8798,17 @@ static SgExpression *buildTypeLimit(SgType *type, bool largest,
                          limit_type);
 }
 
+// Whether a reduction selects a value of a type that only the instances of a
+// template know
+static bool
+selectsDependentValue(SgOmpClause::omp_reduction_identifier_enum operation,
+                      SgType *type) {
+  type = Rose::AST::unspelledType(Rose::AST::referencedType(type));
+  return (operation == SgOmpClause::e_omp_reduction_max ||
+          operation == SgOmpClause::e_omp_reduction_min) &&
+         (isSgTemplateType(type) || isSgNonrealType(type));
+}
+
 //! The value that a reduction operator starts from: it changes no other value.
 SgExpression *
 createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
@@ -8823,6 +8834,19 @@ createInitialValueExp(SgOmpClause::omp_reduction_identifier_enum r_operator,
          << endl;
     ROSE_ABORT();
   }
+}
+
+static SgStatement *
+buildInitialAssignment(SgOmpClause::omp_reduction_identifier_enum operation,
+                       SgExpression *copy, SgType *type,
+                       SgScopeStatement *scope) {
+  if (selectsDependentValue(operation, type))
+    return buildFunctionCallStmt(
+        operation == SgOmpClause::e_omp_reduction_max ? "rex_omp_set_lowest"
+                                                      : "rex_omp_set_largest",
+        buildVoidType(), buildExprListExp(copy), scope);
+  return buildAssignStatement(copy,
+                              createInitialValueExp(operation, type, scope));
 }
 
 //! Check if a variable is in a variable list of a given clause type
@@ -9672,15 +9696,14 @@ static void transOmpVariablesWithContext(
             {{orig_name, elements.copy()}}, elements.type, elements.count(),
             elements.index_type,
             [&](const std::vector<ExpressionBuilder> &element) {
-              return buildAssignStatement(
-                  element[0](),
-                  createInitialValueExp(r_operator, elements.type, bb1));
+              return buildInitialAssignment(r_operator, element[0](),
+                                            elements.type, bb1);
             },
             bb1));
       } else {
         SgVarRefExp *local = buildVarRefExp(local_decl);
-        front_stmt_list.push_back(buildAssignStatement(
-            local, createInitialValueExp(r_operator, local->get_type(), bb1)));
+        front_stmt_list.push_back(
+            buildInitialAssignment(r_operator, local, local->get_type(), bb1));
       }
     }
 
