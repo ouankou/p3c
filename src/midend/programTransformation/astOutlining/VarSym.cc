@@ -356,10 +356,31 @@ static void getVarSyms(SgNode *n, ASTtools::VarSymSet_t *p_syms) {
 
 // ========================================================================
 
-bool ASTtools::requiresVariableCapture(const SgVarRefExp *reference) {
+bool ASTtools::namesMemberWithoutObject(const SgVarRefExp *reference) {
   ROSE_ASSERT(reference != nullptr && reference->get_symbol() != nullptr);
   const SgInitializedName *name = reference->get_symbol()->get_declaration();
   ROSE_ASSERT(name != nullptr);
+  if (isSgClassDefinition(name->get_scope()) == nullptr)
+    return false;
+  auto *member = isSgVariableDeclaration(name->get_declptr());
+  if (member == nullptr || SageInterface::isStatic(member))
+    return false;
+  SgNode *parent = reference->get_parent();
+  if (auto *address = isSgAddressOfOp(parent))
+    return address->get_address_operand_form() ==
+           SgAddressOfOp::e_address_operand_qualified_id;
+  auto *access = isSgBinaryOp(parent);
+  if ((isSgDotExp(parent) || isSgArrowExp(parent)) &&
+      access->get_rhs_operand() == reference)
+    return false;
+  // Only an unevaluated operand can use a member without an object.
+  return reference->get_is_non_odr_use();
+}
+
+bool ASTtools::requiresVariableCapture(const SgVarRefExp *reference) {
+  if (namesMemberWithoutObject(reference))
+    return false;
+  const SgInitializedName *name = reference->get_symbol()->get_declaration();
   if (!reference->get_is_non_odr_use() ||
       isSgClassDefinition(name->get_scope()) == nullptr)
     return true;
