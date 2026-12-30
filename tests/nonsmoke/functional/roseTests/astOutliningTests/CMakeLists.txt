@@ -1004,24 +1004,31 @@ unset(_rex_block_scope_flavor)
 unset(_rex_block_scope_specimen)
 unset(_rex_block_scope_flags)
 
-# Outlined blocks that need the bounds of arrays without a written size, with
-# one parameter for each variable and with one for all
+# Outlined blocks that need the bounds of arrays without a written size and the
+# const of constexpr variables, with one parameter for each variable and with one
+# for all
 foreach(_ext IN ITEMS c cpp)
-  set(_target rex_outliner_open_arrays_${_ext}.passed)
-  set(_specimen ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_open_arrays.${_ext})
-  add_test(
-    NAME rex_outliner_open_arrays_${_ext}
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    COMMAND ${_rth}
-      TITLE="outline rex_outliner_open_arrays.${_ext} [${_target}]"
-      USE_SUBDIR=yes
-      CMD="$<TARGET_FILE:outline> ${_specimen} -o rex_open_arrays && ./rex_open_arrays && $<TARGET_FILE:outline> ${_outline_flags_str} ${_specimen} -o rex_open_arrays && ./rex_open_arrays"
-      ${_exit_status}
-      ${_target}
-  )
-  set_tests_properties(rex_outliner_open_arrays_${_ext}
-    PROPERTIES LABELS "rex;OUTLINER;AST")
+  foreach(_name IN ITEMS rex_outliner_open_arrays rex_outliner_constexpr)
+    set(_target ${_name}_${_ext}.passed)
+    set(_specimen ${CMAKE_CURRENT_SOURCE_DIR}/${_name}.${_ext})
+    if(_name STREQUAL "rex_outliner_constexpr" AND _ext STREQUAL "c")
+      string(PREPEND _specimen "-std=gnu23 ")
+    endif()
+    add_test(
+      NAME ${_name}_${_ext}
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+      COMMAND ${_rth}
+        TITLE="outline ${_name}.${_ext} [${_target}]"
+        USE_SUBDIR=yes
+        CMD="$<TARGET_FILE:outline> ${_specimen} -o ${_name} && ./${_name} && $<TARGET_FILE:outline> ${_outline_flags_str} ${_specimen} -o ${_name} && ./${_name}"
+        ${_exit_status}
+        ${_target}
+    )
+    set_tests_properties(${_name}_${_ext}
+      PROPERTIES LABELS "rex;OUTLINER;AST")
+  endforeach()
 endforeach()
+unset(_name)
 unset(_specimen)
 
 # Outlined blocks with lambdas and local classes, compiled and run

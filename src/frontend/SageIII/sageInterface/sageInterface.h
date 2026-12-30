@@ -1161,14 +1161,15 @@ ROSE_DLL_API bool isEquivalentType(const SgType *lhs, const SgType *rhs);
 ROSE_DLL_API bool cxxSourceTypeMatchesSemanticType(const SgType *source,
                                                    const SgType *semantic);
 
-//! Match an object declaration, allowing completion of an omitted outer array
-//! bound.
+//! Match the written type of a variable, which its declaration can complete: an
+//! initializer gives `int a[] = {1}` its bound, and constexpr implies const.
 ROSE_DLL_API bool cxxSourceTypeMatchesObjectType(const SgType *source,
-                                                 const SgType *semantic);
+                                                 const SgType *semantic,
+                                                 bool is_constexpr = false);
 
-//! Is \p source the written type of an array that has no bound, and \p semantic
-//! the type with the bound that the initializer gives it?
-ROSE_DLL_API bool isCompletedByInitializer(const SgType *source,
+//! Is \p source the written type of a variable, and \p semantic its complete
+//! type with the bound or the const that the rest of the declaration gives it?
+ROSE_DLL_API bool isCompletedByDeclaration(const SgType *source,
                                            const SgType *semantic);
 
 //! A type that spells a function prototype in source is syntax with exactly

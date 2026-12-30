@@ -19,6 +19,21 @@ constexpr int first = 1, second = 2;
 constexpr int const third = 3, fourth = 4;
 constexpr auto fifth = 5, sixth = 6;
 constexpr const int *pointer = nullptr, *next = nullptr, value = 7;
+typedef const short fixed;
+constexpr fixed redundant = 15;
+constexpr struct tagged {
+  int member;
+} tag{16}, *no_tag = nullptr, tags[] = {{17}, {18}};
+constexpr int twice(int argument) { return 2 * argument; }
+constexpr int (*function)(int argument) = twice, (*functions[])(int) = {twice};
+constexpr int tagged::*field = &tagged::member;
+constexpr auto placed = &twice, again = &twice;
+#if __cplusplus >= 201703L
+template <typename T> constexpr auto closure = [](T t) { return t + 1; };
+#else
+template <typename T> constexpr T closure(T t) { return t + 1; }
+#endif
+template <typename T> constexpr T *null = nullptr;
 struct groups {
   static constexpr long num = 8, den = 9;
 };
@@ -79,5 +94,9 @@ int main() {
       dependent_groups<int>::num + dependent_groups<int>::den != 21 ||
       local_num + local_den != 29)
     return 5;
+  if (redundant + tag.*field + tags[1].member != 49 || no_tag != nullptr ||
+      function(1) + functions[0](2) + placed(3) + again(4) != 20 ||
+      closure<int>(5) != 6 || null<int> != nullptr)
+    return 6;
   return 0;
 }

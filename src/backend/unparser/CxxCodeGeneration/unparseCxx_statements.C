@@ -264,7 +264,13 @@ SgType *cxxSourceGroupDeclaredType(SgDeclarationStatement *declaration) {
               static_cast<void *>(declaration));
       ROSE_ABORT();
     }
-    return variable->get_variables().front()->get_type();
+    // `constexpr S a{}, *b = &a;` has one written S, but the type of a is
+    // const.
+    SgInitializedName *name = variable->get_variables().front();
+    return SageInterface::isCompletedByDeclaration(name->get_cxx_source_type(),
+                                                   name->get_type())
+               ? name->get_cxx_source_type()
+               : name->get_type();
   }
   if (SgFunctionDeclaration *function = isSgFunctionDeclaration(declaration)) {
     SgType *returnType = function->get_orig_return_type();

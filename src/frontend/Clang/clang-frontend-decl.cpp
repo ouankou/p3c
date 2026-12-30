@@ -40315,10 +40315,15 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
     ROSE_ABORT();
   }
   clang::QualType semantic_type = templated_decl->getType();
+  SgType *written_type = nullptr;
   if (!semantic_var_template && templated_decl->isConstexpr() &&
       semantic_type.isLocalConstQualified() &&
       !sourceSpellsTopLevelConstQualifier(templated_decl, type_loc)) {
-    type = removeImplicitConstexprTopLevelConst(type, templated_decl);
+    written_type = removeImplicitConstexprTopLevelConst(type, templated_decl);
+    SageBuilder::pushScopeStack(parameter_scope);
+    type = buildSemanticTypeFromQualifiedType(
+        semantic_type, "VisitVarTemplateDecl:constexpr-variable-type");
+    SageBuilder::popScopeStack();
   }
   SgTemplateVariableDeclaration *var_decl =
       SageBuilder::buildTemplateVariableDeclaration_nfi(
@@ -40328,6 +40333,11 @@ bool ClangToSageTranslator::VisitVarTemplateDecl(
     SageBuilder::adoptSourceDeclaratorScope(var_decl,
                                             nested_source_declarator_scope);
   }
+  SgInitializedName *variable = var_decl->get_variables().front();
+  if (semantic_type->getContainedAutoType() != nullptr)
+    variable->set_auto_decltype(written_type);
+  else
+    variable->set_cxx_source_type(written_type);
   if (semantic_var_template)
     SageBuilder::initializeSemanticVariableDeclarationSourceProvenance(
         var_decl);
@@ -40730,25 +40740,10 @@ ClangToSageTranslator::buildWrittenSpecializationType(
       kind != clang::TSK_ExplicitInstantiationDefinition &&
       written.type_loc.getType().isLocalConstQualified() &&
       !sourceSpellsTopLevelConstQualifier(specialization, written.type_loc)) {
-    written.omits_implied_const = true;
     written.type =
         removeImplicitConstexprTopLevelConst(written.type, specialization);
   }
   return written;
-}
-
-clang::QualType ClangToSageTranslator::declaredType(
-    const clang::VarDecl &specialization,
-    const WrittenSpecializationType &written) const {
-  // Only the written type of an array tells the implied const of the variable
-  // from the const of the elements, and leaves out the number of elements that
-  // the initializer gives.
-  const clang::QualType written_type = written.type_loc.getType();
-  clang::QualType type =
-      written_type->isArrayType() ? written_type : specialization.getType();
-  if (written.omits_implied_const)
-    type.removeLocalConst();
-  return type;
 }
 
 void ClangToSageTranslator::recordWrittenSpecializationType(
@@ -40763,8 +40758,8 @@ void ClangToSageTranslator::recordWrittenSpecializationType(
   if (written.type_loc.getType()->getContainedAutoType() != nullptr) {
     name->set_auto_decltype(written.type);
   } else if (written.type != name->get_type()) {
-    if (!SageInterface::cxxSourceTypeMatchesSemanticType(written.type,
-                                                         name->get_type())) {
+    if (!SageInterface::cxxSourceTypeMatchesObjectType(
+            written.type, name->get_type(), specialization->isConstexpr())) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[variable-specialization-source-type]: "
               "specialization=%s source=%p/%s does not match semantic=%p/%s\n",
@@ -75928,7 +75923,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
               first_initialized_name->get_cxx_source_type();
           if (written_variable_type_contains_auto)
             shared_group_type = first_initialized_name->get_auto_decltype();
-          else if (SageInterface::isCompletedByInitializer(first_source_type,
+          else if (SageInterface::isCompletedByDeclaration(first_source_type,
                                                            first_type))
             shared_group_type = first_source_type;
           else
@@ -76226,29 +76221,34 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
             var_decl->getNameAsString().c_str());
     ROSE_ABORT();
   }
-  if (constexpr_top_level_const_is_implicit) {
-    // The type of the first variable of a group has lost its const already.
-    if (type != shared_group_type)
-      type = removeImplicitConstexprTopLevelConst(type, var_decl);
-    if (cxx_source_type != nullptr && cxx_source_type != shared_group_type) {
-      cxx_source_type =
-          removeImplicitConstexprTopLevelConst(cxx_source_type, var_decl);
-    }
-  }
-  if (variable_owns_lexical_source_surface && cxx_source_type == nullptr &&
-      placeholder_source_type == nullptr && saw_written_var_type_loc) {
-    // The initializer gives the array of `int values[] = {1, 2};` its bound.
+  if (variable_owns_lexical_source_surface && saw_written_var_type_loc) {
+    // The rest of the declaration can complete the written type: the
+    // initializer gives the array of `int values[] = {1, 2};` its bound, and
+    // constexpr implies const.
     const clang::ASTContext &context = p_compiler_instance->getASTContext();
-    clang::QualType written = var_decl->getTypeSourceInfo()->getType();
-    if (constexpr_top_level_const_is_implicit)
-      written.removeLocalConst();
-    const auto *open = context.getAsIncompleteArrayType(written);
+    const auto *open = context.getAsIncompleteArrayType(
+        var_decl->getTypeSourceInfo()->getType());
     const auto *complete = context.getAsConstantArrayType(original_var_type);
-    if (open != nullptr && complete != nullptr) {
-      cxx_source_type = type;
-      type = buildTypeFromQualifiedType(context.getConstantArrayType(
-          open->getElementType(), complete->getSize(), complete->getSizeExpr(),
-          complete->getSizeModifier(), complete->getIndexTypeCVRQualifiers()));
+    const bool omits_bound = open != nullptr && complete != nullptr &&
+                             cxx_source_type == nullptr &&
+                             placeholder_source_type == nullptr;
+    if (omits_bound || constexpr_top_level_const_is_implicit) {
+      SgType *&written = placeholder_source_type != nullptr
+                             ? placeholder_source_type
+                             : cxx_source_type;
+      if (written == nullptr)
+        written = type;
+      // The first variable of a group has the written type already.
+      if (constexpr_top_level_const_is_implicit && written != shared_group_type)
+        written = removeImplicitConstexprTopLevelConst(written, var_decl);
+      type =
+          omits_bound
+              ? buildTypeFromQualifiedType(context.getConstantArrayType(
+                    open->getElementType(), complete->getSize(),
+                    complete->getSizeExpr(), complete->getSizeModifier(),
+                    complete->getIndexTypeCVRQualifiers()))
+              : buildSemanticTypeFromQualifiedType(
+                    original_var_type, "VisitVarDecl:constexpr-variable-type");
     }
   }
   finishNestedDeclaratorTagConstruction(
@@ -76542,8 +76542,8 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     }
     if (cxx_source_type != nullptr &&
         (cxx_source_type == type ||
-         !SageInterface::cxxSourceTypeMatchesObjectType(cxx_source_type,
-                                                        type))) {
+         !SageInterface::cxxSourceTypeMatchesObjectType(cxx_source_type, type,
+                                                        var_is_constexpr))) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[variable-template-type-surface]: "
               "variable=%s requires distinct exact source and semantic types "
@@ -79829,7 +79829,7 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
       var_template_specialization_decl->getPreviousDecl();
   SgInitializedName *previous_specialization_name =
       requireVariableTemplatePredecessor(previous_specialization, scope, name);
-  clang::QualType qual_type = var_template_specialization_decl->getType();
+  const clang::QualType qual_type = var_template_specialization_decl->getType();
 
   const clang::TemplateSpecializationKind specialization_kind =
       var_template_specialization_decl->getTemplateSpecializationKind();
@@ -79841,7 +79841,6 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
         var_template_specialization_decl,
         var_template_specialization_decl->getTypeSourceInfo(), nullptr,
         "VisitVarTemplateSpecializationDecl:written-type");
-    qual_type = declaredType(*var_template_specialization_decl, written_type);
   }
   SgType *type = buildTypeFromQualifiedType(qual_type);
 
@@ -80269,7 +80268,7 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
       p_exact_template_parameter_stack, p_template_parameter_surface_stack,
       param_list, params.get(), parameter_scope};
 
-  clang::QualType partial_type =
+  const clang::QualType partial_type =
       var_template_partial_specialization_decl->getType();
   WrittenSpecializationType written_type;
   if (!semantic_partial) {
@@ -80278,8 +80277,6 @@ bool ClangToSageTranslator::VisitVarTemplatePartialSpecializationDecl(
         var_template_partial_specialization_decl->getTypeSourceInfo(),
         parameter_scope,
         "VisitVarTemplatePartialSpecializationDecl:written-type");
-    partial_type =
-        declaredType(*var_template_partial_specialization_decl, written_type);
   }
   SageBuilder::pushScopeStack(parameter_scope);
   SgType *type =

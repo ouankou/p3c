@@ -3012,17 +3012,12 @@ protected:
     clang::TypeLoc type_loc;
     SgType *type = nullptr;
     SgDeclarationScope *tag_scope = nullptr;
-    // `constexpr` adds a top-level const that the source does not write.
-    bool omits_implied_const = false;
   };
   WrittenSpecializationType
   buildWrittenSpecializationType(clang::VarDecl *specialization,
                                  const clang::TypeSourceInfo *type_source_info,
                                  SgDeclarationScope *parameter_scope,
                                  const char *context);
-  // The type of the variable as its declaration gives it, in semantic form
-  clang::QualType declaredType(const clang::VarDecl &specialization,
-                               const WrittenSpecializationType &written) const;
   void recordWrittenSpecializationType(SgVariableDeclaration *declaration,
                                        const clang::VarDecl *specialization,
                                        const WrittenSpecializationType &written,

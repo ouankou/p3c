@@ -4735,9 +4735,10 @@ SgVariableDeclaration *buildVariableDeclarationImpl(
     ROSE_ABORT();
   }
   type = SageInterface::typeForNewOwner(type);
+  // The caller marks the declaration as constexpr later.
   if (cxxSourceType != nullptr &&
-      (cxxSourceType == type ||
-       !SageInterface::cxxSourceTypeMatchesObjectType(cxxSourceType, type))) {
+      (cxxSourceType == type || !SageInterface::cxxSourceTypeMatchesObjectType(
+                                    cxxSourceType, type, true))) {
     std::cerr
         << "REX_AST_INVARIANT[variable-builder-source-type]: declaration '"
         << name

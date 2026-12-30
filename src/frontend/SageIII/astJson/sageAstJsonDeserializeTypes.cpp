@@ -1696,7 +1696,7 @@ SgCompoundLiteralExp *compoundLiteralFromProperties(const JsonValue &properties,
       SageInterface::containsUnknownType(type) ||
       typeFromJson(properties.at("type"), nodes) != type ||
       !SageInterface::cxxSourceTypeMatchesObjectType(
-          name->get_cxx_source_type(), type) ||
+          name->get_cxx_source_type(), type, declaration->get_is_constexpr()) ||
       !SageInterface::cxxCompoundLiteralInitializerTypeMatchesObjectType(
           initializer->get_type(), type))
     throw std::runtime_error("AST JSON SgCompoundLiteralExp requires its exact "
@@ -4793,10 +4793,11 @@ SgInitializedName *constructExternalInitializedName(
   SgType *type = fields.type();
   SgType *auto_decltype = fields.auto_decltype();
   SgType *cxx_source_type = fields.cxx_source_type();
+  auto *variable = isSgVariableDeclaration(decl);
   if (cxx_source_type != nullptr &&
-      !(isSgVariableDeclaration(decl) != nullptr
-            ? SageInterface::cxxSourceTypeMatchesObjectType(cxx_source_type,
-                                                            type)
+      !(variable != nullptr
+            ? SageInterface::cxxSourceTypeMatchesObjectType(
+                  cxx_source_type, type, variable->get_is_constexpr())
             : SageInterface::cxxSourceTypeMatchesSemanticType(cxx_source_type,
                                                               type)))
     throw std::runtime_error("AST JSON initializedName has contradictory "

@@ -36587,19 +36587,33 @@ bool SageInterface::cxxSourceTypeMatchesSemanticType(const SgType *source,
 }
 
 bool SageInterface::cxxSourceTypeMatchesObjectType(const SgType *source,
-                                                   const SgType *semantic) {
+                                                   const SgType *semantic,
+                                                   bool is_constexpr) {
   if (source == nullptr || semantic == nullptr)
     return false;
-  SgConstVolatileModifier qualifiers;
-  const SgType *declared = cxxDeclaredType(source, qualifiers);
-  if (isSgArrayType(declared) != nullptr)
-    return cxxArrayTypeMatches(declared, semantic, true, qualifiers);
-  return cxxSourceTypeMatchesSemanticType(source, semantic);
+  SgConstVolatileModifier written;
+  const SgType *declared = cxxDeclaredType(source, written);
+  if (isSgArrayType(declared) != nullptr) {
+    if (cxxArrayTypeMatches(declared, semantic, true, written))
+      return true;
+    written.setConst();
+    return is_constexpr &&
+           cxxArrayTypeMatches(declared, semantic, true, written);
+  }
+  if (cxxSourceTypeMatchesSemanticType(source, semantic))
+    return true;
+  if (!is_constexpr)
+    return false;
+  SgConstVolatileModifier spelled, complete;
+  const SgType *unqualified = peelCxxTypeCv(source, spelled);
+  const SgType *object = peelCxxTypeCv(semantic, complete);
+  return complete.isConst() && spelled.isVolatile() == complete.isVolatile() &&
+         cxxSourceTypeMatchesSemanticType(unqualified, object);
 }
 
-bool SageInterface::isCompletedByInitializer(const SgType *source,
+bool SageInterface::isCompletedByDeclaration(const SgType *source,
                                              const SgType *semantic) {
-  return cxxSourceTypeMatchesObjectType(source, semantic) &&
+  return cxxSourceTypeMatchesObjectType(source, semantic, true) &&
          !cxxSourceTypeMatchesSemanticType(source, semantic);
 }
 
