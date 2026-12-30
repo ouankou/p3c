@@ -66864,12 +66864,14 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             written_function_type_loc
                 ? written_function_type_loc.getAs<clang::FunctionProtoTypeLoc>()
                 : clang::FunctionProtoTypeLoc();
-        syntax = buildWrittenFunctionType(
-            function_decl, function_decl->parameters(),
-            written && written.getExceptionSpecRange().isValid(),
-            prepared_function_type,
-            ret_type_syntax != nullptr ? ret_type_syntax : ret_type,
-            param_list_syntax != nullptr ? param_list_syntax : param_list);
+        syntax = in_function_signature_context([&]() {
+          return buildWrittenFunctionType(
+              function_decl, function_decl->parameters(),
+              written && written.getExceptionSpecRange().isValid(),
+              prepared_function_type,
+              ret_type_syntax != nullptr ? ret_type_syntax : ret_type,
+              param_list_syntax != nullptr ? param_list_syntax : param_list);
+        });
       }
       ownership = ownership.withFunctionDeclaratorScope(
           declScope, syntax, param_list_syntax, is_old_style_c_definition);
