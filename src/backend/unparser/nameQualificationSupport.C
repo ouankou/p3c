@@ -2293,8 +2293,8 @@ require_explicit_member_class_specialization_pattern_identity(
       specializationSite.emitted &&
       specializationSite.scope == structuralScope &&
       specializationSite.statement == specialization &&
-      specialization->get_definingDeclaration() == specialization &&
-      specialization->get_definition() != nullptr;
+      (specialization->get_definingDeclaration() == specialization) ==
+          (specialization->get_definition() != nullptr);
   const bool exactOwnerFamily =
       semanticOwner != nullptr && ownerInstantiation != nullptr &&
       semanticOwner->get_declaration() == ownerInstantiation &&
@@ -2362,15 +2362,18 @@ require_explicit_member_class_specialization_pattern_identity(
         publishedPatternSite.statement == definingPattern &&
         is_exact_out_of_line_member_class_source_surface(
             definingPattern, publishedPatternSite.scope)));
-  const bool exactSpecializationIdentity =
+  // The first declaration can be written, too:
+  //   template <> struct A<int>::B;
+  const bool exactWrittenIdentity =
+      canonicalSpecialization != nullptr &&
+      specializationIdentityOwner == nullptr &&
+      specializationIdentitySite.emitted &&
+      specializationIdentitySite.statement == canonicalSpecialization &&
+      is_exact_out_of_line_member_class_source_surface(
+          canonicalSpecialization, specializationIdentitySite.scope);
+  const bool exactAuxiliaryIdentity =
       canonicalSpecialization != nullptr &&
       canonicalSpecialization != specialization &&
-      canonicalSpecialization->get_firstNondefiningDeclaration() ==
-          canonicalSpecialization &&
-      canonicalSpecialization->get_definingDeclaration() == specialization &&
-      canonicalSpecialization->get_scope() == semanticOwner &&
-      specialization->get_firstNondefiningDeclaration() ==
-          canonicalSpecialization &&
       specializationIdentityOwner != nullptr &&
       specializationIdentityOwner->get_parent() == semanticOwner &&
       semanticOwner->get_auxiliary_declarations() ==
@@ -2380,7 +2383,16 @@ require_explicit_member_class_specialization_pattern_identity(
                  canonicalSpecialization) == 1 &&
       !specializationIdentitySite.emitted &&
       specializationIdentitySite.scope == semanticOwner &&
-      specializationIdentitySite.statement == canonicalSpecialization &&
+      specializationIdentitySite.statement == canonicalSpecialization;
+  const bool exactSpecializationIdentity =
+      (exactWrittenIdentity || exactAuxiliaryIdentity) &&
+      canonicalSpecialization->get_firstNondefiningDeclaration() ==
+          canonicalSpecialization &&
+      canonicalSpecialization->get_definingDeclaration() ==
+          specialization->get_definingDeclaration() &&
+      canonicalSpecialization->get_scope() == semanticOwner &&
+      specialization->get_firstNondefiningDeclaration() ==
+          canonicalSpecialization &&
       specializationSymbol != nullptr &&
       specializationSymbol->get_declaration() == canonicalSpecialization &&
       specializationSymbol->get_symbol_basis() == canonicalSpecialization;
