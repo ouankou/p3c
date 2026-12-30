@@ -16,6 +16,12 @@ if [[ -z "${real_valgrind}" || ! -x "${real_valgrind}" ]]; then
   echo "configured Valgrind executable is missing or not executable: ${real_valgrind}" >&2
   exit 1
 fi
+# See cmake/rex_memcheck_llvm_memory.cpp.
+preloaded_library="@ROSE_CTEST_MEMCHECK_PRELOAD@"
+if [[ ! -r "${preloaded_library}" ]]; then
+  echo "the library that Memcheck preloads is missing: ${preloaded_library}" >&2
+  exit 1
+fi
 
 args=("$@")
 cmd_index=0
@@ -205,4 +211,5 @@ if [[ -n "${tool_path}" && -f "${tool_path}" ]]; then
   fi
 fi
 
+export LD_PRELOAD="${preloaded_library}${LD_PRELOAD:+:${LD_PRELOAD}}"
 run_checked_command "${real_valgrind}" "${args[@]}"

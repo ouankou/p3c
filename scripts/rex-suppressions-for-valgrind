@@ -7,63 +7,6 @@
 # consumed inside two libclang frames must remain observable. The external
 # boundary contract checks this with the configured suppressions.
 
-# EXT-CLANG-RECORD-FIELD-FLAG: the same verified packed-byte increment
-# reaches HasFlexibleArrayMember through an instantiated record field.
-# Limit this condition to the three adjacent stock-Clang instantiation frames.
-# The real Sema caller-owned undefined-flag control remains an error at the
-# same branch. See https://github.com/ouankou/rex/issues/885.
-{
-   rex_clang22_instantiated_record_field_condition
-   Memcheck:Cond
-   fun:_ZN5clang4Sema11ActOnFieldsEPNS_5ScopeENS_14SourceLocationEPNS_4DeclEN4llvm8ArrayRefIS5_EES3_S3_RKNS_20ParsedAttributesViewE
-   fun:_ZN5clang4Sema20InstantiateClassImplENS_14SourceLocationEPNS_13CXXRecordDeclES3_RKNS_30MultiLevelTemplateArgumentListENS_26TemplateSpecializationKindEb
-   fun:_ZN5clang4Sema38InstantiateClassTemplateSpecializationENS_14SourceLocationEPNS_31ClassTemplateSpecializationDeclENS_26TemplateSpecializationKindEbb
-   obj:*/libclang-cpp.so.22.1
-}
-
-# EXT-CLANG-RECORD-ARRAY-FLAG: RecordDecl's packed-byte increment loses
-# definedness in Valgrind despite not carrying into HasFlexibleArrayMember.
-# Only the independently reproduced global/parameter declarator paths qualify.
-# Disassembly and actual Sema caller-owned controls are documented in
-# https://github.com/ouankou/rex/issues/885. No caller field is annotated.
-{
-   rex_clang22_record_array_global_condition
-   Memcheck:Cond
-   fun:_ZN5clang4Sema14BuildArrayTypeENS_8QualTypeENS_17ArraySizeModifierEPNS_4ExprEjNS_11SourceRangeENS_15DeclarationNameE
-   obj:*/libclang-cpp.so.22.1
-   fun:_ZN5clang4Sema20GetTypeForDeclaratorERNS_10DeclaratorE
-   fun:_ZN5clang4Sema16HandleDeclaratorEPNS_5ScopeERNS_10DeclaratorEN4llvm15MutableArrayRefIPNS_21TemplateParameterListEEE
-}
-
-{
-   rex_clang22_record_array_parameter_condition
-   Memcheck:Cond
-   fun:_ZN5clang4Sema14BuildArrayTypeENS_8QualTypeENS_17ArraySizeModifierEPNS_4ExprEjNS_11SourceRangeENS_15DeclarationNameE
-   obj:*/libclang-cpp.so.22.1
-   fun:_ZN5clang4Sema20GetTypeForDeclaratorERNS_10DeclaratorE
-   fun:_ZN5clang4Sema20ActOnParamDeclaratorEPNS_5ScopeERNS_10DeclaratorENS_14SourceLocationE
-}
-
-# EXT-CLANG-FUNCTION-PROTO-COMPARE: the packaged constructor compares the
-# complete bitfield word to 2^48. Lower padding bits cannot affect this
-# parameter-count test. Exact package/disassembly, standalone controls and
-# caller-owned negative controls: https://github.com/ouankou/rex/issues/885.
-{
-   rex_upstream_clang22_function_proto_uninit_cond_c1
-   Memcheck:Cond
-   fun:_ZN5clang17FunctionProtoTypeC1ENS_8QualTypeEN4llvm8ArrayRefIS1_EES1_RKNS0_12ExtProtoInfoE
-   fun:_ZNK5clang10ASTContext23getFunctionTypeInternalENS_8QualTypeEN4llvm8ArrayRefIS1_EERKNS_17FunctionProtoType12ExtProtoInfoEb
-   obj:*/libclang-cpp.so.*
-}
-
-{
-   rex_upstream_clang22_function_proto_uninit_cond_c2
-   Memcheck:Cond
-   fun:_ZN5clang17FunctionProtoTypeC2ENS_8QualTypeEN4llvm8ArrayRefIS1_EES1_RKNS0_12ExtProtoInfoE
-   fun:_ZNK5clang10ASTContext23getFunctionTypeInternalENS_8QualTypeEN4llvm8ArrayRefIS1_EERKNS_17FunctionProtoType12ExtProtoInfoEb
-   obj:*/libclang-cpp.so.*
-}
-
 # EXT-BASH-TERMINAL-COMMAND: https://github.com/ouankou/rex/issues/885.
 # Bash 5.3's reader_loop clears current_command on EXITBLTIN/EXITPROG before
 # dispose_command. The terminal command and its parser-owned children survive
