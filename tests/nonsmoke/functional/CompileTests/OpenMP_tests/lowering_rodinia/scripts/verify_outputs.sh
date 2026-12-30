@@ -62,6 +62,7 @@ verify_common_cuda_lowering() {
   expect_count "${rose_file}" 'char[[:space:]]+OUT__.*__id__[[:space:]]*=' "${kernel_count}" "host kernel id count"
   expect_count "${rose_file}" '__tgt_target_kernel[[:space:]]*\(' "${kernel_count}" "host target kernel call count"
   expect_count "${rose_file}" '__tgt_target_teams[[:space:]]*\(' 0 "unexpected host target teams call count"
+  expect_count "${rose_file}" 'OUT__.*__kernel__[[:space:]]*\(' 0 "unexpected host kernel declaration count"
 
   include_line="$(first_line "${rose_file}" '#include "rex_kmp.h"')"
   offload_entry_line="$(first_line "${rose_file}" 'struct[[:space:]]+__tgt_offload_entry[[:space:]]+OUT__')"
@@ -124,8 +125,8 @@ case "${case_name}" in
     expect_count "${cu_file}" 'getLoopIndexFromCUDAVariables[[:space:]]*\(' 0 "unexpected helper-based CUDA thread id in nn-like device code"
     expect_count "${rose_file}" 'sizeof\(LatLong\)[[:space:]]*\*[[:space:]]*32' 1 "mapped typedef element size count"
     expect_count "${rose_file}" 'sizeof\(struct' 0 "anonymous mapped element size count"
-    expect_count "${rose_file}" 'extern void OUT__.*LatLong[[:space:]]*\*[[:space:]]*_dev_locations' 1 "mapped typedef host prototype parameter count"
-    expect_count "${rose_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped host prototype parameter count"
+    expect_count "${cu_file}" 'LatLong[[:space:]]*\*[[:space:]]*_dev_locations' 1 "mapped typedef kernel parameter count"
+    expect_count "${cu_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped kernel parameter count"
     time0_line="$(first_line "${rose_file}" 'long long[[:space:]]+time0[[:space:]]*=[[:space:]]*clock[[:space:]]*\(')"
     init_line="$(first_line "${rose_file}" 'rex_offload_init[[:space:]]*\(')"
     [[ -n "${time0_line}" ]] || die "missing timer declaration marker"
@@ -201,8 +202,6 @@ case "${case_name}" in
     expect_count "${cu_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_knodes' 0 "anonymous mapped kernel parameter count"
     expect_count "${rose_file}" 'sizeof\(knode\)[[:space:]]*\*[[:space:]]*count' 1 "mapped typedef element size count"
     expect_count "${rose_file}" 'sizeof\(struct' 0 "anonymous mapped element size count"
-    expect_count "${rose_file}" 'extern void OUT__.*knode[[:space:]]*\*[[:space:]]*_dev_knodes' 1 "mapped typedef host prototype parameter count"
-    expect_count "${rose_file}" 'struct[[:space:]]*\*[[:space:]]*_dev_' 0 "anonymous mapped host prototype parameter count"
     # The kernel reads the elements where the source does.
     expect_count "${cu_file}" '_dev_knodes\[node_index\]\.(keys|indices)\[' 2 "mapped typedef element access count"
     expect_count "${rose_file}" '//[[:space:]]*main' 1 "host trailing main comment count"

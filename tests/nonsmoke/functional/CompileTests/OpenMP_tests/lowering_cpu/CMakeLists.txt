@@ -50,6 +50,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_loops.c
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_device_members.c
+    rex_omp_lowering_device_outer_names.cpp
     rex_omp_lowering_device_reductions.c
     rex_omp_lowering_device_regions.c
     rex_omp_lowering_device_shared.c
