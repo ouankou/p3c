@@ -47,6 +47,13 @@ collectVarRefsOfTypeWithoutAssignmentSupport(const SgStatement *s,
 ROSE_DLL_API void collectPointerDereferencingVarSyms(const SgStatement *s,
                                                      VarSymSet_t &pdSyms);
 
+//! Collect those of the variables that an outlined function needs itself, not
+//! their values: arrays, references, and variables that pointers, references or
+//! the functions of an object may reach, too.
+ROSE_DLL_API void collectVarSymsForAddress(const SgStatement *region,
+                                           const VarSymSet_t &syms,
+                                           VarSymSet_t &result);
+
 } // namespace ASTtools
 
 #endif // !defined(INC_ASTTOOLS_VARSYM_HH)

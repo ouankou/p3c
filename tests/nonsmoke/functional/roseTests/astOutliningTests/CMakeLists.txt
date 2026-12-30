@@ -940,6 +940,33 @@ set(_outline_dlopen_header_include
 string(JOIN " " _outline_includes_str ${_outline_includes})
 string(JOIN " " _outline_flags_str ${_outline_flags})
 
+# Every way of passing the variables of a block to the outlined function
+foreach(_program IN ITEMS aliases)
+  foreach(_ext IN ITEMS c cpp)
+    foreach(_mode IN ITEMS default enable_classic temp_variable
+        parameter_wrapper structure_wrapper)
+      set(_name rex_outliner_${_program}_${_ext}_${_mode})
+      set(_flags "-rose:outline:${_mode}")
+      if(_mode STREQUAL "default")
+        set(_flags "")
+      endif()
+      add_test(
+        NAME ${_name}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMAND ${_rth}
+          TITLE="outline rex_outliner_${_program}.${_ext} [${_name}.passed]"
+          USE_SUBDIR=yes
+          CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_${_program}.${_ext} -o rex_${_program} && ./rex_${_program}"
+          ${_exit_status}
+          ${_name}.passed
+      )
+      set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+    endforeach()
+  endforeach()
+endforeach()
+unset(_name)
+unset(_flags)
+
 # An outlined block declaring a function at block scope.  Only the
 # single-file modes: a new file cannot yet tell that declaration from a
 # dependency of the moved code (issue #104).

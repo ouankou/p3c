@@ -1218,6 +1218,20 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
     // TODO: this is not accurate: array variables are not assignable , but they
     // should not using pointer dereferencing
     ASTtools::collectPointerDereferencingVarSyms(s, pdSyms);
+    // What the block doesn't change itself may change by a pointer or a
+    // reference, and a parameter can't be an array.
+    ASTtools::VarSymSet_t by_address;
+    ASTtools::collectVarSymsForAddress(s, syms, by_address);
+    for (const SgVariableSymbol *symbol : by_address) {
+      SgInitializedName *variable = symbol->get_declaration();
+      readOnlyVars.erase(variable);
+      if (!SageInterface::isReferenceType(variable->get_type()))
+        pdSyms.insert(symbol);
+    }
+    // The structure only has copies of the other variables, so changes need
+    // the variable itself.
+    if (Outliner::useStructureWrapper)
+      calculateVariableUsingAddressOf(syms, readOnlyVars, pdSyms);
 
     // liveness analysis
     SgStatement *firstStmt = (s->get_statements())[0];
