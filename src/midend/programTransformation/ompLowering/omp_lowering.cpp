@@ -8877,8 +8877,19 @@ static SgType *findArrayElementType(SgType *type) {
   return type;
 }
 
+// typedef int row[3];  const row values = {1, 2, 3};
+static bool hasConstElements(SgType *type) {
+  while (!isConstType(type)) {
+    auto *array = isSgArrayType(stripTypeAliasesAndReferences(type));
+    if (array == nullptr)
+      return false;
+    type = array->get_base_type();
+  }
+  return true;
+}
+
 static SgType *removeConstFromElements(SgType *type) {
-  if (!isConstType(findArrayElementType(type)))
+  if (!hasConstElements(type))
     return type;
   return changeElementType(type, [](SgType *element) {
     while (isConstType(element)) {
@@ -9529,9 +9540,10 @@ static void transOmpVariablesWithContext(
           isInClauseVariableList(orig_var, clause_stmt, V_SgOmpLinearClause);
       const bool is_copyin =
           isInClauseVariableList(orig_var, clause_stmt, V_SgOmpCopyinClause);
+      auto *array_type = isSgArrayType(stripTypeAliases(effective_type));
       const bool is_function_scope_array =
-          isSgArrayType(effective_type) &&
-          isSgFunctionDefinition(orig_var->get_scope());
+          array_type != nullptr &&
+          isSgFunctionDefinition(orig_var->get_scope()) != nullptr;
 
       if (is_copyin) {
         fprintf(stderr,
@@ -9548,9 +9560,8 @@ static void transOmpVariablesWithContext(
         // *(*M) or *(*v2) after outlining.
         SgType *local_type = effective_type;
         if (is_function_scope_array)
-          local_type =
-              buildPointerType(isSgArrayType(effective_type)->get_base_type());
-        else if (isSgArrayType(local_type) != nullptr)
+          local_type = buildPointerType(array_type->get_base_type());
+        else if (array_type != nullptr)
           // The elements are assigned below.
           local_type = removeConstFromElements(local_type);
         string private_name = allocateExactOmpPrivateName(
@@ -9567,7 +9578,8 @@ static void transOmpVariablesWithContext(
           // But here is one exception: an array type firstprivate variable
           // should be initialized element-by-element
           // Liao, 4/12/2010
-          if (is_firstprivate && !isSgArrayType(local_type)) {
+          if (is_firstprivate &&
+              (array_type == nullptr || is_function_scope_array)) {
             init = buildAssignInitializer(copyExpression(orig_var_exp),
                                           local_type);
           }
