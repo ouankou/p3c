@@ -35840,6 +35840,17 @@ bool cxxSourceTemplateArgumentMatchesSemantic(SgTemplateArgument *source,
     if (source->get_argumentType() == SgTemplateArgument::nontype_argument) {
       return cxxSourceNonTypeTemplateArgumentMatchesSemantic(source, semantic);
     }
+    // Each header has its own names for the parameters.
+    if (source->get_type() != nullptr && semantic->get_type() != nullptr)
+      return SageInterface::cxxSourceTypeMatchesSemanticType(
+          source->get_type(), semantic->get_type());
+    // Every use of a dependent name has its own declaration.
+    const auto *sourceName = isSgNonrealDecl(source->get_templateDeclaration());
+    const auto *semanticName =
+        isSgNonrealDecl(semantic->get_templateDeclaration());
+    if (sourceName != nullptr && semanticName != nullptr &&
+        cxxSourceNonrealDeclarationMatchesSemantic(sourceName, semanticName))
+      return true;
     return SageInterface::templateArgumentEquivalence(source, semantic);
   }
 

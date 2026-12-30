@@ -4674,11 +4674,23 @@ void TestExpressionTypes::visit(SgNode *node) {
     case SgTemplateArgument::template_template_argument: {
       SgDeclarationStatement *templateDeclaration =
           argument->get_templateDeclaration();
-      if (argument->get_type() != nullptr ||
-          argument->get_expression() != nullptr ||
+      if (argument->get_expression() != nullptr ||
           templateDeclaration == nullptr) {
         fail_malformed_argument(
             "template argument does not own exactly one declaration payload");
+      }
+      // An argument that names a template parameter has its type.
+      SgTemplateType *parameterType = isSgTemplateType(argument->get_type());
+      SgTemplateParameter *parameter =
+          parameterType != nullptr ? parameterType->get_template_parameter()
+                                   : nullptr;
+      if ((isSgTemplateDeclaration(templateDeclaration) != nullptr) !=
+              (argument->get_type() != nullptr) ||
+          (argument->get_type() != nullptr &&
+           (parameter == nullptr ||
+            parameter->get_templateDeclaration() != templateDeclaration))) {
+        fail_malformed_argument(
+            "template argument has the type of another template parameter");
       }
       if (SgTemplateClassDeclaration *classDeclaration =
               isSgTemplateClassDeclaration(templateDeclaration)) {

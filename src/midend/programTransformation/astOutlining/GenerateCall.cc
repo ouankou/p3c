@@ -237,17 +237,7 @@ static void appendExplicitTemplateArguments(
       break;
     }
     case SgTemplateParameter::template_parameter: {
-      SgTemplateDeclaration *template_decl =
-          isSgTemplateDeclaration(param->get_templateDeclaration());
-      if (template_decl == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[template-argument-identity]: "
-                "template parameter at position %d has no exact template "
-                "declaration\n",
-                param_index);
-        ROSE_ABORT();
-      }
-      argument = new SgTemplateArgument(template_decl, true);
+      argument = new SgTemplateArgument(param, true);
       break;
     }
     default:

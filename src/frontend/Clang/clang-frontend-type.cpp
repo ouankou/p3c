@@ -1514,6 +1514,45 @@ bool ClangToSageTranslator::exactTypeLocSourceQualification(
   return true;
 }
 
+SgTemplateParameter *ClangToSageTranslator::resolveTemplateTemplateParameter(
+    clang::TemplateTemplateParmDecl *parameter, const char *context) {
+  parameter = resolveCanonicalTemplateTemplateParameterUse(parameter);
+  SgTemplateParameter *surface =
+      lookupActiveTemplateParameterSurface(parameter, context);
+  if (surface == nullptr) {
+    auto translated = p_decl_translation_map.find(parameter);
+    surface = translated != p_decl_translation_map.end()
+                  ? isSgTemplateParameter(translated->second)
+                  : nullptr;
+  }
+  auto *identity =
+      surface != nullptr
+          ? isSgTemplateDeclaration(surface->get_templateDeclaration())
+          : nullptr;
+  auto *type =
+      surface != nullptr ? isSgTemplateType(surface->get_type()) : nullptr;
+  if (surface == nullptr || identity == nullptr || type == nullptr ||
+      type->get_template_parameter() != surface ||
+      type->get_template_parameter_depth() !=
+          templateParameterDepth(parameter) ||
+      type->get_template_parameter_position() !=
+          static_cast<int>(parameter->getIndex())) {
+    fprintf(stderr,
+            "REX_FRONTEND_INVARIANT[nonreal-template-link]: context=%s "
+            "template=%s parameter depth=%u index=%u has no exact "
+            "producer-published Sage template identity "
+            "(surface=%p identity=%p type=%p type-depth=%d type-index=%d)\n",
+            context != nullptr ? context : "<unknown>",
+            parameter->getNameAsString().c_str(), parameter->getDepth(),
+            parameter->getIndex(), static_cast<void *>(surface),
+            static_cast<void *>(identity), static_cast<void *>(type),
+            type != nullptr ? type->get_template_parameter_depth() : -1,
+            type != nullptr ? type->get_template_parameter_position() : -1);
+    ROSE_ABORT();
+  }
+  return surface;
+}
+
 SgDeclarationStatement *
 ClangToSageTranslator::resolveNonrealTemplateDeclarationTarget(
     clang::Decl *template_decl, const char *context) {
@@ -1526,43 +1565,9 @@ ClangToSageTranslator::resolveNonrealTemplateDeclarationTarget(
   }
 
   if (auto *parameter =
-          llvm::dyn_cast<clang::TemplateTemplateParmDecl>(template_decl)) {
-    parameter = resolveCanonicalTemplateTemplateParameterUse(parameter);
-    SgTemplateParameter *surface =
-        lookupActiveTemplateParameterSurface(parameter, context);
-    if (surface == nullptr) {
-      auto translated = p_decl_translation_map.find(parameter);
-      surface = translated != p_decl_translation_map.end()
-                    ? isSgTemplateParameter(translated->second)
-                    : nullptr;
-    }
-    auto *identity =
-        surface != nullptr
-            ? isSgTemplateDeclaration(surface->get_templateDeclaration())
-            : nullptr;
-    auto *type =
-        surface != nullptr ? isSgTemplateType(surface->get_type()) : nullptr;
-    if (surface == nullptr || identity == nullptr || type == nullptr ||
-        type->get_template_parameter() != surface ||
-        type->get_template_parameter_depth() !=
-            templateParameterDepth(parameter) ||
-        type->get_template_parameter_position() !=
-            static_cast<int>(parameter->getIndex())) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[nonreal-template-link]: context=%s "
-              "template=%s parameter depth=%u index=%u has no exact "
-              "producer-published Sage template identity "
-              "(surface=%p identity=%p type=%p type-depth=%d type-index=%d)\n",
-              context != nullptr ? context : "<unknown>",
-              parameter->getNameAsString().c_str(), parameter->getDepth(),
-              parameter->getIndex(), static_cast<void *>(surface),
-              static_cast<void *>(identity), static_cast<void *>(type),
-              type != nullptr ? type->get_template_parameter_depth() : -1,
-              type != nullptr ? type->get_template_parameter_position() : -1);
-      ROSE_ABORT();
-    }
-    return identity;
-  }
+          llvm::dyn_cast<clang::TemplateTemplateParmDecl>(template_decl))
+    return resolveTemplateTemplateParameter(parameter, context)
+        ->get_templateDeclaration();
 
   clang::ClassTemplateDecl *class_template =
       llvm::dyn_cast<clang::ClassTemplateDecl>(template_decl);
@@ -8135,10 +8140,18 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
     clang::TemplateName template_name = arg.getAsTemplateOrTemplatePattern();
     SgDeclarationStatement *sg_decl =
         build_template_decl_argument(template_name);
+    // The name, depth and position of a template parameter
+    SgType *parameter_type = nullptr;
+    if (auto *parameter =
+            llvm::dyn_cast_or_null<clang::TemplateTemplateParmDecl>(
+                template_name.getAsTemplateDecl()))
+      parameter_type = resolveTemplateTemplateParameter(
+                           parameter, "semantic-template-template-argument")
+                           ->get_type();
     sg_arg =
         new SgTemplateArgument(SgTemplateArgument::template_template_argument,
                                /*isArrayBoundUnknownType=*/false,
-                               /*type=*/nullptr,
+                               /*type=*/parameter_type,
                                /*expression=*/nullptr,
                                /*templateDeclaration=*/sg_decl,
                                /*explicitlySpecified=*/explicitlySpecified);

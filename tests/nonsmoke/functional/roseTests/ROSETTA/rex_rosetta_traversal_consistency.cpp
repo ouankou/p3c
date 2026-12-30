@@ -211,12 +211,13 @@ int verifyTemplateArgumentSemanticDeclarationCopy() {
   semanticDeclaration->set_parent(declarationOwner);
   declarationOwner->get_declarations().push_back(semanticDeclaration);
 
+  SgType *const parameterType =
+      SageBuilder::buildTemplateType(SgName("rex_semantic_template"));
+  SgTemplateParameter *const parameter = new SgTemplateParameter(
+      SgTemplateParameter::template_parameter, parameterType);
+  parameter->set_templateDeclaration(semanticDeclaration);
   SgTemplateArgument *const argument =
-      new SgTemplateArgument(SgTemplateArgument::template_template_argument,
-                             /*isArrayBoundUnknownType=*/false,
-                             /*type=*/nullptr,
-                             /*expression=*/nullptr, semanticDeclaration,
-                             /*explicitlySpecified=*/true);
+      new SgTemplateArgument(parameter, /*explicitlySpecified=*/true);
   if (semanticDeclaration->get_parent() != declarationOwner ||
       !argument->get_traversalSuccessorContainer().empty() ||
       argument->get_numberOfTraversalSuccessors() != 0 ||
@@ -232,6 +233,8 @@ int verifyTemplateArgumentSemanticDeclarationCopy() {
       copiedArgument->get_argumentType() !=
           SgTemplateArgument::template_template_argument ||
       copiedArgument->get_templateDeclaration() != semanticDeclaration ||
+      argument->get_type() != parameterType ||
+      copiedArgument->get_type() != parameterType ||
       semanticDeclaration->get_parent() != declarationOwner ||
       !copiedArgument->get_traversalSuccessorContainer().empty() ||
       copiedArgument->get_numberOfTraversalSuccessors() != 0 ||

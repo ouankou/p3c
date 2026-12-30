@@ -2634,7 +2634,8 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
           (argument_type == SgTemplateArgument::nontype_argument &&
            (!has_type || template_id != 0)) ||
           (argument_type == SgTemplateArgument::template_template_argument &&
-           (has_type || expression_id != 0)) ||
+           (expression_id != 0 || has_type != (ast.node(template_id).kind ==
+                                               "SgTemplateDeclaration"))) ||
           (argument_type ==
                SgTemplateArgument::start_of_pack_expansion_argument &&
            (has_type || expression_id != 0 || template_id != 0)))
