@@ -505,6 +505,17 @@ static SgType *resolveDeducedType(SgType *type) {
   return type;
 }
 
+// The type for a copy of a variable.  In a template, only its name can tell the
+// type of a variable with `auto`.
+static SgType *buildCopyType(SgExpression *variable) {
+  SgType *type = resolveDeducedType(variable->get_type());
+  if (auto *reference = isSgReferenceType(type))
+    type = reference->get_base_type();
+  return SageInterface::is_Cxx_language() && !Outliner::canBeWritten(type)
+             ? buildTypeOfType(copyExpression(variable), nullptr, false)
+             : type;
+}
+
 SgType *stripTypeAliasesAndReferences(SgType *type) {
   SgType *result = stripTypeAliases(type);
   while (SgReferenceType *ref_type = isSgReferenceType(result)) {
@@ -4634,11 +4645,11 @@ static std::string outlinedFunctionName(const SgStatement *directive,
 //    possible (without OpenMP-specific semantics)
 //
 // It calls the ROSE AST outliner internally.
-SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
-                                            std::string &wrapper_name,
-                                            ASTtools::VarSymSet_t &syms,
-                                            ASTtools::VarSymSet_t &pdSyms3,
-                                            bool insert_runtime_ids) {
+SgFunctionDeclaration *generateOutlinedTask(
+    SgNode *node, std::string &wrapper_name, ASTtools::VarSymSet_t &syms,
+    ASTtools::VarSymSet_t &pdSyms3,
+    Outliner::OutlinedLocalTypeTemplatePlan &local_type_template_plan,
+    bool insert_runtime_ids) {
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
   ROSE_ASSERT(target != NULL);
@@ -4753,12 +4764,13 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   }
   syms.insert(new_syms.begin(), new_syms.end());
 
+  local_type_template_plan = Outliner::planTypeParameters(body_block, syms);
   SgClassDeclaration *struct_decl = NULL;
   if (Outliner::useStructureWrapper)
     struct_decl = Outliner::generateParameterStructureDeclaration(
-        body_block, func_name, syms, pdSyms3, g_scope);
+        body_block, func_name, syms, pdSyms3, g_scope,
+        local_type_template_plan);
   std::set<SgInitializedName *> restoreVars;
-  Outliner::OutlinedLocalTypeTemplatePlan local_type_template_plan;
   Outliner::OutlinedFunctionParameterBindings parameter_bindings;
   SgFunctionParameterList *runtime_parameters = nullptr;
   if (insert_runtime_ids) {
@@ -4770,13 +4782,6 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   result = Outliner::generateFunction(
       body_block, func_name, syms, pdSyms3, restoreVars, struct_decl, g_scope,
       local_type_template_plan, parameter_bindings, runtime_parameters);
-  if (!local_type_template_plan.entries.empty()) {
-    fprintf(stderr,
-            "REX_OMP_INVARIANT[outlined-local-type-call]: runtime outlined "
-            "function requires explicit local type template arguments\n");
-    ROSE_ABORT();
-  }
-
   // insert the forward declaration
   SgFunctionDeclaration *source_call_declaration = nullptr;
   Outliner::insert(result, g_scope, body_block, source_call_declaration);
@@ -4801,8 +4806,8 @@ SgFunctionDeclaration *generateOutlinedTask(SgNode *node,
   }
 
   if (Outliner::useStructureWrapper)
-    wrapper_name =
-        Outliner::generatePackingStatements(target, syms, pdSyms3, struct_decl);
+    wrapper_name = Outliner::generatePackingStatements(
+        target, syms, pdSyms3, struct_decl, local_type_template_plan);
   ROSE_ASSERT(result != NULL);
 
   return result;
@@ -4917,8 +4922,9 @@ void transOmpParallel(SgNode *node) {
   ASTtools::VarSymSet_t
       pdSyms3; // store all variables which should be passed by references (pd
                // means pointer dereferencing)
+  Outliner::OutlinedLocalTypeTemplatePlan type_parameters;
   SgFunctionDeclaration *outlined_func =
-      generateOutlinedTask(node, wrapper_name, syms, pdSyms3);
+      generateOutlinedTask(node, wrapper_name, syms, pdSyms3, type_parameters);
   if (!can_be_canceled)
     uncanceled_functions.insert(outlined_func);
   auto *outlined_declaration =
@@ -4939,8 +4945,8 @@ void transOmpParallel(SgNode *node) {
   // passed
   SgExpression *source_location_info = buildIntVal(0);
   SgExpression *outlined_function_parameter_amount = buildIntVal(syms.size());
-  SgExpression *outlined_function_argument =
-      Outliner::buildFunctionReference(outlined_declaration, p_scope);
+  SgExpression *outlined_function_argument = Outliner::buildFunctionReference(
+      outlined_declaration, p_scope, type_parameters);
   SgFunctionParameterTypeList *micro_parameters =
       new SgFunctionParameterTypeList();
   micro_parameters->append_argument(buildPointerType(buildIntType()));
@@ -5007,7 +5013,8 @@ void transOmpParallel(SgNode *node) {
     SgBasicBlock *false_body = buildBasicBlock(
         buildThreadCallStmt("__kmpc_serialized_parallel", global_tid, p_scope),
         buildExprStatement(buildFunctionCallExp(
-            Outliner::buildFunctionReference(outlined_declaration, p_scope),
+            Outliner::buildFunctionReference(outlined_declaration, p_scope,
+                                             type_parameters),
             buildVoidType(), parameters)),
         buildThreadCallStmt("__kmpc_end_serialized_parallel", global_tid,
                             p_scope));
@@ -7226,7 +7233,8 @@ static void transOmpTargetSpmd(SgOmpClauseBodyStatement *target,
   };
 
   std::set<SgInitializedName *> restoreVars;
-  Outliner::OutlinedLocalTypeTemplatePlan local_type_template_plan;
+  Outliner::OutlinedLocalTypeTemplatePlan local_type_template_plan =
+      Outliner::planTypeParameters(body_block, all_syms);
   Outliner::OutlinedFunctionParameterBindings parameter_bindings;
   SgFunctionDeclaration *result = Outliner::generateFunction(
       body_block, func_name + "kernel__", all_syms, addressOf_syms, restoreVars,
@@ -9575,16 +9583,13 @@ static void transOmpVariablesWithContext(
     //   (*M)[0][0] = 4;
     // }
     if (isInClauseVariableList(orig_var, clause_stmt, vvt)) {
-      SgType *effective_type = resolveDeducedType(orig_var_exp->get_type());
-      if (effective_type == nullptr ||
-          isSgTypeUnknown(stripTypeAliases(effective_type)) != nullptr) {
+      SgType *effective_type = buildCopyType(orig_var_exp);
+      if (isSgTypeUnknown(stripTypeAliases(effective_type)) != nullptr) {
         MLOG_ERROR_CXX("ompLowering")
             << "OpenMP clause variable '" << orig_name
             << "' has no exact semantic expression type";
         ROSE_ABORT();
       }
-      if (SgReferenceType *ref_type = isSgReferenceType(effective_type))
-        effective_type = ref_type->get_base_type();
 
       const bool is_firstprivate =
           isInClauseVariableList(orig_var, clause_stmt,

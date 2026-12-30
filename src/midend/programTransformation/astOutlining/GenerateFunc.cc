@@ -544,101 +544,25 @@ Outliner::outlinedTemplateParameters(SgFunctionDeclaration *function,
   return parameters;
 }
 
-static Outliner::OutlinedLocalTypeTemplateEntry *
-findLocalTypeTemplateEntry(Outliner::OutlinedLocalTypeTemplatePlan &plan,
-                           SgType *source_type) {
-  for (Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries) {
-    if (entry.source_type == source_type)
-      return &entry;
-  }
-  return NULL;
-}
-
 static const Outliner::OutlinedLocalTypeTemplateEntry *
 findLocalTypeTemplateEntry(const Outliner::OutlinedLocalTypeTemplatePlan &plan,
-                           SgType *source_type) {
-  for (const Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries) {
-    if (entry.source_type == source_type)
+                           const SgInitializedName *variable) {
+  for (const Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries)
+    if (entry.variables.count(variable) != 0)
       return &entry;
-  }
-  return NULL;
+  return nullptr;
 }
 
-static void collectLocalTypeTemplateParameters(
-    const ASTtools::VarSymSet_t &symbols,
-    SgFunctionDeclaration *enclosing_function,
-    SgTemplateParameterPtrList &template_params,
-    Outliner::OutlinedLocalTypeTemplatePlan &plan) {
-  if (!plan.entries.empty()) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[local-type-plan]: caller supplied a "
-            "non-empty output plan\n");
-    ROSE_ABORT();
-  }
-  if (!SageInterface::is_Cxx_language())
-    return;
-
-  for (const SgVariableSymbol *symbol : symbols) {
-    SgInitializedName *declaration =
-        symbol != NULL ? symbol->get_declaration() : NULL;
-    SgType *source_type = declaration != NULL ? declaration->get_type() : NULL;
-    SgFunctionDeclaration *owner =
-        ASTtools::functionOwningHiddenNamedType(source_type);
-    if (owner == NULL)
-      continue;
-    if (declaration == NULL || source_type == NULL ||
-        !ASTtools::isLexicallyWithinFunction(enclosing_function, owner)) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[local-type-owner]: captured "
-              "symbol=%p declaration=%p type=%p owner=%p is not visible in "
-              "the outlined source function=%p\n",
-              static_cast<const void *>(symbol),
-              static_cast<void *>(declaration),
-              static_cast<void *>(source_type), static_cast<void *>(owner),
-              static_cast<void *>(enclosing_function));
-      ROSE_ABORT();
-    }
-    if (findLocalTypeTemplateEntry(plan, source_type) != NULL)
-      continue;
-
-    const std::size_t generated_index = plan.entries.size();
-    std::string parameter_name;
-    for (std::size_t suffix = 0;; ++suffix) {
-      parameter_name =
-          "__rex_outlined_local_type_" + std::to_string(generated_index);
-      if (suffix != 0)
-        parameter_name += "_" + std::to_string(suffix);
-      bool occupied = false;
-      for (SgTemplateParameter *parameter : template_params) {
-        if (ASTtools::templateParameterName(parameter) == parameter_name) {
-          occupied = true;
-          break;
-        }
-      }
-      if (!occupied)
-        break;
-    }
-
-    SgTemplateType *parameter_type =
-        SageBuilder::buildTemplateType(SgName(parameter_name));
-    SgTemplateParameter *parameter = SageBuilder::buildTemplateParameter(
-        SgTemplateParameter::type_parameter, parameter_type,
-        SgName(parameter_name), NULL, SgTemplateParameter::keyword_typename);
-    if (parameter == NULL || parameter->get_type() != parameter_type) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[local-type-plan]: local source type=%p "
-              "did not produce one exact generated type parameter\n",
-              static_cast<void *>(source_type));
-      ROSE_ABORT();
-    }
-
-    Outliner::OutlinedLocalTypeTemplateEntry entry;
-    entry.source_type = source_type;
-    entry.owning_function = owner;
-    entry.template_parameter_index = template_params.size();
-    template_params.push_back(parameter);
-    plan.entries.push_back(entry);
-  }
+// The parameters of an outlined function or of the structure for its arguments
+static SgTemplateParameterPtrList outlinedTemplateParameters(
+    SgFunctionDeclaration *source,
+    const Outliner::OutlinedLocalTypeTemplatePlan &plan) {
+  SgTemplateParameterPtrList parameters =
+      Outliner::outlinedTemplateParameters(source);
+  for (const Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries)
+    parameters.insert(parameters.begin() + entry.template_parameter_index,
+                      entry.parameter);
+  return parameters;
 }
 
 static void bindLocalTypeTemplatePlanToDefinition(
@@ -660,13 +584,13 @@ static void bindLocalTypeTemplatePlanToDefinition(
   }
 
   for (Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries) {
-    if (entry.source_type == NULL || entry.owning_function == NULL ||
+    if (entry.argument == NULL || entry.owning_function == NULL ||
         entry.template_parameter_index >= parameters->size()) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[local-type-plan]: entry source=%p "
               "owner=%p index=%zu is incomplete for %zu template "
               "parameters\n",
-              static_cast<void *>(entry.source_type),
+              static_cast<void *>(entry.argument),
               static_cast<void *>(entry.owning_function),
               entry.template_parameter_index, parameters->size());
       ROSE_ABORT();
@@ -726,14 +650,13 @@ createTemplateFuncSkeleton(const string &name, SgType *ret_type,
   return def;
 }
 
-SgClassDeclaration *
-Outliner::buildWrapperDeclaration(const SgName &name,
-                                  SgFunctionDeclaration *source,
-                                  SgScopeStatement *scope) {
+SgClassDeclaration *Outliner::buildWrapperDeclaration(
+    const SgName &name, SgFunctionDeclaration *source, SgScopeStatement *scope,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
   const auto ownership =
       SageBuilder::declaration_ownership::transformationDetached();
   const SgTemplateParameterPtrList parameters =
-      outlinedTemplateParameters(source);
+      ::outlinedTemplateParameters(source, local_type_template_plan);
   if (parameters.empty())
     return SageBuilder::buildStructDeclaration(ownership, name, scope);
 
@@ -1034,17 +957,29 @@ static bool dependsOnFunction(SgExpression *expression,
   return false;
 }
 
-// Is there another way to write a type than with the expression that has it?
-static bool canBeWritten(SgType *type) {
-  std::set<SgType *> parts;
+// The type that a parameter `auto x` gives its template
+static bool isUnnamedParameter(SgType *type) {
+  auto *parameter = isSgTemplateType(type);
+  return parameter != nullptr && parameter->get_name().is_null();
+}
+
+bool Outliner::canBeWritten(SgType *type) {
+  std::set<SgType *> parts, named;
   collectTypes(type, parts);
-  return std::none_of(parts.begin(), parts.end(), [](const SgType *part) {
+  // typedef struct { int a; } S;
+  for (SgType *part : parts)
+    if (auto *alias = isSgTypedefType(part))
+      named.insert(alias->get_base_type());
+  return std::none_of(parts.begin(), parts.end(), [&](SgType *part) {
+    if (named.count(part) != 0)
+      return false;
     if (auto *record = isSgClassType(part))
       return isSgClassDeclaration(record->get_declaration())->get_isUnNamed();
     if (auto *enumeration = isSgEnumType(part))
       return isSgEnumDeclaration(enumeration->get_declaration())
           ->get_isUnNamed();
-    return false;
+    return isSgAutoType(part) != nullptr ||
+           isSgTypeDependent(part) != nullptr || isUnnamedParameter(part);
   });
 }
 
@@ -1107,7 +1042,8 @@ static SgType *typeOfExpression(SgType *type) {
       result = completeType(variable, result);
     if (result != nullptr)
       result = Rose::AST::referencedType(result);
-    return result != nullptr && canBeWritten(result) ? result : nullptr;
+    return result != nullptr && Outliner::canBeWritten(result) ? result
+                                                               : nullptr;
   }
   auto *deduced = isSgDeclType(type);
   SgExpression *expression = deduced->get_base_expression();
@@ -1116,7 +1052,8 @@ static SgType *typeOfExpression(SgType *type) {
   if (SgInitializedName *variable =
           !expression->get_need_paren() ? namedVariable(expression) : nullptr) {
     result = completeType(variable, result);
-    return result != nullptr && canBeWritten(result) ? result : nullptr;
+    return result != nullptr && Outliner::canBeWritten(result) ? result
+                                                               : nullptr;
   }
   // Only instances know the result of an expression that depends on a template.
   std::set<SgType *> parts;
@@ -1127,7 +1064,153 @@ static SgType *typeOfExpression(SgType *type) {
                isSgNonrealType(part) != nullptr ||
                isSgDeclType(part) != nullptr;
       });
-  return !is_dependent && canBeWritten(result) ? result : nullptr;
+  return !is_dependent && Outliner::canBeWritten(result) ? result : nullptr;
+}
+
+// The expression x of `decltype(x)` and `typeof(x)`
+static SgExpression *deducedExpression(SgType *type) {
+  if (auto *deduced = isSgDeclType(type))
+    return deduced->get_base_expression();
+  auto *deduced = isSgTypeOfType(type);
+  return deduced != nullptr ? deduced->get_base_expression() : nullptr;
+}
+
+// Does a type depend on a variable of the function around the region, with no
+// other way to write it?
+static bool isBoundToFunction(SgType *type, const SgBasicBlock *region) {
+  SgExpression *expression = deducedExpression(type);
+  return expression != nullptr && dependsOnFunction(expression, region) &&
+         typeOfExpression(type) == nullptr;
+}
+
+// Is this a class or an enumeration of the function around the region?
+static bool isDeclaredAround(SgType *type, SgBasicBlock *region) {
+  if (!isSgClassType(type) && !isSgEnumType(type))
+    return false;
+  return Outliner::canBeWritten(type) &&
+         ASTtools::functionOwningHiddenNamedType(type) != nullptr &&
+         !SageInterface::isAncestor(region,
+                                    isSgNamedType(type)->get_declaration());
+}
+
+static std::string unusedParameterName(size_t number,
+                                       const SgTemplateParameterPtrList &used) {
+  const std::string base =
+      "__rex_outlined_local_type_" + std::to_string(number);
+  std::string name = base;
+  for (size_t suffix = 1;
+       std::any_of(used.begin(), used.end(),
+                   [&](const SgTemplateParameter *parameter) {
+                     return ASTtools::templateParameterName(parameter) == name;
+                   });
+       ++suffix)
+    name = base + "_" + std::to_string(suffix);
+  return name;
+}
+
+Outliner::OutlinedLocalTypeTemplatePlan
+Outliner::planTypeParameters(SgBasicBlock *region,
+                             const ASTtools::VarSymSet_t &symbols) {
+  OutlinedLocalTypeTemplatePlan plan;
+  if (!SageInterface::is_Cxx_language())
+    return plan;
+  SgFunctionDeclaration *function = getEnclosingFunctionDeclaration(region);
+  const SgTemplateParameterPtrList outer = outlinedTemplateParameters(function);
+  // Packs are the last parameters.
+  const size_t first = std::find_if(outer.begin(), outer.end(),
+                                    [](const SgTemplateParameter *parameter) {
+                                      return parameter->get_is_parameter_pack();
+                                    }) -
+                       outer.begin();
+  auto add =
+      [&](SgType *argument,
+          SgFunctionDeclaration *owner) -> OutlinedLocalTypeTemplateEntry & {
+    const SgName name = unusedParameterName(plan.entries.size(), outer);
+    OutlinedLocalTypeTemplateEntry entry;
+    entry.argument = argument;
+    entry.owning_function = owner;
+    entry.parameter = SageBuilder::buildTemplateParameter(
+        SgTemplateParameter::type_parameter,
+        SageBuilder::buildTemplateType(name), name, nullptr,
+        SgTemplateParameter::keyword_typename);
+    entry.template_parameter_index = first + plan.entries.size();
+    plan.entries.push_back(entry);
+    return plan.entries.back();
+  };
+
+  std::map<const SgInitializedName *, size_t> typeof_entries;
+  for (const SgVariableSymbol *symbol : symbols) {
+    SgInitializedName *variable = symbol->get_declaration();
+    SgType *type = variable->get_type();
+    SgFunctionDeclaration *owner =
+        ASTtools::functionOwningHiddenNamedType(type);
+    if (owner != nullptr &&
+        !ASTtools::isLexicallyWithinFunction(function, owner)) {
+      fprintf(stderr,
+              "REX_OUTLINER_INVARIANT[local-type-owner]: the type of %s is not "
+              "visible in the source of the outlined function\n",
+              variable->get_name().str());
+      ROSE_ABORT();
+    }
+    const auto parts = type->getInternalTypes();
+    const bool has_name =
+        std::none_of(parts.begin(), parts.end(), [&](SgType *part) {
+          return isSgAutoType(part) != nullptr || isUnnamedParameter(part) ||
+                 isBoundToFunction(part, region);
+        });
+    if (has_name && owner == nullptr)
+      continue;
+    if (has_name && canBeWritten(type)) {
+      const auto known = std::find_if(
+          plan.entries.begin(), plan.entries.end(),
+          [&](const auto &entry) { return entry.argument == type; });
+      (known != plan.entries.end() ? *known : add(type, owner))
+          .variables.insert(variable);
+      continue;
+    }
+    auto *use = buildVarRefExp(const_cast<SgVariableSymbol *>(symbol));
+    OutlinedLocalTypeTemplateEntry &entry =
+        add(SageBuilder::buildTypeOfType(use, nullptr, false), function);
+    entry.variables.insert(variable);
+    typeof_entries[variable] = entry.template_parameter_index - first;
+  }
+
+  std::set<SgType *> known;
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    for (const auto &member : node->returnDataMemberPointers()) {
+      auto *type = isSgType(member.first);
+      if (type == nullptr)
+        continue;
+      for (SgType *part : type->getInternalTypes()) {
+        if (!known.insert(part).second)
+          continue;
+        if (isDeclaredAround(part, region)) {
+          const auto entry = std::find_if(
+              plan.entries.begin(), plan.entries.end(),
+              [&](const auto &entry) { return entry.argument == part; });
+          (entry != plan.entries.end() ? *entry : add(part, function))
+              .types.push_back(part);
+          continue;
+        }
+        if (!isBoundToFunction(part, region))
+          continue;
+        // Private copies of a variable have the type `typeof(x)`, too.
+        auto *use = isSgTypeOfType(part) != nullptr
+                        ? isSgVarRefExp(deducedExpression(part))
+                        : nullptr;
+        SgInitializedName *variable =
+            use != nullptr ? use->get_symbol()->get_declaration() : nullptr;
+        const auto entry = typeof_entries.find(variable);
+        if (entry != typeof_entries.end()) {
+          plan.entries[entry->second].types.push_back(part);
+          continue;
+        }
+        if (variable != nullptr)
+          typeof_entries[variable] = plan.entries.size();
+        add(part, function).types.push_back(part);
+      }
+    }
+  return plan;
 }
 
 using DeducedTypes = std::vector<std::pair<SgType *, SgType *>>;
@@ -1143,11 +1226,7 @@ static void collectDeducedTypes(const std::set<SgType *> &types,
   for (SgType *type : types) {
     if (!known.insert(type).second)
       continue;
-    SgExpression *expression = nullptr;
-    if (auto *deduced = isSgDeclType(type))
-      expression = deduced->get_base_expression();
-    else if (auto *deduced = isSgTypeOfType(type))
-      expression = deduced->get_base_expression();
+    SgExpression *expression = deducedExpression(type);
     if (expression == nullptr ||
         (region != nullptr && !dependsOnFunction(expression, region)))
       continue;
@@ -2019,8 +2098,7 @@ static SgVariableDeclaration *createUnpackDecl(
         orig_var_source_type, type_bindings);
   if (local_type_template_parameter != NULL) {
     if (!SageInterface::is_Cxx_language() ||
-        isSgTemplateType(local_type_template_parameter) == NULL ||
-        ASTtools::functionOwningHiddenNamedType(orig_var_type) == NULL) {
+        isSgTemplateType(local_type_template_parameter) == NULL) {
       fprintf(stderr,
               "REX_OUTLINER_INVARIANT[local-type-unpack]: captured "
               "declaration=%p type=%p cannot bind generated template type=%p\n",
@@ -2603,10 +2681,9 @@ static void requireExactVarRefRetargetTypes(
       removeExactReferenceLayer(original_reference_type),
       removeExactReferenceLayer(replacement_declared_type));
   const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
-      findLocalTypeTemplateEntry(local_type_plan, original_declared_type);
+      findLocalTypeTemplateEntry(local_type_plan, original_declaration);
   const bool exact_local_type_template_retarget =
       local_type_entry != NULL &&
-      original_reference_type == local_type_entry->source_type &&
       removeExactReferenceLayer(replacement_declared_type) ==
           local_type_entry->defining_parameter_type;
   if (reference == NULL || original == NULL || replacement == NULL ||
@@ -3150,7 +3227,8 @@ static void remapVarSyms(
       const bool exact_c_array_parameter_decay = isExactCArrayParameterDecay(
           original_value_type, replacement_value_type);
       const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
-          findLocalTypeTemplateEntry(local_type_plan, original_value_type);
+          findLocalTypeTemplateEntry(local_type_plan,
+                                     ref_orig->get_symbol()->get_declaration());
       const bool exact_local_type_template_retarget =
           local_type_entry != NULL &&
           replacement_value_type == local_type_entry->defining_parameter_type;
@@ -3381,8 +3459,7 @@ static void variableHandling(
     } else { // create unwrapping statements from parameters/ or the array
              // parameter for pointers
       const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
-          findLocalTypeTemplateEntry(local_type_template_plan,
-                                     i_name->get_type());
+          findLocalTypeTemplateEntry(local_type_template_plan, i_name);
       local_var_decl = createUnpackDecl(
           p_init_name, counter, isPointerDeref, i_name, struct_decl, body,
           local_type_entry != NULL ? local_type_entry->defining_parameter_type
@@ -4005,12 +4082,10 @@ SgFunctionDeclaration *Outliner::generateFunction(
   SgFunctionDeclaration *enclosing_func = getEnclosingFunctionDeclaration(s);
   ROSE_ASSERT(enclosing_func != NULL);
 
-  SgTemplateParameterPtrList template_params =
-      outlinedTemplateParameters(enclosing_func);
-  collectLocalTypeTemplateParameters(syms, enclosing_func, template_params,
-                                     local_type_template_plan);
-  if (!local_type_template_plan.entries.empty() &&
-      (Outliner::enable_classic || !Outliner::useParameterWrapper)) {
+  const SgTemplateParameterPtrList template_params =
+      ::outlinedTemplateParameters(enclosing_func, local_type_template_plan);
+  // A direct parameter has the type of its variable.
+  if (!local_type_template_plan.entries.empty() && Outliner::enable_classic) {
     fprintf(stderr,
             "REX_OUTLINER_INVARIANT[local-type-call-abi]: captured "
             "function-local types require the explicit wrapper ABI so their "
@@ -4052,6 +4127,10 @@ SgFunctionDeclaration *Outliner::generateFunction(
 
   ROSE_ASSERT(func_body->get_statements().empty() == true);
   SgTreeCopy type_bindings;
+  for (const OutlinedLocalTypeTemplateEntry &entry :
+       local_type_template_plan.entries)
+    for (SgType *type : entry.types)
+      type_bindings.insertCopiedNodePair(type, entry.defining_parameter_type);
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
   bindDeducedTypes(s, syms, type_bindings);

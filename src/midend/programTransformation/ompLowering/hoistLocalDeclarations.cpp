@@ -315,6 +315,12 @@ public:
     return result;
   }
 
+  // Does the region name an enumerator?
+  bool namesEnumeratorOf(SgDeclarationStatement *declaration) const {
+    return enumerations.count(declaration->get_firstNondefiningDeclaration()) !=
+           0;
+  }
+
 private:
   struct Needs {
     std::vector<SgDeclarationStatement *> declarations;
@@ -324,8 +330,12 @@ private:
 
   void visit(SgNode *root) {
     for (SgNode *node : ASTtools::writtenNodes(root)) {
-      if (auto *enumerator = isSgEnumVal(node))
+      if (auto *enumerator = isSgEnumVal(node)) {
         visitType(enumerator->get_declaration());
+        if (current == nullptr)
+          enumerations.insert(
+              enumerator->get_declaration()->get_firstNondefiningDeclaration());
+      }
       if (auto *reference = isSgVarRefExp(node)) {
         SgInitializedName *variable =
             reference->get_symbol()->get_declaration();
@@ -428,6 +438,7 @@ private:
   std::map<SgDeclarationStatement *, std::vector<SgFunctionDeclaration *>>
       prototypes;
   std::vector<SgFunctionDeclaration *> remaining;
+  std::unordered_set<SgNode *> enumerations;
   std::map<SgDeclarationStatement *, Needs> found;
   // The declaration that is visited, or null for the region, and its types
   SgDeclarationStatement *current = nullptr;
@@ -797,12 +808,12 @@ void OmpSupport::hoistLocalDeclarations(SgSourceFile *file) {
             directive, "a declaration in a member function of a local class");
       SgFunctionDeclaration *function = outermostFunction(declaration);
       if (!canMoveAhead(declaration)) {
-        // The outlined function uses what a typedef stands for.
-        if (isSgClassDeclaration(declaration) ||
-            isSgEnumDeclaration(declaration))
-          failUnsupportedClause(
-              directive,
-              "a local type of a template or of a function inside a class");
+        // The outlined function uses what a typedef stands for, and other
+        // types are its template arguments.
+        if (used.namesEnumeratorOf(declaration))
+          failUnsupportedClause(directive,
+                                "an enumerator of a local type of a template "
+                                "or of a function inside a class");
         for (SgFunctionDeclaration *prototype : declaredFunctions(declaration))
           remaining.push_back(prototype);
         continue;

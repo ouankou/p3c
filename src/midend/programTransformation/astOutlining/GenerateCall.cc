@@ -186,7 +186,7 @@ static void appendExplicitTemplateArguments(
       if (local_type_entry != NULL) {
         SgFunctionDeclaration *call_function =
             SageInterface::getEnclosingFunctionDeclaration(call_scope, true);
-        if (local_type_entry->source_type == NULL ||
+        if (local_type_entry->argument == NULL ||
             local_type_entry->defining_parameter_type == NULL ||
             local_type_entry->owning_function == NULL ||
             !ASTtools::isLexicallyWithinFunction(
@@ -198,13 +198,13 @@ static void appendExplicitTemplateArguments(
               "parameter index=%d source=%p generated=%p owner=%p "
               "call-function=%p does not identify one visible exact local "
               "type argument\n",
-              param_index, static_cast<void *>(local_type_entry->source_type),
+              param_index, static_cast<void *>(local_type_entry->argument),
               static_cast<void *>(local_type_entry->defining_parameter_type),
               static_cast<void *>(local_type_entry->owning_function),
               static_cast<void *>(call_function));
           ROSE_ABORT();
         }
-        arg_type = local_type_entry->source_type;
+        arg_type = SageInterface::typeForNewOwner(local_type_entry->argument);
       }
       if (isSgTemplateType(arg_type) == NULL &&
           isSgNonrealType(arg_type) == NULL && local_type_entry == NULL) {
@@ -403,7 +403,11 @@ static SgNonrealDecl *buildCompleteName(SgNonrealDecl *use,
 // template without arguments means the class.
 static SgClassDeclaration *findEnclosingClass(SgTemplateClassDeclaration *name,
                                               SgFunctionDeclaration *user) {
-  for (auto *scope = isSgClassDefinition(user->get_scope()); scope != nullptr;
+  // The scope of a friend is the namespace around the class that defines it.
+  auto *innermost = isSgClassDefinition(user->get_scope());
+  if (innermost == nullptr)
+    innermost = isSgClassDefinition(user->get_parent());
+  for (auto *scope = innermost; scope != nullptr;
        scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
     auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
     if (record == nullptr)
@@ -430,7 +434,8 @@ static SgNonrealDecl *buildDependentUse(SgNonrealDecl *use,
   const bool names_template = isSgTemplateClassDeclaration(target) ||
                               isSgTemplateTypedefDeclaration(target);
   if (!names_template &&
-      (isSgClassDeclaration(target) || isSgEnumDeclaration(target)))
+      (isSgClassDeclaration(target) || isSgEnumDeclaration(target) ||
+       (isSgTypedefDeclaration(target) && !isSgNonrealDecl(scopeOwner(use)))))
     return Outliner::buildDependentName(target, user);
   if (isSgTemplateClassDeclaration(target) && use->get_tpl_args().empty())
     if (SgClassDeclaration *record =
@@ -523,6 +528,22 @@ SgType *Outliner::wrapperType(SgClassDeclaration *wrapper) {
   if (dependent != nullptr)
     return dependent->get_type();
   return wrapper->get_type();
+}
+
+SgType *Outliner::wrapperType(
+    SgClassDeclaration *wrapper, SgScopeStatement *scope,
+    const OutlinedLocalTypeTemplatePlan &local_type_template_plan) {
+  auto *record = isSgTemplateClassDeclaration(wrapper);
+  if (record == nullptr || local_type_template_plan.entries.empty())
+    return wrapperType(wrapper);
+  SgTemplateArgumentPtrList arguments;
+  appendExplicitTemplateArguments(
+      record->get_templateParameters(), arguments,
+      ExplicitTemplateArgumentSurface::semantic_declaration, scope,
+      local_type_template_plan);
+  return buildName(record->get_templateName(), record->get_scope(), &arguments,
+                   record)
+      ->get_type();
 }
 
 static SgNonrealRefExp *buildExplicitTemplateReferenceForCall(
