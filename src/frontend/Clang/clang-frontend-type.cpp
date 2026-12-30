@@ -7409,6 +7409,35 @@ size_t countExpandedTemplateArgument(const clang::TemplateArgument &arg) {
   }
   return 1;
 }
+// The argument is a use site of its own, so it has the qualifier that was
+// written in front of its type or template.
+void recordWrittenQualifier(SgTemplateArgument *argument,
+                            clang::NestedNameSpecifierLoc written,
+                            clang::CompilerInstance *compiler_instance) {
+  const clang::NestedNameSpecifier qualifier = written.getNestedNameSpecifier();
+  const bool is_global = nestedNameSpecifierLocHasExplicitGlobal(written);
+  const int length = nestedNameSpecifierComponentCount(qualifier);
+  SourceQualification source;
+  if (written) {
+    source = sourceQualificationFromNestedNameSpecifierLoc(
+        written, compiler_instance, "template-argument");
+    if (!sourceQualificationMatchesSemanticIdentity(
+            source, qualifier, is_global, static_cast<std::size_t>(length))) {
+      fprintf(stderr, "REX_FRONTEND_INVARIANT[template-argument-source-"
+                      "qualification]: structural qualifier disagrees with "
+                      "Clang identity\n");
+      ROSE_ABORT();
+    }
+  }
+  const bool is_written = !sourceQualificationIsSemanticMacroFragment(source);
+  argument->set_source_type_qualification_present(is_written);
+  argument->set_source_type_global_qualification(is_written && source.global);
+  argument->get_source_type_qualification_tokens() =
+      is_written ? source.tokens : decltype(source.tokens)();
+  argument->set_name_qualification_length(is_written ? length : 0);
+  argument->set_global_qualification_required(is_written && is_global);
+}
+
 } // namespace
 
 SgExpression *
@@ -7906,6 +7935,10 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
       ROSE_ASSERT(nr_decl != nullptr);
       ROSE_ASSERT(nr_decl->get_templateDeclaration() == sg_decl);
       nr_decl->set_has_template_keyword(has_template_keyword);
+      // The name of a template has no `typename` in front of it.
+      nr_decl->set_source_elaboration_kind(
+          SgNonrealDecl::e_source_elaboration_none);
+      nr_decl->set_suppress_typename(true);
       sg_decl = nr_decl;
     }
 
@@ -8816,25 +8849,6 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
 
     publishSourceElaborationKind(source_spelled_type, type_loc,
                                  p_compiler_instance);
-    clang::NestedNameSpecifierLoc qualifier_loc = typeLocQualifierLoc(type_loc);
-    clang::NestedNameSpecifier qualifier =
-        qualifier_loc.getNestedNameSpecifier();
-    SourceQualification source_qualification;
-    if (qualifier_loc) {
-      source_qualification = sourceQualificationFromNestedNameSpecifierLoc(
-          qualifier_loc, p_compiler_instance, "template-type-argument");
-      if (!sourceQualificationMatchesSemanticIdentity(
-              source_qualification, qualifier,
-              nestedNameSpecifierLocHasExplicitGlobal(qualifier_loc),
-              static_cast<std::size_t>(
-                  nestedNameSpecifierComponentCount(qualifier)))) {
-        fprintf(stderr,
-                "REX_FRONTEND_INVARIANT[template-argument-source-"
-                "qualification]: structural qualifier disagrees with Clang "
-                "identity\n");
-        ROSE_ABORT();
-      }
-    }
     // The template argument is the sole grammar owner of this TypeLoc's
     // qualifier.  A nonreal declaration is shared semantic type identity and
     // must never retain occurrence-specific spelling.
@@ -8852,23 +8866,8 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
         type_loc, arg_loc.getSourceRange(), p_compiler_instance);
     SgTemplateArgument *template_argument = new SgTemplateArgument(
         semantic_type, explicitlySpecified, source_spelled_type);
-    if (sourceQualificationIsSemanticMacroFragment(source_qualification)) {
-      template_argument->set_source_type_qualification_present(false);
-      template_argument->set_source_type_global_qualification(false);
-      template_argument->get_source_type_qualification_tokens().clear();
-      template_argument->set_name_qualification_length(0);
-      template_argument->set_global_qualification_required(false);
-    } else {
-      template_argument->set_source_type_qualification_present(true);
-      template_argument->set_source_type_global_qualification(
-          source_qualification.global);
-      template_argument->get_source_type_qualification_tokens() =
-          source_qualification.tokens;
-      template_argument->set_name_qualification_length(
-          nestedNameSpecifierComponentCount(qualifier));
-      template_argument->set_global_qualification_required(
-          nestedNameSpecifierLocHasExplicitGlobal(qualifier_loc));
-    }
+    recordWrittenQualifier(template_argument, typeLocQualifierLoc(type_loc),
+                           p_compiler_instance);
     template_argument->set_type_elaboration_required(type_elaboration_required);
 
     return template_argument;
@@ -9066,9 +9065,12 @@ SgTemplateArgument *ClangToSageTranslator::translateTemplateArgument(
 
   case clang::TemplateArgument::Template:
   case clang::TemplateArgument::TemplateExpansion: {
-    clang::NestedNameSpecifier qualifier =
-        arg_loc.getTemplateQualifierLoc().getNestedNameSpecifier();
-    return translateTemplateArgument(arg, explicitlySpecified, qualifier);
+    const clang::NestedNameSpecifierLoc qualifier =
+        arg_loc.getTemplateQualifierLoc();
+    SgTemplateArgument *template_argument = translateTemplateArgument(
+        arg, explicitlySpecified, qualifier.getNestedNameSpecifier());
+    recordWrittenQualifier(template_argument, qualifier, p_compiler_instance);
+    return template_argument;
   }
 
   default:

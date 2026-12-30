@@ -794,11 +794,12 @@ NameQualificationResult Unparser_Nameq::lookup_type_qualification_for_output(
   if (const SgTemplateArgument *templateArgument =
           isSgTemplateArgument(const_cast<SgNode *>(node))) {
     if (templateArgument->get_source_type_qualification_present()) {
-      if (templateArgument->get_sourceSpelledType() == nullptr) {
+      if (templateArgument->get_sourceSpelledType() == nullptr &&
+          templateArgument->get_templateDeclaration() == nullptr) {
         fprintf(stderr,
                 "REX_UNPARSE_INVARIANT[template-argument-source-type]: "
                 "argument=%p owns exact source qualification without an exact "
-                "source-spelled type\n",
+                "source-spelled type or template\n",
                 static_cast<const void *>(templateArgument));
         ROSE_ABORT();
       }
