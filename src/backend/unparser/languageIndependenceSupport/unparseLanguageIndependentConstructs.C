@@ -10030,10 +10030,9 @@ void UnparseLanguageIndependentConstructs::unparseAccDirectivePrefixAndName(
   case V_SgAccRoutineStatement: {
     curprint(string("routine"));
     SgAccRoutineStatement *routine_stmt = isSgAccRoutineStatement(stmt);
-    if (routine_stmt != NULL &&
-        routine_stmt->get_routine_name().getString() != "") {
+    if (SgExpression *routine = routine_stmt->get_routine()) {
       curprint(string("("));
-      curprint(routine_stmt->get_routine_name().getString());
+      unparseExpression(routine, info);
       curprint(string(")"));
     }
     break;

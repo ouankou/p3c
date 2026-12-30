@@ -344,8 +344,7 @@ void Grammar::setUpStatements() {
 
   NEW_NONTERMINAL_MACRO(AccClauseStatement,
                         AccEnterDataStatement | AccExitDataStatement |
-                            AccRoutineStatement | AccWaitStatement |
-                            AccCacheStatement,
+                            AccWaitStatement | AccCacheStatement,
                         "AccClauseStatement", "ACC_CLAUSE_STMT", false);
 
   NEW_NONTERMINAL_MACRO(AccBodyStatement, AccClauseBodyStatement,
@@ -547,7 +546,8 @@ void Grammar::setUpStatements() {
           OmpDeclareMapperStatement | OmpDeclareTargetStatement |
           OmpEndDeclareTargetStatement | OmpBeginDeclareTargetStatement |
           OmpAssumesStatement | OmpBeginAssumesStatement |
-          OmpEndAssumesStatement | OmpGroupprivateStatement,
+          OmpEndAssumesStatement | OmpGroupprivateStatement |
+          AccRoutineStatement,
       "DeclarationStatement", "DECL_STMT", false);
 
   NEW_NONTERMINAL_MACRO(OmpExecStatement,
@@ -3572,6 +3572,8 @@ void Grammar::setUpStatements() {
                                           "../Grammar/Statement.code");
   AccExitDataStatement.setFunctionSource("SOURCE_ACC_EXIT_DATA_STATEMENT",
                                          "../Grammar/Statement.code");
+  AccRoutineStatement.setFunctionPrototype("HEADER_ACC_ROUTINE_STATEMENT",
+                                           "../Grammar/Statement.code");
   AccRoutineStatement.setFunctionSource("SOURCE_ACC_ROUTINE_STATEMENT",
                                         "../Grammar/Statement.code");
   AccWaitStatement.setFunctionSource("SOURCE_ACC_WAIT_STATEMENT",
@@ -3603,9 +3605,15 @@ void Grammar::setUpStatements() {
       "SgAccClausePtrList", "clauses", "", NO_CONSTRUCTOR_PARAMETER,
       BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
 
+  // The function or lambda in parentheses. Without it, the directive describes
+  // the function behind it.
   AccRoutineStatement.setDataPrototype(
-      "SgName", "routine_name", "= \"\"", CONSTRUCTOR_PARAMETER,
-      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+      "SgExpression*", "routine", "= NULL", CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, CLONE_TREE,
+      OPTIONAL_TRAVERSAL_MEMBER);
+  AccRoutineStatement.setDataPrototype(
+      "SgAccClausePtrList", "clauses", "", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_LIST_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE);
 
   AccWaitStatement.setDataPrototype(
       "SgExprListExp*", "wait_list", "= NULL", CONSTRUCTOR_PARAMETER,

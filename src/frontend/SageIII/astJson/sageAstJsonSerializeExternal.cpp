@@ -4538,8 +4538,11 @@ rawNodeProperties(SgNode *node,
     validate_acc_clauses(stmt, stmt->get_clauses());
   }
   if (SgAccRoutineStatement *stmt = isSgAccRoutineStatement(node)) {
-    fields.push_back(
-        rawStringField("routine_name", stmt->get_routine_name().getString()));
+    validate_acc_clauses(stmt, stmt->get_clauses());
+    if (stmt->get_routine() != nullptr &&
+        stmt->get_routine()->get_parent() != stmt)
+      throw std::runtime_error(
+          "AST JSON SgAccRoutineStatement has a foreign operand");
   }
   if (SgAccWaitStatement *stmt = isSgAccWaitStatement(node)) {
     SgExprListExp *wait_list = stmt->get_wait_list();

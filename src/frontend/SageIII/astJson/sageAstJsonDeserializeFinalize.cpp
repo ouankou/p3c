@@ -3734,6 +3734,11 @@ validateConstructorOnlyRecords(const AstFileRecord &ast,
                                  " requires one exact owned nonempty list");
       if (record.kind == "SgAccReductionClause")
         accReductionOperatorFromJson(record.properties);
+    } else if (record.kind == "SgAccRoutineStatement") {
+      const uint64_t id = singleEdgeTarget(record, "routine");
+      if (id != 0 && singleEdgeTarget(ast.node(id), "parent") != record.id)
+        throw std::runtime_error(
+            "AST JSON OpenACC routine operand has no exact owner");
     } else if (record.kind == "SgAccWaitStatement") {
       const uint64_t list_id = singleEdgeTarget(record, "wait_list");
       const uint64_t devnum_id = singleEdgeTarget(record, "devnum");
@@ -7397,6 +7402,19 @@ static void constructRecordedNodes(
       ROSE_ASSERT(clause != nullptr);
       variables->set_parent(clause);
       publish_delayed_node(record, std::move(positions), clause);
+    } else if (record.kind == "SgAccRoutineStatement") {
+      SgExpression *routine = nullptr;
+      if (const uint64_t id = singleEdgeTarget(record, "routine")) {
+        routine = isSgExpression(require_unowned_delayed_child(
+            id, record, "SgAccRoutineStatement operand"));
+        if (routine == nullptr)
+          throw std::runtime_error(
+              "AST JSON OpenACC routine operand is not an expression");
+      }
+      auto *statement = new SgAccRoutineStatement(routine);
+      if (routine != nullptr)
+        routine->set_parent(statement);
+      publish_delayed_node(record, std::move(positions), statement);
     } else if (record.kind == "SgAccWaitStatement") {
       const uint64_t list_id = singleEdgeTarget(record, "wait_list");
       const uint64_t devnum_id = singleEdgeTarget(record, "devnum");
@@ -8855,6 +8873,7 @@ static void constructRecordedNodes(
         record.kind == "SgAccDeviceptrClause" ||
         record.kind == "SgAccDeleteClause" ||
         record.kind == "SgAccReductionClause" ||
+        record.kind == "SgAccRoutineStatement" ||
         record.kind == "SgAccWaitStatement" ||
         record.kind == "SgAccCacheStatement" ||
         record.kind == "SgAccParallelStatement" ||

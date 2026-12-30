@@ -315,7 +315,8 @@ SimpleFrontierDetectionForTokenStreamMapping::evaluateInheritedAttribute(
   // unparsed from the AST as a whole.
   // A directive has taken the place of its pragma, whose tokens are gone.
   const bool isDirective = isSgOmpExecStatement(n) || isSgAccBodyStatement(n) ||
-                           isSgAccClauseStatement(n);
+                           isSgAccClauseStatement(n) ||
+                           isSgAccRoutineStatement(n);
   const bool isChanged = n->get_isModified() || isDirective ||
                          contributesVisibleTransformation(isSgStatement(n));
   SgStatement *const lambdaHolder =

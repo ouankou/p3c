@@ -32667,6 +32667,7 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
     case V_SgOmpDeclareMapperStatement:
     case V_SgOmpDeclareTargetStatement:
     case V_SgOmpEndDeclareTargetStatement:
+    case V_SgAccRoutineStatement:
       declaration->set_parent(targetBlock);
       declaration->set_scope(targetBlock);
       break;

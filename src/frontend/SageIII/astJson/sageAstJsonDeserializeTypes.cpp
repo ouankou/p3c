@@ -1306,6 +1306,7 @@ bool requiresDelayedRebuild(const NodeRecord &record) {
          record.kind == "SgAccDeviceptrClause" ||
          record.kind == "SgAccDeleteClause" ||
          record.kind == "SgAccReductionClause" ||
+         record.kind == "SgAccRoutineStatement" ||
          record.kind == "SgAccWaitStatement" ||
          record.kind == "SgAccCacheStatement" ||
          record.kind == "SgAccParallelStatement" ||

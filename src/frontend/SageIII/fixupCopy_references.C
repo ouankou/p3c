@@ -532,6 +532,11 @@ void SgOmpBodyStatement::fixupCopy_references(SgNode *copy,
   fixupExactCopiedSupportReferences(this, copy, help);
 }
 
+void SgAccRoutineStatement::fixupCopy_references(SgNode *copy,
+                                                 SgCopyHelp &help) const {
+  fixupExactCopiedOwnedSuccessorReferences(this, copy, help, "openacc-routine");
+}
+
 void SgAccBodyStatement::fixupCopy_references(SgNode *copy,
                                               SgCopyHelp &help) const {
   SgAccBodyStatement *copiedBodyOwner = isSgAccBodyStatement(copy);

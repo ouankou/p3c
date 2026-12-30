@@ -39,7 +39,8 @@ bool isOpenmpNonentityDirective(const SgNode *node) {
          isSgOmpBeginAssumesStatement(node) != NULL ||
          isSgOmpEndAssumesStatement(node) != NULL ||
          isSgOmpGroupprivateStatement(node) != NULL ||
-         isSgOmpRequiresStatement(node) != NULL;
+         isSgOmpRequiresStatement(node) != NULL ||
+         isSgAccRoutineStatement(node) != NULL;
 }
 
 struct ChildPointerCollector : SimpleReferenceToPointerHandler {

@@ -6602,6 +6602,12 @@ void SgOmpBodyStatement::fixupCopy_scopes(SgNode *copy,
   }
 }
 
+void SgAccRoutineStatement::fixupCopy_scopes(SgNode *copy,
+                                             SgCopyHelp &help) const {
+  SgDeclarationStatement::fixupCopy_scopes(copy, help);
+  fixupExactCopiedOwnedSuccessorScopes(this, copy, help, "openacc-routine");
+}
+
 void SgAccBodyStatement::fixupCopy_scopes(SgNode *copy,
                                           SgCopyHelp &help) const {
   SgAccBodyStatement *copiedBodyOwner = isSgAccBodyStatement(copy);
