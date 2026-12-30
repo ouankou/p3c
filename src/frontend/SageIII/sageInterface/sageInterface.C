@@ -12546,6 +12546,17 @@ bool SageInterface::isTemplateInstantiationNode(SgNode *node) {
          isSgTemplateInstantiationDirectiveStatement(node) != NULL;
 }
 
+bool SageInterface::isMemberOfTemplateInstance(SgDeclarationStatement *member) {
+  ASSERT_not_null(member);
+  while (auto *owner = isSgClassDefinition(member->get_scope())) {
+    if (isSgTemplateInstantiationDefn(owner) != nullptr)
+      return true;
+    member = owner->get_declaration();
+    ASSERT_not_null(member);
+  }
+  return false;
+}
+
 //! Replace an anchor node with a specified pattern subtree with optional
 //! SgVariantExpression.
 // All SgVariantExpression in the pattern will be replaced with copies of the
