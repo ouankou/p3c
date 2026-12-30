@@ -2601,6 +2601,7 @@ protected:
   std::map<clang::ClassTemplatePartialSpecializationDecl *,
            TemplateParameterSurfaceFrame>
       p_unpopulated_partial_specializations;
+  void translateClassTemplateAround(clang::CXXRecordDecl *member);
   void populatePartialSpecialization(
       clang::ClassTemplatePartialSpecializationDecl *partial,
       SgClassDefinition *definition);

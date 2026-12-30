@@ -9638,6 +9638,7 @@ foreach(_source
   rex_frontend_linkage_members
   rex_frontend_member_specializations
   rex_frontend_named_constructions
+  rex_frontend_nested_member_specializations
   rex_frontend_noexcept_calls
   rex_frontend_noexcept_operators
   rex_frontend_open_arrays

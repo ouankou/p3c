@@ -1904,8 +1904,7 @@ void TestAstTemplateProperties::visit(SgNode *astNode) {
         const bool explicit_member_class_specialization =
             classDeclaration->get_specialization() ==
                 SgClassDeclaration::e_specialization &&
-            isSgTemplateInstantiationDefn(classDeclaration->get_scope()) !=
-                NULL;
+            SageInterface::isMemberOfTemplateInstance(classDeclaration);
         // this is NOT a data member of the templated class (or nested class of
         // a templated class)
         if (!explicit_member_class_specialization &&

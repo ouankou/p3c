@@ -2204,6 +2204,54 @@ bool is_exact_out_of_line_member_enum_source_surface(
   return true;
 }
 
+SgClassDefinition *primary_definition_of_instance(SgClassDefinition *instance);
+
+// The class, or class template, in a class template that a member of an
+// instance was made from, or null
+SgClassDeclaration *pattern_of_instance_member(SgClassDeclaration *member) {
+  SgClassDefinition *owner =
+      primary_definition_of_instance(isSgClassDefinition(member->get_scope()));
+  SgClassSymbol *symbol = owner != nullptr
+                              ? owner->lookup_class_symbol(member->get_name())
+                              : nullptr;
+  return symbol != nullptr ? symbol->get_declaration() : nullptr;
+}
+
+// The definition of the class template, or of the member class inside of it,
+// that an instance's definition was made from, or null
+SgClassDefinition *primary_definition_of_instance(SgClassDefinition *instance) {
+  if (instance == nullptr)
+    return nullptr;
+  SgClassDeclaration *declaration = instance->get_declaration();
+  if (declaration == nullptr || declaration->get_definition() != instance)
+    return nullptr;
+
+  SgClassDeclaration *pattern = nullptr;
+  if (auto *instantiation = isSgTemplateInstantiationDecl(declaration)) {
+    pattern =
+        isSgTemplateClassDeclaration(instantiation->get_templateDeclaration());
+    // An instance only declares its member templates.
+    if (pattern != nullptr && pattern->get_definingDeclaration() == nullptr)
+      pattern = pattern_of_instance_member(pattern);
+  } else {
+    pattern = pattern_of_instance_member(declaration);
+  }
+  if (pattern == nullptr)
+    return nullptr;
+
+  auto *first =
+      isSgClassDeclaration(pattern->get_firstNondefiningDeclaration());
+  auto *defining = first != nullptr
+                       ? isSgClassDeclaration(first->get_definingDeclaration())
+                       : nullptr;
+  if (defining == nullptr ||
+      first->get_firstNondefiningDeclaration() != first ||
+      defining->get_firstNondefiningDeclaration() != first ||
+      defining->get_definingDeclaration() != defining)
+    return nullptr;
+  return defining->get_definition();
+}
+
 SgClassDeclaration *
 require_explicit_member_class_specialization_pattern_identity(
     SgClassDeclaration *specialization, SgScopeStatement *structuralScope) {
@@ -2219,29 +2267,10 @@ require_explicit_member_class_specialization_pattern_identity(
     return nullptr;
   }
 
-  SgTemplateInstantiationDefn *semanticOwner =
-      isSgTemplateInstantiationDefn(specialization->get_scope());
-  SgTemplateInstantiationDecl *ownerInstantiation =
-      semanticOwner != nullptr
-          ? isSgTemplateInstantiationDecl(semanticOwner->get_declaration())
-          : nullptr;
-  SgTemplateClassDeclaration *primaryTemplate =
-      ownerInstantiation != nullptr
-          ? isSgTemplateClassDeclaration(
-                ownerInstantiation->get_templateDeclaration())
-          : nullptr;
-  SgTemplateClassDeclaration *canonicalPrimary =
-      primaryTemplate != nullptr
-          ? isSgTemplateClassDeclaration(
-                primaryTemplate->get_firstNondefiningDeclaration())
-          : nullptr;
-  SgTemplateClassDeclaration *definingPrimary =
-      canonicalPrimary != nullptr
-          ? isSgTemplateClassDeclaration(
-                canonicalPrimary->get_definingDeclaration())
-          : nullptr;
+  SgClassDefinition *semanticOwner =
+      isSgClassDefinition(specialization->get_scope());
   SgClassDefinition *primaryDefinition =
-      definingPrimary != nullptr ? definingPrimary->get_definition() : nullptr;
+      primary_definition_of_instance(semanticOwner);
   SgClassSymbol *patternSymbol =
       primaryDefinition != nullptr
           ? primaryDefinition->lookup_class_symbol(specialization->get_name())
@@ -2298,19 +2327,7 @@ require_explicit_member_class_specialization_pattern_identity(
       specializationSite.statement == specialization &&
       (specialization->get_definingDeclaration() == specialization) ==
           (specialization->get_definition() != nullptr);
-  const bool exactOwnerFamily =
-      semanticOwner != nullptr && ownerInstantiation != nullptr &&
-      semanticOwner->get_declaration() == ownerInstantiation &&
-      ownerInstantiation->get_definition() == semanticOwner &&
-      ownerInstantiation->get_templateDeclaration() == primaryTemplate &&
-      primaryTemplate != nullptr && canonicalPrimary != nullptr &&
-      definingPrimary != nullptr && primaryDefinition != nullptr &&
-      primaryTemplate->get_firstNondefiningDeclaration() == canonicalPrimary &&
-      canonicalPrimary->get_firstNondefiningDeclaration() == canonicalPrimary &&
-      canonicalPrimary->get_definingDeclaration() == definingPrimary &&
-      definingPrimary->get_firstNondefiningDeclaration() == canonicalPrimary &&
-      definingPrimary->get_definingDeclaration() == definingPrimary &&
-      definingPrimary->get_definition() == primaryDefinition;
+  const bool exactOwnerFamily = primaryDefinition != nullptr;
   const bool exactPatternSymbolIdentity =
       patternSymbol != nullptr && patternTable != nullptr &&
       pattern != nullptr && canonicalPattern != nullptr &&
@@ -2406,8 +2423,7 @@ require_explicit_member_class_specialization_pattern_identity(
         stderr,
         "REX_UNPARSE_INVARIANT[explicit-member-class-specialization-family]: "
         "specialization=%p/%s structural-scope=%p semantic-owner=%p "
-        "owner-instantiation=%p primary=%p canonical-primary=%p "
-        "defining-primary=%p primary-definition=%p pattern-symbol=%p "
+        "primary-definition=%p pattern-symbol=%p "
         "pattern=%p canonical-pattern=%p defining-pattern=%p "
         "published-pattern=%p pattern-identity-owner=%p "
         "specialization-identity=%p identity-owner=%p "
@@ -2417,10 +2433,6 @@ require_explicit_member_class_specialization_pattern_identity(
         static_cast<void *>(specialization), specialization->get_name().str(),
         static_cast<void *>(structuralScope),
         static_cast<void *>(semanticOwner),
-        static_cast<void *>(ownerInstantiation),
-        static_cast<void *>(primaryTemplate),
-        static_cast<void *>(canonicalPrimary),
-        static_cast<void *>(definingPrimary),
         static_cast<void *>(primaryDefinition),
         static_cast<void *>(patternSymbol), static_cast<void *>(pattern),
         static_cast<void *>(canonicalPattern),

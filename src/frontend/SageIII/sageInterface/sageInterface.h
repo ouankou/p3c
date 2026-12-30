@@ -2827,6 +2827,10 @@ moveCommentsToNewStatement(SgStatement *sourceStatement,
 
 ROSE_DLL_API bool isTemplateInstantiationNode(SgNode *node);
 
+//! Whether a declaration belongs to an instance of a class template, directly
+//! or as a member of a class inside of it
+ROSE_DLL_API bool isMemberOfTemplateInstance(SgDeclarationStatement *member);
+
 ROSE_DLL_API void
 resetInternalMapsForTargetStatement(SgStatement *sourceStatement,
                                     bool statementWillBeDetached = false);

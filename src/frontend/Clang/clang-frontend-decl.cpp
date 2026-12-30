@@ -45152,6 +45152,10 @@ bool ClangToSageTranslator::VisitCXXRecordDecl(
             mark_in_progress(record_definition);
             mark_in_progress(canonical_record);
 
+            if (cxx_record_decl->getTemplateSpecializationKind() ==
+                clang::TSK_ExplicitSpecialization)
+              translateClassTemplateAround(
+                  cxx_record_decl->getInstantiatedFromMemberClass());
             populateClassDefinition(cxx_record_decl, sg_class_def);
 
             for (clang::Decl *record : in_progress_records) {
@@ -47510,6 +47514,22 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
         class_tpl_spec_decl);
   }
   return true;
+}
+
+// A member class that is specialized for one instance refers to the member of
+// the class template, which can be in a header that nothing else needs.
+void ClangToSageTranslator::translateClassTemplateAround(
+    clang::CXXRecordDecl *member) {
+  ASSERT_not_null(member);
+  auto *owner = llvm::dyn_cast<clang::CXXRecordDecl>(member->getDeclContext());
+  ASSERT_not_null(owner);
+  if (llvm::isa<clang::CXXRecordDecl>(owner->getDeclContext()))
+    translateClassTemplateAround(owner);
+  if (clang::ClassTemplateDecl *owning_template =
+          owner->getDescribedClassTemplate())
+    (void)TraverseOnDemand(owning_template);
+  else
+    (void)TraverseOnDemand(owner);
 }
 
 void ClangToSageTranslator::populatePartialSpecialization(
