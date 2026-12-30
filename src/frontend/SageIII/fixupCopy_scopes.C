@@ -2588,11 +2588,22 @@ bool hasExactTranslationUnitStructuralAncestry(const SgNode *node) {
   return false;
 }
 
-bool copiedClassDeclarationsHaveExactSharedProjectIdentity(
-    SgCopyHelp &help, const SgClassDeclaration *source,
-    const SgClassDeclaration *destination) {
-  const SgClassType *sourceType =
-      source != NULL ? isSgClassType(source->get_type()) : NULL;
+// Are the copy and its source declarations of one class or enumeration in one
+// project?  Then they share its type.
+template <typename Declaration>
+bool haveSharedProjectIdentity(SgCopyHelp &help, const Declaration *source,
+                               const Declaration *destination) {
+  if (source == nullptr || destination == nullptr || source == destination ||
+      lookupCopiedNode(help, source) != destination)
+    return false;
+  const auto *type = isSgNamedType(source->get_type());
+  if (type == nullptr || type->get_declaration() != source ||
+      destination->get_type() != type)
+    return false;
+  if constexpr (std::is_same_v<Declaration, SgClassDeclaration>) {
+    if (source->get_class_type() != destination->get_class_type())
+      return false;
+  }
   // The arguments of an instance come last: they are complete if the
   // declaration has its place in the translation unit.
   const auto sameTemplateArguments = [&]() {
@@ -2605,63 +2616,41 @@ bool copiedClassDeclarationsHaveExactSharedProjectIdentity(
                instance->get_semanticTemplateArguments(),
                copiedInstance->get_semanticTemplateArguments());
   };
-  return source != NULL && destination != NULL && source != destination &&
-         lookupCopiedNode(help, source) == destination &&
-         SageInterface::getProject(source) != nullptr &&
+  return SageInterface::getProject(source) != nullptr &&
          SageInterface::getProject(source) ==
              SageInterface::getProject(destination) &&
          isSgGlobal(source->get_scope()) != NULL &&
          source->get_scope() == destination->get_scope() &&
          !source->get_isUnNamed() && !destination->get_isUnNamed() &&
-         source->get_class_type() == destination->get_class_type() &&
-         sourceType != NULL && sourceType->get_declaration() == source &&
-         destination->get_type() == sourceType &&
          hasExactTranslationUnitStructuralAncestry(source) &&
          hasExactTranslationUnitStructuralAncestry(destination) &&
          sameTemplateArguments();
 }
 
-bool copiedEnumDeclarationsHaveExactSharedProjectIdentity(
-    SgCopyHelp &help, const SgEnumDeclaration *source,
-    const SgEnumDeclaration *destination) {
-  const SgEnumType *sourceType =
-      source != NULL ? isSgEnumType(source->get_type()) : NULL;
-  return source != NULL && destination != NULL && source != destination &&
-         lookupCopiedNode(help, source) == destination &&
-         SageInterface::getProject(source) != nullptr &&
-         SageInterface::getProject(source) ==
-             SageInterface::getProject(destination) &&
-         isSgGlobal(source->get_scope()) != NULL &&
-         isSgGlobal(destination->get_scope()) != NULL &&
-         !source->get_isUnNamed() && !destination->get_isUnNamed() &&
-         sourceType != NULL && sourceType->get_declaration() == source &&
-         destination->get_type() == sourceType &&
-         hasExactTranslationUnitStructuralAncestry(source) &&
-         hasExactTranslationUnitStructuralAncestry(destination);
-}
-
-void constructCopiedClassType(const SgClassDeclaration *originalFirst,
-                              SgClassDeclaration *copyFirst, SgCopyHelp &help) {
-  const SgClassDeclaration *originalDefining =
-      isSgClassDeclaration(originalFirst->get_definingDeclaration());
-  SgClassDeclaration *mappedDefining =
-      originalDefining != NULL
-          ? isSgClassDeclaration(lookupCopiedNode(help, originalDefining))
-          : NULL;
+// Gives the copies of a class or enumeration their type.
+template <typename Type, typename Declaration>
+void constructCopiedNamedType(const Declaration *originalFirst,
+                              Declaration *copyFirst, SgCopyHelp &help) {
+  const auto *originalDefining =
+      dynamic_cast<Declaration *>(originalFirst->get_definingDeclaration());
+  auto *mappedDefining = originalDefining != NULL
+                             ? dynamic_cast<Declaration *>(
+                                   lookupCopiedNode(help, originalDefining))
+                             : NULL;
 
   // A detached copy of only the canonical nondefining surface remains a
   // declaration surface for the external semantic family.  It must retain
   // that family's shared type; creating a new type would split a declaration
   // chain whose defining member is outside this structural transaction.
   if (originalDefining != NULL && mappedDefining == NULL) {
-    SgClassType *externalType = isSgClassType(originalFirst->get_type());
+    Type *externalType = dynamic_cast<Type *>(originalFirst->get_type());
     if (externalType == NULL ||
         externalType->get_declaration() != originalFirst ||
         copyFirst->get_firstNondefiningDeclaration() != copyFirst ||
         copyFirst->get_definingDeclaration() != originalDefining ||
         copyFirst->get_type() != externalType) {
       fprintf(stderr,
-              "REX_COPY_INVARIANT[partial-class-family]: source-first=%p "
+              "REX_COPY_INVARIANT[partial-type-family]: source-first=%p "
               "source-defining=%p source-type=%p copy-first=%p first=%p "
               "defining=%p type=%p\n",
               static_cast<const void *>(originalFirst),
@@ -2676,28 +2665,25 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
       help.insertCopiedNodePair(externalType, externalType);
     return;
   }
-  SgClassDeclaration *copyDefining =
-      originalDefining != NULL ? mappedDefining : NULL;
-  SgClassType *originalType = isSgClassType(originalFirst->get_type());
+  Declaration *copyDefining = originalDefining != NULL ? mappedDefining : NULL;
+  Type *originalType = dynamic_cast<Type *>(originalFirst->get_type());
   auto existingTypeMapping = originalType != NULL
                                  ? help.get_copiedNodeMap().find(originalType)
                                  : help.get_copiedNodeMap().end();
   const bool exactSharedProjectIdentity =
-      copiedClassDeclarationsHaveExactSharedProjectIdentity(help, originalFirst,
-                                                            copyFirst);
+      haveSharedProjectIdentity(help, originalFirst, copyFirst);
   if (originalType != NULL &&
       existingTypeMapping == help.get_copiedNodeMap().end() &&
       exactSharedProjectIdentity) {
     // A copied physical declaration of the same project entity republishes
-    // the canonical project-wide type. Materializing a second SgClassType
-    // splits one semantic class identity merely because it has another
-    // output-file surface.
+    // the canonical project-wide type. A second type would split one entity
+    // merely because it has another output-file surface.
     help.insertCopiedNodePair(originalType, originalType);
     existingTypeMapping = help.get_copiedNodeMap().find(originalType);
   }
-  SgClassType *existingCopyType =
+  Type *existingCopyType =
       existingTypeMapping != help.get_copiedNodeMap().end()
-          ? isSgClassType(existingTypeMapping->second)
+          ? dynamic_cast<Type *>(existingTypeMapping->second)
           : NULL;
   const bool alreadySharedProjectType = existingCopyType == originalType;
   const bool alreadyMaterialized =
@@ -2722,7 +2708,7 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
         copyDefining->get_type() !=
             (alreadyMaterialized ? existingCopyType : originalType)))) {
     fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-class-type-family]: source-first=%p "
+            "REX_COPY_INVARIANT[copied-type-family]: source-first=%p "
             "source-defining=%p source-type=%p source-type-owner=%p "
             "copy-first=%p copy-first-link=%p copy-defining=%p "
             "copy-type=%p\n",
@@ -2738,17 +2724,18 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
     ROSE_ABORT();
   }
 
-  std::vector<SgClassDeclaration *> copiedFamilyMembers;
+  std::vector<Declaration *> copiedFamilyMembers;
   for (const SgNode *source : help.get_copiedFamily(originalFirst)) {
-    auto *copyMember = isSgClassDeclaration(lookupCopiedNode(help, source));
+    auto *copyMember =
+        dynamic_cast<Declaration *>(lookupCopiedNode(help, source));
     if (copyMember == nullptr || copyMember == source)
       continue;
-    const auto *originalMember = isSgClassDeclaration(source);
+    const auto *originalMember = dynamic_cast<const Declaration *>(source);
     if (originalMember->get_type() != originalType ||
         copyMember->get_type() !=
             (alreadyMaterialized ? existingCopyType : originalType)) {
       fprintf(stderr,
-              "REX_COPY_INVARIANT[copied-class-type-member]: "
+              "REX_COPY_INVARIANT[copied-type-member]: "
               "source-member=%p type=%p copy-member=%p type=%p "
               "expected=%p\n",
               static_cast<const void *>(originalMember),
@@ -2764,28 +2751,27 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
     ROSE_ABORT();
   }
 
-  SgClassType *copyType = existingCopyType;
+  Type *copyType = existingCopyType;
   if (!alreadyMaterialized && !alreadySharedProjectType) {
-    for (SgClassDeclaration *member : copiedFamilyMembers) {
+    for (Declaration *member : copiedFamilyMembers) {
       member->set_type(NULL);
     }
     copyType = hasExactTranslationUnitStructuralAncestry(copyFirst)
-                   ? SgClassType::createType(copyFirst)
-                   : new SgClassType(copyFirst);
-    for (SgClassDeclaration *member : copiedFamilyMembers) {
+                   ? Type::createType(copyFirst)
+                   : new Type(copyFirst);
+    for (Declaration *member : copiedFamilyMembers) {
       member->set_type(copyType);
     }
     help.insertCopiedNodePair(originalType, copyType);
   }
   if (copyType == originalType) {
-    if (!copiedClassDeclarationsHaveExactSharedProjectIdentity(
-            help, originalFirst, copyFirst) ||
+    if (!haveSharedProjectIdentity(help, originalFirst, copyFirst) ||
         copyType->get_declaration() != originalFirst ||
         copyFirst->get_type() != copyType ||
         (copyDefining != NULL && copyDefining->get_type() != copyType) ||
         lookupCopiedNode(help, originalType) != originalType) {
       fprintf(stderr,
-              "REX_COPY_INVARIANT[shared-project-class-type]: "
+              "REX_COPY_INVARIANT[shared-project-type]: "
               "source=%p copy=%p type=%p owner=%p first-type=%p "
               "defining-type=%p mapped=%p\n",
               static_cast<const void *>(originalFirst),
@@ -2803,7 +2789,7 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
       copyFirst->get_type() != copyType ||
       (copyDefining != NULL && copyDefining->get_type() != copyType)) {
     fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-class-type-owner]: source-type=%p "
+            "REX_COPY_INVARIANT[copied-type-owner]: source-type=%p "
             "copy-type=%p owner=%p expected-owner=%p first-type=%p "
             "defining-type=%p\n",
             static_cast<void *>(originalType), static_cast<void *>(copyType),
@@ -2818,148 +2804,7 @@ void constructCopiedClassType(const SgClassDeclaration *originalFirst,
 
   if (lookupCopiedNode(help, originalType) != copyType) {
     fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-class-type-publication]: "
-            "source-type=%p copy-type=%p mapped=%p\n",
-            static_cast<void *>(originalType), static_cast<void *>(copyType),
-            static_cast<void *>(lookupCopiedNode(help, originalType)));
-    ROSE_ABORT();
-  }
-}
-
-void constructCopiedEnumType(const SgEnumDeclaration *originalFirst,
-                             SgEnumDeclaration *copyFirst, SgCopyHelp &help) {
-  const SgEnumDeclaration *originalDefining =
-      isSgEnumDeclaration(originalFirst->get_definingDeclaration());
-  SgEnumDeclaration *copyDefining =
-      originalDefining != NULL
-          ? isSgEnumDeclaration(requireExactMappedNode(
-                originalDefining, help, "copied-enum-type-defining-owner"))
-          : NULL;
-  SgEnumType *originalType = isSgEnumType(originalFirst->get_type());
-  const auto existingTypeMapping =
-      originalType != NULL ? help.get_copiedNodeMap().find(originalType)
-                           : help.get_copiedNodeMap().end();
-  SgEnumType *existingCopyType =
-      existingTypeMapping != help.get_copiedNodeMap().end()
-          ? isSgEnumType(existingTypeMapping->second)
-          : NULL;
-  const bool alreadySharedProjectType = existingCopyType == originalType;
-  const bool alreadyMaterialized =
-      existingCopyType != NULL && existingCopyType != originalType;
-  if (originalType == NULL ||
-      originalType->get_declaration() != originalFirst ||
-      originalDefining == NULL ||
-      originalDefining->get_firstNondefiningDeclaration() != originalFirst ||
-      originalDefining->get_definingDeclaration() != originalDefining ||
-      originalDefining->get_type() != originalType || copyDefining == NULL ||
-      copyFirst->get_firstNondefiningDeclaration() != copyFirst ||
-      copyFirst->get_definingDeclaration() != copyDefining ||
-      copyFirst->get_type() !=
-          (alreadyMaterialized ? existingCopyType : originalType) ||
-      (existingTypeMapping != help.get_copiedNodeMap().end() &&
-       !alreadyMaterialized && !alreadySharedProjectType) ||
-      (alreadyMaterialized &&
-       existingCopyType->get_declaration() != copyFirst) ||
-      copyDefining->get_firstNondefiningDeclaration() != copyFirst ||
-      copyDefining->get_definingDeclaration() != copyDefining ||
-      copyDefining->get_type() !=
-          (alreadyMaterialized ? existingCopyType : originalType)) {
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-enum-type-family]: source-first=%p "
-            "source-defining=%p source-type=%p source-type-owner=%p "
-            "copy-first=%p copy-first-link=%p copy-defining=%p "
-            "copy-type=%p\n",
-            static_cast<const void *>(originalFirst),
-            static_cast<const void *>(originalDefining),
-            static_cast<void *>(originalType),
-            static_cast<void *>(
-                originalType != NULL ? originalType->get_declaration() : NULL),
-            static_cast<void *>(copyFirst),
-            static_cast<void *>(copyFirst->get_firstNondefiningDeclaration()),
-            static_cast<void *>(copyDefining),
-            static_cast<void *>(copyFirst->get_type()));
-    ROSE_ABORT();
-  }
-
-  std::vector<SgEnumDeclaration *> copiedFamilyMembers;
-  for (const SgNode *source : help.get_copiedFamily(originalFirst)) {
-    auto *copyMember = isSgEnumDeclaration(lookupCopiedNode(help, source));
-    if (copyMember == nullptr || copyMember == source)
-      continue;
-    const auto *originalMember = isSgEnumDeclaration(source);
-    if (originalMember->get_type() != originalType ||
-        copyMember->get_type() !=
-            (alreadyMaterialized ? existingCopyType : originalType)) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[copied-enum-type-member]: "
-              "source-member=%p type=%p copy-member=%p type=%p "
-              "expected=%p\n",
-              static_cast<const void *>(originalMember),
-              static_cast<void *>(originalMember->get_type()),
-              static_cast<void *>(copyMember),
-              static_cast<void *>(copyMember->get_type()),
-              static_cast<void *>(originalType));
-      ROSE_ABORT();
-    }
-    copiedFamilyMembers.push_back(copyMember);
-  }
-  if (copiedFamilyMembers.empty()) {
-    ROSE_ABORT();
-  }
-
-  SgEnumType *copyType = existingCopyType;
-  if (!alreadyMaterialized && !alreadySharedProjectType) {
-    for (SgEnumDeclaration *member : copiedFamilyMembers) {
-      member->set_type(NULL);
-    }
-    copyType = hasExactTranslationUnitStructuralAncestry(copyFirst)
-                   ? SgEnumType::createType(copyFirst)
-                   : new SgEnumType(copyFirst);
-    for (SgEnumDeclaration *member : copiedFamilyMembers) {
-      member->set_type(copyType);
-    }
-    help.insertCopiedNodePair(originalType, copyType);
-  }
-  if (copyType == originalType) {
-    if (!copiedEnumDeclarationsHaveExactSharedProjectIdentity(
-            help, originalFirst, copyFirst) ||
-        copyType->get_declaration() != originalFirst ||
-        copyFirst->get_type() != copyType ||
-        copyDefining->get_type() != copyType ||
-        lookupCopiedNode(help, originalType) != originalType) {
-      fprintf(stderr,
-              "REX_COPY_INVARIANT[shared-project-enum-type]: "
-              "source=%p copy=%p type=%p owner=%p first-type=%p "
-              "defining-type=%p mapped=%p\n",
-              static_cast<const void *>(originalFirst),
-              static_cast<void *>(copyFirst), static_cast<void *>(copyType),
-              static_cast<void *>(copyType->get_declaration()),
-              static_cast<void *>(copyFirst->get_type()),
-              static_cast<void *>(copyDefining->get_type()),
-              static_cast<void *>(lookupCopiedNode(help, originalType)));
-      ROSE_ABORT();
-    }
-    return;
-  }
-  if (copyType == NULL || copyType->get_declaration() != copyFirst ||
-      copyFirst->get_type() != copyType ||
-      copyDefining->get_type() != copyType) {
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-enum-type-owner]: source-type=%p "
-            "copy-type=%p owner=%p expected-owner=%p first-type=%p "
-            "defining-type=%p\n",
-            static_cast<void *>(originalType), static_cast<void *>(copyType),
-            static_cast<void *>(copyType != NULL ? copyType->get_declaration()
-                                                 : NULL),
-            static_cast<void *>(copyFirst),
-            static_cast<void *>(copyFirst->get_type()),
-            static_cast<void *>(copyDefining->get_type()));
-    ROSE_ABORT();
-  }
-
-  if (lookupCopiedNode(help, originalType) != copyType) {
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[copied-enum-type-publication]: "
+            "REX_COPY_INVARIANT[copied-type-publication]: "
             "source-type=%p copy-type=%p mapped=%p\n",
             static_cast<void *>(originalType), static_cast<void *>(copyType),
             static_cast<void *>(lookupCopiedNode(help, originalType)));
@@ -3390,28 +3235,6 @@ void validateExactCopiedEnumEnumerators(const SgEnumDeclaration *originalEnum,
   }
 }
 
-const SgEnumDeclaration *
-requireExactOriginalEnumDefinition(const SgEnumDeclaration *originalEnum) {
-  ASSERT_not_null(originalEnum);
-
-  const SgEnumDeclaration *originalDefining =
-      isSgEnumDeclaration(originalEnum->get_definingDeclaration());
-  if (originalDefining == NULL ||
-      originalDefining->get_definingDeclaration() != originalDefining) {
-    fprintf(stderr,
-            "REX_COPY_INVARIANT[enum-definition-input]: declaration=%p "
-            "defining=%p defining-self=%p\n",
-            static_cast<const void *>(originalEnum),
-            static_cast<const void *>(originalDefining),
-            static_cast<const void *>(
-                originalDefining != NULL
-                    ? originalDefining->get_definingDeclaration()
-                    : NULL));
-    ROSE_ABORT();
-  }
-  return originalDefining;
-}
-
 SgEnumDeclaration *
 finalizeExactCopiedEnumDeclarationChain(const SgEnumDeclaration *originalEnum,
                                         SgEnumDeclaration *copyEnum,
@@ -3431,14 +3254,17 @@ finalizeExactCopiedEnumDeclarationChain(const SgEnumDeclaration *originalEnum,
 
   const SgEnumDeclaration *originalFirstNondef =
       isSgEnumDeclaration(originalEnum->get_firstNondefiningDeclaration());
+  // Null if the program only declares the enumeration
   const SgEnumDeclaration *originalDefining =
-      requireExactOriginalEnumDefinition(originalEnum);
+      isSgEnumDeclaration(originalEnum->get_definingDeclaration());
   if (originalFirstNondef == NULL ||
       originalFirstNondef->get_firstNondefiningDeclaration() !=
           originalFirstNondef ||
       originalFirstNondef->get_definingDeclaration() != originalDefining ||
-      originalDefining->get_firstNondefiningDeclaration() !=
-          originalFirstNondef) {
+      (originalDefining != NULL &&
+       (originalDefining->get_firstNondefiningDeclaration() !=
+            originalFirstNondef ||
+        originalDefining->get_definingDeclaration() != originalDefining))) {
     fprintf(stderr,
             "REX_COPY_INVARIANT[enum-chain-input]: declaration=%p first=%p "
             "defining=%p\n",
@@ -3452,14 +3278,19 @@ finalizeExactCopiedEnumDeclarationChain(const SgEnumDeclaration *originalEnum,
       isSgEnumDeclaration(requireExactMappedNode(
           originalFirstNondef, help, "first-nondefining-enum-declaration"));
   SgEnumDeclaration *copiedDefining =
-      isSgEnumDeclaration(requireExactMappedNode(originalDefining, help,
-                                                 "defining-enum-declaration"));
-  if (copiedFirstNondef == NULL || copiedDefining == NULL ||
+      originalDefining != NULL
+          ? isSgEnumDeclaration(requireExactMappedNode(
+                originalDefining, help, "defining-enum-declaration"))
+          : NULL;
+  if (copiedFirstNondef == NULL ||
+      (copiedDefining == NULL) != (originalDefining == NULL) ||
       copiedFirstNondef->get_firstNondefiningDeclaration() !=
           copiedFirstNondef ||
       copiedFirstNondef->get_definingDeclaration() != copiedDefining ||
-      copiedDefining->get_firstNondefiningDeclaration() != copiedFirstNondef ||
-      copiedDefining->get_definingDeclaration() != copiedDefining ||
+      (copiedDefining != NULL &&
+       (copiedDefining->get_firstNondefiningDeclaration() !=
+            copiedFirstNondef ||
+        copiedDefining->get_definingDeclaration() != copiedDefining)) ||
       copyEnum->get_firstNondefiningDeclaration() != copiedFirstNondef ||
       copyEnum->get_definingDeclaration() != copiedDefining) {
     fprintf(stderr,
@@ -3472,17 +3303,18 @@ finalizeExactCopiedEnumDeclarationChain(const SgEnumDeclaration *originalEnum,
     ROSE_ABORT();
   }
 
-  if (copyEnum->isForward() != originalEnum->isForward() ||
-      copiedDefining->isForward() != originalDefining->isForward()) {
+  const auto sameForwardState = [](const SgEnumDeclaration *original,
+                                   const SgEnumDeclaration *copy) {
+    return original == NULL || original->isForward() == copy->isForward();
+  };
+  if (!sameForwardState(originalEnum, copyEnum) ||
+      !sameForwardState(originalDefining, copiedDefining)) {
     fprintf(stderr,
-            "REX_COPY_INVARIANT[enum-forward-state]: original=%p forward=%d "
-            "copy=%p forward=%d defining=%p forward=%d copy-defining=%p "
-            "forward=%d\n",
-            static_cast<const void *>(originalEnum), originalEnum->isForward(),
-            static_cast<void *>(copyEnum), copyEnum->isForward(),
+            "REX_COPY_INVARIANT[enum-forward-state]: original=%p defining=%p "
+            "copy=%p copy-defining=%p\n",
+            static_cast<const void *>(originalEnum),
             static_cast<const void *>(originalDefining),
-            originalDefining->isForward(), static_cast<void *>(copiedDefining),
-            copiedDefining->isForward());
+            static_cast<void *>(copyEnum), static_cast<void *>(copiedDefining));
     ROSE_ABORT();
   }
 
@@ -4933,11 +4765,9 @@ public:
         auto *sourceEnum = isSgEnumDeclaration(node);
         auto *copiedEnum = isSgEnumDeclaration(copy);
         if ((sourceClass != nullptr && copiedClass != nullptr &&
-             copiedClassDeclarationsHaveExactSharedProjectIdentity(
-                 help_, sourceClass, copiedClass)) ||
+             haveSharedProjectIdentity(help_, sourceClass, copiedClass)) ||
             (sourceEnum != nullptr && copiedEnum != nullptr &&
-             copiedEnumDeclarationsHaveExactSharedProjectIdentity(
-                 help_, sourceEnum, copiedEnum)))
+             haveSharedProjectIdentity(help_, sourceEnum, copiedEnum)))
           return;
         changed = true;
         return;
@@ -5994,7 +5824,7 @@ void SgCopyHelp::constructClassTypeCopy(const SgClassDeclaration *declaration) {
     ROSE_ASSERT(copy->get_type() == canonical->get_type());
     ROSE_ASSERT(canonical->get_type()->get_declaration() == canonical);
   } else {
-    constructCopiedClassType(canonical, copiedCanonical, *this);
+    constructCopiedNamedType<SgClassType>(canonical, copiedCanonical, *this);
     ROSE_ASSERT(get_copiedNodeMap().count(canonical->get_type()) != 0);
   }
   if (const auto *definition = declaration->get_definition()) {
@@ -6034,7 +5864,7 @@ void SgCopyHelp::constructEnumTypeCopy(const SgEnumDeclaration *declaration) {
       canonical, *this, "enum-type-copy-canonical-owner"));
   ROSE_ASSERT(copy != nullptr && copiedCanonical != nullptr &&
               copy->get_firstNondefiningDeclaration() == copiedCanonical);
-  constructCopiedEnumType(canonical, copiedCanonical, *this);
+  constructCopiedNamedType<SgEnumType>(canonical, copiedCanonical, *this);
   ROSE_ASSERT(get_copiedNodeMap().count(canonical->get_type()) != 0);
 }
 
@@ -6169,14 +5999,14 @@ void SgCopyHelp::prepareRootCopyForFixup() {
         source->get_firstNondefiningDeclaration() == source) {
       auto *copy = isSgClassDeclaration(mapping.second);
       ASSERT_not_null(copy);
-      constructCopiedClassType(source, copy, *this);
+      constructCopiedNamedType<SgClassType>(source, copy, *this);
     }
     const auto *sourceEnum = isSgEnumDeclaration(mapping.first);
     if (sourceEnum != nullptr && sourceEnum != mapping.second &&
         sourceEnum->get_firstNondefiningDeclaration() == sourceEnum) {
       auto *copyEnum = isSgEnumDeclaration(mapping.second);
       ASSERT_not_null(copyEnum);
-      constructCopiedEnumType(sourceEnum, copyEnum, *this);
+      constructCopiedNamedType<SgEnumType>(sourceEnum, copyEnum, *this);
     }
   }
   publishExactCopiedTemplateSemanticSurfaces(*this);
