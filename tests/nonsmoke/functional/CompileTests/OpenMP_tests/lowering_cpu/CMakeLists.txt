@@ -83,6 +83,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_region_prototypes.c
     rex_omp_lowering_region_prototypes.cpp
     rex_omp_lowering_register_variables.c
+    rex_omp_lowering_requires.c
     rex_omp_lowering_section_directives.c
     rex_omp_lowering_serialized_regions.c
     rex_omp_lowering_shared_statics.c
