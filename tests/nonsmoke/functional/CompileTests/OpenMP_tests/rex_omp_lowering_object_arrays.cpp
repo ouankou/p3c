@@ -30,6 +30,18 @@ int objects() {
   return result;
 }
 
+int nested(counted (&view)[2]) {
+  int result = 0;
+#pragma omp parallel num_threads(2) firstprivate(view) shared(result)
+#pragma omp parallel num_threads(1) firstprivate(view) shared(result)
+#pragma omp critical
+  {
+    result = view[1].copies;
+    view[0].copies = 50;
+  }
+  return result * 10 + view[0].copies;
+}
+
 int last() {
   moved values[3] = {{1}, {2}, {3}};
 #pragma omp parallel num_threads(2)
@@ -84,11 +96,27 @@ int containers() {
          static_cast<int>(names[1].size() * 10 + lists[0].size());
 }
 
+// The lowering makes names for its helpers from the names of the arrays.
+int names(counted (&a)[2], int a_object, int a_copy) {
+  int result = 0, copied[2] = {4, 5}, copied_copy = 6;
+#pragma omp parallel num_threads(2) firstprivate(a_object, a, a_copy)          \
+    reduction(+ : result)
+  result += a[1].copies * 100 + a_object * 10 + a_copy;
+#pragma omp parallel num_threads(2)
+#pragma omp single
+#pragma omp task firstprivate(copied, copied_copy) shared(result)
+  result += copied[1] * 1000 + copied_copy * 10000;
+  return result;
+}
+
 int main() {
+  counted pair[2] = {counted(1), counted(2)};
   std::printf("%d\n", objects());
+  std::printf("%d\n", nested(pair));
   std::printf("%d\n", last());
   std::printf("%d\n", instance<counted, 2>(counted(1), counted(5)));
   std::printf("%d\n", hidden::run());
   std::printf("%d\n", containers());
+  std::printf("%d\n", names(pair, 3, 4));
   return 0;
 }
