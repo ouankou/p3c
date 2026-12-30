@@ -6,6 +6,10 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+#include <limits>
+#endif
+
 #include "libxomp.h"
 
 typedef struct ident {
@@ -302,6 +306,20 @@ void rex_omp_task_owned(void (*fn)(void *), Capture *capture, bool if_clause,
                         unsigned untied, bool final_clause, void *dependences) {
   rex_omp_task_owned(fn, capture, rex_omp_delete_capture<Capture>, if_clause,
                      untied, final_clause, dependences);
+}
+
+/* The values that max and min reductions start from. Only the instances of a
+   template know the type. It is an error if its limits are not known. */
+template <typename Value> void rex_omp_set_largest(Value &variable) {
+  typedef std::numeric_limits<Value> limits;
+  (void)sizeof(char[limits::is_specialized ? 1 : -1]);
+  variable = limits::max();
+}
+
+template <typename Value> void rex_omp_set_lowest(Value &variable) {
+  typedef std::numeric_limits<Value> limits;
+  (void)sizeof(char[limits::is_specialized ? 1 : -1]);
+  variable = limits::is_integer ? limits::min() : -limits::max();
 }
 #endif
 
