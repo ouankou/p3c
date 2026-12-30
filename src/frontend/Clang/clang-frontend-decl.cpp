@@ -8618,29 +8618,86 @@ static clang::FunctionDecl *functionOfLocalTag(clang::Decl *decl) {
              : nullptr;
 }
 
-// The functions whose bodies declare the local types among these arguments.
-static void
-collectFunctionsOfLocalTypes(llvm::ArrayRef<clang::TemplateArgument> arguments,
-                             std::vector<clang::FunctionDecl *> &functions) {
-  for (const clang::TemplateArgument &argument : arguments) {
-    if (argument.getKind() == clang::TemplateArgument::Pack)
-      collectFunctionsOfLocalTypes(argument.pack_elements(), functions);
-    if (argument.getKind() != clang::TemplateArgument::Type)
-      continue;
-    std::vector<clang::TagDecl *> tags;
-    std::set<const clang::TagDecl *> seen;
-    SourceTypeTagCollector(tags, seen)
-        .TraverseType(argument.getAsType().getCanonicalType());
-    for (clang::TagDecl *tag : tags) {
-      if (clang::FunctionDecl *function = functionOfLocalTag(tag))
-        functions.push_back(function);
-      if (auto *instance =
-              llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag))
-        collectFunctionsOfLocalTypes(instance->getTemplateArgs().asArray(),
-                                     functions);
+namespace {
+
+// What template arguments name of the things that a function's body declares
+struct LocalsInArguments {
+  // The functions that declare local types
+  std::vector<clang::FunctionDecl *> functions_of_types;
+  std::vector<const clang::VarDecl *> variables;
+
+  explicit LocalsInArguments(
+      llvm::ArrayRef<clang::TemplateArgument> arguments) {
+    addArguments(arguments);
+  }
+
+private:
+  void addArguments(llvm::ArrayRef<clang::TemplateArgument> arguments) {
+    for (const clang::TemplateArgument &argument : arguments) {
+      switch (argument.getKind()) {
+      case clang::TemplateArgument::Pack:
+        addArguments(argument.pack_elements());
+        break;
+      case clang::TemplateArgument::Type:
+        addType(argument.getAsType());
+        break;
+      case clang::TemplateArgument::Declaration:
+        addDeclaration(argument.getAsDecl());
+        break;
+      case clang::TemplateArgument::StructuralValue:
+        addValue(argument.getAsStructuralValue());
+        break;
+      default:
+        break;
+      }
     }
   }
-}
+
+  void addType(clang::QualType type) {
+    std::vector<clang::TagDecl *> tags;
+    std::set<const clang::TagDecl *> seen;
+    SourceTypeTagCollector(tags, seen).TraverseType(type.getCanonicalType());
+    for (clang::TagDecl *tag : tags) {
+      if (clang::FunctionDecl *function = functionOfLocalTag(tag))
+        functions_of_types.push_back(function);
+      if (auto *instance =
+              llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(tag))
+        addArguments(instance->getTemplateArgs().asArray());
+    }
+  }
+
+  void addDeclaration(const clang::ValueDecl *declaration) {
+    if (auto *object =
+            llvm::dyn_cast<clang::TemplateParamObjectDecl>(declaration))
+      addValue(object->getValue());
+    auto *variable = llvm::dyn_cast<clang::VarDecl>(declaration);
+    if (variable != nullptr && variable->isLocalVarDecl())
+      variables.push_back(variable);
+  }
+
+  void addValue(const clang::APValue &value) {
+    if (value.isLValue()) {
+      if (auto *declaration =
+              value.getLValueBase().dyn_cast<const clang::ValueDecl *>())
+        addDeclaration(declaration);
+    } else if (value.isStruct()) {
+      for (unsigned index = 0; index < value.getStructNumBases(); ++index)
+        addValue(value.getStructBase(index));
+      for (unsigned index = 0; index < value.getStructNumFields(); ++index)
+        addValue(value.getStructField(index));
+    } else if (value.isUnion()) {
+      if (value.getUnionField() != nullptr)
+        addValue(value.getUnionValue());
+    } else if (value.isArray()) {
+      for (unsigned index = 0; index < value.getArrayInitializedElts(); ++index)
+        addValue(value.getArrayInitializedElt(index));
+      if (value.hasArrayFiller())
+        addValue(value.getArrayFiller());
+    }
+  }
+};
+
+} // namespace
 
 static bool enumHasSemanticOnlyOutputOwnership(
     clang::EnumDecl *enum_decl, clang::CompilerInstance *ci,
@@ -81702,18 +81759,70 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
   auto untranslated_function_of_local_type =
       [&](llvm::ArrayRef<clang::TemplateArgument> arguments)
       -> clang::FunctionDecl * {
-    std::vector<clang::FunctionDecl *> functions;
-    collectFunctionsOfLocalTypes(arguments, functions);
+    const std::vector<clang::FunctionDecl *> functions =
+        LocalsInArguments(arguments).functions_of_types;
     const auto untranslated = std::find_if(
         functions.begin(), functions.end(), [&](clang::FunctionDecl *function) {
           return p_decl_translation_map.count(function) == 0;
         });
     return untranslated != functions.end() ? *untranslated : nullptr;
   };
+  // The function whose variable is an argument of a pending instance, if its
+  // body is still to be completed.  The body declares the variable and then
+  // names the instance.  The body of a closure or of a local class belongs to
+  // the function around it.
+  auto queued_function_of_local_variable =
+      [&](llvm::ArrayRef<clang::TemplateArgument> arguments)
+      -> clang::FunctionDecl * {
+    for (const clang::VarDecl *variable :
+         LocalsInArguments(arguments).variables) {
+      if (p_decl_translation_map.count(const_cast<clang::VarDecl *>(variable)))
+        continue;
+      clang::FunctionDecl *instance = nullptr;
+      const clang::DeclContext *body = variable->getParentFunctionOrMethod();
+      while (body != nullptr) {
+        const auto *declaration = clang::Decl::castFromDeclContext(body);
+        auto *function = const_cast<clang::FunctionDecl *>(
+            llvm::dyn_cast<clang::FunctionDecl>(declaration));
+        if (p_pending_function_body_completions_set.count(function) != 0)
+          return function;
+        if (function != nullptr &&
+            clang::isTemplateInstantiation(
+                function->getTemplateSpecializationKind()))
+          instance = function;
+        body = declaration->getParentFunctionOrMethod();
+      }
+      // Nothing translated so far refers to the function.
+      if (instance != nullptr) {
+        p_pending_function_body_completions_set.insert(instance);
+        p_pending_function_body_completions.push_back(instance);
+        return instance;
+      }
+    }
+    return nullptr;
+  };
+  auto complete_pending_variable_specializations = [&]() {
+    std::vector<clang::VarTemplateSpecializationDecl *> waiting;
+    while (!p_pending_implicit_variable_template_specializations.empty()) {
+      std::vector<clang::VarTemplateSpecializationDecl *> pending;
+      pending.swap(p_pending_implicit_variable_template_specializations);
+      for (clang::VarTemplateSpecializationDecl *specialization : pending) {
+        if (queued_function_of_local_variable(
+                specialization->getTemplateArgs().asArray()) != nullptr) {
+          waiting.push_back(specialization);
+          continue;
+        }
+        SgNode *translated = TraverseOnDemand(specialization);
+        ASSERT_not_null(translated);
+      }
+    }
+    p_pending_implicit_variable_template_specializations = std::move(waiting);
+  };
   auto complete_pending_class_specializations = [&]() {
     roseClangPhaseTrace(
         "clang_main.HandleTranslationUnit.tuDecl.phaseCClassSpecs.begin");
     TraceOnlyPerformance timer("Clang TU Phase C implicit class specs:");
+    std::vector<clang::ClassTemplateSpecializationDecl *> waiting;
     while (!p_pending_implicit_class_template_specializations.empty()) {
       clang::ClassTemplateSpecializationDecl *pending =
           p_pending_implicit_class_template_specializations.back();
@@ -81727,6 +81836,11 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
         continue;
       }
       p_pending_implicit_class_template_specializations.pop_back();
+      if (queued_function_of_local_variable(
+              pending->getTemplateArgs().asArray()) != nullptr) {
+        waiting.push_back(pending);
+        continue;
+      }
       auto existing = p_decl_translation_map.find(pending);
       if (existing != p_decl_translation_map.end()) {
         SgNode *semantic_node = existing->second;
@@ -81789,15 +81903,11 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
           p_pending_implicit_class_template_specializations_set.erase(pending);
       ROSE_ASSERT(removed == 1);
     }
+    p_pending_implicit_class_template_specializations = std::move(waiting);
     roseClangPhaseTrace(
         "clang_main.HandleTranslationUnit.tuDecl.phaseCClassSpecs.end");
   };
-  for (clang::VarTemplateSpecializationDecl *specialization :
-       p_pending_implicit_variable_template_specializations) {
-    SgNode *translated = TraverseOnDemand(specialization);
-    ASSERT_not_null(translated);
-  }
-  p_pending_implicit_variable_template_specializations.clear();
+  complete_pending_variable_specializations();
   complete_pending_class_specializations();
   // Phase C (Issue 115): Complete queued semantic function bodies after the
   // TU declaration pass.  Queue membership publishes declaration identities
@@ -81812,7 +81922,8 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
     std::size_t phase_c_function_ordinal = 0;
     // The queued body that declares what another body uses, if it is still to
     // be completed: the pattern that a function is instantiated from, or the
-    // function around a closure, whose variables the closure captures.
+    // function around a closure, whose variables the closure captures, or the
+    // function whose variable is an argument of the function or its classes.
     auto queued_prerequisite =
         [&](const clang::FunctionDecl *function) -> clang::FunctionDecl * {
       clang::FunctionDecl *enclosing = nullptr;
@@ -81827,10 +81938,23 @@ bool ClangToSageTranslator::VisitTranslationUnitDecl(
             p_pending_function_body_completions_set.count(candidate) != 0 &&
             p_active_function_body_completions.count(candidate) == 0)
           return candidate;
+      if (const auto *arguments = function->getTemplateSpecializationArgs())
+        if (auto *declaring =
+                queued_function_of_local_variable(arguments->asArray()))
+          return declaring;
+      for (const clang::DeclContext *owner = function->getParent();
+           owner != nullptr; owner = owner->getParent())
+        if (auto *instance =
+                llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(owner))
+          if (auto *declaring = queued_function_of_local_variable(
+                  instance->getTemplateArgs().asArray()))
+            return declaring;
       return nullptr;
     };
     while (!p_pending_function_body_completions.empty() ||
+           !p_pending_implicit_variable_template_specializations.empty() ||
            !p_pending_implicit_class_template_specializations.empty()) {
+      complete_pending_variable_specializations();
       if (!p_pending_implicit_class_template_specializations.empty())
         complete_pending_class_specializations();
       if (p_pending_function_body_completions.empty())

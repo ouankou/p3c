@@ -46,4 +46,72 @@ int parenthesized() {
          sum<(constant), number, (number)>() + nested<(constant)>() + alias;
 }
 
-int main() { return parenthesized() == 71 ? 0 : 1; }
+template <const int *P> struct Pointer {
+  static int get() { return *P; }
+};
+
+// Every instance of a function has its own variables.
+template <class T> int in_function(T) {
+  static const int local = sizeof(T), other = 3;
+  return variable<local> + function<local>() + Class<local>::get() +
+         Class<local>().member + Pointer<&local>::get() + sum<local, other>();
+}
+
+template <class T> struct Members {
+  int value = 0;
+  Members() {
+    static const int local = 2;
+    value += variable<local> + Class<local>::get();
+  }
+  template <class U> int get() {
+    static const int local = sizeof(T) + sizeof(U);
+    return variable<local> + Class<local>::get();
+  }
+};
+
+template <class T> int in_closure(T) {
+  static const int local = sizeof(T);
+  auto generic = [](auto x) {
+    static const int local = sizeof(x) + 1;
+    return variable<local> + Class<local>::get();
+  };
+  return generic(1.0) + [] { return variable<local> + Class<local>::get(); }();
+}
+
+template <class T> int in_local_class(T) {
+  static const int local = sizeof(T);
+  struct Local : Class<local> {
+    int get() {
+      static const int local = sizeof(T) + 1;
+      return variable<local> + Class<local>::get();
+    }
+  };
+  return Local().get() + Local().member;
+}
+
+// The argument of one instance is a variable of another one.
+template <const int &V> int next() {
+  static const int local = V + 1;
+  return variable<local> + Class<local>::get() + variable<V>;
+}
+template <class T> int first(T) {
+  static const int local = sizeof(T);
+  return next<local>();
+}
+
+// So is the argument of its argument.
+template <class T> struct Size {
+  static int get() { return sizeof(T); }
+};
+template <class T> int in_type(T) {
+  static const int local = sizeof(T);
+  return Size<Class<local>>::get();
+}
+
+int locals() {
+  return in_function('a') + in_function(1) + Members<char>().get<int>() +
+         in_closure('a') + in_local_class('a') + first('a') + first(1) +
+         in_type('a');
+}
+
+int main() { return parenthesized() == 71 && locals() == 94 ? 0 : 1; }
