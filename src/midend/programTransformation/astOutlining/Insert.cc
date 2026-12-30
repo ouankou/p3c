@@ -1985,9 +1985,12 @@ static
     for (RoseAst::iterator i = ast.begin(); i != ast.end(); ++i) {
       SgClassDefinition *cl_def = NULL;
       // variable declarations may use some private types.
-      if (SgInitializedName *init_name = isSgInitializedName(*i))
+      if (SgInitializedName *init_name = isSgInitializedName(*i)) {
         cl_def = Outliner::classWithHiddenType(init_name->get_type());
-      else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
+        // The structure around a private array copies the elements.
+        if (cl_def == NULL && isSgClassDefinition(init_name->get_scope()))
+          cl_def = classWithHiddenCopyConstructor(init_name->get_type());
+      } else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
         cl_def = isProtPrivMember(v_ref);
 
         if (enable_debug) {
