@@ -54,6 +54,16 @@ ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
 //! a function that has them apart from its other parameters, or null.
 ROSE_DLL_API SgFunctionParameterList *writtenParameters(SgNode *node);
 
+//! Returns the arguments that a type gives a class template.
+std::vector<SgTemplateArgument *> templateArgumentsOf(SgType *type);
+
+//! Returns the bound of an array, the operand of `decltype` or `typeof`, or the
+//! values among the arguments of a template.
+std::vector<SgExpression *> expressionsOf(SgType *type);
+
+//! Returns the constant whose source is or contains \a written, or null.
+SgValueExp *evaluatedConstant(SgNode *written);
+
 //! Lets \a name be written with all qualifiers of its declaration, and with the
 //! `::` ahead of them if it has to begin at the global scope.
 void writeWholeQualifier(SgNonrealRefExp *name, bool from_global_scope = false);
