@@ -50,6 +50,17 @@ install_packages() {
   retry update_and_install "$@"
 }
 
+# roup supports only the latest stable Rust, and the one of a runner can be
+# older.
+install_rust() {
+  if ! command -v rustup > /dev/null; then
+    install_packages rustup
+  fi
+  rustup set profile minimal
+  retry rustup toolchain install stable --no-self-update "$@"
+  rustup default stable
+}
+
 if [ "${llvm_version}" != "23" ]; then
   die "REX is pinned to LLVM/Clang major 23; requested '${llvm_version}'"
 fi
@@ -86,6 +97,7 @@ case "$mode" in
       openjdk-25-jdk \
       pkg-config \
       valgrind
+    install_rust
     ;;
   docs)
     install_packages \
@@ -106,6 +118,7 @@ case "$mode" in
       mold \
       perl \
       pkg-config
+    install_rust
     ;;
   wasm)
     install_packages \
@@ -126,5 +139,6 @@ case "$mode" in
       openjdk-25-jdk \
       perl \
       pkg-config
+    install_rust --target wasm32-unknown-emscripten
     ;;
 esac

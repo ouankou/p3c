@@ -108,6 +108,7 @@ set_source_files_properties(
 add_library(sage3 OBJECT ${SAGE3_SOURCES})
 add_dependencies(sage3 rosetta_generated)
 target_include_directories(sage3 PRIVATE ${LLVM_INCLUDE_DIRS})
+target_link_libraries(sage3 PRIVATE roup)
 
 install(
   FILES

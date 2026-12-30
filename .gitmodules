@@ -7,3 +7,6 @@
 [submodule "tests/external/OpenMP_VV"]
 	path = tests/external/OpenMP_VV
 	url = https://github.com/OpenMP-Validation-and-Verification/OpenMP_VV.git
+[submodule "src/frontend/SageIII/roup"]
+	path = src/frontend/SageIII/roup
+	url = https://github.com/ouankou/roup.git
