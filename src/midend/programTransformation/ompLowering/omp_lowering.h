@@ -209,6 +209,31 @@ void lowerKernelAtomic(SgOmpAtomicStatement *directive);
 //! Return whether lowerKernelAtomic can lower a construct.
 bool isSupportedKernelAtomic(SgOmpAtomicStatement *directive);
 
+//! Return whether a variable of a construct is firstprivate and lastprivate.
+bool copiesInAndOut(SgOmpClauseBodyStatement *target);
+
+//! Return whether a directive in a loop or in sections can cancel them.
+bool canBeCanceled(SgStatement *construct);
+
+//! Let the threads leave a parallel region that is canceled. Return whether
+//! that can happen.
+bool cancelRegion(SgOmpParallelStatement *region);
+
+//! Let a task end if its taskgroup is canceled.
+void cancelTask(SgOmpTaskStatement *task);
+
+//! Let the threads leave the code of a loop or of sections, which is in a
+//! block. The runtime hands out the chunks of a loop, if there are any.
+void cancelWorksharing(SgStatement *code, SgWhileStmt *chunks,
+                       SgBasicBlock *block);
+
+//! Build the barrier at the end of a loop or of sections that can be canceled.
+SgStatement *buildEndOfCancellation(SgOmpClauseBodyStatement *construct,
+                                    SgScopeStatement *scope);
+
+//! Return what the lowering can't do with a cancellation, or null.
+const char *unsupportedCancellation(SgOmpExecStatement *directive);
+
 //! The constructs that a directive consists of, the outer ones first
 enum LeafConstruct : unsigned {
   kTarget = 1,

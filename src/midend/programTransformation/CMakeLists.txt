@@ -52,6 +52,7 @@ add_library(midend_pt OBJECT
   ompLowering/intel_simd.cpp
   ompLowering/arm_simd.cpp
   ompLowering/omp_task.cpp
+  ompLowering/omp_cancellation.cpp
   ompLowering/omp_taskloop.cpp
   ompLowering/omp_atomic.cpp
   ompLowering/omp_shared_statics.cpp
