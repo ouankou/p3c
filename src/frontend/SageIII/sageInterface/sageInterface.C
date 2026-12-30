@@ -25401,7 +25401,8 @@ SgDeclarationStatement *getAssociatedDeclaration(SgScopeStatement *scope) {
     break;
   }
 
-  case V_SgFunctionDefinition: {
+  case V_SgFunctionDefinition:
+  case V_SgTemplateFunctionDefinition: {
     SgFunctionDefinition *funcDef = isSgFunctionDefinition(scope);
     declaration = funcDef->get_declaration();
     break;

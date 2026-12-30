@@ -61,9 +61,9 @@ bool ASTtools::isLexicallyWithinFunction(SgFunctionDeclaration *function,
   return false;
 }
 
-SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
-  SgType *base = type != NULL ? type->findBaseType() : NULL;
-  SgNamedType *named = isSgNamedType(base);
+// The declaration that the name of a type begins with
+static SgDeclarationStatement *firstNamedDeclaration(SgType *type) {
+  SgNamedType *named = isSgNamedType(type);
   SgDeclarationStatement *declaration =
       named != NULL ? named->get_declaration() : NULL;
   if (auto *use = isSgNonrealDecl(declaration)) {
@@ -83,6 +83,12 @@ SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
       declaration = target;
     }
   }
+  return declaration;
+}
+
+SgFunctionDeclaration *ASTtools::functionOwningHiddenNamedType(SgType *type) {
+  SgType *base = type != NULL ? type->findBaseType() : NULL;
+  SgDeclarationStatement *declaration = firstNamedDeclaration(base);
   if (declaration == NULL)
     return NULL;
 
@@ -182,6 +188,89 @@ std::vector<SgExpression *> ASTtools::expressionsOf(SgType *type) {
       std::remove(expressions.begin(), expressions.end(), nullptr),
       expressions.end());
   return expressions;
+}
+
+namespace {
+class NameSearch {
+public:
+  explicit NameSearch(const ASTtools::DeclarationTest &matches)
+      : matches(matches) {}
+
+  bool isInType(SgType *type) {
+    if (!visited.insert(type).second)
+      return false;
+    SgDeclarationStatement *declaration = firstNamedDeclaration(type);
+    if (declaration != nullptr && matches(declaration))
+      return true;
+    if (auto *instance = isSgTemplateInstantiationDecl(declaration))
+      if (matches(instance->get_templateDeclaration()))
+        return true;
+    for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
+      if (argument->get_type() != nullptr && isInType(argument->get_type()))
+        return true;
+    for (SgExpression *expression : ASTtools::expressionsOf(type))
+      if (isInExpression(expression))
+        return true;
+    const auto parts = type->getInternalTypes();
+    return std::any_of(parts.begin(), parts.end(),
+                       [this](SgType *part) { return isInType(part); });
+  }
+
+private:
+  bool isInExpression(SgExpression *expression) {
+    for (SgNode *node : ASTtools::writtenNodes(expression)) {
+      SgDeclarationStatement *declaration = nullptr;
+      if (auto *variable = isSgVarRefExp(node))
+        declaration = isSgVariableDeclaration(
+            variable->get_symbol()->get_declaration()->get_declaration());
+      else if (auto *enumerator = isSgEnumVal(node))
+        declaration = enumerator->get_declaration();
+      else if (auto *function = isSgFunctionRefExp(node))
+        declaration = function->get_symbol()->get_declaration();
+      else if (auto *function = isSgMemberFunctionRefExp(node))
+        declaration = function->get_symbol()->get_declaration();
+      if (declaration != nullptr && matches(declaration))
+        return true;
+      for (const auto &member : node->returnDataMemberPointers())
+        if (auto *type = isSgType(member.first))
+          if (isInType(type))
+            return true;
+    }
+    return false;
+  }
+
+  const ASTtools::DeclarationTest &matches;
+  std::set<SgType *> visited;
+};
+} // namespace
+
+bool ASTtools::namesDeclaration(SgType *type, const DeclarationTest &matches) {
+  return NameSearch(matches).isInType(type);
+}
+
+SgStatement *ASTtools::statementAtFileScope(SgNode *node) {
+  while (!isSgGlobal(node->get_parent()))
+    node = node->get_parent();
+  return isSgStatement(node);
+}
+
+bool ASTtools::namesDeclarationAround(SgType *type, SgNode *node) {
+  SgStatement *around = statementAtFileScope(node);
+  return namesDeclaration(type, [around](SgDeclarationStatement *declaration) {
+    return declaration == around ||
+           SageInterface::isAncestor(around, declaration);
+  });
+}
+
+bool ASTtools::isUndeclaredInFront(SgDeclarationStatement *declaration,
+                                   SgNode *region) {
+  if (isSgVariableDeclaration(declaration) == nullptr &&
+      declaration->get_definingDeclaration() != nullptr)
+    declaration = declaration->get_definingDeclaration();
+  SgStatement *around = statementAtFileScope(region);
+  return (declaration == around ||
+          SageInterface::isAncestor(around, declaration)) &&
+         SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr;
 }
 
 SgValueExp *ASTtools::evaluatedConstant(SgNode *written) {

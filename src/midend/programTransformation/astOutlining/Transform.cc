@@ -1016,6 +1016,7 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
   ROSE_ASSERT(def_scope != NULL);
   SgTreeCopy type_bindings;
   bindMemberTypes(s, syms, type_bindings);
+  bindArrayBounds(s, syms, type_bindings);
   bindDeducedTypes(s, syms, type_bindings);
   for (ASTtools::VarSymSet_t::const_iterator i = syms.begin(); i != syms.end();
        ++i) {
@@ -1066,7 +1067,9 @@ SgClassDeclaration *Outliner::generateParameterStructureDeclaration(
 
       // We use void* instead of type* to ease the handling of C++ class
       // pointers wrapped into the data structure.
-      if (isSgArrayType(non_typef_type) != NULL) {
+      if (ASTtools::namesDeclarationAround(member_type, s)) {
+        member_type = buildPointerType(buildVoidType());
+      } else if (isSgArrayType(non_typef_type) != NULL) {
         member_type = buildPointerType(member_type);
       } else if (isSgArrayType(
                      non_typef_type->stripType(SgType::STRIP_POINTER_TYPE))) {
@@ -1154,6 +1157,33 @@ static void calculateVariableUsingAddressOf(
   } // end for
 }
 
+// In the classic way, the types of the variables stand in the declaration of
+// the outlined function, in front of the class or namespace around the block.
+// Only a class at file scope can be declared there.
+static bool hasUndeclaredType(SgBasicBlock *block,
+                              const ASTtools::VarSymSet_t &symbols) {
+  SgStatement *around = ASTtools::statementAtFileScope(block);
+  const auto &statements = isSgGlobal(around->get_parent())->get_declarations();
+  const auto end = std::find(statements.begin(), statements.end(), around);
+
+  auto isUndeclared = [&](SgDeclarationStatement *declaration) {
+    if (!ASTtools::isUndeclaredInFront(declaration, block) ||
+        (declaration->variantT() == V_SgClassDeclaration &&
+         isSgGlobal(declaration->get_scope()) != nullptr))
+      return false;
+    return std::none_of(statements.begin(), end,
+                        [&](SgDeclarationStatement *statement) {
+                          return statement->get_firstNondefiningDeclaration() ==
+                                 declaration->get_firstNondefiningDeclaration();
+                        });
+  };
+  return std::any_of(symbols.begin(), symbols.end(),
+                     [&](const SgVariableSymbol *symbol) {
+                       return ASTtools::namesDeclaration(
+                           symbol->get_declaration()->get_type(), isUndeclared);
+                     });
+}
+
 /**
  * Major work of outlining is done here
  *  Preparations: variable collection
@@ -1214,6 +1244,14 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   for (ASTtools::VarSymSet_t::iterator it = syms.begin(); it != syms.end();
        it++)
     ROSE_ASSERT(*it != NULL);
+
+  if (enable_classic && SageInterface::is_Cxx_language() &&
+      hasUndeclaredType(s, syms)) {
+    cerr << "*** Can't outline variables in the classic way if the class or "
+            "namespace around the block declares their types. ***"
+         << endl;
+    ROSE_ABORT();
+  }
 
   // prepare necessary analysis to optimize the outlining
   //-----------------------------------------------------------------

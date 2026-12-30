@@ -88,6 +88,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_pragma_operator.cpp
     rex_omp_lowering_namespace_aliases.cpp
+    rex_omp_lowering_outer_names.cpp
     rex_omp_lowering_preprocessor_conditionals.c
     rex_omp_lowering_reduction_limits.c
     rex_omp_lowering_reduction_operators.c

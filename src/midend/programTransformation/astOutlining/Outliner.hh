@@ -445,6 +445,13 @@ ROSE_DLL_API SgType *captureValueType(SgType *type);
 void bindMemberTypes(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
                      SgCopyHelp &type_bindings);
 /*!
+ *  \brief Maps the arrays that a region uses to copies if names in their bounds
+ *  need qualifiers in the outlined function, like `int[n::size]`.  The typedefs
+ *  that the outlined function declares itself have to be known before.
+ */
+void bindArrayBounds(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
+                     SgCopyHelp &type_bindings);
+/*!
  *  \brief Maps `decltype(x)` and `typeof(x)` in a region to the types that they
  *  mean if x is a member or a local variable from outside of the region.  In
  *  the outlined function, x can be a reference or have no name.

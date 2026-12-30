@@ -972,6 +972,18 @@ endforeach()
 unset(_name)
 unset(_flags)
 
+add_test(
+  NAME rex_outliner_member_types_enable_classic_is_rejected
+  COMMAND
+    sh -c
+    "ulimit -c 0; \"$1\" -rose:outline:enable_classic \"$2\" -o rex_member_types_classic >rex_outliner_member_types_classic.log 2>&1; test $? -eq 134 && grep -Fxq -- \"$3\" rex_outliner_member_types_classic.log"
+    dummy
+    $<TARGET_FILE:outline>
+    ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_member_types.cpp
+    "*** Can't outline variables in the classic way if the class or namespace around the block declares their types. ***")
+set_tests_properties(rex_outliner_member_types_enable_classic_is_rejected
+  PROPERTIES LABELS "rex;OUTLINER;AST;death")
+
 # An outlined block declaring a function at block scope.  Only the
 # single-file modes: a new file cannot yet tell that declaration from a
 # dependency of the moved code (issue #104).
