@@ -135,7 +135,8 @@ $REFERENCE_COPY
         }
      if (const SgEnumDeclaration* source = isSgEnumDeclaration(this))
         {
-          if (source->get_definingDeclaration() == source)
+          if (source->get_definingDeclaration() == NULL ||
+              source->get_definingDeclaration() == source)
              help.constructEnumTypeCopy(source);
         }
      if (const SgTemplateParameter* source = isSgTemplateParameter(this))

@@ -28,6 +28,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_copyprivate.cpp
     rex_omp_lowering_critical_locks.c
     rex_omp_lowering_declaration_groups.c
+    rex_omp_lowering_declared_enums.c
+    rex_omp_lowering_declared_enums.cpp
     rex_omp_lowering_deduced_types.cpp
     rex_omp_lowering_default_clause.c
     rex_omp_lowering_dependent_bounds.cpp
@@ -172,6 +174,8 @@ endif()
 # source then, so a change that isn't recorded gets lost.
 set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_device_mappers.c
+    rex_omp_lowering_declared_enums.c
+    rex_omp_lowering_declared_enums.cpp
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_template_parameters.cpp
