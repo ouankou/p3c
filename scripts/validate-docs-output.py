@@ -35,12 +35,10 @@ def main() -> int:
 
     forbidden_prefixes = (
         "src/ROSETTA/",
-        "src/frontend/SageIII/ompparser/",
         "src/frontend/SageIII/roup/",
     )
     forbidden_build_prefixes = (
         "build/src/ROSETTA/",
-        "build/src/frontend/SageIII/ompparser/",
         "build/src/frontend/SageIII/roup/",
     )
 

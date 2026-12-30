@@ -74,7 +74,6 @@ add_llvm_apt_repo
 case "$mode" in
   native)
     install_packages \
-      bison \
       build-essential \
       cmake \
       clang-"${llvm_version}" \
@@ -99,7 +98,6 @@ case "$mode" in
     ;;
   docs)
     install_packages \
-      bison \
       build-essential \
       clang-"${llvm_version}" \
       cmake \
@@ -118,7 +116,6 @@ case "$mode" in
     ;;
   wasm)
     install_packages \
-      bison \
       build-essential \
       cmake \
       clang-"${llvm_version}" \

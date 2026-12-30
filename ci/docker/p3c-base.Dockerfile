@@ -9,7 +9,6 @@ ENV RUSTUP_HOME=/usr/local/rustup
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      bison \
       build-essential \
       ca-certificates \
       cmake \
