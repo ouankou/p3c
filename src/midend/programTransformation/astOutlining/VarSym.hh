@@ -17,6 +17,10 @@ class SgVariableSymbol;
 class SgStatement;
 
 namespace ASTtools {
+//! Whether the reference names a non-static data member without an object:
+//! &C::member or sizeof(C::member).
+ROSE_DLL_API bool namesMemberWithoutObject(const SgVarRefExp *reference);
+
 ROSE_DLL_API bool requiresVariableCapture(const SgVarRefExp *reference);
 //! Collect var syms for all local variable declarations at 's'.
 ROSE_DLL_API void collectDefdVarSyms(const SgNode *s, VarSymSet_t &syms);
