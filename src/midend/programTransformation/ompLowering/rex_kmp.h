@@ -158,13 +158,14 @@ void rex_omp_barrier(void);
 void *rex_omp_copyprivate(void *source);
 /* Start a loop whose iterations the runtime hands out. The size is that of the
    loop's variable. */
-void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
-                        int64_t stride, int64_t chunk);
+void rex_omp_start_loop(int size, int is_unsigned, int schedule, int64_t lower,
+                        int64_t upper, int64_t stride, int64_t chunk);
 /* The barrier after a loop or sections that can be canceled. The next ones
    start without a cancellation. */
 void rex_omp_end_cancellation(int construct);
 /* Loops whose iterations wait for earlier ones. There are the bounds and the
-   stride of each loop, and the values of the indices in an iteration. */
+   stride of each loop and whether the bounds are unsigned, and the values of
+   the indices in an iteration. */
 void rex_omp_doacross_init(int count, const long long *loops);
 void rex_omp_doacross_post(int count, const long long *loops,
                            const long long *iteration);
@@ -216,6 +217,8 @@ void __kmpc_for_static_init_4(ident_t *, int, int, int *, int *, int *, int *,
                               int, int);
 void __kmpc_for_static_init_8(ident_t *, int, int, int *, int64_t *, int64_t *,
                               int64_t *, int64_t, int64_t);
+void __kmpc_for_static_init_8u(ident_t *, int, int, int *, uint64_t *,
+                               uint64_t *, int64_t *, int64_t, int64_t);
 void __kmpc_for_static_fini(ident_t *, int);
 /* Give a team its part of a loop. There can also be only one team. */
 void rex_omp_distribute_init_4(ident_t *, int, int, int *last, int *lower,
@@ -223,14 +226,22 @@ void rex_omp_distribute_init_4(ident_t *, int, int, int *last, int *lower,
 void rex_omp_distribute_init_8(ident_t *, int, int, int *last, int64_t *lower,
                                int64_t *upper, int64_t *stride, int64_t step,
                                int64_t chunk);
+void rex_omp_distribute_init_8u(ident_t *, int, int, int *last, uint64_t *lower,
+                                uint64_t *upper, int64_t *stride, int64_t step,
+                                int64_t chunk);
 void __kmpc_dispatch_fini_4(ident_t *, int);
 void __kmpc_dispatch_fini_8(ident_t *, int);
+void __kmpc_dispatch_fini_8u(ident_t *, int);
 void __kmpc_dispatch_init_4(ident_t *, int, int, int, int, int, int);
 void __kmpc_dispatch_init_8(ident_t *, int, int, int64_t, int64_t, int64_t,
                             int64_t);
+void __kmpc_dispatch_init_8u(ident_t *, int, int, uint64_t, uint64_t, int64_t,
+                             int64_t);
 int __kmpc_dispatch_next_4(ident_t *, int, int *, int *, int *, int *);
 int __kmpc_dispatch_next_8(ident_t *, int, int *, int64_t *, int64_t *,
                            int64_t *);
+int __kmpc_dispatch_next_8u(ident_t *, int, int *, uint64_t *, uint64_t *,
+                            int64_t *);
 
 int __tgt_target_teams(int64_t device_id, void *host_ptr, int32_t arg_num,
                        void **args_base, void **args, int64_t *arg_sizes,

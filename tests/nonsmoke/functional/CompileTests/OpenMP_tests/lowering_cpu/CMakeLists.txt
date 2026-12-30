@@ -143,6 +143,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_template_selections.cpp
     rex_omp_lowering_template_specializations.cpp
     rex_omp_lowering_unnamed_types.c
+    rex_omp_lowering_unsigned_loops.c
     rex_omp_lowering_utility_directives.c
     rex_omp_lowering_utility_directives.cpp
     rex_omp_lowering_template_tasks.cpp

@@ -492,15 +492,6 @@ int computeAstDepth(SgNode *node) {
   return depth;
 }
 
-bool use_kmpc_loop_64bit_runtime(SgType *loop_var_type, const SgNode *context) {
-  bool is_unsigned;
-  unsigned width;
-  SageInterface::requireTargetIntegerDomain(loop_var_type, context, is_unsigned,
-                                            width);
-  ROSE_ASSERT(width <= 64);
-  return width > 32;
-}
-
 SgType *getRuntimeInt64Type(SgScopeStatement *scope) {
   if (scope == nullptr) {
     MLOG_ERROR_CXX("ompLowering")
@@ -546,17 +537,31 @@ SgType *getRuntimeInt64Type(SgScopeStatement *scope) {
   return runtime_base_type;
 }
 
-const char *get_kmpc_for_static_init_name(bool use_64_runtime) {
-  return use_64_runtime ? "__kmpc_for_static_init_8"
-                        : "__kmpc_for_static_init_4";
-}
+// The numbers that the runtime divides a loop with. Its functions exist for int
+// and for signed and unsigned numbers with 64 bits, and their names end in 4, 8
+// and 8u.
+struct RuntimeLoopNumber {
+  SgType *type;
+  std::string suffix;
+};
 
-const char *get_kmpc_dispatch_init_name(bool use_64_runtime) {
-  return use_64_runtime ? "__kmpc_dispatch_init_8" : "__kmpc_dispatch_init_4";
-}
-
-const char *get_kmpc_dispatch_next_name(bool use_64_runtime) {
-  return use_64_runtime ? "__kmpc_dispatch_next_8" : "__kmpc_dispatch_next_4";
+static RuntimeLoopNumber getRuntimeLoopNumber(SgType *index_type,
+                                              SgScopeStatement *scope) {
+  bool is_unsigned;
+  unsigned width;
+  SageInterface::requireTargetIntegerDomain(index_type, scope, is_unsigned,
+                                            width);
+  ROSE_ASSERT(width <= 64);
+  SgType *wide_type = getRuntimeInt64Type(scope);
+  if (is_unsigned && width == 64)
+    return {isSgTypeLong(wide_type) != nullptr
+                ? static_cast<SgType *>(buildUnsignedLongType())
+                : buildUnsignedLongLongType(),
+            "8u"};
+  // Use int only if the target has no long with 64 bits.
+  if (isSgTypeLong(wide_type) != nullptr || width + is_unsigned > 32)
+    return {wide_type, "8"};
+  return {buildIntType(), "4"};
 }
 
 SgType *resolvePointerBaseType(SgType *pointer_type, size_t deref_depth) {
@@ -3785,11 +3790,16 @@ SgExpression *buildSignedStride(SgExpression *stride, bool increasing,
   return increasing ? stride : buildMinusOp(stride, stride->get_type());
 }
 
-static SgExpression *buildKmpcLoopChunkArgument(SgExpression *chunk,
-                                                SgType *runtime_type,
-                                                SgBasicBlock *scope) {
-  ROSE_ASSERT(chunk != nullptr && runtime_type != nullptr && scope != nullptr);
-  return chunk;
+// The numbers of the first and the last iteration of a loop
+static KmpcLoopBounds
+buildIterationNumbers(const SageInterface::CanonicalLoopHeader &header,
+                      SgType *type) {
+  SgExpression *count =
+      SageInterface::buildCanonicalLoopTripCount(header, type);
+  KmpcLoopBounds bounds;
+  bounds.lower = buildIntVal(0);
+  bounds.upper = buildSubtractOp(count, buildIntVal(1), type);
+  return bounds;
 }
 
 // Combine a partial result of a reduction with the variable that gets the
@@ -4239,8 +4249,19 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   }
   SgInitializedName *orig_index = header.index;
   const bool isIncremental = header.increasing;
+  // If iterations wait for others, the runtime always counts them: a thread
+  // that leaves a canceled region has to say that its iterations are done, so
+  // it has to know which ones it would get.
+  const LoopSchedule schedule = getLoopSchedule(target, has_dependences);
+  // The index can leave the range of its type when a thread skips the chunks of
+  // the others. So the threads count the iterations if there are chunks.
+  const bool counts_iterations =
+      !schedule.is_dispatched && schedule.chunk_size != nullptr;
   // The types of the bounds need the loop to be part of the program.
-  const KmpcLoopBounds bounds = buildKmpcLoopBounds(header);
+  SgType *count_type = SageInterface::getCanonicalLoopCountType(header);
+  const KmpcLoopBounds bounds = counts_iterations
+                                    ? buildIterationNumbers(header, count_type)
+                                    : buildKmpcLoopBounds(header);
   SgExpression *first_value =
       SageInterface::buildCanonicalLoopLowerBound(header);
 
@@ -4255,11 +4276,12 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   // _p_loop_upper , no change to the original stride
   // Scheduler bounds must also represent a wide source induction variable
   // when the target ABI's long is only 32 bits.
-  SgType *loop_var_type =
-      use_kmpc_loop_64bit_runtime(buildLongType(), bb1) ||
-              use_kmpc_loop_64bit_runtime(orig_index->get_type(), bb1)
-          ? getRuntimeInt64Type(bb1)
-          : buildIntType();
+  const RuntimeLoopNumber index_number =
+      getRuntimeLoopNumber(orig_index->get_type(), bb1);
+  const RuntimeLoopNumber number =
+      counts_iterations ? RuntimeLoopNumber{getRuntimeInt64Type(bb1), "8"}
+                        : index_number;
+  SgType *loop_var_type = number.type;
 
   // Only scheduler bounds and stride use the runtime ABI type. The source
   // induction variable remains observable through sizeof, signed arithmetic,
@@ -4284,11 +4306,16 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   SgVariableDeclaration *end_decl = buildVariableDeclaration(
       prefix + "end_", loop_var_type,
       buildAssignInitializer(buildVarRefExp(upper_decl), loop_var_type), bb1);
+  // Strides are signed also if the bounds are not.
+  SgType *stride_type =
+      number.suffix == "8u" ? getRuntimeInt64Type(bb1) : loop_var_type;
   SgVariableDeclaration *stride_decl = buildVariableDeclaration(
-      prefix + "stride_", loop_var_type,
+      prefix + "stride_", stride_type,
       buildAssignInitializer(
-          buildSignedStride(header.stride, isIncremental, loop_var_type),
-          loop_var_type),
+          counts_iterations
+              ? buildIntVal(1)
+              : buildSignedStride(header.stride, isIncremental, stride_type),
+          stride_type),
       bb1);
   SgType *last_iter_type = buildIntType();
   SgVariableDeclaration *last_iter_decl = buildVariableDeclaration(
@@ -4306,12 +4333,16 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
       header.stride != nullptr ? copyExpression(header.stride) : buildIntVal(1),
       isIncremental, bb1);
 
+  SgVariableDeclaration *start_decl = nullptr;
+  if (counts_iterations && isSgValueExp(first_value) == nullptr) {
+    start_decl = buildVariableDeclaration(
+        prefix + "start_", index_number.type,
+        buildAssignInitializer(copyExpression(first_value), index_number.type),
+        bb1);
+    appendStatement(start_decl, bb1);
+  }
+
   // step 3. Let the runtime hand out the iterations.
-  // If iterations wait for others, the runtime always counts them: a thread
-  // that leaves a canceled region has to say that its iterations are done, so
-  // it has to know which ones it would get.
-  const LoopSchedule schedule = getLoopSchedule(target, has_dependences);
-  const bool use_64_runtime = use_kmpc_loop_64bit_runtime(loop_var_type, bb1);
   SgVariableDeclaration *global_tid = get_kmpc_global_tid(tid_context, bb1);
   appendStatement(global_tid, bb1);
   if (!is_distributed)
@@ -4321,36 +4352,35 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
       [](SgVariableDeclaration *declaration) -> SgExpression * {
     return buildExactAddressOfOp(buildVarRefExp(declaration));
   };
-  SgExpression *chunk_size = buildKmpcLoopChunkArgument(
-      schedule.chunk_size != nullptr ? copyExpression(schedule.chunk_size)
-                                     : buildIntVal(1),
-      loop_var_type, bb1);
+  SgExpression *chunk_size = schedule.chunk_size != nullptr
+                                 ? copyExpression(schedule.chunk_size)
+                                 : buildIntVal(1);
   if (schedule.is_dispatched) {
     std::vector<SgExpression *> loop = {
         buildIntVal(schedule.kind), buildVarRefExp(lower_decl),
         buildVarRefExp(upper_decl), buildVarRefExp(stride_decl), chunk_size};
     SgStatement *start = nullptr;
     if (canRegionBeCanceled(bb1)) {
-      loop.insert(loop.begin(), buildIntVal(use_64_runtime ? 8 : 4));
+      loop.insert(loop.begin(), {buildIntVal(number.suffix == "4" ? 4 : 8),
+                                 buildIntVal(number.suffix == "8u")});
       start = buildFunctionCallStmt("rex_omp_start_loop", buildVoidType(),
                                     buildExprListExp(loop), bb1);
     } else {
-      start = buildThreadCallStmt(get_kmpc_dispatch_init_name(use_64_runtime),
+      start = buildThreadCallStmt("__kmpc_dispatch_init_" + number.suffix,
                                   global_tid, bb1, loop);
     }
     appendStatement(start, bb1);
   } else {
-    const char *name = get_kmpc_for_static_init_name(use_64_runtime);
-    if (is_distributed)
-      name = use_64_runtime ? "rex_omp_distribute_init_8"
-                            : "rex_omp_distribute_init_4";
+    const std::string name =
+        is_distributed ? "rex_omp_distribute_init_" : "__kmpc_for_static_init_";
     SgExprListExp *arguments = buildExprListExp(
         buildIntVal(0), buildVarRefExp(global_tid), buildIntVal(schedule.kind),
         build_address(last_iter_decl), build_address(lower_decl),
         build_address(upper_decl), build_address(stride_decl),
         buildVarRefExp(stride_decl), chunk_size);
-    appendStatement(
-        buildFunctionCallStmt(name, buildVoidType(), arguments, bb1), bb1);
+    appendStatement(buildFunctionCallStmt(name + number.suffix, buildVoidType(),
+                                          arguments, bb1),
+                    bb1);
   }
 
   // A thread runs one part of the loop, or one chunk after the other.
@@ -4361,16 +4391,13 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
     SgExpression *has_chunk = nullptr;
     if (schedule.is_dispatched)
       has_chunk = buildThreadCall(
-          get_kmpc_dispatch_next_name(use_64_runtime), buildIntType(),
-          global_tid, bb1,
+          "__kmpc_dispatch_next_" + number.suffix, buildIntType(), global_tid,
+          bb1,
           {build_address(last_iter_decl), build_address(lower_decl),
            build_address(upper_decl), build_address(stride_decl)});
-    else if (isIncremental)
+    else
       has_chunk = buildLessOrEqualOp(buildVarRefExp(lower_decl),
                                      buildVarRefExp(end_decl), logical_type);
-    else
-      has_chunk = buildGreaterOrEqualOp(buildVarRefExp(lower_decl),
-                                        buildVarRefExp(end_decl), logical_type);
     chunk_body = buildBasicBlock();
     chunks = buildWhileStmt(has_chunk, chunk_body);
     appendStatement(chunks, bb1);
@@ -4378,7 +4405,7 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
 
   // The upper bound of the last chunk can be beyond the end of the loop.
   SgExpression *is_beyond_end =
-      isIncremental
+      isIncremental || counts_iterations
           ? static_cast<SgExpression *>(buildGreaterThanOp(
                 buildVarRefExp(upper_decl), buildVarRefExp(end_decl),
                 exactLogicalResultType()))
@@ -4395,15 +4422,37 @@ void transOmpLoop(SgNode *node, bool has_dependences) {
   replaceVariableReferences(
       for_loop, isSgVariableSymbol(orig_index->get_symbol_from_symbol_table()),
       getFirstVarSym(index_decl));
-  SageInterface::setLoopLowerBound(for_loop, buildVarRefExp(lower_decl));
+  auto build_bound = [&](const char *name,
+                         SgVariableDeclaration *number) -> SgExpression * {
+    SgExpression *value = buildVarRefExp(number);
+    if (!counts_iterations)
+      return value;
+    if (header.stride != nullptr)
+      value = buildMultiplyOp(
+          value, buildSignedStride(header.stride, true, count_type),
+          count_type);
+    SgExpression *start = start_decl != nullptr ? buildVarRefExp(start_decl)
+                                                : copyExpression(first_value);
+    if (isIncremental)
+      value = buildAddOp(start, value, count_type);
+    else
+      value = buildSubtractOp(start, value, count_type);
+    SgVariableDeclaration *bound = buildVariableDeclaration(
+        prefix + name, index_number.type,
+        buildAssignInitializer(value, index_number.type), chunk_body);
+    insertStatementBefore(for_loop, bound);
+    return buildVarRefExp(bound);
+  };
+  SgExpression *first_index = build_bound("first_", lower_decl);
+  SgExpression *last_index = build_bound("last_", upper_decl);
+  SageInterface::setLoopLowerBound(for_loop, first_index);
   SageInterface::setCanonicalForLoopInclusiveComparison(for_loop,
                                                         isIncremental);
-  SageInterface::setLoopUpperBound(for_loop, buildVarRefExp(upper_decl));
+  SageInterface::setLoopUpperBound(for_loop, last_index);
   setLinearVariables(linear_variables, for_loop, index_decl);
   if (schedule.is_ordered) {
     appendToIterations(for_loop, [&](SgBasicBlock *iteration_body) {
-      return buildThreadCallStmt(use_64_runtime ? "__kmpc_dispatch_fini_8"
-                                                : "__kmpc_dispatch_fini_4",
+      return buildThreadCallStmt("__kmpc_dispatch_fini_" + number.suffix,
                                  global_tid, iteration_body);
     });
   }

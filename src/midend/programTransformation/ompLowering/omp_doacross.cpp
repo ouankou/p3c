@@ -49,9 +49,9 @@ SgVariableDeclaration *declareArray(const std::string &name,
 
 } // namespace
 
-// The runtime gets the bounds and the stride of each loop, and the values of
-// the indices in an iteration:
-//   long long __loops1[6] = {lower, upper, stride, ...};
+// The runtime gets the bounds and the stride of each loop, whether the bounds
+// are unsigned, and the values of the indices in an iteration:
+//   long long __loops1[8] = {lower, upper, stride, 0, ...};
 //   rex_omp_doacross_init(2, __loops1);
 //   #pragma omp for
 //   for (i = ...)
@@ -86,7 +86,8 @@ bool OmpSupport::lowerDoacross(SgOmpForStatement *target) {
     bounds.insert(bounds.end(),
                   {range.lower, range.upper,
                    buildSignedStride(header.stride, header.increasing,
-                                     buildLongLongType())});
+                                     buildLongLongType()),
+                   buildIntVal(hasUnsignedCanonicalLoopTest(header))});
     indices.push_back(header.index);
   }
   SgBasicBlock *block = replaceByBlock(target);

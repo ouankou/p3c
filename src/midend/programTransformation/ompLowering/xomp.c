@@ -196,6 +196,7 @@ void __kmpc_doacross_fini(ident_t *, int);
    it says that its own are done. */
 typedef struct rex_loop {
   int size;
+  int is_unsigned;
   int schedule;
   int64_t lower, upper, stride, chunk;
   /* The loops of an ordered clause with a parameter, or null */
@@ -292,7 +293,10 @@ void rex_omp_leave_region(void) {
 
 static void rex_start_loop(const rex_loop_t *loop) {
   const int thread = __kmpc_global_thread_num(NULL);
-  if (loop->size == 8)
+  if (loop->is_unsigned)
+    __kmpc_dispatch_init_8u(NULL, thread, loop->schedule, loop->lower,
+                            loop->upper, loop->stride, loop->chunk);
+  else if (loop->size == 8)
     __kmpc_dispatch_init_8(NULL, thread, loop->schedule, loop->lower,
                            loop->upper, loop->stride, loop->chunk);
   else
@@ -316,14 +320,14 @@ static void rex_post_iterations(const rex_loop_t *loop, int64_t lower,
   for (int k = 0; k < loop->depth; k++)
     inner *= loop->dimensions[k].upper + 1;
   inner /= rex_count_iterations(loop->lower, loop->upper, loop->stride,
-                                is_increasing, false);
+                                is_increasing, loop->is_unsigned);
   unsigned long long number =
       inner * (rex_count_iterations(loop->lower, lower, loop->stride,
-                                    is_increasing, false) -
+                                    is_increasing, loop->is_unsigned) -
                1);
   const unsigned long long end =
       number + inner * rex_count_iterations(lower, upper, loop->stride,
-                                            is_increasing, false);
+                                            is_increasing, loop->is_unsigned);
   for (; number < end; ++number) {
     long long numbers[loop->depth];
     unsigned long long rest = number;
@@ -336,39 +340,48 @@ static void rex_post_iterations(const rex_loop_t *loop, int64_t lower,
   }
 }
 
+/* Takes the next iterations of a loop. */
+static bool rex_take_iterations(const rex_loop_t *loop, int64_t *lower,
+                                int64_t *upper) {
+  const int thread = __kmpc_global_thread_num(NULL);
+  int is_last = 0;
+  int64_t stride;
+  if (loop->is_unsigned)
+    return __kmpc_dispatch_next_8u(NULL, thread, &is_last, (uint64_t *)lower,
+                                   (uint64_t *)upper, &stride);
+  if (loop->size == 8)
+    return __kmpc_dispatch_next_8(NULL, thread, &is_last, lower, upper,
+                                  &stride);
+  int narrow_lower, narrow_upper, narrow_stride;
+  if (!__kmpc_dispatch_next_4(NULL, thread, &is_last, &narrow_lower,
+                              &narrow_upper, &narrow_stride))
+    return false;
+  *lower = narrow_lower;
+  *upper = narrow_upper;
+  return true;
+}
+
 /* Takes iterations of a loop, but does nothing with them.  The threads that
  * wait for their turn in an ordered loop need to know that they are done. */
 static void rex_skip_loop(const rex_loop_t *loop) {
   const int thread = __kmpc_global_thread_num(NULL);
   const bool is_ordered = rex_is_ordered(loop);
-  int is_last = 0;
   if (loop->dimensions != NULL)
     __kmpc_doacross_init(NULL, thread, loop->depth, loop->dimensions);
   rex_start_loop(loop);
-  if (loop->size == 8) {
-    int64_t lower, upper, stride;
-    while (__kmpc_dispatch_next_8(NULL, thread, &is_last, &lower, &upper,
-                                  &stride)) {
-      if (is_ordered)
-        for (unsigned long long left =
-                 rex_count_iterations(lower, upper, stride, stride > 0, false);
-             left != 0; --left)
+  int64_t lower, upper;
+  while (rex_take_iterations(loop, &lower, &upper)) {
+    if (is_ordered)
+      for (unsigned long long left = rex_count_iterations(
+               lower, upper, loop->stride, loop->stride > 0, loop->is_unsigned);
+           left != 0; --left) {
+        if (loop->size == 8)
           __kmpc_dispatch_fini_8(NULL, thread);
-      if (loop->dimensions != NULL)
-        rex_post_iterations(loop, lower, upper);
-    }
-  } else {
-    int lower, upper, stride;
-    while (__kmpc_dispatch_next_4(NULL, thread, &is_last, &lower, &upper,
-                                  &stride)) {
-      if (is_ordered)
-        for (unsigned long long left =
-                 rex_count_iterations(lower, upper, stride, stride > 0, false);
-             left != 0; --left)
+        else
           __kmpc_dispatch_fini_4(NULL, thread);
-      if (loop->dimensions != NULL)
-        rex_post_iterations(loop, lower, upper);
-    }
+      }
+    if (loop->dimensions != NULL)
+      rex_post_iterations(loop, lower, upper);
   }
   if (loop->dimensions != NULL)
     __kmpc_doacross_fini(NULL, thread);
@@ -484,10 +497,10 @@ void *rex_omp_copyprivate(void *source) {
   return source;
 }
 
-void rex_omp_start_loop(int size, int schedule, int64_t lower, int64_t upper,
-                        int64_t stride, int64_t chunk) {
-  rex_loop_t description = {size,  schedule, lower, upper, stride,
-                            chunk, 0,        NULL,  NULL};
+void rex_omp_start_loop(int size, int is_unsigned, int schedule, int64_t lower,
+                        int64_t upper, int64_t stride, int64_t chunk) {
+  rex_loop_t description = {size,   is_unsigned, schedule, lower, upper,
+                            stride, chunk,       0,        NULL,  NULL};
   rex_region_t *region = rex_get_region();
   if (region != NULL) {
     description.depth = region->depth;
@@ -563,11 +576,25 @@ void rex_omp_distribute_init_8(ident_t *location, int thread, int schedule,
   *stride = (uint64_t)*upper - *lower + step;
 }
 
-/* The number of iterations of a loop {first value, last value, stride} until a
-   value */
+void rex_omp_distribute_init_8u(ident_t *location, int thread, int schedule,
+                                int *last, uint64_t *lower, uint64_t *upper,
+                                int64_t *stride, int64_t step, int64_t chunk) {
+  if (omp_get_num_teams() > 1) {
+    __kmpc_for_static_init_8u(location, thread, schedule, last, lower, upper,
+                              stride, step, chunk);
+    return;
+  }
+  *last = 1;
+  *stride = *upper - *lower + step;
+}
+
+/* The bounds and the stride of a loop, and whether the bounds are unsigned */
+enum { REX_LOOP_SIZE = 4 };
+
+/* The number of iterations of a loop until a value */
 static unsigned long long rex_count_until(const long long *loop,
                                           long long value) {
-  return rex_count_iterations(loop[0], value, loop[2], loop[2] > 0, false);
+  return rex_count_iterations(loop[0], value, loop[2], loop[2] > 0, loop[3]);
 }
 
 static long long rex_last_iteration(const long long *loop) {
@@ -581,7 +608,7 @@ static int rex_number_iteration(int count, const long long *loops,
                                 const long long *iteration,
                                 long long *numbers) {
   for (int k = 0; k < count; k++) {
-    const long long *loop = loops + 3 * k;
+    const long long *loop = loops + REX_LOOP_SIZE * k;
     const unsigned long long number = rex_count_until(loop, iteration[k]) - 1;
     if (number > (unsigned long long)rex_last_iteration(loop) ||
         loop[0] + number * loop[2] != (unsigned long long)iteration[k])
@@ -595,7 +622,7 @@ void rex_omp_doacross_init(int count, const long long *loops) {
   struct kmp_dim dimensions[count];
   for (int k = 0; k < count; k++) {
     dimensions[k].lower = 0;
-    dimensions[k].upper = rex_last_iteration(loops + 3 * k);
+    dimensions[k].upper = rex_last_iteration(loops + REX_LOOP_SIZE * k);
     dimensions[k].stride = 1;
   }
   rex_region_t *region = rex_get_region();
@@ -631,7 +658,7 @@ void rex_omp_doacross_wait_previous(int count, const long long *loops,
       __kmpc_doacross_wait(NULL, __kmpc_global_thread_num(NULL), numbers);
       return;
     }
-    numbers[k] = rex_last_iteration(loops + 3 * k);
+    numbers[k] = rex_last_iteration(loops + REX_LOOP_SIZE * k);
   }
 }
 
