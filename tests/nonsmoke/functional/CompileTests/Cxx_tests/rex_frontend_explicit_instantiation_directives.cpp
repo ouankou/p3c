@@ -97,6 +97,18 @@ extern template struct shapes::box<bool>;
 template char shapes::twice<char>(char);
 template struct shapes::box<bool>;
 
+// Variable templates: a qualified name, a use in front of the directive, and
+// both directives around a use
+template <class T> T early = T(13);
+template <class T> T late = T(14);
+template short shapes::limit<short>;
+int used_early = early<int>;
+template int early<int>;
+extern template int late<int>;
+extern template int late<int>;
+int used_late = late<int>;
+template int late<int>;
+
 // The program defines what these declare.
 extern template short shapes::twice<short>(short);
 extern template long long shapes::box<long long>::outside(int) const;
@@ -150,6 +162,9 @@ SYMBOL(double, twice_double, (double), "_ZN6shapes5twiceIdEET_S1_")
 SYMBOL(double, double_get, (const double *), "_ZNK6shapes3boxIdE3getEv")
 VARIABLE(double, double_total, "_ZN6shapes3boxIdE5totalE")
 VARIABLE(double, limit_double, "_ZN6shapes5limitIdEE")
+VARIABLE(short, limit_short, "_ZN6shapes5limitIsEE")
+VARIABLE(int, early_int, "_Z5earlyIiE")
+VARIABLE(int, late_int, "_Z4lateIiE")
 SYMBOL(double, double_piece, (void *), "_ZN6shapes3boxIdE4part5pieceEv")
 SYMBOL(char, char_get, (const char *), "_ZNK6shapes3boxIcE3getEv")
 SYMBOL(int, double_pointer_get, (const void *), "_ZNK6shapes3boxIPPcE3getEv")
@@ -189,6 +204,9 @@ int main() {
       double_pointer_get(&object) != 11 || twice_char(4) != 8 ||
       !bool_get(&truth))
     return 5;
+  if (limit_short != 7 || early_int != 13 || used_early != 13 ||
+      late_int != 14 || used_late != 14)
+    return 7;
   if (shapes::twice<short>(2) != 6 ||
       shapes::box<long long>(1).outside(2) != 33)
     return 6;

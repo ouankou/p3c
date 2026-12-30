@@ -4469,23 +4469,6 @@ static unsigned countEnclosingClassTemplateSpecializationLevels(
   return count;
 }
 
-static unsigned countWrittenExplicitTemplateSpecializationHeaders(
-    const clang::DeclaratorDecl *decl) {
-  decl = llvm::dyn_cast_or_null<clang::DeclaratorDecl>(decl);
-  if (decl == nullptr) {
-    return 0;
-  }
-
-  unsigned count = 0;
-  for (const clang::TemplateParameterList *params :
-       decl->getTemplateParameterLists()) {
-    if (params != nullptr && params->size() == 0) {
-      ++count;
-    }
-  }
-  return count;
-}
-
 bool currentDeclSpellsDefaultTemplateArg(const clang::NamedDecl *clang_param) {
   if (auto *type_param =
           llvm::dyn_cast_or_null<clang::TemplateTypeParmDecl>(clang_param)) {
@@ -45254,6 +45237,20 @@ SgTemplateParameterList *ClangToSageTranslator::buildWrittenTemplateHeader(
   return header;
 }
 
+void ClangToSageTranslator::publishSpecializationHeaders(
+    SgDeclarationStatement *declaration,
+    SgTemplateParameterListPtrList &headers,
+    llvm::ArrayRef<clang::TemplateParameterList *> written_headers,
+    const char *producer) {
+  ROSE_ASSERT(headers.size() <= written_headers.size());
+  for (clang::TemplateParameterList *written_header :
+       written_headers.drop_front(headers.size())) {
+    ROSE_ASSERT(written_header != nullptr && written_header->empty());
+    headers.push_back(
+        buildWrittenTemplateHeader(written_header, {}, declaration, producer));
+  }
+}
+
 void ClangToSageTranslator::publishSourceSpelledOuterClassTemplateHeaders(
     clang::CXXRecordDecl *record_decl, SgClassDeclaration *source_declaration,
     unsigned outer_header_count, const char *consumer) {
@@ -46877,10 +46874,17 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
               specialization_parameter_count);
       ROSE_ABORT();
     }
-    if (written_header_count > 1) {
-      publishSourceSpelledOuterClassTemplateHeaders(
-          class_tpl_spec_decl, node_decl, written_header_count - 1,
-          "VisitClassTemplateSpecializationDecl:source-template-headers");
+    // A declaration that was requested earlier has its headers.
+    if (node_decl->get_sourceSpelledTemplateHeaders().empty()) {
+      if (written_header_count > 1) {
+        publishSourceSpelledOuterClassTemplateHeaders(
+            class_tpl_spec_decl, node_decl, written_header_count - 1,
+            "VisitClassTemplateSpecializationDecl:source-template-headers");
+      }
+      publishSpecializationHeaders(
+          node_decl, node_decl->get_sourceSpelledTemplateHeaders(),
+          class_tpl_spec_decl->getTemplateParameterLists(),
+          "VisitClassTemplateSpecializationDecl");
     }
     preserveExplicitDeclarationQualifier(
         node_decl, writtenTagQualifierLoc(class_tpl_spec_decl),
@@ -48420,10 +48424,16 @@ bool ClangToSageTranslator::VisitClassTemplatePartialSpecializationDecl(
   }
   publish_partial_access(node_decl,
                          "VisitClassTemplatePartialSpecializationDecl");
-  if (partial_owns_lexical_source_surface)
+  if (partial_owns_lexical_source_surface) {
+    if (const unsigned outer_headers =
+            class_tpl_part_spec_decl->getTemplateParameterLists().size())
+      publishSourceSpelledOuterClassTemplateHeaders(
+          class_tpl_part_spec_decl, node_decl, outer_headers,
+          "VisitClassTemplatePartialSpecializationDecl");
     preserveExplicitDeclarationQualifier(
         node_decl, writtenTagQualifierLoc(class_tpl_part_spec_decl),
         p_compiler_instance);
+  }
   // The members of a definition that follows a declaration name its parameters.
   if (definingDecl != nullptr)
     publishTemplateParameterList(partial_template_parameters,
@@ -70036,23 +70046,6 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
     }
 
     size_t source_header_count = writtenOuterTemplateParamLists.size();
-    if (is_explicit_specialization &&
-        method_parent_is_explicit_class_specialization &&
-        source_header_count != 0 &&
-        writtenOuterTemplateParamLists.back() != nullptr &&
-        writtenOuterTemplateParamLists.back()->empty()) {
-      // A member-function-template specialization inside an explicitly
-      // specialized class has no enclosing class-template header.  Clang's
-      // sole written list is the immediate `template <>` marker already
-      // represented by the declaration's typed specialization role.
-      //
-      // Do not apply this to a member of an unspecialized class-template
-      // instantiation.  In `template <> template <> void A<B>::f<int>()`, the
-      // outer list is a distinct enclosing class-template header and must
-      // remain source-owned while the typed specialization owns the inner
-      // marker.
-      --source_header_count;
-    }
     if (isClassTemplateMemberFunction) {
       SgTemplateMemberFunctionDeclaration *template_member =
           isSgTemplateMemberFunctionDeclaration(sg_function_decl);
@@ -71453,6 +71446,11 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
       sg_function_decl->get_firstNondefiningDeclaration()));
   mark_explicit_function_specialization_semantics(
       isSgFunctionDeclaration(sg_function_decl->get_definingDeclaration()));
+  if (is_explicit_specialization)
+    publishSpecializationHeaders(
+        sg_function_decl, sg_function_decl->get_sourceSpelledTemplateHeaders(),
+        function_decl->getTemplateParameterLists(),
+        "translateFunctionDeclCommon");
 
   auto require_exact_function_production = [&]() {
     if (sg_function_decl == nullptr) {
@@ -77336,17 +77334,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     // identity; assigning it a source specialization form would invent a
     // header and make the declaration independently emit-able.
     sg_var_decl->set_specialization(SgDeclarationStatement::e_specialization);
-    const unsigned header_count =
-        countWrittenExplicitTemplateSpecializationHeaders(var_decl);
-    if (header_count == 0) {
-      fprintf(stderr,
-              "REX_FRONTEND_INVARIANT[variable-specialization-header]: "
-              "explicit specialization=%s has no exact source-written "
-              "empty template header\n",
-              var_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    sg_var_decl->set_explicitTemplateSpecializationHeaderCount(header_count);
+    ROSE_ASSERT(!sg_var_decl->get_sourceSpelledTemplateHeaders().empty());
   }
 
   // A variable is in scope within its own initializer. Publish the exact
@@ -80053,19 +80041,11 @@ bool ClangToSageTranslator::VisitVarTemplateSpecializationDecl(
   }
   if (specialization_kind == clang::TSK_ExplicitSpecialization) {
     var_decl->set_specialization(SgDeclarationStatement::e_specialization);
-    const unsigned header_count =
-        countWrittenExplicitTemplateSpecializationHeaders(
-            var_template_specialization_decl);
-    if (header_count == 0) {
-      fprintf(
-          stderr,
-          "REX_FRONTEND_INVARIANT[variable-specialization-header]: "
-          "explicit variable-template specialization=%s has no exact "
-          "source-written empty template header\n",
-          var_template_specialization_decl->getQualifiedNameAsString().c_str());
-      ROSE_ABORT();
-    }
-    var_decl->set_explicitTemplateSpecializationHeaderCount(header_count);
+    publishSpecializationHeaders(
+        var_decl, var_decl->get_sourceSpelledTemplateHeaders(),
+        var_template_specialization_decl->getTemplateParameterLists(),
+        "VisitVarTemplateSpecializationDecl");
+    ROSE_ASSERT(!var_decl->get_sourceSpelledTemplateHeaders().empty());
   }
   if (explicit_specialization) {
     // `template <> int N::v<int> = 4;` written outside N belongs to N, but its

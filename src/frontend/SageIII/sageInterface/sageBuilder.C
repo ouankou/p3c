@@ -5275,6 +5275,41 @@ SgVariableDeclaration *SageBuilder::buildVariableInstantiation_nfi(
   return declaration;
 }
 
+// The headers of the class templates around a scope, outermost first. A member
+// that is defined outside of its class starts with them.
+static SgTemplateParameterListPtrList
+copyClassTemplateHeaders(SgScopeStatement *scope) {
+  SgTemplateParameterListPtrList headers;
+  while (auto *definition = isSgClassDefinition(scope)) {
+    scope = definition->get_declaration()->get_scope();
+    auto *class_template =
+        isSgTemplateClassDeclaration(definition->get_declaration());
+    if (class_template == nullptr)
+      continue;
+    auto *header = new SgTemplateParameterList();
+    SgTemplateParameterPtrList parameters;
+    for (SgTemplateParameter *parameter :
+         class_template->get_templateParameters()) {
+      SgTemplateParameter *copy =
+          SageInterface::cloneDetachedGeneratedTemplateParameter(
+              parameter, "class-template-header");
+      SageInterface::removeDefaultArgument(copy);
+      copy->set_parent(header);
+      parameters.push_back(copy);
+    }
+    header->set_args(parameters);
+    header->set_source_header_separator(
+        SgTemplateParameterList::e_source_header_separator_newline);
+    if (SgExpression *clause = class_template->get_requiresClause()) {
+      header->set_requiresClause(SageInterface::deepCopy(clause));
+      header->get_requiresClause()->set_parent(header);
+    }
+    setOneSourcePositionForTransformation(header);
+    headers.insert(headers.begin(), header);
+  }
+  return headers;
+}
+
 SgTemplateVariableDeclaration *SageBuilder::buildTemplateVariableDeclaration(
     const declaration_ownership &ownership, const SgName &name, SgType *type,
     SgInitializer *varInit, SgScopeStatement *scope,
@@ -5316,6 +5351,13 @@ SgTemplateVariableDeclaration *SageBuilder::buildTemplateVariableDeclaration(
       specializedTemplateDeclaration == nullptr && !name.getString().empty())
     fixVariableDeclaration(res, scope);
   publishNamedDeclarationOwnership(ownership, res, scope);
+  if (ownership.getKind() == declaration_ownership::kind::source_lexical &&
+      res->get_parent() != scope) {
+    for (SgTemplateParameterList *header : copyClassTemplateHeaders(scope)) {
+      header->set_parent(res);
+      res->get_sourceSpelledTemplateHeaders().push_back(header);
+    }
+  }
   return res;
 }
 
@@ -9772,6 +9814,27 @@ SageBuilder::buildDefiningTemplateMemberFunctionDeclaration(
   ROSE_ASSERT(
       first_nondefining_declaration->get_firstNondefiningDeclaration() ==
       first_nondefining_declaration);
+  ASSERT_not_null(definingTemplateParameterList);
+
+  SgTemplateParameterListPtrList headers;
+  SgTemplateParameterList *class_header = nullptr;
+  SgTemplateParameterPtrList class_parameters;
+  if (ownership.getKind() ==
+          function_declaration_ownership::kind::source_lexical &&
+      ownership.getSourceLexicalOwner() != nullptr &&
+      ownership.getSourceLexicalOwner() != scope) {
+    headers = copyClassTemplateHeaders(scope);
+    // The parameters of its class are the ones of a function that has none.
+    if (definingTemplateParameterList->empty() && !headers.empty()) {
+      class_header = headers.back();
+      headers.pop_back();
+      class_parameters = class_header->get_args();
+      class_header->set_args({});
+      for (SgTemplateParameter *parameter : class_parameters)
+        parameter->set_parent(nullptr);
+      definingTemplateParameterList = &class_parameters;
+    }
+  }
 
   SgTemplateMemberFunctionDeclaration *result =
       buildDefiningFunctionDeclaration_T<SgTemplateMemberFunctionDeclaration>(
@@ -9779,6 +9842,19 @@ SageBuilder::buildDefiningTemplateMemberFunctionDeclaration(
           /* isMemberFunction = */ true, scope, functionConstVolatileFlags,
           first_nondefining_declaration, NULL, definingTemplateParameterList);
   ROSE_ASSERT(result != NULL);
+
+  for (SgTemplateParameterList *header : headers) {
+    header->set_parent(result);
+    result->get_sourceSpelledTemplateHeaders().push_back(header);
+  }
+  if (class_header != nullptr) {
+    if (SgExpression *clause = class_header->get_requiresClause()) {
+      class_header->set_requiresClause(nullptr);
+      result->set_classRequiresClause(clause);
+      clause->set_parent(result);
+    }
+    delete class_header;
+  }
 
   ROSE_ASSERT(result->get_definition() != NULL);
 

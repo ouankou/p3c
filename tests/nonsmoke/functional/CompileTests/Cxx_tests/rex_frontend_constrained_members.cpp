@@ -59,6 +59,9 @@ struct slot {
   template <class U>
     requires(!word<U>)
   int g(U) const;
+  template <class U> struct open {
+    int k = 1;
+  };
 };
 template <class X>
   requires word<X>
@@ -95,6 +98,12 @@ template <class Y>
 int slot<X>::g(Y) const {
   return 9;
 }
+template <class X>
+  requires word<X>
+template <class Y>
+struct slot<X>::open<Y *> {
+  int k = 10;
+};
 template <> int slot<unsigned>::f() const { return 11; }
 
 // Values, packs, templates and requires-expressions
@@ -176,7 +185,7 @@ int main() {
   slot<int> s;
   if (s.f() != 4 || slot<int>::total != 5 || slot<int>::piece().k != 6 ||
       slot<int>::part<unsigned>().y != 8 || s.g(8) != 8 || s.g('a') != 9 ||
-      slot<unsigned>().f() != 11)
+      slot<int>::open<int *>().k != 10 || slot<unsigned>().f() != 11)
     return 4;
   if (grid<4>().f() != 4 || grid<4>::part<5>().k != 20 ||
       list<int, char>().f() != 2 || user<empty>().f() != 12 ||

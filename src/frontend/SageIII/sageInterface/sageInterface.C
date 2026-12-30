@@ -6163,6 +6163,21 @@ void SageInterface::publishPreprocessingInfoPhysicalOutputOwner(
   }
 }
 
+void SageInterface::removeDefaultArgument(SgTemplateParameter *parameter) {
+  ASSERT_not_null(parameter);
+  parameter->set_defaultTypeParameter(nullptr);
+  if (SgExpression *value = parameter->get_defaultExpressionParameter()) {
+    parameter->set_defaultExpressionParameter(nullptr);
+    value->set_parent(nullptr);
+    discardAST(value);
+  }
+  if (SgTemplateArgument *argument = parameter->get_defaultTemplateArgument()) {
+    parameter->set_defaultTemplateArgument(nullptr);
+    argument->set_parent(nullptr);
+    discardAST(argument);
+  }
+}
+
 SgTemplateParameter *SageInterface::cloneDetachedGeneratedTemplateParameter(
     const SgTemplateParameter *source, const char *context) {
   if (source == nullptr) {

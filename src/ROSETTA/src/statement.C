@@ -1483,10 +1483,6 @@ void Grammar::setUpStatements() {
       "SgDeclarationStatement::template_specialization_enum", "specialization",
       "= SgDeclarationStatement::e_no_specialization", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  VariableDeclaration.setDataPrototype(
-      "unsigned int", "explicitTemplateSpecializationHeaderCount", "= 0",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
 
   // DQ (8/20/2006): Record if global name qualification is required on the
   // type. See test2003_01.C for an example of where this is required.
