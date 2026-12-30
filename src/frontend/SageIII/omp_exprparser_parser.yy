@@ -25,6 +25,7 @@ class SgExpression;
 #undef IF
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "Rose/StringUtility/Escape.h"
 #include "argumentConversions.h"
 #include "builtInOperators.h"
 #include "directiveNames.h"
@@ -1563,10 +1564,10 @@ primary_expr : ICONSTANT {
                  "returned a malformed source literal\n";
     ROSE_ABORT();
   }
-  SgStringVal *string_literal = SageBuilder::buildStringVal_nfi(
+  const std::string value = Rose::StringUtility::cUnescape(
       source_literal.substr(1, source_literal.size() - 2));
-  SgType *literal_type = deriveOpenMPCxxStringLiteralType(
-      source_literal.substr(1, source_literal.size() - 2));
+  SgStringVal *string_literal = SageBuilder::buildStringVal_nfi(value);
+  SgType *literal_type = deriveOpenMPCxxStringLiteralType(value);
   if (string_literal->get_literal_type() != NULL) {
     std::cerr << "REX_OMP_AST_INVARIANT[string-literal]: reconstructed "
                  "literal unexpectedly owns a preexisting semantic type\n";

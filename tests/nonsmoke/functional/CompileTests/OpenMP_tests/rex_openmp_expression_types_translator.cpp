@@ -5,8 +5,8 @@
 #include <vector>
 
 // Every directive of the input follows a statement "(void)(expression);" and
-// has a clause "if(expression)". Both expressions must have the same type and
-// call the same functions.
+// has a clause "if(expression)". Both expressions must have the same type, call
+// the same functions and contain the same strings.
 
 namespace {
 
@@ -29,6 +29,13 @@ std::vector<SgFunctionDeclaration *> calledFunctions(SgExpression *expression) {
                                function->get_firstNondefiningDeclaration())
                          : nullptr);
   }
+  return result;
+}
+
+std::vector<SgStringCodeUnitList> strings(SgExpression *expression) {
+  std::vector<SgStringCodeUnitList> result;
+  for (SgNode *node : NodeQuery::querySubTree(expression, V_SgStringVal))
+    result.push_back(isSgStringVal(node)->get_value());
   return result;
 }
 
@@ -73,6 +80,11 @@ int main(int argc, char **argv) {
       failed = true;
       std::cerr << "line " << directive->get_file_info()->get_line()
                 << ": the condition calls other functions\n";
+    }
+    if (strings(discarded->get_operand()) != strings(condition)) {
+      failed = true;
+      std::cerr << "line " << directive->get_file_info()->get_line()
+                << ": the condition contains other strings\n";
     }
   }
   std::cout << openmp << " OpenMP and " << openacc << " OpenACC directives\n";
