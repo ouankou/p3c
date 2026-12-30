@@ -18663,6 +18663,16 @@ void SageInterface::publishClassMemberAccessAtLexicalBoundary(
             static_cast<int>(effectiveAccess));
     ROSE_ABORT();
   }
+
+  // The first declaration of a new type is hidden.
+  SgDeclarationStatement *first =
+      declaration->get_firstNondefiningDeclaration();
+  if (first != nullptr) {
+    SgAccessModifier &first_access =
+        first->get_declarationModifier().get_accessModifier();
+    if (first_access.isUnknown() || first_access.isDefault())
+      first_access = access;
+  }
 }
 
 namespace SageInterface {

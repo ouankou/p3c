@@ -22,6 +22,7 @@
 #include <string>
 
 #include "ASTtools.hh"
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 
 #include "Copy.hh"
 
@@ -1901,6 +1902,33 @@ static SgClassDefinition *definitionInSource(SgClassDefinition *definition) {
   return pattern->get_definition();
 }
 
+SgClassDefinition *Outliner::classWithHiddenCopyConstructor(SgType *type) {
+  type = Rose::AST::unspelledType(type);
+  while (auto *array = isSgArrayType(type))
+    type = Rose::AST::unspelledType(array->get_base_type());
+  SgClassDeclaration *declaration = nullptr;
+  if (auto *class_type = isSgClassType(type))
+    declaration = isSgClassDeclaration(class_type->get_declaration());
+  else if (auto *nonreal = isSgNonrealType(type))
+    declaration = isSgClassDeclaration(
+        isSgNonrealDecl(nonreal->get_declaration())->get_templateDeclaration());
+  if (declaration != nullptr)
+    declaration = isSgClassDeclaration(declaration->get_definingDeclaration());
+  if (declaration == nullptr)
+    return nullptr;
+  SgClassDefinition *definition =
+      definitionInSource(declaration->get_definition());
+  for (SgDeclarationStatement *member : definition->get_members()) {
+    auto *function = isSgMemberFunctionDeclaration(member);
+    if (function != nullptr &&
+        function->get_functionModifier().getCopyMoveKind() ==
+            SgFunctionModifier::e_copy_constructor &&
+        isProtPriv(function))
+      return definition;
+  }
+  return nullptr;
+}
+
 /*!
  *  \brief Inserts all necessary friend declarations.
  *
@@ -1983,6 +2011,11 @@ static
           }
           cl_def = isProtPrivType(v_ref->get_type());
         }
+        // The region of the clause copies the variable.
+        if (cl_def == NULL && v_ref->get_parent() != NULL &&
+            isSgOmpFirstprivateClause(v_ref->get_parent()->get_parent()))
+          cl_def = classWithHiddenCopyConstructor(
+              captureValueType(v_ref->get_type()));
       } else if (SgEnumVal *v_ref = isSgEnumVal(*i)) {
         // EnumVal may have a private type: TODO: all expressions should be
         // check against private type
