@@ -321,8 +321,9 @@ SgNode *requireQualifier(const std::vector<SgSymbol *> &symbols,
   return *found.begin();
 }
 
+// A qualified name of a virtual function means exactly this function.
 SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
-                             const std::string &name) {
+                             const std::string &name, bool is_qualified) {
   if (symbols.size() != 1)
     fail("identifier '" + name + "' has " +
          (symbols.empty() ? "no" : "multiple") +
@@ -340,15 +341,20 @@ SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
   SgExpression *function_template = nullptr;
   if (auto *function = isSgTemplateMemberFunctionSymbol(symbol))
     function_template = SageBuilder::buildTemplateMemberFunctionRefExp_nfi(
-        function, false, false);
+        function, false, is_qualified);
   else if (auto *function = isSgTemplateFunctionSymbol(symbol))
     function_template = SageBuilder::buildTemplateFunctionRefExp_nfi(function);
   if (function_template != nullptr) {
     SageInterface::setSourcePositionAsTransformation(function_template);
     return function_template;
   }
-  if (auto *function = isSgMemberFunctionSymbol(symbol))
-    return SageBuilder::buildMemberFunctionRefExp(function, false, false);
+  if (auto *function = isSgMemberFunctionSymbol(symbol)) {
+    const SgFunctionDeclaration *declaration = function->get_declaration();
+    return SageBuilder::buildMemberFunctionRefExp(
+        function,
+        !is_qualified && declaration->get_functionModifier().isVirtual(),
+        is_qualified);
+  }
   return SageBuilder::buildFunctionRefExp(isSgFunctionSymbol(symbol));
 }
 
@@ -712,14 +718,15 @@ DirectiveNames::buildValue(const std::vector<std::string> &components,
     if (template_parameter != nullptr)
       return template_parameter;
     if (is_last)
-      return buildReference(symbols, name);
+      return buildReference(symbols, name, qualifier != nullptr);
     qualifier = requireQualifier(symbols, name);
   }
 }
 
 SgExpression *DirectiveNames::buildMember(SgClassDefinition *definition,
                                           const std::string &name) const {
-  return buildReference(namesInClass(definition, name, Kind::value), name);
+  return buildReference(namesInClass(definition, name, Kind::value), name,
+                        false);
 }
 
 std::vector<DirectiveNames::OperatorFunction>

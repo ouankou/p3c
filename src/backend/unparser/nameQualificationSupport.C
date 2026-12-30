@@ -15330,6 +15330,15 @@ NameQualificationTraversal::evaluateInheritedAttribute(
         int amountOfNameQualificationRequired = nameQualificationDepth(
             memberFunctionDeclaration, currentScope, currentStatement);
 
+        // A call of a virtual function needs the name of its class to call
+        // exactly this function.
+        if (isAddressTaken == false &&
+            memberFunctionRefExp->get_need_qualifier() == true)
+          amountOfNameQualificationRequired =
+              nameQualificationDepthOfParent(memberFunctionDeclaration,
+                                             currentScope, currentStatement) +
+              1;
+
         // DQ (2/7/2019): Add an extra level of name qualification if this is
         // pointer-to-member type induced.
         if (nameQualificationInducedFromPointerMemberType == true) {
