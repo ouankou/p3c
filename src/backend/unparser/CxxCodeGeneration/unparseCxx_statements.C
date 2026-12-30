@@ -2612,20 +2612,20 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
 
   SgTemplateInstantiationFunctionDecl *tpl_fdecl =
       isSgTemplateInstantiationFunctionDecl(funcdecl_stmt);
-  const bool has_omp_declare_variant_source_name =
-      !funcdecl_stmt->get_omp_declare_variant_source_name().getString().empty();
-  if (has_omp_declare_variant_source_name !=
-      funcdecl_stmt->get_omp_declare_variant_region_ordinal().has_value()) {
+  const bool is_repeated_definition =
+      !funcdecl_stmt->get_repeated_definition_name().getString().empty();
+  if (is_repeated_definition !=
+      funcdecl_stmt->get_repeated_definition_number().has_value()) {
     fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[omp-declare-variant-function]: "
+            "REX_UNPARSE_INVARIANT[repeated-definition]: "
             "function=%s has incomplete typed source identity\n",
             funcdecl_stmt->get_name().str());
     ROSE_ABORT();
   }
   if (tpl_fdecl != NULL) {
-    if (has_omp_declare_variant_source_name) {
+    if (is_repeated_definition) {
       fprintf(stderr,
-              "REX_UNPARSE_INVARIANT[omp-declare-variant-function]: template "
+              "REX_UNPARSE_INVARIANT[repeated-definition]: template "
               "function=%s requires a typed template source-name model\n",
               funcdecl_stmt->get_name().str());
       ROSE_ABORT();
@@ -2634,8 +2634,8 @@ void Unparse_ExprStmt::unparse_helper(SgFunctionDeclaration *funcdecl_stmt,
   } else if (funcdecl_stmt->get_specialFunctionModifier().isConversion()) {
     unparseConversionFunctionName(funcdecl_stmt, info);
   } else {
-    curprint(has_omp_declare_variant_source_name
-                 ? funcdecl_stmt->get_omp_declare_variant_source_name().str()
+    curprint(is_repeated_definition
+                 ? funcdecl_stmt->get_repeated_definition_name().str()
                  : funcdecl_stmt->get_name().str());
   }
   if (parenthesized) {

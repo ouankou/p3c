@@ -1,5 +1,4 @@
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 
 namespace Rose {

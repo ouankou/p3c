@@ -2248,6 +2248,16 @@ enum cxx_pragma_payload_kind_enum {
   e_cxx_pragma_source_attribute
 };
 
+// A macro in "cxx_source_text" and its expansion in the text of the pragma,
+// both as ranges of characters whose ends are excluded
+struct cxx_macro_expansion {
+  size_t source_begin;
+  size_t source_end;
+  size_t begin;
+  size_t end;
+};
+typedef std::vector<cxx_macro_expansion> cxx_macro_expansion_list;
+
 virtual SgName get_mangled_name(void) const override;
 
 virtual unsigned int cfgIndexForEnd() const override;

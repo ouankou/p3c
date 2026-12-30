@@ -1,6 +1,5 @@
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "AstNodes/Expression/OpenMPModifierValidation.h"
-#include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 #include "tokenStreamMapping.h"
 
@@ -7616,7 +7615,7 @@ static void constructRecordedNodes(
            SgOmpClause::e_omp_if_taskloop, SgOmpClause::e_omp_if_target_data,
            SgOmpClause::e_omp_if_target_enter_data,
            SgOmpClause::e_omp_if_target_exit_data, SgOmpClause::e_omp_if_task,
-           SgOmpClause::e_omp_if_target_update});
+           SgOmpClause::e_omp_if_target_update, SgOmpClause::e_omp_if_teams});
       const uint64_t expression_id =
           requiredSingleEdgeTarget(record, "expression");
       auto *expression = isSgExpression(require_unowned_delayed_child(

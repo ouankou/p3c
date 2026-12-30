@@ -3453,7 +3453,7 @@ void requireRecordConstructionOwnership() {
   pragma_record.properties = parseJson(R"({
     "cxx_pragma_payload_kind":0,
     "cxx_source_text":"",
-    "cxx_top_level_macro_expansion":false
+    "cxx_macro_expansions":[]
   })");
   auto pragma_child = std::make_unique<SgPragma>("rex");
   const size_t pragma_count = SgPragmaDeclaration::numberOfNodes();
@@ -4104,16 +4104,15 @@ void requireRecordConstructionOwnership() {
                      false},
           std::tuple{"source_declarator_uses_wrapped_function_type", "1",
                      "not a bool", false},
-          std::tuple{"omp_declare_variant_source_name", "1", "not a string",
-                     false},
-          std::tuple{"omp_declare_variant_region_ordinal", "1",
+          std::tuple{"repeated_definition_name", "1", "not a string", false},
+          std::tuple{"repeated_definition_number", "1",
                      "incomplete OpenMP declare-variant source identity",
                      false},
           std::tuple{"name", "\"\"", "is missing name", false},
           std::tuple{"name", R"("\u0000argument")", "embedded NUL", true},
           std::tuple{"name", R"("arg\u0000ument")", "embedded NUL", true},
           std::tuple{"name", R"("argument\u0000")", "embedded NUL", true},
-          std::tuple{"omp_declare_variant_source_name", R"("rex\u0000variant")",
+          std::tuple{"repeated_definition_name", R"("rex\u0000variant")",
                      "embedded NUL", false},
           std::tuple{"parameters", "null", "parameters is not an array", false},
           std::tuple{"location", "null", "location must be an object", false},
@@ -4428,7 +4427,7 @@ void requireRecordConstructionOwnership() {
         std::make_pair("name_qualification_length_for_return_type",
                        parseJson("-1")),
         std::make_pair("is_implicit_function", parseJson("\"false\"")),
-        std::make_pair("omp_declare_variant_region_ordinal", parseJson("1"))}) {
+        std::make_pair("repeated_definition_number", parseJson("1"))}) {
     NodeRecord malformed = functionRecord;
     malformed.id = 1;
     malformed.properties.object[invalid.first] = invalid.second;
@@ -15035,9 +15034,8 @@ void requireExternalParameterScopeOwnership() {
   auto function_parameters = function_symbol;
   function_parameters.object.at("external_function")
       .object.at("constexpr_specifier") = JsonValue::number("0");
-  invalid_symbol_bases.emplace_back(
-      std::move(function_parameters),
-      "missing key: omp_declare_variant_source_name");
+  invalid_symbol_bases.emplace_back(std::move(function_parameters),
+                                    "missing key: repeated_definition_name");
   const auto alias = parseJson(R"({
     "symbol_kind":"SgAliasSymbol","entry_name":"rex_json_alias",
     "lookup_preferred":true,"alias_is_renamed":true,
@@ -18978,7 +18976,7 @@ int main() {
       "SgPragmaDeclaration",
       "{\"cxx_pragma_payload_kind\":9223372036854775807,"
       "\"cxx_source_text\":\"\","
-      "\"cxx_top_level_macro_expansion\":false}",
+      "\"cxx_macro_expansions\":[]}",
       "SgPragmaDeclaration has an invalid cxx_pragma_payload_kind");
   requireNodeEnumFailure("SgCastExp", "{}", "missing key: cast_type");
   requireNodeEnumFailure("SgCastExp", "{\"cast_type\":9223372036854775807}",

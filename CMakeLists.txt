@@ -721,7 +721,6 @@ set(WITH-VALGRIND-BIN "" CACHE PATH "Valgrind bin directory")
 set(WITH-VALGRIND-INCLUDE "" CACHE PATH "Valgrind include directory")
 set(WITH-LLVM-OMP-RUNTIME-LIBRARY "" CACHE PATH "LLVM OpenMP runtime library directory")
 
-include(cmake/rex_bison.cmake)
 include(cmake/rex_roup.cmake)
 
 set(VALGRIND_BIN_PATH "")
@@ -1341,7 +1340,6 @@ set(ROSE_INCLUDES
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/astPostProcessing
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/includeDirectivesProcessing
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/sageInterface
-  ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/ompparser/src
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/virtualCFG
   ${ROSE_TOP_SRC_DIR}/src/frontend/SageIII/astTokenStream
   ${ROSE_TOP_SRC_DIR}/src/frontend

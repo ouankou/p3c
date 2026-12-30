@@ -92,3 +92,57 @@ ParsedDirective::ParsedDirective(SgPragmaDeclaration *pragma, Language language)
             << messageOf(*problem) << '\n';
   ROSE_ABORT();
 }
+
+std::vector<std::string> macroSpellings(const SgPragmaDeclaration *pragma,
+                                        const std::vector<RoupSpan> &parts) {
+  const SgPragmaDeclaration::cxx_macro_expansion_list &macros =
+      pragma->get_cxx_macro_expansions();
+  std::vector<std::string> spellings;
+  if (macros.empty() || parts.empty())
+    return spellings;
+  const auto beginOf = [](const RoupSpan &part) {
+    return part.start.byte_offset - keyword.size();
+  };
+  const auto endOf = [](const RoupSpan &part) {
+    return part.end.byte_offset - keyword.size();
+  };
+  // Between the macros, both texts are the same. The frontend adds a space
+  // behind each macro.
+  const auto sourceOffset = [&macros](size_t offset) {
+    size_t source = offset;
+    for (const auto &macro : macros)
+      if (macro.end < offset)
+        source = macro.source_end + (offset - macro.end - 1);
+    return source;
+  };
+  bool has_macro = false;
+  for (size_t index = 0; index < parts.size(); ++index) {
+    const size_t begin = beginOf(parts[index]);
+    size_t end = endOf(parts[index]);
+    const SgPragmaDeclaration::cxx_macro_expansion *first = nullptr;
+    const SgPragmaDeclaration::cxx_macro_expansion *last = nullptr;
+    for (const auto &macro : macros) {
+      if (macro.end <= begin || macro.begin >= end)
+        continue;
+      has_macro = true;
+      // The macro can stand for the next parts, too.
+      while (macro.end > end && index + 1 < parts.size() &&
+             beginOf(parts[index + 1]) < macro.end)
+        end = endOf(parts[++index]);
+      if (macro.begin < begin || macro.end > end)
+        return {};
+      if (macro.begin == begin)
+        first = &macro;
+      last = macro.end == end ? &macro : nullptr;
+    }
+    const size_t source_begin =
+        first != nullptr ? first->source_begin : sourceOffset(begin);
+    const size_t source_end =
+        last != nullptr ? last->source_end : sourceOffset(end);
+    spellings.push_back(pragma->get_cxx_source_text().substr(
+        source_begin, source_end - source_begin));
+  }
+  if (!has_macro)
+    spellings.clear();
+  return spellings;
+}

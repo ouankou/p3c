@@ -319,21 +319,21 @@ int main(int argc, char **argv) {
   SgOmpInductionClause *induction =
       isSgOmpInductionClause(induction_nodes.front());
   ROSE_ASSERT(induction != nullptr && induction->get_items().size() == 3);
-  ROSE_ASSERT(induction->get_items()[0]->get_kind() ==
-              SgOmpClause::e_omp_induction_item_binding);
-  ROSE_ASSERT(induction->get_items()[0]->get_label() == "*");
   ROSE_ASSERT(induction->get_items()[1]->get_kind() ==
+              SgOmpClause::e_omp_induction_item_binding);
+  ROSE_ASSERT(induction->get_items()[1]->get_label() == "*");
+  ROSE_ASSERT(induction->get_items()[0]->get_kind() ==
               SgOmpClause::e_omp_induction_item_step);
   ROSE_ASSERT(induction->get_items()[2]->get_kind() ==
               SgOmpClause::e_omp_induction_item_expression);
-  requireVariableReference(induction->get_items()[0]->get_expression(),
-                           induction->get_items()[0], "induction_value");
   requireVariableReference(induction->get_items()[1]->get_expression(),
-                           induction->get_items()[1], "step_value");
+                           induction->get_items()[1], "induction_value");
+  requireVariableReference(induction->get_items()[0]->get_expression(),
+                           induction->get_items()[0], "step_value");
   requireVariableReference(induction->get_items()[2]->get_expression(),
-                           induction->get_items()[2], "induction_value");
+                           induction->get_items()[2], "allocated_value");
   exerciseOwnedExpressionReplacement(
-      induction->get_items()[1], induction->get_items()[1]->get_expression());
+      induction->get_items()[0], induction->get_items()[0]->get_expression());
 
   const Rose_STL_Container<SgNode *> init_nodes =
       NodeQuery::querySubTree(project, V_SgOmpInitClause);
@@ -393,11 +393,11 @@ int main(int argc, char **argv) {
     outer_apply->get_transformations()[1]->set_separator(
         SgOmpClause::e_omp_clause_separator_none);
   } else if (mode == "--replacement-null") {
-    induction->get_items()[1]->replace_expression(
-        induction->get_items()[1]->get_expression(), nullptr);
+    induction->get_items()[0]->replace_expression(
+        induction->get_items()[0]->get_expression(), nullptr);
   } else if (mode == "--replacement-owned") {
-    induction->get_items()[1]->replace_expression(
-        induction->get_items()[1]->get_expression(),
+    induction->get_items()[0]->replace_expression(
+        induction->get_items()[0]->get_expression(),
         outer_apply->get_transformations()[0]->get_argument());
   } else if (mode == "--replacement-wrong-apply-payload") {
     SgOmpApplyTransformation *partial = outer_apply->get_transformations()[0];

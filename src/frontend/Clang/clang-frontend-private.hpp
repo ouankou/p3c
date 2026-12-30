@@ -8,9 +8,7 @@
 #include "clang-source-qualification.hpp"
 
 #include "Cxx_Grammar.h"
-#include "OpenMPIR.h"
 #include "astPostProcessing.h"
-#include "ompAstConstruction.h"
 #include "sageBuilder.h"
 #include "sageInterface.h"
 #include "tokenStreamMapping.h"
@@ -927,11 +925,6 @@ DirectiveEnd findDirectiveEnd(llvm::StringRef contents, unsigned offset,
 // REX owns directive parsing and AST construction.
 class RoseOpenMPPragmaCallback : public clang::PPCallbacks {
 public:
-  struct VariantBoundary {
-    clang::SourceLocation location;
-    bool begins_region;
-  };
-
 private:
   struct CapturedPragmaInfo {
     // Where the pragma takes effect. It is in a macro expansion if a macro
@@ -955,8 +948,7 @@ private:
     bool is_structured_openmp = false;
     bool is_structured_openacc = false;
     bool is_rose_semantic = false;
-    bool has_top_level_macro_expansion = false;
-    OpenMPDirectiveKind openmp_kind = OMPD_unknown;
+    SgPragmaDeclaration::cxx_macro_expansion_list macro_expansions;
     // Whether a macro contains the pragma and other tokens
     bool is_macro_fragment = false;
   };
@@ -970,7 +962,6 @@ private:
   std::vector<CapturedPragmaInfo> pragmas;
   std::unordered_map<clang::SourceLocation::UIntTy, PragmaIndex>
       pragma_operators;
-  std::vector<VariantBoundary> variant_boundaries;
   clang::SourceManager &p_source_manager;
   clang::Preprocessor &p_preprocessor;
   const bool p_structured_openmp_enabled;
@@ -1120,82 +1111,39 @@ private:
     }
   }
 
-  void expandObjectLikeMacroTokens(
-      const std::vector<clang::Token> &input_tokens,
-      std::vector<clang::Token> *output_tokens,
-      std::set<const clang::IdentifierInfo *> *active_macros, unsigned depth,
-      unsigned *delimiter_depth, bool *changed,
-      bool *has_top_level_macro_expansion) const {
-    ROSE_ASSERT(output_tokens != nullptr);
-    ROSE_ASSERT(active_macros != nullptr);
-    ROSE_ASSERT(delimiter_depth != nullptr);
-    ROSE_ASSERT(changed != nullptr);
-    ROSE_ASSERT(has_top_level_macro_expansion != nullptr);
-
-    static constexpr unsigned kMaxMacroExpansionDepth = 64;
-    if (depth > kMaxMacroExpansionDepth) {
+  // Appends what the preprocessor makes of a macro without parameters. Returns
+  // false for any other token.
+  bool expandMacro(const clang::Token &token,
+                   std::set<const clang::IdentifierInfo *> &active_macros,
+                   std::vector<clang::Token> &expansion) const {
+    const clang::IdentifierInfo *identifier = getIdentifierInfoForToken(token);
+    if (identifier == nullptr || active_macros.count(identifier) != 0)
+      return false;
+    const clang::MacroInfo *macro = p_preprocessor.getMacroInfo(identifier);
+    if (macro == nullptr || macro->isFunctionLike() || macro->isBuiltinMacro())
+      return false;
+    static constexpr std::size_t kMaxMacroExpansionDepth = 64;
+    if (active_macros.size() > kMaxMacroExpansionDepth) {
       std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-depth]: pragma macro "
                    "expansion exceeds the recursion limit\n";
       ROSE_ABORT();
     }
-
-    for (const clang::Token &token : input_tokens) {
-      const clang::IdentifierInfo *identifier =
-          getIdentifierInfoForToken(token);
-      if (identifier != nullptr &&
-          active_macros->find(identifier) == active_macros->end()) {
-        const clang::MacroDefinition macro_definition =
-            p_preprocessor.getMacroDefinition(
-                const_cast<clang::IdentifierInfo *>(identifier));
-        if (macro_definition) {
-          const clang::MacroInfo *macro_info = macro_definition.getMacroInfo();
-          if (macro_info != nullptr && !macro_info->isFunctionLike() &&
-              !macro_info->isBuiltinMacro()) {
-            if (*delimiter_depth == 0) {
-              *has_top_level_macro_expansion = true;
-            }
-            active_macros->insert(identifier);
-            std::vector<clang::Token> replacement_tokens(
-                macro_info->tokens().begin(), macro_info->tokens().end());
-            if (!replacement_tokens.empty()) {
-              expandObjectLikeMacroTokens(
-                  replacement_tokens, output_tokens, active_macros, depth + 1,
-                  delimiter_depth, changed, has_top_level_macro_expansion);
-            }
-            active_macros->erase(identifier);
-            *changed = true;
-            continue;
-          }
-        }
-      }
-
-      output_tokens->push_back(token);
-      if (output_tokens->size() > kMaxExpandedPragmaSize) {
+    active_macros.insert(identifier);
+    for (const clang::Token &replacement : macro->tokens()) {
+      if (!expandMacro(replacement, active_macros, expansion))
+        expansion.push_back(replacement);
+      if (expansion.size() > kMaxExpandedPragmaSize) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-token-limit]: expanded "
                      "pragma exceeds the token limit\n";
         ROSE_ABORT();
       }
-
-      if (token.isOneOf(clang::tok::l_paren, clang::tok::l_square,
-                        clang::tok::l_brace)) {
-        ++*delimiter_depth;
-      } else if (token.isOneOf(clang::tok::r_paren, clang::tok::r_square,
-                               clang::tok::r_brace)) {
-        if (*delimiter_depth == 0) {
-          std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-delimiter]: expanded "
-                       "pragma has an unmatched closing delimiter\n";
-          ROSE_ABORT();
-        }
-        --*delimiter_depth;
-      }
     }
+    active_macros.erase(identifier);
+    return true;
   }
 
-  void stringifyTokens(const std::vector<clang::Token> &tokens,
-                       std::string *text) const {
-    ROSE_ASSERT(text != nullptr);
-    text->clear();
-
+  std::string spellingOf(const std::vector<clang::Token> &tokens) const {
+    std::string text;
     for (const clang::Token &token : tokens) {
       bool invalid = false;
       const std::string spelling = p_preprocessor.getSpelling(token, &invalid);
@@ -1204,96 +1152,43 @@ private:
                      "not spell an expanded pragma token\n";
         ROSE_ABORT();
       }
+      if (!text.empty())
+        text.push_back(' ');
+      text += spelling;
+    }
+    return text;
+  }
 
-      if (spelling.empty()) {
+  // The text of a directive without macros that have no parameters
+  std::string expandMacros(
+      const std::string &source,
+      SgPragmaDeclaration::cxx_macro_expansion_list &expansions) const {
+    std::vector<clang::Token> tokens;
+    lexPragmaTokens(source, &tokens);
+    std::string text;
+    std::size_t copied_end = 0;
+    for (const clang::Token &token : tokens) {
+      std::set<const clang::IdentifierInfo *> active_macros;
+      std::vector<clang::Token> expansion;
+      if (!expandMacro(token, active_macros, expansion))
         continue;
-      }
-
-      const std::size_t separator = text->empty() ? 0 : 1;
-      const std::size_t required_size =
-          text->size() + separator + spelling.size();
-      if (required_size > kMaxExpandedPragmaSize) {
+      const std::size_t macro =
+          p_source_manager.getFileOffset(token.getLocation());
+      text.append(source, copied_end, macro - copied_end);
+      copied_end = macro + token.getLength();
+      // The tokens around the macro stay on their own.
+      text.push_back(' ');
+      const std::size_t begin = text.size();
+      text += spellingOf(expansion);
+      expansions.push_back({macro, copied_end, begin, text.size()});
+      text.push_back(' ');
+      if (text.size() > kMaxExpandedPragmaSize) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-size-limit]: expanded "
                      "pragma exceeds the byte limit\n";
         ROSE_ABORT();
       }
-
-      if (separator != 0) {
-        text->push_back(' ');
-      }
-      text->append(spelling);
     }
-  }
-
-  std::string
-  expandObjectLikeMacros(const std::string &text,
-                         bool *has_top_level_macro_expansion) const {
-    ROSE_ASSERT(has_top_level_macro_expansion != nullptr);
-    *has_top_level_macro_expansion = false;
-    if (text.empty()) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-input]: cannot expand an "
-                   "empty pragma\n";
-      ROSE_ABORT();
-    }
-    if (text.size() > kMaxExpandedPragmaSize) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-size-limit]: source pragma "
-                   "exceeds the byte limit\n";
-      ROSE_ABORT();
-    }
-
-    std::vector<clang::Token> pragma_tokens;
-    lexPragmaTokens(text, &pragma_tokens);
-
-    std::vector<clang::Token> expanded_tokens;
-    expanded_tokens.reserve(pragma_tokens.size());
-
-    std::set<const clang::IdentifierInfo *> active_macros;
-    unsigned delimiter_depth = 0;
-    bool changed = false;
-    expandObjectLikeMacroTokens(pragma_tokens, &expanded_tokens, &active_macros,
-                                0, &delimiter_depth, &changed,
-                                has_top_level_macro_expansion);
-    if (delimiter_depth != 0) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-delimiter]: expanded pragma "
-                   "has unmatched opening delimiters\n";
-      ROSE_ABORT();
-    }
-
-    if (!changed) {
-      return text;
-    }
-
-    std::string expanded_text;
-    stringifyTokens(expanded_tokens, &expanded_text);
-
-    return expanded_text;
-  }
-
-  OpenMPDirectiveKind
-  parseOpenMPDirectiveKindOrAbort(const std::string &pragma_text) const {
-    if (pragma_text.empty() || !isOmpPragmaText(pragma_text)) {
-      std::cerr << "REX_CFE_OMP_INVARIANT[directive-kind]: expected one "
-                   "nonempty OpenMP pragma\n";
-      ROSE_ABORT();
-    }
-    ompparser::ParseOptions options;
-    options.language = p_preprocessor.getLangOpts().CPlusPlus
-                           ? ompparser::BaseLanguage::CXX
-                           : ompparser::BaseLanguage::C;
-    options.extensions = ompparser::ExtensionPolicy::AllowRegistered;
-    ompparser::ParseResult parse_result =
-        ompparser::parseDirective(pragma_text, options);
-    if (!parse_result.success() || parse_result.directive == nullptr) {
-      std::cerr << "REX_CFE_OMP_INVARIANT[directive-kind]: REX OpenMP parser "
-                   "produced no typed directive\n";
-      for (const ompparser::Diagnostic &diagnostic : parse_result.diagnostics) {
-        std::cerr << "  " << diagnostic.range.begin.line << ":"
-                  << diagnostic.range.begin.column << ": " << diagnostic.message
-                  << "\n";
-      }
-      ROSE_ABORT();
-    }
-    return parse_result.directive->getKind();
+    return text.append(source, copied_end, std::string::npos);
   }
 
   struct LogicalDirectiveSource {
@@ -1501,11 +1396,11 @@ public:
     if (pragma_text.compare(keyword, 6, "pragma") != 0 ||
         skipWhitespace(pragma_text, keyword + 6) == keyword + 6)
       return;
-    bool has_top_level_macro_expansion = false;
+    SgPragmaDeclaration::cxx_macro_expansion_list macro_expansions;
     if ((p_structured_openmp_enabled && isOmpPragmaText(pragma_text)) ||
         (p_structured_openacc_enabled && isAccPragmaText(pragma_text))) {
-      pragma_text =
-          expandObjectLikeMacros(pragma_text, &has_top_level_macro_expansion);
+      original_text = pragma_text;
+      pragma_text = expandMacros(original_text, macro_expansions);
     }
     // A textual OpenMP/OpenACC pragma is an ordinary unknown pragma unless
     // REX's structured directive mode is enabled.
@@ -1520,27 +1415,19 @@ public:
       ROSE_ABORT();
     }
     const PragmaIndex pragma = pragmas.size();
-    const auto openmp_kind = structured_openmp
-                                 ? parseOpenMPDirectiveKindOrAbort(pragma_text)
-                                 : OMPD_unknown;
-    if (openmp_kind == OMPD_begin_declare_variant ||
-        openmp_kind == OMPD_end_declare_variant) {
-      variant_boundaries.push_back(
-          {Loc, openmp_kind == OMPD_begin_declare_variant});
-    }
 
     if (is_operator) {
       pragma_operators.emplace(Loc.getRawEncoding(), pragma);
     }
     ROSE_ASSERT(p_expanded_token_count);
-    pragmas.push_back(
-        {Loc, p_expanded_token_count() + 1,
-         clang::SourceRange(file_loc, end_loc), file_id, line, pragma_text,
-         original_text, logical_filename, logical_line, logical_column,
-         logical_end_line, logical_end_column,
-         p_source_manager.isInSystemHeader(file_loc), structured_openmp,
-         structured_openacc, rose_semantic, has_top_level_macro_expansion,
-         openmp_kind, is_macro_fragment});
+    pragmas.push_back({Loc, p_expanded_token_count() + 1,
+                       clang::SourceRange(file_loc, end_loc), file_id, line,
+                       pragma_text, original_text, logical_filename,
+                       logical_line, logical_column, logical_end_line,
+                       logical_end_column,
+                       p_source_manager.isInSystemHeader(file_loc),
+                       structured_openmp, structured_openacc, rose_semantic,
+                       macro_expansions, is_macro_fragment});
   }
 
   void EndOfMainFile() override { p_preprocessor.setPragmasEnabled(true); }
@@ -1561,10 +1448,6 @@ public:
       }
     }
     return result;
-  }
-
-  const std::vector<VariantBoundary> &getVariantBoundaries() const {
-    return variant_boundaries;
   }
 
   // The _Pragma operator whose operand contains `location`. Clang lexes an
@@ -1761,9 +1644,12 @@ public:
   // later pragma can remove them.
   void recordPragmaAttributes();
 
-  void
-  synchronizeOpenMPCVariantScope(clang::Parser &parser,
-                                 clang::DeclGroupRef previous_declarations);
+  // Lets Clang accept that a C program defines a function several times. With
+  // OpenMP, the others can be variants of the function: the construction of
+  // the directives decides that. Until then, the name always means the first
+  // definition. These two are called around the parsing of a declaration.
+  void allowRepeatedDefinition(clang::Parser &parser);
+  void finishRepeatedDefinition(clang::Parser &parser);
 
   // Record the qualifier each friend function declaration in a parsed
   // top-level declaration group writes.  At the end of the translation unit,
@@ -1772,21 +1658,25 @@ public:
   // qualifier with the pattern's: `friend void A<int>::g();` then spells
   // `A<T>::`, though it still means `A<int>::`.
   void recordFriendFunctionQualifiers(clang::DeclGroupRef declarations);
+  // The number of a definition if it isn't the function's first one
   std::optional<unsigned>
-  openMPVariantOrdinal(const clang::FunctionDecl *function) const;
-  clang::FunctionDecl *openMPVariantBase(clang::FunctionDecl *function) const;
+  repeatedDefinitionNumber(const clang::FunctionDecl *function) const;
+  // The function that the name of `function` means
+  clang::FunctionDecl *firstDefinition(clang::FunctionDecl *function) const;
 
-  struct OpenMPCVariantScope {
-    unsigned ordinal;
-    clang::Scope *scope;
-    std::vector<clang::FunctionDecl *> hidden_functions;
+  struct HiddenFunction {
+    clang::FunctionDecl *function;
+    // Stands for the function while Clang parses the declaration
+    clang::FunctionDecl *prototype;
   };
-  std::vector<OpenMPCVariantScope> p_openmp_c_variant_scopes;
+  std::vector<HiddenFunction> p_hidden_functions;
+  // By the prototype, which is the canonical declaration of a repeated
+  // definition
   std::map<const clang::FunctionDecl *, clang::FunctionDecl *>
-      p_openmp_variant_bases;
-  std::map<const clang::FunctionDecl *, unsigned> p_openmp_variant_ordinals;
-  std::size_t p_openmp_variant_boundary_cursor = 0;
-  unsigned p_openmp_variant_region_count = 0;
+      p_first_definitions;
+  std::map<const clang::FunctionDecl *, unsigned> p_repeated_definitions;
+  // By the canonical declaration of the first definition
+  std::map<const clang::FunctionDecl *, unsigned> p_definition_counts;
 
   enum class ExpandedTokenBoundary { unique, first, last };
 
@@ -2297,7 +2187,7 @@ protected:
     std::string source_text;
     bool is_structured_directive;
     bool is_rose_semantic;
-    bool has_top_level_macro_expansion;
+    SgPragmaDeclaration::cxx_macro_expansion_list macro_expansions;
     // The text in the source file, and the position in the token stream
     clang::SourceRange physical_range;
     clang::SourceRange lexical_range;

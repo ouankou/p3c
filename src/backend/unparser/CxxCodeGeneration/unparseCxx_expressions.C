@@ -2635,22 +2635,18 @@ void Unparse_ExprStmt::unparseFuncRefSupport(SgExpression *expr,
   ASSERT_not_null(functionDeclaration);
   std::string func_name = exactFunctionBaseName(functionDeclaration);
 
-  const bool has_omp_declare_variant_source_name =
-      !functionDeclaration->get_omp_declare_variant_source_name()
-           .getString()
-           .empty();
-  if (has_omp_declare_variant_source_name !=
-      functionDeclaration->get_omp_declare_variant_region_ordinal()
-          .has_value()) {
+  const bool is_repeated_definition =
+      !functionDeclaration->get_repeated_definition_name().getString().empty();
+  if (is_repeated_definition !=
+      functionDeclaration->get_repeated_definition_number().has_value()) {
     fprintf(stderr,
-            "REX_UNPARSE_INVARIANT[omp-declare-variant-reference]: "
+            "REX_UNPARSE_INVARIANT[repeated-definition-reference]: "
             "function=%s has incomplete typed source identity\n",
             functionDeclaration->get_name().str());
     ROSE_ABORT();
   }
-  if (has_omp_declare_variant_source_name) {
-    func_name =
-        functionDeclaration->get_omp_declare_variant_source_name().str();
+  if (is_repeated_definition) {
+    func_name = functionDeclaration->get_repeated_definition_name().str();
   }
 
   // A call written with operator syntax prints its operator from the call's

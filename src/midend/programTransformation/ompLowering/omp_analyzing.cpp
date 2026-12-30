@@ -1080,7 +1080,8 @@ static void lowerTargetConditions(SgSourceFile *file) {
     bool is_parallel = (leafConstructs(target) & kParallel) != 0;
     for (SgOmpClause *clause : getClause(target, V_SgOmpIfClause)) {
       SgOmpIfClause *if_clause = isSgOmpIfClause(clause);
-      if (if_clause->get_modifier() == SgOmpClause::e_omp_if_parallel)
+      if (if_clause->get_modifier() == SgOmpClause::e_omp_if_parallel ||
+          if_clause->get_modifier() == SgOmpClause::e_omp_if_teams)
         continue;
       condition = copyExpression(if_clause->get_expression());
       is_parallel = is_parallel &&

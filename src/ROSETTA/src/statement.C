@@ -1103,17 +1103,14 @@ void Grammar::setUpStatements() {
   FunctionDeclaration.setDataPrototype(
       "bool", "source_static_unwritten", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
-  // A function declared within an OpenMP begin/end declare variant region has
-  // one source-language name and one REX-internal semantic identity.  The
-  // internal identity keeps the base-language frontend from merging distinct
-  // variant definitions; this typed source name is the only spelling emitted
-  // by the unparser.
+  // A C program can define a function several times if the others are variants
+  // of OpenMP's "begin declare variant". Each further definition has a name of
+  // its own in the AST, the name in the program, and its number (from 2).
   FunctionDeclaration.setDataPrototype(
-      "SgName", "omp_declare_variant_source_name", "= \"\"",
-      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-      NO_DELETE);
+      "SgName", "repeated_definition_name", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
   FunctionDeclaration.setDataPrototype(
-      "std::optional<unsigned int>", "omp_declare_variant_region_ordinal",
+      "std::optional<unsigned int>", "repeated_definition_number",
       "= std::nullopt", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS,
       NO_TRAVERSAL, NO_DELETE);
   // GNU typeof/decltype-like declaration specifiers can denote a function
@@ -2472,10 +2469,9 @@ void Grammar::setUpStatements() {
       OPTIONAL_TRAVERSAL_MEMBER);
 
   // The REX C/C++ preprocessor callback captures both normalized pragma text
-  // and the exact source-spelled directive. Preserve the latter, plus whether
-  // its top-level token stream came from a macro expansion, as typed frontend
-  // provenance. This is not OpenMP-specific and does not enable Clang OpenMP
-  // parsing.
+  // and the exact source-spelled directive. Preserve the latter, plus where it
+  // has macros, as typed frontend provenance. This is not OpenMP-specific and
+  // does not enable Clang OpenMP parsing.
   PragmaDeclaration.setDataPrototype(
       "std::string", "cxx_source_text", "= \"\"", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
@@ -2485,10 +2481,10 @@ void Grammar::setUpStatements() {
       "= SgPragmaDeclaration::e_cxx_pragma_payload_none",
       NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
       NO_DELETE);
-  PragmaDeclaration.setDataPrototype("bool", "cxx_top_level_macro_expansion",
-                                     "= false", NO_CONSTRUCTOR_PARAMETER,
-                                     BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
-                                     NO_DELETE);
+  PragmaDeclaration.setDataPrototype(
+      "SgPragmaDeclaration::cxx_macro_expansion_list", "cxx_macro_expansions",
+      "", NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL,
+      NO_DELETE);
 
   // DQ (3/22/2019): Adding EmptyDeclaration to support addition of comments and
   // CPP directives that will permit token-based unparsing to work with greater

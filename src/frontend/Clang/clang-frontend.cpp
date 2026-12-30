@@ -2115,14 +2115,13 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
         clang::Sema::ModuleImportState::NotACXX20Module;
     bool first_declaration = true;
     while (true) {
-      translator->synchronizeOpenMPCVariantScope(
-          parser,
-          top_level_decl ? top_level_decl.get() : clang::DeclGroupRef());
+      translator->allowRepeatedDefinition(parser);
       const bool reached_eof =
           first_declaration
               ? parser.ParseFirstTopLevelDecl(top_level_decl, import_state)
               : parser.ParseTopLevelDecl(top_level_decl, import_state);
       first_declaration = false;
+      translator->finishRepeatedDefinition(parser);
       if (top_level_decl) {
         translator->recordFriendFunctionQualifiers(top_level_decl.get());
       }
@@ -3641,26 +3640,18 @@ void ClangToSageTranslator::validateDeclarationAttachmentSession() {
   p_decl_attachment_session.validateAll();
 }
 
-std::optional<unsigned> ClangToSageTranslator::openMPVariantOrdinal(
+std::optional<unsigned> ClangToSageTranslator::repeatedDefinitionNumber(
     const clang::FunctionDecl *function) const {
-  auto found = p_openmp_variant_ordinals.find(function->getCanonicalDecl());
-  if (found == p_openmp_variant_ordinals.end() || !function->getDefinition())
+  const auto found = p_repeated_definitions.find(function->getCanonicalDecl());
+  if (found == p_repeated_definitions.end())
     return std::nullopt;
   return found->second;
 }
 
 clang::FunctionDecl *
-ClangToSageTranslator::openMPVariantBase(clang::FunctionDecl *function) const {
-  std::size_t remaining = p_openmp_variant_bases.size();
-  while (true) {
-    auto *canonical = function->getCanonicalDecl();
-    auto found = p_openmp_variant_bases.find(canonical);
-    if (found == p_openmp_variant_bases.end())
-      return function;
-    ROSE_ASSERT(remaining > 0);
-    --remaining;
-    function = found->second;
-  }
+ClangToSageTranslator::firstDefinition(clang::FunctionDecl *function) const {
+  const auto found = p_first_definitions.find(function->getCanonicalDecl());
+  return found == p_first_definitions.end() ? function : found->second;
 }
 
 void ClangToSageTranslator::recordFriendFunctionQualifiers(
@@ -3707,142 +3698,109 @@ void ClangToSageTranslator::recordFriendFunctionQualifiers(
   }
 }
 
-void ClangToSageTranslator::synchronizeOpenMPCVariantScope(
-    clang::Parser &parser, clang::DeclGroupRef previous_declarations) {
-  if (p_openmp_pragma_callback == nullptr ||
-      p_compiler_instance->getLangOpts().CPlusPlus)
-    return;
-  auto &sema = p_compiler_instance->getSema();
-  auto &context = p_compiler_instance->getASTContext();
-  auto &source_manager = p_compiler_instance->getSourceManager();
-  const auto &boundaries = p_openmp_pragma_callback->getVariantBoundaries();
-  const auto token_location = parser.getCurToken().getLocation();
+namespace {
 
-  auto hide_function = [&](clang::FunctionDecl *function) {
-    auto *owner = function->getDeclContext()->getPrimaryContext();
-    const auto visible = owner->lookup(function->getDeclName());
-    ROSE_ASSERT(llvm::is_contained(visible, function));
-    auto *lookup = owner->getLookupPtr();
-    ROSE_ASSERT(lookup != nullptr);
-    lookup->find(function->getDeclName())->second.remove(function);
-    parser.getCurScope()->RemoveDecl(function);
-    sema.IdResolver.RemoveDecl(function);
-  };
-  auto make_prototype = [&](clang::FunctionDecl *source) {
-    auto *prototype = clang::FunctionDecl::Create(
-        context, sema.CurContext, {}, {}, source->getDeclName(),
-        source->getType(), context.getTrivialTypeSourceInfo(source->getType()),
-        source->getStorageClass(), false, source->isInlineSpecified(),
-        source->hasWrittenPrototype(), source->getConstexprKind());
-    prototype->setImplicit();
-    if (source->isInlined() && !source->isInlineSpecified())
-      prototype->setImplicitlyInline();
-    for (auto *attribute : source->attrs())
-      prototype->addAttr(attribute->clone(context));
-    llvm::SmallVector<clang::ParmVarDecl *> parameters;
-    for (auto *parameter : source->parameters()) {
-      ROSE_ASSERT(!parameter->hasDefaultArg());
-      parameters.push_back(clang::ParmVarDecl::Create(
-          context, prototype, {}, {}, parameter->getIdentifier(),
-          parameter->getType(),
-          context.getTrivialTypeSourceInfo(parameter->getType()),
-          clang::SC_None, nullptr));
-    }
-    prototype->setParams(parameters);
-    sema.PushOnScopeChains(prototype, parser.getCurScope());
-    ROSE_ASSERT(!prototype->hasBody());
-    return prototype;
-  };
-  while (p_openmp_variant_boundary_cursor < boundaries.size()) {
-    const auto boundary = boundaries[p_openmp_variant_boundary_cursor];
-    if (source_manager.isBeforeInTranslationUnit(token_location,
-                                                 boundary.location))
+void hideFunction(clang::Parser &parser, clang::FunctionDecl *function) {
+  auto &sema = parser.getActions();
+  auto *owner = function->getDeclContext()->getPrimaryContext();
+  ROSE_ASSERT(
+      llvm::is_contained(owner->lookup(function->getDeclName()), function));
+  auto *lookup = owner->getLookupPtr();
+  ROSE_ASSERT(lookup != nullptr);
+  lookup->find(function->getDeclName())->second.remove(function);
+  parser.getCurScope()->RemoveDecl(function);
+  sema.IdResolver.RemoveDecl(function);
+}
+
+// Declares `function` again, without a relation to its other declarations.
+clang::FunctionDecl *declarePrototype(clang::Parser &parser,
+                                      clang::FunctionDecl *function) {
+  auto &sema = parser.getActions();
+  auto &context = sema.getASTContext();
+  auto *prototype = clang::FunctionDecl::Create(
+      context, sema.CurContext, {}, {}, function->getDeclName(),
+      function->getType(),
+      context.getTrivialTypeSourceInfo(function->getType()),
+      function->getStorageClass(), false, function->isInlineSpecified(),
+      function->hasWrittenPrototype(), function->getConstexprKind());
+  prototype->setImplicit();
+  if (function->isInlined() && !function->isInlineSpecified())
+    prototype->setImplicitlyInline();
+  for (auto *attribute : function->attrs())
+    prototype->addAttr(attribute->clone(context));
+  llvm::SmallVector<clang::ParmVarDecl *> parameters;
+  for (auto *parameter : function->parameters())
+    parameters.push_back(clang::ParmVarDecl::Create(
+        context, prototype, {}, {}, parameter->getIdentifier(),
+        parameter->getType(),
+        context.getTrivialTypeSourceInfo(parameter->getType()), clang::SC_None,
+        nullptr));
+  prototype->setParams(parameters);
+  sema.PushOnScopeChains(prototype, parser.getCurScope());
+  return prototype;
+}
+
+// The function that a name means in the scope of the file
+clang::FunctionDecl *findFunction(clang::Parser &parser,
+                                  clang::DeclarationName name) {
+  auto &resolver = parser.getActions().IdResolver;
+  for (auto found = resolver.begin(name); found != resolver.end(); ++found)
+    if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(*found))
+      return function;
+  return nullptr;
+}
+
+} // namespace
+
+void ClangToSageTranslator::allowRepeatedDefinition(clang::Parser &parser) {
+  if (p_compiler_instance->getLangOpts().CPlusPlus ||
+      p_sage_source_file == nullptr || !p_sage_source_file->get_openmp())
+    return;
+  // The names in front of a function's body
+  std::set<clang::IdentifierInfo *> names;
+  for (unsigned index = 0;; ++index) {
+    const clang::Token &token = parser.GetLookAheadToken(index);
+    if (token.isOneOf(clang::tok::eof, clang::tok::semi))
+      return;
+    if (token.is(clang::tok::l_brace))
       break;
-    for (auto *declaration : previous_declarations) {
-      const auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration);
-      if (function != nullptr && function->doesThisDeclarationHaveABody() &&
-          !source_manager.isBeforeInTranslationUnit(boundary.location,
-                                                    function->getBeginLoc()) &&
-          !source_manager.isBeforeInTranslationUnit(function->getEndLoc(),
-                                                    boundary.location)) {
-        llvm::errs() << "REX_CFE_OMP_INVARIANT[variant-declaration-scope]: "
-                        "begin/end declare variant must separate declarations, "
-                        "not occur inside a function\n";
-        ROSE_ABORT();
-      }
-    }
-    ++p_openmp_variant_boundary_cursor;
-    ROSE_ASSERT(sema.CurContext->isTranslationUnit() &&
-                parser.getCurScope() == sema.TUScope);
-    std::vector<clang::FunctionDecl *> visible_functions;
-    for (auto *declaration : parser.getCurScope()->decls())
-      if (auto *function = llvm::dyn_cast<clang::FunctionDecl>(declaration))
-        visible_functions.push_back(function);
-    if (boundary.begins_region) {
-      ROSE_ASSERT(p_openmp_variant_region_count !=
-                  std::numeric_limits<unsigned>::max());
-      const unsigned ordinal = ++p_openmp_variant_region_count;
-      p_openmp_c_variant_scopes.push_back(
-          {ordinal, parser.getCurScope(), visible_functions});
-      // Partition function lookup before parsing a variant definition. Keep
-      // lexical declarations and every nonfunction binding in their real scope.
-      for (auto *function : visible_functions)
-        hide_function(function);
-      for (auto *function : visible_functions) {
-        auto *prototype = make_prototype(function);
-        ROSE_ASSERT(p_openmp_variant_bases.emplace(prototype, function).second);
-        ROSE_ASSERT(
-            p_openmp_variant_ordinals.emplace(prototype, ordinal).second);
-      }
+    if (token.is(clang::tok::identifier))
+      names.insert(token.getIdentifierInfo());
+  }
+  for (clang::IdentifierInfo *name : names) {
+    clang::FunctionDecl *function = findFunction(parser, name);
+    if (function == nullptr || function->getDefinition() == nullptr)
+      continue;
+    hideFunction(parser, function);
+    clang::FunctionDecl *prototype = declarePrototype(parser, function);
+    p_first_definitions.emplace(prototype, function);
+    p_hidden_functions.push_back({function, prototype});
+  }
+}
+
+void ClangToSageTranslator::finishRepeatedDefinition(clang::Parser &parser) {
+  auto &sema = p_compiler_instance->getSema();
+  for (const HiddenFunction &hidden : p_hidden_functions) {
+    clang::FunctionDecl *function = hidden.function;
+    clang::FunctionDecl *repeated =
+        findFunction(parser, function->getDeclName());
+    ROSE_ASSERT(repeated != nullptr &&
+                repeated->getCanonicalDecl() == hidden.prototype);
+    if (repeated->getDefinition() != nullptr) {
+      p_repeated_definitions.emplace(
+          hidden.prototype,
+          2 + p_definition_counts[function->getCanonicalDecl()]++);
     } else {
-      ROSE_ASSERT(!p_openmp_c_variant_scopes.empty());
-      const auto frame = p_openmp_c_variant_scopes.back();
-      ROSE_ASSERT(frame.scope == parser.getCurScope());
-      std::vector<clang::FunctionDecl *> new_base_definitions;
-      for (auto *function : visible_functions) {
-        auto *canonical = function->getCanonicalDecl();
-        if (p_openmp_variant_bases.count(canonical)) {
-          if (!function->getDefinition()) {
-            auto use = sema.UndefinedButUsed.find(canonical);
-            if (use != sema.UndefinedButUsed.end()) {
-              const auto location = use->second;
-              auto *base = openMPVariantBase(function);
-              ROSE_ASSERT(base != function &&
-                          context.typesAreCompatible(function->getType(),
-                                                     base->getType()));
-              // A declaration-only view borrows the source entity's definition
-              // obligation. Preserve that use on its exact owner.
-              sema.UndefinedButUsed.erase(use);
-              sema.MarkFunctionReferenced(location, base);
-            }
-          }
-          hide_function(function);
-        } else if (function->doesThisDeclarationHaveABody() &&
-                   !function->isImplicit()) {
-          hide_function(function);
-          ROSE_ASSERT(
-              p_openmp_variant_ordinals.emplace(canonical, frame.ordinal)
-                  .second);
-          new_base_definitions.push_back(function);
-        }
-      }
-      for (auto *function : frame.hidden_functions) {
-        function->getDeclContext()->makeDeclVisibleInContext(function);
-        sema.PushOnScopeChains(function, parser.getCurScope(), false);
-      }
-      for (auto *function : new_base_definitions) {
-        auto *base = make_prototype(function);
-        ROSE_ASSERT(
-            p_openmp_variant_bases.emplace(function->getCanonicalDecl(), base)
-                .second);
-      }
-      p_openmp_c_variant_scopes.pop_back();
+      // The declaration only uses the function.
+      const auto use = sema.UndefinedButUsed.find(hidden.prototype);
+      if (use != sema.UndefinedButUsed.end())
+        sema.UndefinedButUsed.erase(use);
     }
+    hideFunction(parser, repeated);
+    function->getDeclContext()->makeDeclVisibleInContext(function);
+    sema.PushOnScopeChains(function, parser.getCurScope(), false);
   }
-  if (parser.getCurToken().is(clang::tok::eof)) {
-    ROSE_ASSERT(p_openmp_c_variant_scopes.empty() &&
-                p_openmp_variant_boundary_cursor == boundaries.size());
-  }
+  p_hidden_functions.clear();
 }
 
 void ClangToSageTranslator::recordPragmaAttributes() {

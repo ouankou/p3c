@@ -326,7 +326,6 @@ SgNode *requireQualifier(const std::vector<SgSymbol *> &symbols,
   return *found.begin();
 }
 
-// A qualified name of a virtual function means exactly this function.
 SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
                              const std::string &name, bool is_qualified) {
   if (symbols.size() != 1)
@@ -343,24 +342,7 @@ SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
   }
   if (auto *enumerator = isSgEnumFieldSymbol(symbol))
     return SageBuilder::buildEnumVal(enumerator);
-  SgExpression *function_template = nullptr;
-  if (auto *function = isSgTemplateMemberFunctionSymbol(symbol))
-    function_template = SageBuilder::buildTemplateMemberFunctionRefExp_nfi(
-        function, false, is_qualified);
-  else if (auto *function = isSgTemplateFunctionSymbol(symbol))
-    function_template = SageBuilder::buildTemplateFunctionRefExp_nfi(function);
-  if (function_template != nullptr) {
-    SageInterface::setSourcePositionAsTransformation(function_template);
-    return function_template;
-  }
-  if (auto *function = isSgMemberFunctionSymbol(symbol)) {
-    const SgFunctionDeclaration *declaration = function->get_declaration();
-    return SageBuilder::buildMemberFunctionRefExp(
-        function,
-        !is_qualified && declaration->get_functionModifier().isVirtual(),
-        is_qualified);
-  }
-  return SageBuilder::buildFunctionRefExp(isSgFunctionSymbol(symbol));
+  return buildFunctionReference(isSgFunctionSymbol(symbol), is_qualified);
 }
 
 bool isCalled(SgTemplateParameter *parameter, const std::string &name) {
@@ -451,6 +433,28 @@ std::vector<SgStatement *> statementsOf(SgScopeStatement *scope) {
     add(definition->get_members(), others);
   }
   return result;
+}
+
+SgExpression *buildFunctionReference(SgFunctionSymbol *symbol,
+                                     bool is_qualified) {
+  SgExpression *function_template = nullptr;
+  if (auto *function = isSgTemplateMemberFunctionSymbol(symbol))
+    function_template = SageBuilder::buildTemplateMemberFunctionRefExp_nfi(
+        function, false, is_qualified);
+  else if (auto *function = isSgTemplateFunctionSymbol(symbol))
+    function_template = SageBuilder::buildTemplateFunctionRefExp_nfi(function);
+  if (function_template != nullptr) {
+    SageInterface::setSourcePositionAsTransformation(function_template);
+    return function_template;
+  }
+  if (auto *function = isSgMemberFunctionSymbol(symbol)) {
+    const SgFunctionDeclaration *declaration = function->get_declaration();
+    return SageBuilder::buildMemberFunctionRefExp(
+        function,
+        !is_qualified && declaration->get_functionModifier().isVirtual(),
+        is_qualified);
+  }
+  return SageBuilder::buildFunctionRefExp(symbol);
 }
 
 DirectiveNames::DirectiveNames(SgNode *directive,
@@ -745,6 +749,10 @@ DirectiveNames::Found DirectiveNames::namesAtDirective(const std::string &name,
   };
   SgScopeStatement *scope = SageInterface::getScope(directive_);
   if (described_ != nullptr) {
+    if (kind == Kind::value || kind == Kind::value_or_type)
+      for (SgInitializedName *parameter : described_->get_args())
+        if (parameter->get_name() == name)
+          return {{parameter->get_symbol_from_symbol_table()}, nullptr, 0};
     enter(described_);
     if (finds_template_parameter())
       return found;

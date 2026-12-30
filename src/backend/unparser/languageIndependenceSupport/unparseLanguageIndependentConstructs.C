@@ -7823,39 +7823,42 @@ void UnparseLanguageIndependentConstructs::unparseOmpExpressionClause(
     curprint(string(" filter("));
   else if (isSgOmpIfClause(c)) {
     curprint(string(" if("));
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_parallel) {
-      curprint(string("parallel : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_simd) {
-      curprint(string("simd : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_taskloop) {
-      curprint(string("taskloop : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() ==
-        SgOmpClause::e_omp_if_target_enter_data) {
-      curprint(string("target enter data : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() ==
-        SgOmpClause::e_omp_if_target_exit_data) {
-      curprint(string("target exit data : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_cancel) {
-      curprint(string("cancel : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_target) {
-      curprint(string("target : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() == SgOmpClause::e_omp_if_task) {
-      curprint(string("task : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() ==
-        SgOmpClause::e_omp_if_target_data) {
-      curprint(string("target data : "));
-    }
-    if (isSgOmpIfClause(c)->get_modifier() ==
-        SgOmpClause::e_omp_if_target_update) {
-      curprint(string("target update : "));
+    switch (isSgOmpIfClause(c)->get_modifier()) {
+    case SgOmpClause::e_omp_if_parallel:
+      curprint("parallel : ");
+      break;
+    case SgOmpClause::e_omp_if_simd:
+      curprint("simd : ");
+      break;
+    case SgOmpClause::e_omp_if_taskloop:
+      curprint("taskloop : ");
+      break;
+    case SgOmpClause::e_omp_if_target_enter_data:
+      curprint("target enter data : ");
+      break;
+    case SgOmpClause::e_omp_if_target_exit_data:
+      curprint("target exit data : ");
+      break;
+    case SgOmpClause::e_omp_if_cancel:
+      curprint("cancel : ");
+      break;
+    case SgOmpClause::e_omp_if_target:
+      curprint("target : ");
+      break;
+    case SgOmpClause::e_omp_if_task:
+      curprint("task : ");
+      break;
+    case SgOmpClause::e_omp_if_target_data:
+      curprint("target data : ");
+      break;
+    case SgOmpClause::e_omp_if_target_update:
+      curprint("target update : ");
+      break;
+    case SgOmpClause::e_omp_if_teams:
+      curprint("teams : ");
+      break;
+    case SgOmpClause::e_omp_if_modifier_unknown:
+      break;
     }
   } else if (isSgOmpDeviceClause(c)) {
     curprint(string(" device("));

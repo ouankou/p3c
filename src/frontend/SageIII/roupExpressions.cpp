@@ -359,6 +359,18 @@ SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
   }
 }
 
+SgExpression *
+RoupExpressions::build(const RoupOmpDoacrossVectorItem &item) const {
+  SgExpression *variable = buildName(item.variable);
+  if (item.offset == nullptr)
+    return variable;
+  const bool is_sum = item.offset->tag == ROUP_OMP_DOACROSS_OFFSET_ADD;
+  return expressions_.buildBinary(
+      is_sum ? SgFunctionCallExp::e_binary_plus
+             : SgFunctionCallExp::e_binary_minus,
+      variable, build(is_sum ? item.offset->add : item.offset->subtract));
+}
+
 SgExprListExp *
 RoupExpressions::buildList(const RoupExprList &expressions) const {
   SgExprListExp *list = SageBuilder::buildExprListExp();
@@ -434,6 +446,10 @@ SgExpression *RoupExpressions::buildLiteral(const RoupLiteral &literal,
   }
   }
   ROSE_ABORT();
+}
+
+SgExpression *RoupExpressions::buildName(const RoupString &name) const {
+  return expressions_.names.buildValue({{stringOf(name), nullptr}}, false);
 }
 
 SgExpression *RoupExpressions::buildName(const RoupQualifiedName &name) const {

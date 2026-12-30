@@ -10556,6 +10556,10 @@ static bool hasVariableBounds(const SgInitializedName *variable) {
 static const char *unsupportedKernelClause(SgOmpClause *clause) {
   if (isSgOmpLinearClause(clause) != nullptr)
     return "a linear clause in a target region";
+  if (auto *condition = isSgOmpIfClause(clause);
+      condition != nullptr &&
+      condition->get_modifier() == SgOmpClause::e_omp_if_teams)
+    return "an if clause for teams in a target region";
   if (auto *allocator = isSgOmpAllocatorClause(clause);
       allocator != nullptr &&
       (allocator->get_modifier() ==

@@ -1,4 +1,3 @@
-#include "ompAstConstruction.h"
 #include "sageAstJsonPrivate.h"
 
 namespace Rose {

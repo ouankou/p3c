@@ -22,6 +22,9 @@ public:
   }
 
   SgExpression *build(const RoupExpr &expression) const;
+  // A component of an iteration vector, such as "i - 1"
+  SgExpression *build(const RoupOmpDoacrossVectorItem &item) const;
+  SgExpression *buildName(const RoupString &name) const;
   SgExpression *buildName(const RoupQualifiedName &name) const;
   SgExprListExp *buildList(const RoupExprList &expressions) const;
   // The variables and array sections in a clause

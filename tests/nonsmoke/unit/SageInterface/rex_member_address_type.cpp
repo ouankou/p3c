@@ -1,9 +1,10 @@
 #include "astJson/sageAstJson.h"
-#include "ompAstConstruction.h"
 #include "rose.h"
 #include <cstdlib>
 #include <iterator>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 void checkCallResults(SgNode *root) {
@@ -55,14 +56,30 @@ void checkCallResults(SgNode *root) {
   ROSE_ASSERT(checked == std::size(cases));
 }
 
+// The conditions of the directives in the program
+SgExpressionPtrList directiveConditions(SgNode *root) {
+  SgExpressionPtrList conditions;
+  for (SgNode *node : NodeQuery::querySubTree(root, V_SgOmpIfClause))
+    conditions.push_back(isSgOmpIfClause(node)->get_expression());
+  return conditions;
+}
+
 void checkPragmaAddresses(SgSourceFile *file) {
-  OmpSupport::OpenMPConversionSession session(file);
-  auto *scope = file->get_globalScope();
-  for (const auto &[source, array_operand] :
-       {std::pair{"expr(RexAddressSpace::pointer_result()[0])", false},
-        std::pair{"expr(RexAddressSpace::pointer[0])", false},
-        std::pair{"expr(RexAddressSpace::array[0])", true}}) {
-    auto *element = isSgPntrArrRefExp(parseExpression(scope, source));
+  const SgExpressionPtrList conditions = directiveConditions(file);
+  const bool array_operands[] = {false, false, true};
+  const SgAddressOfOp::address_operand_form_enum forms[] = {
+      SgAddressOfOp::e_address_operand_qualified_id,
+      SgAddressOfOp::e_address_operand_qualified_id,
+      SgAddressOfOp::e_address_operand_object,
+      SgAddressOfOp::e_address_operand_object,
+      SgAddressOfOp::e_address_operand_object,
+      SgAddressOfOp::e_address_operand_qualified_id,
+      SgAddressOfOp::e_address_operand_object};
+  ROSE_ASSERT(conditions.size() ==
+              std::size(array_operands) + 1 + std::size(forms));
+  auto condition = conditions.begin();
+  for (const bool array_operand : array_operands) {
+    auto *element = isSgPntrArrRefExp(*condition++);
     ROSE_ASSERT(element != nullptr && element->isLValue());
     auto *base = element->get_lhs_operand();
     ROSE_ASSERT(element->isChildUsedAsLValue(base) == array_operand);
@@ -79,32 +96,13 @@ void checkPragmaAddresses(SgSourceFile *file) {
       SageInterface::deleteAST(reversed,
                                SageInterface::DeleteAstMode::kRequireIsolated);
     }
-    SageInterface::deleteAST(element,
-                             SageInterface::DeleteAstMode::kRequireIsolated);
   }
-  auto *dereference = isSgPointerDerefExp(
-      parseExpression(scope, "expr(*RexAddressSpace::pointer)"));
+  auto *dereference = isSgPointerDerefExp(*condition++);
   ROSE_ASSERT(dereference != nullptr && dereference->isLValue());
   ROSE_ASSERT(!dereference->isChildUsedAsLValue(dereference->get_operand()));
   ROSE_ASSERT(!dereference->get_operand()->isUsedAsLValue());
-  SageInterface::deleteAST(dereference,
-                           SageInterface::DeleteAstMode::kRequireIsolated);
-  for (const auto &[source, form] :
-       {std::pair{"expr(&RexAddressSpace::value)",
-                  SgAddressOfOp::e_address_operand_qualified_id},
-        std::pair{"expr(&RexAddressSpace :: value)",
-                  SgAddressOfOp::e_address_operand_qualified_id},
-        std::pair{"expr(&(RexAddressSpace::value))",
-                  SgAddressOfOp::e_address_operand_object},
-        std::pair{"expr(&((RexAddressSpace::value)))",
-                  SgAddressOfOp::e_address_operand_object},
-        std::pair{"expr(&*(&RexAddressSpace::value))",
-                  SgAddressOfOp::e_address_operand_object},
-        std::pair{"expr(&RexAddressSpace::reference)",
-                  SgAddressOfOp::e_address_operand_qualified_id},
-        std::pair{"expr(&(RexAddressSpace::reference))",
-                  SgAddressOfOp::e_address_operand_object}}) {
-    auto *address = isSgAddressOfOp(parseExpression(scope, source));
+  for (const auto form : forms) {
+    auto *address = isSgAddressOfOp(*condition++);
     ROSE_ASSERT(address != nullptr &&
                 address->get_address_operand_form() == form);
     ROSE_ASSERT(!address->isLValue());
@@ -116,7 +114,7 @@ void checkPragmaAddresses(SgSourceFile *file) {
     ROSE_ASSERT(copy != nullptr && copy->get_address_operand_form() == form &&
                 copy->get_operand()->get_parent() == copy);
     ROSE_ASSERT(!copy->isLValue());
-    SageInterface::deleteAST({address, copy},
+    SageInterface::deleteAST(copy,
                              SageInterface::DeleteAstMode::kRequireIsolated);
   }
 }
@@ -222,7 +220,9 @@ void checkAddresses(SgNode *project, bool replace) {
 } // namespace
 
 int main(int argc, char **argv) {
-  auto *project = frontend(argc, argv);
+  std::vector<std::string> arguments(argv, argv + argc);
+  arguments.push_back("-rose:openmp:ast_only");
+  auto *project = frontend(arguments);
   ROSE_ASSERT(project != nullptr);
   auto *file = isSgSourceFile(&project->get_file(0));
   ROSE_ASSERT(file != nullptr);
