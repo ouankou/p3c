@@ -486,6 +486,60 @@ void ASTtools::collectVarRefsOfTypeWithoutAssignmentSupport(
   }
 }
 
+// Whether something else than this expression may reach its object later.
+// Reading the object, changing it and asking for its size are harmless.
+static bool sharesObject(const SgExpression *object) {
+  const SgNode *use = object->get_parent();
+  if (auto *cast = isSgCastExp(use)) {
+    switch (cast->get_semantic_conversion_kind()) {
+    case SgCastExp::e_semantic_conversion_LValueToRValue:
+    case SgCastExp::e_semantic_conversion_ToVoid:
+      return false;
+    case SgCastExp::e_semantic_conversion_ArrayToPointerDecay: {
+      auto *element = isSgPntrArrRefExp(cast->get_parent());
+      return element == nullptr || element->get_lhs_operand() != cast ||
+             sharesObject(element);
+    }
+    default:
+      return true;
+    }
+  }
+  if (auto *operation = isSgBinaryOp(use)) {
+    const bool is_part =
+        isSgDotExp(use) != nullptr || isSgPntrArrRefExp(use) != nullptr;
+    const bool is_change =
+        isSgAssignOp(use) != nullptr || isSgCompoundAssignOp(use) != nullptr;
+    if (operation->get_lhs_operand() == object && (is_part || is_change))
+      return sharesObject(operation);
+    if (isSgCommaOpExp(use) != nullptr)
+      return operation->get_rhs_operand() == object && sharesObject(operation);
+    return true;
+  }
+  if (isSgPlusPlusOp(use) != nullptr || isSgMinusMinusOp(use) != nullptr)
+    return sharesObject(isSgExpression(use));
+  return isSgSizeOfOp(use) == nullptr && isSgExprStatement(use) == nullptr &&
+         isSgForStatement(use) == nullptr;
+}
+
+void ASTtools::collectVarSymsForAddress(const SgStatement *region,
+                                        const VarSymSet_t &syms,
+                                        VarSymSet_t &result) {
+  auto *function = SageInterface::getEnclosingFunctionDefinition(
+      const_cast<SgStatement *>(region));
+  ROSE_ASSERT(function != nullptr);
+  for (SgNode *node : NodeQuery::querySubTree(function, V_SgVarRefExp)) {
+    auto *reference = isSgVarRefExp(node);
+    const SgVariableSymbol *symbol = reference->get_symbol();
+    if (syms.count(symbol) == 0 || result.count(symbol) != 0)
+      continue;
+    SgType *type =
+        symbol->get_declaration()->get_type()->stripTypedefsAndModifiers();
+    if (SageInterface::isReferenceType(type) ||
+        isSgArrayType(type) != nullptr || sharesObject(reference))
+      result.insert(symbol);
+  }
+}
+
 //! Collect variables to be replaced by pointer dereferencing (pd)
 // We collect those used by address OR those do not support assignment
 // We exclude C++ reference types since they do not support dereferencing
