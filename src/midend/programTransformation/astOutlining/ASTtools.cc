@@ -134,7 +134,9 @@ public:
               ASTtools::writtenParameters(node))
         collect(parameters);
       for (const auto &member : node->returnDataMemberPointers())
-        if (auto *type = isSgType(member.first))
+        // The parent of an array's bound is the type.
+        if (auto *type = isSgType(member.first);
+            type != nullptr && type != node->get_parent())
           collectInType(type);
     }
   }
@@ -145,14 +147,7 @@ private:
   void collectInType(SgType *type) {
     if (type == nullptr || !visited.insert(type).second)
       return;
-    SgExpression *expression = nullptr;
-    if (auto *array = isSgArrayType(type))
-      expression = array->get_index();
-    else if (auto *deduced = isSgDeclType(type))
-      expression = deduced->get_base_expression();
-    else if (auto *deduced = isSgTypeOfType(type))
-      expression = deduced->get_base_expression();
-    if (expression != nullptr)
+    for (SgExpression *expression : ASTtools::expressionsOf(type))
       collect(expression);
     for (SgType *inner : type->getInternalTypes())
       collectInType(inner);
@@ -161,6 +156,42 @@ private:
   std::set<SgType *> visited;
 };
 } // namespace
+
+std::vector<SgTemplateArgument *> ASTtools::templateArgumentsOf(SgType *type) {
+  auto *named = isSgNamedType(type);
+  SgDeclarationStatement *declaration =
+      named != nullptr ? named->get_declaration() : nullptr;
+  if (auto *instance = isSgTemplateInstantiationDecl(declaration))
+    return instance->get_templateArguments();
+  if (auto *use = isSgNonrealDecl(declaration))
+    return use->get_tpl_args();
+  return {};
+}
+
+std::vector<SgExpression *> ASTtools::expressionsOf(SgType *type) {
+  std::vector<SgExpression *> expressions;
+  if (auto *array = isSgArrayType(type))
+    expressions.push_back(array->get_index());
+  else if (auto *deduced = isSgDeclType(type))
+    expressions.push_back(deduced->get_base_expression());
+  else if (auto *deduced = isSgTypeOfType(type))
+    expressions.push_back(deduced->get_base_expression());
+  for (SgTemplateArgument *argument : templateArgumentsOf(type))
+    expressions.push_back(argument->get_expression());
+  expressions.erase(
+      std::remove(expressions.begin(), expressions.end(), nullptr),
+      expressions.end());
+  return expressions;
+}
+
+SgValueExp *ASTtools::evaluatedConstant(SgNode *written) {
+  for (; isSgExpression(written); written = written->get_parent()) {
+    auto *value = isSgValueExp(written->get_parent());
+    if (value != nullptr && value->get_originalExpressionTree() == written)
+      return value;
+  }
+  return nullptr;
+}
 
 // A dependent name has as many qualifiers as its length says.  It counts all
 // scopes, also those without a name.

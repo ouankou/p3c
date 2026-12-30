@@ -12966,7 +12966,7 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
     }
   } else if (isSgStatement(parent) || isSgExpression(parent) ||
              isSgOmpClause(parent) || isSgLambdaCapture(parent) ||
-             isSgTemplateArgument(parent)) {
+             isSgTemplateArgument(parent) || isSgArrayType(parent)) {
     DirectExpressionEdgeReplacer replacer(oldExp, newExp);
     parent->processDataMemberReferenceToPointers(&replacer);
     if (replacer.replacements() != 1) {

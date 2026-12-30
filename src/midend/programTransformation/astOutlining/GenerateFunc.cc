@@ -17,6 +17,7 @@
 #include "sageBuilder.h"
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
 
 #include <map>
@@ -1083,16 +1084,6 @@ static bool isBoundToFunction(SgType *type, const SgBasicBlock *region) {
          typeOfExpression(type) == nullptr;
 }
 
-// Is this a class or an enumeration of the function around the region?
-static bool isDeclaredAround(SgType *type, SgBasicBlock *region) {
-  if (!isSgClassType(type) && !isSgEnumType(type))
-    return false;
-  return Outliner::canBeWritten(type) &&
-         ASTtools::functionOwningHiddenNamedType(type) != nullptr &&
-         !SageInterface::isAncestor(region,
-                                    isSgNamedType(type)->get_declaration());
-}
-
 static std::string unusedParameterName(size_t number,
                                        const SgTemplateParameterPtrList &used) {
   const std::string base =
@@ -1106,6 +1097,107 @@ static std::string unusedParameterName(size_t number,
        ++suffix)
     name = base + "_" + std::to_string(suffix);
   return name;
+}
+
+namespace {
+// A member or an enumerator that the source names without an object
+struct MemberName {
+  SgName name;
+  // The class, or the enumeration of a scoped enumerator
+  SgDeclarationStatement *owner = nullptr;
+};
+} // namespace
+
+static MemberName findMemberName(SgNode *node) {
+  MemberName result;
+  if (isSgDotExp(node->get_parent()) || isSgArrowExp(node->get_parent()))
+    return result;
+  SgScopeStatement *scope = nullptr;
+  if (auto *enumerator = isSgEnumVal(node)) {
+    result.name = enumerator->get_name();
+    if (enumerator->get_declaration()->get_isScopedEnum())
+      result.owner = enumerator->get_declaration();
+    else
+      scope = enumerator->get_declaration()->get_scope();
+  } else if (auto *reference = isSgVarRefExp(node)) {
+    SgInitializedName *variable = reference->get_symbol()->get_declaration();
+    result.name = variable->get_name();
+    if (isSgAddressOfOp(node->get_parent()) || variable->get_declaration()
+                                                   ->get_declarationModifier()
+                                                   .get_storageModifier()
+                                                   .isStatic())
+      scope = variable->get_scope();
+  } else {
+    SgFunctionSymbol *function = nullptr;
+    if (auto *reference = isSgFunctionRefExp(node))
+      function = reference->get_symbol();
+    else if (auto *reference = isSgMemberFunctionRefExp(node))
+      function = reference->get_symbol();
+    else if (auto *reference = isSgTemplateMemberFunctionRefExp(node))
+      function = reference->get_symbol();
+    if (function != nullptr) {
+      result.name = function->get_name();
+      scope = function->get_declaration()->get_scope();
+    }
+  }
+  if (auto *record = isSgClassDefinition(scope))
+    result.owner = record->get_declaration();
+  return result;
+}
+
+static bool isPartOfType(SgNode *node) {
+  // The arguments of a function template belong to its name.
+  while (isSgExpression(node) ||
+         (isSgTemplateArgument(node) && isSgExpression(node->get_parent())))
+    node = node->get_parent();
+  return isSgType(node) != nullptr || isSgTemplateArgument(node) != nullptr;
+}
+
+// The class or enumeration that a member or an enumerator belongs to
+static SgType *typeOfOwner(SgNode *node) {
+  SgDeclarationStatement *owner = nullptr;
+  if (auto *enumerator = isSgEnumVal(node)) {
+    owner = enumerator->get_declaration();
+  } else if (auto *name = isSgNonrealRefExp(node)) {
+    auto *scope = isSgDeclarationScope(
+        name->get_symbol()->get_declaration()->get_scope());
+    auto *qualifier = isSgNonrealDecl(
+        scope != nullptr ? SageBuilder::getDeclarationScopeOwner(scope)
+                         : nullptr);
+    if (qualifier != nullptr)
+      owner = qualifier->get_templateDeclaration();
+  } else {
+    owner = findMemberName(node).owner;
+  }
+  if (auto *record = isSgClassDeclaration(owner))
+    return record->get_type();
+  auto *enumeration = isSgEnumDeclaration(owner);
+  return enumeration != nullptr ? enumeration->get_type() : nullptr;
+}
+
+// Is this a class or an enumeration of the function around the region?
+static bool isDeclaredAround(SgType *type, SgBasicBlock *region) {
+  if (!isSgClassType(type) && !isSgEnumType(type))
+    return false;
+  return ASTtools::functionOwningHiddenNamedType(type) != nullptr &&
+         !SageInterface::isAncestor(region,
+                                    isSgNamedType(type)->get_declaration());
+}
+
+// Does a type name such a class or enumeration in a bound or an argument, like
+// `T[count]` or `vector<Local>`?
+static bool namesTypeAround(SgType *type, SgBasicBlock *region) {
+  for (SgExpression *expression : ASTtools::expressionsOf(type))
+    for (SgNode *node : ASTtools::writtenNodes(expression))
+      if (SgType *owner = typeOfOwner(node);
+          owner != nullptr && isDeclaredAround(owner, region))
+        return true;
+  for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
+    if (argument->get_type() != nullptr)
+      for (SgType *part : argument->get_type()->getInternalTypes())
+        if (isDeclaredAround(part, region) || namesTypeAround(part, region))
+          return true;
+  return false;
 }
 
 Outliner::OutlinedLocalTypeTemplatePlan
@@ -1138,6 +1230,15 @@ Outliner::planTypeParameters(SgBasicBlock *region,
     return plan.entries.back();
   };
 
+  auto entry_of =
+      [&](SgType *argument,
+          SgFunctionDeclaration *owner) -> OutlinedLocalTypeTemplateEntry & {
+    const auto known = std::find_if(
+        plan.entries.begin(), plan.entries.end(),
+        [&](const auto &entry) { return entry.argument == argument; });
+    return known != plan.entries.end() ? *known : add(argument, owner);
+  };
+
   std::map<const SgInitializedName *, size_t> typeof_entries;
   for (const SgVariableSymbol *symbol : symbols) {
     SgInitializedName *variable = symbol->get_declaration();
@@ -1158,13 +1259,13 @@ Outliner::planTypeParameters(SgBasicBlock *region,
           return isSgAutoType(part) != nullptr || isUnnamedParameter(part) ||
                  isBoundToFunction(part, region);
         });
-    if (has_name && owner == nullptr)
+    if (has_name && owner == nullptr &&
+        std::none_of(parts.begin(), parts.end(), [region](SgType *part) {
+          return namesTypeAround(part, region);
+        }))
       continue;
     if (has_name && canBeWritten(type)) {
-      const auto known = std::find_if(
-          plan.entries.begin(), plan.entries.end(),
-          [&](const auto &entry) { return entry.argument == type; });
-      (known != plan.entries.end() ? *known : add(type, owner))
+      entry_of(type, owner != nullptr ? owner : function)
           .variables.insert(variable);
       continue;
     }
@@ -1176,20 +1277,30 @@ Outliner::planTypeParameters(SgBasicBlock *region,
   }
 
   std::set<SgType *> known;
-  for (SgNode *node : ASTtools::writtenNodes(region))
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    if (SgType *type = typeOfOwner(node);
+        type != nullptr && !isPartOfType(node) &&
+        isDeclaredAround(type, region) && known.insert(type).second) {
+      // An enumeration without a name is the type of its enumerators.
+      auto *enumerator = isSgEnumVal(node);
+      (canBeWritten(type) || enumerator == nullptr
+           ? entry_of(type, function)
+           : add(SageBuilder::buildTypeOfType(copyExpression(enumerator),
+                                              nullptr, false),
+                 function))
+          .types.push_back(type);
+    }
     for (const auto &member : node->returnDataMemberPointers()) {
       auto *type = isSgType(member.first);
       if (type == nullptr)
         continue;
       for (SgType *part : type->getInternalTypes()) {
-        if (!known.insert(part).second)
+        const bool is_around = isDeclaredAround(part, region);
+        // The enumerators can stand for a type without a name.
+        if ((is_around && !canBeWritten(part)) || !known.insert(part).second)
           continue;
-        if (isDeclaredAround(part, region)) {
-          const auto entry = std::find_if(
-              plan.entries.begin(), plan.entries.end(),
-              [&](const auto &entry) { return entry.argument == part; });
-          (entry != plan.entries.end() ? *entry : add(part, function))
-              .types.push_back(part);
+        if (is_around || namesTypeAround(part, region)) {
+          entry_of(part, function).types.push_back(part);
           continue;
         }
         if (!isBoundToFunction(part, region))
@@ -1210,6 +1321,7 @@ Outliner::planTypeParameters(SgBasicBlock *region,
         add(part, function).types.push_back(part);
       }
     }
+  }
   return plan;
 }
 
@@ -3566,11 +3678,15 @@ private:
 void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
   OutliningTypeEdgeProjector project(bindings);
   const auto &types = bindings.get_copiedNodeMap();
+  auto is_replaced = [&types](SgTypedefDeclaration *alias) {
+    const auto found =
+        alias != nullptr ? types.find(alias->get_type()) : types.end();
+    return found != types.end() && found->second != found->first;
+  };
   for (SgNode *node : RoseAst(root)) {
     // The declaration of a type that is replaced stays as it is.
-    auto *alias = isSgTypedefDeclaration(node);
     if (isSgType(node) == nullptr &&
-        (alias == nullptr || types.count(alias->get_type()) == 0)) {
+        !is_replaced(isSgTypedefDeclaration(node))) {
       auto *variable = isSgInitializedName(node);
       SgType *type = variable != nullptr ? variable->get_type() : nullptr;
       node->processDataMemberReferenceToPointers(&project);
@@ -3580,6 +3696,11 @@ void Outliner::projectTypes(SgNode *root, SgCopyHelp &bindings) {
         if (type->has_source_prototype())
           type->set_parent(variable);
       }
+      // Which class a template parameter stands for isn't known.
+      if (auto *constructor = isSgConstructorInitializer(node);
+          constructor != nullptr && constructor->get_declaration() == nullptr &&
+          constructor->get_class_decl() == nullptr)
+        constructor->set_associated_class_unknown(true);
     }
     if (SgFunctionParameterList *parameters = ASTtools::writtenParameters(node))
       projectTypes(parameters, bindings);
@@ -3667,70 +3788,125 @@ public:
   }
 };
 
+static SgNonrealDecl *memberOf(SgNonrealDecl *owner, const SgName &name) {
+  return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
+                             name, owner->get_nonreal_decl_scope(), nullptr)
+                             ->get_declaration());
+}
+
+// Replaces the use of a member or an enumerator by a dependent name.
+static void replaceByName(SgExpression *use, SgNonrealDecl *member) {
+  auto *symbol = isSgNonrealSymbol(member->get_symbol_from_symbol_table());
+  auto *name = isSgNonrealRefExp(use);
+  if (name != nullptr) {
+    name->set_symbol(symbol);
+  } else {
+    const bool is_function = isSgFunctionRefExp(use) != nullptr ||
+                             isSgMemberFunctionRefExp(use) != nullptr ||
+                             isSgTemplateMemberFunctionRefExp(use) != nullptr;
+    name = SageBuilder::buildNonrealRefExp_nfi(symbol);
+    name->set_semantic_role(is_function ? SgNonrealRefExp::e_dependent_callable
+                                        : SgNonrealRefExp::e_nonreal_reference);
+    // The arguments of dependent names have no place in the source.
+    if (SageInterface::getEnclosingNode<SgDeclarationScope>(use) != nullptr)
+      SageBuilder::initializeSemanticExpressionSourceProvenance(name);
+    else
+      SageInterface::setOneSourcePositionForTransformation(name);
+    // The conversion of a dependent function to a pointer isn't known.
+    auto *conversion = isSgCastExp(use->get_parent());
+    const bool is_converted =
+        conversion != nullptr &&
+        conversion->get_semantic_conversion_kind() ==
+            SgCastExp::e_semantic_conversion_FunctionToPointerDecay;
+    SageInterface::replaceExpression(is_converted ? conversion : use, name);
+    // A template argument has the type of its expression.
+    if (auto *argument = isSgTemplateArgument(name->get_parent()))
+      argument->set_type(name->get_type());
+  }
+  ASTtools::writeWholeQualifier(name);
+}
+
+// Writes a constant by its value if its source has one of these names, which
+// the outlined function doesn't know.
+static void writeValues(SgBasicBlock *region,
+                        const std::function<bool(SgNode *)> &is_unknown) {
+  std::set<SgValueExp *> values;
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    if (SgValueExp *value = ASTtools::evaluatedConstant(node);
+        value != nullptr && is_unknown(node))
+      values.insert(value);
+  SageInterface::DeletionBatch replaced;
+  for (SgValueExp *value : values) {
+    SgExpression *written = value->get_originalExpressionTree();
+    value->set_originalExpressionTree(nullptr);
+    written->set_parent(nullptr);
+    SageInterface::discardAST(written);
+  }
+}
+
 // Outside of a class template, its static members and its enumerators are
 // dependent names, such as `Outer<T>::function`.
+static SgNonrealDecl *nameOutsideOfTemplate(SgNode *node,
+                                            SgFunctionDeclaration *user) {
+  if (auto *name = isSgNonrealRefExp(node))
+    return isSgDotExp(node->get_parent()) || isSgArrowExp(node->get_parent())
+               ? nullptr
+               : Outliner::buildDependentName(
+                     name->get_symbol()->get_declaration(), user);
+  const auto [name, owner] = findMemberName(node);
+  SgNonrealDecl *outer =
+      owner != nullptr ? Outliner::buildDependentName(owner, user) : nullptr;
+  return outer != nullptr ? memberOf(outer, name) : nullptr;
+}
+
 static void nameTemplateMembers(SgBasicBlock *region) {
   SgFunctionDeclaration *user = getEnclosingFunctionDeclaration(region);
-  auto member_of = [user](SgDeclarationStatement *owner,
-                          const SgName &name) -> SgNonrealDecl * {
-    SgNonrealDecl *outer =
-        owner != nullptr ? Outliner::buildDependentName(owner, user) : nullptr;
-    if (outer == nullptr)
-      return nullptr;
-    return isSgNonrealDecl(SageBuilder::buildSemanticNonrealType(
-                               name, outer->get_nonreal_decl_scope(), nullptr)
-                               ->get_declaration());
-  };
-  for (SgNode *node : ASTtools::writtenNodes(region)) {
-    if (isSgDotExp(node->get_parent()) || isSgArrowExp(node->get_parent()))
-      continue;
-    auto *name = isSgNonrealRefExp(node);
-    SgFunctionSymbol *function = nullptr;
-    if (auto *reference = isSgMemberFunctionRefExp(node))
-      function = reference->get_symbol();
-    else if (auto *reference = isSgTemplateMemberFunctionRefExp(node))
-      function = reference->get_symbol();
-    auto *enumerator = isSgEnumVal(node);
-    SgInitializedName *variable = nullptr;
-    if (auto *reference = isSgVarRefExp(node))
-      variable = reference->get_symbol()->get_declaration();
-    SgNonrealDecl *outside = nullptr;
-    if (name != nullptr)
-      outside = Outliner::buildDependentName(
-          name->get_symbol()->get_declaration(), user);
-    else if (function != nullptr)
-      outside = member_of(
-          isSgClassDefinition(function->get_declaration()->get_scope())
-              ->get_declaration(),
-          function->get_name());
-    else if (enumerator != nullptr) {
-      SgDeclarationStatement *owner = enumerator->get_declaration();
-      if (!enumerator->get_declaration()->get_isScopedEnum()) {
-        auto *record = isSgClassDefinition(owner->get_scope());
-        owner = record != nullptr ? record->get_declaration() : nullptr;
+  writeValues(region, [user](SgNode *node) {
+    return nameOutsideOfTemplate(node, user) != nullptr;
+  });
+  for (SgNode *node : ASTtools::writtenNodes(region))
+    if (SgNonrealDecl *outside = nameOutsideOfTemplate(node, user))
+      replaceByName(isSgExpression(node), outside);
+}
+
+// The members and enumerators of a type that became a template parameter are
+// dependent names, `parameter::name`.
+static void
+nameMembersOfParameters(SgBasicBlock *region, SgFunctionDeclaration *function,
+                        const Outliner::OutlinedLocalTypeTemplatePlan &plan) {
+  std::map<SgType *, SgNonrealDecl *> qualifiers;
+  for (const Outliner::OutlinedLocalTypeTemplateEntry &entry : plan.entries)
+    for (SgType *type : entry.types)
+      if (isSgClassType(type) != nullptr || isSgEnumType(type) != nullptr) {
+        auto *qualifier = isSgNonrealDecl(
+            SageBuilder::buildSemanticNonrealType(
+                ASTtools::templateParameterName(entry.parameter),
+                function->get_nonreal_decl_scope(), nullptr)
+                ->get_declaration());
+        qualifier->set_is_template_param(true);
+        qualifier->set_template_parameter_depth(0);
+        qualifier->set_template_parameter_position(
+            static_cast<int>(entry.template_parameter_index));
+        qualifier->set_suppress_typename(true);
+        qualifiers[type] = qualifier;
       }
-      outside = member_of(owner, enumerator->get_name());
-    } else if (variable != nullptr && variable->get_declaration()
-                                          ->get_declarationModifier()
-                                          .get_storageModifier()
-                                          .isStatic()) {
-      if (auto *record = isSgClassDefinition(variable->get_scope()))
-        outside = member_of(record->get_declaration(), variable->get_name());
-    }
-    if (outside == nullptr)
+  // Types that have such names are template parameters themselves.
+  auto find = [&](SgNode *node) {
+    return isPartOfType(node) ? qualifiers.end()
+                              : qualifiers.find(typeOfOwner(node));
+  };
+  writeValues(region,
+              [&](SgNode *node) { return find(node) != qualifiers.end(); });
+  for (SgNode *node : ASTtools::writtenNodes(region)) {
+    const auto found = find(node);
+    if (found == qualifiers.end())
       continue;
-    auto *symbol = isSgNonrealSymbol(outside->get_symbol_from_symbol_table());
-    if (name != nullptr) {
-      name->set_symbol(symbol);
-    } else {
-      name = SageBuilder::buildNonrealRefExp_nfi(symbol);
-      name->set_semantic_role(function != nullptr
-                                  ? SgNonrealRefExp::e_dependent_callable
-                                  : SgNonrealRefExp::e_nonreal_reference);
-      SageInterface::setOneSourcePositionForTransformation(name);
-      SageInterface::replaceExpression(isSgExpression(node), name);
-    }
-    ASTtools::writeWholeQualifier(name);
+    auto *dependent = isSgNonrealRefExp(node);
+    const SgName name =
+        dependent != nullptr
+            ? dependent->get_symbol()->get_declaration()->get_name()
+            : findMemberName(node).name;
+    replaceByName(isSgExpression(node), memberOf(found->second, name));
   }
 }
 
@@ -4091,6 +4267,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
   }
   ROSE_ASSERT(func);
   bindLocalTypeTemplatePlanToDefinition(func, local_type_template_plan);
+  nameMembersOfParameters(s, func, local_type_template_plan);
   if (parameter_plan.has_distinct_source_parameters) {
     ROSE_ASSERT(func->get_parameterList_syntax() ==
                 parameter_plan.syntax_parameters);

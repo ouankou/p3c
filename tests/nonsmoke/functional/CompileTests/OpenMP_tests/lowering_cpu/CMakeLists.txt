@@ -123,6 +123,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_utility_directives.cpp
     rex_omp_lowering_template_tasks.cpp
     rex_omp_lowering_template_types.cpp
+    rex_omp_lowering_local_type_names.cpp
     rex_omp_lowering_templates.cpp
     rex_omp_lowering_threadprivate.c
     rex_omp_lowering_threadprivate.cpp
@@ -195,6 +196,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_types.cpp
+    rex_omp_lowering_local_type_names.cpp
     rex_omp_lowering_tokens.c
     rex_omp_lowering_tokens.cpp)
 
