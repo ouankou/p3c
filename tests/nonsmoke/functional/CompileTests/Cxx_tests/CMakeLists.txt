@@ -4121,6 +4121,16 @@ target_link_libraries(
 )
 
 add_executable(
+  rex_frontend_comparison_types_translator
+  rex_frontend_comparison_types_translator.cpp
+)
+target_link_libraries(
+  rex_frontend_comparison_types_translator
+  ROSE_DLL
+  ${link_with_libraries}
+)
+
+add_executable(
   rex_frontend_linkage_container_contract_translator
   rex_frontend_linkage_container_contract_translator.cpp
 )
@@ -6087,6 +6097,19 @@ set_tests_properties(
 rex_lock_test_for_input(
   Cxx_tests_rex_frontend_gnu_binary_conditional_structure
   rex_frontend_gnu_binary_conditional.cpp)
+
+add_test(
+  NAME Cxx_tests_rex_frontend_comparison_types
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMAND
+    $<TARGET_FILE:rex_frontend_comparison_types_translator>
+    ${ROSE_FLAGS} ${ROSE_INCLUDE_FLAGS}
+    -std=c++20
+    -c ${CMAKE_CURRENT_SOURCE_DIR}/rex_frontend_comparison_types.cpp
+)
+set_tests_properties(
+  Cxx_tests_rex_frontend_comparison_types
+  PROPERTIES LABELS "Cxx_tests;rex;CFE")
 
 add_test(
   NAME Cxx_tests_rex_malformed_gnu_binary_conditional_is_rejected
