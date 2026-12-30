@@ -7,6 +7,22 @@
 # consumed inside two libclang frames must remain observable. The external
 # boundary contract checks this with the configured suppressions.
 
+# EXT-CLANG-MODULE-LANGUAGE-OPTIONS: Clang 23 compares the language options of
+# a module file, which it reads into a local LangOptions, with its own. The
+# compiler merged the comparison of the options in the top two bits of a word
+# into `(a ^ b) >= 1 << 62`. In this word only bit 31 is undefined (Valgrind's
+# monitor command get_vbits), an unused bit between two groups of bit-fields.
+# The result doesn't depend on it, but Memcheck takes the result for undefined
+# if any bit of the word is. Check again with a new Clang or Valgrind.
+{
+   rex_external_clang23_module_language_options
+   Memcheck:Cond
+   obj:*/libclang-cpp.so.23*
+   fun:_ZN5clang9ASTReader20ParseLanguageOptionsERKN4llvm11SmallVectorImLj64EEENS1_9StringRefEbRNS_17ASTReaderListenerEb
+   fun:_ZN5clang9ASTReader16ReadOptionsBlock*
+   fun:_ZN5clang9ASTReader16ReadControlBlock*
+}
+
 # EXT-BASH-TERMINAL-COMMAND: https://github.com/ouankou/rex/issues/885.
 # Bash 5.3's reader_loop clears current_command on EXITBLTIN/EXITPROG before
 # dispose_command. The terminal command and its parser-owned children survive
