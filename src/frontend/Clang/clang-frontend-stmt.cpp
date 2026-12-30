@@ -11068,6 +11068,15 @@ bool ClangToSageTranslator::VisitCXXConstructExpr(
       failExactExpressionTranslation("constructor-declaration",
                                      cxx_construct_expr);
     }
+    // A constructor that the class inherits takes the default arguments of the
+    // one in the base class for its own parameters.
+    if (ctor_decl->isInheritingConstructor()) {
+      for (unsigned i = 0; i < cxx_construct_expr->getNumArgs(); ++i) {
+        if (auto *use = isSgCxxDefaultInitExp(args->get_expressions()[i]))
+          use->set_source_declaration(
+              lookupFunctionParameterFromOwner(ctor_decl->getParamDecl(i)));
+      }
+    }
 
     SgConstructorInitializer *ctor_init =
         SageBuilder::buildConstructorInitializer_nfi(
