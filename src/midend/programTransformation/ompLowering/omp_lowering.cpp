@@ -508,9 +508,15 @@ static SgType *resolveDeducedType(SgType *type) {
 // The type for a copy of a variable.  In a template, only its name can tell the
 // type of a variable with `auto`.
 static SgType *buildCopyType(SgExpression *variable) {
+  auto *reference = isSgVarRefExp(variable);
   SgType *type =
       Outliner::captureValueType(resolveDeducedType(variable->get_type()));
-  auto *reference = isSgVarRefExp(variable);
+  // The header of the function around the region can have other names for the
+  // template parameters than the class or an earlier declaration.
+  if (reference != nullptr && SageInterface::is_Cxx_language())
+    if (SgType *written = Outliner::exactCapturedVariableSourceType(
+            reference->get_symbol()->get_declaration()))
+      type = Outliner::captureValueType(written);
   return SageInterface::is_Cxx_language() &&
                  (!Outliner::canBeWritten(type) ||
                   (reference != nullptr &&
