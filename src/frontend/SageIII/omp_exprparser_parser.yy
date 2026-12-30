@@ -73,6 +73,8 @@ class SgExpression;
   // a flag to indicate if the program is looking forward in the symbol table
   static std::map<std::string, SgVariableSymbol *>
       omp_exprparser_context_variable_symbols;
+  // The function that a declarative directive describes
+  static SgFunctionDeclaration *omp_exprparser_context_function = NULL;
   static std::set<std::string> omp_exprparser_context_name_expressions;
 
   // Grammar entry-state flags.  Successful reductions must restore both before
@@ -153,7 +155,8 @@ class SgExpression;
   }
 
   static DirectiveExpressions expressions() {
-    return DirectiveExpressions(omp_directive_node);
+    return DirectiveExpressions(omp_directive_node,
+                                omp_exprparser_context_function);
   }
   static DirectiveExpressionTypes types() {
     return DirectiveExpressionTypes(omp_directive_node);
@@ -194,6 +197,7 @@ class SgExpression;
   void omp_exprparser_clear_context_variable_symbols() {
     requireIdleOpenMPExpressionParser("context clear");
     omp_exprparser_context_variable_symbols.clear();
+    omp_exprparser_context_function = NULL;
     omp_exprparser_context_name_expressions.clear();
   }
 
@@ -212,6 +216,12 @@ class SgExpression;
                 << name << "'\n";
       ROSE_ABORT();
     }
+  }
+
+  void omp_exprparser_set_context_function(SgFunctionDeclaration * function) {
+    requireIdleOpenMPExpressionParser("context-function installation");
+    ROSE_ASSERT(function != NULL && omp_exprparser_context_function == NULL);
+    omp_exprparser_context_function = function;
   }
 
   void omp_exprparser_add_context_name_expression(const std::string &name) {
@@ -237,7 +247,7 @@ class SgExpression;
 
   static SgExpression *buildOpenMPIdentifierExpression(
       const std::string &name) {
-    const DirectiveNames names(omp_directive_node);
+    const DirectiveNames names = expressions().names;
     if (name == "this") {
       return names.buildThis();
     }

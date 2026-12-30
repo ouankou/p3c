@@ -32,6 +32,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_declared_enums.c
     rex_omp_lowering_declared_enums.cpp
     rex_omp_lowering_deduced_types.cpp
+    rex_omp_lowering_declare_simd.c
+    rex_omp_lowering_declare_simd.cpp
     rex_omp_lowering_default_clause.c
     rex_omp_lowering_dependent_bounds.cpp
     rex_omp_lowering_device_arguments.c

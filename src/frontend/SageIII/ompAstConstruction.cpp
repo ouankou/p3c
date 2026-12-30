@@ -36,6 +36,8 @@
 extern void omp_exprparser_clear_context_variable_symbols();
 extern void
 omp_exprparser_add_context_variable_symbol(SgVariableSymbol *symbol);
+extern void
+omp_exprparser_set_context_function(SgFunctionDeclaration *function);
 extern void omp_exprparser_require_clean_state();
 
 struct NormalizedDeclareMapperData {
@@ -2700,6 +2702,7 @@ OmpDirectiveParseCacheTree parseClauseNodesForDirective(
                    "target has no function parameter list\n";
       ROSE_ABORT();
     }
+    omp_exprparser_set_context_function(function);
     for (SgInitializedName *parameter :
          function->get_parameterList()->get_args()) {
       SgVariableSymbol *symbol =

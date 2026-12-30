@@ -371,6 +371,16 @@ buildTemplateParameterValue(const std::string &name,
   return nullptr;
 }
 
+const SgTemplateParameterPtrList &
+templateParameters(SgFunctionDeclaration *function) {
+  static const SgTemplateParameterPtrList none;
+  if (auto *function_template = isSgTemplateFunctionDeclaration(function))
+    return function_template->get_templateParameters();
+  if (auto *member_template = isSgTemplateMemberFunctionDeclaration(function))
+    return member_template->get_templateParameters();
+  return none;
+}
+
 } // namespace
 
 std::vector<SgStatement *> statementsOf(SgScopeStatement *scope) {
@@ -399,8 +409,10 @@ std::vector<SgStatement *> statementsOf(SgScopeStatement *scope) {
   return result;
 }
 
-DirectiveNames::DirectiveNames(SgNode *directive)
-    : directive_(directive), source_order_(sourceOrder(directive)) {}
+DirectiveNames::DirectiveNames(SgNode *directive,
+                               SgFunctionDeclaration *described)
+    : directive_(directive), described_(described),
+      source_order_(sourceOrder(directive)) {}
 
 bool DirectiveNames::precedesDirective(SgNode *declaration) const {
   return source_order_ == 0 || sourceOrder(declaration) < source_order_;
@@ -650,8 +662,25 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
           nominated.end())
         nominated.push_back(definition);
   };
-  for (SgScopeStatement *scope = SageInterface::getScope(directive_);;
-       scope = scope->get_scope()) {
+  SgTemplateParameterPtrList parameters;
+  const auto enter = [&](SgFunctionDeclaration *function) {
+    class_headers = function->get_sourceSpelledTemplateHeaders();
+    parameters = templateParameters(function);
+  };
+  const auto finds_template_parameter = [&] {
+    if (kind == Kind::value)
+      template_parameter = buildTemplateParameterValue(name, parameters);
+    return template_parameter != nullptr;
+  };
+  SgScopeStatement *scope = SageInterface::getScope(directive_);
+  if (described_ != nullptr) {
+    enter(described_);
+    if (finds_template_parameter())
+      return {};
+    if (isSgMemberFunctionDeclaration(described_) != nullptr)
+      scope = described_->get_scope();
+  }
+  for (;; scope = scope->get_scope()) {
     ROSE_ASSERT(scope != nullptr);
     scope = canonicalScope(scope);
     auto *class_definition = isSgClassDefinition(scope);
@@ -673,16 +702,9 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
     if (!result.empty() || isSgGlobal(scope) != nullptr)
       return result;
 
-    SgTemplateParameterPtrList parameters;
+    parameters.clear();
     if (auto *function = isSgFunctionDefinition(scope)) {
-      SgFunctionDeclaration *declaration = function->get_declaration();
-      class_headers = declaration->get_sourceSpelledTemplateHeaders();
-      if (auto *function_template =
-              isSgTemplateFunctionDeclaration(declaration))
-        parameters = function_template->get_templateParameters();
-      else if (auto *member_template =
-                   isSgTemplateMemberFunctionDeclaration(declaration))
-        parameters = member_template->get_templateParameters();
+      enter(function->get_declaration());
     } else if (auto *class_template = isSgTemplateClassDefinition(scope)) {
       if (class_headers.empty()) {
         parameters =
@@ -693,11 +715,8 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
         class_headers.pop_back();
       }
     }
-    if (kind == Kind::value) {
-      template_parameter = buildTemplateParameterValue(name, parameters);
-      if (template_parameter != nullptr)
-        return {};
-    }
+    if (finds_template_parameter())
+      return {};
   }
 }
 
@@ -791,7 +810,9 @@ bool DirectiveNames::isRewriteTarget(const OperatorFunction &equality,
 
 SgExpression *DirectiveNames::buildThis() const {
   SgFunctionDeclaration *function =
-      SageInterface::getEnclosingFunctionDeclaration(directive_, true);
+      described_ != nullptr
+          ? described_
+          : SageInterface::getEnclosingFunctionDeclaration(directive_, true);
   // In a lambda, it is the object of the function around it.
   while (function != nullptr && SageInterface::isLambdaFunction(function))
     function = SageInterface::getEnclosingFunctionDeclaration(function, false);
