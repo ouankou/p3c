@@ -270,7 +270,7 @@ class SgExpression;
       return expression;
     }
 
-    std::vector<std::string> components;
+    std::vector<DirectiveNames::Component> components;
     const bool explicit_global = name.compare(0, 2, "::") == 0;
     size_t begin = explicit_global ? 2 : 0;
     while (begin <= name.size()) {
@@ -283,7 +283,7 @@ class SgExpression;
                   << name << "'\n";
         ROSE_ABORT();
       }
-      components.push_back(name.substr(begin, end - begin));
+      components.push_back({name.substr(begin, end - begin)});
       if (separator == std::string::npos) {
         break;
       }

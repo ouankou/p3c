@@ -30,17 +30,22 @@ unsigned sourceOrder(SgNode *node) {
 }
 
 bool isValue(SgSymbol *symbol) {
+  // A constructor has no name.
+  if (auto *function = isSgFunctionSymbol(symbol))
+    return !function->get_declaration()
+                ->get_specialFunctionModifier()
+                .isConstructor();
   return isSgVariableSymbol(symbol) != nullptr ||
-         isSgEnumFieldSymbol(symbol) != nullptr ||
-         isSgFunctionSymbol(symbol) != nullptr;
+         isSgEnumFieldSymbol(symbol) != nullptr;
 }
 
-// What can stand before "::"
-bool isQualifier(SgSymbol *symbol) {
-  return isSgNamespaceSymbol(symbol) != nullptr ||
-         isSgClassSymbol(symbol) != nullptr ||
-         isSgEnumSymbol(symbol) != nullptr ||
-         isSgTypedefSymbol(symbol) != nullptr;
+bool isTag(SgSymbol *symbol) {
+  return isSgClassSymbol(symbol) != nullptr ||
+         isSgEnumSymbol(symbol) != nullptr;
+}
+
+bool isTypedef(SgSymbol *symbol) {
+  return isSgTypedefSymbol(symbol) != nullptr;
 }
 
 bool isFreeFunction(SgSymbol *symbol) {
@@ -358,17 +363,56 @@ SgExpression *buildReference(const std::vector<SgSymbol *> &symbols,
   return SageBuilder::buildFunctionRefExp(isSgFunctionSymbol(symbol));
 }
 
-// The value of a non-type template parameter called name
-SgExpression *
-buildTemplateParameterValue(const std::string &name,
-                            const SgTemplateParameterPtrList &parameters) {
-  for (size_t i = 0; i < parameters.size(); ++i) {
-    SgInitializedName *declared = parameters[i]->get_initializedName();
-    if (declared != nullptr && declared->get_name() == name)
-      return SageBuilder::buildTemplateParameterVal(static_cast<int>(i),
-                                                    parameters[i]);
+bool isCalled(SgTemplateParameter *parameter, const std::string &name) {
+  if (parameter->get_parameterType() == SgTemplateParameter::type_parameter) {
+    auto *type = isSgTemplateType(parameter->get_type());
+    return type != nullptr && type->get_name() == name;
   }
-  return nullptr;
+  SgInitializedName *declared = parameter->get_initializedName();
+  return declared != nullptr && declared->get_name() == name;
+}
+
+bool isSameArgument(SgTemplateArgument *first, SgTemplateArgument *second) {
+  // "1 + 2" and "3" are the same argument.
+  if (first->get_argumentType() == SgTemplateArgument::nontype_argument &&
+      second->get_argumentType() == SgTemplateArgument::nontype_argument &&
+      SageInterface::haveSameIntegralValue(first->get_expression(),
+                                           second->get_expression()))
+    return true;
+  return SageInterface::templateArgumentEquivalence(first, second);
+}
+
+// The instances of the class templates that have these arguments
+std::vector<SgSymbol *>
+instancesOf(const std::vector<SgSymbol *> &templates,
+            const SgTemplateArgumentPtrList &arguments) {
+  std::vector<SgSymbol *> result;
+  for (SgSymbol *symbol : templates) {
+    auto *class_template = isSgTemplateClassSymbol(symbol);
+    auto *declaration =
+        class_template != nullptr
+            ? isSgTemplateClassDeclaration(class_template->get_declaration())
+            : nullptr;
+    if (declaration == nullptr)
+      continue;
+    for (const auto &entry :
+         *declaration->get_scope()->get_symbol_table()->get_table()) {
+      auto *named = isSgClassSymbol(entry.second);
+      auto *instance =
+          named != nullptr
+              ? isSgTemplateInstantiationDecl(named->get_declaration())
+              : nullptr;
+      if (instance == nullptr ||
+          instance->get_templateDeclaration() != declaration)
+        continue;
+      const SgTemplateArgumentPtrList &own =
+          instance->get_semanticTemplateArguments();
+      if (std::equal(own.begin(), own.end(), arguments.begin(), arguments.end(),
+                     isSameArgument))
+        result.push_back(named);
+    }
+  }
+  return result;
 }
 
 const SgTemplateParameterPtrList &
@@ -484,14 +528,28 @@ DirectiveNames::Symbols DirectiveNames::namesInScope(SgScopeStatement *scope,
       scope->get_symbol_table()->get_table() == nullptr)
     fail("a scope has no symbol table");
   Symbols result;
-  const auto add = [&result, kind](SgSymbol *symbol) {
+  const auto is_wanted = [kind](SgSymbol *symbol) {
+    switch (kind) {
+    case Kind::value:
+      return isValue(symbol);
+    case Kind::qualifier:
+      return isSgNamespaceSymbol(symbol) != nullptr || isTag(symbol) ||
+             isTypedef(symbol);
+    case Kind::free_function:
+      return isFreeFunction(symbol);
+    case Kind::tag:
+      return isTag(symbol);
+    case Kind::value_or_type:
+      // In C, a tag has no meaning without its keyword.
+      return isValue(symbol) || isTypedef(symbol) ||
+             (isTag(symbol) && SageInterface::is_Cxx_language());
+    }
+    ROSE_ABORT();
+  };
+  const auto add = [&result, &is_wanted](SgSymbol *symbol) {
     if (auto *alias = isSgAliasSymbol(symbol))
       symbol = alias->get_base();
-    const bool is_right_kind = kind == Kind::value ? isValue(symbol)
-                               : kind == Kind::qualifier
-                                   ? isQualifier(symbol)
-                                   : isFreeFunction(symbol);
-    if (is_right_kind &&
+    if (is_wanted(symbol) &&
         std::find(result.begin(), result.end(), symbol) == result.end())
       result.push_back(symbol);
   };
@@ -532,8 +590,7 @@ void DirectiveNames::addNamesInClass(SgClassDefinition *definition,
   Symbols symbols = namesInScope(definition, name, kind);
   // A class contains its own name.
   SgClassDeclaration *declaration = definition->get_declaration();
-  if (symbols.empty() && kind == Kind::qualifier &&
-      declaration->get_name() == name)
+  if (symbols.empty() && kind != Kind::value && declaration->get_name() == name)
     symbols.push_back(declaration->get_symbol_from_symbol_table());
   for (SgSymbol *symbol : symbols)
     result.push_back({symbol, definition, virtual_base});
@@ -648,9 +705,8 @@ DirectiveNames::namesInQualifier(SgNode *qualifier, const std::string &name,
 
 // The parameters of a template are visible right outside of the scope that the
 // template defines.
-DirectiveNames::Symbols
-DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
-                                 SgExpression *&template_parameter) const {
+DirectiveNames::Found DirectiveNames::namesAtDirective(const std::string &name,
+                                                       Kind kind) const {
   // The headers that a member definition outside of its classes repeats
   SgTemplateParameterListPtrList class_headers;
   // The names of these appear in the innermost namespace around both them and
@@ -667,16 +723,18 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
     class_headers = function->get_sourceSpelledTemplateHeaders();
     parameters = templateParameters(function);
   };
+  Found found;
   const auto finds_template_parameter = [&] {
-    if (kind == Kind::value)
-      template_parameter = buildTemplateParameterValue(name, parameters);
-    return template_parameter != nullptr;
+    for (size_t index = 0; index < parameters.size(); ++index)
+      if (isCalled(parameters[index], name))
+        found = {{}, parameters[index], static_cast<int>(index)};
+    return found.parameter != nullptr;
   };
   SgScopeStatement *scope = SageInterface::getScope(directive_);
   if (described_ != nullptr) {
     enter(described_);
     if (finds_template_parameter())
-      return {};
+      return found;
     if (isSgMemberFunctionDeclaration(described_) != nullptr)
       scope = described_->get_scope();
   }
@@ -684,7 +742,7 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
     ROSE_ASSERT(scope != nullptr);
     scope = canonicalScope(scope);
     auto *class_definition = isSgClassDefinition(scope);
-    Symbols result;
+    Symbols &result = found.symbols;
     if (class_definition == nullptr)
       result = namesInScope(scope, name, kind);
     else if (kind != Kind::free_function)
@@ -700,7 +758,7 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
             if (std::find(result.begin(), result.end(), symbol) == result.end())
               result.push_back(symbol);
     if (!result.empty() || isSgGlobal(scope) != nullptr)
-      return result;
+      return found;
 
     parameters.clear();
     if (auto *function = isSgFunctionDefinition(scope)) {
@@ -716,30 +774,74 @@ DirectiveNames::namesAtDirective(const std::string &name, Kind kind,
       }
     }
     if (finds_template_parameter())
-      return {};
+      return found;
   }
 }
 
-SgExpression *
-DirectiveNames::buildValue(const std::vector<std::string> &components,
-                           bool global) const {
+DirectiveNames::Found
+DirectiveNames::find(const std::vector<Component> &components, bool global,
+                     Kind kind) const {
   ROSE_ASSERT(!components.empty());
   SgNode *qualifier =
       global ? SageInterface::getGlobalScope(directive_) : nullptr;
   for (size_t index = 0;; ++index) {
-    const std::string &name = components[index];
+    const std::string &name = components[index].name;
     const bool is_last = index + 1 == components.size();
-    const Kind kind = is_last ? Kind::value : Kind::qualifier;
-    SgExpression *template_parameter = nullptr;
-    const Symbols symbols =
-        qualifier != nullptr ? namesInQualifier(qualifier, name, kind)
-                             : namesAtDirective(name, kind, template_parameter);
-    if (template_parameter != nullptr)
-      return template_parameter;
+    const Kind kind_here = is_last ? kind : Kind::qualifier;
+    Found found;
+    if (qualifier != nullptr)
+      found.symbols = namesInQualifier(qualifier, name, kind_here);
+    else
+      found = namesAtDirective(name, kind_here);
+    if (components[index].template_arguments != nullptr)
+      found.symbols =
+          instancesOf(found.symbols, *components[index].template_arguments);
     if (is_last)
-      return buildReference(symbols, name, qualifier != nullptr);
-    qualifier = requireQualifier(symbols, name);
+      return found;
+    if (found.parameter != nullptr)
+      fail("qualifier '" + name + "' is a parameter of a template");
+    qualifier = requireQualifier(found.symbols, name);
   }
+}
+
+SgExpression *
+DirectiveNames::buildValue(const std::vector<Component> &components,
+                           bool global) const {
+  const Found found = find(components, global, Kind::value);
+  if (found.parameter != nullptr) {
+    if (found.parameter->get_parameterType() !=
+        SgTemplateParameter::nontype_parameter)
+      fail("'" + components.back().name + "' is a type");
+    return SageBuilder::buildTemplateParameterVal(found.parameter_position,
+                                                  found.parameter);
+  }
+  return buildReference(found.symbols, components.back().name,
+                        global || components.size() > 1);
+}
+
+SgType *DirectiveNames::findType(const std::vector<Component> &components,
+                                 bool global, bool is_tag) const {
+  const Found found =
+      find(components, global, is_tag ? Kind::tag : Kind::value_or_type);
+  if (found.parameter != nullptr)
+    return found.parameter->get_parameterType() ==
+                   SgTemplateParameter::type_parameter
+               ? found.parameter->get_type()
+               : nullptr;
+  // A variable or a function hides a class of the same scope.
+  if (std::any_of(found.symbols.begin(), found.symbols.end(), isValue))
+    return nullptr;
+  SgType *result = nullptr;
+  for (SgSymbol *symbol : found.symbols) {
+    SgType *type = symbol->get_type();
+    if (result != nullptr &&
+        Rose::AST::unspelledType(result) != Rose::AST::unspelledType(type))
+      fail("'" + components.back().name + "' names more than one type");
+    // "typedef struct T {} T" gives the type two names.
+    if (result == nullptr || isTypedef(symbol))
+      result = type;
+  }
+  return result;
 }
 
 SgExpression *DirectiveNames::buildMember(SgClassDefinition *definition,
@@ -766,9 +868,7 @@ DirectiveNames::operatorFunctions(const std::string &name,
             definitionOf(isSgClassDeclaration(object->get_declaration())))
       for (const Member &member : membersOfClass(definition, name, Kind::value))
         add(member.symbol, member.definition);
-  SgExpression *template_parameter = nullptr;
-  Symbols functions =
-      namesAtDirective(name, Kind::free_function, template_parameter);
+  Symbols functions = namesAtDirective(name, Kind::free_function).symbols;
   const AssociatedEntities entities(operands);
   for (SgScopeStatement *scope : entities.namespaces()) {
     for (SgSymbol *symbol : namesInScope(scope, name, Kind::free_function))

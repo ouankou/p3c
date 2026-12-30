@@ -151,9 +151,12 @@ SgExpression *DirectiveExpressions::buildBinary(Operator operation,
   if (SgExpression *call = operators_.build(operation, lhs, rhs))
     return call;
   SgType *type = types.ofBinary(operation, lhs, rhs);
-  if (operation == SgFunctionCallExp::e_binary_spaceship)
-    fail("three-way-comparison", "'<=>' of these operands has a type of the "
-                                 "standard library");
+  if (operation == SgFunctionCallExp::e_binary_spaceship) {
+    const std::string name = types.ofOrdering(lhs, rhs);
+    type = names.findType({{"std"}, {name}}, true, false);
+    if (type == nullptr)
+      fail("three-way-comparison", "'<=>' needs the class 'std::" + name + "'");
+  }
   return buildBuiltInOperation(operation, lhs, rhs, type);
 }
 

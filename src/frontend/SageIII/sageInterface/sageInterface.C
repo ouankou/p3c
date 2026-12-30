@@ -34893,6 +34893,15 @@ bool SageInterface::isIntegralConstantExpression(SgExpression *expression) {
   return IntegralConstantEvaluator(true).evaluate(expression).has_value();
 }
 
+bool SageInterface::haveSameIntegralValue(SgExpression *first,
+                                          SgExpression *second) {
+  IntegralConstantEvaluator evaluator(true);
+  const std::optional<llvm::APSInt> first_value = evaluator.evaluate(first);
+  const std::optional<llvm::APSInt> second_value = evaluator.evaluate(second);
+  return first_value && second_value &&
+         llvm::APSInt::isSameValue(*first_value, *second_value);
+}
+
 std::optional<unsigned long long>
 SageInterface::positiveIntegralConstant(SgExpression *expression) {
   const std::optional<llvm::APSInt> value =

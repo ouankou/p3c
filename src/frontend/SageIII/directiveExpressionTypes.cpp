@@ -6,6 +6,7 @@
 #include "argumentConversions.h"
 #include "sageBuilder.h"
 
+#include <algorithm>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -149,6 +150,17 @@ SgType *DirectiveExpressionTypes::ofUnary(Operator operation,
   if (!isArithmetic(type))
     fail("sign has a non-arithmetic operand");
   return arithmeticType(type, SageBuilder::buildIntType());
+}
+
+std::string DirectiveExpressionTypes::ofOrdering(SgExpression *lhs,
+                                                 SgExpression *rhs) const {
+  const SgTypePtrList types =
+      builtInOperandTypes(BuiltInOperator::order, {lhs, rhs}, directive_);
+  // A NaN has no order.
+  const bool is_partial =
+      std::any_of(types.begin(), types.end(),
+                  [](SgType *type) { return valueType(type)->isFloatType(); });
+  return is_partial ? "partial_ordering" : "strong_ordering";
 }
 
 SgType *DirectiveExpressionTypes::ofMemberPointer(SgExpression *operand) {
