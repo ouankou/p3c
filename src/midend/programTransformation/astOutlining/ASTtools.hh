@@ -14,6 +14,7 @@
 
 #include "Cxx_Grammar.h"
 
+#include <functional>
 #include <set>
 
 #include <string>
@@ -49,6 +50,27 @@ ROSE_DLL_API bool isLexicallyWithinFunction(SgFunctionDeclaration *function,
 
 //! Return the function that lexically owns a function-local named type.
 ROSE_DLL_API SgFunctionDeclaration *functionOwningHiddenNamedType(SgType *type);
+
+using DeclarationTest = std::function<bool(SgDeclarationStatement *)>;
+
+//! Whether the name of a type, of one of its parts, or in a bound or template
+//! argument leads to a declaration that passes the test
+ROSE_DLL_API bool namesDeclaration(SgType *type,
+                                   const DeclarationTest &matches);
+
+//! Returns the statement at file scope that is or contains a node.
+ROSE_DLL_API SgStatement *statementAtFileScope(SgNode *node);
+
+//! Whether a type names something from inside the statement at file scope
+//! around a node, so that the code in front of that statement can't use the
+//! type
+ROSE_DLL_API bool namesDeclarationAround(SgType *type, SgNode *node);
+
+//! Whether a type, variable or class template is defined by the statement at
+//! file scope around a region, so that the code ahead of it can't use the
+//! name.  This isn't so for declarations of functions.
+ROSE_DLL_API bool isUndeclaredInFront(SgDeclarationStatement *declaration,
+                                      SgNode *region);
 
 //! Returns the parameters of a function as the source writes them if \a node is
 //! a function that has them apart from its other parameters, or null.

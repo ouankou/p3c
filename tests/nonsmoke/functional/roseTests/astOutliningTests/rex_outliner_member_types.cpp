@@ -1,4 +1,5 @@
-// The types of a block's variables belong to a class around the block.
+// The types of a block's variables belong to a class or namespace around the
+// block.
 
 template <class T> struct Box {
   struct Guard {
@@ -21,4 +22,43 @@ static bool in_template() {
   return box.value == 5;
 }
 
-int main() { return in_template() ? 0 : 1; }
+class Table {
+public:
+  struct Entry {
+    int key;
+  };
+  enum { size = 3 };
+
+  int sum(int first) {
+    Entry entry = {first};
+    int values[size] = {1, 2, 3}, result = 0;
+#pragma rose_outline
+    {
+      for (int i = 0; i < size; i++)
+        result += values[i] * entry.key;
+    }
+    return result;
+  }
+};
+
+namespace shapes {
+struct Point {
+  int x;
+};
+const int count = 2;
+static int move(Point point) {
+  Point points[count] = {{1}, {2}};
+  int result = 0;
+#pragma rose_outline
+  {
+    result = points[1].x * 10 + point.x;
+  }
+  return result;
+}
+} // namespace shapes
+
+int main() {
+  shapes::Point point = {7};
+  return in_template() && Table().sum(4) == 24 && shapes::move(point) == 27 ? 0
+                                                                            : 1;
+}

@@ -1360,6 +1360,33 @@ static DeducedTypes collectDeducedTypes(SgBasicBlock *region,
   return results;
 }
 
+// The bound of an array is a part of its type. Outside of the namespace or
+// class that declares them, its names need qualifiers.
+//   int values[size];  ->  int (&values)[n::size] = ...
+static void copyArrayBounds(SgType *type, SgCopyHelp &type_bindings) {
+  auto *array = isSgArrayType(type);
+  if (array == nullptr || array->get_index() == nullptr ||
+      type_bindings.get_copiedNodeMap().count(array) != 0 ||
+      !ASTtools::namesDeclaration(
+          array, [](SgDeclarationStatement *declaration) {
+            return isSgNamespaceDefinitionStatement(declaration->get_scope()) ||
+                   isSgClassDefinition(declaration->get_scope());
+          }))
+    return;
+  for (SgType *part : array->get_base_type()->getInternalTypes())
+    copyArrayBounds(part, type_bindings);
+  SgExpression *bound = copyExpression(array->get_index());
+  Outliner::forgetWrittenNames(bound);
+  // Clang can't read `T (&values)[Pair<T, U>::size]` without parentheses.
+  SgExpression *written = bound->get_originalExpressionTree();
+  (written != nullptr ? written : bound)->set_need_paren(true);
+  SgArrayType *copy = buildArrayType(SageInterface::materializeTypeWithCopyMap(
+                                         array->get_base_type(), type_bindings),
+                                     bound);
+  copy->set_is_variable_length_array(array->get_is_variable_length_array());
+  type_bindings.insertCopiedNodePair(array, copy);
+}
+
 static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
                                        SgBasicBlock *source_body,
                                        const ASTtools::VarSymSet_t &symbols,
@@ -1434,6 +1461,8 @@ static void prepareLocalTypedefAliases(SgFunctionDeclaration *func,
                             source_body->lookup_symbol(name) != nullptr;
          ++suffix)
       name = original_name + "_rex_" + std::to_string(suffix);
+    for (SgType *part : typedef_decl->get_base_type()->getInternalTypes())
+      copyArrayBounds(part, type_bindings);
     SgTypedefDeclaration *alias = SageBuilder::buildTypedefDeclaration(
         SageBuilder::typedef_declaration_ownership::sourceLexical(),
         typedef_decl->get_typedef_type(), name,
@@ -1680,7 +1709,8 @@ static SgType *addressedObjectType(SgType *type) {
 }
 
 static OutlinedFuncParam_t
-createParam(const SgInitializedName
+createParam(SgBasicBlock *region,
+            const SgInitializedName
                 *i_name, // the variable to be passed into the outlined function
             bool classic_original_type =
                 false) // flag to decide if the variable's adjusted type is used
@@ -1691,6 +1721,12 @@ createParam(const SgInitializedName
   SgType *init_type = i_name->get_type();
   ROSE_ASSERT(init_type);
   SgType *source_init_type = Outliner::exactCapturedVariableSourceType(i_name);
+  // The declaration of the outlined function stands in front.
+  auto isUnknown = [&] {
+    return ASTtools::namesDeclarationAround(init_type, region) ||
+           (source_init_type != nullptr &&
+            ASTtools::namesDeclarationAround(source_init_type, region));
+  };
 
   // Store the adjusted original types into param_base_type
   // primitive types: --> original type
@@ -1702,9 +1738,9 @@ createParam(const SgInitializedName
   const bool is_function =
       isSgFunctionType(addressedObjectType(init_type)->stripType(
           SgType::STRIP_TYPEDEF_TYPE)) != nullptr;
-  if ((isBaseTypePrimitive(init_type) &&
-       !Outliner::namesArrayBound(init_type)) ||
-      is_function || Outliner::enable_classic)
+  if (is_function || Outliner::enable_classic ||
+      (isBaseTypePrimitive(init_type) &&
+       !Outliner::namesArrayBound(init_type) && !isUnknown()))
   // for classic translation, there is no additional unpacking statement to
   // convert void* type to non-primitive type of the parameter
   // So we don't convert the type to void* here
@@ -1794,7 +1830,7 @@ createParam(const SgInitializedName
 }
 
 static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
-    const ASTtools::VarSymSet_t &syms,
+    SgBasicBlock *region, const ASTtools::VarSymSet_t &syms,
     const ASTtools::VarSymSet_t &pointer_dereference_symbols,
     SgFunctionParameterList *leading_parameters) {
   if (leading_parameters != nullptr) {
@@ -1851,7 +1887,7 @@ static OutlinedFunctionParameterPlan buildOutlinedFunctionParameterPlan(
       const bool use_original_type = pointer_dereference_symbols.find(symbol) ==
                                      pointer_dereference_symbols.end();
       const OutlinedFuncParam_t parameter =
-          createParam(declaration, use_original_type);
+          createParam(region, declaration, use_original_type);
       if (parameter.name.empty() || parameter.semantic_type == NULL) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[function-signature-plan]: captured "
@@ -2075,6 +2111,16 @@ static void bindRenamedParameters(const std::set<SgType *> &types,
   }
 }
 
+// All types that a region uses, with those that `decltype` and `typeof` stand
+// for
+static std::set<SgType *>
+collectUsedTypes(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols) {
+  std::set<SgType *> types = collectWrittenTypes(region, symbols);
+  for (const auto &[type, result] : collectDeducedTypes(region, symbols))
+    collectTypes(result, types);
+  return types;
+}
+
 // Inside a class template, a class, enum or typedef that it contains is known
 // by its name.  The outlined function is outside, where the type depends on the
 // arguments.
@@ -2082,15 +2128,20 @@ void Outliner::bindMemberTypes(SgBasicBlock *source_body,
                                const ASTtools::VarSymSet_t &symbols,
                                SgCopyHelp &type_bindings) {
   SgFunctionDeclaration *user = getEnclosingFunctionDeclaration(source_body);
-  std::set<SgType *> types = collectWrittenTypes(source_body, symbols);
-  for (const auto &[type, result] : collectDeducedTypes(source_body, symbols))
-    collectTypes(result, types);
+  const std::set<SgType *> types = collectUsedTypes(source_body, symbols);
   for (SgType *type : types)
     if (auto *named = isSgNamedType(type))
       if (SgNonrealDecl *outside =
               Outliner::buildDependentName(named->get_declaration(), user))
         type_bindings.insertCopiedNodePair(type, outside->get_type());
   bindRenamedParameters(types, user, type_bindings);
+}
+
+void Outliner::bindArrayBounds(SgBasicBlock *region,
+                               const ASTtools::VarSymSet_t &symbols,
+                               SgCopyHelp &type_bindings) {
+  for (SgType *type : collectUsedTypes(region, symbols))
+    copyArrayBounds(type, type_bindings);
 }
 
 static void bindDeducedTypes(const DeducedTypes &types,
@@ -3442,6 +3493,7 @@ static void remapVarSyms(
 }
 
 static void variableHandling(
+    SgBasicBlock *region, // the block to be outlined
     const ASTtools::VarSymSet_t
         &syms, // all variables passed to the outlined function: //regular
                // (shared) parameters?
@@ -3518,7 +3570,7 @@ static void variableHandling(
       const auto planned_syntax_parameter =
           parameter_plan.direct_syntax_parameters.find(sym);
       const OutlinedFuncParam_t expected_parameter =
-          createParam(i_name, use_orig_type);
+          createParam(region, i_name, use_orig_type);
       if (p_init_name == NULL || p_init_name->get_parent() != params ||
           planned_syntax_parameter ==
               parameter_plan.direct_syntax_parameters.end() ||
@@ -4249,7 +4301,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
 
   SgName func_name(func_name_str);
   OutlinedFunctionParameterPlan parameter_plan =
-      buildOutlinedFunctionParameterPlan(syms, pdSyms, leading_parameters);
+      buildOutlinedFunctionParameterPlan(s, syms, pdSyms, leading_parameters);
   SgFunctionParameterList *parameterList = parameter_plan.definition_parameters;
 
   SgFunctionDeclaration *enclosing_func = getEnclosingFunctionDeclaration(s);
@@ -4307,6 +4359,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
       type_bindings.insertCopiedNodePair(type, entry.defining_parameter_type);
   bindMemberTypes(s, syms, type_bindings);
   prepareLocalTypedefAliases(func, s, syms, type_bindings);
+  bindArrayBounds(s, syms, type_bindings);
   bindDeducedTypes(s, syms, type_bindings);
   for (const SgVariableSymbol *symbol : syms) {
     if (!Outliner::isArrayBound(symbol->get_declaration()))
@@ -4445,7 +4498,7 @@ SgFunctionDeclaration *Outliner::generateFunction(
     }
   }
 
-  variableHandling(syms, pdSyms, restoreVars, struct_decl, parameter_plan,
+  variableHandling(s, syms, pdSyms, restoreVars, struct_decl, parameter_plan,
                    local_type_template_plan, type_bindings,
                    type_dependency_tail, func);
   ROSE_ASSERT(func != NULL);
