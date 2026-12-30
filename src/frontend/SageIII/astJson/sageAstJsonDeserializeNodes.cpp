@@ -7058,6 +7058,12 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
       throw std::runtime_error(
           "AST JSON template instantiation directive lost its typed child");
   }
+  if (auto *header = isSgTemplateParameterList(node))
+    if (uint64_t target = singleEdgeTarget(record, "requiresClause")) {
+      auto *clause = nodeByIdAs<SgExpression>(nodes, target);
+      header->set_requiresClause(clause);
+      clause->set_parent(header);
+    }
   auto set_template_requires_clause = [&](auto *decl) {
     if (uint64_t target = singleEdgeTarget(record, "requiresClause")) {
       SgExpression *expr = nodeByIdAs<SgExpression>(nodes, target);
@@ -7162,6 +7168,11 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
         decl->get_templateSpecializationArguments(), record,
         "templateSpecializationArguments", nodes, decl);
     set_template_requires_clause(decl);
+    if (uint64_t target = singleEdgeTarget(record, "classRequiresClause")) {
+      auto *clause = nodeByIdAs<SgExpression>(nodes, target);
+      decl->set_classRequiresClause(clause);
+      clause->set_parent(decl);
+    }
   }
   if (SgTemplateParameter *parameter = isSgTemplateParameter(node)) {
     if (singleEdgeTarget(record, "expression") != 0)

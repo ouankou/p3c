@@ -1807,6 +1807,12 @@ void Grammar::setUpStatements() {
       "SgExpression*", "requiresClause", "= NULL", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL, NO_DELETE, COPY_DATA,
       OPTIONAL_TRAVERSAL_MEMBER);
+  // The clause of the class template in front of a member that is defined
+  // outside of it. It doesn't distinguish overloads as requiresClause does.
+  TemplateMemberFunctionDeclaration.setDataPrototype(
+      "SgExpression*", "classRequiresClause", "= nullptr",
+      NO_CONSTRUCTOR_PARAMETER, BUILD_ACCESS_FUNCTIONS, DEF_TRAVERSAL,
+      NO_DELETE, COPY_DATA, OPTIONAL_TRAVERSAL_MEMBER);
 
   TemplateVariableDeclaration.setFunctionPrototype(
       "HEADER_TEMPLATE_VARIABLE_DECLARATION_STATEMENT",

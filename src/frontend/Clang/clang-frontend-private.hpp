@@ -3260,6 +3260,18 @@ protected:
           TemplateParameterOwnership::detached,
       bool include_defaults = true);
 
+  // Build a header that the source writes in front of a declaration outside of
+  // its class template, from the translated parameters.
+  SgTemplateParameterList *
+  buildWrittenTemplateHeader(const clang::TemplateParameterList *written,
+                             const SgTemplateParameterPtrList &parameters,
+                             SgDeclarationStatement *declaration,
+                             const char *producer, bool semantic = false);
+  SgExpression *
+  translateWrittenRequiresClause(const clang::TemplateParameterList *written,
+                                 const SgTemplateParameterPtrList &parameters,
+                                 bool semantic);
+
   void publishSourceSpelledOuterClassTemplateHeaders(
       clang::CXXRecordDecl *record_decl, SgClassDeclaration *source_declaration,
       unsigned outer_header_count, const char *consumer);
