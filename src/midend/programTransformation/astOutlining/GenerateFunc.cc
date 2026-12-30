@@ -1508,12 +1508,16 @@ createParam(const SgInitializedName
   // generate a pointer to the original type
   SgType *param_base_type = 0;
   SgType *source_param_base_type = NULL;
+  const bool is_function =
+      isSgFunctionType(addressedObjectType(init_type)->stripType(
+          SgType::STRIP_TYPEDEF_TYPE)) != nullptr;
   if ((isBaseTypePrimitive(init_type) &&
        !Outliner::namesArrayBound(init_type)) ||
-      Outliner::enable_classic)
+      is_function || Outliner::enable_classic)
   // for classic translation, there is no additional unpacking statement to
   // convert void* type to non-primitive type of the parameter
   // So we don't convert the type to void* here
+  // The address of a function doesn't convert to void* either.
   {
     param_base_type = init_type;
 
