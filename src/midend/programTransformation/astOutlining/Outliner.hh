@@ -300,10 +300,16 @@ outlinedTemplateParameters(SgFunctionDeclaration *function,
 /*!
  *  \brief Finds the types that a region uses and that only the function around
  *  it can name: local types, those of variables with `auto` in a template, and
- *  `decltype(x + 1)` if x is a variable of the function.
+ *  `decltype(x + 1)` if x is a variable of the function.  The structure for the
+ *  variables stands in front of the class or namespace around the region, so it
+ *  can't name the types that these declare, either, nor the private ones of
+ *  classes ahead of it.  \a by_address has the
+ *  variables of which the structure only keeps the address, or is null if there
+ *  is no structure.
  */
 OutlinedLocalTypeTemplatePlan
-planTypeParameters(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols);
+planTypeParameters(SgBasicBlock *region, const ASTtools::VarSymSet_t &symbols,
+                   const ASTtools::VarSymSet_t *by_address = nullptr);
 /*!
  *  \brief Tells whether a declaration can have this type without naming a
  *  variable that has it, as `decltype` and `typeof` do.
@@ -486,6 +492,10 @@ SgClassDefinition *copyStructure(SgVariableSymbol *member);
 //! Returns the class of an object or of an array's elements if one of its copy
 //! constructors isn't public, else null.
 SgClassDefinition *classWithHiddenCopyConstructor(SgType *type);
+
+//! Returns the class whose private or protected member a type is or is made of,
+//! else null.
+SgClassDefinition *classWithHiddenType(SgType *type);
 
 /*!\brief Generate a struct declaration to wrap all variables to be passed to
  * the outlined function There are two ways to wrap a variable: Using its value

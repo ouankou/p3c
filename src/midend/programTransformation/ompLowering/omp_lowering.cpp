@@ -4758,7 +4758,8 @@ SgFunctionDeclaration *generateOutlinedTask(
   }
   syms.insert(new_syms.begin(), new_syms.end());
 
-  local_type_template_plan = Outliner::planTypeParameters(body_block, syms);
+  local_type_template_plan = Outliner::planTypeParameters(
+      body_block, syms, Outliner::useStructureWrapper ? &pdSyms3 : nullptr);
   SgClassDeclaration *struct_decl = NULL;
   if (Outliner::useStructureWrapper)
     struct_decl = Outliner::generateParameterStructureDeclaration(

@@ -273,6 +273,15 @@ bool ASTtools::isUndeclaredInFront(SgDeclarationStatement *declaration,
          SageInterface::getEnclosingFunctionDefinition(declaration) == nullptr;
 }
 
+bool ASTtools::namesUndeclaredInFront(SgType *type, SgNode *region) {
+  return namesDeclaration(type, [region](SgDeclarationStatement *declaration) {
+    return isUndeclaredInFront(declaration, region) ||
+           (isSgTypedefDeclaration(declaration) != nullptr &&
+            SageInterface::isAncestor(statementAtFileScope(region),
+                                      declaration));
+  });
+}
+
 SgValueExp *ASTtools::evaluatedConstant(SgNode *written) {
   for (; isSgExpression(written); written = written->get_parent()) {
     auto *value = isSgValueExp(written->get_parent());
