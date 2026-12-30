@@ -45762,6 +45762,13 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
         }
         return false;
       };
+  // A specialization is written in a namespace or inside of the class that has
+  // the template.
+  const auto can_hold_specialization = [&](SgScopeStatement *place) {
+    return isSgNamespaceDefinitionStatement(place) != nullptr ||
+           isSgGlobal(place) != nullptr ||
+           (isSgClassDefinition(place) != nullptr && place == class_scope);
+  };
   if (!is_explicit_instantiation &&
       specialization_kind == clang::TSK_ExplicitSpecialization) {
     // An explicitly specialized member class remains semantically owned by
@@ -45769,13 +45776,11 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
     // written in the exact lexical namespace or translation-unit scope.  The
     // two scopes are intentionally different for constructs such as
     // `template<> template<> class A<int>::B<double> {}`.
-    if (lexical_scope == nullptr ||
-        (isSgNamespaceDefinitionStatement(lexical_scope) == nullptr &&
-         isSgGlobal(lexical_scope) == nullptr)) {
+    if (!can_hold_specialization(lexical_scope)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[explicit-specialization-scope]: "
-              "specialization=%s has no exact namespace or global lexical "
-              "scope\n",
+              "specialization=%s has no exact namespace, global or class "
+              "lexical scope\n",
               class_tpl_spec_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
@@ -47261,153 +47266,33 @@ bool ClangToSageTranslator::VisitClassTemplateSpecializationDecl(
 
   if (instantiation_directive == nullptr && has_explicit_specialization_decl &&
       has_source_specialization_surface) {
-    if (parent_scope == nullptr ||
-        (isSgNamespaceDefinitionStatement(parent_scope) == nullptr &&
-         isSgGlobal(parent_scope) == nullptr)) {
+    if (!can_hold_specialization(parent_scope)) {
       fprintf(stderr,
               "REX_FRONTEND_INVARIANT[explicit-specialization-ordering]: "
-              "specialization=%s has no exact namespace or global source "
-              "scope\n",
+              "specialization=%s has no exact namespace, global or class "
+              "source scope\n",
               class_tpl_spec_decl->getQualifiedNameAsString().c_str());
       ROSE_ABORT();
     }
-    SgScopeStatement *ordering_scope = parent_scope;
-
-    auto first_decl_in_chain =
-        [](SgDeclarationStatement *decl) -> SgDeclarationStatement * {
-      if (decl == nullptr) {
-        return nullptr;
-      }
-      if (SgDeclarationStatement *first =
-              decl->get_firstNondefiningDeclaration()) {
-        return first;
-      }
-      return decl;
-    };
-
-    auto find_scope_local_anchor =
-        [&](SgDeclarationStatement *seed) -> SgDeclarationStatement * {
-      auto is_exact_source_anchor = [this](SgDeclarationStatement *candidate) {
-        return declaration_has_exact_lexical_source_ownership(candidate);
-      };
-      if (seed == nullptr || ordering_scope == nullptr) {
-        return nullptr;
-      }
-      if (is_exact_source_anchor(seed) &&
-          is_decl_attached_to_scope_child_list(p_decl_attachment_session,
-                                               ordering_scope, seed)) {
-        return seed;
-      }
-
-      SgDeclarationStatement *seed_root = first_decl_in_chain(seed);
-      SgDeclarationStatement *best = nullptr;
-      if (SgDeclarationStatementPtrList *decls =
-              get_scope_declaration_list(ordering_scope)) {
-        for (SgDeclarationStatement *attached : *decls) {
-          SgDeclarationStatement *candidate =
-              unwrap_template_instantiation_directive_decl(attached);
-          if (candidate == nullptr) {
-            continue;
-          }
-          if (is_exact_source_anchor(candidate) &&
-              first_decl_in_chain(candidate) == seed_root) {
-            best = candidate;
-          }
-        }
-      }
-      return best;
-    };
-
-    SgDeclarationStatement *anchor_decl = nullptr;
-    if (primary_template_decl != nullptr) {
-      anchor_decl = find_scope_local_anchor(primary_template_decl);
-      if (anchor_decl == nullptr) {
-        anchor_decl =
-            find_scope_local_anchor(first_decl_in_chain(primary_template_decl));
-      }
+    if (attach_forward_specialization_decl_here) {
+      insert_decl_in_scope_child_list_by_source_position_preserve_scope(
+          p_decl_attachment_session, nondef_decl, parent_scope,
+          "VisitClassTemplateSpecializationDecl");
+    } else if (nondef_decl != nullptr && definingDecl != nullptr &&
+               nondef_decl != definingDecl &&
+               !explicit_specialization_has_source_forward_decl) {
+      retire_non_source_specialization_surface(
+          nondef_decl, "VisitClassTemplateSpecializationDecl:ordered-nondef");
     }
-
-    auto move_decl_after = [&](SgDeclarationStatement *decl,
-                               SgDeclarationStatement *anchor,
-                               const char *context) {
-      if (decl == nullptr) {
-        return;
-      }
-      insert_decl_after_anchor_in_scope_child_list_preserve_scope(
-          p_decl_attachment_session, decl, anchor, ordering_scope, context);
-    };
-
-    const bool source_order_scope =
-        isSgGlobal(ordering_scope) != nullptr ||
-        isSgNamespaceDefinitionStatement(ordering_scope) != nullptr;
-
-    if (source_order_scope) {
-      if (attach_forward_specialization_decl_here) {
-        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
-            p_decl_attachment_session, nondef_decl, ordering_scope,
-            "VisitClassTemplateSpecializationDecl");
-      } else if (nondef_decl != nullptr && definingDecl != nullptr &&
-                 nondef_decl != definingDecl &&
-                 !explicit_specialization_has_source_forward_decl) {
-        retire_non_source_specialization_surface(
-            nondef_decl, "VisitClassTemplateSpecializationDecl:ordered-nondef");
-      }
-      if (attach_defining_specialization_decl_here) {
-        insert_decl_in_scope_child_list_by_source_position_preserve_scope(
-            p_decl_attachment_session, definingDecl, ordering_scope,
-            "VisitClassTemplateSpecializationDecl:def");
-      } else if (definingDecl != nullptr && definingDecl != nondef_decl &&
-                 !preserve_attached_defining_specialization_decl) {
-        retire_non_source_specialization_surface(
-            definingDecl,
-            "VisitClassTemplateSpecializationDecl:ordered-defining");
-      }
-    } else if (anchor_decl != nullptr) {
-      if (attach_forward_specialization_decl_here) {
-        move_decl_after(nondef_decl, anchor_decl,
-                        "VisitClassTemplateSpecializationDecl");
-      } else if (nondef_decl != nullptr && definingDecl != nullptr &&
-                 nondef_decl != definingDecl &&
-                 !explicit_specialization_has_source_forward_decl) {
-        retire_non_source_specialization_surface(
-            nondef_decl,
-            "VisitClassTemplateSpecializationDecl:anchored-nondef");
-      }
-      SgDeclarationStatement *defining_anchor =
-          nondef_decl != nullptr
-              ? static_cast<SgDeclarationStatement *>(nondef_decl)
-              : anchor_decl;
-      if (attach_defining_specialization_decl_here) {
-        move_decl_after(definingDecl, defining_anchor,
-                        "VisitClassTemplateSpecializationDecl:def");
-      } else if (definingDecl != nullptr && definingDecl != nondef_decl &&
-                 !preserve_attached_defining_specialization_decl) {
-        retire_non_source_specialization_surface(
-            definingDecl,
-            "VisitClassTemplateSpecializationDecl:anchored-defining");
-      }
-    } else {
-      if (attach_forward_specialization_decl_here) {
-        ensure_decl_in_scope_child_list_preserve_scope(
-            p_decl_attachment_session, nondef_decl, ordering_scope,
-            "VisitClassTemplateSpecializationDecl");
-      } else if (nondef_decl != nullptr && definingDecl != nullptr &&
-                 nondef_decl != definingDecl &&
-                 !explicit_specialization_has_source_forward_decl) {
-        retire_non_source_specialization_surface(
-            nondef_decl,
-            "VisitClassTemplateSpecializationDecl:unanchored-nondef");
-      }
-      if (attach_defining_specialization_decl_here) {
-        ensure_decl_in_scope_child_list_preserve_scope(
-            p_decl_attachment_session, definingDecl, ordering_scope,
-            "VisitClassTemplateSpecializationDecl:def");
-      } else if (definingDecl != nullptr && definingDecl != nondef_decl &&
-                 !preserve_attached_defining_specialization_decl) {
-        retire_non_source_specialization_surface(
-            definingDecl,
-            "VisitClassTemplateSpecializationDecl:unanchored-defining");
-      }
+    if (attach_defining_specialization_decl_here) {
+      insert_decl_in_scope_child_list_by_source_position_preserve_scope(
+          p_decl_attachment_session, definingDecl, parent_scope,
+          "VisitClassTemplateSpecializationDecl:def");
+    } else if (definingDecl != nullptr && definingDecl != nondef_decl &&
+               !preserve_attached_defining_specialization_decl) {
+      retire_non_source_specialization_surface(
+          definingDecl,
+          "VisitClassTemplateSpecializationDecl:ordered-defining");
     }
   }
   // The declaration scope is the specialization's canonical semantic scope.
