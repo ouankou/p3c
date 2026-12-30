@@ -89,6 +89,18 @@ static bool operations() {
   return sum == 13 && index == 2 && assigned == thrice;
 }
 
+static int calls;
+static void call() { ++calls; }
+
+static bool without_variables() {
+#pragma rose_outline
+  { call(); }
+  return calls == 1;
+}
+
 int main() {
-  return names() && elements() && members() && operations() ? 0 : 1;
+  return names() && elements() && members() && operations() &&
+                 without_variables()
+             ? 0
+             : 1;
 }
