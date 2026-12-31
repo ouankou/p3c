@@ -1260,24 +1260,63 @@ static bool classHasNonPublicConstructor(SgClassDefinition *cl_def) {
   return false;
 }
 
-/*!
- *  \brief Returns 'true' if the given variable use is a 'protected'
- *  or 'private' class member.
- */
-static SgClassDefinition *isProtPrivMember(SgVarRefExp *v) {
-  if (v) {
-    SgVariableSymbol *sym = v->get_symbol();
-    if (sym) {
-      SgInitializedName *name = sym->get_declaration();
-      ROSE_ASSERT(name != NULL);
-      SgClassDefinition *cl_def = isSgClassDefinition(name->get_scope());
-      if (cl_def != NULL && isProtPriv(name->get_declaration())) {
-        return cl_def;
-      }
-    }
+// The function or variable that an expression names
+static SgDeclarationStatement *namedDeclaration(SgNode *use) {
+  if (auto *variable = isSgVarRefExp(use)) {
+    SgInitializedName *name = variable->get_symbol()->get_declaration();
+    return isSgClassDefinition(name->get_scope()) != nullptr
+               ? name->get_declaration()
+               : nullptr;
   }
+  if (auto *function = isSgFunctionRefExp(use))
+    return function->get_symbol()->get_declaration();
+  if (auto *function = isSgMemberFunctionRefExp(use))
+    return function->get_symbol()->get_declaration();
+  if (auto *function = isSgTemplateMemberFunctionRefExp(use))
+    return function->get_symbol()->get_declaration();
+  auto *name = isSgNonrealRefExp(use);
+  if (name == nullptr)
+    return nullptr;
+  if (SgFunctionDeclaration *function =
+          name->get_resolved_function_declaration())
+    return function;
+  return name->get_resolved_variable_declaration();
+}
 
-  return NULL; // default: is not
+// An instance of a member template is as accessible as the template.
+static SgDeclarationStatement *
+withoutInstantiation(SgDeclarationStatement *declaration) {
+  SgDeclarationStatement *pattern = nullptr;
+  if (auto *function = isSgTemplateInstantiationFunctionDecl(declaration))
+    pattern = function->get_templateDeclaration();
+  else if (auto *function =
+               isSgTemplateInstantiationMemberFunctionDecl(declaration))
+    pattern = function->get_templateDeclaration();
+  else if (auto *record = isSgTemplateInstantiationDecl(declaration))
+    pattern = record->get_templateDeclaration();
+  return pattern != nullptr ? pattern : declaration;
+}
+
+static bool isMemberOfObject(SgNode *use) {
+  return isSgDotExp(use->get_parent()) != nullptr ||
+         isSgArrowExp(use->get_parent()) != nullptr;
+}
+
+// The classes that hide the function or variable that an expression names.
+// Without an object, the expression also names the classes around it.
+static std::vector<SgClassDefinition *> classesThatHide(SgNode *use) {
+  std::vector<SgClassDefinition *> classes;
+  const bool has_object = isMemberOfObject(use);
+  SgDeclarationStatement *declaration = namedDeclaration(use);
+  while (declaration != nullptr) {
+    auto *owner = isSgClassDefinition(declaration->get_scope());
+    if (owner == nullptr)
+      break;
+    if (isProtPriv(withoutInstantiation(declaration)))
+      classes.push_back(owner);
+    declaration = has_object ? nullptr : owner->get_declaration();
+  }
+  return classes;
 }
 
 static bool
@@ -1407,24 +1446,6 @@ SgClassDefinition *Outliner::classWithHiddenType(SgType *t) {
   return NULL;
 }
 
-/*!
- *  \brief Returns 'true' if the given member function is 'protected'
- *  or 'private'.
- */
-static SgClassDefinition *isProtPrivMember(SgMemberFunctionRefExp *f) {
-  if (f) {
-    SgMemberFunctionSymbol *sym = f->get_symbol();
-    if (sym) {
-      SgMemberFunctionDeclaration *f_decl = sym->get_declaration();
-      ROSE_ASSERT(f_decl);
-      SgClassDefinition *cl_def = sym->get_scope();
-      if (cl_def && isProtPriv(f_decl))
-        return cl_def;
-    }
-  }
-  return NULL; // default: is not
-}
-
 // An implicit instantiation has the friends of its template.
 static SgClassDefinition *definitionInSource(SgClassDefinition *definition) {
   auto *instantiation =
@@ -1502,15 +1523,261 @@ static SgClassDefinition *isProtPrivMember(SgNonrealRefExp *member) {
   return nullptr;
 }
 
+static bool isSameClass(SgClassDeclaration *declaration,
+                        SgClassDefinition *definition) {
+  return withoutInstantiation(declaration)->get_firstNondefiningDeclaration() ==
+         withoutInstantiation(definition->get_declaration())
+             ->get_firstNondefiningDeclaration();
+}
+
+// Calls a function for a class and its bases until it returns true.  It gets
+// whether only the class and its friends can reach the members of a base.
+static bool
+anyBase(SgClassDefinition *definition, bool is_hidden,
+        const std::function<bool(SgClassDefinition *, bool)> &matches) {
+  if (matches(definition, is_hidden))
+    return true;
+  for (SgBaseClass *base : definition->get_inheritances()) {
+    SgClassDeclaration *declaration = base->get_base_class();
+    declaration =
+        declaration != nullptr
+            ? isSgClassDeclaration(declaration->get_definingDeclaration())
+            : nullptr;
+    ROSE_ASSERT(base->get_baseClassModifier() != nullptr);
+    const SgAccessModifier &access =
+        base->get_baseClassModifier()->get_accessModifier();
+    const bool is_public =
+        access.isPublic() || (access.isDefault() &&
+                              definition->get_declaration()->get_class_type() !=
+                                  SgClassDeclaration::e_class);
+    if (declaration != nullptr && anyBase(declaration->get_definition(),
+                                          is_hidden || !is_public, matches))
+      return true;
+  }
+  return false;
+}
+
+// Whether a class hides a member or, unless an object stands in front of the
+// name, one of the classes around it.  A base is hidden, too, if the
+// inheritance isn't public.
+static bool hidesDeclaration(SgClassDefinition *definition,
+                             SgDeclarationStatement *declaration,
+                             bool has_object = false) {
+  auto *use = isSgNonrealDecl(declaration);
+  // An instance of a dependent template names the template first.
+  while (use != nullptr && use->get_templateDeclaration() != nullptr) {
+    declaration = use->get_templateDeclaration();
+    use = isSgNonrealDecl(declaration);
+  }
+  if (use != nullptr) {
+    // The type of the object can depend on a template parameter.
+    return anyBase(
+        definition, false, [use](SgClassDefinition *base, bool is_hidden) {
+          for (SgSymbol *symbol = base->lookup_symbol(use->get_name());
+               symbol != nullptr; symbol = base->next_any_symbol()) {
+            auto *member =
+                isSgAliasSymbol(symbol) == nullptr
+                    ? SageInterface::getEnclosingNode<SgDeclarationStatement>(
+                          symbol->get_symbol_basis(), true)
+                    : nullptr;
+            if (member != nullptr && (is_hidden || isProtPriv(member)))
+              return true;
+          }
+          return false;
+        });
+  }
+  while (declaration != nullptr) {
+    declaration = withoutInstantiation(declaration);
+    auto *owner = isSgClassDefinition(declaration->get_scope());
+    auto *record = isSgClassDeclaration(declaration);
+    if (anyBase(
+            definition, false, [&](SgClassDefinition *base, bool is_hidden) {
+              if (is_hidden && record != nullptr && isSameClass(record, base))
+                return true;
+              return owner != nullptr &&
+                     isSameClass(owner->get_declaration(), base) &&
+                     (is_hidden || isProtPriv(declaration));
+            }))
+      return true;
+    declaration =
+        owner != nullptr && !has_object ? owner->get_declaration() : nullptr;
+  }
+  return false;
+}
+
+// In templates, `object + 1` doesn't name the operator of the object's class.
+static bool hidesOperator(SgClassDefinition *definition) {
+  return anyBase(
+      definition, false, [](SgClassDefinition *base, bool is_hidden) {
+        const auto &members = base->get_members();
+        return std::any_of(
+            members.begin(), members.end(),
+            [is_hidden, base](SgDeclarationStatement *member) {
+              auto *function = isSgFunctionDeclaration(member);
+              // Friends are no members.
+              if (function == nullptr || function->get_scope() != base)
+                return false;
+              const auto &kind = function->get_specialFunctionModifier();
+              return (kind.isOperator() || kind.isConversion()) &&
+                     (is_hidden || isProtPriv(function));
+            });
+      });
+}
+
+namespace {
+// Searches code for something that a class hides.
+class HiddenMemberSearch {
+public:
+  explicit HiddenMemberSearch(SgClassDefinition *definition)
+      : definition(definition), hides_operator(hidesOperator(definition)) {}
+
+  bool isInTree(SgNode *root) {
+    const std::vector<SgNode *> nodes = ASTtools::writtenNodes(root);
+    return std::any_of(nodes.begin(), nodes.end(),
+                       [this](SgNode *node) { return isInNode(node); });
+  }
+
+private:
+  bool isInNode(SgNode *node) {
+    SgDeclarationStatement *declaration = namedDeclaration(node);
+    auto *cast = isSgCastExp(node);
+    const bool is_implicit =
+        cast != nullptr && cast->cast_type() == SgCastExp::e_implicit_cast;
+    if (is_implicit && isHiddenBase(cast->get_type()))
+      return true;
+    // The source doesn't write the other types of implicit conversions, or
+    // those of a function and of a call's result.
+    auto *object = isSgConstructorInitializer(node);
+    const bool has_written_types =
+        !is_implicit && declaration == nullptr &&
+        isSgFunctionCallExp(node) == nullptr &&
+        (object == nullptr || object->get_need_name());
+    if (auto *enumerator = isSgEnumVal(node))
+      declaration = enumerator->get_declaration();
+    if (declaration != nullptr &&
+        isInMember(declaration, isMemberOfObject(node)))
+      return true;
+    if (auto *name = isSgNonrealRefExp(node))
+      if (isInName(name->get_symbol()->get_declaration()))
+        return true;
+    if (has_written_types)
+      for (const auto &member : node->returnDataMemberPointers())
+        if (isInType(isSgType(member.first)))
+          return true;
+    return hides_operator && isOperand(isSgExpression(node));
+  }
+
+  // Only the class and its friends can convert a pointer to such a base.
+  bool isHiddenBase(SgType *type) const {
+    SgClassType *record = Rose::AST::resolvedClassType(type, true);
+    if (record == nullptr)
+      return false;
+    auto *target = isSgClassDeclaration(record->get_declaration());
+    return anyBase(definition, false,
+                   [target](SgClassDefinition *base, bool is_hidden) {
+                     return is_hidden && isSameClass(target, base);
+                   });
+  }
+
+  // Without an object, the name of a member needs the class in front of it.
+  bool isInMember(SgDeclarationStatement *member, bool has_object) {
+    if (hidesDeclaration(definition, member, has_object))
+      return true;
+    auto *owner = isSgClassDefinition(member->get_scope());
+    return !has_object && owner != nullptr &&
+           isInType(owner->get_declaration()->get_type());
+  }
+
+  // A dependent name has its qualifiers as owners of its scope.
+  bool isInName(SgNonrealDecl *use) {
+    for (; use != nullptr;
+         use = isSgNonrealDecl(SageBuilder::getDeclarationScopeOwner(
+             isSgDeclarationScope(use->get_scope()))))
+      if (!use->get_is_template_param() && hidesDeclaration(definition, use))
+        return true;
+    return false;
+  }
+
+  bool isInType(SgType *type) {
+    if (type == nullptr || !visited.insert(type).second)
+      return false;
+    if (auto *named = isSgNamedType(type)) {
+      SgDeclarationStatement *declaration = named->get_declaration();
+      auto *use = isSgNonrealDecl(declaration);
+      if (use != nullptr ? isInName(use)
+                         : hidesDeclaration(definition, declaration))
+        return true;
+    }
+    for (SgTemplateArgument *argument : ASTtools::templateArgumentsOf(type))
+      if (isInType(argument->get_type()))
+        return true;
+    for (SgExpression *expression : ASTtools::expressionsOf(type))
+      if (isInTree(expression))
+        return true;
+    // Another type can have a hidden one as its public name.
+    if (isSgTypedefType(type) != nullptr)
+      return false;
+    const auto parts = type->getInternalTypes();
+    return std::any_of(parts.begin(), parts.end(),
+                       [this](SgType *part) { return isInType(part); });
+  }
+
+  // Whether an expression can be an operand of the class's operators
+  bool isOperand(SgExpression *object) const {
+    if (object == nullptr || !object->has_semantic_value_type() ||
+        isSgExpression(object->get_parent()) == nullptr ||
+        isMemberOfObject(object))
+      return false;
+    SgClassDefinition *record =
+        definitionOfClass(Rose::AST::referencedType(object->get_type()));
+    return record != nullptr &&
+           isSameClass(record->get_declaration(), definition);
+  }
+
+  SgClassDefinition *const definition;
+  const bool hides_operator;
+  std::set<SgType *> visited;
+};
+} // namespace
+
+// The classes around the region of an outlined function whose private and
+// protected members the function uses.  Changing a class in a header would need
+// the header in the output, and a class in a function can't have a template as
+// a friend.
+static std::set<SgClassDefinition *> classesAround(SgFunctionDeclaration *func,
+                                                   SgStatement *region) {
+  std::set<SgClassDefinition *> classes;
+  const int file = SageInterface::getEnclosingSourceFile(region)
+                       ->get_file_info()
+                       ->get_physical_file_id();
+  SgNode *node = region;
+  while (isSgGlobal(node) == nullptr) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (function != nullptr && isSgClassDefinition(function->get_scope()))
+      node = function->get_scope();
+    else
+      node = node->get_parent();
+    auto *definition = isSgClassDefinition(node);
+    if (definition != nullptr &&
+        definition->get_file_info()->get_physical_file_id() == file &&
+        SageInterface::getEnclosingNode<SgFunctionDefinition>(definition) ==
+            nullptr &&
+        HiddenMemberSearch(definition).isInTree(func))
+      classes.insert(definition);
+  }
+  return classes;
+}
+
 /*!
  *  \brief Inserts all necessary friend declarations.
  *
  *  \returns A list of all generated friend declarations.
  *  func: the generated outlined function
  *  scope: the global scope that the functions belong to
+ *  region: the code that it was made from
  */
 static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
-                                        SgGlobal *scope) {
+                                        SgGlobal *scope, SgBasicBlock *region) {
   ROSE_ASSERT(func != nullptr && scope != nullptr);
 
   // Collect a list of all classes that need a 'friend' decl.
@@ -1519,10 +1786,20 @@ static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
   typedef set<SgClassDefinition *> ClassDefSet_t;
   ClassDefSet_t classes;
 
+  auto add = [func, &classes](SgClassDefinition *definition) {
+    // Local classes and lambdas move with the code that uses them.
+    if (!SageInterface::isAncestor(func, definition))
+      classes.insert(definitionInSource(definition));
+  };
+  for (SgClassDefinition *definition : classesAround(func, region))
+    add(definition);
+
   // better algorithm in one pass to find all types of nodes
   RoseAst ast(func);
   for (RoseAst::iterator i = ast.begin(); i != ast.end(); ++i) {
     SgClassDefinition *cl_def = NULL;
+    const std::vector<SgClassDefinition *> hiding = classesThatHide(*i);
+    std::for_each(hiding.begin(), hiding.end(), add);
     // variable declarations may use some private types.
     if (SgInitializedName *init_name = isSgInitializedName(*i)) {
       cl_def = Outliner::classWithHiddenType(init_name->get_type());
@@ -1530,36 +1807,14 @@ static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
       if (cl_def == NULL && isSgClassDefinition(init_name->get_scope()))
         cl_def = classWithHiddenCopyConstructor(init_name->get_type());
     } else if (SgVarRefExp *v_ref = isSgVarRefExp(*i)) {
-      cl_def = isProtPrivMember(v_ref);
-
-      if (enable_debug) {
-        printf("In insertFriendDecls(): after isProtPrivMember(): cl_def = "
-               "%p \n",
-               cl_def);
-        SgVariableSymbol *variableSymbol = v_ref->get_symbol();
-        ROSE_ASSERT(variableSymbol != NULL);
-        SgInitializedName *initializedName = variableSymbol->get_declaration();
-        ROSE_ASSERT(initializedName != NULL);
-        printf("In insertFriendDecls(): v_ref = %p = %s initializedName name "
-               "= %s \n",
-               v_ref, v_ref->class_name().c_str(),
-               initializedName->get_name().str());
-        printf("In insertFriendDecls(): cl_def = %p \n", cl_def);
-      }
-      if (cl_def == NULL) {
-        if (enable_debug) {
-          ROSE_ASSERT(v_ref->get_type() != NULL);
-          printf(
-              "Calling classWithHiddenType(): v_ref->get_type() = %p = %s \n",
-              v_ref->get_type(), v_ref->get_type()->class_name().c_str());
-        }
+      if (hiding.empty()) {
         cl_def = Outliner::classWithHiddenType(v_ref->get_type());
+        // The region of the clause copies the variable.
+        if (cl_def == NULL && v_ref->get_parent() != NULL &&
+            isSgOmpFirstprivateClause(v_ref->get_parent()->get_parent()))
+          cl_def = classWithHiddenCopyConstructor(
+              captureValueType(v_ref->get_type()));
       }
-      // The region of the clause copies the variable.
-      if (cl_def == NULL && v_ref->get_parent() != NULL &&
-          isSgOmpFirstprivateClause(v_ref->get_parent()->get_parent()))
-        cl_def =
-            classWithHiddenCopyConstructor(captureValueType(v_ref->get_type()));
     } else if (SgEnumVal *v_ref = isSgEnumVal(*i)) {
       // EnumVal may have a private type: TODO: all expressions should be
       // check against private type
@@ -1571,8 +1826,6 @@ static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
       cl_def = Outliner::classWithHiddenType(v_ref->get_type());
     } else if (auto *member = isSgNonrealRefExp(*i))
       cl_def = isProtPrivMember(member);
-    else if (SgMemberFunctionRefExp *f_ref = isSgMemberFunctionRefExp(*i))
-      cl_def = isProtPrivMember(f_ref);
     else if (SgConstructorInitializer *ctor = isSgConstructorInitializer(*i)) {
       // C++ constructors are called through SgConstructorInitializer, not
       // SgMemberFunctionRefExp.
@@ -1603,13 +1856,8 @@ static FuncDeclList_t insertFriendDecls(SgFunctionDeclaration *func,
       }
     }
 
-    // Local classes and lambdas move with the code that uses them.
-    if (cl_def != NULL && !SageInterface::isAncestor(func, cl_def)) {
-      if (enable_debug)
-        printf("Calling classes.insert(): variables: cl_def = %p = %s \n",
-               cl_def, cl_def->class_name().c_str());
-      classes.insert(definitionInSource(cl_def));
-    }
+    if (cl_def != NULL)
+      add(cl_def);
   } // end for RoseAst iterator
 
   FuncDeclList_t friends;
@@ -1706,7 +1954,7 @@ SgFunctionDeclaration *Outliner::insert(SgFunctionDeclaration *func,
 
   // Insert all necessary 'friend' declarations.
   FuncDeclList_t friendFunctionPrototypeList =
-      insertFriendDecls(func, src_global);
+      insertFriendDecls(func, src_global, target_outlined_code);
   SgFunctionDeclaration *sourceFileFunctionPrototype = NULL;
 
   // insert a pointer to function declaration if use_dlopen is true
