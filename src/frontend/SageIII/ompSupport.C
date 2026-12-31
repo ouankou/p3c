@@ -552,6 +552,33 @@ SgOmpClauseList *getOmpClauseList(SgStatement *node) {
   return list;
 }
 
+SgStatement *getVariant(SgOmpClause *clause) {
+  if (auto *when = isSgOmpWhenClause(clause))
+    return when->get_variant_directive();
+  if (auto *otherwise = isSgOmpOtherwiseClause(clause))
+    return otherwise->get_variant_directive();
+  // The old name of the otherwise clause
+  auto *otherwise = isSgOmpDefaultClause(clause);
+  ROSE_ASSERT(otherwise != nullptr);
+  return otherwise->get_variant_directive();
+}
+
+SgOmpBodyStatement *findRegionOwner(SgStatement *variant) {
+  auto *directive = isSgOmpBodyStatement(variant);
+  // The parts of a combined directive are nested.
+  while (directive != nullptr && directive->get_body() != nullptr)
+    directive = isSgOmpBodyStatement(directive->get_body());
+  return directive;
+}
+
+bool hasRegion(SgOmpMetadirectiveStatement *directive) {
+  const SgOmpClausePtrList &clauses =
+      getOmpClauseList(directive)->get_clauses();
+  return std::any_of(clauses.begin(), clauses.end(), [](SgOmpClause *clause) {
+    return findRegionOwner(getVariant(clause)) != nullptr;
+  });
+}
+
 void addOmpClause(SgStatement *node, SgOmpClause *clause) {
   if (node == NULL || clause == NULL) {
     fprintf(stderr,

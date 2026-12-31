@@ -9655,8 +9655,13 @@ void UnparseLanguageIndependentConstructs::unparseOmpGenericStatement(
     }
   });
   // Body-owning directives require an exact structural body. Standalone and
-  // declarative directives have distinct AST types.
+  // declarative directives have distinct AST types, except for metadirectives
+  // whose variants all stand alone.
   SgOmpBodyStatement *b_stmt = isSgOmpBodyStatement(stmt);
+  auto *metadirective = isSgOmpMetadirectiveStatement(stmt);
+  if (metadirective != nullptr && metadirective->get_body() == nullptr &&
+      !emit_cxx_explicit_end && !OmpSupport::hasRegion(metadirective))
+    return;
   if (!isVariant && b_stmt != nullptr) {
     if (b_stmt->get_body() == nullptr) {
       fprintf(stderr,

@@ -289,7 +289,8 @@ void replacePragma(SgPragmaDeclaration *pragma, SgStatement *statement) {
   // The statement needs its place in the tree before it can take over the
   // comments.
   replaceStatement(pragma, statement);
-  if (auto *directive = isSgOmpBodyStatement(statement))
+  auto *directive = isSgOmpBodyStatement(statement);
+  if (directive != nullptr && directive->get_body() != nullptr)
     movePreprocessingInfo(pragma, findBody(directive), PreprocessingInfo::after,
                           PreprocessingInfo::before, true);
   movePreprocessingInfo(pragma, statement);
