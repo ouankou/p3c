@@ -43,8 +43,28 @@ public:
   SgExpression *buildMember(SgClassDefinition *definition,
                             const std::string &name) const;
 
+  // What "this" points to
+  struct Object {
+    SgSymbol *class_symbol;
+    SgType *type;
+  };
+  // Nothing outside of the member functions that have an object
+  std::optional<Object> object() const;
   SgExpression *buildThis() const;
 
+  using Functions = std::vector<SgFunctionSymbol *>;
+  // The functions that the name can mean in a call with arguments of these
+  // types: those that are visible here, and without a "::" also those in the
+  // namespaces of the types. There is none if it means something else, such as
+  // a variable.
+  struct CalledFunctions {
+    Functions functions;
+    // The block that declares them, without "using", or null
+    SgScopeStatement *block = nullptr;
+  };
+  CalledFunctions calledFunctions(const std::vector<Component> &components,
+                                  bool global,
+                                  const std::vector<SgType *> &arguments) const;
   // Whether a call can leave out the argument for the parameter. Each visible
   // declaration can add defaults, but those of a block have their own ones.
   bool hasDefaultArgument(SgFunctionDeclaration *declared, size_t parameter,
@@ -52,6 +72,10 @@ public:
   // The same for a parameter of a function template
   bool hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
                                   size_t parameter) const;
+  // The member functions with the name, also without a "::". There is none if
+  // the member is a variable.
+  Functions memberFunctions(SgClassDefinition *definition,
+                            const std::string &name) const;
 
   struct OperatorFunction {
     SgFunctionSymbol *symbol;
@@ -96,11 +120,17 @@ private:
     Symbols symbols;
     SgTemplateParameter *parameter = nullptr;
     int parameter_position = 0;
+    // The block that declares a function with the name, without "using"
+    SgScopeStatement *block = nullptr;
   };
 
   bool precedesDirective(SgNode *declaration) const;
   bool isVisible(SgSymbol *symbol, SgScopeStatement *scope) const;
   bool isHiddenFriend(SgSymbol *symbol) const;
+  // The functions with the name that a block declares. Their symbols are in the
+  // namespace around it.
+  std::vector<SgFunctionDeclaration *>
+  functionsOfBlock(SgScopeStatement *scope, const std::string &name) const;
   Symbols namesInScope(SgScopeStatement *scope, const std::string &name,
                        Kind kind) const;
   void addNamesInClass(SgClassDefinition *definition,
@@ -118,6 +148,9 @@ private:
   Found namesAtDirective(const std::string &name, Kind kind) const;
   Found find(const std::vector<Component> &components, bool global,
              Kind kind) const;
+  // The functions that C++ finds because of the arguments' types
+  Symbols functionsOfArguments(const std::string &name,
+                               const std::vector<SgType *> &arguments) const;
   // Whether a visible declaration of the function has the property. The block
   // is the one that declares the function, or null.
   bool isGivenByDeclaration(

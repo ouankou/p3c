@@ -426,6 +426,7 @@ set(_rex_openmp_semantic_positive_sources
   rex_openmp_simd_semantic_positive.c
   rex_openmp_target_if_semantic_positive.c
   rex_openmp_thread_local_copyprivate.cpp
+  rex_openmp_used_names.cpp
   rex_openmp_user_allocator_semantic_positive.c)
 foreach(_source IN LISTS _rex_openmp_semantic_positive_sources)
   string(MAKE_C_IDENTIFIER "${_source}" _name)
@@ -452,6 +453,7 @@ foreach(_source IN LISTS _rex_openmp_semantic_positive_sources)
       ${_semantic_flags}
       -rose:skip_unparse
       -rose:skipfinalCompileStep
+      -I${CMAKE_CURRENT_SOURCE_DIR}
       -c
       ${_output})
   set_tests_properties(OMPTEST_${_name}_translation
@@ -675,11 +677,14 @@ foreach(_input
     rex_openmp_conversions.cpp
     rex_openmp_expression_types.c
     rex_openmp_expression_types.cpp
+    rex_openmp_function_templates.cpp
     rex_openmp_header_classes.cpp
     rex_openmp_operator_templates.cpp
     rex_openmp_operators.cpp
+    rex_openmp_overloaded_calls.cpp
     rex_openmp_rewritten_comparisons.cpp
-    rex_openmp_unknown_bounds.cpp)
+    rex_openmp_unknown_bounds.cpp
+    rex_openmp_used_functions.cpp)
   string(REPLACE "." "_" _name ${_input})
   string(REGEX REPLACE ".*\\." "" _language ${_input})
   set(_standard ${_standard_${_language}})
@@ -1175,15 +1180,43 @@ add_test(
 set_tests_properties(OMPTEST_rex_openmp_macros_in_clauses
   PROPERTIES LABELS "OMPTEST;rex")
 
-foreach(_expression "call_operator|operator()" "operator|operator+")
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_overloaded_calls_template_is_rejected
+  rex_openmp_overloaded_calls_invalid.cpp CXX
+  "REX_OMP_AST_INVARIANT[overloaded-call]: an instance of the function template 'over' can be better than the other functions"
+  -DTEMPLATE)
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_overloaded_calls_only_templates_is_rejected
+  rex_openmp_overloaded_calls_invalid.cpp CXX
+  "REX_OMP_AST_INVARIANT[overloaded-call]: 'over' is a function template"
+  -DONLY_TEMPLATES)
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_overloaded_calls_dependent_is_rejected
+  rex_openmp_overloaded_calls_invalid.cpp CXX
+  "REX_OMP_AST_INVARIANT[overloaded-call]: p3c can't choose the function 'over' for arguments that depend on a template"
+  -DDEPENDENT)
+set(_better_instance "can be better than the other functions")
+set(_converting_template
+    "a template that converts an argument can decide which function 'over' is")
+foreach(
+  _expression
+  "reference|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
+  "class_argument|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
+  "exception_specification|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
+  "bit_integer|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
+  "type_transform|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
+  "call_operator|[operator-call]: an instance of the function template 'operator()' ${_better_instance}"
+  "operator|[operator-call]: an instance of the function template 'operator+' ${_better_instance}"
+  "constructor|[overloaded-call]: ${_converting_template}"
+  "conversion|[overloaded-call]: ${_converting_template}")
   string(REPLACE "|" ";" _expression "${_expression}")
   list(GET _expression 0 _name)
-  list(GET _expression 1 _function)
+  list(GET _expression 1 _message)
   string(TOUPPER ${_name} _mode)
   add_rex_openmp_semantic_negative(
     OMPTEST_rex_openmp_function_templates_${_name}_is_rejected
     rex_openmp_function_templates_invalid.cpp CXX
-    "REX_OMP_AST_INVARIANT[operator-call]: an instance of the function template '${_function}' can be better than the other functions"
+    "REX_OMP_AST_INVARIANT${_message}"
     -D${_mode})
 endforeach()
 add_rex_openmp_semantic_negative(

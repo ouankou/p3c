@@ -334,21 +334,14 @@ SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
     return buildBinary(operatorOf(kind.assignment.op), *kind.assignment.target,
                        *kind.assignment.value);
   case ROUP_EXPR_KIND_CALL: {
-    SgExpression *callee = build(*kind.call.callee);
-    return expressions_.buildCall(callee, buildList(kind.call.arguments));
+    SgExprListExp *arguments = buildList(kind.call.arguments);
+    return expressions_.buildCall(buildCallee(*kind.call.callee, *arguments),
+                                  arguments);
   }
   case ROUP_EXPR_KIND_SUBSCRIPT:
     return buildSubscript(kind.subscript);
-  case ROUP_EXPR_KIND_MEMBER: {
-    const RoupQualifiedName &member = kind.member.member;
-    if (member.root.tag != ROUP_NAME_ROOT_LOCAL || member.segments.count != 1 ||
-        member.segments.items->template_arguments != nullptr)
-      unsupported("the qualified member in '" + spelling(expression.span) +
-                  "'");
-    return expressions_.buildMember(
-        build(*kind.member.base), stringOf(member.segments.items->identifier),
-        kind.member.access == ROUP_MEMBER_ACCESS_ARROW);
-  }
+  case ROUP_EXPR_KIND_MEMBER:
+    return buildMember(expression, nullptr);
   case ROUP_EXPR_KIND_POSTFIX:
     return expressions_.buildUnary(kind.postfix.op == ROUP_POSTFIX_OP_INCREMENT
                                        ? SgFunctionCallExp::e_postfix_increment
@@ -356,6 +349,34 @@ SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
                                    build(*kind.postfix.operand));
   default:
     unsupported("'" + spelling(expression.span) + "'");
+  }
+}
+
+SgExpression *
+RoupExpressions::buildMember(const RoupExpr &expression,
+                             const SgExprListExp *arguments) const {
+  const RoupExprKindMember &access = expression.kind.member;
+  const RoupQualifiedName &member = access.member;
+  if (member.root.tag != ROUP_NAME_ROOT_LOCAL || member.segments.count != 1 ||
+      member.segments.items->template_arguments != nullptr)
+    unsupported("the qualified member in '" + spelling(expression.span) + "'");
+  return expressions_.buildMember(
+      build(*access.base), stringOf(member.segments.items->identifier),
+      access.access == ROUP_MEMBER_ACCESS_ARROW, arguments);
+}
+
+SgExpression *
+RoupExpressions::buildCallee(const RoupExpr &expression,
+                             const SgExprListExp &arguments) const {
+  switch (expression.kind.tag) {
+  case ROUP_EXPR_KIND_NAME: {
+    const Name name(*this, expression.kind.name);
+    return expressions_.buildCallee(name.components, name.is_global, arguments);
+  }
+  case ROUP_EXPR_KIND_MEMBER:
+    return buildMember(expression, &arguments);
+  default:
+    return build(expression);
   }
 }
 

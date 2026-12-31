@@ -137,6 +137,10 @@ SgType *promotedBitField(SgExpression *expression);
 bool haveSameParameters(SgFunctionDeclaration *first,
                         SgFunctionDeclaration *second);
 
+// Whether a member function hides one of a base class that a using declaration
+// names
+bool isHiding(SgFunctionDeclaration *own, SgFunctionDeclaration *used);
+
 // Whether one of the first conversions is better
 bool isOneBetter(const ArgumentConversions &first,
                  const ArgumentConversions &second);

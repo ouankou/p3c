@@ -45,8 +45,13 @@ public:
   SgExpression *buildConditional(SgExpression *condition,
                                  SgExpression *true_expression,
                                  SgExpression *false_expression) const;
+  // In a call, the arguments choose among the functions with the name.
   SgExpression *buildMember(SgExpression *base, const std::string &name,
-                            bool through_pointer) const;
+                            bool through_pointer,
+                            const SgExprListExp *arguments = nullptr) const;
+  // The name of what is called with the arguments, see DirectiveNames
+  SgExpression *buildCallee(const std::vector<DirectiveNames::Component> &name,
+                            bool global, const SgExprListExp &arguments) const;
   // A call of a function or of an object with an operator()
   SgExpression *buildCall(SgExpression *callee, SgExprListExp *arguments) const;
   SgExpression *buildInteger(const Integer &integer,
@@ -62,9 +67,6 @@ private:
   DirectiveExpressions(SgNode *directive, const DirectiveNames &names)
       : names(names), types(directive), operators_(names),
         directive_(directive) {}
-
-  SgExpression *buildMemberReference(SgType *object_type,
-                                     const std::string &name) const;
 
   const DirectiveOperators operators_;
   SgNode *directive_;

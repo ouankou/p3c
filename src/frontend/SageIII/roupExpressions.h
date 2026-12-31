@@ -53,6 +53,12 @@ private:
   SgExpression *buildBinary(DirectiveExpressions::Operator operation,
                             const RoupExpr &left, const RoupExpr &right) const;
   SgExpression *buildSubscript(const RoupExprKindSubscript &subscript) const;
+  // The arguments are null if the member isn't called.
+  SgExpression *buildMember(const RoupExpr &expression,
+                            const SgExprListExp *arguments) const;
+  // The called expression, whose meaning can depend on the arguments
+  SgExpression *buildCallee(const RoupExpr &expression,
+                            const SgExprListExp &arguments) const;
   Operand buildOperand(const RoupTypeOrExpression &operand) const;
   SgType *findType(const RoupQualifiedName &name, bool is_tag) const;
   SgType *findType(const RoupCTypeKindNamed &type) const;

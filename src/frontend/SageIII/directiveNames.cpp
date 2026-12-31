@@ -110,13 +110,56 @@ bool hasVirtualBase(SgClassDefinition *definition, SgClassDefinition *base) {
   return false;
 }
 
-// The functions called name that a using declaration of one of them brings into
-// its scope. In a namespace, those are the ones that are declared before it.
+// The inline namespaces that are declared directly in the scope: their names
+// count as names of the scope.
+std::vector<SgNamespaceDeclarationStatement *>
+inlineNamespaces(SgScopeStatement *scope) {
+  std::vector<SgNamespaceDeclarationStatement *> result;
+  if (isNamespace(scope))
+    for (SgStatement *statement : statementsOf(scope))
+      if (auto *inner = isSgNamespaceDeclarationStatement(statement))
+        if (inner->get_isInlinedNamespace())
+          result.push_back(inner);
+  return result;
+}
+
+// Removes the functions of base classes that a function of the class itself
+// hides
+void removeHidden(std::vector<SgSymbol *> &symbols, SgScopeStatement *scope) {
+  if (isSgClassDefinition(scope) == nullptr)
+    return;
+  const auto isOwn = [scope](SgFunctionSymbol *function) {
+    return function->get_declaration()->get_scope() == scope;
+  };
+  const std::vector<SgSymbol *> all = symbols;
+  const auto isHidden = [&all, &isOwn](SgSymbol *symbol) {
+    auto *function = isSgFunctionSymbol(symbol);
+    return function != nullptr && !isOwn(function) &&
+           std::any_of(all.begin(), all.end(), [&](SgSymbol *other) {
+             auto *own = isSgFunctionSymbol(other);
+             return own != nullptr && isOwn(own) &&
+                    isHiding(own->get_declaration(),
+                             function->get_declaration());
+           });
+  };
+  symbols.erase(std::remove_if(symbols.begin(), symbols.end(), isHidden),
+                symbols.end());
+}
+
+std::vector<SgSymbol *> usedSymbols(SgUsingDeclarationStatement *used,
+                                    const std::string &name);
+
+// The functions called name that the using declaration finds in a scope. In a
+// namespace, those are the ones that are declared before it.
 std::vector<SgSymbol *> usedFunctions(SgUsingDeclarationStatement *used,
-                                      SgFunctionDeclaration *function,
+                                      SgScopeStatement *scope,
                                       const std::string &name) {
-  SgScopeStatement *scope = canonicalScope(function->get_scope());
   std::vector<SgSymbol *> result;
+  const auto add = [&result](SgSymbol *symbol) {
+    if (isSgFunctionSymbol(symbol) != nullptr &&
+        std::find(result.begin(), result.end(), symbol) == result.end())
+      result.push_back(symbol);
+  };
   const auto range =
       scope->get_symbol_table()->get_table()->equal_range(SgName(name));
   for (auto entry = range.first; entry != range.second; ++entry) {
@@ -129,14 +172,29 @@ std::vector<SgSymbol *> usedFunctions(SgUsingDeclarationStatement *used,
     SgDeclarationStatement *declaration = overload->get_declaration();
     if (auto *first = declaration->get_firstNondefiningDeclaration())
       declaration = first;
-    if (isNamespace(scope) && sourceOrder(declaration) > sourceOrder(used))
-      continue;
-    result.push_back(symbol);
+    if (!isNamespace(scope) || sourceOrder(declaration) <= sourceOrder(used))
+      add(overload);
   }
+  for (SgStatement *statement : statementsOf(scope))
+    if (auto *other = isSgUsingDeclarationStatement(statement))
+      if (!isNamespace(scope) || sourceOrder(other) < sourceOrder(used))
+        for (SgSymbol *symbol : usedSymbols(other, name))
+          add(symbol);
+  for (auto *inner : inlineNamespaces(scope))
+    if (sourceOrder(inner) < sourceOrder(used))
+      for (SgSymbol *symbol : usedFunctions(used, namespaceScope(inner), name))
+        add(symbol);
+  removeHidden(result, scope);
+  auto *definition = isSgClassDefinition(scope);
+  if (definition != nullptr && result.empty())
+    for (SgBaseClass *base : definition->get_inheritances())
+      if (auto *base_definition =
+              definitionOf(isSgClassDeclaration(base->get_base_class())))
+        for (SgSymbol *symbol : usedFunctions(used, base_definition, name))
+          add(symbol);
   return result;
 }
 
-// What the using declaration gives the name
 std::vector<SgSymbol *> usedSymbols(SgUsingDeclarationStatement *used,
                                     const std::string &name) {
   std::vector<SgInitializedName *> names;
@@ -158,8 +216,18 @@ std::vector<SgSymbol *> usedSymbols(SgUsingDeclarationStatement *used,
       !used->get_source_has_enum())
     if (auto *symbol = declaration->get_symbol_from_symbol_table())
       if (symbol->get_name() == name) {
-        if (auto *function = isSgFunctionDeclaration(declaration))
-          return usedFunctions(used, function, name);
+        if (isSgFunctionDeclaration(declaration) != nullptr) {
+          if (SgScopeStatement *scope = used->get_named_scope())
+            result = usedFunctions(used, canonicalScope(scope), name);
+          // The scope can also have it from the namespace of a using directive.
+          if (std::find(result.begin(), result.end(), symbol) == result.end())
+            for (SgSymbol *function : usedFunctions(
+                     used, canonicalScope(declaration->get_scope()), name))
+              if (std::find(result.begin(), result.end(), function) ==
+                  result.end())
+                result.push_back(function);
+          return result;
+        }
         result.push_back(symbol);
       }
   return result;
@@ -239,11 +307,8 @@ private:
     if (definition != nullptr &&
         definition->get_namespaceDeclaration()->get_isInlinedNamespace())
       addNamespace(definition->get_namespaceDeclaration()->get_scope());
-    for (SgStatement *statement : statementsOf(scope)) {
-      auto *inner = isSgNamespaceDeclarationStatement(statement);
-      if (inner != nullptr && inner->get_isInlinedNamespace())
-        addNamespace(namespaceScope(inner));
-    }
+    for (auto *inner : inlineNamespaces(scope))
+      addNamespace(namespaceScope(inner));
   }
 
   void addNamespaceAround(SgDeclarationStatement *declaration) {
@@ -312,6 +377,19 @@ private:
   std::set<SgScopeStatement *> namespaces_;
   std::set<SgClassDefinition *> classes_;
 };
+
+// Empty if one of the symbols isn't a function
+DirectiveNames::Functions
+onlyFunctions(const std::vector<SgSymbol *> &symbols) {
+  DirectiveNames::Functions result;
+  for (SgSymbol *symbol : symbols) {
+    auto *function = isSgFunctionSymbol(symbol);
+    if (function == nullptr)
+      return {};
+    result.push_back(function);
+  }
+  return result;
+}
 
 SgNode *requireQualifier(const std::vector<SgSymbol *> &symbols,
                          const std::string &name) {
@@ -503,8 +581,20 @@ bool DirectiveNames::isVisible(SgSymbol *symbol,
       declarations.push_back(variable);
   } else if (auto *declaration =
                  isSgDeclarationStatement(symbol->get_symbol_basis())) {
-    declarations = {declaration, declaration->get_firstNondefiningDeclaration(),
-                    declaration->get_definingDeclaration()};
+    SgDeclarationStatement *first =
+        declaration->get_firstNondefiningDeclaration();
+    declarations = {declaration, first, declaration->get_definingDeclaration()};
+    // A declaration in a block says nothing about the namespace around it.
+    if (first != nullptr && isSgFunctionDeclaration(first) != nullptr &&
+        isSgBasicBlock(first->get_parent()) != nullptr) {
+      declarations.clear();
+      for (SgStatement *statement : statementsOf(scope))
+        if (auto *function = isSgFunctionDeclaration(statement))
+          if (canonicalFunction(function) == first)
+            declarations.push_back(function);
+      if (declarations.empty())
+        return false;
+    }
   }
   return is_declared(declarations) && !isHiddenFriend(symbol);
 }
@@ -530,6 +620,19 @@ bool DirectiveNames::isHiddenFriend(SgSymbol *symbol) const {
   const std::vector<SgStatement *> statements =
       statementsOf(canonicalScope(function->get_scope()));
   return std::none_of(statements.begin(), statements.end(), is_visible);
+}
+
+std::vector<SgFunctionDeclaration *>
+DirectiveNames::functionsOfBlock(SgScopeStatement *scope,
+                                 const std::string &name) const {
+  std::vector<SgFunctionDeclaration *> functions;
+  if (isNamespace(scope) || isSgClassDefinition(scope) != nullptr)
+    return functions;
+  for (SgStatement *statement : statementsOf(scope))
+    if (auto *function = isSgFunctionDeclaration(statement))
+      if (function->get_name() == name && precedesDirective(function))
+        functions.push_back(function);
+  return functions;
 }
 
 DirectiveNames::Symbols DirectiveNames::namesInScope(SgScopeStatement *scope,
@@ -579,6 +682,8 @@ DirectiveNames::Symbols DirectiveNames::namesInScope(SgScopeStatement *scope,
   // Only functions share their name with other declarations.
   if (!result.empty() && isSgFunctionSymbol(result.front()) == nullptr)
     return result;
+  for (SgFunctionDeclaration *function : functionsOfBlock(scope, name))
+    add(canonicalFunction(function)->get_symbol_from_symbol_table());
   for (SgStatement *statement : statementsOf(scope)) {
     if (auto *alias = isSgNamespaceAliasDeclarationStatement(statement)) {
       if (alias->get_name() == name && precedesDirective(alias))
@@ -589,6 +694,11 @@ DirectiveNames::Symbols DirectiveNames::namesInScope(SgScopeStatement *scope,
           add(symbol);
     }
   }
+  for (auto *inner : inlineNamespaces(scope))
+    if (precedesDirective(inner))
+      for (SgSymbol *symbol : namesInScope(namespaceScope(inner), name, kind))
+        add(symbol);
+  removeHidden(result, scope);
   return result;
 }
 
@@ -764,9 +874,10 @@ DirectiveNames::Found DirectiveNames::namesAtDirective(const std::string &name,
     scope = canonicalScope(scope);
     auto *class_definition = isSgClassDefinition(scope);
     Symbols &result = found.symbols;
-    if (class_definition == nullptr)
+    if (class_definition == nullptr) {
       result = namesInScope(scope, name, kind);
-    else if (kind != Kind::free_function)
+      found.block = functionsOfBlock(scope, name).empty() ? nullptr : scope;
+    } else if (kind != Kind::free_function)
       result = namesInClass(class_definition, name, kind);
     nominate(scope);
     // The directives in a nominated namespace count as if they were here.
@@ -871,6 +982,75 @@ SgExpression *DirectiveNames::buildMember(SgClassDefinition *definition,
                         false);
 }
 
+std::vector<DirectiveNames::OperatorFunction>
+DirectiveNames::operatorFunctions(const std::string &name,
+                                  const std::vector<SgType *> &operands) const {
+  std::vector<OperatorFunction> result;
+  const auto add = [&result](SgSymbol *symbol, SgClassDefinition *definition) {
+    auto *function = isSgFunctionSymbol(symbol);
+    if (function != nullptr &&
+        std::none_of(result.begin(), result.end(),
+                     [function](const OperatorFunction &other) {
+                       return other.symbol == function;
+                     }))
+      result.push_back({function, definition});
+  };
+  if (auto *object = isSgClassType(operands.front()))
+    if (auto *definition =
+            definitionOf(isSgClassDeclaration(object->get_declaration())))
+      for (const Member &member : membersOfClass(definition, name, Kind::value))
+        add(member.symbol, member.definition);
+  for (SgSymbol *symbol : namesAtDirective(name, Kind::free_function).symbols)
+    add(symbol, nullptr);
+  for (SgSymbol *symbol : functionsOfArguments(name, operands))
+    add(symbol, nullptr);
+  return result;
+}
+
+DirectiveNames::Symbols DirectiveNames::functionsOfArguments(
+    const std::string &name, const std::vector<SgType *> &arguments) const {
+  Symbols functions;
+  const AssociatedEntities entities(arguments);
+  for (SgScopeStatement *scope : entities.namespaces()) {
+    for (SgSymbol *symbol : namesInScope(scope, name, Kind::free_function))
+      functions.push_back(symbol);
+    const auto range =
+        scope->get_symbol_table()->get_table()->equal_range(SgName(name));
+    for (auto entry = range.first; entry != range.second; ++entry) {
+      auto *function = isSgFunctionSymbol(entry->second);
+      if (function != nullptr && isHiddenFriend(function) &&
+          entities.haveFriend(function->get_declaration()))
+        functions.push_back(function);
+    }
+  }
+  return functions;
+}
+
+DirectiveNames::CalledFunctions
+DirectiveNames::calledFunctions(const std::vector<Component> &components,
+                                bool global,
+                                const std::vector<SgType *> &arguments) const {
+  if (components.back().template_arguments != nullptr)
+    return {};
+  const Found found = find(components, global, Kind::value);
+  if (found.parameter != nullptr)
+    return {};
+  Symbols symbols = found.symbols;
+  // A variable, a member function or a function that a block declares hides the
+  // functions of the namespaces.
+  const bool is_hiding =
+      found.block != nullptr ||
+      std::any_of(symbols.begin(), symbols.end(),
+                  [](SgSymbol *symbol) { return !isFreeFunction(symbol); });
+  if (!global && components.size() == 1 && !is_hiding &&
+      SageInterface::is_Cxx_language())
+    for (SgSymbol *symbol :
+         functionsOfArguments(components.front().name, arguments))
+      if (std::find(symbols.begin(), symbols.end(), symbol) == symbols.end())
+        symbols.push_back(symbol);
+  return {onlyFunctions(symbols), found.block};
+}
+
 bool DirectiveNames::isGivenByDeclaration(
     SgFunctionDeclaration *declared, SgScopeStatement *block,
     const std::function<bool(SgFunctionDeclaration *)> &isGivenBy) const {
@@ -925,41 +1105,10 @@ bool DirectiveNames::hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
       });
 }
 
-std::vector<DirectiveNames::OperatorFunction>
-DirectiveNames::operatorFunctions(const std::string &name,
-                                  const std::vector<SgType *> &operands) const {
-  std::vector<OperatorFunction> result;
-  const auto add = [&result](SgSymbol *symbol, SgClassDefinition *definition) {
-    auto *function = isSgFunctionSymbol(symbol);
-    if (function != nullptr &&
-        std::none_of(result.begin(), result.end(),
-                     [function](const OperatorFunction &other) {
-                       return other.symbol == function;
-                     }))
-      result.push_back({function, definition});
-  };
-  if (auto *object = isSgClassType(operands.front()))
-    if (auto *definition =
-            definitionOf(isSgClassDeclaration(object->get_declaration())))
-      for (const Member &member : membersOfClass(definition, name, Kind::value))
-        add(member.symbol, member.definition);
-  Symbols functions = namesAtDirective(name, Kind::free_function).symbols;
-  const AssociatedEntities entities(operands);
-  for (SgScopeStatement *scope : entities.namespaces()) {
-    for (SgSymbol *symbol : namesInScope(scope, name, Kind::free_function))
-      functions.push_back(symbol);
-    const auto range =
-        scope->get_symbol_table()->get_table()->equal_range(SgName(name));
-    for (auto entry = range.first; entry != range.second; ++entry) {
-      auto *function = isSgFunctionSymbol(entry->second);
-      if (function != nullptr && isHiddenFriend(function) &&
-          entities.haveFriend(function->get_declaration()))
-        functions.push_back(function);
-    }
-  }
-  for (SgSymbol *symbol : functions)
-    add(symbol, nullptr);
-  return result;
+DirectiveNames::Functions
+DirectiveNames::memberFunctions(SgClassDefinition *definition,
+                                const std::string &name) const {
+  return onlyFunctions(namesInClass(definition, name, Kind::value));
 }
 
 bool DirectiveNames::isRewriteTarget(const OperatorFunction &equality,
@@ -983,7 +1132,7 @@ bool DirectiveNames::isRewriteTarget(const OperatorFunction &equality,
       });
 }
 
-SgExpression *DirectiveNames::buildThis() const {
+std::optional<DirectiveNames::Object> DirectiveNames::object() const {
   SgFunctionDeclaration *function =
       described_ != nullptr
           ? described_
@@ -1009,7 +1158,7 @@ SgExpression *DirectiveNames::buildThis() const {
   SgMemberFunctionType *type =
       member != nullptr ? isSgMemberFunctionType(member->get_type()) : nullptr;
   if (symbol == nullptr || type == nullptr)
-    fail("'this' is outside of the member functions of a class");
+    return std::nullopt;
   SgType *object_type = symbol->get_type();
   if (type->isConstFunc() || type->isVolatileFunc() || type->isRestrictFunc()) {
     SgTypeModifier modifier;
@@ -1021,6 +1170,13 @@ SgExpression *DirectiveNames::buildThis() const {
       modifier.setRestrict();
     object_type = SageBuilder::buildModifierType(object_type, modifier);
   }
-  return SageBuilder::buildThisExp(symbol,
-                                   SgPointerType::createType(object_type));
+  return Object{symbol, object_type};
+}
+
+SgExpression *DirectiveNames::buildThis() const {
+  const std::optional<Object> found = object();
+  if (!found)
+    fail("'this' is outside of the member functions of a class");
+  return SageBuilder::buildThisExp(found->class_symbol,
+                                   SgPointerType::createType(found->type));
 }

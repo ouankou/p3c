@@ -454,6 +454,24 @@ bool haveSameParameters(SgFunctionDeclaration *first,
                     SageInterface::isEquivalentType);
 }
 
+bool isHiding(SgFunctionDeclaration *own, SgFunctionDeclaration *used) {
+  if (!haveSameParameters(own, used))
+    return false;
+  if (SageInterface::isStatic(own) || SageInterface::isStatic(used))
+    return true;
+  auto *type = isSgMemberFunctionType(own->get_type());
+  auto *other = isSgMemberFunctionType(used->get_type());
+  ROSE_ASSERT(type != nullptr && other != nullptr);
+  const auto isForAnyValue = [](SgMemberFunctionType *function) {
+    return !function->isLvalueReferenceFunc() &&
+           !function->isRvalueReferenceFunc();
+  };
+  return type->isConstFunc() == other->isConstFunc() &&
+         type->isVolatileFunc() == other->isVolatileFunc() &&
+         (isForAnyValue(type) || isForAnyValue(other) ||
+          type->isLvalueReferenceFunc() == other->isLvalueReferenceFunc());
+}
+
 bool isBeforeCxx20(SgNode *target) {
   const auto standard =
       SageInterface::getEnclosingSourceFile(target)->get_standard();

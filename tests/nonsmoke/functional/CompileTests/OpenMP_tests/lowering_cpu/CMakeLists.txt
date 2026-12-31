@@ -122,6 +122,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_preprocessor_conditionals.c
     rex_omp_lowering_reduction_limits.c
     rex_omp_lowering_reduction_operators.c
+    rex_omp_lowering_overloaded_calls.cpp
     rex_omp_lowering_region_declarations.cpp
     rex_omp_lowering_region_prototypes.c
     rex_omp_lowering_region_prototypes.cpp
@@ -227,6 +228,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_base_members.cpp
     rex_omp_lowering_commented_types.cpp
     rex_omp_lowering_constants.cpp
+    rex_omp_lowering_overloaded_calls.cpp
     rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_declared_enums.c
