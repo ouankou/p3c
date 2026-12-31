@@ -35,150 +35,6 @@ bool scheduleKindUsesImplicitChunkOne(
 }
 } // namespace
 
-void analyzeOmpMetadirective(SgNode *node) {
-  ROSE_ASSERT(node != NULL);
-  SgOmpMetadirectiveStatement *target = isSgOmpMetadirectiveStatement(node);
-
-  ROSE_ASSERT(target != NULL);
-
-  SgStatement *body = target->get_body();
-  ROSE_ASSERT(body != NULL);
-  AttachedPreprocessingInfoType save_buf1, save_buf2, save_buf_inside;
-  cutPreprocessingInfo(target, PreprocessingInfo::before, save_buf1);
-  cutPreprocessingInfo(target, PreprocessingInfo::after, save_buf2);
-
-  cutPreprocessingInfo(target, PreprocessingInfo::inside, save_buf_inside);
-
-  SgIfStmt *root_if_statement = NULL;
-  SgStatement *variant_directive;
-  SgStatement *variant_body = copyStatement(body);
-  ROSE_ASSERT(variant_body != NULL);
-  SgIfStmt *if_stmt = NULL;
-  SgIfStmt *previous_if_stmt = NULL;
-  auto requireRuntimeCondition = [](SgOmpWhenClause *when_clause) {
-    if (when_clause == nullptr) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: null when "
-                   "clause\n";
-      ROSE_ABORT();
-    }
-    SgExpression *condition = nullptr;
-    const SgOmpContextSelectorSetPtrList &sets =
-        when_clause->get_context_selector_sets();
-    if (sets.size() != 1) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: when clause "
-                   "must own exactly one selector set\n";
-      ROSE_ABORT();
-    }
-    for (SgOmpContextSelectorSet *set : sets) {
-      if (set == nullptr ||
-          set->get_set_kind() != SgOmpClause::e_omp_context_selector_set_user) {
-        std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[metadirective]: lowering "
-                     "requires a sole user condition selector\n";
-        ROSE_ABORT();
-      }
-      const SgOmpContextSelectorPtrList &selectors = set->get_selectors();
-      SgOmpContextSelector *selector =
-          selectors.size() == 1 ? selectors.front() : nullptr;
-      const SgOmpContextSelectorPropertyPtrList *properties =
-          selector != nullptr ? &selector->get_properties() : nullptr;
-      SgOmpContextSelectorProperty *property =
-          properties != nullptr && properties->size() == 1 ? properties->front()
-                                                           : nullptr;
-      if (selector == nullptr || selector->get_parent() != set ||
-          selector->get_selector_kind() !=
-              SgOmpClause::e_omp_context_trait_condition ||
-          selector->get_score() != nullptr ||
-          selector->get_construct_directive() != nullptr ||
-          !selector->get_implementation_defined_name().is_null() ||
-          property == nullptr || property->get_parent() != selector ||
-          property->get_expression() == nullptr ||
-          property->get_expression()->get_parent() != property ||
-          property->get_context_kind() !=
-              SgOmpClause::e_omp_when_context_kind_unknown ||
-          property->get_context_vendor() !=
-              SgOmpClause::e_omp_when_context_vendor_unspecified ||
-          property->get_atomic_default_mem_order() !=
-              SgOmpClause::e_omp_atomic_default_mem_order_kind_unspecified ||
-          condition != nullptr) {
-        std::cerr << "REX_OMP_LOWERING_UNSUPPORTED[metadirective]: user set "
-                     "must contain one unscored condition\n";
-        ROSE_ABORT();
-      }
-      condition = property->get_expression();
-    }
-    if (condition == nullptr) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: user condition "
-                   "is absent\n";
-      ROSE_ABORT();
-    }
-    SgExpression *copied_condition = SageInterface::copyExpression(condition);
-    if (copied_condition == nullptr || copied_condition == condition ||
-        copied_condition->get_parent() != nullptr) {
-      std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: condition "
-                   "copy is not a detached expression\n";
-      ROSE_ABORT();
-    }
-    return copied_condition;
-  };
-  if (hasClause(target, V_SgOmpWhenClause)) {
-    Rose_STL_Container<SgOmpClause *> clauses =
-        getClause(target, V_SgOmpWhenClause);
-    SgOmpWhenClause *when_clause = isSgOmpWhenClause(clauses[0]);
-    SgExpression *condition_expression = requireRuntimeCondition(when_clause);
-    SgExprStatement *condition_statement =
-        buildExprStatement(condition_expression);
-    variant_directive = when_clause->get_variant_directive();
-    if (variant_directive) {
-      SgOmpBodyStatement *variant_body_statement =
-          isSgOmpBodyStatement(variant_directive);
-      if (variant_body_statement == nullptr) {
-        std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: variant "
-                     "directive cannot own a body\n";
-        ROSE_ABORT();
-      }
-      variant_body_statement->set_body(variant_body);
-      setOneSourcePositionForTransformation(variant_directive);
-      variant_body->set_parent(variant_directive);
-      if_stmt = buildIfStmt(condition_statement, variant_directive, body);
-    } else {
-      if_stmt = buildIfStmt(condition_statement, variant_body, body);
-    }
-    root_if_statement = if_stmt;
-    for (unsigned int i = 1; i < clauses.size(); i++) {
-      previous_if_stmt = if_stmt;
-      when_clause = isSgOmpWhenClause(clauses[i]);
-      condition_expression = requireRuntimeCondition(when_clause);
-      condition_statement = buildExprStatement(condition_expression);
-      variant_directive = when_clause->get_variant_directive();
-      variant_body = copyStatement(body);
-      ROSE_ASSERT(variant_body != NULL);
-      if (variant_directive) {
-        SgOmpBodyStatement *variant_body_statement =
-            isSgOmpBodyStatement(variant_directive);
-        if (variant_body_statement == nullptr) {
-          std::cerr << "REX_OMP_LOWERING_INVARIANT[metadirective]: variant "
-                       "directive cannot own a body\n";
-          ROSE_ABORT();
-        }
-        variant_directive->set_parent(target->get_parent());
-        variant_body_statement->set_body(variant_body);
-        setOneSourcePositionForTransformation(variant_directive);
-        variant_body->set_parent(variant_directive);
-        if_stmt = buildIfStmt(condition_statement, variant_directive, NULL);
-      } else {
-        if_stmt = buildIfStmt(condition_statement, body, NULL);
-      }
-      previous_if_stmt->set_false_body(if_stmt);
-    }
-  }
-
-  SageInterface::replaceStatement(target, root_if_statement, true);
-  pastePreprocessingInfo(root_if_statement, PreprocessingInfo::after,
-                         save_buf2);
-  pastePreprocessingInfo(root_if_statement, PreprocessingInfo::before,
-                         save_buf1);
-} // end analyze omp metadirective
-
 void normalizeOmpLoop(SgStatement *node) {
   ROSE_ASSERT(node != NULL);
   SgOmpClauseBodyStatement *target = isSgOmpClauseBodyStatement(node);
@@ -1393,16 +1249,7 @@ void analyze_omp(SgSourceFile *file) {
   SageInterface::DeletionBatch replaced;
   clearImplicitTargetMapVariables();
 
-  // Transform omp metadirective to multiple variants.
-  Rose_STL_Container<SgNode *> variant_directives =
-      NodeQuery::querySubTree(file, V_SgOmpMetadirectiveStatement);
-  Rose_STL_Container<SgNode *>::iterator node_list_iterator;
-  for (node_list_iterator = variant_directives.begin();
-       node_list_iterator != variant_directives.end(); node_list_iterator++) {
-    SgStatement *node = isSgStatement(*node_list_iterator);
-    ROSE_ASSERT(node != NULL);
-    analyzeOmpMetadirective(node);
-  }
+  replaceMetadirectives(file);
 
   if (!file->get_openmp_analyzing())
     lowerUtilityDirectives(file);
@@ -1447,17 +1294,9 @@ void analyze_omp(SgSourceFile *file) {
   loop_directive_vv.push_back(V_SgOmpDistributeParallelForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetParallelForStatement);
   loop_directive_vv.push_back(V_SgOmpTargetTeamsDistributeParallelForStatement);
-  Rose_STL_Container<SgNode *> node_list =
-      NodeQuery::querySubTree(file, loop_directive_vv);
-  for (node_list_iterator = node_list.begin();
-       node_list_iterator != node_list.end(); node_list_iterator++) {
-    if (isOmpContextSelectorMetadataDirective(*node_list_iterator)) {
-      continue;
-    }
-    SgStatement *node = isSgStatement(*node_list_iterator);
-    ROSE_ASSERT(node != NULL);
-    normalizeOmpLoop(node);
-  }
+  for (SgNode *node : NodeQuery::querySubTree(file, loop_directive_vv))
+    if (!isOmpContextSelectorMetadataDirective(node))
+      normalizeOmpLoop(isSgStatement(node));
 
   // Add the information of OpenMP directive parent and children.
   OmpSupport::createOmpStatementTree(
