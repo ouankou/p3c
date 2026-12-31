@@ -1549,6 +1549,10 @@ rawNodeProperties(SgNode *node,
     fields.push_back(jsonString("symbol_table") + ": " +
                      rawSymbolTableJson(scope, ids));
   }
+  if (auto *definition = isSgClassDefinition(node))
+    fields.push_back(
+        jsonString("source_member_roles") + ": " +
+        rawUnsignedCharListJson(definition->get_source_member_roles()));
   if (SgBasicBlock *block = isSgBasicBlock(node)) {
     if (block->get_statement_expression_construction_scope() != nullptr) {
       throw std::runtime_error(

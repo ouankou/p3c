@@ -572,6 +572,10 @@ order from list grouping. OpenMP declare-simd and declare-variant targets are
 reconstructed atomically from their exact declaration references and typed
 `size_t` ordinals; unresolved or inconsistent target records are rejected.
 
+A class definition has a list `source_member_roles`. It is empty, or it tells
+for each member whether the class itself (0) or an `#include` in its body (1)
+writes it. Readers reject other values and lists of another length.
+
 The format requires every `SgInitializedName` to carry a typed
 `enum_constant_source_ownership` role. Enum constants identify whether their
 spelling belongs to the enum body, an included physical source, or a
