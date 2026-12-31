@@ -24,6 +24,22 @@ SgPointerType *decayedPointerType(SgType *type) {
   return isSgPointerType(type);
 }
 
+// Whether the values of the type are vectors, or refer to them
+bool hasVectors(SgType *type) {
+  while (true) {
+    type = Rose::AST::referencedType(type);
+    if (Rose::AST::isVectorType(type))
+      return true;
+    type = Rose::AST::unspelledType(type);
+    if (auto *pointer = isSgPointerType(type))
+      type = pointer->get_base_type();
+    else if (auto *array = isSgArrayType(type))
+      type = array->get_base_type();
+    else
+      return false;
+  }
+}
+
 // Null for other types
 SgEnumDeclaration *enumeration(SgType *type) {
   auto *named = isSgEnumType(type);
@@ -326,6 +342,12 @@ struct ObjectConversion {
   // result
   ArgumentConversions conversions;
 };
+
+bool areAllCertain(const ObjectConversion &conversion) {
+  return std::all_of(
+      conversion.conversions.begin(), conversion.conversions.end(),
+      [](const ArgumentConversion &part) { return part.isCertain(); });
+}
 
 // The functions, or templates of them, that convert the object without a cast.
 // They count as members of its class.
@@ -713,6 +735,15 @@ ArgumentConversion ArgumentConversion::standard(SgType *parameter,
         TypeQualifiers::of(Rose::AST::referencedType(parameter));
 
   SgType *from = valueType(argument.type);
+  if (isSgClassType(from) == nullptr &&
+      isSgClassType(result.type_) == nullptr &&
+      (hasVectors(parameter) || hasVectors(argument.type)) &&
+      !differOnlyInQualifiers(Rose::AST::referencedType(parameter),
+                              Rose::AST::referencedType(argument.type))) {
+    result.rank_ = Rank::conversion;
+    result.is_certain_ = false;
+    return result;
+  }
   if (losesBounds(from, result.type_) && isBeforeCxx20(target))
     return result;
   if (auto *pointer = isSgPointerType(result.type_))
@@ -759,7 +790,7 @@ void ArgumentConversion::useConversionFunction(SgType *parameter,
   if (functions.empty() && templates.empty())
     return;
   rank_ = Rank::user_defined;
-  is_certain_ = !functions.empty();
+  is_certain_ = std::any_of(functions.begin(), functions.end(), areAllCertain);
   // The conversion of the result counts only for equally good objects.
   const auto isBetter = [](const ObjectConversion &first,
                            const ObjectConversion &second) {
@@ -770,13 +801,13 @@ void ArgumentConversion::useConversionFunction(SgType *parameter,
             first.conversions.back().isBetterThan(second.conversions.back()));
   };
   const auto best = bestFunction(functions, isBetter);
-  const bool is_clear = best != functions.end() &&
+  const bool is_clear = best != functions.end() && areAllCertain(*best) &&
                         std::none_of(templates.begin(), templates.end(),
                                      [&](const ObjectConversion &other) {
                                        return isBetter(other, *best);
                                      });
   const ObjectConversion &used =
-      is_clear ? *best : (is_certain_ ? functions : templates).front();
+      is_clear ? *best : (functions.empty() ? templates : functions).front();
   function_ = is_clear ? used.function : nullptr;
   second_ = std::make_shared<const ArgumentConversion>(used.conversions.back());
 }
@@ -819,12 +850,13 @@ void ArgumentConversion::useConstructor(SgType *parameter,
   const auto best = bestFunction(functions);
   // A conversion function would be equally good.
   const bool is_clear =
-      !isPossible() && best != functions.end() &&
+      !isPossible() && best != functions.end() && areAllCertain(*best) &&
       std::none_of(templates.begin(), templates.end(),
                    [&best](const ObjectConversion &other) {
                      return isOneBetter(other.conversions, best->conversions);
                    });
-  is_certain_ = (isPossible() && is_certain_) || !functions.empty();
+  is_certain_ = (isPossible() && is_certain_) ||
+                std::any_of(functions.begin(), functions.end(), areAllCertain);
   function_ = is_clear ? best->function : nullptr;
   rank_ = Rank::user_defined;
   second_ = std::make_shared<const ArgumentConversion>(second);

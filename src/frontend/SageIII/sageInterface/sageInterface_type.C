@@ -450,8 +450,8 @@ bool isConstType(SgType *t) {
 }
 
 bool differOnlyInQualifiers(SgType *first, SgType *second) {
-  first = Rose::AST::unspelledType(first);
-  second = Rose::AST::unspelledType(second);
+  first = Rose::AST::unqualifiedValueType(first);
+  second = Rose::AST::unqualifiedValueType(second);
   auto *first_array = isSgArrayType(first);
   auto *second_array = isSgArrayType(second);
   if (first_array == nullptr || second_array == nullptr)

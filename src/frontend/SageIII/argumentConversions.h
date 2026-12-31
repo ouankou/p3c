@@ -52,7 +52,8 @@ public:
   static ArgumentConversion toUnusedObject();
 
   bool isPossible() const { return rank_ != Rank::none; }
-  // Only C++ knows whether an instance of a template can convert the argument.
+  // Only C++ knows whether an instance of a template can convert the argument,
+  // and only the compiler, whether it converts a vector.
   bool isCertain() const { return is_certain_; }
   // Whether the parameter is a reference to the argument itself, or to what a
   // conversion function returns
@@ -115,7 +116,7 @@ private:
   bool is_enumeration_to_underlying_ = false;
   bool is_pointer_to_bool_ = false;
   bool is_null_pointer_ = false;
-  // Whether it needs no template for the argument
+  // Whether p3c knows how the argument is converted
   bool is_certain_ = true;
   // The constructor or the conversion function. Null if several are equally
   // good, or if it can be an instance of a template.
