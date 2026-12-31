@@ -916,7 +916,7 @@ struct InitializedNameMetadata {
   bool assignment_copy_constructor_syntax;
   bool parameter_pack;
   bool pack_element;
-  bool deduction_guide_default_available;
+  bool default_argument_available;
   bool needs_definitions;
   SgInitializedName::generated_variable_role_enum generated_role;
   int name_qualification_length;
@@ -975,7 +975,7 @@ initializedNameMetadataFromJson(const JsonValue &properties) {
       properties.requiredBool("using_assignment_copy_constructor_syntax"),
       properties.requiredBool("is_parameter_pack"),
       properties.requiredBool("is_pack_element"),
-      properties.requiredBool("deduction_guide_default_available"),
+      properties.requiredBool("default_argument_available"),
       properties.requiredBool("needs_definitions"),
       requiredEnum<SgInitializedName::generated_variable_role_enum>(
           properties, "generated_variable_role", "SgInitializedName",

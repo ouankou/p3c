@@ -825,8 +825,8 @@ std::string rawExternalInitializedNameJson(
       rawBoolField("is_parameter_pack", name->get_is_parameter_pack()));
   fields.push_back(
       rawBoolField("is_pack_element", name->get_is_pack_element()));
-  fields.push_back(rawBoolField("deduction_guide_default_available",
-                                name->get_deduction_guide_default_available()));
+  fields.push_back(rawBoolField("default_argument_available",
+                                name->get_default_argument_available()));
   fields.push_back(
       rawIntegerField("generated_variable_role",
                       static_cast<int>(name->get_generated_variable_role())));
@@ -1913,9 +1913,8 @@ rawNodeProperties(SgNode *node,
         rawBoolField("is_parameter_pack", name->get_is_parameter_pack()));
     fields.push_back(
         rawBoolField("is_pack_element", name->get_is_pack_element()));
-    fields.push_back(
-        rawBoolField("deduction_guide_default_available",
-                     name->get_deduction_guide_default_available()));
+    fields.push_back(rawBoolField("default_argument_available",
+                                  name->get_default_argument_available()));
     fields.push_back(
         rawIntegerField("generated_variable_role",
                         static_cast<int>(name->get_generated_variable_role())));

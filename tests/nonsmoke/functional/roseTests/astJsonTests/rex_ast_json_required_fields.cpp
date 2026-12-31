@@ -17105,7 +17105,7 @@ void requireExternalDeclarationProvenance() {
           std::pair{"is_parameter_pack", "not a bool"},
           std::pair{"is_pack_element", "not a bool"},
           std::pair{"needs_definitions", "not a bool"},
-          std::pair{"deduction_guide_default_available", "not a bool"},
+          std::pair{"default_argument_available", "not a bool"},
           std::pair{"storage_modifier", "storage_modifier"},
           std::pair{"storage_size_bytes", "storage size is negative"},
           std::pair{"register_name_string", "not a string"},
@@ -19219,17 +19219,17 @@ int main() {
       "SgInitializedName",
       initialized_name_properties +
           ",\"is_parameter_pack\":false,\"is_pack_element\":false}",
-      "missing key: deduction_guide_default_available");
+      "missing key: default_argument_available");
   requireNodeEnumFailure(
       "SgInitializedName",
       initialized_name_properties +
           ",\"is_parameter_pack\":false,\"is_pack_element\":false,"
-          "\"deduction_guide_default_available\":0}",
+          "\"default_argument_available\":0}",
       "not a bool");
   const std::string constructor_role_properties =
       initialized_name_properties +
       ",\"is_parameter_pack\":false,\"is_pack_element\":false,"
-      "\"deduction_guide_default_available\":false";
+      "\"default_argument_available\":false";
   const auto constructor_role_names = SgInitializedName::numberOfNodes();
   for (const std::string &ordinal : {"-1", "4294967296", "\"0\""})
     requireNodeEnumFailure("SgInitializedName",
@@ -19305,7 +19305,7 @@ int main() {
       valid_initialized_name->get_is_predefined_identifier() ||
       valid_initialized_name->get_is_parameter_pack() ||
       valid_initialized_name->get_is_pack_element() ||
-      valid_initialized_name->get_deduction_guide_default_available() ||
+      valid_initialized_name->get_default_argument_available() ||
       valid_initialized_name->get_generated_variable_role() !=
           SgInitializedName::e_generated_variable_none ||
       valid_initialized_name->get_source_type_qualification_present() ||
