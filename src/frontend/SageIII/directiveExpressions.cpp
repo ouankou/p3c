@@ -1,6 +1,7 @@
 #include "sage3basic.h"
 
 #include "directiveExpressions.h"
+#include "functionTemplates.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "sageBuilder.h"
@@ -154,7 +155,8 @@ SgExpression *DirectiveExpressions::buildBinary(Operator operation,
   if (SgExpression *call = operators_.build(operation, lhs, rhs))
     return call;
   SgType *type = types.ofBinary(operation, lhs, rhs);
-  if (operation == SgFunctionCallExp::e_binary_spaceship) {
+  if (operation == SgFunctionCallExp::e_binary_spaceship &&
+      isSgTypeDependent(type) == nullptr) {
     const std::string name = types.ofOrdering(lhs, rhs);
     type = names.findType({{"std"}, {name}}, true, false);
     if (type == nullptr)
@@ -173,23 +175,67 @@ DirectiveExpressions::buildConditional(SgExpression *condition,
                                           false_expression, type);
 }
 
+namespace {
+
+// Whether only an instance of a template tells which of the functions the call
+// means
+bool isDependentChoice(const DirectiveNames::Functions &functions,
+                       const SgExprListExp &arguments) {
+  if (functions.size() < 2 &&
+      (functions.empty() ||
+       !isFunctionTemplate(functions.front()->get_declaration())))
+    return false;
+  const SgExpressionPtrList &values = arguments.get_expressions();
+  return std::any_of(values.begin(), values.end(),
+                     [](SgExpression *value) {
+                       return Rose::AST::isDependentType(value->get_type());
+                     }) ||
+         std::any_of(
+             functions.begin(), functions.end(),
+             [](SgFunctionSymbol *function) {
+               const SgTypePtrList &types =
+                   isSgFunctionType(function->get_type())->get_arguments();
+               return !isFunctionTemplate(function->get_declaration()) &&
+                      std::any_of(types.begin(), types.end(),
+                                  Rose::AST::isDependentType);
+             });
+}
+
+} // namespace
+
 SgExpression *
 DirectiveExpressions::buildMember(SgExpression *base, const std::string &name,
                                   bool through_pointer,
                                   const SgExprListExp *arguments) const {
   if (through_pointer)
     base = operators_.buildArrowBase(base);
+  const auto buildAccess = [base, through_pointer](SgExpression *member,
+                                                   SgType *type) {
+    return through_pointer
+               ? isSgExpression(SageBuilder::buildArrowExp(base, member, type))
+               : SageBuilder::buildDotExp(base, member, type);
+  };
+  const auto buildDependentAccess = [this, &name, &buildAccess] {
+    return buildAccess(names.buildDependentName({{name}}, false),
+                       SgTypeDependent::createType());
+  };
   CallArgument object(base);
   if (through_pointer) {
     SgPointerType *pointer =
         DirectiveExpressionTypes::decayedPointerType(object.type);
-    if (pointer == nullptr)
+    if (pointer != nullptr)
+      object = CallArgument(
+          SageBuilder::buildReferenceType(pointer->get_base_type()));
+    else if (DirectiveExpressionTypes::isDependentValue(object.type))
+      return buildDependentAccess();
+    else
       fail("member-reference",
            "'" + name + "' uses -> with a non-pointer base");
-    object =
-        CallArgument(SageBuilder::buildReferenceType(pointer->get_base_type()));
   }
-  SgType *object_type = Rose::AST::referencedType(object.type);
+  SgType *object_type =
+      names.objectType(Rose::AST::referencedType(object.type));
+  if (object_type != Rose::AST::referencedType(object.type))
+    object.type = object_type;
   auto *class_type =
       isSgClassType(DirectiveExpressionTypes::valueType(object_type));
   auto *declaration =
@@ -197,6 +243,8 @@ DirectiveExpressions::buildMember(SgExpression *base, const std::string &name,
           ? isSgClassDeclaration(
                 class_type->get_declaration()->get_definingDeclaration())
           : nullptr;
+  if (names.isDependentMember(object_type, name))
+    return buildDependentAccess();
   if (declaration == nullptr)
     fail("member-reference",
          "'" + name + "' belongs to no object of a complete class");
@@ -204,14 +252,13 @@ DirectiveExpressions::buildMember(SgExpression *base, const std::string &name,
   DirectiveNames::Functions functions;
   if (arguments != nullptr)
     functions = names.memberFunctions(definition, name);
+  if (arguments != nullptr && isDependentChoice(functions, *arguments))
+    return buildDependentAccess();
   SgExpression *member = functions.size() > 1
                              ? buildFunctionReference(operators_.selectFunction(
                                    {functions}, &object, *arguments))
                              : names.buildMember(definition, name);
-  SgType *type = types.ofMember(object_type, member);
-  if (through_pointer)
-    return SageBuilder::buildArrowExp(base, member, type);
-  return SageBuilder::buildDotExp(base, member, type);
+  return buildAccess(member, types.ofMember(object_type, member));
 }
 
 SgExpression *DirectiveExpressions::buildCallee(
@@ -220,11 +267,22 @@ SgExpression *DirectiveExpressions::buildCallee(
   std::vector<SgType *> argument_types;
   for (SgExpression *argument : arguments.get_expressions())
     argument_types.push_back(argument->get_type());
+  if (names.isDependentCall(name, global, argument_types))
+    return names.buildDependentName(name, global);
   const DirectiveNames::CalledFunctions called =
       names.calledFunctions(name, global, argument_types);
   const DirectiveNames::Functions &functions = called.functions;
   if (functions.empty())
     return names.buildValue(name, global);
+  if (isDependentChoice(functions, arguments)) {
+    SgExpression *member = names.buildDependentName(name, global);
+    if (global || name.size() > 1 || !names.object())
+      return member;
+    auto *access = SageBuilder::buildArrowExp(names.buildThis(), member,
+                                              SgTypeDependent::createType());
+    access->set_emission_role(SgArrowExp::e_implicit_object_access);
+    return access;
+  }
   SgFunctionSymbol *function = functions.front();
   if (functions.size() > 1) {
     std::optional<CallArgument> object;
@@ -238,8 +296,9 @@ SgExpression *DirectiveExpressions::buildCallee(
 
 SgExpression *DirectiveExpressions::buildCall(SgExpression *callee,
                                               SgExprListExp *arguments) const {
-  if (isSgClassType(DirectiveExpressionTypes::valueType(callee->get_type())) !=
-      nullptr)
+  SgType *type = callee->get_type();
+  if (isSgClassType(DirectiveExpressionTypes::valueType(type)) != nullptr &&
+      !DirectiveExpressionTypes::isDependentValue(type))
     return operators_.buildCall(callee, arguments);
   return SageBuilder::buildFunctionCallExp(callee, types.ofCall(callee),
                                            arguments);

@@ -137,8 +137,28 @@ SgType *buildFundamentalType(RoupFundamentalType type) {
 }
 
 bool isObjectType(SgType *type) {
-  type = Rose::AST::unspelledType(type);
-  return isSgClassType(type) != nullptr || isSgNonrealType(type) != nullptr;
+  return !Rose::AST::isDependentType(type) &&
+         isSgClassType(Rose::AST::unspelledType(type)) != nullptr;
+}
+
+// "T(value)", if only an instance of a template tells whether this calls a
+// constructor
+SgExpression *buildDependentConstruct(SgType *type, SgExpression *value,
+                                      bool is_list) {
+  SgExprListExp *arguments = SageBuilder::buildExprListExp();
+  arguments->append_expression(value);
+  auto *named = isSgNonrealType(type);
+  auto *link =
+      named != nullptr ? isSgNonrealDecl(named->get_declaration()) : nullptr;
+  const bool has_class =
+      isSgClassType(Rose::AST::unspelledType(type)) != nullptr ||
+      (link != nullptr &&
+       isSgClassDeclaration(link->get_templateDeclaration()) != nullptr);
+  SgConstructorInitializer *construct =
+      SageBuilder::buildConstructorInitializer(nullptr, arguments, type, true,
+                                               false, !is_list, !has_class);
+  construct->set_is_braced_initialized(is_list);
+  return construct;
 }
 
 // An object needs a conversion function to have a value of another type.
@@ -575,6 +595,9 @@ RoupExpressions::buildConstruct(SgType *type, const RoupExpr &value,
   if (isObjectType(type))
     unsupported("the construction of an object in '" + spelling + "'");
   SgExpression *operand = requireValue(build(value), type, spelling);
+  if (Rose::AST::isDependentType(type) ||
+      Rose::AST::isDependentType(operand->get_type()))
+    return buildDependentConstruct(type, operand, is_list);
   if (is_list) {
     SgExprListExp *values = SageBuilder::buildExprListExp();
     values->append_expression(operand);
@@ -650,6 +673,15 @@ SgType *RoupExpressions::findType(const RoupQualifiedName &name,
 }
 
 SgType *RoupExpressions::findType(const RoupCTypeKindNamed &type) const {
+  if (type.keyword != nullptr &&
+      *type.keyword == ROUP_C_TYPE_KEYWORD_TYPENAME) {
+    const Name parts(*this, type.name);
+    SgType *found =
+        expressions_.names.findType(parts.components, parts.is_global, false);
+    return found != nullptr ? found
+                            : expressions_.names.buildDependentType(
+                                  parts.components, parts.is_global);
+  }
   return findType(type.name, type.keyword != nullptr &&
                                  *type.keyword != ROUP_C_TYPE_KEYWORD_TYPENAME);
 }

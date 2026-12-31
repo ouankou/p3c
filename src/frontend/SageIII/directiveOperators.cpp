@@ -557,6 +557,11 @@ SgExpression *DirectiveOperators::build(Surface surface, SgExpression *left,
   CallArguments operands = {CallArgument(left)};
   if (right != nullptr)
     operands.emplace_back(right);
+  if (std::any_of(
+          operands.begin(), operands.end(), [](const CallArgument &operand) {
+            return DirectiveExpressionTypes::isDependentValue(operand.type);
+          }))
+    return nullptr;
   const bool has_class = std::any_of(
       operands.begin(), operands.end(), [](const CallArgument &operand) {
         SgType *type = valueType(operand.type);
@@ -608,7 +613,8 @@ SgExpression *DirectiveOperators::buildCall(SgExpression *object,
 }
 
 SgExpression *DirectiveOperators::buildArrowBase(SgExpression *object) const {
-  while (isSgClassType(valueType(object->get_type())) != nullptr) {
+  while (isSgClassType(valueType(object->get_type())) != nullptr &&
+         !DirectiveExpressionTypes::isDependentValue(object->get_type())) {
     object = build(SgFunctionCallExp::e_arrow_operator_surface, object);
     if (object == nullptr)
       fail("the object has no 'operator->'");

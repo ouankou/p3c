@@ -43,6 +43,22 @@ public:
   SgExpression *buildMember(SgClassDefinition *definition,
                             const std::string &name) const;
 
+  // A name whose meaning only an instance of a template tells
+  SgExpression *buildDependentName(const std::vector<Component> &components,
+                                   bool global) const;
+  // The same for a name behind "typename"
+  SgNonrealType *buildDependentType(const std::vector<Component> &components,
+                                    bool global) const;
+
+  // The type of an object. Inside of a class template its own objects have a
+  // name such as "Box<T>" as their type. They get the type of the class, which
+  // has the members.
+  SgType *objectType(SgType *type) const;
+
+  // Whether only an instance of a template tells which member of the object the
+  // name means. A specialization can replace the class of an object.
+  bool isDependentMember(SgType *object, const std::string &name) const;
+
   // What "this" points to
   struct Object {
     SgSymbol *class_symbol;
@@ -72,6 +88,10 @@ public:
   // The same for a parameter of a function template
   bool hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
                                   size_t parameter) const;
+  // Whether only an instance of a template tells which function such a call
+  // means
+  bool isDependentCall(const std::vector<Component> &components, bool global,
+                       const std::vector<SgType *> &arguments) const;
   // The member functions with the name, also without a "::". There is none if
   // the member is a variable.
   Functions memberFunctions(SgClassDefinition *definition,
@@ -122,8 +142,13 @@ private:
     int parameter_position = 0;
     // The block that declares a function with the name, without "using"
     SgScopeStatement *block = nullptr;
+    // Whether only an instance of a template tells the meaning. The symbols are
+    // the templates whose arguments are written last, if there are any.
+    bool is_dependent = false;
   };
 
+  // The function around the directive, or the one that it describes
+  SgFunctionDeclaration *function() const;
   bool precedesDirective(SgNode *declaration) const;
   bool isVisible(SgSymbol *symbol, SgScopeStatement *scope) const;
   bool isHiddenFriend(SgSymbol *symbol) const;

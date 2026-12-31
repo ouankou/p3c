@@ -1,6 +1,8 @@
 #include "directiveNames.h"
 
 #include "argumentConversions.h"
+#include "directiveExpressionTypes.h"
+#include "functionTemplates.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "sage3basic.h"
@@ -389,6 +391,144 @@ onlyFunctions(const std::vector<SgSymbol *> &symbols) {
     result.push_back(function);
   }
   return result;
+}
+
+bool isDependentArgument(SgTemplateArgument *argument) {
+  if (SgType *type = argument->get_type())
+    return Rose::AST::isDependentType(type);
+  SgExpression *value = argument->get_expression();
+  if (value == nullptr)
+    return false;
+  const std::vector<SgNode *> parts =
+      NodeQuery::querySubTree(value, V_SgExpression);
+  return std::any_of(parts.begin(), parts.end(), [](SgNode *part) {
+    return isSgTemplateParameterVal(part) != nullptr ||
+           isSgNonrealRefExp(part) != nullptr;
+  });
+}
+
+bool hasDependentArguments(const DirectiveNames::Component &component) {
+  return component.template_arguments != nullptr &&
+         std::any_of(component.template_arguments->begin(),
+                     component.template_arguments->end(), isDependentArgument);
+}
+
+// Whether the name with its arguments means something that only an instance of
+// a template around the directive tells
+bool isDependentTemplate(const std::vector<SgSymbol *> &symbols,
+                         const DirectiveNames::Component &component) {
+  return hasDependentArguments(component) &&
+         std::any_of(symbols.begin(), symbols.end(), [](SgSymbol *symbol) {
+           return isSgTemplateClassSymbol(symbol) != nullptr ||
+                  isSgTemplateFunctionSymbol(symbol) != nullptr ||
+                  isSgTemplateMemberFunctionSymbol(symbol) != nullptr ||
+                  isSgTemplateVariableSymbol(symbol) != nullptr;
+         });
+}
+
+// The class template that the only symbol names, or null
+SgDeclarationStatement *
+classTemplateOf(const std::vector<SgSymbol *> &symbols) {
+  auto *symbol =
+      symbols.size() == 1 ? isSgTemplateClassSymbol(symbols.front()) : nullptr;
+  return symbol != nullptr
+             ? symbol->get_declaration()->get_firstNondefiningDeclaration()
+             : nullptr;
+}
+
+// The name of a class that depends on a template, or null
+SgNonrealType *dependentNameOf(SgType *type) {
+  type = Rose::AST::referencedType(type);
+  while (type != nullptr && isSgNonrealType(type) == nullptr) {
+    auto *modified = isSgModifierType(type);
+    type = modified != nullptr ? modified->get_base_type()
+                               : Rose::AST::spelledType(type);
+  }
+  return isSgNonrealType(type);
+}
+
+// The arguments that a class template has inside of itself: "Box<T, N>", or
+// "Box<T *, 4>" in a partial specialization
+SgTemplateArgumentPtrList ownArguments(SgTemplateClassDeclaration *record) {
+  if (record->get_definingDeclaration() != nullptr)
+    record = isSgTemplateClassDeclaration(record->get_definingDeclaration());
+  SgTemplateArgumentPtrList arguments;
+  for (SgTemplateArgument *argument :
+       record->get_templateSpecializationArguments()) {
+    arguments.push_back(SageInterface::deepCopy(argument));
+    SageInterface::removeSourcePositions(arguments.back());
+  }
+  if (arguments.empty())
+    for (SgTemplateParameter *parameter : record->get_templateParameters())
+      arguments.push_back(SageBuilder::buildTemplateArgument(
+          parameter, static_cast<int>(arguments.size())));
+  return arguments;
+}
+
+SgTemplateClassDeclaration *
+primaryTemplate(SgTemplateClassDeclaration *record) {
+  SgTemplateClassDeclaration *primary =
+      record->get_specializedTemplateDeclaration();
+  return isSgTemplateClassDeclaration((primary != nullptr ? primary : record)
+                                          ->get_firstNondefiningDeclaration());
+}
+
+// The parameter that is an argument by itself, or null
+SgTemplateParameter *parameterOf(SgTemplateArgument *argument) {
+  if (auto *type = isSgTemplateType(argument->get_type()))
+    return type->get_template_parameter();
+  auto *value = isSgTemplateParameterVal(argument->get_expression());
+  return value != nullptr ? value->get_template_parameter() : nullptr;
+}
+
+// Whether the name means the class template itself
+bool isNameOf(SgTemplateClassDeclaration *record, SgNonrealType *type) {
+  auto *name = isSgNonrealDecl(type->get_declaration());
+  auto *class_template =
+      isSgTemplateClassDeclaration(name->get_templateDeclaration());
+  if (class_template == nullptr ||
+      primaryTemplate(class_template) != primaryTemplate(record))
+    return false;
+  const SgTemplateArgumentPtrList &arguments = name->get_tpl_args();
+  if (!record->get_templateSpecializationArguments().empty())
+    return SageInterface::templateArgumentListEquivalence(
+        record->get_templateSpecializationArguments(), arguments);
+  for (size_t index = 0; index < arguments.size(); ++index) {
+    // Each declaration of the template has its own parameters.
+    SgTemplateParameter *parameter = parameterOf(arguments[index]);
+    auto *owner = parameter != nullptr
+                      ? isSgTemplateClassDeclaration(parameter->get_parent())
+                      : nullptr;
+    if (owner == nullptr ||
+        owner->get_firstNondefiningDeclaration() !=
+            record->get_firstNondefiningDeclaration() ||
+        owner->get_templateParameters()[index] != parameter)
+      return false;
+  }
+  return true;
+}
+
+bool hasDependentBase(SgClassDefinition *definition) {
+  const SgBaseClassPtrList &bases = definition->get_inheritances();
+  return std::any_of(bases.begin(), bases.end(), [](SgBaseClass *base) {
+    SgClassDeclaration *declaration = base->get_base_class();
+    if (declaration == nullptr ||
+        Rose::AST::isDependentType(declaration->get_type()))
+      return true;
+    SgClassDefinition *base_definition = definitionOf(declaration);
+    return base_definition != nullptr && hasDependentBase(base_definition);
+  });
+}
+
+SgTemplateArgumentPtrList
+copyArguments(const DirectiveNames::Component &component) {
+  SgTemplateArgumentPtrList copies;
+  if (component.template_arguments != nullptr)
+    for (SgTemplateArgument *argument : *component.template_arguments) {
+      copies.push_back(SageInterface::deepCopy(argument));
+      SageInterface::removeSourcePositions(copies.back());
+    }
+  return copies;
 }
 
 SgNode *requireQualifier(const std::vector<SgSymbol *> &symbols,
@@ -925,13 +1065,24 @@ DirectiveNames::find(const std::vector<Component> &components, bool global,
       found.symbols = namesInQualifier(qualifier, name, kind_here);
     else
       found = namesAtDirective(name, kind_here);
-    if (components[index].template_arguments != nullptr)
-      found.symbols =
+    if (isDependentTemplate(found.symbols, components[index])) {
+      found.is_dependent = true;
+      if (!is_last)
+        found.symbols.clear();
+      return found;
+    }
+    if (components[index].template_arguments != nullptr) {
+      Symbols instances =
           instancesOf(found.symbols, *components[index].template_arguments);
+      if (is_last || !instances.empty())
+        found.symbols = std::move(instances);
+    }
     if (is_last)
       return found;
-    if (found.parameter != nullptr)
-      fail("qualifier '" + name + "' is a parameter of a template");
+    if (found.parameter != nullptr) {
+      found.is_dependent = true;
+      return found;
+    }
     qualifier = requireQualifier(found.symbols, name);
   }
 }
@@ -940,6 +1091,8 @@ SgExpression *
 DirectiveNames::buildValue(const std::vector<Component> &components,
                            bool global) const {
   const Found found = find(components, global, Kind::value);
+  if (found.is_dependent)
+    return buildDependentName(components, global);
   if (found.parameter != nullptr) {
     if (found.parameter->get_parameterType() !=
         SgTemplateParameter::nontype_parameter)
@@ -951,10 +1104,102 @@ DirectiveNames::buildValue(const std::vector<Component> &components,
                         global || components.size() > 1);
 }
 
+SgNonrealType *
+DirectiveNames::buildDependentType(const std::vector<Component> &components,
+                                   bool global) const {
+  SgGlobal *global_scope = SageInterface::getGlobalScope(directive_);
+  SgScopeStatement *scope =
+      global ? global_scope : SageInterface::getScope(directive_);
+  // What the parts mean, until one of them depends on a template
+  SgNode *qualifier = global ? global_scope : nullptr;
+  bool is_known = true;
+  for (size_t index = 0;; ++index) {
+    const Component &component = components[index];
+    const bool is_last = index + 1 == components.size();
+    const bool has_known_qualifier = is_known;
+    SgTemplateParameter *parameter = nullptr;
+    int parameter_position = 0;
+    SgDeclarationStatement *class_template = nullptr;
+    if (is_known && (!is_last || component.template_arguments != nullptr)) {
+      const Kind kind = is_last ? Kind::value_or_type : Kind::qualifier;
+      Found found;
+      if (qualifier != nullptr)
+        found.symbols = namesInQualifier(qualifier, component.name, kind);
+      else
+        found = namesAtDirective(component.name, kind);
+      parameter = found.parameter;
+      parameter_position = found.parameter_position;
+      if (parameter != nullptr) {
+        scope = SageBuilder::getOrCreateNonrealDeclarationScope(
+            isSgDeclarationStatement(parameter->get_parent()));
+        is_known = false;
+      } else if (component.template_arguments != nullptr) {
+        class_template = classTemplateOf(found.symbols);
+        is_known = false;
+      } else {
+        qualifier = requireQualifier(found.symbols, component.name);
+        if (index == 0 && isNamespace(isSgScopeStatement(qualifier)))
+          scope = global_scope;
+      }
+    }
+    const SgTemplateArgumentPtrList arguments = copyArguments(component);
+    if (component.template_arguments != nullptr && class_template == nullptr)
+      class_template =
+          SageBuilder::buildSemanticNonrealType(component.name, scope, nullptr)
+              ->get_declaration();
+    SgNonrealType *type = SageBuilder::buildSemanticNonrealType(
+        component.name, scope,
+        component.template_arguments != nullptr ? &arguments : nullptr,
+        class_template);
+    auto *declaration = isSgNonrealDecl(type->get_declaration());
+    if (parameter != nullptr) {
+      declaration->set_is_template_param(true);
+      declaration->set_template_parameter_position(parameter_position);
+      declaration->set_template_parameter_depth(
+          isSgTemplateType(parameter->get_type())
+              ->get_template_parameter_depth());
+    }
+    if (has_known_qualifier)
+      declaration->set_suppress_typename(true);
+    if (is_last) {
+      declaration->set_has_global_qualifier(global);
+      return type;
+    }
+    scope = declaration->get_nonreal_decl_scope();
+  }
+}
+
+SgExpression *
+DirectiveNames::buildDependentName(const std::vector<Component> &components,
+                                   bool global) const {
+  SgNonrealType *type = buildDependentType(components, global);
+  auto *symbol = isSgNonrealSymbol(
+      type->get_declaration()->get_symbol_from_symbol_table());
+  if (symbol == nullptr)
+    fail("'" + components.back().name + "' has no symbol");
+  SgNonrealRefExp *reference = SageBuilder::buildNonrealRefExp_nfi(symbol);
+  SageInterface::setOneSourcePositionForTransformation(reference);
+  if (components.back().template_arguments != nullptr) {
+    reference->get_templateArguments() = copyArguments(components.back());
+    SageBuilder::setTemplateArgumentParents(reference);
+    reference->set_explicit_template_argument_list(true);
+  }
+  // The qualifier has the names of the scopes around the declaration. A leading
+  // "::" adds the global scope and the scope for its dependent names.
+  reference->set_explicit_name_qualification_length(
+      static_cast<int>(components.size()) - 1 + (global ? 2 : 0));
+  return reference;
+}
+
 SgType *DirectiveNames::findType(const std::vector<Component> &components,
                                  bool global, bool is_tag) const {
   const Found found =
       find(components, global, is_tag ? Kind::tag : Kind::value_or_type);
+  // Without "typename", a name behind a dependent one is a value.
+  if (found.is_dependent)
+    return classTemplateOf(found.symbols) != nullptr
+               ? buildDependentType(components, global)
+               : nullptr;
   if (found.parameter != nullptr)
     return found.parameter->get_parameterType() ==
                    SgTemplateParameter::type_parameter
@@ -1033,7 +1278,7 @@ DirectiveNames::calledFunctions(const std::vector<Component> &components,
   if (components.back().template_arguments != nullptr)
     return {};
   const Found found = find(components, global, Kind::value);
-  if (found.parameter != nullptr)
+  if (found.parameter != nullptr || found.is_dependent)
     return {};
   Symbols symbols = found.symbols;
   // A variable, a member function or a function that a block declares hides the
@@ -1105,6 +1350,70 @@ bool DirectiveNames::hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
       });
 }
 
+bool DirectiveNames::isDependentCall(
+    const std::vector<Component> &components, bool global,
+    const std::vector<SgType *> &arguments) const {
+  if (!SageInterface::is_Cxx_language() ||
+      (!hasDependentArguments(components.back()) &&
+       std::none_of(arguments.begin(), arguments.end(),
+                    Rose::AST::isDependentType)))
+    return false;
+  const Found found = find(components, global, Kind::value);
+  if (found.is_dependent)
+    return true;
+  // The types of an instance can bring more functions.
+  if (found.parameter != nullptr || found.block != nullptr ||
+      !std::all_of(found.symbols.begin(), found.symbols.end(), isFreeFunction))
+    return false;
+  if (!global && components.size() == 1)
+    return true;
+  return found.symbols.size() > 1 ||
+         (found.symbols.size() == 1 &&
+          isFunctionTemplate(
+              isSgFunctionSymbol(found.symbols.front())->get_declaration()));
+}
+
+SgType *DirectiveNames::objectType(SgType *type) const {
+  if (auto *modified = isSgModifierType(type)) {
+    SgType *base = objectType(modified->get_base_type());
+    return base == modified->get_base_type()
+               ? type
+               : SageBuilder::buildModifierType(base,
+                                                modified->get_typeModifier());
+  }
+  auto *name = isSgNonrealType(type);
+  if (name == nullptr) {
+    SgType *spelled = Rose::AST::spelledType(type);
+    return spelled != nullptr ? objectType(spelled) : type;
+  }
+  SgFunctionDeclaration *user = function();
+  for (auto *scope = user != nullptr ? isSgClassDefinition(user->get_scope())
+                                     : nullptr;
+       scope != nullptr;
+       scope = isSgClassDefinition(scope->get_declaration()->get_scope())) {
+    auto *record = isSgTemplateClassDeclaration(scope->get_declaration());
+    if (record != nullptr && isNameOf(record, name))
+      return record->get_type();
+  }
+  return type;
+}
+
+bool DirectiveNames::isDependentMember(SgType *object,
+                                       const std::string &name) const {
+  if (!DirectiveExpressionTypes::isDependentValue(object))
+    return false;
+  if (dependentNameOf(object) != nullptr)
+    return true;
+  auto *class_type = isSgClassType(DirectiveExpressionTypes::valueType(object));
+  SgClassDefinition *definition =
+      class_type != nullptr
+          ? definitionOf(isSgClassDeclaration(class_type->get_declaration()))
+          : nullptr;
+  return definition == nullptr ||
+         (namesInClass(definition, name, Kind::value).empty() &&
+          hasDependentBase(definition));
+}
+
 DirectiveNames::Functions
 DirectiveNames::memberFunctions(SgClassDefinition *definition,
                                 const std::string &name) const {
@@ -1132,15 +1441,19 @@ bool DirectiveNames::isRewriteTarget(const OperatorFunction &equality,
       });
 }
 
-std::optional<DirectiveNames::Object> DirectiveNames::object() const {
+SgFunctionDeclaration *DirectiveNames::function() const {
   SgFunctionDeclaration *function =
       described_ != nullptr
           ? described_
           : SageInterface::getEnclosingFunctionDeclaration(directive_, true);
-  // In a lambda, it is the object of the function around it.
+  // A lambda has the object of the function around it.
   while (function != nullptr && SageInterface::isLambdaFunction(function))
     function = SageInterface::getEnclosingFunctionDeclaration(function, false);
-  SgMemberFunctionDeclaration *member = isSgMemberFunctionDeclaration(function);
+  return function;
+}
+
+std::optional<DirectiveNames::Object> DirectiveNames::object() const {
+  auto *member = isSgMemberFunctionDeclaration(function());
   SgClassDeclaration *declaration =
       member != nullptr
           ? isSgClassDeclaration(member->get_associatedClassDeclaration())
@@ -1177,6 +1490,26 @@ SgExpression *DirectiveNames::buildThis() const {
   const std::optional<Object> found = object();
   if (!found)
     fail("'this' is outside of the member functions of a class");
-  return SageBuilder::buildThisExp(found->class_symbol,
-                                   SgPointerType::createType(found->type));
+  SgSymbol *symbol = found->class_symbol;
+  SgType *type = found->type;
+  auto *class_symbol = isSgClassSymbol(symbol);
+  if (auto *record =
+          class_symbol != nullptr
+              ? isSgTemplateClassDeclaration(class_symbol->get_declaration())
+              : nullptr) {
+    // The object of a class template has a name such as "Box<T>" as its type.
+    const SgTemplateArgumentPtrList arguments = ownArguments(record);
+    SgTemplateClassDeclaration *primary = primaryTemplate(record);
+    SgType *name = SageBuilder::buildSemanticNonrealType(
+        primary->get_templateName(), primary->get_scope(), &arguments, primary);
+    symbol = isSgNonrealType(name)
+                 ->get_declaration()
+                 ->get_symbol_from_symbol_table();
+    auto *modified = isSgModifierType(type);
+    type =
+        modified != nullptr
+            ? SageBuilder::buildModifierType(name, modified->get_typeModifier())
+            : name;
+  }
+  return SageBuilder::buildThisExp(symbol, SgPointerType::createType(type));
 }
