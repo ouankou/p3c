@@ -2059,6 +2059,9 @@ void OmpSupport::transOmpSimd(SgNode *node) {
   if (body == nullptr)
     failSimdContract("omp-simd-owner", target, "has no exact directive body");
 
+  for (auto *macro : SageInterface::querySubTree<SgMacroExpansionExp>(
+           body, V_SgMacroExpansionExp))
+    expandMacro(macro);
   SgForStatement *for_loop = requireExactAssociatedForLoop(
       target, body, AssociatedLoopPathContract::Simd, "omp-simd-loop");
   (void)preflightSimdRegion(target, for_loop);
