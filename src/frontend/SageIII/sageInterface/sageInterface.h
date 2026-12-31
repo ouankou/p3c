@@ -2630,7 +2630,9 @@ ROSE_DLL_API void removeStatement(SgStatement *stmt,
 //! removeStatement(), a definition stays tied to its other declarations.
 ROSE_DLL_API void detachStatement(SgStatement *stmt);
 //! Remove a statement that gets a new parent at the same place of the source
-//! text, such as the body of a directive. Its tokens and macros stay valid.
+//! text, such as the body of a directive. The new parent writes it, so its
+//! tokens aren't written. The records of their positions and of its macros
+//! stay.
 ROSE_DLL_API void detachUnchangedStatement(SgStatement *stmt);
 
 //! Deep delete a sub AST tree. It uses postorder traversal to delete each

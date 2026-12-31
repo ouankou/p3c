@@ -109,6 +109,29 @@ endif()
 set(_rex_openacc_hard_error
   ${CMAKE_CURRENT_SOURCE_DIR}/run_rex_openacc_hard_error.sh)
 
+# The output has to do the same as the source.
+foreach(_rex_openacc_output IN ITEMS ast tokens)
+  set(_rex_openacc_directory
+    ${CMAKE_CURRENT_BINARY_DIR}/statements_${_rex_openacc_output})
+  file(MAKE_DIRECTORY ${_rex_openacc_directory})
+  set(_rex_openacc_options ${_rex_openacc_flags})
+  if(_rex_openacc_output STREQUAL "tokens")
+    list(APPEND _rex_openacc_options -rose:unparse_tokens)
+  endif()
+  add_test(
+    NAME OpenACC_rex_statements_${_rex_openacc_output}
+    WORKING_DIRECTORY ${_rex_openacc_directory}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; source=\"$1\"; shift; \"$@\" -rose:output written.c -c \"$source\"; ${ROSE_LLVM_CLANG_C_DRIVER} -w \"$source\" -o expected; ${ROSE_LLVM_CLANG_C_DRIVER} -w written.c -o actual; ./expected > expected.txt; ./actual > actual.txt; cmp expected.txt actual.txt"
+      dummy ${CMAKE_CURRENT_SOURCE_DIR}/rex_openacc_token_statements.c
+      $<TARGET_FILE:testTranslator> ${_rex_openacc_options})
+  set_tests_properties(OpenACC_rex_statements_${_rex_openacc_output}
+    PROPERTIES LABELS "OpenACC;rex;typed")
+endforeach()
+unset(_rex_openacc_directory)
+unset(_rex_openacc_options)
+unset(_rex_openacc_output)
+
 add_test(
   NAME OpenACC_rex_exact_parse_failure
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
