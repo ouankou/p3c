@@ -23325,22 +23325,52 @@ void ClangToSageTranslator::translateDeclarationsNamedInDirectives(
                      }))
       declarations.push_back(declaration);
   };
-  // The functions, types and variables of a file or namespace.  A name of
-  // several functions needs C++'s overload resolution.
-  const auto add_names = [&](clang::DeclContext *context) {
-    for (const std::string &name : names) {
-      std::vector<clang::NamedDecl *> found;
-      for (clang::NamedDecl *declaration :
-           context->lookup(&translation_unit->getASTContext().Idents.get(name)))
-        if (llvm::isa<clang::TagDecl>(declaration))
-          add(declaration);
-        else
-          found.push_back(declaration);
-      if (found.size() == 1 &&
-          (llvm::isa<clang::FunctionDecl, clang::TypedefNameDecl,
-                     clang::VarDecl>(found.front())))
-        add(found.front());
-    }
+  // The functions, types and variables of a file or namespace, or the functions
+  // of a class.  The directive can mean any function with the name, also those
+  // that the scope has from other ones.
+  std::set<std::pair<clang::DeclContext *, std::string>> searched;
+  std::function<void(clang::BaseUsingDecl *)> add_used;
+  const std::function<void(clang::DeclContext *, const std::string &)>
+      add_name = [&](clang::DeclContext *context, const std::string &name) {
+        if (context == nullptr ||
+            !searched.emplace(context->getPrimaryContext(), name).second)
+          return;
+        for (clang::NamedDecl *declaration : context->lookup(
+                 &translation_unit->getASTContext().Idents.get(name))) {
+          const auto *used =
+              llvm::dyn_cast<clang::UsingShadowDecl>(declaration);
+          if (llvm::isa<clang::FunctionDecl, clang::FunctionTemplateDecl>(
+                  declaration) ||
+              (!context->isRecord() &&
+               llvm::isa<clang::TagDecl, clang::TypedefNameDecl,
+                         clang::VarDecl>(declaration)))
+            add(declaration);
+          else if (used != nullptr)
+            add_used(used->getIntroducer());
+        }
+      };
+  add_used = [&](clang::BaseUsingDecl *introducer) {
+    add(introducer);
+    auto *used = llvm::dyn_cast<clang::UsingDecl>(introducer);
+    if (used == nullptr)
+      return;
+    for (clang::UsingShadowDecl *shadow : used->shadows())
+      if (llvm::isa<clang::FunctionDecl, clang::FunctionTemplateDecl>(
+              shadow->getTargetDecl()))
+        add(shadow->getTargetDecl());
+    add_name(scopeOfQualifier(used->getQualifier(), translation_unit),
+             used->getNameAsString());
+  };
+  // The program has objects of this class.  Its instance of a template has only
+  // the member functions that other code uses.
+  const auto is_used_class = [&](clang::DeclContext *context) {
+    const auto *record = llvm::dyn_cast<clang::CXXRecordDecl>(context);
+    return record != nullptr && record->isThisDeclarationADefinition() &&
+           !record->isDependentContext() &&
+           std::any_of(record->redecls_begin(), record->redecls_end(),
+                       [&](clang::Decl *other) {
+                         return p_decl_translation_map.count(other) != 0;
+                       });
   };
   std::set<clang::DeclContext *> visited;
   std::function<void(clang::DeclContext *)> collect =
@@ -23349,20 +23379,44 @@ void ClangToSageTranslator::translateDeclarationsNamedInDirectives(
           return;
         // A directive names the members of a namespace with its name.
         const auto *space = llvm::dyn_cast<clang::NamespaceDecl>(context);
-        if (context == context->getPrimaryContext() &&
-            (context->isTranslationUnit() ||
-             (space != nullptr && names.count(space->getNameAsString()) != 0)))
-          add_names(context);
+        if ((context == context->getPrimaryContext() &&
+             (context->isTranslationUnit() ||
+              (space != nullptr &&
+               names.count(space->getNameAsString()) != 0))) ||
+            is_used_class(context))
+          for (const std::string &name : names)
+            add_name(context, name);
         for (clang::Decl *declaration : context->decls()) {
           if (auto *enumerator =
                   llvm::dyn_cast<clang::EnumConstantDecl>(declaration);
               enumerator != nullptr &&
               names.count(enumerator->getNameAsString()) != 0)
             add(enumerator);
+          if (auto *class_template =
+                  llvm::dyn_cast<clang::ClassTemplateDecl>(declaration))
+            for (auto *instance : class_template->specializations())
+              collect(instance);
+          if (auto *used = llvm::dyn_cast<clang::UsingDecl>(declaration);
+              used != nullptr && names.count(used->getNameAsString()) != 0 &&
+              p_decl_translation_map.count(used) != 0)
+            add_used(used);
           collect(llvm::dyn_cast<clang::DeclContext>(declaration));
         }
       };
   collect(translation_unit);
+  // Clang doesn't list the using directives in blocks.
+  std::vector<clang::UsingDirectiveDecl *> directives;
+  for (const auto &[declaration, translated] : p_decl_translation_map)
+    if (auto *directive =
+            llvm::dyn_cast<clang::UsingDirectiveDecl>(declaration))
+      directives.push_back(directive);
+  std::sort(directives.begin(), directives.end(),
+            [](auto *first, auto *second) {
+              return first->getLocation() < second->getLocation();
+            });
+  for (clang::UsingDirectiveDecl *directive : directives)
+    for (const std::string &name : names)
+      add_name(directive->getNominatedNamespace(), name);
 
   SageBuilder::pushScopeStack(getGlobalScope());
   for (clang::NamedDecl *declaration : declarations) {
