@@ -22387,6 +22387,48 @@ int SageInterface::instrumentEndOfFunction(SgFunctionDeclaration *func,
   return result;
 } // instrumentEndOfFunction
 
+bool SageInterface::isHiddenFriend(SgFunctionDeclaration *function) {
+  ASSERT_not_null(function);
+  if (auto *instance = isSgTemplateInstantiationFunctionDecl(function))
+    if (instance->get_templateDeclaration() != nullptr)
+      function = instance->get_templateDeclaration();
+  SgDeclarationStatement *first = function->get_firstNondefiningDeclaration();
+  const auto isFriend = [](SgDeclarationStatement *declaration) {
+    return declaration != nullptr &&
+           declaration->get_declarationModifier().isFriend();
+  };
+  if (!isFriend(function) && !isFriend(first) &&
+      !isFriend(function->get_definingDeclaration()))
+    return false;
+
+  const auto isVisible = [&](SgDeclarationStatement *statement) {
+    auto *other = isSgFunctionDeclaration(statement);
+    return other != nullptr && !isFriend(other) &&
+           other->get_firstNondefiningDeclaration() == first &&
+           !other->get_startOfConstruct()->isCompilerGenerated();
+  };
+  const auto declares = [&](SgScopeStatement *scope,
+                            const SgDeclarationStatementPtrList &declarations) {
+    SgAuxiliaryDeclarationList *others = scope->get_auxiliary_declarations();
+    return std::any_of(declarations.begin(), declarations.end(), isVisible) ||
+           (others != nullptr &&
+            std::any_of(others->get_declarations().begin(),
+                        others->get_declarations().end(), isVisible));
+  };
+  SgScopeStatement *scope = function->get_scope();
+  if (auto *global = isSgGlobal(scope))
+    return !declares(global, global->get_declarations());
+  auto *part = isSgNamespaceDefinitionStatement(scope);
+  if (part == nullptr)
+    return false;
+  while (part->get_previousNamespaceDefinition() != nullptr)
+    part = part->get_previousNamespaceDefinition();
+  for (; part != nullptr; part = part->get_nextNamespaceDefinition())
+    if (declares(part, part->get_declarations()))
+      return false;
+  return true;
+}
+
 bool SageInterface::isStatic(SgDeclarationStatement *stmt) {
   ROSE_ASSERT(stmt);
   return ((stmt->get_declarationModifier()).get_storageModifier()).isStatic();
