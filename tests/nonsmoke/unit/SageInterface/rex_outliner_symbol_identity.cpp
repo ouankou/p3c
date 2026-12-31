@@ -2,9 +2,11 @@
 #include "VarSym.hh"
 #include "rose.h"
 
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 int main(int argc, char **argv) {
   if (argc == 2 && std::string(argv[1]) == "--missing-symbol") {
@@ -78,42 +80,6 @@ int main(int argc, char **argv) {
   std::set<SgInitializedName *> restoration;
   Outliner::OutlinedLocalTypeTemplatePlan typePlan;
   Outliner::OutlinedFunctionParameterBindings parameterBindings;
-  const bool savedNewFile = Outliner::useNewFile;
-  const bool savedCopyFile = Outliner::copy_origFile;
-  Outliner::useNewFile = true;
-  Outliner::copy_origFile = true;
-  SgInitializedName *shared = nullptr;
-  for (auto *statement : scope->get_declarations()) {
-    auto *declaration = isSgVariableDeclaration(statement);
-    if (declaration != nullptr && !declaration->get_declarationModifier()
-                                       .get_storageModifier()
-                                       .isExtern()) {
-      for (auto *variable : declaration->get_variables()) {
-        if (variable->get_name() == "shared") {
-          ROSE_ASSERT(shared == nullptr);
-          shared = variable;
-        }
-      }
-    }
-  }
-  ROSE_ASSERT(shared != nullptr && shared->get_initializer() == nullptr);
-  auto *initializer = SageBuilder::buildAssignInitializer(
-      SageBuilder::buildIntVal(107), shared->get_type());
-  shared->set_initializer(initializer);
-  initializer->set_parent(shared);
-  auto *library = Outliner::getLibSourceFile(target);
-  ROSE_ASSERT(library != SageInterface::getEnclosingSourceFile(target));
-  ROSE_ASSERT(Outliner::getLibSourceFile(target) == library);
-  auto *copiedSymbol =
-      library->get_globalScope()->lookup_variable_symbol("shared");
-  ROSE_ASSERT(copiedSymbol != nullptr &&
-              copiedSymbol->get_declaration() != shared);
-  auto *copiedInitializer =
-      isSgAssignInitializer(copiedSymbol->get_declaration()->get_initializer());
-  ROSE_ASSERT(copiedInitializer != nullptr && copiedInitializer != initializer);
-  auto *copiedValue = isSgIntVal(copiedInitializer->get_operand_i());
-  ROSE_ASSERT(copiedValue != nullptr && copiedValue->get_value() == 107);
-  ROSE_ASSERT(shared->get_initializer() == initializer);
   auto *outlined = Outliner::generateFunction(
       target, "rex_source_constructed_before_copy", captures, captures,
       restoration, nullptr, scope, typePlan, parameterBindings);
@@ -123,8 +89,71 @@ int main(int argc, char **argv) {
               sourceCall->get_parent() == scope &&
               sourceCall == outlined->get_firstNondefiningDeclaration() &&
               sourceCall->get_definingDeclaration() == outlined);
-  Outliner::useNewFile = savedNewFile;
-  Outliner::copy_origFile = savedCopyFile;
+
+  // The separate file is a copy of the source file as it is then.
+  std::map<std::string, SgInitializedName *> variables;
+  for (auto *statement : scope->get_declarations()) {
+    auto *declaration = isSgVariableDeclaration(statement);
+    if (declaration != nullptr && !declaration->get_declarationModifier()
+                                       .get_storageModifier()
+                                       .isExtern())
+      for (auto *variable : declaration->get_variables())
+        ROSE_ASSERT(
+            variables.emplace(variable->get_name().getString(), variable)
+                .second);
+  }
+  SgInitializedName *shared = variables.at("shared");
+  SgInitializedName *constant = variables.at("constant");
+  ROSE_ASSERT(shared->get_initializer() == nullptr &&
+              constant->get_initializer() != nullptr);
+  std::map<SgInitializedName *, SgAssignInitializer *> initializers;
+  for (SgInitializedName *variable : {shared, constant}) {
+    SgInitializer *previous = variable->get_initializer();
+    auto *initializer = SageBuilder::buildAssignInitializer(
+        SageBuilder::buildIntVal(107), SageBuilder::buildIntType());
+    variable->set_initializer(initializer);
+    initializer->set_parent(variable);
+    initializers[variable] = initializer;
+    if (previous != nullptr) {
+      previous->set_parent(nullptr);
+      SageInterface::discardAST(previous);
+    }
+  }
+  auto *source = SageInterface::getEnclosingSourceFile(target);
+  std::vector<SgFunctionDeclaration *> functions{outlined};
+  auto *library = Outliner::copySourceFile(
+      source, "rex_outliner_symbol_identity_lib.cpp", functions, false);
+  ROSE_ASSERT(library != nullptr && library != source);
+  ROSE_ASSERT(functions.size() == 1 && functions.front() != outlined &&
+              functions.front()->get_definition() != nullptr &&
+              functions.front()->get_name() == outlined->get_name() &&
+              SageInterface::getEnclosingSourceFile(functions.front()) ==
+                  library);
+  const auto findCopy = [&](SgInitializedName *variable) {
+    auto *symbol = library->get_globalScope()->lookup_variable_symbol(
+        variable->get_name());
+    ROSE_ASSERT(symbol != nullptr && symbol->get_declaration() != variable);
+    ROSE_ASSERT(variable->get_initializer() == initializers.at(variable));
+    return symbol->get_declaration();
+  };
+  auto *copiedInitializer =
+      isSgAssignInitializer(findCopy(constant)->get_initializer());
+  ROSE_ASSERT(copiedInitializer != nullptr &&
+              copiedInitializer != initializers.at(constant));
+  auto *copiedValue = isSgIntVal(copiedInitializer->get_operand_i());
+  ROSE_ASSERT(copiedValue != nullptr && copiedValue->get_value() == 107);
+  // Only one of the files can define a variable that both use.
+  SgInitializedName *declared = findCopy(shared);
+  ROSE_ASSERT(declared->get_initializer() == nullptr &&
+              declared->get_declaration()
+                  ->get_declarationModifier()
+                  .get_storageModifier()
+                  .isExtern());
+
+  Outliner::removeOutlinedFunctions(scope, {outlined});
+  for (SgNode *node : NodeQuery::querySubTree(scope, V_SgFunctionDeclaration))
+    ROSE_ASSERT(isSgFunctionDeclaration(node)->get_name() !=
+                functions.front()->get_name());
   AstTests::runAllTests(project.get());
   return 0;
 }

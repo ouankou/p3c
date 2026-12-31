@@ -1753,11 +1753,20 @@ createParam(SgBasicBlock *region,
   SgType *init_type = i_name->get_type();
   ROSE_ASSERT(init_type);
   SgType *source_init_type = Outliner::exactCapturedVariableSourceType(i_name);
-  // The declaration of the outlined function stands in front.
+  // The declaration of the outlined function stands in front, also in front of
+  // a class whose private names the region uses.
+  auto isUnknownType = [region](SgType *type) {
+    return ASTtools::namesDeclarationAround(type, region) ||
+           ASTtools::namesDeclaration(
+               type, [](SgDeclarationStatement *declaration) {
+                 return isSgTypedefDeclaration(declaration) != nullptr &&
+                        isSgClassDefinition(declaration->get_scope()) !=
+                            nullptr;
+               });
+  };
   auto isUnknown = [&] {
-    return ASTtools::namesDeclarationAround(init_type, region) ||
-           (source_init_type != nullptr &&
-            ASTtools::namesDeclarationAround(source_init_type, region));
+    return isUnknownType(init_type) ||
+           (source_init_type != nullptr && isUnknownType(source_init_type));
   };
 
   // Store the adjusted original types into param_base_type
@@ -3742,21 +3751,6 @@ static void variableHandling(
                type_bindings);
 }
 
-// same input file: two SgSourceFile nodes are created from it.
-// we build symbol mapping from first to second.
-// This is used to support reset symbols of AST subtree moved from first to
-// second file.
-
-class MovedBodyClassTypeEdgeCollector : public SimpleReferenceToPointerHandler {
-public:
-  void operator()(SgNode *&node, const SgName &, bool) override {
-    if (SgClassType *class_type = isSgClassType(node))
-      class_types.insert(class_type);
-  }
-
-  std::set<SgClassType *> class_types;
-};
-
 class OutliningTypeEdgeProjector : public SimpleReferenceToPointerHandler {
 public:
   explicit OutliningTypeEdgeProjector(SgCopyHelp &type_bindings)
@@ -4123,202 +4117,31 @@ void Outliner::forgetWrittenNames(SgNode *root) {
   }
 }
 
-class StaleMovedBodyTypeEdgeDetector : public SimpleReferenceToPointerHandler {
-public:
-  explicit StaleMovedBodyTypeEdgeDetector(
-      const std::map<SgNode *, SgNode *> &replacement_map)
-      : replacements(replacement_map) {}
+// =====================================================================
 
-  void operator()(SgNode *&node, const SgName &, bool) override {
-    if (replacements.find(node) != replacements.end())
-      stale_edges.insert(node);
-  }
-
-  std::set<SgNode *> stale_edges;
-
-private:
-  const std::map<SgNode *, SgNode *> &replacements;
-};
-
-void remapMovedBodyClassTypeIdentities(SgGlobal *source_global,
-                                       SgGlobal *destination_global,
-                                       SgBasicBlock *moved_body) {
-  if (source_global == NULL || destination_global == NULL ||
-      moved_body == NULL || source_global == destination_global ||
-      SageInterface::getGlobalScope(moved_body) != destination_global) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[copied-class-type-plan]: source=%p "
-            "destination=%p body=%p body-global=%p has no exact copied-file "
-            "publication plan\n",
-            static_cast<void *>(source_global),
-            static_cast<void *>(destination_global),
-            static_cast<void *>(moved_body),
-            static_cast<void *>(moved_body != NULL
-                                    ? SageInterface::getGlobalScope(moved_body)
-                                    : NULL));
-    ROSE_ABORT();
-  }
-
-  MovedBodyClassTypeEdgeCollector collector;
-  RoseAst moved_body_ast(moved_body);
-  for (RoseAst::iterator node = moved_body_ast.begin();
-       node != moved_body_ast.end(); ++node)
-    (*node)->processDataMemberReferenceToPointers(&collector);
-
-  std::map<SgNode *, SgNode *> replacements;
-  for (SgClassType *source_type : collector.class_types) {
-    SgClassDeclaration *source_canonical =
-        source_type != NULL
-            ? isSgClassDeclaration(source_type->get_declaration())
-            : NULL;
-    if (source_canonical == NULL ||
-        SageInterface::getGlobalScope(source_canonical) != source_global) {
-      continue;
-    }
-
-    SgClassSymbol *source_symbol =
-        isSgClassSymbol(source_canonical->get_symbol_from_symbol_table());
-    SgClassSymbol *destination_symbol = isSgClassSymbol(
-        SageBuilder::findAssociatedSymbolInTargetAST(source_canonical,
-                                                    destination_global));
-    SgClassDeclaration *destination_canonical =
-        destination_symbol != NULL ? destination_symbol->get_declaration()
-                                   : NULL;
-    SgScopeStatement *destination_scope =
-        destination_canonical != NULL ? destination_canonical->get_scope()
-                                      : NULL;
-    SgSymbolTable *destination_symbol_table =
-        destination_scope != NULL ? destination_scope->get_symbol_table()
-                                  : NULL;
-    SgTypeTable *destination_type_table =
-        destination_scope != NULL ? destination_scope->get_type_table() : NULL;
-    SgClassDeclaration *destination_defining =
-        destination_canonical != NULL
-            ? isSgClassDeclaration(
-                  destination_canonical->get_definingDeclaration())
-            : NULL;
-    SgClassType *destination_type =
-        destination_canonical != NULL
-            ? isSgClassType(destination_canonical->get_type())
-            : NULL;
-    if (source_canonical->get_firstNondefiningDeclaration() !=
-            source_canonical ||
-        source_canonical->get_type() != source_type || source_symbol == NULL ||
-        source_symbol->get_declaration() != source_canonical ||
-        source_symbol->get_symbol_basis() != source_canonical ||
-        destination_symbol == NULL || destination_canonical == NULL ||
-        destination_canonical == source_canonical ||
-        destination_canonical->get_firstNondefiningDeclaration() !=
-            destination_canonical ||
-        destination_canonical->variantT() != source_canonical->variantT() ||
-        SageInterface::getGlobalScope(destination_canonical) !=
-            destination_global ||
-        destination_scope == NULL ||
-        destination_scope == source_canonical->get_scope() ||
-        destination_symbol_table == NULL ||
-        destination_symbol_table->get_parent() != destination_scope ||
-        destination_symbol->get_parent() != destination_symbol_table ||
-        !destination_symbol_table->exists(destination_symbol) ||
-        destination_symbol->get_symbol_basis() != destination_canonical ||
-        destination_type_table == NULL ||
-        destination_type_table->get_parent() != destination_scope ||
-        destination_type == NULL ||
-        (destination_defining != NULL &&
-         (destination_defining->get_firstNondefiningDeclaration() !=
-              destination_canonical ||
-          destination_defining->get_definingDeclaration() !=
-              destination_defining ||
-          destination_defining->get_scope() != destination_scope ||
-          destination_defining->get_type() != destination_type))) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[copied-class-type-family]: "
-              "source-type=%p declaration=%p symbol=%p destination-type=%p "
-              "declaration=%p defining=%p symbol=%p scope=%p symbol-table=%p "
-              "type-table=%p has no exact copied declaration family\n",
-              static_cast<void *>(source_type),
-              static_cast<void *>(source_canonical),
-              static_cast<void *>(source_symbol),
-              static_cast<void *>(destination_type),
-              static_cast<void *>(destination_canonical),
-              static_cast<void *>(destination_defining),
-              static_cast<void *>(destination_symbol),
-              static_cast<void *>(destination_scope),
-              static_cast<void *>(destination_symbol_table),
-              static_cast<void *>(destination_type_table));
-      ROSE_ABORT();
-    }
-
-    const bool exact_shared_project_type =
-        destination_type == source_type &&
-        SageInterface::isExactTagTypeIdentity(destination_type,
-                                              destination_canonical);
-    if (!exact_shared_project_type &&
-        (destination_type == source_type ||
-         destination_type->get_declaration() != destination_canonical ||
-         destination_canonical->get_type() != destination_type ||
-         (destination_defining != NULL &&
-          destination_defining->get_type() != destination_type))) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[copied-class-type-owner]: "
-              "source-type=%p destination-type=%p declaration=%p owner=%p "
-              "canonical-type=%p defining-type=%p shared-project=%d\n",
-              static_cast<void *>(source_type),
-              static_cast<void *>(destination_type),
-              static_cast<void *>(destination_canonical),
-              static_cast<void *>(destination_type->get_declaration()),
-              static_cast<void *>(destination_canonical->get_type()),
-              static_cast<void *>(destination_defining != NULL
-                                      ? destination_defining->get_type()
-                                      : NULL),
-              exact_shared_project_type ? 1 : 0);
-      ROSE_ABORT();
-    }
-    if (exact_shared_project_type)
-      continue;
-
-    const std::pair<std::map<SgNode *, SgNode *>::iterator, bool> inserted =
-        replacements.emplace(source_type, destination_type);
-    if (!inserted.second && inserted.first->second != destination_type) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[copied-class-type-map]: source=%p "
-              "targets=%p/%p is ambiguous\n",
-              static_cast<void *>(source_type),
-              static_cast<void *>(inserted.first->second),
-              static_cast<void *>(destination_type));
-      ROSE_ABORT();
-    }
-  }
-
-  SgTreeCopy bindings;
-  for (const auto &mapping : replacements) {
-    auto *source = isSgType(mapping.first);
-    auto *target = isSgType(mapping.second);
-    ROSE_ASSERT(source != nullptr && target != nullptr && source != target &&
-                source->variantT() == target->variantT());
-    bindings.insertCopiedNodePair(source, target);
-  }
-  OutliningTypeEdgeProjector rewriter(bindings);
-  RoseAst rewritten_body_ast(moved_body);
-  for (RoseAst::iterator node = rewritten_body_ast.begin();
-       node != rewritten_body_ast.end(); ++node)
-    if (isSgType(*node) == nullptr)
-      (*node)->processDataMemberReferenceToPointers(&rewriter);
-
-  StaleMovedBodyTypeEdgeDetector stale_detector(replacements);
-  RoseAst validated_body_ast(moved_body);
-  for (RoseAst::iterator node = validated_body_ast.begin();
-       node != validated_body_ast.end(); ++node)
-    (*node)->processDataMemberReferenceToPointers(&stale_detector);
-  if (!stale_detector.stale_edges.empty()) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[moved-class-type-replacement]: "
-            "body=%p retains %zu direct edges to source class types\n",
-            static_cast<void *>(moved_body), stale_detector.stale_edges.size());
-    ROSE_ABORT();
-  }
+static void moveToFile(Sg_File_Info *position, const Sg_File_Info *file) {
+  // Generated nodes have no file yet, or get none.
+  if (position == nullptr || position->get_physical_file_id() < 0)
+    return;
+  position->set_physical_file_id(file->get_physical_file_id());
+  position->set_physical_file_occurrence_id(
+      file->get_physical_file_occurrence_id());
 }
 
-// =====================================================================
+void Outliner::moveToFile(SgNode *tree, const Sg_File_Info *file) {
+  for (SgNode *node : NodeQuery::querySubTree(tree, V_SgNode)) {
+    ::moveToFile(node->get_startOfConstruct(), file);
+    ::moveToFile(node->get_endOfConstruct(), file);
+    if (auto *expression = isSgExpression(node))
+      ::moveToFile(expression->get_operatorPosition(), file);
+    auto *located = isSgLocatedNode(node);
+    AttachedPreprocessingInfoType *directives =
+        located != nullptr ? located->getAttachedPreprocessingInfo() : nullptr;
+    if (directives != nullptr)
+      for (PreprocessingInfo *directive : *directives)
+        ::moveToFile(directive->get_file_info(), file);
+  }
+}
 
 //! Create a function named 'func_name_str', with a parameter list from 'syms'
 SgFunctionDeclaration *Outliner::generateFunction(
@@ -4475,200 +4298,28 @@ SgFunctionDeclaration *Outliner::generateFunction(
         SageInterface::hasSemanticOnlyFrontendSourcePosition(func_body));
     ROSE_ABORT();
   }
-  const bool crosses_physical_output_boundary =
-      !source_semantic_transfer && !source_pending_transformation &&
-      source_owner_info->get_physical_file_id() !=
-          target_owner_info->get_physical_file_id();
-  const bool publishes_pending_transformation =
-      source_pending_transformation && !target_semantic_owner;
-  if (crosses_physical_output_boundary || publishes_pending_transformation) {
-    for (SgStatement *moved_statement : moved_statements) {
-      if (moved_statement == NULL ||
-          moved_statement->get_parent() != func_body) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[moved-body-owner]: moved statement=%p "
-                "has no exact destination body owner\n",
-                static_cast<void *>(moved_statement));
-        ROSE_ABORT();
-      }
-      if (publishes_pending_transformation) {
-        SageInterface::publishGeneratedSubtreeOutputOwner(moved_statement,
-                                                          func_body);
-      } else {
-        SageInterface::relocateGeneratedSubtreePhysicalOutputOwner(
-            moved_statement, s, func_body);
-      }
-    }
-    for (PreprocessingInfo *record : moved_inside_preprocessing) {
-      if (record == NULL || !record->has_file_info()) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[moved-body-preprocessing-owner]: "
-                "detached transfer contains incomplete preprocessing\n");
-        ROSE_ABORT();
-      }
-      Sg_File_Info *record_info = record->get_file_info();
-      if (!publishes_pending_transformation &&
-          (record->isTransformation() || record_info->isTransformation() ||
-           record_info->isCompilerGenerated())) {
-        SageInterface::relocateAttachedPreprocessingInfoPhysicalOutputOwner(
-            record, s, func_body);
-      }
-    }
+  for (SgStatement *statement : moved_statements)
+    ROSE_ASSERT(statement != nullptr && statement->get_parent() == func_body);
+  if (source_pending_transformation && !target_semantic_owner) {
+    for (SgStatement *statement : moved_statements)
+      SageInterface::publishGeneratedSubtreeOutputOwner(statement, func_body);
+  } else if (!source_semantic_transfer && !source_pending_transformation &&
+             source_owner_info->get_physical_file_id() !=
+                 target_owner_info->get_physical_file_id()) {
+    for (SgStatement *statement : moved_statements)
+      moveToFile(statement, target_owner_info);
+    for (PreprocessingInfo *directive : moved_inside_preprocessing)
+      ::moveToFile(directive->get_file_info(), target_owner_info);
   }
   SageInterface::pastePreprocessingInfo(func_body, PreprocessingInfo::inside,
                                         moved_inside_preprocessing);
   preserveMovedNamespaceFunctionBindings(func_body);
-
-  SgGlobal *copied_source_global = NULL;
-  SgGlobal *copied_destination_global = NULL;
-  if (SageInterface::getEnclosingSourceFile(scope) !=
-      SageInterface::getEnclosingSourceFile(s)) {
-    SgSourceFile *target_source_file =
-        SageInterface::getEnclosingSourceFile(scope);
-    ROSE_ASSERT(target_source_file != NULL);
-    ROSE_ASSERT(SageInterface::getEnclosingSourceFile(func_body) ==
-                target_source_file);
-    ASSERT_not_null(target_source_file->get_file_info());
-    ROSE_ASSERT(target_source_file->get_file_info()->get_physical_file_id() >=
-                0);
-    if (Outliner::copy_origFile) {
-      copied_destination_global = isSgGlobal(scope);
-      copied_source_global =
-          const_cast<SgGlobal *>(SageInterface::getGlobalScope(s));
-      if (copied_destination_global == NULL || copied_source_global == NULL ||
-          copied_destination_global == copied_source_global) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[copied-symbol-remap]: copied output "
-                "does not publish distinct source and destination globals\n");
-        ROSE_ABORT();
-      }
-    }
-  }
 
   variableHandling(s, syms, pdSyms, restoreVars, struct_decl, parameter_plan,
                    local_type_template_plan, type_bindings,
                    type_dependency_tail, func);
   ROSE_ASSERT(func != NULL);
   validateOutlinedFunctionSignature(func, parameterList);
-
-  if (copied_source_global != NULL) {
-    std::map<SgSymbol *, SgSymbol *> copied_symbols;
-
-    // Captured locals and parameters must first be rewritten to the outlined
-    // function's own declarations.  Only then can references that still point
-    // into the original translation unit be mapped to the independently
-    // reparsed destination declarations.
-    RoseAst ast(func_body);
-    for (RoseAst::iterator i = ast.begin(); i != ast.end(); ++i) {
-      SgFunctionRefExp *function_reference = isSgFunctionRefExp(*i);
-      SgVarRefExp *variable_reference = isSgVarRefExp(*i);
-      if (function_reference == NULL && variable_reference == NULL)
-        continue;
-
-      SgSymbol *source_symbol =
-          function_reference != NULL
-              ? isSgSymbol(function_reference->get_symbol())
-              : isSgSymbol(variable_reference->get_symbol());
-      if (source_symbol == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[copied-symbol-remap]: reference=%p "
-                "has no source symbol\n",
-                static_cast<void *>(
-                    function_reference != NULL
-                        ? static_cast<SgExpression *>(function_reference)
-                        : static_cast<SgExpression *>(variable_reference)));
-        ROSE_ABORT();
-      }
-      if (getGlobalScope(source_symbol) != copied_source_global)
-        continue;
-
-      auto mapping = copied_symbols.find(source_symbol);
-      if (mapping == copied_symbols.end()) {
-        SgSymbol *target_symbol = findAssociatedSymbolInTargetAST(
-            source_symbol->get_symbol_basis(), copied_destination_global);
-        mapping = copied_symbols.emplace(source_symbol, target_symbol).first;
-      }
-      SgSymbol *destination_symbol = mapping->second;
-      SgFunctionSymbol *destination_function =
-          isSgFunctionSymbol(destination_symbol);
-      SgVariableSymbol *destination_variable =
-          isSgVariableSymbol(destination_symbol);
-      if ((function_reference != NULL && destination_function == NULL) ||
-          (variable_reference != NULL && destination_variable == NULL)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[copied-symbol-remap]: "
-                "source-symbol=%p has no exact destination symbol of the "
-                "same kind\n",
-                static_cast<void *>(source_symbol));
-        ROSE_ABORT();
-      }
-      if (function_reference != NULL) {
-        SgCastExp *function_decay =
-            isSgCastExp(function_reference->get_parent());
-        SgFunctionType *source_function_type = isSgFunctionType(
-            function_reference->get_type()->stripTypedefsAndModifiers());
-        SgPointerType *source_decay_type =
-            function_decay != NULL &&
-                    function_decay->get_semantic_conversion_kind() ==
-                        SgCastExp::e_semantic_conversion_FunctionToPointerDecay
-                ? isSgPointerType(function_decay->get_type())
-                : NULL;
-        if (function_decay != NULL &&
-            function_decay->get_semantic_conversion_kind() ==
-                SgCastExp::e_semantic_conversion_FunctionToPointerDecay) {
-          if (function_decay->get_operand() != function_reference ||
-              source_function_type == NULL || source_decay_type == NULL ||
-              source_decay_type->get_base_type() !=
-                  function_reference->get_type()) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[copied-function-decay]: "
-                    "reference=%p source-type=%p cast=%p result=%p has no "
-                    "exact pre-remap function conversion\n",
-                    static_cast<void *>(function_reference),
-                    static_cast<void *>(function_reference->get_type()),
-                    static_cast<void *>(function_decay),
-                    static_cast<void *>(source_decay_type));
-            ROSE_ABORT();
-          }
-        }
-        function_reference->set_symbol(destination_function);
-        if (function_reference->get_symbol() != destination_function ||
-            function_reference->get_type() !=
-                destination_function->get_type()) {
-          fprintf(stderr,
-                  "REX_OUTLINER_INVARIANT[copied-function-symbol]: "
-                  "reference=%p symbol=%p type=%p expected-symbol=%p "
-                  "expected-type=%p rejected its exact target binding\n",
-                  static_cast<void *>(function_reference),
-                  static_cast<void *>(function_reference->get_symbol()),
-                  static_cast<void *>(function_reference->get_type()),
-                  static_cast<void *>(destination_function),
-                  static_cast<void *>(destination_function->get_type()));
-          ROSE_ABORT();
-        }
-        if (source_decay_type != NULL) {
-          SgPointerType *destination_decay_type =
-              SageBuilder::buildPointerType(function_reference->get_type());
-          if (destination_decay_type == NULL ||
-              destination_decay_type->get_base_type() !=
-                  function_reference->get_type()) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[copied-function-decay]: "
-                    "reference=%p target-type=%p did not produce one exact "
-                    "pointer result\n",
-                    static_cast<void *>(function_reference),
-                    static_cast<void *>(function_reference->get_type()));
-            ROSE_ABORT();
-          }
-          function_decay->set_explicitly_stored_type(destination_decay_type);
-          function_decay->validate_semantic_conversion();
-        }
-      } else
-        variable_reference->set_symbol(destination_variable);
-    }
-    remapMovedBodyClassTypeIdentities(copied_source_global,
-                                      copied_destination_global, func_body);
-  }
 
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());

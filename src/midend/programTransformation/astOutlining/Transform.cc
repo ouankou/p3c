@@ -44,255 +44,6 @@ using namespace SageBuilder;
 using namespace SageInterface;
 // =====================================================================
 
-namespace {
-void removeConsumedOutlineDirectives(SgSourceFile *generated_source);
-
-bool isIncludeDirective(const PreprocessingInfo *info) {
-  if (info == NULL) {
-    return false;
-  }
-  const PreprocessingInfo::DirectiveType type = info->getTypeOfDirective();
-  return type == PreprocessingInfo::CpreprocessorIncludeDeclaration ||
-         type == PreprocessingInfo::CpreprocessorIncludeNextDeclaration;
-}
-
-void validateDirectIncludeSystemRole(
-    const PreprocessingInfo *info,
-    const std::map<std::string, bool> &direct_include_roles) {
-  if (!isIncludeDirective(info)) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[excluded-source-include]: attempted to "
-            "classify a non-include preprocessing record\n");
-    ROSE_ABORT();
-  }
-  IncludeDirective directive(info->getString());
-  const std::string spelling = directive.getIncludedPath();
-  const std::map<std::string, bool>::const_iterator role =
-      direct_include_roles.find(spelling);
-  if (spelling.empty() || role == direct_include_roles.end()) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[excluded-source-include]: directive=%s "
-            "has no exact direct include-graph role\n",
-            info->getString().c_str());
-    ROSE_ABORT();
-  }
-}
-
-using ResolvedIncludeOwnerCache =
-    std::map<PreprocessingInfo *, std::set<std::string>>;
-
-void eraseResolvedFrontendIncludeOwner(
-    SgSourceFile *source_file,
-    std::map<std::string, std::set<PreprocessingInfo *>> &resolved_directives,
-    ResolvedIncludeOwnerCache &directive_owner_cache,
-    PreprocessingInfo *directive, const char *mutation) {
-  if (source_file == NULL || directive == NULL || mutation == NULL ||
-      !isIncludeDirective(directive)) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[resolved-include-mutation]: "
-            "mutation=%s source=%p directive=%p has incomplete identity\n",
-            mutation != NULL ? mutation : "<null>",
-            static_cast<void *>(source_file), static_cast<void *>(directive));
-    ROSE_ABORT();
-  }
-
-  if (resolved_directives.empty() && !directive->isTransformation()) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[resolved-include-mutation]: mutation=%s "
-            "source=%s could not initialize include owner cache\n",
-            mutation, source_file->getFileName().c_str());
-    ROSE_ABORT();
-  }
-
-  size_t expected = 0;
-  size_t erased = 0;
-  if (!directive->isTransformation()) {
-    ResolvedIncludeOwnerCache::const_iterator owner =
-        directive_owner_cache.find(directive);
-    if (owner == directive_owner_cache.end() || owner->second.empty()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[resolved-include-mutation]: "
-              "mutation=%s source=%s directive=%s has no cached resolved "
-              "owner\n",
-              mutation, source_file->getFileName().c_str(),
-              directive->getString().c_str());
-      ROSE_ABORT();
-    }
-
-    expected = owner->second.size();
-    for (const std::string &target_path : owner->second) {
-      std::map<std::string, std::set<PreprocessingInfo *>>::iterator target_it =
-          resolved_directives.find(target_path);
-      if (target_it == resolved_directives.end()) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[resolved-include-mutation]: "
-                "mutation=%s source=%s directive=%s missing target path "
-                "cache=%s\n",
-                mutation, source_file->getFileName().c_str(),
-                directive->getString().c_str(), target_path.c_str());
-        ROSE_ABORT();
-      }
-      erased += target_it->second.erase(directive);
-      if (target_it->second.empty()) {
-        resolved_directives.erase(target_it);
-      }
-    }
-    directive_owner_cache.erase(owner);
-  }
-
-  if (erased != expected) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[resolved-include-mutation]: "
-            "mutation=%s source=%s directive=%s transformation=%d erased=%zu "
-            "expected=%zu\n",
-            mutation, source_file->getFileName().c_str(),
-            directive->getString().c_str(),
-            directive->isTransformation() ? 1 : 0, erased, expected);
-    ROSE_ABORT();
-  }
-}
-
-ResolvedIncludeOwnerCache buildResolvedIncludeOwnerCache(
-    const std::map<std::string, std::set<PreprocessingInfo *>> &directives) {
-  ResolvedIncludeOwnerCache owner_cache;
-  for (const auto &entry : directives) {
-    if (entry.first.empty() || entry.second.empty()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[resolved-include-owner-cache]: "
-              "target=%s has no exact path or directive owners\n",
-              entry.first.c_str());
-      ROSE_ABORT();
-    }
-    for (PreprocessingInfo *directive : entry.second) {
-      if (directive == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[resolved-include-owner-cache]: "
-                "target=%s contains a null directive owner\n",
-                entry.first.c_str());
-        ROSE_ABORT();
-      }
-      const std::pair<std::set<std::string>::iterator, bool> inserted =
-          owner_cache[directive].insert(entry.first);
-      if (!inserted.second) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[resolved-include-owner-cache]: "
-                "directive=%s repeats target=%s\n",
-                directive->getString().c_str(), entry.first.c_str());
-        ROSE_ABORT();
-      }
-    }
-  }
-  return owner_cache;
-}
-
-void removeExcludedSourceIncludes(SgSourceFile *generated_source,
-                                  SgSourceFile *input_source) {
-  if (generated_source == NULL || generated_source->get_file_info() == NULL ||
-      generated_source->get_file_info()->get_physical_file_id() < 0 ||
-      input_source == NULL || input_source->get_file_info() == NULL ||
-      input_source->get_file_info()->get_physical_file_id() < 0) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[excluded-source-include]: generated "
-            "or input source has no exact primary-file ownership\n");
-    ROSE_ABORT();
-  }
-
-  const int input_physical_file_id =
-      input_source->get_file_info()->get_physical_file_id();
-  const int primary_physical_file_id =
-      generated_source->get_file_info()->get_physical_file_id();
-  if (primary_physical_file_id == input_physical_file_id) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[excluded-source-include]: generated and "
-            "input source share physical identity=%d\n",
-            primary_physical_file_id);
-    ROSE_ABORT();
-  }
-  const std::map<std::string, bool> direct_include_roles =
-      SageInterface::collectDirectIncludeSystemRoles(input_source);
-  auto is_excluded_source_include =
-      [primary_physical_file_id,
-       &direct_include_roles](const PreprocessingInfo *info) {
-        const bool primary_source_include =
-            isIncludeDirective(info) && !info->isTransformation() &&
-            info->get_file_info() != NULL &&
-            info->get_file_info()->get_physical_file_id() ==
-                primary_physical_file_id;
-        if (primary_source_include) {
-          validateDirectIncludeSystemRole(info, direct_include_roles);
-        }
-        return primary_source_include;
-      };
-
-  std::map<std::string, std::set<PreprocessingInfo *>> resolved_directives =
-      generated_source->get_frontendResolvedIncludeDirectivesMap();
-  ResolvedIncludeOwnerCache directive_owner_cache =
-      buildResolvedIncludeOwnerCache(resolved_directives);
-
-  RoseAst ast(generated_source);
-  for (RoseAst::iterator node = ast.begin(); node != ast.end(); ++node) {
-    SgLocatedNode *located = isSgLocatedNode(*node);
-    if (located == NULL) {
-      continue;
-    }
-    AttachedPreprocessingInfoType *infos =
-        located->getAttachedPreprocessingInfo();
-    if (infos == NULL) {
-      continue;
-    }
-
-    AttachedPreprocessingInfoType::iterator info = infos->begin();
-    while (info != infos->end()) {
-      if (*info == NULL || (*info)->get_file_info() == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[excluded-source-include]: node=%p "
-                "has incomplete preprocessing ownership\n",
-                static_cast<void *>(located));
-        ROSE_ABORT();
-      }
-      if (is_excluded_source_include(*info)) {
-        eraseResolvedFrontendIncludeOwner(generated_source, resolved_directives,
-                                          directive_owner_cache, *info,
-                                          "exclude-source-include");
-        delete *info;
-        info = infos->erase(info);
-      } else {
-        ++info;
-      }
-    }
-  }
-
-  generated_source->set_frontendResolvedIncludeDirectivesMap(
-      resolved_directives);
-
-  RoseAst verification(generated_source);
-  for (RoseAst::iterator node = verification.begin();
-       node != verification.end(); ++node) {
-    SgLocatedNode *located = isSgLocatedNode(*node);
-    AttachedPreprocessingInfoType *infos =
-        located != NULL ? located->getAttachedPreprocessingInfo() : NULL;
-    if (infos == NULL) {
-      continue;
-    }
-    for (PreprocessingInfo *info : *infos) {
-      if (info == NULL || info->get_file_info() == NULL) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[excluded-source-include]: node=%p "
-                "has incomplete preprocessing ownership after purge\n",
-                static_cast<void *>(located));
-        ROSE_ABORT();
-      }
-      if (is_excluded_source_include(info)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[excluded-source-include]: node=%p "
-                "retains a source include after header exclusion\n",
-                static_cast<void *>(located));
-        ROSE_ABORT();
-      }
-    }
-  }
-}
-} // namespace
 
 static void assertFunctionSymbolPresent(SgScopeStatement *scope,
                                         SgFunctionDeclaration *func) {
@@ -796,126 +547,6 @@ static void validateFriendClassDeclarations(SgProject *project) {
   }
 }
 
-// Declarations bring their directives along when they are copied into a new
-// file, so it can have some of them twice.
-static void dedupeIncludeDirectives(SgGlobal *glob_scope) {
-  if (glob_scope == NULL || glob_scope->get_file_info() == NULL ||
-      glob_scope->get_file_info()->isShared() ||
-      glob_scope->get_file_info()->get_physical_file_id() < 0) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[include-deduplication-owner]: output "
-            "global scope has no exact physical file identity\n");
-    ROSE_ABORT();
-  }
-  const int outputPhysicalFileId =
-      glob_scope->get_file_info()->get_physical_file_id();
-  SgSourceFile *sourceFile = SageInterface::getEnclosingSourceFile(glob_scope);
-  if (sourceFile == NULL) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[include-deduplication-owner]: output "
-            "global scope has no exact source-file owner\n");
-    ROSE_ABORT();
-  }
-  std::map<std::string, std::set<PreprocessingInfo *>> resolved_directives =
-      sourceFile->get_frontendResolvedIncludeDirectivesMap();
-  ResolvedIncludeOwnerCache directive_owner_cache =
-      buildResolvedIncludeOwnerCache(resolved_directives);
-
-  std::set<std::string> seen;
-
-  auto prune_info = [&](SgStatement *stmt) {
-    if (stmt == NULL)
-      return;
-    AttachedPreprocessingInfoType *infos = stmt->getAttachedPreprocessingInfo();
-    if (infos == NULL)
-      return;
-
-    AttachedPreprocessingInfoType filtered;
-    AttachedPreprocessingInfoType removed;
-    filtered.reserve(infos->size());
-    for (AttachedPreprocessingInfoType::iterator it = infos->begin();
-         it != infos->end(); ++it) {
-      PreprocessingInfo *info = *it;
-      if (info == NULL)
-        continue;
-      PreprocessingInfo::DirectiveType type = info->getTypeOfDirective();
-      bool is_include =
-          (type == PreprocessingInfo::CpreprocessorIncludeDeclaration ||
-           type == PreprocessingInfo::CpreprocessorIncludeNextDeclaration);
-      if (is_include) {
-        Sg_File_Info *includeInfo = info->get_file_info();
-        if (includeInfo == NULL || includeInfo->isShared() ||
-            includeInfo->get_physical_file_id() < 0) {
-          fprintf(stderr,
-                  "REX_OUTLINER_INVARIANT[include-deduplication-owner]: "
-                  "directive=%s has no exact physical file identity\n",
-                  info->getString().c_str());
-          ROSE_ABORT();
-        }
-        if (includeInfo->get_physical_file_id() != outputPhysicalFileId) {
-          filtered.push_back(info);
-          continue;
-        }
-        std::string key = extractIncludeKey(info->getString());
-        if (!key.empty() && seen.count(key) != 0) {
-          removed.push_back(info);
-          continue;
-        }
-        if (!key.empty())
-          seen.insert(key);
-      }
-      filtered.push_back(info);
-    }
-    infos->swap(filtered);
-    for (PreprocessingInfo *info : removed) {
-      eraseResolvedFrontendIncludeOwner(sourceFile, resolved_directives,
-                                        directive_owner_cache, info,
-                                        "deduplicate-source-include");
-      delete info;
-    }
-  };
-
-  prune_info(glob_scope);
-
-  SgDeclarationStatementPtrList &decls = glob_scope->get_declarations();
-  for (SgDeclarationStatementPtrList::iterator it = decls.begin();
-       it != decls.end();) {
-    SgDeclarationStatement *decl = *it;
-    if (SgIncludeDirectiveStatement *include_stmt =
-            isSgIncludeDirectiveStatement(decl)) {
-      Sg_File_Info *includeInfo = include_stmt->get_file_info();
-      if (includeInfo == NULL || includeInfo->isShared() ||
-          includeInfo->get_physical_file_id() < 0) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[include-deduplication-owner]: typed "
-                "include statement has no exact physical file identity\n");
-        ROSE_ABORT();
-      }
-      if (includeInfo->get_physical_file_id() != outputPhysicalFileId) {
-        ++it;
-        continue;
-      }
-      std::string key = extractIncludeKey(include_stmt->get_directiveString());
-      if (key.empty()) {
-        key = extractIncludeKey(
-            include_stmt->get_name_used_in_include_directive());
-      }
-      if (!key.empty() && seen.count(key) != 0) {
-        ++it;
-        SageInterface::removeStatement(include_stmt);
-        continue;
-      }
-      if (!key.empty())
-        seen.insert(key);
-    }
-
-    prune_info(decl);
-    ++it;
-  }
-
-  sourceFile->set_frontendResolvedIncludeDirectivesMap(resolved_directives);
-}
-
 // ! create a struct to contain data members for variables to be passed as
 // parameters A wrapper struct for variables passed to the outlined function
 // Each variable (e.g a) has two choices
@@ -1270,43 +901,37 @@ static bool hasUndeclaredType(SgBasicBlock *block,
  *  Preparations: variable collection
  *  Generate outlined function
  *  Replace outlining target with a function call
- *  Append dependent declarations,headers to new file if needed
+ *  Remember the function if it gets a file of its own
  */
-Outliner::Result
-Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
-                       const vector<PreprocessingInfo> &original_directives) {
+Outliner::Result Outliner::outlineBlock(SgBasicBlock *s,
+                                        const string &func_name_str) {
 
   //---------step 1. Preparations-----------------------------------
-  // new file, cut preprocessing information, collect variables
+  // cut preprocessing information, collect variables
   SgSourceFile *original_source_file = SageInterface::getEnclosingSourceFile(s);
   ASSERT_not_null(original_source_file);
   SgProject *project = SageInterface::getProject(original_source_file);
   ASSERT_not_null(project);
-  int original_physical_file_id = -1;
-  if (s != NULL && s->get_file_info() != NULL) {
-    original_physical_file_id = s->get_file_info()->get_physical_file_id();
-  }
-  if (original_physical_file_id < 0 && original_source_file != NULL &&
-      original_source_file->get_file_info() != NULL) {
-    original_physical_file_id =
-        original_source_file->get_file_info()->get_physical_file_id();
-  }
 
-  // Generate a new source file for the outlined function, if requested
-  SgSourceFile *new_file = NULL;
-  if (Outliner::useNewFile) {
-    if (copy_origFile) // single new file
-      new_file = getLibSourceFile(s);
-    else
-      new_file = generateNewSourceFile(s, func_name_str);
-    ROSE_ASSERT(new_file);
-    if (use_dlopen) {
-      // Both copied and output-only dlopen sources are compiled separately as
-      // shared libraries. Unparse them with the project, but do not compile
-      // or link their objects into the original program. Static outlining
-      // continues to compile and link its generated source normally.
-      new_file->set_skipfinalCompileStep(true);
+  if (const Sg_File_Info *position = s->get_file_info();
+      !original_source_file->get_unparseHeaderFiles() &&
+      position->get_physical_file_id() >= 0 &&
+      position->get_physical_file_id() !=
+          original_source_file->get_file_info()->get_physical_file_id()) {
+    const std::string line =
+        position->get_physical_filename() + ":" +
+        StringUtility::numberToString(position->get_physical_line());
+    if (isSgMemberFunctionDeclaration(getEnclosingFunctionDeclaration(s)) !=
+        nullptr) {
+      cerr << "REX_OUTLINER_UNSUPPORTED[header]: " << line
+           << ": code of a class in a header needs -rose:unparseHeaderFiles"
+           << endl;
+      ROSE_ABORT();
     }
+    cerr << "Warning: " << line
+         << ": the header keeps this code and doesn't call the outlined "
+            "function; -rose:unparseHeaderFiles writes the header, too"
+         << endl;
   }
 
   separateMacros({s});
@@ -1406,12 +1031,6 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
       const_cast<SgGlobal *>(SageInterface::getGlobalScope(s));
   SgScopeStatement *outlining_scope = glob_scope;
 
-  std::vector<SgDeclarationStatement *> dependent_declarations;
-  if (Outliner::useNewFile) {
-    dependent_declarations = SageInterface::collectDependentDeclarations(
-        s, exclude_headers, original_physical_file_id);
-  }
-
   //-------Step 2. Generate outlined
   // function------------------------------------
   // Generate a structure declaration if useStructureWrapper is set
@@ -1450,6 +1069,9 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
 
   ROSE_ASSERT(func != NULL);
   assertFunctionSymbolPresent(outlining_scope, func);
+  const bool is_separate = isSeparate(func);
+  const bool is_loaded = use_dlopen && is_separate;
+  const bool is_called_simply = use_dlopen_simple && is_separate;
 
   ROSE_ASSERT(s->get_statements().empty() == true);
 
@@ -1499,7 +1121,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
                                // pass parameters at all
   // We don't need to generate packing statements for parameters if using the
   // simple dlopen call convention.
-  if (!use_dlopen_simple && (useParameterWrapper || useStructureWrapper)) {
+  if (!is_called_simply && (useParameterWrapper || useStructureWrapper)) {
     wrapper_name = generatePackingStatements(s, syms, pdSyms, struct_decl,
                                              local_type_template_plan);
   }
@@ -1514,20 +1136,16 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
 
   SgStatement *func_call = NULL;
   SgVarRefExp *wrapper_exp = NULL;
-  if (use_dlopen) {
-    string lib_name;
-    if (Outliner::copy_origFile) {
-      string lib_file_base_name = StringUtility::stripFileSuffixFromFileName(
-          StringUtility::stripPathFromFileName(generateLibSourceFileName(s)));
-      lib_name = output_path + "/" + lib_file_base_name + ".so";
-      if (MASTER_SHARED_LIB_NAME.size() == 0) {
-        string lib_file_base_name = StringUtility::stripFileSuffixFromFileName(
-            StringUtility::stripPathFromFileName(generateLibSourceFileName(s)));
-        lib_name = output_path + "/" + lib_file_base_name + ".so";
-      } else
-        lib_name = output_path + "/" + MASTER_SHARED_LIB_NAME;
-    } else
-      lib_name = output_path + "/" + func_name_str + ".so";
+  if (is_loaded) {
+    const std::string file_name =
+        separateFileName(original_source_file, func_name_str);
+    const std::string lib_name =
+        output_path + "/" +
+        (copy_origFile && !MASTER_SHARED_LIB_NAME.empty()
+             ? MASTER_SHARED_LIB_NAME
+             : StringUtility::stripFileSuffixFromFileName(
+                   StringUtility::stripPathFromFileName(file_name)) +
+                   ".so");
 
     // Using the simple call convention: a single function call implementing all
     // logic of the call site:
@@ -1537,7 +1155,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
     //     packing parameter addresses into array of pointers
     //     find the outlined function's function pointer
     //     call the outlined function
-    if (use_dlopen_simple) {
+    if (is_called_simply) {
       // findAndCallFunctionUsingDlopen (3, "OUT_1_ft_cfftz_omp_47",
       // "/tmp/rose_ft_cfftz_omp_lib.so", (void *)(&a));
       int parameter_count = syms.size();
@@ -1630,7 +1248,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
               func->get_definition());
 
   SageInterface::replaceStatement(s, func_call);
-  if (use_dlopen) {
+  if (is_loaded) {
     ensureDlopenSupportHeaderInCallSite(p_scope);
   }
 
@@ -1646,12 +1264,7 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
   ASTtools::pastePreprocInfoBack(ppi_after, func_call);
 
   SageInterface::rebindVariableReferencesAfterMove(p_scope);
-
-  //-----------handle dependent declarations, headers if new file is
-  // generated-------------
-  if (new_file) {
-    SageInterface::rebindVariableReferencesAfterMove(new_file);
-  }
+  SageInterface::publishGeneratedSubtreeOutputOwner(func, glob_scope);
 
   if (wrapper_exp)
     ROSE_ASSERT(wrapper_exp->get_symbol()->get_declaration() != NULL);
@@ -1661,40 +1274,18 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
 
   ROSE_ASSERT(s != NULL);
   ROSE_ASSERT(s->get_statements().empty() == true);
-  if (useNewFile == true) {
-    ROSE_ASSERT(func->get_firstNondefiningDeclaration() != NULL);
-    ROSE_ASSERT(SageInterface::getEnclosingSourceFile(func) ==
-                SageInterface::getEnclosingSourceFile(
-                    func->get_firstNondefiningDeclaration()));
-    ROSE_ASSERT(SageInterface::getEnclosingSourceFile(func->get_scope()) ==
-                SageInterface::getEnclosingSourceFile(
-                    func->get_firstNondefiningDeclaration()));
-
-    glob_scope = new_file->get_globalScope();
-    SageInterface::appendStatementWithDependentDeclaration(
-        func, glob_scope, source_call_declaration, exclude_headers,
-        original_directives, dependent_declarations, original_source_file);
-  }
-
-  if (new_file != NULL) {
-    // Dependency reconstruction can deep-copy a declaration containing the
-    // consumed marker after getLibSourceFile() purged the copied
-    // translation unit.  Enforce the producer postcondition again after all
-    // generated declarations have been attached.
-    removeConsumedOutlineDirectives(new_file);
-  }
+  if (is_separate)
+    moveToSeparateFile(func,
+                       separateFileName(original_source_file, func_name_str));
 
   // Run the AST fixup on the project to avoid per-file duplication.
   AstPostProcessing(project);
   validateFriendClassDeclarations(project);
 
-  if (new_file != NULL)
-    dedupeIncludeDirectives(glob_scope);
-
   ROSE_ASSERT(func->get_definition()->get_body()->get_parent() ==
               func->get_definition());
 
-  return Result(func, func_call, new_file, headerFileTransformation);
+  return Result(func, func_call, headerFileTransformation);
 }
 
 /**
@@ -1952,451 +1543,6 @@ std::string Outliner::generatePackingStatements(
   return wrapper_name;
 }
 
-SgSourceFile *Outliner::generateNewSourceFile(SgBasicBlock *s,
-                                              const string &file_name) {
-#ifdef __linux__
-  if (enable_debug) {
-    cout << "Entering " << __PRETTY_FUNCTION__ << endl;
-  }
-#endif
 
-  SgSourceFile *new_file = NULL;
-  SgProject *project = getEnclosingNode<SgProject>(s);
-  ROSE_ASSERT(project != NULL);
-  // s could be transformation generated, so use the root SgFile for file name
-  SgFile *cur_file = getEnclosingNode<SgFile>(s);
-  ROSE_ASSERT(cur_file != NULL);
-  // grab the file suffix,
-  //  TODO another way is to generate suffix according to source language type
-  std::string orig_file_name = cur_file->get_file_info()->get_filenameString();
-  std::string file_suffix = StringUtility::fileNameSuffix(orig_file_name);
-  ROSE_ASSERT(file_suffix != "");
-  std::string new_file_name = file_name + "." + file_suffix;
-  if (!output_path
-           .empty()) { // save the outlined function into a specified path
-    new_file_name = StringUtility::stripPathFromFileName(new_file_name);
-    new_file_name = output_path + "/" + new_file_name;
-  }
-  // remove pre-existing file with the same name
-  remove(new_file_name.c_str());
-
-  if (enable_debug)
-    printf("In Outliner::generateNewSourceFile(): Calling "
-           "buildGeneratedSourceFile(): "
-           "new_file_name = %s \n",
-           new_file_name.c_str());
-
-  // This is an output-only translation unit, not a parsed input file.  The
-  // dedicated generated-source API records that identity explicitly and does
-  // not fabricate or parse a dummy input.
-  new_file = buildGeneratedSourceFile(new_file_name, project);
-
-  if (enable_debug)
-    printf("DONE: In Outliner::generateNewSourceFile(): Calling "
-           "buildGeneratedSourceFile(): "
-           "new_file_name = %s \n",
-           new_file_name.c_str());
-
-  ROSE_ASSERT(new_file != NULL);
-  // The outlined code is compiled for the same target.
-  auto *source_file = isSgSourceFile(cur_file);
-  ROSE_ASSERT(source_file != nullptr);
-  new_file->set_target_abi(source_file->get_target_abi());
-  new_file->set_target_size_type(source_file->get_target_size_type());
-  return new_file;
-}
-
-namespace {
-bool isStructurallyOwnedByGeneratedSource(const SgSourceFile *generated_source,
-                                          const SgNode *node) {
-  ROSE_ASSERT(generated_source != NULL);
-  std::set<const SgNode *> visited;
-  for (const SgNode *current = node; current != NULL;
-       current = current->get_parent()) {
-    if (current == generated_source) {
-      return true;
-    }
-    if (!visited.insert(current).second) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-control-directive]: node=%p "
-              "has a cycle in its structural parent chain\n",
-              static_cast<const void *>(node));
-      ROSE_ABORT();
-    }
-  }
-  return false;
-}
-
-void removeConsumedOutlineDirectives(SgSourceFile *generated_source) {
-  if (generated_source == NULL || generated_source->get_globalScope() == NULL) {
-    fprintf(stderr,
-            "REX_OUTLINER_INVARIANT[generated-control-directive]: generated "
-            "source or its global scope is null\n");
-    ROSE_ABORT();
-  }
-
-  Rose_STL_Container<SgNode *> nodes = NodeQuery::querySubTree(
-      generated_source, V_SgPragmaDeclaration, AstQueryNamespace::AllNodes);
-  for (SgNode *node : nodes) {
-    SgPragmaDeclaration *directive = isSgPragmaDeclaration(node);
-    if (directive == NULL || !Outliner::isOutlineDirective(directive) ||
-        !isStructurallyOwnedByGeneratedSource(generated_source, directive)) {
-      continue;
-    }
-
-    SgScopeStatement *owner = isSgScopeStatement(directive->get_parent());
-    if (owner == NULL) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-control-directive]: "
-              "directive=%p has no statement-list scope owner\n",
-              static_cast<void *>(directive));
-      ROSE_ABORT();
-    }
-    const std::vector<SgNode *> successors =
-        owner->get_traversalSuccessorContainer();
-    if (std::count(successors.begin(), successors.end(), directive) != 1) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-control-directive]: "
-              "directive=%p owner=%p type=%s does not contain exactly one "
-              "structural statement edge\n",
-              static_cast<void *>(directive), static_cast<void *>(owner),
-              owner->class_name().c_str());
-      ROSE_ABORT();
-    }
-
-    SageInterface::removeStatement(directive);
-    const std::vector<SgNode *> remaining_successors =
-        owner->get_traversalSuccessorContainer();
-    if (directive->get_parent() != NULL ||
-        std::find(remaining_successors.begin(), remaining_successors.end(),
-                  directive) != remaining_successors.end()) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-control-directive]: "
-              "directive=%p remained structurally attached after removal\n",
-              static_cast<void *>(directive));
-      ROSE_ABORT();
-    }
-    SageInterface::discardAST(directive);
-  }
-
-  nodes = NodeQuery::querySubTree(generated_source, V_SgPragmaDeclaration,
-                                  AstQueryNamespace::AllNodes);
-  for (SgNode *node : nodes) {
-    SgPragmaDeclaration *directive = isSgPragmaDeclaration(node);
-    if (directive != NULL && Outliner::isOutlineDirective(directive) &&
-        isStructurallyOwnedByGeneratedSource(generated_source, directive)) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-control-directive]: generated "
-              "source=%s retained outline directive=%p\n",
-              generated_source->getFileName().c_str(),
-              static_cast<void *>(directive));
-      ROSE_ABORT();
-    }
-  }
-}
-} // namespace
-
-/*!\brief the lib source file's name convention is rose_input_lib.[c|cxx].
- *
- * target is the input code block for outlining. It provides SgProject and input
- * file name info.
- *
- */
-std::string Outliner::generateLibSourceFileName(SgBasicBlock *target) {
-#ifdef __linux__
-  if (enable_debug) {
-    cout << "Entering " << __PRETTY_FUNCTION__ << endl;
-  }
-#endif
-  std::string lib_file_name;
-
-  // s could be transformation generated, so use the root SgFile for file name
-  SgFile *input_file = getEnclosingNode<SgFile>(target);
-  ROSE_ASSERT(input_file != NULL);
-  // grab the file suffix,
-  std::string input_file_name =
-      input_file->get_file_info()->get_filenameString();
-  std::string file_suffix = StringUtility::fileNameSuffix(input_file_name);
-  std::string file_name = StringUtility::stripFileSuffixFromFileName(
-      StringUtility::stripPathFromFileName(input_file_name));
-  ROSE_ASSERT(file_suffix != "");
-  lib_file_name = "rose_" + file_name + "_lib." + file_suffix;
-  if (!output_path
-           .empty()) { // save the outlined function into a specified path
-    lib_file_name = StringUtility::stripPathFromFileName(lib_file_name);
-    lib_file_name = output_path + "/" + lib_file_name;
-  }
-
-  if (enable_debug) {
-    cout << "lib_file_name=" << lib_file_name << endl;
-  }
-  return lib_file_name;
-}
-
-// auto count() { return 1; }
-static bool hasDeducedReturnType(SgFunctionDeclaration *function) {
-  SgFunctionType *written = function->get_type_syntax();
-  if (written == nullptr)
-    return false;
-  SgType *type = written->get_return_type()->stripType(
-      SgType::STRIP_MODIFIER_TYPE | SgType::STRIP_REFERENCE_TYPE |
-      SgType::STRIP_RVALUE_REFERENCE_TYPE | SgType::STRIP_POINTER_TYPE);
-  return isSgAutoType(type) != nullptr;
-}
-
-/*!\brief Obtain the file handle to the separated source file storing outlined
- * functions. This file will be compiled to .so dynamically loadable library.
- * target is the input code block for outlining. It provides SgProject and input
- * file name info. the lib source file's name convention is
- * rose_input_lib.[c|cxx] by default. Or overrided by file_name.
- */
-SgSourceFile *Outliner::getLibSourceFile(SgBasicBlock *target) {
-  std::vector<SgFunctionDeclaration *> none;
-  return getLibSourceFile(target, none);
-}
-
-SgSourceFile *
-Outliner::getLibSourceFile(SgBasicBlock *target,
-                           std::vector<SgFunctionDeclaration *> &definitions) {
-#ifdef __linux__
-  if (enable_debug) {
-    cout << "Entering " << __PRETTY_FUNCTION__ << endl;
-  }
-#endif
-  SgSourceFile *new_file = NULL;
-  SgProject *project = getEnclosingNode<SgProject>(target);
-  ROSE_ASSERT(project != NULL);
-
-  SgFile *input_file = getEnclosingNode<SgFile>(target);
-  ROSE_ASSERT(input_file != NULL);
-  SgSourceFile *input_source_file = isSgSourceFile(input_file);
-  if (input_source_file == NULL) {
-    fprintf(stderr, "REX_OUTLINER_INVARIANT[generated-include-tree]: outlining "
-                    "target is not owned by a source file\n");
-    ROSE_ABORT();
-  }
-  for (const SgFunctionDeclaration *declaration : definitions)
-    ROSE_ASSERT(declaration != nullptr &&
-                declaration->get_definition() != nullptr &&
-                SageInterface::getEnclosingSourceFile(declaration, true) ==
-                    input_source_file);
-  std::string new_file_name = generateLibSourceFileName(target);
-
-  if (enable_debug)
-    printf("Before strip path: new_file_name = %s \n", new_file_name.c_str());
-
-  new_file_name = Rose::utility_stripPathFromFileName(new_file_name);
-
-  if (enable_debug)
-    printf("After strip path: new_file_name = %s \n", new_file_name.c_str());
-
-  // Search if the lib file already exists.
-  SgFilePtrList file_list = project->get_files();
-  SgFilePtrList::iterator iter;
-  for (iter = file_list.begin(); iter != file_list.end(); iter++) {
-    SgFile *cur_file = *iter;
-    SgSourceFile *sfile = isSgSourceFile(cur_file);
-
-    if (sfile != NULL) {
-      string cur_file_name = sfile->get_file_info()->get_filenameString();
-
-      if (cur_file_name == new_file_name) {
-        new_file = sfile;
-        break;
-      }
-    }
-  } // end for SgFile
-
-  if (enable_debug)
-    printf("In Outliner::getLibSourceFile(): new_file = %p \n", new_file);
-
-  if (new_file == NULL) {
-    SgCopyHelp::copiedNodeMapType identities;
-    new_file = isSgSourceFile(
-        SageInterface::deepCopySemanticSubtree(input_source_file, identities));
-    ROSE_ASSERT(new_file != nullptr && new_file != input_source_file &&
-                new_file->get_parent() == nullptr);
-    copyCaptures(identities, false);
-    for (SgFunctionDeclaration *&declaration : definitions) {
-      auto *copy = isSgFunctionDeclaration(identities.at(declaration));
-      ROSE_ASSERT(copy != nullptr && copy != declaration &&
-                  copy->get_definition() != nullptr);
-      declaration = copy;
-    }
-    identities.clear();
-    SageBuilder::rebindCopiedSourceFilePhysicalIdentity(new_file,
-                                                        new_file_name);
-    new_file->set_unparse_output_filename(new_file_name);
-    new_file->set_isCommandLineInputSource(false);
-    SgFileList *files = project->get_fileList_ptr();
-    ROSE_ASSERT(files != nullptr && files->get_parent() == project);
-    new_file->set_parent(files);
-    files->get_listOfFiles().push_back(new_file);
-
-    removeConsumedOutlineDirectives(new_file);
-    if (exclude_headers) {
-      removeExcludedSourceIncludes(new_file, input_source_file);
-      new_file->set_unparseHeaderFiles(false);
-    }
-
-    // Retain static/inline definitions and the requested ones.
-    // Other source definitions become prototypes at their lexical owner.
-    std::vector<SgFunctionDeclaration *> functionList =
-        generateFunctionDefinitionsList(new_file);
-    if (new_file->get_file_info() == NULL ||
-        new_file->get_file_info()->get_physical_file_id() < 0) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[generated-declaration-ownership]: "
-              "copied output has no exact physical-file ownership\n");
-      ROSE_ABORT();
-    }
-    const int output_physical_file_id =
-        new_file->get_file_info()->get_physical_file_id();
-
-    std::vector<SgFunctionDeclaration *>::iterator i = functionList.begin();
-    while (i != functionList.end()) {
-      SgFunctionDeclaration *functionDeclaration = *i;
-      ROSE_ASSERT(functionDeclaration != NULL);
-      SgMemberFunctionDeclaration *member_function =
-          isSgMemberFunctionDeclaration(functionDeclaration);
-      SgClassDefinition *lexical_class =
-          isSgClassDefinition(functionDeclaration->get_parent());
-      if (member_function != NULL && lexical_class != NULL &&
-          functionDeclaration->get_scope() != lexical_class) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[copied-definition-owner]: in-class "
-                "member=%s does not have its lexical class as semantic scope\n",
-                functionDeclaration->get_name().str());
-        ROSE_ABORT();
-      }
-      // Only its definition tells what such a function returns.
-      if (hasDeducedReturnType(functionDeclaration))
-        functionDeclaration->get_functionModifier().setInline();
-      const bool is_inline_definition =
-          functionDeclaration->get_functionModifier().isInline() ||
-          functionDeclaration->get_is_constexpr() || lexical_class != NULL;
-
-      // Nothing in this file instantiates the templates of the source file.
-      const bool is_template =
-          isSgTemplateFunctionDeclaration(functionDeclaration) != nullptr ||
-          isSgTemplateMemberFunctionDeclaration(functionDeclaration) != nullptr;
-
-      const bool retain_definition =
-          isStatic(functionDeclaration) || is_inline_definition ||
-          is_template ||
-          std::find(definitions.begin(), definitions.end(),
-                    functionDeclaration) != definitions.end();
-      Sg_File_Info *function_start =
-          functionDeclaration->get_startOfConstruct();
-      Sg_File_Info *function_end = functionDeclaration->get_endOfConstruct();
-      const bool exact_function_range =
-          function_start != NULL && function_end != NULL &&
-          function_start->get_parent() == functionDeclaration &&
-          function_end->get_parent() == functionDeclaration &&
-          !function_start->isShared() && !function_end->isShared() &&
-          function_start->get_physical_file_id() >= 0 &&
-          function_start->get_physical_file_id() ==
-              function_end->get_physical_file_id();
-      const bool retained_header_source =
-          exact_function_range &&
-          function_start->get_physical_file_id() != output_physical_file_id &&
-          !function_start->isTransformation() &&
-          !function_start->isCompilerGenerated() &&
-          (lexical_class == NULL ||
-           (lexical_class->get_file_info() != NULL &&
-            lexical_class->get_file_info()->get_physical_file_id() ==
-                function_start->get_physical_file_id()));
-      if (retain_definition &&
-          (functionDeclaration->get_definition() == NULL ||
-           functionDeclaration->get_parent() == NULL ||
-           functionDeclaration->get_scope() == NULL || !exact_function_range ||
-           (function_start->get_physical_file_id() != output_physical_file_id &&
-            !retained_header_source) ||
-           SageInterface::getEnclosingSourceFile(functionDeclaration, true) !=
-               new_file)) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[copied-definition-owner]: "
-                "retained function=%s has no exact definition, structural "
-                "owner, semantic scope, source file, or physical file: "
-                "definition=%p parent=%p/%s scope=%p/%s info=%p physical=%d "
-                "expected-physical=%d source=%p expected-source=%p\n",
-                functionDeclaration->get_name().str(),
-                static_cast<void *>(functionDeclaration->get_definition()),
-                static_cast<void *>(functionDeclaration->get_parent()),
-                functionDeclaration->get_parent() != NULL
-                    ? functionDeclaration->get_parent()->class_name().c_str()
-                    : "<null>",
-                static_cast<void *>(functionDeclaration->get_scope()),
-                functionDeclaration->get_scope() != NULL
-                    ? functionDeclaration->get_scope()->class_name().c_str()
-                    : "<null>",
-                static_cast<void *>(function_start),
-                function_start != NULL ? function_start->get_physical_file_id()
-                                       : -999,
-                output_physical_file_id,
-                static_cast<void *>(SageInterface::getEnclosingSourceFile(
-                    functionDeclaration, true)),
-                static_cast<void *>(new_file));
-        ROSE_ABORT();
-      }
-      // Transform into prototype.
-      if (!retain_definition) {
-        if (isSgTemplateInstantiationFunctionDecl(functionDeclaration) !=
-                NULL &&
-            !functionDeclaration->isSpecialization()) {
-          // Implicit free-function instantiations are semantic artifacts, not
-          // definitions spelled in the copied translation unit.
-          Sg_File_Info *function_file_info =
-              functionDeclaration->get_file_info();
-          if (function_file_info == NULL ||
-              (!function_file_info->isCompilerGenerated() &&
-               !function_file_info->isFrontendSpecific())) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[template-instantiation]: "
-                    "function=%s is source-visible but cannot be converted "
-                    "to a prototype\n",
-                    functionDeclaration->get_name().str());
-            ROSE_ABORT();
-          }
-        } else {
-          forgetCaptures(functionDeclaration);
-          SgDeclarationStatement *source_replacement =
-              replaceFunctionDefinitionWithDeclaration(functionDeclaration);
-          if (source_replacement->get_parent() == NULL ||
-              source_replacement->get_file_info() == NULL ||
-              source_replacement->get_file_info()->get_physical_file_id() !=
-                  output_physical_file_id) {
-            fprintf(stderr,
-                    "REX_OUTLINER_INVARIANT[generated-declaration-ownership]: "
-                    "function=%s replacement lost structural or physical "
-                    "ownership\n",
-                    functionDeclaration->get_name().str());
-            ROSE_ABORT();
-          }
-        }
-      }
-      i++;
-    }
-  }
-
-#ifdef __linux__
-  if (enable_debug) {
-    cout << "Exiting " << __PRETTY_FUNCTION__ << endl;
-  }
-#endif
-
-  ROSE_ASSERT(new_file != NULL);
-  SgIncludeFile *generated_include_root =
-      new_file->get_associated_include_file();
-  ROSE_ASSERT(!new_file->get_unparseHeaderFiles() ||
-              generated_include_root != nullptr);
-  if (generated_include_root != nullptr) {
-    generated_include_root->validateIncludeOwnership();
-    ROSE_ASSERT(generated_include_root->get_isRootSourceFile() &&
-                generated_include_root->get_parent() == new_file &&
-                generated_include_root->get_filename() == new_file_name);
-  }
-  return new_file;
-}
 
 // eof

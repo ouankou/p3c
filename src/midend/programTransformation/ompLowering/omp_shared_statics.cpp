@@ -1,6 +1,5 @@
-// The outlined functions of a C program have a file of their own on the host,
-// which starts as a copy of the source file.  Those of a C++ program stay in
-// the source file, so this code never sees C++.
+// Outlined functions can have a file of their own on the host, which starts as
+// a copy of the source file.
 //
 // Variables and functions with internal linkage then exist twice.  That is
 // right for the values of constants, and for functions without storage of
@@ -12,9 +11,11 @@
 
 #include "sage3basic.h"
 
+#include "Outliner.hh"
 #include "sageBuilder.h"
 
 #include <cstdint>
+#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -63,17 +64,55 @@ bool hasUnnamedObjects(SgInitializedName *constant) {
 bool needsObject(SgVarRefExp *reference) {
   SgInitializedName *variable = reference->get_symbol()->get_declaration();
   return !OmpSupport::isConstant(variable) || usesAddress(reference) ||
-         hasUnnamedObjects(variable);
+         hasUnnamedObjects(variable) ||
+         (is_Cxx_language() && variable->get_needs_code_at_run_time());
+}
+
+// Something of the source file that another file can't use
+[[noreturn]] void failUnsharedStatic(SgDeclarationStatement *declaration,
+                                     const SgName &name) {
+  const Sg_File_Info *position = declaration->get_file_info();
+  std::cerr << "REX_OUTLINER_UNSUPPORTED[static-object]: "
+            << position->get_physical_filename() << ":"
+            << position->get_physical_line() << ": '" << name.getString()
+            << "' belongs to one file only, so a function in a separate file "
+               "can't use it"
+            << std::endl;
+  ROSE_ABORT();
 }
 
 SgVariableDeclaration *getVariableDeclaration(SgInitializedName *variable) {
   return isSgVariableDeclaration(variable->get_declaration());
 }
 
+bool isInNamespace(SgNode *node) {
+  return isSgGlobal(node) != nullptr ||
+         isSgNamespaceDefinitionStatement(node) != nullptr;
+}
+
+// The function that an expression names
+SgFunctionDeclaration *namedFunction(SgNode *expression) {
+  if (auto *reference = isSgFunctionRefExp(expression))
+    return reference->get_symbol()->get_declaration();
+  if (auto *reference = isSgTemplateFunctionRefExp(expression))
+    return reference->get_symbol()->get_declaration();
+  if (auto *reference = isSgNonrealRefExp(expression))
+    return reference->get_resolved_function_declaration();
+  return nullptr;
+}
+
+SgFunctionDeclaration *definition(SgFunctionDeclaration *function) {
+  auto *result = isSgFunctionDeclaration(function->get_definingDeclaration());
+  return result != nullptr && result->get_definition() != nullptr ? result
+                                                                  : nullptr;
+}
+
 // The symbol of a static in this source file, which no other file can have
-std::string uniqueSymbol(const SgSourceFile *source, const SgName &name) {
+std::string uniqueSymbol(const SgSourceFile *source, const SgName &name,
+                         const SgName &full_name) {
   std::uint64_t hash = 0xcbf29ce484222325u;
-  for (unsigned char c : source->get_file_info()->get_filenameString())
+  for (unsigned char c :
+       source->get_file_info()->get_filenameString() + full_name.getString())
     hash = (hash ^ c) * 0x100000001b3u;
   std::ostringstream symbol;
   symbol << name.getString() << ".rex." << std::hex << hash;
@@ -82,42 +121,50 @@ std::string uniqueSymbol(const SgSourceFile *source, const SgName &name) {
 
 class SharedStatics {
 public:
-  SharedStatics(SgSourceFile *source, SgSourceFile *outlined)
-      : source(source), outlined(outlined),
-        source_scope(source->get_globalScope()),
-        outlined_scope(outlined->get_globalScope()) {}
+  SharedStatics(SgSourceFile *source, SgSourceFile *outlined,
+                const std::map<SgNode *, SgNode *> &originals, bool is_hidden)
+      : source(source), outlined(outlined), originals(originals),
+        is_hidden(is_hidden) {}
 
-  void find() {
-    for (SgNode *node : NodeQuery::querySubTree(source, V_SgFunctionRefExp)) {
-      const SgName name = calledName(isSgFunctionRefExp(node));
-      if (definition(source_scope, name) == nullptr)
-        if (SgFunctionDeclaration *function = definition(outlined_scope, name))
-          visit(function);
+  void find(const std::vector<SgFunctionDeclaration *> &functions) {
+    regions.insert(functions.begin(), functions.end());
+    for (SgFunctionDeclaration *function : functions)
+      visit(function);
+    // Both files define the inline functions and the templates of C++, and
+    // programs can use either one.
+    if (!is_Cxx_language())
+      return;
+    for (SgNode *node :
+         NodeQuery::querySubTree(outlined, V_SgFunctionDeclaration)) {
+      auto *function = isSgFunctionDeclaration(node);
+      if (function->get_definition() != nullptr &&
+          isInFile(function, outlined) &&
+          !OmpSupport::hasInternalLinkage(function))
+        visit(function);
     }
   }
 
   void share() {
-    for (const SgName &name : variables)
-      shareVariable(name);
-    for (const SgName &name : functions)
-      shareFunction(name);
+    for (SgInitializedName *variable : variables)
+      shareVariable(variable);
+    for (SgFunctionDeclaration *function : functions)
+      shareFunction(function);
   }
 
 private:
-  static SgName calledName(SgFunctionRefExp *reference) {
-    return reference->get_symbol()->get_name();
+  static bool isInFile(const SgLocatedNode *node, const SgSourceFile *file) {
+    return node->get_file_info()->get_physical_file_id() ==
+           file->get_file_info()->get_physical_file_id();
   }
 
-  static SgFunctionDeclaration *definition(SgGlobal *scope,
-                                           const SgName &name) {
-    SgFunctionSymbol *symbol = scope->get_symbol_table()->find_function(name);
-    if (symbol == nullptr)
-      return nullptr;
-    auto *function = isSgFunctionDeclaration(
-        symbol->get_declaration()->get_definingDeclaration());
-    return function != nullptr && function->get_definition() != nullptr
-               ? function
-               : nullptr;
+  bool canShare(SgDeclarationStatement *declaration, SgNode *identity) const {
+    // Other files include the headers of the source file, too.
+    return isInFile(declaration, outlined) &&
+           isInFile(isSgLocatedNode(originals.at(identity)), source) &&
+           !OmpSupport::isInUnnamedNamespace(declaration) &&
+           isSgTemplateVariableDeclaration(declaration) == nullptr &&
+           isSgTemplateFunctionDeclaration(declaration) == nullptr &&
+           isSgTemplateInstantiationFunctionDecl(declaration) == nullptr;
   }
 
   // Follow everything that the outlined functions use.
@@ -131,29 +178,35 @@ private:
       auto *reference = isSgVarRefExp(node);
       SgInitializedName *variable = reference->get_symbol()->get_declaration();
       SgVariableDeclaration *declaration = getVariableDeclaration(variable);
-      if (declaration == nullptr || variable->get_scope() != outlined_scope ||
-          !isStatic(declaration))
+      if (declaration == nullptr ||
+          !OmpSupport::hasInternalLinkage(declaration))
         continue;
-      if (needsObject(reference))
+      if (needsObject(reference) && canShare(declaration, variable))
         addVariable(variable);
+      else if (!OmpSupport::isConstant(variable))
+        failUnsharedStatic(declaration, variable->get_name());
       else if (visited.insert(variable).second && variable->get_initializer())
         visitUses(variable->get_initializer());
     }
-    for (SgNode *node : NodeQuery::querySubTree(tree, V_SgFunctionRefExp)) {
-      auto *reference = isSgFunctionRefExp(node);
-      const SgName name = calledName(reference);
-      SgFunctionDeclaration *function = definition(outlined_scope, name);
-      if (function == nullptr)
+    for (SgNode *node : NodeQuery::querySubTree(tree, V_SgExpression)) {
+      SgFunctionDeclaration *function = namedFunction(node);
+      if (function == nullptr || (function = definition(function)) == nullptr)
         continue;
-      auto *call = getEnclosingNode<SgFunctionCallExp>(reference);
-      const bool is_called =
-          call != nullptr &&
-          OmpSupport::withoutConversions(call->get_function()) == reference;
-      if (isStatic(function) && definition(source_scope, name) != nullptr &&
-          (!is_called || hasStorage(function)))
-        functions.insert(name);
-      else
-        visit(function);
+      if (OmpSupport::hasInternalLinkage(function) &&
+          regions.count(function) == 0) {
+        auto *call = getEnclosingNode<SgFunctionCallExp>(node);
+        const bool is_called =
+            call != nullptr &&
+            OmpSupport::withoutConversions(call->get_function()) == node;
+        const bool has_storage = hasStorage(function);
+        if ((!is_called || has_storage) && canShare(function, function)) {
+          functions.insert(function);
+          continue;
+        }
+        if (has_storage)
+          failUnsharedStatic(function, function->get_name());
+      }
+      visit(function);
     }
   }
 
@@ -175,16 +228,17 @@ private:
       auto *reference = isSgVarRefExp(node);
       SgInitializedName *variable = reference->get_symbol()->get_declaration();
       SgVariableDeclaration *declaration = getVariableDeclaration(variable);
-      result = result || (declaration != nullptr && isStatic(declaration) &&
-                          variable->get_scope() != outlined_scope &&
-                          needsObject(reference));
+      result =
+          result || (declaration != nullptr && isStatic(declaration) &&
+                     getEnclosingFunctionDefinition(declaration) != nullptr &&
+                     needsObject(reference));
     }
-    for (SgNode *node : NodeQuery::querySubTree(function->get_definition(),
-                                                V_SgFunctionRefExp)) {
-      const SgName name = calledName(isSgFunctionRefExp(node));
-      SgFunctionDeclaration *region = definition(outlined_scope, name);
+    for (SgNode *node :
+         NodeQuery::querySubTree(function->get_definition(), V_SgExpression)) {
+      SgFunctionDeclaration *region = namedFunction(node);
       if (!result && region != nullptr &&
-          definition(source_scope, name) == nullptr)
+          (region = definition(region)) != nullptr &&
+          regions.count(region) != 0)
         result = hasStorage(region);
     }
     storage[function] = result;
@@ -193,7 +247,7 @@ private:
 
   // The variables of one declaration share its storage class.
   void addVariable(SgInitializedName *variable) {
-    if (!variables.insert(variable->get_name()).second)
+    if (!variables.insert(variable).second)
       return;
     if (SgDeclarationGroupStatement *group =
             OmpSupport::getVariableGroup(getVariableDeclaration(variable)))
@@ -203,73 +257,129 @@ private:
           addVariable(other);
   }
 
-  static void makeExternal(SgDeclarationStatement *declaration) {
+  void makeExternal(SgDeclarationStatement *declaration) const {
     SgDeclarationModifier &modifier = declaration->get_declarationModifier();
     modifier.get_storageModifier().setDefault();
-    modifier.set_gnu_attribute_visibility(
-        SgDeclarationModifier::e_hidden_visibility);
+    if (is_hidden)
+      modifier.set_gnu_attribute_visibility(
+          SgDeclarationModifier::e_hidden_visibility);
     declaration->set_isModified(true);
   }
 
-  void shareVariable(const SgName &name) {
-    const std::string symbol = uniqueSymbol(source, name);
-    for (SgGlobal *scope : {source_scope, outlined_scope})
+  void shareVariable(SgInitializedName *copy) {
+    const std::string symbol =
+        uniqueSymbol(source, copy->get_name(),
+                     is_Cxx_language() ? copy->get_qualified_name() : SgName());
+    // Constant expressions can use the value.
+    const bool is_inline = is_Cxx_language() && OmpSupport::isConstant(copy) &&
+                           !copy->get_needs_code_at_run_time();
+    for (SgInitializedName *variable :
+         {isSgInitializedName(originals.at(copy)), copy}) {
+      // Another file with outlined functions uses it, too.
+      if (variable != copy && variable->get_register_name_string() == symbol)
+        continue;
+      SgSourceFile *file = variable == copy ? outlined : source;
+      SgScopeStatement *scope = variable->get_scope();
       for (SgNode *node :
-           NodeQuery::querySubTree(scope, V_SgVariableDeclaration)) {
+           NodeQuery::querySubTree(file, V_SgVariableDeclaration)) {
         auto *declaration = isSgVariableDeclaration(node);
-        for (SgInitializedName *variable : declaration->get_variables()) {
-          if (variable->get_name() != name || variable->get_scope() != scope)
+        for (SgInitializedName *other : declaration->get_variables()) {
+          if (other->get_name() != copy->get_name() ||
+              !isInNamespace(other->get_scope()) ||
+              !SgScopeStatement::isEquivalentScope(other->get_scope(), scope))
             continue;
           makeExternal(declaration);
-          if (SgDeclarationGroupStatement *group =
-                  OmpSupport::getVariableGroup(declaration))
+          SgDeclarationGroupStatement *group =
+              OmpSupport::getVariableGroup(declaration);
+          if (group != nullptr)
             makeExternal(group);
-          variable->set_register_name_string(symbol);
-          if (scope == outlined_scope)
+          other->set_register_name_string(symbol);
+          if (is_inline) {
+            if (group != nullptr)
+              OmpSupport::separateDeclarations(group);
+            declaration->set_inline_kind(
+                SgVariableDeclaration::inline_kind::written);
+          } else if (variable == copy) {
             OmpSupport::declareExternally(declaration);
+          } else if (is_Cxx_language() && OmpSupport::isConstant(other)) {
+            // const std::string name = "x";
+            declaration->get_declarationModifier()
+                .get_storageModifier()
+                .setExtern();
+          }
         }
       }
-  }
-
-  // static int f(void), g(void);
-  static void separateFunction(SgGlobal *scope, const SgName &name) {
-    const SgDeclarationStatementPtrList declarations =
-        scope->get_declarations();
-    for (SgDeclarationStatement *statement : declarations) {
-      auto *group = isSgDeclarationGroupStatement(statement);
-      if (group == nullptr)
-        continue;
-      const auto &members = group->get_declarations();
-      if (std::any_of(members.begin(), members.end(),
-                      [&](SgDeclarationStatement *member) {
-                        auto *function = isSgFunctionDeclaration(member);
-                        return function != nullptr &&
-                               function->get_name() == name;
-                      }))
-        OmpSupport::separateDeclarations(group);
     }
   }
 
-  void shareFunction(const SgName &name) {
-    const std::string symbol = uniqueSymbol(source, name);
-    for (SgGlobal *scope : {source_scope, outlined_scope})
-      separateFunction(scope, name);
-    replaceFunctionDefinitionWithDeclaration(definition(outlined_scope, name));
-    // The first declaration has the symbol.  A definition cannot have one.
-    SgFunctionDeclaration *source_definition = definition(source_scope, name);
-    insertStatementBefore(source_definition,
-                          buildFunctionPrototype(source_definition));
-    for (SgGlobal *scope : {source_scope, outlined_scope}) {
+  // static int f(void), g(void);
+  static void separateFunction(SgFunctionDeclaration *function) {
+    for (SgFunctionDeclaration *declaration : getDeclarations(function))
+      if (auto *group =
+              isSgDeclarationGroupStatement(declaration->get_parent()))
+        OmpSupport::separateDeclarations(group);
+  }
+
+  // The declarations of a function in its namespace, in their order
+  static std::vector<SgFunctionDeclaration *>
+  getDeclarations(SgFunctionDeclaration *function) {
+    std::vector<SgFunctionDeclaration *> declarations;
+    for (SgNode *node : NodeQuery::querySubTree(
+             getEnclosingSourceFile(function), V_SgFunctionDeclaration)) {
+      auto *declaration = isSgFunctionDeclaration(node);
+      SgNode *owner = declaration->get_parent();
+      if (isSgDeclarationGroupStatement(owner) != nullptr)
+        owner = owner->get_parent();
+      if (declaration->get_firstNondefiningDeclaration() ==
+              function->get_firstNondefiningDeclaration() &&
+          isInNamespace(owner))
+        declarations.push_back(declaration);
+    }
+    return declarations;
+  }
+
+  // Declare a function in front of its definition.  Only the declaration has
+  // its default arguments then.
+  static void declareInFront(SgFunctionDeclaration *function) {
+    insertStatementBefore(function, buildFunctionPrototype(function));
+    for (SgFunctionParameterList *list :
+         {function->get_parameterList(), function->get_parameterList_syntax()})
+      if (list != nullptr)
+        for (SgInitializedName *parameter : list->get_args())
+          if (SgInitializer *value = parameter->get_initializer()) {
+            parameter->set_initializer(nullptr);
+            value->set_parent(nullptr);
+            discardAST(value);
+          }
+  }
+
+  void shareFunction(SgFunctionDeclaration *copy) {
+    const std::string symbol =
+        uniqueSymbol(source, copy->get_name(),
+                     is_Cxx_language() ? copy->get_mangled_name() : SgName());
+    auto *original = isSgFunctionDeclaration(originals.at(copy));
+    for (SgFunctionDeclaration *function : {original, copy}) {
+      // Another file with outlined functions uses it, too.
+      if (function == original &&
+          getDeclarations(function).front()->get_asm_name() == symbol)
+        continue;
+      separateFunction(function);
+      SgFunctionDeclaration *first =
+          isSgFunctionDeclaration(function->get_firstNondefiningDeclaration());
+      if (function == copy) {
+        Outliner::forgetCaptures(function);
+        replaceFunctionDefinitionWithDeclaration(function);
+      } else if (getDeclarations(function).front() == function) {
+        // The first declaration has the symbol.  A definition cannot have one.
+        declareInFront(function);
+      }
       bool is_first = true;
-      for (SgDeclarationStatement *statement : scope->get_declarations()) {
-        auto *function = isSgFunctionDeclaration(statement);
-        if (function == nullptr || function->get_name() != name)
-          continue;
-        makeExternal(function);
+      for (SgFunctionDeclaration *declaration : getDeclarations(first)) {
+        makeExternal(declaration);
         // Without static, inline does not define a function in C.
-        function->get_functionModifier().unsetInline();
+        declaration->get_functionModifier().unsetInline();
         if (is_first)
-          function->set_asm_name(symbol);
+          declaration->set_asm_name(symbol);
         is_first = false;
       }
     }
@@ -277,18 +387,22 @@ private:
 
   SgSourceFile *source;
   SgSourceFile *outlined;
-  SgGlobal *source_scope;
-  SgGlobal *outlined_scope;
-  std::set<SgName> variables;
-  std::set<SgName> functions;
+  const std::map<SgNode *, SgNode *> &originals;
+  const bool is_hidden;
+  std::set<SgFunctionDeclaration *> regions;
+  std::set<SgInitializedName *> variables;
+  std::set<SgFunctionDeclaration *> functions;
   std::set<SgNode *> visited;
   std::map<SgFunctionDeclaration *, bool> storage;
 };
 
 } // namespace
 
-void OmpSupport::shareStatics(SgSourceFile *source, SgSourceFile *outlined) {
-  SharedStatics statics(source, outlined);
-  statics.find();
+void OmpSupport::shareStatics(
+    SgSourceFile *source, SgSourceFile *outlined,
+    const std::vector<SgFunctionDeclaration *> &functions,
+    const std::map<SgNode *, SgNode *> &originals, bool is_hidden) {
+  SharedStatics statics(source, outlined, originals, is_hidden);
+  statics.find(functions);
   statics.share();
 }

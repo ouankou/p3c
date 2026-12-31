@@ -81,9 +81,9 @@ void nameArrayBounds(SgSourceFile *);
 //! refers to or has as elements.  Null if there is none.
 SgDeclarationStatement *getUnnamedType(SgType *type);
 
-//! Gives names to the unnamed types of the global variables that outlined
-//! functions use, or that the file for the device can only declare.
-void nameVariableTypes(SgSourceFile *file, bool has_target);
+//! Gives names to the unnamed types of the global variables that OpenMP's
+//! outlined functions use, or that another file of a C++ program declares.
+void nameVariableTypes(SgSourceFile *file, bool has_other_file);
 
 //! Replaces the members of a class that the clauses of a directive in a member
 //! function name with references.
@@ -219,15 +219,21 @@ getVariableGroup(SgVariableDeclaration *declaration);
 //! Turn the definition of a global variable into a declaration.
 void declareExternally(SgVariableDeclaration *declaration);
 
-//! Turn the static functions and the explicit instantiations that a copy of a
-//! C++ source file defines into declarations.  Kernels can't call functions of
-//! the program, and what they call can be missing in the copy.  Copies of
-//! constructor functions become ordinary functions in C, too.
-void declareFunctionsExternally(SgSourceFile *file);
+//! Can only one file use a variable or a function under its name?
+bool hasInternalLinkage(SgVariableDeclaration *declaration);
+bool hasInternalLinkage(SgFunctionDeclaration *function);
+bool isInUnnamedNamespace(SgNode *node);
+
+//! Turn the explicit instantiations that a copy of a C++ source file defines
+//! into declarations, and for a device the static functions, too.  Kernels
+//! can't call functions of the program, and what they call can be missing in
+//! the copy.  Copies of constructor functions become ordinary functions in C,
+//! too.
+void declareFunctionsExternally(SgSourceFile *file, bool is_device);
 
 //! Turn the global variables that a copy of the source file defines into
 //! declarations, unless each file has its own.
-void declareVariablesExternally(SgSourceFile *file);
+void declareVariablesExternally(SgSourceFile *file, bool is_device);
 
 //! Keep a copy of the source file from creating instances of variable templates
 //! and static members whose initializers call functions.
@@ -237,9 +243,13 @@ void declareInstancesExternally(SgSourceFile *file);
 //! It shows the function of a lambda as a part of the lambda.
 bool hasAuxiliaryOwner(const SgNode *node);
 
-//! Let a C source file and the file with its outlined functions use the same
-//! static variables.
-void shareStatics(SgSourceFile *source, SgSourceFile *outlined);
+//! Let a source file and a copy of it for the host, which defines some
+//! outlined functions, use the same static variables and functions.  The map
+//! leads from the declarations of the copy to those of the source file.
+void shareStatics(SgSourceFile *source, SgSourceFile *outlined,
+                  const std::vector<SgFunctionDeclaration *> &functions,
+                  const std::map<SgNode *, SgNode *> &originals,
+                  bool is_hidden);
 
 //! Lower an atomic construct of a target region.
 void lowerKernelAtomic(SgOmpAtomicStatement *directive);

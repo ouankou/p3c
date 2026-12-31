@@ -606,6 +606,7 @@ static size_t outlineSelection(SgProject *proj, const ProgramOptions_t &opts) {
 
   for_each(targets.begin(), targets.end(),
            [&](SgStatement *stmt) { outline(stmt, opts.emit_stages_); });
+  Outliner::separateOutlinedFunctions();
 
   return targets.size();
 }

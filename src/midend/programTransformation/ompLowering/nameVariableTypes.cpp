@@ -63,7 +63,7 @@ SgDeclarationStatement *OmpSupport::getUnnamedType(SgType *type) {
              : nullptr;
 }
 
-void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_target) {
+void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_other_file) {
   std::set<SgInitializedName *> used;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgOmpExecStatement)) {
     if (isOutlinedRegion(isSgStatement(node)))
@@ -93,7 +93,7 @@ void OmpSupport::nameVariableTypes(SgSourceFile *file, bool has_target) {
       continue;
     variables.emplace_back(declaration, type);
     if (used.count(variable) != 0 ||
-        (has_target && SageInterface::is_Cxx_language()))
+        (has_other_file && SageInterface::is_Cxx_language()))
       types.insert(type);
   }
   for (const auto &[declaration, type] : variables) {

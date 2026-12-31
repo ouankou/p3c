@@ -230,14 +230,16 @@ int main(int argc, char **argv) {
       sourceFile != nullptr ? sourceFile->get_globalScope() : nullptr;
   DependencySymbols source = directDependencySymbols(sourceGlobal);
 
-  Outliner::Result result(nullptr, nullptr, sourceFile, {});
+  SgFunctionDeclaration *function = source.compute->get_declaration();
+  SgStatement *statement = sourceGlobal->get_declarations().front();
+  Outliner::Result result(function, statement, {});
   Outliner::Result copiedResult(result);
-  if (copiedResult.file_ != sourceFile) {
-    fail("copying an outlining result lost its exact source-file identity");
+  if (copiedResult.decl_ != function || copiedResult.call_ != statement) {
+    fail("copying an outlining result lost its exact function or call");
   }
   Outliner::Result emptyResult;
   if (emptyResult.decl_ != nullptr || emptyResult.call_ != nullptr ||
-      emptyResult.file_ != nullptr || emptyResult.isValid()) {
+      emptyResult.isValid()) {
     fail("a default outlining result contains an unpublished identity");
   }
 

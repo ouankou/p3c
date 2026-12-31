@@ -42,6 +42,7 @@ add_library(midend_pt OBJECT
   astOutlining/ThisExprs.cc
   astOutlining/Copy.cc
   astOutlining/If.cc
+  astOutlining/SeparateFiles.cc
   astOutlining/Transform.cc
   astOutlining/GenerateCall.cc
   ompLowering/omp_external_variables.cpp

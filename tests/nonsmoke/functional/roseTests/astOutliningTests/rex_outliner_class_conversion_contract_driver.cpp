@@ -161,8 +161,24 @@ SgFunctionDeclaration *findExerciseDefinition(SgProject *project) {
   fail("could not find the source exercise definition");
 }
 
-std::vector<SgAssignInitializer *> captureConstantUses(SgProject *project) {
+std::vector<SgAssignInitializer *> findConstantUses(SgNode *body) {
   std::vector<SgAssignInitializer *> result;
+  for (SgNode *node : NodeQuery::querySubTree(body, V_SgInitializedName)) {
+    auto *name = isSgInitializedName(node);
+    if (name->get_name() != "constant_address" &&
+        name->get_name() != "constant_reference")
+      continue;
+    auto *initializer = isSgAssignInitializer(name->get_initializer());
+    if (initializer == nullptr)
+      fail("static member address/reference has no exact initializer");
+    result.push_back(initializer);
+  }
+  if (result.size() != 2)
+    fail("missing static member address/reference witnesses");
+  return result;
+}
+
+std::vector<SgAssignInitializer *> captureConstantUses(SgProject *project) {
   size_t storageUses = 0;
   size_t constantReads = 0;
   size_t declarationOnlyReads = 0;
@@ -190,21 +206,8 @@ std::vector<SgAssignInitializer *> captureConstantUses(SgProject *project) {
   if (storageUses != 2 || constantReads != 1 || declarationOnlyReads != 1)
     fail("frontend/reader lost address, reference-binding or constant-read "
          "roles");
-  for (SgNode *node : NodeQuery::querySubTree(
-           findExerciseDefinition(project)->get_definition()->get_body(),
-           V_SgInitializedName)) {
-    auto *name = isSgInitializedName(node);
-    if (name->get_name() != "constant_address" &&
-        name->get_name() != "constant_reference")
-      continue;
-    auto *initializer = isSgAssignInitializer(name->get_initializer());
-    if (initializer == nullptr)
-      fail("static member address/reference has no exact initializer");
-    result.push_back(initializer);
-  }
-  if (result.size() != 2)
-    fail("missing static member address/reference witnesses");
-  return result;
+  return findConstantUses(
+      findExerciseDefinition(project)->get_definition()->get_body());
 }
 
 void validateConstantUses(
@@ -263,6 +266,45 @@ std::vector<CastSnapshot> captureSourceCasts(SgProject *project) {
   return snapshots;
 }
 
+SgFunctionDeclaration *findOutlinedDefinition(SgProject *project) {
+  SgFunctionDeclaration *result = nullptr;
+  for (SgNode *node :
+       NodeQuery::querySubTree(project, V_SgFunctionDeclaration)) {
+    auto *function = isSgFunctionDeclaration(node);
+    if (function->get_definition() == nullptr ||
+        function->get_name().getString().find("OUT_") != 0)
+      continue;
+    if (result != nullptr)
+      fail("more than one file defines the outlined function");
+    result = function;
+  }
+  if (result == nullptr)
+    fail("no file defines the outlined function");
+  return result;
+}
+
+// A separate file is a copy: each conversion of the source has exactly one
+// counterpart in the outlined function, in the same order, and none is left.
+void followSeparateFile(SgProject *project,
+                        std::vector<CastSnapshot> &snapshots) {
+  std::vector<SgCastExp *> copies;
+  for (SgNode *node : NodeQuery::querySubTree(
+           findOutlinedDefinition(project)->get_definition(), V_SgCastExp))
+    if (isCheckedClassConversion(
+            isSgCastExp(node)->get_semantic_conversion_kind()))
+      copies.push_back(isSgCastExp(node));
+  if (copies.size() != snapshots.size())
+    fail("the separate file has other checked class conversions than the "
+         "source");
+  for (size_t index = 0; index < copies.size(); ++index)
+    snapshots[index].cast = copies[index];
+  for (SgNode *node : NodeQuery::querySubTree(
+           findExerciseDefinition(project)->get_definition(), V_SgCastExp))
+    if (isCheckedClassConversion(
+            isSgCastExp(node)->get_semantic_conversion_kind()))
+      fail("the source file kept an outlined class conversion");
+}
+
 void validateMovedCasts(SgProject *project,
                         const std::vector<CastSnapshot> &snapshots,
                         bool crossesOutputBoundary) {
@@ -316,10 +358,10 @@ void validateMovedCasts(SgProject *project,
       continue;
     }
 
-    // Both a newly generated file and a reparsed copied file are distinct
-    // translation units.  Each must own its class declarations and canonical
-    // types; project-wide pointer aliasing would leave the destination AST
-    // referring to a declaration owned by the source translation unit.
+    // A separate file is a distinct translation unit.  It must own its class
+    // declarations and canonical types; project-wide pointer aliasing would
+    // leave the destination AST referring to a declaration owned by the source
+    // translation unit.
     if (outlinedFile == nullptr || outlinedFile == snapshot.sourceFile ||
         cast->get_type() == snapshot.resultType ||
         className(cast->get_type()) != snapshot.resultClass ||
@@ -415,12 +457,16 @@ int main(int argc, char *argv[]) {
     fail("frontend returned a null project");
   }
   AstTests::runAllTests(project);
-  const std::vector<CastSnapshot> snapshots = captureSourceCasts(project);
-  const auto constantUses = captureConstantUses(project);
+  std::vector<CastSnapshot> snapshots = captureSourceCasts(project);
+  auto constantUses = captureConstantUses(project);
   validateConstantUses(constantUses);
 
   Outliner::outlineAll(project);
   AstTests::runAllTests(project);
+  if (mode == "new_file" || mode == "copied") {
+    followSeparateFile(project, snapshots);
+    constantUses = findConstantUses(findOutlinedDefinition(project));
+  }
   validateMovedCasts(project, snapshots,
                      mode == "new_file" || mode == "copied");
   validateConstantUses(constantUses);

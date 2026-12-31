@@ -1006,6 +1006,11 @@ insertGlobalPrototypeAtBoundary(SgFunctionDeclaration *def_decl,
               static_cast<void *>(def_decl->get_firstNondefiningDeclaration()));
       ROSE_ABORT();
     }
+    // The functions of a header need it there.
+    if (insert_point != nullptr &&
+        SageInterface::getEnclosingSourceFile(insert_point)
+            ->get_unparseHeaderFiles())
+      Outliner::moveToFile(proto, insert_point->get_file_info());
     if (requires_external_linkage || Outliner::useNewFile) {
       const auto hasExternalOrDefaultStorage =
           [](SgFunctionDeclaration *declaration) {
@@ -2330,7 +2335,7 @@ Outliner::insert(SgFunctionDeclaration *func, SgScopeStatement *scope,
   // insert a pointer to function declaration if use_dlopen is true
   // insert it into the original global scope
   // No need to generate this declaration if we use the simple call convention.
-  if (use_dlopen && !use_dlopen_simple) {
+  if (use_dlopen && !use_dlopen_simple && isSeparate(func)) {
     SgStatement *insertion_anchor =
         SageInterface::prepareStatementInsertionAnchor(target_outlined_code);
     SgScopeStatement *insertion_scope = insertion_anchor->get_scope();

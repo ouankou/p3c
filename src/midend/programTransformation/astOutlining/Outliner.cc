@@ -154,18 +154,6 @@ Outliner::Result Outliner::outline(SgStatement *s,
   ROSE_ASSERT(s != NULL);
   takeIncludedCode({s});
   removeConditionals({s});
-  std::vector<PreprocessingInfo> original_directives;
-  if (useNewFile) {
-    SgSourceFile *source_file = SageInterface::getEnclosingSourceFile(s);
-    if (source_file == NULL) {
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[directive-dependencies]: outlining "
-              "target has no enclosing source file\n");
-      ROSE_ABORT();
-    }
-    original_directives =
-        SageInterface::collectCppDirectiveSnapshot(source_file);
-  }
 
   if (use_dlopen) {
     SgScopeStatement *call_site_scope = s->get_scope();
@@ -175,10 +163,6 @@ Outliner::Result Outliner::outline(SgStatement *s,
               "has no call-site scope\n");
       ROSE_ABORT();
     }
-    // The runtime dependency belongs to the call-site translation unit, not
-    // the separately compiled outlined-function library.  Capture the source
-    // directive contract first so this generated include cannot leak into the
-    // library's directive snapshot.
     ensureDlopenSupportHeaderInCallSite(call_site_scope);
   }
 
@@ -188,8 +172,7 @@ Outliner::Result Outliner::outline(SgStatement *s,
     Outliner::Result fake;
     return fake;
   } else {
-    Outliner::Result returnResult =
-        outlineBlock(s_post, func_name, original_directives);
+    Outliner::Result returnResult = outlineBlock(s_post, func_name);
 
     if (enable_debug)
       printf(
@@ -445,7 +428,8 @@ void Outliner::commandLineProcessing(std::vector<std::string> &argvList) {
          << endl;
     cout << "\t-rose:outline:use_dlopen                       use dlopen() to "
             "find the outlined functions saved in new files.It will turn on "
-            "new_file and parameter_wrapper flags internally"
+            "new_file and parameter_wrapper flags internally. Link the program "
+            "with -rdynamic: the library uses its functions and variables."
          << endl;
     cout << "\t-rose:outline:use_dlopen_simple                use simple "
             "dlopen() call convention to find and call the outlined functions "
@@ -494,9 +478,9 @@ SgBasicBlock *Outliner::preprocess(SgStatement *s) {
 
 Outliner::Result::Result(void) = default;
 Outliner::Result::Result(
-    SgFunctionDeclaration *decl, SgStatement *call, SgFile *file /*=NULL*/,
+    SgFunctionDeclaration *decl, SgStatement *call,
     SageInterface::DeferredTransformation input_deferredTransformation)
-    : decl_(decl), call_(call), file_(file),
+    : decl_(decl), call_(call),
       deferredTransformation(input_deferredTransformation) {}
 
 Outliner::Result::Result(const Result &b) = default;

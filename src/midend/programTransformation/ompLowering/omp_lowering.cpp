@@ -2676,54 +2676,6 @@ rebuildOutlinedFunctionSyntaxType(SgFunctionDeclaration *function,
   }
 }
 
-static void retireOutlinedFunctionSyntaxType(SgFunctionDeclaration *function) {
-  if (function == NULL || function->get_type_syntax() == NULL) {
-    return;
-  }
-  SgFunctionType *syntax_type = function->get_type_syntax();
-  SgFunctionParameterTypeList *arguments = syntax_type->get_argument_list();
-  SgFunctionParameterList *syntax_parameters =
-      function->get_parameterList_syntax();
-  if (!function->get_type_syntax_is_available() ||
-      syntax_type->get_parent() != function || arguments == NULL ||
-      arguments->get_parent() != syntax_type ||
-      (syntax_parameters != NULL &&
-       (syntax_parameters == function->get_parameterList() ||
-        syntax_parameters->get_parent() != function ||
-        syntax_parameters->get_args().size() !=
-            arguments->get_arguments().size()))) {
-    fprintf(stderr,
-            "REX_OMP_LOWERING_INVARIANT[function-syntax-retire]: function=%p "
-            "syntax=%p arguments=%p parameters=%p has no exact "
-            "declaration-local syntax transaction\n",
-            static_cast<void *>(function), static_cast<void *>(syntax_type),
-            static_cast<void *>(arguments),
-            static_cast<void *>(syntax_parameters));
-    ROSE_ABORT();
-  }
-  function->set_type_syntax(NULL);
-  function->set_type_syntax_is_available(false);
-  function->set_parameterList_syntax(NULL);
-  syntax_type->set_argument_list(NULL);
-  syntax_type->set_parent(NULL);
-  arguments->set_parent(NULL);
-  if (syntax_parameters != NULL)
-    syntax_parameters->set_parent(NULL);
-  SageInterface::deleteAST(
-      arguments, SageInterface::DeleteAstMode::kSkipExternalReferences);
-  delete syntax_type;
-  if (syntax_parameters != NULL) {
-    SageInterface::deleteAST(
-        syntax_parameters,
-        SageInterface::DeleteAstMode::kSkipExternalReferences);
-  }
-  if (function->get_type_syntax() != NULL ||
-      function->get_type_syntax_is_available() ||
-      function->get_parameterList_syntax() != NULL) {
-    ROSE_ABORT();
-  }
-}
-
 // The runtime passes the launch arguments by position. `argument_captures` are
 // the captured variables in this order.
 static void lowerTargetKernelParameters(
@@ -11074,110 +11026,16 @@ get_kmpc_global_tid(const KmpcGlobalTidSourceContext &context,
       buildAssignInitializer(get_thread_global_tid, tid_type), scope);
 }
 
-// Create a file for functions that were outlined in a source file.  It starts
-// as a copy of that file, and the functions are replaced by their copies.
+// Create a file for functions that were outlined in a source file.
 static SgSourceFile *
 createOutlinedFile(SgSourceFile *source,
                    std::vector<SgFunctionDeclaration *> &functions,
-                   const std::string &extension) {
+                   const std::string &extension, bool is_device) {
   const std::filesystem::path source_name =
       source->get_file_info()->get_filenameString();
-  SgSourceFile *file = Outliner::getLibSourceFile(
-      functions.front()->get_definition()->get_body(), functions);
-  const std::string name = "rex_lib_" + source_name.stem().string() + extension;
-  SageBuilder::rebindCopiedSourceFilePhysicalIdentity(file, name);
-  file->set_unparse_output_filename(name);
-  // The tokens of the source file don't belong to this file.
-  file->set_unparse_tokens(false);
-
-  OmpSupport::declareFunctionsExternally(file);
-  OmpSupport::declareVariablesExternally(file);
-  OmpSupport::declareInstancesExternally(file);
-  return file;
-}
-
-// The classes and functions that a tree uses, by their first declarations
-static std::set<SgDeclarationStatement *> declarationsUsedIn(SgNode *tree) {
-  std::set<SgDeclarationStatement *> used;
-  const auto add_type = [&used](SgType *type) {
-    if (auto *class_type = isSgClassType(type->stripType()))
-      used.insert(
-          class_type->get_declaration()->get_firstNondefiningDeclaration());
-  };
-  for (SgNode *node : NodeQuery::querySubTree(tree, V_SgNode)) {
-    if (auto *variable = isSgInitializedName(node))
-      add_type(variable->get_type());
-    else if (auto *cast = isSgCastExp(node))
-      add_type(cast->get_type());
-    else if (auto *function = isSgFunctionRefExp(node))
-      used.insert(function->get_symbol()
-                      ->get_declaration()
-                      ->get_firstNondefiningDeclaration());
-  }
-  return used;
-}
-
-static bool isGenerated(const SgDeclarationStatement *declaration) {
-  const Sg_File_Info *position = declaration->get_file_info();
-  return position->isTransformation() || position->isCompilerGenerated();
-}
-
-// Remove functions that have a file of their own now, and what was generated
-// for them.  The rest of the file still declares those that it uses.
-static void
-removeOutlinedFunctions(SgGlobal *scope,
-                        const std::vector<SgFunctionDeclaration *> &functions) {
-  std::set<SgDeclarationStatement *> affected;
-  for (SgFunctionDeclaration *function : functions) {
-    affected.merge(declarationsUsedIn(function));
-    affected.insert(function->get_firstNondefiningDeclaration());
-    SageInterface::detachStatement(function);
-  }
-  std::map<SgDeclarationStatement *, std::vector<SgDeclarationStatement *>>
-      families;
-  for (SgNode *node :
-       NodeQuery::querySubTree(scope, V_SgDeclarationStatement)) {
-    auto *declaration = isSgDeclarationStatement(node);
-    SgDeclarationStatement *first =
-        declaration->get_firstNondefiningDeclaration();
-    if (affected.count(first) != 0)
-      families[first].push_back(declaration);
-  }
-  for (SgFunctionDeclaration *function : functions)
-    for (SgDeclarationStatement *declaration :
-         families.at(function->get_firstNondefiningDeclaration())) {
-      declaration->set_definingDeclaration(nullptr);
-      declaration->get_declarationModifier().get_storageModifier().setExtern();
-    }
-
-  // A declaration can be the only one that uses another.
-  for (bool found = true; found;) {
-    found = false;
-    const std::set<SgDeclarationStatement *> used = declarationsUsedIn(scope);
-    for (auto &[first, family] : families) {
-      if (family.empty() || used.count(first) != 0 ||
-          first->get_scope() != scope ||
-          !std::all_of(family.begin(), family.end(), isGenerated))
-        continue;
-      SgSymbol *symbol = scope->find_symbol_from_declaration(first);
-      ROSE_ASSERT(symbol != nullptr);
-      scope->remove_symbol(symbol);
-      SageInterface::discardAST(symbol);
-      for (SgDeclarationStatement *declaration : family) {
-        if (!SageBuilder::detachAuxiliaryDeclaration(scope, declaration))
-          SageInterface::removeStatement(declaration, false);
-        Outliner::forgetCaptures(declaration);
-        SageInterface::discardAST(declaration);
-      }
-      family.clear();
-      found = true;
-    }
-  }
-  for (SgFunctionDeclaration *function : functions) {
-    Outliner::forgetCaptures(function);
-    retireOutlinedFunctionSyntaxType(function);
-    SageInterface::discardAST(function);
-  }
+  return Outliner::copySourceFile(
+      source, "rex_lib_" + source_name.stem().string() + extension, functions,
+      is_device);
 }
 
 // Kernels that call each other, the called ones first
@@ -11223,7 +11081,7 @@ static SgSourceFile *createKernelFile(SgSourceFile *file) {
   std::vector<SgFunctionDeclaration *> functions = outlined_kernels;
   functions.insert(functions.end(), outlined_functions.begin(),
                    outlined_functions.end());
-  SgSourceFile *kernel_file = createOutlinedFile(file, functions, ".cu");
+  SgSourceFile *kernel_file = createOutlinedFile(file, functions, ".cu", true);
   SageInterface::insertHeader(kernel_file, "rex_nvidia.h",
                               /*isSystemHeader=*/false,
                               /*asLastHeader=*/true);
@@ -11234,7 +11092,8 @@ static SgSourceFile *createKernelFile(SgSourceFile *file) {
   const auto first_host_function = functions.begin() + outlined_kernels.size();
   const std::vector<SgFunctionDeclaration *> kernels(functions.begin(),
                                                      first_host_function);
-  removeOutlinedFunctions(scope, {first_host_function, functions.end()});
+  Outliner::removeOutlinedFunctions(scope,
+                                    {first_host_function, functions.end()});
 
   appendLinkageStatement(new SgClinkageStartStatement(), scope);
   for (SgFunctionDeclaration *kernel : sortByCalls(kernels)) {
@@ -11256,25 +11115,10 @@ static void post_processing(SgSourceFile *file) {
   // Each deletion searches the whole AST for references.
   SageInterface::DeletionBatch discarded;
   SgGlobal *scope = file->get_globalScope();
-  std::set<SgDeclarationStatement *> outlined;
-  for (auto *functions : {&outlined_kernels, &outlined_functions})
-    for (SgFunctionDeclaration *function : *functions) {
-      Outliner::resolveDeducedTypes(function);
-      outlined.insert(function->get_firstNondefiningDeclaration());
-    }
-  // Another file calls them.
-  for (SgNode *node : NodeQuery::querySubTree(scope, V_SgFunctionDeclaration)) {
-    auto *function = isSgFunctionDeclaration(node);
-    if (outlined.count(function->get_firstNondefiningDeclaration()) != 0)
-      function->get_declarationModifier()
-          .get_storageModifier()
-          .setUnspecified();
-  }
-
   if (!outlined_kernels.empty()) {
     SgSourceFile *kernel_file = createKernelFile(file);
     // The host finds a kernel by its name.
-    removeOutlinedFunctions(scope, outlined_kernels);
+    Outliner::removeOutlinedFunctions(scope, outlined_kernels);
     removeOpenMPPragmaDeclarations(kernel_file);
     AstPostProcessing(kernel_file);
   }
@@ -11284,9 +11128,9 @@ static void post_processing(SgSourceFile *file) {
         file, functions,
         std::filesystem::path(file->get_file_info()->get_filenameString())
             .extension()
-            .string());
-    removeOutlinedFunctions(scope, outlined_functions);
-    OmpSupport::shareStatics(file, function_file);
+            .string(),
+        false);
+    Outliner::removeOutlinedFunctions(scope, outlined_functions);
     removeOpenMPPragmaDeclarations(function_file);
     AstPostProcessing(function_file);
   }

@@ -25,14 +25,6 @@ SgInitializedName *getVariable(SgVariableDeclaration *declaration) {
   return declaration->get_variables().front();
 }
 
-bool isInUnnamedNamespace(SgNode *node) {
-  for (; node != nullptr; node = node->get_parent())
-    if (auto *space = isSgNamespaceDeclarationStatement(node))
-      if (space->get_isUnnamedNamespace())
-        return true;
-  return false;
-}
-
 bool isConstant(SgVariableDeclaration *declaration) {
   SgType *type = getVariable(declaration)->get_type();
   while (auto *array = isSgArrayType(Rose::AST::unspelledType(type)))
@@ -51,23 +43,12 @@ bool isInline(SgFunctionDeclaration *function) {
          function->get_is_constexpr();
 }
 
-// Can only this file use the variable?
+// Can only this file use the variable?  The names of other files can't mean an
+// unnamed type.
 bool belongsToFile(SgVariableDeclaration *declaration) {
-  SgInitializedName *variable = getVariable(declaration);
-  // The names of other files can't mean an unnamed type.
-  if (isStatic(declaration) || isInUnnamedNamespace(declaration) ||
-      OmpSupport::getUnnamedType(variable->get_type()) != nullptr)
-    return true;
-  if (!isConstant(declaration) || isExtern(declaration) ||
-      declaration->get_specialization() !=
-          SgDeclarationStatement::e_no_specialization)
-    return false;
-  // extern const int x;
-  // const int x = 1;
-  while ((variable = variable->get_prev_decl_item()) != nullptr)
-    if (isExtern(isSgDeclarationStatement(variable->get_parent())))
-      return false;
-  return true;
+  return OmpSupport::hasInternalLinkage(declaration) ||
+         OmpSupport::getUnnamedType(getVariable(declaration)->get_type()) !=
+             nullptr;
 }
 
 bool isTemplate(SgVariableDeclaration *declaration) {
@@ -81,8 +62,9 @@ bool isTemplate(SgVariableDeclaration *declaration) {
          !declaration->get_sourceSpelledTemplateHeaders().empty();
 }
 
-// Can each file have its own object, or define the same one?
-bool everyFileDefines(SgVariableDeclaration *declaration) {
+// Can the file for the device have its own object, or each file define the same
+// one?
+bool everyFileDefines(SgVariableDeclaration *declaration, bool is_device) {
   SgInitializedName *variable = getVariable(declaration);
   if (!is_Cxx_language())
     return declaration->get_is_constexpr() || isStatic(declaration);
@@ -94,6 +76,8 @@ bool everyFileDefines(SgVariableDeclaration *declaration) {
           SgDeclarationStatement::e_specialization)
     return !variable->get_needs_code_at_run_time();
   if (isSgClassDefinition(variable->get_scope()) != nullptr)
+    return false;
+  if (!is_device)
     return false;
   if (OmpSupport::getUnnamedType(variable->get_type()) != nullptr)
     return true;
@@ -203,7 +187,7 @@ bool namesOwnType(SgStatement *next,
       auto *instance = isSgTemplateInstantiationDecl(declaration);
       if ((next != nullptr && isAncestor(next, declaration)) ||
           getEnclosingFunctionDefinition(declaration) != nullptr ||
-          isInUnnamedNamespace(declaration) ||
+          OmpSupport::isInUnnamedNamespace(declaration) ||
           (instance != nullptr &&
            namesOwnType(next, instance->get_semanticTemplateArguments())))
         return true;
@@ -215,7 +199,7 @@ bool namesOwnType(SgStatement *next,
 // Can other files, and a declaration in front of the next statement, name the
 // instance?
 bool canNameInstance(SgStatement *next, SgInitializedName *variable) {
-  if (isInUnnamedNamespace(variable->get_scope()))
+  if (OmpSupport::isInUnnamedNamespace(variable->get_scope()))
     return false;
   auto *instance = isSgTemplateVariableDeclaration(variable->get_declaration());
   if (instance != nullptr &&
@@ -288,6 +272,43 @@ SgStatement *buildExternalInstance(SgInitializedName *variable) {
 
 } // namespace
 
+bool OmpSupport::isInUnnamedNamespace(SgNode *node) {
+  for (; node != nullptr; node = node->get_parent())
+    if (auto *space = isSgNamespaceDeclarationStatement(node))
+      if (space->get_isUnnamedNamespace())
+        return true;
+  return false;
+}
+
+bool OmpSupport::hasInternalLinkage(SgVariableDeclaration *declaration) {
+  SgInitializedName *variable = getVariable(declaration);
+  if (isInUnnamedNamespace(declaration))
+    return true;
+  if (!isInNamespace(variable->get_scope()))
+    return false;
+  if (isStatic(declaration))
+    return true;
+  if (!is_Cxx_language())
+    return declaration->get_is_constexpr();
+  if (!::isConstant(declaration) || isExtern(declaration) ||
+      declaration->get_inline_kind() !=
+          SgVariableDeclaration::inline_kind::none ||
+      declaration->get_specialization() !=
+          SgDeclarationStatement::e_no_specialization)
+    return false;
+  // extern const int x;
+  // const int x = 1;
+  while ((variable = variable->get_prev_decl_item()) != nullptr)
+    if (isExtern(isSgDeclarationStatement(variable->get_parent())))
+      return false;
+  return true;
+}
+
+bool OmpSupport::hasInternalLinkage(SgFunctionDeclaration *function) {
+  return isInUnnamedNamespace(function) ||
+         (isInNamespace(function->get_scope()) && isStatic(function));
+}
+
 SgDeclarationGroupStatement *
 OmpSupport::getVariableGroup(SgVariableDeclaration *declaration) {
   auto *group = isSgDeclarationGroupStatement(declaration->get_parent());
@@ -328,7 +349,8 @@ void OmpSupport::declareExternally(SgVariableDeclaration *declaration) {
   discardAST(initializer);
 }
 
-void OmpSupport::declareFunctionsExternally(SgSourceFile *file) {
+void OmpSupport::declareFunctionsExternally(SgSourceFile *file,
+                                            bool is_device) {
   const int physical_file = file->get_file_info()->get_physical_file_id();
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgFunctionDeclaration)) {
     auto *function = isSgFunctionDeclaration(node);
@@ -342,6 +364,8 @@ void OmpSupport::declareFunctionsExternally(SgSourceFile *file) {
            file, V_SgTemplateInstantiationDirectiveStatement))
     isSgTemplateInstantiationDirectiveStatement(node)->set_do_not_instantiate(
         true);
+  if (!is_device)
+    return;
   for (SgFunctionDeclaration *function : generateFunctionDefinitionsList(file))
     if (isInNamespace(function->get_scope()) && isStatic(function) &&
         !isInline(function) &&
@@ -352,7 +376,8 @@ void OmpSupport::declareFunctionsExternally(SgSourceFile *file) {
     }
 }
 
-void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
+void OmpSupport::declareVariablesExternally(SgSourceFile *file,
+                                            bool is_device) {
   const int physical_file = file->get_file_info()->get_physical_file_id();
   std::vector<SgVariableDeclaration *> declarations;
   std::set<SgStatement *> defined;
@@ -370,8 +395,13 @@ void OmpSupport::declareVariablesExternally(SgSourceFile *file) {
          declaration->get_inline_kind() ==
              SgVariableDeclaration::inline_kind::none))
       continue;
+    // Static objects are shared later.
+    if (!is_device && hasInternalLinkage(declaration)) {
+      forgetUseAttributes(declaration);
+      continue;
+    }
     declarations.push_back(declaration);
-    if (everyFileDefines(declaration)) {
+    if (everyFileDefines(declaration, is_device)) {
       forgetUseAttributes(declaration);
       defined.insert(declaration);
     }
