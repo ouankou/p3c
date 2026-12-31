@@ -61,6 +61,12 @@ ROSE_DLL_API bool namesDeclaration(SgType *type,
 //! Returns the statement at file scope that is or contains a node.
 ROSE_DLL_API SgStatement *statementAtFileScope(SgNode *node);
 
+//! The variables that lambdas copy or name in their lists of captures.  They
+//! have to stay variables: the list can't have an expression such as `*x`, and
+//! `[=]` would copy the pointer instead of the value.
+ROSE_DLL_API std::set<const SgInitializedName *>
+capturedVariables(SgNode *tree);
+
 //! Whether a type names something from inside the statement at file scope
 //! around a node, so that the code in front of that statement can't use the
 //! type

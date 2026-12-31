@@ -2095,7 +2095,8 @@ static
         }
       }
 
-      if (cl_def != NULL) {
+      // Local classes and lambdas move with the code that uses them.
+      if (cl_def != NULL && !SageInterface::isAncestor(func, cl_def)) {
         if (enable_debug)
           printf("Calling classes.insert(): variables: cl_def = %p = %s \n",
                  cl_def, cl_def->class_name().c_str());

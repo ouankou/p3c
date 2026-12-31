@@ -33186,13 +33186,20 @@ SageInterface::convertRefToInitializedName(SgNode *current,
     // It is very rare, but sometimes a constant is treated as a
     // variable.  In which case we don't need an SgInitializdName
     return NULL;
-  } else if (isSgCompoundLiteralExp(current) ||
+  } else if (isSgCompoundLiteralExp(current) || isSgLambdaExp(current) ||
              isSgAggregateInitializer(current)) {
     // The object is a temporary: (struct point){1, 2}.x
     return NULL;
   } else if (auto *object = isSgCxxDecompositionRefExp(current)) {
     // The variable behind the names in `auto [first, second] = value;`
     return object->get_decomposition();
+  } else if (auto *element = isSgCxxArrayInitReference(current)) {
+    // The array that is copied element by element
+    return element->get_reference_kind() ==
+                   SgCxxArrayInitReference::e_common_value
+               ? convertRefToInitializedName(
+                     element->get_binding()->get_common_source(), coarseGrain)
+               : NULL;
   }
 
   else {

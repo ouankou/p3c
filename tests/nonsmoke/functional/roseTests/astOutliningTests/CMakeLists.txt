@@ -1108,6 +1108,29 @@ endforeach()
 unset(_name)
 unset(_flags)
 
+# Local classes, lambdas and objects of class templates as arguments
+foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+    structure_wrapper)
+  set(_name rex_outliner_local_arguments_${_mode})
+  set(_flags -std=c++17)
+  if(NOT _mode STREQUAL "default")
+    string(APPEND _flags " -rose:outline:${_mode}")
+  endif()
+  add_test(
+    NAME ${_name}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline rex_outliner_local_arguments.cpp [${_name}.passed]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> ${_flags} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_local_arguments.cpp -o rex_local_arguments && ./rex_local_arguments"
+      ${_exit_status}
+      ${_name}.passed
+  )
+  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_name)
+unset(_flags)
+
 # Members of classes that are named without an object
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
     structure_wrapper new_file)

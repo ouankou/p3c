@@ -254,6 +254,18 @@ SgStatement *ASTtools::statementAtFileScope(SgNode *node) {
   return isSgStatement(node);
 }
 
+std::set<const SgInitializedName *> ASTtools::capturedVariables(SgNode *tree) {
+  std::set<const SgInitializedName *> variables;
+  for (SgNode *node : NodeQuery::querySubTree(tree, V_SgLambdaCapture)) {
+    auto *capture = isSgLambdaCapture(node);
+    auto *variable = isSgVarRefExp(capture->get_capture_variable());
+    if (variable != nullptr &&
+        (!capture->get_implicit() || !capture->get_capture_by_reference()))
+      variables.insert(variable->get_symbol()->get_declaration());
+  }
+  return variables;
+}
+
 bool ASTtools::namesDeclarationAround(SgType *type, SgNode *node) {
   SgStatement *around = statementAtFileScope(node);
   return namesDeclaration(type, [around](SgDeclarationStatement *declaration) {
