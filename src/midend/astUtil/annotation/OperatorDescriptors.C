@@ -9,6 +9,7 @@
 #include "sage3basic.h"
 #include "sageInterface.h"
 
+#include <algorithm>
 #include <cctype>
 
 #include <cstring>
@@ -256,6 +257,14 @@ OperatorDeclaration::OperatorDeclaration(AstInterface &fa, AstNodePtr op_ast,
              AstInterface::AstToString(op_ast) +
              ". Generating empty declaration.";
     });
+    return;
+  }
+  // Annotations can't name the type of `int (*callback)(int)`.
+  if (!std::all_of(params.begin(), params.end(), [](const AstNodeType &type) {
+        return AstInterface::HasTypeName(type);
+      })) {
+    has_concrete_signature_ = false;
+    argp->clear();
     return;
   }
   AstInterface::AstNodeList::const_iterator p1 = argp->begin();

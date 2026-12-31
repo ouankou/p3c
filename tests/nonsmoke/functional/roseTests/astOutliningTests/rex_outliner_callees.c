@@ -62,4 +62,29 @@ static int operations(void) {
   return sum == 13 && index == 2 && assigned == thrice;
 }
 
-int main(void) { return names() && elements() && operations() ? 0 : 1; }
+static int apply(function call, int value) { return call(value); }
+static void set(int (**call)(int), int *result) { *result = (*call)(2); }
+static void fill(int values[][2], int value) { values[1][0] = value; }
+static void change(void (*call)(int[][2], int), int (*values)[2]) {
+  call(values, 7);
+}
+
+// The parameters are functions and arrays.
+static int parameters(void) {
+  function pointer = thrice;
+  int first[2][2] = {{0}}, second[2][2] = {{0}};
+  int result = 0, sum = 0;
+#pragma rose_outline
+  {
+    sum += apply(twice, 1);
+    sum += apply(pointer, 1);
+    set(&pointer, &result);
+    fill(first, 5);
+    change(fill, second);
+  }
+  return sum == 5 && result == 6 && first[1][0] == 5 && second[1][0] == 7;
+}
+
+int main(void) {
+  return names() && elements() && operations() && parameters() ? 0 : 1;
+}
