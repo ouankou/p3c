@@ -14,8 +14,10 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_array_typedefs.cpp
     rex_omp_lowering_base_members.cpp
     rex_omp_lowering_cancellation.c
+    rex_omp_lowering_casts.cpp
     rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
+    rex_omp_lowering_clause_this.cpp
     rex_omp_lowering_clause_type_operators.c
     rex_omp_lowering_bit_int.c
     rex_omp_lowering_clause_types.cpp
@@ -40,6 +42,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_declare_simd.cpp
     rex_omp_lowering_default_clause.c
     rex_omp_lowering_dependent_bounds.cpp
+    rex_omp_lowering_dependent_clauses.cpp
     rex_omp_lowering_device_arguments.c
     rex_omp_lowering_device_atomics.c
     rex_omp_lowering_device_classes.cpp
@@ -79,6 +82,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lambda_scopes.cpp
     rex_omp_lowering_lambda_types.cpp
     rex_omp_lowering_lambdas.cpp
+    rex_omp_lowering_library_templates.cpp
     rex_omp_lowering_for_simd.c
     rex_omp_lowering_function_pointers.c
     rex_omp_lowering_included_code.c
@@ -232,6 +236,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_commented_types.cpp
     rex_omp_lowering_constants.cpp
     rex_omp_lowering_overloaded_calls.cpp
+    rex_omp_lowering_dependent_clauses.cpp
     rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_declared_enums.c

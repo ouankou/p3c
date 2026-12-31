@@ -510,6 +510,7 @@ add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c 
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c serial)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c ast)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c json)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_dependent_clauses.cpp json)
 # These end blocks with the statement of a directive.
 add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.c tokens)
 add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.cpp tokens)
@@ -676,6 +677,7 @@ foreach(_input
     rex_openmp_casts.cpp
     rex_openmp_conditional_operands.cpp
     rex_openmp_conversions.cpp
+    rex_openmp_dependent_operands.cpp
     rex_openmp_expression_types.c
     rex_openmp_expression_types.cpp
     rex_openmp_function_templates.cpp
@@ -1192,11 +1194,6 @@ add_rex_openmp_semantic_negative(
   rex_openmp_overloaded_calls_invalid.cpp CXX
   "REX_OMP_AST_INVARIANT[overloaded-call]: 'over' is a function template"
   -DONLY_TEMPLATES)
-add_rex_openmp_semantic_negative(
-  OMPTEST_rex_openmp_overloaded_calls_dependent_is_rejected
-  rex_openmp_overloaded_calls_invalid.cpp CXX
-  "REX_OMP_AST_INVARIANT[overloaded-call]: p3c can't choose the function 'over' for arguments that depend on a template"
-  -DDEPENDENT)
 set(_better_instance "can be better than the other functions")
 set(_unknown_conversion
     "a template that converts an argument, or the conversion of a vector, can decide which function 'over' is")

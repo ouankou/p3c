@@ -158,6 +158,11 @@ SgPointerType *DirectiveExpressionTypes::decayedPointerType(SgType *type) {
   return isSgPointerType(type);
 }
 
+bool DirectiveExpressionTypes::isDependentValue(SgType *type) {
+  return Rose::AST::isDependentType(type) &&
+         decayedPointerType(type) == nullptr;
+}
+
 SgType *DirectiveExpressionTypes::arithmeticType(SgType *lhs,
                                                  SgType *rhs) const {
   return SageInterface::usualArithmeticConversionType(lhs, rhs, directive_);
@@ -166,6 +171,8 @@ SgType *DirectiveExpressionTypes::arithmeticType(SgType *lhs,
 SgType *DirectiveExpressionTypes::ofUnary(Operator operation,
                                           SgExpression *operand) const {
   SgType *type = requireType(operand, "operand");
+  if (isDependentValue(type))
+    return SgTypeDependent::createType();
   if (isVector(type))
     return typeOfVectors(operation, type, type);
   const std::optional<BuiltInOperator> kind = builtInOperator(operation);
@@ -231,6 +238,8 @@ SgType *DirectiveExpressionTypes::ofMemberPointer(SgExpression *operand) {
 
 SgType *DirectiveExpressionTypes::ofAddress(SgExpression *operand) const {
   SgType *type = requireType(operand, "address operand");
+  if (isDependentValue(type))
+    return SgTypeDependent::createType();
   // A static member function is an ordinary function.
   if (auto *function = isSgMemberFunctionType(type))
     type = SageBuilder::buildFunctionType(function);
@@ -242,6 +251,11 @@ SgType *DirectiveExpressionTypes::ofBinary(Operator operation,
                                            SgExpression *&rhs) const {
   SgType *lhs_type = requireType(lhs, "left operand");
   SgType *rhs_type = requireType(rhs, "right operand");
+  if (operation == SgFunctionCallExp::e_subscript_operator_surface &&
+      decayedPointerType(lhs_type) != nullptr && isDependentValue(rhs_type))
+    return elementType(lhs_type);
+  if (isDependentValue(lhs_type) || isDependentValue(rhs_type))
+    return SgTypeDependent::createType();
   if (isVector(lhs_type) || isVector(rhs_type))
     return typeOfVectors(operation, lhs_type, rhs_type);
   const std::optional<BuiltInOperator> kind = builtInOperator(operation);
@@ -322,6 +336,9 @@ SgType *
 DirectiveExpressionTypes::ofConditional(SgExpression *condition,
                                         SgExpression *&true_expression,
                                         SgExpression *&false_expression) const {
+  for (SgExpression *operand : {condition, true_expression, false_expression})
+    if (isDependentValue(requireType(operand, "operand")))
+      return SgTypeDependent::createType();
   if (!isCondition(requireType(condition, "condition")))
     fail("condition is not scalar");
   SgType *true_type =
@@ -407,7 +424,10 @@ SgType *DirectiveExpressionTypes::ofMember(SgType *object_type,
 }
 
 SgType *DirectiveExpressionTypes::ofCall(SgExpression *callee) const {
-  SgPointerType *pointer = decayedPointerType(requireType(callee, "callee"));
+  SgType *type = requireType(callee, "callee");
+  if (isDependentValue(type))
+    return SgTypeDependent::createType();
+  SgPointerType *pointer = decayedPointerType(type);
   auto *function = pointer != nullptr
                        ? isSgFunctionType(valueType(pointer->get_base_type()))
                        : nullptr;

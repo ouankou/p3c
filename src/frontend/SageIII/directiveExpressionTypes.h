@@ -41,6 +41,9 @@ public:
   // The pointer type of a pointer, or of an array or a function that is used as
   // one. Null for other types.
   static SgPointerType *decayedPointerType(SgType *type);
+  // Whether only an instance of a template tells what an operator does with a
+  // value of the type
+  static bool isDependentValue(SgType *type);
 
 private:
   SgType *arithmeticType(SgType *lhs, SgType *rhs) const;
