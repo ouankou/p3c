@@ -35,6 +35,25 @@ bool isReferenced(SgNode *root, SgInitializedName *variable) {
   });
 }
 
+// Values for the loops of a directive can be computed ahead of the last of
+// these directives. Nothing can be between a directive and the loops that
+// another one transforms, or between the parts of a combined directive.
+std::vector<SgOmpBodyStatement *> partsAround(SgOmpBodyStatement *directive) {
+  while (hasAssociatedLoops(directive->get_parent()))
+    directive = isSgOmpBodyStatement(directive->get_parent());
+  std::vector<SgOmpBodyStatement *> parts{directive};
+  while (auto *outer = isSgOmpBodyStatement(parts.back()->get_parent())) {
+    if (!outer->get_source_form_is_combined())
+      break;
+    parts.push_back(outer);
+  }
+  // The values live until the loops end.
+  auto *block = isSgBasicBlock(parts.back()->get_parent());
+  if (block == nullptr || block->get_statements().back() != parts.back())
+    replaceByBlock(parts.back());
+  return parts;
+}
+
 // The runtime needs the number of iterations of all associated loops before the
 // first one starts.
 bool dependsOnOuterLoop(const std::vector<SgForStatement *> &loops) {
@@ -120,7 +139,150 @@ SgExpression *buildOperator(SgExpression *expression) {
   return nullptr;
 }
 
+// Replaces a range-based loop. The iterations have to begin with its variable.
+//   auto &&__range_1 = values;
+//   ...
+//   for (auto __it_1 = __range_1.begin(); __it_1 != __range_1.end(); ++__it_1)
+void replaceRangeLoop(SgRangeBasedForStatement *loop, SgStatement *place,
+                      SgBasicBlock *iteration) {
+  const std::string suffix = "_" + std::to_string(++gensym_counter);
+  SgInitializedName *old_range =
+      getFirstInitializedName(loop->get_range_declaration());
+  SgVariableDeclaration *range = buildVariableDeclaration(
+      "__range" + suffix, old_range->get_type(),
+      isSgInitializer(copyExpression(old_range->get_initializer())),
+      place->get_scope());
+  insertStatementBefore(place, range);
+  // A temporary object lives as long as the variable that refers to it.
+  for (SgNode *node : NodeQuery::querySubTree(range, V_SgExpression)) {
+    auto *part = isSgExpression(node);
+    if (part->get_materialized_lifetime_owner() == old_range)
+      part->set_semantic_wrapper_mask(part->get_semantic_wrapper_mask(),
+                                      part->get_bound_temporary_destructor(),
+                                      part->get_materialized_storage_duration(),
+                                      getFirstInitializedName(range));
+  }
+
+  // Only the instances of a template know what the functions `begin` and `end`
+  // are if the type of the range depends on a parameter.
+  SgVariableDeclaration *old_begin = loop->get_begin_declaration();
+  SgType *type = old_begin != nullptr
+                     ? getFirstInitializedName(old_begin)->get_type()
+                     : Rose::AST::referencedType(old_range->get_type());
+  const auto build_bound = [&](SgVariableDeclaration *bound,
+                               const char *function) -> SgExpression * {
+    if (bound != nullptr)
+      return copyExpression(
+          isSgAssignInitializer(
+              getFirstInitializedName(bound)->get_initializer())
+              ->get_operand());
+    return buildFunctionCallExp(function, type,
+                                buildExprListExp(buildVarRefExp(range)),
+                                place->get_scope());
+  };
+
+  // The parts of the new loop need its scope.
+  SgStatement *body = loop->get_loop_body();
+  replaceStatement(body, buildBasicBlock());
+  SgForStatement *result = buildForStatement(nullptr, buildNullStatement(),
+                                             buildIntVal(0), buildBasicBlock());
+  replaceStatement(loop, result, true);
+  replaceStatement(result->get_loop_body(), body);
+  SgVariableDeclaration *iterator = buildVariableDeclaration(
+      "__it" + suffix, type,
+      buildAssignInitializer(build_bound(old_begin, "rex_omp_begin"), type),
+      result);
+  replaceStatement(result->get_init_stmt().front(), iterator);
+  replaceStatement(result->get_test(),
+                   buildExprStatement(buildNotEqualOp(
+                       buildVarRefExp(iterator),
+                       build_bound(loop->get_end_declaration(), "rex_omp_end"),
+                       exactLogicalResultType())));
+  replaceExpression(
+      result->get_increment(),
+      buildPlusPlusOp(buildVarRefExp(iterator), type, SgUnaryOp::prefix));
+
+  SgVariableDeclaration *element = loop->get_iterator_declaration();
+  SgInitializedName *variable = getFirstInitializedName(element);
+  if (variable->get_initializer() == nullptr) {
+    SgType *element_type = Rose::AST::referencedType(variable->get_type());
+    variable->set_initializer(buildAssignInitializer(
+        buildPointerDerefExp(buildVarRefExp(iterator), element_type),
+        element_type));
+    variable->get_initializer()->set_parent(variable);
+  } else {
+    SageInterface::replaceVariableReferences(getFirstVarSym(old_begin),
+                                             getFirstVarSym(iterator), loop);
+  }
+  SageInterface::replaceVariableReferences(
+      getFirstVarSym(loop->get_range_declaration()), getFirstVarSym(range),
+      result);
+  moveVariableDeclaration(element, iteration);
+  discardAST(loop);
+}
+
 } // namespace
+
+// A range-based loop can be the loop of a directive, and `collapse` can combine
+// it with others.
+void OmpSupport::replaceRangeLoops(SgSourceFile *file) {
+  for (auto *directive : SageInterface::querySubTree<SgOmpBodyStatement>(
+           file, V_SgOmpBodyStatement)) {
+    if (!hasAssociatedLoops(directive) &&
+        (leafConstructs(directive) & (kDistribute | kFor | kLoop)) == 0)
+      continue;
+    std::vector<SgStatement *> loops;
+    bool has_range = false;
+    SgStatement *body = directive->get_body();
+    for (size_t depth = countAssociatedLoops(directive);
+         depth > 0 && body != nullptr;) {
+      if (auto *block = isSgBasicBlock(body)) {
+        const SgStatementPtrList &statements = block->get_statements();
+        body = statements.size() == 1 ? statements.front() : nullptr;
+      } else if (auto *attributed = isSgAttributedStatement(body)) {
+        body = attributed->get_statement();
+      } else if (auto *loop = isSgForStatement(body)) {
+        loops.push_back(loop);
+        body = loop->get_loop_body();
+        --depth;
+      } else if (auto *range = isSgRangeBasedForStatement(body)) {
+        loops.push_back(range);
+        has_range = true;
+        body = range->get_loop_body();
+        --depth;
+      } else {
+        break;
+      }
+    }
+    if (!has_range)
+      continue;
+
+    // The ranges are evaluated ahead of all loops.
+    for (SgStatement *loop : loops)
+      if (auto *range = isSgRangeBasedForStatement(loop))
+        for (SgNode *reference : NodeQuery::querySubTree(
+                 range->get_range_declaration(), V_SgVarRefExp))
+          if (SgInitializedName *variable =
+                  isSgVarRefExp(reference)->get_symbol()->get_declaration();
+              isAncestor(loops.front(), variable) &&
+              !isAncestor(range, variable))
+            failUnsupportedClause(directive,
+                                  "a loop over a range that depends on another "
+                                  "loop of the directive");
+    SgStatement *place = partsAround(directive).back();
+    SgBasicBlock *iteration = buildBasicBlock();
+    if (auto *loop = isSgForStatement(loops.back()))
+      body = loop->get_loop_body();
+    else
+      body = isSgRangeBasedForStatement(loops.back())->get_loop_body();
+    replaceStatement(body, iteration, true);
+    appendStatement(body, iteration);
+    // Each variable is put ahead of the others.
+    for (auto loop = loops.rbegin(); loop != loops.rend(); ++loop)
+      if (auto *range = isSgRangeBasedForStatement(*loop))
+        replaceRangeLoop(range, place, iteration);
+  }
+}
 
 // A loop over iterators calls functions, as in `it != v.end()`. Such a loop
 // gets another header, so this one can have the form of the other loops.
@@ -199,22 +361,9 @@ void OmpSupport::numberPointerLoops(
       failUnsupportedClause(directive, "a loop over pointers or iterators "
                                        "whose iterations wait for each other");
 
-  // The loops of a tile or unroll directive can belong to another directive.
-  SgOmpBodyStatement *construct = directive;
-  while (hasAssociatedLoops(construct->get_parent()))
-    construct = isSgOmpBodyStatement(construct->get_parent());
-  // Nothing can be between the parts of a combined directive.
-  std::vector<SgOmpBodyStatement *> parts{construct};
-  while (auto *outer = isSgOmpBodyStatement(parts.back()->get_parent())) {
-    if (!outer->get_source_form_is_combined())
-      break;
-    parts.push_back(outer);
-  }
+  const std::vector<SgOmpBodyStatement *> parts = partsAround(directive);
+  SgOmpBodyStatement *construct = parts.front();
   SgStatement *place = parts.back();
-  // The values live until the loops end.
-  auto *block = isSgBasicBlock(place->get_parent());
-  if (block == nullptr || block->get_statements().back() != place)
-    replaceByBlock(place);
 
   SgStatement *body = loops.back()->get_loop_body();
   SgBasicBlock *iteration = buildBasicBlock();

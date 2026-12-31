@@ -324,6 +324,7 @@ set(_omp_unsupported_clause_cases
   "iterator_form|line 6: this form of a loop over iterators|cpp"
   "pointer_loop_bounds|line 3: a loop over pointers or iterators whose bounds depend on another loop of the directive"
   "pointer_loop_doacross|line 3: a loop over pointers or iterators whose iterations wait for each other"
+  "range_depends|line 5: a loop over a range that depends on another loop of the directive|cpp"
   "requires_implementation|line 1: an implementation-defined requirement"
   "requires_shared_memory|line 1: memory that the host shares with a device"
   "threadprivate_initializer|line 9: a thread-local variable of this function|cpp"

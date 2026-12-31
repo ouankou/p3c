@@ -1409,6 +1409,8 @@ void analyze_omp(SgSourceFile *file) {
 
   nameClauseMembers(file);
 
+  replaceRangeLoops(file);
+
   chooseConstructs(file);
 
   useConstantValues(file);

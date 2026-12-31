@@ -3434,21 +3434,6 @@ omp_construct_enum getDataSharingAttribute(SgVarRefExp *varRef) {
   return getDataSharingAttribute(s, varRef);
 }
 
-// The iterations of an ordered clause with a parameter have the indices of that
-// many loops.
-static size_t countAssociatedLoops(SgOmpClauseBodyStatement *directive) {
-  size_t result = 1;
-  for (VariantT kind : {V_SgOmpCollapseClause, V_SgOmpOrderedClause}) {
-    SgExpression *count = getClauseExpression(directive, kind);
-    // An ordered clause without a parameter has a null expression.
-    if (count != nullptr && isSgNullExpression(count) == nullptr)
-      result = std::max<size_t>(result,
-                                requireExactPositiveIntegralConstant(
-                                    count, INT_MAX, "associated-loop-count"));
-  }
-  return result;
-}
-
 vector<SgForStatement *>
 getAffectedForLoops(SgOmpClauseBodyStatement *forOrSimd) {
   vector<SgForStatement *> loops;
@@ -10050,6 +10035,24 @@ bool hasAssociatedLoops(const SgNode *directive) {
   }
 }
 
+// The iterations of an ordered clause with a parameter have the indices of that
+// many loops.
+size_t countAssociatedLoops(SgOmpBodyStatement *directive) {
+  if (auto *tile = isSgOmpTileStatement(directive))
+    return requireTileSizes(tile).size();
+  size_t result = 1;
+  if (auto *clauses = isSgOmpClauseBodyStatement(directive))
+    for (VariantT kind : {V_SgOmpCollapseClause, V_SgOmpOrderedClause}) {
+      SgExpression *count = getClauseExpression(clauses, kind);
+      // An ordered clause without a parameter has a null expression.
+      if (count != nullptr && isSgNullExpression(count) == nullptr)
+        result = std::max<size_t>(result,
+                                  requireExactPositiveIntegralConstant(
+                                      count, INT_MAX, "associated-loop-count"));
+    }
+  return result;
+}
+
 // The expressions that replace the loop use the type of the index.
 static void resolveIndexType(SgForStatement *loop) {
   for (SgStatement *statement : loop->get_init_stmt())
@@ -10072,11 +10075,7 @@ void normalizeAssociatedLoops(SgSourceFile *file) {
     if (!hasAssociatedLoops(directive))
       continue;
     SgStatement *body = directive->get_body();
-    size_t depth = 1;
-    if (auto *clause_directive = isSgOmpClauseBodyStatement(directive))
-      depth = countAssociatedLoops(clause_directive);
-    if (auto *tile = isSgOmpTileStatement(directive))
-      depth = requireTileSizes(tile).size();
+    size_t depth = countAssociatedLoops(directive);
     // Only a loop that stays the same loop can keep its pragmas.
     auto *worksharing = isSgOmpForStatement(directive);
     const bool keeps_attributes =
