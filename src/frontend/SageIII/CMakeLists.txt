@@ -57,6 +57,7 @@ if(ENABLE-CPP)
     directiveNames.cpp
     directiveOperators.cpp
     directivePositions.cpp
+    functionTemplates.cpp
     ompAstConstruction.cpp
     ompSupport.C
     openmpClauses.cpp

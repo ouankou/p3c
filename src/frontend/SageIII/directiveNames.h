@@ -3,6 +3,7 @@
 
 #include "Cxx_Grammar.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +44,14 @@ public:
                             const std::string &name) const;
 
   SgExpression *buildThis() const;
+
+  // Whether a call can leave out the argument for the parameter. Each visible
+  // declaration can add defaults, but those of a block have their own ones.
+  bool hasDefaultArgument(SgFunctionDeclaration *declared, size_t parameter,
+                          SgScopeStatement *block) const;
+  // The same for a parameter of a function template
+  bool hasDefaultTemplateArgument(SgFunctionDeclaration *declared,
+                                  size_t parameter) const;
 
   struct OperatorFunction {
     SgFunctionSymbol *symbol;
@@ -109,6 +118,11 @@ private:
   Found namesAtDirective(const std::string &name, Kind kind) const;
   Found find(const std::vector<Component> &components, bool global,
              Kind kind) const;
+  // Whether a visible declaration of the function has the property. The block
+  // is the one that declares the function, or null.
+  bool isGivenByDeclaration(
+      SgFunctionDeclaration *declared, SgScopeStatement *block,
+      const std::function<bool(SgFunctionDeclaration *)> &isGivenBy) const;
 
   SgNode *const directive_;
   SgFunctionDeclaration *const described_;

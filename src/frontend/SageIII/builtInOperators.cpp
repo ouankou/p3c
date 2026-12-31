@@ -81,7 +81,8 @@ public:
     for (size_t index = 0; index < parameters.size(); ++index) {
       function.conversions.push_back(ArgumentConversion::toParameter(
           parameters[index], operands_[index], target_));
-      if (!function.conversions.back().isPossible())
+      if (!function.conversions.back().isPossible() ||
+          !function.conversions.back().isCertain())
         return;
     }
     const bool is_new =

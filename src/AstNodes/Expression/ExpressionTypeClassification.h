@@ -125,6 +125,69 @@ inline SgType *referencedType(SgType *type) {
   }
 }
 
+inline bool isDependentType(SgType *type);
+
+// Whether the value depends on a parameter of a template
+inline bool isDependentValue(SgExpression *expression) {
+  if (isSgTemplateParameterVal(expression) != nullptr ||
+      isSgNonrealRefExp(expression) != nullptr)
+    return true;
+  if (auto *size = isSgSizeOfOp(expression))
+    if (size->get_operand_type() != nullptr &&
+        isDependentType(size->get_operand_type()))
+      return true;
+  for (SgNode *child : expression->get_traversalSuccessorContainer())
+    if (auto *operand = isSgExpression(child))
+      if (isDependentValue(operand))
+        return true;
+  return false;
+}
+
+// Whether a type is a parameter of a template or depends on one
+inline bool isDependentType(SgType *type) {
+  type = unspelledType(referencedType(type));
+  // An `auto` type is only unknown if it depends on a template.
+  if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr ||
+      isSgTypeDependent(type) != nullptr || isSgAutoType(type) != nullptr)
+    return true;
+  if (auto *bits = isSgTypeBitInt(type))
+    return bits->get_width_expression() != nullptr;
+  if (auto *transform = isSgUnaryTransformType(type))
+    return isDependentType(transform->get_operand_type());
+  if (auto *member = isSgPointerMemberType(type))
+    if (isDependentType(member->get_class_type()))
+      return true;
+  if (auto *pointer = isSgPointerType(type))
+    return isDependentType(pointer->get_base_type());
+  if (auto *array = isSgArrayType(type))
+    return isDependentType(array->get_base_type()) ||
+           (array->get_index() != nullptr &&
+            isDependentValue(array->get_index()));
+  if (auto *function = isSgFunctionType(type)) {
+    for (SgType *parameter : function->get_arguments())
+      if (isDependentType(parameter))
+        return true;
+    return isDependentType(function->get_return_type()) ||
+           function->get_exception_specification_kind() ==
+               SgFunctionType::e_exception_noexcept_dependent;
+  }
+  auto *class_type = isSgClassType(type);
+  if (class_type == nullptr)
+    return false;
+  if (isSgTemplateClassDeclaration(class_type->get_declaration()) != nullptr)
+    return true;
+  auto *instance = isSgTemplateInstantiationDecl(class_type->get_declaration());
+  if (instance == nullptr)
+    return false;
+  for (SgTemplateArgument *argument : instance->get_semanticTemplateArguments())
+    if ((argument->get_type() != nullptr &&
+         isDependentType(argument->get_type())) ||
+        (argument->get_expression() != nullptr &&
+         isDependentValue(argument->get_expression())))
+      return true;
+  return false;
+}
+
 // The type that a pointer to a function points to when an operand of this type
 // decays, or null if the operand is no function.  A typedef keeps naming the
 // function; the prototype that a declaration writes belongs to it alone.

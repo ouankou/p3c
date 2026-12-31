@@ -676,6 +676,7 @@ foreach(_input
     rex_openmp_expression_types.c
     rex_openmp_expression_types.cpp
     rex_openmp_header_classes.cpp
+    rex_openmp_operator_templates.cpp
     rex_openmp_operators.cpp
     rex_openmp_rewritten_comparisons.cpp
     rex_openmp_unknown_bounds.cpp)
@@ -1174,6 +1175,17 @@ add_test(
 set_tests_properties(OMPTEST_rex_openmp_macros_in_clauses
   PROPERTIES LABELS "OMPTEST;rex")
 
+foreach(_expression "call_operator|operator()" "operator|operator+")
+  string(REPLACE "|" ";" _expression "${_expression}")
+  list(GET _expression 0 _name)
+  list(GET _expression 1 _function)
+  string(TOUPPER ${_name} _mode)
+  add_rex_openmp_semantic_negative(
+    OMPTEST_rex_openmp_function_templates_${_name}_is_rejected
+    rex_openmp_function_templates_invalid.cpp CXX
+    "REX_OMP_AST_INVARIANT[operator-call]: an instance of the function template '${_function}' can be better than the other functions"
+    -D${_mode})
+endforeach()
 add_rex_openmp_semantic_negative(
   OMPTEST_rex_openmp_macro_call_invalid_is_rejected
   rex_openmp_macro_call_invalid.c C
