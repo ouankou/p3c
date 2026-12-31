@@ -2284,6 +2284,35 @@ void collectTagDeclarationsFromTypeLoc(
   ROSE_ASSERT(collector.TraverseTypeLoc(type_loc));
 }
 
+// The includes in the blocks of an initializer, such as the body of a lambda,
+// belong to the statements there.
+static void
+removeIncludesInBlocks(clang::Expr *initializer,
+                       const clang::SourceManager &source_manager,
+                       std::vector<clang::SourceLocation> &includes) {
+  struct Blocks : clang::RecursiveASTVisitor<Blocks> {
+    const clang::SourceManager &source_manager;
+    std::vector<clang::SourceLocation> &includes;
+
+    Blocks(const clang::SourceManager &source_manager,
+           std::vector<clang::SourceLocation> &includes)
+        : source_manager(source_manager), includes(includes) {}
+
+    bool TraverseCompoundStmt(clang::CompoundStmt *block,
+                              DataRecursionQueue * = nullptr) {
+      llvm::erase_if(includes, [&](clang::SourceLocation include) {
+        return source_manager.isBeforeInTranslationUnit(block->getLBracLoc(),
+                                                        include) &&
+               source_manager.isBeforeInTranslationUnit(include,
+                                                        block->getRBracLoc());
+      });
+      return true;
+    }
+  };
+  if (!includes.empty())
+    Blocks(source_manager, includes).TraverseStmt(initializer);
+}
+
 // Collects the tags that the written type introduces, and separately those of
 // them that a parameter of a function type in it introduces.
 static void collectTagIntroductionsFromTypeLoc(
@@ -77137,6 +77166,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
               : p_sage_preprocessor_recorder
                     ->includeDirectiveLocationsStrictlyInside(
                         initializer_range);
+      removeIncludesInBlocks(init_expr, source_manager, initializer_includes);
     }
     if (initializer_surface.source_form !=
             SgAssignInitializer::e_assignment_initializer_source_ast &&
@@ -77244,6 +77274,7 @@ bool ClangToSageTranslator::VisitVarDecl(clang::VarDecl *var_decl,
     std::vector<clang::SourceLocation> initializer_includes =
         p_sage_preprocessor_recorder->includeDirectiveLocationsStrictlyInside(
             initializer_range);
+    removeIncludesInBlocks(init_expr, source_manager, initializer_includes);
     if (!initializer_includes.empty()) {
       SgAggregateInitializer *aggregate_initializer =
           isSgAggregateInitializer(init);
