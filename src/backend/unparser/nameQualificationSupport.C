@@ -1876,6 +1876,19 @@ SgSymbol *canonical_qualification_symbol(SgSymbol *symbol) {
   return symbol;
 }
 
+// Whether the type of a variable, typedef or function is the first
+// declaration of the class, as in `class C *variable;`.
+bool is_introduced_by_declarator(SgClassDeclaration *declaration) {
+  SgNode *owner = declaration->get_parent();
+  if (SgVariableDeclaration *variable = isSgVariableDeclaration(owner))
+    return variable->get_baseTypeNondefiningDeclaration() == declaration;
+  if (SgTypedefDeclaration *type = isSgTypedefDeclaration(owner))
+    return type->get_baseTypeNondefiningDeclaration() == declaration;
+  SgDeclarationScope *declarator = isSgDeclarationScope(owner);
+  return declarator != nullptr &&
+         is_exact_declarator_tag_source_surface(declaration, declarator);
+}
+
 bool is_exact_lexical_friend_class_source_surface(
     SgDeclarationStatement *declaration, SgScopeStatement *structuralScope) {
   ASSERT_not_null(declaration);
@@ -1940,6 +1953,8 @@ bool is_exact_lexical_friend_class_source_surface(
       semanticScope->get_auxiliary_declarations() == canonicalOwner &&
       std::count(canonicalOwner->get_declarations().begin(),
                  canonicalOwner->get_declarations().end(), canonical) == 1;
+  const bool exactCanonicalDeclaratorOwner =
+      canonical != nullptr && is_introduced_by_declarator(canonical);
   const bool exactCommonSourceContract =
       friendClass != nullptr &&
       declaration->get_declarationModifier().isFriend() &&
@@ -1959,7 +1974,8 @@ bool is_exact_lexical_friend_class_source_surface(
       canonical->get_file_info() != nullptr;
   const bool exactSemanticRedeclarationFamily =
       canonical != declaration &&
-      (exactCanonicalSourceOwner || exactCanonicalAuxiliaryOwner) &&
+      (exactCanonicalSourceOwner || exactCanonicalAuxiliaryOwner ||
+       exactCanonicalDeclaratorOwner) &&
       (defining == nullptr ||
        (defining->get_firstNondefiningDeclaration() == canonical &&
         defining->get_definingDeclaration() == defining &&
@@ -5194,6 +5210,14 @@ bool isExactCLexicalRecordTagSourceSurface(
     const SgScopeStatement *structuralScope) {
   ASSERT_not_null(structuralScope);
   return is_exact_c_lexical_record_tag_source_surface(
+      const_cast<SgDeclarationStatement *>(declaration),
+      const_cast<SgScopeStatement *>(structuralScope));
+}
+
+bool isExactLexicalFriendClassSourceSurface(
+    const SgDeclarationStatement *declaration,
+    const SgScopeStatement *structuralScope) {
+  return is_exact_lexical_friend_class_source_surface(
       const_cast<SgDeclarationStatement *>(declaration),
       const_cast<SgScopeStatement *>(structuralScope));
 }

@@ -1502,51 +1502,6 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
        isSgTemplateFunctionDeclaration(member) != nullptr ||
        (isSgFunctionDeclaration(member) != nullptr &&
         (friend_member_function == nullptr || semantic_scope != class_defn)));
-  SgClassDeclaration *friend_class =
-      isSgClassDeclaration(const_cast<SgDeclarationStatement *>(member));
-  SgClassDeclaration *friend_canonical =
-      friend_class != nullptr
-          ? isSgClassDeclaration(
-                friend_class->get_firstNondefiningDeclaration())
-          : nullptr;
-  SgClassDeclaration *friend_defining =
-      friend_canonical != nullptr
-          ? isSgClassDeclaration(friend_canonical->get_definingDeclaration())
-          : nullptr;
-  SgClassType *friend_type = friend_canonical != nullptr
-                                 ? isSgClassType(friend_canonical->get_type())
-                                 : nullptr;
-  SgClassDeclaration *friend_type_declaration =
-      friend_type != nullptr
-          ? isSgClassDeclaration(friend_type->get_declaration())
-          : nullptr;
-  const bool exact_shared_project_friend_type =
-      friend_type_declaration != nullptr && friend_canonical != nullptr &&
-      friend_type_declaration != friend_canonical &&
-      !friend_type_declaration->get_isUnNamed() &&
-      !friend_canonical->get_isUnNamed() &&
-      friend_type_declaration->get_type() == friend_type &&
-      friend_type_declaration->get_class_type() ==
-          friend_canonical->get_class_type() &&
-      friend_type_declaration->get_name() == friend_canonical->get_name() &&
-      !friend_type_declaration->get_mangled_name().is_null() &&
-      friend_type_declaration->get_mangled_name() ==
-          friend_canonical->get_mangled_name() &&
-      friend_type_declaration->get_qualified_name() ==
-          friend_canonical->get_qualified_name() &&
-      SageInterface::getEnclosingSourceFile(friend_type_declaration) !=
-          SageInterface::getEnclosingSourceFile(friend_canonical);
-  const bool exact_friend_type_identity =
-      friend_type != nullptr && (friend_type_declaration == friend_canonical ||
-                                 exact_shared_project_friend_type);
-  SgScopeStatement *canonical_scope_owner =
-      friend_canonical != nullptr
-          ? isSgScopeStatement(friend_canonical->get_parent())
-          : nullptr;
-  SgAuxiliaryDeclarationList *canonical_auxiliary_owner =
-      friend_canonical != nullptr
-          ? isSgAuxiliaryDeclarationList(friend_canonical->get_parent())
-          : nullptr;
   auto equivalent_scope = [](SgScopeStatement *lhs, SgScopeStatement *rhs) {
     return lhs == rhs || (lhs != nullptr && rhs != nullptr &&
                           SgScopeStatement::isEquivalentScope(lhs, rhs));
@@ -1591,19 +1546,6 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
     }
     return static_cast<size_t>(0);
   };
-  const bool exact_canonical_owner =
-      (canonical_scope_owner != nullptr &&
-       equivalent_scope(canonical_scope_owner, semantic_scope) &&
-       direct_declaration_count(canonical_scope_owner, friend_canonical) ==
-           1) ||
-      (canonical_auxiliary_owner != nullptr &&
-       canonical_auxiliary_owner->get_parent() == semantic_scope &&
-       semantic_scope != nullptr &&
-       semantic_scope->get_auxiliary_declarations() ==
-           canonical_auxiliary_owner &&
-       std::count(canonical_auxiliary_owner->get_declarations().begin(),
-                  canonical_auxiliary_owner->get_declarations().end(),
-                  friend_canonical) == 1);
   SgMemberFunctionDeclaration *friend_member_canonical =
       friend_member_function != nullptr
           ? isSgMemberFunctionDeclaration(
@@ -1658,60 +1600,10 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
       friend_member_function->get_class_scope() == semantic_scope &&
       friend_member_canonical->get_class_scope() == semantic_scope &&
       exact_member_canonical_owner;
-  const bool exact_class_friend_family =
-      lexical_friend_declaration && friend_class != nullptr &&
-      semantic_scope != nullptr && friend_canonical != nullptr &&
-      friend_canonical != friend_class &&
-      friend_canonical->get_firstNondefiningDeclaration() == friend_canonical &&
-      friend_canonical->get_scope() != nullptr &&
-      equivalent_scope(friend_canonical->get_scope(), semantic_scope) &&
-      exact_friend_type_identity && friend_class->get_type() == friend_type &&
-      friend_class->get_definingDeclaration() == friend_defining &&
-      (friend_defining == nullptr ||
-       (friend_defining->get_firstNondefiningDeclaration() ==
-            friend_canonical &&
-        friend_defining->get_definingDeclaration() == friend_defining &&
-        friend_defining->get_type() == friend_type)) &&
-      exact_canonical_owner;
-  const SgStringList &friend_source_qualifier =
-      member->get_source_name_qualification_tokens();
-  const bool exact_dependent_self_canonical_class_friend =
-      lexical_friend_declaration && friend_class != nullptr &&
-      semantic_scope != nullptr && friend_canonical == friend_class &&
-      friend_defining == nullptr && exact_friend_type_identity &&
-      friend_class->get_type() == friend_type &&
-      member->get_source_name_qualification_present() &&
-      (!friend_source_qualifier.empty() ||
-       member->get_source_name_global_qualification()) &&
-      friend_class->get_name_qualification_length() ==
-          static_cast<int>(friend_source_qualifier.size()) &&
-      friend_class->get_global_qualification_required() ==
-          member->get_source_name_global_qualification();
-  SgClassSymbol *friend_symbol =
-      friend_canonical != nullptr
-          ? isSgClassSymbol(friend_canonical->get_symbol_from_symbol_table())
-          : nullptr;
-  SgSymbolTable *friend_symbol_table =
-      semantic_scope != nullptr ? semantic_scope->get_symbol_table() : nullptr;
-  const bool exact_independent_self_canonical_class_friend =
-      lexical_friend_declaration && friend_class != nullptr &&
-      semantic_scope != nullptr && friend_canonical == friend_class &&
-      friend_defining == nullptr && exact_friend_type_identity &&
-      friend_class->get_type() == friend_type &&
-      member->get_source_name_qualification_present() &&
-      friend_source_qualifier.empty() &&
-      !member->get_source_name_global_qualification() &&
-      friend_symbol != nullptr &&
-      friend_symbol->get_declaration() == friend_canonical &&
-      friend_symbol->get_symbol_basis() == friend_canonical &&
-      friend_symbol_table != nullptr &&
-      friend_symbol_table->get_parent() == semantic_scope &&
-      friend_symbol->get_parent() == friend_symbol_table &&
-      friend_symbol_table->exists(friend_symbol) &&
-      SageInterface::getEnclosingSourceFile(class_defn) ==
-          SageInterface::getEnclosingSourceFile(semantic_scope);
-  const bool nested_class_friend =
-      exact_class_friend_family && semantic_scope == class_defn;
+  const bool friend_class = isSgClassDeclaration(member) != nullptr;
+  const bool exact_class_friend =
+      friend_class &&
+      isExactLexicalFriendClassSourceSurface(member, class_defn);
   const bool exact_type_only_friend =
       lexical_friend_declaration && friend_type_surface != nullptr &&
       semantic_scope == class_defn &&
@@ -1722,13 +1614,11 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
       friend_type_surface->get_definingDeclaration() == nullptr;
   const bool lexical_free_function_friend =
       lexical_friend_declaration && !friend_group &&
-      friend_type_surface == nullptr && friend_class == nullptr &&
+      friend_type_surface == nullptr && !friend_class &&
       friend_member_function == nullptr;
   const bool exact_semantic_scope =
       (friend_group && semantic_scope == class_defn) ||
-      exact_type_only_friend || exact_class_friend_family ||
-      exact_dependent_self_canonical_class_friend ||
-      exact_independent_self_canonical_class_friend ||
+      exact_type_only_friend || exact_class_friend ||
       exact_qualified_member_friend_family ||
       (lexical_free_function_friend && semantic_scope != nullptr &&
        (isSgGlobal(semantic_scope) != nullptr ||
@@ -1739,18 +1629,13 @@ void validateClassMemberAccess(const SgClassDefinition *class_defn,
   if (member->get_parent() != class_defn || !exact_semantic_scope) {
     fprintf(stderr,
             "REX_UNPARSE_INVARIANT[class-member-access]: class=%p member=%p "
-            "type=%s parent=%p semantic-scope=%p friend=%d nested-friend=%d "
-            "canonical=%p canonical-owner=%d family=%d has no exact lexical "
-            "and semantic ownership\n",
+            "type=%s parent=%p semantic-scope=%p friend=%d has no exact "
+            "lexical and semantic ownership\n",
             static_cast<const void *>(class_defn),
             static_cast<const void *>(member), member->class_name().c_str(),
             static_cast<void *>(member->get_parent()),
             static_cast<void *>(semantic_scope),
-            static_cast<int>(lexical_friend_declaration),
-            static_cast<int>(nested_class_friend),
-            static_cast<void *>(friend_canonical),
-            static_cast<int>(exact_canonical_owner),
-            static_cast<int>(exact_class_friend_family));
+            static_cast<int>(lexical_friend_declaration));
     ROSE_ABORT();
   }
 

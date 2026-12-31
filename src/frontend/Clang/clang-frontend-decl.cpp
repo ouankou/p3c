@@ -15371,6 +15371,16 @@ static void validate_class_template_instantiation_chain_ownership(
   }
 }
 
+// Whether `decl` is the declaration `friend class C;` in the class that has C
+// as a friend.
+static bool is_friend_class_in_its_class(SgDeclarationStatement *decl) {
+  SgClassDefinition *definition = isSgClassDefinition(decl->get_parent());
+  return isSgClassDeclaration(decl) != nullptr && definition != nullptr &&
+         decl->get_declarationModifier().isFriend() &&
+         std::count(definition->get_members().begin(),
+                    definition->get_members().end(), decl) == 1;
+}
+
 static bool is_hidden_declarator_owned_tag_decl(SgDeclarationStatement *decl) {
   if (decl == nullptr) {
     return false;
@@ -19558,6 +19568,24 @@ Rose::ClangFrontend::canonical_function_identity(SgFunctionDeclaration *decl) {
   return first_decl;
 }
 
+// Whether a declarator names a class that only friend declarations declared
+// before, as in `class A { friend class B; }; class B *b;`.  They don't make
+// the name visible, so the declarator declares the class once more.
+static bool isRedeclaredFriendClass(const clang::TagDecl *tag_decl) {
+  if (tag_decl->isThisDeclarationADefinition() ||
+      !tag_decl->isEmbeddedInDeclarator() ||
+      tag_decl->getPreviousDecl() == nullptr) {
+    return false;
+  }
+  for (const clang::TagDecl *previous = tag_decl->getPreviousDecl();
+       previous != nullptr; previous = previous->getPreviousDecl()) {
+    if (previous->getFriendObjectKind() == clang::Decl::FOK_None) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // The declaration in the tag's lexical context whose written type introduces
 // the tag, or null for a tag that stands alone.  The declarators of a
 // comma-separated declaration repeat its specifiers: a tag introduced there
@@ -19803,13 +19831,15 @@ static bool isOfVariableTemplate(const clang::VarDecl *variable) {
 }
 
 // The field, variable or typedef that introduces the tag as its own type, or
-// null.  It owns the tag's declaration as its base type.  An alias and a
+// null.  It owns the tag's declaration as its base type, unless the tag is a
+// redeclaration, which lies in the scope of the declarator.  An alias and a
 // variable that isn't source own only its definition, and an alias, function
 // or variable template claims any tag that it introduces.
 clang::NamedDecl *
 ClangToSageTranslator::declarationOfTagType(const clang::TagDecl *tag_decl) {
   clang::NamedDecl *owner = declarationIntroducingTag(tag_decl);
-  if (owner == nullptr || llvm::isa<clang::FunctionDecl>(owner)) {
+  if (owner == nullptr || llvm::isa<clang::FunctionDecl>(owner) ||
+      isRedeclaredFriendClass(tag_decl)) {
     return nullptr;
   }
   auto *variable = llvm::dyn_cast<clang::VarDecl>(owner);
@@ -34470,7 +34500,8 @@ bool ClangToSageTranslator::VisitFriendDecl(clang::FriendDecl *friend_decl,
   auto preserve_semantic_friend_peer = [&](SgDeclarationStatement *decl,
                                            const char *context) {
     if (decl == nullptr || decl == sg_decl ||
-        declaration_has_exact_source_surface_ownership(decl)) {
+        declaration_has_exact_source_surface_ownership(decl) ||
+        is_hidden_declarator_owned_tag_decl(decl)) {
       return;
     }
     if (decl->get_scope() == nullptr) {
@@ -40665,7 +40696,8 @@ bool ClangToSageTranslator::VisitTypeDecl(clang::TypeDecl *type_decl,
 
 // The tags first declared in the written type of `owner`, in source order, such
 // as the struct in `int (*fp)(struct T *)`.  `base_tag` is the tag, if any,
-// that the declaration owns as its base type instead.
+// that the declaration owns as its base type instead.  It can only own the
+// first declaration or the definition of a tag.
 std::vector<clang::TagDecl *>
 ClangToSageTranslator::nestedDeclaratorTags(const clang::NamedDecl *owner,
                                             clang::TypeLoc type_loc,
@@ -40677,11 +40709,14 @@ ClangToSageTranslator::nestedDeclaratorTags(const clang::NamedDecl *owner,
       p_compiler_instance->getSourceManager();
   tags.erase(std::remove_if(tags.begin(), tags.end(),
                             [&](clang::TagDecl *tag) {
+                              if (declarationIntroducingTag(tag) != owner)
+                                return true;
+                              if (isRedeclaredFriendClass(tag))
+                                return false;
                               return (base_tag != nullptr &&
                                       tag->getCanonicalDecl() ==
                                           base_tag->getCanonicalDecl()) ||
-                                     tag->getPreviousDecl() != nullptr ||
-                                     declarationIntroducingTag(tag) != owner;
+                                     tag->getPreviousDecl() != nullptr;
                             }),
              tags.end());
   std::sort(tags.begin(), tags.end(),
@@ -40693,7 +40728,8 @@ ClangToSageTranslator::nestedDeclaratorTags(const clang::NamedDecl *owner,
 }
 
 // Whether the Sage declaration is the one that the source writes for the tag:
-// its definition, or the first declaration of a tag that is only declared.
+// its definition, or the first declaration of a tag that is only declared.  A
+// class that a friend declaration declared first has another first declaration.
 static bool isWrittenTagDeclaration(const clang::TagDecl *tag,
                                     SgDeclarationStatement *declaration) {
   const bool is_definition =
@@ -40701,8 +40737,8 @@ static bool isWrittenTagDeclaration(const clang::TagDecl *tag,
   return tag->isThisDeclarationADefinition()
              ? is_definition
              : !is_definition &&
-                   declaration->get_firstNondefiningDeclaration() ==
-                       declaration;
+                   (declaration->get_firstNondefiningDeclaration() ==
+                    declaration) != isRedeclaredFriendClass(tag);
 }
 
 // Builds a source declarator's nested tags in a declaration scope that the
@@ -42054,7 +42090,14 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
 
   // Find previous declaration
 
+  // A declarator translates the class that it declares, perhaps later:
+  //   class A { friend class B; };  class B *b;  class B {};
   clang::RecordDecl *prev_record_decl = record_decl->getPreviousDecl();
+  while (prev_record_decl != nullptr &&
+         isRedeclaredFriendClass(prev_record_decl) &&
+         p_decl_translation_map.find(prev_record_decl) ==
+             p_decl_translation_map.end())
+    prev_record_decl = prev_record_decl->getPreviousDecl();
   clang::RecordDecl *record_Definition = clangRecordDefinition(record_decl);
 
   clang::DeclContext *record_context = record_decl->getDeclContext();
@@ -42372,8 +42415,12 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   const bool direct_function_local_record =
       is_local_class && semantic_function_context != nullptr &&
       lexical_function_context != nullptr;
-  if (is_local_class && ((semantic_function_context == nullptr) !=
-                         (lexical_function_context == nullptr))) {
+  // A friend class of a local class belongs to the function, but is written in
+  // the class.
+  if (is_local_class &&
+      record_decl->getFriendObjectKind() == clang::Decl::FOK_None &&
+      (semantic_function_context == nullptr) !=
+          (lexical_function_context == nullptr)) {
     fprintf(stderr,
             "REX_FRONTEND_INVARIANT[function-local-record-owner]: "
             "record=%p name=%s has inconsistent direct semantic=%p/%s and "
@@ -43009,9 +43056,21 @@ bool ClangToSageTranslator::VisitRecordDecl(clang::RecordDecl *record_decl,
   SgScopeStatement *presource_lambda_dependency_scope =
       resolve_presource_lambda_dependency_scope();
   SgScopeStatement *c_record_member_scope = cRecordMemberTagScope(record_decl);
+  // A friend class of a local class belongs to the block around that class.
+  SgScopeStatement *local_friend_scope = nullptr;
+  if (is_local_class && semantic_function_context != nullptr &&
+      lexical_function_context == nullptr) {
+    local_friend_scope = resolve_enclosing_record_scope(lexical_context);
+    while (SgClassDefinition *definition =
+               isSgClassDefinition(local_friend_scope)) {
+      local_friend_scope = definition->get_declaration()->get_scope();
+    }
+    ASSERT_not_null(local_friend_scope);
+  }
   SgScopeStatement *semantic_scope =
       typed_owner_tag_scope != nullptr   ? typed_owner_tag_scope
       : c_record_member_scope != nullptr ? c_record_member_scope
+      : local_friend_scope != nullptr    ? local_friend_scope
       : decl_statement_construction != nullptr &&
               !semantic_outer_named_definition
           ? decl_statement_construction->lexical_scope
@@ -50458,6 +50517,7 @@ bool ClangToSageTranslator::VisitTypedefDecl(clang::TypedefDecl *typedef_decl,
   SgDeclarationStatement *embedded_tag_introduction = nullptr;
   if (ownedTagDecl != nullptr &&
       !ownedTagDecl->isThisDeclarationADefinition() &&
+      !isRedeclaredFriendClass(ownedTagDecl) &&
       isEmbeddedInThisTypedef(ownedTagDecl)) {
     embedded_tag_introduction = lookupExactSgDeclarationForClangDecl(
         ownedTagDecl, /*allow_on_demand=*/false);
@@ -54319,6 +54379,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
   }
   if (ownedTagDecl != nullptr && ownedTagDecl->isEmbeddedInDeclarator() &&
       field_writes_tag_decl(ownedTagDecl) &&
+      !isSemanticDeclaratorTag(ownedTagDecl) &&
       !field_owns_written_tag_definition &&
       !field_owns_written_tag_introduction &&
       std::none_of(
@@ -54344,7 +54405,8 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
     ROSE_ABORT();
   }
   if (ownedTagDecl != nullptr && !field_owns_written_tag_definition &&
-      !field_owns_written_tag_introduction) {
+      !field_owns_written_tag_introduction &&
+      !isRedeclaredFriendClass(ownedTagDecl)) {
     // Materialize semantic-outer tag declarations referenced by elaborated
     // field types (e.g., `struct N::B *bp;` inside `N::A`) so they are
     // attached to their semantic namespace/global scope rather than the
@@ -54566,7 +54628,7 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
                         semantic_scope->class_name().c_str());
                 ROSE_ABORT();
               }
-            } else {
+            } else if (!is_friend_class_in_its_class(tag_sg_decl)) {
               SgScopeStatement *lexical_scope = semantic_scope;
               if (SgNamespaceDefinitionStatement *semantic_namespace =
                       isSgNamespaceDefinitionStatement(semantic_scope)) {
@@ -54585,14 +54647,19 @@ bool ClangToSageTranslator::VisitFieldDecl(clang::FieldDecl *field_decl,
                   is_decl_attached_to_scope_child_list(
                       p_decl_attachment_session, lexical_scope, tag_sg_decl);
               if (!exact_structural_owner) {
-                detach_decl_from_known_scope_child_lists(
-                    p_decl_attachment_session, tag_sg_decl, lexical_scope);
-                if (tag_sg_decl->get_scope() != semantic_scope) {
-                  tag_sg_decl->set_scope(semantic_scope);
-                }
-                ensure_decl_in_scope_child_list_preserve_scope(
-                    p_decl_attachment_session, tag_sg_decl, lexical_scope,
-                    "VisitFieldDecl:semantic-outer-tag");
+                fprintf(stderr,
+                        "REX_FRONTEND_INVARIANT[field-tag-reference-owner]: "
+                        "declaration=%p type=%s owner=%p/%s is neither in its "
+                        "scope=%p/%s nor a friend\n",
+                        static_cast<void *>(tag_sg_decl),
+                        tag_sg_decl->class_name().c_str(),
+                        static_cast<void *>(tag_sg_decl->get_parent()),
+                        tag_sg_decl->get_parent() != nullptr
+                            ? tag_sg_decl->get_parent()->class_name().c_str()
+                            : "<null>",
+                        static_cast<void *>(lexical_scope),
+                        lexical_scope->class_name().c_str());
+                ROSE_ABORT();
               }
             }
             registerDeclarationSymbol(tag_sg_decl);
@@ -63749,6 +63816,13 @@ bool ClangToSageTranslator::translateFunctionDeclCommon(
             }
             if (!earlierDeclaratorIntroducesTag(tag_decl)) {
               signature_frame.source_declarator_tags.insert(tag_decl);
+              // The class has a type already, so building the return type
+              // doesn't translate this declaration.
+              if (isRedeclaredFriendClass(tag_decl)) {
+                (void)lookupSgDeclarationForClangDecl(
+                    const_cast<clang::TagDecl *>(tag_decl),
+                    /*allow_on_demand=*/true);
+              }
             }
           }
           inline_return_tag_decl = definingTagFromDirectTypeLoc(return_loc);
