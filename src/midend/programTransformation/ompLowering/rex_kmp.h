@@ -571,6 +571,14 @@ int __rex_real_omp_target_memcpy(
     size_t src_offset, int dst_device_num,
     int src_device_num) __asm__("omp_target_memcpy");
 
+// Whether a device number stands for the host and the host matches, or for
+// another device and these do. No device has the number omp_invalid_device.
+static inline int rex_omp_matches_device(int device, int host, int others) {
+  if (device == -1 || device == __rex_real_omp_get_initial_device())
+    return host;
+  return device >= 0 && others;
+}
+
 // The host adds the results of the blocks of a kernel to a reduction variable.
 // If the variable is on the device, the host has the value from there while it
 // does so, and its own value again afterwards.

@@ -303,6 +303,10 @@ add_omp_lowering_cpu_compare_test(rex_omp_lowering_auto_parameters.cpp exact
 # These check their own results, because Clang's programs can hang or be wrong.
 set(OMP_LOWERING_CPU_SILENT_CASES
     rex_omp_lowering_mappers.c
+    # Clang leaves out metadirectives with conditions that it can't evaluate.
+    rex_omp_lowering_metadirectives.c
+    rex_omp_lowering_metadirectives.cpp
+    rex_omp_lowering_metadirective_kernels.c
     rex_omp_lowering_iterators_outside.cpp
     rex_omp_lowering_canceled_regions.cpp
     rex_omp_lowering_doacross.cpp
@@ -315,6 +319,8 @@ set(OMP_LOWERING_CPU_SILENT_CASES
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SILENT_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} silent)
 endforeach()
+add_omp_lowering_cpu_compare_test(rex_omp_lowering_metadirectives.c silent
+  -rose:unparse_tokens)
 
 foreach(_cpu_case IN LISTS OMP_LOWERING_CPU_SORTED_CASES)
   add_omp_lowering_cpu_compare_test(${_cpu_case} sort)

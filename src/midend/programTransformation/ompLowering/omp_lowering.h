@@ -136,6 +136,9 @@ void retireConsumedOmpDirective(SgStatement *directive);
 void replaceOmpDirectiveWithBody(SgOmpBodyStatement *target,
                                  const char *contract);
 
+//! Replace the metadirectives with the variants that the program can choose.
+void replaceMetadirectives(SgSourceFile *);
+
 //! Remove the directives that only tell the compiler something, and show the
 //! messages of the error directives that are meant for it.
 void lowerUtilityDirectives(SgSourceFile *file);
