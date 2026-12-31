@@ -75,6 +75,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_labels.c
     rex_omp_lowering_labels.cpp
     rex_omp_lowering_lambda_regions.cpp
+    rex_omp_lowering_lambda_scopes.cpp
     rex_omp_lowering_lambda_types.cpp
     rex_omp_lowering_lambdas.cpp
     rex_omp_lowering_for_simd.c

@@ -32838,13 +32838,14 @@ static void moveOneStatement(SgScopeStatement *sourceBlock,
   } // end if
 }
 
-// The classes of the lambdas in a statement belong to the scope around it.
-static void moveClosureScopes(SgScopeStatement *sourceBlock,
-                              SgScopeStatement *targetBlock,
+// The classes of the lambdas in a statement belong to the scope around it. A
+// transformation can have put the statement into other blocks before.
+static void moveClosureScopes(SgScopeStatement *targetBlock,
                               SgStatement *statement) {
   for (SgNode *node : NodeQuery::querySubTree(statement, V_SgLambdaExp)) {
     SgDeclarationScope *scope = isSgLambdaExp(node)->get_closure_scope();
-    if (scope->get_semantic_outer_scope() == sourceBlock)
+    SgScopeStatement *outer = scope->get_semantic_outer_scope();
+    if (outer != statement && !SageInterface::isAncestor(statement, outer))
       scope->set_semantic_outer_scope(targetBlock);
   }
 }
@@ -32925,7 +32926,7 @@ void moveDeclarationsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     // making a later cross-file relocation unable to prove its prior owner.
     SageInterface::publishGeneratedSubtreeOutputOwner(*i, sourceBlock);
     moveOneStatement(sourceBlock, targetBlock, *i);
-    moveClosureScopes(sourceBlock, targetBlock, *i);
+    moveClosureScopes(targetBlock, *i);
   } // end for
   movePrototypeScopes(sourceBlock, targetBlock);
   moveDeclarationScopes(sourceBlock, targetBlock);
@@ -32982,7 +32983,7 @@ void moveStatementsBetweenScopes(T1 *sourceBlock, T2 *targetBlock) {
     // reconstruct, every generated descendant's exact owner.
     SageInterface::publishGeneratedSubtreeOutputOwner(*i, sourceBlock);
     moveOneStatement(sourceBlock, targetBlock, *i);
-    moveClosureScopes(sourceBlock, targetBlock, *i);
+    moveClosureScopes(targetBlock, *i);
   } // end for
   movePrototypeScopes(sourceBlock, targetBlock);
   moveDeclarationScopes(sourceBlock, targetBlock);
