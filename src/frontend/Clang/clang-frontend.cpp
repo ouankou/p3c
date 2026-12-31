@@ -5700,11 +5700,9 @@ void ClangToSageTranslator::HandleTranslationUnit(
     }
   }
 
-  // REX owns OpenMP parsing.  Clang contributes only ordinary base-language
-  // declarations: enumerators referenced solely from a captured pragma would
-  // otherwise remain hidden with their non-emitted header owner.
-  materializeCapturedOpenMPReferencedEnumConstants(
-      ast_context.getTranslationUnitDecl());
+  // The declarations of headers are translated only when something uses them.
+  // Clang doesn't parse directives, so it knows no uses there.
+  translateDeclarationsNamedInDirectives(ast_context.getTranslationUnitDecl());
 
   // Written typedef dependencies are output-surface invariants.  Validate
   // them only after translation-unit construction has committed every typed

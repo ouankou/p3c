@@ -66,6 +66,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_function_specializations.cpp
     rex_omp_lowering_function_types.cpp
     rex_omp_lowering_function_names.cpp
+    rex_omp_lowering_header_names.c
+    rex_omp_lowering_header_names.cpp
     rex_omp_lowering_header_tags.c
     rex_omp_lowering_labels.c
     rex_omp_lowering_labels.cpp
@@ -221,6 +223,7 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_declared_enums.cpp
     rex_omp_lowering_macro_calls.c
     rex_omp_lowering_pragma_operator.c
+    rex_omp_lowering_header_names.c
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_types.cpp

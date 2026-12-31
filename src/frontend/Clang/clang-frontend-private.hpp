@@ -1532,10 +1532,11 @@ public:
 
   void EndOfMainFile() override { p_preprocessor.setPragmasEnabled(true); }
 
-  std::set<std::string> getStructuredOpenMPIdentifierSpellings() const {
+  // All identifiers in the text of OpenMP and OpenACC directives
+  std::set<std::string> identifiersOfDirectives() const {
     std::set<std::string> result;
     for (const CapturedPragmaInfo &pragma : pragmas) {
-      if (!pragma.is_structured_openmp) {
+      if (!pragma.is_structured_openmp && !pragma.is_structured_openacc) {
         continue;
       }
       std::vector<clang::Token> tokens;
@@ -3513,7 +3514,7 @@ public:
   /* ASTConsumer's methods overload */
 
   virtual void HandleTranslationUnit(clang::ASTContext &ast_context);
-  void materializeCapturedOpenMPReferencedEnumConstants(
+  void translateDeclarationsNamedInDirectives(
       clang::TranslationUnitDecl *translation_unit);
   virtual void HandleCXXStaticMemberVarInstantiation(clang::VarDecl *variable);
   bool needsCodeAtRunTime(clang::VarDecl &variable) const;
