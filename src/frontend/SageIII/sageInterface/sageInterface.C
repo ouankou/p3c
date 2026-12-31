@@ -11930,6 +11930,19 @@ void severDefiningDeclarationChainForStatementMutation(
 
 } // namespace
 
+// The statement is written with its new parent, not at its position in the
+// source.
+static void retireTokensOfMovedStatement(SgStatement *statement) {
+  SgSourceFile *file = SageInterface::getEnclosingSourceFile(statement);
+  if (file == nullptr || file->get_tokenSubsequenceMap().empty())
+    return;
+  retireTokensOfRemovedStatement(file, statement);
+  if (const AttachedPreprocessingInfoType *records =
+          statement->getAttachedPreprocessingInfo())
+    for (PreprocessingInfo *record : *records)
+      retireTokensOfMovedRecord(file, record);
+}
+
 //! Remove a statement: TODO consider side effects for symbol tables
 static void takeStatement(SgStatement *targetStmt,
                           bool autoRelocatePreprocessingInfo,
@@ -12005,7 +12018,9 @@ static void takeStatement(SgStatement *targetStmt,
 
     // DQ (12/1/2015): Adding support for fixup internal data struuctures that
     // have references to statements (e.g. macro expansions).
-    if (!keepSourceRecords)
+    if (keepSourceRecords)
+      retireTokensOfMovedStatement(targetStmt);
+    else
       SageInterface::resetInternalMapsForTargetStatement(targetStmt, true);
 
     if (!keepDefiningDeclarationChain) {

@@ -465,7 +465,8 @@ endforeach()
 
 # Builds a program and the source that p3c writes for it, and compares what they
 # print. The mode chooses the flags: `ast`, `json` for a round trip through AST
-# JSON, `serial` for a build without OpenMP and `strict` for standard C.
+# JSON, `serial` for a build without OpenMP, `strict` for standard C and `tokens`
+# for output that copies the unchanged text.
 function(add_rex_omp_program_roundtrip_test source mode)
   string(MAKE_C_IDENTIFIER "${source}" _name)
   set(_directory ${_omp_test_output_dir}/program_${_name}_${mode})
@@ -481,6 +482,9 @@ function(add_rex_omp_program_roundtrip_test source mode)
   endif()
   if(mode STREQUAL "strict")
     list(APPEND _flags -std=c99 -pedantic-errors)
+  endif()
+  if(mode MATCHES "tokens")
+    list(APPEND _flags -rose:unparse_tokens)
   endif()
   if(mode STREQUAL "json")
     list(APPEND _flags -rex:ast-json-checkpoint=all
@@ -502,6 +506,13 @@ add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c 
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_preprocessor_conditionals.c serial)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c ast)
 add_rex_omp_program_roundtrip_test(rex_omp_lowering_loop_pragmas.c json)
+# These end blocks with the statement of a directive.
+add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.c tokens)
+add_rex_omp_program_roundtrip_test(rex_openmp_token_statements.cpp tokens)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_directives_in_loops.cpp tokens)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_try_blocks.cpp tokens)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_tokens.c tokens)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_tokens.cpp tokens)
 
 set(_rex_openmp_mapper_mangled_identity_input
   ${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_mapper_mangled_identity.c)
