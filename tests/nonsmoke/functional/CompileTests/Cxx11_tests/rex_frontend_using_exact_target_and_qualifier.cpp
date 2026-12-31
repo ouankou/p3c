@@ -15,6 +15,13 @@ struct rex_using_hidden_derived : rex_using_hidden_base {
   void hidden(int) {}
 };
 
+struct rex_using_hidden_middle : rex_using_hidden_base {};
+
+struct rex_using_inherited_hidden_derived : rex_using_hidden_middle {
+  using rex_using_hidden_middle::hidden;
+  void hidden(int) {}
+};
+
 template <typename T> struct rex_using_dependent_base {
   struct nested {};
 };
@@ -30,4 +37,7 @@ int main() {
 
   rex_using_hidden_derived hidden_derived;
   hidden_derived.hidden(1);
+
+  rex_using_inherited_hidden_derived inherited_hidden_derived;
+  inherited_hidden_derived.hidden(1);
 }
