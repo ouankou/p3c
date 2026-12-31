@@ -1,4 +1,4 @@
-// Conditionals of the preprocessor in OpenMP regions
+// Conditionals of the preprocessor in regions to be outlined
 //
 // The AST has only the code that the preprocessor chose; the lines of the
 // conditionals and the inactive code are records at the statements around them:
@@ -11,16 +11,18 @@
 //   #endif
 //       f(i);
 //
-// The lowering gives the parts of a region new places, also in another file, so
-// such a conditional would lose its beginning or its end.
+// An outlined function has another place, often in another file, so such a
+// conditional would lose its beginning or its end, or its condition could have
+// another value.
 
 #include "sage3basic.h"
 
-#include "omp_lowering.h"
-#include "sageBuilder.h"
+#include "Outliner.hh"
 
 #include <algorithm>
 #include <map>
+#include <set>
+#include <vector>
 
 namespace {
 
@@ -45,20 +47,25 @@ bool isConditional(const PreprocessingInfo *info) {
   }
 }
 
-bool isInRegion(const Record &record) {
+bool isInRegion(const Record &record, const std::set<SgNode *> &regions) {
   const auto position = record.info->getRelativePosition();
   SgNode *node = record.owner;
   // Such a record is outside of its owner.
   if (position == PreprocessingInfo::before ||
       position == PreprocessingInfo::after)
     node = node->get_parent();
-  return node != nullptr && SageInterface::getEnclosingNode<SgOmpExecStatement>(
-                                node, true) != nullptr;
+  while (node != nullptr && regions.count(node) == 0)
+    node = node->get_parent();
+  return node != nullptr;
 }
 
 } // namespace
 
-void OmpSupport::removeConditionalsOfRegions(SgSourceFile *file) {
+void Outliner::removeConditionals(const std::vector<SgStatement *> &regions) {
+  if (regions.empty())
+    return;
+  SgSourceFile *file = SageInterface::getEnclosingSourceFile(regions.front());
+  const std::set<SgNode *> all(regions.begin(), regions.end());
   std::map<int, std::vector<Record>> records;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgLocatedNode)) {
     auto *owner = isSgLocatedNode(node);
@@ -100,7 +107,9 @@ void OmpSupport::removeConditionalsOfRegions(SgSourceFile *file) {
         continue;
       const std::vector<Record> conditional = std::move(open.back());
       open.pop_back();
-      if (std::any_of(conditional.begin(), conditional.end(), isInRegion))
+      if (std::any_of(
+              conditional.begin(), conditional.end(),
+              [&](const Record &line) { return isInRegion(line, all); }))
         for (const Record &line : conditional)
           delete line.owner->detachPreprocessingInfo(line.info);
     }

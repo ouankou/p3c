@@ -1466,4 +1466,13 @@ void analyze_omp(SgSourceFile *file) {
   OmpSupport::normalizeOmpTargetOffloadingUnits(file);
 }
 
+void separateFromPreprocessor(SgSourceFile *file) {
+  std::vector<SgStatement *> regions;
+  for (auto *region : SageInterface::querySubTree<SgOmpExecStatement>(
+           file, V_SgOmpExecStatement))
+    if (SageInterface::getEnclosingNode<SgOmpExecStatement>(region) == nullptr)
+      regions.push_back(region);
+  Outliner::removeConditionals(regions);
+}
+
 } // namespace OmpSupport

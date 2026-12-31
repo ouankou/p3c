@@ -70,6 +70,10 @@ bool namesArrayBound(SgType *type);
 //! Add the bounds in the types of captured variables to these variables.
 void addArrayBounds(const SgStatement *region, ASTtools::VarSymSet_t &symbols);
 
+//! Remove the preprocessor's conditionals that have lines in regions, and their
+//! inactive code.  The regions keep the code that the preprocessor chose.
+void removeConditionals(const std::vector<SgStatement *> &regions);
+
 //! Replace the uses that only read a constant of a function with its
 //! initializer, in regions to be outlined and what can move with them.
 void useConstantValues(const std::vector<SgStatement *> &regions);

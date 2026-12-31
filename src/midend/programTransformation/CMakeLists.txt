@@ -35,6 +35,7 @@ add_library(midend_pt OBJECT
   astOutlining/PragmaInterface.cc
   astOutlining/StmtRewrite.cc
   astOutlining/CollectVars.cc
+  astOutlining/Conditionals.cc
   astOutlining/Constants.cc
   astOutlining/ThisExprs.cc
   astOutlining/Copy.cc
@@ -49,7 +50,6 @@ add_library(midend_pt OBJECT
   ompLowering/nameClauseMembers.cpp
   ompLowering/omp_simd.cpp
   ompLowering/omp_analyzing.cpp
-  ompLowering/omp_conditionals.cpp
   ompLowering/intel_simd.cpp
   ompLowering/arm_simd.cpp
   ompLowering/omp_task.cpp
