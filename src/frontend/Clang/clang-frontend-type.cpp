@@ -2803,11 +2803,19 @@ ClangToSageTranslator::buildTypeFromTypeLocImpl(const clang::TypeLoc &type_loc,
         for (unsigned index = 0; index < argument_count; ++index) {
           const auto &written = specialization_loc.getArgLoc(index);
           const size_t semantic_index = args.size();
-          if (written.getArgument().getKind() ==
-                  clang::TemplateArgument::Expression &&
-              semantic_index < converted_arguments.size() &&
-              converted_arguments[semantic_index]->getKind() ==
-                  clang::TemplateArgument::Declaration) {
+          // For a template template parameter, Clang appends the default
+          // arguments, which the source doesn't write.
+          const bool is_default =
+              !p_compiler_instance->getSourceManager().isPointWithin(
+                  written.getLocation(), specialization_loc.getLAngleLoc(),
+                  specialization_loc.getRAngleLoc());
+          if (is_default) {
+            appendTemplateArguments(args, written.getArgument(), false);
+          } else if (written.getArgument().getKind() ==
+                         clang::TemplateArgument::Expression &&
+                     semantic_index < converted_arguments.size() &&
+                     converted_arguments[semantic_index]->getKind() ==
+                         clang::TemplateArgument::Declaration) {
             clang::TemplateArgumentLoc converted(
                 *converted_arguments[semantic_index],
                 written.getSourceExpression());

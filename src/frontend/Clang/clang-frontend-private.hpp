@@ -2694,6 +2694,8 @@ protected:
     SgDeclarationStatement *owner = nullptr;
     const SgTemplateParameterPtrList *semantic_parameters = nullptr;
     SgDeclarationScope *construction_scope = nullptr;
+    // The scope of a declaration that is built after its parameters
+    SgScopeStatement *pending_scope = nullptr;
   };
   std::vector<TemplateParameterSurfaceFrame> p_template_parameter_surface_stack;
   class OuterTemplateHeaders;
