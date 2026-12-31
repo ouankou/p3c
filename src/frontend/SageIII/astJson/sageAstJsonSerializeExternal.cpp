@@ -2911,6 +2911,8 @@ rawNodeProperties(SgNode *node,
       fields.push_back(rawStringField("spelling", macro->get_spelling()));
       fields.push_back(rawBoolField("expansion_is_modified",
                                     macro->get_expansion_is_modified()));
+      fields.push_back(rawBoolField("uses_temporary_macro",
+                                    macro->get_uses_temporary_macro()));
       if (serializingTypeOwnedExpression) {
         fields.push_back(jsonString("expanded_expression") + ": " +
                          rawTypeOwnedExpressionRef(

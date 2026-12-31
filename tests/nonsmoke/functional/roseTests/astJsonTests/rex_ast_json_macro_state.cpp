@@ -20,45 +20,51 @@ void check(SgMacroExpansionExp *macro, bool edited, int value) {
               (edited ? std::to_string(value) : "REX_VALUE(7)"));
 }
 
-void roundTrip(bool edited) {
+void roundTrip(bool edited, bool temporary) {
   using namespace Rose::AstJson;
   auto *macro = makeMacro();
+  ROSE_ASSERT(!macro->get_uses_temporary_macro());
+  macro->set_uses_temporary_macro(temporary);
   if (edited)
     isSgIntVal(macro->get_expanded_expression_checked())->set_value(8);
   check(macro, edited, edited ? 8 : 7);
   SgTreeCopy copier;
   auto *copy = isSgMacroExpansionExp(macro->copy(copier));
   check(copy, edited, edited ? 8 : 7);
+  ROSE_ASSERT(copy->get_uses_temporary_macro() == temporary);
   const auto record = parseJson(rawTypeOwnedExpressionRef(macro, {}));
   auto *restored = isSgMacroExpansionExp(expressionFromRef(record, {}));
   check(restored, edited, edited ? 8 : 7);
+  ROSE_ASSERT(restored->get_uses_temporary_macro() == temporary);
   for (auto *candidate : {copy, restored}) {
     isSgIntVal(candidate->get_expanded_expression_checked())->set_value(9);
     check(candidate, true, 9);
     check(macro, edited, edited ? 8 : 7);
   }
-  for (const char *invalid : {"null", "0", "\"false\""}) {
+  for (const char *property :
+       {"expansion_is_modified", "uses_temporary_macro"}) {
+    for (const char *invalid : {"null", "0", "\"false\""}) {
+      auto malformed = record;
+      malformed.object.at("properties").object.at(property) =
+          parseJson(invalid);
+      bool rejected = false;
+      try {
+        (void)expressionFromRef(malformed, {});
+      } catch (const std::runtime_error &) {
+        rejected = true;
+      }
+      ROSE_ASSERT(rejected);
+    }
     auto malformed = record;
-    malformed.object.at("properties").object.at("expansion_is_modified") =
-        parseJson(invalid);
+    malformed.object.at("properties").object.erase(property);
     bool rejected = false;
     try {
       (void)expressionFromRef(malformed, {});
-    } catch (const std::runtime_error &) {
-      rejected = true;
+    } catch (const std::runtime_error &error) {
+      rejected = std::string(error.what()).find(property) != std::string::npos;
     }
     ROSE_ASSERT(rejected);
   }
-  auto malformed = record;
-  malformed.object.at("properties").object.erase("expansion_is_modified");
-  bool rejected = false;
-  try {
-    (void)expressionFromRef(malformed, {});
-  } catch (const std::runtime_error &error) {
-    rejected = std::string(error.what()).find("expansion_is_modified") !=
-               std::string::npos;
-  }
-  ROSE_ASSERT(rejected);
   SageInterface::deleteAST(copy);
   SageInterface::deleteAST(restored);
   SageInterface::deleteAST(macro);
@@ -66,8 +72,9 @@ void roundTrip(bool edited) {
 } // namespace
 
 int main() {
-  roundTrip(false);
-  roundTrip(true);
+  for (const bool edited : {false, true})
+    for (const bool temporary : {false, true})
+      roundTrip(edited, temporary);
   auto *macro = makeMacro();
   auto *original = macro->get_expanded_expression_checked();
   auto *replacement = SageBuilder::buildIntVal(10);

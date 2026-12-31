@@ -4177,6 +4177,8 @@ protected:
     unsigned file_offset = 0;
   };
 
+  // Tells where the parser is
+  clang::CompilerInstance *p_compiler_instance = nullptr;
   clang::SourceManager *p_source_manager;
   clang::Preprocessor *p_preprocessor;
 
@@ -4215,6 +4217,14 @@ protected:
   bool p_condition_asks_for_data = false;
   // How often the condition being read expands __COUNTER__
   unsigned p_condition_counter_steps = 0;
+  // The functions and classes around the definitions of macros
+  std::map<const clang::MacroInfo *, const clang::Decl *> p_macro_owners;
+  struct ExpandedMacro {
+    const clang::IdentifierInfo *name;
+    const clang::MacroInfo *macro;
+  };
+  // The macros that the program uses, by their places in the files
+  std::multimap<clang::SourceLocation, ExpandedMacro> p_expanded_macros;
   // A branch that is not compiled, up to the directive that ends it.
   struct SkippedFileRange {
     unsigned end_offset;
@@ -4317,6 +4327,12 @@ public:
     return p_embed_directives.count(location) != 0;
   }
   clang::Preprocessor &getPreprocessor() const { return *p_preprocessor; }
+  void setCompilerInstance(clang::CompilerInstance *compiler_instance) {
+    p_compiler_instance = compiler_instance;
+  }
+  // Whether a macro in a part of a file is defined inside of a function or
+  // class, or isn't what its name means at the end of the program
+  bool usesTemporaryMacro(clang::CharSourceRange range) const;
   bool containsConditionalDirective(clang::FileID file_id,
                                     unsigned begin_offset,
                                     unsigned end_offset) const;

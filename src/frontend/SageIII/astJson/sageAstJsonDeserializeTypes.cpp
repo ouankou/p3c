@@ -4238,6 +4238,8 @@ SgExpression *expressionFromRef(const JsonValue &json, const NodeMap &nodes,
       requireExpressionType(record.properties, nodes, expanded->get_type(),
                             "macro expansion");
       auto *macro = new SgMacroExpansionExp(spelling, expanded, modified);
+      macro->set_uses_temporary_macro(
+          record.properties.requiredBool("uses_temporary_macro"));
       ownership.own(macro);
       node = macro;
     } else if (isJsonBinaryOpKind(record.kind)) {

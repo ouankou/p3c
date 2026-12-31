@@ -1809,6 +1809,12 @@ void Grammar::setUpExpressions() {
   MacroExpansionExp.setDataPrototype(
       "uint64_t", "expansion_source_sequence", "= 0", NO_CONSTRUCTOR_PARAMETER,
       NO_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // A macro that the expansion uses is defined inside of a function or class,
+  // or has another definition, or none, at the end of the file.  Its name can't
+  // be used in other functions then.
+  MacroExpansionExp.setDataPrototype(
+      "bool", "uses_temporary_macro", "= false", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   NEW_TERMINAL_MACRO(OpaqueValueBinding, "OpaqueValueBinding",
                      "OPAQUE_VALUE_BINDING");

@@ -1969,6 +1969,7 @@ int clang_main(int argc, char **argv, SgSourceFile &sageFile,
         &(compiler_instance->getSourceManager()), &PP,
         sageFile.get_collectAllCommentsAndDirectives());
     preprocessor_recorder = preprocessor_recorder_owner.get();
+    preprocessor_recorder->setCompilerInstance(compiler_instance.get());
     for (const std::string &path : frontend_support_preinclude_paths) {
       preprocessor_recorder->recordFrontendSupportOwnershipPath(
           path, "clang_main:configured-preinclude");
@@ -8033,12 +8034,33 @@ void SagePreprocessorRecord::HasEmbed(clang::SourceLocation, llvm::StringRef,
 
 void SagePreprocessorRecord::MacroExpands(const clang::Token &name,
                                           const clang::MacroDefinition &macro,
-                                          clang::SourceRange,
+                                          clang::SourceRange range,
                                           const clang::MacroArgs *) {
+  const clang::SourceLocation place =
+      p_source_manager->getExpansionLoc(range.getBegin());
+  if (!p_source_manager->isInSystemHeader(place))
+    p_expanded_macros.insert(
+        {place, {name.getIdentifierInfo(), macro.getMacroInfo()}});
   if (p_preprocessor->isParsingIfOrElifDirective() &&
       macro.getMacroInfo()->isBuiltinMacro() &&
       name.getIdentifierInfo()->isStr("__COUNTER__"))
     ++p_condition_counter_steps;
+}
+
+bool SagePreprocessorRecord::usesTemporaryMacro(
+    clang::CharSourceRange range) const {
+  return std::any_of(
+      p_expanded_macros.lower_bound(range.getBegin()),
+      p_expanded_macros.upper_bound(range.getEnd()), [&](const auto &entry) {
+        const auto [name, macro] = entry.second;
+        const auto owner = p_macro_owners.find(macro);
+        // The parser reads the directive behind a function before it leaves
+        // the function.
+        return p_preprocessor->getMacroInfo(name) != macro ||
+               (owner != p_macro_owners.end() &&
+                p_source_manager->isBeforeInTranslationUnit(
+                    macro->getDefinitionLoc(), owner->second->getEndLoc()));
+      });
 }
 
 // The output has the data itself: a directive in the text of its source could
@@ -8155,6 +8177,14 @@ bool SagePreprocessorRecord::HandleComment(clang::Preprocessor &PP,
 
 void SagePreprocessorRecord::MacroDefined(const clang::Token &MacroNameTok,
                                           const clang::MacroDirective *MD) {
+  if (p_compiler_instance != nullptr && p_compiler_instance->hasSema()) {
+    const clang::DeclContext *context =
+        p_compiler_instance->getSema().CurContext;
+    if (context != nullptr && !context->getRedeclContext()->isFileContext())
+      p_macro_owners[MD->getMacroInfo()] =
+          llvm::cast<clang::Decl>(context->getRedeclContext());
+  }
+
   clang::SourceLocation loc = MacroNameTok.getLocation();
   bool should_record = shouldRecordDirective(loc);
   if (!should_record) {

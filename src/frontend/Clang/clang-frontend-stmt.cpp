@@ -6901,6 +6901,8 @@ SgExpression *ClangToSageTranslator::wrapMacroExpansionExpression(
 
   SgMacroExpansionExp *macro_expression =
       new SgMacroExpansionExp(spelling, expanded_expression);
+  macro_expression->set_uses_temporary_macro(
+      p_sage_preprocessor_recorder->usesTemporaryMacro(expansion_range));
   return macro_expression;
 }
 
