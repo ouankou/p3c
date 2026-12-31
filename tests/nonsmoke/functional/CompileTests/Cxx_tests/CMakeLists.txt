@@ -9652,6 +9652,7 @@ foreach(_source
   rex_frontend_pragma_attributes
   rex_frontend_range_for_closures
   rex_frontend_reopened_namespaces
+  rex_frontend_shared_parameter_types
   rex_frontend_shared_typedefs
   rex_frontend_specialization_storage
   rex_frontend_template_headers

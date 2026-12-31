@@ -12702,6 +12702,10 @@ SgType *get_type() const;
 
 //! Atomically replace the type through the exact owning parameter-type list.
 void replace_type(SgType *type, SgFunctionParameterTypeList *owner);
+
+//! Own a type that needs an owner. Arguments of the same list can share a
+//! decltype or typeof type; one of them owns it.
+void claim_type();
 HEADER_FUNCTION_TYPE_ARGUMENT_END
 
 SOURCE_FUNCTION_TYPE_ARGUMENT_START
@@ -12728,13 +12732,22 @@ bool canonicalFunctionArgumentOwnsType(const SgType *type) {
 
 void $CLASSNAME::post_construction_initialization() {
   ASSERT_not_null(p_type);
-  if (p_type->has_source_prototype() || isSgDeclType(p_type) ||
-      isSgTypeOfType(p_type)) {
-    if (p_type->get_parent() == nullptr)
-      p_type->set_parent(this);
-    else
-      ROSE_ASSERT(canonicalFunctionArgumentOwnsType(p_type));
+}
+
+void $CLASSNAME::claim_type() {
+  const bool can_share = isSgDeclType(p_type) || isSgTypeOfType(p_type);
+  if (!can_share && !p_type->has_source_prototype())
+    return;
+  ASSERT_not_null(get_parent());
+  if (p_type->get_parent() == nullptr) {
+    p_type->set_parent(this);
+    return;
   }
+  auto *owner = isSgFunctionTypeArgument(p_type->get_parent());
+  ROSE_ASSERT(owner == this ||
+              (can_share && owner != nullptr && owner->p_type == p_type &&
+               owner->get_parent() == get_parent()) ||
+              canonicalFunctionArgumentOwnsType(p_type));
 }
 
 SgType *$CLASSNAME::get_type() const { return p_type; }
@@ -12751,16 +12764,16 @@ void $CLASSNAME::replace_type(SgType *type,
             static_cast<void *>(owner));
     ROSE_ABORT();
   }
-  const bool owns_type = type->has_source_prototype() || isSgDeclType(type) ||
-                         isSgTypeOfType(type);
-  if (owns_type)
-    ROSE_ASSERT(type->get_parent() == nullptr || type->get_parent() == this ||
-                canonicalFunctionArgumentOwnsType(type));
-  if (p_type != type && p_type->get_parent() == this)
+  if (p_type != type && p_type->get_parent() == this) {
     p_type->set_parent(nullptr);
+    // Another argument can share the type.
+    for (SgFunctionTypeArgument *other :
+         owner->get_argument_qualification_use_sites())
+      if (other != this && other->p_type == p_type)
+        other->claim_type();
+  }
   p_type = type;
-  if (owns_type && p_type->get_parent() == nullptr)
-    p_type->set_parent(this);
+  claim_type();
 }
 SOURCE_FUNCTION_TYPE_ARGUMENT_END
 
@@ -13338,7 +13351,7 @@ void $CLASSNAME::insert_argument(size_t index, SgType *what) {
     throw;
   }
   qualification_use_site->set_parent(this);
-  qualification_use_site.release();
+  qualification_use_site.release()->claim_type();
 }
 
 SgFunctionParameterTypeList::SgFunctionParameterTypeList()
