@@ -684,7 +684,8 @@ foreach(_input
     rex_openmp_overloaded_calls.cpp
     rex_openmp_rewritten_comparisons.cpp
     rex_openmp_unknown_bounds.cpp
-    rex_openmp_used_functions.cpp)
+    rex_openmp_used_functions.cpp
+    rex_openmp_vectors.cpp)
   string(REPLACE "." "_" _name ${_input})
   string(REGEX REPLACE ".*\\." "" _language ${_input})
   set(_standard ${_standard_${_language}})
@@ -1196,8 +1197,8 @@ add_rex_openmp_semantic_negative(
   "REX_OMP_AST_INVARIANT[overloaded-call]: p3c can't choose the function 'over' for arguments that depend on a template"
   -DDEPENDENT)
 set(_better_instance "can be better than the other functions")
-set(_converting_template
-    "a template that converts an argument can decide which function 'over' is")
+set(_unknown_conversion
+    "a template that converts an argument, or the conversion of a vector, can decide which function 'over' is")
 foreach(
   _expression
   "reference|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
@@ -1207,8 +1208,9 @@ foreach(
   "type_transform|[overloaded-call]: an instance of the function template 'over' ${_better_instance}"
   "call_operator|[operator-call]: an instance of the function template 'operator()' ${_better_instance}"
   "operator|[operator-call]: an instance of the function template 'operator+' ${_better_instance}"
-  "constructor|[overloaded-call]: ${_converting_template}"
-  "conversion|[overloaded-call]: ${_converting_template}")
+  "constructor|[overloaded-call]: ${_unknown_conversion}"
+  "conversion|[overloaded-call]: ${_unknown_conversion}"
+  "vector|[overloaded-call]: ${_unknown_conversion}")
   string(REPLACE "|" ";" _expression "${_expression}")
   list(GET _expression 0 _name)
   list(GET _expression 1 _message)

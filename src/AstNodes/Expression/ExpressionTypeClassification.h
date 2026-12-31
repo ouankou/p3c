@@ -112,6 +112,19 @@ bool hasTypeModifier(SgType *type, Predicate matches) {
   return false;
 }
 
+// Whether the values of the type are vectors.  Its other properties are those
+// of the elements.
+inline bool isVectorType(SgType *type) {
+  return hasTypeModifier(type, [](const SgTypeModifier &modifier) {
+    return modifier.isVectorType() || modifier.isExtendedVectorType();
+  });
+}
+
+// The type without qualifiers and names.  It stays a vector.
+inline SgType *unqualifiedValueType(SgType *type) {
+  return isVectorType(type) ? unqualifiedType(type) : unspelledType(type);
+}
+
 // What a reference type refers to.  Any other type is returned as it is.
 inline SgType *referencedType(SgType *type) {
   while (true) {
@@ -145,7 +158,15 @@ inline bool isDependentValue(SgExpression *expression) {
 
 // Whether a type is a parameter of a template or depends on one
 inline bool isDependentType(SgType *type) {
-  type = unspelledType(referencedType(type));
+  type = referencedType(type);
+  for (SgType *part = type; part != nullptr;) {
+    auto *modified = isSgModifierType(part);
+    if (modified != nullptr &&
+        modified->get_vector_size_expression() != nullptr)
+      return true;
+    part = modified != nullptr ? modified->get_base_type() : spelledType(part);
+  }
+  type = unspelledType(type);
   // An `auto` type is only unknown if it depends on a template.
   if (isSgTemplateType(type) != nullptr || isSgNonrealType(type) != nullptr ||
       isSgTypeDependent(type) != nullptr || isSgAutoType(type) != nullptr)

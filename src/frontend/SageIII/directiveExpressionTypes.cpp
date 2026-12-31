@@ -36,14 +36,21 @@ SgType *requireType(SgExpression *expression, const std::string &role) {
   return type;
 }
 
+bool isVector(SgType *type) {
+  return Rose::AST::isVectorType(Rose::AST::referencedType(type));
+}
+
 bool isInteger(SgType *type) {
+  if (isVector(type))
+    return false;
   type = DirectiveExpressionTypes::valueType(type);
   return type->isIntegerType() || isSgEnumType(type) != nullptr;
 }
 
 bool isArithmetic(SgType *type) {
   return isInteger(type) ||
-         DirectiveExpressionTypes::valueType(type)->isFloatType();
+         (!isVector(type) &&
+          DirectiveExpressionTypes::valueType(type)->isFloatType());
 }
 
 bool isNullPointer(SgType *type) {
@@ -103,6 +110,39 @@ SgType *elementType(SgType *type) {
   return pointer->get_base_type();
 }
 
+// The type of an operation with the elements of a vector. The other operand can
+// be a number.
+SgType *typeOfVectors(DirectiveExpressionTypes::Operator operation, SgType *lhs,
+                      SgType *rhs) {
+  if (isObject(lhs) || isObject(rhs) ||
+      (isVector(lhs) && isVector(rhs) &&
+       !SageInterface::differOnlyInQualifiers(Rose::AST::referencedType(lhs),
+                                              Rose::AST::referencedType(rhs))))
+    fail("operation with a vector has another type of operand");
+  if (operation == SgFunctionCallExp::e_binary_comma)
+    return rhs;
+  if (operation == SgFunctionCallExp::e_binary_assign)
+    return lhs;
+  switch (builtInOperator(operation).value_or(BuiltInOperator::equality)) {
+  case BuiltInOperator::step:
+  case BuiltInOperator::add_assign:
+  case BuiltInOperator::multiply_assign:
+  case BuiltInOperator::integer_assign:
+    return lhs;
+  case BuiltInOperator::plus:
+  case BuiltInOperator::minus:
+  case BuiltInOperator::complement:
+  case BuiltInOperator::add:
+  case BuiltInOperator::subtract:
+  case BuiltInOperator::multiply_or_divide:
+  case BuiltInOperator::integer:
+    return Rose::AST::unqualifiedValueType(
+        Rose::AST::referencedType(isVector(lhs) ? lhs : rhs));
+  default:
+    fail("comparison or logical operation has a vector as its operand");
+  }
+}
+
 } // namespace
 
 SgType *DirectiveExpressionTypes::valueType(SgType *type) {
@@ -126,6 +166,8 @@ SgType *DirectiveExpressionTypes::arithmeticType(SgType *lhs,
 SgType *DirectiveExpressionTypes::ofUnary(Operator operation,
                                           SgExpression *operand) const {
   SgType *type = requireType(operand, "operand");
+  if (isVector(type))
+    return typeOfVectors(operation, type, type);
   const std::optional<BuiltInOperator> kind = builtInOperator(operation);
   if (!kind.has_value()) {
     if (operation != SgFunctionCallExp::e_logical_not || !isCondition(type))
@@ -200,6 +242,8 @@ SgType *DirectiveExpressionTypes::ofBinary(Operator operation,
                                            SgExpression *&rhs) const {
   SgType *lhs_type = requireType(lhs, "left operand");
   SgType *rhs_type = requireType(rhs, "right operand");
+  if (isVector(lhs_type) || isVector(rhs_type))
+    return typeOfVectors(operation, lhs_type, rhs_type);
   const std::optional<BuiltInOperator> kind = builtInOperator(operation);
   if (!kind.has_value()) {
     switch (operation) {
@@ -312,10 +356,10 @@ DirectiveExpressionTypes::ofConditional(SgExpression *condition,
       if (SgPointerType *pointer = decayedPointerType(*type))
         *type = pointer;
   }
-  SgType *value = valueType(true_type);
+  SgType *value = Rose::AST::unqualifiedValueType(true_type);
   // C++ doesn't promote operands of the same type.
   if ((!arithmetic || is_cxx) &&
-      SageInterface::differOnlyInQualifiers(value, valueType(false_type))) {
+      SageInterface::differOnlyInQualifiers(value, false_type)) {
     // Two objects make the one with more qualifiers, if neither lacks any of
     // the other's. A scalar value has none, and an array becomes a pointer.
     const TypeQualifiers qualifiers = TypeQualifiers::of(true_type);

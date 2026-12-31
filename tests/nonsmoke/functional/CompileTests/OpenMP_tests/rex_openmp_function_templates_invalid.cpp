@@ -1,5 +1,5 @@
-// C++ chooses an instance of a template for each of these expressions. p3c
-// doesn't know the instance, and must not choose another function.
+// C++ chooses an instance of a template for each of these expressions, or the
+// compiler decides. p3c can't tell, and must not choose another function.
 
 #if defined(REFERENCE)
 long over(const int &);
@@ -63,6 +63,15 @@ struct Any {
 long over(const int *);
 int over(...);
 #define EXPRESSION over(any)
+
+#elif defined(VECTOR)
+// Clang converts vectors of the same size, and GCC doesn't.
+typedef int Whole __attribute__((vector_size(16)));
+typedef float Real __attribute__((vector_size(16)));
+long over(Whole);
+int over(...);
+Real numbers;
+#define EXPRESSION over(numbers)
 #endif
 
 int main() {

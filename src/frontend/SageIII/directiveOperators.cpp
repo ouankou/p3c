@@ -390,7 +390,8 @@ std::string problemOf(const Candidates &candidates, const std::string &name) {
            "' can be better than the other functions";
   if (!std::all_of(candidates.functions.begin(), candidates.functions.end(),
                    areAllCertain))
-    return "a template that converts an argument can decide which function '" +
+    return "a template that converts an argument, or the conversion of a "
+           "vector, can decide which function '" +
            name + "' is";
   return "the call of '" + name + "' is ambiguous";
 }

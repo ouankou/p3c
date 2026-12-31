@@ -9,7 +9,9 @@
 #include <utility>
 
 using Rose::AST::isDependentType;
+using Rose::AST::isVectorType;
 using Rose::AST::referencedType;
+using Rose::AST::unqualifiedValueType;
 using Rose::AST::unspelledType;
 
 namespace {
@@ -29,7 +31,7 @@ bool isTypeOfExpression(SgType *type) {
 
 // Null for other types. The name of a parameter stands for its type.
 SgTemplateType *parameterType(SgType *type) {
-  if (isTypeOfExpression(type))
+  if (isTypeOfExpression(type) || isVectorType(type))
     return nullptr;
   auto *parameter = isSgTemplateType(unspelledType(type));
   return parameter != nullptr && parameter->get_tpl_args().empty() ? parameter
@@ -70,9 +72,10 @@ bool isInstanceOfClassTemplate(SgType *type) {
 }
 
 // Whether only the instance knows what the dependent type is, as for "typename
-// T::type". The arguments of a call determine nothing in it.
+// T::type". The arguments of a call determine nothing in it. p3c doesn't
+// compare vectors either.
 bool canBeReference(SgType *type) {
-  if (isTypeOfExpression(type))
+  if (isTypeOfExpression(type) || isVectorType(type))
     return true;
   type = unspelledType(type);
   switch (type->variantT()) {
@@ -108,7 +111,11 @@ bool mentions(SgExpression *expression, const SgTemplateParameter *parameter) {
 // argument
 bool determines(SgType *pattern, const SgTemplateParameter *parameter) {
   pattern = referencedType(pattern);
-  if (!isDependentType(pattern) || canBeReference(pattern))
+  if (!isDependentType(pattern))
+    return false;
+  if (isVectorType(pattern))
+    return true;
+  if (canBeReference(pattern))
     return false;
   if (auto *bits = isSgTypeBitInt(unspelledType(pattern)))
     return mentions(bits->get_width_expression(), parameter);
@@ -182,10 +189,10 @@ public:
     if (canBeReference(object))
       return true;
     if (!isReference(parameter)) {
-      type = unspelledType(type);
+      type = unqualifiedValueType(type);
       if (SgPointerType *pointer = decayedPointerType(type))
         type = pointer;
-      object = unspelledType(object);
+      object = unqualifiedValueType(object);
     } else if (isForLvalue(parameter, argument)) {
       type = SageBuilder::buildReferenceType(type);
     }
@@ -213,7 +220,7 @@ public:
     if (!isReference(parameter)) {
       if (known != nullptr)
         return known;
-      type = unspelledType(type);
+      type = unqualifiedValueType(type);
       SgPointerType *pointer = decayedPointerType(type);
       return pointer != nullptr ? pointer : type;
     }
@@ -259,7 +266,7 @@ private:
     const TypeQualifiers wanted = TypeQualifiers::of(pattern);
     const TypeQualifiers present = TypeQualifiers::of(type);
     if (SgTemplateType *parameter = parameterType(pattern)) {
-      SgType *value = unspelledType(type);
+      SgType *value = unqualifiedValueType(type);
       if (isReference(value))
         return bind(parameter, value);
       return bind(
@@ -269,8 +276,8 @@ private:
     }
     if (isInstanceOfClassTemplate(pattern))
       return wanted.includes(present) && matchClass(pattern, type);
-    pattern = unspelledType(pattern);
-    type = unspelledType(type);
+    pattern = unqualifiedValueType(pattern);
+    type = unqualifiedValueType(type);
     if (!isDependentType(pattern))
       return SageInterface::differOnlyInQualifiers(pattern, type);
     if (auto *bits = isSgTypeBitInt(pattern)) {
