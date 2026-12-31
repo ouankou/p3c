@@ -79,6 +79,11 @@ void removeConditionals(const std::vector<SgStatement *> &regions);
 //! behind it.
 void separateMacros(const std::vector<SgStatement *> &regions);
 
+//! Make the code that the functions around regions include inside of their
+//! bodies a part of the source file.  The files of `#include`s aren't written,
+//! so changes of their statements would be lost.
+void takeIncludedCode(const std::vector<SgStatement *> &regions);
+
 //! Replace the uses that only read a constant of a function with its
 //! initializer, in regions to be outlined and what can move with them.
 void useConstantValues(const std::vector<SgStatement *> &regions);

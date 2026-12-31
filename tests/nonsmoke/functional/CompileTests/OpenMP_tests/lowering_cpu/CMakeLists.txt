@@ -79,6 +79,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_lambdas.cpp
     rex_omp_lowering_for_simd.c
     rex_omp_lowering_function_pointers.c
+    rex_omp_lowering_included_code.c
+    rex_omp_lowering_included_code.cpp
     rex_omp_lowering_inner_indices.c
     rex_omp_lowering_integer_constants.cpp
     rex_omp_lowering_lastprivate.c
@@ -229,6 +231,8 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_device_mappers.c
     rex_omp_lowering_declared_enums.c
     rex_omp_lowering_declared_enums.cpp
+    rex_omp_lowering_included_code.c
+    rex_omp_lowering_included_code.cpp
     rex_omp_lowering_macro_calls.c
     rex_omp_lowering_pragma_operator.c
     rex_omp_lowering_header_names.c

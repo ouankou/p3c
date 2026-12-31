@@ -7182,6 +7182,20 @@ void SagePreprocessorRecord::publishIncludeOwnership(
   source_file->set_frontendResolvedIncludeDirectivesMap(resolved_directives);
 }
 
+const clang::Decl *SagePreprocessorRecord::bodyBeingParsed() const {
+  if (p_compiler_instance == nullptr || !p_compiler_instance->hasSema())
+    return nullptr;
+  const clang::DeclContext *context = p_compiler_instance->getSema().CurContext;
+  if (context == nullptr || context->getRedeclContext()->isFileContext())
+    return nullptr;
+  return llvm::cast<clang::Decl>(context->getRedeclContext());
+}
+
+bool SagePreprocessorRecord::isInFileOfBody(clang::SourceLocation place) const {
+  return p_files_in_bodies.count(p_source_manager->getFileID(
+             p_source_manager->getExpansionLoc(place))) != 0;
+}
+
 bool SagePreprocessorRecord::shouldRecordDirective(
     clang::SourceLocation loc) const {
   if (p_source_manager == nullptr || !loc.isValid()) {
@@ -7205,6 +7219,9 @@ bool SagePreprocessorRecord::shouldRecordDirective(
   }
   if (ownership == IncludeOwnership::clang_pseudo_file) {
     return false;
+  }
+  if (isInFileOfBody(resolved)) {
+    return true;
   }
   if (!p_record_header_directives) {
     return false;
@@ -7985,6 +8002,14 @@ void SagePreprocessorRecord::FileChanged(
                                      : IncludeOwnership::external;
     }
     recordIncludeOwnershipPath(path, ownership, "FileChanged:enter-textual");
+    const clang::FileID file = p_source_manager->getFileID(Loc);
+    const clang::FileID includer =
+        p_source_manager->getFileID(p_source_manager->getIncludeLoc(file));
+    if (ownership == IncludeOwnership::application_textual &&
+        (p_files_in_bodies.count(includer) != 0 ||
+         (includer == p_source_manager->getMainFileID() &&
+          bodyBeingParsed() != nullptr)))
+      p_files_in_bodies.insert(file);
     return;
   }
   if (Reason != SystemHeaderPragma) {
@@ -8175,13 +8200,8 @@ bool SagePreprocessorRecord::HandleComment(clang::Preprocessor &PP,
 
 void SagePreprocessorRecord::MacroDefined(const clang::Token &MacroNameTok,
                                           const clang::MacroDirective *MD) {
-  if (p_compiler_instance != nullptr && p_compiler_instance->hasSema()) {
-    const clang::DeclContext *context =
-        p_compiler_instance->getSema().CurContext;
-    if (context != nullptr && !context->getRedeclContext()->isFileContext())
-      p_macro_owners[MD->getMacroInfo()] =
-          llvm::cast<clang::Decl>(context->getRedeclContext());
-  }
+  if (const clang::Decl *owner = bodyBeingParsed())
+    p_macro_owners[MD->getMacroInfo()] = owner;
 
   clang::SourceLocation loc = MacroNameTok.getLocation();
   bool should_record = shouldRecordDirective(loc);

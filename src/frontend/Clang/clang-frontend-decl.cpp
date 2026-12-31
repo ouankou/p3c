@@ -8618,7 +8618,8 @@ static bool shouldKeepTextualHeaderDeclForUnparse(
     SagePreprocessorRecord *preprocessor_record) {
   if (decl == nullptr || ci == nullptr || sage_source_file == nullptr ||
       preprocessor_record == nullptr ||
-      !sage_source_file->get_unparseHeaderFiles()) {
+      (!sage_source_file->get_unparseHeaderFiles() &&
+       !preprocessor_record->isInFileOfBody(decl->getLocation()))) {
     return false;
   }
 

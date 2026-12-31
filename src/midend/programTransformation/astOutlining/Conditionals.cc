@@ -18,6 +18,7 @@
 #include "sage3basic.h"
 
 #include "Outliner.hh"
+#include "tokenStreamMapping.h"
 
 #include <algorithm>
 #include <map>
@@ -66,15 +67,17 @@ void Outliner::removeConditionals(const std::vector<SgStatement *> &regions) {
     return;
   SgSourceFile *file = SageInterface::getEnclosingSourceFile(regions.front());
   const std::set<SgNode *> all(regions.begin(), regions.end());
-  std::map<int, std::vector<Record>> records;
+  // A file can be included several times.
+  std::map<std::pair<int, unsigned>, std::vector<Record>> records;
   for (SgNode *node : NodeQuery::querySubTree(file, V_SgLocatedNode)) {
     auto *owner = isSgLocatedNode(node);
     if (AttachedPreprocessingInfoType *attached =
             owner->get_attachedPreprocessingInfoPtr())
       for (PreprocessingInfo *info : *attached)
         if (isConditional(info))
-          records[info->get_file_info()->get_physical_file_id()].push_back(
-              {owner, info});
+          records[{info->get_file_info()->get_physical_file_id(),
+                   info->get_file_info()->get_physical_file_occurrence_id()}]
+              .push_back({owner, info});
   }
   for (auto &entry : records) {
     std::vector<Record> &lines = entry.second;
@@ -110,8 +113,10 @@ void Outliner::removeConditionals(const std::vector<SgStatement *> &regions) {
       if (std::any_of(
               conditional.begin(), conditional.end(),
               [&](const Record &line) { return isInRegion(line, all); }))
-        for (const Record &line : conditional)
+        for (const Record &line : conditional) {
+          retireTokensOfMovedRecord(file, line.info);
           delete line.owner->detachPreprocessingInfo(line.info);
+        }
     }
   }
 }

@@ -1177,6 +1177,53 @@ endforeach()
 unset(_name)
 unset(_flags)
 
+set(_region_diagnostic "4: an outlined region with code of the system file ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_system_header.h")
+set(_comma_diagnostic "3: a comma between the elements of two included files")
+foreach(_case IN ITEMS region comma)
+  set(_source ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_system_${_case}_invalid.c)
+  add_test(
+    NAME rex_outliner_system_${_case}_is_rejected
+    COMMAND
+      sh -c
+      "ulimit -c 0; set +e; \"$1\" -rose:verbose 0 -isystem \"$2\" \"$3\" >rex_outliner_system_$4.log 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc -- \"$5\" rex_outliner_system_$4.log)\" -eq 1"
+      dummy
+      $<TARGET_FILE:outline>
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${_source}
+      ${_case}
+      "REX_OUTLINER_UNSUPPORTED[system-file]: ${_source}:${_${_case}_diagnostic}")
+  set_tests_properties(rex_outliner_system_${_case}_is_rejected
+    PROPERTIES LABELS "rex;OUTLINER;AST;death")
+endforeach()
+unset(_source)
+unset(_region_diagnostic)
+unset(_comma_diagnostic)
+
+# Regions with code from other files
+foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
+    structure_wrapper tokens)
+  set(_name rex_outliner_included_code_${_mode})
+  set(_flags "")
+  if(_mode STREQUAL "tokens")
+    set(_flags "-rose:unparse_tokens")
+  elseif(NOT _mode STREQUAL "default")
+    set(_flags "-rose:outline:${_mode}")
+  endif()
+  add_test(
+    NAME ${_name}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${_rth}
+      TITLE="outline rex_outliner_included_code.c [${_name}.passed]"
+      USE_SUBDIR=yes
+      CMD="$<TARGET_FILE:outline> ${_flags} -isystem ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_included_code.c -o rex_included_code && ./rex_included_code"
+      ${_exit_status}
+      ${_name}.passed
+  )
+  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+endforeach()
+unset(_name)
+unset(_flags)
+
 # Macros that mean something only in a part of the file
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
     structure_wrapper new_file)
