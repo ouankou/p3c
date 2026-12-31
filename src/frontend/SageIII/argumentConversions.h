@@ -14,6 +14,8 @@ struct CallArgument {
   SgType *type;
   bool is_lvalue;
   bool is_null_pointer_constant;
+  // The type in arithmetic, if the argument is a bit-field
+  SgType *promoted_bit_field = nullptr;
 
   explicit CallArgument(SgExpression *expression);
   // The result of a function
@@ -80,7 +82,8 @@ private:
   standard(SgType *parameter, const CallArgument &argument, SgNode *target);
   void convertPointer(SgPointerType *to, SgType *from,
                       bool is_null_pointer_constant);
-  void convertValue(SgType *to, SgType *from, SgNode *target);
+  void convertValue(SgType *to, SgType *from, const CallArgument &argument,
+                    SgNode *target);
   // Refuses an argument that the reference can't refer to. A related argument
   // has the type of the parameter apart from qualifiers, or a derived one. The
   // reference can refer to it if it is also compatible.
@@ -116,6 +119,10 @@ private:
 using ArgumentConversions = std::vector<ArgumentConversion>;
 
 bool isBeforeCxx20(SgNode *target);
+
+// The type that a bit-field has in arithmetic, or null if the expression is
+// none, or if its width doesn't matter
+SgType *promotedBitField(SgExpression *expression);
 
 bool haveSameParameters(SgFunctionDeclaration *first,
                         SgFunctionDeclaration *second);

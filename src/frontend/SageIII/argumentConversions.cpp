@@ -3,6 +3,7 @@
 #include "directiveNames.h"
 
 #include "AstNodes/Expression/ExpressionTypeClassification.h"
+#include "abiStuff.h"
 #include "sage3basic.h"
 #include "sageBuilder.h"
 
@@ -451,10 +452,58 @@ bool isBeforeCxx20(SgNode *target) {
          standard < SgFile::e_cxx20_standard;
 }
 
+SgType *promotedBitField(SgExpression *expression) {
+  if (auto *member = isSgDotExp(expression))
+    return promotedBitField(member->get_rhs_operand());
+  if (auto *member = isSgArrowExp(expression))
+    return promotedBitField(member->get_rhs_operand());
+  if (auto *comma = isSgCommaOpExp(expression))
+    return promotedBitField(comma->get_rhs_operand());
+  if (isSgAssignOp(expression) != nullptr ||
+      isSgCompoundAssignOp(expression) != nullptr)
+    return promotedBitField(isSgBinaryOp(expression)->get_lhs_operand());
+  if (isSgPlusPlusOp(expression) != nullptr ||
+      isSgMinusMinusOp(expression) != nullptr) {
+    auto *step = isSgUnaryOp(expression);
+    return step->get_mode() == SgUnaryOp::prefix
+               ? promotedBitField(step->get_operand())
+               : nullptr;
+  }
+  auto *reference = isSgVarRefExp(expression);
+  if (reference == nullptr)
+    return nullptr;
+  SgVariableDefinition *definition =
+      reference->get_symbol()->get_declaration()->get_definition();
+  SgExpression *bits =
+      definition != nullptr ? definition->get_bitfield() : nullptr;
+  SgType *type = valueType(expression->get_type());
+  if (bits == nullptr ||
+      (isSgEnumType(type) != nullptr && SageInterface::is_Cxx_language()))
+    return nullptr;
+  // The width can depend on a template.
+  const auto width = SageInterface::evaluateConstIntegerExpression(bits);
+  if (!width.hasValue_)
+    return nullptr;
+  SgType *integer = SageBuilder::buildIntType();
+  bool is_unsigned = false;
+  unsigned integer_width = 0;
+  SageInterface::requireTargetIntegerDomain(integer, definition, is_unsigned,
+                                            integer_width);
+  if (width.value_ < integer_width)
+    return integer;
+  if (width.value_ > integer_width)
+    return nullptr;
+  unsigned type_width = 0;
+  SageInterface::requireTargetIntegerDomain(type, definition, is_unsigned,
+                                            type_width);
+  return is_unsigned ? SageBuilder::buildUnsignedIntType() : integer;
+}
+
 CallArgument::CallArgument(SgExpression *expression)
     : type(expression->get_type()),
       is_lvalue(expression->isLValue() || isFunction(expression->get_type())),
-      is_null_pointer_constant(false) {
+      is_null_pointer_constant(false),
+      promoted_bit_field(promotedBitField(expression)) {
   switch (expression->variantT()) {
   case V_SgIntVal:
   case V_SgUnsignedIntVal:
@@ -582,6 +631,7 @@ void ArgumentConversion::convertPointer(SgPointerType *to, SgType *from,
 }
 
 void ArgumentConversion::convertValue(SgType *to, SgType *from,
+                                      const CallArgument &argument,
                                       SgNode *target) {
   if (derivesFrom(from, to)) {
     rank_ = Rank::conversion;
@@ -604,8 +654,10 @@ void ArgumentConversion::convertValue(SgType *to, SgType *from,
         (from->isFloatType()
              ? isSgTypeFloat(from) != nullptr && isSgTypeDouble(to) != nullptr
              : differOnlyInQualifiers(
-                   to, SageInterface::usualArithmeticConversionType(
-                           from, SageBuilder::buildIntType(), target)));
+                   to, argument.promoted_bit_field != nullptr
+                           ? argument.promoted_bit_field
+                           : SageInterface::usualArithmeticConversionType(
+                                 from, SageBuilder::buildIntType(), target)));
     rank_ = is_promotion ? Rank::promotion : Rank::conversion;
   }
 }
@@ -630,7 +682,7 @@ ArgumentConversion ArgumentConversion::standard(SgType *parameter,
   if (auto *pointer = isSgPointerType(result.type_))
     result.convertPointer(pointer, from, argument.is_null_pointer_constant);
   else
-    result.convertValue(result.type_, from, target);
+    result.convertValue(result.type_, from, argument, target);
   if (result.isPossible() && result.binding_ != Binding::none) {
     SgType *object = Rose::AST::referencedType(argument.type);
     result.bind(TypeQualifiers::of(object), argument.is_lvalue,
