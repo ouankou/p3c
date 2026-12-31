@@ -20136,26 +20136,8 @@ static SgType *getTargetNamedType(SgNamedType *namedType,
   return returnType;
 }
 
-// The copy of the variable that is the bound of an array, or null if the bound
-// is something else or the variable was not copied
-static SgVariableSymbol *
-copiedArrayBound(SgType *type,
-                 const SgCopyHelp::copiedNodeMapType *identities) {
-  auto *array = isSgArrayType(type);
-  auto *bound = array != nullptr ? isSgVarRefExp(array->get_index()) : nullptr;
-  if (bound == nullptr || identities == nullptr)
-    return nullptr;
-  SgInitializedName *variable = bound->get_symbol()->get_declaration();
-  const auto copy = identities->find(variable);
-  return copy != identities->end() && copy->second != variable
-             ? isSgVariableSymbol(isSgInitializedName(copy->second)
-                                      ->get_symbol_from_symbol_table())
-             : nullptr;
-}
-
-static SgType *
-getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
-                      const SgCopyHelp::copiedNodeMapType *identities) {
+SgType *SageBuilder::getTargetFileType(SgType *snippet_type,
+                                       SgScopeStatement *targetScope) {
   using namespace SageBuilder;
   ROSE_ASSERT(snippet_type != NULL);
   ROSE_ASSERT(targetScope != NULL);
@@ -20215,28 +20197,7 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
 
   SgType *targetType = NULL;
   SgNamedType *sourceNamed = isSgNamedType(namedCore);
-  const auto copiedDeclaration =
-      sourceNamed != nullptr && identities != nullptr
-          ? identities->find(sourceNamed->get_declaration())
-          : SgCopyHelp::copiedNodeMapType::const_iterator();
-  if (sourceNamed != nullptr && identities != nullptr &&
-      copiedDeclaration != identities->end() &&
-      copiedDeclaration->second != sourceNamed->get_declaration()) {
-    const auto copiedType = identities->find(namedCore);
-    ROSE_ASSERT(copiedType != identities->end());
-    auto *targetNamed = isSgNamedType(copiedType->second);
-    ASSERT_not_null(targetNamed);
-    auto *targetSymbol =
-        targetNamed->get_declaration()->get_symbol_from_symbol_table();
-    ASSERT_not_null(targetSymbol);
-    ROSE_ASSERT(targetNamed->variantT() == namedCore->variantT() &&
-                targetNamed->get_declaration() == copiedDeclaration->second &&
-                targetSymbol->get_type() == targetNamed &&
-                SageInterface::getEnclosingSourceFile(
-                    targetNamed->get_declaration(), true) ==
-                    SageInterface::getEnclosingSourceFile(targetScope, true));
-    targetType = targetNamed;
-  } else if (auto *sourceFunction = isSgFunctionType(namedCore)) {
+  if (auto *sourceFunction = isSgFunctionType(namedCore)) {
     auto *sourceMember = isSgMemberFunctionType(sourceFunction);
     SgType *sourceClass =
         sourceMember != nullptr ? sourceMember->get_class_type() : nullptr;
@@ -20254,13 +20215,8 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
         "target-file-function-type");
     SgTreeCopy bindings(
         SgCopyHelp::ProvenancePolicy::PreserveExactFrontendSemantic);
-    if (identities != nullptr)
-      for (const auto &mapping : *identities)
-        // A type that the copy left as it is still needs its counterpart.
-        if (mapping.first != mapping.second)
-          bindings.insertCopiedNodePair(mapping.first, mapping.second);
     const auto targetComponent = [&](SgType *source) {
-      auto *target = getTargetFileTypeImpl(source, targetScope, identities);
+      auto *target = getTargetFileType(source, targetScope);
       const auto mapped = bindings.get_copiedNodeMap().find(source);
       if (mapped == bindings.get_copiedNodeMap().end())
         bindings.insertCopiedNodePair(source, target);
@@ -20290,10 +20246,8 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     ROSE_ASSERT(
         SgPointerMemberType::isCanonicalSemanticType(sourceMemberPointer));
     targetType = buildPointerMemberType(
-        getTargetFileTypeImpl(sourceMemberPointer->get_base_type(), targetScope,
-                              identities),
-        getTargetFileTypeImpl(sourceMemberPointer->get_class_type(),
-                              targetScope, identities));
+        getTargetFileType(sourceMemberPointer->get_base_type(), targetScope),
+        getTargetFileType(sourceMemberPointer->get_class_type(), targetScope));
   } else if (SgTemplateType *sourceTemplateType = isSgTemplateType(namedCore)) {
     std::function<SgTemplateParameter *(SgTemplateParameter *)>
         mapTemplateParameter;
@@ -20531,10 +20485,7 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     // Built-in scalar identities are process-global canonical nodes.  The
     // exact target-file type is therefore the source pointer itself; this is a
     // typed shared-identity case, not a missing-translation fallback.
-    if (!changesSpelling &&
-        std::none_of(wrappers.begin(), wrappers.end(), [&](SgType *wrapper) {
-          return copiedArrayBound(wrapper, identities) != nullptr;
-        }))
+    if (!changesSpelling)
       return snippet_type;
     targetType = namedCore;
   } else {
@@ -20740,9 +20691,7 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
                isSgCharVal(expression) != NULL ||
                isSgUnsignedCharVal(expression) != NULL;
       };
-      SgVariableSymbol *copiedBound = copiedArrayBound(sourceArray, identities);
-      if (sourceIndex != NULL && copiedBound == nullptr &&
-          !isIndependentIntegerLiteral(sourceIndex)) {
+      if (sourceIndex != NULL && !isIndependentIntegerLiteral(sourceIndex)) {
         fprintf(stderr,
                 "REX_AST_INVARIANT[copy-fixup-array-bound]: source=%p "
                 "index=%p/%s is not a declaration-independent integer "
@@ -20753,9 +20702,8 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
         ROSE_ABORT();
       }
       SgExpression *targetIndex =
-          copiedBound != nullptr ? buildVarRefExp(copiedBound)
-          : sourceIndex != NULL  ? SageInterface::copyExpression(sourceIndex)
-                                 : NULL;
+          sourceIndex != NULL ? SageInterface::copyExpression(sourceIndex)
+                              : NULL;
       if ((sourceIndex == NULL) != (targetIndex == NULL) ||
           (targetIndex != NULL &&
            (targetIndex == sourceIndex || targetIndex->get_parent() != NULL ||
@@ -20838,16 +20786,6 @@ getTargetFileTypeImpl(SgType *snippet_type, SgScopeStatement *targetScope,
     ROSE_ABORT();
   }
   return targetType;
-}
-
-SgType *SageBuilder::getTargetFileType(SgType *type, SgScopeStatement *scope) {
-  return getTargetFileTypeImpl(type, scope, nullptr);
-}
-
-SgType *SageInterface::getTargetFileTypeWithCopyMap(
-    SgType *type, SgScopeStatement *scope,
-    const SgCopyHelp::copiedNodeMapType &identities) {
-  return getTargetFileTypeImpl(type, scope, &identities);
 }
 
 void SageBuilder::errorCheckingTargetAST(SgNode *node_copy,
