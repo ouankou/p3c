@@ -31,6 +31,7 @@ add_library(midend_pt OBJECT
   astOutlining/Jumps.cc
   astOutlining/Macros.cc
   astOutlining/IfDirectiveExtractor.cc
+  astOutlining/IncludedCode.cc
   astOutlining/VarSym.cc
   astOutlining/PreprocessingInfo.cc
   astOutlining/PragmaInterface.cc

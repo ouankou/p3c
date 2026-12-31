@@ -4423,6 +4423,24 @@ bool preservesFrontendImplicitControlFlowScopeRole(
     SgLocatedNode *located, const std::vector<Sg_File_Info *> &positions);
 bool preservesFrontendForSyntacticAbsenceRole(
     SgLocatedNode *located, const std::vector<Sg_File_Info *> &positions);
+// Whether a generated node belongs to a statement that an `#include` in the
+// middle of a tree brings, for example a conversion or the clauses of a
+// directive.  It has the file of that statement then, not that of the tree.
+bool isPartOfIncludedCode(SgLocatedNode *node, SgNode *root) {
+  const Sg_File_Info *position = node->get_startOfConstruct();
+  while (node != root) {
+    node = isSgLocatedNode(node->get_parent());
+    ROSE_ASSERT(node != nullptr);
+    const Sg_File_Info *owner = node->get_startOfConstruct();
+    if (!owner->isCompilerGenerated() && !owner->isTransformation())
+      return owner->get_physical_file_id() ==
+                 position->get_physical_file_id() &&
+             owner->get_physical_file_occurrence_id() ==
+                 position->get_physical_file_occurrence_id();
+  }
+  return false;
+}
+
 bool preservesSynthesizedImplicitConversionRole(
     SgLocatedNode *located, const std::vector<Sg_File_Info *> &positions);
 bool hasExactSemanticOutputIdentity(SgLocatedNode *located);
@@ -6614,6 +6632,8 @@ void SageInterface::publishGeneratedSubtreeOutputOwner(
       }
       if (hasConcretePhysicalOwner &&
           priorConcretePhysicalOwner != owner.physicalFileId) {
+        if (isPartOfIncludedCode(located, generatedSubtree))
+          continue;
         fprintf(stderr,
                 "REX_AST_INVARIANT[generated-subtree-physical-provenance]: "
                 "node=%p type=%s prior-physical-owner=%d contradicts exact "

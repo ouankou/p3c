@@ -4204,6 +4204,9 @@ protected:
   size_t p_preprocessor_record_cursor;
   bool p_preprocessor_record_list_sorted;
   bool p_record_header_directives;
+  // The files that functions and classes of the source file include inside of
+  // their bodies
+  std::set<clang::FileID> p_files_in_bodies;
   std::map<std::string, IncludeOwnership> p_include_ownership_paths;
   std::map<std::string, std::set<PreprocessingInfo *>>
       p_resolved_include_directives;
@@ -4235,6 +4238,8 @@ protected:
   std::unordered_map<unsigned, std::map<unsigned, SkippedFileRange>>
       p_skipped_ranges;
 
+  // The function or class whose body is being parsed, or null
+  const clang::Decl *bodyBeingParsed() const;
   bool shouldRecordDirective(clang::SourceLocation loc) const;
   std::string getFilenameForLocation(clang::SourceLocation loc) const;
   void registerRecordedDirective(Sg_File_Info *file_info,
@@ -4344,6 +4349,10 @@ public:
   IncludeOwnership
   includeOwnershipForLocation(clang::SourceLocation location) const;
   IncludeOwnership includeOwnershipForPath(const std::string &path) const;
+  // Whether the body of a function or a class of the source file includes the
+  // file of this place.  A transformation can make such code a part of the
+  // source file.
+  bool isInFileOfBody(clang::SourceLocation place) const;
   void recordFrontendSupportOwnershipPath(const std::string &path,
                                           const char *context);
   void recordExternalOwnershipPath(const std::string &path,

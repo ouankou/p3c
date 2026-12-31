@@ -1248,6 +1248,8 @@ void analyze_omp(SgSourceFile *file) {
   // One search for references to everything that the passes replace
   SageInterface::DeletionBatch replaced;
   clearImplicitTargetMapVariables();
+  Outliner::takeIncludedCode(
+      SageInterface::querySubTree<SgStatement>(file, V_SgOmpExecStatement));
 
   replaceMetadirectives(file);
 
