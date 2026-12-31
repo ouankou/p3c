@@ -1111,37 +1111,6 @@ private:
     }
   }
 
-  // Appends what the preprocessor makes of a macro without parameters. Returns
-  // false for any other token.
-  bool expandMacro(const clang::Token &token,
-                   std::set<const clang::IdentifierInfo *> &active_macros,
-                   std::vector<clang::Token> &expansion) const {
-    const clang::IdentifierInfo *identifier = getIdentifierInfoForToken(token);
-    if (identifier == nullptr || active_macros.count(identifier) != 0)
-      return false;
-    const clang::MacroInfo *macro = p_preprocessor.getMacroInfo(identifier);
-    if (macro == nullptr || macro->isFunctionLike() || macro->isBuiltinMacro())
-      return false;
-    static constexpr std::size_t kMaxMacroExpansionDepth = 64;
-    if (active_macros.size() > kMaxMacroExpansionDepth) {
-      std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-depth]: pragma macro "
-                   "expansion exceeds the recursion limit\n";
-      ROSE_ABORT();
-    }
-    active_macros.insert(identifier);
-    for (const clang::Token &replacement : macro->tokens()) {
-      if (!expandMacro(replacement, active_macros, expansion))
-        expansion.push_back(replacement);
-      if (expansion.size() > kMaxExpandedPragmaSize) {
-        std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-token-limit]: expanded "
-                     "pragma exceeds the token limit\n";
-        ROSE_ABORT();
-      }
-    }
-    active_macros.erase(identifier);
-    return true;
-  }
-
   std::string spellingOf(const std::vector<clang::Token> &tokens) const {
     std::string text;
     for (const clang::Token &token : tokens) {
@@ -1159,36 +1128,163 @@ private:
     return text;
   }
 
-  // The text of a directive without macros that have no parameters
-  std::string expandMacros(
-      const std::string &source,
-      SgPragmaDeclaration::cxx_macro_expansion_list &expansions) const {
+  // What the preprocessor makes of the tokens of a pragma
+  std::vector<clang::Token> preprocess(std::vector<clang::Token> tokens) {
+    clang::Token end;
+    end.startToken();
+    end.setKind(clang::tok::eod);
+    end.setLocation(tokens.back().getEndLoc());
+    tokens.push_back(end);
+    const clang::Lexer &active = activePragmaLexer();
+    p_preprocessor.EnterTokenStream(tokens, /*DisableMacroExpansion=*/false,
+                                    /*IsReinject=*/false);
+    std::vector<clang::Token> result;
+    for (clang::Token token;;) {
+      p_preprocessor.Lex(token);
+      if (token.is(clang::tok::eod))
+        break;
+      result.push_back(token);
+      if (result.size() > kMaxExpandedPragmaSize) {
+        std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-token-limit]: expanded "
+                     "pragma exceeds the token limit\n";
+        ROSE_ABORT();
+      }
+    }
+    while (p_preprocessor.getCurrentLexer() != &active)
+      p_preprocessor.RemoveTopOfLexerStack();
+    return result;
+  }
+
+  // The lines of the tokens of a directive in a file
+  std::vector<unsigned> linesOfTokens(clang::SourceRange directive) const {
+    const llvm::StringRef file = p_source_manager.getBufferData(
+        p_source_manager.getFileID(directive.getBegin()));
+    clang::Lexer lexer(p_source_manager.getLocForStartOfFile(
+                           p_source_manager.getFileID(directive.getBegin())),
+                       p_preprocessor.getLangOpts(), file.begin(),
+                       file.begin() +
+                           p_source_manager.getFileOffset(directive.getBegin()),
+                       file.end());
+    std::vector<unsigned> lines;
+    for (clang::Token token;;) {
+      lexer.LexFromRawLexer(token);
+      if (token.is(clang::tok::eof) || directive.getEnd() < token.getLocation())
+        return lines;
+      lines.push_back(
+          p_source_manager.getPresumedLoc(token.getLocation()).getLine());
+    }
+  }
+
+  // The text of a directive without macros. In the source text, only those are
+  // replaced whose value depends on their position, as __LINE__. The tokens of
+  // a _Pragma operator are all in one line, others can have lines of their own.
+  std::string
+  expandMacros(std::string &source, const std::string &file_name,
+               const std::vector<unsigned> &lines,
+               SgPragmaDeclaration::cxx_macro_expansion_list &expansions) {
     std::vector<clang::Token> tokens;
     lexPragmaTokens(source, &tokens);
+    // "#pragma omp" stays as it is.
+    const std::size_t name_count = std::min<std::size_t>(tokens.size(), 3);
+    if (std::none_of(tokens.begin() + name_count, tokens.end(),
+                     [this](const clang::Token &token) {
+                       const auto *name = token.getIdentifierInfo();
+                       return name != nullptr && name->hasMacroDefinition();
+                     }))
+      return source;
+    // The preprocessor gets __LINE__ and __FILE__ from the positions. The line
+    // of a note is that of the text behind it.
+    ROSE_ASSERT(lines.size() == 1 || lines.size() == tokens.size());
+    for (std::size_t index = 0; index < lines.size(); ++index)
+      if (index == 0 || lines[index] != lines[index - 1])
+        p_source_manager.AddLineNote(
+            tokens[index].getLocation(), lines[index] + 1,
+            p_source_manager.getLineTableFilenameID(file_name),
+            /*IsFileEntry=*/false, /*IsFileExit=*/false, clang::SrcMgr::C_User);
+    const std::vector<clang::Token> written =
+        preprocess({tokens.begin() + name_count, tokens.end()});
+
+    const auto offsetOf = [this](const clang::Token &token) {
+      return p_source_manager.getFileOffset(token.getLocation());
+    };
+    const auto indexOf = [&](clang::SourceLocation location) -> std::size_t {
+      const auto token =
+          std::lower_bound(tokens.begin(), tokens.end(),
+                           p_source_manager.getFileOffset(location),
+                           [&](const clang::Token &candidate, unsigned offset) {
+                             return offsetOf(candidate) < offset;
+                           });
+      ROSE_ASSERT(token != tokens.end() && token->getLocation() == location);
+      return token - tokens.begin();
+    };
     std::string text;
+    std::string source_text;
     std::size_t copied_end = 0;
-    for (const clang::Token &token : tokens) {
-      std::set<const clang::IdentifierInfo *> active_macros;
-      std::vector<clang::Token> expansion;
-      if (!expandMacro(token, active_macros, expansion))
-        continue;
-      const std::size_t macro =
-          p_source_manager.getFileOffset(token.getLocation());
+    // The tokens from `first` to `last` are uses of macros.
+    const auto replace = [&](std::size_t first, std::size_t last,
+                             const std::vector<clang::Token> &expansion) {
+      const std::size_t macro = offsetOf(tokens[first]);
       text.append(source, copied_end, macro - copied_end);
-      copied_end = macro + token.getLength();
+      source_text.append(source, copied_end, macro - copied_end);
+      copied_end = offsetOf(tokens[last]) + tokens[last].getLength();
       // The tokens around the macro stay on their own.
       text.push_back(' ');
       const std::size_t begin = text.size();
+      const std::size_t source_begin = source_text.size();
       text += spellingOf(expansion);
-      expansions.push_back({macro, copied_end, begin, text.size()});
+      // The preprocessor writes tokens that no file has to its scratch space.
+      if (std::any_of(expansion.begin(), expansion.end(),
+                      [this](const clang::Token &token) {
+                        return p_source_manager.isWrittenInScratchSpace(
+                            p_source_manager.getSpellingLoc(
+                                token.getLocation()));
+                      }))
+        source_text.append(text, begin, std::string::npos);
+      else
+        source_text.append(source, macro, copied_end - macro);
+      expansions.push_back(
+          {source_begin, source_text.size(), begin, text.size()});
       text.push_back(' ');
       if (text.size() > kMaxExpandedPragmaSize) {
         std::cerr << "REX_CFE_PRAGMA_INVARIANT[macro-size-limit]: expanded "
                      "pragma exceeds the byte limit\n";
         ROSE_ABORT();
       }
+    };
+    std::size_t next = name_count;
+    for (auto token = written.begin(); token != written.end();) {
+      const auto isFrom = [&](std::size_t macro) {
+        return token != written.end() && token->getLocation().isMacroID() &&
+               indexOf(p_source_manager.getExpansionRange(token->getLocation())
+                           .getBegin()) == macro;
+      };
+      const std::size_t first =
+          indexOf(p_source_manager.getExpansionLoc(token->getLocation()));
+      ROSE_ASSERT(first >= next);
+      // Macros can stand for nothing.
+      if (first > next)
+        replace(next, first - 1, {});
+      std::size_t last = first;
+      if (!isFrom(first)) {
+        ++token;
+      } else {
+        std::vector<clang::Token> expansion;
+        for (; isFrom(first); ++token) {
+          last = std::max(
+              last,
+              indexOf(p_source_manager.getExpansionRange(token->getLocation())
+                          .getEnd()));
+          expansion.push_back(*token);
+        }
+        replace(first, last, expansion);
+      }
+      next = last + 1;
     }
-    return text.append(source, copied_end, std::string::npos);
+    if (next < tokens.size())
+      replace(next, tokens.size() - 1, {});
+    text.append(source, copied_end, std::string::npos);
+    source = source_text.append(source, copied_end, std::string::npos);
+    return text;
   }
 
   struct LogicalDirectiveSource {
@@ -1400,7 +1496,11 @@ public:
     if ((p_structured_openmp_enabled && isOmpPragmaText(pragma_text)) ||
         (p_structured_openacc_enabled && isAccPragmaText(pragma_text))) {
       original_text = pragma_text;
-      pragma_text = expandMacros(original_text, macro_expansions);
+      pragma_text = expandMacros(
+          original_text, logical_filename,
+          is_operator ? std::vector<unsigned>{logical_line}
+                      : linesOfTokens(clang::SourceRange(file_loc, end_loc)),
+          macro_expansions);
     }
     // A textual OpenMP/OpenACC pragma is an ordinary unknown pragma unless
     // REX's structured directive mode is enabled.

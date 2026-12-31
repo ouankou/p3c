@@ -1152,6 +1152,13 @@ add_test(
 set_tests_properties(OMPTEST_rex_openmp_macros_in_clauses
   PROPERTIES LABELS "OMPTEST;rex")
 
+add_rex_openmp_semantic_negative(
+  OMPTEST_rex_openmp_macro_call_invalid_is_rejected
+  rex_openmp_macro_call_invalid.c C
+  "${CMAKE_CURRENT_SOURCE_DIR}/rex_openmp_macro_call_invalid.c:3:43: error: too many arguments provided to function-like macro invocation")
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_macro_calls.c ast)
+add_rex_omp_program_roundtrip_test(rex_omp_lowering_macro_calls.c json)
+
 set(_rex_openmp_declare_mapper_local_symbol_output
     ${_omp_test_output_dir}/rose_rex_openmp_declare_mapper_local_symbol.c)
 add_test(
