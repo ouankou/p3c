@@ -607,6 +607,11 @@ public:
         add(isSgDeclarationStatement(node));
       }
     }
+    // The lines in front of a statement stay behind, at a statement of its
+    // scope.
+    for (SgDeclarationStatement *statement : statements)
+      if (isSgVariableDeclaration(statement->get_parent()) == nullptr)
+        SageInterface::detachStatement(statement);
     for (SgDeclarationStatement *type : types) {
       // The first, nondefining declaration of a tag can be hidden.
       moveToTarget(
@@ -615,7 +620,8 @@ public:
     }
     for (SgDeclarationStatement *statement : statements) {
       Outliner::forgetWrittenNames(statement);
-      detach(statement);
+      if (auto *variable = isSgVariableDeclaration(statement->get_parent()))
+        separate(statement, variable);
       if (auto *group = isSgDeclarationGroupStatement(statement))
         group->set_scope(target);
       if (auto *variable = isSgVariableDeclaration(statement))
@@ -723,18 +729,16 @@ private:
     }
   }
 
-  static void detach(SgDeclarationStatement *declaration) {
-    if (auto *variable = isSgVariableDeclaration(declaration->get_parent())) {
-      variable->release_baseTypeDefiningDeclaration();
-      if (auto *record = isSgClassDeclaration(declaration))
-        record->set_isAutonomousDeclaration(true);
-      else
-        isSgEnumDeclaration(declaration)->set_isAutonomousDeclaration(true);
-      // Its tokens belong to the variable's declaration.
-      declaration->set_isModified(true);
-    } else {
-      SageInterface::detachStatement(declaration);
-    }
+  // Takes a type out of the declaration of the variable that defines it.
+  static void separate(SgDeclarationStatement *type,
+                       SgVariableDeclaration *variable) {
+    variable->release_baseTypeDefiningDeclaration();
+    if (auto *record = isSgClassDeclaration(type))
+      record->set_isAutonomousDeclaration(true);
+    else
+      isSgEnumDeclaration(type)->set_isAutonomousDeclaration(true);
+    // Its tokens belong to the variable's declaration.
+    type->set_isModified(true);
   }
 
   void moveToTarget(SgDeclarationStatement *type) {

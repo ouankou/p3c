@@ -60,6 +60,8 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_device_thread_counts.c
     rex_omp_lowering_device_variable_arrays.c
     rex_omp_lowering_doacross.c
+    rex_omp_lowering_commented_types.c
+    rex_omp_lowering_commented_types.cpp
     rex_omp_lowering_directives_in_loops.c
     rex_omp_lowering_directives_in_loops.cpp
     rex_omp_lowering_first_section.c
@@ -215,6 +217,7 @@ endif()
 # source then, so a change that isn't recorded gets lost.
 set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_base_members.cpp
+    rex_omp_lowering_commented_types.cpp
     rex_omp_lowering_constants.cpp
     rex_omp_lowering_device_constants.cpp
     rex_omp_lowering_device_mappers.c
