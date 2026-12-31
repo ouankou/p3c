@@ -3132,36 +3132,8 @@ static void remapVarSyms(
         break;
     }
 
-    for (SgMacroExpansionExp *macro : macros) {
-      SgExpression *expanded = macro->get_expanded_expression_checked();
-      SgNode *owner = macro->get_parent();
-      size_t exact_edges = 0;
-      for (SgNode *edge : macro->get_traversalSuccessorContainer())
-        exact_edges += edge == expanded ? 1 : 0;
-      if (owner == NULL || expanded->get_parent() != macro ||
-          exact_edges != 1) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[macro-surface-retirement]: "
-                "macro=%p owner=%p expanded=%p edges=%zu has no exact "
-                "semantic publication transaction\n",
-                static_cast<void *>(macro), static_cast<void *>(owner),
-                static_cast<void *>(expanded), exact_edges);
-        ROSE_ABORT();
-      }
-
-      macro->set_expanded_expression(NULL);
-      SageInterface::replaceExpression(macro, expanded, true);
-      if (macro->get_parent() != NULL || expanded->get_parent() != owner) {
-        fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[macro-surface-retirement]: "
-                "macro=%p was not retired in favor of semantic expression=%p "
-                "under owner=%p\n",
-                static_cast<void *>(macro), static_cast<void *>(expanded),
-                static_cast<void *>(owner));
-        ROSE_ABORT();
-      }
-      SageInterface::discardAST(macro);
-    }
+    for (SgMacroExpansionExp *macro : macros)
+      SageInterface::expandMacro(macro);
   };
 
   auto markVarRefRewrite = [&](SgVarRefExp *ref) {

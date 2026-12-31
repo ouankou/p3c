@@ -12875,6 +12875,32 @@ private:
 };
 } // namespace
 
+void SageInterface::expandMacro(SgMacroExpansionExp *macro) {
+  SgExpression *expanded = macro->get_expanded_expression_checked();
+  SgNode *owner = macro->get_parent();
+  const auto edges = macro->get_traversalSuccessorContainer();
+  if (owner == nullptr ||
+      std::count(edges.begin(), edges.end(), expanded) != 1) {
+    fprintf(stderr,
+            "REX_AST_INVARIANT[macro-surface-retirement]: macro=%p owner=%p "
+            "expanded=%p isn't a complete part of an expression\n",
+            static_cast<void *>(macro), static_cast<void *>(owner),
+            static_cast<void *>(expanded));
+    ROSE_ABORT();
+  }
+  macro->set_expanded_expression(nullptr);
+  replaceExpression(macro, expanded, true);
+  if (macro->get_parent() != nullptr || expanded->get_parent() != owner) {
+    fprintf(stderr,
+            "REX_AST_INVARIANT[macro-surface-retirement]: macro=%p wasn't "
+            "replaced with expression=%p under owner=%p\n",
+            static_cast<void *>(macro), static_cast<void *>(expanded),
+            static_cast<void *>(owner));
+    ROSE_ABORT();
+  }
+  discardAST(macro);
+}
+
 // This code is based on OpenMP translator's ASTtools::replaceVarRefExp() and
 // astInling's replaceExpressionWithExpression() Motivation: It involves the
 // parent node to replace a VarRefExp with a new node Used to replace shared
@@ -12984,6 +13010,11 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
     const int replaced =
         isSgExprListExp(parent)->replace_expression(oldExp, newExp);
     ROSE_ASSERT(replaced == 1);
+  } else if (isSgValueExp(parent) != nullptr &&
+             isSgValueExp(parent)->get_originalExpressionTree() == oldExp) {
+    // What the source has in place of a constant
+    isSgValueExp(parent)->set_originalExpressionTree(nullptr);
+    isSgValueExp(parent)->set_originalExpressionTree(newExp);
   } else if (isSgValueExp(parent)) {
     fprintf(stderr,
             "REX_AST_INVARIANT[replace-expression-value-owner]: value "
@@ -13012,7 +13043,8 @@ void SageInterface::replaceExpression(SgExpression *oldExp,
     }
   } else if (isSgStatement(parent) || isSgExpression(parent) ||
              isSgOmpClause(parent) || isSgLambdaCapture(parent) ||
-             isSgTemplateArgument(parent) || isSgArrayType(parent)) {
+             isSgTemplateArgument(parent) || isSgArrayType(parent) ||
+             isSgDeclType(parent) || isSgTypeOfType(parent)) {
     DirectExpressionEdgeReplacer replacer(oldExp, newExp);
     parent->processDataMemberReferenceToPointers(&replacer);
     if (replacer.replacements() != 1) {

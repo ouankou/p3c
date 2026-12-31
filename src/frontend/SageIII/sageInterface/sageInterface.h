@@ -2798,6 +2798,9 @@ void setCtorInitializerList(actualMemberFunction *func,
 //! pragma, and set parent pointer.
 ROSE_DLL_API void setPragma(SgPragmaDeclaration *decl, SgPragma *pragma);
 
+//! Replace the use of a macro in an expression with what the macro stands for.
+ROSE_DLL_API void expandMacro(SgMacroExpansionExp *macro);
+
 //! Replace an expression with another, used for variable reference substitution
 //! and others. the old expression can be deleted (default case)  or kept.
 ROSE_DLL_API void replaceExpression(SgExpression *oldExp, SgExpression *newExp,
