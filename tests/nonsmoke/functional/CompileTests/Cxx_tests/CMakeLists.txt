@@ -9665,6 +9665,7 @@ foreach(_source
   rex_frontend_template_name_scopes
   rex_frontend_symbol_labels
   rex_frontend_template_argument_qualifiers
+  rex_frontend_template_template_functions
   rex_frontend_template_template_names
   rex_frontend_tag_introductions
   rex_frontend_trailing_macros
