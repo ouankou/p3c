@@ -2695,6 +2695,12 @@ void Grammar::setUpStatements() {
   UsingDeclarationStatement.setDataPrototype(
       "bool", "source_has_pack_expansion", "= false", NO_CONSTRUCTOR_PARAMETER,
       BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
+  // The class or namespace whose name is in front of the last "::". It can have
+  // the target from another scope, and functions of several ones. Null if it
+  // depends on a template parameter, and for "using enum".
+  UsingDeclarationStatement.setDataPrototype(
+      "SgScopeStatement*", "named_scope", "= NULL", NO_CONSTRUCTOR_PARAMETER,
+      BUILD_ACCESS_FUNCTIONS, NO_TRAVERSAL, NO_DELETE);
 
   UsingDirectiveStatement.setFunctionPrototype(
       "HEADER_USING_DIRECTIVE_STATEMENT", "../Grammar/Statement.code");

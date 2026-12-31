@@ -513,6 +513,8 @@ The format requires every `SgUsingDeclarationStatement` to carry its exact
 `source_terminal_name` and `is_inheriting_constructor` state. The terminal may
 be empty only for a synthesized declaration without a source surface; readers
 never derive it from a semantic declaration or template-specialization name.
+The `named_scope` edge leads to the class or namespace that the source names,
+unless it depends on a template parameter.
 
 Function and auxiliary-declaration ownership is exact: function records require
 their parameter list, function and return types, and semantic scope; external

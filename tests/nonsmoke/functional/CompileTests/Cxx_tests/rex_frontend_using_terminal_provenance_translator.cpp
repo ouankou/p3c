@@ -14,6 +14,8 @@ struct ExpectedUsing {
   std::string terminal;
   std::vector<std::string> qualifier_tokens;
   bool inheriting_constructor = false;
+  // The class that the qualifier names, empty if it depends on a parameter
+  std::string named_class;
 };
 
 std::string owningClassName(SgUsingDeclarationStatement *statement) {
@@ -42,6 +44,12 @@ void requireUsing(SgUsingDeclarationStatement *statement,
   ROSE_ASSERT((statement->get_declaration() != nullptr) !=
               (statement->get_initializedName() != nullptr));
 
+  auto *named = isSgClassDefinition(statement->get_named_scope());
+  ROSE_ASSERT((named != nullptr) == !expected.named_class.empty());
+  ROSE_ASSERT(named == nullptr ||
+              named->get_declaration()->get_name().getString().rfind(
+                  expected.named_class, 0) == 0);
+
   Sg_File_Info *source = statement->get_startOfConstruct();
   ROSE_ASSERT(source != nullptr);
   ROSE_ASSERT(source->get_line() > 0);
@@ -57,15 +65,28 @@ int main(int argc, char **argv) {
   ROSE_ASSERT(frontendExitStatus(project) == 0);
 
   const std::vector<ExpectedUsing> expected = {
-      {"RexUsingDerived", "rex_call", {"RexUsingOverloads::"}, false},
-      {"RexUsingDerived", "operator()", {"RexUsingOverloads::"}, false},
+      {"RexUsingDerived",
+       "rex_call",
+       {"RexUsingOverloads::"},
+       false,
+       "RexUsingOverloads"},
+      {"RexUsingDerived",
+       "operator()",
+       {"RexUsingOverloads::"},
+       false,
+       "RexUsingOverloads"},
       {"RexUsingDependent", "T", {"T::"}, true},
       {"RexUsingDependent", "rex_call", {"T::"}, false},
       {"RexUsingConcrete",
        "RexUsingTemplateBase",
        {"RexUsingTemplateBase<long>::"},
-       true},
-      {"RexUsingConcrete", "rex_call", {"RexUsingTemplateBase<long>::"}, false},
+       true,
+       "RexUsingTemplateBase"},
+      {"RexUsingConcrete",
+       "rex_call",
+       {"RexUsingTemplateBase<long>::"},
+       false,
+       "RexUsingTemplateBase"},
   };
 
   std::multimap<std::pair<std::string, std::string>,
