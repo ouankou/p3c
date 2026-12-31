@@ -1,5 +1,6 @@
 #include "sage3basic.h"
 
+#include "AstNodes/Expression/ExpressionTypeClassification.h"
 #include "roupExpressions.h"
 
 #include "Rose/Integer128Value.h"
@@ -133,6 +134,22 @@ SgType *buildFundamentalType(RoupFundamentalType type) {
     unsupported("a decimal floating-point type");
   }
   ROSE_ABORT();
+}
+
+bool isObjectType(SgType *type) {
+  type = Rose::AST::unspelledType(type);
+  return isSgClassType(type) != nullptr || isSgNonrealType(type) != nullptr;
+}
+
+// An object needs a conversion function to have a value of another type.
+SgExpression *requireValue(SgExpression *operand, SgType *type,
+                           const std::string &spelling) {
+  SgType *result = Rose::AST::unspelledType(type);
+  if (isObjectType(Rose::AST::referencedType(operand->get_type())) &&
+      (result->isIntegerType() || result->isFloatType() ||
+       isSgEnumType(result) != nullptr || isSgPointerType(result) != nullptr))
+    unsupported("the conversion of an object in '" + spelling + "'");
+  return operand;
 }
 
 using Operator = DirectiveExpressions::Operator;
@@ -311,13 +328,19 @@ SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
     return expressions_.names.buildThis();
   case ROUP_EXPR_KIND_SIZEOF:
     return buildSizeof(kind.sizeof_);
+  case ROUP_EXPR_KIND_ALIGNOF:
+    return buildAlignof(kind.alignof_);
+  case ROUP_EXPR_KIND_NOEXCEPT:
+    return SageBuilder::buildNoexceptOp(build(*kind.noexcept_));
+  case ROUP_EXPR_KIND_CONSTRUCT:
+    return buildConstruct(kind.construct, spelling(expression.span));
   case ROUP_EXPR_KIND_PARENTHESIZED: {
     SgExpression *inner = build(*kind.parenthesized);
     inner->set_need_paren(true);
     return inner;
   }
   case ROUP_EXPR_KIND_CAST:
-    return buildCast(kind.cast);
+    return buildCast(kind.cast, spelling(expression.span));
   case ROUP_EXPR_KIND_UNARY:
     return buildUnary(kind.unary);
   case ROUP_EXPR_KIND_BINARY:
@@ -334,6 +357,10 @@ SgExpression *RoupExpressions::build(const RoupExpr &expression) const {
     return buildBinary(operatorOf(kind.assignment.op), *kind.assignment.target,
                        *kind.assignment.value);
   case ROUP_EXPR_KIND_CALL: {
+    if (kind.call.callee->kind.tag == ROUP_EXPR_KIND_NAME)
+      if (SgType *type = findType(kind.call.callee->kind.name, false))
+        return buildConstruct(type, kind.call.arguments,
+                              spelling(expression.span));
     SgExprListExp *arguments = buildList(kind.call.arguments);
     return expressions_.buildCall(buildCallee(*kind.call.callee, *arguments),
                                   arguments);
@@ -440,7 +467,8 @@ SgExpression *RoupExpressions::buildLiteral(const RoupLiteral &literal,
       return sourceLiteral(SageBuilder::buildDoubleVal_nfi(
           std::strtod(decimalOf(literal.real).c_str(), nullptr), spelling));
     case ROUP_C_REAL_SUFFIX_LONG_DOUBLE:
-      unsupported("the number '" + spelling + "'");
+      return sourceLiteral(SageBuilder::buildLongDoubleVal_nfi(
+          std::strtold(decimalOf(literal.real).c_str(), nullptr), spelling));
     }
     ROSE_ABORT();
   case ROUP_LITERAL_CHARACTER: {
@@ -506,7 +534,65 @@ RoupExpressions::buildSizeof(const RoupTypeOrExpression &operand) const {
              : SageBuilder::buildSizeOfOp(built.expression, type);
 }
 
-SgExpression *RoupExpressions::buildCast(const RoupExprKindCast &cast) const {
+SgExpression *
+RoupExpressions::buildAlignof(const RoupExprKindAlignof &expression) const {
+  SgType *type = SageInterface::requireTargetSizeType(directive_);
+  const auto kind = expression.operator_ == ROUP_ALIGNOF_OPERATOR_REQUIRED
+                        ? SgExpression::e_alignof
+                        : SgExpression::e_preferred_alignof;
+  const Operand built = buildOperand(expression.operand);
+  return built.type != nullptr
+             ? SageBuilder::buildAlignOfOp(built.type, type, kind)
+             : SageBuilder::buildAlignOfOp(built.expression, type, kind);
+}
+
+SgExpression *
+RoupExpressions::buildConstruct(const RoupExprKindConstruct &construct,
+                                const std::string &spelling) const {
+  SgType *type = buildType(*construct.type_name);
+  if (construct.arguments.tag == ROUP_CONSTRUCTOR_ARGUMENTS_PARENTHESIZED)
+    return buildConstruct(type, construct.arguments.parenthesized, spelling);
+  const RoupInitializerElementList &elements = construct.arguments.braced;
+  if (elements.count != 1 || elements.items->designators.count != 0 ||
+      elements.items->value.tag != ROUP_INITIALIZER_EXPRESSION)
+    unsupported("'" + spelling + "'");
+  return buildConstruct(type, *elements.items->value.expression, true,
+                        spelling);
+}
+
+SgExpression *
+RoupExpressions::buildConstruct(SgType *type, const RoupExprList &arguments,
+                                const std::string &spelling) const {
+  if (arguments.count != 1)
+    unsupported("'" + spelling + "'");
+  return buildConstruct(type, *arguments.items, false, spelling);
+}
+
+SgExpression *
+RoupExpressions::buildConstruct(SgType *type, const RoupExpr &value,
+                                bool is_list,
+                                const std::string &spelling) const {
+  if (isObjectType(type))
+    unsupported("the construction of an object in '" + spelling + "'");
+  SgExpression *operand = requireValue(build(value), type, spelling);
+  if (is_list) {
+    SgExprListExp *values = SageBuilder::buildExprListExp();
+    values->append_expression(operand);
+    operand = SageBuilder::buildAggregateInitializer(
+        values, type,
+        SgAggregateInitializer::e_aggregate_initializer_source_braced);
+  }
+  // If T isn't a class, "T(value)" means the same as "(T)value".
+  SgCastExp *cast =
+      SageBuilder::buildCastExp(operand, type, SgCastExp::e_C_style_cast);
+  cast->set_cast_type(is_list ? SgCastExp::e_functional_list_cast
+                              : SgCastExp::e_functional_cast);
+  cast->validate_semantic_conversion();
+  return cast;
+}
+
+SgExpression *RoupExpressions::buildCast(const RoupExprKindCast &cast,
+                                         const std::string &spelling) const {
   const auto style = [&] {
     switch (cast.style) {
     case ROUP_CAST_STYLE_PARENTHESIZED:
@@ -523,7 +609,8 @@ SgExpression *RoupExpressions::buildCast(const RoupExprKindCast &cast) const {
     ROSE_ABORT();
   }();
   SgType *type = buildType(*cast.type_name);
-  return SageBuilder::buildCastExp(build(*cast.operand), type, style);
+  return SageBuilder::buildCastExp(
+      requireValue(build(*cast.operand), type, spelling), type, style);
 }
 
 SgExpression *
@@ -627,6 +714,18 @@ SgType *RoupExpressions::buildType(const RoupCType &type) const {
     else
       result = SageBuilder::buildReferenceType(result);
     break;
+  case ROUP_C_TYPE_KIND_ARRAY: {
+    if (kind.array.bound.tag != ROUP_C_ARRAY_BOUND_EXPRESSION ||
+        (result = buildType(*kind.array.element)) == nullptr)
+      return nullptr;
+    SgExpression *bound = build(*kind.array.bound.expression);
+    if (!SageInterface::evaluateConstIntegerExpression(bound).hasValue_) {
+      SageInterface::deleteAST(bound);
+      return nullptr;
+    }
+    result = SageBuilder::buildArrayType(result, bound);
+    break;
+  }
   default:
     break;
   }

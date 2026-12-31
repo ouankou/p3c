@@ -16,6 +16,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_cancellation.c
     rex_omp_lowering_clause_members.cpp
     rex_omp_lowering_clause_pointers.c
+    rex_omp_lowering_clause_type_operators.c
     rex_omp_lowering_bit_int.c
     rex_omp_lowering_clause_types.cpp
     rex_omp_collapse_constant_expression.c

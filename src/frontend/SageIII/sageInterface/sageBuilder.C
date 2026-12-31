@@ -12155,6 +12155,10 @@ classifyTransformationCast(SgExpression *operand, SgType *result_type,
   if (SageInterface::isEquivalentType(source_type, result_type)) {
     return SgCastExp::e_semantic_conversion_NoOp;
   }
+  if (Rose::AST::isDependentType(source) ||
+      Rose::AST::isDependentType(target)) {
+    return SgCastExp::e_semantic_conversion_Dependent;
+  }
   if (isSgTypeVoid(target) != nullptr) {
     return SgCastExp::e_semantic_conversion_ToVoid;
   }
