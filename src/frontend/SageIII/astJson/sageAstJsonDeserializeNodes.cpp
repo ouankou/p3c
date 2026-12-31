@@ -1284,6 +1284,28 @@ aggregateSourceElementRolesFromJson(const JsonValue &properties) {
   return result;
 }
 
+// Tells which members of a class an "#include" in its body brings. The list is
+// empty if no member comes from another file.
+static SgUnsignedCharList
+sourceMemberRolesFromJson(const JsonValue &properties,
+                          const SgDeclarationStatementPtrList &members) {
+  const JsonValue &roles = properties.at("source_member_roles");
+  if (roles.kind != JsonValue::Kind::Array ||
+      (!roles.array.empty() && roles.array.size() != members.size()))
+    throw std::runtime_error(
+        "AST JSON class does not have one source role for each member");
+  SgUnsignedCharList result;
+  for (const JsonValue &entry : roles.array) {
+    const int64_t role = entry.asInt();
+    if (role != SgClassDefinition::e_source_member_ast &&
+        role != SgClassDefinition::e_source_member_include_expansion)
+      throw std::runtime_error(
+          "AST JSON class member has an invalid source role");
+    result.push_back(static_cast<unsigned char>(role));
+  }
+  return result;
+}
+
 AssignmentInitializerSourceFields
 assignmentInitializerSourceFieldsFromJson(const JsonValue &properties) {
   return {requiredEnum<
@@ -6646,6 +6668,8 @@ void linkNodeEdges(const NodeRecord &record, const NodeMap &nodes) {
         def->get_inheritances(), record, "inheritances", nodes, def);
     appendEdgeList<SgDeclarationStatementPtrList, SgDeclarationStatement>(
         def->get_members(), record, "members", nodes, def);
+    def->set_source_member_roles(
+        sourceMemberRolesFromJson(record.properties, def->get_members()));
     return;
   }
   if (SgCtorInitializerList *ctors = isSgCtorInitializerList(node)) {
