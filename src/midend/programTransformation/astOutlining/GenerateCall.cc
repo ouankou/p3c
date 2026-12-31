@@ -177,103 +177,57 @@ static void appendExplicitTemplateArguments(
               param_index);
       ROSE_ABORT();
     }
+    const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
+        findLocalTypeTemplateArgument(local_type_template_plan, param_index);
     SgTemplateArgument *argument = nullptr;
-    switch (param->get_parameterType()) {
-    case SgTemplateParameter::type_parameter: {
-      SgType *arg_type = param->get_type();
-      const Outliner::OutlinedLocalTypeTemplateEntry *local_type_entry =
-          findLocalTypeTemplateArgument(local_type_template_plan, param_index);
-      if (local_type_entry != NULL) {
-        SgFunctionDeclaration *call_function =
-            SageInterface::getEnclosingFunctionDeclaration(call_scope, true);
-        if (local_type_entry->argument == NULL ||
-            local_type_entry->defining_parameter_type == NULL ||
-            local_type_entry->owning_function == NULL ||
-            !ASTtools::isLexicallyWithinFunction(
-                call_function, local_type_entry->owning_function) ||
-            isSgTemplateType(arg_type) == NULL) {
-          fprintf(
-              stderr,
-              "REX_OUTLINER_INVARIANT[local-type-call-argument]: "
-              "parameter index=%d source=%p generated=%p owner=%p "
-              "call-function=%p does not identify one visible exact local "
-              "type argument\n",
-              param_index, static_cast<void *>(local_type_entry->argument),
-              static_cast<void *>(local_type_entry->defining_parameter_type),
-              static_cast<void *>(local_type_entry->owning_function),
-              static_cast<void *>(call_function));
-          ROSE_ABORT();
-        }
-        arg_type = SageInterface::typeForNewOwner(local_type_entry->argument);
-      }
-      if (isSgTemplateType(arg_type) == NULL &&
-          isSgNonrealType(arg_type) == NULL && local_type_entry == NULL) {
+    if (local_type_entry != nullptr) {
+      SgFunctionDeclaration *call_function =
+          SageInterface::getEnclosingFunctionDeclaration(call_scope, true);
+      if (local_type_entry->argument == NULL ||
+          local_type_entry->defining_parameter_type == NULL ||
+          local_type_entry->owning_function == NULL ||
+          !ASTtools::isLexicallyWithinFunction(
+              call_function, local_type_entry->owning_function) ||
+          isSgTemplateType(param->get_type()) == NULL) {
         fprintf(stderr,
-                "REX_OUTLINER_INVARIANT[template-argument-identity]: type "
-                "parameter at position %d has no exact template-parameter "
-                "type identity\n",
-                param_index);
+                "REX_OUTLINER_INVARIANT[local-type-call-argument]: "
+                "parameter index=%d source=%p generated=%p owner=%p "
+                "call-function=%p does not identify one visible exact local "
+                "type argument\n",
+                param_index, static_cast<void *>(local_type_entry->argument),
+                static_cast<void *>(local_type_entry->defining_parameter_type),
+                static_cast<void *>(local_type_entry->owning_function),
+                static_cast<void *>(call_function));
         ROSE_ABORT();
       }
-      argument = new SgTemplateArgument(arg_type, true);
-      break;
-    }
-    case SgTemplateParameter::nontype_parameter: {
-      SgInitializedName *initialized_name = param->get_initializedName();
-      if (initialized_name == NULL ||
-          initialized_name->get_name().getString().empty()) {
+      argument = SageBuilder::buildTemplateArgument(
+          SageInterface::typeForNewOwner(local_type_entry->argument));
+    } else {
+      SgInitializedName *value = param->get_initializedName();
+      if (param->get_parameterType() ==
+              SgTemplateParameter::nontype_parameter &&
+          (value == NULL || value->get_name().getString().empty())) {
         fprintf(stderr,
                 "REX_OUTLINER_INVARIANT[template-argument-identity]: "
                 "non-type parameter at position %d has no exact name\n",
                 param_index);
         ROSE_ABORT();
       }
-      SgTemplateParameterVal *arg_expr =
-          SageBuilder::buildTemplateParameterVal_nfi(param_index, param);
-      if (surface == ExplicitTemplateArgumentSurface::generated_reference) {
-        SageInterface::setOneSourcePositionForTransformation(arg_expr);
-      }
-      argument = new SgTemplateArgument(arg_expr, true);
-      break;
+      argument = SageBuilder::buildTemplateArgument(param, param_index);
+      if (surface == ExplicitTemplateArgumentSurface::generated_reference &&
+          argument->get_expression() != nullptr)
+        SageInterface::setOneSourcePositionForTransformation(
+            argument->get_expression());
     }
-    case SgTemplateParameter::template_parameter: {
-      argument = new SgTemplateArgument(param, true);
-      break;
-    }
-    default:
-      fprintf(stderr,
-              "REX_OUTLINER_INVARIANT[template-argument-identity]: template "
-              "parameter at position %d has unsupported kind=%d\n",
-              param_index, static_cast<int>(param->get_parameterType()));
-      ROSE_ABORT();
-    }
-    ROSE_ASSERT(argument != nullptr);
-    ASTtools::publishTemplateParameterPackExpansion(param, argument);
     args.push_back(argument);
     ++param_index;
-  }
-}
-
-void Outliner::removeSourcePositions(SgNode *tree) {
-  for (SgNode *node : RoseAst(tree)) {
-    auto *located = isSgLocatedNode(node);
-    if (located == nullptr)
-      continue;
-    delete located->get_startOfConstruct();
-    located->set_startOfConstruct(nullptr);
-    delete located->get_endOfConstruct();
-    located->set_endOfConstruct(nullptr);
-    if (auto *expression = isSgExpression(located)) {
-      delete expression->get_operatorPosition();
-      expression->set_operatorPosition(nullptr);
-    }
   }
 }
 
 // The nodes of a name that is built here have no place in the source.
 static SgTemplateArgument *copyArgument(const SgTemplateArgument *argument) {
   SgTemplateArgument *copy = SageInterface::deepCopy(argument);
-  Outliner::removeSourcePositions(copy);
+  SageInterface::removeSourcePositions(copy);
   return copy;
 }
 

@@ -4446,6 +4446,22 @@ bool preservesSynthesizedImplicitConversionRole(
 bool hasExactSemanticOutputIdentity(SgLocatedNode *located);
 } // namespace
 
+void SageInterface::removeSourcePositions(SgNode *tree) {
+  for (SgNode *node : RoseAst(tree)) {
+    auto *located = isSgLocatedNode(node);
+    if (located == nullptr)
+      continue;
+    delete located->get_startOfConstruct();
+    located->set_startOfConstruct(nullptr);
+    delete located->get_endOfConstruct();
+    located->set_endOfConstruct(nullptr);
+    if (auto *expression = isSgExpression(located)) {
+      delete expression->get_operatorPosition();
+      expression->set_operatorPosition(nullptr);
+    }
+  }
+}
+
 void SageInterface::setSourcePositionForTransformation(SgNode *root) {
   if (root == nullptr) {
     fprintf(stderr,

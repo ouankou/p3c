@@ -458,6 +458,10 @@ buildUnsignedLongLongIntValHex(unsigned long long v = 0);
 ROSE_DLL_API SgUnsignedLongLongIntVal *
 buildUnsignedLongLongIntVal_nfi(unsigned long long v, const std::string &str);
 
+//! A new use of a template parameter's type, without the ellipsis of a pack
+ROSE_DLL_API SgTemplateType *
+buildTemplateParameterUse(const SgTemplateType *type);
+
 //! Build an template parameter value expression
 ROSE_DLL_API SgTemplateParameterVal *
 buildTemplateParameterVal(int template_parameter_position,
@@ -2679,6 +2683,11 @@ namespace Templates {
 
 SgTemplateArgument *buildTemplateArgument(SgType *t);
 SgTemplateArgument *buildTemplateArgument(SgExpression *e);
+//! The argument that stands for a template's own parameter, such as those of
+//! `Box<T, N>` in the class template `Box`. The parameter is the one with this
+//! position in its list.
+ROSE_DLL_API SgTemplateArgument *
+buildTemplateArgument(SgTemplateParameter *parameter, int position);
 SgTemplateArgument *buildTemplateArgument(int v);
 SgTemplateArgument *buildTemplateArgument(bool v);
 

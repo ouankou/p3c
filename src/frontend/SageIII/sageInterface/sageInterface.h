@@ -894,6 +894,9 @@ ROSE_DLL_API void setOneSourcePositionForTransformation(SgNode *node);
 //! Set current node's source position as NULL
 ROSE_DLL_API void setOneSourcePositionNull(SgNode *node);
 
+//! Remove the positions of the nodes in a tree, so that they can get new ones.
+ROSE_DLL_API void removeSourcePositions(SgNode *tree);
+
 //! Recursively set source position info(Sg_File_Info) as transformation
 //! generated
 ROSE_DLL_API void setSourcePositionForTransformation(SgNode *root);

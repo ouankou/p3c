@@ -436,22 +436,6 @@ std::set<std::string> ASTtools::namedTemplateParameters(SgNode *root) {
   return found.names;
 }
 
-SgTemplateType *ASTtools::templateParameterUse(const SgTemplateType *type) {
-  ROSE_ASSERT(type != nullptr && type->get_tpl_args().empty());
-  ROSE_ASSERT(!type->get_is_pack_substitution());
-  auto *use = new SgTemplateType(type->get_name());
-  use->set_template_parameter_position(type->get_template_parameter_position());
-  use->set_template_parameter_depth(type->get_template_parameter_depth());
-  use->set_template_parameter(type->get_template_parameter());
-  const auto &identity = type->get_canonical_source_identity();
-  ROSE_ASSERT(identity.has_value() ==
-              (type->get_template_parameter_depth() >= 0 &&
-               type->get_template_parameter_position() >= 0));
-  if (identity.has_value())
-    use->initialize_canonical_source_identity(*identity);
-  return use;
-}
-
 std::string ASTtools::templateParameterName(const SgTemplateParameter *param) {
   if (param == NULL)
     return "";
@@ -474,55 +458,6 @@ std::string ASTtools::templateParameterName(const SgTemplateParameter *param) {
     return template_decl->get_name().getString();
 
   return "";
-}
-
-void ASTtools::publishTemplateParameterPackExpansion(
-    const SgTemplateParameter *parameter, SgTemplateArgument *argument) {
-  if (parameter == nullptr || argument == nullptr) {
-    std::cerr << "REX_OUTLINER_INVARIANT[template-argument-pack-surface]: null "
-                 "template parameter or argument"
-              << std::endl;
-    ROSE_ABORT();
-  }
-  if (argument->get_is_pack_element()) {
-    std::cerr << "REX_OUTLINER_INVARIANT[template-argument-pack-surface]: "
-                 "argument already has a pack-expansion owner"
-              << std::endl;
-    ROSE_ABORT();
-  }
-  if (!parameter->get_is_parameter_pack()) {
-    return;
-  }
-
-  if (argument->get_argumentType() == SgTemplateArgument::type_argument) {
-    SgType *semantic_type = argument->get_type();
-    if (semantic_type == nullptr || semantic_type != parameter->get_type() ||
-        argument->get_sourceSpelledType() != nullptr) {
-      std::cerr
-          << "REX_OUTLINER_INVARIANT[template-argument-pack-surface]: type "
-             "pack argument does not reference its exact parameter type"
-          << std::endl;
-      ROSE_ABORT();
-    }
-
-    // The semantic argument keeps the exact template-parameter type.  Its
-    // spelling surface is a distinct use and must not inherit the declaration
-    // ellipsis, otherwise `T...` becomes `T......` when the argument expansion
-    // is emitted below.
-    if (SgTemplateType *parameter_type = isSgTemplateType(semantic_type)) {
-      ROSE_ASSERT(parameter_type->get_tpl_args().empty());
-      ROSE_ASSERT(!parameter_type->get_is_pack_substitution());
-      argument->set_sourceSpelledType(templateParameterUse(parameter_type));
-    } else if (isSgNonrealType(semantic_type) == nullptr) {
-      std::cerr
-          << "REX_OUTLINER_INVARIANT[template-argument-pack-surface]: type "
-             "pack has no exact template-parameter type identity"
-          << std::endl;
-      ROSE_ABORT();
-    }
-  }
-
-  argument->set_is_pack_element(true);
 }
 
 // ========================================================================

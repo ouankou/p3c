@@ -11683,6 +11683,23 @@ static void requireTemplateParameterValueInput(int position,
   }
 }
 
+SgTemplateType *
+SageBuilder::buildTemplateParameterUse(const SgTemplateType *type) {
+  ROSE_ASSERT(type != nullptr && type->get_tpl_args().empty());
+  ROSE_ASSERT(!type->get_is_pack_substitution());
+  auto *use = new SgTemplateType(type->get_name());
+  use->set_template_parameter_position(type->get_template_parameter_position());
+  use->set_template_parameter_depth(type->get_template_parameter_depth());
+  use->set_template_parameter(type->get_template_parameter());
+  const auto &identity = type->get_canonical_source_identity();
+  ROSE_ASSERT(identity.has_value() ==
+              (type->get_template_parameter_depth() >= 0 &&
+               type->get_template_parameter_position() >= 0));
+  if (identity.has_value())
+    use->initialize_canonical_source_identity(*identity);
+  return use;
+}
+
 SgTemplateParameterVal *
 SageBuilder::buildTemplateParameterVal(int template_parameter_position,
                                        SgTemplateParameter *parameter) {
@@ -21940,6 +21957,48 @@ SgTemplateArgument *buildTemplateArgument(SgType *t) {
 
 SgTemplateArgument *buildTemplateArgument(SgExpression *e) {
   return new SgTemplateArgument(e, true);
+}
+
+SgTemplateArgument *buildTemplateArgument(SgTemplateParameter *parameter,
+                                          int position) {
+  SgTemplateArgument *argument = nullptr;
+  auto *type = isSgTemplateType(parameter->get_type());
+  switch (parameter->get_parameterType()) {
+  case SgTemplateParameter::type_parameter:
+    if (type == nullptr && isSgNonrealType(parameter->get_type()) == nullptr) {
+      fprintf(stderr,
+              "REX_AST_INVARIANT[template-parameter-argument]: parameter %d "
+              "has no template parameter type\n",
+              position);
+      ROSE_ABORT();
+    }
+    // The type of a pack is written with its own ellipsis, which the argument
+    // has as well.
+    argument = new SgTemplateArgument(
+        type != nullptr && parameter->get_is_parameter_pack()
+            ? SageBuilder::buildTemplateParameterUse(type)
+            : parameter->get_type(),
+        true);
+    break;
+  case SgTemplateParameter::nontype_parameter: {
+    SgTemplateParameterVal *value =
+        SageBuilder::buildTemplateParameterVal_nfi(position, parameter);
+    value->set_literal_spelling_form(SgValueExp::e_literal_canonical_generated);
+    argument = new SgTemplateArgument(value, true);
+    break;
+  }
+  case SgTemplateParameter::template_parameter:
+    argument = new SgTemplateArgument(parameter, true);
+    break;
+  default:
+    fprintf(stderr,
+            "REX_AST_INVARIANT[template-parameter-argument]: parameter %d has "
+            "the unknown kind %d\n",
+            position, static_cast<int>(parameter->get_parameterType()));
+    ROSE_ABORT();
+  }
+  argument->set_is_pack_element(parameter->get_is_parameter_pack());
+  return argument;
 }
 
 SgTemplateArgument *buildTemplateArgument(int v) {
