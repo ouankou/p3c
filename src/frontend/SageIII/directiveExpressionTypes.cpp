@@ -65,6 +65,12 @@ bool isObject(SgType *type) {
          isSgClassType(DirectiveExpressionTypes::valueType(type)) != nullptr;
 }
 
+// The type that arithmetic uses for an operand of the type
+SgType *operandType(SgExpression *operand, SgType *type) {
+  SgType *promoted = promotedBitField(operand);
+  return promoted != nullptr ? promoted : type;
+}
+
 // The type of conditions
 SgType *truthType() {
   if (SageInterface::is_C_language())
@@ -150,7 +156,8 @@ SgType *DirectiveExpressionTypes::ofUnary(Operator operation,
   }
   if (!isArithmetic(type))
     fail("sign has a non-arithmetic operand");
-  return arithmeticType(type, SageBuilder::buildIntType());
+  return arithmeticType(operandType(operand, type),
+                        SageBuilder::buildIntType());
 }
 
 std::string DirectiveExpressionTypes::ofOrdering(SgExpression *lhs,
@@ -233,7 +240,8 @@ SgType *DirectiveExpressionTypes::ofBinary(Operator operation,
     // The operands of a shift are promoted on their own.
     if (operation == SgFunctionCallExp::e_binary_left_shift ||
         operation == SgFunctionCallExp::e_binary_right_shift)
-      return arithmeticType(lhs_type, SageBuilder::buildIntType());
+      return arithmeticType(operandType(lhs, lhs_type),
+                            SageBuilder::buildIntType());
     break;
   case BuiltInOperator::order:
   case BuiltInOperator::equality:
@@ -263,7 +271,7 @@ SgType *DirectiveExpressionTypes::ofBinary(Operator operation,
   }
   if (!isArithmetic(lhs_type) || !isArithmetic(rhs_type))
     fail("arithmetic operation has a non-arithmetic operand");
-  return arithmeticType(lhs_type, rhs_type);
+  return arithmeticType(operandType(lhs, lhs_type), operandType(rhs, rhs_type));
 }
 
 SgType *
@@ -323,7 +331,8 @@ DirectiveExpressionTypes::ofConditional(SgExpression *condition,
           is_object && (qualifiers.is_volatile || others.is_volatile));
   }
   if (arithmetic)
-    return arithmeticType(true_type, false_type);
+    return arithmeticType(operandType(true_expression, true_type),
+                          operandType(false_expression, false_type));
   SgType *pointer = commonPointerType(true_type, false_type, directive_);
   if (pointer == nullptr)
     fail("conditional has operands without a common type");

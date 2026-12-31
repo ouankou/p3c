@@ -668,6 +668,8 @@ set(_standard_c c17)
 set(_standard_cpp c++17)
 foreach(_input
     rex_openmp_associated_operators.cpp
+    rex_openmp_bit_fields.c
+    rex_openmp_bit_fields.cpp
     rex_openmp_built_in_operators.cpp
     rex_openmp_conditional_operands.cpp
     rex_openmp_conversions.cpp
