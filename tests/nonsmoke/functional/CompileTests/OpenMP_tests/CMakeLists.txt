@@ -673,6 +673,7 @@ foreach(_input
     rex_openmp_bit_fields.c
     rex_openmp_bit_fields.cpp
     rex_openmp_built_in_operators.cpp
+    rex_openmp_casts.cpp
     rex_openmp_conditional_operands.cpp
     rex_openmp_conversions.cpp
     rex_openmp_expression_types.c

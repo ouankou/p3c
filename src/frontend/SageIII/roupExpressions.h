@@ -48,7 +48,16 @@ private:
   SgExpression *buildLiteral(const RoupLiteral &literal,
                              const std::string &spelling) const;
   SgExpression *buildSizeof(const RoupTypeOrExpression &operand) const;
-  SgExpression *buildCast(const RoupExprKindCast &cast) const;
+  SgExpression *buildAlignof(const RoupExprKindAlignof &expression) const;
+  // "T(value)" and "T{value}"
+  SgExpression *buildConstruct(const RoupExprKindConstruct &construct,
+                               const std::string &spelling) const;
+  SgExpression *buildConstruct(SgType *type, const RoupExprList &arguments,
+                               const std::string &spelling) const;
+  SgExpression *buildConstruct(SgType *type, const RoupExpr &value,
+                               bool is_list, const std::string &spelling) const;
+  SgExpression *buildCast(const RoupExprKindCast &cast,
+                          const std::string &spelling) const;
   SgExpression *buildUnary(const RoupExprKindUnary &unary) const;
   SgExpression *buildBinary(DirectiveExpressions::Operator operation,
                             const RoupExpr &left, const RoupExpr &right) const;
