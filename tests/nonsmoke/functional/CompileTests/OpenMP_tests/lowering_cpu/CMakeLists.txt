@@ -135,6 +135,7 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_structured_bindings.cpp
     rex_omp_lowering_standard_library.cpp
     rex_omp_lowering_static_definitions.c
+    rex_omp_lowering_static_templates.cpp
     rex_omp_lowering_target_variables.cpp
     rex_omp_lowering_taskloop.c
     rex_omp_lowering_taskloop.cpp

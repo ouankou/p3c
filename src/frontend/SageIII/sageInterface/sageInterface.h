@@ -550,6 +550,10 @@ ROSE_DLL_API bool isCallToParticularFunction(SgFunctionDeclaration *decl,
 ROSE_DLL_API bool isCallToParticularFunction(const std::string &qualifiedName,
                                              size_t arity, SgExpression *e);
 
+//! Whether only classes declare a function (or its template), as their friend.
+//! Then only its arguments make it known; no qualified name finds it.
+ROSE_DLL_API bool isHiddenFriend(SgFunctionDeclaration *function);
+
 //! Check if a declaration has a "static' modifier
 bool ROSE_DLL_API isStatic(SgDeclarationStatement *stmt);
 

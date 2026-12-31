@@ -370,6 +370,7 @@ static void preserveMovedNamespaceFunctionBindings(SgBasicBlock *func_body) {
 
     SgStringList qualifier_tokens;
     if (isSgClassDefinition(function_declaration->get_scope()) ||
+        SageInterface::isHiddenFriend(function_declaration) ||
         !collectNamedNamespaceQualifierTokens(function_declaration->get_scope(),
                                               qualifier_tokens))
       continue;
@@ -1504,6 +1505,27 @@ static bool qualifierForMembers(SgScopeStatement *scope, SgStringList &tokens) {
       tokens.insert(tokens.begin(), SageInterface::get_name(owner) + "::");
     scope = owner->get_scope();
   }
+}
+
+// The name of a function or variable with written template arguments gets the
+// qualifier from the global scope on. Name qualification finds it by the number
+// of scopes.
+static void writeQualifier(SgNonrealRefExp *name) {
+  SgDeclarationStatement *declaration =
+      name->get_resolved_function_declaration();
+  if (declaration == nullptr)
+    declaration = name->get_resolved_variable_declaration();
+  if (declaration == nullptr || name->get_explicit_global_qualification())
+    return;
+  if (auto *function = isSgFunctionDeclaration(declaration))
+    if (SageInterface::isHiddenFriend(function))
+      return;
+  int length = 1;
+  for (SgScopeStatement *scope = declaration->get_scope();
+       isSgGlobal(scope) == nullptr; scope = scope->get_scope())
+    ++length;
+  name->set_explicit_name_qualification_tokens(SgStringList());
+  name->set_explicit_name_qualification_length(length);
 }
 
 static void forgetParameterNames(SgFunctionType *function) {
@@ -4002,6 +4024,16 @@ void Outliner::forgetWrittenNames(SgNode *root) {
         SgNonrealDecl::e_source_elaboration_unspecified);
   };
   WrittenTypeResolver resolve_types;
+  auto forgetArguments =
+      [&resolve_types](const SgTemplateArgumentPtrList &arguments) {
+        for (SgTemplateArgument *argument : arguments) {
+          if (argument->get_source_type_global_qualification())
+            continue;
+          argument->set_source_type_qualification_present(false);
+          argument->get_source_type_qualification_tokens().clear();
+          argument->processDataMemberReferenceToPointers(&resolve_types);
+        }
+      };
   std::set<SgType *> types;
   for (SgNode *node : ASTtools::writtenNodes(root)) {
     for (const auto &member : node->returnDataMemberPointers())
@@ -4009,11 +4041,19 @@ void Outliner::forgetWrittenNames(SgNode *root) {
     if (isSgNonrealDecl(node))
       continue;
     node->processDataMemberReferenceToPointers(&resolve_types);
+    if (auto *name = isSgNonrealRefExp(node))
+      forgetArguments(name->get_templateArguments());
     // In a call through an object, the qualifier selects the function.
     if (!isSgDotExp(node->get_parent()) && !isSgArrowExp(node->get_parent())) {
       forgetReference(isSgMemberFunctionRefExp(node));
-      forgetReference(isSgTemplateMemberFunctionRefExp(node));
       forgetReference(isSgVarRefExp(node));
+      if (auto *function = isSgTemplateMemberFunctionRefExp(node)) {
+        forgetReference(function);
+        // The new function can be outside of the class.
+        function->set_need_qualifier(true);
+      }
+      if (auto *name = isSgNonrealRefExp(node))
+        writeQualifier(name);
     }
     if (auto *enumerator = isSgEnumVal(node)) {
       forgetReference(enumerator);
@@ -4078,15 +4118,8 @@ void Outliner::forgetWrittenNames(SgNode *root) {
     auto *named = isSgNamedType(type);
     auto *use =
         isSgNonrealDecl(named != nullptr ? named->get_declaration() : nullptr);
-    if (use == nullptr)
-      continue;
-    for (SgTemplateArgument *argument : use->get_tpl_args()) {
-      if (argument->get_source_type_global_qualification())
-        continue;
-      argument->set_source_type_qualification_present(false);
-      argument->get_source_type_qualification_tokens().clear();
-      argument->processDataMemberReferenceToPointers(&resolve_types);
-    }
+    if (use != nullptr)
+      forgetArguments(use->get_tpl_args());
   }
 }
 

@@ -691,39 +691,6 @@ bool declaration_has_exact_emitted_surface(
          require_exact_declaration_use_site(declaration).emitted;
 }
 
-bool is_hidden_friend_free_function_decl(SgFunctionDeclaration *decl) {
-  if (decl == NULL) {
-    return false;
-  }
-
-  bool has_lexical_friend_in_class_scope = false;
-  bool has_visible_nonclass_source_decl = false;
-
-  SgFunctionDeclaration *candidates[] = {
-      decl, isSgFunctionDeclaration(decl->get_firstNondefiningDeclaration()),
-      isSgFunctionDeclaration(decl->get_definingDeclaration())};
-
-  for (SgFunctionDeclaration *candidate : candidates) {
-    if (candidate == NULL) {
-      continue;
-    }
-
-    SgScopeStatement *parent_scope =
-        isSgScopeStatement(candidate->get_parent());
-    if (candidate->get_declarationModifier().isFriend() &&
-        is_class_like_scope_for_name_qualification(parent_scope)) {
-      has_lexical_friend_in_class_scope = true;
-    }
-
-    if (declaration_has_exact_emitted_surface(candidate) &&
-        !is_class_like_scope_for_name_qualification(parent_scope)) {
-      has_visible_nonclass_source_decl = true;
-    }
-  }
-
-  return has_lexical_friend_in_class_scope && !has_visible_nonclass_source_decl;
-}
-
 bool scopes_are_equivalent_for_name_qualification(SgScopeStatement *lhs,
                                                   SgScopeStatement *rhs) {
   return lhs == rhs || (lhs != NULL && rhs != NULL &&
@@ -14753,6 +14720,9 @@ NameQualificationTraversal::evaluateInheritedAttribute(
           nrRefExp, "name qualification");
       declstmt = SageInterface::requireCanonicalVariableTemplatePrimary(
           resolved_variable, "name qualification");
+    } else if (SgFunctionDeclaration *resolved_function =
+                   nrRefExp->get_resolved_function_declaration()) {
+      declstmt = resolved_function;
     } else if (nrdecl->get_templateDeclaration() != NULL) {
       declstmt = nrdecl->get_templateDeclaration();
     }
@@ -15139,6 +15109,22 @@ NameQualificationTraversal::evaluateInheritedAttribute(
       evaluateTemplateInstantiationDeclaration(instantiation, currentScope,
                                                currentStatement);
     }
+  }
+
+  // Behind an object, the function needs no name of its class.
+  if (auto *reference = isSgTemplateMemberFunctionRefExp(n);
+      reference != nullptr && isSgDotExp(reference->get_parent()) == nullptr &&
+      isSgArrowExp(reference->get_parent()) == nullptr) {
+    SgFunctionDeclaration *function =
+        reference->get_symbol()->get_declaration();
+    SgStatement *statement = qualificationUseSite(reference);
+    ASSERT_not_null(statement);
+    SgScopeStatement *scope = inheritedAttribute.get_currentScope();
+    if (scope == nullptr)
+      scope = statement->get_scope();
+    setFunctionReferenceNameQualification(
+        reference, function,
+        nameQualificationDepth(function, scope, statement));
   }
 
   SgPseudoDestructorRefExp *pseudoDestructorRefExp =
@@ -17321,16 +17307,13 @@ void NameQualificationTraversal::setFunctionReferenceNameQualification(
       has_explicit_global_friend_qualification(isSgFunctionDeclaration(
           functionDeclaration->get_definingDeclaration()));
 
-  if (isFriend && friend_class_def != NULL) {
-    if (!explicit_global_friend_decl && !has_explicit_ref_qualifier &&
-        is_hidden_friend_free_function_decl(functionDeclaration)) {
-      // Hidden friends are only reachable through ADL unless a real
-      // namespace/global redeclaration exists. Adding a namespace qualifier to
-      // such calls turns valid source into invalid qualified lookup.
-      outputNameQualificationLength = 0;
-      outputGlobalQualification = false;
-      qualifier = "";
-    } else if (!explicit_global_friend_decl) {
+  if (!has_explicit_ref_qualifier && !explicit_global_friend_decl &&
+      SageInterface::isHiddenFriend(functionDeclaration)) {
+    outputNameQualificationLength = 0;
+    outputGlobalQualification = false;
+    qualifier = "";
+  } else if (isFriend && friend_class_def != NULL) {
+    if (!explicit_global_friend_decl) {
       if (amountOfNameQualificationRequired == 0) {
         outputNameQualificationLength = 0;
         outputGlobalQualification = false;
