@@ -253,7 +253,9 @@ unsigned implementingConstructs(SgOmpClauseBodyStatement *directive) {
       break;
     }
   }
-  return constructs == kSimd ? constructs : constructs & ~kSimd;
+  if (constructs != kSimd)
+    return constructs & ~kSimd;
+  return canUseVectors(directive) ? constructs : kLoop;
 }
 
 } // namespace
@@ -363,6 +365,8 @@ void OmpSupport::chooseConstructs(SgSourceFile *file) {
   }
   for (const auto &[directive, constructs] : replacements) {
     if (leafConstructs(directive) != (kTarget | kSimd)) {
+      if (leafConstructs(directive) == kSimd)
+        returnIndices(directive);
       replaceDirective(directive, {constructs});
       continue;
     }

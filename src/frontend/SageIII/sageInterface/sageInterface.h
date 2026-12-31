@@ -1295,8 +1295,9 @@ isCanonicalForLoop(SgNode *loop, SgInitializedName **ivar = NULL,
                    bool *hasIncrementalIterationSpace = NULL,
                    bool *isInclusiveUpperBound = NULL);
 
-//! The parts of the header of a canonical loop. The stride is positive in both
-//! directions, and null if the loop counts by one with ++ or --.
+//! The parts of the header of a canonical loop. The stride is null if the loop
+//! counts by one with ++ or --. It is positive if a loop with increasing values
+//! adds it and one with decreasing values subtracts it.
 struct CanonicalLoopHeader {
   SgInitializedName *index = nullptr;
   SgExpression *lower = nullptr;
@@ -1304,11 +1305,21 @@ struct CanonicalLoopHeader {
   SgExpression *stride = nullptr;
   bool increasing = true;
   bool inclusive = false;
+  bool adds_stride = true;
 };
 
 //! Return whether the loop has a canonical form, with the parts of its header.
 ROSE_DLL_API bool isCanonicalForLoop(SgForStatement *loop,
                                      CanonicalLoopHeader &header);
+
+//! Return whether a type can be the type of a pointer, of an iterator or of
+//! something that only the instances of a template know.
+ROSE_DLL_API bool isIteratorOrDependentType(SgType *type);
+
+//! Return whether the loop would have a canonical form if its index was not
+//! such a type, with the parts of its header.
+ROSE_DLL_API bool isIteratorForLoop(SgForStatement *loop,
+                                    CanonicalLoopHeader &header);
 
 //! The first value of the index. The conversion that the source loop makes
 //! when it initializes the index is written out if it can change the value.
