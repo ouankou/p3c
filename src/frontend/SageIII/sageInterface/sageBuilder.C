@@ -18574,7 +18574,8 @@ SageBuilder::buildNonrealBaseClass(SgNonrealDecl *nrdecl, SgType *sourceType,
 }
 
 void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
-    SgSourceFile *sourceFile, const std::string &newFileName) {
+    SgSourceFile *sourceFile, const std::string &newFileName,
+    const std::set<std::string> &headers) {
   if (sourceFile == NULL || newFileName.empty()) {
     fprintf(stderr,
             "REX_SAGEBUILDER_INVARIANT[copied-source-identity]: source=%p "
@@ -18616,6 +18617,11 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
     ROSE_ABORT();
   }
 
+  std::set<int> renamedFileIds{originalFileId};
+  for (const std::string &header : headers)
+    if (const int id = Sg_File_Info::getIDFromFilename(header); id >= 0)
+      renamedFileIds.insert(id);
+
   class Traversal : public AstSimpleProcessing {
   public:
     struct SemanticLogicalIdentity {
@@ -18631,14 +18637,14 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
 
     Traversal(const std::string &newFileName, int newFileId,
               const std::string &physicalOutputName, int newPhysicalFileId,
-              int originalFileId)
+              int originalFileId, const std::set<int> &renamedFileIds)
         : newFileName(newFileName), newFileId(newFileId),
           physicalOutputName(physicalOutputName),
-          newPhysicalFileId(newPhysicalFileId), originalFileId(originalFileId) {
-    }
+          newPhysicalFileId(newPhysicalFileId), originalFileId(originalFileId),
+          renamedFileIds(renamedFileIds) {}
 
     bool ownsPrimaryPosition(const Sg_File_Info *position) const {
-      return position->get_physical_file_id() == originalFileId;
+      return renamedFileIds.count(position->get_physical_file_id()) != 0;
     }
 
     void visit(SgNode *node) {
@@ -18966,9 +18972,10 @@ void SageBuilder::rebindCopiedSourceFilePhysicalIdentity(
     const std::string &physicalOutputName;
     int newPhysicalFileId;
     int originalFileId;
+    const std::set<int> &renamedFileIds;
   };
   Traversal traversal(newFileName, newFileId, physicalOutputName,
-                      newPhysicalFileId, originalFileId);
+                      newPhysicalFileId, originalFileId, renamedFileIds);
   traversal.traverse(sourceFile, preorder);
   for (SgToken *token : sourceFile->get_token_list()) {
     ROSE_ASSERT(token != nullptr && token->get_parent() == sourceFile);

@@ -196,6 +196,8 @@ ROSE_DLL_API extern bool
 ROSE_DLL_API extern bool
     use_dlopen; // Outlining the target to a separated file and calling it using
                 // a dlopen() scheme. It turns on useNewFile.
+                // The library uses the functions and variables of the program,
+                // so the program must be linked with -rdynamic.
 // Note that use_dlopen_simple is treated as a suboption under use_dlopen.
 // So we must turn on use_dlopen if use_dlopen_simple is turned on!
 ROSE_DLL_API extern bool
@@ -254,16 +256,12 @@ struct Result {
   //! A call statement to invoke the outlined function.
   SgStatement *call_ = nullptr;
 
-  //! A SgFile pointer to the newly generated source file containing the
-  // outlined function if -rose:outline:new_file is specified (useNewFile==true)
-  SgFile *file_ = nullptr;
-
   SageInterface::DeferredTransformation deferredTransformation;
 
   ROSE_DLL_API Result(void); //! Sets all fields to 0
 
   ROSE_DLL_API
-  Result(SgFunctionDeclaration *, SgStatement *, SgFile *file,
+  Result(SgFunctionDeclaration *, SgStatement *,
          SageInterface::DeferredTransformation deferredTransformation);
 
   ROSE_DLL_API Result(const Result &);   //! Copy constructor.
@@ -404,8 +402,7 @@ ROSE_DLL_API size_t preprocessAll(SgProject *);
  *  This routine performs the outlining transformation, including
  *  insertion of the new outlined-function declaration and call.
  */
-Result outlineBlock(SgBasicBlock *b, const std::string &name,
-                    const std::vector<PreprocessingInfo> &original_directives);
+Result outlineBlock(SgBasicBlock *b, const std::string &name);
 
 /*!
  *  \brief Computes the set of variables in 's' that need to be
@@ -425,35 +422,46 @@ Result outlineBlock(SgBasicBlock *b, const std::string &name,
 void collectVars(const SgNode *root, const SgStatement *outline_site,
                  ASTtools::VarSymSet_t &syms);
 
-/*!\brief Generate a new source file under the same SgProject as
- * target, the file's base name is file_name_str. Suffix is automatically
- * generated according to the file suffix of s
+/*!
+ *  \brief Creates a file for outlined functions of a source file.
+ *
+ *  It starts as a copy of the source file and keeps the definitions that every
+ *  file can have, such as those of classes and static functions.  It declares
+ *  the other functions and variables.  The outlined functions are replaced by
+ *  their copies in \a functions; the source file still has them, too.  A
+ *  file for the host shares the static variables of the source file.
  */
-ROSE_DLL_API SgSourceFile *generateNewSourceFile(SgBasicBlock *target,
-                                                 const std::string &file_name);
-
-/*!\brief Obtain the file handle to the separated source file storing outlined
- * functions. In dlopen mode, the outliner leaves this source enabled for
- * unparsing and excludes it from the main program's compile/link step; the
- * caller compiles it separately as a shared library.
- * target is the input code block for outlining. It provides SgProject and input
- * file name info. the lib source file's name convention is
- * rose_input_lib.[c|cxx].
- */
-ROSE_DLL_API SgSourceFile *getLibSourceFile(SgBasicBlock *target);
-//! Such a file, which keeps the definitions of some functions of the source
-//! file.  The functions are replaced by their copies.
 ROSE_DLL_API SgSourceFile *
-getLibSourceFile(SgBasicBlock *target,
-                 std::vector<SgFunctionDeclaration *> &definitions);
+copySourceFile(SgSourceFile *source, const std::string &file_name,
+               std::vector<SgFunctionDeclaration *> &functions, bool is_device);
 
-/*!\brief the lib source file's name convention is rose_input_lib.[c|cxx].
+//! Removes outlined functions from a file, and what was generated only for
+//! them.  The rest of the file still declares those that it uses.
+ROSE_DLL_API void
+removeOutlinedFunctions(SgGlobal *scope,
+                        const std::vector<SgFunctionDeclaration *> &functions);
+
+//! Does the function go to a separate file? Templates never do: their
+//! instances need the definition in the source file.
+bool isSeparate(const SgFunctionDeclaration *function);
+
+//! The name of the separate file of an outlined function: rose_X_lib.EXT for
+//! all functions of X.EXT, or a file named after the function
+std::string separateFileName(const SgSourceFile *source,
+                             const std::string &function_name);
+
+//! Remembers an outlined function that gets a file of its own.
+void moveToSeparateFile(SgFunctionDeclaration *function,
+                        const std::string &file_name);
+
+/*!
+ *  \brief Moves the outlined functions to their separate files.
  *
- * target is the input code block for outlining. It provides SgProject and input
- * file name info.
- *
+ *  outline() leaves them in the source file, also if a new file is asked for.
+ *  outlineAll() calls this at its end; other callers do it when they have
+ *  outlined everything.  Result::decl_ is gone afterwards.
  */
-ROSE_DLL_API std::string generateLibSourceFileName(SgBasicBlock *target);
+ROSE_DLL_API void separateOutlinedFunctions();
 
 ROSE_DLL_API SgType *captureValueType(SgType *type);
 
@@ -600,9 +608,7 @@ ROSE_DLL_API std::string generatePackingStatements(
 /*!
  *  \brief Inserts an outlined-function declaration into the target scope.
  *
- *  The caller specifies the scope into which this routine will insert the
- *  declaration. This is needed since we support inserting into the original
- *  global scope or a global scope in a new file.
+ *  The scope is the global scope of the source file.
  *
  *  The caller also provides the original target to be outlined. This
  *  information is used to insert the prototypes into the correct places in the
@@ -665,6 +671,9 @@ bool isCompleteName(SgNonrealDecl *use);
  *  to.
  */
 void forgetWrittenNames(SgNode *root);
+
+//! Makes nodes a part of another file.
+void moveToFile(SgNode *tree, const Sg_File_Info *file);
 /*!
  *  \brief Names an outlined function.  A template is named with its arguments,
  *  since the runtime's parameters do not say what they are.

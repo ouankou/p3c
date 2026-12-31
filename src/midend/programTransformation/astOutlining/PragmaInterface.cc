@@ -242,6 +242,7 @@ size_t Outliner::outlineAll(SgProject *project) {
       }
     } // end select_omp_loop
   }
+  separateOutlinedFunctions();
   return num_outlined;
 }
 //! The driver for preprocessing

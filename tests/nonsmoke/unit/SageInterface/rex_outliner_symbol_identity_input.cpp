@@ -1,5 +1,6 @@
 int shared;
 extern int shared;
+static const int constant = 1;
 
 int rex_symbol_identity(int parameter) {
   int value = parameter;

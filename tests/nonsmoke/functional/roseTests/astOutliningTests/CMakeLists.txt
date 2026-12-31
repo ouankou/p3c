@@ -1108,6 +1108,21 @@ endforeach()
 unset(_name)
 unset(_flags)
 
+# See run_separate_files.sh. Further arguments are options of the outliner.
+function(add_rex_outliner_separate_file_test name tool source compiler)
+  string(MAKE_C_IDENTIFIER ${name} _name)
+  add_test(
+    NAME ${_name}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND ${BASH_EXECUTABLE} -c
+      "set -e; rm -rf ${_name}; mkdir ${_name}; cd ${_name}; \"$@\""
+      run
+      sh ${CMAKE_CURRENT_SOURCE_DIR}/run_separate_files.sh
+      $<TARGET_FILE:${tool}> ${compiler} $<TARGET_FILE:outlining>
+      ${CMAKE_CURRENT_SOURCE_DIR}/${source} ${ARGN})
+  set_tests_properties(${_name} PROPERTIES LABELS "rex;OUTLINER;AST")
+endfunction()
+
 # Conditionals of the preprocessor in regions
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
     structure_wrapper new_file)
@@ -1133,7 +1148,7 @@ unset(_flags)
 
 # Local classes, lambdas and objects of class templates as arguments
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
-    structure_wrapper)
+    structure_wrapper new_file)
   set(_name rex_outliner_local_arguments_${_mode})
   set(_flags -std=c++17)
   if(NOT _mode STREQUAL "default")
@@ -1201,7 +1216,7 @@ unset(_comma_diagnostic)
 
 # Regions with code from other files
 foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
-    structure_wrapper tokens)
+    structure_wrapper new_file tokens)
   set(_name rex_outliner_included_code_${_mode})
   set(_flags "")
   if(_mode STREQUAL "tokens")
@@ -1232,10 +1247,6 @@ foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
     set(_flags "-rose:outline:${_mode}")
   endif()
   foreach(_source IN ITEMS local_macros saved_macros)
-    # The new file has no copies of the pragmas.
-    if(_source STREQUAL "saved_macros" AND _mode STREQUAL "new_file")
-      continue()
-    endif()
     set(_name rex_outliner_${_source}_${_mode})
     add_test(
       NAME ${_name}
@@ -1252,6 +1263,81 @@ foreach(_mode IN ITEMS default enable_classic temp_variable parameter_wrapper
 endforeach()
 unset(_name)
 unset(_flags)
+
+# Outlined code in files of its own, which the program can also load at run time
+set(_file_flags -rose:outline:new_file)
+set(_copied_file_flags -rose:outline:new_file -rose:outline:copy_orig_file)
+set(_loaded_file_flags
+  ${_outline_dlopen_header_include}
+  -rose:outline:use_dlopen
+  -rose:outline:output_path .)
+set(_simply_loaded_file_flags
+  ${_outline_dlopen_header_include}
+  -rose:outline:use_dlopen_simple
+  -rose:outline:copy_orig_file
+  -rose:outline:output_path .)
+foreach(_source IN ITEMS
+    rex_outliner_separate_statics.c
+    rex_outliner_separate_statics.cpp)
+  set(_compiler ${CMAKE_CXX_COMPILER})
+  if(_source MATCHES "\\.c$")
+    set(_compiler ${CMAKE_C_COMPILER})
+  endif()
+  string(REPLACE "." "_" _source_name ${_source})
+  foreach(_mode IN ITEMS file copied_file loaded_file simply_loaded_file)
+    add_rex_outliner_separate_file_test(
+      ${_source_name}_${_mode} outline ${_source} ${_compiler}
+      ${_${_mode}_flags})
+  endforeach()
+endforeach()
+# The tool that selects statements by their numbers makes such files, too.
+foreach(_mode IN ITEMS file loaded_file)
+  add_rex_outliner_separate_file_test(
+    rex_outliner_selection_${_mode} outlineSelection
+    rex_outliner_separate_statics.c ${CMAKE_C_COMPILER} -rose:outline:seq 4
+    ${_${_mode}_flags})
+endforeach()
+# Code in a header needs a copy of the header.
+foreach(_tokens IN ITEMS "" -rose:unparse_tokens)
+  add_rex_outliner_separate_file_test(
+    rex_outliner_header_code_file${_tokens} outline rex_outliner_header_code.cpp
+    ${CMAKE_CXX_COMPILER} -rose:outline:new_file ${_tokens}
+    -rose:unparseHeaderFiles -rose:unparseHeaderFilesRootFolder ./headers)
+endforeach()
+# Code and objects of headers that a separate file or its source can't have
+set(_class_source rex_outliner_header_code.cpp)
+set(_class_flags -rose:outline:temp_variable)
+set(_class_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[header]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_code.h:29: code of a class in a header needs -rose:unparseHeaderFiles")
+set(_static_source rex_outliner_header_static_invalid.c)
+set(_static_flags -rose:outline:new_file)
+set(_static_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[static-object]: ${CMAKE_CURRENT_SOURCE_DIR}/rex_outliner_header_static.h:4: 'calls' belongs to one file only, so a function in a separate file can't use it")
+set(_excluded_source rex_outliner_header_static_invalid.c)
+set(_excluded_flags -rose:outline:new_file -rose:outline:exclude_headers)
+set(_excluded_diagnostic
+  "REX_OUTLINER_UNSUPPORTED[excluded-headers]: a separate file without the program's headers needs -rose:unparseHeaderFiles")
+foreach(_case IN ITEMS class static excluded)
+  add_test(
+    NAME rex_outliner_header_${_case}_is_rejected
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND
+      sh -c
+      "ulimit -c 0; log=$1; message=$2; shift 2; set +e; \"$@\" >\"$log\" 2>&1; status=$?; set -e; test $status -eq 134; test \"$(grep -Fxc -- \"$message\" \"$log\")\" -eq 1"
+      dummy
+      rex_outliner_header_${_case}.log
+      "${_${_case}_diagnostic}"
+      $<TARGET_FILE:outline>
+      -rose:verbose 0 ${_${_case}_flags}
+      ${CMAKE_CURRENT_SOURCE_DIR}/${_${_case}_source})
+  set_tests_properties(rex_outliner_header_${_case}_is_rejected
+    PROPERTIES LABELS "rex;OUTLINER;AST;death")
+  unset(_${_case}_source)
+  unset(_${_case}_flags)
+  unset(_${_case}_diagnostic)
+endforeach()
+unset(_source_name)
+unset(_compiler)
 
 # Classic outlining on local C tests
 foreach(specimen IN LISTS OUTLINE_C_TESTS)

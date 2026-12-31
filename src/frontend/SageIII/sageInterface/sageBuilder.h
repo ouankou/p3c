@@ -2465,13 +2465,14 @@ ROSE_DLL_API SgSourceFile *buildSourceFile(const std::string &inputFileName,
 //! Commit the physical identity of a parsed source-file copy.
 /*! The source file must still identify the primary file it was parsed from.
  * Positions owned by that primary file are rebound to newFileName. Positions
- * originating in included files retain their exact physical provenance.
+ * originating in included files retain their exact physical provenance, except
+ * for those in the given headers, which become a part of the file.
  * Incomplete or shared source ranges, and ranges that cross the primary-file
  * boundary, are hard producer errors.
  */
-ROSE_DLL_API void
-rebindCopiedSourceFilePhysicalIdentity(SgSourceFile *sourceFile,
-                                       const std::string &newFileName);
+ROSE_DLL_API void rebindCopiedSourceFilePhysicalIdentity(
+    SgSourceFile *sourceFile, const std::string &newFileName,
+    const std::set<std::string> &headers = {});
 
 //! Build and attach a comment with an explicit lexical comment style. It is a
 //! wrapper of SageInterface::attachComment().

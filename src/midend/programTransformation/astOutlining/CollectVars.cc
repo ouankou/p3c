@@ -97,65 +97,49 @@ void Outliner::collectVars(
   ASTtools::VarSymSet_t Q;
   std::map<const SgInitializedName *, const SgVariableSymbol *> q_by_decl;
 
-  // if the outlined function is put into a separated file
-  // There are two choices for global variables
-  // * pass them as parameters anyway to be lazy
-  // * does not pass them as parameters, put extern xxx declarations in the
-  // separated file
-  if (Outliner::useNewFile) // lazy
-  {
-    syms = diff_U_L;
-    // TODO  a better way is to find intersection of U-L and global variables
-    // and
-    //  add extern xxx, for them
+  // Q = {symbols defined within the function surrounding 's' that are visible
+  // at 's'}, including function parameters. A lambda can also use those of
+  // the functions around it.
+  for (const SgFunctionDefinition *function = outer_func_s; function != nullptr;
+       function = SageInterface::getEnclosingFunctionDefinition(
+           const_cast<SgFunctionDefinition *>(function)))
+    ASTtools::collectLocalVisibleVarSyms(function->get_declaration(),
+                                         outline_site, Q);
+  dump(Q, "Q (variables defined within the function surrounding s that are "
+          "visible at s) = ");
 
-  } else {
-    // Q = {symbols defined within the function surrounding 's' that are visible
-    // at 's'}, including function parameters. A lambda can also use those of
-    // the functions around it.
-    for (const SgFunctionDefinition *function = outer_func_s;
-         function != nullptr;
-         function = SageInterface::getEnclosingFunctionDefinition(
-             const_cast<SgFunctionDefinition *>(function)))
-      ASTtools::collectLocalVisibleVarSyms(function->get_declaration(),
-                                           outline_site, Q);
-    dump(Q, "Q (variables defined within the function surrounding s that are "
-            "visible at s) = ");
-
-    // (U - L) \cap Q = {variables that need to be passed as parameters to the
-    // outlined function}
-    //
-    // Use declaration-identity matching instead of raw symbol-pointer
-    // intersection. Frontend/normalization paths may materialize distinct
-    // symbol objects for the same declaration, which would otherwise drop valid
-    // captures.
-    for (ASTtools::VarSymSet_t::const_iterator i = Q.begin(); i != Q.end();
-         ++i) {
-      const SgVariableSymbol *sym = *i;
-      if (sym == NULL)
-        continue;
-      const SgInitializedName *decl = sym->get_declaration();
-      if (decl != NULL)
-        q_by_decl[decl] = sym;
-    }
-
-    for (ASTtools::VarSymSet_t::const_iterator i = diff_U_L.begin();
-         i != diff_U_L.end(); ++i) {
-      const SgVariableSymbol *sym = *i;
-      if (sym == NULL)
-        continue;
-      const SgInitializedName *decl = sym->get_declaration();
-      if (decl == NULL)
-        continue;
-      std::map<const SgInitializedName *,
-               const SgVariableSymbol *>::const_iterator where =
-          q_by_decl.find(decl);
-      if (where != q_by_decl.end())
-        syms.insert(where->second);
-    }
-    dump(syms, "(U - L) InterSection Q [the variables to be passed into the "
-               "outlined function]= ");
+  // (U - L) \cap Q = {variables that need to be passed as parameters to the
+  // outlined function}
+  //
+  // Use declaration-identity matching instead of raw symbol-pointer
+  // intersection. Frontend/normalization paths may materialize distinct
+  // symbol objects for the same declaration, which would otherwise drop valid
+  // captures.
+  for (ASTtools::VarSymSet_t::const_iterator i = Q.begin(); i != Q.end(); ++i) {
+    const SgVariableSymbol *sym = *i;
+    if (sym == NULL)
+      continue;
+    const SgInitializedName *decl = sym->get_declaration();
+    if (decl != NULL)
+      q_by_decl[decl] = sym;
   }
+
+  for (ASTtools::VarSymSet_t::const_iterator i = diff_U_L.begin();
+       i != diff_U_L.end(); ++i) {
+    const SgVariableSymbol *sym = *i;
+    if (sym == NULL)
+      continue;
+    const SgInitializedName *decl = sym->get_declaration();
+    if (decl == NULL)
+      continue;
+    std::map<const SgInitializedName *,
+             const SgVariableSymbol *>::const_iterator where =
+        q_by_decl.find(decl);
+    if (where != q_by_decl.end())
+      syms.insert(where->second);
+  }
+  dump(syms, "(U - L) InterSection Q [the variables to be passed into the "
+             "outlined function]= ");
 }
 
 // eof
