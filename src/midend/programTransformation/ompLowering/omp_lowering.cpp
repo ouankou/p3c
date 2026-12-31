@@ -1606,7 +1606,11 @@ ResolvedMapperInfo resolveVisibleMapperForExpression(
   for (SgScopeStatement *scope = getEnclosingScope(anchor_stmt);
        scope != NULL;) {
     SgStatement *anchor_child = findDirectChildStatementInScope(anchor, scope);
-    const SgStatementPtrList statements = scope->generateStatementList();
+    // Only these scopes have declarations. The others consist of statements,
+    // such as the branches of an if statement, that don't see each other's.
+    SgStatementPtrList statements;
+    if (isSgBasicBlock(scope) != nullptr || scope->containsOnlyDeclarations())
+      statements = scope->generateStatementList();
     size_t scope_match_count = 0;
 
     for (SgStatement *stmt : statements) {
