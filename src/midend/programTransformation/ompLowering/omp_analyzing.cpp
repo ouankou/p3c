@@ -1473,6 +1473,7 @@ void separateFromPreprocessor(SgSourceFile *file) {
     if (SageInterface::getEnclosingNode<SgOmpExecStatement>(region) == nullptr)
       regions.push_back(region);
   Outliner::removeConditionals(regions);
+  Outliner::separateMacros(regions);
 }
 
 } // namespace OmpSupport

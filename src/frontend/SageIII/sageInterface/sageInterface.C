@@ -33223,6 +33223,9 @@ SageInterface::convertRefToInitializedName(SgNode *current,
   } else if (isSgSubtractOp(current)) {
     SgExpression *lhs = isSgSubtractOp(current)->get_lhs_operand();
     return convertRefToInitializedName(lhs, coarseGrain);
+  } else if (auto *macro = isSgMacroExpansionExp(current)) {
+    return convertRefToInitializedName(macro->get_expanded_expression_checked(),
+                                       coarseGrain);
   }
   // operator->() may be called upon a class object.
   // e.g.  we need to get the function: it a SgDotExp node, (lhs is the class

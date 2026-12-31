@@ -106,6 +106,10 @@ void writeWholeQualifier(SgNonrealRefExp *name, bool from_global_scope = false);
 //! folded constants, the expressions in types and the written parameters.
 ROSE_DLL_API std::vector<SgNode *> writtenNodes(SgNode *root);
 
+//! Returns the functions around the regions that no other function contains.
+std::vector<SgFunctionDefinition *>
+outermostFunctions(const std::vector<SgStatement *> &regions);
+
 //! Returns 'true' if the specified type is a 'const' object.
 bool isConstObj(const SgType *type);
 

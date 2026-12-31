@@ -336,6 +336,22 @@ std::vector<SgNode *> ASTtools::writtenNodes(SgNode *root) {
   return written.nodes;
 }
 
+std::vector<SgFunctionDefinition *>
+ASTtools::outermostFunctions(const std::vector<SgStatement *> &regions) {
+  std::vector<SgFunctionDefinition *> functions;
+  for (SgStatement *region : regions) {
+    SgFunctionDefinition *function = nullptr;
+    // Other functions can be inside, as those of lambdas and local classes.
+    for (SgNode *node = region; node != nullptr; node = node->get_parent())
+      if (auto *definition = isSgFunctionDefinition(node))
+        function = definition;
+    if (function != nullptr && std::find(functions.begin(), functions.end(),
+                                         function) == functions.end())
+      functions.push_back(function);
+  }
+  return functions;
+}
+
 bool ASTtools::isConstObj(const SgType *type) {
   bool canFollowIndirection = true;
   for (;;) {

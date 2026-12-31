@@ -90,6 +90,10 @@ set(OMP_LOWERING_CPU_EXACT_CASES
     rex_omp_lowering_local_prototypes.cpp
     rex_omp_lowering_local_types.c
     rex_omp_lowering_local_types.cpp
+    rex_omp_lowering_local_macros.c
+    rex_omp_lowering_local_macros.cpp
+    rex_omp_lowering_macro_types.c
+    rex_omp_lowering_macro_types.cpp
     rex_omp_lowering_loop.c
     rex_omp_lowering_loop_pragmas.c
     rex_omp_lowering_negative_strides.c
@@ -229,6 +233,10 @@ set(OMP_LOWERING_CPU_TOKEN_CASES
     rex_omp_lowering_template_parameters.cpp
     rex_omp_lowering_template_types.cpp
     rex_omp_lowering_local_type_names.cpp
+    rex_omp_lowering_local_macros.c
+    rex_omp_lowering_local_macros.cpp
+    rex_omp_lowering_macro_types.c
+    rex_omp_lowering_macro_types.cpp
     rex_omp_lowering_tokens.c
     rex_omp_lowering_tokens.cpp)
 

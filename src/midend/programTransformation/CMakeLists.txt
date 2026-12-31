@@ -29,6 +29,7 @@ add_library(midend_pt OBJECT
   astOutlining/GenerateFunc.cc
   astOutlining/IfDirectiveContextFinder.cc
   astOutlining/Jumps.cc
+  astOutlining/Macros.cc
   astOutlining/IfDirectiveExtractor.cc
   astOutlining/VarSym.cc
   astOutlining/PreprocessingInfo.cc

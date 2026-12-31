@@ -1309,6 +1309,8 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
     }
   }
 
+  separateMacros({s});
+
   // Save some preprocessing information for later restoration.
   AttachedPreprocessingInfoType ppi_before, ppi_after;
   ASTtools::cutPreprocInfo(s, PreprocessingInfo::before, ppi_before);
