@@ -1545,8 +1545,9 @@ Outliner::outlineBlock(SgBasicBlock *s, const string &func_name_str,
           buildIntVal(parameter_count + 2), buildStringVal(func_name_str),
           buildStringVal(lib_name));
 
-      for (ASTtools::VarSymSet_t::iterator i = syms.begin(); i != syms.end();
-           ++i) {
+      // The outlined function reads its variables in this order.
+      for (ASTtools::VarSymSet_t::reverse_iterator i = syms.rbegin();
+           i != syms.rend(); ++i) {
         SgVarRefExp *rhsvar = buildVarRefExp((*i)->get_declaration(), p_scope);
         arg_list->append_expression(buildCastExp(
             buildAddressOfOp(
